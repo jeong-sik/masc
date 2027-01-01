@@ -43,10 +43,12 @@ let header name raw =
   | Some value -> value
   | None -> fail ("missing header " ^ name)
 
-let body raw =
+let body_text raw =
   check int "read succeeds" 200 (status raw);
   let start = Str.search_forward (Str.regexp_string "\r\n\r\n") raw 0 + 4 in
-  Yojson.Safe.from_string (String.sub raw start (String.length raw - start))
+  String.sub raw start (String.length raw - start)
+
+let body raw = Yojson.Safe.from_string (body_text raw)
 
 let strings key json = Json.member key json |> Json.to_list |> List.map Json.to_string
 
@@ -101,6 +103,31 @@ let passage config ~at ?origin_turn_ref ?(outcome = Passage.Delivered { row_id =
   match Patchbay_passage_store.append ~masc_root:(Workspace.masc_dir config) line with
   | Ok () -> ()
   | Error detail -> fail detail
+
+let woken_turn config ~at ~event_id keeper n =
+  let causal_origin = Causal_origin.Patchbay_passage
+      { event_id; patch_id = None; cable_id = None
+      ; origin_turn_ref = Ids.Turn_ref.of_string event_id } in
+  turn config ~at ~causal_origin keeper n
+
+let tool_chain () =
+  with_routes @@ fun ~fx ~config ~get ->
+  let at = Time_compat.now () -. 60. in
+  let deliver ~at origin_turn_ref target event_id =
+    passage config ~at ~origin_turn_ref
+      ~fact:(Patchbay_signal.Tool_succeeded { tool_name = "read" })
+      (FC.Mod_tool "read") target event_id
+  in
+  let alpha = turn config ~at "alpha" 1 in
+  let event_id = "tool-opaque-event" in
+  deliver ~at:(at +. 1.) alpha "beta" event_id;
+  let beta = woken_turn config ~at:(at +. 2.) ~event_id "beta" 2 in
+  deliver ~at:(at +. 3.) beta "gamma" "tool-next-event";
+  let json = get (Fixture.admin_headers fx) "" |> body in
+  check edge_list "each delivery uses its sender's turn, even after an opaque wake"
+    [ ("beta", "gamma"), ("patchbay", 1); ("alpha", "beta"), ("patchbay", 1) ]
+    (edges json);
+  check (list string) "an opaque wake is valid" [] (strings "degraded_sources" json)
 
 let aggregate () =
   with_routes @@ fun ~fx ~config ~get ->
@@ -208,9 +235,14 @@ let isolation () =
   delegate config ~at "alpha" mine 1;
   let issuer = turn config ~at mine 2 in
   followup config ~at:(at +. 1.) issuer "gamma" 3;
+  let sender = woken_turn config ~at ~event_id:"tool-wake" mine 4 in
+  passage config ~at:(at +. 2.) ~origin_turn_ref:sender
+    ~fact:(Patchbay_signal.Verification_verdict
+             { verdict = Patchbay_signal.Verdict_approved; producer = None; flaw_progress = None })
+    FC.Mod_verifier "gamma" "visible-verdict";
   let before = read () in
   check edge_list "own Person Keeper is visible in either direction"
-    [ (mine, "gamma"), ("verification", 1); ("alpha", mine), ("delegation", 1) ]
+    [ (mine, "gamma"), ("verification", 2); ("alpha", mine), ("delegation", 1) ]
     (edges (body before));
   let at = at +. 20. in
   let origin = turn config ~at person 10 in
@@ -246,6 +278,42 @@ let isolation () =
   check bool "the worker cannot see the administrator's Person Keeper" false
     (List.mem mine (strings "nodes" worker))
 
+(* A blank queue row id fails the outcome decoder, leaving the routing intact. *)
+let damaged_delivery = Passage.Delivered { row_id = Some "" }
+
+let damaged_private_passages () =
+  with_routes @@ fun ~fx ~config ~get ->
+  let person = "kp-other" and peer = "kp-peer" in
+  Fixture.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:"other" ~engine_name:person;
+  Fixture.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:"peer" ~engine_name:peer;
+  let admin = Fixture.admin_headers fx in
+  let at = Time_compat.now () -. 20. in
+  passage config ~at (FC.Mod_keeper "alpha") "beta" "visible";
+  let before = get admin "" in
+  let tag = header "etag" before in
+  check (list string) "healthy shared store" [] (strings "degraded_sources" (body before));
+  passage config ~at ~outcome:damaged_delivery (FC.Mod_keeper person) peer "between-private";
+  passage config ~at ~outcome:damaged_delivery (FC.Mod_keeper person) "alpha" "private-source";
+  passage config ~at ~outcome:damaged_delivery (FC.Mod_keeper "alpha") person "private-target";
+  let origin_turn_ref = turn config ~at person 1 in
+  passage config ~at ~origin_turn_ref ~outcome:damaged_delivery
+    ~fact:(Patchbay_signal.Tool_succeeded { tool_name = "read" })
+    (FC.Mod_tool "read") "beta" "private-tool";
+  let location =
+    Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Patchbay_passages
+  in
+  Dated_jsonl.append_at (Dated_jsonl.open_store location) ~ts:at `Null;
+  let path = (Dated_jsonl.Store.dated_path location ~ts:at).path in
+  Out_channel.with_open_gen [Open_wronly; Open_append; Open_binary] 0 path (fun channel ->
+    Out_channel.output_string channel "{\"event\":\n");
+  let after = get admin "" in
+  check string "no change to another caller's body" (body_text before) (body_text after);
+  check string "no change to another caller's validator" tag (header "etag" after);
+  check int "conditional GET still validates" 304 (status (get (("if-none-match", tag) :: admin) ""));
+  let owner = get (Fixture.worker_headers fx) "" |> body in
+  check (list string) "the owner sees damage to a readable route" ["patchbay_passages"]
+    (strings "degraded_sources" owner)
+
 let cache () =
   with_routes @@ fun ~fx ~config:_ ~get ->
   check int "reader credentials required" 401 (get [] "" |> status);
@@ -274,9 +342,7 @@ let degraded () =
   delegate config ~at "beta" "alpha" 1;
   Dated_jsonl.append_at (Keeper_types_support.keeper_turn_record_store config "alpha")
     ~ts:at (`String "corrupt");
-  let store = Dated_jsonl.open_store
-      (Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Patchbay_passages) in
-  Dated_jsonl.append_at store ~ts:at `Null;
+  passage config ~at ~outcome:damaged_delivery (FC.Mod_keeper "alpha") "beta" "bad-row";
   let json = get (Fixture.admin_headers fx) "" |> body in
   check edge_list "keep remaining readable data" [ ("beta", "alpha"), ("delegation", 1) ] (edges json);
   check (list string) "no raw storage errors" ["turn_records"; "patchbay_passages"]
@@ -287,8 +353,10 @@ let () =
   run "Fleet collaboration" [
     "GET /api/v1/keepers/fleet-edges",
     [ test_case "bounded directed activity" `Quick aggregate
+    ; test_case "tool chain after an opaque Patchbay wake" `Quick tool_chain
     ; test_case "at and beyond the 200-edge cap" `Quick capped
     ; test_case "ambiguous Turn_ref" `Quick ambiguous
     ; test_case "both ends private, including shared Person Keepers" `Quick isolation
+    ; test_case "damaged private passages do not change another caller's response" `Quick damaged_private_passages
     ; test_case "Read_auth and caller-scoped validators on the wire" `Quick cache
     ; test_case "partial sources" `Quick degraded ]]

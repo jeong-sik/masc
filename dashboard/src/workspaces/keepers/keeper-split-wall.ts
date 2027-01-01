@@ -650,6 +650,8 @@ export function SplitWallTile(props: SplitWallTileProps) {
     }
     if (e.key !== 'Enter' || e.shiftKey) return
     e.preventDefault()
+    // Graph activation can move focus here while Enter is still held.
+    if (e.repeat) return
     void handleSubmit(e.metaKey || e.ctrlKey ? 'steer' : 'queue')
   }
 

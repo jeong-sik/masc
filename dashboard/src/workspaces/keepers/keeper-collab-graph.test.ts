@@ -184,6 +184,62 @@ describe('Keeper collaboration graph', () => {
     expect(getActiveViewStreamKey()).toBeNull()
   })
 
+  it('issues one GET on resume when an expired shared snapshot precedes a live slot', async () => {
+    vi.useFakeTimers()
+    let weight = 0
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(snapshot(++weight)))
+    vi.stubGlobal('fetch', fetch)
+    const slots = (paused: boolean) => html`<div>
+      ${pane({ streamMode: paused ? 'paused_hidden' : 'shared_snapshot' })}
+      ${pane({ streamMode: paused ? 'paused_hidden' : 'live', keeperName: 'beta' })}
+    </div>`
+    const view = render(slots(false))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(view.getAllByRole('img', { name: /위임 1회/ })).toHaveLength(2)
+    view.rerender(slots(true))
+    await act(async () => { await vi.advanceTimersByTimeAsync(16_000) })
+    fetch.mockClear()
+    view.rerender(slots(false))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(view.getAllByRole('img', { name: /위임 2회/ })).toHaveLength(2)
+  })
+
+  it.each(['paused_hidden', 'disconnected', 'shared_snapshot', 'live'] as const)(
+    'checks remaining live demand when a queued refresh starts with the first slot %s',
+    async mode => {
+      vi.useFakeTimers()
+      let finish!: (response: Response) => void
+      const pending = new Promise<Response>(resolve => { finish = resolve })
+      const fetch = vi.fn<typeof globalThis.fetch>()
+        .mockReturnValueOnce(pending)
+        .mockResolvedValueOnce(Response.json(snapshot(2)))
+      vi.stubGlobal('fetch', fetch)
+      const pair = (first: KeeperCollabGraphPaneProps['streamMode'], second: KeeperCollabGraphPaneProps['streamMode']) =>
+        html`<div>${pane({ streamMode: first })}${pane({ streamMode: second, keeperName: 'beta' })}</div>`
+      const view = render(pair('live', 'live'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(fetch).toHaveBeenCalledOnce()
+      act(() => markStreamGap('during slow read'))
+      // Both debounce timers fire while the first GET is still outstanding.
+      await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+      expect(fetch).toHaveBeenCalledOnce()
+      view.rerender(pair(mode, 'paused_hidden'))
+      await act(async () => {
+        finish(Response.json(snapshot(1)))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      if (mode !== 'live') {
+        expect(fetch).toHaveBeenCalledOnce()
+        expect(view.getAllByRole('img', { name: /위임 1회/ })).toHaveLength(2)
+        view.rerender(pair('live', 'live'))
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      }
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(view.getAllByRole('img', { name: /위임 2회/ })).toHaveLength(2)
+    },
+  )
+
   it('expires a live edge inside the cache TTL without a new Observer frame', async () => {
     vi.useFakeTimers()
     const data = snapshot(1)

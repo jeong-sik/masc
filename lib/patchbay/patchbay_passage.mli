@@ -106,6 +106,18 @@ type outcome =
           Keeper. *)
   | Not_delivered of not_delivered
 
+type routing = {
+  at : float;
+  envelope : Patchbay_signal.trigger_envelope;
+  receiver : receiver;
+  origin_turn_ref : Shared_types.Turn_ref.t option;
+}
+
+val routing_of_yojson : Yojson.Safe.t -> (routing, string) result
+(** Strictly read the fields identifying the event and its recipient, even
+    when the cable or outcome is damaged. This can scope an error to a
+    reader, but cannot establish that a delivery occurred. *)
+
 type t = {
   at : float;  (** Unix time of the delivery. *)
   patch_id : string;

@@ -1377,6 +1377,61 @@ describe('KeeperSplitWall & SplitWallTile', () => {
     expect(sessionStorage.getItem(keyA!)).toContain('"1+2"')
   })
 
+  it('keeps a draft unsent when held Enter moves from a graph node into the composer', async () => {
+    const alpha = makeRosterKeeper({ name: 'alpha' })
+    const beta = makeRosterKeeper({ name: 'beta' })
+    const draft = keeperChatDraft(keeperChatDraftScope(beta, authSession.peek(), sessionEpoch.peek()))
+    draft.text.value = 'Still editing'
+    const sent: Record<string, unknown>[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/api/v1/keepers/fleet-edges')) {
+        return Response.json({
+          window_s: 3600, max_edges: 200, scope_notice: '현재 권한 범위 내 협업만 표시',
+          truncated: false, degraded_sources: [], nodes: ['alpha', 'beta'],
+          edges: [{ source: 'alpha', target: 'beta', kind: 'patchbay', weight: 1, last_at: Date.now() / 1000 }],
+        })
+      }
+      if (url.includes('/api/v1/keepers/chat/stream')) {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        sent.push(body)
+        const frame = runStarted({ operationId: String(body.request_id), state: 'Queued', queuedCount: 1 })
+        return new Response(`data: ${JSON.stringify(frame)}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      return Response.json({ ok: true })
+    }))
+    const view = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alpha', 'beta']}
+        rosterItems=${[alpha, beta]}
+        paneKinds=${{ alpha: 'collab_graph' }}
+        turnPreviews=${signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)}
+        turnsObservation=${null}
+        layout="2-col"
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+    const node = await view.findByRole('button', { name: 'beta 채팅 열기' })
+    act(() => node.focus())
+    fireEvent.keyDown(node, { key: 'Enter', repeat: true })
+    expect(document.activeElement).toBe(node)
+    fireEvent.keyDown(node, { key: 'Enter' })
+    const composer = view.getByLabelText('beta 빠른 메시지 입력') as HTMLTextAreaElement
+    expect(document.activeElement).toBe(composer)
+    expect(fireEvent.keyDown(composer, { key: 'Enter', repeat: true })).toBe(false)
+    expect(sent).toHaveLength(0)
+    expect(draft.returned).toBeNull()
+    expect(composer.value).toBe('Still editing')
+    fireEvent.keyUp(composer, { key: 'Enter' })
+    fireEvent.keyDown(composer, { key: 'Enter' })
+    await waitFor(() => expect(composer.value).toBe(''))
+    expect(sent).toEqual([expect.objectContaining({ name: 'beta', message: 'Still editing' })])
+  })
+
   it('shares one workbench snapshot while scoping the cables, waits and current faults to each Keeper', async () => {
     const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
     const cable = (

@@ -51,13 +51,17 @@ let readable_names ({ Context.state; caller } : Context.caller_context) =
 (* Read at most two UTC dates per store, in reverse chunks. Select before
    charging the limit so private passages cannot displace the caller's rows,
    change their weights or set [truncated]. *)
-let recent ~range:(since, until) ~limit store ~decode ~select =
+let recent ~range:(since, until) ~limit store ~decode ~report_damage ~select =
   let rows = ref [] and count = ref 0 and degraded = ref false in
+  let damaged entry =
+    if report_damage entry then degraded := true;
+    None
+  in
   let visit = function
-    | Dated_jsonl.Malformed_json _ -> degraded := true; None
-    | Dated_jsonl.Parsed json ->
+    | Dated_jsonl.Malformed_json _ as entry -> damaged entry
+    | Dated_jsonl.Parsed json as entry ->
       match decode json with
-      | Error _ -> degraded := true; None
+      | Error _ -> damaged entry
       | Ok row ->
         match select row with
         | None -> None
@@ -105,25 +109,25 @@ let index_turn index { keeper; turn_ref; _ } =
 let resolve index turn_ref =
   Origins.find_opt (Ids.Turn_ref.to_string turn_ref) index |> Option.join
 
-let turn_edge index { keeper; at; origin; _ } =
+let turn_edge resolve_author { keeper; at; origin; _ } =
   match origin with
   | Some (Causal_origin.Delegated_turn { parent_keeper; _ }) ->
     Some ((parent_keeper, keeper, Delegation), at)
   | Some (Verification_followup { origin_turn_ref = Some turn_ref; _ }) ->
-    Option.map (fun source -> (source, keeper, Verification), at) (resolve index turn_ref)
+    Option.map (fun source -> (source, keeper, Verification), at) (resolve_author turn_ref)
   | None | Some (Verification_followup { origin_turn_ref = None; _ }
                 | Patchbay_passage _ | Direct_message _ | Scheduled _
                 | Delegate_completion _ | Event_wake _ | Autonomous_cadence) -> None
 
-let passage_source index (line : Passage.t) =
-  let from_turn () = Option.bind line.origin_turn_ref (resolve index) in
-  match line.envelope.source with
+let passage_source resolve_author (envelope : Patchbay_signal.trigger_envelope) origin_turn_ref =
+  let from_turn () = Option.bind origin_turn_ref resolve_author in
+  match envelope.source with
   | FC.Mod_keeper keeper -> Some (keeper, Patchbay)
   | Mod_verifier ->
     (* The verdict names the producer whose work the recipient hears about.
        The standalone verifier itself is not a Keeper. *)
     let open Patchbay_signal in
-    (match line.envelope.fact with
+    (match envelope.fact with
      | Verification_verdict { producer = Some keeper; _ } -> Some (keeper, Verification)
      | Verification_verdict { producer = None; _ } ->
        Option.map (fun keeper -> keeper, Verification) (from_turn ())
@@ -137,7 +141,7 @@ let passage_source index (line : Passage.t) =
   | Mod_tasks | Mod_group _ | Mod_goal _ | Mod_panel _ | Mod_board _ | Mod_schedule _
   | Mod_addon _ | Mod_tool _ | Mod_utility _ | Mod_walk _ ->
     let kind =
-      match Patchbay_signal.verification_id line.envelope with
+      match Patchbay_signal.verification_id envelope with
       | Some _ -> Verification
       | None -> Patchbay
     in
@@ -174,31 +178,60 @@ let max_stores = 128
 let turns_per_page = 256
 let max_deliveries = 4096
 
-let read_turns ~config ~range ~in_window ~reads_keeper ~visible names =
-  (* First find turns with a known, readable origin. A wake that only names
-     an opaque Turn_ref cannot occupy this page or displace a visible issuer.
-     Keep a small replay buffer to avoid a second file read on quiet stores. *)
+(* A busy store may hold a whole page of private incoming wakes. Charge
+   its sender page only for turns cited by readable recipients. Resolve
+   in batches, keeping the newest matches across batches in store order. *)
+let index_cited_senders ~scan_references ~read_wakes overflow (index, cut, bad) =
+  let pages = ref (List.map (fun store -> store, [], false, false) overflow) in
+  let pending = Hashtbl.create turns_per_page in
+  let flush () =
+    let select_senders (store, previous, cut, bad) =
+      let retained = List.fold_left (fun acc turn ->
+        Names.add (Ids.Turn_ref.to_string turn.turn_ref) acc) Names.empty previous in
+      let turns, more, error = read_wakes store (fun turn ->
+        let key = Ids.Turn_ref.to_string turn.turn_ref in
+        Hashtbl.mem pending key || Names.mem key retained) in
+      store, turns, cut || more, bad || error
+    in
+    pages := List.map select_senders !pages;
+    Hashtbl.clear pending
+  in
+  let remember turn_ref =
+    Hashtbl.replace pending (Ids.Turn_ref.to_string turn_ref) ();
+    if Hashtbl.length pending = max_deliveries then flush ();
+    None
+  in
+  let turn_error, passage_error = scan_references remember in
+  if Hashtbl.length pending > 0 then flush ();
+  let extend (index, cut, bad) (_, turns, more, error) =
+    List.fold_left index_turn index turns, cut || more, bad || error
+  in
+  List.fold_left extend (index, cut, bad || turn_error) !pages, passage_error
+
+let read_turns ~config ~range ~in_window ~reads_keeper ~visible ~read_passages names =
+  (* Keep a separate page for wakes so private incoming traffic cannot
+     displace the Keeper's other turns. Neither page needs an upstream join. *)
+  let primary turn =
+    match turn.origin with
+    | Some (Causal_origin.Delegated_turn { parent_keeper; _ }) -> reads_keeper parent_keeper
+    | Some (Delegate_completion { child_keeper; _ }) -> reads_keeper child_keeper
+    | Some (Verification_followup _ | Patchbay_passage _) -> false
+    | None | Some (Direct_message _ | Scheduled _ | Event_wake _ | Autonomous_cadence) -> true
+  in
+  let read_page name store select =
+    recent ~range ~limit:turns_per_page store ~decode:(decode_turn name)
+      ~report_damage:(fun _ -> true)
+      ~select:(fun turn -> if in_window turn.at then select turn else None)
+  in
   let scan name =
     let store = Keeper_types_support.keeper_turn_record_store config name in
     let replay = ref [] and size = ref 0 in
     let select turn =
-      if not (in_window turn.at) then None
-      else begin
-        if !size < turns_per_page then replay := turn :: !replay;
-        incr size;
-        match turn.origin with
-        | Some (Causal_origin.Delegated_turn { parent_keeper; _ }) ->
-          if reads_keeper parent_keeper then Some turn else None
-        | Some (Delegate_completion { child_keeper; _ }) ->
-          if reads_keeper child_keeper then Some turn else None
-        | Some (Verification_followup _ | Patchbay_passage _) -> None
-        | None | Some (Direct_message _ | Scheduled _ | Event_wake _ | Autonomous_cadence) ->
-          Some turn
-      end
+      if !size < turns_per_page then replay := turn :: !replay;
+      incr size;
+      if primary turn then Some turn else None
     in
-    let origins, cut, degraded =
-      recent ~range ~limit:turns_per_page store ~decode:(decode_turn name) ~select
-    in
+    let origins, cut, degraded = read_page name store select in
     let cached = if !size > turns_per_page then None else Some !replay in
     (name, store, cached), origins, cut, degraded
   in
@@ -206,41 +239,84 @@ let read_turns ~config ~range ~in_window ~reads_keeper ~visible names =
   let page (name, store, cached) select =
     match cached with
     | Some turns -> List.filter_map select turns, false, false
-    | None -> recent ~range ~limit:turns_per_page store ~decode:(decode_turn name)
-                ~select:(fun turn -> if in_window turn.at then select turn else None)
+    | None -> read_page name store select
   in
-  let roots =
-    List.fold_left (fun acc (_, turns, _, _) -> List.fold_left index_turn acc turns)
-      Origins.empty stores
+  let links resolve_author store =
+    page store (fun turn ->
+      match turn_edge resolve_author turn with
+      | Some (key, at) when visible key -> Some (key, at)
+      | Some _ | None -> None)
   in
-  (* A resolved wake may itself originate another passage or verification.
-     Keep this join one hop deep, independent of Keeper traversal order. *)
-  let joined turn =
-    match turn.origin with
-    | Some (Causal_origin.Verification_followup { origin_turn_ref; _ }
-           | Patchbay_passage { origin_turn_ref; _ }) ->
-      Option.map (fun _ -> turn) (Option.bind origin_turn_ref (resolve roots))
-    | None | Some (Direct_message _ | Delegated_turn _ | Scheduled _
-                  | Delegate_completion _ | Event_wake _ | Autonomous_cadence) -> None
+  let read_wakes store accept =
+    page store (fun turn -> if not (primary turn) && accept turn then Some turn else None)
   in
-  let extend (index, cut, bad) (store, _, more, degraded) =
-    let turns, truncated, error = page store joined in
-    List.fold_left index_turn index turns, cut || more || truncated, bad || degraded || error
+  let authors (index, overflow, cut, bad) (store, origins, more, degraded) =
+    let index = List.fold_left index_turn index origins in
+    let wakes, full, error = read_wakes store (fun _ -> true) in
+    let index, overflow =
+      if full then index, store :: overflow
+      else List.fold_left index_turn index wakes, overflow
+    in
+    index, overflow, cut || more, bad || degraded || error
   in
-  let index, cut, bad =
-    List.fold_left extend (roots, List.length names > max_stores, false) stores
+  let index, overflow, cut, bad =
+    List.fold_left authors (Origins.empty, [], List.length names > max_stores, false) stores
   in
-  let link turn =
-    match turn_edge index turn with
-    | Some (key, at) when visible key -> Some (key, at)
-    | Some _ | None -> None
+  let (index, cut, bad), passage_error =
+    match overflow with
+    | [] -> (index, cut, bad), false
+    | _ :: _ ->
+      let scan_references remember =
+        let scan_links failed (store, _, _, _) =
+          let _, _, error = links remember store in
+          failed || error
+        in
+        let turn_error = List.fold_left scan_links false stores in
+        let _, _, passage_error = read_passages remember in
+        turn_error, passage_error
+      in
+      index_cited_senders ~scan_references ~read_wakes overflow (index, cut, bad)
   in
   let collect (edges, cut, bad) (store, _, _, _) =
-    let links, truncated, error = page store link in
-    List.fold_left add edges links, cut || truncated, bad || error
+    let found, truncated, error = links (resolve index) store in
+    List.fold_left add edges found, cut || truncated, bad || error
   in
   let ambiguous = Origins.exists (fun _ author -> Option.is_none author) index in
-  index, List.fold_left collect (Edges.empty, cut, bad || ambiguous) stores
+  index, List.fold_left collect (Edges.empty, cut, bad || ambiguous) stores, passage_error
+
+let read_passages ~range ~in_window ~reads_keeper ~visible store resolve_author =
+  let edge at target envelope origin_turn_ref =
+    if not (in_window at && reads_keeper target) then None
+    else match passage_source resolve_author envelope origin_turn_ref with
+    | Some (source, kind) when visible (source, target, kind) -> Some ((source, target, kind), at)
+    | Some _ | None -> None
+  in
+  (* A single inbox delivery can traverse several cables. Count it once,
+     at the delivery boundary, never again when its recipient's turn runs. *)
+  let seen = ref Passage.Row_map.empty in
+  let select (line : Passage.t) =
+    match Passage.delivered_row line with
+    | Some ((target, _) as id) when not (Passage.Row_map.mem id !seen) ->
+      Option.map (fun link ->
+        seen := Passage.Row_map.add id () !seen;
+        link) (edge line.at target line.envelope line.origin_turn_ref)
+    | Some _ | None -> None
+  in
+  (* The shared store has no caller scope of its own. A damaged row needs
+     the same proof of both endpoints as an edge, even for metadata. *)
+  let report_damage = function
+    | Dated_jsonl.Malformed_json _ -> false
+    | Dated_jsonl.Parsed json ->
+      match Passage.routing_of_yojson json with
+      | Error _ -> false
+      | Ok route ->
+        match route.receiver with
+        | Passage.Keeper { name; _ } ->
+          Option.is_some (edge route.at name route.envelope route.origin_turn_ref)
+        | Addon_refresh _ | Addon_act _ | Panel _ | Walk _ | Connector_turn _
+        | Connector_reply _ | Tool_run _ | Cable_end _ -> false
+  in
+  recent ~range ~limit:max_deliveries store ~decode:Passage.of_yojson ~report_damage ~select
 
 let read ~config ~now ~names query =
   let since = now -. float_of_int query.window_s in
@@ -251,31 +327,18 @@ let read ~config ~now ~names query =
   let visible (source, target, _) =
     not (String.equal source target) && reads_keeper source && reads_keeper target
   in
-  let index, (edges, cut, bad_turns) =
-    read_turns ~config ~range ~in_window ~reads_keeper ~visible names
-  in
-  (* A single inbox delivery can traverse several cables. Count it once,
-     at the delivery boundary, never again when its recipient's turn runs. *)
-  let seen = ref Passage.Row_map.empty in
-  let select (line : Passage.t) =
-    if not (in_window line.at) then None
-    else match Passage.delivered_row line, passage_source index line with
-    | Some ((target, _) as id), Some (source, kind)
-      when visible (source, target, kind) && not (Passage.Row_map.mem id !seen) ->
-      seen := Passage.Row_map.add id () !seen;
-      Some ((source, target, kind), line.at)
-    | (Some _ | None), (Some _ | None) -> None
-  in
   let store =
     Dated_jsonl.open_store
       Dated_jsonl.Store.(at (Workspace.dated_store_root config) Root.Patchbay_passages)
   in
-  let passages, truncated, bad_passages =
-    recent ~range ~limit:max_deliveries store ~decode:Passage.of_yojson ~select
+  let read_passages = read_passages ~range ~in_window ~reads_keeper ~visible store in
+  let index, (edges, cut, bad_turns), passage_error =
+    read_turns ~config ~range ~in_window ~reads_keeper ~visible ~read_passages names
   in
+  let passages, truncated, bad_passages = read_passages (resolve index) in
   let degraded_sources =
     (if bad_turns then ["turn_records"] else [])
-    @ (if bad_passages then ["patchbay_passages"] else [])
+    @ (if passage_error || bad_passages then ["patchbay_passages"] else [])
   in
   answer query ~truncated:(cut || truncated) ~degraded_sources (List.fold_left add edges passages)
 

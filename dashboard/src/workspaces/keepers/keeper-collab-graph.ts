@@ -48,10 +48,23 @@ function graphCacheKey(): string | null {
   ])
 }
 
+const activeSlots = new Set<{ readonly key: string; readonly mode: 'live' | 'shared_snapshot' }>()
+
+function hasLiveSlot(key: string): boolean {
+  if (key !== graphCacheKey()) return false
+  for (const slot of activeSlots) {
+    if (slot.key === key && slot.mode === 'live') return true
+  }
+  return false
+}
+
 function read(key: string, reason: FetchReason) {
-  // A queued refresh may outlive its session before React cleans up the effect.
   if (key !== graphCacheKey()) return
-  void resourceCache.fetch(key, fetchKeeperFleetEdges, { topics, reason, ttlMs })
+  void resourceCache.fetch(key, fetchKeeperFleetEdges, {
+    topics, reason, ttlMs,
+    // Another live slot can still need the refresh after the queuing slot left.
+    shouldStartQueued: () => hasLiveSlot(key),
+  })
 }
 
 // One cache entry across all visible slots. Passive slots borrow its value and
@@ -63,26 +76,26 @@ function useFleetSnapshot(key: string, mode: SlotStreamMode) {
     const prior = previous.current
     previous.current = mode
     if (mode === 'paused_hidden' || mode === 'disconnected') return
-    if (mode === 'shared_snapshot') {
-      if (prior !== 'live' && prior !== 'shared_snapshot') read(key, 'mount')
-      return
+    const slot = { key, mode }
+    activeSlots.add(slot)
+    const resumed = mode === 'live' && prior !== null && prior !== 'live'
+    if (resumed) resourceCache.invalidateKey(key)
+    // A shared slot may precede a resuming live slot in the same commit.
+    // Let all invalidations finish before either starts reading.
+    if (mode === 'live' || prior !== 'live') {
+      queueMicrotask(() => {
+        if (activeSlots.has(slot)) read(key, resumed ? 'sse' : 'mount')
+      })
     }
+    if (mode === 'shared_snapshot') return () => { activeSlots.delete(slot) }
 
-    let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
-    if (prior !== null && prior !== 'live') {
-      resourceCache.invalidateKey(key)
-      // All slots invalidate before the first resumptive read starts.
-      queueMicrotask(() => { if (active) read(key, 'sse') })
-    } else {
-      read(key, 'mount')
-    }
     const schedule = () => {
       if (timer !== undefined) return
       // A continuous burst must still publish progress.
       timer = setTimeout(() => {
         timer = undefined
-        if (active) read(key, 'sse')
+        if (activeSlots.has(slot)) read(key, 'sse')
       }, refreshDelayMs)
     }
     const resync = () => {
@@ -96,7 +109,7 @@ function useFleetSnapshot(key: string, mode: SlotStreamMode) {
     const reconnect = subscribeObserverReconnect(resync)
     const gap = subscribeObserverResync(resync)
     return () => {
-      active = false
+      activeSlots.delete(slot)
       clearTimeout(timer)
       unsubscribe()
       reconnect()

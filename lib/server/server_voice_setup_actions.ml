@@ -134,10 +134,12 @@ let kind_serves_section kind (section : Voice_setup.section) =
   match kind, section with
   | Voice_config.Openai_compat, (Voice_setup.Tts | Voice_setup.Stt)
   | Voice_config.Elevenlabs_direct, (Voice_setup.Tts | Voice_setup.Stt)
+  | Voice_config.Google_tts, Voice_setup.Tts
   | Voice_config.Voice_mcp, Voice_setup.Tts
   | Voice_config.Macos_say, Voice_setup.Tts
   | Voice_config.Espeak_ng, Voice_setup.Tts
   | Voice_config.Whisper_cli, Voice_setup.Stt -> true
+  | Voice_config.Google_tts, Voice_setup.Stt
   | Voice_config.Voice_mcp, Voice_setup.Stt
   | Voice_config.Macos_say, Voice_setup.Stt
   | Voice_config.Espeak_ng, Voice_setup.Stt
@@ -161,7 +163,7 @@ let optional_address ~what fields key =
 
 let endpoint_allowed_fields =
   [ "id"; "kind"; "enabled"; "timeout_seconds"; "base_url"; "mcp_url";
-    "api_key_env"; "default_voice"; "model" ]
+    "api_key_env"; "quota_project"; "default_voice"; "model" ]
 
 let endpoint_of_json json =
   let what = "an endpoint" in
@@ -179,6 +181,7 @@ let endpoint_of_json json =
   let* base_url = optional_address ~what fields "base_url" in
   let* mcp_url = optional_address ~what fields "mcp_url" in
   let* api_key_env = optional_string ~what fields "api_key_env" in
+  let* quota_project = optional_string ~what fields "quota_project" in
   let* default_voice = optional_string ~what fields "default_voice" in
   let* model = optional_string ~what fields "model" in
   Ok
@@ -187,6 +190,7 @@ let endpoint_of_json json =
     ; base_url
     ; mcp_url
     ; api_key_env
+    ; quota_project
     (* Absent means enabled: an endpoint written without the field is one the
        operator means to use. Spelled as a match because absence is a case
        here, not a value to fill in. *)
@@ -220,6 +224,7 @@ let endpoint_json (endpoint : Voice_config.endpoint) =
         that guessed showed an address the endpoint is never called at. *)
      @ text "address" (Voice_runtime_overlay.endpoint_address endpoint)
      @ text "api_key_env" endpoint.Voice_config.api_key_env
+     @ text "quota_project" endpoint.Voice_config.quota_project
      @ text "default_voice" endpoint.Voice_config.default_voice
      @ [ "agent_voices",
          `Assoc (List.map (fun (agent, voice) -> agent, `String voice)
@@ -531,6 +536,7 @@ let catalogue_endpoint_of_json json =
     ; base_url = None
     ; mcp_url = None
     ; api_key_env
+    ; quota_project = None
     ; enabled = true
     ; timeout_seconds = None
     ; default_voice = None

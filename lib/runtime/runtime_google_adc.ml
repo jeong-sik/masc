@@ -104,6 +104,9 @@ let credential_source_with ?(cache = default_cache) ~run () =
     (fun () -> get_token_with ~cache ~run ())
 ;;
 
+let access_token () = get_token_with ~run ()
+let forget_access_token () = invalidate_cache default_cache
+
 let default_credential_source =
   credential_source_with ~cache:default_cache ~run ()
 ;;

@@ -4,9 +4,12 @@
     the removed provider-adapter boundary no longer needs to export TTS/STT/session
     helpers. *)
 
+open Result.Syntax
+
 type transport = Voice_config.endpoint_kind =
   | Openai_compat
   | Elevenlabs_direct
+  | Google_tts
   | Voice_mcp
   | Macos_say
   | Espeak_ng
@@ -15,6 +18,7 @@ type transport = Voice_config.endpoint_kind =
 type auth_mode =
   | No_auth
   | Api_key of string
+  | Google_login
 
 type adapter =
   { canonical_name : string
@@ -23,10 +27,15 @@ type adapter =
   ; aliases : string list
   }
 
+type clip_answer =
+  | Body_is_clip
+  | Google_audio_content
+
 type http_request =
   { url : string
   ; headers : (string * string) list
   ; body_json : Yojson.Safe.t
+  ; clip_answer : clip_answer
   }
 
 type voice_listing_request =
@@ -62,6 +71,14 @@ let elevenlabs_direct_adapter =
   ; transport = Elevenlabs_direct
   ; auth_mode = Api_key "ELEVENLABS_API_KEY"
   ; aliases = [ "elevenlabs-direct"; "elevenlabs"; "tts-elevenlabs" ]
+  }
+;;
+
+let google_tts_adapter =
+  { canonical_name = "google-tts"
+  ; transport = Google_tts
+  ; auth_mode = Google_login
+  ; aliases = [ "google-tts"; "google_tts"; "google" ]
   }
 ;;
 
@@ -114,6 +131,7 @@ let adapter_labels (adapter : adapter) =
 let adapter_for_endpoint_kind = function
   | Voice_config.Openai_compat -> openai_compat_adapter
   | Voice_config.Elevenlabs_direct -> elevenlabs_direct_adapter
+  | Voice_config.Google_tts -> google_tts_adapter
   | Voice_config.Voice_mcp -> voice_mcp_adapter
   | Voice_config.Macos_say -> macos_say_adapter
   | Voice_config.Espeak_ng -> espeak_ng_adapter
@@ -149,25 +167,24 @@ let select_endpoints ?provider (endpoints : Voice_config.endpoint list) =
   | _ -> endpoints
 ;;
 
-let auth_env_name ?endpoint_api_key_env (adapter : adapter) =
-  match endpoint_api_key_env with
-  | Some raw ->
-    let trimmed = String.trim raw in
-    if trimmed <> ""
-    then Some trimmed
-    else (
-      match adapter.auth_mode with
-      | Api_key env_name -> Some env_name
-      | No_auth -> None)
-  | None ->
-    (match adapter.auth_mode with
-     | Api_key env_name -> Some env_name
-     | No_auth -> None)
+let auth_mode ?(endpoint_api_key_env = "") (adapter : adapter) =
+  match String.trim endpoint_api_key_env with
+  | "" -> adapter.auth_mode
+  | env_name -> Api_key env_name
+;;
+
+let auth_env_name ?endpoint_api_key_env adapter =
+  match auth_mode ?endpoint_api_key_env adapter with
+  | Api_key env_name -> Some env_name
+  | No_auth | Google_login -> None
+;;
+
+let endpoint_auth_mode (endpoint : Voice_config.endpoint) =
+  auth_mode ?endpoint_api_key_env:endpoint.api_key_env (adapter_for_endpoint endpoint)
 ;;
 
 let endpoint_auth_env_name (endpoint : Voice_config.endpoint) =
-  let adapter = adapter_for_endpoint endpoint in
-  auth_env_name ?endpoint_api_key_env:endpoint.api_key_env adapter
+  auth_env_name ?endpoint_api_key_env:endpoint.api_key_env (adapter_for_endpoint endpoint)
 ;;
 
 (* How a transport speaks, if it does. A type rather than a predicate, the way
@@ -184,7 +201,7 @@ type speaker =
   | Does_not_speak
 
 let speaker_of_transport = function
-  | Openai_compat | Elevenlabs_direct -> Over_http
+  | Openai_compat | Elevenlabs_direct | Google_tts -> Over_http
   | Macos_say | Espeak_ng -> By_command
   | Voice_mcp -> By_mcp_tool
   | Whisper_cli -> Does_not_speak
@@ -227,6 +244,8 @@ let endpoint_base_url (endpoint : Voice_config.endpoint) =
   match adapter_for_endpoint endpoint with
   | { transport = Elevenlabs_direct; _ } ->
     Some (Option.value endpoint.base_url ~default:Voice_address.elevenlabs)
+  | { transport = Google_tts; _ } ->
+    Some (Option.value endpoint.base_url ~default:Voice_address.google_tts)
   | { transport = Openai_compat | Voice_mcp | Macos_say | Espeak_ng | Whisper_cli; _ } ->
     endpoint.base_url
 ;;
@@ -242,7 +261,8 @@ let endpoint_address (endpoint : Voice_config.endpoint) =
     (match session_mcp_url_of_endpoint endpoint with
      | Ok url -> Some url
      | Error _ -> None)
-  | Openai_compat | Elevenlabs_direct -> (endpoint_base_url endpoint :> string option)
+  | Openai_compat | Elevenlabs_direct | Google_tts ->
+    (endpoint_base_url endpoint :> string option)
   | Macos_say | Espeak_ng | Whisper_cli -> None
 ;;
 
@@ -284,6 +304,17 @@ let http_request_for_tts
       ~(tuning : Voice_config.voice_tuning)
   =
   let adapter = adapter_for_endpoint endpoint in
+  (* The loader refuses a section that leaves such an endpoint without a model,
+     so a missing one is said here rather than sent as a blank name. *)
+  let asked_model () =
+    Option.to_result
+      model
+      ~none:
+        (Printf.sprintf
+           "voice config endpoint %s is asked for a model by name and neither it nor \
+            [voice.tts] names one"
+           endpoint.id)
+  in
   match endpoint_base_url endpoint, adapter.transport with
   | None, _ ->
     Error (Printf.sprintf "voice config endpoint %s missing base_url" endpoint.id)
@@ -298,6 +329,7 @@ let http_request_for_tts
          "voice config endpoint %s runs a command and has no HTTP TTS request"
          endpoint.id)
   | Some base_url, Openai_compat ->
+    let* model = asked_model () in
     let headers =
       [ "Content-Type", "application/json"; "Accept", "audio/mpeg" ]
       @ if api_key = "" then [] else [ "Authorization", "Bearer " ^ api_key ]
@@ -317,8 +349,37 @@ let http_request_for_tts
         ; "response_format", `String "mp3"
         ]
     in
-    Ok { url = url_below base_url "/audio/speech"; headers; body_json }
+    Ok
+      { url = url_below base_url "/audio/speech"
+      ; headers
+      ; body_json
+      ; clip_answer = Body_is_clip
+      }
+  | Some base_url, Google_tts ->
+    (match Voice_google_tts.voice_of_string voice with
+     | None ->
+       Error
+         (Printf.sprintf
+            "voice config endpoint %s needs %s (got %S)"
+            endpoint.id
+            Voice_google_tts.expected_voice
+            voice)
+     | Some voice ->
+       let project_header =
+         match endpoint.quota_project with
+         | Some project -> [ "x-goog-user-project", project ]
+         | None -> []
+       in
+       Ok
+         { url = url_below base_url "/text:synthesize"
+         ; headers =
+             [ "Authorization", "Bearer " ^ api_key; "Content-Type", "application/json" ]
+             @ project_header
+         ; body_json = Voice_google_tts.request_body voice ~message
+         ; clip_answer = Google_audio_content
+         })
   | Some base_url, Elevenlabs_direct ->
+    let* model = asked_model () in
     let headers =
       [ "xi-api-key", api_key
       ; "Content-Type", "application/json"
@@ -344,6 +405,7 @@ let http_request_for_tts
          { url = url_below base_url ("/text-to-speech/" ^ voice_id)
          ; headers
          ; body_json
+         ; clip_answer = Body_is_clip
          })
 ;;
 
@@ -380,6 +442,12 @@ let voice_listing_request_for_endpoint (endpoint : Voice_config.endpoint) ~api_k
          "voice config endpoint %s speaks the OpenAI shape, which has no voice list \
           to ask for: type the voice name the server expects"
          endpoint.id)
+  | Google_tts ->
+    Error
+      (Printf.sprintf
+         "voice config endpoint %s lists no voices here: type %s"
+         endpoint.id
+         Voice_google_tts.expected_voice)
   | Voice_mcp ->
     Error
       (Printf.sprintf
@@ -427,7 +495,7 @@ let macos_say_data_format = "LEI16@22050"
 let tts_command_for_endpoint (endpoint : Voice_config.endpoint) ~voice ~message ~output_file =
   let adapter = adapter_for_endpoint endpoint in
   match adapter.transport with
-  | Openai_compat | Elevenlabs_direct | Voice_mcp ->
+  | Openai_compat | Elevenlabs_direct | Google_tts | Voice_mcp ->
     Error
       (Printf.sprintf
          "voice config endpoint %s is reached over %s, not by running a command"
@@ -497,7 +565,7 @@ let voice_listing_command_for_endpoint (endpoint : Voice_config.endpoint) =
     Error
       (Printf.sprintf "voice config endpoint %s transcribes and has no voices"
          endpoint.Voice_config.id)
-  | Openai_compat | Elevenlabs_direct | Voice_mcp ->
+  | Openai_compat | Elevenlabs_direct | Google_tts | Voice_mcp ->
     Error
       (Printf.sprintf
          "voice config endpoint %s is reached over %s, which is not asked by running a \
@@ -587,7 +655,7 @@ let whisper_cli_input = function
 let stt_command_for_endpoint (endpoint : Voice_config.endpoint) ~audio_file ~model =
   let adapter = adapter_for_endpoint endpoint in
   match adapter.transport with
-  | Openai_compat | Elevenlabs_direct | Voice_mcp ->
+  | Openai_compat | Elevenlabs_direct | Google_tts | Voice_mcp ->
     Error
       (Printf.sprintf
          "voice config endpoint %s is reached over %s, not by running a command"
@@ -644,8 +712,13 @@ let hint_use endpoint ~model hints =
   else (
     match (adapter_for_endpoint endpoint).transport with
     | Openai_compat when String.equal model openai_model_taking_hints -> Sent
-    | Openai_compat | Elevenlabs_direct | Voice_mcp | Macos_say | Espeak_ng | Whisper_cli ->
-      Not_taken)
+    | Openai_compat
+    | Elevenlabs_direct
+    | Google_tts
+    | Voice_mcp
+    | Macos_say
+    | Espeak_ng
+    | Whisper_cli -> Not_taken)
 ;;
 
 let stt_request_for_endpoint (endpoint : Voice_config.endpoint) ~api_key ~audio_file ~model ~hints =
@@ -663,6 +736,9 @@ let stt_request_for_endpoint (endpoint : Voice_config.endpoint) ~api_key ~audio_
       (Printf.sprintf
          "voice config endpoint %s runs a command and has no HTTP STT request"
          endpoint.id)
+  | Some _, Google_tts ->
+    Error
+      (Printf.sprintf "voice config endpoint %s speaks and does not transcribe" endpoint.id)
   | Some base_url, Openai_compat ->
     let headers = if api_key = "" then [] else [ "Authorization", "Bearer " ^ api_key ] in
     let hint_fields =

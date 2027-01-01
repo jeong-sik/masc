@@ -110,6 +110,7 @@ let transcriber_in dir =
     ; base_url = None
     ; mcp_url = None
     ; api_key_env = None
+    ; quota_project = None
     ; enabled = true
     ; timeout_seconds = None
     ; default_voice = None

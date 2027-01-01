@@ -33,6 +33,9 @@ let allocate_audio_file ~format =
   | Sys_error _ | Unix.Unix_error _ -> Error `Clip_unavailable
 ;;
 
+(* The HTTP status of a request whose key the service does not take. *)
+let unauthorized = 401
+
 let synthesize_http
       endpoint
       ~account_request
@@ -46,14 +49,21 @@ let synthesize_http
     Voice_endpoint_key.resolve ~account_request endpoint
     |> Result.map_error (fun message -> Voice_bridge_transport.Provider Request_failed, message)
   in
-  Voice_bridge_transport.speak_via_http_tts_to_file
-    endpoint
-    ~api_key
-    ~tuning
-    ~message
-    ~voice
-    ~model
-    ~output_file
+  let spoken =
+    Voice_bridge_transport.speak_via_http_tts_to_file
+      endpoint
+      ~api_key
+      ~tuning
+      ~message
+      ~voice
+      ~model
+      ~output_file
+  in
+  (match spoken with
+   | Error (Voice_bridge_transport.Provider (Http_rejected code), _) when code = unauthorized ->
+     Voice_endpoint_key.refused_by_service endpoint
+   | Ok _ | Error _ -> ());
+  spoken
 ;;
 
 let speak_via_http_tts_to_file endpoint ~account_request ~tuning ~message ~voice ~model ~output_file =
@@ -68,6 +78,7 @@ let clip_format_for_kind (kind : Voice_config.endpoint_kind) =
   | Voice_config.Macos_say | Voice_config.Espeak_ng -> Voice_bridge_core.Wav
   | Voice_config.Openai_compat
   | Voice_config.Elevenlabs_direct
+  | Voice_config.Google_tts
   | Voice_config.Voice_mcp
   | Voice_config.Whisper_cli -> Voice_bridge_core.Mp3
 ;;
@@ -380,10 +391,11 @@ let try_http_tts_for_browser_audio
       (* Resolve the model and voice at each endpoint. A voice ID names
          a voice in one provider's catalogue. *)
       match
-        Voice_config.model_at_endpoint ~default_model:tts.Voice_config.default_model endpoint
+        ( Voice_config.model_at_endpoint ~default_model:tts.Voice_config.default_model endpoint
+        , Voice_config.kind_needs_default_model endpoint.Voice_config.kind )
       with
-      | None -> try_endpoints failure rest
-      | Some model ->
+      | None, true -> try_endpoints failure rest
+      | ((Some _ | None) as model), (true | false) ->
       let* audio_file =
         allocate_audio_file ~format:(clip_format_for_kind endpoint.Voice_config.kind)
         |> Result.map_error (fun `Clip_unavailable -> Voice_render_error.Clip_unavailable)
@@ -543,23 +555,17 @@ let probe_tts ~account_request ~settings ?(agent_id = "probe") ~message () =
                            endpoint ~message ~voice ~output_file))
                   | Voice_runtime_overlay.Over_http ->
                     clip (fun ~voice ~output_file ->
-                      match
-                        Voice_config.model_at_endpoint
-                          ~default_model:tts.Voice_config.default_model endpoint
-                      with
-                      | None ->
-                        Error
-                          "this endpoint is asked for a model by name and neither it \
-                           nor [voice.tts] names one"
-                      | Some model ->
-                        speak_via_http_tts_to_file
-                          endpoint
-                          ~account_request
-                          ~tuning:(Voice_config.tuning_for_agent tts agent_id)
-                          ~message
-                          ~voice
-                          ~model
-                          ~output_file)
+                      speak_via_http_tts_to_file
+                        endpoint
+                        ~account_request
+                        ~tuning:(Voice_config.tuning_for_agent tts agent_id)
+                        ~message
+                        ~voice
+                        ~model:
+                          (Voice_config.model_at_endpoint
+                             ~default_model:tts.Voice_config.default_model
+                             endpoint)
+                        ~output_file)
                   (* Through agent_speak, the tool a turn calls. Skipping it
                      reported a configuration whose only speaker is an MCP
                      tool as nothing answering, and voice-verify exited 1 for
@@ -622,6 +628,7 @@ let attempt_tts_endpoint
      same. Which of the two ways is used is the endpoint's kind, not a guess. *)
   | Voice_runtime_overlay.Openai_compat
   | Voice_runtime_overlay.Elevenlabs_direct
+  | Voice_runtime_overlay.Google_tts
   | Voice_runtime_overlay.Macos_say
   | Voice_runtime_overlay.Espeak_ng ->
     let* audio_file = allocate_audio_file ~format:(clip_format_for_kind endpoint.Voice_config.kind) in
@@ -639,31 +646,20 @@ let attempt_tts_endpoint
              |> Result.map_error (fun detail -> `Proven_pre_effect detail)
            | Voice_runtime_overlay.Openai_compat
            | Voice_runtime_overlay.Elevenlabs_direct
+           | Voice_runtime_overlay.Google_tts
            | Voice_runtime_overlay.Voice_mcp
            | Voice_runtime_overlay.Whisper_cli ->
-             (* These are asked for a model by name, the endpoint's own or the
-                section's. The loader refuses a section that leaves one without,
-                so [None] here is said rather than sent as [model_id ""]. *)
-             (match model with
-              | None ->
-                Error
-                  (`Proven_pre_effect
-                     (Printf.sprintf
-                        "voice config endpoint %s is asked for a model by name and \
-                         neither it nor [voice.tts] names one"
-                        endpoint.Voice_config.id))
-              | Some model ->
-                synthesize_http
-                  endpoint
-                  ~account_request
-                  ~message
-                  ~voice
-                  ~model
-                  ~tuning:(Voice_config.tuning_for_agent tts agent_id)
-                  ~output_file:audio_file
-                |> Result.map_error (function
-                  | Voice_bridge_transport.Clip_unavailable, _ -> `Clip_unavailable
-                  | (Request_not_sent | Provider _), detail -> `Proven_pre_effect detail))
+             synthesize_http
+               endpoint
+               ~account_request
+               ~message
+               ~voice
+               ~model
+               ~tuning:(Voice_config.tuning_for_agent tts agent_id)
+               ~output_file:audio_file
+             |> Result.map_error (function
+               | Voice_bridge_transport.Clip_unavailable, _ -> `Clip_unavailable
+               | (Request_not_sent | Provider _), detail -> `Proven_pre_effect detail)
          in
          (* The player records dedup before it starts. Do not retry a
             cancelled playback or remove a clip handed to macOS open. *)

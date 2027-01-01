@@ -19,6 +19,7 @@
 type endpoint_kind =
   | Openai_compat
   | Elevenlabs_direct
+  | Google_tts
   | Voice_mcp
   | Macos_say
   | Espeak_ng
@@ -34,9 +35,13 @@ val endpoint_kind_of_name : string -> endpoint_kind option
 
 val string_of_endpoint_kind : endpoint_kind -> string
 (** [string_of_endpoint_kind k] returns the canonical lowercase
-    label: ["openai_compat"] / ["elevenlabs_direct"] /
+    label: ["openai_compat"] / ["elevenlabs_direct"] / ["google_tts"] /
     ["voice_mcp"] / ["macos_say"] / ["espeak_ng"] / ["whisper_cli"].
     Used by config matchers and provider routing. *)
+
+val kind_needs_default_model : endpoint_kind -> bool
+(** Whether an endpoint of this kind is asked for a model, its own or the
+    section's. *)
 
 (** {1 Endpoint record} *)
 
@@ -46,6 +51,7 @@ type endpoint = {
   base_url : Voice_address.t option;
   mcp_url : Voice_address.t option;
   api_key_env : string option;
+  quota_project : string option;
   enabled : bool;
   timeout_seconds : float option;
   default_voice : string option;
@@ -57,7 +63,14 @@ type endpoint = {
     environment variable holding the credential (not the
     credential itself).  [base_url] / [mcp_url]
     are populated based on [kind]; an [Elevenlabs_direct] endpoint that is
-    loaded without a [base_url] gets {!Voice_address.elevenlabs}.
+    loaded without a [base_url] gets {!Voice_address.elevenlabs}, and a
+    [Google_tts] one gets {!Voice_address.google_tts}.
+
+    [quota_project] is the Google Cloud project a [Google_tts] endpoint's
+    requests are counted and billed to. Google asks for it when the login is a
+    person's; a service account brings its own project. No other kind takes it,
+    and [Google_tts] takes neither [api_key_env] nor [model]: it sends the
+    Google login of this computer, and the voice name carries the model.
 
     [default_voice] is the voice name this endpoint answers to. A voice id is
     provider-specific vocabulary -- an ElevenLabs [voice_id] is 20-64

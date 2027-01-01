@@ -49,6 +49,7 @@ let endpoint ~kind ~base_url : Voice_config.endpoint =
   ; base_url = Option.bind base_url Voice_address.of_string
   ; mcp_url = None
   ; api_key_env = None
+  ; quota_project = None
   ; enabled = true
   ; timeout_seconds = None
   ; default_voice = None

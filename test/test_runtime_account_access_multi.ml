@@ -1231,6 +1231,7 @@ context_review = [{ endpoint = "http://127.0.0.1:%d/review", model = "review", a
             ; base_url = Voice_address.of_string (Printf.sprintf "http://127.0.0.1:%d" port)
             ; mcp_url = None
             ; api_key_env = Some "MASC_TEST_D4D_VOICE_KEY"
+            ; quota_project = None
             ; enabled = true
             ; timeout_seconds = Some 1.
             ; default_voice = Some "voice"
@@ -1249,7 +1250,7 @@ context_review = [{ endpoint = "http://127.0.0.1:%d/review", model = "review", a
                   ~tuning:{ Voice_config.stability = 0.5; similarity_boost = 0.75; style = 0. }
                   ~message:"hello"
                   ~voice:"voice"
-                  ~model:"model"
+                  ~model:(Some "model")
                   ~output_file:(Filename.concat root "voice.mp3")
               , Masc.Voice_endpoint_key.resolve
                   ~account_request:(Access.keeper_tool_request ~keeper_name:alice.keeper)
@@ -1265,6 +1266,15 @@ context_review = [{ endpoint = "http://127.0.0.1:%d/review", model = "review", a
           (match spoken with
            | Error message -> Alcotest.(check string) "speech is refused" voice_refusal message
            | Ok (_ : int) -> Alcotest.fail "speech was synthesized");
+          (* The Google login is an account of the host too. *)
+          (match
+             Masc.Voice_endpoint_key.resolve
+               ~account_request:person_turn
+               { voice_endpoint with Voice_config.kind = Google_tts; api_key_env = None }
+           with
+           | Error message ->
+             Alcotest.(check string) "the Google login is refused" voice_refusal message
+           | Ok (_ : string) -> Alcotest.fail "a person's Keeper was given the Google login");
           (* A tool of a person's Keeper asks as its turn and is refused before
              the key is read. *)
           (match person_tool_key with

@@ -79,6 +79,7 @@ let elevenlabs_tts_endpoint : Voice_config.endpoint =
   ; base_url = Some Voice_address.elevenlabs
   ; mcp_url = None
   ; api_key_env = Some "ELEVENLABS_API_KEY"
+  ; quota_project = None
   ; enabled = true
   ; timeout_seconds = Some 30.0
   ; default_voice = None
@@ -101,7 +102,7 @@ let test_tts_request_elevenlabs_accepts_voice_id () =
       ~api_key:"test-key-123"
       ~message:"hello"
       ~voice:test_elevenlabs_voice_id
-      ~model:"eleven_multilingual_v2"
+      ~model:(Some "eleven_multilingual_v2")
       ~tuning:default_voice_tuning
   with
   | Ok req ->
@@ -120,7 +121,7 @@ let test_tts_request_elevenlabs_rejects_blank_voice () =
       ~api_key:"test-key-123"
       ~message:"hello"
       ~voice:""
-      ~model:"eleven_multilingual_v2"
+      ~model:(Some "eleven_multilingual_v2")
       ~tuning:default_voice_tuning
   with
   | Ok _ -> fail "expected Error for blank ElevenLabs voice"
@@ -139,7 +140,7 @@ let test_tts_request_elevenlabs_rejects_unknown_name () =
       ~api_key:"test-key-123"
       ~message:"hello"
       ~voice:"Charlotte"
-      ~model:"eleven_multilingual_v2"
+      ~model:(Some "eleven_multilingual_v2")
       ~tuning:default_voice_tuning
   with
   | Ok _ -> fail "expected Error for unknown ElevenLabs voice name"
@@ -159,6 +160,7 @@ let test_stt_request_elevenlabs_direct () =
     ; base_url = Some Voice_address.elevenlabs
     ; mcp_url = None
     ; api_key_env = Some "ELEVENLABS_API_KEY"
+    ; quota_project = None
     ; enabled = true
     ; timeout_seconds = Some 30.0
     ; default_voice = None
@@ -201,6 +203,7 @@ let test_stt_request_openai_compat () =
     ; base_url = Voice_address.of_string "https://api.openai.com/v1"
     ; mcp_url = None
     ; api_key_env = Some "OPENAI_API_KEY"
+    ; quota_project = None
     ; enabled = true
     ; timeout_seconds = Some 30.0
     ; default_voice = None
@@ -239,6 +242,7 @@ let test_stt_request_mcp_rejected () =
     ; base_url = None
     ; mcp_url = Voice_address.of_string "http://localhost:8936"
     ; api_key_env = None
+    ; quota_project = None
     ; enabled = true
     ; timeout_seconds = Some 5.0
     ; default_voice = None

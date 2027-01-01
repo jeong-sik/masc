@@ -389,8 +389,8 @@ let clip_render_failure ~(meta : keeper_meta) (error : Voice_render_error.t) =
        such as macos_say speaks on this host and leaves no clip to send. *)
     failure
       Tool_result.Dependency_unavailable
-      "no HTTP speech endpoint (openai_compat or elevenlabs_direct) is \
-       configured, so there is no clip to make. Send the message as text, or \
+      "no HTTP speech endpoint (openai_compat, elevenlabs_direct or google_tts) \
+       is configured, so there is no clip to make. Send the message as text, or \
        use keeper_voice_speak if the operator is at this host."
   | Voice_render_error.Invalid_configuration ->
     failure Tool_result.Runtime_failure "the voice config does not load"

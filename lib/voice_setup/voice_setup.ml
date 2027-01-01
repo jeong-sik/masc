@@ -79,6 +79,7 @@ let endpoint_fields (endpoint : Voice_config.endpoint) =
       ; base_url
       ; mcp_url
       ; api_key_env
+      ; quota_project
       ; enabled
       ; timeout_seconds
       ; default_voice
@@ -95,6 +96,7 @@ let endpoint_fields (endpoint : Voice_config.endpoint) =
   ; string_field "base_url" (base_url :> string option)
   ; string_field "mcp_url" (mcp_url :> string option)
   ; string_field "api_key_env" api_key_env
+  ; string_field "quota_project" quota_project
   ; "enabled", Some (Toml_line_editor.Bool enabled)
   ; ( "timeout_seconds"
     , Option.map (fun seconds -> Toml_line_editor.Float seconds) timeout_seconds )

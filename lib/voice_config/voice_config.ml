@@ -1,6 +1,7 @@
 type endpoint_kind =
   | Openai_compat
   | Elevenlabs_direct
+  | Google_tts
   | Voice_mcp
   | Macos_say
   | Espeak_ng
@@ -12,6 +13,7 @@ type endpoint = {
   base_url : Voice_address.t option;
   mcp_url : Voice_address.t option;
   api_key_env : string option;
+  quota_project : string option;
   enabled : bool;
   timeout_seconds : float option;
   default_voice : string option;
@@ -134,6 +136,7 @@ let reject_unknown_fields ~ctx ~allowed = function
 let endpoint_kind_of_string = function
   | "openai_compat" -> Ok Openai_compat
   | "elevenlabs_direct" -> Ok Elevenlabs_direct
+  | "google_tts" -> Ok Google_tts
   | "voice_mcp" -> Ok Voice_mcp
   | "macos_say" -> Ok Macos_say
   | "espeak_ng" -> Ok Espeak_ng
@@ -141,20 +144,21 @@ let endpoint_kind_of_string = function
   | value ->
       Error
         (Printf.sprintf
-           "endpoint.kind must be one of openai_compat|elevenlabs_direct|voice_mcp|macos_say|espeak_ng|whisper_cli (got %s)"
+           "endpoint.kind must be one of openai_compat|elevenlabs_direct|google_tts|voice_mcp|macos_say|espeak_ng|whisper_cli (got %s)"
            value)
 
 (* Whether an endpoint of this kind is ever asked for the section's model by
-   name. The three that reach an address are, and so is whisper-cli, for which
-   the model is the file it loads. say takes no model at all: it is asked for a
-   voice, which is a different setting.
+   name. OpenAI-compatible, ElevenLabs and voice_mcp are, and so is whisper-cli,
+   for which the model is the file it loads. say takes no model at all: it is
+   asked for a voice, which is a different setting. Google is asked for a voice
+   too, and its name says which model speaks.
 
    Exhaustive on purpose. A new kind has to answer this, because the section's
    requirement is computed from it and a wrong default would either demand a
    setting that means nothing or let one be skipped that does. *)
 let kind_needs_default_model = function
   | Openai_compat | Elevenlabs_direct | Voice_mcp | Whisper_cli -> true
-  | Macos_say | Espeak_ng -> false
+  | Google_tts | Macos_say | Espeak_ng -> false
 
 let endpoint_kind_of_name name =
   match endpoint_kind_of_string name with
@@ -164,6 +168,7 @@ let endpoint_kind_of_name name =
 let string_of_endpoint_kind = function
   | Openai_compat -> "openai_compat"
   | Elevenlabs_direct -> "elevenlabs_direct"
+  | Google_tts -> "google_tts"
   | Voice_mcp -> "voice_mcp"
   | Macos_say -> "macos_say"
   | Espeak_ng -> "espeak_ng"
@@ -199,6 +204,24 @@ let optional_address ~ctx ~field json =
      | Some address -> Ok (Some address)
      | None -> Error (Printf.sprintf "%s.%s must be %s" ctx field Voice_address.expected))
 
+(* A Google Cloud project travels in a request header, so a value that could not
+   be one is refused here. Project ids are lower-case letters, digits and
+   hyphens, with the domain before a colon for a project of a domain. *)
+let optional_project ~ctx json =
+  let field = "quota_project" in
+  match Json_util.assoc_member_opt field json with
+  | None -> Ok None
+  | Some value ->
+    (match trim_nonempty_json value with
+     | Some project
+       when String.for_all
+              (function
+                | 'a' .. 'z' | '0' .. '9' | '-' | '.' | ':' -> true
+                | _ -> false)
+              project -> Ok (Some project)
+     | Some _ | None ->
+       Error (Printf.sprintf "%s.%s must be a Google Cloud project id" ctx field))
+
 let parse_endpoint ~ctx json =
   let open Result in
   let* () =
@@ -209,6 +232,7 @@ let parse_endpoint ~ctx json =
         ; "base_url"
         ; "mcp_url"
         ; "api_key_env"
+        ; "quota_project"
         ; "enabled"
         ; "timeout_seconds"
         ; "default_voice"
@@ -269,7 +293,8 @@ let parse_endpoint ~ctx json =
   let base_url =
     match kind, base_url with
     | Elevenlabs_direct, None -> Some Voice_address.elevenlabs
-    | (Elevenlabs_direct, Some _)
+    | Google_tts, None -> Some Voice_address.google_tts
+    | ((Elevenlabs_direct | Google_tts), Some _)
     | ((Openai_compat | (Voice_mcp | (Macos_say | (Espeak_ng | Whisper_cli)))), _) -> base_url
   in
   let* () =
@@ -277,7 +302,7 @@ let parse_endpoint ~ctx json =
     | Openai_compat ->
         if Option.is_some base_url then Ok ()
         else Error (Printf.sprintf "%s.base_url is required for openai_compat" ctx)
-    | Elevenlabs_direct -> Ok ()
+    | Elevenlabs_direct | Google_tts -> Ok ()
     | Voice_mcp -> Ok ()
     (* A command kind needs no address, and an address on one would be read by
        nothing. Refused rather than ignored: a field that is silently dropped
@@ -289,6 +314,26 @@ let parse_endpoint ~ctx json =
             (Printf.sprintf "%s.base_url means nothing for %s, which runs a command"
                ctx (string_of_endpoint_kind kind))
   in
+  let* quota_project = optional_project ~ctx json in
+  (* A field the kind reads from nowhere is refused, as an address on a command
+     is. *)
+  let* () =
+    let unread =
+      match kind with
+      | Google_tts ->
+        [ "api_key_env", Option.is_some api_key_env, "which sends the Google login of this computer"
+        ; "model", Option.is_some model, "whose voice name carries the model"
+        ]
+      | Openai_compat | Elevenlabs_direct | Voice_mcp | Macos_say | Espeak_ng | Whisper_cli ->
+        [ "quota_project", Option.is_some quota_project, "which bills no Google Cloud project" ]
+    in
+    match List.find_opt (fun (_, written, _) -> written) unread with
+    | None -> Ok ()
+    | Some (field, _, why) ->
+      Error
+        (Printf.sprintf "%s.%s means nothing for %s, %s" ctx field
+           (string_of_endpoint_kind kind) why)
+  in
   Ok
     {
       id;
@@ -296,6 +341,7 @@ let parse_endpoint ~ctx json =
       base_url;
       mcp_url;
       api_key_env;
+      quota_project;
       enabled;
       timeout_seconds;
       default_voice;
@@ -363,12 +409,12 @@ let parse_section_model ~ctx json (endpoints : endpoint list) =
   let reads_model_name (endpoint : endpoint) =
     match endpoint.kind with
     | Openai_compat | Elevenlabs_direct -> true
-    | Voice_mcp | Macos_say | Espeak_ng | Whisper_cli -> false
+    | Google_tts | Voice_mcp | Macos_say | Espeak_ng | Whisper_cli -> false
   in
   let reads_model_file (endpoint : endpoint) =
     match endpoint.kind with
     | Whisper_cli -> true
-    | Openai_compat | Elevenlabs_direct | Voice_mcp | Macos_say | Espeak_ng -> false
+    | Openai_compat | Elevenlabs_direct | Google_tts | Voice_mcp | Macos_say | Espeak_ng -> false
   in
   let mixed = List.exists reads_model_name unbound && List.exists reads_model_file unbound in
   let rec validate = function

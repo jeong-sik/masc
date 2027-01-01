@@ -5,6 +5,13 @@ interface QueueEntry {
   readonly sequence: string
 }
 
+/** The server prints nonnegative signed int64s. Do not coerce through
+ * Number or let BigInt accept other representations such as hex. */
+export function isQueueSequence(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:0|[1-9][0-9]{0,18})$/.test(value)
+    && BigInt(value) <= 9223372036854775807n
+}
+
 export function queuedChatOperationsPath(keeper: string, afterSequence?: string): string {
   const query = new URLSearchParams({ state: 'queued' })
   if (afterSequence !== undefined) query.set('after_sequence', afterSequence)
@@ -24,9 +31,13 @@ export function decodeQueuedChatOperationPage<T extends QueueEntry>(
   ) {
     throw new Error('Keeper chat operation list has an invalid contract')
   }
+  if (afterSequence !== undefined && !isQueueSequence(afterSequence)) {
+    throw new Error('Invalid Keeper chat operation page cursor')
+  }
   let cursor = afterSequence
   return value.operations.map((row) => {
     const operation = decodeOperation(row)
+    if (!isQueueSequence(operation.sequence)) throw new Error('Invalid Keeper chat operation sequence')
     if (cursor !== undefined && BigInt(operation.sequence) <= BigInt(cursor)) {
       throw new Error('Keeper chat operation page sequence did not advance')
     }

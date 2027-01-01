@@ -271,6 +271,10 @@ describe('the queue of a Keeper chat', () => {
     { button: '맨 앞으로', patch: {}, acknowledged: true },
     { button: '뒤로', patch: { mutation: 'cancel' }, acknowledged: false },
     { button: '뒤로', patch: { state: 'Running' }, acknowledged: false },
+    { button: '뒤로', patch: { sequence: '1' }, acknowledged: false },
+    { button: '뒤로', patch: { sequence: '2' }, acknowledged: false },
+    { button: '뒤로', patch: { sequence: '03' }, acknowledged: false },
+    { button: '뒤로', patch: { sequence: '9223372036854775808' }, acknowledged: false },
     { button: '뒤로', patch: {}, acknowledged: true },
   ])('checks $button against the submitted operation and rereads without replaying %j', async ({ button, patch, acknowledged }) => {
     const keeper = makeRosterKeeper()

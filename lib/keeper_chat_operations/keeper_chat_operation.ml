@@ -1,6 +1,12 @@
 module Operation_id = Keeper_operation_id
 module Laws = Keeper_chat_operation_reducer_laws
 
+let sequence_of_string raw =
+  match Int64.of_string_opt raw with
+  | Some n when Int64.compare n 0L >= 0 && String.equal (Int64.to_string n) raw -> Some n
+  | Some _ | None -> None
+;;
+
 type failure_kind =
   | Interrupted_by_restart
   | Turn_cancelled

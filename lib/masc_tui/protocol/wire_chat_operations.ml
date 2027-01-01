@@ -39,9 +39,9 @@ let decode_chat_operation json =
   let* id = Keeper_chat_operation.Operation_id.of_string raw_id in
   let* raw = required_string_field json "sequence" in
   let* sequence =
-    match Int64.of_string_opt raw with
-    | Some seq when seq >= 0L -> Ok seq
-    | Some _ | None -> Error "invalid chat operation sequence"
+    match Keeper_chat_operation.sequence_of_string raw with
+    | Some seq -> Ok seq
+    | None -> Error "invalid chat operation sequence"
   in
   let* state = operation_state json in
   let* input = optional_object_field json "input" in

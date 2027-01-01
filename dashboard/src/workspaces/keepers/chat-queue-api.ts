@@ -6,6 +6,7 @@ import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from
 import { type ApiError, apiGet, apiMutate } from '../../core/transport'
 import {
   decodeQueuedChatOperationPage,
+  isQueueSequence,
   queuedChatOperationsPath,
   readQueuedChatOperations,
 } from '../../lib/keeper-chat-queue'
@@ -30,11 +31,11 @@ function decodeQueuedChatOperation(raw: unknown): QueuedChatOperation {
     throw new Error('Expected a queued Keeper chat operation')
   }
   const operationId = asNonEmptyString(raw.operation_id)
-  const sequence = asNonEmptyString(raw.sequence)
+  const sequence = raw.sequence
   const createdAt = asFiniteNumber(raw.created_at)
   const input = raw.input
   if (
-    !operationId || sequence === null || !/^\d+$/.test(sequence)
+    !operationId || typeof sequence !== 'string'
     || createdAt === null || createdAt < 0
     || !isRecord(input) || typeof input.message !== 'string'
   ) {
@@ -74,7 +75,7 @@ export function fetchQueuedChatOperations(
 
 export type QueueReceipt =
   | { readonly kind: 'cancelled' }
-  | { readonly kind: 'moved' }
+  | { readonly kind: 'moved'; readonly sequence: string }
   | { readonly kind: 'prioritized'; readonly signalled: boolean }
   | { readonly kind: 'interrupt_failed'; readonly incidentId: string }
 
@@ -101,8 +102,8 @@ function mutateQueued(keeper: string, operationId: string, action: 'cancel' | 'm
             return { kind: 'cancelled' }
           }
           if (action === 'move_to_end' && value.state === 'Queued'
-            && typeof value.sequence === 'string' && /^\d+$/.test(value.sequence) && !('completed_at' in value)) {
-            return { kind: 'moved' }
+            && isQueueSequence(value.sequence) && !('completed_at' in value)) {
+            return { kind: 'moved', sequence: value.sequence }
           }
         }
         throw new Error('대기열 요청과 처리 기록이 일치하지 않습니다.')

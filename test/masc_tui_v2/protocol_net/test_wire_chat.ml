@@ -9,6 +9,17 @@ let test_chat_queue_pages () =
     (List.map (fun (op : Wire_chat_operations.chat_operation) -> Keeper_chat_operation.Operation_id.to_string op.id) rows);
   Alcotest.(check bool) "a repeated cursor cannot advance a read" true
     (Result.is_error (Wire_chat_operations.decode_chat_queue ~after:(Some 101L) page));
+  let queued raw =
+    Wire_chat_operations.decode_chat_operation
+      (`Assoc [ "operation_id", `String "op-x"; "sequence", `String raw; "state", `String "Queued" ])
+  in
+  List.iter (fun n ->
+    let row = expect_ok "full-width decimal sequence" (queued (Int64.to_string n)) in
+    Alcotest.(check int64) "exact queue order" n row.sequence)
+    [ 0L; 9_007_199_254_740_993L; Int64.max_int ];
+  List.iter (fun raw ->
+    Alcotest.(check bool) "invalid queue cursor" true (Result.is_error (queued raw)))
+    [ "00"; "+1"; "-0"; "0x10"; "1_0"; " 7"; "9223372036854775808" ];
   Alcotest.(check bool) "incomplete provenance is rejected" true
     (Result.is_error (Wire_chat_history.decode_chat_history (parse_json
       {|[{"id":"row","role":"user","content":"hi","ts":42,"delivery_key":{"kind":"operation","operation_id":"op-x"}}]|})))

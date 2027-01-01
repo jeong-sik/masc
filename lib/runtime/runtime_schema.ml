@@ -636,8 +636,9 @@ type order =
     (** The most this order takes up, in place of the cap of all orders. *)
   ; takes_spare : bool
     (** Whether a turn that nobody here answers goes on in
-        [\[runtime\].spare]. An order that says [spare = false] keeps what its
-        Keepers read to the accounts it names. *)
+        [\[runtime\].spare]. An order that says [spare = false] keeps the turns
+        of its Keepers to the accounts it names. Internal jobs and the reader
+        of an image the model cannot read do not go by this. *)
   }
 [@@deriving show, eq]
 

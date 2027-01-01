@@ -61,7 +61,7 @@ export function OrderMenu({ order, asking, onRename, onRemove }: {
     ...(order.takesSpare && (isSpare || typeof shown.spareOrder !== 'string') ? [] : [{
       id: 'takes-spare',
       ...(order.takesSpare
-        ? { label: say('예비 순서로 넘어가지 않기', 'Stay off the spare order'), description: say('모델이 모두 막히면 다른 순서를 쓰지 않고 기다립니다', 'When no model can answer, its Keepers wait') }
+        ? { label: say('예비 순서로 넘어가지 않기', 'Stay off the spare order'), description: say('모델이 모두 막히면 다른 순서를 쓰지 않고, 기다리거나 턴이 실패합니다', 'When no model can answer, its Keepers wait or the turn fails') }
         : { label: say('예비 순서로 넘어가기', 'Go on to the spare order') }),
       ...saves(setTakesSpare(name, !order.takesSpare)),
     }]),

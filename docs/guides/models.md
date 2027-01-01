@@ -140,8 +140,8 @@ called every step of its own order, its turn goes on with the steps of the spare
 that its own order does not have. A step that takes less text than the narrowest
 step of its own order is left out.
 
-An order can stay off the spare one. Use this when its Keepers read something that
-only the accounts of that order may see:
+An order can stay off the spare one. Use this when the turns of its Keepers may run
+only on the accounts of that order:
 
 ```toml
 [runtime.orders.household]
@@ -151,9 +151,22 @@ steps = [
 ]
 ```
 
-When none of its accounts answers, its Keepers wait or the turn fails, and nobody
-else is called. On the Models screen this is **Stay off the spare order** in the menu
-of the order.
+When none of its accounts answers, its Keepers wait or the turn fails. On the Models
+screen this is **Stay off the spare order** in the menu of the order.
+
+This holds for the turns of the Keepers and for nothing else. Some work on what a
+Keeper reads and writes does not go by its order, also when every account of the
+order answers:
+
+- `librarian_exact` and `librarian_memory` read the conversation of a Keeper, and
+  `hitl_auto_judge` reads what it gives to a tool. A job without `steps` follows the
+  default order.
+- An image that the model of the Keeper cannot read goes to another model that can,
+  on any account of the server.
+
+To keep these on the same accounts, give the jobs `steps` and name `vision_reader`
+([MASC's own jobs, and images](#mascs-own-jobs-and-images)). Both settings are for
+all Keepers of the server.
 
 ### People with an account of their own
 

@@ -79,7 +79,7 @@ import { StudyInvite } from './study-invite'
 import { PaletteModels, readPaletteAction } from './theme-studio'
 import { canComposePalette, isLivePaletteStudio, isPrivatePaletteSource, THEME_STUDIO_PACKAGE } from './theme-studio-contract'
 import { AddonSchedulesCard } from './addon-schedules-card'
-import { attachedInstanceId } from './addon-detach'
+import { attachedWorker, detachedWorker, observeQueued, restartQueued } from './addon-worker-receipt'
 import {
   buildInitialDeclarationToml,
   DEFAULT_RUN_ID,
@@ -943,29 +943,30 @@ export function AddonsTab(props: WorkspaceViewProps) {
     attachingRef.current = token
     setAttaching(target)
     try {
-      const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/attach', {
+      const runId = attachRunId.trim() || DEFAULT_RUN_ID
+      const res = await apiMutate('POST', '/api/v1/lane-addons/attach', {
         manifest_path: manifestPath,
         expected_execution_revision: target.execution_revision,
-        run_id: attachRunId.trim() || DEFAULT_RUN_ID,
+        run_id: runId,
         binding: parsed.binding,
-      })
+      }, { decode: attachedWorker(target, runId, parsed.binding) })
       if (!mountedRef.current || !isEpochCurrent(epoch) || attachingRef.current !== token || !hasAdminAddonAccess()) return
       const current = context === launchContext.current && controller === previewAbortRef.current && !controller?.signal.aborted
-      const rejected = !res.ok && ['unauthorized', 'forbidden', 'csrf_rejected', 'validation', 'not_found', 'conflict_cas'].includes(res.error.kind)
-      const newInstanceId = res.ok ? attachedInstanceId(res.value) : null
+      // This route also returns 400 for runtime failures after work began.
+      const rejected = !res.ok && ['unauthorized', 'forbidden', 'csrf_rejected', 'not_found', 'conflict_cas'].includes(res.error.kind)
       // A new Attach allocates a new instance. Never reuse the approval after
       // losing a reply, even when the user has since opened another preview.
       if (!rejected && verifiedPreview.current === target) {
         verifiedPreview.current = null
         setPreview(null)
       }
-      if (newInstanceId === null) {
+      if (!res.ok) {
         const message = rejected
           ? `${target.package.title} 실행 거절 · ${res.error.message}`
-          : `${target.package.title} 실행 결과를 확인하지 못했습니다. 다시 실행하기 전에 워커 목록을 확인하세요.`
+          : `${target.package.title} 실행 결과를 확인하지 못했습니다. 다시 실행하기 전에 워커 목록을 확인하세요. ${res.error.message}`
         if (current) setBanner({ kind: 'err', text: message })
         else pushShellToast(message, 'error')
-        if (!rejected) void loadAddons('manual')
+        if (!rejected) await loadAddons('manual', null)
         return
       }
       if (current) {
@@ -973,7 +974,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         setSelectedModuleId(null)
         setSelectedId(null)
         setCreatedSelectSourcePath(null)
-        setAttachedSelectId(newInstanceId)
+        setAttachedSelectId(res.value)
       }
       pushShellToast(`${target.package.title} 실행을 요청했습니다.`, 'success')
       void loadAddons('manual')
@@ -989,28 +990,25 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const undeclaredWorker = selectedAttached && selectedInstance !== null && configurationOf(selectedInstance) === null
 
   const handleDetach = async (instanceId: string) => {
-    if (!hasAdminAddonAccess() || !currentWorker(instanceId) || detachSendingRef.current.has(instanceId)) return
+    if (!hasAdminAddonAccess() || !selectedInstance || !undeclaredWorker || !currentWorker(instanceId)
+      || detachSendingRef.current.has(instanceId)) return
     const token = Symbol('detach')
     detachSendingRef.current.set(instanceId, token)
     setDetachSending((prev) => new Set(prev).add(instanceId))
     const startEpoch = currentSessionEpoch()
     try {
-      const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/detach', { instance_id: instanceId })
+      const res = await apiMutate('POST', '/api/v1/lane-addons/detach', { instance_id: instanceId },
+        { decode: detachedWorker(selectedInstance) })
       if (!mountedRef.current || !isEpochCurrent(startEpoch) || detachSendingRef.current.get(instanceId) !== token || !hasAdminAddonAccess()) return
       if (!res.ok) {
-        setBanner({ kind: 'err', text: `실행을 종료하지 못했습니다. ${res.error.message}` })
-        return
-      }
-      const declaration = isRecord(res.value) ? res.value.declaration : null
-      if (isRecord(declaration) && declaration.outcome === 'kept' && declaration.reason === 'changed_during_cleanup') {
-        setBanner({ kind: 'err', text: '실행을 종료했습니다. 정리 중 등록 파일이 바뀌어 파일은 유지했습니다. 현재 설정을 확인하세요.' })
-      } else if (isRecord(declaration) && declaration.outcome === 'kept' && declaration.reason === 'recheck_failed') {
-        setBanner({ kind: 'err', text: '실행을 종료했습니다. 등록 파일을 다시 확인할 수 없어 삭제하지 않았습니다.' })
+        setBanner({ kind: 'err', text: `${instanceId} 종료 결과를 확인하지 못했습니다. ${res.error.message}` })
+      } else if (res.value !== null) {
+        setBanner({ kind: 'err', text: `${instanceId} · ${res.value}` })
       } else {
         setBanner(null)
-        pushShellToast(`${instanceId} 연결 해제 요청 완료.`, 'success')
+        pushShellToast(`${instanceId} 연결을 해제했습니다.`, 'success')
       }
-      void loadAddons('manual')
+      await loadAddons('manual', res.ok ? 'manual' : null)
     } finally {
       if (isEpochCurrent(startEpoch) && detachSendingRef.current.get(instanceId) === token) {
         detachSendingRef.current.delete(instanceId)
@@ -1027,23 +1025,25 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleRestart = async (instanceId: string) => {
-    if (!hasAdminAddonAccess() || !currentWorker(instanceId) || restartSendingRef.current !== null) return
+    if (!hasAdminAddonAccess() || !selectedInstance || !currentWorker(instanceId) || !canRestart(selectedInstance)
+      || restartConfirm?.incarnation !== selectedInstance.incarnation || restartRequest !== null || restartSendingRef.current !== null) return
     const token = Symbol('restart')
     restartSendingRef.current = token
     setRestartSending(instanceId)
     const startEpoch = currentSessionEpoch()
     try {
-      const res = await apiMutate<unknown>('POST', RESTART_PATH, { instance_id: instanceId })
+      const res = await apiMutate('POST', RESTART_PATH, { instance_id: instanceId },
+        { decode: restartQueued(selectedInstance) })
       if (!mountedRef.current || !isEpochCurrent(startEpoch) || restartSendingRef.current !== token || !hasAdminAddonAccess()) return
+      // Even an unreadable reply may have queued this restart. Retire only its confirmation.
+      setRestartConfirm((current) => current === restartConfirm ? null : current)
       if (!res.ok) {
-        setBanner({ kind: 'err', text: `다시 시작 실패: ${res.error.message}` })
-        return
+        setBanner({ kind: 'err', text: `${instanceId} 재시작 접수를 확인하지 못했습니다. ${res.error.message}` })
+      } else {
+        setBanner(null)
+        pushShellToast(`${instanceId} 다시 시작을 요청했습니다.`, 'success')
       }
-      setBanner(null)
-      // Another worker's confirmation may have opened while this one was sent.
-      setRestartConfirm((current) => (current?.instanceId === instanceId ? null : current))
-      pushShellToast(`${instanceId} 다시 시작을 요청했습니다.`, 'success')
-      void loadAddons('manual')
+      await loadAddons('manual', res.ok ? 'manual' : null)
     } finally {
       if (isEpochCurrent(startEpoch) && restartSendingRef.current === token) {
         restartSendingRef.current = null
@@ -1053,19 +1053,18 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleObserve = async (instanceId: string) => {
-    if (!canWriteWorkspaceContent(authSession.peek()) || !currentWorker(instanceId) || observingRef.current.has(instanceId)) return
+    if (!canWriteWorkspaceContent(authSession.peek()) || !selectedInstance || !currentWorker(instanceId)
+      || restartRequest !== null || observingRef.current.has(instanceId)) return
     const token = Symbol('observe')
     observingRef.current.set(instanceId, token)
     setObservingIds((prev) => new Set(prev).add(instanceId))
     const startEpoch = currentSessionEpoch()
     try {
-      const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/observe', { instance_id: instanceId })
+      const res = await apiMutate('POST', '/api/v1/lane-addons/observe', { instance_id: instanceId },
+        { decode: observeQueued(selectedInstance) })
       if (!mountedRef.current || !isEpochCurrent(startEpoch) || observingRef.current.get(instanceId) !== token || !canWriteWorkspaceContent(authSession.peek())) return
-      if (!res.ok) {
-        setBanner({ kind: 'err', text: `관측 트리거 실패: ${res.error.message}` })
-        return
-      }
-      void loadAddons('manual')
+      if (!res.ok) setBanner({ kind: 'err', text: `${instanceId} 관측 접수를 확인하지 못했습니다. ${res.error.message}` })
+      await loadAddons('manual', res.ok ? 'manual' : null)
     } finally {
       if (isEpochCurrent(startEpoch) && observingRef.current.get(instanceId) === token) {
         observingRef.current.delete(instanceId)
@@ -2459,16 +2458,17 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${moduleFacts}
             <//>
           `}
-          ${canAdminAddons && playerTarget && selectedInstance && (canRestart(selectedInstance) || undeclaredWorker) && html`
+          ${canAdminAddons && playerTarget && selectedInstance && ((canRestart(selectedInstance) && restartRequest === null) || undeclaredWorker) && html`
             <${AddonSection} key=${`manage:${selectedInstance.instance_id}`}
               title=${undeclaredWorker ? '워커 종료' : '다시 시작'} hint="진행 중인 작업에 영향을 줄 수 있습니다.">
               <div className="la-admin">
                 ${canRestart(selectedInstance) && html`<section>
                   <p>이 Add-on만 멈춘 뒤 저장된 설정으로 다시 시작합니다.</p>
                   <button ref=${restartBtnRef} type="button" className="btn-ghost"
-                    onClick=${() => setRestartConfirm({ instanceId: selectedInstance.instance_id, name: selectedInstance.title })}>다시 시작</button>
+                    onClick=${() => setRestartConfirm({ instanceId: selectedInstance.instance_id, incarnation: selectedInstance.incarnation, name: selectedInstance.title })}>다시 시작</button>
                 </section>`}
                 ${restartConfirm !== null && restartConfirm.instanceId === selectedInstance.instance_id
+                  && restartConfirm.incarnation === selectedInstance.incarnation
                   && canRestart(selectedInstance) && html`
                   <div role="alertdialog" aria-label="다시 시작 확인" data-testid="addon-restart-confirm" className="wka-card"
                     style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}

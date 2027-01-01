@@ -35,6 +35,7 @@ import { expectStoreReadDeadline } from '../../test-support/relay-deadline'
 import { currentRoute, navigate as goTo, resetRouterForTests } from '../../routes/router'
 import { refreshMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
+import { shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { makeKeeper, makeOrder, makeSettings, makeStep } from '../../test-support/model-settings'
 import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
@@ -1467,7 +1468,11 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (url === '/api/v1/lane-addons/detach' && init?.method === 'POST') {
         detached = true
-        return jsonResponse({ ok: true })
+        return jsonResponse({
+          instance_id: id, incarnation: id, addon_id: 'music-studio', run_id: 'music-studio', revision: 'a'.repeat(64),
+          phase: { kind: 'detached' }, lifecycle: { kind: 'detached', release: { kind: 'never_created' } },
+          declaration: { outcome: 'not_declared' },
+        })
       }
       if (url === '/api/v1/music/capabilities') return jsonResponse({
         protocol: 1, installed: true, revision: 'a'.repeat(64),
@@ -1498,7 +1503,8 @@ describe('workspaces/runtime', () => {
     expect(detached).toBe(true)
   })
 
-  it('asks before a restart of a declared worker and shows the request waiting', async () => {
+  it.each(['confirmed', 'different worker'])('asks before a declared restart and checks its receipt (%s)', async (reply) => {
+    const lastToast = shellToasts.peek().at(-1)?.id ?? 0
     const id = 'declared-worker'
     let restartBody: unknown = null
     let restartPosts = 0
@@ -1507,7 +1513,12 @@ describe('workspaces/runtime', () => {
       if (url === '/api/v1/lane-addons/restart' && init?.method === 'POST') {
         restartPosts += 1
         restartBody = JSON.parse(String(init.body))
-        return jsonResponse({ instance_id: id, restart_request: { requested_at: 1, held_by: null } })
+        return jsonResponse({
+          instance_id: id, incarnation: reply === 'confirmed' ? id : 'old', addon_id: 'observer', run_id: 'observer', revision: 'a'.repeat(64),
+          phase: { kind: 'attached' }, lifecycle: { kind: 'attached' },
+          configuration: { id: 'observer', source_path: '/decl/observer.toml', revision: 'r1' },
+          restart_request: { requested_at: 1, held_by: null },
+        })
       }
       if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({
         configuration: null, rows: [], coverage: [], instances: [{
@@ -1542,6 +1553,11 @@ describe('workspaces/runtime', () => {
     expect(restartBody).toEqual({ instance_id: id })
     expect(restartPosts).toBe(1)
     expect(container.querySelector('[data-testid="addon-restart-confirm"]')).toBeNull()
+    expect(button('다시 시작')).toBeUndefined()
+    const confirmed = shellToasts.peek().some(toast => toast.id > lastToast && toast.tone === 'success'
+      && toast.message.includes(id))
+    expect(confirmed).toBe(reply === 'confirmed')
+    if (reply !== 'confirmed') expect(container.textContent).toContain('재시작 접수를 확인하지 못했습니다')
   })
 
   it('opens the Music Studio under the declaration that holds the live Music Lane', async () => {
@@ -3808,13 +3824,18 @@ describe('workspaces/runtime', () => {
     let addonsReads = 0
     const manifestPath = '/w/.masc/packages/workspace-curator-0.1.7/lane.toml'
     const otherManifestPath = '/w/.masc/packages/alternate-curator/lane.toml'
+    const attached = (id: string, revision = 'previewed-curator') => jsonResponse({
+      instance_id: id, incarnation: id, manifest_path: manifestPath, execution_revision: revision,
+      addon_id: 'workspace-curator', revision: '0.1.7', run_id: 'default', configuration: null,
+      binding: attachBodies.at(-1)?.binding, phase: { kind: 'attached' }, lifecycle: { kind: 'attached' },
+    })
     let delayedAttachment: Promise<Response> | null = null
     let delayedPreview: Promise<Response> | null = null
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST' && url === '/api/v1/lane-addons/attach') {
         attachBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>)
-        return delayedAttachment ?? jsonResponse({ instance_id: 'i-new' })
+        return delayedAttachment ?? attached(`i-new-${attachBodies.length}`)
       }
       if (url.startsWith('/api/v1/lane-addons/package-catalog')) {
         return jsonResponse({
@@ -3933,7 +3954,7 @@ describe('workspaces/runtime', () => {
 
     const readsBeforeAttachment = addonsReads
     delayedAttachment = null
-    finishAttachment(jsonResponse({ instance_id: 'i-later' }))
+    finishAttachment(attached('i-later'))
     await vi.waitFor(() => expect(addonsReads).toBeGreaterThan(readsBeforeAttachment))
     expect((await bindingInput()).value).toBe(otherBinding)
     expect(attachBodies).toHaveLength(3)
@@ -3994,7 +4015,11 @@ describe('workspaces/runtime', () => {
     const history = container.querySelectorAll<HTMLButtonElement>('.la-views button')[2]!
     history.focus()
     await act(async () => { fireEvent.click(history) })
-    finishAttachment(jsonResponse({ instance_id: 'i-finished' }))
+    const lastToast = shellToasts.peek().at(-1)?.id ?? 0
+    finishAttachment(attached('i-finished', 'not-approved'))
+    await vi.waitFor(() => expect(shellToasts.peek().some(toast => toast.id > lastToast && toast.tone === 'error'
+      && toast.message.includes('실행 결과를 확인하지 못했습니다'))).toBe(true))
+    expect(shellToasts.peek().some(toast => toast.id > lastToast && toast.tone === 'success')).toBe(false)
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull())
     expect(history.getAttribute('aria-pressed')).toBe('true')
     expect(document.activeElement).toBe(history)

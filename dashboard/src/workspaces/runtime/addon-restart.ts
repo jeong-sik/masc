@@ -25,11 +25,12 @@ export interface RestartRequest {
 /** The worker a confirmation was opened for. */
 export interface RestartTarget {
   readonly instanceId: string
+  readonly incarnation: string
   readonly name: string
 }
 
 /** The request a live worker row carries, or null when it carries none or not in the server's shape. */
-export const restartRequestOf = (instance: LaneAddonInstanceRow): RestartRequest | null => {
+export const restartRequestOf = (instance: Pick<LaneAddonInstanceRow, 'restart_request'>): RestartRequest | null => {
   const request = instance.restart_request
   if (!isRecord(request)) return null
   const { requested_at: requestedAt, held_by: heldBy } = request
@@ -39,7 +40,7 @@ export const restartRequestOf = (instance: LaneAddonInstanceRow): RestartRequest
 }
 
 /** Phases of a worker the server still holds as running or failed in place. */
-const RESTARTABLE_PHASES: ReadonlySet<string> = new Set(['attached', 'observing', 'failed'])
+export const WORKER_PHASES_BEFORE_STOP: ReadonlySet<string> = new Set(['attached', 'observing', 'failed'])
 
 /**
  * The server takes a restart for a worker in its live list that a declaration
@@ -51,7 +52,7 @@ export const canRestart = (instance: LaneAddonInstanceRow): boolean =>
   instance.runtime_presence === 'live'
   && instance.stopping === false
   && configurationOf(instance) !== null
-  && RESTARTABLE_PHASES.has(instance.phase.kind)
+  && WORKER_PHASES_BEFORE_STOP.has(instance.phase.kind)
 
 /** The four things RFC §3.6 says before a request is sent. */
 export const RESTART_CONFIRM_LINES: readonly string[] = [

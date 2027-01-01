@@ -589,7 +589,7 @@ Definition answers {idea ranking why : Type} (one : news idea ranking why) (ques
   end.
 
 Lemma the_answered_one_was_open : forall (idea ranking why : Type) (order_of : ranking -> list slot)
-    (now : state idea ranking why) asks question one,
+    (now : state idea ranking why) asks question (one : news idea ranking why),
   next_of order_of now = Ask asks -> In question asks -> answers one question ->
   match one with
   | Of_idea which _ => over (idea_at now which) = false
@@ -603,7 +603,7 @@ Proof.
 Qed.
 
 Lemma hearing_leaves_less : forall (idea ranking why : Type) (order_of : ranking -> list slot)
-    (now : state idea ranking why) one,
+    (now : state idea ranking why) (one : news idea ranking why),
   sound_page order_of now ->
   match one with
   | Of_idea which _ => over (idea_at now which) = false

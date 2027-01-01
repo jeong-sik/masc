@@ -166,21 +166,18 @@ let credit db desk (about : Copy.presenter) =
       let* offer = Command.failed (desk.origin { song with offer = None }) in
       Ok { about with song = Some { song with offer } }
 
-(* A listener who selected the recording has supplied the reason for it.
-   For free text the presenter still has to explain their choice of version. *)
+(* The listener is the reason for a requested song, selected or written.
+   [claimable] refuses a recording other than the one they selected. *)
 let check_break db ~channel ~scripted ~has_note ~question (about : Copy.presenter) =
-  let explain () =
-    invalid "Submit a planned music break with a script and a private reason, after the guest has answered" in
   match about.song, about.request with
   | None, _ -> Ok ()
   | Some _, _ when Laws.planned_break scripted has_note question -> Ok ()
   | Some song, Some id when not question ->
     let selected = Track.to_string song.recording.track in
-    let* listener = Requests.claimable db id ~channel ~song:selected () in
-    (match listener.request.rq_song with
-     | Some requested when String.equal selected requested -> Ok ()
-     | Some _ | None -> explain ())
-  | Some _, _ -> explain ()
+    let+ (_ : Requests.kept) = Requests.claimable db id ~channel ~song:selected () in
+    ()
+  | Some _, _ ->
+    invalid "Submit a planned music break with a script and a private reason, after the guest has answered"
 
 let present writer (ctx : Clock.context) ~desk ~author ~delivery ~consent ~mark_effect ~fits
     ~words ~reflection (about : Copy.presenter) =

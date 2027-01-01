@@ -371,32 +371,49 @@ it('keeps draft text but asks again before revising a newer observation', async 
     { kind: followKind, run: 'r1', operation: 'revise', expected_seq: 18, note: '두 번째 그림을 확대해 주세요', confirm: scope })
 })
 
-it('requires a change and fresh consent, posts once, then only reads after an uncertain response', async () => {
-  post.mockImplementationOnce(async () => Response.json({}, { status: 503 }))
-  const view = render(mount([run]))
-  click(/^수정 요청$/)
-  const region = within(screen.getByRole('region', { name: '수정 요청' }))
-  const submit = region.getByRole('button', { name: /비용·제출 동의하고 수정 요청/ })
-  expect((submit as HTMLButtonElement).disabled).toBe(true)
-  fireEvent.input(region.getByRole('textbox'), { target: { value: '바람의 방향을 표시' } })
-  fireEvent.click(submit)
-  fireEvent.click(submit)
-  const sent = JSON.parse(String(post.mock.calls[0]![1].body))
-  expect(sent.action).toEqual({ kind: followKind, run: 'r1', operation: 'revise', note: '바람의 방향을 표시',
-    expected_seq: 17, confirm: scope })
-  await waitFor(() => expect(post.mock.calls.some(([url, req]) => laneAddonActionStatusVars(url, req) !== null)).toBe(true))
-  expect(post.mock.calls.filter(([, req]) => req.method === 'POST')).toHaveLength(1)
-  view.unmount()
-  render(mount([observe(18)]))
-  expect(screen.queryByRole('button', { name: '수정 요청' })).toBeNull()
-  expect(screen.queryByRole('button', { name: '작성한 요청 다시 열기' })).toBeNull()
-  click(/^결과만 다시 조회$/)
-  await waitFor(() => {
-    const last = post.mock.calls.at(-1)
-    expect(last ? laneAddonActionStatusVars(last[0], last[1])?.requestId : undefined).toBe(sent.request_id)
+it.each(['offline', 'runtime failure', 'accepted', 'other request', 'other revision', 'other operation', 'negative', 'conflicting refusal', 'queued with result', 'running with result'])(
+  'requires fresh consent and only reads after an uncertain revision response (%s)', async problem => {
+    post.mockImplementationOnce(async (_url, req) => {
+      if (problem === 'offline') return Response.json({}, { status: 503 })
+      if (problem === 'runtime failure') return Response.json({ error: 'runtime failed' }, { status: 400 })
+      const body = JSON.parse(String(req.body))
+      const result = { run: 'r1',
+        ...(problem === 'other request' && { request_id: 'different' }),
+        ...(problem === 'other revision' && { expected_seq: 18 }),
+        ...(problem === 'other operation' && { operation: 'stop' }),
+        ...(problem === 'negative' && { success: false }),
+        ...(problem === 'conflicting refusal' && { success: true, operation: 'revise', expected_seq: 17 }),
+      }
+      const state = problem === 'conflicting refusal' ? 'failed_before_effect'
+        : problem === 'queued with result' ? 'queued'
+        : problem === 'running with result' ? 'running' : 'confirmed'
+      return Response.json({ ...body, incarnation: instance.incarnation, state, result },
+        { status: problem === 'accepted' ? 202 : 200 })
+    })
+    const view = render(mount([run]))
+    click(/^수정 요청$/)
+    const region = within(screen.getByRole('region', { name: '수정 요청' }))
+    const submit = region.getByRole('button', { name: /비용·제출 동의하고 수정 요청/ })
+    expect((submit as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.input(region.getByRole('textbox'), { target: { value: '바람의 방향을 표시' } })
+    fireEvent.click(submit)
+    fireEvent.click(submit)
+    const sent = JSON.parse(String(post.mock.calls[0]![1].body))
+    expect(sent.action).toEqual({ kind: followKind, run: 'r1', operation: 'revise', note: '바람의 방향을 표시',
+      expected_seq: 17, confirm: scope })
+    await waitFor(() => expect(post.mock.calls.some(([url, req]) => laneAddonActionStatusVars(url, req) !== null)).toBe(true))
+    expect(post.mock.calls.filter(([, req]) => req.method === 'POST')).toHaveLength(1)
+    view.unmount()
+    render(mount([observe(18)]))
+    expect(screen.queryByRole('button', { name: '수정 요청' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '작성한 요청 다시 열기' })).toBeNull()
+    click(/^결과만 다시 조회$/)
+    await waitFor(() => {
+      const last = post.mock.calls.at(-1)
+      expect(last ? laneAddonActionStatusVars(last[0], last[1])?.requestId : undefined).toBe(sent.request_id)
+    })
+    expect(post.mock.calls.filter(([, req]) => req.method === 'POST')).toHaveLength(1)
   })
-  expect(post.mock.calls.filter(([, req]) => req.method === 'POST')).toHaveLength(1)
-})
 
 it('keeps an oversize revision editable and submits only the shortened text', async () => {
   const note = '날개에 바람 표시'

@@ -85,8 +85,10 @@ function holdRevision(state: string) {
   const lookups: string[] = []
   let finish!: () => void
   let status: string | undefined
-  const response = (request: FollowUpRequest, value: string) =>
-    json({ ...request, incarnation: instance.incarnation, state: value, result: { run: run.subject_id } })
+  const receipt = (request: FollowUpRequest, value: string) => ({
+    ...request, incarnation: instance.incarnation, state: value,
+    result: value === 'queued' || value === 'running' ? null : { run: run.subject_id },
+  })
   globalThis.fetch = async (input, init) => {
     const url = String(input)
     const statusVars = laneAddonActionStatusVars(input, init)
@@ -94,14 +96,14 @@ function holdRevision(state: string) {
       const request = sent.find(item => item.request_id === statusVars.requestId)
       if (request) lookups.push(request.request_id)
       return status && request
-        ? json(laneAddonActionStatusRelayData({ ...request, incarnation: instance.incarnation, state: status, result: { run: run.subject_id } }))
+        ? json(laneAddonActionStatusRelayData(receipt(request, status)))
         : json(laneAddonActionStatusRelayUnavailable('not found'))
     }
     if (url !== workshopActions || init?.method !== 'POST') return fetch(input, init)
     const request: FollowUpRequest = JSON.parse(String(init.body))
     sent.push(request)
     return new Promise<Response>(resolve => {
-      finish = () => resolve(state === 'unverified' ? json({ error: 'offline' }, 503) : response(request, state))
+      finish = () => resolve(state === 'unverified' ? json({ error: 'offline' }, 503) : json(receipt(request, state)))
     })
   }
   return { finish: () => finish(), sent, lookups, report: (next: string) => { status = next } }

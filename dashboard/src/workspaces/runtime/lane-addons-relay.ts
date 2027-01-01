@@ -5,6 +5,7 @@
  * existing Add-on consumers and the shell menu share one Relay-backed snapshot.
  */
 
+import { parseUniqueJson } from '../../lib/json-unique'
 import { graphql } from 'relay-runtime'
 import type { LaneAddonActionStatusRelayQuery } from '../../__generated__/LaneAddonActionStatusRelayQuery.graphql'
 import type { LaneAddonsRelayQuery } from '../../__generated__/LaneAddonsRelayQuery.graphql'
@@ -97,7 +98,7 @@ const laneAddonsRelayQuery = graphql`
 function parseJson(raw: string | null | undefined, label: string): unknown {
   if (raw === null || raw === undefined) return undefined
   try {
-    return JSON.parse(raw) as unknown
+    return parseUniqueJson(raw)
   } catch {
     throw new Error(`laneAddons: ${label} JSON을 해석할 수 없습니다.`)
   }

@@ -160,10 +160,13 @@ it('allows restoring an edit on an explicit HTTP refusal before dispatch', async
   expect(calls.map(c => c.args.operation)).toEqual(['plan_opinion', 'request'])
 })
 
-it('keeps HTTP 409 ambiguous and never allows a second submission from its receipt', async () => {
+it.each([202, 409])('keeps HTTP %i ambiguous and never allows a second submission from its receipt', async status => {
   server(({ args }) => args.operation === 'plan_opinion' ? opinion()
-    : args.operation === 'request' ? Response.json({ error: 'operator outcome unknown' }, { status: 409 })
-      : confirmation(args, 'outcome_unknown'))
+    : args.operation !== 'request' ? confirmation(args, 'outcome_unknown')
+      : status === 409 ? Response.json({ error: 'operator outcome unknown' }, { status })
+      : Response.json({ status: 'confirmed', result: {
+          schema: replanSchema, run: args.run, request_id: args.request_id, expected_seq: args.expected_seq, stage: 'brief',
+        } }, { status }))
   render(workshop())
   open()
   await editor()
@@ -248,8 +251,23 @@ it('recovers an uncertain outcome by its private receipt without sending the not
     args: { operation: 'receipt', request_id: calls[1]!.args.request_id, run: 'r1', expected_seq: 17 } })
 })
 
+it('does not restore a paid request when the refusal also reports the successful brief stage', async () => {
+  server(({ args }) => args.operation === 'plan_opinion' ? opinion()
+    : confirmation(args, args.operation === 'request' ? 'failed_before_effect' : 'outcome_unknown'))
+  render(workshop())
+  open()
+  await editor()
+  fireEvent.click(button(confirm))
+  await screen.findByText(/처리 결과가 불확실합니다/)
+  expect(screen.queryByRole('button', { name: '작성한 요청 다시 열기' })).toBeNull()
+  expect(calls.filter(c => c.args.operation === 'request')).toHaveLength(1)
+  expect(calls[2]!.args).toMatchObject({ operation: 'receipt', request_id: calls[1]!.args.request_id })
+})
+
 it('restores only the rejected draft for the same run and asks for fresh consent', async () => {
-  server(({ args }) => args.operation === 'plan_opinion' ? opinion() : confirmation(args, 'failed_before_effect'))
+  server(({ args }) => args.operation === 'plan_opinion' ? opinion()
+    : result({ schema: replanSchema, request_id: args.request_id, run: args.run, expected_seq: args.expected_seq,
+        refused: 'scope_changed' }, 'failed_before_effect'))
   render(workshop())
   open()
   fireEvent.input(await editor(), { target: { value: edited } })

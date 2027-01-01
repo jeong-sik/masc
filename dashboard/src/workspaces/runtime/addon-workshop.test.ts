@@ -437,6 +437,21 @@ it('opens the matching workshop when a rack also contains an unrelated active wo
   await waitFor(() => expect(posts[0]?.instance_id).toBe(instance.instance_id))
 })
 
+it.each(['accepted only', 'runtime error', 'contradiction'])('looks up the original question after %s', async problem => {
+  submit = async request => {
+    const reply = envelope(request, 'confirmed', { run: 'one' })
+    if (problem === 'runtime error') return json({ error: 'runtime failed' }, 400)
+    if (problem === 'accepted only') return json(reply, 202)
+    return json({ ...reply, ok: false })
+  }
+  const page = render(form())
+  review(page.container)
+  consent(page.container)
+  await waitFor(() => expect(refresh).toHaveBeenCalled())
+  expect(posts).toHaveLength(1)
+  expect(reads.map(q => q.get('request_id'))).toEqual([posts[0]!.request_id])
+})
+
 it('uses the original request following a lost POST response and a trip away from the screen', async () => {
   let resolve!: (response: Response) => void
   submit = () => new Promise(done => { resolve = done })
@@ -539,6 +554,21 @@ it('does not reuse an old confirmation for a changed submission scope', async ()
   review(page.container)
   consent(page.container)
   await waitFor(() => expect(posts[0]?.action.confirm).toBe('external_review_only'))
+})
+
+it('keeps looking up the original question when a refusal includes success or an opened run', async () => {
+  submit = async request => json(envelope(request, 'failed_before_effect', { success: true, refused: 'scope_changed' }))
+  lookup = async request => json(laneAddonActionStatusRelayData(envelope(request, 'failed_before_effect', { run: 'one' })))
+  const page = render(form())
+  review(page.container)
+  consent(page.container)
+  await waitFor(() => expect(reads.length).toBeGreaterThan(0))
+  page.unmount()
+  const back = render(form())
+  await waitFor(() => expect(reads.length).toBeGreaterThan(1))
+  expect(reads.every(query => query.get('request_id') === posts[0]!.request_id)).toBe(true)
+  expect(back.queryByRole('button', { name: '다시 확인하기' })).toBeNull()
+  expect(posts).toHaveLength(1)
 })
 
 it('recovers the rejected question without discarding a new draft or confusing request IDs', async () => {
@@ -675,6 +705,10 @@ it('never adopts an unrelated or ambiguous observation or an unconfirmed job lin
     request_id: 'unique', action: { kind: 'ask', topic, confirm: scope } }
   const valid = envelope(request, 'confirmed', { run: 'one' })
   for (const changes of [{ request_id: 'another' }, { incarnation: 'old' }, { instance_id: 'other' },
+    { error: 'failed' }, { success: false }, { ok: false }, { state: 'queued' },
+    { result: { run: 'one', request_id: 'other' } }, { result: { run: 'one', reused: 'false' } },
+    { result: { run: ' one' } }, { result: { run: 'one', refused: 'scope_changed' } },
+    { result: { run: 'one', ok: false } }, { result: { run: 'one', error: 'failed' } },
     { state: 'new-state' }, { action: { ...request.action, topic: 'something else' } }, { result: {} }]) {
     expect(readReceipt({ ...valid, ...changes }, request).state).toBe('unverified')
   }

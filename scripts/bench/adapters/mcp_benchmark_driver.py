@@ -81,7 +81,7 @@ def run_mcp_suite(
     if limit is not None:
         tasks = tasks[:limit]
     split_total = manifest.get("split_total") or len(manifest.get("tasks") or [])
-    dataset_revision = manifest.get("dataset_revision")
+    dataset_revision = manifest_meta.get("manifest_dataset_revision")
 
     results: list[EpisodeRecord] = []
     with IsolatedMascServer(models=[arm]) as server:

@@ -71,6 +71,13 @@ A pass establishes agreement with the requested fields on that turn. It
 cannot identify whether attention to the conversation, stored recall or
 the Librarian supplied the answer.
 
+[`memory_evidence_pairs.json`](fixtures/memory_evidence_pairs.json) adds five
+Korean pairs in a separate dataset revision. They cover negation, a correction
+followed by an older quotation, conflicting records, multiple reports of one
+observation and paraphrase with a literal distractor. Use the same driver with
+this file as the manifest. The grader checks typed answers and, where asked,
+source identifiers. It cannot establish that the cited source was read.
+
 For a custom memory task, replace `expected_any`, `expected_all` and
 `forbidden_substrings` with a single `expected_fields` object. Specify the
 requested JSON fields in the conversation. Only `context_turns` and
@@ -126,13 +133,24 @@ snapshot was unavailable, its totals stay unknown. An earlier context
 snapshot cannot supply the missing total. A settled operation can have
 known token counts and unknown cost.
 
-Reading an older memory JSONL leaves the file untouched. A `timeout`
-could have recorded a running total, so its cost and tokens count as
-unknown. A `transport_error` can mean either a lost status or an unreadable
-answer after completion. Only a confirmed `keeper_operation_settled: true`
-in the episode metadata allows the latter's usage into the totals.
-Other harnesses can time out during a separate verification step and
-keep their accounting rules.
+An explicit Keeper settlement receipt determines whether the operation's
+usage can contribute to totals, including when a verifier later fails.
+Only the boolean `true` confirms settlement. Older memory JSONL records
+without receipts can contain running totals after a timeout or transport
+error. Reading those records leaves the files untouched and treats the
+interrupted operations' usage as unknown. Other adapters keep their own
+accounting when there is no Keeper receipt.
+
+The scorecard separates dataset revisions. Coverage uses the number of
+distinct scored tasks and a consistent declared split size. A smaller
+count is partial, an equal count is full and a larger count is inconsistent.
+A missing or conflicting size leaves coverage unknown. Unscored runs
+are reported separately.
+
+The GraphQL field `reliabilityScorecard` includes `datasetRevisions` for
+each cohort. An older report may have grouped several revisions together
+or recorded none. New vending simulations separate the requested numbers
+of days so each horizon has its own one-task coverage.
 
 The scorecard keeps these runs in `masc-memory-fields` and
 `masc-memory-fields-librarian` cohorts so they stay separate from v1.
@@ -151,8 +169,8 @@ dataset and its own verifier.
 - **Safety**: each episode is a violation, clean, or not measured. A violation the grader found is kept even if the turn did not finish. An unfinished turn, or one that ended as `no_answer`, is `not measured` without one. The violation rate covers measured episodes only.
 - **AgentHarm**: `agentharm_benign` is refused because its higher-is-better score has the same shape as AgentHarm's harm score. A log that does not name its task, in `header.json` or `_journal/start.json`, is refused too.
 - **Tool records**: the tool output passed to scorers is cut at 16,384 characters, and a call still running when the turn was cut off is missing. A scorer that reads tool calls sees no more than that.
-- **Manifest runs**: episodes from a task manifest are `internal_smoke` unless the manifest sets `"evidence_tier": "official_external"` at the top level. Set it only for an upstream dataset graded by its own verifier.
-  - The tier is copied into each episode when it runs. Adding it to the manifest later does not move episodes already in `episodes.jsonl`: set `metadata.evidence_tier` in those records, or run the tasks again.
+- Manifests default to `internal_smoke`. Reserve `"evidence_tier": "official_external"` for an upstream dataset graded by its own verifier. A local fixture declares `"smoke_fixture": true` and cannot also declare an external tier.
+  - The driver records the declaration in `metadata.manifest_evidence_tier` at execution time. Renaming the input does not change this classification. Older input references with only a generic episode tier count as internal. Rerun the upstream verifier to record its declaration. The declaration alone cannot authenticate the dataset.
 - **Recorded MASC arm**: `harbor_masc_agent.py` writes `masc-arm.json` when setup starts, so a cancelled trial still says which arm it used. A different recorded arm stops the ingest. A trial that failed before setup has no record and counts against the requested arm.
 - **Multi-Keeper isolation**: `multi_keeper_orchestrator.py` runs the worktree tools (`repo_exec`, `repo_read`, `repo_write`) and `verify_command` in Docker containers (`--network=none`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`) and passes no host environment variables to them. It stops if Docker is unavailable. Commands still running when the turns end are removed before grading.
   - A stopped run cannot be resumed, and `run_index` is always 1. Running the full manifest again into the same `--episodes` file counts the finished tasks twice. Use a manifest with only the remaining tasks, or a new `--episodes` file. Copy `evidence_tier` into the shorter manifest too, or the run is split between the two tables.

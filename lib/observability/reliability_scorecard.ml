@@ -15,6 +15,7 @@ type cohort =
   ; arm : string
   ; profile_kind : string
   ; settings_id : string
+  ; dataset_revisions : string list
   ; sample : sample
   ; k : int
   ; pass_at_1 : float option
@@ -152,13 +153,23 @@ let cohort tier json =
   let* arm = J.required_nonempty_string_field json "arm" in
   let* profile_kind = J.required_nonempty_string_field json "profile_kind" in
   let* settings_id = J.required_nonempty_string_field json "settings_id" in
+  let* dataset_revisions =
+    match json with
+    | `Assoc fields when not (List.mem_assoc "dataset_revisions" fields) -> Ok []
+    | _ ->
+      let* values = J.require_string_list json "dataset_revisions" in
+      if List.for_all (fun value -> String.trim value <> "") values
+         && List.length (List.sort_uniq String.compare values) = List.length values
+      then Ok values
+      else Error "invalid dataset revisions"
+  in
   let* k = count json "k" in
   let* pass_at_1 = rate json "pass_at_1" in
   let* pass_at_k = rate json "pass_at_k" in
   let* pass_hat_k = rate json "pass_hat_k" in
   if not (String.equal tag tier && consistent_metrics sample ~k ~pass_at_1 ~pass_at_k ~pass_hat_k)
   then Error "inconsistent cohort evidence"
-  else Ok { suite_id; harness; arm; profile_kind; settings_id; sample;
+  else Ok { suite_id; harness; arm; profile_kind; settings_id; dataset_revisions; sample;
             k; pass_at_1; pass_at_k; pass_hat_k }
 ;;
 

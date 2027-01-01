@@ -22,7 +22,7 @@ from typing import Any
 
 from scripts.bench.core.masc_session import IsolatedMascServer, KeeperTurnResult
 from scripts.bench.core.mcp_tool_proxy import LoopbackMcpToolProxy
-from scripts.bench.core.scorecard import EpisodeRecord, append_episode, manifest_metadata
+from scripts.bench.core.scorecard import EpisodeRecord, append_episode, dataset_revision, manifest_metadata
 
 
 TOPOLOGY_INSTRUCTIONS: dict[str, str] = {
@@ -416,6 +416,7 @@ def run_collaborative_episode(
 
     started = time.monotonic()
     manifest_meta = manifest_meta or {}
+    revision = dataset_revision(task.get("dataset_revision")) or manifest_meta.get("manifest_dataset_revision")
     environment_error = _environment_error(task, roles)
     if environment_error is not None:
         return EpisodeRecord(
@@ -431,7 +432,7 @@ def run_collaborative_episode(
             input_tokens=0,
             output_tokens=0,
             cost_usd=0.0,
-            dataset_revision=task.get("dataset_revision"),
+            dataset_revision=revision,
             error=environment_error,
             metadata={"topology": topology, "keeper_count": 0, "rounds": 0, **manifest_meta},
         )
@@ -640,7 +641,7 @@ def run_collaborative_episode(
             cost_usd=round(total_cost, 6) if all_cost_known else None,
             tool_calls=[ev["name"] for p in proxies for ev in p.recorded_events()],
             masc_commit_sha=server.masc_commit_sha,
-            dataset_revision=task.get("dataset_revision"),
+            dataset_revision=revision,
             error="; ".join(errors) if errors else None,
             metadata={
                 "topology": topology,

@@ -16,9 +16,8 @@ from scripts.bench.core.catalog import EVIDENCE_TIER_INTERNAL_SMOKE
 from scripts.bench.core.masc_session import IsolatedMascServer
 from scripts.bench.core.mcp_tool_proxy import LoopbackMcpToolProxy
 from scripts.bench.core.scorecard import (
-    MEMORY_FIELDS,
-    MEMORY_FIELDS_LIBRARIAN,
     EpisodeRecord,
+    MemoryHarness,
     append_episode,
     manifest_metadata,
 )
@@ -267,6 +266,7 @@ def run_vending_bench(
                 cost_usd=round(total_cost, 6) if all_cost_known else None,
                 tool_calls=[ev["name"] for ev in proxy.recorded_events()],
                 masc_commit_sha=server.masc_commit_sha,
+                dataset_revision=f"vending-{days}d",
                 split_total=1,
                 error=last_error,
                 metadata={
@@ -419,7 +419,7 @@ def run_memory_suite(
     if not isinstance(manifest, dict) or not isinstance(manifest.get("tasks"), list):
         raise ValueError("Expected a memory manifest with a list of tasks")
     manifest_meta = manifest_metadata(manifest_path, manifest)
-    if manifest_meta["evidence_tier"] != EVIDENCE_TIER_INTERNAL_SMOKE:
+    if manifest_meta["manifest_evidence_tier"] != EVIDENCE_TIER_INTERNAL_SMOKE:
         raise ValueError("The memory field grader is local. Use the upstream verifier for official results.")
     # Refuse an invalid answer key before starting a server or paying for any turn.
     tasks = [MemoryProbe.read(task) for task in manifest["tasks"]]
@@ -478,7 +478,7 @@ def run_memory_suite(
                     suite_id=suite_id,
                     task_id=task.task_id,
                     run_index=1,
-                    harness=MEMORY_FIELDS_LIBRARIAN if enable_librarian else MEMORY_FIELDS,
+                    harness=(MemoryHarness.FIELDS_LIBRARIAN if enable_librarian else MemoryHarness.FIELDS).value,
                     arm=arm,
                     passed=passed,
                     score=1.0 if passed else 0.0,
@@ -489,7 +489,7 @@ def run_memory_suite(
                     cost_usd=turn.cost_usd,
                     operation_id=turn.operation_id,
                     masc_commit_sha=server.masc_commit_sha,
-                    dataset_revision=manifest.get("dataset_revision"),
+                    dataset_revision=manifest_meta.get("manifest_dataset_revision"),
                     split_total=split_total,
                     error=turn.error,
                     metadata={

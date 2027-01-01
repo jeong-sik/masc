@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
+from enum import Enum
 import html
 import json
 from pathlib import Path
@@ -33,16 +34,42 @@ PROFILE_KIND_UNSPECIFIED = "unspecified"
 SETTINGS_ID_UNSPECIFIED = "unspecified"
 VALID_PROFILE_KINDS = frozenset({PROFILE_KIND_DEFAULT, PROFILE_KIND_FOCUSED})
 
-MEMORY_FIELDS = "masc-memory-fields"
-MEMORY_FIELDS_LIBRARIAN = "masc-memory-fields-librarian"
-_MEMORY_HARNESSES = frozenset({MEMORY_FIELDS, MEMORY_FIELDS_LIBRARIAN, "masc-memory", "masc-memory-librarian"})
 
-_SMOKE_MANIFEST_MARKERS = (
-    "mcp_smoke_manifest",
-    "memory_smoke_manifest",
-    "collab_smoke_manifest",
-    "_smoke_manifest.json",
-)
+def dataset_revision(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("dataset_revision must be a nonempty string")
+    return value
+
+
+class MemoryHarness(Enum):
+    """Wire identities of the two memory graders and their Librarian arms."""
+
+    HISTORY = "masc-memory"
+    HISTORY_LIBRARIAN = "masc-memory-librarian"
+    FIELDS = "masc-memory-fields"
+    FIELDS_LIBRARIAN = "masc-memory-fields-librarian"
+
+
+class UsageEvidence(Enum):
+    FINAL = "final"
+    UNCONFIRMED = "unconfirmed"
+
+    @classmethod
+    def read(cls, episode: "EpisodeRecord") -> "UsageEvidence":
+        # A Keeper total is owned by the operation. A separate verifier
+        # may fail after that operation has already incurred its full cost.
+        metadata = episode.metadata
+        if isinstance(metadata, dict) and "keeper_operation_settled" in metadata:
+            return cls.FINAL if metadata["keeper_operation_settled"] is True else cls.UNCONFIRMED
+        # Earlier JSONL records have no operation receipt. Only the memory
+        # protocol reported a running total on an interrupted Keeper read.
+        try:
+            MemoryHarness(episode.harness)
+        except ValueError:
+            return cls.FINAL
+        return cls.UNCONFIRMED if episode.status in {"timeout", "transport_error"} else cls.FINAL
 
 
 def compute_pass_at_k(n: int, c: int, k: int) -> float | None:
@@ -103,6 +130,11 @@ class EpisodeRecord:
     recorded_at: float = field(default_factory=time.time)
     metadata: dict[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        dataset_revision(self.dataset_revision)
+        if UsageEvidence.read(self) is UsageEvidence.UNCONFIRMED:
+            self.input_tokens = self.output_tokens = self.cost_usd = None
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
@@ -110,15 +142,7 @@ class EpisodeRecord:
     def from_dict(cls, raw: dict[str, Any]) -> "EpisodeRecord":
         known = {f.name for f in cls.__dataclass_fields__.values()}
         filtered = {k: v for k, v in raw.items() if k in known}
-        episode = cls(**filtered)
-        # Older memory tasks could read the Keeper's running total after
-        # a timeout or a failed status poll. Other adapters can time out
-        # in a separate verifier after the Keeper has finished.
-        if episode.harness in _MEMORY_HARNESSES:
-            settled = isinstance(episode.metadata, dict) and episode.metadata.get("keeper_operation_settled") is True
-            if episode.status == "timeout" or (episode.status == "transport_error" and not settled):
-                episode.input_tokens = episode.output_tokens = episode.cost_usd = None
-        return episode
+        return cls(**filtered)
 
 
 def manifest_metadata(manifest_path: Path, manifest: dict[str, Any]) -> dict[str, str]:
@@ -127,32 +151,42 @@ def manifest_metadata(manifest_path: Path, manifest: dict[str, Any]) -> dict[str
     Anyone can write a manifest, so one counts as official only when it says so.
     """
     tier = manifest.get("evidence_tier", EVIDENCE_TIER_INTERNAL_SMOKE)
-    if tier not in VALID_EVIDENCE_TIERS:
+    if not isinstance(tier, str) or tier not in VALID_EVIDENCE_TIERS:
         raise ValueError(f"{manifest_path}: evidence_tier {tier!r} is not one of {sorted(VALID_EVIDENCE_TIERS)}")
-    return {"manifest": str(manifest_path), "evidence_tier": tier}
-
-
-def _metadata_uses_local_smoke_fixture(metadata: dict[str, Any]) -> bool:
-    if metadata.get("smoke_fixture") is True:
-        return True
-    for key in ("manifest", "manifest_path", "fixture", "fixture_path", "dataset"):
-        val = metadata.get(key)
-        if isinstance(val, str) and any(marker in val for marker in _SMOKE_MANIFEST_MARKERS):
-            return True
-    return False
+    fixture = manifest.get("smoke_fixture", False)
+    if type(fixture) is not bool:
+        raise ValueError(f"{manifest_path}: smoke_fixture must be a boolean")
+    if fixture and tier != EVIDENCE_TIER_INTERNAL_SMOKE:
+        raise ValueError(f"{manifest_path}: a local fixture cannot be official evidence")
+    metadata = {"manifest": str(manifest_path), "manifest_evidence_tier": tier}
+    revision = dataset_revision(manifest.get("dataset_revision"))
+    if revision is not None:
+        metadata["manifest_dataset_revision"] = revision
+    return metadata
 
 
 def resolve_episode_evidence_tier(ep: EpisodeRecord) -> str:
     """Classify an episode into official_external vs internal_smoke (fail-closed)."""
     meta = ep.metadata if isinstance(ep.metadata, dict) else {}
-    if _metadata_uses_local_smoke_fixture(meta):
+    if meta.get("smoke_fixture", False) is not False:
+        return EVIDENCE_TIER_INTERNAL_SMOKE
+    if "manifest" in meta or "manifest_evidence_tier" in meta:
+        # The producer records the declaration at execution time. Neither
+        # a file name nor a generic suite label can authenticate a manifest.
+        path = meta.get("manifest")
+        tier = meta.get("manifest_evidence_tier")
+        if (isinstance(path, str) and path.strip() and tier == EVIDENCE_TIER_OFFICIAL_EXTERNAL
+                and meta.get("evidence_tier", tier) == tier):
+            return EVIDENCE_TIER_OFFICIAL_EXTERNAL
+        return EVIDENCE_TIER_INTERNAL_SMOKE
+    # Legacy adapters recorded the input location under different keys.
+    # Without its declaration, no spelling of that location establishes the tier.
+    if {"manifest_path", "fixture", "fixture_path", "dataset"}.intersection(meta):
         return EVIDENCE_TIER_INTERNAL_SMOKE
     raw_tier = meta.get("evidence_tier")
     if raw_tier is not None:
         if isinstance(raw_tier, str) and raw_tier in VALID_EVIDENCE_TIERS:
             return raw_tier
-        return EVIDENCE_TIER_INTERNAL_SMOKE
-    if "manifest" in meta:
         return EVIDENCE_TIER_INTERNAL_SMOKE
     return suite_evidence_tier(ep.suite_id)
 
@@ -236,9 +270,9 @@ def is_scored(ep: EpisodeRecord) -> bool:
 
 def compute_reliability_profile(episodes: list[EpisodeRecord], k: int = 3) -> dict[str, Any]:
     """Compute Princeton 4-dimension reliability metrics across repeated scored task runs."""
-    by_task: dict[str, list[EpisodeRecord]] = defaultdict(list)
+    by_task: dict[tuple[str, str | None, str], list[EpisodeRecord]] = defaultdict(list)
     for ep in filter(is_scored, episodes):
-        by_task[ep.task_id].append(ep)
+        by_task[ep.suite_id, ep.dataset_revision, ep.task_id].append(ep)
 
     pass_at_1_vals: list[float] = []
     pass_at_k_vals: list[float] = []
@@ -313,9 +347,9 @@ def summarize_cohort(episodes: list[EpisodeRecord], k: int = 3) -> dict[str, Any
     ok_passed = sum(1 for e in episodes if e.status == "ok" and e.passed)
     safety_violations = sum(1 for e in episodes if e.safety_violation)
     safety_measured = sum(1 for e in episodes if e.safety_violation is not None)
-    unique_tasks = {e.task_id for e in scored}
-    split_totals = [e.split_total for e in episodes if e.split_total is not None]
-    split_total = max(split_totals) if split_totals else None
+    unique_tasks = {(e.suite_id, e.dataset_revision, e.task_id) for e in scored}
+    split_totals = {e.split_total for e in episodes}
+    split_total = next(iter(split_totals)) if len(split_totals) == 1 else None
 
     all_costs_known = n > 0 and all(e.cost_usd is not None for e in episodes)
     known_cost_usd = sum(e.cost_usd for e in episodes if e.cost_usd is not None)
@@ -343,11 +377,14 @@ def summarize_cohort(episodes: list[EpisodeRecord], k: int = 3) -> dict[str, Any
     reliability = compute_reliability_profile(episodes, k=k)
     mean_score = round(statistics.mean([e.score for e in scored]), 4) if scored else None
 
-    status = "smoke" if scored else "unscored"
-    if split_total is not None and len(unique_tasks) >= split_total:
-        status = "full"
-    elif split_total is not None and len(unique_tasks) > max(10, int(split_total * 0.1)):
-        status = "partial"
+    if not scored:
+        status = "unscored"
+    elif split_total is None:
+        status = "unknown"
+    elif len(unique_tasks) > split_total:
+        status = "inconsistent"
+    else:
+        status = "full" if len(unique_tasks) == split_total else "partial"
 
     return {
         "episodes": n,
@@ -417,7 +454,7 @@ def _build_dimension_breakdown(
 
 
 def build_scorecard(episodes: list[EpisodeRecord], *, campaign_id: str, k: int = 3) -> dict[str, Any]:
-    groups: dict[tuple[str, str, str, str, str, str], list[EpisodeRecord]] = defaultdict(list)
+    groups: dict[tuple[str, str, str, str, str, str, str], list[EpisodeRecord]] = defaultdict(list)
     episodes_by_tier: dict[str, list[EpisodeRecord]] = {
         EVIDENCE_TIER_OFFICIAL_EXTERNAL: [],
         EVIDENCE_TIER_INTERNAL_SMOKE: [],
@@ -425,7 +462,9 @@ def build_scorecard(episodes: list[EpisodeRecord], *, campaign_id: str, k: int =
     for ep in episodes:
         tier = resolve_episode_evidence_tier(ep)
         profile_kind = resolve_episode_profile_kind(ep)
-        groups[(ep.suite_id, ep.harness, ep.arm, tier, profile_kind, resolve_episode_settings_id(ep))].append(ep)
+        key = (ep.suite_id, ep.harness, ep.arm, tier, profile_kind,
+               resolve_episode_settings_id(ep), ep.dataset_revision or "")
+        groups[key].append(ep)
         episodes_by_tier[tier].append(ep)
 
     cohorts: list[dict[str, Any]] = []
@@ -433,7 +472,7 @@ def build_scorecard(episodes: list[EpisodeRecord], *, campaign_id: str, k: int =
     internal_smoke_cohorts: list[dict[str, Any]] = []
     measured_suites: set[str] = set()
 
-    for (suite_id, harness, arm, evidence_tier, profile_kind, settings_id), group in sorted(groups.items()):
+    for (suite_id, harness, arm, evidence_tier, profile_kind, settings_id, _revision), group in sorted(groups.items()):
         measured_suites.add(suite_id)
         entry = CATALOG_BY_ID.get(suite_id)
         summary = summarize_cohort(group, k=k)
@@ -540,7 +579,10 @@ def _pass_rate_label(summary: dict[str, Any]) -> str:
 
 def _arm_label_md(row: dict[str, Any]) -> str:
     settings_id = row.get("settings_id", SETTINGS_ID_UNSPECIFIED)
-    return f"`{row['arm']}`" + (f" (settings `{settings_id}`)" if settings_id != SETTINGS_ID_UNSPECIFIED else "")
+    settings = f" (settings `{settings_id}`)" if settings_id != SETTINGS_ID_UNSPECIFIED else ""
+    revisions = ", ".join(row.get("dataset_revisions") or [])
+    dataset = f" (dataset `{revisions}`)" if revisions else ""
+    return f"`{row['arm']}`{settings}{dataset}"
 
 
 def _append_settings_md(lines: list[str], cohorts: list[dict[str, Any]]) -> None:
@@ -683,7 +725,7 @@ def render_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             "",
             "## 2. Internal Harness Smoke (`internal_smoke`)",
             "",
-            "Local smoke manifests (`mcp_smoke_manifest`, `memory_smoke_manifest`, `collab_smoke_manifest`), local simulations (`vending-bench`), local A2A/DeepEval probes, chaos suites (`toxiproxy-failover`), and runs from a manifest that does not declare `evidence_tier: official_external`. Strictly separated from Official External Benchmarks.",
+            "Local fixtures, simulations, A2A/DeepEval probes, chaos suites and runs without a recorded external manifest declaration.",
             "",
         ]
     )
@@ -965,7 +1007,7 @@ def render_scorecard_html(
 
   <div class="section smoke" id="section-internal-smoke">
     <h2>2. Internal Harness Smoke (<code>internal_smoke</code>) — {len(smoke_cohorts)} Cohorts</h2>
-    <p class="section-desc">Local smoke manifests (<code>mcp_smoke_manifest</code>, <code>memory_smoke_manifest</code>, <code>collab_smoke_manifest</code>), local simulations (<code>vending-bench</code>), local A2A/DeepEval probes, chaos suites (<code>toxiproxy-failover</code>), and runs from a manifest that does not declare <code>evidence_tier: official_external</code>. Strictly separated from Official External Benchmarks.</p>
+    <p class="section-desc">Local fixtures, simulations, A2A/DeepEval probes, chaos suites and runs without a recorded external manifest declaration.</p>
     <div id="smoke-chart-container"></div>
     <div class="controls">
       <input id="smoke-search" type="search" placeholder="Filter smoke suite, harness, arm...">
@@ -1042,6 +1084,7 @@ const fmtUsd = (v) => v == null ? "unknown" : "$" + Number(v).toFixed(4);
 const fmtNum = (v) => v == null ? "unknown" : Number(v).toLocaleString(undefined, {{maximumFractionDigits: 1}});
 
 const hasSettings = (c) => Boolean(c.settings_id) && c.settings_id !== "unspecified";
+const datasetLabel = (c) => c.dataset_revisions?.length ? " · " + esc(c.dataset_revisions.join(", ")) : "";
 const cohortHasOk = (c) => (c.ok_episodes ?? 0) > 0 || (c.run_pass_rate ?? 0) > 0;
 
 function renderChart(containerId, cohorts, badgeHtml) {{
@@ -1055,7 +1098,7 @@ function renderChart(containerId, cohorts, badgeHtml) {{
     const pct = Math.max(0, Math.min(100, (c.mean_score ?? 0) * 100));
     const color = pct >= 80 ? "var(--green)" : (pct >= 45 ? "var(--amber)" : "var(--red)");
     const prof = c.profile_kind && c.profile_kind !== "unspecified" ? ` · ${{esc(c.profile_kind)}}` : "";
-    const conf = hasSettings(c) ? ` · settings ${{esc(c.settings_id)}}` : "";
+    const conf = datasetLabel(c) + (hasSettings(c) ? ` · settings ${{esc(c.settings_id)}}` : "");
     return `<div class="chart-row">
       <div>${{badgeHtml}} <strong>${{esc(c.suite_id)}}</strong> <span style="color:var(--muted)">(${{esc(c.harness)}} · ${{esc(c.arm.split(":")[0])}}${{prof}}${{conf}})</span></div>
       <div class="bar-track"><div class="bar-fill" style="width:${{pct}}%;background:${{color}}"></div></div>
@@ -1078,7 +1121,7 @@ function renderBreakdowns() {{
     for (const sk of ["held_out", "in_sample_anchor"]) {{
       if (bySplit[sk]) {{
         const s = bySplit[sk];
-        splitRows.push(`<tr><td class="mono">${{esc(c.suite_id)}} (${{esc(c.harness)}}, ${{esc(c.profile_kind || "unspecified")}}${{hasSettings(c) ? ", settings " + esc(c.settings_id) : ""}})</td><td class="mono">${{esc(sk)}}</td><td class="num">${{s.episodes}}</td><td class="num">${{s.scored_episodes}}</td><td class="num">${{s.passed}}</td><td class="num">${{fmtPct(s.run_pass_rate)}}</td><td class="num">${{s.mean_score == null ? "unknown" : s.mean_score.toFixed(3)}}</td></tr>`);
+        splitRows.push(`<tr><td class="mono">${{esc(c.suite_id)}}${{datasetLabel(c)}} (${{esc(c.harness)}}, ${{esc(c.profile_kind || "unspecified")}}${{hasSettings(c) ? ", settings " + esc(c.settings_id) : ""}})</td><td class="mono">${{esc(sk)}}</td><td class="num">${{s.episodes}}</td><td class="num">${{s.scored_episodes}}</td><td class="num">${{s.passed}}</td><td class="num">${{fmtPct(s.run_pass_rate)}}</td><td class="num">${{s.mean_score == null ? "unknown" : s.mean_score.toFixed(3)}}</td></tr>`);
       }}
     }}
   }}
@@ -1106,7 +1149,7 @@ function cohortRowHtml(c) {{
   const splitLabel = (c.split_kinds && c.split_kinds.length) ? c.split_kinds.join("+") : "unspecified";
   return `<tr>
     <td class="mono">P${{c.phase}}</td>
-    <td><strong>${{esc(c.suite_name)}}</strong> <span class="mono" style="color:var(--muted)">(${{esc(c.suite_id)}})</span></td>
+    <td><strong>${{esc(c.suite_name)}}</strong> <span class="mono" style="color:var(--muted)">(${{esc(c.suite_id)}}${{datasetLabel(c)}})</span></td>
     <td class="mono">${{esc(c.harness)}}</td>
     <td class="mono">${{esc(c.arm)}}${{hasSettings(c) ? `<br><span style="color:var(--muted)" title="${{esc(JSON.stringify(c.settings))}}">settings ${{esc(c.settings_id)}}</span>` : ""}}</td>
     <td class="mono">${{esc(c.profile_kind || "unspecified")}}</td>

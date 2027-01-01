@@ -13,6 +13,9 @@ type cohort =
   ; arm : string
   ; profile_kind : string
   ; settings_id : string
+  ; dataset_revisions : string list
+    (** Revisions recorded by the producer. Older reports may list
+        several in a cohort or omit them entirely. *)
   ; sample : sample
   ; k : int
   ; pass_at_1 : float option

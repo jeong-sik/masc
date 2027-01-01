@@ -620,6 +620,47 @@ class DiscussionTiming(desk.ScriptDeskCase):
         await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["title"], "Campaign")
 
+    async def test_actual_solo_cut_replaces_the_estimate_for_the_host_and_both_search_columns(self):
+        at, first = await self.solo_before_notice(61.1)
+        self.assertEqual((await self.next_discussion())["after_solo"]["seconds_before_notice"], 54)
+        self.store.upsert_track(track_id="KJIHGFEDCBA", source=TrackSource.YOUTUBE,
+                                artist="여울", title="강가", seconds=48)
+        search = dict(channel="main", source="catalog", query="먼 바다", compare_with="강가")
+        self.assertNotIn("after_solo", await self.call("host-a", "radio_search", **search))
+        self.assertEqual((await self.next_daily_item())["id"], first)
+        self.now += 1.4
+        actual = {"notice_at": at, "seconds_before_notice": 55}
+        self.assertEqual((await self.next_discussion())["after_solo"], actual)
+        self.assertNotIn("after_solo", await self.next_discussion(queue_offset=1))
+        full = await self.call("host-a", "radio_status", channel="main")
+        self.assertEqual(full["my_active_shift"]["next_break"]["after_solo"], actual)
+        page = await self.call("host-a", "radio_search", **search)
+        self.assertEqual(page["after_solo"], actual)
+        self.assertEqual(page["tracks"][0]["notice_margin_seconds"], -126)
+        self.assertEqual(page["comparison"]["tracks"][0]["notice_margin_seconds"], 7)
+        self.assertNotIn("timed_notice", page)
+        self.assertNotIn("handover_margin_seconds", page["tracks"][0])
+        self.assertNotIn("after_solo", str(self.air.public_on_air("main")))
+        for other in ("guest-c", "host-b"):
+            self.assertNotIn("after_solo", await self.next_discussion(other))
+            elsewhere = await self.call(other, "radio_search", **search)
+            self.assertNotIn("notice_margin_seconds", elsewhere["tracks"][0])
+        self.assertFalse(self.store.next_queued("main"))
+        self.store.add_listener_request(channel="main", listener_name="Lee", query_text="신청", now=self.now)
+        self.assertNotIn("after_solo", await self.next_discussion())
+        self.assertNotIn("after_solo", await self.call("host-a", "radio_search", **search))
+
+    async def test_playing_solo_shows_zero_when_due_and_stops_advising_during_review(self):
+        at, first = await self.solo_before_notice(4)
+        line = await self.next_daily_item()
+        self.assertEqual(line["id"], first)
+        self.assertGreater(line["ends_at"], at)
+        self.assertEqual((await self.next_discussion())["after_solo"],
+                         {"notice_at": at, "seconds_before_notice": 0})
+        await self.draft(track_id=None, text="늦은 편지에 대해 한 가지 더 떠올랐어요.")
+        self.assertNotIn("after_solo", await self.next_discussion())
+        self.assertEqual((await self.next_daily_item())["title"], "Campaign")
+
     async def test_solo_timing_cannot_extend_the_window_or_displace_a_listener(self):
         at, first = await self.solo_before_notice(6.1)
         self.assertEqual((await self.next_discussion())["after_solo"],

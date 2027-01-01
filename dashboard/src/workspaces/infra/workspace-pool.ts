@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { apiGetV2, apiMutateV2, authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core'
 import { Schema } from '../../lib/wire-schema'
 
@@ -139,7 +139,12 @@ export function canMonitor(worker: PoolView['worker']): boolean {
 const OPERATION_POLL_MS = 1_000
 const RESOURCE_POLL_MS = 6_000
 
-type ReceiptIssue = { phase: 'checking' | 'unconfirmed'; action: PoolAction }
+type PoolRequest = Pick<PoolOperation, 'id' | 'action'>
+type ReceiptIssue = PoolRequest & { phase: 'checking' | 'unconfirmed' }
+
+// Two operators can act on the same revision. The winner's action may differ.
+const matches = (op: PoolOperation | null, request: PoolRequest) =>
+  op?.id === request.id && op.action === request.action
 
 // One pending read per mounted view. A write or a manual refresh retires
 // that read. A lost acknowledgement is reconciled by id, never resubmitted.
@@ -155,9 +160,22 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
   const manual = useRef(false)
   const fleetKey = useRef(refreshKey)
   const posting = useRef(false)
-  const awaiting = useRef<Pick<PoolOperation, 'id' | 'action'> | null>(null)
-  const settle = useRef(onSettled)
-  settle.current = onSettled
+  const awaiting = useRef<PoolRequest | null>(null)
+  const observe = useEffectEvent((op: PoolOperation | null) => {
+    // A missing receipt stops blocking explicit retries after the first successful read.
+    // Keep its identity while monitoring any other operation the worker is running.
+    const active = awaiting.current
+    const expected = uncertain ?? active
+    if (expected !== null) {
+      if (matches(op, expected)) setUncertain(null)
+      else if (uncertain?.phase !== 'unconfirmed') {
+        setUncertain({ phase: 'unconfirmed', id: expected.id, action: expected.action })
+      }
+    }
+    awaiting.current = op?.phase === 'running' ? op : null
+    if (op && op.phase !== 'running'
+      && ((active && matches(op, active)) || (uncertain && matches(op, uncertain)))) onSettled()
+  })
   const refresh = useCallback(() => {
     manual.current = true
     setTick(x => x + 1)
@@ -196,17 +214,7 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
       setFailure(null)
       setView(next)
       const op = next.operation
-      const expected = awaiting.current
-      if (expected !== null) {
-        // Two operators can act on the same revision. The winner's action may differ.
-        if (op?.id !== expected.id || op.action !== expected.action) {
-          setUncertain({ phase: 'unconfirmed', action: expected.action })
-        } else {
-          setUncertain(null)
-          if (op.phase !== 'running') settle.current()
-        }
-      }
-      awaiting.current = op?.phase === 'running' ? op : null
+      observe(op)
       if (next.refreshing || op?.phase === 'running') timer = setTimeout(read, OPERATION_POLL_MS)
       else if (!paused && canMonitor(next.worker)) {
         timer = setTimeout(read, RESOURCE_POLL_MS)
@@ -249,7 +257,7 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
       setRejected('서버가 아직 설정을 읽을 수 없어 작업을 시작하지 않았습니다. 잠시 후 다시 시도하세요.')
     } else {
       awaiting.current = { id: revision, action }
-      setUncertain({ phase: 'checking', action })
+      setUncertain({ phase: 'checking', id: revision, action })
     }
     setWriting(null)
     refresh()

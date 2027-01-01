@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { fullyVisible, resizeDashboard } from './theme-inspection.mjs'
 import { observerHeaders } from '../fixtures/observer/headers.ts'
 import { entityPath, keeperPath, ROUTE } from '../src/routes/paths.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
@@ -261,8 +262,9 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
     return route.fulfill({ json: { schema_version: 1, data: data.operation } })
   })
   const initial = page.viewportSize()
-  if (size === 'phone') await page.setViewportSize({ width: 320, height: 568 })
+  if (size === 'phone') await resizeDashboard(page, { width: 320, height: 568 })
   const shortcut = page.getByRole('banner').getByRole('button', { name: 'VM 인터넷 · 긴급 차단으로 이동' })
+  assert(await shortcut.evaluate(fullyVisible), size + ' VM internet shortcut must be reachable')
   await Promise.all([page.waitForRequest(request => new URL(request.url()).pathname === poolPath), shortcut.click()])
   const consoleView = page.locator('.fc-console')
   await consoleView.waitFor()
@@ -273,17 +275,13 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
   const internet = consoleView.getByRole('switch', { name: 'VM 인터넷' })
   const reachable = async () => {
     // Playwright.click would auto-scroll a buried control into view.
-    assert(await cutoff.evaluate(el => {
-      const r = el.getBoundingClientRect()
-      return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth
-        && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
-    }), size + ' emergency control must be reachable without scrolling')
+    assert(await cutoff.evaluate(fullyVisible), size + ' emergency control must be reachable without scrolling')
   }
   await consoleView.locator('.fc-internet-anchor:focus').waitFor()
   await reachable()
   if (size === 'phone') {
     await capture(page, 'firecracker-phone-internet-small')
-    await page.setViewportSize(initial)
+    await resizeDashboard(page, initial)
     await shortcut.click()
     await consoleView.locator('.fc-internet-anchor:focus').waitFor()
     await reachable()

@@ -331,6 +331,40 @@ describe('Firecracker setup in the workspace', () => {
     await waitFor(() => expect(writes[1]).toEqual({ action: 'internet_off', revision: 'new' }))
   })
 
+  it('recognises a late cutoff receipt after a missing record and a different worker operation', async () => {
+    view = { ...installed, internet: true }
+    vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: RequestInit) => {
+      if (init?.method === 'POST') {
+        writes.push(JSON.parse(String(init.body)))
+        view = { ...installed, internet: false, revision: 'after' }
+        throw new TypeError('response lost')
+      }
+      return envelope(view)
+    }))
+    const ui = render(surface(0))
+    const cut = await button('VM 인터넷 긴급 차단') as HTMLButtonElement
+    fireEvent.click(cut)
+    const internet = screen.getByRole('switch', { name: 'VM 인터넷' })
+    await waitFor(() => expect(internet.getAttribute('aria-checked')).toBe('false'))
+    expect(cut.disabled).toBe(false)
+    const other = { ...accepted, id: 'other', action: 'verify', progress: { step: 'worker' } } as const
+    view = { ...view, operation: other }
+    ui.rerender(surface(1))
+    await screen.findByRole('progressbar')
+    expect(cut.disabled).toBe(true)
+    view = { ...view, operation: { ...other, phase: 'succeeded', finished_at: 1788504102 } }
+    ui.rerender(surface(2))
+    await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull())
+    expect(cut.disabled).toBe(false)
+    view = { ...view, operation: {
+      ...accepted, id: 'installed', action: 'internet_off', phase: 'succeeded', finished_at: 1788504101,
+    } }
+    ui.rerender(surface(3))
+    await waitFor(() => expect(cut.disabled).toBe(true))
+    expect(internet.getAttribute('aria-busy')).toBe('false')
+    expect(writes).toEqual([{ action: 'internet_off', revision: 'installed' }])
+  })
+
   it('can reassert off when an attempt to open the worker failed with the file still off', async () => {
     view = { ...installed, internet: false, revision: 'unconfirmed', operation: {
       ...accepted, id: 'open', action: 'internet_on', phase: 'failed', finished_at: 1788504101,

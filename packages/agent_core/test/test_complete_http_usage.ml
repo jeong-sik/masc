@@ -711,6 +711,11 @@ data: {"id":"c","model":"m","choices":[],"timings":{"cache_n":6},"usage":|} ^ us
     {|,"prompt_tokens_details":{"cached_tokens":10,"cache_write_tokens":1}|} (Some 1, Some 10);
   exercise ~attributed_cache:(None, None) "a reported write exceeds input despite a plausible timing"
     {|,"prompt_tokens_details":{"cache_write_tokens":11}|} (Some 11, Some 6);
+  exercise ~attributed_cache:(None, None) "invalid read and excessive write"
+    {|,"prompt_tokens_details":{"cached_tokens":-1,"cache_write_tokens":11}|} (Some 11, None);
+  exercise ~attributed_cache:(Some 4, Some 6) "rejected lifetime leaves totals intact"
+    {|,"prompt_tokens_details":{"cached_tokens":6,"cache_write_tokens":4,"cache_write_tokens_details":{"ttl_30m_tokens":-1}}|}
+    (Some 4, Some 6);
   exercise "negative explicit counters"
     {|,"prompt_tokens_details":{"cached_tokens":-1,"cache_write_tokens":-2}|} (None, None);
   exercise "duplicate cached count"
@@ -1642,6 +1647,9 @@ let test_ollama_kv_cache_telemetry_sync_and_stream () =
            check int (label ^ " cached input") (Option.value ~default:0 cached) usage.cache_read_input_tokens;
            check int (label ^ " output") 15 usage.output_tokens;
            check (option int) (label ^ " reported cache") cached (Types.reported_cache_read_input_tokens resp);
+           check (option int) (label ^ " cache attributable to input")
+             (if wire_count < 0 then None else cached)
+             (Types.attributed_cache_usage resp).cache_read_input_tokens;
            let timings = match Option.bind resp.Types.telemetry (fun t -> t.Types.timings) with
              | Some t -> t | None -> fail (label ^ " missing timings") in
            check (option int) (label ^ " fresh prefill tokens") evaluated timings.prompt_n;

@@ -1382,11 +1382,33 @@ fi"""):
                 "--local-channel", "main"]
         preview = self.install(*args, "--dry-run")
         first = Path(self.install(*args, "--publish", preview["publish_id"])["manifest_path"])
+        # Reproduce the installed layout before packages carried a wiring
+        # policy and roster. Use its on-disk digest contract as an independent
+        # input to the new publisher, with all other package bytes intact.
+        old = first.parent
+        for name in ("patchbay.toml", "radio-ports.toml", "recording-approval.sql"):
+            (old / name).unlink()
+        digest = hashlib.sha256()
+        for file in sorted(old.rglob("*")):
+            if file.is_file():
+                relative = file.relative_to(old).as_posix().encode()
+                digest.update(relative + b"\0" + hashlib.sha256(file.read_bytes()).hexdigest().encode() + b"\n")
+        moved = old.rename(old.with_name(digest.hexdigest())) / first.name
+        self.declaration.write_text(self.declaration.read_text().replace(str(first), str(moved)))
+        original = tomllib.loads(self.declaration.read_text())
+        self.assertEqual(original["manifest_path"], str(moved))
+        cables = self.patch.read_bytes()
         self.release("Upgrade with the same interpreter")
         self.assertIn("Published", self.upgrade())
-        second = Path(tomllib.loads(self.declaration.read_text())["manifest_path"])
-        self.assertNotEqual(first, second)
-        commands = [tomllib.loads(manifest.read_text())["command"] for manifest in (first, second)]
+        updated = tomllib.loads(self.declaration.read_text())
+        second = Path(updated["manifest_path"])
+        self.assertNotEqual(moved, second)
+        self.assertEqual(updated["webhooks"], original["webhooks"])
+        self.assertEqual(self.patch.read_bytes(), cables)
+        for name in ("patchbay.toml", "radio-ports.toml", "recording-approval.sql"):
+            self.assertFalse((moved.parent / name).exists())
+            self.assertTrue((second.parent / name).is_file())
+        commands = [tomllib.loads(manifest.read_text())["command"] for manifest in (moved, second)]
         self.assertEqual(commands[0], commands[1])
         self.assertEqual(commands[1][0], str(interpreter))
         command = commands[1]

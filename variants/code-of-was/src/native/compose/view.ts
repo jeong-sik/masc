@@ -6,7 +6,7 @@ import { block, call, type Code, fine, naming, number, openedAs } from '../code.
 import { alongEnd, endOf, pushedBy } from '../ends.ts'
 import { isHeaped, isShared } from '../rows.ts'
 import { BARE, type Component, type Drawing, type Edges, type Field, FILLS, type Free, type Grid, heldBy, HUGS, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Slot, type Stack, type Use } from '../screen.ts'
-import { isEmpty, isFill, isHighSeen, isOpening, isPressed, isWritten, kidsOf, liftOf } from '../seen.ts'
+import { type Choice, chosenIn, isChoice, isEmpty, isFill, isHighSeen, isOpening, isPressed, isWritten, kidsOf, liftOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
 import { dp, type Links, made, nameFor, quoted, viewFor, worn } from './code.ts'
 import { callOf, type Drawn, tapOf, TOLD } from './component.ts'
@@ -62,7 +62,7 @@ const endsOf = ({ body }: Component, name: string): Field['ends'] => nodesIn(bod
 interface Slotted extends Drawn { readonly slots: ReadonlyMap<string, Place> }
 interface Known extends Group { readonly drawn: readonly Slotted[] }
 interface Around { readonly names: Names; readonly choices: Choices; /** The width of the frame. */ readonly wide: number; readonly componentAt: (name: string) => Slotted; readonly missAt: (node: Node) => Miss; /** The component that this is the view of. */ readonly own?: Component; /** Names that its pieces cannot have. */ readonly taken?: readonly string[] }
-interface Writing { /** What keeps which one of these groups is on. Somebody asks for that before anything of them is written. */ readonly keeping: (groups: readonly string[]) => Code; readonly rootOf: (node: Node, place: Place) => Draw; readonly freeOf: (one: Free) => Code; readonly slots: ReadonlyMap<string, Place>; readonly parts: readonly Part[] }
+interface Writing { /** What keeps which one of these groups is on. Somebody asks for that before anything of them is written. */ readonly keeping: (groups: readonly string[]) => Code; readonly rootOf: (node: Node, place: Place) => Draw; /** `isBar` stays on the screen, over the page. */ readonly freeOf: (one: Free, edges?: Edges, isBar?: boolean) => Code; readonly slots: ReadonlyMap<string, Place>; readonly parts: readonly Part[] }
 
 function writing({ names: { ink, face, drawing, picture, tells }, choices, wide: frame, componentAt, missAt, own, taken = [] }: Around): Writing {
   const parts: Part[] = [], once = naming(), oncePart = naming(), slots = new Map<string, Place>(), chosen = new Map<string, string>(), takes = own?.takes ?? [], { says, words, field, keptBy } = wording({ ink, face, once, chosen, takes }, missAt), narrow = NARROWEST / frame
@@ -150,7 +150,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
   }
 
   // -- What stands freely --
-  const freeOf = ({ from, node, opens }: Free, edges: Edges = {}): Code => {
+  const freeOf: Writing['freeOf'] = ({ from, node, opens }, edges = {}, isBar = false) => {
     const { width, height, least, most, pushes } = node, given: string[] = [], parts: string[] = [], edge = (side: keyof Edges) => edges[side]?.width ?? 0
     const isPart = width.is === 'part' || height.is === 'part' || SIDES.some(([side]) => { const at = from[side]; return at && 'part' in at })
     for (const [side, name] of SIDES) {
@@ -175,7 +175,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
     // Something that has a limit takes no more than that of the room it is given.
     const isLimited = (['width', 'height'] as const).some(name => node[name].is !== 'hug' && (whole.least[name] ?? whole.most[name]) !== undefined), corner = cornerOf(pushedBy(pushes.left, pushes.right, from.left ? 'start' : 'end'), pushedBy(pushes.top, pushes.bottom, from.top ? 'start' : 'end'))
     // A finger on a place in it that does nothing would reach what it lies over.
-    const stops: Links = opens ? ['.pointerInput(Unit) {}'] : []
+    const stops: Links = opens || isBar ? ['.pointerInput(Unit) {}'] : []
     const held = isLimited ? made('Box', [corner !== 'Alignment.TopStart' && `contentAlignment = ${corner}`], viewOf(whole, { in: 'box', across: 'start', hugs: height.is === 'hug' }, false, stops)) : viewOf(whole, { in: 'free', across: 'start', hugs: false }, false, stops)
     return made('Pinned', [...given, parts.length > 0 && `parts = Parts(${parts.join(', ')})`, worn(isPart ? paddingOf({ top: edge('top'), right: edge('right'), bottom: edge('bottom'), left: edge('left') }) : [])], held)
   }
@@ -208,17 +208,26 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
   const unseenIn = (node: Node, place: Place): readonly string[] => [...(isLoose(node, place) ? ['wide = false'] : []), ...(isFill(node.height) && !isHighSeen(node) ? ['high = false'] : [])]
   /** How large something is, how it looks, and what it is for. */
   const wearsOf = (node: Node, place: Place): { readonly room: Links; readonly shown: Links; readonly said: Links } => {
-    const { look, over: above, mark } = node, isTapped = isPressed(node), isCovered = above.length > 0 || kidsOf(node).some(({ apart }) => Object.values(apart).some(n => n < 0))
+    const { look, over: above, mark } = node, isTapped = isPressed(node), isTouched = isTapped || isChoice(node), isCovered = above.length > 0 || kidsOf(node).some(({ apart }) => Object.values(apart).some(n => n < 0))
     // A picture stays inside its own box by itself.
     const seen = (node.is === 'picture' || node.is === 'drawing') && !look.corners.some(Boolean) ? { ...look, cuts: false } : look
     return {
       room: [...sizesOf(node, place), ...(tells && mark !== undefined ? [`.${call('tells', [toldAt(mark), ...unseenIn(node, place)])}`] : [])],
-      shown: linksOf(seen, areaOf(node), { ink, picture }, { taps: isTapped, covered: isCovered }, missAt(node)),
+      shown: linksOf(seen, areaOf(node), { ink, picture }, { taps: isTouched, covered: isCovered }, missAt(node)),
       said: [...(isTapped ? [node.means.does === undefined ? `.clickable(${node.means.disabled ? 'enabled = false, ' : ''}role = Role.Button) {}` : `.clickable(role = Role.Button, onClick = ${tapOf(node.means.does)})`] : []), ...saidBy(node), ...(isStack(node) && node.scrolls ? ['.horizontalScroll(rememberScrollState())'] : [])],
     }
   }
+  /** Something without what the box around it wears. */
+  const bareOf = (node: Exclude<Node, Slot>) => ({ ...node, look: BARE, over: [], under: [], means: {}, apart: NOWHERE, pushes: {} }) as Exclude<Node, Slot>
+  /** A list shows what is chosen of it, and all of that opens it. */
+  const choosing = (list: Choice, place: Place): Draw => {
+    const { look, over: above, under: below, pad, means, keeps, kind, called, value: text, on: isOn, offers = [] } = list, { room, shown, said } = wearsOf(list, place), { before, now, change } = keptBy(keeps, kind, { called: means.label ?? called, text, on: isOn })
+    const held = [...below.flatMap(one => freeOf(one, look.edges)), ...drawOf(bareOf(chosenIn(list, now)))(paddingOf(pad), 'Modifier'), ...above.flatMap(one => freeOf(one, look.edges))]
+    return (links, on) => [...before, ...made('Choice', [now, `listOf(${offers.map(({ text, made: its }) => says(text, its)).join(', ')})`, change, worn([...links, ...room, ...shown, ...said], on), means.label !== undefined && `name = ${says(means.label, means.made)}`, means.disabled && 'enabled = false'], held)]
+  }
   /** Something with all that it wears. */
   function dressed(node: Exclude<Node, Slot>, place: Place): Draw {
+    if (isChoice(node)) return choosing(node, place)
     const { look, over: above, under: below, pad, height, width } = node, { room, shown, said } = wearsOf(node, place), own = [...room, ...shown, ...said]
     // Something with nothing in it is as large as what it keeps free, unless it has a size.
     const inside = isEmpty(node) && height.is === 'fixed' && width.is !== 'hug' ? [] : paddingOf(pad)
@@ -228,7 +237,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
       return (links, on) => draw([...links, ...wears], on)
     }
     // What stands on it, or behind what it holds, changes nothing of how large it is.
-    const bare = { ...node, look: BARE, over: [], under: [], means: {}, apart: NOWHERE, pushes: {} } as Exclude<Node, Slot>, opened = isOpening(node) && isStack(node) ? { name: once(openedAs(nameFor(node.called ?? ''))), first: node.folds === 'open' } : undefined
+    const bare = bareOf(node), opened = isOpening(node) && isStack(node) ? { name: once(openedAs(nameFor(node.called ?? ''))), first: node.folds === 'open' } : undefined
     const free = (all: readonly Free[]) => all.flatMap(one => (one.opens && opened ? shownWhile(opened.name, freeOf(one, look.edges)) : freeOf(one, look.edges)))
     const inner = isEmpty(node) ? [] : isWritten(bare) ? field(bare, inside)([], 'Modifier') : drawOf(bare, opened?.name)(inside, 'Modifier'), held = [...free(below), ...inner, ...free(above)]
     return (links, on) => [...(opened ? [`var ${opened.name} by remember { mutableStateOf(${opened.first}) }`] : []), ...made('Box', [worn([...links, ...own, ...(inner.length ? [] : inside)], on, ''), inner.length > 0 && 'propagateMinConstraints = true'], held)]
@@ -286,7 +295,7 @@ export function writeScreen(screen: Screen, names: Names, missAt: (node: Node, o
   }
   const { keeping, rootOf, freeOf, parts } = writing({ names, choices, wide: frame.width, componentAt, missAt, taken: [...taken, ...components.map(one => one.name)] })
   const kept = keeping([...choices.across([body, ...[...under, ...over].flatMap(one => (one.held ? [] : [one.node]))]), ...choices.begunIn(body)])
-  const free = (all: readonly Free[], isHeld: boolean) => all.filter(one => one.held === isHeld).flatMap(one => freeOf(one)), behind = free(under, false), above = free(over, false)
+  const free = (all: readonly Free[], isHeld: boolean) => all.filter(one => one.held === isHeld).flatMap(one => freeOf(one, {}, isHeld && all === over && !one.node.through)), behind = free(under, false), above = free(over, false)
   const root = body, { pushes, apart } = root, main = rootOf(root, { in: 'box', across: 'start', hugs: true })
   // On a wider screen a page that is only so wide stands where its margins send it.
   const isNarrow = root.most.width !== undefined || root.width.is === 'fixed', corner = cornerOf(pushedBy(pushes.left, pushes.right, 'start'), 'start')

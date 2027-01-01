@@ -3,7 +3,7 @@
 import { call, fine, number } from '../code.ts'
 import { canBreak, isBroken, isShared } from '../rows.ts'
 import { type Across, NARROWEST, type Node, type Part, type Sides, type Stack } from '../screen.ts'
-import { begins, isEmpty, isFill, isHighSeen, isOutlined, kidsOf } from '../seen.ts'
+import { begins, isChoice, isEmpty, isFill, isHighSeen, isOutlined, kidsOf, leastOf } from '../seen.ts'
 import { dp, type Links } from './code.ts'
 
 /** The width and the height that there is for something on this frame, and the width on the narrowest phone. */
@@ -55,10 +55,10 @@ const shareOf = (name: 'Width' | 'Height', part: Part, apart: number): string =>
 export const heldTo = ({ least, most }: Node, name: 'width' | 'height', px: number): number => Math.min(Math.max(px, least[name] ?? 0), most[name] ?? Infinity)
 /** The room that it takes, once what it keeps free around it is off. What stands freely is told that where it is told its place. */
 export function sizesOf(node: Node, place: Place): Links {
-  const { width, height, least, most, ratio, apart, at } = node, { in: way, hugs, room } = place, isFree = way === 'free'
+  const { width, height, most, ratio, apart, at } = node, { in: way, hugs, room } = place, isFree = way === 'free', least = leastOf(node)
   const bounds = (name: 'width' | 'height'): Links => (!least[name] && most[name] === undefined ? [] : [`.${call(`${name}In`, [least[name] ? `min = ${dp(least[name])}` : undefined, most[name] !== undefined && `max = ${dp(most[name])}`])}`])
   // A field has no width of its own that anybody would want.
-  const across = width.is === 'fixed' && !(way === 'flex' && width.gives) ? heldTo(node, 'width', width.px) : width.is === 'hug' && node.is === 'field' && at ? at.w : undefined, down = height.is === 'fixed' ? heldTo(node, 'height', height.px) : undefined
+  const across = width.is === 'fixed' && !(way === 'flex' && width.gives) ? heldTo(node, 'width', width.px) : width.is === 'hug' && node.is === 'field' && !isChoice(node) && at ? at.w : undefined, down = height.is === 'fixed' ? heldTo(node, 'height', height.px) : undefined
   const isWide = isFill(width) && way !== 'row' && way !== 'flex' && !isFree && !isLoose(node, place)
   const isHigh = isFill(height) && way !== 'flex' && !isFree && (way === 'column' || way === 'flex column' ? false : way === 'box' ? !hugs : isHighSeen(node))
   const w: Links = across !== undefined ? [`.width(${dp(across)})`] : [...bounds('width'), ...(isWide ? ['.fillMaxWidth()'] : width.is === 'part' && way !== 'flex' && !isFree ? [shareOf('Width', width, apart.left + apart.right)] : isHugging(node) ? ['.width(IntrinsicSize.Max)'] : [])]

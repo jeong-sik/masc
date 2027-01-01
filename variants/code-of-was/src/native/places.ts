@@ -30,7 +30,7 @@ export function wovenIn(screen: Screen, { screen: signed, read }: Signing): Wove
     if (other?.is !== node.is || other.mark !== node.mark) return
     if (other.width.is === 'part' && Math.abs(other.width.of - SHARE) < 1e-6) shares.add(node)
     if (node.is === 'words' && other.is === 'words') node.runs.forEach((run, i) => put(run, run.text, other.runs[i]?.text))
-    if (node.is === 'field' && other.is === 'field') put(node, node.hint, other.hint)
+    if (node.is === 'field' && other.is === 'field') { put(node, node.hint, other.hint); node.offers?.forEach((offer, i) => put(offer, offer.text, other.offers?.[i]?.text)) }
     put(node.means, node.means.label, other.means.label)
     const its = heldBy(other)
     heldBy(node).forEach((kid, i) => walk(kid, its[i]))
@@ -168,11 +168,12 @@ export function readAt(root: Node, { at, part }: { readonly at: string; readonly
     return { ...means, ...(means.link === undefined ? {} : { link: '' }), ...(made ? { made } : {}), ...(by ? { by } : {}), ...(does === undefined ? {} : { does }) }
   }
   const worded = ({ runs }: Words): Pick<Words, 'runs'> => ({ runs: runs.map(run => { const made = run.text ? madeOf(pieces.get(run)) : undefined; return { ...run, ...(run.to === undefined ? {} : { to: '' }), ...(made ? { made } : {}) } }) })
-  const kept = (field: Field): Pick<Field, 'keeps' | 'made'> => {
+  const offered = ({ offers }: Field): Pick<Field, 'offers'> => (offers ? { offers: offers.map(offer => { const made = offer.text ? madeOf(pieces.get(offer)) : undefined; return made ? { ...offer, made } : offer }) } : {})
+  const kept = (field: Field): Pick<Field, 'keeps' | 'made' | 'offers'> => {
     const { mark = '', kind, value: text, on } = field, isTicked = kind === 'check' || kind === 'one of', value = isTicked ? undefined : signing.kept.get(mark), [piece, more] = value === undefined ? [] : seenAt(signing.read(value), at), gift = typeof piece === 'object' && more === undefined ? piece.gift : undefined
     const made = field.hint ? madeOf(pieces.get(field)) : undefined, keeps = hold(gift ? keyOf(gift) : `keeps ${mark}`, gift?.name ?? (isTicked ? 'is on' : 'value'), { is: 'state', mark, of: kind, text, on, called: field.means.label ?? field.called, among: field.among })
     names.set(mark, keeps)
-    return { keeps, ...(made ? { made } : {}) }
+    return { keeps, ...(made ? { made } : {}), ...offered(field) }
   }
   /** Which others go off when one goes on is for whoever uses the component to say, as all that is in its fields. */
   const alone = (node: Node): Node => { if (node.is !== 'field') return node; const { among, ...field } = node; return field }

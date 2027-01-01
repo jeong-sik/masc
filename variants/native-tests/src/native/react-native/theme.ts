@@ -36,7 +36,7 @@ export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap
     used.set(one.file, { name, face: one })
     return `fonts.${name}`
   }
-  const tall = (type: Type): number => (faces.get(faceKey(type))?.tall ?? SYSTEM) * type.size
+  const tall = (type: Type): number => { const one = faces.get(faceKey(type)); return (one ? one.above + one.below : SYSTEM) * type.size }
   const code = (uses: readonly string[]): Code => {
     const has = (word: string) => uses.includes(word), native = [...(has('lowered') ? ['Platform'] : []), ...(has('Words') ? ['Text', 'type TextProps'] : []), ...(['lowered', 'run', 'set'].some(has) ? ['type TextStyle'] : [])]
     return [

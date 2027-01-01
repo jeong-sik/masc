@@ -23,7 +23,7 @@ import { VIEWS } from './views.ts'
 const LIB = 'lib/', INSIDE = `${LIB}src/`
 /** What the files of a design give each other. `told.dart` comes from whoever tests them. */
 const HOMES: Readonly<Record<string, readonly string[]>> = {
-  'design_fields.dart': ['Field', 'Slide'],
+  'design_fields.dart': ['Choice', 'Field', 'Slide'],
   'design_line.dart': ['Flexed', 'Line'],
   'design_looks.dart': ['Dashes', 'Edges', 'Falls', 'Glow', 'InnerShade', 'Layers', 'Slope', 'Tiles'],
   'design_views.dart': ['Closer', 'Folds', 'Opened', 'Opens', 'Part', 'Parts', 'Pinned', 'Press', 'Screen', 'Tick', 'Turned', 'percent', 'share'],

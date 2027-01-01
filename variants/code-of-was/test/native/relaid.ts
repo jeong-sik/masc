@@ -3,13 +3,14 @@
 import type { Area, LayoutBox } from '../../src/eyes/layout.ts'
 import { around } from '../../src/native/areas.ts'
 import { type Across, type Edge, type Edges, type Free, type Gift, type Inset, isStack, type Look, type Made, type Node, type Paint, type Part, type Row, type Run, type Screen, type Share, type Sides, type Size, type Stack, type Track, turned, type Type, withEach } from '../../src/native/screen.ts'
+import { chosenIn, isChoice } from '../../src/native/seen.ts'
 import { isWords } from '../../src/native/words.ts'
 
 export const AT = 'data-at'
 
-/** Nobody can ask a browser for the place of words that the styles write. */
+/** Nobody can ask a browser for the place of words that the styles write, or that a list shows. */
 type Known = Area | undefined
-const wordsIn = (box: LayoutBox): readonly Known[] => box.kids.flatMap(kid => (!isWords(kid) ? wordsIn(kid) : kid.at || kid.text.trim() ? [kid.at] : []))
+const wordsIn = (box: LayoutBox): readonly Known[] => box.offers ? [undefined] : box.kids.flatMap(kid => (!isWords(kid) ? wordsIn(kid) : kid.at || kid.text.trim() ? [kid.at] : []))
 /** Where every element lies, and the words in it, by the name that `named` reads off it. */
 export function areas(box: LayoutBox, named: (box: LayoutBox) => string | undefined, all = new Map<string, Known>()): ReadonlyMap<string, Known> {
   const name = named(box), words = wordsIn(box), known = words.filter(one => one !== undefined)
@@ -114,7 +115,10 @@ export function laidAgain(screen: Screen, turns: boolean): string {
     if (folds !== 'closed') return [title, ...rest].join('')
     return `${title}<div style="height:0;margin-top:${px(-gap)}"><div style="display:flex;flex-direction:column;align-items:${said(across)};gap:${px(gap)};padding-top:${px(gap)}">${rest.join('')}</div></div>`
   }
-  function element(node: Node, way: Way, across: Across, more: readonly string[] = []): string {
+  /** A list as the code for it says it: the words that are chosen, and as wide as a browser made it for all that it offers. */
+  const closed = (node: Node): Node => (isChoice(node) ? { ...chosenIn(node, ''), ...(node.width.is === 'hug' && node.at ? { width: { is: 'fixed', px: node.at.w } } : {}) } : node)
+  function element(given: Node, way: Way, across: Across, more: readonly string[] = []): string {
+    const node = closed(given)
     const { mark, look, pad, over, under } = node, { edges } = look, [styles, held] = inner(node), inside = (side: keyof Sides) => Math.max(0, pad[side] - (edges[side]?.width ?? 0))
     const all = ['box-sizing:border-box', ...(more.some(s => s.startsWith('position')) ? [] : ['position:relative']), ...(under.length ? ['isolation:isolate'] : []), ...sized(node, way, across), ...looks(look, turns), `padding:${sides({ top: inside('top'), right: inside('right'), bottom: inside('bottom'), left: inside('left') })}`, ...styles, ...more]
     return `<div${mark === undefined ? '' : ` ${AT}="${mark}"`} style="${text(all.join(';'))}">${under.map(one => free(one, -1, edges)).join('')}${held}${over.map((one, i) => free(one, i + 1, edges)).join('')}</div>`
@@ -151,7 +155,7 @@ export function fromComponents(screen: Screen): Screen {
       if (use?.is !== undefined) return drawnAt({ ...all, ...inside } as Node, use.is, Object.fromEntries(Object.entries(use.gives ?? {}).map(([name, gift]) => [name, passed(gift)])), `${at}/${use.at}`)
       const node = { ...all, ...inside, ...(all.width.is === 'part' && all.width.by ? { width: { is: 'part', of: shareOf(all.width.by) } } : {}) } as Node
       if (node.is === 'words') return { ...node, runs: node.runs.map(run => (run.made ? { ...run, text: saidBy(run.made) } : run)) }
-      if (node.is === 'field') { const has = stateOf(node.keeps); return { ...node, ...(node.made ? { hint: saidBy(node.made) } : {}), ...(has ? { value: has.text, on: has.on } : {}) } }
+      if (node.is === 'field') { const has = stateOf(node.keeps); return { ...node, ...(node.made ? { hint: saidBy(node.made) } : {}), ...(node.offers ? { offers: node.offers.map(one => (one.made ? { ...one, text: saidBy(one.made) } : one)) } : {}), ...(has ? { value: has.text, on: has.on } : {}) } }
       return isStack(node) ? { ...node, kids: node.kids.flatMap(kid => { if (kid.is !== 'slot') return [kid]; const gift = gives[kid.takes]; return gift?.is === 'nodes' ? gift.nodes : [] }) } : node
     }
     const { self: own, ...drawn } = put(body)

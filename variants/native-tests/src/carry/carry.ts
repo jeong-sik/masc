@@ -5,6 +5,7 @@ import { write } from '../cross.ts'
 import type { Part } from '../expand.ts'
 import type { WholeFonts } from '../fonts.ts'
 import type { Foundation } from '../foundation.ts'
+import { nameOf } from '../frames.ts'
 import type { Loss } from '../loss.ts'
 import { PACKAGE, packageFile } from '../native/swift/package.ts'
 import { SCREEN_JSON } from '../native/tree.ts'
@@ -124,7 +125,9 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   if (isPage && !native) lost.push({ in: SCREEN_JSON, what: 'the page as code for apps', outcome: 'dropped', say: 'It has a size of its own, as a poster, a card or a slide has, and no app shows that as its screen.' })
   for (const [file, data] of native?.files ?? []) add(file, data)
   for (const [kit, all] of native?.takes ?? []) taking(kit, all)
-  for (const { frame, picture } of release.drawings) add(`drawings/${inPath(frame)}.webp`, picture)
+  // Whoever builds the page for another toolkit has it before them as it looks on the phone that it is told for.
+  const phone = release.phone && nameOf(release.phone.frame)
+  for (const { frame, picture } of release.drawings) add(`drawings/${inPath(frame)}.webp`, picture, ...(frame === phone ? ['other' as const] : []))
   if (story.length) add('story.txt', `${story.join('\n')}\n`)
 
   lost.push(...lossesOf(opens.stilled, SHEET))

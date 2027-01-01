@@ -32,10 +32,13 @@ val build_argv : ?labels:(string * string) list -> tag:string -> unit -> string 
 
 val context_directory_build_argv :
   ?labels:(string * string) list ->
+  nameserver:Ipaddr.t option ->
   tag:string -> dockerfile:string -> context:string -> unit -> string list
 (** Arguments after a runtime command that takes a directory rather than
     stdin: [build -t <tag> -f <dockerfile> <context>]. Apple's [container
     build] is one — its usage line takes a context directory and it offers no
     [-] — so the caller writes the recipe to a file and names it here.
+    [nameserver] is what the machine that runs the build resolves names with;
+    [None] leaves that to the runtime.
     Which runtimes need this is {!Keeper_microvm_backend.recipe_delivery}'s
     answer, not this module's: it knows the recipe, not the fleet. *)

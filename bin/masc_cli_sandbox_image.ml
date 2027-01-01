@@ -25,7 +25,7 @@ let sandbox_image_report_build ~cli ~tag status =
 (* A runtime that takes a directory rather than stdin, or a recipe whose
    COPY lines need files: the recipe and its listed inputs are written to a
    directory of their own, and nothing else goes in it. *)
-let sandbox_image_build_in_a_directory_exit ~command ~tag ~labels ~recipe =
+let sandbox_image_build_in_a_directory_exit ~command ~nameserver ~tag ~labels ~recipe =
   match command with
   | [] ->
     prerr_endline "sandbox-image: no image build command resolved";
@@ -49,8 +49,8 @@ let sandbox_image_build_in_a_directory_exit ~command ~tag ~labels ~recipe =
         | Ok dockerfile ->
           let argv =
             command
-            @ Keeper_sandbox_image.context_directory_build_argv ~labels ~tag
-                ~dockerfile ~context ()
+            @ Keeper_sandbox_image.context_directory_build_argv ~labels ~nameserver
+                ~tag ~dockerfile ~context ()
           in
           let pid =
             Unix.create_process cli (Array.of_list argv) Unix.stdin Unix.stdout
@@ -152,23 +152,39 @@ let sandbox_image_store_command = function
 type sandbox_image_builder =
   { build_command : string list
   ; reads_stdin : bool
+  ; nameserver : unit -> (Ipaddr.t option, string) result
   }
+
+(* Apple builds in a VM of its own. Given no nameserver, that VM asks the
+   gateway of its network, which does not answer on every Mac, and the recipe
+   can download nothing. It gets the one the workspace's Keepers boot with,
+   which [settings] applies first. The other runtimes resolve names where their
+   own builder runs. *)
+let sandbox_image_build_nameserver ~settings backend () =
+  match (backend : Keeper_microvm_backend.t) with
+  | Nerdctl_kata | Microsandbox | Firecracker -> Ok None
+  | Apple_container ->
+    let open Result.Syntax in
+    let* () = settings () in
+    Result.map Option.some (Env_config_sandbox.Runtime.microvm_dns ())
 
 (* Which store to build into. Docker stays the default because that is where
    [sandbox_profile = "docker"] keepers look and where this command has always
    put it. A microVM keeper looks somewhere else entirely -- each runtime
    keeps its images apart from Docker's -- so the image its gate wants can
    only be made by naming that runtime here. *)
-let sandbox_image_builder ~name runtime =
+let sandbox_image_builder ~name ~settings runtime =
   let build_command = sandbox_image_store_command runtime in
   match runtime with
-  | None -> Ok { build_command; reads_stdin = true }
+  | None -> Ok { build_command; reads_stdin = true; nameserver = (fun () -> Ok None) }
   | Some backend ->
+    let nameserver = sandbox_image_build_nameserver ~settings backend in
     let cli = Keeper_microvm_backend.cli_name backend in
     (match Keeper_microvm_backend.recipe_delivery backend with
-     | Keeper_microvm_backend.On_stdin -> Ok { build_command; reads_stdin = true }
+     | Keeper_microvm_backend.On_stdin ->
+       Ok { build_command; reads_stdin = true; nameserver }
      | Keeper_microvm_backend.In_a_context_directory ->
-       Ok { build_command; reads_stdin = false }
+       Ok { build_command; reads_stdin = false; nameserver }
      | Keeper_microvm_backend.Imports_kernel_rootfs ->
        Error ("sandbox-image: " ^ Keeper_sandbox_image_resolver.firecracker_import_instructions ~name)
      | Keeper_microvm_backend.Builds_no_images ->
@@ -205,10 +221,15 @@ let sandbox_image_build ~builder ~recipe ~tag ~labels =
     sandbox_image_build_on_stdin_exit ~command:builder.build_command ~tag ~labels
       ~dockerfile:recipe.Keeper_sandbox_image_version.dockerfile
   | [], false | _ :: _, _ ->
-    sandbox_image_build_in_a_directory_exit ~command:builder.build_command ~tag
-      ~labels ~recipe
+    (match builder.nameserver () with
+     | Error detail ->
+       prerr_endline ("sandbox-image: " ^ detail);
+       Cmd.Exit.some_error
+     | Ok nameserver ->
+       sandbox_image_build_in_a_directory_exit ~command:builder.build_command
+         ~nameserver ~tag ~labels ~recipe)
 
-let sandbox_image_cmd_exit print_only tag runtime recipe_name source =
+let sandbox_image_cmd_exit print_only tag runtime recipe_name source base_path =
   let open Result.Syntax in
   let run =
     if print_only
@@ -218,7 +239,8 @@ let sandbox_image_cmd_exit print_only tag runtime recipe_name source =
       Ok Cmd.Exit.ok)
     else
       let* runtime = runtime in
-      let* builder = sandbox_image_builder ~name:recipe_name runtime in
+      let settings () = Masc_cli_workspace.apply_settings base_path in
+      let* builder = sandbox_image_builder ~name:recipe_name ~settings runtime in
       let* recipe = sandbox_image_recipe ~recipe_name ~source in
       let built_at = Unix.gettimeofday () in
       let tag =
@@ -376,7 +398,7 @@ let sandbox_image_promote_exit base_path runtime name reference =
 (* Setup checks the base image in the workspace it initialized. A recipe
    store may build its first one. Firecracker requires an explicit import
    and promotion. A missing promoted image is always reported. *)
-let sandbox_image_ensure_exit ~config_root runtime =
+let sandbox_image_ensure_exit ~config_root ~settings runtime =
   let open Result.Syntax in
   let recipe = Keeper_sandbox_image_version.base_embedded in
   let name = recipe.Keeper_sandbox_image_version.name in
@@ -386,7 +408,7 @@ let sandbox_image_ensure_exit ~config_root runtime =
     Ok (Printf.sprintf "%s on %s is %s; left as it is." name store_name reference)
   in
   let prepare_recipe () =
-     let* builder = sandbox_image_builder ~name runtime in
+     let* builder = sandbox_image_builder ~name ~settings runtime in
      let build_and_promote () =
        let built_at = Unix.gettimeofday () in
        let tag = Keeper_sandbox_image_version.tag ~built_at recipe in
@@ -558,6 +580,11 @@ let sandbox_image_cmd =
          the store is refused, with or without --tag: a tag names one build \
          and is never moved to new content. Recipes other than base live under \
          sandbox-images/ in a checkout and are read with --source."
+    ; `P
+        "With --runtime apple_container the build runs in a VM of its own, which \
+         resolves names through microvm_dns under [sandbox] in the runtime.toml \
+         of the workspace --base-path leads to. Without one it uses this host's \
+         first resolver. The other stores do not read the workspace."
     ]
   in
   let print_only =
@@ -590,6 +617,6 @@ let sandbox_image_cmd =
     ~default:
       Term.(
         const sandbox_image_cmd_exit $ print_only $ tag $ sandbox_image_runtime_term
-        $ recipe_name $ source)
+        $ recipe_name $ source $ Masc_cli_workspace.requested_base_path)
     (Cmd.info "sandbox-image" ~doc ~man)
     [ sandbox_image_promote_cmd ]

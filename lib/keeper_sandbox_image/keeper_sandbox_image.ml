@@ -21,5 +21,10 @@ let label_argv labels =
 let build_argv ?(labels = []) ~tag () =
   [ "build"; "-t"; tag ] @ label_argv labels @ [ "-" ]
 
-let context_directory_build_argv ?(labels = []) ~tag ~dockerfile ~context () =
-  [ "build"; "-t"; tag ] @ label_argv labels @ [ "-f"; dockerfile; context ]
+let context_directory_build_argv ?(labels = []) ~nameserver ~tag ~dockerfile ~context () =
+  let dns =
+    match nameserver with
+    | None -> []
+    | Some address -> [ "--dns"; Ipaddr.to_string address ]
+  in
+  [ "build"; "-t"; tag ] @ label_argv labels @ dns @ [ "-f"; dockerfile; context ]

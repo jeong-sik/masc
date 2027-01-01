@@ -71,6 +71,7 @@
   masc.board_tool_adapter
   masc_eio_context
   cmdliner
+  ipaddr
   eio
   eio_main
   mtime.clock

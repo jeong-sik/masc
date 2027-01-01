@@ -3,12 +3,17 @@
     starts from on this host. *)
 
 val sandbox_image_ensure_exit :
-  config_root:string -> Masc.Keeper_microvm_backend.t option -> int
+  config_root:string ->
+  settings:(unit -> (unit, string) result) ->
+  Masc.Keeper_microvm_backend.t option ->
+  int
 (** What [masc setup] runs as its prepare-image step; returns an exit code.
     [config_root] is the configuration setup initialized and starts its
-    server with; the catalog is read and written there. The other argument names the image
-    store: [None] is Docker's, [Some backend] is that microVM runtime's. A
-    microsandbox selection is an error before the catalog is read.
+    server with; the catalog is read and written there. [settings] applies the
+    runtime.toml of that workspace; only a build that uses it asks. The last
+    argument names the image store: [None] is Docker's, [Some backend] is that
+    microVM runtime's. A microsandbox selection is an error before the catalog
+    is read.
     Firecracker checks that the promoted kernel and root filesystem are
     present in the local store. For recipe stores with no [base] build a new tag is
     promoted, after building it unless the store already holds that tag. A

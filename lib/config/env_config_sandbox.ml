@@ -233,14 +233,15 @@ module Runtime = struct
       Error
         (Printf.sprintf
            "the host has no nameserver in /etc/resolv.conf for a guest to copy; set %s \
-            in runtime.toml (read at server start) to the resolver a guest should use"
+            in runtime.toml to the resolver a guest should use. A running server reads \
+            it when it next starts"
            microvm_dns_toml_key)
     | Some text ->
       nameserver_of_string text
       |> Result.map_error (fun refusal ->
         Printf.sprintf
-          "the host's resolver %s %s; set %s in runtime.toml (read at server start) to \
-           a resolver a guest can reach"
+          "the host's resolver %s %s; set %s in runtime.toml to a resolver a guest can \
+           reach. A running server reads it when it next starts"
           text
           (nameserver_refusal_to_string refusal)
           microvm_dns_toml_key)

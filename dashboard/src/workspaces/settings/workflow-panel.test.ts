@@ -17,7 +17,7 @@ const wake = { item: 'schedules', name: 'a.m.', seen: 'b'.repeat(64) }
 const notes = { notes: [], changes: [] }
 const preview = {
   ok: true,
-  patches: [{ name: patch.name, enabled: true, cables: 1 }],
+  patches: [{ name: patch.name, enabled: true, operator_authority: true, cables: 1 }],
   rows: [
     { ...patch, ...notes, save_group: 'patches', standing: { kind: 'add' } },
     { ...wake, ...notes, save_group: 'patchbay_wakes', standing: { kind: 'change', diff: 'reports\n- queue\n+ patchbay' } },
@@ -86,8 +86,10 @@ describe('워크플로 TOML', () => {
     const order = () => ui().getByTestId('workflow-order').textContent
     expect(order()).toContain('패치베이 예약 1개')
     expect(order()).not.toContain('패치 1개')
+    expect(container.querySelector('.wf-dock')?.textContent).not.toContain('운영자 권한')
     fireEvent.click(ui().getByRole('checkbox', { name: /morning\.toml/ }))
     expect(order()).toContain('패치 1개 → 패치베이 예약 1개')
+    expect(container.querySelector('.wf-dock')?.textContent).toContain('운영자 권한 1개')
     input(revised + '# changed')
     expect(button('apply').disabled).toBe(true)
     expect(ui().queryByTestId('workflow-all')).toBeNull()

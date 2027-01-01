@@ -221,7 +221,8 @@ function workflowSections(rows: readonly WorkflowRow[]): Section[] {
     const patch = row.patch
     if (patch) {
       const note = `저장 후 ${patch.enabled ? '켜짐' : '꺼짐'} · 연결 ${patch.cables}개`
-      lines.push({ ...line, notes: [note, ...line.notes] })
+      const authority = patch.operatorAuthority ? ['운영자 권한을 사용하는 패치입니다. 실행 담당자와 허용 도구를 확인하세요.'] : []
+      lines.push({ ...line, notes: [note, ...authority, ...line.notes] })
     } else lines.push(line)
     groups.set(row.saveGroup, lines)
   }

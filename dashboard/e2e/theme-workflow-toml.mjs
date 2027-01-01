@@ -65,7 +65,7 @@ export async function checkWorkflowToml({ page, origin, size, capture }) {
     const answer = {
       export: { toml: original, schedules, omitted: 0, lock_warnings: [] },
       draft: { toml: prepared },
-      preview: { rows: plan, patches: [{ name: 'office-start.toml', enabled: true, cables: 2 }] },
+      preview: { rows: plan, patches: [{ name: 'office-start.toml', enabled: true, operator_authority: false, cables: 2 }] },
       apply: { rows: plan.map(({ name, item }, i) => ({ name, item, outcome: { kind: i === 2 ? 'conflict' : 'written' } })) },
     }[action]
     if (request.method() !== 'POST' || !answer) return route.abort()

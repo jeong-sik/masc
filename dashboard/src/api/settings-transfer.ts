@@ -377,6 +377,7 @@ export function exportWorkflow(items: readonly WorkflowItem[], signal: AbortSign
 
 interface WorkflowPatch {
   readonly enabled: boolean
+  readonly operatorAuthority: boolean
   readonly cables: number
 }
 
@@ -412,13 +413,13 @@ export function previewWorkflow(toml: string, signal: AbortSignal) {
         if (!isRecord(raw) || raw.ok !== true) throw new Error('Expected the workflow preview')
         const patches = new Map<string, WorkflowPatch>()
         for (const entry of decodeList(raw.patches, 'patches', value => value)) {
-          if (!isRecord(entry) || typeof entry.enabled !== 'boolean'
+          if (!isRecord(entry) || typeof entry.enabled !== 'boolean' || typeof entry.operator_authority !== 'boolean'
               || typeof entry.cables !== 'number' || !Number.isSafeInteger(entry.cables) || entry.cables < 0) {
             throw new Error('Expected a patch summary')
           }
           const name = decodeText(entry.name, 'patch name')
           if (patches.has(name)) throw new Error('Repeated patch')
-          patches.set(name, { enabled: entry.enabled, cables: entry.cables })
+          patches.set(name, { enabled: entry.enabled, cables: entry.cables, operatorAuthority: entry.operator_authority })
         }
         const rows = decodeList(raw.rows, 'workflow rows in save order', workflowRow)
         const names = new Set<string>()

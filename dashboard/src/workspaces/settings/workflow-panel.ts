@@ -70,6 +70,7 @@ export function WorkflowPanel() {
   const available = rows.filter(canBeSaved)
   const chosen = available.filter(row => selected.has(settingKey(row)))
   const enabled = chosen.filter(row => row.patch?.enabled).length
+  const operator = chosen.filter(row => row.patch?.operatorAuthority).length
   const outcomes = step.kind === 'result' ? step.outcomes : new Map<string, Outcome>()
   const saved = [...outcomes.values()].filter(wentWell).length
 
@@ -236,7 +237,8 @@ export function WorkflowPanel() {
         <details>
           <summary>Add-on 출력에 모델을 쓰거나 패치베이로 넘기기</summary>
           <p>‘Add-on 출력별 모델 배정’을 불러오면 runtime.addon_exact_lanes 아래에서 출력마다 모델 순서와 응답 한도를 바꿀 수 있습니다. enabled = false는 해당 출력을 끕니다.</p>
-          <p>패치베이로 넘기려면 out.exact에서 실행 절차로 가는 선을 준비하세요. 해당 모델 표를 지우고 [[patchbay_outputs]]에 installation_id, output, run_id를 넣습니다. 비교 화면에서 실행 절차 이름을 확인한 뒤 저장하세요.</p>
+          <p>모델이 맡은 출력은 랙의 연결 목록에 표시되지 않습니다. Lane Add-on 선언에서 설치 ID와 run_id를 확인하세요. [patches]에 out.exact에서 실행 절차로 가는 선을 적으면 먼저 배선을 저장합니다.</p>
+          <p>해당 모델 표를 [[patchbay_outputs]]로 교체하고 installation_id, output, run_id를 넣으세요. 변경 비교에서 운영자 권한과 실행 담당자를 확인한 뒤 새 패치와 모델 배정을 함께 선택하세요.</p>
           <p>파일에 적은 모델 배정과 전환을 한 번에 저장합니다. 다른 모델과 공급자 계정은 그대로 둡니다.</p>
         </details>
         ${source.name && html`<p className="wf-sub">${source.name}${changed && ' · 편집 중'}</p>`}
@@ -269,7 +271,7 @@ export function WorkflowPanel() {
       </div>
       <div className="wf-dock">
         <span role="status">${step.kind === 'review'
-          ? `변경 ${available.length}개 중 ${chosen.length}개 선택${enabled ? ` · 저장 후 켜짐 ${enabled}개` : ''}`
+          ? `변경 ${available.length}개 중 ${chosen.length}개 선택${enabled ? ` · 저장 후 켜짐 ${enabled}개` : ''}${operator ? ` · 운영자 권한 ${operator}개` : ''}`
           : step.kind === 'result'
             ? `반영 확인 ${saved}개${outcomes.size > saved ? ` · 확인 필요 ${outcomes.size - saved}개` : ''}`
             : step.kind === 'draft' ? '초안 만드는 중…' : changed ? '편집 중' : '서버 저장 전'}</span>

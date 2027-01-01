@@ -459,7 +459,9 @@ let workflow_plan (file : Server_workflow_toml.t) rows =
         | Error _ -> None
         | Ok patch ->
           Some (`Assoc [ "name", `String (Settings_bundle.Document_name.to_string doc.name)
-                       ; "enabled", `Bool patch.enabled; "cables", `Int (List.length patch.cables) ]))
+                       ; "enabled", `Bool patch.enabled
+                       ; "operator_authority", `Bool (Patchbay_toml.has_operator_authority patch)
+                       ; "cables", `Int (List.length patch.cables) ]))
         section.documents
   in
   let rows =

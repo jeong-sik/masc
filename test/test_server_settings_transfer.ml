@@ -2067,6 +2067,23 @@ when = "any"
     let proposed = output_change config together in
     Alcotest.(check (list string)) "the model table stays if the proposed patch was not saved" ["refused"]
       (List.map outcome_word (workflow_apply config together [proposed]));
+    Alcotest.(check string) "partial selection kept the model" old (contents ());
+    let both = workflow_apply config together (List.rev (workflow_preview config together)) in
+    (match both with
+     | [ (p : Apply.applied); (m : Apply.applied) ] ->
+       Alcotest.(check bool) "the patch was committed before releasing the output" true
+         (p.chosen.item = Item.Patches && m.chosen.item = Item.Runtime)
+     | _ -> Alcotest.fail "the combined handoff needs two receipts");
+    List.iter (fun (row : Apply.applied) ->
+      match row.outcome with
+      | Written -> ()
+      | Refused detail | Unconfirmed detail -> Alcotest.fail detail
+      | Conflict | Unchanged -> Alcotest.fail (outcome_word row)) both;
+    Alcotest.(check bool) "releasing an output takes effect with a new patch" true
+      (Option.is_none (job "observer/grade"));
+    let restore = workflow_file ("version = 1\n" ^ grade_table ^ "enabled = false\n") in
+    expect_model_save config restore (output_change config restore);
+    let restored = contents () in
     wire (patch ~host:"retired" "Review.");
     Alcotest.(check string) "a wire to an unregistered host cannot take over" "refused" (status file);
     wire (patch "Review.");
@@ -2074,14 +2091,13 @@ when = "any"
     wire (patch "Grade.");
     Alcotest.(check (list string)) "a different walk needs a fresh comparison" ["conflict"]
       (List.map outcome_word (workflow_apply config file [compared]));
-    Alcotest.(check string) "neither partial nor stale handoff touched the runtime" old (contents ());
+    Alcotest.(check string) "a stale handoff did not touch the runtime" restored (contents ());
     expect_model_save config file (output_change config file);
     Alcotest.(check bool) "only the exact model table is removed" true
       (Option.is_none (job "observer/grade") && Option.is_some (job "other/read"));
     let off = workflow_file "version = 1\n[patches]\njudging = '''\n[patch]\nname = 'Off'\nenabled = false\n'''\n" in
     let edited_patch () = find_row (workflow_preview config off) Item.Patches in
     Alcotest.(check string) "cannot drop the last receiver" "refused" (standing_word (edited_patch ()));
-    let restore = workflow_file ("version = 1\n" ^ grade_table ^ "enabled = false\n") in
     expect_model_save config restore (output_change config restore);
     Alcotest.(check string) "with the output explicitly off the cable can be retired" "change"
       (standing_word (edited_patch ())))

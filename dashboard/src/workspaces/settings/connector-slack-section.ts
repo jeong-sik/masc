@@ -60,7 +60,8 @@ export function SlackConnectorSection({
   const connectorUnavailable = slackDisabled || configInvalidReason !== null
   const everyAppListed = everySlackAppListed(row)
   const keepersWithoutBot = keeperNames.filter((name) => !keeperApps.some((app) => app.keeper_name === name))
-  const botKeeper = keepersWithoutBot.find((name) => name === (pickedKeeper ?? preselectedKeeper?.trim())) ?? ''
+  const selected = pickedKeeper ?? preselectedKeeper?.trim() ?? ''
+  const botKeeper = keepersWithoutBot.includes(selected) ? selected : ''
   const power = useConnectorSwitch({ row, canAdmin, testPrefix: 'slack', onMutated })
 
   const epoch = sessionEpoch.value
@@ -183,7 +184,7 @@ export function SlackConnectorSection({
 
         ${addedKeeper !== null && html`
           <div ref=${addedNotice} tabIndex=${-1} role="status" className="conn-row-actions" data-testid="slack-bot-added">
-            <span>${addedKeeper} 봇의 연결을 시작했습니다. 주인을 등록하면 답하기 시작합니다.</span>
+            <span>${addedKeeper} 봇 설정을 저장했습니다. 연결 상태를 확인하고 주인을 등록하세요.</span>
             <a className="btn-primary btn-sm" href=${`#${keeperSlackBotPath(addedKeeper)}`}>Keeper 설정에서 이어 하기 →</a>
           </div>
         `}
@@ -193,6 +194,7 @@ export function SlackConnectorSection({
             <${KeeperSlackBotForm}
               key=${epoch}
               keeperName=${botKeeper}
+              unavailableKeeper=${botKeeper ? '' : selected}
               noKeeperLeft=${keepersWithoutBot.length === 0}
               keeperPicker=${(isSaving: boolean) => html`
                 <div className="conn-row-actions">
@@ -212,13 +214,16 @@ export function SlackConnectorSection({
                 </div>
               `}
               replacing=${false}
-              onSaveStarted=${() => setFormOpen(true)}
+              onSaveStarted=${() => {
+                setAddedKeeper(null)
+                setFormOpen(true)
+              }}
+              onRecheck=${onMutated}
               onSaved=${() => {
                 nextFocus.current = addedNotice
                 setAddedKeeper(botKeeper)
                 setPickedKeeper(null)
                 setFormOpen(false)
-                onMutated()
               }}
               onClose=${firstBot ? null : () => {
                 nextFocus.current = openButton

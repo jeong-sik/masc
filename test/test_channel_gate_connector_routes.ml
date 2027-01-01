@@ -643,6 +643,13 @@ let test_slack_apps_crud_validation_conflicts_and_no_token_echo () =
                   check bool "an unreadable answer does not create app file" false
                     (Sys.file_exists (Slack_apps.app_file ~base_path:dir ~keeper_name:"sol"));
 
+                  let changed ~keeper ~result json =
+                    let receipt = U.member "slack_app_change" json in
+                    check string "the Keeper changed" keeper (U.member "keeper_name" receipt |> U.to_string);
+                    check string "the change completed" result (U.member "result" receipt |> U.to_string)
+                  in
+                  check bool "preflight failure confirms no write" true (U.member "slack_app_change" json = `Null);
+
                   (* 6. A save writes 0o600 TOML, hot-reloads, never echoes tokens *)
                   let save_body =
                     Printf.sprintf
@@ -651,6 +658,7 @@ let test_slack_apps_crud_validation_conflicts_and_no_token_echo () =
                   in
                   let status, json, raw = request ~meth:"POST" ~body:save_body path in
                   check int "upsert returns 200" 200 status;
+                  changed ~keeper:"sol" ~result:"saved" json;
                   check bool "200 never echoes app_token" false (contains ~needle:app_tok_1 raw);
                   check bool "200 never echoes bot_token" false (contains ~needle:bot_tok_1 raw);
                   check bool "the answer carries no binding rows" true
@@ -762,6 +770,7 @@ let test_slack_apps_crud_validation_conflicts_and_no_token_echo () =
                     request ~meth:"DELETE" ~body:{|{"keeper_name":"sol"}|} path
                   in
                   check int "delete existing keeper app returns 200" 200 status;
+                  changed ~keeper:"sol" ~result:"removed" json;
                   check bool "app file removed" false (Sys.file_exists sol_file);
                   check bool "sol removed from Slack_apps" true
                     (Option.is_none (Slack_apps.keeper_app ~keeper_name:"sol"));
@@ -772,10 +781,11 @@ let test_slack_apps_crud_validation_conflicts_and_no_token_echo () =
                        apps_after);
 
                   (* 11. DELETE via ?keeper=<name> query param also works *)
-                  let status, _, _ =
+                  let status, json, _ =
                     request ~meth:"DELETE" (path ^ "?keeper=sol")
                   in
                   check int "delete via query param returns 200" 200 status;
+                  changed ~keeper:"sol" ~result:"file_absent" json;
 
                   let orphan = Slack_apps.app_file ~base_path:dir ~keeper_name:"ghost" in
                   Server_slack_keeper_apps.write_app_file ~base_path:dir ~keeper_name:"ghost"
@@ -802,7 +812,9 @@ let test_slack_apps_crud_validation_conflicts_and_no_token_echo () =
                   check int "non-app file is preserved" 404 (delete (orphan_body "notes"));
                   check bool "unrelated file remains" true (Sys.file_exists unrelated);
                   check bool "orphan still present" true (Sys.file_exists orphan);
-                  check int "remove orphan" 200 (delete (orphan_body "ghost"));
+                  let status, json, _ = request ~meth:"DELETE" ~body:(orphan_body "ghost") path in
+                  check int "remove orphan" 200 status;
+                  changed ~keeper:"ghost" ~result:"orphan_removed" json;
                   check bool "orphan file gone" false (Sys.file_exists orphan);
                   check (list string) "only the deleted warning clears"
                     [ "notes.toml" ] (Slack_apps.snapshot ()).stray_files;

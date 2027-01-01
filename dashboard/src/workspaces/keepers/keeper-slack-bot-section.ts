@@ -16,7 +16,8 @@ import { readFailureMessage } from '../../lib/read-failure'
 import { connectorTimelinePath, KEEPER_SLACK_BOT_SECTION, settingsConnectorsPath } from '../../routes/paths'
 import { pushShellToast } from '../../shell/shell-state'
 import { slackBotAppState, slackBotUnavailableReason } from './keeper-slack-bot-app-state'
-import { KeeperSlackBotForm, SLACK_APPS_PATH } from './keeper-slack-bot-form'
+import { KeeperSlackBotForm } from './keeper-slack-bot-form'
+import { changeUncertain, readSlackAppChange, SLACK_APPS_PATH } from '../runtime/gate-slack-app-change'
 import {
   keeperSlackApp,
   loadKeeperSlackConnector,
@@ -38,7 +39,7 @@ export interface KeeperSlackBotSectionProps {
 export function KeeperSlackBotSection({ keeperName, routeSection }: KeeperSlackBotSectionProps): ReactElement {
   // A new session starts the section over in the same render: the open form
   // and its typed tokens go, and so does whatever was in flight.
-  return html`<${SlackBotSectionBody} key=${sessionEpoch.value} keeperName=${keeperName} routeSection=${routeSection} />`
+  return html`<${SlackBotSectionBody} key=${JSON.stringify([sessionEpoch.value, keeperName])} keeperName=${keeperName} routeSection=${routeSection} />`
 }
 
 function SlackBotSectionBody({ keeperName, routeSection }: KeeperSlackBotSectionProps): ReactElement {
@@ -88,17 +89,25 @@ function SlackBotSectionBody({ keeperName, routeSection }: KeeperSlackBotSection
     if (busyRef.current) return
     const flight = begin()
     try {
-      const res = await apiMutate<unknown>('DELETE', SLACK_APPS_PATH, { keeper_name: keeperName })
+      const res = await apiMutate('DELETE', SLACK_APPS_PATH, { keeper_name: keeperName },
+        { decode: readSlackAppChange(keeperName) })
       if (!isEpochCurrent(flight.startEpoch)) return
-      if (res.ok) slackConnectorChanged()
+      if (res.ok || changeUncertain(res.error)) slackConnectorChanged()
       if (!current(flight)) return
       setConfirmingRemove(false)
-      if (!res.ok) {
+      if (!res.ok && !changeUncertain(res.error)) {
         setFeedback({ kind: 'err', text: `전용 봇 제거 실패: ${res.error.message}` })
         return
       }
-      setFeedback({ kind: 'ok', text: `${keeperName} 전용 Slack 봇을 제거했습니다.` })
-      pushShellToast(`${keeperName} 전용 Slack 봇을 제거했습니다.`, 'success')
+      if (!res.ok || (res.value !== 'removed' && res.value !== 'file_absent')) {
+        setFeedback({ kind: 'err', text: `${keeperName} 전용 봇이 제거됐는지 확인하지 못했습니다. 봇 목록을 다시 확인하세요.` })
+        return
+      }
+      const text = res.value === 'removed'
+        ? `${keeperName} 전용 Slack 봇을 제거했습니다.`
+        : `${keeperName} 전용 Slack 봇의 설정 파일이 이미 없었습니다. 봇 등록을 해제했습니다.`
+      setFeedback({ kind: 'ok', text })
+      pushShellToast(text, 'success')
     } finally {
       finish(flight)
     }
@@ -106,9 +115,9 @@ function SlackBotSectionBody({ keeperName, routeSection }: KeeperSlackBotSection
 
   const saved = () => {
     setFormOpen(false)
-    const text = `${keeperName} 전용 Slack 봇을 저장했습니다. Slack이 두 토큰을 확인했고 연결을 시작했습니다.`
+    const text = `${keeperName} 전용 Slack 봇을 저장했습니다. Slack이 두 토큰을 확인했습니다. 연결 상태는 봇 목록에서 확인하세요.`
     setFeedback({ kind: 'ok', text })
-    pushShellToast(`${keeperName} 전용 Slack 봇을 저장하고 연결을 시작했습니다.`, 'success')
+    pushShellToast(`${keeperName} 전용 Slack 봇을 저장했습니다.`, 'success')
   }
 
   const unavailable = row === null ? null : slackBotUnavailableReason(row)

@@ -7,7 +7,7 @@
  * them for another try, since the server changed nothing.
  */
 
-import { useEffect, useId, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
@@ -17,11 +17,10 @@ import {
   defaultSlackOptions, MANIFEST_COPY_NOTICE_MS, SLACK_BOT_OPTIONS, SLACK_REQUIRED_BOT_SCOPES,
   slackAgentManifestJson, type SlackBotOption,
 } from '../runtime/slack-agent-manifest'
+import { changeUncertain, readSlackAppChange, SLACK_APPS_PATH } from '../runtime/gate-slack-app-change'
 import { slackConnectorChanged } from './keeper-slack-bot-read'
 import '../../styles/features/account-surface.css'
 import './keeper-config-sections.css'
-
-export const SLACK_APPS_PATH = '/api/v1/gate/connector/slack/apps'
 
 type CopyState = 'idle' | 'copied' | 'failed'
 
@@ -88,6 +87,8 @@ function SlackManifestCopy({ disabled }: { disabled: boolean }): ReactElement {
 export interface KeeperSlackBotFormProps {
   /** Whose bot it is. Empty while no Keeper is picked, and then nothing can be saved. */
   readonly keeperName: string
+  /** The last selection, now absent from the list of eligible Keepers. */
+  readonly unavailableKeeper?: string
   /** No Keeper is left to pick: the form stays only to say why its save was refused. */
   readonly noKeeperLeft?: boolean
   /** Where the Keeper is picked, drawn over the fields. It cannot change while a save is on its way. */
@@ -96,12 +97,14 @@ export interface KeeperSlackBotFormProps {
   readonly replacing: boolean
   /** A save is on its way. One that is refused can still have written the app. */
   readonly onSaveStarted?: () => void
+  /** Refresh after a write, including a lost confirmation, even if the editor closed. */
+  readonly onRecheck?: () => void
   readonly onSaved: () => void
   /** `null` where the form stands open and has nothing to close to. */
   readonly onClose: (() => void) | null
 }
 
-export function KeeperSlackBotForm({ keeperName, noKeeperLeft = false, keeperPicker, replacing, onSaveStarted, onSaved, onClose }: KeeperSlackBotFormProps): ReactElement {
+export function KeeperSlackBotForm({ keeperName, unavailableKeeper, noKeeperLeft = false, keeperPicker, replacing, onSaveStarted, onRecheck = slackConnectorChanged, onSaved, onClose }: KeeperSlackBotFormProps): ReactElement {
   const idPrefix = useId()
   const [appToken, setAppToken] = useState('')
   const [botToken, setBotToken] = useState('')
@@ -111,13 +114,30 @@ export function KeeperSlackBotForm({ keeperName, noKeeperLeft = false, keeperPic
   const error = refusal ?? (pressedWithoutKeeper && keeperName === '' ? '봇을 붙일 Keeper를 고르세요.' : null)
   const mountedRef = useRef(true)
   const savingRef = useRef(false)
+  const selection = useRef({ name: keeperName, unavailableKeeper })
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true
+    const previous = selection.current.name
+    if (previous !== keeperName || selection.current.unavailableKeeper !== unavailableKeeper) {
+      // A draft typed before the first pick can still be assigned. Once
+      // assigned, the tokens cannot travel to a different Keeper.
+      selection.current = { name: keeperName, unavailableKeeper }
+      if (previous !== '') {
+        setAppToken('')
+        setBotToken('')
+      }
+      // A failed reload can put that very Keeper on the list of bots.
+      // Keep the explanation until someone picks a different Keeper.
+      if (keeperName !== '' || unavailableKeeper !== previous) setRefusal(null)
+      setPressedWithoutKeeper(false)
+      savingRef.current = false
+      setSaving(false)
+    }
     return () => {
       mountedRef.current = false
     }
-  }, [])
+  }, [keeperName, unavailableKeeper])
 
   const save = async (event: SyntheticEvent) => {
     event.preventDefault()
@@ -138,30 +158,41 @@ export function KeeperSlackBotForm({ keeperName, noKeeperLeft = false, keeperPic
       return
     }
     const startEpoch = currentSessionEpoch()
+    const owner = selection.current
+    const current = () => mountedRef.current && owner === selection.current && isEpochCurrent(startEpoch)
     savingRef.current = true
     setSaving(true)
     setRefusal(null)
     onSaveStarted?.()
     try {
-      const res = await apiMutate<unknown>('POST', SLACK_APPS_PATH, {
+      const res = await apiMutate('POST', SLACK_APPS_PATH, {
         keeper_name: keeperName,
         app_token: app,
         bot_token: bot,
-      })
+      }, { decode: readSlackAppChange(keeperName) })
       if (!isEpochCurrent(startEpoch)) return
-      if (res.ok) {
-        // The write outlives this form: the connector reads go stale even when it is gone.
-        slackConnectorChanged()
-        if (!mountedRef.current) return
-        setAppToken('')
-        setBotToken('')
+      const withoutTokens = (text: string) => text.replaceAll(app, '•••').replaceAll(bot, '•••')
+      if (!res.ok) {
+        const reason = slackTokenCheckMessage(res.error.body)
+        if (reason !== null || !changeUncertain(res.error)) {
+          if (!current()) return
+          const message = reason ?? `전용 봇 저장 실패: ${res.error.message}`
+          setRefusal(withoutTokens(message))
+          return
+        }
+      }
+      onRecheck()
+      if (!current()) return
+      setAppToken('')
+      setBotToken('')
+      if (res.ok && res.value === 'saved') {
         onSaved()
         return
       }
-      if (!mountedRef.current) return
-      setRefusal(slackTokenCheckMessage(res.error.body) ?? `전용 봇 저장 실패: ${res.error.message}`)
+      const detail = !res.ok && res.error.status === 503 ? ' ' + withoutTokens(res.error.message) : ''
+      setRefusal(`${keeperName} 전용 봇 저장 결과를 확인하지 못했습니다. 다시 저장하기 전에 봇 목록과 연결 상태를 확인하세요.${detail}`)
     } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+      if (current()) {
         savingRef.current = false
         setSaving(false)
       }
@@ -207,7 +238,7 @@ export function KeeperSlackBotForm({ keeperName, noKeeperLeft = false, keeperPic
       `}
       <div className="ap-acct-actions">
         <button type="submit" className="btn-primary" data-action="save" disabled=${saving || noKeeperLeft}>
-          ${saving ? '연결 중…' : replacing ? '토큰 교체' : '등록하고 바로 연결'}
+          ${saving ? '저장 중…' : replacing ? '토큰 교체' : '봇 저장'}
         </button>
         ${onClose !== null && html`
           <button type="button" className="btn-ghost" data-action="close-form" disabled=${saving} onClick=${onClose}>

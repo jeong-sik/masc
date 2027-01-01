@@ -124,14 +124,19 @@ function indexBook(ledger: Ledger, readAt: number) {
   const invalid = () => err(decodeFailed('헌법 원장의 조항과 변경 이력이 맞지 않습니다.'))
   const byRecord = new Map<number, Edition>()
   const endedBy = new Map<number, Change>()
+  // The server numbers *all* entries before filtering by reader. Gaps
+  // are valid. A repeated position, even for a repeal, is ambiguous.
+  let last = 0
   for (const change of ledger.records) {
+    if (!Number.isSafeInteger(change.sequence) || change.sequence <= last) return invalid()
+    last = change.sequence
     switch (change.kind) {
       case 'REMOVED':
         if (hasText(change)) return invalid()
         break
       case 'ADDED':
       case 'REPLACED':
-        if (!hasText(change) || byRecord.has(change.sequence)) return invalid()
+        if (!hasText(change)) return invalid()
         byRecord.set(change.sequence, change)
         break
       default: return invalid()
@@ -141,11 +146,16 @@ function indexBook(ledger: Ledger, readAt: number) {
       endedBy.set(record, change)
     }
   }
-  const held = new Set(ledger.current)
+  // Edits replace the earlier article in place, so the current shelf
+  // has its own order. One ID can have only one current edition.
+  const held = new Set<number>()
+  const activeIds = new Set<string>()
   const current: Edition[] = []
   for (const sequence of ledger.current) {
     const row = byRecord.get(sequence)
-    if (!row || endedBy.has(sequence)) return invalid()
+    if (!row || endedBy.has(sequence) || activeIds.has(row.article.articleId)) return invalid()
+    held.add(sequence)
+    activeIds.add(row.article.articleId)
     current.push(row)
   }
   const archive = Array.from(byRecord.values()).filter(row => !held.has(row.sequence)).reverse()

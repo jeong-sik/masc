@@ -113,7 +113,9 @@ export function Assembly({ book, page, debate, chamber }: {
   const active = members.find(person => person.name === opened)
   return html`<section className="cb-assembly" ref=${chamber} tabIndex="-1" aria-label="조항에 참여한 사람들">
     <h2>촛불 의석</h2>
-    <p>${book.current.includes(page) ? '다음 턴에 모든 Keeper가 읽습니다.' : '지금은 적용되지 않는 문안입니다.'} 이름을 눌러 역할과 기록을 살펴보세요.</p>
+    <p>${book.current.includes(page)
+      ? '조회한 원장의 현행 조항입니다. 원장에는 Keeper별 열람 여부가 기록되지 않습니다.'
+      : '조회한 원장의 지난 문안입니다.'} 이름을 눌러 역할과 기록을 살펴보세요.</p>
     <div className="cb-benches">
       ${members.map(member => html`<button className="cb-seat" type="button" key=${member.name}
           aria-expanded=${active === member} onClick=${(event: MouseEvent<HTMLButtonElement>) => {

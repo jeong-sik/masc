@@ -38,7 +38,7 @@ function Changes({ book, page }: { book: Book; page: Edition }) {
       ${end.reason ? html`<p><${Passage} text=${end.reason} /></p>` : html`<small>원장에 별도 사유가 없습니다.</small>`}
       ${end.article && html`<a className="cb-related" href=${`#${book.pathTo({ ...end, article: end.article })}`}>후속 문안 → ${readingLabel(end.article.text)}</a>`}
     </li>`}
-    ${!end && !book.current.includes(page) && html`<li>현재 적용되지 않으며 변경 경위를 확인할 수 없습니다.</li>`}
+    ${!end && !book.current.includes(page) && html`<li>열람할 수 있는 기록만으로는 이 문안의 변경 경위를 알 수 없습니다.</li>`}
   </ol>`
 }
 

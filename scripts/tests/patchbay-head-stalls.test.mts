@@ -1,10 +1,12 @@
 import { strict as assert } from 'node:assert'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { readReport } from '../measure-patchbay-head-stalls.mts'
 
@@ -30,7 +32,7 @@ function workspace(t: TestContext, passages: string[], ledger: string[] = []) {
   writeFileSync(join(month, '15.jsonl'), passages.join('\n'))
   if (ledger.length) writeFileSync(join(root, 'goal_events.jsonl'), ledger.join('\n'))
   return {
-    webhook: join(root, 'lane-webhook-inbound.sqlite3'), month,
+    base, webhook: join(root, 'lane-webhook-inbound.sqlite3'), month,
     async read(...args: string[]) {
       const r = await readReport(['--base', base, ...args])
       assert.equal(r.kind, 'report')
@@ -73,6 +75,20 @@ test('one tail can wait behind two refusals and a late first pass can itself bec
   assert.deepEqual(report.heads.map(h => h.event.id), ['first', 'second'])
   assert.equal(report.lateBehind, 2)
   assert.deepEqual(report.lateWithoutHead.map(r => [r.event.id, r.seconds]), [['first', 240]])
+})
+
+test('Unicode line and paragraph separators in free text preserve the JSONL row and its ledger place', async t => {
+  const detail = 'one\u2028two\u2029three'
+  const head = JSON.stringify({ ...JSON.parse(arrival('head', 0)), reason: detail })
+  const w = workspace(t, [
+    line(1, 'head', keeper, { kind: 'refused', detail }),
+    line(240, 'head', keeper), line(241, 'tail', other),
+  ], [head, arrival('tail', 10)])
+  const r = await w.read()
+  assert.equal(r.partial, false)
+  assert.equal(r.goal.notJson, 0)
+  assert.equal(r.lateBehind, 1)
+  assert.equal(r.lateWithoutHead.length, 0)
 })
 
 test('the window is half open, including fractions and explicit zone offsets', async t => {
@@ -167,6 +183,25 @@ test('webhook row order, held receivers and pending sequence come from the same 
   assert.deepEqual(result.behind.map(r => [r.event.id, r.seconds]), [[walk, 254], [reply, 254]])
   assert.deepEqual(report.lateWithoutHead.map(r => r.event.id), [before])
   assert.deepEqual(readFileSync(w.webhook), previous)
+})
+
+test('a short exclusive webhook commit leaves the read-only CLI a complete report', async t => {
+  const id = 'webhook:' + 'a'.repeat(64)
+  const w = workspace(t, [line(1, id, keeper, refused), line(242, id, keeper)])
+  const writer = new DatabaseSync(w.webhook)
+  try {
+    writer.exec('PRAGMA journal_mode=DELETE; CREATE TABLE observations(sequence INTEGER PRIMARY KEY, event TEXT, at REAL, accepted INTEGER)')
+    writer.exec('BEGIN EXCLUSIVE')
+    writer.prepare('INSERT INTO observations VALUES (1, ?, ?, 0)').run(id, start)
+    // Use another process so its synchronous SQLite read cannot block the
+    // writer. Reproduce the reported 1.5 s lock, without a timing assertion.
+    const reader = spawn(process.execPath, [program, '--base', w.base], { stdio: 'ignore' })
+    const done = once(reader, 'close')
+    await once(reader, 'spawn')
+    const [[code, signal]] = await Promise.all([done, delay(1500).then(() => writer.exec('COMMIT'))])
+    assert.equal(signal, null)
+    assert.equal(code, 0)
+  } finally { writer.close() }
 })
 
 test('unknown wire data and corrupt SQLite keep readable evidence and return partial', async t => {

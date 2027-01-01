@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Read-only measurement from RFC "One Keeper's lasting refusal", section 7.
 // The threshold describes retained records. It never changes delivery or retries.
-import { open, readdir, stat } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { readdir, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { notDeliveredReasons } from '../dashboard/src/lib/patchbay-passage-reasons.ts'
@@ -204,16 +205,19 @@ function missing(error: unknown) {
 }
 
 async function lines(file: string, visit: (raw: string, number: number) => void) {
-  const handle = await open(file)
-  try {
-    let number = 0
-    for await (const raw of handle.readLines({ crlfDelay: Infinity })) {
-      number++
-      if (raw.trim()) visit(raw, number)
-    }
-  } finally {
-    await handle.close()
+  // Yojson records end at LF. U+2028 and U+2029 inside strings are data,
+  // even on Node versions where readline treats them as line endings.
+  let number = 0, pending = ''
+  function consume(raw: string) {
+    number++
+    if (raw.trim()) visit(raw, number)
   }
+  for await (const chunk of createReadStream(file, { encoding: 'utf8' })) {
+    const records = (pending + chunk).split('\n')
+    pending = records.pop()!
+    for (const raw of records) consume(raw)
+  }
+  if (pending) consume(pending)
 }
 
 async function goals(file: string) {
@@ -242,7 +246,8 @@ async function webhooks(file: string) {
     // An absent store is empty. Never open it for creation or repair.
     await stat(file)
     const { DatabaseSync } = await import('node:sqlite')
-    const db = new DatabaseSync(file, { readOnly: true })
+    // Match Sqlite_file.busy_timeout_ms when a live Delete-journal writer commits.
+    const db = new DatabaseSync(file, { readOnly: true, timeout: 5000 })
     try {
       const query = db.prepare('SELECT sequence, event, at, accepted FROM observations ORDER BY sequence')
       for (const { sequence, event, at, accepted } of query.iterate()) {

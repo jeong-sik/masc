@@ -1422,7 +1422,20 @@ failure diagnosis. For a Keeper you may not read, the diagnosis says the kind of
 failure and not its cause. Submit the work with `masc_keeper_delegate`.
 Use the original `target` and `operation_id` with `masc_keeper_delegate_status`
 to confirm the result. A new delegation can still be waiting when its tool
-call succeeds. When the history contains a structured tool call and its
+call succeeds.
+
+For a queued or running delegation routed back to a Keeper, the receipt
+and pending status include `on_completion`. MASC queues the completion
+notice for a later Keeper turn. Work on something else or finish the
+current turn so the Keeper can take that notice. A client waiting for
+session input (for example, Vibe's `self.wait`) cannot receive the event
+from the Keeper queue. Cancelling a queued delegation sends no notice.
+If the operator interrupts a running turn, MASC records a failure and
+queues a failure notice for the requesting Keeper.
+A repeated submission keeps its original route and operation ID. When
+the operation has ended, use its status to read the outcome.
+
+When the history contains a structured tool call and its
 matching result, the compacted summary keeps both lookup values alongside
 the call ID. This includes a retry that returned the original receipt.
 The collaboration view counts only the first submission. A text-only

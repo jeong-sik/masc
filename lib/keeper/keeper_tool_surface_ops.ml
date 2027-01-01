@@ -928,6 +928,35 @@ let handle_keeper_msg ?continuation_channel ~submitter ctx message : tool_result
   | Error error -> tool_result_of_handler_error error
 ;;
 
+let keeper_completion_wake_notice =
+  "On success or failure, MASC queues a notice for a later Keeper turn. \
+   Continue other work or finish this turn. Polling delays that turn, and \
+   client tools such as self.wait and sleep cannot receive the notice."
+;;
+
+(* The stored route, including on a repeated submission, determines where
+   the answer goes. [Keeper_delegate_completion_wake.deliver] queues it for
+   a later turn. A client waiting for session input cannot drain that queue.
+   A replay may already have a terminal result, including a cancellation
+   for which there is no notice. *)
+let completion_wake_fields (operation : Keeper_owner.Chat_operation.t) =
+  if Keeper_owner.Chat_operation.is_terminal operation.state then []
+  else
+    match Keeper_chat_operation_payload.source_of_json operation.source with
+    | Error _ -> []
+    | Ok { Keeper_chat_operation_payload.continuation_channel; _ } ->
+      (match continuation_channel with
+       | Keeper_continuation_channel.Keeper _ ->
+         [ "on_completion", `String keeper_completion_wake_notice ]
+       | Keeper_continuation_channel.Dashboard _
+       | Keeper_continuation_channel.Discord _
+       | Keeper_continuation_channel.Slack _
+       | Keeper_continuation_channel.Telegram _
+       | Keeper_continuation_channel.Imessage _
+       | Keeper_continuation_channel.Gate _
+       | Keeper_continuation_channel.Unrouted _ -> [])
+;;
+
 let handle_keeper_delegate ?invocation_ref ?judged_keeper ~submitter ctx args =
   (* The delegation ends at queue acceptance. The recipient's turn has
      its own lifetime and trace. *)
@@ -984,7 +1013,10 @@ let handle_keeper_delegate ?invocation_ref ?judged_keeper ~submitter ctx args =
         ~attachments:[]
         ctx
     in
-    let receipt_fields = ("target_keeper", `String keeper_name) :: target_turn_age in
+    let receipt_fields =
+      ("target_keeper", `String keeper_name)
+      :: (target_turn_age @ completion_wake_fields acceptance.operation)
+    in
     Ok (acceptance, receipt_fields, blobs)
   with
   | Ok (acceptance, receipt_fields, blobs) ->
@@ -1216,37 +1248,6 @@ let completed_delegate_reply ~base_dir ~keeper_name ~delivery_key ~outcome_ref =
        `Assoc [ "status", `String "available"
               ; "turn_ref", `String (Ids.Turn_ref.to_string turn_ref)
               ; "replies", `List (List.map reply_json replies) ]))
-;;
-
-let keeper_completion_wake_notice =
-  "Its reply is put in your event queue and wakes you when it ends; asking again \
-   returns only this state"
-;;
-
-(* A Keeper that delegated work gets the reply on its own event queue and is
-   woken for it ([Keeper_delegate_completion_wake.deliver]), and the tool
-   description says so. Over 2026-11-14..15 one Keeper still asked
-   [masc_keeper_delegate_status_many] 2,354 times about 13 operations, 1,000
-   times inside one 118-minute turn. A Keeper that is polling reads the answer
-   and may not read the description, so a still-pending answer says it too.
-   Only an operation whose reply is routed to a Keeper says it: for any other
-   channel nothing is queued for the reader and the line would be false.
-   [delegate_status_read] has already read this source to check ownership, so
-   the [Error] arm is not reached from there. *)
-let completion_wake_fields (operation : Keeper_owner.Chat_operation.t) =
-  match Keeper_chat_operation_payload.source_of_json operation.source with
-  | Error _ -> []
-  | Ok { Keeper_chat_operation_payload.continuation_channel; _ } ->
-    (match continuation_channel with
-     | Keeper_continuation_channel.Keeper _ ->
-       [ "on_completion", `String keeper_completion_wake_notice ]
-     | Keeper_continuation_channel.Dashboard _
-     | Keeper_continuation_channel.Discord _
-     | Keeper_continuation_channel.Slack _
-     | Keeper_continuation_channel.Telegram _
-     | Keeper_continuation_channel.Imessage _
-     | Keeper_continuation_channel.Gate _
-     | Keeper_continuation_channel.Unrouted _ -> [])
 ;;
 
 (* The read of one operation. The tool that reads one and the tool that reads

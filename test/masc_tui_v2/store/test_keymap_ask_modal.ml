@@ -33,7 +33,7 @@ let mk_many_choice_ask () : Wire_approvals.ask_row =
 let find_ask_post cmds =
   List.find_map
     (function
-      | Cmd.Http_post { req = Cmd.Post_ask_answer { keeper; ask_id; answers }; _ }
+      | Cmd.Http_post { req = Cmd.Post_ask_answer { keeper; ask_id; answers; _ }; _ }
         ->
           Some (keeper, ask_id, answers)
       | _ -> None)

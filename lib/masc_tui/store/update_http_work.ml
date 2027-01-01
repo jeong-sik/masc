@@ -641,7 +641,11 @@ let tool_approval ~now
             Say.make ~ko:"도구 호출 승인" ~en:"Tool call approval"
         | Wire_approvals.Tool_deny -> Say.make ~ko:"도구 호출 거절" ~en:"Tool call denial"
       in
-      fail_decision_post ~now ~attention_id:(Some attention_id) ~context err m
+      let failed, cmds = fail_decision_post ~now ~attention_id:(Some attention_id) ~context err m in
+      if decision_needs_refresh err && Rbac.is_authenticated failed.auth_session then
+        let work = { failed.work with tool_approvals = Observed.invalidate failed.work.tool_approvals } in
+        { failed with work }, Cmd.Http_get { epoch = failed.epoch; req = Cmd.Get_tool_approvals } :: cmds
+      else failed, cmds
 
 let harness_health_started (since_ns : Clock.Mono.t) (m : Model.t) =
   ( { m with

@@ -308,7 +308,11 @@ let encode_ask_response = function
       `Assoc [ ("kind", `String "wrote"); ("text", `String text) ]
   | Ask_skipped -> `Assoc [ ("kind", `String "skipped") ]
 
-let encode_ask_answer ~keeper ~ask_id ?session_id ~answers () =
+let workspace_field = function
+  | None -> []
+  | Some ws -> [ "expected_workspace", encode_expected_workspace ws ]
+
+let encode_ask_answer ~keeper ~ask_id ?session_id ?expected_workspace ~answers () =
   let session_field =
     match session_id with
     | None -> []
@@ -329,32 +333,46 @@ let encode_ask_answer ~keeper ~ask_id ?session_id ~answers () =
                   ])
               answers) );
      ]
-    @ session_field)
+    @ session_field @ workspace_field expected_workspace)
 
-let decode_ask_recorded ~ask_id ~answer_count json =
-  let* _, body = unwrap_v2_or_raw json in
+(* Both routes answer with a direct object. The expected actor is local:
+   only the server derives the actor from the presented credential. *)
+let check_decision ~keeper ~expected_actor ~expected_workspace json =
+  let* () = validate_response_json json in
+  let* () = require_string_value json "keeper" keeper in
+  let* () = require_string_value json "actor" expected_actor in
+  let negative key = has_field json key && required_bool_field json key <> Ok true in
+  if negative "ok" || negative "success" || has_field json "error" || has_field json "error_code"
+     || has_field json "state"
+  then Error "The decision receipt also carries a refusal or unknown state."
+  else
+    match (expected_workspace : expected_workspace option) with
+    | None -> Ok ()
+    | Some expected ->
+        let* workspace = required_object_field json "workspace" in
+        let* () = require_string_value workspace "base_path" expected.base_path in
+        require_string_value workspace "masc_root" expected.masc_root
+
+let decode_ask_recorded ~keeper ~expected_actor ~expected_workspace ~ask_id ~question_ids body =
+  let* () = check_decision ~keeper ~expected_actor ~expected_workspace body in
+  let* () = require_string_value body "ask_id" ask_id in
   let* recorded = required_bool_field body "recorded" in
-  let* received = required_string_field body "ask_id" in
   let* count = required_nonnegative_int_field body "answer_count" in
   let* remaining = required_nullable_int_field body "open_remaining" in
-  let* _ = required_nonblank_string body "actor" in
-  let* ok = optional_bool_field body "ok" in
-  if recorded && not (Option.exists (fun n -> n < 0) remaining) && ok <> Some false && not (has_field body "state" || has_field body "error"
-                                            || has_field body "error_code")
-     && String.equal received (String.trim ask_id) && Int.equal count answer_count
+  let* received = required_string_list body "answered_question_ids" in
+  let sent = List.sort_uniq String.compare question_ids in
+  if recorded && not (Option.exists (fun n -> n < 0) remaining)
+     && count > 0 && Int.equal count (List.length sent) && Int.equal count (List.length question_ids)
+     && List.for_all (fun id -> not (String.equal (String.trim id) "")) sent
+     && List.equal String.equal sent (List.sort String.compare received)
   then Ok ()
   else Error "The answer receipt does not confirm this submission. Check the current question."
 
+let tool_decision = function Tool_approve -> "approve" | Tool_deny -> "deny"
+
 let encode_tool_approval_decision ~keeper ~tool_call_id ~approval_id ~decision
     ?expected_workspace () =
-  let decision_str =
-    match decision with Tool_approve -> "approve" | Tool_deny -> "deny"
-  in
-  let ws_field =
-    match expected_workspace with
-    | None -> []
-    | Some ws -> [ ("expected_workspace", encode_expected_workspace ws) ]
-  in
+  let decision_str = tool_decision decision in
   `Assoc
     ([
        ("name", `String keeper);
@@ -362,7 +380,7 @@ let encode_tool_approval_decision ~keeper ~tool_call_id ~approval_id ~decision
        ("approval_id", `String approval_id);
        ("decision", `String decision_str);
      ]
-    @ ws_field)
+    @ workspace_field expected_workspace)
 
 (* The tool-approval route answers 200 with [settled] and [remembered]
    (server_routes_http_keeper_control.ml). [remembered] is only read when
@@ -372,7 +390,12 @@ type tool_approval_outcome =
   | Tool_approval_remembered
   | Tool_approval_no_waiting_call
 
-let decode_tool_approval_outcome json =
+let decode_tool_approval_outcome ~keeper ~expected_actor ~expected_workspace
+    ~tool_call_id ~approval_id ~decision json =
+  let* () = check_decision ~keeper ~expected_actor ~expected_workspace json in
+  let* () = require_string_value json "tool_call_id" tool_call_id in
+  let* () = require_string_value json "approval_id" approval_id in
+  let* () = require_string_value json "decision" (tool_decision decision) in
   let* settled = required_bool_field json "settled" in
   let* remembered = required_bool_field json "remembered" in
   match (settled, remembered) with

@@ -123,6 +123,30 @@ let test_three_channel_separation () =
          })
   in
   Alcotest.(check int) "3 attention items" 3 (Attention.count m9.attention);
+  let workspace : Wire_common.workspace_identity =
+    { base_path = "/active"; masc_root = "/storage"; workspace_sha256 = None; instance_id = None }
+  in
+  let signed_in = Rbac.Signed_in {
+    principal = { kind = Human; id = "review-operator" };
+    binding = { kind = Session; id = "review-session" }; role = Admin;
+    auth_methods = Rbac.default_auth_methods }
+  in
+  let scoped =
+    { m9 with auth_session = signed_in;
+      server_identity = { m9.server_identity with workspace = Some workspace } }
+  in
+  let next, tool = Update.execute_action ~now:t2 scoped Keymap.Fast_approve_top in
+  let _, question = Update.execute_action ~now:t2 next (Keymap.Ask_select_choice 1) in
+  let bound = function
+    | Cmd.Http_post { req =
+        (Cmd.Post_tool_approval { expected_actor; expected_workspace; _ }
+        | Cmd.Post_ask_answer { expected_actor; expected_workspace; _ }); _ } ->
+        String.equal expected_actor "review-operator"
+        && expected_workspace = Some { Wire_common.base_path = "/active"; masc_root = "/storage" }
+    | _ -> false
+  in
+  Alcotest.(check bool) "both decisions capture the signed-in actor and workspace" true
+    (List.exists bound tool && List.exists bound question);
   let top =
     match Fast_approval_strip.fast_approval_strip_item m9 with
     | Some e -> e

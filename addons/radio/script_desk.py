@@ -2001,6 +2001,20 @@ class ScriptDesk:
         request = json.loads(row["copy_json"]).get("request_id")
         return bool(request and self._request_pending(request))
 
+    def approved_host_pick(self, line: dict, song: dict) -> bool:
+        """Tie the queued recording to this reviewed introduction, excluding listener and guest turns."""
+        row = self.db.execute(
+            """SELECT v.copy_json FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
+               WHERE s.voice_segment_id=? AND s.track_segment_id=? AND s.author=? AND s.channel=?
+                 AND s.state=? AND v.decision=? AND v.reviewer<>s.author""",
+            (line["id"], song["id"], line["speaker"], line["channel"], State.QUEUED, Verdict.APPROVE),
+        ).fetchone()
+        if not row:
+            return False
+        copy = json.loads(row["copy_json"])
+        return (copy["track_id"] == song["track_id"] and not copy["request_id"] and not copy["ask_guest"]
+                and self.store.queued_song_after(line["channel"], line["id"]) == song["id"])
+
     def heard_pair(self, channel: str, reply: str, now: float) -> bool:
         """A scripted reaction needs both recordings in full, even after the floor returns.
 

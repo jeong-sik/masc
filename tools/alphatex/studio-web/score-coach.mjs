@@ -195,8 +195,8 @@ export function scoreCoach(host, bridge) {
   }
   function back() {
     if (busy || !bridge.returnToEditor) return
-    host.open = false
     bridge.returnToEditor()
+    host.open = false
   }
   async function save() {
     if (!canOpen() || !dirty || !bridge.saveScore) return
@@ -206,6 +206,7 @@ export function scoreCoach(host, bridge) {
     try { failure = await bridge.saveScore(ui.input) }
     catch (error) { failure = error.message }
     if (destroyed || project !== before || !bridge.active()) return
+    if (host.open && document.activeElement === ui.input) form.scrollIntoView?.({ block: 'nearest' })
     if (failure && dirty) {
       saveError = failure
       controls()
@@ -231,14 +232,16 @@ export function scoreCoach(host, bridge) {
   }
   ui.detach.onclick = () => { cite(); ui.input.focus() }
   ui.input.oninput = () => controls()
+  function leave(event) {
+    if (event.key !== 'Escape' || !bridge.returnToEditor || !host.open || event.defaultPrevented ||
+        event.isComposing || event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return
+    event.preventDefault()
+    if (!event.repeat) back()
+  }
+  host.addEventListener('keydown', leave)
   ui.input.onkeydown = event => {
-    if (event.isComposing || event.altKey || event.shiftKey) return
-    if (!event.metaKey && !event.ctrlKey) {
-      if (event.key === 'Escape' && bridge.returnToEditor) {
-        event.preventDefault()
-        if (!event.repeat) back()
-      }
-    } else if (event.key === 'Enter') {
+    if (event.isComposing || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey)) return
+    if (event.key === 'Enter') {
       event.preventDefault()
       if (!event.repeat && !ui.send.disabled) form.requestSubmit()
     } else if ((event.key.toLowerCase() === 's' || event.code === 'KeyS') && bridge.saveScore) {
@@ -288,6 +291,7 @@ export function scoreCoach(host, bridge) {
     ask, open, canOpen,
     destroy() {
       destroyed = true
+      host.removeEventListener('keydown', leave)
       read?.abort()
       conversation.disconnect()
       host.ontoggle = null

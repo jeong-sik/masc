@@ -34,11 +34,7 @@ export function scoreWorkspace(ui, bridge, actions) {
   const coach = scoreCoach(ui.coach, {
     ...bridge, access: bridge.keeperAccess, arrange: actions.arrange,
     saveScore: actions.saveScore, returnToEditor: actions.returnToEditor,
-    manageAccess: bridge.keeperAccess?.set && (() => {
-      if (ui.keeperMenu.hidden) return
-      ui.keeperMenu.open = true
-      ui.keeperMenu.querySelector('input')?.focus()
-    }),
+    manageAccess: actions.manageAccess,
     revision: (id, signal) => bridge.command({ op: 'revision', id }, signal),
   })
   const surface = scoreSurface(ui.paper, actions, ui.properties)

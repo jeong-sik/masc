@@ -1244,8 +1244,37 @@ it('cannot ask without a connection, an invited Keeper or a written bar', async 
   expect(coach('send').disabled).toBe(true)
   coach('manage').click()
   expect(field('keeperMenu').open).toBe(true)
+  const name = field('keeperMenu').querySelector('input')
+  await vi.waitFor(() => expect(document.activeElement).toBe(name))
+  expect(name.disabled).toBe(false)
   expect(grant).not.toHaveBeenCalled()
   expect(question).not.toHaveBeenCalled()
+})
+
+it('leaves focus on the draft when the invitation list arrives after the musician went back', async () => {
+  const roster = { items: ['coach'], next_offset: null }
+  const list = vi.fn(async () => roster)
+  const { host, field, bar } = await studio([lead([])], {
+    keeperAccess: { list, set: vi.fn() }, arrangements: { question: vi.fn() },
+  })
+  const coach = questionTools(host)
+  bar(1)
+  type(field, 'k')
+  await vi.waitFor(() => expect(coach('keeper').value).toBe('coach'))
+  let finish
+  list.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  coach('manage').click()
+  await vi.waitFor(() => expect(finish).toBeDefined())
+  const name = field('keeperMenu').querySelector('input')
+  expect(name.disabled).toBe(true)
+  coach('input').focus()
+  finish(roster)
+  await vi.waitFor(() => expect(name.disabled).toBe(false))
+  expect(document.activeElement).toBe(coach('input'))
+  coach('refresh').focus()
+  coach('refresh').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  expect(field('coach').open).toBe(false)
+  expect(document.activeElement).toBe(field('paper'))
 })
 
 it('strikes the picked note again with C, on its string, over what is there, one undo for each', async () => {

@@ -44,8 +44,8 @@ for p in (str(RADIO_PKG_DIR), str(ADDONS_DIR), str(SCRIPTS_LIB_DIR)):
 
 import build_version
 import clock_model
-from models import (MAX_CONFIG_BYTES, PresenterReview, StationConfig, binding_id, directory, load_spotify_toml, plain,
-                    read_private_file, slug, workspace_root)
+from models import (MAX_CONFIG_BYTES, REQUEST_RECEIVED, PresenterReview, StationConfig, binding_id, directory,
+                    load_spotify_toml, plain, read_private_file, slug, workspace_root)
 from patchbay_signal import compatible, signing_key
 import recording_decider
 from stable_executable import (
@@ -993,7 +993,7 @@ def _render_outputs_and_cables(
     # Port allocation happens once. Both the cable and the operator's
     # invitation declaration use this plan, including on a return line.
     lines: dict[str, _PrivateLine | None] = {
-        "cue": None, "requests": None, "request_received": None, "script_review": None,
+        "cue": None, "requests": None, REQUEST_RECEIVED: None, "script_review": None,
     }
 
     def cable(cable_id: str, output: str, target: str, wake: str = "now"):

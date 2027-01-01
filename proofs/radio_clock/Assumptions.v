@@ -44,12 +44,15 @@ Print Assumptions the_day_is_a_hard_limit.
 Print Assumptions the_answer_window_is_a_hard_limit.
 Print Assumptions the_first_deadline_owns_a_tie.
 Print Assumptions a_song_ends_by_the_booked_minute.
+Print Assumptions a_song_ends_with_its_programme.
 Print Assumptions a_song_that_fits_is_whole.
 Print Assumptions a_song_cut_by_a_clip_had_its_least.
 Print Assumptions a_clip_goes_first_only_just_before.
 Print Assumptions a_served_minute_does_not_return.
+Print Assumptions a_clip_that_went_first_is_served.
 Print Assumptions bug_song_weighed_alone.
 Print Assumptions bug_served_minute_returns.
+Print Assumptions bug_song_ends_before_it_starts.
 Print Assumptions a_private_question_is_never_offered.
 Print Assumptions a_ready_answer_has_the_floor.
 Print Assumptions the_host_gets_no_extra_tick.

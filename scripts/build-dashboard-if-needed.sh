@@ -221,6 +221,7 @@ fi
 
 # shellcheck source=lib/install-dashboard-beside-binary.sh
 . "$REPO_ROOT/scripts/lib/install-dashboard-beside-binary.sh"
+preflight_helper="${DUNE_BUILD_DIR:-$REPO_ROOT/_build}/default/bin/deployment_preflight_helper.exe"
 
 # Check identity and outputs before comparing development input mtimes.
 needs_rebuild() {
@@ -231,10 +232,12 @@ needs_rebuild() {
 
   # An output that is there and is not what a build of these sources writes.
   # Every reason that holds is said, so no reason hides another.
-  local invalid=0 source_identity
+  local invalid=0 source_identity declared
   if source_identity=$(dashboard_checkout_source_identity "$REPO_ROOT") &&
-     [ "$(dashboard_bundle_source_identity "$OUTPUT_DIR" checkout)" != "$source_identity" ]; then
-    echo "[dashboard] Generated output does not declare checkout $source_identity; rebuilding." >&2
+     { [ ! -x "$preflight_helper" ] ||
+       ! declared=$(dashboard_bundle_source_identity "$OUTPUT_DIR" checkout) ||
+       [ "$declared" != "$source_identity" ]; }; then
+    echo "[dashboard] Could not verify generated output for checkout $source_identity; rebuilding." >&2
     invalid=1
   fi
   if generated_index_has_remote_startup_resources; then

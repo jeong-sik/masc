@@ -285,11 +285,19 @@
 ;; by the server instead of reimplementing either contract in shell.
 (executable
  (name deployment_preflight_helper)
- (modules deployment_preflight_helper)
+ (modules deployment_preflight_helper deployment_install)
+ (modes exe)
+ (foreign_stubs
+  (language c)
+  (names deployment_install_stubs))
  (public_name masc-deployment-preflight-helper)
  (package masc)
  (libraries
+  fd_read_exact
   masc
+  masc.agent_core.digest
+  masc.build_commit
+  masc.fs_compat
   masc.masc_process
   masc.server
   masc.host_config

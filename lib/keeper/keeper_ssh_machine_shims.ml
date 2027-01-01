@@ -38,21 +38,29 @@ let kept_to_string = function
    header. The two CPUs the shim is built for are little-endian. *)
 let elf_magic = "\x7fELF"
 let elf_machine_offset = 18
+let elf_header_bytes = elf_machine_offset + 2
 let elf_machine_amd64 = 62
 let elf_machine_arm64 = 183
 
 let elf_machine program =
   if String.starts_with ~prefix:elf_magic program
-     && String.length program >= elf_machine_offset + 2
+     && String.length program >= elf_header_bytes
   then Some (String.get_uint16_le program elf_machine_offset)
+  else None
+;;
+
+let linux_arch machine =
+  if machine = elf_machine_amd64 then Some "amd64"
+  else if machine = elf_machine_arm64 then Some "arm64"
   else None
 ;;
 
 let built_for = function
   | None -> "something that is not an ELF program"
-  | Some machine when machine = elf_machine_amd64 -> "linux amd64"
-  | Some machine when machine = elf_machine_arm64 -> "linux arm64"
-  | Some machine -> Printf.sprintf "ELF machine %d" machine
+  | Some machine ->
+    (match linux_arch machine with
+     | Some arch -> "linux " ^ arch
+     | None -> Printf.sprintf "ELF machine %d" machine)
 ;;
 
 let read path =

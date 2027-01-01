@@ -22,6 +22,16 @@
     machine runs is what its shim answers, not what was placed here
     ({!Keeper_sandbox_remote.probe_report}). *)
 
+val elf_header_bytes : int
+(** Minimum prefix needed by {!elf_machine}. *)
+
+val elf_machine : string -> int option
+(** The ELF machine field read as little-endian. A caller that only accepts
+    little-endian executables checks EI_DATA separately. *)
+
+val linux_arch : int -> string option
+(** Build target of a supported shim machine. *)
+
 (** Why a folder kept the shim it had. *)
 type kept =
   | No_own_shim of string

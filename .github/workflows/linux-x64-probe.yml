@@ -717,16 +717,12 @@ jobs:
           node-version: '24'
       - name: Build the same-source Dashboard and embedded studios
         if: inputs.target == 'installable-runtime-macos-arm64'
-        env:
-          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
         run: |
           set -euo pipefail
           corepack enable
           corepack prepare pnpm@12.26.0 --activate
           (cd tools/sound && rustup toolchain install --profile minimal)
           scripts/build-dashboard-if-needed.sh --force
-          source scripts/lib/install-dashboard-beside-binary.sh
-          test "$(dashboard_bundle_source_identity assets/dashboard checkout)" = "$CANDIDATE_SHA/clean"
           compgen -G 'assets/dashboard/assets/masc-sound-*.wasm'
           scripts/build-music-studio.sh
           scripts/build-design-studio.sh
@@ -750,6 +746,10 @@ jobs:
             targets=()
             while IFS= read -r target; do targets+=("$target"); done < "$RUNNER_TEMP/ego-runtime-probe/operational-targets.txt"
             scripts/dune-local.sh build --root "$PWD" "${targets[@]}" 2>&1 | tee "$RUNNER_TEMP/ego-runtime-probe/build.log"
+            source scripts/lib/install-dashboard-beside-binary.sh
+            preflight_helper="$PWD/_build/default/bin/deployment_preflight_helper.exe"
+            test "$("$preflight_helper" build-commit)" = "$CANDIDATE_SHA"
+            test "$(dashboard_bundle_source_identity assets/dashboard checkout)" = "$CANDIDATE_SHA/clean"
             (cd tools/result-filter && rustup toolchain install --profile minimal && cargo build --release --locked)
           else
             targets=(bin/main_eio.exe bin/masc_browser_addon_worker.exe bin/masc_native_addon_launcher.exe)
@@ -849,6 +849,9 @@ jobs:
             --build-dir "$inputs/bin" --prefix "$prefix" --base-path "$RUNNER_TEMP/masc-install-check-workspace"
           test "$("$prefix/masc" build-commit)" = "$CANDIDATE_SHA"
           source scripts/lib/install-dashboard-beside-binary.sh
+          preflight_helper="$prefix/masc-deployment-preflight-helper"
+          cmp "$preflight_helper" "$inputs/bin/deployment_preflight_helper.exe"
+          test "$("$preflight_helper" build-commit)" = "$CANDIDATE_SHA"
           test "$(dashboard_bundle_source_identity "$prefix/assets/dashboard")" = "$CANDIDATE_SHA/clean"
       - name: Preserve candidate or failed-build evidence
         if: always()

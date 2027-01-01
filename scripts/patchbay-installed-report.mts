@@ -7,12 +7,12 @@ import { join } from 'node:path'
 export type Phase = 'preset' | 'refusals'
 export type Controls = Record<string, { from: string; label: string }>
 export type Installation = {
-  run: number; private_home: string; private_prefix: string; binary_sha256: string
+  run: number; private_home: string; private_prefix: string; binary_sha256: string; preflight_sha256: string
   isolated_environment: Record<string, string>; passed: boolean
   server_exits: { phase: Phase; code: number | null; stopped: boolean }[]
 }
 export type Manifest = {
-  source_sha: string; binary_sha256: string; dashboard_identity: unknown
+  source_sha: string; binary_sha256: string; preflight_sha256: string; dashboard_identity: unknown
   inputs: Record<string, string>; runs: Installation[]; passed: boolean; active_run?: number
   stage: 'prepare' | 'install' | 'init' | 'refusals-fixtures' | 'complete' | 'report'
     | `${Phase}-startup` | `${Phase}-browser` | `${Phase}-shutdown`
@@ -181,6 +181,7 @@ function installation(evidence: string, n: number, manifest: Manifest, controls:
   const narrow = Object.entries(menus).map(([key, label]) =>
     observation(label, preset, `narrow-${key}-menu`, `narrow-${key}-focus`, `narrow-${key}-return`))
   const confirmed = run.passed && run.binary_sha256 === manifest.binary_sha256
+    && /^[0-9a-f]{64}$/.test(run.preflight_sha256) && run.preflight_sha256 === manifest.preflight_sha256
     && preset?.passed === true && !preset.failure && restart?.passed === true && !restart.failure
     && run.server_exits.length === 2 && run.server_exits[0]?.phase === 'preset'
     && run.server_exits[1]?.phase === 'refusals' && run.server_exits.every(e => e.stopped && e.code === 0)

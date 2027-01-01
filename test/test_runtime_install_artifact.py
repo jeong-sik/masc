@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the downloaded payload with the canonical installer, using fake binaries."""
+"""Exercise a downloaded payload with the canonical installer and a fixture server."""
 import argparse
 import importlib.util
 import io
@@ -47,7 +47,7 @@ class RuntimeInstallArtifact(unittest.TestCase):
         build.mkdir(parents=True)
         installer.binaries(build)
         installer.fake_masc(build / "main_eio.exe")
-        installer.preflight_helper(build)
+        self.helper = installer.preflight_helper(build)
         records = self.root / "records"
         records.mkdir()
         (records / "build-targets.txt").write_text("\n".join(artifact.targets(self.repo)) + "\n")
@@ -57,12 +57,15 @@ class RuntimeInstallArtifact(unittest.TestCase):
                                        source=source, workflow_head="a" * 40, run_id="17", attempt="2")
 
     def test_archive_preserves_inputs_and_installs_without_a_checkout_or_build(self):
+        # Ship the executable itself. A fixture forwarding to the build tree
+        # could not prove that the extracted installer is self-contained.
+        shutil.copyfile(installer.NATIVE_HELPER, self.helper)
         result = artifact.pack(self.args)
         self.assertFalse(result["candidate_binaries_executed"])
         self.assertFalse(result["downloaded_code_executed"])
         self.assertTrue(result["trusted_candidate_installer_queried"])
         archive = self.root / "runtime.tar.gz"
-        with tarfile.open(archive, "w:gz") as output:
+        with tarfile.open(archive, "w:gz", compresslevel=1) as output:
             output.add(self.args.directory, arcname=".")
         extracted = self.root / "download"
         self.args.directory = extracted

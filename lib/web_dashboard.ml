@@ -348,19 +348,32 @@ type source_verdict =
 
 let declares_nothing = { freshness = Unknown_identity; dashboard_source = None }
 
-let has_duplicate_keys fields =
-  let rec loop seen = function
-    | [] -> false
-    | (k, _) :: rest ->
-      if List.mem k seen then true else loop (k :: seen) rest
+(* Jsonm validates quoted names, escapes and UTF-8 before Yojson projects
+   the fields. Check names as decoded, including inside extension objects. *)
+let valid_marker_json body =
+  let module Names = Set.Make (String) in
+  let decoder = Jsonm.decoder ~encoding:`UTF_8 (`String body) in
+  let rec read scopes =
+    match Jsonm.decode decoder with
+    | `Lexeme `Os -> read (Names.empty :: scopes)
+    | `Lexeme `Oe ->
+        (match scopes with [] -> false | _ :: rest -> read rest)
+    | `Lexeme (`Name name) ->
+        (match scopes with
+         | [] -> false
+         | scope :: rest ->
+             not (Names.mem name scope) && read (Names.add name scope :: rest))
+    | `Lexeme (`As | `Ae | `Bool _ | `Null | `Float _ | `String _) -> read scopes
+    | `End -> scopes = []
+    | `Await | `Error _ -> false
   in
-  loop [] fields
+  read []
 ;;
 
 let parse_dashboard_source_identity body =
   try
     match Yojson.Safe.from_string body with
-    | `Assoc fields when not (has_duplicate_keys fields) ->
+    | `Assoc fields when valid_marker_json body ->
       (match List.assoc_opt "schema" fields with
        | Some (`String "masc.dashboard-build.v1") ->
          let source_commit = List.assoc_opt "source_commit" fields in

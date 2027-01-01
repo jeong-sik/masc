@@ -16,6 +16,10 @@ val shim_config_name : string
 
 val shim_sidecar_name : string
 
+val shim_sidecar_digest : string -> string
+(** Digest field as read by both the installer and the guest check. This
+    extracts the field even when it is malformed. *)
+
 (* The installer places the release's shim and, beside it, the
    sha256 the release's SHA256SUMS gave for that asset. The boot reads the
    pair: a binary that does not match its own sidecar is refused by name,

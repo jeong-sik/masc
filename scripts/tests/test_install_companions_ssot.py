@@ -9,8 +9,10 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -30,10 +32,23 @@ def _executable(path: Path, body: str = "echo ok") -> Path:
 
 
 def _preflight_helper(build: Path) -> Path:
+    # The companion-list job runs without OCaml binaries. Its fixture has no
+    # Dashboard or guest. Use real filesystem operations for the publish
+    # steps. The install suites under test/dune invoke the built helper.
+    python = shlex.quote(sys.executable)
     path = build / "deployment_preflight_helper.exe"
     path.write_text(
         "#!/bin/sh\n"
         'case "$1" in\n'
+        '  install-workspace-kind)\n'
+        '    if [ -d "$3" ]; then echo directory\n'
+        '    elif [ ! -e "$3" ] && [ ! -L "$3" ] && [ -d "${3%/*}" ]; then echo absent\n'
+        '    else exit 1; fi ;;\n'
+        '  dashboard-source-identity)\n'
+        '    for root; do :; done\n'
+        '    [ ! -e "$root" ] && [ ! -L "$root" ] && exit 2; exit 3 ;;\n'
+        f"  install-lock) exec {python} -I -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)' 8<&0 </dev/null ;;\n"
+        f"  install-replace) exec {python} -I -c 'import os,sys; os.replace(*sys.argv[1:])' \"$3\" \"$4\" ;;\n"
         "  build-commit) echo fixture-commit ;;\n"
         "  durable-filenames) printf 'snapshot=s.json\\nwal=w.jsonl\\n' ;;\n"
         "  resolve-workspace)\n"

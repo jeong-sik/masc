@@ -829,43 +829,8 @@ else
       # A failed shell directory test also means ENOTDIR, EACCES or a broken
       # symlink. Only actual absence below an existing directory permits a
       # new workspace; every other failed observation stops before replacement.
-      if ! workspace_kind=$(python3 - "$workspace_root" <<'PY'
-import errno
-import os
-import stat
-import sys
-
-def classify(path):
-    try:
-        status = os.stat(path)
-    except FileNotFoundError:
-        ancestor = path
-        while True:
-            try:
-                os.lstat(ancestor)
-            except FileNotFoundError:
-                parent = os.path.dirname(ancestor)
-                if parent == ancestor:
-                    raise
-                ancestor = parent
-                continue
-            # Follow a discovered symlink only after lstat established it is
-            # present: a dangling link must not become permission to install.
-            status = os.stat(ancestor)
-            if not stat.S_ISDIR(status.st_mode):
-                raise NotADirectoryError(errno.ENOTDIR, "workspace ancestor is not a directory", ancestor)
-            return "absent"
-    if not stat.S_ISDIR(status.st_mode):
-        raise NotADirectoryError(errno.ENOTDIR, "workspace is not a directory", path)
-    return "directory"
-
-try:
-    print(classify(sys.argv[1]))
-except OSError as error:
-    print(f"install-local-build: cannot observe workspace: {error}", file=sys.stderr)
-    sys.exit(2)
-PY
-      ); then
+      if ! workspace_kind=$("$preflight_helper" install-workspace-kind -- "$workspace_root") ||
+         { [ "$workspace_kind" != directory ] && [ "$workspace_kind" != absent ]; }; then
         echo "install-local-build: workspace $workspace_root could not be checked; nothing installed." >&2
         exit 2
       fi
@@ -919,77 +884,11 @@ step_done
 # it finds next, which is the mismatch this fixes. The helper is required above,
 # so every install replaces the pair together with the server.
 
-# python3 already classifies the workspace above, so hashing through it adds
-# no tool this script has to look for.
-sha256_of() {
-  python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"
-}
-
-# The digest a sidecar names, read the way the server reads it
-# (Keeper_sandbox_microvm_shim.sidecar_provenance): the file is trimmed, and
-# what precedes the first space is trimmed again.
-sidecar_digest_of() {
-  python3 -c 'import sys
-blank = b" \x0c\n\r\t"
-print(open(sys.argv[1], "rb").read().strip(blank).split(b" ")[0].strip(blank).decode("ascii", "replace"))' "$1"
-}
-
-# The source identity a binary declares, read with the grammar the server
-# reads the mounted shim with (Source_identity.scan): the literal
-# lib/build_commit/probe-commit.sh generates, <commit>/clean or
-# <commit>/modified:<digest>, then ';'. Prints the one identity, or "none" or
-# "several (a, b)", and exits non-zero unless there is exactly one.
-source_identity_of() {
-  python3 -I - "$1" <<'PY'
-import re, sys
-object_id = rb"(?:[0-9a-f]{64}|[0-9a-f]{40})"
-grammar = rb"MASC_SOURCE_IDENTITY=(" + object_id + rb"/(?:clean|modified:" + object_id + rb"));"
-found = []
-for match in re.findall(grammar, open(sys.argv[1], "rb").read()):
-    identity = match.decode()
-    if identity not in found:
-        found.append(identity)
-if len(found) == 1:
-    print(found[0])
-    sys.exit(0)
-print("none" if not found else "several (" + ", ".join(found) + ")")
-sys.exit(1)
-PY
-}
-
-# The guest architecture a shim was built for, as build-shim.sh names it,
-# read from the shim's ELF header. This shell cannot tell it: a Rosetta shell
-# on Apple Silicon says x86_64. e_machine is the half-word at offset 18, read
-# little-endian, as both guest architectures are. Prints arm64 or amd64, or
-# what the header holds instead and exits non-zero.
-guest_arch_of() {
-  python3 -I - "$1" <<'PY'
-import sys
-ELF_MAGIC = b"\x7fELF"
-EI_DATA = 5
-ELFDATA2LSB = 1
-E_MACHINE = 18
-HEADER_BYTES = E_MACHINE + 2
-GUEST_ARCHES = {0xB7: "arm64", 0x3E: "amd64"}  # EM_AARCH64, EM_X86_64
-try:
-    with open(sys.argv[1], "rb") as shim:
-        header = shim.read(HEADER_BYTES)
-except OSError as error:
-    print(f"unreadable: {error.strerror}")
-    sys.exit(1)
-if len(header) < HEADER_BYTES or header[:len(ELF_MAGIC)] != ELF_MAGIC:
-    print("not an ELF file")
-    sys.exit(1)
-if header[EI_DATA] != ELFDATA2LSB:
-    print("not a little-endian ELF file")
-    sys.exit(1)
-machine = int.from_bytes(header[E_MACHINE:HEADER_BYTES], "little")
-if machine not in GUEST_ARCHES:
-    print(f"ELF machine 0x{machine:x}")
-    sys.exit(1)
-print(GUEST_ARCHES[machine])
-PY
-}
+# Use the same source and sidecar readers as the server. A guest executable
+# may be for another architecture, so inspect its bytes without running it.
+sha256_of() { "$preflight_helper" install-sha256 -- "$1"; }
+sidecar_digest_of() { "$preflight_helper" install-shim-sidecar -- "$1"; }
+guest_arch_of() { "$preflight_helper" install-guest-arch -- "$1"; }
 
 # Stops the install when the guest exec shim $1, which declares $2, must be
 # rebuilt to declare $3, the source of the server binary, and $repo is
@@ -1281,7 +1180,7 @@ prepare_server_workspace() {
       if [ ! "$workspace_shim_dir" -ef "$local_install_lock_dir" ]; then
         exec 8<"$workspace_shim_dir" || return 1
         workspace_shim_locked=true
-        python3 -I -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)' || return 1
+        "$preflight_helper" install-lock <&8 || return 1
       fi
       workspace_shim_backup=$(mktemp -d "$workspace_shim_dir/.install-shim.partial.XXXXXX") || return 1
       for member in "${workspace_shim_files[@]}"; do

@@ -44,6 +44,12 @@ let read_binary path =
   | exception Sys_error detail -> Error detail
 ;;
 
+let shim_sidecar_digest content =
+  match String.split_on_char ' ' (String.trim content) with
+  | first :: _ -> String.trim first
+  | [] -> ""
+;;
+
 let sidecar_provenance ~sidecar ~binary contents =
   if not (Sys.file_exists sidecar)
   then Ok Shim_unverified
@@ -52,11 +58,7 @@ let sidecar_provenance ~sidecar ~binary contents =
     | exception Sys_error detail ->
       Error (Printf.sprintf "microvm_shim_sidecar_unreadable: %s: %s" sidecar detail)
     | content ->
-      let want =
-        match String.split_on_char ' ' (String.trim content) with
-        | first :: _ -> String.trim first
-        | [] -> ""
-      in
+      let want = shim_sidecar_digest content in
       if not (String_util.is_lowercase_sha256_hex want)
       then
         Error

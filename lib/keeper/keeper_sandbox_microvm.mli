@@ -450,6 +450,10 @@ val shim_sidecar_name : string
     it placed: the sha256 the release's SHA256SUMS gave for that asset, in
     [sha256sum] format (digest, two spaces, asset name). *)
 
+val shim_sidecar_digest : string -> string
+(** The digest field before validation, so the installer can also report a
+    malformed value as the shim reader saw it. *)
+
 (** What the boot knows about the shim it is about to run. *)
 type shim_provenance =
   | Shim_verified of { sha256 : string }

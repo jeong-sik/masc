@@ -54,98 +54,55 @@ dashboard_checkout_source_identity() {
   return 1
 }
 
-# Print the declared source identity (<commit>/clean or <commit>/modified:<digest>).
-# Exit 2 means no bundle, and 1 means an existing or unobservable bundle cannot
-# prove its source.
+# The caller selects the preflight helper from the same build as the server.
+source_identity_of() { "$preflight_helper" binary-source-identity -- "$1"; }
+
+# Exit 2 means no bundle. Exit 1 means a bundle cannot prove its source.
 dashboard_bundle_source_identity() {
-  python3 -I - "$1" "${2:-installed}" <<'PY'
-import json
-import pathlib
-import re
-import stat
-import sys
+  case "${2:-installed}" in
+    installed) "$preflight_helper" dashboard-source-identity -- "$1" ;;
+    checkout) "$preflight_helper" dashboard-source-identity --checkout -- "$1" ;;
+    *) return 1 ;;
+  esac
+}
 
-OBJECT_ID = r"(?:[0-9a-f]{40}|[0-9a-f]{64})"
-IDENTITY_RE = re.compile(r"(" + OBJECT_ID + r")/(clean|modified:" + OBJECT_ID + r")")
-COMMIT_RE = re.compile(OBJECT_ID)
-
-def unique_keys(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("duplicate build identity field")
-    return result
-
-root = pathlib.Path(sys.argv[1])
-try:
-    try:
-        mode = root.lstat().st_mode
-    except FileNotFoundError:
-        sys.exit(2)
-    if not stat.S_ISDIR(mode):
-        sys.exit(1)
-    markers = []
-    for name in ("index.html", ".build-stamp", ".build-identity.json"):
-        try:
-            markers.append((root / name).lstat().st_mode)
-        except FileNotFoundError:
-            markers.append(None)
-    if sys.argv[2] == "checkout" and all(mode is None for mode in markers):
-        sys.exit(2)
-    if not all(mode is not None and stat.S_ISREG(mode) for mode in markers):
-        sys.exit(1)
-    marker = json.loads((root / ".build-identity.json").read_text(encoding="utf-8"),
-                        object_pairs_hook=unique_keys)
-    if not isinstance(marker, dict) or marker.get("schema") != "masc.dashboard-build.v1":
-        sys.exit(1)
-    commit = marker.get("source_commit")
-    if "source_identity" in marker:
-        identity = marker.get("source_identity")
-        if not isinstance(identity, str):
-            sys.exit(1)
-        matched = IDENTITY_RE.fullmatch(identity)
-        if not matched:
-            sys.exit(1)
-        id_commit, id_state = matched.group(1), matched.group(2)
-        if id_state == "clean":
-            if commit != id_commit:
-                sys.exit(1)
-        else:
-            if commit is not None:
-                sys.exit(1)
-        print(identity)
-    else:
-        if not isinstance(commit, str) or not COMMIT_RE.fullmatch(commit):
-            sys.exit(1)
-        print(commit + "/clean")
-except (OSError, ValueError):
-    sys.exit(1)
-PY
+dashboard_identity_result_valid() {
+  case "$1" in
+    0) [ -n "$2" ] ;;
+    1|2) [ -z "$2" ] ;;
+    *) return 1 ;;
+  esac
 }
 
 dashboard_install_replace() {
   # A destination directory or a symlink to one must never turn into a
   # request to move the source *into* that directory (as with portable mv).
-  python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$1" "$2"
+  "$preflight_helper" install-replace -- "$1" "$2"
 }
 
-# Hold the containing directory open so the lock survives even if an
-# unsuccessful first install removes its own empty prefix. The inherited
-# descriptor keeps the lock after Python exits.
+# Keep the containing directory open across the transaction, including a
+# rollback that removes a newly-created prefix. The helper locks the same
+# open file description via stdin. Only the last close releases that lock.
 lock_local_install_prefix() {
   local location=$1 parent
+  case "$location" in /*) ;; *) location="$PWD/$location" ;; esac
   if [ -d "$location" ]; then
-    location=$(cd "$location" && pwd -P) || return 1
+    parent="$location/.."
+  else
+    while [ "${location%/}" != "$location" ]; do location=${location%/}; done
+    parent=${location%/*}
+    parent=${parent:-/}
+    mkdir -p "$parent" || return 1
   fi
-  parent=$(dirname "$location") || return 1
-  mkdir -p "$parent" &&
-    local_install_lock_dir=$(cd "$parent" && pwd -P) &&
-    exec 9<"$local_install_lock_dir" &&
-    python3 -I -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+  # Preserve any trailing newlines in the directory name through shell
+  # command substitution. Resolve symlinks before walking up from a prefix.
+  local_install_lock_dir=$(CDPATH='' cd -P -- "$parent" && printf '%s/' "$PWD") || return 1
+  exec 9<"$local_install_lock_dir" &&
+    "$preflight_helper" install-lock <&9
 }
 
 # install_server_and_dashboard CHECKOUT_BUNDLE_DIR PREFIX BUILT_SERVER WORKSPACE
 # CHECKOUT_BUNDLE_DIR is empty when the checkout has no Dashboard to offer.
-# The caller supplies source_identity_of, which reads the binary declaration.
 # The prefix lock must be held. WORKSPACE prepares dependencies after staging,
 # then receives either rollback or finish when the transaction ends.
 install_server_and_dashboard() {
@@ -154,7 +111,7 @@ install_server_and_dashboard() {
   local staged_server="" staged_dashboard="" staged_assets="" previous=""
   local workspace_prepared=false made_prefix=false
   local source="" checkout_identity="" installed_identity="" install_bundle=false mismatch=""
-  local checkout_status=0 installed_status=0 reservation
+  local checkout_status=0 installed_status=0 reservation staged_identity
 
   refuse() {
     printf '%s\n' "install-local-build: $*" >&2
@@ -230,6 +187,10 @@ install_server_and_dashboard() {
   else
     checkout_status=2
   fi
+  if ! dashboard_identity_result_valid "$installed_status" "$installed_identity" ||
+     ! dashboard_identity_result_valid "$checkout_status" "$checkout_identity"; then
+    refuse "could not inspect the Dashboard with $preflight_helper; the installed pair was not changed"
+  fi
   if [ "$installed_status" -eq 2 ] && [ "$checkout_status" -eq 2 ]; then
     printf '%s\n' "install-local-build: no built Dashboard; installing the server without a prefix bundle"
   else
@@ -264,8 +225,10 @@ install_server_and_dashboard() {
     if ! chmod 755 "$staged_dashboard" || ! cp -Rp "$bundle/." "$staged_dashboard/"; then
       refuse "could not copy the Dashboard from $bundle"
     fi
-    [ "$(dashboard_bundle_source_identity "$staged_dashboard")" = "$checkout_identity" ] ||
+    if ! staged_identity=$(dashboard_bundle_source_identity "$staged_dashboard") ||
+       [ "$staged_identity" != "$checkout_identity" ]; then
       refuse "the staged Dashboard does not declare the source of $bundle"
+    fi
     if [ -e "$dest" ]; then
       reservation=$(mktemp -d "$assets/.dashboard.previous.XXXXXX") ||
         refuse "could not reserve a name for the previous Dashboard in $assets"

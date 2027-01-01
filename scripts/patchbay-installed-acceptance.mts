@@ -6,7 +6,8 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import {
-  closeSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync,
+  closeSync, constants as flags, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync,
+  symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
@@ -38,6 +39,8 @@ const sha = required('source-sha'), cache = resolve(required('browser-cache'))
 const output = resolve(required('output')), scratch = join(output, 'private')
 const progress = join(output, 'progress'), staged = join(scratch, 'publication')
 const inputs = join(scratch, 'inputs')
+const helperName = 'deployment_preflight_helper.exe'
+const helper = join(inputs, helperName)
 assert.match(sha, /^[a-f0-9]{40}$/)
 mkdirSync(dirname(output), { recursive: true })
 mkdirSync(output)
@@ -48,7 +51,7 @@ mkdirSync(staged)
 const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex')
 const identity = (dir: string) => JSON.parse(readFileSync(join(dir, '.build-identity.json'), 'utf8'))
 const manifest: Manifest = {
-  source_sha: sha, binary_sha256: '', dashboard_identity: null,
+  source_sha: sha, binary_sha256: '', preflight_sha256: '', dashboard_identity: null,
   inputs: {}, runs: [], passed: false, stage: 'prepare',
 }
 // If the probe is killed, the workflow can still publish the last incomplete
@@ -65,16 +68,32 @@ function entering(stage: Manifest['stage']) {
   checkpoint()
 }
 
+function executableBytes(path: string) {
+  const fd = openSync(path, flags.O_RDONLY | flags.O_NOFOLLOW | flags.O_NONBLOCK)
+  try {
+    const stat = fstatSync(fd)
+    assert(stat.isFile() && (stat.mode & 0o111) !== 0)
+    return readFileSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function cleanExecutable(path: string) {
+  const bytes = executableBytes(path)
+  const id = '(?:[0-9a-f]{40}|[0-9a-f]{64})'
+  const marker = new RegExp(`MASC_SOURCE_IDENTITY=(${id}/(?:clean|modified:${id}));`, 'g')
+  const sources = new Set(Array.from(bytes.toString('latin1').matchAll(marker), match => match[1]))
+  assert.deepEqual(sources, new Set([sha + '/clean']))
+  return bytes
+}
+
 function checkSource() {
   const build = identity(dashboard)
   assert.equal(build.schema, 'masc.dashboard-build.v1')
   assert.equal(build.source_commit, sha)
   if ('source_identity' in build) assert.equal(build.source_identity, sha + '/clean')
-  const bytes = readFileSync(binary)
-  const marker = /MASC_SOURCE_IDENTITY=([0-9a-f]{40}\/(?:clean|modified:[0-9a-f]{40}));/g
-  const sources = new Set(Array.from(bytes.toString('latin1').matchAll(marker), match => match[1]))
-  assert.deepEqual(sources, new Set([sha + '/clean']))
-  manifest.binary_sha256 = digest(bytes)
+  manifest.binary_sha256 = digest(cleanExecutable(binary))
   manifest.dashboard_identity = build
 }
 
@@ -168,12 +187,15 @@ async function prepareInputs() {
     manifest.inputs[path] = digest(committed)
   }
   symlinkSync(join(repo, 'dashboard/node_modules'), join(inputs, 'dashboard/node_modules'), 'dir')
+  const executable = cleanExecutable(join(dirname(binary), helperName))
+  writeFileSync(helper, executable, { flag: 'wx', mode: 0o500 })
+  manifest.preflight_sha256 = digest(executable)
 }
 
 const install = `
 set -euo pipefail
 source "$1/${installer}"
-source_identity_of() { printf '%s/clean\\n' "$("$1" build-commit)"; }
+preflight_helper="$5"
 workspace() { :; }
 lock_local_install_prefix "$3"
 install_server_and_dashboard "$2" "$3" "$4" workspace
@@ -276,11 +298,15 @@ async function probe(number: number, fixture: ReturnType<typeof fixtures>) {
   const run = { cwd, env }
   const actual = await execute(run, binary, ['build-commit'])
   assert.equal(actual.toString().trim(), sha)
+  const helperDigest = digest(executableBytes(helper))
+  assert.equal(helperDigest, manifest.preflight_sha256)
+  assert.equal((await execute(run, helper, ['build-commit'])).toString().trim(), sha)
   entering('install')
-  await execute(run, 'bash', ['-c', install, 'patchbay-install', inputs, dashboard, prefix, binary],
+  await execute(run, 'bash', ['-c', install, 'patchbay-install', inputs, dashboard, prefix, binary, helper],
     { log: 'install.log' })
+  assert.equal(digest(executableBytes(helper)), helperDigest)
   const installed = join(prefix, 'masc')
-  const installedDigest = digest(readFileSync(installed))
+  const installedDigest = digest(executableBytes(installed))
   assert.equal(installedDigest, manifest.binary_sha256)
   assert.deepEqual(identity(join(prefix, 'assets/dashboard')), manifest.dashboard_identity)
   entering('init')
@@ -295,7 +321,7 @@ async function probe(number: number, fixture: ReturnType<typeof fixtures>) {
   mkdirSync(resultDir)
   const record: Installation = {
     run: number, private_home: home, private_prefix: prefix, isolated_environment: isolated,
-    binary_sha256: installedDigest, server_exits: [], passed: false,
+    binary_sha256: installedDigest, preflight_sha256: helperDigest, server_exits: [], passed: false,
   }
   manifest.runs.push(record)
   checkpoint()

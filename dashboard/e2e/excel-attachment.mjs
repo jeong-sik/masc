@@ -47,7 +47,7 @@ async function start() {
   execFileSync('bash', ['-c', `
 set -euo pipefail
 source "$1/scripts/lib/install-dashboard-beside-binary.sh"
-source_identity_of() { printf '%s/clean\\n' "$("$1" build-commit)"; }
+preflight_helper="\${4%/*}/deployment_preflight_helper.exe"
 workspace() { :; }
 lock_local_install_prefix "$3"
 install_server_and_dashboard "$2" "$3" "$4" workspace

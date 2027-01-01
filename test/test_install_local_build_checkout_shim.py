@@ -215,7 +215,7 @@ def refusing_publish(repo, source, target):
         script.write(f"""
 dashboard_install_replace() {{
   case "$1 -> $2" in {source}" -> "{target}) return 1 ;; esac
-  python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$1" "$2"
+  "$preflight_helper" install-replace -- "$1" "$2"
 }}
 """)
 
@@ -699,6 +699,7 @@ class CheckoutGuestShim(unittest.TestCase):
         for label, written in (
                 ("the sha256 of other bytes", sidecar_line(elf(EM_AARCH64, OTHER_SOURCE))),
                 ("no sha256", "not a checksum line\n"),
+                ("non-ASCII digest", "\u00e9 invalid\n"),
                 ("empty", "")):
             with self.subTest(label), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary).resolve()
@@ -713,6 +714,8 @@ class CheckoutGuestShim(unittest.TestCase):
                 self.assertFalse(sidecar.exists(), "a sidecar the server refuses the shim for stayed")
                 self.assertEqual(shim_directory(shim), ["masc-exec-shim"])
                 self.assertIn(f"removed {sidecar}", result.stdout)
+                if label == "non-ASCII digest":
+                    self.assertIn("which named '\ufffd\ufffd'", result.stdout)
                 self.assertTrue((root / "prefix/masc").is_file())
 
     # A refused rebuild leaves the pair as it was: the server in place still
@@ -807,6 +810,7 @@ class CheckoutGuestShim(unittest.TestCase):
     def test_an_unknown_guest_architecture_installs_nothing(self):
         for label, content, found in (
                 ("not an ELF file", b"#!/bin/sh\n" + declaring(OTHER_SOURCE), "not an ELF file"),
+                ("short header", b"\x7fELF\x02\x01", "not an ELF file"),
                 ("32-bit ARM", elf(EM_ARM, OTHER_SOURCE), "ELF machine 0x28"),
                 ("big-endian", elf(EM_AARCH64, OTHER_SOURCE, little_endian=False),
                  "not a little-endian ELF file")):

@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import select
 import shlex
 import shutil
 import signal
@@ -15,6 +16,12 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts/install-local-build.sh"
+# Dune supplies the helper beside the test tree. Direct runs use the same
+# executable built in the checkout, including with a custom build root.
+NATIVE_HELPER = Path(__file__).absolute().parents[1] / "bin/deployment_preflight_helper.exe"
+if not NATIVE_HELPER.is_file():
+    NATIVE_HELPER = (Path(os.getenv("DUNE_BUILD_DIR") or REPO / "_build") /
+                     "default/bin/deployment_preflight_helper.exe").absolute()
 BROWSER_ADDON_PROGRAMS = ("masc_native_addon_launcher", "masc_browser_addon_worker")
 MACHINE_WORKERS = ("masc_dos_addon_worker", "masc_msx_addon_worker")
 
@@ -92,8 +99,9 @@ def skill_calls(prefix):
     return [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
 
 
-# Stands in for the new build's deployment preflight helper and records every
-# call in helper-calls beside it. install-local-build asks it which workspace
+# Record the simulated preflight calls in helper-calls beside the executable.
+# All file inspection, locking and publication goes to the native installer.
+# install-local-build asks the simulated preflight which workspace
 # masc would use; the gate asks for its identity and filenames, then for the
 # runtime.toml verdict. The stored-state verdict is available for an explicit
 # audit, but local installation must not request it. [unnamed_workspace] is what resolve-workspace answers
@@ -128,6 +136,8 @@ def preflight_helper(build, verdict_exit=0, unnamed_workspace=None, old=False,
                 f"  validate-runtime-config) echo 'runtime.toml fixture verdict'; exit {verdict_exit} ;;\n"
                 f"  validate-stores) echo 'stored state fixture verdict'; exit {stores_exit} ;;\n")
     path.write_text("#!/bin/sh\n"
+                    'case "$1" in install-*|dashboard-source-identity|binary-source-identity)\n'
+                    f'  exec {shlex.quote(str(NATIVE_HELPER))} "$@" ;; esac\n'
                     "printf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/helper-calls\"\n"
                     "case \"$1\" in\n"
                     "  build-commit) echo fixture-commit ;;\n"
@@ -183,6 +193,47 @@ def workspace(root):
 
 
 class LocalBuildInstall(unittest.TestCase):
+    def test_install_lock_outlives_the_helper_on_the_physical_parent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            parent = root / "install parent\n"
+            prefix = parent / "bin"
+            prefix.mkdir(parents=True)
+            alias = root / "linked-prefix"
+            alias.symlink_to(prefix)
+            script = '''
+                set -euo pipefail
+                preflight_helper="$1"
+                source "$2"
+                lock_local_install_prefix "$3"
+                echo locked
+                read -r release
+            '''
+            for location in (str(alias), str(parent / "first install") + "/"):
+                with self.subTest(location=location):
+                    args = ["bash", "-c", script, "lock", str(NATIVE_HELPER),
+                            str(REPO / "scripts/lib/install-dashboard-beside-binary.sh"), location]
+                    outsider = os.open(parent, os.O_RDONLY)
+                    try:
+                        with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                              stderr=subprocess.PIPE, text=True) as locker:
+                            try:
+                                self.assertTrue(select.select([locker.stdout], [], [], 10)[0])
+                                self.assertEqual(locker.stdout.readline(), "locked\n")
+                                with self.assertRaises(BlockingIOError):
+                                    fcntl.flock(outsider, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            finally:
+                                try:
+                                    _, err = locker.communicate("release\n", timeout=10)
+                                except subprocess.TimeoutExpired:
+                                    locker.kill()
+                                    locker.communicate()
+                                    raise
+                            self.assertEqual(locker.returncode, 0, err)
+                        fcntl.flock(outsider, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    finally:
+                        os.close(outsider)
+
     def test_an_interrupted_pool_can_resume_without_running_the_installer_again(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

@@ -382,6 +382,10 @@ section { position: relative; box-sizing: border-box; height: 100vh } section:fi
 <svg viewBox="0 0 200 50" width="200" height="50"><rect width="200" height="50" fill="#333333"/><text x="10" y="30" font-size="16" fill="#777777">그림 속 글</text></svg>
 <svg viewBox="0 0 200 50" width="200" height="50"><linearGradient id="same"><stop stop-color="#333333"/></linearGradient>
 <rect width="200" height="50" fill="#333333"/><g fill="url(#same)"><text x="10" y="30" font-size="16">무늬로 칠한 글</text></g></svg>
+<svg viewBox="0 0 200 50" width="200" height="50"><rect width="200" height="50" fill="#333333"/>
+<text x="10" y="30" font-size="16" fill="none" stroke="#333333" stroke-width="2">테두리만 그린 글</text></svg>
+<svg viewBox="0 0 300 50" width="300" height="50"><linearGradient id="clear"><stop stop-color="#333333" stop-opacity="0"/></linearGradient>
+<text x="10" y="30" font-size="16" fill="url(#clear)">투명한 무늬</text><text x="150" y="30" font-size="16" fill="url(#missing) none">없는 무늬</text></svg>
 <svg viewBox="0 0 200 50" width="200" height="50" fill="none" stroke="#767676"><rect width="200" height="50" fill="#ffffff" stroke="none"/>
 <text x="10" y="30" font-size="13" fill="#767676">테두리와 색이 같은 글</text></svg></section>
 <section class="dark-only"><p style="background: #777777; color: #888888">어두운 화면에만 있는 글</p></section><footer></footer></body></html>|};

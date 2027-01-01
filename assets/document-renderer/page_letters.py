@@ -48,15 +48,14 @@ LIST_TEXTS = """(() => {
 
 # Only the letters: borders and marks in the color of the text stay. Without
 # numbers, those of every text. An outline is as much of a letter as what fills it:
-# white letters in a black outline can be read on white.
+# white letters in a black outline can be read on white. What a pattern of an SVG
+# leaves clear stays so, for only the pattern says where it draws.
 COLOR_LETTERS = """((numbers, color) => {
   const canvas = new OffscreenCanvas(1, 1).getContext('2d'), known = new Map([['none', true]])
-  // What no reader is meant to see. A canvas keeps its own color when the paint is no
-  // color, such as a gradient of an SVG.
+  // What no reader is meant to see.
   const isNothing = paint => {
     if (!known.has(paint)) {
       canvas.clearRect(0, 0, 1, 1)
-      canvas.fillStyle = 'black'
       canvas.fillStyle = paint
       canvas.fillRect(0, 0, 1, 1)
       known.set(paint, canvas.getImageData(0, 0, 1, 1).data[3] === 0)
@@ -67,6 +66,7 @@ COLOR_LETTERS = """((numbers, color) => {
     const style = getComputedStyle(box), drawing = box instanceof SVGGraphicsElement
     const [fill, outline, width] = drawing ? [style.fill, style.stroke, style.strokeWidth]
       : [style.webkitTextFillColor, style.webkitTextStrokeColor, style.webkitTextStrokeWidth]
+    if ([fill, outline].some(paint => paint !== 'none' && !CSS.supports('color', paint))) return 'pattern'
     return [
       background !== null || !isNothing(fill) ? 'fill' : '',
       parseFloat(width) > 0 && !isNothing(outline) ? 'outline' : '',
@@ -77,15 +77,19 @@ COLOR_LETTERS = """((numbers, color) => {
   const marks = globalThis.textsOfThePage.flatMap(({ box, background }, number) =>
     wanted && !wanted.has(number) ? [] : [{ box, background, paints: paintsOf(box, background) }])
   for (const { box, background, paints } of marks) {
-    if (paints) box.setAttribute('data-masc-letters', paints)
+    // A filter takes all of an SVG text, and not a part of it.
+    const colored = paints === 'pattern' ? box.closest('text') : box
+    if (paints) colored?.setAttribute('data-masc-letters', paints)
     background?.setAttribute('data-masc-shown-through', '')
   }
+  const filter = { transparent: 'opacity(0)', black: 'brightness(0)', white: 'brightness(0) invert(1)' }[color]
   const sheet = new CSSStyleSheet()
   sheet.replaceSync(`*, *::before, *::after { transition: none !important }
     [data-masc-letters~=fill] { -webkit-text-fill-color: ${color} !important }
     [data-masc-letters~=outline] { -webkit-text-stroke-color: ${color} !important }
     svg [data-masc-letters~=fill] { fill: ${color} !important }
     svg [data-masc-letters~=outline] { stroke: ${color} !important }
+    svg [data-masc-letters~=pattern] { filter: ${filter} !important }
     [data-masc-shown-through] { background: none !important }`)
   globalThis.otherLetters = sheet
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]

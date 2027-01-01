@@ -2011,6 +2011,79 @@ let what_is_typed_after_a_choice_goes_to_its_box () =
   went_well (S.run [ click (there (630., 90.)); write " bread" ]);
   check string "the box has it" "Rye bread" (held box)
 
+let one_doubt answer =
+  went_well answer;
+  match rows "completed" answer with
+  | [ row ] -> member "doubt" row
+  | [] | _ :: _ -> Alcotest.fail "one input was attempted"
+
+let a_partial_selection_is_not_replaced () =
+  List.iter (fun reaches_the_end ->
+      let module S = Scene () in
+      let writes = ref 0 in
+      S.body.keeps <- Some (fun name value ->
+          match name, value with
+          | "AXSelectedTextRange", Span (0, _) ->
+            set S.body name (Span (0, 3));
+            if reaches_the_end then S.Mac.after 0.15 (fun () -> set S.body name value)
+          | "AXSelectedText", Text text ->
+            incr writes;
+            S.Mac.write_over S.body text
+          | _ -> set S.body name value);
+      let fill = step "fill" [ on (number_of (S.look 1) "text area"); "text", `String "Rye" ] in
+      let ran = S.run [ fill ] in
+      if reaches_the_end then begin
+        went_well ran;
+        check string "the full selection was replaced" "Rye" (held S.body);
+        check int "one replacement" 1 !writes
+      end else begin
+        stops_at 0 ran;
+        check string "the prefix and suffix remain" "Slow bread" (held S.body);
+        check int "no replacement" 0 !writes
+      end) [ false; true ];
+  let module S = Scene () in
+  set S.body "AXNumberOfCharacters" (Number 0.);
+  let fill = step "fill" [ on (number_of (S.look 1) "text area"); "text", `String "Rye" ] in
+  stops_at 0 (S.run [ fill ]);
+  check string "a count of zero does not erase the reported contents" "Slow bread" (held S.body)
+
+let an_accepted_insertion_is_not_typed_twice () =
+  List.iter (fun loses_caret ->
+      let module S = Scene () in
+      S.Mac.put_caret S.body;
+      let writes = ref 0 in
+      S.body.keeps <- Some (fun name value ->
+          match name, value with
+          | "AXSelectedText", Text text ->
+            incr writes;
+            set S.body "AXValue" (Text (held S.body ^ text));
+            if loses_caret then set S.body "AXSelectedTextRange" Unread
+          | _ -> set S.body name value);
+      let doubt = one_doubt (S.run [ write " rises" ]) in
+      check bool "the insertion is not confirmed" true (member "kind" doubt = `String "insertion_unsaid");
+      check string "the app got the input once" "Slow bread rises" (held S.body);
+      check int "one write" 1 !writes;
+      check int "no second try with the keyboard" 0 (List.length (S.keys ()))) [ false; true ]
+
+let a_fill_says_what_was_confirmed () =
+  let run after =
+    let module S = Scene () in
+    let view = element ~takes:[ "AXValue" ] "AXTextField" (("AXValue", Text "old") :: at 720. 250. 100. 20.) in
+    let writes = ref 0 in
+    view.keeps <- Some (fun name _ -> incr writes; set view name after);
+    add S.window view;
+    let n = number_of (S.look 1) "text field" in
+    let doubt = one_doubt (S.run [ step "fill" [ on n; "text", `String "Rye" ] ]) in
+    check int "no retry on missing evidence" 1 !writes;
+    doubt in
+  List.iter (fun after ->
+      check bool "reports the missing value" true (member "kind" (run after) = `String "value_unsaid"))
+    [ Nothing; Unread ];
+  let mismatch = run (Text "Rye\n") in
+  check bool "a native newline is part of the value" true
+    (member "kind" mismatch = `String "holds" && member "text" mismatch = `String "Rye\n");
+  check bool "the app reported the requested value" true (run (Text "Rye") = `Null)
+
 let fill_replaces_what_is_there () =
   let module S = Scene () in
   let size = element "AXSlider" (("AXValue", Number 10.) :: at 720. 250. 100. 20.) ~takes:[ "AXValue"; "AXFocused" ] in
@@ -2606,7 +2679,8 @@ let a_password_goes_in_unseen () =
   let ran = S.run [ step "fill" [ on number; "text", `String "s3cret" ] ] in
   went_well ran;
   check string "the field has it" "s3cret" (held secret);
-  check bool "which is no doubt" true (member "doubt" (List.hd (rows "completed" ran)) = `Null);
+  check bool "the masked result cannot confirm the value" true
+    (one_doubt ran = `Assoc [ "kind", `String "value_hidden" ]);
   check bool "a list has a dot for each letter" true (has (line_of (S.look 1) "secure text field") "= \"••••••\"")
 
 (* macOS itself says what a key writes with Control or Option: Control+c is a character of its own, and no c. A menu
@@ -4062,6 +4136,9 @@ let () =
       case "also when nobody has read of that" a_text_goes_to_a_field_that_nobody_has_read_of;
       case "keys go to the list that a name is in" keys_go_to_the_list_that_a_name_is_in;
       case "after a choice it goes to the box" what_is_typed_after_a_choice_goes_to_its_box;
+      case "a prefix is not the whole selection" a_partial_selection_is_not_replaced;
+      case "an accepted insertion is not typed twice" an_accepted_insertion_is_not_typed_twice;
+      case "a fill says what was confirmed" a_fill_says_what_was_confirmed;
       case "fill replaces what is there" fill_replaces_what_is_there;
       case "a page sends what was written" a_page_sends_what_was_written;
       case "a rich text that no key writes is left alone" a_rich_text_that_no_key_writes_is_left_alone;

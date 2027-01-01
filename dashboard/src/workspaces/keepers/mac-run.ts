@@ -94,6 +94,9 @@ function doubtOf(doubt: Row): string | null {
     case 'unanswered': return '앱이 아직 답하지 않았습니다. 메뉴나 대화상자가 열린 것일 수 있습니다'
     case 'unheard_by_its_page': return '페이지가 입력을 알아채지 못했을 수 있습니다'
     case 'caret_unsaid': return '입력 위치가 어디인지 앱이 알려 주지 않습니다'
+    case 'insertion_unsaid': return '앱이 입력을 받았지만 글이 들어갔는지 확인하지 못했습니다. 다시 입력하기 전에 확인하세요'
+    case 'value_unsaid': return '입력 뒤 값을 읽지 못했습니다. 다시 입력하기 전에 확인하세요'
+    case 'value_hidden': return '입력란이 값을 가려서 요청한 내용이 들어갔는지 확인할 수 없습니다'
     case 'holds': return joined(' · ', '지금 들어 있는 값', quoted(doubt.text))
     case 'open_before': return '같은 이름의 창이 전부터 열려 있었고, 어느 파일인지 앱이 알려 주지 않습니다'
     case 'file_unsaid': return '이 창에 파일이 열렸는지 앱이 알려 주지 않습니다'

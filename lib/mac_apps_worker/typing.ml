@@ -27,7 +27,6 @@ let strokes_for text ~in_lines =
   | lines -> Some (by_line lines)
 
 (* A page has a line break of its own behind the last line of a rich text, and letters that nobody sees in an empty one. *)
-let is_the_text wanted now = Words.same_text wanted now || Words.same_text (wanted ^ "\n") now
 let invisible = [ "\n"; "\u{200B}"; "\u{FEFF}" ]
 let how_many text = List.length (List.filter (fun letter -> not (List.mem letter invisible)) (letters text))
 let is_blank text = how_many text = 0
@@ -108,10 +107,15 @@ module Make (Mac : S) = struct
     | Did_not_take
     | Broke_off of string  (* and why. Some of it can be there *)
 
+  let character_count value =
+    match Value.number value with
+    | Some n when Float.is_integer n && n >= 0. && n < Float.of_int max_int -> Some (Float.to_int n)
+    | Some _ | None -> None
+
   let caret element = match Mac.read element [ "AXNumberOfCharacters"; "AXSelectedTextRange" ] with
     | Ok [ characters; chosen ] ->
-      (match Value.number characters, Value.span chosen with
-       | Some characters, Some (from, length) -> Some (Float.to_int characters, from, length)
+      (match character_count characters, Value.span chosen with
+       | Some characters, Some (from, length) -> Some (characters, from, length)
        | (Some _ | None), _ -> None)
     | Ok _ | Error _ -> None
 
@@ -120,14 +124,19 @@ module Make (Mac : S) = struct
   let takes_a_text element =
     Mac.may_write element "AXSelectedText" && not (Pages_of.is_of_chromium element || Pages_of.is_of_webkit element)
 
-  (* Any text that goes in moves the caret. Other apps, too, say that they take one and leave everything as it is. *)
+  (* A successful write can be slow to show, or the app can stop telling
+     us where the caret is. Sending the same input as keys can insert it
+     twice. Only an explicit refusal permits another method. *)
   let insert run element text =
     let before = caret element in
     match Mac.write element "AXSelectedText" (Text text) with
     | Ok () ->
-      let has_moved () = caret element <> before in
-      if Option.is_none before || Aim_of.until run ~most:longest_for_a_text_to_show has_moved then Took None
-      else Did_not_take
+      let moved previous () =
+        Option.fold (caret element) ~none:false ~some:(fun now -> now <> previous) in
+      if Option.fold before ~none:false ~some:(fun previous ->
+          Aim_of.until run ~most:longest_for_a_text_to_show (moved previous))
+      then Took None
+      else Took (Some Doubt.Insertion_unsaid)
     | Error No_answer -> Broke_off unsure
     | Error (Gone | Not_offered | Code _) -> Did_not_take
 
@@ -155,7 +164,13 @@ module Make (Mac : S) = struct
     | Number now -> Some (Tree.number now)
     | Nothing | Unread | Flag _ | Element _ | Many _ | Place _ | Extent _ | Span _ -> None
 
-  let holds element text = Option.fold (held element) ~none:false ~some:(is_the_text text)
+  (* Some pages report a paragraph terminator after the last line. An
+     extra line break in a native field is a different value. *)
+  let is_the_text element wanted now =
+    Words.same_text wanted now
+    || (Words.same_text (wanted ^ "\n") now && Tree_of.is_in_a_page element)
+
+  let holds element text = Option.fold (held element) ~none:false ~some:(is_the_text element text)
   let holds_nothing element = Option.fold (held element) ~none:false ~some:is_blank
 
   (* What is selected makes way for what is typed. *)
@@ -213,7 +228,9 @@ module Make (Mac : S) = struct
     let outcome = Option.bind at (Aim_of.landing run) in
     let as_a_whole field = if takes_a_text field then insert run field text else Did_not_take in
     match Option.fold field ~none:Did_not_take ~some:as_a_whole with
-    | Took doubt -> Ok { Aim.said = typed; doubt; outcome }
+    | Took doubt ->
+      let said = if doubt = Some Doubt.Insertion_unsaid then "sent text" ^ into else typed in
+      Ok { Aim.said; doubt; outcome }
     | Broke_off why -> Error why
     | Did_not_take ->
       let in_a_page = match Option.bind field Tree_of.field_at with
@@ -268,7 +285,9 @@ module Make (Mac : S) = struct
   let writing run element wanted write =
     let before = held element in
     let took = write () in
-    let shows () = Option.is_none (held element) || holds element wanted || held element <> before in
+    let shows () = match held element with
+      | None -> true
+      | Some now -> is_the_text element wanted now || Some now <> before in
     (match took with
      | Took _ -> ignore (Aim_of.shows run element ~most:longest_for_a_text_to_show shows : bool)
      | Did_not_take | Broke_off _ -> ());
@@ -280,17 +299,25 @@ module Make (Mac : S) = struct
         | Error No_answer -> Broke_off unsure
         | Error (Gone | Not_offered | Code _) -> Did_not_take)
 
-  (* Whether all that is there is selected, or nothing is there. A page selects it a moment later, and counts it without
-     the breaks between its paragraphs. *)
+  (* A selection can move in stages. A prefix starting at zero is not
+     enough. A page can omit paragraph breaks from the range length, in
+     which case compare what it selected with the full text it reports. *)
+  let selected_all_text element =
+    match Mac.read element [ "AXSelectedText"; "AXValue" ] with
+    | Ok [ Text chosen; Text whole ] when chosen <> "" && Tree_of.is_in_a_page element ->
+      is_the_text element chosen whole
+    | Ok _ | Error _ -> false
+
   let select_all run element =
-    let before = caret element in
-    match Value.only Value.number (Mac.read element [ "AXNumberOfCharacters" ]) with
-    | Some 0. -> true
+    match Value.only character_count (Mac.read element [ "AXNumberOfCharacters" ]) with
+    | Some 0 ->
+      (match held element with
+       | Some current -> is_the_text element "" current
+       | None -> true)
     | Some characters when Mac.may_write element "AXSelectedTextRange" ->
-      let characters = Float.to_int characters in
-      let breaks = List.length (String.split_on_char '\n' (Option.value (held element) ~default:"")) - 1 in
       let is_selected () = match caret element with
-        | Some (_, 0, length) as now -> length > 0 && (now <> before || length + breaks >= characters)
+        | Some (count, 0, length) when count = characters && count > 0 ->
+          length = count || (length >= 0 && length < count && selected_all_text element)
         | Some _ | None -> false in
       Result.is_ok (Mac.write element "AXSelectedTextRange" (Span (0, characters)))
       && Aim_of.shows run element ~most:longest_for_a_text_to_show is_selected
@@ -345,7 +372,8 @@ module Make (Mac : S) = struct
     | Did_not_take ->
       (match if holds_nothing element then by_hand run item text else Did_not_take with
        | Broke_off _ as took -> took
-       | Took _ as took when holds element text || is_rich element -> took
+       | Took _ as took when Option.fold (held element) ~none:true ~some:(is_the_text element text)
+                              || is_rich element -> took
        | Took _ | Did_not_take ->
          (match set_it () with
           | Took _ when is_rich element -> Took (Some Doubt.Unheard_by_its_page)
@@ -359,17 +387,23 @@ module Make (Mac : S) = struct
     (* What the field holds afterwards says whether it took the text. *)
     let (_ : Doubt.t option) = Aim_of.attend run (Aim_of.own_window item.element ~otherwise:window) in
     let called = Words.called ~number item.told in
-    let filled doubt = Ok { Aim.said = "filled " ^ called; doubt; outcome = Aim_of.landing run item } in
+    let filled doubt =
+      let said = (if Option.is_none doubt then "filled " else "sent a value to ") ^ called in
+      Ok { Aim.said; doubt; outcome = Aim_of.landing run item } in
     let ended ~wanted ~refused = function
       | Broke_off why -> Error (called ^ ": " ^ why)
       | Did_not_take ->
         (* Somebody can have brought up another app before the first key. *)
         let why = Result.fold (Aim_of.still_in_front run) ~ok:(Fun.const refused) ~error:(fun why -> ": " ^ why) in
         Error (called ^ why)
+      | Took _ when item.hides -> filled (Some Doubt.Value_hidden)
       | Took doubt ->
         (match held item.element with
-         | Some now when not (is_the_text wanted now || (item.hides && now <> "")) -> filled (Some (Doubt.Holds now))
-         | Some _ | None -> filled doubt) in
+         | None -> filled (Some Doubt.Value_unsaid)
+         | Some now when is_the_text item.element wanted now ->
+           (* A complete value is stronger evidence than the caret. *)
+           filled (if doubt = Some Doubt.Insertion_unsaid then None else doubt)
+         | Some now -> filled (Some (Doubt.Holds now))) in
     Aim_of.try_to_write item.element "AXFocused" (Flag true);
     match Value.number (value item.element), float_of_string_opt (String.trim text) with
     | Some _, Some number ->

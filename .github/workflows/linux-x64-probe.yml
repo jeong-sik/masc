@@ -233,12 +233,24 @@ jobs:
       - name: Listen, pause, seek and continue across three offline recordings
         run: |
           set -euo pipefail
-          sudo timeout 180 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=25 -qq update || true
-          sudo timeout 240 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk
+          if ! command -v ffmpeg; then
+            python3 -m venv "$RUNNER_TEMP/media"
+            "$RUNNER_TEMP/media/bin/pip" install --only-binary :all: imageio-ffmpeg==0.6.0
+            exe=$("$RUNNER_TEMP/media/bin/python" -c 'import imageio_ffmpeg as f;print(f.get_ffmpeg_exe())')
+            ln -s "$exe" "$RUNNER_TEMP/media/bin/ffmpeg"
+            export PATH="$RUNNER_TEMP/media/bin:$PATH"
+          fi
+          if [ -z "$(fc-list :lang=ko)" ]; then
+            mkdir -p "$HOME/.local/share/fonts"
+            curl -fLsS --retry 2 --max-time 55 https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/OTF/Korean/NotoSansCJKkr-Regular.otf -o "$HOME/.local/share/fonts/Korean.otf"
+            fc-cache "$HOME/.local/share/fonts"
+          fi
+          ffmpeg -version
+          fc-list :lang=ko
           cd dashboard
           corepack enable && corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile
-          pnpm exec playwright install --with-deps chromium
+          pnpm exec playwright install chromium
           node ../driver/scripts/ci/radio_endurance/studio_read.cjs "$RUNNER_TEMP/proof"
       - name: Collect offline listening checks and fixture screenshots
         if: always()

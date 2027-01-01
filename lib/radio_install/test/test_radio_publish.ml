@@ -209,12 +209,16 @@ let interrupt files next point =
   match Unix.fork () with
   | 0 ->
     let observe at = if at = point then Unix.kill (Unix.getpid ()) Sys.sigkill in
-    (try ignore (submit ~publish ~observe files next); Unix._exit 90
-     with _ -> Unix._exit 91)
+    (try
+       match submit ~publish ~observe files next with
+       | Ok _ -> Unix._exit 90
+       | Error why -> Printf.eprintf "Publisher refused before interruption: %s\n%!" why; Unix._exit 91
+     with exn -> Printf.eprintf "Publisher raised: %s\n%!" (Printexc.to_string exn); Unix._exit 92)
   | pid ->
     (match snd (Unix.waitpid [] pid) with
-     | Unix.WSIGNALED s when s = Sys.sigkill -> ()
-     | _ -> Alcotest.fail "Publisher never reached the requested interruption");
+     | Unix.WSIGNALED signal -> Alcotest.(check int) "killed at the requested boundary" Sys.sigkill signal
+     | Unix.WEXITED code -> Alcotest.failf "Publisher exited before interruption (exit %d)" code
+     | Unix.WSTOPPED signal -> Alcotest.failf "Publisher stopped unexpectedly (signal %d)" signal);
     refused (Publish.require_settled ~declaration:files.declaration);
     refused (submit ~dry_run:true files next);
     refused (Publish.require_settled ~declaration:files.declaration);

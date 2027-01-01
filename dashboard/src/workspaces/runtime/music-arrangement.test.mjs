@@ -13,14 +13,17 @@ it('keeps the ruler in time as bars are appended and the editor changes width', 
   const view = arrangementView(document.createElement('div'), ruler, () => ({}), { seek })
   onTestFinished(view.close)
   const canvas = ruler.querySelector('canvas')
-  let width = 200, grid
+  let width = 200, grid, font, label
+  const prepare = vi.fn(value => { font = value })
   vi.spyOn(canvas, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 24))
   vi.spyOn(canvas, 'getContext').mockReturnValue({
-    setTransform() {}, clearRect() {}, fillText() {}, fillRect(x) { grid = Math.floor(x) },
+    set font(value) { prepare(value) },
+    setTransform() {}, clearRect() {}, fillText(bar, x) { label = { bar, x, font } }, fillRect(x) { grid = Math.floor(x) },
   })
   const draw = length => view.draw({ tracks: [], length, ppq: 100, marks: () => [{ tick: 400, bar: 2 }] })
   const check = x => {
     expect(grid).toBe(x)
+    expect(label).toEqual({ bar: '2', x: x + 4.5, font: expect.any(String) })
     canvas.onpointerdown({ button: 0, clientX: grid })
     expect(seek).toHaveBeenLastCalledWith(400)
   }
@@ -28,9 +31,13 @@ it('keeps the ruler in time as bars are appended and the editor changes width', 
   check(100)
   draw(1600)
   check(50)
+  expect(prepare).toHaveBeenCalledOnce()
+  // A resized canvas loses its text settings.
+  font = undefined
   width = 320
   resize()
   check(80)
+  expect(prepare).toHaveBeenCalledTimes(2)
 })
 
 // A tick maps to a tenth of a pixel. Record the note marks separately

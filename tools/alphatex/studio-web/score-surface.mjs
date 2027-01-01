@@ -604,7 +604,11 @@ export function scoreSurface(host, actions, inspector) {
     if (focus === undefined) return
     const anchor = horizontal && picked.size ? noteById(notes, picked.values().next().value).tick : focus
     const ids = selectBeats(notes, anchor, focus, horizontal)
-    if (ids.length) actions.selectBeats(ids)
+    if (!ids.length) return
+    // Scroll to the moving end while the current layout is still clean.
+    const end = noteById(notes, ids.at(-1))
+    followTick(end.tick, end)
+    actions.selectBeats(ids)
   }
   function arrow(horizontal, vertical, expand, source = cursor()) {
     const { instrument, step, picked } = state

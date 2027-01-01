@@ -47,7 +47,7 @@ val handle_tool_approval_action :
   (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
 
 val tell_sender :
-  context_cache:Slack_context_cache.t -> ingress:Connector_ingress_lane.t ->
+  notice_history:Slack_context_cache.t option -> ingress:Connector_ingress_lane.t ->
   post_ephemeral:(channel_id:string -> user_id:string -> ?thread_ts:string -> text:string -> unit -> (unit, 'error) result) ->
   keeper_name:string -> channel_id:string -> thread_ts:string option -> event_id:string ->
   user_id:string -> after_notice:(unit -> unit) -> string -> unit

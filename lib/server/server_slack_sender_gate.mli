@@ -105,6 +105,7 @@ val verdict
     An explanation of a refusal needs no such record. *)
 type notice =
   | Information of string
+  | Sender_refused of string
   | Linked_by_code of { person : Authz_types.User_id.t; link_id : Authz_types.Slack_link_id.t }
   | Owner_by_code of { person : Authz_types.User_id.t; link_id : Authz_types.Slack_link_id.t }
   | Guest_by_code of Authz_types.Slack_guest_grant_id.t

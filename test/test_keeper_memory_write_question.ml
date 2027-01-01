@@ -154,7 +154,7 @@ let alternate_only () =
   let before = search (`Assoc [ "query", `String query ]) |> success in
   check (list string) "only the decoy is a literal hit" [decoy] (match_texts before);
   check int "lookup is local" 0 (F.post_count server);
-  let args = question ~extra:["limit", `Int 1] query ask in
+  let args = question ~extra:["limit", `Int 2] query ask in
   let result = search args |> success in
   let judgments = json_field "judgment" result in
   check string "verdict" "supported" (string_field "verdict" judgments);
@@ -216,7 +216,13 @@ let strict_answers () =
   check bool "no events for invalid or absent evidence" true (List.is_empty (events ()));
   expansion := plan "";
   answer := verdict "conflicting" [2;1];
-  let conflict = search ask |> success in
+  let limited n = search (question ~extra:["limit", `Int n] "permit" "Is the permit valid today?") in
+  let sent = F.post_count server in
+  refused Tool_result.Policy_rejection "invalid_memory_search_arguments" (limited 1);
+  check int "a one-sided conflict is refused before dispatch" sent (F.post_count server);
+  let conflict = limited 2 |> success in
+  check string "minimum page preserves the conflict" "conflicting"
+    (string_field "verdict" (json_field "judgment" conflict));
   let rows = F.request_bodies server |> List.rev |> List.hd |> sources in
   let name n = List.find (fun (_, i) -> i = n) rows |> fst in
   check (list string) "both sides in reader order" [name 2; name 1] (match_texts conflict);

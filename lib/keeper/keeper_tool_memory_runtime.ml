@@ -937,7 +937,10 @@ let keeper_memory_search_with_outcome
     | Error (Cursor_stale verification)
       when not (Keeper_memory_writers.current ~base_path:config.base_path binding) ->
       store_changed (report verification)
-    | Error error ->
+    | Error
+        (( Cursor_invalid | Cursor_stale _ | Cursor_scope_unsupported
+         | Snapshot_read_failed _ | Source_revalidate_failed _
+         | Memory_log_read_failed _ | Question_refused _ ) as error) ->
       let class_, message = match error with
         | Cursor_invalid | Cursor_stale _ | Cursor_scope_unsupported ->
           Tool_result.Policy_rejection, "keeper_memory_search refused the page cursor"
@@ -950,7 +953,7 @@ let keeper_memory_search_with_outcome
             | Question.Access_denied -> Tool_result.Policy_rejection
             | Snapshot_changed | Order_unavailable | Order_busy | Instructions_unavailable
             | Expansion_failed | Ranking_failed | Judgment_failed -> Tool_result.Dependency_unavailable in
-          class_, "keeper_memory_search could not judge this question"
+          class_, "The question was not answered. Omit question to search locally by query."
       in
       let effects, source_fields, artifacts = match error with
         | Cursor_stale verification ->

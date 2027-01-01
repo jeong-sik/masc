@@ -24,8 +24,9 @@ val keeper_memory_search_with_outcome
     arguments are refused before matching or revalidating any file claim.
 
     Adding [question] to a nonblank [query] requests a model judgment
-    over ordinary current claims alone. No cursor or other scope is
-    accepted. The tool returns stored claims, ordered by the model, and a
+    over ordinary current claims alone. A question requires [limit] of at
+    least 2 for both sides of a conflict and accepts no cursor or other
+    scope. The tool returns stored claims, ordered by the model, and a
     verdict over the candidates it saw. Insufficient evidence never
     certifies absence. A failed question returns no lexical substitute.
 

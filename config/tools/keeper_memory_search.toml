@@ -23,7 +23,7 @@ name = "limit"
 type = "integer"
 minimum = 1
 maximum = 10
-description = "Max results, integer 1–10 (default 5). Quoted numbers are rejected."
+description = "Max results, integer 1–10 (default 5). With question use 2–10 so both sides of a conflict fit. Quoted numbers are rejected."
 
 [[params]]
 name = "source"

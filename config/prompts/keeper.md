@@ -842,10 +842,10 @@ Source-bound memory snapshot is absent. No source-bound facts are current.
 Source-bound memory is unavailable. Prior claims are unverified.
 
 ### context.memory_os_recall.retrieval_search
-Use keeper_memory_search for missing evidence. To check meaning or corrections in ordinary current claims, send short terms in `query` and a full question in `question`. Verify the evidence and any historical matches.
+Use keeper_memory_search with `query` alone for local lookup. To resolve meaning or corrections in ordinary current claims, add `question` for model expansion and evidence review. Each step may try multiple models. Verify the evidence and any historical matches.
 
 ### context.memory_os_recall.retrieval_discoverable
-Load keeper_memory_search through keeper_tool_search for missing evidence. To check meaning or corrections in ordinary current claims, send short terms in `query` and a full question in `question`. Verify the evidence and any historical matches.
+Load keeper_memory_search through keeper_tool_search. Use `query` alone for local lookup. To resolve meaning or corrections in ordinary current claims, add `question` for model expansion and evidence review. Each step may try multiple models. Verify the evidence and any historical matches.
 
 ### context.memory_os_recall.retrieval_unavailable
 Memory retrieval is unavailable. Check any inline facts against current evidence. Unlisted facts and file claims remain unverified.

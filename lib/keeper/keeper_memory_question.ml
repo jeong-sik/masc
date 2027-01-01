@@ -33,7 +33,7 @@ let refusal_kind = function
 
 let refusal_text = function
   | Access_denied -> "The Keeper cannot use a host account for this question."
-  | Snapshot_changed -> "The writer cannot confirm the same Memory snapshot. Search again."
+  | Snapshot_changed -> "The writer cannot confirm the same Memory snapshot."
   | Order_unavailable -> "The Keeper's model order is unavailable or changed."
   | Order_busy -> "No model seat was free for a question inside this turn."
   | Instructions_unavailable -> "Memory question instructions are unavailable."
@@ -80,6 +80,12 @@ let page ~limit answer =
       ; "query_ranks", `List (List.map rank shown)
       ]
   ]
+  @ (match answer.judgment with
+     | Insufficient | No_candidates ->
+       [ "guidance", `String
+           "These ordinary current candidates did not answer the question. This does not establish \
+            absence. Omit question to search by words, including files or a historical scope." ]
+     | Supported _ | Refuted _ | Conflicting _ -> [])
 ;;
 
 (* Every probe contributes its own full page before the caller's result

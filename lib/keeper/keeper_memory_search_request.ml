@@ -113,6 +113,8 @@ let parse args =
   let* intent =
     match List.assoc_opt "question" fields with
     | None -> Ok Lookup
+    | Some _ when limit < 2 ->
+      Error (invalid "A question needs room for both sides of a conflict. Set limit to at least 2.")
     | Some value ->
       let text name value =
         Argument_shape.read Argument_shape.text name value |> Result.map_error invalid

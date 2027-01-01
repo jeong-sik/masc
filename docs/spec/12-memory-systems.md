@@ -521,8 +521,8 @@ from both sides), `insufficient` (the model abstained) or `no_candidates`
 signals that some search had hits beyond its candidate page. `query_ranks`
 aligns with `matches`. A null rank means the evidence came from outside the
 original candidate page. `selected_count` precedes the caller's `limit`.
-If `truncated` is true, the returned rows may show only one side of a
-conflict. Ask again with a larger limit or inspect the original claims.
+Questions require a limit of 2 through 10 so both sides of one conflict
+fit in a single response. A further question starts a new judgment.
 
 Each dispatch requires a confirmed writer image, the operator's grant
 and the same published order. The tool checks them again before returning.

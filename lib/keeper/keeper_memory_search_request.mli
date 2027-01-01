@@ -20,9 +20,10 @@ type t = private
   }
 
 val parse : Yojson.Safe.t -> (t, string) result
-(** A question requires a nonblank search and reads only ordinary current
-    claims. It cannot continue a lexical page. Lookup cursor errors stay
-    separate so the caller can record refusals by source. *)
+(** A question requires a nonblank search, space for both sides of a
+    conflict and ordinary current claims. It cannot continue a lexical
+    page. Lookup cursor errors stay separate so the caller can record
+    refusals by source. *)
 
 val current_page_cursor : revision:string -> offset:int -> string
 

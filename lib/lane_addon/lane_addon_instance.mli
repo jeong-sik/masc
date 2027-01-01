@@ -362,6 +362,9 @@ type manager = { store : Lane_addon_store.t; workspace : Workspace.config; base_
   mutable swept : runtime list;
   sweep_retries : (runtime, sweep_retry list) Hashtbl.t;
   sweep_warned : (runtime, (string * string option * Lane_addon_lifecycle.failure) list) Hashtbl.t;
+  sweep_unanswered : (runtime, Lane_addon_lifecycle.failure) Hashtbl.t;
+      (** The last failure logged for an engine that did not answer a sweep
+          and that nothing needs. *)
   machine_announced : (Machine_lane.t, machine_view) Hashtbl.t;
   keeper_callers : ((string * string * string), unit) Hashtbl.t;
       (** The installation id, package id and Keeper name of each exported tool

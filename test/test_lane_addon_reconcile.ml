@@ -2852,6 +2852,82 @@ let test_a_dead_servers_containers_are_swept_once_the_engine_answers () =
     check bool "the live worker's container is untouched" true (Fake.holds state.home (Agent_core_sha256.hex id));
     detach clock config id)
 
+(* Saves the record an earlier server would have left for a worker, and removes
+   its declaration. *)
+let left_by_an_earlier_server env config directory packages lifecycle =
+  let clock = Eio.Stdenv.clock env in
+  let path = Filename.concat directory "observer.toml" in
+  write path (declaration ~id:"observer" ~manifest:(package packages "ready") ());
+  ignore (reconcile config directory);
+  let id = declared_instance config "observer" |> text "instance_id" in
+  await_ready clock config id;
+  let captured = instance config id in
+  detach clock config id;
+  check bool "the declaration is gone" false (Sys.file_exists path);
+  let detached = instance config id in
+  Runtime.For_testing.reset ();
+  unwrap (Store.save_binding (retained_store config) ~instance_id:id
+    (match lifecycle with `Detached -> detached | `Attached -> still_attached captured));
+  id
+
+let add_dead_servers_container state =
+  ignore (Fake.add state.home ~id:"dead-server-container"
+    ~name:(Lane_addon_engine.owned_name Types.Docker "dead-server-instance")
+    ~labels:["masc.lane.instance", "dead-server-instance"; Lane_addon_engine.scope_label, Fake.scope_of_world] ())
+
+(* A host may drop an engine once its last worker is released. Its absence is
+   then no fault, but what it holds is still cleaned if it comes back. *)
+let test_an_absent_engine_of_detached_records_is_no_issue () =
+  with_fixture (fun env _ config directory packages state ->
+    ignore (left_by_an_earlier_server env config directory packages `Detached);
+    add_dead_servers_container state;
+    Fake.set_up state.home false;
+    let since_seq = (Log.Ring.bounds ()).total - 1 in
+    for _ = 1 to 2 do
+      check (list string) "the absent engine is no issue" []
+        (values "issues" (reconcile config directory) |> List.map (text "message"))
+    done;
+    let cause = match (Fake.port state.world).read_engine () with
+      | Error (Lifecycle.Unreachable detail) -> detail
+      | Ok _ | Error (Lifecycle.Identity_unreadable _) -> fail "the engine is off" in
+    check int "why it did not answer is logged once, as a warning" 1
+      (Log.Ring.recent ~module_filter:"Misc" ~since_seq ()
+       |> List.filter (fun (entry : Log.Ring.entry) ->
+            entry.level = Log.Warn && String_util.contains_substring entry.message cause)
+       |> List.length);
+    Fake.set_up state.home true;
+    ignore (reconcile config directory);
+    check bool "the engine is swept once it answers" false (Fake.holds state.home "dead-server-container"))
+
+let test_an_absent_engine_of_an_unfinished_record_is_an_issue () =
+  with_fixture (fun env _ config directory packages state ->
+    let clock = Eio.Stdenv.clock env in
+    let id = left_by_an_earlier_server env config directory packages `Attached in
+    Fake.set_up state.home false;
+    (* The issue of a sweep belongs to the folder, not to one declaration. *)
+    check bool "the absent engine is an issue" true
+      (List.exists (fun issue -> member "id" issue = `Null) (values "issues" (reconcile config directory)));
+    Fake.set_up state.home true;
+    (* A beat that meets the failed cleanup before it is saved leaves it to the next. *)
+    await clock (fun () -> ignore (reconcile config directory); phase (instance config id) = "detached");
+    await_detached clock config id)
+
+(* The container outlives both the record that led to its engine and the
+   process that failed to remove it. *)
+let test_a_removal_that_failed_is_tried_again_after_a_restart () =
+  with_fixture (fun env _ config directory packages state ->
+    let clock = Eio.Stdenv.clock env in
+    let id = left_by_an_earlier_server env config directory packages `Attached in
+    add_dead_servers_container state;
+    Fake.refuse_removal state.home "dead-server-container";
+    ignore (reconcile config directory);
+    await_detached clock config id;
+    check bool "the refused container is still there" true (Fake.holds state.home "dead-server-container");
+    Runtime.For_testing.reset ();
+    Fake.allow_removal state.home "dead-server-container";
+    ignore (reconcile config directory);
+    check bool "the next server removes it" false (Fake.holds state.home "dead-server-container"))
+
 (* Whether a refused container is looked at again is [Lifecycle.heal]'s call
    on the refusal. A removal the engine refused can succeed later; a holder
    that is not this server's predecessor stays what it is. *)
@@ -3171,6 +3247,12 @@ let () = run "Lane Add-on TOML reconciliation" [
     test_a_foreign_holder_makes_the_attempt_wait_for_the_holder_to_change;
   test_case "a dead server's containers are swept once the engine answers" `Quick
     test_a_dead_servers_containers_are_swept_once_the_engine_answers;
+  test_case "an absent engine of detached records is no issue" `Quick
+    test_an_absent_engine_of_detached_records_is_no_issue;
+  test_case "an absent engine of an unfinished record is an issue" `Quick
+    test_an_absent_engine_of_an_unfinished_record_is_an_issue;
+  test_case "a removal that failed is tried again after a restart" `Quick
+    test_a_removal_that_failed_is_tried_again_after_a_restart;
   test_case "a sweep that could not remove is run again" `Quick
     test_a_sweep_that_could_not_remove_is_run_again;
   test_case "a sweep that refused a foreign container is not repeated" `Quick

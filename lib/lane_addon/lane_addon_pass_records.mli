@@ -28,6 +28,10 @@ type t = {
 
 val none : t
 
+val runtime_of_record : record -> Lane_addon_types.runtime option
+(** The container runtime the record's worker ran on. [None] is a native
+    worker, or a package whose runtime cannot be read. *)
+
 val read :
   Lane_addon_instance.manager -> folders:Lane_addon_store.instance_folder list ->
   (Lane_addon_superseded.count * t, string) result

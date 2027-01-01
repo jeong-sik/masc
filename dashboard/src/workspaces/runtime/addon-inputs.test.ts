@@ -688,6 +688,69 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
   const jsonRes = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
+  it.each(['saved', 'changed'] as const)('only saves the chosen file policy for the displayed revision (%s)', async outcome => {
+    const path = '/api/v1/lane-addons/declaration'
+    const records = [{ kind: 'repository', source_id: 'manual', repository_id: 'docs', paths: ['guide/'] }]
+    const live = { sources: [], records, timezone: 'Asia/Seoul' }
+    const changed = { ...live, repository_file_versions: 'last_read' }
+    let revision = 'first'
+    const original = 'id = "study"\n[binding]\nsources = []\n'
+    const edited = original + 'repository_file_versions = "last_read"\n'
+    const posts: unknown[] = []
+    const doc = () => ({
+      file_name: 'study.toml', source_path: `${dir}/study.toml`, installation_id: 'study',
+      source_revision: revision, source_text: revision === 'saved' ? edited : original,
+      binding: revision === 'saved' ? changed : live, enabled: true, run_id: 'study', validation: { messages: [] },
+    })
+    globalThis.fetch = async (input, init) => {
+      if (laneAddonDeclarationSourcePath(input, init) !== null) return jsonRes(laneAddonDeclarationRelayData(doc()))
+      if (init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body)))
+        if (String(input) === path + '/edit') return jsonRes({ source_text: edited })
+        if (String(input) === path) {
+          revision = 'saved'
+          return jsonRes({ document: doc(), application: 'pending_reconciliation',
+            write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null } })
+        }
+      }
+      return jsonRes({}, 404)
+    }
+    const onSaved = vi.fn()
+    const panel = (applied = false) => html`
+      <${AddonDeclarationCard} sourcePath=${`${dir}/study.toml`} installationId="study"
+        studyRecords=${true} studyFileVersions=${true} guided=${true} enabled=${true} listedRevision=${revision} lateSaves=${0}
+        run=${{ applied: 'study', known: ['study'], moveOf: () => null, onRead: () => {}, subscribers: [] }}
+        inputs=${{ workerBinding: applied ? changed : live, candidatesOf: () => [] }} onSaved=${onSaved} />
+    `
+    const view = render(panel())
+    const select = await view.findByRole('combobox', { name: '노트에 담을 저장소 파일' })
+    const save = view.getByRole('button', { name: '파일 버전 저장' })
+    expect(select).toHaveProperty('value', 'all')
+    expect(save).toHaveProperty('disabled', true)
+    fireEvent.change(select, { target: { value: 'last_read' } })
+    expect(save).toHaveProperty('disabled', false)
+    expect(posts).toEqual([])
+    if (outcome === 'changed') revision = 'another-writer'
+    await act(async () => { fireEvent.click(save) })
+    if (outcome === 'changed') {
+      expect(posts).toEqual([])
+      expect(onSaved).not.toHaveBeenCalled()
+      expect(view.getByRole('alert')).toBeTruthy()
+      expect(view.getByRole('button', { name: '파일 버전 저장' })).toHaveProperty('disabled', true)
+      return
+    }
+    expect(posts).toEqual([
+      { source_text: original, change: { kind: 'set_binding_string', key: 'repository_file_versions', value: 'last_read' } },
+      { mode: 'save', file_name: 'study.toml', expected_source_revision: 'first', source_text: edited },
+    ])
+    expect(onSaved).toHaveBeenCalledTimes(1)
+    expect(view.getByText(/현재 적용 · 모든 버전/)).toBeTruthy()
+    await act(async () => { view.rerender(panel(true)) })
+    expect(view.queryByText(/현재 적용 ·/)).toBeNull()
+    expect(view.getByRole('combobox', { name: '노트에 담을 저장소 파일' })).toHaveProperty('value', 'last_read')
+    expect(view.getByRole('button', { name: '파일 버전 저장' })).toHaveProperty('disabled', true)
+  })
+
   it('prepares a quiz grant without a write, checks the revision again and preserves a conflicting source id', async () => {
     const path = '/api/v1/lane-addons/declaration'
     const worker = [{ kind: 'tasks', source_id: 'recent' }, { kind: 'wiki', source_id: 'world_memory' }]

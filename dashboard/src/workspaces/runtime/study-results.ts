@@ -11,6 +11,7 @@ import { resourceCache, type FetchReason, type Observed } from '../../core/resou
 import { expectRequiredArrayField, expectRequiredNumberField, expectRequiredRecordField,
   expectRequiredStringField, expectStringElements, expectWireRecord } from '../../lib/wire-decode'
 import type { StudyAddress, StudyNote } from './types'
+import { roundVersions, type FileVersions } from './study-file-versions'
 
 export interface StudyTarget {
   readonly declarationId: string
@@ -45,6 +46,7 @@ export interface Feedback {
 }
 
 interface RoundScore {
+  readonly fileVersions?: FileVersions
   readonly score: Fraction
   readonly pending: number
   readonly skipped: number
@@ -235,6 +237,7 @@ export function readStudyRows(rows: readonly unknown[], address: StudyAddress): 
         if (rounds.has(id)) throw new Error('같은 회차의 점수가 여러 개입니다.')
         const counts = child(f, 'counts')
         rounds.set(id, {
+          ...roundVersions(f),
           shortfall: shortfall(f),
           score: fraction(f, 'score'), pending: count(counts, 'awaiting_judgment'),
           skipped: count(counts, 'skipped'), voided: count(counts, 'void'),

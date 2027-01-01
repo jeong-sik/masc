@@ -64,6 +64,37 @@ describe('a study installation', () => {
     }
   }
 
+  it('reports repository scope from the live installation only when the package offers it', async () => {
+    const source = studySource()
+    const schema = { properties: { repository_file_versions: { type: 'string', enum: ['all', 'last_read'] } } }
+    const binding = { timezone: 'Asia/Seoul', records: [{ kind: 'repository', source_id: 'docs' }] }
+    const pkg = { ...source.package, id: 'operator-quiz', binding_schema: schema }
+    const send = vi.fn()
+    const panel = (instance: LaneAddonInstanceRow) => html`<${StudyControl}
+      study=${studyInstallation(instance, installation, [])} instance=${instance}
+      send=${send} refresh=${vi.fn()} unavailable=${null} canAdmin onChanged=${vi.fn()} />`
+    const view = render(panel({ ...source, binding, package: pkg }))
+    await view.findByTestId('addon-schedules-empty')
+    expect(view.getByText('새 회차의 저장소 파일 · 모든 버전')).toBeTruthy()
+    view.rerender(panel({ ...source, binding: { ...binding, repository_file_versions: 'last_read' }, package: pkg }))
+    expect(view.getByText('새 회차의 저장소 파일 · 마지막으로 읽은 버전만')).toBeTruthy()
+    fireEvent.click(within(view.getByRole('region', { name: 'World 학습' })).getByRole('button', { name: '오답 다시 풀기' }))
+    expect(view.queryByText(/새 회차의 저장소 파일/)).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '직접 설명하기' }))
+    for (const input of [
+      { ...source, binding },
+      { ...source, binding, package: { ...pkg, id: 'other' } },
+      { ...source, binding, package: { ...pkg, binding_schema: {} } },
+      { ...source, package: pkg },
+      { ...source, package: pkg, binding: { ...binding, repository_file_versions: 'invalid' } },
+    ]) {
+      view.rerender(panel(input))
+      expect(view.queryByText(/새 회차의 저장소 파일/)).toBeNull()
+    }
+    expect(send).not.toHaveBeenCalled()
+    expect(sent).toEqual([])
+  })
+
   it('copies only the plan chosen at opening and keeps it across a worker change', async () => {
     const source = studySource()
     const send = vi.fn()

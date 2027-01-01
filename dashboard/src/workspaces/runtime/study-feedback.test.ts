@@ -100,16 +100,19 @@ it('shows a short round only for its own published questions without changing th
       || !('fields' in row) || !isRecord(row.fields) || row.fields.session_id !== 's01') return row
     return { ...row, fields: { ...row.fields, ...patch } }
   }), address)
-  const short = session({ questions_requested: 5, rejected_drafts: [{ index: 0, reason: 'private reference' }] })
+  const short = session({ questions_requested: 5, repository_file_versions: 'last_read',
+    rejected_drafts: [{ index: 0, reason: 'private reference' }] })
   expect(short.rounds.get('s01')?.shortfall).toEqual({ requested: 5, posed: 3, rejected: 1 })
   const panel = (data: typeof short, ask = 's01-ask') =>
     html`<${StudyFeedback} data=${data} askId=${ask} onLeave=${vi.fn()} />`
   const view = render(panel(short))
+  expect(view.getByText('이번 회차의 저장소 파일 · 마지막으로 읽은 버전만')).toBeTruthy()
   const notice = () => view.queryByRole('note', { name: '출제 내역' })
   expect(notice()?.textContent?.match(/\d+/g)).toEqual(['5', '3', '1'])
   expect(view.container.textContent).not.toContain('private reference')
   expect(within(view.getByRole('status', { name: '이번 회차' })).getByRole('heading').textContent).toContain('1 / 2')
   view.rerender(panel(short, 's02-ask'))
+  expect(view.queryByText(/이번 회차의 저장소 파일/)).toBeNull()
   expect(notice()).toBeNull()
   view.rerender(panel(session({ questions_requested: 5, rejected_drafts: undefined })))
   expect(notice()?.textContent?.match(/\d+/g)).toEqual(['5', '3'])

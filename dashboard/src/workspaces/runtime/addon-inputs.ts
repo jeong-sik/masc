@@ -480,7 +480,8 @@ export type RootFieldChange =
   | { readonly kind: 'set_run_id'; readonly runId: string }
   | { readonly kind: 'set_operator_authority'; readonly operatorAuthority: boolean }
 
-export type DeclarationEditChange = InputChange | WebhookChange | RootFieldChange
+export type BindingStringChange = { readonly kind: 'set_binding_string'; readonly key: string; readonly value: string }
+export type DeclarationEditChange = InputChange | WebhookChange | RootFieldChange | BindingStringChange
 
 export const isRecordChange = (change: InputChange): boolean =>
   change.kind === 'add_record' || change.kind === 'replace_record' || change.kind === 'remove_record'
@@ -573,6 +574,9 @@ function webhookFields(spec: WebhookSpec): Record<string, unknown> {
 }
 
 export function changeBody(change: DeclarationEditChange): Record<string, unknown> {
+  if (change.kind === 'set_binding_string') {
+    return { kind: change.kind, key: change.key, value: change.value }
+  }
   if (change.kind === 'set_enabled') {
     return { kind: 'set_enabled', enabled: change.enabled }
   }

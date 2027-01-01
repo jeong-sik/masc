@@ -7,6 +7,7 @@ type change =
   | Add_record of { source_id : string; fields : (string * Editor.value) list }
   | Replace_record of { source_id : string; fields : (string * Editor.value) list }
   | Remove_record of { source_id : string }
+  | Set_binding_string of { key : string; value : string }
   | Set_enabled of { enabled : bool }
   | Set_run_id of { run_id : string }
   | Add_webhook of { webhook_id : string; fields : (string * Editor.value) list }
@@ -19,6 +20,7 @@ type uneditable =
   | Value_left_open
   | Binding_set_by_a_top_level_key
   | Binding_is_not_a_table
+  | Binding_setting_is_not_a_string
   | Sources_is_an_inline_array_with_entries
   | Sources_is_not_an_array
   | Entry_without_a_one_line_source_id
@@ -150,6 +152,12 @@ let entry_fields ~forbidden_key ~owner_field ~allow_inline_tables json =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       invalid "change.fields must be a JSON object"
 
+let binding_setting_key key =
+  match key with
+  | "" | "sources" | "records" -> invalid "change.key must name a binding setting"
+  | _ when String.equal (Editor.render_key key) key -> Ok ()
+  | _ -> invalid "change.key must be a single bare key"
+
 let change_of_json json =
   let* kind = match json with
     | `Assoc fields -> Ok (List.assoc_opt "kind" fields)
@@ -190,6 +198,12 @@ let change_of_json json =
   | Some (`String "add_record") -> put (fun source_id fields -> Add_record { source_id; fields })
   | Some (`String "replace_record") -> put (fun source_id fields -> Replace_record { source_id; fields })
   | Some (`String "remove_record") -> take (fun source_id -> Remove_record { source_id })
+  | Some (`String "set_binding_string") ->
+      let* fields = change_fields ["key"; "value"] in
+      let* key = string_field ~what:"change" "key" fields in
+      let* () = binding_setting_key key in
+      let* value = string_field ~what:"change" "value" fields in
+      Ok (Set_binding_string { key; value })
   | Some (`String "add_webhook") -> put_webhook (fun webhook_id fields -> Add_webhook { webhook_id; fields })
   | Some (`String "replace_webhook") -> put_webhook (fun webhook_id fields -> Replace_webhook { webhook_id; fields })
   | Some (`String "remove_webhook") -> take_webhook (fun webhook_id -> Remove_webhook { webhook_id })
@@ -210,7 +224,7 @@ let change_of_json json =
   | Some (`String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) | None ->
       invalid "change.kind must be add_source, replace_source, remove_source, add_record, \
                replace_record, remove_record, add_webhook, replace_webhook, remove_webhook, \
-               set_enabled, set_run_id or set_operator_authority"
+               set_binding_string, set_enabled, set_run_id or set_operator_authority"
 
 let request_of_json json =
   let* fields =
@@ -498,6 +512,23 @@ let edit_collection text collection source_id action =
               else Ok empty) in
   apply_and_verify text form.document expected lines_changed
 
+let edit_binding_string text ~key ~value =
+  let* () = binding_setting_key key in
+  let* _, document = base_document text in
+  let* binding = match table_field "binding" document with
+    | None -> Ok []
+    | Some (Table fields) -> Ok fields
+    | Some (Text _ | Integer _ | Number _ | Flag _ | Moment _ | Sequence _) ->
+        uneditable Binding_is_not_a_table in
+  match List.assoc_opt key binding with
+  | None | Some (Text _) ->
+      let updated = with_table_field key (Text value) binding in
+      apply_and_verify text document (with_root_field "binding" updated document)
+        (fun () -> line_edit (Editor.edit_nested_scalar text ~path:["binding"] ~key
+          ~value:(Some (Editor.String value))))
+  | Some (Integer _ | Number _ | Flag _ | Moment _ | Sequence _ | Table _) ->
+      uneditable Binding_setting_is_not_a_string
+
 let edit_enabled text ~enabled =
   let* _, document = base_document text in
   match table_field "enabled" document with
@@ -643,6 +674,7 @@ let edit text = function
   | Replace_webhook { webhook_id; fields } -> edit_webhooks text webhook_id (Replace fields)
   | Remove_webhook { webhook_id } -> edit_webhooks text webhook_id Remove
   | Set_enabled { enabled } -> edit_enabled text ~enabled
+  | Set_binding_string { key; value } -> edit_binding_string text ~key ~value
   | Set_run_id { run_id } -> edit_run_id text ~run_id
   | Set_operator_authority { operator_authority } -> edit_operator_authority text ~operator_authority
 
@@ -678,6 +710,7 @@ let uneditable_message = function
   | Record_entries_share_a_source_id -> "two binding.records entries share a source_id"
   | Enabled_is_not_a_boolean -> "enabled is not a boolean"
   | Run_id_is_not_a_string -> "run_id is missing or not a string"
+  | Binding_setting_is_not_a_string -> "the binding setting is not a string"
   | Webhooks_is_an_inline_array_with_entries ->
       "webhooks is an inline array with entries; write each entry as [[webhooks]]"
   | Webhooks_is_not_an_array -> "webhooks is not an array"

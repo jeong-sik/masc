@@ -103,7 +103,7 @@ Keeper는 기존 도구 선택 경로에서 `masc_lane_declaration_read`와
 ## 입력 항목 하나만 고친 글 받기
 
 `POST /api/v1/lane-addons/declaration/edit`는 선언 원문과 요청 하나를 받아
-`binding.sources`·`binding.records`의 항목 하나 또는 루트 키(`enabled`, `run_id`)를
+`binding.sources`·`binding.records`의 항목 하나, `binding`의 문자열 설정 하나 또는 루트 키(`enabled`, `run_id`)를
 고친 원문을 돌려준다. 파일을 읽지 않고 쓰지 않는다.
 받은 원문은 위의 수정 요청(`mode="save"`)으로 저장한다. 권한, 검증, revision 확인은
 그 저장이 한다. 두 배열의 항목은 모두 `source_id`로 가리킨다.
@@ -118,6 +118,7 @@ Keeper는 기존 도구 선택 경로에서 `masc_lane_declaration_read`와
 | `remove_record` | 그 id의 항목을 지운다. 마지막 항목이 빠지면 한 줄 `records = []`를 적는다 | 그 id가 없으면 404 `no_such_record` |
 | `set_enabled` | 루트 `enabled`를 `change.enabled`(불리언)로 바꾼다. 키가 없을 때 `true`면 원문을 그대로 돌려주고, `false`면 `enabled = false`를 추가한다 | `enabled`가 불리언이 아니면 422 `uneditable_form` |
 | `set_run_id` | 기존 루트 `run_id`를 `change.run_id`(공백이 아닌 문자열)로 제자리에서 바꾸고 줄 끝 주석을 남긴다 | `run_id`가 없거나 문자열이 아니면 422 `uneditable_form` |
+| `set_binding_string` | `binding` 안에서 `change.key` 하나를 문자열 `change.value`로 설정한다. 키는 따옴표 없이 적을 수 있는 이름 하나다 | `sources`, `records`, 경로, 문자열이 아닌 요청 값은 400 `invalid_request`. 기존 값의 타입이 다르면 422 `uneditable_form` |
 
 `fields`의 값은 문자열, 정수, 실수, 불리언, 문자열 배열이다. 문자열 배열은 한 줄로
 적는다(`visibilities = ["public"]`). 여러 줄로 적힌 배열을 바꾸면 그 줄을 모두

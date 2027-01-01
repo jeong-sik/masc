@@ -332,6 +332,17 @@
 }
 
 .study-line { justify-content: space-between; }
+.study-files {
+  display: grid;
+  gap: var(--sp-2);
+  padding-block: var(--sp-3);
+  border-top: 1px solid var(--line-quiet);
+  min-width: 0;
+}
+.study-files label { display: grid; gap: var(--sp-1); min-width: 0; }
+.study-files select { max-width: 100%; min-width: 0; }
+.study-files p, .study-file-scope { margin: 0; color: var(--fg-2); font-size: var(--fs-12); line-height: 1.55; }
+.study-files p[role="status"] { color: var(--fg-1); }
 .study-actions { border-top: 1px solid var(--line-quiet); padding-top: var(--sp-3); }
 .study-switch, .study-steps { padding-block: var(--sp-1); }
 .study-switch button, .study-steps button {

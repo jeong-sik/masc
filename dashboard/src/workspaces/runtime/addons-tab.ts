@@ -74,6 +74,7 @@ import { AddonAskCard } from './addon-asks'
 import { waitingAskCards } from './addon-ask-focus'
 import { newStudyInstall, installationProblem, QUIZ_PACKAGE, StudyInstallFields, type StudyInstall } from './study-install'
 import { StudyControl, studyInstallation } from './study-control'
+import { offersFileVersions } from './study-file-versions'
 import { StudyInvite } from './study-invite'
 import { PaletteModels, readPaletteAction } from './theme-studio'
 import { canComposePalette, isLivePaletteStudio, isPrivatePaletteSource, THEME_STUDIO_PACKAGE } from './theme-studio-contract'
@@ -1672,6 +1673,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       impactKey=${impactKey}
       isWebhookPackage=${selectedModule.isWebhookPackage}
       studyRecords=${studyRecords}
+      studyFileVersions=${studyRecords && offersFileVersions(inspected?.package)}
       guided=${true}
       settingsLink=${settingsLink}
       enabled=${selectedModule.enabled}

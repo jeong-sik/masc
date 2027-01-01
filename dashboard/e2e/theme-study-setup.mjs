@@ -20,6 +20,7 @@ function studyRack(id, { instance_id, ...study }, askId) {
   const binding = { sources: [], timezone: 'Asia/Seoul', language: 'ko', records: [
     { kind: 'wiki', source_id: 'Wiki' }, { kind: 'artifacts', source_id: 'Artifact', visibilities: ['shared'] },
     { kind: 'tasks', source_id: 'work' }, { kind: 'world_memory', source_id: 'recent' },
+    { kind: 'repository', source_id: 'docs', repository_id: 'manuals', paths: ['guides/'] },
   ] }
   const worker = {
     instance_id, incarnation: 'gallery', configuration: { id, revision: 'first' },
@@ -28,6 +29,8 @@ function studyRack(id, { instance_id, ...study }, askId) {
     host_requests: { waiting_complete: true, waiting: askId ? [{ request_id: askId, reason: { reason: 'awaiting_operator' } }] : [] },
     action_schema: null, phase: { kind: 'attached' }, visibility: { kind: 'operator' }, binding,
     package: {
+      id: 'operator-quiz',
+      binding_schema: { properties: { repository_file_versions: { type: 'string', enum: ['all', 'last_read'] } } },
       ui_category: 'memory_judgment', outputs: {}, exported_tools: [], contributions: ['derive', 'act'],
       refresh_policy: 'source_changes', model_access: 'host_sampling',
       exact_outputs: { author: { description: '운영자에게 낼 문제를 만듭니다.' }, grade: { description: '운영자의 답을 채점합니다.' } },
@@ -52,7 +55,8 @@ function sample(installation, address) {
   const order = makeOrder('study', [makeStep('example', 'morning')])
   const requests = []
   const schedules = []
-  const names = [modelSave, scheduleSave, manual, impact, '/graphql']
+  const declaration = '/api/v1/lane-addons/declaration'
+  const names = [modelSave, scheduleSave, manual, impact, '/graphql', declaration, declaration + '/edit']
   const models = makeSettings({
     services: [makeService('example', [makeAccount('a', 0)])], defaultOrder: order.name,
     orders: [order], jobs: jobs.map(job => makeJob(job, [], { lacks: 'TABLE' })),
@@ -83,7 +87,9 @@ function sample(installation, address) {
       return reply({ installation_id: installation, source_revision: row.source_revision,
         desired_revision: row.desired_revision, complete: true, items: [] })
     }
-    if (request.method() !== 'POST' || ![modelSave, scheduleSave, manual].includes(url.pathname)) return route.fallback()
+    if (request.method() !== 'POST' || ![modelSave, scheduleSave, manual, declaration, declaration + '/edit'].includes(url.pathname)) {
+      return route.fallback()
+    }
     const body = request.postDataJSON()
     requests.push({ path: url.pathname, body })
     if (url.pathname === modelSave) {
@@ -147,6 +153,7 @@ export async function withStudyAccount({ page, size, installation, address, capt
     const schedule = page.getByTestId('addon-schedules-card')
     const connect = round.getByRole('button', { name: '미설정 작업 2개 함께 연결' })
     await connect.waitFor()
+    await round.getByText('새 회차의 저장소 파일 · 모든 버전', { exact: true }).waitFor()
     const { checkOpened } = await checkClosedInstallation(page)
     assert(await connect.isDisabled())
     await round.getByRole('combobox', { name: '복사할 모델 순서' }).selectOption('study')
@@ -206,6 +213,19 @@ export async function withStudyAccount({ page, size, installation, address, capt
     await round.getByRole('button', { name: '오답 다시 풀기', pressed: true }).waitFor()
     await page.getByRole('button', { name: '연결과 설정 ↓' }).click()
     await checkOpened()
+    const files = page.getByRole('region', { name: '노트 정리 설정' })
+    const versions = files.getByRole('combobox', { name: '노트에 담을 저장소 파일' })
+    const saveVersions = files.getByRole('button', { name: '파일 버전 저장' })
+    assert.equal(await versions.inputValue(), 'all')
+    assert(await saveVersions.isDisabled())
+    await versions.selectOption('last_read')
+    assert(await saveVersions.isEnabled())
+    await inspectFields(files, size)
+    await center(files)
+    await capture(page, size + '-study-file-versions')
+    await versions.selectOption('all')
+    assert(await saveVersions.isDisabled())
+    assert.equal(requests.length, 2, 'Trying a version must not submit a setting or a new quiz')
     const grants = page.getByTestId('addon-records')
     const context = grants.getByRole('group', { name: '기억과 작업으로 출제' })
     await context.getByRole('button', { name: 'Goal 선택' }).click()

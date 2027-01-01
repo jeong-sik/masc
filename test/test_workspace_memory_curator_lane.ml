@@ -780,6 +780,34 @@ let test_operator_scope_for_both_steps () =
           ["berth"] (List.hd (List.rev (assigned ())))
 ;;
 
+(* The current read alone cannot attest to a Keeper who left the
+   inventory between the classification and its replacement. *)
+let test_recheck_absent_reader () =
+  with_fixture @@ fun ~sw:_ ~net:_ ~clock:_ ~base_path ~config:_ ->
+  with_readers base_path @@ fun _ person set ->
+  let module Operator = Workspace_memory_operator in
+  let capture () =
+    let read = get (Workspace_memory_context.collect ~base_path) in
+    let raw = Ledger.reconcile Ledger.empty (Workspace_memory_context.keepers read) in
+    let scope, visible = get (Operator.capture raw) in
+    scope, List.length visible.new_facts
+  in
+  set Authz_keeper_event.Shared_pool;
+  commit_facts ~base_path ~keeper_id:"pilot" ["A shared question"];
+  commit_facts ~base_path ~keeper_id:person ["A former source"];
+  let previous, before = capture () in
+  commit_facts ~base_path ~keeper_id:person [];
+  let current, after = capture () in
+  check (pair int int) "one source left" (2, 1) (before, after);
+  check bool "a missing source need not mean a lost permission" true
+    (get (Operator.confirm_previous ~previous ~current) = Operator.Unchanged);
+  set Authz_keeper_event.Owner_only;
+  check bool "the current scope still stands" true
+    (get (Operator.confirm current) = Operator.Unchanged);
+  check bool "the earlier authorization no longer stands" true
+    (get (Operator.confirm_previous ~previous ~current) = Operator.Changed)
+;;
+
 (* No client seat is returned until both the withdrawal and the replacement
    have finished. A flag checked only before dispatch cannot pass this. *)
 let test_withdraw_waiting_requests () =
@@ -1347,12 +1375,17 @@ let test_search_after_withdrawal scenario () =
   in
   let subject = "berthing" and removed = "marina berthing" and translated = "야간 계류 허용" in
   let original = remember write subject in
-  let keep claim : Ledger.pending_fact =
-    ignore (remember peer claim);
-    { fact = Ordinary { keeper_id = "peer"; claim_sha256 = Agent_core_sha256.hex claim }; claim }
+  let keep writer keeper_id claim : Ledger.pending_fact =
+    ignore (remember writer claim);
+    { fact = Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex claim }; claim }
   in
-  let before = keep removed in
-  let after = keep translated in
+  let before = keep peer "peer" removed in
+  let after = match scenario with
+    | `Last_source ->
+      let other = settled_writer ~sw ~clock ~base_path ~config "translator" in
+      keep other "translator" translated
+    | `Verified | `Unverified | `Invalid -> keep peer "peer" translated
+  in
   let ledger = Ledger.apply Ledger.empty ~selected:[before; after]
       [ { fact = before.fact; decision = Create_claim removed }
       ; { fact = after.fact; decision = Create_claim translated } ]
@@ -1363,7 +1396,7 @@ let test_search_after_withdrawal scenario () =
     let first = Atomic.fetch_and_add searches 1 = 0 in
     match scenario with
     | `Invalid when first -> `OK, F.openai_response (`Assoc ["searches", `List []])
-    | `Verified | `Unverified | `Invalid -> search_answer (fun _ -> ["계류 허용"]) subjects
+    | `Verified | `Last_source | `Unverified | `Invalid -> search_answer (fun _ -> ["계류 허용"]) subjects
   in
   let classify _ body =
     let open Yojson.Safe.Util in
@@ -1380,7 +1413,7 @@ let test_search_after_withdrawal scenario () =
          let keepers_dir = Unix.realpath (Config_dir_resolver.keepers_dir_for_base_path ~base_path) in
          Keeper_memory_commit_notifications.notify_committed
            { keepers_dir; keeper_id; store = Ordinary; revision = original.revision }
-       | `Verified | `Invalid -> ());
+       | `Verified | `Last_source | `Invalid -> ());
       ignore (peer (Retract { id = Types.memory_id_of_claim removed; reason = "correction" })));
     answered body
   in
@@ -1388,7 +1421,7 @@ let test_search_after_withdrawal scenario () =
   publish_lane base_path [server.base_url];
   run_scene ~sw ~clock ~base_path ~config @@ fun () ->
     let first, expected = match scenario with
-      | `Verified -> [subject; removed; translated], 1
+      | `Verified | `Last_source -> [subject; removed; translated], 1
       | `Unverified -> [subject; removed; translated], 2
       | `Invalid -> [subject; removed], 2
     in
@@ -3212,6 +3245,8 @@ let () =
             (test_evidence_departure `Both)
         ; test_case "only search terms survive a neighbor withdrawal" `Quick
             (test_search_after_withdrawal `Verified)
+        ; test_case "the last source from a peer can leave without changing read access" `Quick
+            (test_search_after_withdrawal `Last_source)
         ; test_case "same words after an unverified notice require another search" `Quick
             (test_search_after_withdrawal `Unverified)
         ; test_case "an invalid expansion retries with the fresh inventory" `Quick
@@ -3240,6 +3275,8 @@ let () =
             test_withdraw_waiting_requests
         ; test_case "operator rights gate both requests and are checked again on revocation" `Quick
             test_operator_scope_for_both_steps
+        ; test_case "a Keeper who left the inventory still has its prior permission checked" `Quick
+            test_recheck_absent_reader
         ; test_case "a conflict needs explicit members before publication" `Quick
             test_explicit_conflict_is_published_once
         ; test_case

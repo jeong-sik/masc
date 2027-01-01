@@ -3,10 +3,6 @@
 
 type t
 
-val same_readers : t -> t -> bool
-(** Exact equality of the two inventories' operator access decisions,
-    including every hidden owner. Does not replace {!confirm}. *)
-
 val capture :
   Workspace_memory_ledger.reconciliation ->
   (t * Workspace_memory_ledger.reconciliation, string) result
@@ -23,3 +19,8 @@ val confirm : t -> (readership, string) result
 (** Recheck this inventory's reader decisions before dispatch and admission.
     A changed decision withdraws the request. Only an unavailable authority
     is a read failure. A notification alone cannot authorize reuse. *)
+
+val confirm_previous : previous:t -> current:t -> (readership, string) result
+(** Check the previous projection in addition to the mandatory check of
+    [current]. If the inventory changed owners, reconfirm all previous
+    access decisions, including those for owners no longer represented. *)

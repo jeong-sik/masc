@@ -66,6 +66,41 @@ let originals depth pending =
   let selected = List.mapi (fun i item -> string_of_int i, item) pending in
   searches selected (List.map (fun (id, _) -> lookup id depth []) selected)
 
+(* The planner sees the same text twice. Neither its prompt digest nor a
+   per-row lookup can prove which Keeper should receive which expansion. *)
+let test_search_proof_after_retention () =
+  let open Alcotest in
+  let a = pending "north" "Open at noon" and b = pending "south" "Open at noon" in
+  let ids = ["f1", a; "f2", b] in
+  let prompt = Yojson.Safe.to_string (Search.input ids) in
+  let selected = List.map snd ids in
+  let digest = Agent_core.Checkpoint_objects.digest_of_bytes in
+  let stamp = 7, digest "writer image" in
+  let image _ = Some stamp in
+  let plan = match decode ids [lookup "f2" 2 ["clock"]; lookup "f1" 1 ["midday"]] with
+    | Ok p -> p | Error why -> fail why in
+  let saved = match Search.retain ~image ~prompt ~selected plan with
+    | Some value -> value | None -> fail "expected a validated search" in
+  let reuse ?(read = image) ?(question = prompt) subjects =
+    Search.revalidate ~image:read ~prompt:question ~selected:subjects saved
+  in
+  (match reuse selected with
+   | Some restored ->
+     check bool "each source recovers its own expansion and depth"
+       true (Ledger.Fact_map.equal ( = ) plan restored)
+   | None -> fail "the complete question is unchanged");
+  let reject label request = check bool label true (Option.is_none request) in
+  reject "identical statements from switched owners" (reuse [b; a]);
+  reject "the other subject is missing" (reuse [a]);
+  reject "different rendered instructions" (reuse ~question:("new instructions\n" ^ prompt) selected);
+  let replace mark fact = if Ledger.compare_fact_ref fact b.fact = 0 then mark else image fact in
+  reject "one writer can no longer vouch for its source" (reuse ~read:(replace None) selected);
+  reject "later revision with the same digest"
+    (reuse ~read:(replace (Some (8, snd stamp))) selected);
+  reject "same revision with a different digest"
+    (reuse ~read:(replace (Some (fst stamp, digest "other image"))) selected)
+;;
+
 (* At depth three the two exact peers leave one place for the fact
    sharing only "is". It is context and has no claim membership. *)
 let prepare pending =
@@ -709,6 +744,8 @@ let () =
                          test_no_change_does_not_render_or_search
                        ; Alcotest.test_case "alternate wording finds sources across a frame cut" `Quick
                          test_searches_reach_sources_by_identity
+                       ; Alcotest.test_case "a retained plan needs every ordered subject and writer proof" `Quick
+                         test_search_proof_after_retention
                        ; Alcotest.test_case "equivalent searches leave room for a translation" `Quick
                          test_query_identity_at_the_result_limit
                        ; Alcotest.test_case "Unicode spacing agrees across planning and retrieval" `Quick

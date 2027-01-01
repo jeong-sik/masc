@@ -5,8 +5,6 @@ open Result.Syntax
 
 type t = bool Owners.t
 
-let same_readers = Owners.equal Bool.equal
-
 let allowed scope keeper = Owners.find_opt keeper scope = Some true
 let ledger scope raw = Ledger.for_reader ~reads_keeper:(allowed scope) raw
 
@@ -48,4 +46,8 @@ let confirm scope =
   let+ reads = Keeper_access.operator_reader () in
   if Owners.for_all (fun keeper prior -> Bool.equal (reads keeper) prior) scope
   then Unchanged else Changed
+;;
+
+let confirm_previous ~previous ~current =
+  if Owners.equal Bool.equal previous current then Ok Unchanged else confirm previous
 ;;

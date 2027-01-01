@@ -794,11 +794,18 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable ~bases
     match retry, step with
     | Some (prior, expansion), Request.Plan_search prompt ->
       let read = Stdlib.Mutex.protect owner.mutex (fun () -> owner.inputs) in
-      compute (fun () ->
-        if Operator.same_readers prior scope then
-          Search.revalidate ~image:(Inputs.search_image read) ~prompt ~selected:batch.selected expansion
-        else None)
-    | None, _ | Some _, Classify -> None
+      let queries = compute (fun () ->
+        Search.revalidate ~image:(Inputs.search_image read) ~prompt ~selected:batch.selected expansion)
+      in
+      (match queries with
+       | None -> Ok None
+       | Some _ ->
+         (* Losing a Keeper's last source can remove its key from this
+            inventory. Ask the authority about it before using any terms. *)
+         let+ readers = Operator.confirm_previous ~previous:prior ~current:scope
+             |> Result.map_error (fun detail -> Reading, detail) in
+         match readers with Operator.Unchanged -> queries | Changed -> None)
+    | None, _ | Some _, Classify -> Ok None
   in
   let rec ask ?retry ?searched ledger plans pass =
     match next pass with
@@ -859,8 +866,9 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable ~bases
          in
          let required = compute (fun () -> Inputs.required ~ledger batch) in
          let check = request_check ~owner ~pass ~required ~scope in
+         let* reusable = recheck retry step batch in
          let* result =
-           match recheck retry step batch with
+           match reusable with
            | None -> run_step ~base_path ~owner ~check ~render ~ledger ~candidates batch step
            | Some queries ->
              (match check () with

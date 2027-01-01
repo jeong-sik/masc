@@ -91,6 +91,52 @@ export async function probe(page, app, directory, size, dense) {
       await measure('return','Escape')
       await active('[data-el=paper]')
     }
+    if (size === 'desktop') {
+      // One real context. Isolate the cost of closed controls, reserve
+      // scroll space, and keep the visible question and receipt in view.
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send('Performance.enable')
+      const read = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(r=>[r.name,r.value]))
+      const settle = () => page.evaluate(() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))))
+      const hide = name => name + ' details:not([open])>:not(summary){display:none!important}'
+      const closed = name => name + ' details:not([open])::details-content {display:none!important}'
+      const group = '.ms-collaboration'
+      const stable = '.music-studio .ms-document{scrollbar-gutter:stable}'
+      const grid = '.ms-collaboration{display:grid!important;grid-template-columns:minmax(0,1fr)}'
+      const quiet = '.ms-collaboration>:not(.ms-score-coach){display:none!important}'
+      const notice = '.music-studio .ms-document+.ms-notice{height:auto!important;position:static!important}.music-studio .ms-document+.ms-notice>div{position:static!important}'
+      const dock = '.ms-collaboration{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr))!important}.ms-score-coach[open]{grid-column:1/-1}'
+      const cases = {base:'', stable, grid, dock, quiet, notice, body:hide(group), details:closed(group),
+        nested:hide('.music-studio'), allDetails:closed('.music-studio'),
+        closedOther:'.music-studio details:not(.ms-score-coach):not([open])>:not(summary){display:none!important}',
+        noInput:hide('.ms-collaboration') + notice,
+        nestedGrid:hide('.music-studio')+grid, quietGrid:quiet+grid, gridStable:stable+grid, end:''}
+      const style = await page.addStyleTag({content:'/* study */'})
+      for(const [name,content] of Object.entries(cases)){
+        await style.evaluate((s,c)=>s.textContent=c,content)
+        const group=[]
+        for(let i=0;i<6;i++){
+          await page.keyboard.press('Control+c')
+          await settle()
+          const a=await read()
+          await measure('open-'+name,'k')
+          const b=await read()
+          await active('[data-coach=input]')
+          if(i===2)console.log('COACH_BOX '+name+' '+JSON.stringify(await app.evaluate(el=>{
+            const get=s=>el.querySelector(s).getBoundingClientRect()
+            const input=get('[data-coach=input]'),notice=get('[data-el=notice] > div'),parent=el.querySelector('[data-el=document]')
+            return [input.y,input.bottom,notice.y,notice.height,get('.ms-collaboration').height,parent.clientWidth,parent.scrollHeight,parent.clientHeight]
+          })))
+          group.push([samples.at(-1).dispatch,1000*(b.LayoutDuration-a.LayoutDuration),1000*(b.RecalcStyleDuration-a.RecalcStyleDuration)].map(n=>Math.round(10*n)/10))
+          await page.keyboard.press('Escape')
+          await active('[data-el=paper]')
+        }
+        console.log('COACH_COST '+JSON.stringify([name,group]))
+      }
+      await style.evaluate(s=>s.remove())
+      await cdp.detach()
+      await settle()
+    }
     const save = page.waitForRequest(r => r.url().endsWith('/api/v1/music/command') && r.postDataJSON().op === 'save')
     await page.keyboard.press('Control+s')
     const parts = (await save).postDataJSON().parts

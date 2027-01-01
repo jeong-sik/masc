@@ -605,8 +605,8 @@ class ShiftsStoreMixin(StoreSession):
             "declined": declined, "last_exchange": exchange,
         }
 
-    def previous_show_handover(self, channel: str, before_ts: float) -> dict | None:
-        """Keep the last speaker even if their final words cannot be confirmed."""
+    def previous_show_handover(self, channel: str, before_ts: float, *, since: float = -math.inf) -> dict | None:
+        """Use the same airtime window for the voice, track and station excerpt."""
         cid = slug(channel, "channel")
         # A programme boundary can mark a partly played recording finished.
         # A skip or failure also keeps the last start. Filtering by outcome
@@ -617,15 +617,15 @@ class ShiftsStoreMixin(StoreSession):
                    CASE WHEN status = ?3 AND duration > 0 AND ends_at >= started_at + duration
                              AND ends_at <= ?4 THEN substr(text, -240) END AS closing_words
             FROM segments
-            WHERE channel = ?1 AND kind = ?2 AND started_at < ?4
+            WHERE channel = ?1 AND kind = ?2 AND started_at >= ?5 AND started_at < ?4
               AND is_panel = 0 AND audio_file IS NOT NULL AND speaker != 'station'
               AND (NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=segments.id)
                    OR EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=segments.id))
             ORDER BY started_at DESC, status, created_at, id LIMIT 1
             """,
-            (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, before_ts),
+            (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, before_ts, since),
         ).fetchone()
-        last_track = self._last_song(cid, -math.inf, before_ts)
+        last_track = self._last_song(cid, since, before_ts)
         if voice_row is None and last_track is None:
             return None
         return {

@@ -37,7 +37,7 @@ let last_song db channel ~since ~before ~reading =
     (fun row -> Db.text_or_null_at row 0) in
   Option.join title
 
-let presenter db channel before =
+let presenter db channel ~since ~before =
   (* A cut can finish a partial recording. Keep that speaker, but never
      substitute an older line for words the station did not finish. *)
   let* voice =
@@ -46,18 +46,18 @@ let presenter db channel before =
               CASE WHEN status = 'finished' AND duration > 0 AND ends_at >= started_at + duration \
                         AND ends_at <= ?2 THEN substr(text, -240) END \
        FROM segments \
-       WHERE channel = ?1 AND kind = 'voice' AND started_at < ?2 \
+       WHERE channel = ?1 AND kind = 'voice' AND started_at >= ?3 AND started_at < ?2 \
          AND is_panel = 0 AND audio_file IS NOT NULL AND speaker <> 'station' \
          AND (NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id = segments.id) \
            OR EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id = segments.id)) \
        ORDER BY started_at DESC, status, created_at, id LIMIT 1"
-      [ Db.text channel; Db.number before ]
+      [ Db.text channel; Db.number before; Db.real since ]
       (fun row ->
         let* speaker = Db.text_at row 0 in
         let* name = Db.text_or_null_at row 1 in
         let+ words = Db.text_or_null_at row 2 in
         Some speaker, name, words) in
-  let+ song = last_song db channel ~since:neg_infinity ~before ~reading:false in
+  let+ song = last_song db channel ~since ~before ~reading:false in
   if Option.is_none voice && Option.is_none song then None
   else
     let host, name, words = Option.value voice ~default:(None, None, None) in
@@ -80,9 +80,12 @@ let reading db channel ~since ~before =
 let read db zone (channel : Config.channel) cut =
   let prior = Schedule.previous zone channel ~before:cut in
   let hours = Option.map (fun (show : Schedule.occurrence) -> show.programme.sh_reads, show.first) prior in
-  match Radio_shifts_laws.after_reading hours with
-  | Some since -> reading db channel.id ~since ~before:cut
-  | None -> presenter db channel.id cut
+  match Radio_shifts_laws.after_reading hours, hours with
+  | Some since, _ -> reading db channel.id ~since ~before:cut
+  | None, Some (_, start) -> presenter db channel.id ~since:(float_of_int start) ~before:cut
+  | None, None when List.is_empty channel.air.ch_shows ->
+    presenter db channel.id ~since:neg_infinity ~before:cut
+  | None, None -> Ok None
 
 let before db zone channel cut =
   let+ inherited = read db zone channel cut in

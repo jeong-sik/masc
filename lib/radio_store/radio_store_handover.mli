@@ -12,4 +12,6 @@ val before :
   (Yojson.Safe.t, string) result
 (** The last presenter and song, or a reading's last book and song. JSON
     null when neither was heard. The closing words are the last 240
-    characters of a line completed by the cut, or null if unconfirmed. *)
+    characters of a line completed by the cut, or null if unconfirmed.
+    A timetable bounds the search at the start of the previous slot,
+    including any empty hours between that slot and the cut. *)

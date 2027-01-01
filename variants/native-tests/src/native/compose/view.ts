@@ -5,7 +5,7 @@ import { type Choices, choicesOf } from '../choices.ts'
 import { block, call, type Code, fine, naming, number, openedAs } from '../code.ts'
 import { alongEnd, endOf, pushedBy } from '../ends.ts'
 import { isHeaped, isShared } from '../rows.ts'
-import { BARE, type Component, type Drawing, type Edges, type Field, FILLS, type Free, type Grid, heldBy, HUGS, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Slot, type Stack, type Use } from '../screen.ts'
+import { BARE, type Component, type Drawing, type Edges, type Field, FILLS, type Free, type Grid, HUGS, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Slot, type Stack, type Use } from '../screen.ts'
 import { isCovered, isEmpty, isFill, isHighSeen, isOpening, isPressed, isWritten, kidsOf, liftOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
 import { dp, type Links, made, nameFor, quoted, viewFor, worn } from './code.ts'
@@ -13,6 +13,7 @@ import { callOf, type Drawn, tapOf, TOLD } from './component.ts'
 import { ACROSS_COLUMN, ACROSS_FLEX, ACROSS_ROW, ALONG, cornerOf, placedBy, spaced } from './ends.ts'
 import { griddedIn, plainly } from './grid.ts'
 import { linksOf, scaleOf } from './looks.ts'
+import { LONG, piecesOf } from './pieces.ts'
 import { remembering } from './remembered.ts'
 import { heldTo, isLoose, paddingOf, partOf, type Place, roomIn, sizesOf, softIn } from './room.ts'
 import type { Ink, Theme } from './theme.ts'
@@ -35,10 +36,6 @@ export interface Group { readonly part: string; readonly drawn: readonly Drawn[]
 /** `held` is what stays on the screen while the page moves, behind it and on it. */
 export interface Written { readonly page: Draw; readonly parts: readonly Part[]; readonly held: { readonly under: Code; readonly over: Code }; readonly groups: readonly Group[] }
 
-/** So many lines of one part are easier to read under a name of their own. */
-const LONG = 40
-/** Android has a limit for how long a function is, and people have one before that. */
-const MANY = 240
 /** What is only there while that is so. */
 const shownWhile = (name: string, held: Code): Code => block(`if (${name})`, held)
 const REST = 'Spacer(Modifier.weight(1f))', FLEX_REST = 'Spacer(Modifier.flex { grow(1f) })'
@@ -74,14 +71,15 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
     chosen.set(among, name)
     return `var ${name} by remember { mutableStateOf(${quoted(choices.first(among))}) }`
   })
-  /** Things that stand beside each other in something, in several functions where they are many. */
-  const together = (on: string, node: Node, kids: readonly Code[]): Code => {
-    // A piece of a component would not know what that is given, one of a group not which of them is on, and one of what closes not what is remembered before that.
-    if (own || kids.flat().length <= MANY || heldBy(node).some(one => choices.isTorn(one) || choices.isClosable(one))) return kids.flat()
-    const some: Code[] = []
-    for (const kid of kids) { const last = some.at(-1); if (last && last.length + kid.length <= MANY / 2) some.splice(-1, 1, [...last, ...kid]); else some.push(kid) }
-    return some.map(code => { const name = oncePart(`${viewFor(node.called ?? '') ?? 'Section'}Part`); parts.push({ name, on, code }); return `${name}()` })
-  }
+  /** A piece of a component would not know what that is given, one of a group not which of them is on, and one of what closes not what is remembered before that. */
+  const isHere = (one: Node | undefined): boolean => own !== undefined || (one !== undefined && (choices.isTorn(one) || choices.isClosable(one)))
+  /** Things that stand beside each other in something, in several functions where they are many. What is said before the first of these `nodes` is no thing. */
+  const together = (on: string, node: Node, nodes: readonly Node[], kids: readonly Code[]): Code => piecesOf(kids, i => isHere(nodes[i - kids.length + nodes.length])).flatMap(({ code, stays }) => {
+    if (stays) return code
+    const name = oncePart(`${viewFor(node.called ?? '') ?? 'Section'}Part`)
+    parts.push({ name, on, code })
+    return [`${name}()`]
+  })
 
   // -- Rows and columns --
   /** What something opens in it lies over what comes after it. */
@@ -89,7 +87,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
   const rowOf = (row: Stack): Draw => {
     const { kids, across, width, least } = row, soft = softIn(row, frame), isFull = kids.some(kid => isFill(kid.width)), { room } = row.scrolls ? {} as Pick<Place, 'room'> : roomIn(row, narrow)
     let taken = 0
-    const held = together('RowScope', row, kids.map((kid, i) => {
+    const held = together('RowScope', row, kids, kids.map((kid, i) => {
       const { left, right } = isFull ? {} as Node['pushes'] : kid.pushes, place: Place = { in: 'row', across, hugs: false, ...(room ? { room: { ...room, w: room.w - taken, least: room.least - taken } } : {}) }
       taken += (kid.at?.w ?? 0) + kid.apart.left + kid.apart.right + row.gap
       return [...(left ? [REST] : []), ...viewOf(kid, place, kid === soft, lifting(kids, i)), ...(right ? [REST] : [])]
@@ -103,12 +101,12 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
       ...(wraps === undefined ? [] : ['wrap(FlexWrap.Wrap)']), ...(wraps !== undefined && wraps !== gap ? [`gap(row = ${dp(wraps)}, column = ${dp(gap)})`] : gap ? [`gap(${dp(gap)})`] : []),
       ...(along === 'start' ? [] : [`justifyContent(FlexJustifyContent.${ALONG[along]})`]), ...(across === 'start' || !isHigh ? [] : [`alignItems(FlexAlignItems.${ACROSS_FLEX[across]})`]),
     ]
-    const held = together('FlexBoxScope', row, kids.map((kid, i) => { const { left, right } = isFull ? {} as Node['pushes'] : kid.pushes; return [...(left ? [FLEX_REST] : []), ...viewOf(kid, { in: 'flex', across: isHigh ? across : 'start', hugs: false }, false, lifting(kids, i)), ...(right ? [FLEX_REST] : [])] }))
+    const held = together('FlexBoxScope', row, kids, kids.map((kid, i) => { const { left, right } = isFull ? {} as Node['pushes'] : kid.pushes; return [...(left ? [FLEX_REST] : []), ...viewOf(kid, { in: 'flex', across: isHigh ? across : 'start', hugs: false }, false, lifting(kids, i)), ...(right ? [FLEX_REST] : [])] }))
     return (links, on) => made('FlexBox', [worn(links, on, ''), config.length > 0 && { head: 'config =', held: config }], held)
   }
   const columnOf = (column: Stack): Draw => {
     const { kids, gap, across, height, least } = column, hasRoom = height.is !== 'hug' || least.height !== undefined, isFlex = hasRoom && isHeaped(column), rest = isFlex ? FLEX_REST : REST, place: Place = { in: isFlex ? 'flex column' : 'column', across, hugs: !hasRoom, ...roomIn(column, narrow) }
-    const held = together(isFlex ? 'FlexBoxScope' : 'ColumnScope', column, kids.map((kid, i) => [...(hasRoom && kid.pushes.top ? [rest] : []), ...viewOf(kid, place, false, lifting(kids, i)), ...(hasRoom && kid.pushes.bottom ? [rest] : [])]))
+    const held = together(isFlex ? 'FlexBoxScope' : 'ColumnScope', column, kids, kids.map((kid, i) => [...(hasRoom && kid.pushes.top ? [rest] : []), ...viewOf(kid, place, false, lifting(kids, i)), ...(hasRoom && kid.pushes.bottom ? [rest] : [])]))
     if (isFlex) return (links, on) => made('FlexBox', [worn(links, on, ''), { head: 'config =', held: ['direction(FlexDirection.Column)', ...(gap ? [`gap(${dp(gap)})`] : []), ...(across === 'center' || across === 'end' ? [`alignItems(FlexAlignItems.${ACROSS_FLEX[across]})`] : [])] }], held)
     return (links, on) => made('Column', [worn(links, on, ''), spaced(column, hasRoom), (across === 'center' || across === 'end') && `horizontalAlignment = Alignment.${ACROSS_COLUMN[across]}`], held)
   }
@@ -121,7 +119,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
   }
   /** `opened` keeps whether somebody has opened it, where something opens over what is around it. */
   const foldsOf = (stack: Stack, opened?: string): Draw => {
-    const { kids: [title, ...rest], folds, gap, across } = stack, place: Place = { in: 'column', across, hugs: true }, head = title ? viewOf(title, { ...place, in: 'box', ...(opened === undefined ? {} : { alone: true }) }) : [], write = () => rest.flatMap((kid, i) => viewOf(kid, place, false, lifting(rest, i)))
+    const { kids: [title, ...rest], folds, gap, across } = stack, place: Place = { in: 'column', across, hugs: true }, head = title ? viewOf(title, { ...place, in: 'box', ...(opened === undefined ? {} : { alone: true }) }) : [], write = () => together('ColumnScope', stack, rest, rest.map((kid, i) => viewOf(kid, place, false, lifting(rest, i))))
     if (opened !== undefined) {
       const held = write(), button = (around: Code): Draw => (links, on) => made('Box', [worn([...links, `.opens(${opened}) { ${opened} = it }`], on, ''), 'propagateMinConstraints = true'], around)
       if (title && !held.length && across !== 'stretch') return boxOf(stack, title, around => button(around)([], 'Modifier'))
@@ -140,7 +138,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
   }
 
   const gridOf = (grid: Grid): Draw => {
-    const { config, props, cells } = griddedIn(grid, missAt), held = together('GridScope', grid, [...props.map(one => [one]), ...cells.map(({ node, at }, i) => viewOf(node, { in: 'grid', across: 'start', hugs: false }, false, [...at, ...lifting(cells.map(cell => cell.node), i)]))])
+    const { config, props, cells } = griddedIn(grid, missAt), nodes = cells.map(cell => cell.node), held = together('GridScope', grid, nodes, [...props.map(one => [one]), ...cells.map(({ node, at }, i) => viewOf(node, { in: 'grid', across: 'start', hugs: false }, false, [...at, ...lifting(nodes, i)]))])
     return (links, on) => made('Grid', [{ head: 'config =', held: config }, worn(links, on)], held)
   }
 
@@ -263,7 +261,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
     const alone = isUse || outer.length || node.over.length || node.under.length || Object.values(wearsOf(node, place)).some(all => all.length) || paddingOf(node.pad).length ? undefined : aloneIn(node, place)
     if (alone) return viewOf(alone, place)
     const kept = remember(keeping(choices.begunIn(whole))), draw = rootOf(node, place), code = [...kept, ...draw(outer, 'Modifier')]
-    if (own || code.length <= LONG || choices.isTorn(whole) || choices.isClosable(whole)) return code
+    if (code.length <= LONG || isHere(whole)) return code
     const name = oncePart(viewFor(node.called ?? '') ?? 'Section')
     parts.push({ name, code: [...kept, ...draw([], 'modifier')] })
     return made(name, [worn(outer, 'Modifier', '')])

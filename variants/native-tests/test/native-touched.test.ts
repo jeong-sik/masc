@@ -15,6 +15,7 @@ import { startBrowser } from '../src/eyes/browser.ts'
 import type { LayoutBox } from '../src/eyes/layout.ts'
 import { draw } from '../src/eyes/look.ts'
 import { withCustomFound } from '../src/fonts.ts'
+import { piecesOf } from '../src/native/compose/pieces.ts'
 import { displayOf, isWords } from '../src/native/words.ts'
 import { frameOf } from '../src/serve/draft.ts'
 import { openHand } from '../src/studio.ts'
@@ -164,4 +165,13 @@ test('what somebody does in something that closes is still there when that opens
   // A list in Flutter has a space on both sides of everything in it, so what is closed is not in it.
   const [list] = around(dart, dart.findLastIndex(line => /^ +Opens\($/.test(line))), beside = dart.filter((line, i) => /^ +[^\s)\]]/.test(line) && around(dart, i)[0] === list)
   assert.deepEqual(beside.map(line => line.trim().split('(')[0]), ['Opens', 'if '], dart.join('\n'))
+})
+
+test('what is long in Kotlin is in several functions, and what has to stay where it is in none of them', () => {
+  const kid = (name: string, lines: number) => Array.from({ length: lines }, (_, i) => `${name} ${i}`), kids = [kid('rye', 90), kid('tick', 2), kid('oat', 30), kid('spelt', 90), kid('plain', 90), kid('note', 3), kid('last', 8)]
+  const pieces = piecesOf(kids, i => i === 1 || i === 5), begin = (all: typeof pieces) => all.filter(one => !one.stays).map(one => one.code[0])
+  assert.deepEqual(pieces.flatMap(one => one.code), kids.flat())
+  // Two of them are one function where that is short enough, and a few lines beside what stays are none.
+  assert.deepEqual(begin(pieces), ['rye 0', 'oat 0', 'plain 0'])
+  assert.deepEqual(begin(piecesOf(kids.slice(0, 2), () => false)), [])
 })

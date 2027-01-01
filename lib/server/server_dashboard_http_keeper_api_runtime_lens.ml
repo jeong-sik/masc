@@ -59,7 +59,14 @@ let runtime_lens_json ~config ~keeper_name ~trace_id ?turn_id scan =
       ~config ~keeper_name ~trace_id ~keeper_turn_id
   in
   let reasoning_replay =
-    Reasoning_replay.read ~config ~keeper_name ~trace_id ~scan:swimlane_scan
+    Reasoning_replay.read
+      ~config
+      ~keeper_name
+      ~trace_id
+      ?turn_id
+      ?selected_turn_id:keeper_turn_id
+      ~full_scan:scan
+      ~scan:swimlane_scan
   in
   let gaps = gaps @ tools.gaps in
   let checkpoint_owner =

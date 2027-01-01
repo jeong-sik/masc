@@ -46,9 +46,10 @@ type t =
       (** Triggered by an event delivered through a Patchbay cable/passage. *)
   | Scheduled of
       { schedule_id : string
-      ; occurrence_id : string
+      ; occurrence_id : string option
       }
-      (** Triggered by a due schedule occurrence. *)
+      (** Triggered by a due schedule occurrence. [occurrence_id] is [None]
+          when the wake carries no nonblank occurrence identifier. *)
   | Verification_followup of
       { task_id : string
       ; verification_id : string

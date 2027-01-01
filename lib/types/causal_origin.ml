@@ -76,7 +76,7 @@ type t =
       }
   | Scheduled of
       { schedule_id : string
-      ; occurrence_id : string
+      ; occurrence_id : string option
       }
   | Verification_followup of
       { task_id : string
@@ -115,7 +115,7 @@ let equal a b =
     && equal_opt Ids.Turn_ref.equal a.origin_turn_ref b.origin_turn_ref
   | Scheduled a, Scheduled b ->
     String.equal a.schedule_id b.schedule_id
-    && String.equal a.occurrence_id b.occurrence_id
+    && equal_opt String.equal a.occurrence_id b.occurrence_id
   | Verification_followup a, Verification_followup b ->
     String.equal a.task_id b.task_id
     && String.equal a.verification_id b.verification_id
@@ -189,9 +189,8 @@ let to_yojson origin : Yojson.Safe.t =
       @ opt_field "origin_turn_ref" Ids.Turn_ref.to_yojson origin_turn_ref
     | Scheduled { schedule_id; occurrence_id } ->
       kind_field
-      @ [ "schedule_id", `String schedule_id
-        ; "occurrence_id", `String occurrence_id
-        ]
+      @ [ "schedule_id", `String schedule_id ]
+      @ opt_field "occurrence_id" (fun v -> `String v) occurrence_id
     | Verification_followup { task_id; verification_id; origin_turn_ref } ->
       kind_field
       @ [ "task_id", `String task_id
@@ -279,11 +278,12 @@ let of_yojson (json : Yojson.Safe.t) : (t, string) result =
        let* origin_turn_ref = opt_turn_ref "origin_turn_ref" fields in
        Ok (Patchbay_passage { event_id; patch_id; cable_id; origin_turn_ref })
      | "scheduled" ->
-       let* () = check ~required:[ "schedule_id"; "occurrence_id" ] ~optional:[] in
+       let* () =
+         check ~required:[ "schedule_id" ] ~optional:[ "occurrence_id" ]
+       in
        let* schedule_json = require "schedule_id" fields in
        let* schedule_id = as_nonempty_string "schedule_id" schedule_json in
-       let* occurrence_json = require "occurrence_id" fields in
-       let* occurrence_id = as_nonempty_string "occurrence_id" occurrence_json in
+       let* occurrence_id = opt_nonempty_string "occurrence_id" fields in
        Ok (Scheduled { schedule_id; occurrence_id })
      | "verification_followup" ->
        let* () =

@@ -36,9 +36,12 @@ let goals_of_kept_task config ~task_id : Patchbay_producer.task_goals =
       Patchbay_producer.Goals_unread
 
 (* [happened_at] is when the event happened: an earlier delivery of it is
-   looked for from that day on, whenever the row is routed. *)
+   looked for from that day on, whenever the row is routed. Kept rows may be
+   replayed inside an unrelated Keeper turn's commit hook, so mask ambient
+   turn bindings before routing. *)
 let route_kept_row ~config ?now ~happened_at ?goal_links ?outcome ?rejection
     ~subject_owner ~on_refusal envelope =
+  Dispatch_caller.without_turn @@ fun () ->
   Patchbay_routing.kept_pass ~on_refusal (fun () ->
       Patchbay_routing.plan ~config ?now ~happened_at ?goal_links ?outcome
         ?rejection ~subject_owner envelope)

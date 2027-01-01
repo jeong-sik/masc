@@ -14,11 +14,24 @@ type status =
 
 type unavailable_reason =
   | Official_client_owned
+  | Trace_not_owned
   | Runtime_unresolved
   | Runtime_not_found
   | Invalid_reasoning_target
   | Checkpoint_absent
   | Checkpoint_unreadable
+  | Checkpoint_turn_mismatch
+
+type refusal_kind =
+  | Invalid_control_lowering
+  | Invalid_reasoning_source
+  | Reasoning_source_on_non_assistant
+  | Invalid_response_replay
+  | Unbound_reasoning_artifact
+  | Incompatible_reasoning_artifact
+  | Required_reasoning_unreadable
+  | Invalid_reasoning_artifact_role
+  | Unsupported_reasoning_block
 
 type message_verdict =
   { message_index : int
@@ -47,6 +60,8 @@ type counts =
 type verdict =
   { status : status
   ; reason : unavailable_reason option
+  ; refusal_kind : refusal_kind option
+  ; caller_excluded : bool
   ; runtime_id : string option
   ; policy : Laws.replay_policy option
   ; effective_policy : Laws.replay_policy option
@@ -83,11 +98,24 @@ let status_to_string = function
 
 let unavailable_reason_to_string = function
   | Official_client_owned -> "official_client_owned"
+  | Trace_not_owned -> "trace_not_owned"
   | Runtime_unresolved -> "runtime_unresolved"
   | Runtime_not_found -> "runtime_not_found"
   | Invalid_reasoning_target -> "invalid_reasoning_target"
   | Checkpoint_absent -> "checkpoint_absent"
   | Checkpoint_unreadable -> "checkpoint_unreadable"
+  | Checkpoint_turn_mismatch -> "checkpoint_turn_mismatch"
+
+let refusal_kind_to_string = function
+  | Invalid_control_lowering -> "invalid_control_lowering"
+  | Invalid_reasoning_source -> "invalid_reasoning_source"
+  | Reasoning_source_on_non_assistant -> "reasoning_source_on_non_assistant"
+  | Invalid_response_replay -> "invalid_response_replay"
+  | Unbound_reasoning_artifact -> "unbound_reasoning_artifact"
+  | Incompatible_reasoning_artifact -> "incompatible_reasoning_artifact"
+  | Required_reasoning_unreadable -> "required_reasoning_unreadable"
+  | Invalid_reasoning_artifact_role -> "invalid_reasoning_artifact_role"
+  | Unsupported_reasoning_block -> "unsupported_reasoning_block"
 
 let policy_to_string = function
   | Laws.No_replay -> "no_replay"
@@ -135,6 +163,8 @@ let make_fallback ~status ?runtime_id ?policy ?obligation ?source_change_policy
     ?boundary reason =
   { status
   ; reason = Some reason
+  ; refusal_kind = None
+  ; caller_excluded = false
   ; runtime_id
   ; policy
   ; effective_policy = None
@@ -183,47 +213,51 @@ let content_has_reasoning_artifact (content : 'source LT.content_block_with list
       | LT.Audio _ -> false)
     content
 
-let evaluate_messages
-    ?(source_change_policy = Laws.Exclude_unselected)
-    ?(boundary = Laws.Provider_dispatch)
-    ?(tools_present = false)
-    ~runtime_id
-    ~(provider_config : Llm_provider.Provider_config.t)
+let message_has_reasoning_carrier (message : Agent_core.Types.message) =
+  if content_has_reasoning_artifact message.content then true
+  else
+    match LT.Message_replay.check message with
+    | Ok replay -> Option.is_some replay.inline
+    | Error _ -> false
+
+let projection_source_change_policy = function
+  | Laws.Reject_incompatible -> Projection.Reject_incompatible
+  | Laws.Exclude_unselected -> Projection.Exclude_unselected
+
+let projection_boundary ~tools_present = function
+  | Laws.Checkpoint_restore -> Projection.Checkpoint_restore
+  | Laws.Provider_dispatch -> Projection.Provider_dispatch { tools_present }
+
+let evaluate_message_verdicts
+    ~caller_excluded
+    ~source_change_policy
+    ~boundary
+    ~obligation
+    ~(capability : RD.replay_capability)
     (messages : Agent_core.Types.message list) =
-  let dialect = RD.for_provider_config provider_config in
-  let declared_policy = Decision.policy dialect.replay_policy in
-  let obligation = Decision.obligation (RD.replay_obligation dialect) in
-  match RD.replay_capability_for_provider_config ~tools_present provider_config with
-  | Error _ ->
-    make_fallback
-      ~status:Unavailable
-      ~runtime_id
-      ~policy:declared_policy
-      ~obligation
-      ~source_change_policy
-      ~boundary
-      Invalid_reasoning_target
-  | Ok capability ->
-    let effective_policy = Decision.policy capability.contract.replay_policy in
-    let indexed_rev =
-      List.fold_left
-        (fun (idx, acc) msg -> (idx + 1, (idx, msg) :: acc))
-        (0, [])
-        messages
-      |> snd
-    in
-    let latest_user_message_index =
-      Laws.newest_caller
-        (fun (idx, msg) ->
-          if Llm_provider.Message_origin_lowering.is_caller_query msg
-          then Some idx
-          else None)
-        indexed_rev
-    in
-    let message_verdicts =
-      List.rev indexed_rev
-      |> List.filter_map (fun (message_index, (message : Agent_core.Types.message)) ->
-           if not (content_has_reasoning_artifact message.content)
+  let effective_policy = Decision.policy capability.contract.replay_policy in
+  let indexed_rev =
+    List.fold_left
+      (fun (idx, acc) msg -> (idx + 1, (idx, msg) :: acc))
+      (0, [])
+      messages
+    |> snd
+  in
+  let latest_user_message_index =
+    Laws.newest_caller
+      (fun (idx, msg) ->
+        if Llm_provider.Message_origin_lowering.is_caller_query msg
+        then Some idx
+        else None)
+      indexed_rev
+  in
+  let message_verdicts =
+    List.rev indexed_rev
+    |> List.filter_map (fun (message_index, (message : Agent_core.Types.message)) ->
+         match message.role with
+         | LT.System | LT.User | LT.Tool -> None
+         | LT.Assistant ->
+           if not (message_has_reasoning_carrier message)
            then None
            else
              let position =
@@ -237,14 +271,16 @@ let evaluate_messages
                  (LT.Reasoning_source.classify message.metadata)
              in
              let admission =
-               Laws.check_continuity
-                 source_change_policy
-                 boundary
-                 obligation
-                 effective_policy
-                 has_tool_call
-                 position
-                 stored
+               if caller_excluded then Laws.Admit_compatible
+               else
+                 Laws.check_continuity
+                   source_change_policy
+                   boundary
+                   obligation
+                   effective_policy
+                   has_tool_call
+                   position
+                   stored
              in
              let projection =
                Laws.project_reasoning effective_policy has_tool_call position stored
@@ -258,30 +294,118 @@ let evaluate_messages
                ; projection
                ; admitted
                })
+  in
+  let counts = List.fold_left count_message empty_counts message_verdicts in
+  effective_policy, counts, message_verdicts
+
+let refusal_kind_of_error = function
+  | Projection.Invalid_control_lowering _ -> Some Invalid_control_lowering
+  | Projection.Invalid_reasoning_target _ -> None
+  | Projection.Invalid_reasoning_source _ -> Some Invalid_reasoning_source
+  | Projection.Reasoning_source_on_non_assistant _ ->
+    Some Reasoning_source_on_non_assistant
+  | Projection.Invalid_response_replay _ -> Some Invalid_response_replay
+  | Projection.Unbound_reasoning_artifact _ -> Some Unbound_reasoning_artifact
+  | Projection.Incompatible_reasoning_artifact _ ->
+    Some Incompatible_reasoning_artifact
+  | Projection.Required_reasoning_unreadable _ ->
+    Some Required_reasoning_unreadable
+  | Projection.Invalid_reasoning_artifact_role _ ->
+    Some Invalid_reasoning_artifact_role
+  | Projection.Unsupported_reasoning_block _ -> Some Unsupported_reasoning_block
+
+let evaluate_messages
+    ?(source_change_policy = Laws.Exclude_unselected)
+    ?(boundary = Laws.Provider_dispatch)
+    ?(tools_present = false)
+    ~runtime_id
+    ~(provider_config : Llm_provider.Provider_config.t)
+    (messages : Agent_core.Types.message list) =
+  let dialect = RD.for_provider_config provider_config in
+  let declared_policy = Decision.policy dialect.replay_policy in
+  let obligation = Decision.obligation (RD.replay_obligation dialect) in
+  let continuity_result =
+    Projection.validate_replay_continuity_for_provider_config
+      ~source_change_policy:(projection_source_change_policy source_change_policy)
+      ~boundary:(projection_boundary ~tools_present boundary)
+      provider_config
+      messages
+  in
+  match continuity_result with
+  | Ok { capability; disposition } ->
+    let caller_excluded, status =
+      match disposition with
+      | Projection.Caller_excluded_reasoning -> true, Admitted
+      | Projection.Preserve_reasoning -> false, Admitted
+      | Projection.Source_change_admitted [] -> false, Admitted
+      | Projection.Source_change_admitted (_ :: _) -> false, Admitted_with_exclusions
     in
-    let counts = List.fold_left count_message empty_counts message_verdicts in
-    let any_refused =
-      List.exists (fun (mv : message_verdict) -> not mv.admitted) message_verdicts
-    in
-    let any_excluded = counts.admit_excluded > 0 in
-    let status, admitted =
-      if any_refused then Refused, false
-      else if any_excluded then Admitted_with_exclusions, true
-      else Admitted, true
+    let effective_policy, counts, message_verdicts =
+      evaluate_message_verdicts
+        ~caller_excluded
+        ~source_change_policy
+        ~boundary
+        ~obligation
+        ~capability
+        messages
     in
     { status
     ; reason = None
+    ; refusal_kind = None
+    ; caller_excluded
     ; runtime_id = Some runtime_id
     ; policy = Some declared_policy
     ; effective_policy = Some effective_policy
     ; obligation = Some obligation
     ; source_change_policy = Some source_change_policy
     ; boundary = Some boundary
-    ; admitted = Some admitted
+    ; admitted = Some true
     ; reasoning_message_count = List.length message_verdicts
     ; counts
     ; message_verdicts
     }
+  | Error err ->
+    (match refusal_kind_of_error err with
+     | None ->
+       make_fallback
+         ~status:Unavailable
+         ~runtime_id
+         ~policy:declared_policy
+         ~obligation
+         ~source_change_policy
+         ~boundary
+         Invalid_reasoning_target
+     | Some refusal_kind ->
+       let effective_policy, counts, message_verdicts =
+         match RD.replay_capability_for_provider_config ~tools_present provider_config with
+         | Ok capability ->
+           let effective_policy, counts, message_verdicts =
+             evaluate_message_verdicts
+               ~caller_excluded:false
+               ~source_change_policy
+               ~boundary
+               ~obligation
+               ~capability
+               messages
+           in
+           Some effective_policy, counts, message_verdicts
+         | Error _ -> None, empty_counts, []
+       in
+       { status = Refused
+       ; reason = None
+       ; refusal_kind = Some refusal_kind
+       ; caller_excluded = false
+       ; runtime_id = Some runtime_id
+       ; policy = Some declared_policy
+       ; effective_policy
+       ; obligation = Some obligation
+       ; source_change_policy = Some source_change_policy
+       ; boundary = Some boundary
+       ; admitted = Some false
+       ; reasoning_message_count = List.length message_verdicts
+       ; counts
+       ; message_verdicts
+       })
 
 let resolve_runtime_id ~keeper_name (scan : Scan.runtime_manifest_scan) =
   match List.find_map Fun.id scan.terminal_runtime_ids with
@@ -296,64 +420,166 @@ let resolve_runtime_id ~keeper_name (scan : Scan.runtime_manifest_scan) =
      | Some _ as id -> id
      | None -> Runtime.runtime_id_for_keeper keeper_name)
 
-let read ~config ~keeper_name ~trace_id ~(scan : Scan.runtime_manifest_scan) =
-  match resolve_runtime_id ~keeper_name scan with
-  | None -> make_fallback ~status:Unavailable Runtime_unresolved
-  | Some runtime_id ->
-    (match Runtime.get_runtime_by_id runtime_id with
-     | None -> make_fallback ~status:Unavailable ~runtime_id Runtime_not_found
-     | Some (runtime : Runtime_instance.t) ->
-       (match runtime.execution with
-        | Runtime_execution.Codex_app_server _
-        | Runtime_execution.Claude_code _
-        | Runtime_execution.Acp _ ->
-          make_fallback ~status:Not_applicable ~runtime_id Official_client_owned
-        | Runtime_execution.Agent_core sealed ->
-          let provider_config = Runtime_account_access.api_declaration sealed in
-          let dialect = RD.for_provider_config provider_config in
-          let declared_policy = Decision.policy dialect.replay_policy in
-          let obligation = Decision.obligation (RD.replay_obligation dialect) in
-          let source_change_policy = Laws.Exclude_unselected in
-          let boundary = Laws.Provider_dispatch in
-          let session_dir = Keeper_types_support.keeper_session_dir config trace_id in
-          (match
-             Keeper_checkpoint_store.load_agent_core ~session_dir ~session_id:trace_id
-           with
-           | Ok checkpoint ->
-             evaluate_messages
-               ~source_change_policy
-               ~boundary
-               ~tools_present:(checkpoint.tools <> [])
-               ~runtime_id
-               ~provider_config
-               checkpoint.messages
-           | Error
-               ( Keeper_checkpoint_store.Not_found
-               | Keeper_checkpoint_store.Superseded_version _ ) ->
-             make_fallback
-               ~status:Unavailable
-               ~runtime_id
-               ~policy:declared_policy
-               ~obligation
-               ~source_change_policy
-               ~boundary
-               Checkpoint_absent
-           | Error
-               ( Keeper_checkpoint_store.Store_error _
-               | Keeper_checkpoint_store.Parse_error _
-               | Keeper_checkpoint_store.Newer_version _
-               | Keeper_checkpoint_store.Io_error _
-               | Keeper_checkpoint_store.Read_failed _
-               | Keeper_checkpoint_store.Agent_core_error _
-               | Keeper_checkpoint_store.Objects_invalid _ ) ->
-             make_fallback
-               ~status:Unavailable
-               ~runtime_id
-               ~policy:declared_policy
-               ~obligation
-               ~source_change_policy
-               ~boundary
-               Checkpoint_unreadable)))
+let max_int_in = function
+  | [] -> None
+  | first :: rest -> Some (List.fold_left max first rest)
+
+let trace_ownership ~config ~keeper_name ~trace_id
+    ?full_scan
+    ~(scan : Scan.runtime_manifest_scan) () =
+  match Keeper_id.Trace_id.of_string trace_id with
+  | Error _ -> Error ()
+  | Ok _ ->
+    let meta_opt =
+      match Keeper_meta_store.read_meta_resolved config keeper_name with
+      | Ok (Some (_, meta)) -> Some meta
+      | Ok None | Error _ -> None
+    in
+    let active_trace_matches =
+      match meta_opt with
+      | Some meta ->
+        String.equal (Keeper_id.Trace_id.to_string meta.runtime.trace_id) trace_id
+      | None -> false
+    in
+    let scan_has_rows =
+      scan.total_rows > 0
+      ||
+      match full_scan with
+      | Some (full : Scan.runtime_manifest_scan) -> full.total_rows > 0
+      | None -> false
+    in
+    if active_trace_matches || scan_has_rows
+    then Ok (meta_opt, active_trace_matches)
+    else Error ()
+
+let checkpoint_matches_selected_turn
+    ~runtime_id
+    ?turn_id
+    ?selected_turn_id
+    ?full_scan
+    ~active_trace_matches
+    ~(meta_opt : Keeper_meta_contract.keeper_meta option)
+    ~(scan : Scan.runtime_manifest_scan)
+    ~checkpoint_turn_count
+    ~checkpoint_agent_name =
+  let agent_core_turn_matches =
+    match scan.max_agent_core_turn_count with
+    | Some selected_tc -> Int.equal checkpoint_turn_count selected_tc
+    | None -> true
+  in
+  let meta_turn_is_current =
+    match selected_turn_id, meta_opt with
+    | Some sel, Some meta when active_trace_matches ->
+      sel >= meta.runtime.usage.total_turns
+    | Some _, (Some _ | None) | None, (Some _ | None) -> true
+  in
+  let full_scan_turn_is_current =
+    match selected_turn_id, full_scan with
+    | Some sel, Some (full : Scan.runtime_manifest_scan) ->
+      (match max_int_in full.keeper_turn_ids with
+       | Some max_turn -> sel >= max_turn
+       | None -> true)
+    | Some _, None | None, (Some _ | None) -> true
+  in
+  let explicit_turn_runtime_matches =
+    match turn_id with
+    | None -> true
+    | Some _ ->
+      String.equal checkpoint_agent_name ("agent_core-" ^ runtime_id)
+  in
+  agent_core_turn_matches
+  && meta_turn_is_current
+  && full_scan_turn_is_current
+  && explicit_turn_runtime_matches
+
+let read ~config ~keeper_name ~trace_id ?turn_id ?selected_turn_id ?full_scan
+    ~(scan : Scan.runtime_manifest_scan) =
+  match trace_ownership ~config ~keeper_name ~trace_id ?full_scan ~scan () with
+  | Error () -> make_fallback ~status:Unavailable Trace_not_owned
+  | Ok (meta_opt, active_trace_matches) ->
+    (match resolve_runtime_id ~keeper_name scan with
+     | None -> make_fallback ~status:Unavailable Runtime_unresolved
+     | Some runtime_id ->
+       (match Runtime.get_runtime_by_id runtime_id with
+        | None -> make_fallback ~status:Unavailable ~runtime_id Runtime_not_found
+        | Some (runtime : Runtime_instance.t) ->
+          (match runtime.execution with
+           | Runtime_execution.Codex_app_server _
+           | Runtime_execution.Claude_code _
+           | Runtime_execution.Acp _ ->
+             make_fallback ~status:Not_applicable ~runtime_id Official_client_owned
+           | Runtime_execution.Agent_core sealed ->
+             let thinking_seed = Runtime_thinking_seed.of_model runtime.model in
+             let provider_config =
+               Runtime_thinking_seed.apply
+                 thinking_seed
+                 (Runtime_account_access.api_declaration sealed)
+             in
+             let dialect = RD.for_provider_config provider_config in
+             let declared_policy = Decision.policy dialect.replay_policy in
+             let obligation = Decision.obligation (RD.replay_obligation dialect) in
+             let source_change_policy = Laws.Exclude_unselected in
+             let boundary = Laws.Provider_dispatch in
+             let session_dir = Keeper_types_support.keeper_session_dir config trace_id in
+             (match
+                Keeper_checkpoint_store.load_agent_core ~session_dir ~session_id:trace_id
+              with
+              | Ok checkpoint ->
+                if not
+                     (checkpoint_matches_selected_turn
+                        ~runtime_id
+                        ?turn_id
+                        ?selected_turn_id
+                        ?full_scan
+                        ~active_trace_matches
+                        ~meta_opt
+                        ~scan
+                        ~checkpoint_turn_count:checkpoint.turn_count
+                        ~checkpoint_agent_name:checkpoint.agent_name)
+                then
+                  make_fallback
+                    ~status:Unavailable
+                    ~runtime_id
+                    ~policy:declared_policy
+                    ~obligation
+                    ~source_change_policy
+                    ~boundary
+                    Checkpoint_turn_mismatch
+                else
+                  evaluate_messages
+                    ~source_change_policy
+                    ~boundary
+                    ~tools_present:(checkpoint.tools <> [])
+                    ~runtime_id
+                    ~provider_config
+                    checkpoint.messages
+              | Error
+                  ( Keeper_checkpoint_store.Not_found
+                  | Keeper_checkpoint_store.Superseded_version _ ) ->
+                make_fallback
+                  ~status:Unavailable
+                  ~runtime_id
+                  ~policy:declared_policy
+                  ~obligation
+                  ~source_change_policy
+                  ~boundary
+                  Checkpoint_absent
+              | Error
+                  ( Keeper_checkpoint_store.Store_error _
+                  | Keeper_checkpoint_store.Parse_error _
+                  | Keeper_checkpoint_store.Newer_version _
+                  | Keeper_checkpoint_store.Io_error _
+                  | Keeper_checkpoint_store.Read_failed _
+                  | Keeper_checkpoint_store.Agent_core_error _
+                  | Keeper_checkpoint_store.Objects_invalid _ ) ->
+                make_fallback
+                  ~status:Unavailable
+                  ~runtime_id
+                  ~policy:declared_policy
+                  ~obligation
+                  ~source_change_policy
+                  ~boundary
+                  Checkpoint_unreadable))))
 
 let counts_to_json (c : counts) : Yojson.Safe.t =
   `Assoc
@@ -389,6 +615,8 @@ let to_json (v : verdict) : Yojson.Safe.t =
   `Assoc
     [ "status", `String (status_to_string v.status)
     ; "reason", opt_string_of unavailable_reason_to_string v.reason
+    ; "refusal_kind", opt_string_of refusal_kind_to_string v.refusal_kind
+    ; "caller_excluded", `Bool v.caller_excluded
     ; "runtime_id", Json_encode.string_opt v.runtime_id
     ; "policy", opt_string_of policy_to_string v.policy
     ; "effective_policy", opt_string_of policy_to_string v.effective_policy

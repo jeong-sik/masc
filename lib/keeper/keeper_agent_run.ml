@@ -401,6 +401,25 @@ let run_turn
     ~execution_scope:schema_execution_scope
     ~cause:None @@ fun () ->
   let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:manifest_keeper_turn_id in
+  let verification_origin verification_id =
+    match Verification.load_request_opt config.base_path verification_id with
+    | Ok (Some req) -> req.Verification.origin_turn_ref
+    | Ok None | Error _ -> None
+  in
+  let causal_origin =
+    Keeper_causal_origin.of_turn
+      ?origin_turn_ref
+      ~verification_origin
+      ~opening
+      ~speaker
+      ~approval_admission
+      ()
+  in
+  Keeper_tool_call_log_context.set_turn_lineage
+    ~cell:turn_ctx_cell
+    ~trace_id
+    ~keeper_turn_id:manifest_keeper_turn_id
+    ~causal_origin;
   (* What a stored copy of this turn's User message carries: the turn it is of
      and who wrote it. Stamped where the copy is born and never changed
      afterwards. *)
@@ -752,20 +771,6 @@ let run_turn
     let raw_trace =
       Keeper_turn_raw_trace.create ~config ~keeper_name:meta.name
         ~trace_id:meta.runtime.trace_id
-    in
-    let verification_origin verification_id =
-      match Verification.load_request_opt config.base_path verification_id with
-      | Ok (Some req) -> req.Verification.origin_turn_ref
-      | Ok None | Error _ -> None
-    in
-    let causal_origin =
-      Keeper_causal_origin.of_turn
-        ?origin_turn_ref
-        ~verification_origin
-        ~opening
-        ~speaker
-        ~approval_admission
-        ()
     in
     let turn_record =
       Keeper_turn_record.create ~config ~keeper_name:meta.name ~turn_kind ~trace_id

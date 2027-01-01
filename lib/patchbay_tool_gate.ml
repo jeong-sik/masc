@@ -44,10 +44,17 @@ let outcome ~call_id (ended : Keeper_gate_cable.ended) : Passage.outcome =
 
 let record ~base_path ~keeper_name ({ patch_id; cable_id; ends } : Keeper_gate_cable.cable)
     (envelope : Patchbay_signal.trigger_envelope) ended =
+  let origin_turn_ref =
+    match Dispatch_caller.current_keeper () with
+    | Some current when String.equal current keeper_name ->
+        Dispatch_caller.current_turn_ref ()
+    | Some _ | None -> None
+  in
   Patchbay_keeper_delivery.record_passage
     ~config:(Workspace.default_config base_path)
     ~now:(Time_compat.now ()) ~patch_id ~cable_id ~ends ~envelope
     ~receiver:(Passage.Tool_run { keeper = keeper_name })
+    ?origin_turn_ref
     (outcome ~call_id:envelope.event_id ended);
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 

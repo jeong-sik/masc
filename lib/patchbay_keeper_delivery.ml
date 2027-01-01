@@ -510,21 +510,12 @@ let uncancelled f =
 (* One line of the passage record. The delivery it describes has already
    happened or been withheld, so the line is written even while the routing
    is being cancelled, and a line that cannot be written is logged and
-   changes nothing else. *)
-let resolve_origin_turn_ref ?origin_turn_ref
-    ~(envelope : Patchbay_signal.trigger_envelope) () =
-  match origin_turn_ref with
-  | Some _ as explicit -> explicit
-  | None ->
-      (match (envelope.actor, Dispatch_caller.current_keeper ()) with
-       | Some actor, Some keeper when String.equal actor keeper ->
-           Dispatch_caller.current_turn_ref ()
-       | Some _, Some _ | Some _, None | None, Some _ | None, None -> None)
-
+   changes nothing else. [origin_turn_ref] is taken strictly as supplied by the
+   caller — never guessed from ambient fiber state, so stored-row retries and
+   queued drainers cannot borrow an unrelated turn. *)
 let record_passage ~(config : Workspace.config) ~now ~patch_id ~cable_id ~ends
     ~(envelope : Patchbay_signal.trigger_envelope) ~receiver ?origin_turn_ref
     outcome =
-  let origin_turn_ref = resolve_origin_turn_ref ?origin_turn_ref ~envelope () in
   match
     uncancelled (fun () ->
         Patchbay_passage_store.append ~masc_root:(Workspace.masc_dir config)

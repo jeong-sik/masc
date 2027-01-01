@@ -34,6 +34,10 @@ type turn_context =
   ; answer_source_ids : string list
       (** Canonical answer input identities owned by this run. This is neither
           model-use proof nor a causal claim about a later Tool effect. *)
+  ; causal_origin : Causal_origin.t option
+      (** Closed causal origin of the owning turn. Threaded per-turn through
+          this cell so pooled hosts (such as ACP) never inherit an earlier
+          turn's ambient fiber binding. *)
   }
 
 type cell
@@ -61,8 +65,19 @@ val set_turn_context :
   ?network_mode:Keeper_types_profile_sandbox.network_mode ->
   ?runtime_profile:string ->
   ?answer_source_ids:string list ->
+  ?causal_origin:Causal_origin.t ->
   unit ->
   unit
+
+val set_turn_lineage :
+  cell:cell ->
+  trace_id:string ->
+  keeper_turn_id:int ->
+  causal_origin:Causal_origin.t ->
+  unit
+(** Stamp the turn's immutable lineage ([trace_id], [keeper_turn_id],
+    [causal_origin]) onto [cell] at turn entry so every tool handler —
+    including pooled official-client hosts — reads this turn's own lineage. *)
 
 val get_turn_context_record :
   cell:cell ->
@@ -83,6 +98,9 @@ val source_turn_ref : turn_context -> Ids.Turn_ref.t option
 (** Original execution observed in one frozen context. Both the trace and
     absolute Keeper turn must be present; logical SDK turn is not a substitute.
     [None] means unobserved and grants no authority. *)
+
+val source_causal_origin : turn_context -> Causal_origin.t option
+(** Closed causal origin captured in one frozen turn context, if present. *)
 
 val get_turn_context :
   cell:cell ->

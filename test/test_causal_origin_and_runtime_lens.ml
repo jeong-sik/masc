@@ -77,7 +77,11 @@ let test_causal_origin_roundtrip_all_variants () =
       , "patchbay_passage"
       , Some passage_ref )
     ; ( Causal_origin.Scheduled
-          { schedule_id = "sched-1"; occurrence_id = "occ-42" }
+          { schedule_id = "sched-1"; occurrence_id = Some "occ-42" }
+      , "scheduled"
+      , None )
+    ; ( Causal_origin.Scheduled
+          { schedule_id = "sched-2"; occurrence_id = None }
       , "scheduled"
       , None )
     ; ( Causal_origin.Verification_followup
@@ -418,7 +422,97 @@ let test_keeper_causal_origin_classification () =
       ~approval_admission:Keeper_approval_origin.Unavailable
       ()
   in
-  check causal_origin_t "autonomous cadence" Causal_origin.Autonomous_cadence cadence
+  check causal_origin_t "autonomous cadence" Causal_origin.Autonomous_cadence cadence;
+  let empty_occ_sched_stim : Keeper_event_queue.stimulus =
+    { post_id = "schedule-due:sched-legacy"
+    ; urgency = Keeper_event_queue.Normal
+    ; arrived_at = 102.0
+    ; payload =
+        Keeper_event_queue.Schedule_due
+          { occurrence_id = ""
+          ; schedule_instance_id = "inst-1"
+          ; schedule_id = "sched-legacy"
+          ; due_at = 102.0
+          ; payload_digest = "deadbeef"
+          ; title = None
+          ; message = "run"
+          ; result_delivery = None
+          }
+    }
+  in
+  let empty_occ_scheduled =
+    Keeper_causal_origin.of_turn
+      ~opening:(Keeper_turn_opening.Woken [ empty_occ_sched_stim ])
+      ~speaker:(Keeper_turn_principal.Spoke (Keeper_input_speaker.Person Owner))
+      ~approval_admission:Keeper_approval_origin.Unavailable
+      ()
+  in
+  check causal_origin_t "empty occurrence_id normalizes to None"
+    (Causal_origin.Scheduled { schedule_id = "sched-legacy"; occurrence_id = None })
+    empty_occ_scheduled;
+  let roundtripped =
+    ok_or_fail (Causal_origin.of_yojson (Causal_origin.to_yojson empty_occ_scheduled))
+  in
+  check causal_origin_t "empty occurrence_id roundtrips cleanly"
+    empty_occ_scheduled roundtripped
+
+let test_turn_lineage_cell_and_without_turn () =
+  Eio_main.run @@ fun _env ->
+  let turn1_ref = Ids.Turn_ref.make ~trace_id:"trace-acp" ~absolute_turn:1 in
+  let turn1_origin =
+    Causal_origin.Direct_message { channel = "dashboard"; operation_id = Some "op-1" }
+  in
+  let turn2_ref = Ids.Turn_ref.make ~trace_id:"trace-acp" ~absolute_turn:2 in
+  let turn2_origin =
+    Causal_origin.Delegated_turn
+      { parent_keeper = "leader"
+      ; origin_turn_ref = Some turn1_ref
+      ; operation_id = Some "op-2"
+      }
+  in
+  let cell = Keeper_tool_call_log_context.create_cell () in
+  Keeper_tool_call_log_context.set_turn_lineage
+    ~cell
+    ~trace_id:"trace-acp"
+    ~keeper_turn_id:2
+    ~causal_origin:turn2_origin;
+  (* Later set_turn_context updates must preserve the stamped causal_origin. *)
+  Keeper_tool_call_log.set_turn_context
+    ~cell
+    ~agent_name:"alpha"
+    ~trace_id:"trace-acp"
+    ~keeper_turn_id:2
+    ();
+  let ctx = Keeper_tool_call_log_context.get_turn_context_record ~cell () in
+  check (option turn_ref_t) "source_turn_ref reads turn 2" (Some turn2_ref)
+    (Keeper_tool_call_log_context.source_turn_ref ctx);
+  check (option causal_origin_t) "source_causal_origin preserves turn 2" (Some turn2_origin)
+    (Keeper_tool_call_log_context.source_causal_origin ctx);
+  (* Simulate a pooled daemon or drainer forked inside Turn 1: without_turn masks all bindings. *)
+  Dispatch_caller.with_keeper_turn ~keeper:"alpha" ~turn_ref:turn1_ref
+    ~causal_origin:turn1_origin (fun () ->
+      Dispatch_caller.without_turn (fun () ->
+        check (option string) "without_turn clears keeper" None
+          (Dispatch_caller.current_keeper ());
+        check (option turn_ref_t) "without_turn clears turn_ref" None
+          (Dispatch_caller.current_turn_ref ());
+        check (option causal_origin_t) "without_turn clears causal_origin" None
+          (Dispatch_caller.current_causal_origin ()));
+      (* Explicit turn 2 context overrides Turn 1; absent context masks Turn 1. *)
+      Dispatch_caller.with_keeper_turn
+        ~keeper:"alpha"
+        ?turn_ref:(Keeper_tool_call_log_context.source_turn_ref ctx)
+        ?causal_origin:(Keeper_tool_call_log_context.source_causal_origin ctx)
+        (fun () ->
+          check (option turn_ref_t) "turn 2 overrides turn 1" (Some turn2_ref)
+            (Dispatch_caller.current_turn_ref ());
+          check (option causal_origin_t) "turn 2 causal_origin overrides turn 1"
+            (Some turn2_origin) (Dispatch_caller.current_causal_origin ()));
+      Dispatch_caller.with_keeper_turn ~keeper:"alpha" (fun () ->
+        check (option turn_ref_t) "absent turn 2 masks turn 1 turn_ref" None
+          (Dispatch_caller.current_turn_ref ());
+        check (option causal_origin_t) "absent turn 2 masks turn 1 causal_origin" None
+          (Dispatch_caller.current_causal_origin ())))
 
 let test_chat_operation_source_origin_turn_ref () =
   let sender_id = some_or_fail "sender" (Keeper_identity.Keeper_id.of_string "alpha") in
@@ -457,7 +551,40 @@ let test_chat_operation_source_origin_turn_ref () =
     ok_or_fail (Keeper_chat_operation_payload.source_of_json enriched)
   in
   check (option turn_ref_t) "enriched source preserves origin_turn_ref"
-    (Some parent_ref) decoded.origin_turn_ref
+    (Some parent_ref) decoded.origin_turn_ref;
+  (* Multi-turn batching: two delegated messages from the same Keeper across
+     different turns must still batch into one turn. *)
+  let second_parent_ref = Ids.Turn_ref.make ~trace_id:"trace-alpha" ~absolute_turn:20 in
+  let enriched_second =
+    ok_or_fail
+      (Keeper_chat_operation_payload.with_origin_turn_ref ~source:base_source second_parent_ref)
+  in
+  let make_op id sequence source message : Keeper_chat_operation.t =
+    let input =
+      Keeper_chat_operation_payload.input_to_json
+        ~message ~user_blocks:[] ~attachments:[]
+        ~turn_instructions:None ~surface_context:None
+    in
+    let digest =
+      ok_or_fail (Keeper_chat_operation.admission_digest ~source ~input)
+    in
+    { operation_id = ok_or_fail (Keeper_chat_operation.Operation_id.of_string id)
+    ; sequence
+    ; source
+    ; input = Some input
+    ; state = Keeper_chat_operation.Queued
+    ; created_at = 1.0
+    ; admission_digest = digest
+    ; execution_digest = digest
+    ; batch_membership = None
+    }
+  in
+  let op1 = make_op "kmsg-batch-1" 1L enriched "first message" in
+  let op2 = make_op "kmsg-batch-2" 2L enriched_second "second message" in
+  match ok_or_fail (Keeper_chat_operation_batch.select op1 [ op1; op2 ]) with
+  | None -> fail "messages from same Keeper across different origin_turn_ref must batch"
+  | Some batch ->
+    check int "both delegated turns batched together" 2 (List.length batch.members)
 
 (* ── 4. Patchbay_passage outbound Turn_ref + legacy decode ── *)
 
@@ -488,16 +615,17 @@ let test_patchbay_passage_origin_turn_ref_and_legacy () =
     ~envelope:(mk_envelope ~event_id:"ev-explicit" ~actor:(Some "alpha"))
     ~receiver ~origin_turn_ref:turn_ref
     (Patchbay_passage.Delivered { row_id = Some "row-1" });
-  (* Ambient fiber capture: matching actor captures, mismatched actor stays None *)
+  (* No ambient fiber bleed: omitting origin_turn_ref inside an active Keeper turn
+     must stay None so stored-row retries and queue drainers never borrow a turn. *)
   Dispatch_caller.with_keeper_turn ~keeper:"alpha" ~turn_ref (fun () ->
     Patchbay_keeper_delivery.record_passage
       ~config ~now:(now +. 1.0) ~patch_id:"p1" ~cable_id:"c1" ~ends
-      ~envelope:(mk_envelope ~event_id:"ev-ambient-match" ~actor:(Some "alpha"))
+      ~envelope:(mk_envelope ~event_id:"ev-no-ambient-same-actor" ~actor:(Some "alpha"))
       ~receiver
       (Patchbay_passage.Delivered { row_id = Some "row-2" });
     Patchbay_keeper_delivery.record_passage
       ~config ~now:(now +. 2.0) ~patch_id:"p1" ~cable_id:"c1" ~ends
-      ~envelope:(mk_envelope ~event_id:"ev-ambient-mismatch" ~actor:(Some "gamma"))
+      ~envelope:(mk_envelope ~event_id:"ev-no-ambient-other-actor" ~actor:(Some "gamma"))
       ~receiver
       (Patchbay_passage.Delivered { row_id = Some "row-3" }));
   let lines =
@@ -516,10 +644,10 @@ let test_patchbay_passage_origin_turn_ref_and_legacy () =
   in
   check (option turn_ref_t) "explicit origin_turn_ref persisted" (Some turn_ref)
     (find_ref "ev-explicit");
-  check (option turn_ref_t) "ambient matching actor captured Turn_ref" (Some turn_ref)
-    (find_ref "ev-ambient-match");
-  check (option turn_ref_t) "ambient mismatched actor does not bleed Turn_ref" None
-    (find_ref "ev-ambient-mismatch");
+  check (option turn_ref_t) "omitted origin_turn_ref does not borrow same-actor fiber turn"
+    None (find_ref "ev-no-ambient-same-actor");
+  check (option turn_ref_t) "omitted origin_turn_ref does not borrow other-actor fiber turn"
+    None (find_ref "ev-no-ambient-other-actor");
   (* Legacy JSON without origin_turn_ref *)
   let line_with_ref = List.hd lines.newest in
   let legacy_json =
@@ -602,12 +730,13 @@ let no_replay_capabilities : LP.Capabilities.capabilities =
   ; reasoning_replay_override = LP.Capabilities.Force_no_replay
   }
 
-let make_provider_config ~model_id ~capabilities =
+let make_provider_config ?preserve_thinking ~model_id ~capabilities () =
   LP.Provider_config.make
     ~kind:LP.Provider_config.OpenAI_compat
     ~model_id
     ~base_url:"https://provider.example"
     ~request_path:"/v1/chat/completions"
+    ?preserve_thinking
     ~model_capabilities_override:capabilities
     ()
 
@@ -622,10 +751,10 @@ let mk_msg ?(metadata = []) role content : Agent_core.Types.message =
 
 let test_reasoning_replay_laws_verdict_cases () =
   let cfg_a =
-    make_provider_config ~model_id:"model-a" ~capabilities:latest_user_turn_capabilities
+    make_provider_config ~model_id:"model-a" ~capabilities:latest_user_turn_capabilities ()
   in
   let cfg_b =
-    make_provider_config ~model_id:"model-b" ~capabilities:latest_user_turn_capabilities
+    make_provider_config ~model_id:"model-b" ~capabilities:latest_user_turn_capabilities ()
   in
   let source_a =
     ok_or_fail (LP.Reasoning_dialect.reasoning_source_for_provider_config cfg_a)
@@ -706,7 +835,7 @@ let test_reasoning_replay_laws_verdict_cases () =
   check int "drop_missing_source count" 1 unbound.counts.drop_missing_source;
   (* Case 5: No_replay policy -> Admitted + Drop_by_policy *)
   let cfg_no_replay =
-    make_provider_config ~model_id:"model-no-replay" ~capabilities:no_replay_capabilities
+    make_provider_config ~model_id:"model-no-replay" ~capabilities:no_replay_capabilities ()
   in
   let source_no_replay =
     ok_or_fail (LP.Reasoning_dialect.reasoning_source_for_provider_config cfg_no_replay)
@@ -722,6 +851,47 @@ let test_reasoning_replay_laws_verdict_cases () =
   in
   check string "no_replay status" "admitted" (RR.status_to_string no_replay.status);
   check int "drop_by_policy count" 1 no_replay.counts.drop_by_policy;
+  (* Case 5b: preserve_thinking = Some false on No_replay -> caller_excluded admits even unbound reasoning *)
+  let cfg_caller_excluded =
+    make_provider_config ~preserve_thinking:false ~model_id:"model-no-replay"
+      ~capabilities:no_replay_capabilities ()
+  in
+  let caller_excluded =
+    RR.evaluate_messages
+      ~runtime_id:"rt-nr"
+      ~provider_config:cfg_caller_excluded
+      [ user_msg; assistant_tool_thinking ~metadata:[] ]
+  in
+  check string "caller_excluded status" "admitted"
+    (RR.status_to_string caller_excluded.status);
+  check bool "caller_excluded flag" true caller_excluded.caller_excluded;
+  check (option bool) "caller_excluded admitted" (Some true) caller_excluded.admitted;
+  (* Case 5c: Non-assistant message carrying Thinking block -> Refused (Invalid_reasoning_artifact_role) *)
+  let non_assistant_thinking =
+    RR.evaluate_messages
+      ~runtime_id:"rt-a"
+      ~provider_config:cfg_a
+      [ mk_msg LP.Types.User [ LP.Types.Thinking { content = "forged"; signature = None } ] ]
+  in
+  check string "non-assistant thinking status" "refused"
+    (RR.status_to_string non_assistant_thinking.status);
+  check (option string) "non-assistant thinking refusal_kind"
+    (Some "invalid_reasoning_artifact_role")
+    (Option.map RR.refusal_kind_to_string non_assistant_thinking.refusal_kind);
+  (* Case 5d: Non-assistant message carrying Reasoning_source stamp -> Refused *)
+  let non_assistant_stamp =
+    RR.evaluate_messages
+      ~runtime_id:"rt-a"
+      ~provider_config:cfg_a
+      [ mk_msg ~metadata:(LP.Types.Reasoning_source.metadata source_a)
+          LP.Types.User [ LP.Types.Text "hello" ]
+      ]
+  in
+  check string "non-assistant source stamp status" "refused"
+    (RR.status_to_string non_assistant_stamp.status);
+  check (option string) "non-assistant source stamp refusal_kind"
+    (Some "reasoning_source_on_non_assistant")
+    (Option.map RR.refusal_kind_to_string non_assistant_stamp.refusal_kind);
   (* Case 6: No reasoning messages -> Admitted with 0 verdicts *)
   let empty =
     RR.evaluate_messages ~runtime_id:"rt-a" ~provider_config:cfg_a [ user_msg ]
@@ -732,28 +902,82 @@ let test_reasoning_replay_laws_verdict_cases () =
 let test_runtime_lens_projects_reasoning_replay_fallback () =
   with_temp_dir @@ fun dir ->
   let config = Workspace.default_config dir in
-  let scan =
+  let open Yojson.Safe.Util in
+  (* 1. Cross-Keeper / unowned trace_id is rejected before reading checkpoint storage. *)
+  let unowned_scan =
     Scan.make_runtime_manifest_scan
-      ~path:(Filename.concat dir "manifest.jsonl")
+      ~path:(Filename.concat dir "manifest-unowned.jsonl")
       ~limit:8
       ~scan_line_limit:16
       ~scan_scope:"test"
   in
-  let lens =
-    RL.runtime_lens_json ~config ~keeper_name:"unregistered-keeper"
-      ~trace_id:"trace-no-verdict" scan
+  let unowned_lens =
+    RL.runtime_lens_json ~config ~keeper_name:"alpha"
+      ~trace_id:"trace-owned-by-beta" unowned_scan
   in
-  let open Yojson.Safe.Util in
-  let rr = lens |> member "reasoning_replay" in
-  check string "fallback status" "unavailable" (rr |> member "status" |> to_string);
-  check string "fallback reason" "runtime_unresolved"
-    (rr |> member "reason" |> to_string);
-  check bool "fallback admitted is null" true
-    (Yojson.Safe.equal (rr |> member "admitted") `Null);
-  check int "fallback reasoning_message_count" 0
-    (rr |> member "reasoning_message_count" |> to_int);
-  check int "fallback message_verdicts empty" 0
-    (rr |> member "message_verdicts" |> to_list |> List.length)
+  let rr_unowned = unowned_lens |> member "reasoning_replay" in
+  check string "unowned trace status" "unavailable"
+    (rr_unowned |> member "status" |> to_string);
+  check string "unowned trace reason" "trace_not_owned"
+    (rr_unowned |> member "reason" |> to_string);
+  check bool "unowned admitted is null" true
+    (Yojson.Safe.equal (rr_unowned |> member "admitted") `Null);
+  check int "unowned reasoning_message_count" 0
+    (rr_unowned |> member "reasoning_message_count" |> to_int);
+  check int "unowned message_verdicts empty" 0
+    (rr_unowned |> member "message_verdicts" |> to_list |> List.length);
+  (* 2. Owned trace (manifest rows present for this Keeper) with unresolved runtime
+     falls back cleanly to runtime_unresolved. *)
+  let owned_row =
+    Keeper_runtime_manifest.make
+      ~keeper_name:"alpha"
+      ~trace_id:"trace-alpha-1"
+      ~keeper_turn_id:1
+      ~agent_core_turn_count:1
+      ~event:Keeper_runtime_manifest.Turn_finished
+      ~status:"completed"
+      ()
+  in
+  let owned_scan =
+    Scan.update_runtime_manifest_scan
+      (Scan.make_runtime_manifest_scan
+         ~path:(Filename.concat dir "manifest-alpha.jsonl")
+         ~limit:8
+         ~scan_line_limit:16
+         ~scan_scope:"test")
+      owned_row
+  in
+  let owned_lens =
+    RL.runtime_lens_json ~config ~keeper_name:"alpha"
+      ~trace_id:"trace-alpha-1" owned_scan
+  in
+  let rr_owned = owned_lens |> member "reasoning_replay" in
+  check string "owned unresolved status" "unavailable"
+    (rr_owned |> member "status" |> to_string);
+  check string "owned unresolved reason" "runtime_unresolved"
+    (rr_owned |> member "reason" |> to_string);
+  (* 3. Selected-turn checkpoint match check refuses evaluating historical Turn 1
+     (Runtime A, agent_core_turn_count = 1) against later Turn 2 checkpoint (Runtime B). *)
+  check bool "historical turn 1 rejected against turn 2 checkpoint from runtime B" false
+    (RR.checkpoint_matches_selected_turn
+       ~runtime_id:"rt-a"
+       ~turn_id:1
+       ~selected_turn_id:1
+       ~active_trace_matches:true
+       ~meta_opt:None
+       ~scan:owned_scan
+       ~checkpoint_turn_count:2
+       ~checkpoint_agent_name:"agent_core-rt-b");
+  check bool "current turn 1 matches turn 1 checkpoint from runtime A" true
+    (RR.checkpoint_matches_selected_turn
+       ~runtime_id:"rt-a"
+       ~turn_id:1
+       ~selected_turn_id:1
+       ~active_trace_matches:true
+       ~meta_opt:None
+       ~scan:owned_scan
+       ~checkpoint_turn_count:1
+       ~checkpoint_agent_name:"agent_core-rt-a")
 
 let () =
   run "causal_origin_and_runtime_lens"
@@ -771,7 +995,10 @@ let () =
             test_keeper_turn_record_persists_causal_origin_on_failure_and_cut
         ; test_case "Keeper_causal_origin.of_turn classification" `Quick
             test_keeper_causal_origin_classification
-        ; test_case "Keeper_chat_operation_payload origin_turn_ref roundtrip and legacy"
+        ; test_case "turn_ctx_cell lineage and Dispatch_caller.without_turn prevent pooled-host leaks"
+            `Quick
+            test_turn_lineage_cell_and_without_turn
+        ; test_case "Keeper_chat_operation_payload origin_turn_ref roundtrip, legacy, and multi-turn batching"
             `Quick
             test_chat_operation_source_origin_turn_ref
         ] )

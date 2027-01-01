@@ -553,6 +553,7 @@ let spawn_persistent_entry ~on_initialize_error ~root_sw ~env ~proc_mgr ~clock ~
     then Eio.Promise.resolve resolve_shutdown ()
   in
   Eio.Fiber.fork_daemon ~sw:root_sw (fun () ->
+    Dispatch_caller.without_turn @@ fun () ->
     (try
        Eio.Switch.run (fun sw ->
          let started =

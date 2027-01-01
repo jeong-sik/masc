@@ -23,6 +23,7 @@ type turn_context =
   ; network_mode : Keeper_types_profile_sandbox.network_mode option
   ; runtime_profile : string option
   ; answer_source_ids : string list
+  ; causal_origin : Causal_origin.t option
   }
 
 let empty_turn_context =
@@ -43,6 +44,7 @@ let empty_turn_context =
   ; network_mode = None
   ; runtime_profile = None
   ; answer_source_ids = []
+  ; causal_origin = None
   }
 ;;
 
@@ -69,8 +71,14 @@ let set_turn_context
       ?network_mode
       ?runtime_profile
       ?(answer_source_ids = [])
+      ?causal_origin
       ()
   =
+  let causal_origin =
+    match causal_origin with
+    | Some _ as explicit -> explicit
+    | None -> !cell.causal_origin
+  in
   cell
   := { agent_name
      ; turn_kind
@@ -89,6 +97,16 @@ let set_turn_context
      ; network_mode
      ; runtime_profile
      ; answer_source_ids
+     ; causal_origin
+     }
+;;
+
+let set_turn_lineage ~(cell : cell) ~trace_id ~keeper_turn_id ~causal_origin =
+  cell
+  := { !cell with
+       trace_id = Some trace_id
+     ; keeper_turn_id = Some keeper_turn_id
+     ; causal_origin = Some causal_origin
      }
 ;;
 
@@ -106,6 +124,9 @@ let turn_ref_of_ids ~trace_id ~keeper_turn_id =
 
 let source_turn_ref (context : turn_context) =
   turn_ref_of_ids ~trace_id:context.trace_id ~keeper_turn_id:context.keeper_turn_id
+;;
+
+let source_causal_origin (context : turn_context) = context.causal_origin
 ;;
 
 let get_turn_context ~cell () =

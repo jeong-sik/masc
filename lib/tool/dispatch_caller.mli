@@ -24,6 +24,11 @@ val with_keeper_turn :
   (unit -> 'a) ->
   'a
 
+(** [without_turn f] runs [f ()] with all Keeper and turn-lineage fiber
+    bindings masked to [None], preventing background daemons, queue drainers,
+    and stored-row retries from inheriting an enclosing turn's bindings. *)
+val without_turn : (unit -> 'a) -> 'a
+
 (** [current_keeper ()] is the Keeper bound by the nearest enclosing
     {!with_keeper} or {!with_keeper_turn}, or [None] when unbound or outside
     an Eio fiber. *)

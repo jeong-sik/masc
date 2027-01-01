@@ -172,6 +172,7 @@ let enqueue_tool_item ~sw item : bool =
           true)
 
 let drain_tool_queue ~sw =
+  Dispatch_caller.without_turn @@ fun () ->
   Fun.protect
     ~finally:(fun () -> clear_tool_drainer ~sw)
     (fun () ->
@@ -191,8 +192,9 @@ let drain_tool_queue ~sw =
         match next_opt with
         | None -> ()
         | Some (config, envelope, origin_turn_ref) ->
-            Patchbay_routing.emit_best_effort ~label:"tool_dispatch" ~config
-              ?origin_turn_ref envelope;
+            Dispatch_caller.without_turn (fun () ->
+              Patchbay_routing.emit_best_effort ~label:"tool_dispatch" ~config
+                ?origin_turn_ref envelope);
             loop ()
       in
       loop ())

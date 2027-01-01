@@ -50,7 +50,7 @@ from models import (
     identity,
     read_private_file,
 )
-from voice_health import Engine, Reason, VoiceHealth, refusal
+from voice_health import Engine, Reason, VoiceHealth, refusal, runtime_refusal
 from spot_mix import (elevenlabs_spot_voice_settings, handover_expression, infer_spot_kind, mix_spot_sync,
                       normalize_spot_mood, station_chime_expression)
 
@@ -926,27 +926,40 @@ class VoiceSynthesizer:
         encode_timeout_seconds: float | None = None,
     ) -> bool:
         if not (self.runtime_tts and self.base_path):
+            self.health.failed(Engine.RUNTIME, Reason.UNAVAILABLE)
             return False
         if time.time() < self._runtime_cooldown_until:
             return False
         masc_bin = self._resolve_runtime_tts_bin()
         if not masc_bin:
+            self.health.failed(Engine.RUNTIME, Reason.UNAVAILABLE)
             self._runtime_cooldown_until = time.time() + 60.0
             return False
-        cmd = [masc_bin, "voice-render", "--base-path", str(self.base_path), "--agent", speaker]
-        if self.masc_port:
-            cmd.extend(["--port", str(self.masc_port)])
         try:
-            proc = run_fed(cmd, words.encode("utf-8"), timeout=30)
+            # Keep the typed result off both the audio stream and stderr.
+            with tempfile.TemporaryFile() as outcome:
+                fd = outcome.fileno()
+                cmd = [masc_bin, "voice-render", "--status-fd", str(fd),
+                       "--base-path", str(self.base_path), "--agent", speaker]
+                if self.masc_port:
+                    cmd.extend(["--port", str(self.masc_port)])
+                proc = run_fed(cmd, words.encode("utf-8"), timeout=30, pass_fds=(fd,))
+                outcome.seek(0)
+                code = outcome.read(64) if proc.returncode == 1 else b""
             if proc.returncode != 0 or not proc.stdout or len(proc.stdout) > MAX_MP3_BYTES:
-                LOG.warning("MASC runtime TTS exited %d with %d bytes: %s",
-                            proc.returncode, len(proc.stdout), _stderr_tail(proc.stderr))
+                reason, status, hint = (runtime_refusal(code) if proc.returncode else
+                                        (Reason.AUDIO, None, "empty_audio" if not proc.stdout else "oversized_audio"))
+                self.health.failed(Engine.RUNTIME, reason, status=status)
+                LOG.warning("MASC runtime TTS exited %d with %d bytes: %s", proc.returncode, len(proc.stdout), hint)
                 self._runtime_cooldown_until = time.time() + 60.0
                 return False
             if self.dialogue_model is not None and not spot_kind:
                 _mp3_frame_duration(proc.stdout, fixed=False)
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
-            LOG.warning("MASC runtime TTS failed: %s", exc)
+            reason = (Reason.TIMEOUT if isinstance(exc, subprocess.TimeoutExpired)
+                      else Reason.AUDIO if isinstance(exc, ValueError) else Reason.UNAVAILABLE)
+            self.health.failed(Engine.RUNTIME, reason)
+            LOG.warning("MASC runtime TTS failed (%s): %s", type(exc).__name__, exc)
             self._runtime_cooldown_until = time.time() + 60.0
             return False
         try:
@@ -957,6 +970,7 @@ class VoiceSynthesizer:
             _atomic_write_mp3(dest, mastered)
             return True
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            self.health.failed(Engine.RUNTIME, Reason.PROCESSING)
             LOG.warning("MASC runtime TTS local mastering/write failed (%s): %s", type(exc).__name__, exc)
             return False
 
@@ -1202,9 +1216,9 @@ class VoiceSynthesizer:
                 self.health.rendered(primary, engine)
                 yield filename, _probe_mp3_duration(self.ffprobe, dest)
                 return
-            # ElevenLabs reports the actual HTTP or socket failure. Skipping
-            # a blocked key or cooling renderer is not another provider failure.
-            if engine not in (Engine.RECORDED, Engine.FLASH, Engine.TURBO):
+            # HTTP, socket and MASC readers report their own failure.
+            # A cooling renderer has made no new attempt.
+            if engine not in (Engine.RECORDED, Engine.FLASH, Engine.TURBO, Engine.RUNTIME):
                 self.health.failed(engine, Reason.UNAVAILABLE)
             yield None
         yield None, max(3.0, min(60.0, len(words) / 8.5))

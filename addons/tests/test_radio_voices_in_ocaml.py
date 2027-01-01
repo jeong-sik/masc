@@ -143,9 +143,24 @@ cat "$from" > "$into"
 # Says what the words tell it after its own name.
 SPEAKS = """#!/bin/sh
 words=$(cat)
-echo "@NAME@ $* | $words" >> "@LOG@"
+if [ "@NAME@" = masc ]; then
+  [ "$1" = voice-render ] && [ "$2" = --status-fd ] && [ "$3" -gt 2 ] || exit 2
+  status=$3
+  shift 3
+  echo "masc voice-render --status-fd FD $* | $words" >> "@LOG@"
+else
+  echo "@NAME@ $* | $words" >> "@LOG@"
+fi
 kind=${words#*@NAME@=}
 kind=${kind%% *}
+case "$kind" in
+  provider_*|http_*|invalid_audio|empty_audio|server_not_running|private_detail)
+    echo "private detail provider_http_503" >&2
+    printf %s "$kind" > "/dev/fd/$status"
+    cat "@SOUNDS@/good"
+    if [ "$kind" = provider_http_402 ]; then exit 2; fi
+    exit 1;;
+esac
 if [ "$kind" = fails ]; then echo "no voice today" >&2; exit 3; fi
 cat "@SOUNDS@/$kind"
 """

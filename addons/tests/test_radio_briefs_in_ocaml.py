@@ -86,9 +86,9 @@ REASONS = ("stale_brief", "no_brief", "no_music_assignment", "missing_music_chec
 class Driver:
     """The OCaml station. It answers one request before it hears the next."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, *, stderr: int | None = None) -> None:
         self.process = subprocess.Popen([records.PROGRAM, str(folder)], stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE, text=True)
+                                        stdout=subprocess.PIPE, stderr=stderr, text=True)
         self.watch = threading.Timer(records.ANSWER_SECONDS, self.process.kill)
         self.watch.start()
 

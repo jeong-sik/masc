@@ -326,7 +326,9 @@ class DesksInOcaml(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name).resolve()
-        self.driver = Driver(self.folder / "ocaml")
+        self.diagnostics = self.folder / "driver.log"
+        with self.diagnostics.open("xb") as log:
+            self.driver = Driver(self.folder / "ocaml", stderr=log.fileno())
         self.addCleanup(self.driver.close)
         self.sounds = voices.VoicesInOcaml.sounds(self, random.Random(64_000))
 
@@ -425,6 +427,56 @@ class DesksInOcaml(unittest.TestCase):
         return ["broadcast", {"speaker": who, "words": f"안녕 eleven={answer} masc=good 끝.",
                 "about": about, "language": "ko", "timing": "NORMAL", "live": "eleven_flash_v2_5",
                 "speech": None, "first": first, "whole": 30, "frames": None, "until": 1000}]
+
+    def test_runtime_speech_refuses_with_a_separate_code_even_when_it_prints_audio(self) -> None:
+        text = '[station]\nname = "하나"\n[participants]\nhosts = ["sangsu"]\n'
+        station = self.stations("runtime-health", text, voices.Story(names={}))[1]
+        health = ["radio_voices", {"action": "health"}]
+
+        def read(who, outcome, n):
+            line = self.broadcast(who, "good", str(n))[1]
+            return ["broadcast", {**line, "live": "runtime", "words": f"안녕 masc={outcome} preset=good 끝."}]
+
+        cases = [
+            ("provider_http_429", "http", 429), ("provider_http_401", "http", 401),
+            ("http_429", "unavailable", None), ("provider_http_402", "unavailable", None),
+            ("provider_http_200", "unavailable", None), ("provider_timeout", "timeout", None),
+            ("invalid_audio", "invalid_audio", None), ("provider_http_429other", "unavailable", None),
+            ("server_not_running", "unavailable", None), ("private_detail", "unavailable", None),
+        ]
+        steps = [step for i, (code, _, _) in enumerate(cases)
+                 for step in [read(f"speaker-{i}", code, i), health]]
+        steps.extend([read(f"speaker-{len(cases) - 1}", "good", len(cases)), health])
+        answers = ocaml_visit(self.driver, station, "http://127.0.0.1:1", None, 500_000, steps)
+        log = self.diagnostics.read_text()
+        prefix = "MASC voice rendering failed "
+        mapped = {"private_detail": "unknown", "provider_http_429other": "unknown", "provider_http_200": "unknown",
+                  "provider_http_402": "command_unavailable"}  # This fixture exits with 2.
+        expected = [mapped.get(code, code) for code, _, _ in cases]
+        self.assertEqual([line for line in log.splitlines() if line.startswith(prefix)],
+                         [f"{prefix}({code})" for code in expected])
+        for secret in ("안녕", "preset=good", "private", "provider_http_503"):
+            self.assertNotIn(secret, log)
+        for i, (code, reason, status) in enumerate(cases):
+            answer = answers[2 * i + 1]
+            why = answers[2 * i][1][0]["why"]
+            if code in ("server_not_running", "provider_http_429", "http_429"):
+                self.assertIn(code, why)
+            self.assertNotIn("private", why)
+            report = answer["ok"]
+            engines = {v["engine"]: v for v in report["engines"]}
+            failure = engines["runtime"]["failure"]
+            self.assertEqual((failure["reason"], failure["http_status"]), (reason, status))
+            self.assertIsNone(engines["runtime"]["last_success_at"])
+            latest = report["latest_render"]
+            self.assertEqual((latest["requested"], latest["used"], latest["fallback"]),
+                             ("runtime", "supertonic", True))
+            self.assertEqual(report["elevenlabs_key"], "untested")
+            self.assertNotIn("private", str(report))
+        failures = [next(e["failure"] for e in ans["ok"]["engines"] if e["engine"] == "runtime")
+                    for ans in answers[1::2]]
+        self.assertEqual(failures[-2], failures[-1])
+        self.assertEqual(sum(req.startswith("masc ") for req in station.asked()), len(cases))
 
     def test_voice_health_distinguishes_a_missing_voice_timeout_and_unconfigured_service(self) -> None:
         text = '[station]\nname = "하나"\n[participants]\nhosts = ["sangsu"]\n'

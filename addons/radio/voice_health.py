@@ -45,6 +45,26 @@ class Credential(StrEnum):
     UNCONFIRMED = "unconfirmed"
 
 
+def runtime_refusal(code: bytes) -> tuple[Reason, int | None, str]:
+    """Read a voice-render status, never the diagnostic or the provider's response."""
+    if code == b"provider_timeout":
+        return Reason.TIMEOUT, None, "provider_timeout"
+    if code in (b"invalid_audio", b"empty_audio"):
+        return Reason.AUDIO, None, code.decode("ascii")
+    if code in (b"server_not_running", b"server_unavailable", b"session_unavailable", b"request_failed",
+                b"empty_message", b"no_tts_configured", b"invalid_configuration", b"clip_unavailable",
+                b"provider_failed"):
+        return Reason.UNAVAILABLE, None, code.decode("ascii")
+    for prefix in (b"provider_http_", b"http_"):
+        if code.startswith(prefix):
+            digits = code[len(prefix):]
+            if len(digits) == 3 and digits.isdigit() and digits[0] in b"1345":
+                if prefix == b"provider_http_":
+                    return Reason.HTTP, int(digits), code.decode("ascii")
+                return Reason.UNAVAILABLE, None, code.decode("ascii")
+    return Reason.UNAVAILABLE, None, "unknown"
+
+
 def refusal(response: urllib.error.HTTPError) -> Reason:
     """Decode only documented detail.status values. A bare 401 has several causes."""
     if response.code not in (400, 401, 403, 404):

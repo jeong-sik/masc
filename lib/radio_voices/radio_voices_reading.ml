@@ -213,8 +213,16 @@ let ask t limits (line : line) candidate service =
     (match t.voices.masc with
      | None -> missing "there is no masc"
      | Some masc ->
-       let sound = Result.bind (Machine.masc t.env masc ~speaker words) (whole candidate.care) in
-       heard (Result.map_error (fun reason -> Laws.N_program, reason) sound))
+       let sound =
+         let* bytes = Machine.masc t.env masc ~speaker words in
+         Result.map_error (fun _ -> Health.Invalid_audio, "invalid_audio") (whole candidate.care bytes) in
+       heard (Result.map_error (fun (issue, code) ->
+         Health.failed t.health R_masc issue;
+         (* A later reader can succeed. Record the allowlisted code before
+            callers discard the unsuccessful attempts. Never log the line. *)
+         let why = "MASC voice rendering failed (" ^ code ^ ")" in
+         (try prerr_endline why with Sys_error _ -> ());
+         Laws.N_program, why) sound))
   | R_preset ->
     (match t.voices.preset with
      | None -> missing "there is no preset voice"
@@ -304,6 +312,8 @@ let result_of_attempt t ~requested ~alternate candidate service result =
        (match trouble with
         | Laws.N_here -> Health.failed ?key:(tag candidate service) t.health used Processing
         | N_closed | N_told _ | N_line | N_silent | N_slow | N_program -> ())
+     | R_masc when trouble = Laws.N_program -> ()  (* Already classified at the renderer. *)
+     | R_masc when trouble = Laws.N_here -> Health.failed t.health used Processing
      | R_masc | R_preset | R_engine | R_system -> Health.failed t.health used Unavailable)
 
 let try_voices t line ~wanted ~withdrawn ~unvoiced source all =

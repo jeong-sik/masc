@@ -90,6 +90,83 @@ class VoiceDeskTests(unittest.IsolatedAsyncioTestCase):
             provider.assert_not_called()
             synth.assert_not_called()
 
+    def runtime_program(self):
+        program = self.root / "masc"
+        program.write_text("""#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+args = sys.argv[1:]
+assert args[0] == "voice-render" and "--status-fd" in args
+fd = int(args[args.index("--status-fd") + 1])
+assert fd > 2
+root = Path(args[args.index("--base-path") + 1])
+with (root / "calls").open("ab") as f:
+    f.write(b"x")
+code = sys.stdin.buffer.read()
+print("private diagnosis provider_http_503", file=sys.stderr)
+if code != b"missing":
+    with open("/dev/fd/" + str(fd), "wb") as status:
+        status.write(code)
+sys.stdout.buffer.write(b"unusable audio on error")
+sys.exit(2 if code == b"provider_http_402" else 1)
+""")
+        program.chmod(0o700)
+        return VoiceSynthesizer(self.store.audio_dir, base_path=self.root, runtime_tts=str(program),
+                                dialogue_model="runtime", health=self.voice.health)
+
+    async def test_runtime_refusal_survives_the_fallback_and_the_rest_before_another_attempt(self):
+        reader = self.runtime_program()
+
+        def fallback(speaker, words, dest, language, **_):
+            dest.write_bytes(b"fallback recording")
+            return True
+
+        with (patch.object(reader, "_synth_supertonic_sync", fallback),
+              patch("voice._probe_mp3_duration", return_value=1.0),
+              self.assertLogs("radio.voice", level="WARNING") as logged):
+            name, _ = await reader.synthesize("collector", "provider_http_429")
+            self.assertEqual((self.store.audio_dir / name).read_bytes(), b"fallback recording")
+            status = await self.invoke("health")
+            self.assertEqual(status["elevenlabs_key"], "untested")
+            latest = status["latest_render"]
+            self.assertEqual((latest["requested"], latest["used"], latest["fallback"]),
+                             ("runtime", "supertonic", True))
+            engines = {v["engine"]: v for v in status["engines"]}
+            failure = engines["runtime"]["failure"]
+            self.assertEqual((failure["reason"], failure["http_status"]), ("http", 429))
+            self.assertIsNone(engines["runtime"]["last_success_at"])
+            self.assertEqual(engines["supertonic"]["last_success_at"], latest["at"])
+            await reader.synthesize("collector", "a different line during cooldown")
+            again = await self.invoke("health")
+            self.assertEqual(next(v for v in again["engines"] if v["engine"] == "runtime"), engines["runtime"])
+        self.assertEqual((self.root / "calls").read_bytes(), b"x")
+        self.assertIn("provider_http_429", str(logged.output))
+        self.assertNotIn("provider_http_429", str(status))
+        for private in ("private diagnosis", "unusable audio", "provider_http_503"):
+            self.assertNotIn(private, str((status, logged.output)))
+
+    async def test_only_an_exact_provider_status_on_exit_one_can_report_http(self):
+        dest = self.root / "never.mp3"
+        for code, reason, status in (
+            ("provider_http_401", "http", 401), ("provider_http_200", "unavailable", None),
+            ("http_429", "unavailable", None), ("provider_http_402", "unavailable", None),
+            ("provider_http_429 private", "unavailable", None), ("missing", "unavailable", None),
+            ("server_not_running", "unavailable", None), ("private_detail", "unavailable", None),
+            ("provider_timeout", "timeout", None), ("invalid_audio", "invalid_audio", None),
+        ):
+            with self.subTest(code=code), self.assertLogs("radio.voice", level="WARNING") as logs:
+                self.assertFalse(self.runtime_program()._synth_runtime_tts_sync("collector", code, dest))
+                self.assertFalse(dest.exists())
+                result = await self.invoke("health")
+                self.assertEqual(result["elevenlabs_key"], "untested")
+                runtime, = result["engines"]
+                self.assertEqual((runtime["failure"]["reason"], runtime["failure"]["http_status"]),
+                                 (reason, status))
+                self.assertNotIn("private", str(result))
+            if code in ("server_not_running", "http_429"):
+                self.assertIn(code, str(logs.output))
+            self.assertNotIn("private", str(logs.output))
+
     async def test_invalid_key_stops_other_station_voices_and_rotation_recovers_without_restarting(self):
         self.config.voices_path.write_text('{"collector":"privateVoiceId1","default":"privateVoiceId2"}')
         self.path.write_text(SOURCE.replace('models = ["runtime"]', 'models = ["eleven_flash_v2_5", "runtime"]'))

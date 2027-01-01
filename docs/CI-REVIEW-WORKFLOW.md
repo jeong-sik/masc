@@ -251,9 +251,9 @@ With `exec_shim_notices` set, the probe also writes the shim's license notice
 archive (`masc-exec-shim-licenses-linux-<arch>.tar.gz`) the way the release build
 does; the candidate's `build-shim.sh` must accept `--notices`.
 
-To run one standalone radio Python test, give the manual workflow a full
-commit SHA and the filename in `addons/tests`. The workflow ref supplies the
-job definition. The selected commit supplies the packages, runner and test.
+To run standalone radio Python tests, give the manual workflow a full
+commit SHA and filenames in `addons/tests`. The workflow ref supplies the
+job definition. The selected commit supplies the packages, runner and tests.
 
 ```sh
 gh workflow run pr-check.yml --ref main \
@@ -265,8 +265,21 @@ Push the selected commit first. The job logs its checked-out SHA. It installs
 the pinned radio wheels on Ubuntu and fails on a skip, an empty suite or a
 test failure. It does not build OCaml programs. Use the PR workflow for
 `*_in_ocaml.py` and tests listed under `programs` in `scripts/ci/radio-pr.json`.
-With only these two inputs, the other job is the workflow ref's credential
-scan. Neither job supplies a PR check or a proof report for the selected SHA.
+For tests that exercise audio, add `-F radio-audio-tools=true`. This installs
+ffmpeg and ffprobe for this run and keeps the rule that every test must run.
+Select several files with a comma between names. The job checks every name
+before starting any test. It installs the wheels once, starts a fresh
+interpreter per file and reports failures after running the full selection.
+
+```sh
+gh workflow run pr-check.yml --ref main \
+  -f radio-source-sha="$(git rev-parse HEAD)" \
+  -f radio-python-test=test_radio_listening.py,test_radio_web.py \
+  -F radio-audio-tools=true
+```
+
+The other job is the workflow ref's credential scan. Neither job supplies a PR
+check or a proof report for the selected SHA.
 
 To check dashboard work on a branch without starting Rocq, the server build
 or the radio tests, use the manual workflow on a ref that includes the action.

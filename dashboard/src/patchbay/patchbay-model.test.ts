@@ -710,6 +710,16 @@ describe('patchbay-model', () => {
     expect(unread.visibleCables.map(c => c.id)).toEqual(['reviewers'])
     expect(unread.activeGroupIds.has('reviewers')).toBe(false)
     expect(unread.activeModuleKeys?.has('domain:goals')).toBe(false)
+
+    const incoming = { ...route('reviewers'), toJack: 'utility:split.in.trigger' }
+    const forward = { ...route('pass'), fromJack: 'utility:split.out.branch:maybe', whenFilter: 'any' }
+    const restricted = { ...forward, id: 'restricted', fromJack: 'utility:split.out.branch:scoped' }
+    const other = { ...forward, id: 'unrelated', fromJack: 'domain:tasks.out.task_created' }
+    const throughSwitch = filterPatchByGoal({
+      ...patch, cables: [forward, restricted, other, incoming],
+      utilities: [{ id: 'split', kind: 'SWITCH', gate: null, branches: ['maybe=any', 'scoped=group_goals:builders'] }],
+    }, remaining, 'g-beta', [{ idOrFile: 'reviewers', reason: 'invalid_toml', detail: null }])
+    expect(throughSwitch.visibleCables.map(c => c.id)).toEqual(['pass', 'reviewers'])
   })
 
   it('classifies signal kinds, evaluates gate expressions, and filters cables by focused Goal', () => {

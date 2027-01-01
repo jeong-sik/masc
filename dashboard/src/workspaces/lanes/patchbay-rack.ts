@@ -1991,7 +1991,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       </div>
 
       ${showDraftBar && draft && save && html`
-        <${DraftBar} draft=${draft} stored=${stored} isNew=${desk.isNew} editsKept=${landing.editsKept} save=${save} review=${review}
+        <${DraftBar} draft=${draft} stored=${stored} isNew=${desk.isNew} refreshCount=${landing.refreshCount} save=${save} review=${review}
           groups=${groupNameById} utilities=${utilById} undo=${undo} recovery=${recovery} feedback=${atSave && alert} />
       `}
       ${forms.creatingKeeper && html`

@@ -23,6 +23,7 @@ import {
   type ParsedModuleAddr,
   type PatchbayDomainSource,
 } from '../lib/patchbay-address'
+import { followCableGoals, unreadGroupGoals, type FilterGoal } from './patchbay-goal-links'
 import { gateLeaves, gateText, parseGate, type Gate } from './patchbay-gate'
 import { isUndeliveredFault, undeliveredText, type CableUndeliveredReason } from '../lib/patchbay-delivery'
 import { PATCH_SLUG_MAX_LEN, validatePatchSlug } from '../lib/patchbay-slug'
@@ -1958,10 +1959,6 @@ export function extractJackModuleKey(jack: string): string | null {
   return null
 }
 
-/** Keep an undecided cable visible without assigning it to any named Goal. */
-export const unreadGroupGoals = Symbol('unread group goals')
-type FilterGoal = string | typeof unreadGroupGoals
-
 /** Explicit Goal filters take precedence over the goals of either endpoint.
  * An empty selection is distinct from a cable with no Goal filter. */
 export function cableGoalFilters(
@@ -2037,6 +2034,9 @@ export function filterPatchByGoal(
   const cables = patch?.cables ?? []
   const goalKey = moduleAddrKey({ kind: 'goal', id: goalId })
   const selections = patch && cableGoalFilters(patch, new Map(groups.map(g => [g.id, g.goals])), refused)
+  // A deferred match stays visible down its own utility path. It does not
+  // establish membership, or make the recipient's other cables relevant.
+  const uncertain = selections && refused.length ? followCableGoals(cables, selections) : null
   // Fixed-point expansion across cables connected to matching groups/goal filters.
   let changed = true
   while (changed) {
@@ -2066,8 +2066,8 @@ export function filterPatchByGoal(
 
   const visibleCables = cables.filter((cable) => {
     const selected = selections?.get(cable)
-    // An unread group cannot light unrelated modules in the expansion above.
-    if (selected) return selected.includes(goalId) || selected.includes(unreadGroupGoals)
+    if (uncertain?.get(cable)?.includes(unreadGroupGoals)) return true
+    if (selected) return selected.includes(goalId)
     const srcKey = extractJackModuleKey(cable.fromJack)
     const dstKey = extractJackModuleKey(cable.toJack)
     return (

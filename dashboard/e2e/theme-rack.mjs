@@ -768,11 +768,12 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await settings.getByTestId('pb-cable-excl').waitFor()
   await filter.selectOption('has_ref:verification')
   assert.equal(await filter.inputValue(), 'has_ref:verification')
+  const refresh = page.locator('.ln-hero-actions').getByRole('button', { name: '새로고침', exact: true })
   const refreshReaders = async goals => {
     readerGoals = goals
     const kept = page.getByTestId('pb-draft-refreshed')
     assert.equal(await kept.count(), 0, 'Another edit must clear the previous refresh receipt')
-    await page.locator('.ln-hero-actions').getByRole('button', { name: '새로고침', exact: true }).click()
+    await refresh.click()
     await kept.waitFor()
   }
   await refreshReaders(['office-documents', 'review-chain'])
@@ -787,9 +788,18 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await refreshReaders(['office-ledger'])
   await selection.getByTitle('office-ledger', { exact: true }).waitFor()
   assert.deepEqual(await selectedIds(), readerGoals)
+  // A second read without an intervening edit must still update the live region.
+  const bar = page.getByTestId('pb-draft-bar')
+  const notice = bar.getByRole('status').filter({ has: page.getByTestId('pb-draft-refreshed') })
+  const firstNotice = await notice.innerText()
+  readerGoals = ['review-chain']
+  await refresh.click()
+  await selection.getByTitle('review-chain', { exact: true }).waitFor()
+  assert.deepEqual(await selectedIds(), readerGoals)
+  assert.notEqual(await notice.innerText(), firstNotice)
   assert.equal(await filter.inputValue(), 'group_goals:readers')
   await filter.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
-  await checkDraftBar(page.getByTestId('pb-draft-bar'), size, 'refreshed goals')
+  await checkDraftBar(bar, size, 'refreshed goals')
   await capture(page, size + '-rack-refreshed-group-goals')
   await filter.selectOption('any')
   await settings.getByRole('button', { name: '설정 닫기', exact: true }).click()
@@ -846,11 +856,10 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   const currentJump = page.getByRole('button', { name: '선택한 연결 보기' })
   assert.ok(await currentJump.evaluate(button => button.previousElementSibling?.getAttribute('aria-current') === 'true'),
     'A collapsed list must keep the settings jump with the selected route')
-  await checkDraftBar(page.getByTestId('pb-draft-bar'), size, 'added connection')
+  await checkDraftBar(bar, size, 'added connection')
   const save = page.getByTestId('patchbay-save-btn')
   assert(await save.isEnabled(), 'Connecting the receiver did not edit the draft')
   await save.click()
-  const bar = page.getByTestId('pb-draft-bar')
   const compare = bar.getByRole('button', { name: '저장본 비교' })
   await compare.waitFor()
   assert.equal(saves.length, 1)

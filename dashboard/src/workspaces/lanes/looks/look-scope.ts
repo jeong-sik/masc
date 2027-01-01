@@ -3,52 +3,14 @@ import { keeperGroupName } from '../../../lib/keeper-group'
 import { receiverOf, senderOf, type ParsedModuleAddr } from '../../../lib/patchbay-address'
 import { gateLeaves } from '../../../patchbay/patchbay-gate'
 import {
-  cableGoalFilters, reaches, unreadGroupGoals, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
+  cableGoalFilters, reaches, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
+import { followCableGoals, unreadGroupGoals, type SignalGoal } from '../../../patchbay/patchbay-goal-links'
 import type { SceneFlow, SceneKeeper } from '../../../flow-views/scene'
 import type { TaskItem } from '../../work/types'
 import type { LookFilters } from './look-filters'
 
 type Person = { readonly name: string; readonly group?: string | null }
-
-/** A null entry means a signal with no Goal also uses this cable. Hiding all named Goals must leave it. */
-type SignalGoal = string | null | typeof unreadGroupGoals
-
-/** Follow signals forward inside one patch. A Keeper or group can send unrelated events, so only
- * utility outputs without an explicit Goal forward what came in. Visit each utility once per Goal,
- * even when several paths converge or a cable leads back to an earlier gate. */
-function utilityRoutes() {
-  type Output = { readonly to: ParsedModuleAddr | null; readonly goals: SignalGoal[] }
-  const outputs = new Map<string, Output[]>()
-  const seen = new Map<string, Set<SignalGoal>>()
-  const pending: { at: string; goal: SignalGoal }[] = []
-  function receive(to: ParsedModuleAddr | null, goal: SignalGoal) {
-    if (to?.kind !== 'utility') return
-    const known = seen.get(to.id) ?? new Set<SignalGoal>()
-    if (known.has(goal)) return
-    known.add(goal)
-    seen.set(to.id, known)
-    pending.push({ at: to.id, goal })
-  }
-  function add(source: string | null, to: ParsedModuleAddr | null, goals: SignalGoal[]) {
-    if (source !== null) {
-      const next = outputs.get(source) ?? []
-      next.push({ to, goals })
-      outputs.set(source, next)
-    } else if (goals.length === 0) receive(to, null)
-    for (const goal of goals) receive(to, goal)
-  }
-  function follow() {
-    // New arrivals extend this queue. Collect every output first so file order never affects reach.
-    for (const { at, goal } of pending) {
-      for (const { to, goals } of outputs.get(at) ?? []) {
-        if (!goals.includes(goal)) goals.push(goal)
-        receive(to, goal)
-      }
-    }
-  }
-  return { add, follow }
-}
 
 /** Only assigned, open work can put a Keeper in a Goal's picture without a line. */
 export function heldGoal(task: TaskItem) {
@@ -69,18 +31,12 @@ export function cableGoals(snapshot: PatchbaySnapshot, people: readonly Person[]
   const atGate = (gate: string | null) => gateLeaves(gate).flatMap(g => g.kind === 'goal_phase' ? [g.goalId] : [])
   const links = new Map<PatchbayCable, readonly SignalGoal[]>()
   for (const patch of snapshot.patches) {
-    const routes = utilityRoutes()
     const gates = new Map(patch.utilities.map(u => [u.id, atGate(u.gate)]))
     const selections = cableGoalFilters(patch, byGroup, snapshot.refusedGroups)
     const related = (end: ParsedModuleAddr | null) => end?.kind === 'utility' ? gates.get(end.id) ?? [] : fromGroup(end)
-    for (const cable of patch.cables) {
-      const from = senderOf(cable.fromJack), to = receiverOf(cable.toJack)
-      const ids = selections.get(cable) ?? (from?.kind === 'goal' ? [from.id] : undefined)
-      const goals: SignalGoal[] = ids ? [...ids] : [...related(from), ...related(to), ...atGate(cable.gate)]
-      if (!ids || ids.length) routes.add(from?.kind === 'utility' && !ids ? from.id : null, to, goals)
-      links.set(cable, goals)
-    }
-    routes.follow()
+    const routed = followCableGoals(patch.cables, selections, (cable, from, to) =>
+      [...related(from), ...related(to), ...atGate(cable.gate)])
+    for (const [cable, ids] of routed) links.set(cable, ids)
   }
   return links
 }

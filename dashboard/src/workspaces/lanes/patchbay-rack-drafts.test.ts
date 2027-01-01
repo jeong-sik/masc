@@ -128,7 +128,15 @@ describe('unsaved edits on the rack', () => {
     expect(q('pb-connected')).not.toBeNull()
     expect(cableCount()).toBe(1)
     expect(leavePage()).toBe(true)
-    expect(q('pb-draft-refreshed')?.closest('[role="status"]')).toBeTruthy()
+    const status = q('pb-draft-refreshed')?.closest('[role="status"]')
+    expect(status).toBeTruthy()
+    const first = status?.textContent
+    await mountLoading(2)
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(4)
+    expect(q('pb-draft-refreshed')?.closest('[role="status"]')).toBe(status)
+    expect(status?.textContent).not.toBe(first)
+    expect(cableCount()).toBe(1)
+    expect(saveButton().disabled).toBe(false)
     expect(shellToasts.peek().filter((t) => t.id > toastMark)).toEqual([])
 
     // The reader drops them: the stored patch is back and nothing is held.

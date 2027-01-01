@@ -155,6 +155,10 @@ let cited = ok (Copy.of_string {|
                     "fact":"The presenter's account"}}
 |})
 
+let with_excerpt id copy =
+  let fields = Json.to_assoc (Copy.to_json copy) in
+  ok (Copy.of_json (`Assoc (("excerpt_id", `String id) :: fields)))
+
 let fetch address =
   Alcotest.(check string) "the source of this version" url address;
   Ok { Question.title = Some "Transit"; text = "Weekdays only, at eight" }
@@ -345,7 +349,22 @@ let excerpt state =
       (passage = Json.member "excerpt" (question db "intro-1-1"));
     Alcotest.(check bool) "the answer confirms this excerpt" true
       (accepted db "intro-1-1" (approval ~excerpt:id ()));
-    ended "the approval stands" (Some "approve") (ending db "intro-1-1"))
+    ended "the approval stands" (Some "approve") (ending db "intro-1-1");
+    file db "combined" (with_excerpt id cited);
+    let reads = ref 0 in
+    let fetch address = incr reads; fetch address in
+    Alcotest.(check bool) "withdrawing rights during a read blocks filing" true
+      (Result.is_error (prepare ~rights ~reload ~fetch db));
+    Alcotest.(check int) "the first read had permission" 1 !reads;
+    Alcotest.(check bool) "the next listing still withholds the excerpt" true
+      (Result.is_error (prepare ~fetch db));
+    Alcotest.(check int) "the next listing does not start another read" 1 !reads;
+    Alcotest.(check bool) "neither pass kept a question" true
+      (Option.is_none (ok (Verdict.find db "combined-1-1")));
+    ok (prepare ~rights ~fetch db);
+    Alcotest.(check bool) "permission restored for the cited copy" true
+      (accepted db "combined-1-1" (approval ~excerpt:id ~sources:[url] ()));
+    ended "the approval covers both references" (Some "approve") (ending db "combined-1-1"))
 
 let submitted_without_room state =
   opened state (fun db ->
@@ -481,12 +500,14 @@ let retry_filing ~copy ~reads ~cancel state =
             let text = Json.(member "text" article |> to_string) in
             Alcotest.(check string) "the saved question contains the fetched article" "Weekdays only, at eight" text))))
 
-let missing_permission state =
+let missing_permission copy state =
   Eio_main.run (fun _ ->
     opened state (fun db ->
       Eio.Switch.run (fun sw ->
-        file db "missing" (ok (Copy.of_string {|{"text":"From the interview","excerpt_id":"gone"}|}));
+        file db "missing" (with_excerpt "gone" copy);
         file ~channel:"other" db "elsewhere" plain;
+        let reads = ref 0 in
+        let fetch address = incr reads; fetch address in
         let reader = Intake.reader ~sw ~report:(fun why -> Alcotest.fail why) in
         let load () = Ok (station, Radio_store.Excerpt.none) in
         let prepare () = Intake.prepare ~reader db ~load ~now ~max_reply_bytes:roomy ~fetch in
@@ -499,6 +520,8 @@ let missing_permission state =
           (Json.member "preparing" first = `Null);
         Alcotest.(check bool) "settle the other question" true (accepted db "elsewhere-1-1" (approval ()));
         Alcotest.(check (option bool)) "the permission failure remains visible" (Some true) (listing ()).is_error;
+        Eio.Fiber.yield ();
+        Alcotest.(check int) "no source is requested while the excerpt is unavailable" 0 !reads;
         Alcotest.(check bool) "no unauthorized question is stored" true
           (Option.is_none (ok (Verdict.find db "missing-1-1"))))))
 
@@ -550,5 +573,8 @@ let () =
           (in_a_folder (retry_filing ~copy:cited ~reads:1 ~cancel:true));
         Alcotest.test_case "a failed first insert needs maintenance even without a URL" `Quick
           (in_a_folder (retry_filing ~copy:plain ~reads:0 ~cancel:false));
-        Alcotest.test_case "missing permission does not start a write retry" `Quick (in_a_folder missing_permission);
+        Alcotest.test_case "missing permission does not start a write retry" `Quick
+          (in_a_folder (missing_permission plain));
+        Alcotest.test_case "missing permission does not start another source read" `Quick
+          (in_a_folder (missing_permission cited));
         Alcotest.test_case "only the first valid page prepares questions" `Quick (in_a_folder host_preparation) ] ]

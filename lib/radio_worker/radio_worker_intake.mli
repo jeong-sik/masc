@@ -34,7 +34,10 @@ val prepare :
     the stored timetable and assignments.
 
     [fetch] reads the cited page on behalf of the station outside any
-    transaction. Given a [reader], the host never waits on the network.
+    transaction. A script citing an excerpt needs permission for that
+    excerpt before queuing a read and when the reader takes its turn.
+    Filing the question checks the permission again after the read.
+    Given a [reader], the host never waits on the network.
     While a read is queued or active, [Preparing] asks the host for a
     fresh listing on its next maintenance pass. A failed first write
     without a source also requests that pass. A failure to assemble the

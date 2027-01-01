@@ -163,7 +163,20 @@ let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
         let ask = match how with First -> Verdict.ask | Again -> Verdict.ask_again in
         let* asked = ask writer kept question ~at in
         if asked.round = r.round then Ok Filed else Error "The station asked about a different round") in
-  let inspect ~load r = Database.snapshot db (fun reading -> current reading ~load ~now r) in
+  let inspect ~load r =
+    Database.snapshot db (fun reading ->
+      let* candidate = current reading ~load ~now r in
+      match candidate with
+      | None -> Ok None
+      | Some (kept, ctx, _, rights) ->
+        let copy = kept.version.copy in
+        match Copy.source copy, Copy.excerpt copy with
+        | Some _, Some id ->
+          (* Check before scheduling and again when the reader takes
+             its turn. Filing still checks the grant after the HTTP read. *)
+          let+ _ = passage reading ctx ~rights:(Some rights) kept id in
+          candidate
+        | None, _ | Some _, None -> Ok candidate) in
   let read url =
     let page = match fetch url with
       | result -> result

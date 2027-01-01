@@ -134,6 +134,7 @@ on:
           - radio-duet-proof
           - radio-tea-proof
           - radio-title-at-cut
+          - radio-letter-proof
           - radio-playback-shell
           - radio-programme
           - radio-feature
@@ -393,6 +394,65 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: radio-title-at-cut-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+  radio-letter-proof:
+    if: inputs.target == 'radio-letter-proof'
+    name: Listen to four presenter clips at four viewport widths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Record the station and listening page revisions
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          mkdir "$RUNNER_TEMP/proof" "$RUNNER_TEMP/parent"
+          git rev-parse HEAD HEAD^ | tee "$RUNNER_TEMP/proof/versions.txt"
+          git -C driver rev-parse HEAD | tee -a "$RUNNER_TEMP/proof/versions.txt"
+      - name: Listen, pause, seek and continue across four offline recordings
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg; then
+            python3 -m venv "$RUNNER_TEMP/media"
+            "$RUNNER_TEMP/media/bin/pip" install --only-binary :all: imageio-ffmpeg==0.6.0
+            exe=$("$RUNNER_TEMP/media/bin/python" -c 'import imageio_ffmpeg as f;print(f.get_ffmpeg_exe())')
+            ln -s "$exe" "$RUNNER_TEMP/media/bin/ffmpeg"
+            export PATH="$RUNNER_TEMP/media/bin:$PATH"
+          fi
+          if [ -z "$(fc-list :lang=ko)" ]; then
+            mkdir -p "$HOME/.local/share/fonts"
+            curl -fLsS --retry 2 --max-time 55 https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/OTF/Korean/NotoSansCJKkr-Regular.otf -o "$HOME/.local/share/fonts/Korean.otf"
+            fc-cache "$HOME/.local/share/fonts"
+          fi
+          ffmpeg -version
+          fc-list :lang=ko
+          cd dashboard
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium
+          node ../driver/scripts/ci/radio_endurance/postal_listen.cjs "$RUNNER_TEMP/proof"
+      - name: Collect offline listening checks and fixture screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: radio-letter-proof-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

@@ -15,6 +15,13 @@ masc에는 편집기가 들어 있지 않다. [ONLYOFFICE Docs](https://github.c
 
 masc와 편집기가 같은 컴퓨터에 있을 때의 순서다. masc 저장소의 맨 위 폴더에서 실행한다. 컨테이너가 이 폴더의 `assets/excel-editor`를 계속 읽으니, 켠 뒤에 폴더를 옮기거나 지우지 않는다.
 
+중계 컨테이너(`masc-excel-gate`)를 두고 켜 둔 편집기가 있으면, 먼저 지운다.
+
+```sh
+docker rm --force --volumes masc-excel-gate masc-excel-editor
+docker network rm masc-excel-inside
+```
+
 1. 둘이 같이 쓸 비밀값을 파일로 만들고, 소켓을 둘 폴더를 만든다. 비밀값이 32바이트보다 짧거나, 다른 사용자가 읽을 수 있는 파일이면 masc가 받지 않는다. 파일이 든 폴더도 masc를 켠 사용자의 것이어야 하고, 다른 사용자가 쓸 수 없어야 한다.
 
    ```sh
@@ -78,13 +85,6 @@ masc와 편집기가 같은 컴퓨터에 있을 때의 순서다. masc 저장소
 5. 열려 있던 대시보드를 새로 고친다. 새로 고치기 전에는 브라우저가 편집기를 막는다.
 
 편집기 주소의 포트를 바꾸면 masc를 다시 켠다. masc는 켜질 때 정한 포트에서 계속 듣는다. masc만 다시 켰을 때는 편집기를 그대로 둔다. Mac을 다시 켰을 때는 masc를 먼저 켜고 `container start masc-excel-editor`를 실행한다.
-
-중계 컨테이너(`masc-excel-gate`)를 두고 켜 둔 편집기가 있으면, 2단계 전에 다음으로 지운다.
-
-```sh
-docker rm --force --volumes masc-excel-gate masc-excel-editor
-docker network rm masc-excel-inside
-```
 
 ## 고치기
 

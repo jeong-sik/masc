@@ -6,21 +6,11 @@ import {
   parseOperatorBroadcastPreview,
 } from './operator-action'
 
-const preview = {
-  status: 'ok',
-  confirm_required: true,
-  confirm_token: 'abc123',
-  preview: { action_type: 'broadcast', target_type: 'workspace', payload: { message: 'hello' } },
-}
+import { broadcastPreview, broadcastSaved, broadcastDenied } from '../../test-support/operator-broadcast'
 
-const rejected = (reason: string) => ({
-  status: 'error',
-  decision: 'confirm',
-  result: {
-    tool_name: 'masc_broadcast',
-    result: { mention: 'alpha', mention_delivery: { kind: 'rejected', reason } },
-  },
-})
+const preview = broadcastPreview('hello')
+const committed = broadcastSaved('hello')
+const rejected = (reason: string) => broadcastSaved('hello', 'rejected', 'alpha', reason)
 
 describe('the preview of an operator broadcast', () => {
   it('is read with the token its confirmation needs', () => {
@@ -39,18 +29,29 @@ describe('the preview of an operator broadcast', () => {
 
 describe('the answer to a confirmed broadcast', () => {
   it.each([
-    { status: 'ok', decision: 'confirm' },
-    { status: 'ok', decision: 'deny' },
-    { status: 'deferred', decision: 'confirm' },
+    committed,
+    broadcastDenied('hello'),
+    broadcastSaved('hello', 'pending', 'alpha'),
+    broadcastSaved('hello', 'accepted', 'alpha'),
+    broadcastSaved('hello', 'already_accepted', 'alpha'),
     rejected('target_not_configured'),
   ])('is read: $status $decision', payload => {
     expect(parseOperatorBroadcastConfirmation(payload)).toEqual(payload)
   })
 
   it.each([
-    ['a denial that was deferred', { status: 'deferred', decision: 'deny' }],
+    ['a denial that was deferred', { ...broadcastDenied('hello'), status: 'deferred' }],
+    ['a denial with an execution result', { ...broadcastDenied('hello'), result: committed.result }],
     ['a reason nobody named', rejected('too_busy')],
     ['no decision', { status: 'ok' }],
+    ['no receipt', { status: 'ok', decision: 'confirm' }],
+    ['a contradictory failure', { ...committed, error: 'failed' }],
+    ['a deferred status with a successful delivery', { ...committed, status: 'deferred' }],
+    ...[{ seq: 0 }, { error: 'write refused' }, { seq: -1 }, { seq: 0.1 }, { seq: 2 ** 55 }, { request_id: ' ' }, { ok: false },
+      { content: '' }, { mention_delivery: { kind: 'unknown' } },
+    ].map(change => ['invalid stored message', {
+      ...committed, result: { ...committed.result, result: { ...committed.result.result, ...change } },
+    }]),
   ])('is refused with %s', (_name, payload) => {
     expect(() => parseOperatorBroadcastConfirmation(payload)).toThrow(OperatorActionSchemaDriftError)
   })

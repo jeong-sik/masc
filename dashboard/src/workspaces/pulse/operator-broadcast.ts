@@ -6,12 +6,11 @@ import {
   type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type SyntheticEvent,
 } from 'react'
 import { confirmOperatorBroadcast, previewOperatorBroadcast } from '../../api/operator-broadcast'
-import type { BroadcastMentionRejectionReason } from '../../api/schemas/operator-action'
+import type { BroadcastMentionRejectionReason, BroadcastPreview } from '../../api/schemas/operator-action'
 import { DialogOverlay } from '../../components/common/dialog'
 import { authSession, canAccessAdmin, currentSessionEpoch, sessionEpoch, type AuthSession } from '../../core/auth'
 
 type BrowserSession = Extract<AuthSession, { readonly accountId: string }>
-type Preview = { token: string; message: string }
 type Intent = 'preview' | 'confirm' | 'deny'
 type BroadcastReceipt = { kind: 'recorded' | 'rejected' | 'unknown'; text: string }
 
@@ -42,7 +41,7 @@ export function OperatorBroadcast() {
 function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: number }) {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState('')
-  const [preview, setPreview] = useState<Preview | null>(null)
+  const [preview, setPreview] = useState<BroadcastPreview | null>(null)
   const [pending, setPending] = useState<Intent | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<BroadcastReceipt | null>(null)
@@ -86,11 +85,11 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
         if (!response.ok) throw new Error('broadcast preview missing')
         const staged = response.value
         if (staged.preview.payload.message !== message) throw new Error('broadcast preview changed')
-        if (current()) setPreview({ token: staged.confirm_token, message: staged.preview.payload.message })
+        if (current()) setPreview(staged)
       } else if (preview) {
-        const receipt = await confirmOperatorBroadcast(preview.token, intent, controller.signal)
+        const receipt = await confirmOperatorBroadcast(preview, intent, controller.signal)
         if (!current()) return
-        if (!receipt.ok || receipt.value.decision !== intent) throw new Error('broadcast confirmation missing')
+        if (!receipt.ok) throw new Error('broadcast confirmation missing')
         const response = receipt.value
         if (response.decision === 'deny') {
           setPreview(null)
@@ -105,12 +104,12 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
             text: `방송이 저장됐습니다. ${target} 전달이 거절됐습니다. ${mentionRejectionCopy[mention_delivery.reason]}`,
           })
         } else {
-          setResult({
-            kind: 'recorded',
-            text: response.status === 'deferred'
-              ? '방송이 저장됐습니다. 멘션 전달은 대기 중입니다.'
-              : '방송이 저장됐습니다. 수신 Keeper의 대화에서 확인할 수 있습니다.',
-          })
+          const saved = response.result.result
+          const delivery = saved.workspace_only ? '작업공간에만 기록됐습니다.'
+            : response.status === 'deferred' ? '멘션 전달은 대기 중입니다.'
+            : saved.mention_delivery.kind === 'passive' ? '개별 멘션은 없습니다.'
+            : '멘션 전달이 접수됐습니다.'
+          setResult({ kind: 'recorded', text: `방송이 저장됐습니다. 기록 #${saved.seq} · ${delivery}` })
         }
         setDraft('')
       }
@@ -172,7 +171,7 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
           <p ref=${previewText} tabIndex=${-1} className=${result
             ? 'op-bcast-preview--sent'
             : 'op-bcast-preview'
-          }>${preview.message}</p>
+          }>${preview.preview.payload.message}</p>
         ` : html`
           <label className="op-bcast-label" htmlFor=${messageId}>메시지</label>
           <textarea

@@ -8,6 +8,7 @@ import {
   makeSignedInSession,
   makeSignedOutSession,
 } from '../../test-support/auth-session'
+import { broadcastPreview, broadcastSaved, broadcastDenied } from '../../test-support/operator-broadcast'
 import { OperatorBroadcast } from './operator-broadcast'
 
 const admin = makeSignedInSession({
@@ -26,12 +27,7 @@ function openBroadcast(message: string) {
 }
 
 function previewResponse(message: string) {
-  return Response.json({
-    status: 'ok',
-    confirm_required: true,
-    confirm_token: 'opc_test',
-    preview: { action_type: 'broadcast', target_type: 'workspace', payload: { message } },
-  })
+  return Response.json(broadcastPreview(message))
 }
 
 describe('Operator broadcast in Fleet Pulse', () => {
@@ -59,7 +55,7 @@ describe('Operator broadcast in Fleet Pulse', () => {
   it('sends the previewed text only after explicit confirmation with cookie CSRF', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(previewResponse('Fleet update'))
-      .mockResolvedValueOnce(Response.json({ status: 'ok', decision: 'confirm' }))
+      .mockResolvedValueOnce(Response.json(broadcastSaved('Fleet update')))
     vi.stubGlobal('fetch', fetch)
     render(html`<${OperatorBroadcast} />`)
     openBroadcast('  Fleet update  ')
@@ -77,7 +73,7 @@ describe('Operator broadcast in Fleet Pulse', () => {
     fireEvent.click(confirm, { detail: 2 })
     expect(fetch).toHaveBeenCalledTimes(1)
     fireEvent.click(confirm, { detail: 1 })
-    expect(await screen.findByText('방송이 저장됐습니다. 수신 Keeper의 대화에서 확인할 수 있습니다.')).toBeInTheDocument()
+    expect(await screen.findByText('방송이 저장됐습니다. 기록 #42 · 개별 멘션은 없습니다.')).toBeInTheDocument()
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(fetch.mock.calls[1]?.[0]).toBe('/api/v1/operator/confirm')
     expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
@@ -121,7 +117,7 @@ describe('Operator broadcast in Fleet Pulse', () => {
     expect(screen.getByRole('status')).toHaveFocus()
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     fireEvent.click(send)
-    await act(async () => { resolveConfirm(Response.json({ status: 'ok', decision: 'confirm' })) })
+    await act(async () => { resolveConfirm(Response.json(broadcastSaved('Fleet update'))) })
     expect(screen.getByRole('status')).toHaveFocus()
     expect(screen.queryByRole('button', { name: '방송 보내기' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '닫기' }))
@@ -146,19 +142,38 @@ describe('Operator broadcast in Fleet Pulse', () => {
   it('cancels a staged broadcast without sending it', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(previewResponse('cancel this'))
-      .mockResolvedValueOnce(Response.json({ status: 'ok', decision: 'deny' }))
+      .mockResolvedValueOnce(Response.json(broadcastDenied('cancel this')))
     vi.stubGlobal('fetch', fetch)
     render(html`<${OperatorBroadcast} />`)
     openBroadcast('cancel this')
     fireEvent.click(screen.getByRole('button', { name: '미리보기' }))
     await screen.findByRole('button', { name: '방송 보내기' })
     fireEvent.click(screen.getByRole('button', { name: '취소' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // Removing the dialog and restoring focus in the overlay cleanup are
+    // separate steps of the asynchronous deny response.
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Keeper 방송' })).toHaveFocus()
+    })
     expect(fetch).toHaveBeenCalledTimes(2)
-    expect(screen.getByRole('button', { name: 'Keeper 방송' })).toHaveFocus()
     expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
       confirm_token: 'opc_test', decision: 'deny',
     })
+  })
+
+  it('does not close a preview in response to a cancellation of another message', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(previewResponse('draft retained'))
+      .mockResolvedValueOnce(Response.json(broadcastDenied('another draft')))
+    vi.stubGlobal('fetch', fetch)
+    render(html`<${OperatorBroadcast} />`)
+    openBroadcast('draft retained')
+    fireEvent.click(screen.getByRole('button', { name: '미리보기' }))
+    await screen.findByRole('button', { name: '방송 보내기' })
+    fireEvent.click(screen.getByRole('button', { name: '취소' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('미리보기 취소 결과를 확인하지 못했습니다')
+    expect(screen.getByText('draft retained')).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('can dismiss an expired preview after the server refuses the deny', async () => {
@@ -184,21 +199,7 @@ describe('Operator broadcast in Fleet Pulse', () => {
     const message = 'Check @misspelled-keeper'
     const fetch = vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(previewResponse(message))
-      .mockResolvedValueOnce(Response.json({
-        status: 'error',
-        decision: 'confirm',
-        tool_name: 'masc_broadcast',
-        result: {
-          tool_name: 'masc_broadcast',
-          result: {
-            ok: false,
-            request_id: 'wmsg-test',
-            seq: 42,
-            mention: 'misspelled-keeper',
-            mention_delivery: { kind: 'rejected', reason: 'target_not_configured' },
-          },
-        },
-      }))
+      .mockResolvedValueOnce(Response.json(broadcastSaved(message, 'rejected', 'misspelled-keeper', 'target_not_configured')))
     vi.stubGlobal('fetch', fetch)
     render(html`<${OperatorBroadcast} />`)
     openBroadcast(message)
@@ -214,6 +215,48 @@ describe('Operator broadcast in Fleet Pulse', () => {
     fireEvent.click(screen.getByRole('button', { name: '닫기' }))
     fireEvent.click(screen.getByRole('button', { name: 'Keeper 방송' }))
     expect(screen.getByRole('textbox', { name: '메시지' })).toHaveValue('')
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['trace', 'token', 'actor', 'message', 'result', 'wrong decision', 'accepted only', 'bare success'])(
+    'keeps a consumed preview unconfirmed on %s mismatch', async problem => {
+      const message = 'status'
+      const saved = broadcastSaved(message)
+      const receipt = problem === 'trace' ? { ...saved, trace_id: 'other' }
+        : problem === 'token' ? { ...saved, executed_action: { ...saved.executed_action, confirm_token: 'other' } }
+        : problem === 'actor' ? { ...saved, executed_action: { ...saved.executed_action, actor: 'other' } }
+        : problem === 'message' ? broadcastSaved('other')
+        : problem === 'result' ? { ...saved, result: broadcastSaved('other').result }
+        : problem === 'wrong decision' ? broadcastDenied(message)
+        : problem === 'bare success' ? { status: 'ok', decision: 'confirm' }
+        : saved
+      const fetch = vi.fn<typeof globalThis.fetch>()
+        .mockResolvedValueOnce(previewResponse(message))
+        .mockResolvedValueOnce(Response.json(receipt, { status: problem === 'accepted only' ? 202 : 200 }))
+      vi.stubGlobal('fetch', fetch)
+      render(html`<${OperatorBroadcast} />`)
+      openBroadcast(message)
+      fireEvent.click(screen.getByRole('button', { name: '미리보기' }))
+      fireEvent.click(await screen.findByRole('button', { name: '방송 보내기' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('전송 결과를 확인하지 못했습니다')
+      expect(screen.getByText(message)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: '방송 보내기' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+      expect(fetch).toHaveBeenCalledTimes(2)
+    },
+  )
+
+  it('keeps a pending mention distinct from the saved message', async () => {
+    const message = 'check @alpha'
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(previewResponse(message))
+      .mockResolvedValueOnce(Response.json(broadcastSaved(message, 'pending', 'alpha')))
+    vi.stubGlobal('fetch', fetch)
+    render(html`<${OperatorBroadcast} />`)
+    openBroadcast(message)
+    fireEvent.click(screen.getByRole('button', { name: '미리보기' }))
+    fireEvent.click(await screen.findByRole('button', { name: '방송 보내기' }))
+    expect(await screen.findByText(/기록 #42 · 멘션 전달은 대기 중입니다/)).toBeInTheDocument()
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 

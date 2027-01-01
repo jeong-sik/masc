@@ -120,12 +120,20 @@ export function appendFact(study: Study, row: Entry, next: Fact): Result<Study, 
   }, study.recipe)
 }
 
-// A later retraction invalidates the measurement. It does not undo a known
-// quality issue. Only another explicit assessment can correct that judgement.
+// A problem belongs to the whole case until explicitly reassessed. A clean
+// assessment covers only that revision, and a withdrawal ends its validity
+// even if a later action refers to the very same revision again.
 export function assessedQuality(row: Entry) {
+  const latest = row.history.at(-1)
+  let needsReview = false
   for (let i = row.history.length - 1; i >= 0; i--) {
     const fact = row.history[i]!
-    if ('quality' in fact && fact.quality !== 'unknown') return fact.quality
+    if (fact.revision !== latest?.revision || fact.state === 'revoked' || fact.state === 'rework'
+      || fact.state === 'unknown') needsReview = true
+    if (!('quality' in fact)) continue
+    if (fact.quality === 'harm') return 'harm'
+    if (fact.quality === 'clear') return needsReview ? 'unknown' : 'clear'
+    needsReview = true
   }
   return 'unknown'
 }

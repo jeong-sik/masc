@@ -136,7 +136,7 @@ export function Evidence({ study, row, write }: { study: Study; row: Entry; writ
         `}
         <label>누적 비용 (${study.plan.costUnit})<input type="number" step="any" min="0" name="cost" placeholder="미확인" /></label>
       </div>
-      <small>채택 여부를 모른 채 측정을 마쳤다면 ‘기간 관찰 완료’를 고르세요. 측정값과 비용은 마지막 기록을 씁니다. 비우면 미확인으로 바뀝니다. 품질은 새로 평가할 때까지 직전 평가가 유지됩니다.</small>
+      <small>채택 여부를 모른 채 측정을 마쳤다면 ‘기간 관찰 완료’를 고르세요. 측정값과 비용은 마지막 기록을 씁니다. 비우면 미확인으로 바뀝니다. 문제가 해소됐다고 평가할 때는 근거를 남기세요.</small>
       <button className="pb-btn pb-btn--primary" type="submit">근거 추가</button>
     </form>
   `

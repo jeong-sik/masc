@@ -20,7 +20,7 @@ type desk = {
   previous : Script.kept -> Script.version -> string -> (Yojson.Safe.t option, string) result;
   passage : Script.kept -> string -> (Briefs.passage option, string) result;
   fetched : string -> (page, string) result;
-  fits : string -> bool;
+  fits : Yojson.Safe.t -> bool;
 }
 
 let text value = `String value
@@ -139,11 +139,12 @@ let write db (ctx : Clock.context) desk (kept : Script.kept) =
                  "earlier_lines_left_out", `Bool (count < all); "untrusted_content", `Bool true ])) in
   let question sources text = { Verdict.text; sources = List.map for_the_records sources } in
   let sources = List.map (fun url -> { url; found = desk.fetched url }) (Option.to_list (Copy.source kept.version.copy)) in
+  let fits_one text = desk.fits (Verdict.widest_request kept text) in
   let* whole = text sources all in
-  if desk.fits whole then Ok (question sources whole)
+  if fits_one whole then Ok (question sources whole)
   else
     (* All of it could be written, so each part of it can. *)
-    let fits sources count = Result.fold ~ok:desk.fits ~error:(Fun.const false) (text sources count) in
+    let fits sources count = Result.fold ~ok:fits_one ~error:(Fun.const false) (text sources count) in
     (* Without its source nobody can approve the script, so the lines make room. *)
     let sources =
       if fits sources 0 then sources

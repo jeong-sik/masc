@@ -13,10 +13,10 @@ type desk = {
   passage : Radio_store_script.kept -> string -> (Radio_store_briefs.passage option, string) result;
   fetched : string -> (page, string) result;
   (** What the station itself found at this address before the transaction, or
-      why it has no text. Never the presenter's account of it. *)
-  fits : string -> bool;
-  (** Whether one answer of the worker can carry a question with this text. The
-      answer holds it as a JSON string, which has more bytes than the text. *)
+      why it has no text. Never the presenter's account of it. The text is valid
+      UTF-8. The reason is the station's own short sentence. *)
+  fits : Yojson.Safe.t -> bool;
+  (** Whether one answer of the worker can carry this request. *)
 }
 
 val write :

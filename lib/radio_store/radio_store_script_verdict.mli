@@ -60,6 +60,10 @@ val on_its_way : Radio_store_database.t -> Radio_store_script.kept -> (bool, str
 (** The question about its last revision has no answer yet, or approved the
     words. Nobody has to be reached for it. *)
 
+val widest_request : Radio_store_script.kept -> string -> Yojson.Safe.t
+(** The request with this text as the host would read it, with the longest id
+    that a round of this revision can get. For measuring it before it is asked. *)
+
 val ask :
   Radio_store_database.writing -> Radio_store_script.kept -> question -> at:float ->
   (asked, string) result

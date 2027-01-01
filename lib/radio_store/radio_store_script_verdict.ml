@@ -149,9 +149,12 @@ let accounts_for copy sources =
   | None -> true
   | Some cited -> List.exists (fun source -> String.equal source.url cited) sources
 
+let name (kept : Script.kept) ~round = Printf.sprintf "%s-%d-%d" kept.script.sc_id kept.script.sc_revision round
+let widest_request kept text = request ~request_id:(name kept ~round:max_int) text
+
 let add db (kept : Script.kept) ~round ({ text; sources } : question) ~at =
   let script = kept.script.sc_id and revision = kept.script.sc_revision in
-  let request_id = Printf.sprintf "%s-%d-%d" script revision round in
+  let request_id = name kept ~round in
   let request = request ~request_id text in
   let* () =
     if accounts_for kept.version.copy sources then Ok ()

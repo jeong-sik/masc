@@ -28,7 +28,6 @@ type prepared_prompt =
   ; board_with_references : Keeper_context_layers.prepared_content option
   ; frame : Keeper_context_layers.prepared_content
   ; user_message : string
-  ; current_task_id : string option
   ; own_recent_actions : (Keeper_own_recent_actions.turn list, string) result
   ; workspace_memory : Workspace_memory_ledger.observation
   ; wiki_contents : Keeper_wiki_contents.t
@@ -186,37 +185,19 @@ let rejected_digest_input input =
 ;;
 
 (* A turn is rendered as rows in the recorded order. Successful calls that
-   follow one another with the same attribution are one row: the attribution
-   is stated once, and each tool is named once per run with the number of
-   calls in it. A refusal, deferral, unrecorded call or explicit gap
-   ends a run. The digest counts refusals before the display selection.
+   follow one another are one row, and each tool is named once per run with
+   the number of calls in it. A refusal, deferral, unrecorded call or
+   explicit gap ends a run. The digest counts refusals before the display
+   selection.
 
-   One saved prompt stated the same attribution 216 times, once per
-   successful call, and those repeats were 31% of its characters. *)
-type own_recent_actions_ok_run =
-  { run_provenance : Keeper_own_recent_actions.provenance
-  ; run_tools_newest_first : (string * int) list
-  }
-
-(* The turn's rows so far: the finished rows newest first, and the run of
-   successful calls that is still open. *)
+   The turn's rows so far: the finished rows newest first, and the tools of
+   the run of successful calls that is still open, empty between runs. *)
 type own_recent_actions_rows =
   { finished_newest_first : string list
-  ; open_run : own_recent_actions_ok_run option
+  ; open_run_newest_first : (string * int) list
   ; details_visible : bool
   ; has_delegation_receipt : bool
   }
-
-let same_provenance
-    (a : Keeper_own_recent_actions.provenance)
-    (b : Keeper_own_recent_actions.provenance)
-  =
-  Option.equal String.equal a.Keeper_own_recent_actions.task_id b.Keeper_own_recent_actions.task_id
-  && Option.equal
-       String.equal
-       a.Keeper_own_recent_actions.trace_id
-       b.Keeper_own_recent_actions.trace_id
-;;
 
 (* Two distinct argument objects can share a shortened preview. Leave the
    reason in their digest entries when the usual coordinates would no
@@ -226,7 +207,6 @@ let ambiguous_refusal_preview failures (digest : Keeper_own_recent_actions.failu
     (fun (other : Keeper_own_recent_actions.failure_digest) ->
        other.failure_last_turn = digest.failure_last_turn
        && String.equal other.failure_tool digest.failure_tool
-       && same_provenance other.failure_provenance digest.failure_provenance
        && other.failure_input <> digest.failure_input
        && match other.failure_input with
           | Arguments input -> String.equal (rejected_digest_input input) preview
@@ -234,60 +214,44 @@ let ambiguous_refusal_preview failures (digest : Keeper_own_recent_actions.failu
     failures
 ;;
 
-let add_tool_to_run run tool =
-  match run.run_tools_newest_first with
+let add_tool_to_run run_newest_first tool =
+  match run_newest_first with
   | (last_tool, count) :: earlier when String.equal last_tool tool ->
-    { run with run_tools_newest_first = (last_tool, count + 1) :: earlier }
-  | tools -> { run with run_tools_newest_first = (tool, 1) :: tools }
+    (last_tool, count + 1) :: earlier
+  | tools -> (tool, 1) :: tools
 ;;
 
-let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_recent_actions.turn) =
+let format_own_recent_actions_turn ~limit (turn : Keeper_own_recent_actions.turn) =
   let turn_id = string_of_int turn.turn_id in
-  let provenance_json provenance =
-    Keeper_own_recent_actions.provenance_to_json ~current_task_id provenance
-    |> Yojson.Safe.to_string
-  in
-  let ok_run_row run =
+  let ok_run_row run_newest_first =
     let tools =
-      List.rev run.run_tools_newest_first
+      List.rev run_newest_first
       |> List.map (fun (tool, count) ->
         if count = 1 then tool else Printf.sprintf "%s ×%d" tool count)
       |> String.concat ", "
     in
     render_fragment
       Prompt_names.keeper_world_own_recent_actions_turn_ok_row
-      [ "provenance", provenance_json run.run_provenance
-      ; "turn_id", turn_id
-      ; "tools", tools
-      ]
+      [ "turn_id", turn_id; "tools", tools ]
   in
   let close_run rows =
-    match rows.open_run with
-    | None -> rows.finished_newest_first
-    | Some run -> ok_run_row run :: rows.finished_newest_first
+    match rows.open_run_newest_first with
+    | [] -> rows.finished_newest_first
+    | run -> ok_run_row run :: rows.finished_newest_first
   in
   let add_own_row rows row =
-    { rows with finished_newest_first = row :: close_run rows; open_run = None }
+    { rows with finished_newest_first = row :: close_run rows; open_run_newest_first = [] }
   in
   let add_call rows (call : Keeper_own_recent_actions.call) =
-    let provenance = provenance_json call.provenance in
     let add_success () =
-      match rows.open_run with
-      | Some run when same_provenance run.run_provenance call.provenance ->
-        { rows with open_run = Some (add_tool_to_run run call.tool) }
-      | Some _ | None ->
-        { rows with finished_newest_first = close_run rows
-        ; open_run =
-            Some
-              { run_provenance = call.provenance
-              ; run_tools_newest_first = [ call.tool, 1 ]
-              }
-        }
+      { rows with
+        open_run_newest_first = add_tool_to_run rows.open_run_newest_first call.tool
+      }
     in
     let open Keeper_own_recent_actions in
     match call.outcome, call.input with
     | Delegate_call delegation, (Arguments _ | Artifact_reference | Unstated_input) ->
-      let fields = [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool ] in
+      let fields = [ "turn_id", turn_id; "tool", call.tool ] in
       let receipt = Keeper_delegation_history.to_json delegation in
       let row = match receipt with
         | None ->
@@ -312,7 +276,7 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
       add_own_row rows
         (render_fragment
            Prompt_names.keeper_world_own_recent_actions_turn_post_row
-           [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool
+           [ "turn_id", turn_id; "tool", call.tool
            ; "post", observation ])
     | Ok_call, (Arguments _ | Artifact_reference | Unstated_input) -> add_success ()
     | Command_call { result; execution_id; reply_failed },
@@ -322,7 +286,7 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
        | Succeeded | Failed | Unsettled ->
          add_own_row rows
            (render_fragment Prompt_names.keeper_world_own_recent_actions_command_row
-              [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool
+              [ "turn_id", turn_id; "tool", call.tool
               ; "reply_failed", string_of_bool reply_failed
               ; "execution_id", Yojson.Safe.to_string (Json_encode.string_opt execution_id)
               ; "result", Yojson.Safe.to_string (Keeper_command_result.to_json result) ]))
@@ -334,7 +298,7 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
         rows
         (render_fragment
            Prompt_names.keeper_world_own_recent_actions_turn_rejected_unstated_input_row
-           [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool ])
+           [ "turn_id", turn_id; "tool", call.tool ])
     (* The refusal text is left off too, whichever stage refused. Before
        execution it prints the argument object back
        (Agent_core.Tool_input_validation.format_errors_inline), which would put
@@ -346,22 +310,22 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
         rows
         (render_fragment
            Prompt_names.keeper_world_own_recent_actions_turn_rejected_artifact_reference_row
-           [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool ])
+           [ "turn_id", turn_id; "tool", call.tool ])
     | Failed_call None, Arguments input ->
       add_own_row
         rows
         (render_fragment
            Prompt_names.keeper_world_own_recent_actions_turn_rejected_row
-           [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool; "input", input ])
+           [ "turn_id", turn_id; "tool", call.tool; "input", input ])
     | Failed_call (Some detail), Arguments input ->
       let key = Prompt_names.keeper_world_own_recent_actions_turn_rejected_detail_row in
       let vars =
-        [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool
+        [ "turn_id", turn_id; "tool", call.tool
         ; "input", input; "detail", detail ]
       in
       (* Check the template that actually rendered this row. An override
-         may omit the reason or its attribution. In that case keep the
-         digest's original detail, as on a failed render. *)
+         may omit the reason. In that case keep the digest's original
+         detail, as on a failed render. *)
       (match Prompt_registry.resolve_and_render_prompt_template
                ~required_variables:(List.map fst vars) key vars with
        | Ok (_, row) -> add_own_row rows row
@@ -374,16 +338,16 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
         rows
         (render_fragment
            Prompt_names.keeper_world_own_recent_actions_turn_deferred_row
-           [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool ])
+           [ "turn_id", turn_id; "tool", call.tool ])
     | Unrecorded_call, (Arguments _ | Artifact_reference | Unstated_input) ->
       add_own_row
         rows
         (render_fragment
            Prompt_names.keeper_world_own_recent_actions_turn_unrecorded_row
-           [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool ])
+           [ "turn_id", turn_id; "tool", call.tool ])
   in
   let initial =
-    { finished_newest_first = []; open_run = None
+    { finished_newest_first = []; open_run_newest_first = []
     ; details_visible = true; has_delegation_receipt = false }
   in
   let add rows = function
@@ -2046,7 +2010,7 @@ let format_recent_work = function
    section's own rows ({!Keeper_context_layers.prepare_rows}): the window moves
    one turn at a time, so a resumed official-client session already holds all
    but the newest and is sent only the rows it lacks (#45131). *)
-let format_recent_actions_section ~current_task_id own_recent_actions
+let format_recent_actions_section own_recent_actions
   : Keeper_context_layers.prepared_content option =
   match own_recent_actions with
   | Ok [] -> None
@@ -2064,7 +2028,7 @@ let format_recent_actions_section ~current_task_id own_recent_actions
     let failures = Keeper_own_recent_actions.digest_failures turns in
     let limit = File_setting.(read own_calls_per_turn) in
     let rows, visibility =
-      List.map (format_own_recent_actions_turn ~limit ~current_task_id) turns |> List.split
+      List.map (format_own_recent_actions_turn ~limit) turns |> List.split
     in
     (* The digest points to the latest turn. Each row is sent with it or
        already held by the resumed session under that row's exact digest. *)
@@ -2108,8 +2072,6 @@ let format_recent_actions_section ~current_task_id own_recent_actions
        then Buffer.add_string ubuf (heading ^ "\n");
        List.iter
          (fun (digest : Keeper_own_recent_actions.failure_digest) ->
-           let provenance = Keeper_own_recent_actions.provenance_to_json
-             ~current_task_id digest.failure_provenance |> Yojson.Safe.to_string in
            let count = string_of_int digest.failure_count in
            let last_turn = string_of_int digest.failure_last_turn in
            let row =
@@ -2119,29 +2081,27 @@ let format_recent_actions_section ~current_task_id own_recent_actions
              | Keeper_own_recent_actions.Artifact_reference ->
                render
                  Prompt_names.keeper_observation_rejected_digest_artifact_reference_row
-                 [ "provenance", provenance
-                 ; "tool", digest.failure_tool
+                 [ "tool", digest.failure_tool
                  ; "count", count
                  ; "last_turn", last_turn
                  ]
                  ~fallback:
                    (String.concat
                       " "
-                      [ "-"; digest.failure_tool; "×" ^ count; "@" ^ last_turn; provenance ])
+                      [ "-"; digest.failure_tool; "×" ^ count; "@" ^ last_turn ])
              (* No input and no refusal text here either: the record does not
                 say what the input was. *)
              | Keeper_own_recent_actions.Unstated_input ->
                render
                  Prompt_names.keeper_observation_rejected_digest_unstated_input_row
-                 [ "provenance", provenance
-                 ; "tool", digest.failure_tool
+                 [ "tool", digest.failure_tool
                  ; "count", count
                  ; "last_turn", last_turn
                  ]
                  ~fallback:
                    (String.concat
                       " "
-                      [ "-"; digest.failure_tool; "×" ^ count; "@" ^ last_turn; provenance ])
+                      [ "-"; digest.failure_tool; "×" ^ count; "@" ^ last_turn ])
              | Keeper_own_recent_actions.Arguments input ->
                let input = rejected_digest_input input in
                let detail_suffix =
@@ -2153,8 +2113,7 @@ let format_recent_actions_section ~current_task_id own_recent_actions
                in
                render
                  Prompt_names.keeper_observation_rejected_digest_row
-                 [ "provenance", provenance
-                 ; "tool", digest.failure_tool
+                 [ "tool", digest.failure_tool
                  ; "input", input
                  ; "count", count
                  ; "last_turn", last_turn
@@ -2168,7 +2127,6 @@ let format_recent_actions_section ~current_task_id own_recent_actions
                       ; input
                       ; "×" ^ count
                       ; "@" ^ last_turn ^ detail_suffix
-                      ; provenance
                       ])
            in
            Buffer.add_string ubuf (row ^ "\n"))
@@ -2226,13 +2184,6 @@ let prepare_prompt
   in
   let connector_presence_failures = observation.connected_surface_failures in
   let autonomous_trigger = autonomous_trigger_lines ~decision:turn_decision in
-  let current_task_id =
-    match current_task with
-    | Keeper_world_observation_inputs.No_current_task -> None
-    | Current_task { task; _ } | Recovered_current_task { task; _ } -> Some task.Masc_domain.id
-    | Current_task_missing {task_id; _} | Current_task_unavailable {task_id; _} ->
-      Some (Keeper_id.Task_id.to_string task_id)
-  in
   let board_events = List.filter Keeper_world_observation.is_board_context_event
       observation.pending_board_events in
   let content_of : Keeper_context_layers.layer_id -> string option = function
@@ -2595,7 +2546,7 @@ let prepare_prompt
        :: (scheduled_requests @ answered_asks @ webhooks_received
            @ [ Keeper_wake_reply_delivery.render ~origin_channel ]))
   in
-  { common_layers; board_with_references=board_references board_events; frame; user_message; current_task_id
+  { common_layers; board_with_references=board_references board_events; frame; user_message
   ; own_recent_actions=observation.own_recent_actions; workspace_memory; wiki_contents; shared_storage }
 ;;
 
@@ -2603,8 +2554,7 @@ let project_prompt prepared ?workspace_memory_access ?own_recent_actions
     ?(recent_work = Keeper_recent_work.Absent) () =
   let own_recent_actions = match own_recent_actions with
     | Some actions -> actions | None -> prepared.own_recent_actions in
-  let own_recent_actions_section =
-    format_recent_actions_section ~current_task_id:prepared.current_task_id own_recent_actions in
+  let own_recent_actions_section = format_recent_actions_section own_recent_actions in
   let content_of layer = match layer with
     | Keeper_context_layers.Workspace_memory ->
       format_workspace_memory_observation ?access:workspace_memory_access prepared.workspace_memory

@@ -689,25 +689,25 @@ let test_a_rows_only_omission_names_no_section () =
   check (list string) "no section is left out whole" [] (section_names delivery.unchanged_sections)
 ;;
 
-(* A turn's row is written again when the keeper selects another task: the
-   row's task relation is relative to this turn's task. A session that holds
-   the old version of that row must not be told its copy still holds, so the
-   section goes out whole even though an unchanged row is still held. *)
+(* A turn's row is written again when the notice of its delegation arrives.
+   A session that holds the old version of that row must not be told its copy
+   still holds, so the section goes out whole even though an unchanged row is
+   still held. *)
 let test_a_row_written_again_in_place_sends_the_section_whole () =
   use_markdown_prompts ();
-  let other_task turn =
+  let with_notice turn =
     if turn = 1 then action_row turn
-    else Printf.sprintf "- [turn %d] Execute -> ok OTHER-TASK\n" turn
+    else Printf.sprintf "- [turn %d] Execute -> ok NOTICE\n" turn
   in
   let first = world_state_turn (world_state_with_actions [ 1; 2; 3 ]) in
-  let reselected = world_state_turn (world_state_with_actions ~row:other_task [ 1; 2; 3; 4 ]) in
-  let delivery = resume ~held:(start_holding first) reselected in
+  let noticed = world_state_turn (world_state_with_actions ~row:with_notice [ 1; 2; 3; 4 ]) in
+  let delivery = resume ~held:(start_holding first) noticed in
   check (list string) "nothing is named as sent in part" []
     (section_names delivery.partly_held_sections);
   check bool "every row goes out, the unchanged one included" true
     (List.for_all (sends delivery) [ 1; 2; 3; 4 ]);
   check bool "the rewritten rows go out in their new form" true
-    (contains delivery.prompt "[turn 2] Execute -> ok OTHER-TASK")
+    (contains delivery.prompt "[turn 2] Execute -> ok NOTICE")
 ;;
 
 (* Rows that repeat one text cannot be named apart, so the section is compared

@@ -41,15 +41,6 @@ type outcome =
           refusal: rendering it as either tells the keeper something the
           record does not. *)
 
-type provenance = { task_id : string option; trace_id : string option }
-(** Missing, blank or malformed attribution remains [None], never inferred. *)
-
-type task_relation = Selected_task | Other_task | Unknown_task
-
-val task_relation : current_task_id:string option -> provenance -> task_relation
-val provenance_to_json : current_task_id:string option -> provenance -> Yojson.Safe.t
-(** Relation is to the turn's selected task identity, not task lifecycle status. *)
-
 type input =
   | Arguments of string
       (** The argument object as the log persisted it, which may already
@@ -72,7 +63,8 @@ type input =
 type call =
   { tool : string
   ; input : input
-  ; provenance : provenance
+  ; trace_id : string option
+      (** Missing, blank or malformed is [None], never inferred. *)
   ; source_position : int
       (** Original zero-based row position within this read window, not a
           global journal identity. Preserved when calls are grouped into turns. *)
@@ -135,15 +127,13 @@ type failure_digest =
   ; failure_count : int
   ; failure_detail : string option
         (** The newest occurrence's refusal text, [None] when unexplained. *)
-  ; failure_provenance : provenance
   ; failure_last_turn : int
   }
 
 val digest_failures : ?limit:int -> turn list -> failure_digest list
 (** Collapses the window's refusals into one row per distinct rejected
-    (tool, input, task, trace), counted, newest occurrence first, capped at [limit]
-    (default 8). Unknown task or trace identities are separated by turn occurrence, rather than
-    assumed to be the same execution. Pure. Empty when every call in the window succeeded. *)
+    (tool, input), counted, newest occurrence first, capped at [limit]
+    (default 8). Pure. Empty when every call in the window succeeded. *)
 
 val externalize_failures :
   base_path:string -> keeper_name:string ->

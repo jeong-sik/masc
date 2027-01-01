@@ -194,7 +194,7 @@ let action_turn turn_id calls : Masc.Keeper_own_recent_actions.turn =
 
 let call ~source_position ~tool ~input ~outcome : Masc.Keeper_own_recent_actions.call =
   { Masc.Keeper_own_recent_actions.tool; input = Masc.Keeper_own_recent_actions.Arguments input; outcome;
-    provenance = { task_id=Some "fixture-task"; trace_id=Some "fixture-trace" };
+    trace_id = Some "fixture-trace";
     source_position }
 ;;
 
@@ -351,7 +351,7 @@ let test_failure_digest_dedupes_and_counts () =
     ["alpha"; "beta"];
   let key = Prompt_names.keeper_world_own_recent_actions_turn_rejected_detail_row in
   Fun.protect ~finally:(fun () -> Prompt_registry.clear_prompt_override key) (fun () ->
-    match Prompt_registry.set_override key "{{turn_id}} {{tool}} {{input}} {{provenance}}" with
+    match Prompt_registry.set_override key "{{turn_id}} {{tool}} {{input}}" with
     | Error detail -> fail detail
     | Ok () ->
       let section = own_recent_actions_section (user_message observation) in
@@ -359,12 +359,15 @@ let test_failure_digest_dedupes_and_counts () =
         1 (count_occurrences ~needle section))
 ;;
 
-let test_action_provenance_survives_task_switch () =
+(* The digest says what not to send again, so the same call refused under
+   several tasks and turns is one row with one count. The turns stay apart. *)
+let test_one_refused_call_is_one_digest_row () =
   let module Actions = Masc.Keeper_own_recent_actions in
-  let row ?task ?trace turn =
+  let row ?task ?trace ?(path = "file") turn =
+    let input = `Assoc ["path", `String path] in
     `Assoc (["keeper", `String "me"; "keeper_turn_id", `Int turn;
-             "tool", `String "read_file"; "input", `Assoc ["path", `String "file"];
-             Masc.Keeper_tool_call_row.input_form_field (`Assoc ["path", `String "file"]);
+             "tool", `String "read_file"; "input", input;
+             Masc.Keeper_tool_call_row.input_form_field input;
              "disposition", `String "failed"; "wire_outcome", `String "error";
              "output", `String "unavailable"]
             @ (match task with None -> [] | Some id -> ["task_id", `String id])
@@ -374,30 +377,15 @@ let test_action_provenance_survives_task_switch () =
        row ~task:"task-A" ~trace:"trace-A" 101;
        row ~task:"task-B" ~trace:"trace-B" 1;
        row ~task:"task-A" ~trace:"trace-C" 1;
-       row 3; row ~task:"" ~trace:"" 4] in
+       row ~path:"another" 3; row ~task:"" ~trace:"" 4] in
   check int "same numeric turn in different traces remains distinct" 6 (List.length turns);
-  let digests = Actions.digest_failures turns in
-  check int "different tasks, traces and unattributed turns do not merge" 5 (List.length digests);
-  check (list int) "digest order follows persisted occurrence, not trace-local turn numbers"
-    [4;3;1;1;101] (List.map (fun (d : Actions.failure_digest) -> d.failure_last_turn) digests);
-  let counts = List.map (fun (d : Actions.failure_digest) -> d.failure_count) digests
-    |> List.sort Int.compare in
-  check (list int) "only the same recorded task and trace count together" [1;1;1;1;2] counts;
-  let task id = { (make_task ~task_status:Masc_domain.Todo ()) with id } in
-  let observation = {base_observation with WO.own_recent_actions=Ok turns} in
-  let render id = user_message ~current_task:(task id) observation |> own_recent_actions_section in
-  let a = render "task-A" and b = render "task-B" in
-  let has label text expected = check bool label true
-      (Option.is_some (Astring.String.find_sub ~sub:expected text)) in
-  has "A was selected before the switch" a
-    {|"task_relation":"selected_task","task_id":"task-A","trace_id":"trace-A"|};
-  has "old A stays present with its own attribution" b
-    {|"task_relation":"other_task","task_id":"task-A","trace_id":"trace-A"|};
-  has "B is selected after the switch" b
-    {|"task_relation":"selected_task","task_id":"task-B","trace_id":"trace-B"|};
-  has "missing and blank attribution remain unknown" b
-    {|"task_relation":"unknown_task","task_id":null,"trace_id":null|};
-  check int "rendering does not remove previous task history" 6 (List.length turns)
+  check (list (pair int int)) "each refused call once, newest first, with its count and last turn"
+    [5, 4; 1, 3]
+    (Actions.digest_failures turns
+     |> List.map (fun (d : Actions.failure_digest) -> d.failure_count, d.failure_last_turn));
+  let section = own_recent_actions_section
+      (user_message {base_observation with WO.own_recent_actions=Ok turns}) in
+  check int "every turn keeps its own row" 6 (count_occurrences ~needle:"- [turn " section)
 ;;
 
 let test_action_occurrences_keep_source_order () =
@@ -413,8 +401,9 @@ let test_action_occurrences_keep_source_order () =
   let unknown = project unknown_rows in
   check (list int) "unknown trace numeric reuse is a new occurrence" [1;2;1]
     (List.map (fun (t : Actions.turn) -> t.turn_id) unknown);
-  check (list int) "only contiguous unknown calls count together" [1;1;2]
-    (Actions.digest_failures unknown |> List.map (fun (d : Actions.failure_digest) -> d.failure_count));
+  check (list (pair string int)) "a refused call is counted across its occurrences" ["x",3; "y",1]
+    (Actions.digest_failures unknown
+     |> List.map (fun (d : Actions.failure_digest) -> d.failure_tool, d.failure_count));
   let recent = Actions.turns_of_rows ~keeper_name:"me" ~max_turns:2 unknown_rows in
   check (list int) "dropping the first occurrence preserves later turn 1" [2;1]
     (List.map (fun (t : Actions.turn) -> t.turn_id) recent);
@@ -557,7 +546,7 @@ let test_failed_payloads_remain_retrievable () =
       check bool "successful call is untouched" true (untouched = success);
       check bool "identical failures retain identical payload references" true
         (call.input = repeated.input && call.outcome = repeated.outcome
-         && call.provenance = repeated.provenance);
+         && call.trace_id = repeated.trace_id);
       check (pair int int) "externalization preserves source occurrence positions" (0, 2)
         (call.source_position, repeated.source_position);
       call
@@ -2261,8 +2250,8 @@ let () =
             test_failure_digest_dedupes_and_counts;
           test_case "unknown occurrences and interleaved failures retain source order" `Quick
             test_action_occurrences_keep_source_order;
-          test_case "task switch preserves action provenance and separate digests" `Quick
-            test_action_provenance_survives_task_switch;
+          test_case "one refused call is one digest row across tasks and turns" `Quick
+            test_one_refused_call_is_one_digest_row;
           test_case "no digest block without refusals" `Quick
             test_no_digest_without_failures;
           test_case "a refused input carrying the reserved _blob key is named, never replayed" `Quick

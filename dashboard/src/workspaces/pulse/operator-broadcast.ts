@@ -6,14 +6,23 @@ import {
   type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type SyntheticEvent,
 } from 'react'
 import { confirmOperatorBroadcast, previewOperatorBroadcast } from '../../api/operator-broadcast'
-import type { BroadcastMentionRejectionReason } from '../../api/schemas/operator-action'
+import type { BroadcastMentionRejectionReason, BroadcastPreview } from '../../api/schemas/operator-action'
+import { beginBroadcast, broadcastKey, finishBroadcast, pendingBroadcast, type BroadcastAttempt } from './pending-broadcast'
 import { DialogOverlay } from '../../components/common/dialog'
 import { authSession, canAccessAdmin, currentSessionEpoch, sessionEpoch, type AuthSession } from '../../core/auth'
 
 type BrowserSession = Extract<AuthSession, { readonly accountId: string }>
-type Preview = { token: string; message: string }
 type Intent = 'preview' | 'confirm' | 'deny'
-type BroadcastReceipt = { kind: 'recorded' | 'rejected' | 'unknown'; text: string }
+type BroadcastReceipt =
+  | { kind: 'recorded' | 'rejected' | 'cancel_unknown'; text: string }
+  | { kind: 'unknown'; text: string; attempt: BroadcastAttempt; sent?: string }
+
+function unconfirmed(attempt: BroadcastAttempt, sent?: string): BroadcastReceipt {
+  return {
+    kind: 'unknown', attempt, sent,
+    text: '전송 결과를 확인하지 못했습니다. 중복 방송을 피하려면 작업공간의 기록과 수신 Keeper의 대화를 확인하세요.',
+  }
+}
 
 const pendingCopy: Record<Intent, string> = {
   preview: '미리보기 준비 중…',
@@ -40,13 +49,15 @@ export function OperatorBroadcast() {
 }
 
 function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: number }) {
+  const key = broadcastKey(session.accountId, session.workspaceId)
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState('')
-  const [preview, setPreview] = useState<Preview | null>(null)
+  const [preview, setPreview] = useState<BroadcastPreview | null>(null)
   const [pending, setPending] = useState<Intent | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<BroadcastReceipt | null>(null)
   const active = useRef<AbortController | null>(null)
+  const newMessage = useRef(false)
   const textInput = useRef<HTMLTextAreaElement>(null)
   const previewText = useRef<HTMLParagraphElement>(null)
   const feedback = useRef<HTMLParagraphElement>(null)
@@ -63,8 +74,10 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
     // dialog without landing on the next action or stealing a newer dialog.
     const target = notice ? feedback.current : preview ? previewText.current : null
     const owner = document.activeElement?.closest('[aria-modal="true"]')
-    if (target && (!owner || owner.contains(target))) target.focus()
-  }, [notice, preview])
+    const next = target ?? (newMessage.current ? textInput.current : null)
+    newMessage.current = false
+    if (next && (!owner || owner.contains(next))) next.focus()
+  }, [notice, preview, open, result])
 
   function ownsRequest() {
     const live = authSession.peek()
@@ -72,8 +85,18 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
       && live.accountId === session.accountId && live.workspaceId === session.workspaceId
   }
 
+  function showUnconfirmed(attempt: BroadcastAttempt, sent?: string) {
+    setPreview(null)
+    setDraft('')
+    setError(null)
+    setResult(unconfirmed(attempt, sent))
+  }
+
   async function act(intent: Intent) {
     if (active.current || result || !ownsRequest()) return
+    const previous = pendingBroadcast(key)
+    if (previous && intent !== 'deny') return showUnconfirmed(previous)
+    let attempt: BroadcastAttempt | undefined
     const controller = new AbortController()
     active.current = controller
     setPending(intent)
@@ -86,11 +109,15 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
         if (!response.ok) throw new Error('broadcast preview missing')
         const staged = response.value
         if (staged.preview.payload.message !== message) throw new Error('broadcast preview changed')
-        if (current()) setPreview({ token: staged.confirm_token, message: staged.preview.payload.message })
+        if (current()) setPreview(staged)
       } else if (preview) {
-        const receipt = await confirmOperatorBroadcast(preview.token, intent, controller.signal)
+        if (intent === 'confirm') {
+          attempt = beginBroadcast(key)
+          if (!attempt) return
+        }
+        const receipt = await confirmOperatorBroadcast(preview, intent, controller.signal)
         if (!current()) return
-        if (!receipt.ok || receipt.value.decision !== intent) throw new Error('broadcast confirmation missing')
+        if (!receipt.ok) throw new Error('broadcast confirmation missing')
         const response = receipt.value
         if (response.decision === 'deny') {
           setPreview(null)
@@ -105,27 +132,23 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
             text: `방송이 저장됐습니다. ${target} 전달이 거절됐습니다. ${mentionRejectionCopy[mention_delivery.reason]}`,
           })
         } else {
-          setResult({
-            kind: 'recorded',
-            text: response.status === 'deferred'
-              ? '방송이 저장됐습니다. 멘션 전달은 대기 중입니다.'
-              : '방송이 저장됐습니다. 수신 Keeper의 대화에서 확인할 수 있습니다.',
-          })
+          const saved = response.result.result
+          const delivery = saved.workspace_only ? '작업공간에만 기록됐습니다.'
+            : response.status === 'deferred' ? '멘션 전달은 대기 중입니다.'
+            : saved.mention_delivery.kind === 'passive' ? '개별 멘션은 없습니다.'
+            : '멘션 전달이 접수됐습니다.'
+          setResult({ kind: 'recorded', text: `방송이 저장됐습니다. 기록 #${saved.seq} · ${delivery}` })
         }
+        if (attempt) finishBroadcast(attempt)
         setDraft('')
       }
     } catch {
       if (!current()) return
-      if (intent === 'confirm') {
-        // The request can reach the server even if reading its receipt fails.
-        // Keep the sent text visible and make the consumed token unavailable.
-        setResult({
-          kind: 'unknown',
-          text: '전송 결과를 확인하지 못했습니다. 다시 보내기 전에 수신 Keeper의 대화를 확인하세요.',
-        })
+      if (intent === 'confirm' && attempt) {
+        showUnconfirmed(attempt, message)
       } else if (intent === 'deny') {
         setResult({
-          kind: 'unknown',
+          kind: 'cancel_unknown',
           text: '미리보기 취소 결과를 확인하지 못했습니다. 창을 닫을 수 있습니다.',
         })
       } else {
@@ -144,6 +167,7 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
       return
     }
     setOpen(false)
+    if (result?.kind === 'unknown') return
     setPreview(null)
     setError(null)
     setResult(null)
@@ -154,6 +178,8 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
       onKeyDown=${preventRepeatedEnter}
       onClick=${(event: SyntheticEvent<HTMLButtonElement>) => {
         event.currentTarget.focus({ preventScroll: true })
+        const previous = pendingBroadcast(key)
+        if (previous && (result?.kind !== 'unknown' || result.attempt !== previous)) showUnconfirmed(previous)
         setOpen(true)
       }}>Keeper 방송</button>
     ${open && html`
@@ -161,18 +187,20 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
         labelledBy=${titleId}
         describedBy=${descriptionId}
         onClose=${close}
-        initialFocusRef=${textInput}
+        initialFocusRef=${result ? feedback : textInput}
         overlayClass="ap-modal-backdrop"
         panelClass="ap-modal-panel ap-modal-panel--lg"
       >
         <h2 id=${titleId} className="op-bcast-title">Keeper 방송</h2>
         <p id=${descriptionId} className="op-bcast-desc">이 작업 공간의 Keeper에게 운영자 이름으로 보냅니다.</p>
-        ${preview ? html`
+        ${result?.kind === 'unknown' ? result.sent && html`
+          <p className="op-bcast-preview--sent">${result.sent}</p>
+        ` : preview ? html`
           ${!result && html`<p className="op-bcast-notice">보낼 내용</p>`}
           <p ref=${previewText} tabIndex=${-1} className=${result
             ? 'op-bcast-preview--sent'
             : 'op-bcast-preview'
-          }>${preview.message}</p>
+          }>${preview.preview.payload.message}</p>
         ` : html`
           <label className="op-bcast-label" htmlFor=${messageId}>메시지</label>
           <textarea
@@ -205,10 +233,18 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
         `}
         <div className="op-bcast-actions"
           aria-busy=${busy} onKeyDown=${preventRepeatedEnter}>
-          <button type="button" className=${result ? 'btn-ghost op-bcast-close-full' : 'btn-ghost'}
+          <button type="button" className=${result && result.kind !== 'unknown' ? 'btn-ghost op-bcast-close-full' : 'btn-ghost'}
             disabled=${busy} onClick=${close}>
             ${result ? '닫기' : '취소'}
           </button>
+          ${result?.kind === 'unknown' && html`
+            <button type="button" className="btn-ghost op-bcast-new" onClick=${() => {
+              if (!ownsRequest() || active.current) return
+              finishBroadcast(result.attempt)
+              newMessage.current = true
+              setResult(null)
+            }}>기록 확인 후 새 방송 작성</button>
+          `}
           ${!preview && !result && html`
             <button type="button" className="btn-primary op-bcast-preview-btn"
               disabled=${busy || !message} onClick=${() => void act('preview')}>미리보기</button>

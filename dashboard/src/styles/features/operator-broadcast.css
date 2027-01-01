@@ -55,6 +55,11 @@
   gap: var(--sp-2);
 }
 
+.op-bcast-new {
+  grid-column: span 2;
+  justify-self: end;
+}
+
 .op-bcast-close-full {
   grid-column: span 3 / span 3;
   justify-self: end;

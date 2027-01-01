@@ -1,3 +1,4 @@
+import { goalToolResult } from '../../test-support/goal-tool'
 import { toolReceipt } from '../../test-support/keeper-decision'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { ADMIN_DECISION_LOCKED, KEEPER_ANSWER_LOCKED } from '../../lib/gate-approval-labels'
@@ -652,11 +653,16 @@ describe('workspaces/work', () => {
         writes.push(rpc.params)
         const args = rpc.params.arguments
         if (typeof args.due_date === 'string') dueDate = args.due_date
-        const text = JSON.stringify({
+        const result = goalToolResult('masc_goal_upsert', {
           status: 'ok', goal_id: args.id, action: 'updated',
-          goal: { id: args.id, title: item.title, due_date: dueDate },
+          goal: {
+            id: args.id, title: item.title, due_date: dueDate, priority: item.priority,
+            criterion_revision: item.criterionRevision, procedure: item.procedure,
+            measure: { kind: 'done_when', condition: item.measure.condition },
+          },
+          event_recordings: [{ event_type: 'goal_updated', event_id: 'event', status: 'recorded' }],
         })
-        return jsonResponse({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text }] } })
+        return jsonResponse({ jsonrpc: '2.0', id: rpc.id, result })
       }
       return jsonResponse({}, 404)
     }) as typeof fetch

@@ -36,6 +36,7 @@ import {
   GoalMeasurementEntry, measured, recordMeasurement, type MeasurementDraft, type MeasurementRequest,
 } from './goal-measurement-entry'
 import { GoalEditor } from './goal-editor'
+import type { GoalEventStatus } from './goal-save'
 import { canEditGoal, type GoalEditorTarget } from './goal-editor-fields'
 import { randomUuid } from '../../lib/uuid'
 import { GoalProofRun, GoalVerificationRuns } from './goal-verification-runs'
@@ -1407,10 +1408,14 @@ export function GoalsTab(props: GoalsTabProps) {
         <${GoalEditor} target=${editor} epoch=${epoch} onClose=${() => setEditor(null)}
           latest=${editingGoal && canEditGoal(editingGoal) ? editingGoal : null}
           onRefresh=${refreshEditedGoals}
-          onSaved=${(id: string, title: string) => {
+          onSaved=${(id: string, title: string, events: GoalEventStatus) => {
             setEditor(null)
             setSelectedGoalId(id)
-            pushShellToast(`목표 “${title}”을 저장했습니다.`, 'success')
+            const saved = `목표 “${title}”을 저장했습니다.`
+            if (events === 'recorded') pushShellToast(saved, 'success')
+            else pushShellToast(saved + (events === 'deferred'
+              ? ' 변경 이력은 서버에서 다시 기록할 예정입니다.'
+              : ' 변경 이력은 확인하지 못했습니다.'), 'warning')
             refreshEditedGoals()
           }} />
       `}

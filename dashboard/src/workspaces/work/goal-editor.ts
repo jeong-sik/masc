@@ -2,16 +2,15 @@ import '../../styles/features/work-modals.css'
 import { useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { DialogOverlay } from '../../components/common/dialog'
 import { authSession, canWriteWorkspaceContent, isEpochCurrent } from '../../core/auth'
-import { runOutboxMutation } from '../../core/mutation-outbox'
+import { saveGoal, type GoalEventStatus } from './goal-save'
 import { html } from '../../lib/html'
 import { isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
-import { isRecord } from '../../lib/type-guards'
 import { useOneWrite } from '../../lib/use-request'
 import {
-  callMcpToolViaCore, readWorkspacePrecondition, validateGoalInput, type GoalMeasure,
+  readWorkspacePrecondition, validateGoalInput, type GoalMeasure,
 } from './types'
 import {
-  compareEdits, expectedGoal, initialDraft, sameMeasure,
+  compareEdits, initialDraft, sameMeasure,
   type Draft, type EditableGoal, type GoalEditorTarget,
 } from './goal-editor-fields'
 
@@ -20,7 +19,7 @@ interface Props {
   latest: EditableGoal | null
   epoch: number
   onClose: () => void
-  onSaved: (id: string, title: string) => void
+  onSaved: (id: string, title: string, events: GoalEventStatus) => void
   onRefresh: () => void
 }
 
@@ -89,38 +88,16 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh 
         const workspace = await readWorkspacePrecondition()
         if (!wanted() || !canSave()) return
         if (!workspace.ok) return setError(workspace.error.message)
-        const upsertPayload = {
-          id,
-          expected_workspace: workspace.value,
-          ...(goal ? { expected_goal: expectedGoal(goal), ...changes } : {
-            if_absent: true, ...valid.value, ...(draft.dueDate ? { due_date: draft.dueDate } : {}),
-          }),
-        }
-        const result = await runOutboxMutation(
-          {
-            domain: 'goal',
-            actionKind: goal ? 'goal_update' : 'goal_create',
-            targetId: id,
-            expectedRevision: goal?.criterionRevision ?? null,
-            payload: upsertPayload,
-          },
-          () => callMcpToolViaCore('masc_goal_upsert', upsertPayload),
-        )
+        const result = await saveGoal(goal
+          ? { goal, changes }
+          : { id, create: { ...valid.value, due_date: draft.dueDate || null } }, workspace.value)
         if (!wanted() || !canSave()) return
         if (!result.ok) {
           setError(result.error.message)
           onRefresh()
           return
         }
-        const receipt = result.value.parsed
-        if (!isRecord(receipt) || receipt.status !== 'ok' || receipt.goal_id !== id
-          || receipt.action !== (goal ? 'updated' : 'created')
-          || !isRecord(receipt.goal) || receipt.goal.id !== id || typeof receipt.goal.title !== 'string') {
-          setError('저장 결과를 확인할 수 없습니다. 목표 목록에서 변경 내용을 확인해 주세요.')
-          onRefresh()
-          return
-        }
-        onSaved(id, receipt.goal.title)
+        onSaved(id, result.value.title, result.value.events)
       } catch (cause) {
         if (wanted()) setError(cause instanceof Error ? cause.message : String(cause))
       }

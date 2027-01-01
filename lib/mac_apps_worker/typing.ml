@@ -252,10 +252,11 @@ module Make (Mac : S) = struct
         | Some chosen ->
           let+ { Aim.said; doubt; outcome = _ } = chosen in
           instead := ": " ^ said;
-          doubted := doubt
+          if Option.is_none !doubted then doubted := doubt
         | None ->
           let* { window; field = _; doubt } = keyboard run in
-          doubted := doubt;
+          if Option.is_none !doubted then
+            doubted := (if is_for_the_menu && Option.is_none doubt then Some Doubt.Unheard_by_its_page else doubt);
           tap run window keys key) in
     let how_often = if times = 1 then "" else Printf.sprintf " %d times" times in
     { Aim.said = "pressed " ^ called ^ how_often ^ !instead;

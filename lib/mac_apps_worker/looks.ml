@@ -286,7 +286,7 @@ module Make (Mac : S) = struct
 
   let menu (window : window) path =
     let* bar = Menus_of.bar (Mac.app window.pid) in
-    let+ entries = Menus_of.entries_at bar ~above:"the menu bar" path in
+    let+ entries, issue = Menus_of.entries_at bar ~above:"the menu bar" path in
     let where = match path with
       | [] -> "The menu bar of " ^ window.app
       | path -> String.concat " > " (List.map Words.name path) in
@@ -297,5 +297,6 @@ module Make (Mac : S) = struct
         let left = room - String.length line - 1 in
         if left < 0 then [ Printf.sprintf "%d more have no room here." (List.length all) ]
         else line :: that_fit left more in
-    [ Part.Lines ((where ^ ":") :: that_fit longest_list entries) ]
+    let notice = Option.fold issue ~none:[] ~some:(fun why -> [ "Incomplete menu: " ^ why ]) in
+    [ Part.Lines ((where ^ ":") :: (notice @ that_fit longest_list entries)) ]
 end

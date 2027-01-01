@@ -246,40 +246,53 @@ module Make (Mac : S) = struct
   let look_into_the_menu_bar (run : Aim_of.t) (window : window) =
     let command ~pressed held =
       Mac.key (In_the_back { pid = run.pid; window = window.number }) ~code:Keys.command ~text:"" ~pressed held in
-    let (_ : bool) = Ending.movement run.ending (fun () ->
+    let sent = Ending.movement run.ending (fun () ->
         let down = command ~pressed:true [ Command ] in
         command ~pressed:false [] && down) in
-    run.clock.sleep Aim.moment
+    if not sent then Error "could not ask the app to refresh its menu"
+    else (run.clock.sleep Aim.moment; Ok ())
 
-  (* [find] gets the menu bar, as often as it finds nothing there. *)
-  let in_the_menu_bar (run : Aim_of.t) find =
+  let prepare_menu_bar (run : Aim_of.t) =
     let* window = Aim_of.current run in
     let* bar = Menus_of.bar (Aim_of.app run) in
     let window = Aim_of.takes_keys run window in
     let doubt = Aim_of.attend run window in
-    look_into_the_menu_bar run window;
-    let look () = Result.to_option (find bar) in
-    let+ found = match Clock.find run.clock ~every:Aim.moment ~most:longest_for_an_item look with
-      | Some found -> Ok found
-      | None -> find bar in
-    found, doubt
+    let* () = look_into_the_menu_bar run window in
+    Ok (bar, doubt)
 
+  (* The named item may become enabled a moment after Command goes down. *)
   let of_the_menu_bar run path =
-    let* entry, doubt = in_the_menu_bar run (fun bar -> Menus_of.find bar ~above:"the menu bar" path) in
+    let* bar, doubt = prepare_menu_bar run in
+    let find () = Menus_of.find bar ~above:"the menu bar" path in
+    let look () = Result.to_option (find ()) in
+    let* entry = match Clock.find run.clock ~every:Aim.moment ~most:longest_for_an_item look with
+      | Some found -> Ok found
+      | None -> find () in
+    let* () = run.in_time () in
     choose entry path ~doubt
 
+  (* A page at rest may ignore an injected shortcut. Only a complete
+     reading with no matching item permits the unconfirmed key path. *)
   let by_shortcut run key =
-    let find bar = Option.to_result (Menus_of.with_shortcut bar key) ~none:"no item shows it" in
-    Option.map (fun ((path, entry), doubt) -> choose entry path ~doubt) (Result.to_option (in_the_menu_bar run find))
+    let resolve () =
+      let* bar, doubt = prepare_menu_bar run in
+      let wait_until = Aim_of.until run ~most:longest_for_an_item in
+      let* item =
+        Menus_of.with_shortcut ~wait_until bar key
+        |> Result.map_error (fun why -> why ^ ": set front to true to send the key in the foreground") in
+      let* () = run.in_time () in
+      Ok (Option.map (fun (path, entry) -> choose entry path ~doubt) item) in
+    match resolve () with Ok chosen -> chosen | Error why -> Some (Error why)
 
   let close menu = Aim_of.try_to menu "AXCancel"
 
   let open_menu run (item : Mac.element Tree.item) =
-    match Menus_of.menu_of item.element with
+    let* attached = Menus_of.menu_of item.element in
+    match attached with
     | Some menu -> Ok (menu, None)
     | None ->
       (* One that is open already belongs to something else, and would take the press. *)
-      let before = Menus_of.menu_of (Aim_of.app run) in
+      let* before = Menus_of.menu_of (Aim_of.app run) in
       Option.iter close before;
       let* window = Aim_of.current run in
       let doubt = Aim_of.attend run (Aim_of.own_window item.element ~otherwise:window) in
@@ -290,16 +303,26 @@ module Make (Mac : S) = struct
           let* spot = Aim_of.at_item run item in
           let+ (_ : Doubt.t option) = press run spot { button = Right; count = 1; held = [] } in
           () in
-      let menu = ref None in
+      let new_menu () =
+        let+ from_app = Menus_of.menu_of (Aim_of.app run) in
+        Option.bind from_app (fun menu ->
+            if Option.fold before ~none:false ~some:(Mac.same menu) then None else Some menu) in
+      let opened () =
+        let* attached = Menus_of.menu_of item.element in
+        match attached with Some _ -> Ok attached | None -> new_menu () in
+      let seen = ref (Ok None) in
       let has_opened () =
-        let of_the_app () =
-          Option.bind (Menus_of.menu_of (Aim_of.app run)) (fun menu ->
-              if Option.fold before ~none:false ~some:(Mac.same menu) then None else Some menu) in
-        menu := (match Menus_of.menu_of item.element with Some _ as menu -> menu | None -> of_the_app ());
-        Option.is_some !menu in
+        seen := opened ();
+        match !seen with Ok (Some _) -> true | Ok None | Error _ -> false in
       let (_ : bool) = Aim_of.until run ~most:longest_for_a_menu has_opened in
-      Option.fold !menu ~none:(Error "it was pressed for its menu, and none has opened")
-        ~some:(fun menu -> Ok (menu, doubt))
+      match !seen with
+      | Ok (Some menu) -> Ok (menu, doubt)
+      | Ok None -> Error "it was pressed for its menu, and none has opened"
+      | Error why ->
+          (* The control may now be unreadable even though the app
+             reports the new menu. Never cancel a pre-existing menu. *)
+          (match new_menu () with Ok (Some menu) -> close menu | Ok None | Error _ -> ());
+          Error why
 
   let menu run path = function
     | None -> of_the_menu_bar run path

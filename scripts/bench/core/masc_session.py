@@ -447,12 +447,15 @@ class KeeperTurnResult:
     status: str
     reply_text: str
     duration_ms: int
+    # Keeper lifetime totals observed after this operation settled.
+    # An unfinished operation cannot supply a final usage snapshot.
     input_tokens: int | None = None
     output_tokens: int | None = None
     cost_usd: float | None = None
     tool_calls: list[str] = field(default_factory=list)
     error: str | None = None
     raw_status: dict[str, Any] = field(default_factory=dict)
+    operation_settled: bool = False
 
 
 def _completed_reply(status: dict[str, Any]) -> tuple[str, str]:
@@ -1188,7 +1191,6 @@ class IsolatedMascServer:
             )
 
         duration_ms = int((time.monotonic() - started) * 1000)
-        usage_in, usage_out, cost_usd = self._read_keeper_usage(keeper_name)
         if not final_status:
             return KeeperTurnResult(
                 keeper_name=keeper_name,
@@ -1197,12 +1199,10 @@ class IsolatedMascServer:
                 status="timeout" if poll_error is None else "transport_error",
                 reply_text="",
                 duration_ms=duration_ms,
-                input_tokens=usage_in,
-                output_tokens=usage_out,
-                cost_usd=cost_usd,
                 error=f"timed out after {timeout_sec}s" + (f": {poll_error}" if poll_error else ""),
             )
 
+        usage_in, usage_out, cost_usd = self._read_keeper_usage(keeper_name)
         if state == "Succeeded":
             status, reply_text = _completed_reply(final_status)
             return KeeperTurnResult(
@@ -1220,6 +1220,7 @@ class IsolatedMascServer:
                     else f"the turn succeeded without a readable answer: {final_status.get('completed_reply')}"
                 ),
                 raw_status=final_status,
+                operation_settled=True,
             )
 
         detail_parts = [
@@ -1239,6 +1240,7 @@ class IsolatedMascServer:
             cost_usd=cost_usd,
             error=": ".join(detail_parts) or state,
             raw_status=final_status,
+            operation_settled=True,
         )
 
     def _read_keeper_usage(self, keeper_name: str) -> tuple[int | None, int | None, float | None]:

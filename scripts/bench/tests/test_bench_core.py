@@ -139,6 +139,37 @@ class TestCatalogAndScorecard(unittest.TestCase):
         self.assertIsNone(compute_pass_hat_k(0, 0, 1))
         self.assertIsNone(compute_pass_at_k(2, 3, 1))
 
+    def test_reloading_old_memory_runs_excludes_usage_before_settlement(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for harness in ("masc-memory", "masc-memory-librarian", "masc-memory-fields", "masc-memory-fields-librarian"):
+                with self.subTest(harness=harness):
+                    path = Path(tmp) / f"{harness}.jsonl"
+                    history = EpisodeRecord(
+                        suite_id="longmemeval-v2", task_id="early", run_index=1, harness=harness,
+                        arm="fixture", passed=False, score=0.0, status="timeout", operation_id="pending",
+                        input_tokens=50, output_tokens=5, cost_usd=0.05,
+                    )
+                    append_episode(path, history)
+                    append_episode(path, dataclasses.replace(
+                        history, task_id="late", operation_id="done", passed=True, score=1.0, status="ok",
+                        input_tokens=100, output_tokens=10, cost_usd=0.10,
+                    ))
+                    original = path.read_bytes()
+                    rows = load_episodes(path)
+                    self.assertEqual(rows[0].operation_id, "pending")
+                    self.assertEqual(rows[0].status, "timeout")
+                    cohort, = build_scorecard(rows, campaign_id="mixed")["cohorts"]
+                    self.assertEqual((cohort["scored_episodes"], cohort["passed"]), (2, 1))
+                    self.assertEqual(cohort["known_cost_usd"], 0.10)
+                    for field in ("total_cost_usd", "input_tokens", "output_tokens",
+                                  "tokens_per_solved", "cost_per_solved_usd"):
+                        self.assertIsNone(cohort[field])
+                    self.assertEqual(path.read_bytes(), original)
+
+            # The verifier of another harness can time out after a paid turn.
+            verified = EpisodeRecord.from_dict({**history.to_dict(), "harness": "masc", "suite_id": "mcp-bench"})
+            self.assertEqual((verified.input_tokens, verified.output_tokens, verified.cost_usd), (50, 5, 0.05))
+
     def test_scorecard_honest_unknown_cost_and_reliability(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ep_file = Path(tmp) / "episodes.jsonl"
@@ -1896,6 +1927,87 @@ finally:
                     self.assertEqual((res.status, res.reply_text), (status, reply_text))
                     self.assertEqual(res.error is None, status == "ok")
                     self.assertEqual(res.input_tokens, 50)
+                    self.assertTrue(res.operation_settled)
+
+    def test_unsettled_turn_has_no_final_usage(self) -> None:
+        with (
+            self._idle_server() as srv,
+            mock.patch.object(srv, "call_tool", return_value={"operation_id": "pending"}),
+            mock.patch.object(srv, "_read_keeper_usage", return_value=(50, 10, 0.01)) as snapshot,
+        ):
+            turn = srv.send_and_wait(keeper_name="k1", message="next", timeout_sec=0)
+            self.assertEqual((turn.operation_id, turn.status), ("pending", "timeout"))
+            self.assertFalse(turn.operation_settled)
+            self.assertEqual((turn.input_tokens, turn.output_tokens, turn.cost_usd), (None, None, None))
+            snapshot.assert_not_called()
+
+    def test_memory_cost_follows_the_last_operation_even_if_the_question_was_not_sent(self) -> None:
+        tasks = [
+            {"id": "context", "context_turns": ["one", "two", "three"]},
+            {"id": "answered", "context_turns": ["first"]},
+            {"id": "lost", "context_turns": ["only"]},
+        ]
+        for task in tasks:
+            task.update(query="report", expected_fields={"count": 64})
+
+        def answered(op: str, reply: str) -> dict[str, object]:
+            return {"operation_id": op, "state": "Succeeded", "completed_reply": {
+                "status": "available", "replies": [{"text": reply}],
+            }}
+
+        def usage(tokens: int, amount: float) -> dict[str, object]:
+            return {"metrics": {"accounted_usage": {
+                "input_tokens": tokens, "output_tokens": tokens // 10, "cost_usd": amount,
+            }}}
+
+        with (
+            self._idle_server() as srv,
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch("scripts.bench.adapters.memory_long_horizon_driver.IsolatedMascServer") as start,
+            mock.patch.object(srv, "call_tool", side_effect=[
+                {"operation_id": "a"}, answered("a", "noted"),
+                {"operation_id": "b"}, {"operation_id": "b", "state": "Failed", "failure_detail": "refused"},
+                {"operation_id": "c"}, answered("c", "noted"),
+                {"operation_id": "d"}, answered("d", '{"count": 64}'),
+                {"operation_id": "e"}, answered("e", "noted"),
+                {"operation_id": "f"}, answered("unrelated", '{"count": 64}'),
+            ]) as tools,
+            mock.patch.object(srv, "http_json", side_effect=[
+                usage(10, 0.01), usage(30, 0.03), usage(20, 0.02), usage(70, 0.07), usage(50, 0.05),
+            ]),
+        ):
+            session = start.return_value.__enter__.return_value
+            session.masc_commit_sha = "abc123"
+            session.send_and_wait.side_effect = srv.send_and_wait
+            manifest = Path(tmp) / "history.json"
+            manifest.write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
+            output = Path(tmp) / "episodes.jsonl"
+            run_memory_suite(suite_id="longmemeval-v2", manifest_path=manifest, arm="fixture", episodes_jsonl=output)
+            episodes = load_episodes(output)
+            sent = [c.args[1]["message"] for c in tools.call_args_list if c.args[0] == "masc_keeper_msg"]
+            self.assertEqual(sent, ["one", "two", "first", "report", "only", "report"])
+            self.assertEqual([e.metadata["memory_query_attempted"] for e in episodes], [False, True, True])
+            self.assertEqual([e.metadata["keeper_operation_settled"] for e in episodes], [True, True, False])
+            self.assertEqual([e.operation_id for e in episodes], ["b", "d", "f"])
+            self.assertEqual([e.passed for e in episodes], [False, True, False])
+            self.assertEqual([(e.input_tokens, e.output_tokens, e.cost_usd) for e in episodes],
+                             [(30, 3, 0.03), (70, 7, 0.07), (None, None, None)])
+            settled, = build_scorecard(episodes[:2], campaign_id="memory")["cohorts"]
+            self.assertEqual((settled["input_tokens"], settled["output_tokens"], settled["total_cost_usd"]),
+                             (100, 10, 0.10))
+            cohort, = build_scorecard(episodes, campaign_id="memory")["cohorts"]
+            self.assertEqual(cohort["known_cost_usd"], 0.10)
+            self.assertIsNone(cohort["total_cost_usd"])
+            self.assertIsNone(cohort["input_tokens"])
+            self.assertIsNone(cohort["output_tokens"])
+
+            # A lost reply to a settled operation can carry a known cost.
+            # A lost poll with the same episode status cannot establish it.
+            missing = {**episodes[1].to_dict(), "status": "transport_error", "passed": False, "score": 0.0}
+            self.assertEqual(EpisodeRecord.from_dict(missing).cost_usd, 0.07)
+            for metadata in ({}, {"keeper_operation_settled": False}, {"keeper_operation_settled": "true"}):
+                row = EpisodeRecord.from_dict({**missing, "metadata": metadata})
+                self.assertEqual((row.input_tokens, row.output_tokens, row.cost_usd), (None, None, None))
 
     def test_openai_proxy_returns_the_calls_of_a_turn_without_text(self) -> None:
         # What masc_keeper_delegate_status answers for a turn that ran a tool and ended without a word.
@@ -2411,6 +2523,7 @@ class TestReviewP2Fixes(unittest.TestCase):
             self.assertFalse(any(ep.passed or ep.score for ep in eps))
             self.assertEqual([ep.status for ep in eps[-2:]], ["timeout", "transport_error"])
             self.assertEqual(eps[-1].metadata["context_turns_count"], 1)
+            self.assertEqual(eps[-1].metadata["reply_excerpt"], "")
             self.assertEqual(memory_run_summary(eps)["grades"]["turn_failed"], 2)
             self.assertEqual(memory_run_summary(eps)["pairs"]["tested"], 0)
             self.assertEqual({ep.metadata["memory_grade"] for ep in eps},

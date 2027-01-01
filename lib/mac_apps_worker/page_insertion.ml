@@ -24,7 +24,7 @@ let units text =
         (so_far + (Uchar.utf_16_byte_length (Uchar.utf_decode_uchar letter) / 2)) in
   from 0 0
 
-let expect ~before ~selected ~range ~no_children ~text =
+let expect ~page ~before ~selected ~range ~no_children ~text =
   let open Option.Syntax in
   let whole = match selected with
     | Some chosen when chosen <> "" ->
@@ -33,7 +33,7 @@ let expect ~before ~selected ~range ~no_children ~text =
   let from_start = Option.fold range ~none:true ~some:(fun (from, length) -> from = 0 && length >= 0) in
   let empty = before = "" && Option.value selected ~default:"" = ""
               && Option.value range ~default:(0, 0) = (0, 0) in
-  if (whole && from_start) || empty then
+  if (page && whole && from_start) || empty then
     Some { before; expected = text; empty_paragraph = None }
   else
     let* from, length = range in
@@ -49,7 +49,7 @@ let expect ~before ~selected ~range ~no_children ~text =
          line break), or a missing child list, rules out that reading.
          A plain field still has to keep the newline. *)
       let empty_paragraph =
-        if before = "\n" && from = 0 && length = 0 && no_children then Some text else None in
+        if page && before = "\n" && from = 0 && length = 0 && no_children then Some text else None in
       Some { before; expected = prefix ^ text ^ suffix; empty_paragraph }
 
 type comparison = Match | Needs_rich_text | Different

@@ -85,8 +85,9 @@ For `librarian_memory` and `workspace_memory_curator`, use the
 [process counters](../spec/12-memory-systems.md#background-model-usage)
 to check completed visits and the Keeper journal or World ledger to check
 what changed. These two lanes have no per-question run history. Neither has
-`workspace_memory_reader`: the counters show its calls, and the result of a
-Keeper's `keeper_workspace_memory_read` shows what it picked.
+`workspace_memory_reader`: the counters show its calls, the result of a
+Keeper's `keeper_workspace_memory_read` shows what it picked, and a line in the
+server log names the slot that answered.
 
 ## Prompt presets
 

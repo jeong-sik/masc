@@ -70,17 +70,20 @@ let in_written_order facts =
     facts
 ;;
 
-(* Each memory goes under its number as a JSON string, so no memory can pass for
-   another number, and the list takes fewer tokens than a row of fields for
-   each. *)
-let message ~question memories =
+(* The list stands behind the instructions and not beside the question: the
+   claude command keeps what it has read of its instructions for the next
+   question, and reads a message anew each time.
+
+   Each memory goes under its number as a JSON string, so no memory can pass for
+   another number or for the instructions, and the list takes fewer tokens than
+   a row of fields for each. *)
+let with_list ~instructions memories =
   let numbered i (fact : Fact.world_fact) = string_of_int (i + 1), `String fact.claim in
-  `Assoc
-    [ "memories", `Assoc (List.mapi numbered (Array.to_list memories))
-    ; "question", `String question
-    ]
-  |> Yojson.Safe.to_string
+  let list = `Assoc [ "memories", `Assoc (List.mapi numbered (Array.to_list memories)) ] in
+  instructions ^ "\n\n" ^ Yojson.Safe.to_string list
 ;;
+
+let message question = Yojson.Safe.to_string (`Assoc [ "question", `String question ])
 
 (* How many memories there are is checked here and not said in the schema: some
    providers put the schema ahead of the message, where a new number would
@@ -180,8 +183,10 @@ let refusal_of_stop ~keeper_name (stop : (rejection, withheld, Slots.no_wait_end
     ended (slot_id ^ ": the request was stopped")
 ;;
 
-let ask ~keeper_name ~net ~clock ~base_path ~slots ~system ~may_send ~question memories =
-  let prompt = message ~question memories in
+(* What a model picked, and the slot it answered from. *)
+let ask ~keeper_name ~net ~clock ~base_path ~slots ~instructions ~may_send ~question memories =
+  let system = with_list ~instructions memories in
+  let prompt = message question in
   let shape = answer memories in
   let decode json =
     Shape.read shape "the answer" json
@@ -220,11 +225,10 @@ let ask ~keeper_name ~net ~clock ~base_path ~slots ~system ~may_send ~question m
   in
   match Memory_lane_usage.observe Memory_lane_usage.Pick_memories walk with
   | Walk.Answered
-      { slot = _; value = Slots.Http_answered { slot_id = (_ : string); success }; passed = _ } ->
-    Ok success.accepted
-  | Walk.Answered
-      { slot = _; value = Slots.Cli_answered { runtime_id = (_ : string); accepted }; passed = _ }
-    -> Ok accepted
+      { slot = _; value = Slots.Http_answered { slot_id; success }; passed = _ } ->
+    Ok (success.accepted, [ slot_id ])
+  | Walk.Answered { slot = _; value = Slots.Cli_answered { runtime_id; accepted }; passed = _ } ->
+    Ok (accepted, [ runtime_id ])
   | Walk.Stopped { slot = _; stop; passed = _ } -> Error (refusal_of_stop ~keeper_name stop)
   | Walk.Exhausted { passed; standing } ->
     let outcomes = List.map unanswered passed in
@@ -255,7 +259,7 @@ let pick ~keeper_name ~base_path ~may_send ~question facts =
       | Some net, Some clock -> Ok (net, clock)
       | None, _ | _, None -> Error No_model
     in
-    let* system =
+    let* instructions =
       Prompt_registry.render_prompt_template Prompt_names.workspace_memory_reader []
       |> Result.map_error (fun detail ->
         warn ~keeper_name detail;
@@ -263,17 +267,24 @@ let pick ~keeper_name ~base_path ~may_send ~question facts =
     in
     let rec read memories =
       match
-        ask ~keeper_name ~net ~clock ~base_path ~slots ~system ~may_send ~question memories
+        ask ~keeper_name ~net ~clock ~base_path ~slots ~instructions ~may_send ~question memories
       with
       | Error Too_large when Array.length memories > 1 ->
         let first, rest = halves memories in
-        let* first = read first in
-        let+ rest = read rest in
-        first @ rest
+        let* first, first_slots = read first in
+        let+ rest, rest_slots = read rest in
+        first @ rest, first_slots @ rest_slots
       | ( Ok _
         | Error
             ( Too_large | Lane_off | No_model | Every_model_resting | Access_changed | No_answer
             | Instructions_unreadable ) ) as result -> result
     in
-    read (Array.of_list (in_written_order facts))
+    let asked_at = Eio.Time.now clock in
+    let+ picked, answered_by = read (Array.of_list (in_written_order facts)) in
+    (* The Keeper has the question and the memories in its own result. Which
+       model picked them is for the operator alone. *)
+    Log.Keeper.info ~keeper_name "shared memory reader: %s picked %d of %d in %.1f s"
+      (String.concat ", " answered_by) (List.length picked) (List.length facts)
+      (Eio.Time.now clock -. asked_at);
+    picked
 ;;

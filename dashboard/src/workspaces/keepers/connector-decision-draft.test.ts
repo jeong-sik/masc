@@ -278,28 +278,45 @@ it('routes connector timeline ask answers through mutationOutbox and shares reco
   expect(askPostCalls).toBe(1)
   await ready()
 
+  const otherAnswer = () => sendAskAnswer(
+    { askId: 'ask-other', keeper: 'other' },
+    [{ question_id: 'q1', response: { kind: 'wrote', text: '네' } }],
+  )
+  expect((await otherAnswer()).kind).toBe('unsure')
+  expect(askPostCalls).toBe(2)
   // Authoritative Connector Timeline refresh unlocks `ask-99` so an explicit retry succeeds.
   asksReadFail = false
   nextAskPostSucceeds = true
   fireEvent.click(refresh())
   await ready()
   expect(mutationOutbox.isTargetReconciling('approval', 'ask-99')).toBe(false)
+  expect(mutationOutbox.isTargetReconciling('approval', 'ask-other')).toBe(true)
+  await otherAnswer()
+  expect(askPostCalls).toBe(2)
 
   fireEvent.click(view.getByRole('button', { name: '답변 보내기' }))
   await waitFor(() => expect(view.getByRole('status').textContent).toContain('답변이 기록되었습니다'))
-  expect(askPostCalls).toBe(2)
+  expect(askPostCalls).toBe(3)
 })
 
-it('does not unlock reconciling gate_resolve when approval_queue is null and never unlocks gate_mode from queue reads', async () => {
+it('only reopens a pending Gate row in this Keeper selection and never a mode from queue reads', async () => {
   authSession.value = makeSignedInSession()
-  let returnNullQueue = true
+  const pending = {
+    decision_route: 'DASHBOARD_GATE', waits_for_person: true,
+    id: 'gate-null-q', keeper_name: 'studio', tool_name: 'write', input_hash: 'c'.repeat(64), sequence: 3,
+    requested_at: 810, waiting_s: 30, turn_id: null, task_id: null, goal_id: null, phase: 'queued',
+    exact_attempt: { state: 'unbound' }, summary_status: 'not_requested', cable_handover: null, summary_attempt_disposition: { code: 'ready' },
+    origin: { source: { kind: 'no_admitted_source' }, turn_ref: null },
+    continuation_channel: { kind: 'keeper', keeper_name: 'studio' }, input: {}, input_preview: '{}', input_masked: false, original_input: null,
+  }
+  let queue: typeof pending[] | null = null
   vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL) => {
     const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
     if (url.pathname === '/api/v1/connector-inputs') return Response.json({ pending: [] })
     if (url.pathname === '/api/v1/external-activity/gate') {
       return Response.json({
         identity_operations: [],
-        approval_queue: returnNullQueue ? null : [],
+        approval_queue: queue,
         recent_resolved: [],
         recent_resolved_page: { returned: 0, matched: 0, limit: 20, window_minutes: 1440, truncated: false, scan_exhausted: false },
       })
@@ -320,7 +337,7 @@ it('does not unlock reconciling gate_resolve when approval_queue is null and nev
     async () => ({ ok: false, error: { kind: 'network', status: null, code: 'offline', message: 'offline', retryable: true } }),
   )
   await mutationOutbox.submit(
-    { domain: 'approval', actionKind: 'gate_mode', targetId: 'gate_mode', payload: { mode: 'manual' } },
+    { domain: 'approval', actionKind: 'gate_mode', targetId: 'workspace', payload: { mode: 'manual' } },
     async () => ({ ok: false, error: { kind: 'network', status: null, code: 'offline', message: 'offline', retryable: true } }),
   )
 
@@ -331,12 +348,17 @@ it('does not unlock reconciling gate_resolve when approval_queue is null and nev
 
   // HTTP 200 with approval_queue: null MUST NOT unlock gate_resolve or gate_mode.
   expect(mutationOutbox.isTargetReconciling('approval', 'gate-null-q')).toBe(true)
-  expect(mutationOutbox.isTargetReconciling('approval', 'gate_mode')).toBe(true)
+  expect(mutationOutbox.isTargetReconciling('approval', 'workspace')).toBe(true)
 
-  // A valid approval_queue: [] unlocks gate_resolve, while keeping gate_mode reconciling.
-  returnNullQueue = false
+  for (const rows of [[], [{ ...pending, keeper_name: 'outside-selection' }]]) {
+    queue = rows
+    fireEvent.click(refresh())
+    await ready()
+    expect(mutationOutbox.isTargetReconciling('approval', pending.id)).toBe(true)
+  }
+  queue = [pending]
   fireEvent.click(refresh())
   await ready()
   expect(mutationOutbox.isTargetReconciling('approval', 'gate-null-q')).toBe(false)
-  expect(mutationOutbox.isTargetReconciling('approval', 'gate_mode')).toBe(true)
+  expect(mutationOutbox.isTargetReconciling('approval', 'workspace')).toBe(true)
 })

@@ -759,6 +759,38 @@ export class MutationOutbox {
     }
   }
 
+  /** Remember the exact attempts already in doubt before a read. Only an
+   * accepted, fresh answer about those targets can permit an explicit retry.
+   * Matching the immutable entry also distinguishes retries and reconnects
+   * in the same clock tick, including a retry with an identical payload. */
+  captureRead<K extends string>(domain: OutboxMutationDomain, actionKinds: readonly K[]): {
+    readonly pending: boolean
+    release: (kinds: readonly K[], targetIds: readonly string[]) => number
+  } {
+    this.syncScope()
+    const allowed = new Set<string>(actionKinds)
+    const attempts = [...this.entriesByFingerprint.values()].filter(entry =>
+      entry.domain === domain && allowed.has(entry.actionKind) && entry.state.kind === 'reconciling')
+    return {
+      pending: attempts.length > 0,
+      release: (kinds, targetIds) => {
+        if (!attempts.length || !targetIds.length) return 0
+        this.syncScope()
+        const actions = new Set<string>(kinds)
+        const targets = new Set(targetIds)
+        let count = 0
+        for (const entry of attempts) {
+          if (!actions.has(entry.actionKind) || !targets.has(entry.targetId)) continue
+          if (this.entriesByFingerprint.get(entry.fingerprint) !== entry) continue
+          this.entriesByFingerprint.delete(entry.fingerprint)
+          count += 1
+        }
+        if (count) this.publishEntries()
+        return count
+      },
+    }
+  }
+
   /** Resolves one `reconciling` entry after an authoritative server re-read. */
   reconcileEntry(fingerprint: string, resolution: OutboxReconcileResolution): boolean {
     this.syncScope()

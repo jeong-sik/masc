@@ -52,22 +52,12 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
         .map(item => item ? inputRow(item) : null))
     }
     case 'asks': {
-      const readStartedAt = Date.now()
-      const asks = await readTimelineAsks(signal, readers, scope === 'recent-questions')
-      mutationOutbox.reconcileDomain('approval', 'not_applied', {
-        actionKinds: ['ask_answer'],
-        readStartedAt,
-      })
+      const asks = await readTimelineAsks(signal, readers, scope === 'recent-questions', force)
       return { ...decisionPage(asks.rows.map(askRow)), earlierByKeeper: asks.earlierByKeeper }
     }
     case 'approvals': {
-      const readStartedAt = Date.now()
       const res = await readKeeperToolApprovals({ signal, noStore: force })
       if (!res.ok) throw new Error(res.error.message)
-      mutationOutbox.reconcileDomain('approval', 'not_applied', {
-        actionKinds: ['tool_approval'],
-        readStartedAt,
-      })
       return decisionPage(res.value.filter(item => readers.has(item.keeper)).map(approvalRow))
     }
     case 'history': {
@@ -83,7 +73,6 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
       const query = new URLSearchParams()
       if (scope === 'reject') query.set('resolution', 'reject')
       if (force) query.set('force', '1')
-      const readStartedAt = Date.now()
       const res = await apiGet(path + (query.size ? '?' + query : ''), {
         signal, bodyFormat: 'text', cache: 'no-store',
         // Capture each input token before numeric conversion or duplicate-key collapse.
@@ -96,20 +85,11 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
           const confirmed = scope === 'reject'
             ? raw.resolution_scope === 'reject' && !timeline.resolved?.rows.some(row => row.decision !== 'reject')
             : raw.resolution_scope === undefined || raw.resolution_scope === 'all'
-          return {
-            page: gatePage(confirmed ? timeline : { ...timeline, resolved: null }, readers, raw.identity_operations, scope),
-            queueAvailable: timeline.queue !== null,
-          }
+          return gatePage(confirmed ? timeline : { ...timeline, resolved: null }, readers, raw.identity_operations, scope)
         },
       })
       if (!res.ok) throw new Error(res.error.message)
-      if (res.value.queueAvailable) {
-        mutationOutbox.reconcileDomain('approval', 'not_applied', {
-          actionKinds: ['gate_resolve', 'gate_retry'],
-          readStartedAt,
-        })
-      }
-      return res.value.page
+      return res.value
     }
   }
 }
@@ -157,12 +137,25 @@ function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: b
       running = true
       do {
         dirty = false
-        const snapshot = await load(source, readers, personal, ctrl.signal, force, scope, before).catch(() => null)
+        const read = mutationOutbox.captureRead('approval',
+          source === 'asks' ? ['ask_answer'] : source === 'approvals' ? ['tool_approval']
+            : source === 'gate' ? ['gate_resolve', 'gate_retry'] : [])
+        const snapshot = await load(source, readers, personal, ctrl.signal, force || read.pending, scope, before).catch(() => null)
         if (!active()) return
         // A terminal decision stays final even when a newer head replaces
         // this page, or an observer invalidation supersedes this read.
         if (settled && snapshot) for (const row of snapshot.rows) settled.add(row.id)
         if (!dirty) {
+          // A request can outlive a filter or a Keeper selection. Only the
+          // active, validated rows on this page attest to those requests.
+          if (read.pending && snapshot) {
+            if (source === 'asks') read.release(['ask_answer'], snapshot.rows.flatMap(({ decision, outcome }) =>
+              decision.kind === 'ask' && outcome === 'waiting' ? [decision.item.askId] : []))
+            if (source === 'approvals') read.release(['tool_approval'], snapshot.rows.flatMap(({ decision }) =>
+              decision.kind === 'approval' ? [toolDecisionTarget(decision.item)] : []))
+            if (source === 'gate') read.release(['gate_resolve', 'gate_retry'], snapshot.rows.flatMap(({ decision }) =>
+              decision.kind === 'gate' ? [decision.item.id] : []))
+          }
           // Keep only immutable history on failure. A valid page may have
           // zero visible rows but still move the cursor past exclusions.
           const history = source === 'history' ? prior : null

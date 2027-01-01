@@ -1386,8 +1386,8 @@ function fetchSingleHitlSource(
   isCurrent: () => boolean,
 ): Promise<void> {
   if (key === 'approvals') {
-    const readStartedAt = Date.now()
-    return readKeeperToolApprovals(reqOpts).then((approvalsRes) => {
+    const read = mutationOutbox.captureRead('approval', ['tool_approval'])
+    return readKeeperToolApprovals(read.pending ? { ...reqOpts, noStore: true } : reqOpts).then((approvalsRes) => {
       if (!isCurrent()) return
       batch(() => {
         if (approvalsRes.ok) {
@@ -1400,10 +1400,7 @@ function fetchSingleHitlSource(
             resourceCache.acceptFrame(INBOX_TOOL_APPROVALS_KEY, startEpoch, inboxToolWaits(approvalsRes.value))
             finishToolReads(startEpoch)
           }
-          mutationOutbox.reconcileDomain('approval', 'not_applied', {
-            actionKinds: ['tool_approval'],
-            readStartedAt,
-          })
+          if (read.pending) read.release(['tool_approval'], approvalsRes.value.map(toolDecisionTarget))
           setHitlSourceState('approvals', { kind: 'ok' })
         } else {
           if (checkingToolDecisions(startEpoch)) {
@@ -1415,8 +1412,8 @@ function fetchSingleHitlSource(
     })
   }
   if (key === 'asks') {
-    const readStartedAt = Date.now()
-    return readOpenKeeperAsks(reqOpts).then((asksRes) => {
+    const read = mutationOutbox.captureRead('approval', ['ask_answer'])
+    return readOpenKeeperAsks(read.pending ? { ...reqOpts, noStore: true } : reqOpts).then((asksRes) => {
       if (!isCurrent()) return
       batch(() => {
         if (asksRes.ok) {
@@ -1427,10 +1424,7 @@ function fetchSingleHitlSource(
             prompt: promptSummary ?? 'Keeper awaiting operator answer',
             workspaceId,
           }))
-          mutationOutbox.reconcileDomain('approval', 'not_applied', {
-            actionKinds: ['ask_answer'],
-            readStartedAt,
-          })
+          if (read.pending) read.release(['ask_answer'], asksRes.value.map(ask => ask.askId))
           setHitlSourceState('asks', { kind: 'ok' })
         } else {
           recordHitlReadFailure('asks', 'Keeper asks queue', asksRes.error, startEpoch, reqOpts.fetchImpl)
@@ -1451,8 +1445,8 @@ function fetchSingleHitlSource(
     })
   }
   if (key === 'gate') {
-    const readStartedAt = Date.now()
-    return readDashboardGateQueue(reqOpts).then((gateRes) => {
+    const read = mutationOutbox.captureRead('approval', ['gate_resolve', 'gate_retry'])
+    return readDashboardGateQueue(read.pending ? { ...reqOpts, noStore: true } : reqOpts).then((gateRes) => {
       if (!isCurrent()) return
       batch(() => {
         if (gateRes.ok) {
@@ -1470,10 +1464,7 @@ function fetchSingleHitlSource(
             return
           }
           clearHitlIncident('gate')
-          mutationOutbox.reconcileDomain('approval', 'not_applied', {
-            actionKinds: ['gate_resolve', 'gate_retry'],
-            readStartedAt,
-          })
+          if (read.pending) read.release(['gate_resolve', 'gate_retry'], decoded.rows.map(row => row.id))
           setHitlSourceState('gate', { kind: 'ok' })
           pendingGateApprovals.value = decoded.rows.map((row) => ({
             id: row.id,

@@ -640,13 +640,15 @@ function decodeSetGateModeResponse(raw: unknown, requestedMode: GateMode): SetGa
   }
 }
 
+export const gateModeTarget = { gate_mode: 'workspace', gate_external_mode: 'external' } as const
+
 export async function setGateMode(mode: GateMode): Promise<SetGateModeResponse> {
   const path = '/api/v1/dashboard/gate/mode'
   const result = await runOutboxMutation(
     {
       domain: 'approval',
       actionKind: 'gate_mode',
-      targetId: 'workspace',
+      targetId: gateModeTarget.gate_mode,
       payload: { mode },
     },
     () =>
@@ -667,7 +669,7 @@ export async function setExternalGateMode(mode: GateMode): Promise<SetGateModeRe
     {
       domain: 'approval',
       actionKind: 'gate_external_mode',
-      targetId: 'external',
+      targetId: gateModeTarget.gate_external_mode,
       payload: { mode },
     },
     () =>

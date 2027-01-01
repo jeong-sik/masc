@@ -70,6 +70,28 @@ describe('core/mutation-outbox', () => {
     resetAuthStateForTests()
   })
 
+  it('unlocks only attempts observed before the read even when a retry has the same payload and clock time', async () => {
+    const submit = (targetId: string, confirmRetry = false) => outbox.submit(
+      { domain: 'approval', actionKind: 'ask_answer', targetId, payload: { value: 'yes' }, confirmRetry },
+      async () => err(makeError({})),
+    )
+    const before = outbox.captureRead('approval', ['ask_answer'])
+    await submit('a')
+    await submit('b')
+    const first = outbox.captureRead('approval', ['ask_answer', 'gate_resolve'])
+    expect(before.release(['ask_answer'], ['a', 'b'])).toBe(0)
+    expect(first.release(['gate_resolve'], ['a'])).toBe(0)
+    expect(first.release(['ask_answer'], ['no such row'])).toBe(0)
+    expect(await submit('a')).toMatchObject({ outcome: 'blocked_reconciling' })
+    await submit('a', true)
+    expect(first.release(['ask_answer'], ['a', 'b'])).toBe(1)
+    expect(await submit('a')).toMatchObject({ outcome: 'blocked_reconciling' })
+    expect(outbox.isTargetReconciling('approval', 'b')).toBe(false)
+    const fresh = outbox.captureRead('approval', ['ask_answer'])
+    expect(fresh.release(['ask_answer'], ['a'])).toBe(1)
+    expect(await submit('a')).toMatchObject({ outcome: 'reconciling' })
+  })
+
   it('produces deterministic canonical fingerprints independent of object key order', () => {
     const a = { z: 1, nested: { b: 'two', a: 'one' }, skipped: undefined }
     const b = { nested: { a: 'one', b: 'two' }, z: 1 }

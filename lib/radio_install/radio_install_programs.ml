@@ -68,9 +68,27 @@ let executable ~package program =
   let key = name program in
   Paths.generator key (Filename.concat package key)
 
+type checked = { package : string; files : (program * Unix.stats) list }
+
 let check ~package ~options =
   let* expected = programs options in
-  Masc_result_list.iter (fun (program, _) -> Result.map ignore (executable ~package program)) expected
+  let+ files = Masc_result_list.map (fun (program, _) ->
+    let+ path = executable ~package program in
+    program, Unix.lstat path) expected in
+  { package; files }
+
+let unchanged checked =
+  Masc_result_list.iter (fun (program, written) ->
+    let key = name program in
+    protect key (fun () ->
+      let* path = executable ~package:checked.package program in
+      if same written (Unix.lstat path) then Ok () else Error (key ^ " changed during staging"))) checked.files
+
+let with_checked checked work =
+  let* () = unchanged checked in
+  let reply = work () in
+  let* () = unchanged checked in
+  reply
 
 let agrees expected bytes =
   match Json.of_string bytes with
@@ -129,10 +147,8 @@ let stage ~source ~staging ~options =
           if status = Unix.WEXITED 0 && agrees protocol_value answer then Ok ()
           else Error (Printf.sprintf "Use a %s with the radio Patchbay protocol: %s" key path) in
       Ok (program, written)) in
-  let* checked = Masc_result_list.map carry wanted in
+  let* files = Masc_result_list.map carry wanted in
+  let checked = { package = staging; files } in
   (* A later program has also run in the package since the first probe. *)
-  Masc_result_list.iter (fun (program, written) ->
-    let key = name program in
-    protect key (fun () ->
-      let* path = executable ~package:staging program in
-      if same written (Unix.lstat path) then Ok () else Error (key ^ " changed during staging"))) checked
+  let+ () = unchanged checked in
+  checked

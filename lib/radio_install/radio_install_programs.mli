@@ -6,13 +6,19 @@ val protocol : string
 val worker : package:string -> string
 (** Path to the station's own Patchbay companion. *)
 
+type checked
+
 val stage :
   source:string -> staging:string -> options:Radio_install_options.t ->
-  (unit, string) result
+  (checked, string) result
 (** Copy the requested deciders and the companion into the private
     staging directory. Check the copies there. Each decider must report
     the keys of its wire protocol and the expected radio source id. *)
 
-val check : package:string -> options:Radio_install_options.t -> (unit, string) result
+val check : package:string -> options:Radio_install_options.t -> (checked, string) result
 (** Check that all expected executables are safe to run from an existing
     package before its digest is reused. Does not execute them. *)
+
+val with_checked : checked -> (unit -> ('a, string) result) -> ('a, string) result
+(** Require the same private executable files before and after running
+    the companion. A changed executable invalidates even a valid reply. *)

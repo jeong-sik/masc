@@ -270,10 +270,11 @@ let a_person_issues_lists_and_revokes_their_pats () =
       (Error (Authz_pat.refusal_to_string Authz_pat.Ended))
       (Result.map ignore (acts t expiring_token));
     Alcotest.(check bool) "the other token acts" true (Result.is_ok (acts t lasting_token));
-    Alcotest.(check int)
-      "revoked again"
-      409
-      (code (P.revoke t.routes (request admin) ~pat_id:expiring));
+    let again = P.revoke t.routes (request admin) ~pat_id:expiring in
+    Alcotest.(check int) "revoked again" 409 (code again);
+    let field name = Yojson.Safe.Util.to_string (List.assoc name (members again)) in
+    Alcotest.(check string) "a PAT revocation" "pat_already_revoked" (field "code");
+    Alcotest.(check string) "the token that ended" expiring (field "pat_id");
     let expiry_of_third = string_of_int (start_ms + 60_001) in
     let third, (_ : Token.Pat.t) =
       issued (P.issue t.routes (request admin) ~body:(issue_body expiry_of_third))

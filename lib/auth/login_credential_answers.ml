@@ -73,7 +73,8 @@ let pat zone state ~now_ms (pat_id, { Pats.name; scope; expires_at_ms; issued_at
 
 type unwritten =
   | Not_yours_to_end  (** Nothing has the id, or it is somebody else's. *)
-  | Ended_already
+  | Session_ended of T.Session_id.t
+  | Pat_revoked of T.Pat_id.t
   | Not_allowed  (** The author does not act now, or is blocked. *)
   | Unavailable  (** The store or the log does not take a record now. *)
   | Defect  (** The record this server made is wrong: a bug here. *)
@@ -85,7 +86,7 @@ let session_unwritten ~detail = function
   | Sessions.Not_issued session_id | Sessions.Not_the_owner { session_id; author = _ } ->
     ( Not_yours_to_end
     , Printf.sprintf "no session %s is yours to end" (T.Session_id.to_string session_id) )
-  | Sessions.Already_ended (_ : T.Session_id.t) -> Ended_already, detail
+  | Sessions.Already_ended id -> Session_ended id, detail
   | Sessions.User_not_active (_ : T.User_id.t) -> Not_allowed, detail
   | Sessions.Already_issued (_ : T.Session_id.t)
   | Sessions.Issued_for_another _
@@ -96,7 +97,7 @@ let session_unwritten ~detail = function
 let pat_unwritten ~detail = function
   | Pats.Not_issued pat_id | Pats.Not_the_owner { pat_id; author = _ } ->
     Not_yours_to_end, Printf.sprintf "no PAT %s is yours to end" (T.Pat_id.to_string pat_id)
-  | Pats.Already_revoked (_ : T.Pat_id.t) -> Ended_already, detail
+  | Pats.Already_revoked id -> Pat_revoked id, detail
   | Pats.User_not_active (_ : T.User_id.t) -> Not_allowed, detail
   | Pats.Already_issued (_ : T.Pat_id.t)
   | Pats.Issued_for_another _
@@ -174,7 +175,7 @@ let unwritten error =
 
 let status_of = function
   | Not_yours_to_end -> R.Not_found_404
-  | Ended_already -> R.Conflict_409
+  | Session_ended _ | Pat_revoked _ -> R.Conflict_409
   | Not_allowed -> R.Forbidden_403
   | Unavailable -> R.Service_unavailable_503
   | Defect -> R.Internal_error_500
@@ -182,6 +183,16 @@ let status_of = function
 
 let refused ?(fields = []) error =
   let reason, sentence = unwritten error in
+  (* Missing and foreign ids deliberately keep the same 404. Only
+     a recorded end supplies the subject of a 409. *)
+  let fields =
+    match reason with
+    | Session_ended id ->
+      ("code", `String "session_already_ended") :: ("session_id", `String (T.Session_id.to_string id)) :: fields
+    | Pat_revoked id ->
+      ("code", `String "pat_already_revoked") :: ("pat_id", `String (T.Pat_id.to_string id)) :: fields
+    | Not_yours_to_end | Not_allowed | Unavailable | Defect -> fields
+  in
   R.json (status_of reason) (("error", `String sentence) :: fields)
 ;;
 
@@ -193,7 +204,7 @@ let end_each end_one ids =
        | Ok () -> go (ended + 1) rest
        | Error error ->
          (match unwritten error with
-          | Ended_already, (_ : string) -> go ended rest
+          | (Session_ended _ | Pat_revoked _), (_ : string) -> go ended rest
           | (Not_yours_to_end | Not_allowed | Unavailable | Defect), (_ : string) ->
             Error (ended, error)))
   in

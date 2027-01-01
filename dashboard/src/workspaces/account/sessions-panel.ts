@@ -26,6 +26,7 @@ type End = 'others' | `session:${string}`
 
 function othersFailedWords(error: ApiError): string {
   const ended = sessionsEndedBefore(error)
+  if (ended === null) return '다른 곳의 로그아웃 결과를 확인하지 못했습니다. 최신 로그인 목록을 확인하세요.'
   return ended === 0
     ? `다른 곳에서 로그아웃하지 못했습니다: ${error.message}`
     : `${ended}곳에서 로그아웃한 뒤 멈췄습니다: ${error.message}`
@@ -51,15 +52,16 @@ export function SessionsPanel(): ReactElement {
   useUnnamedReads(() => { void reload() })
 
   const end = (id: string) => write(`session:${id}`, async (wanted) => {
+    if (unread || loading) return
     setConfirming(false)
     const res = await endSession(id)
     if (!wanted()) return
-    const wrong = tellEnd('session', res)
-    setProblem(wrong)
-    if (wrong === null) await reload()
+    setProblem(tellEnd('session', id, res))
+    await reload()
   })
 
   const endOthers = () => write('others', async (wanted) => {
+    if (unread || loading) return
     const res = await endOtherSessions()
     if (!wanted()) return
     setConfirming(false)
@@ -81,7 +83,7 @@ export function SessionsPanel(): ReactElement {
               type="button"
               className="btn-ghost"
               data-action="open-end-others"
-              disabled=${running !== null}
+              disabled=${running !== null || unread !== null || loading}
               onClick=${() => setConfirming((open) => !open)}
             >
               다른 곳 모두 로그아웃
@@ -103,7 +105,7 @@ export function SessionsPanel(): ReactElement {
               type="button"
               className="btn-primary ap-danger-solid"
               data-action="confirm-end-others"
-              disabled=${running !== null}
+              disabled=${running !== null || unread !== null || loading}
               onClick=${() => { void endOthers() }}
             >
               ${running === 'others' ? '로그아웃하는 중…' : '다른 곳 모두 로그아웃 확인'}
@@ -130,7 +132,7 @@ export function SessionsPanel(): ReactElement {
               session=${session}
               recordedSinceMs=${shown.recordedSinceMs}
               ending=${running === `session:${session.id}`}
-              disabled=${running !== null}
+              disabled=${running !== null || unread !== null || loading}
               onEnd=${() => { void end(session.id) }}
             />
           `)}

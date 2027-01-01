@@ -202,14 +202,17 @@ export function mapRelayOpenKeeperAsksResult(
         return err(decodeFailed('Keeper 질문 응답에서 질문 목록을 확인할 수 없습니다.'))
       }
       const asks: OpenKeeperAsk[] = []
-      // Inbox links still address one askId across the whole list. Until
-      // such a link can disambiguate keepers, never pick a row by order.
-      const seenAsks = new Set<string>()
-      const invalid = () => err(decodeFailed('Keeper 질문의 대상이나 문항을 확인할 수 없습니다.', 'invalid_keeper_ask'))
-      for (const row of result.asks) {
-        if (!row || !uniqueAskPart(row.askId, seenAsks)
-          || row.askId !== row.askId.trim() || !asNonEmptyString(row.keeperName)
-          || row.keeperName !== row.keeperName.trim()) return invalid()
+      // Each journal issues its own Ask IDs. Do not merge namesakes or
+      // change the spelling of a key the store compares literally.
+      const byKeeper = new Map<string, Set<string>>()
+      for (const [index, row] of result.asks.entries()) {
+        const invalid = () => err(decodeFailed(
+          `Keeper 질문 목록 ${index + 1}번째 요청의 대상이나 문항을 확인할 수 없습니다.`, 'invalid_keeper_ask',
+        ))
+        if (!row || !asNonEmptyString(row.keeperName) || row.keeperName !== row.keeperName.trim()) return invalid()
+        const seen = byKeeper.get(row.keeperName) ?? new Set<string>()
+        if (!uniqueAskPart(row.askId, seen)) return invalid()
+        byKeeper.set(row.keeperName, seen)
         const open = isOpenAskResolution(row.resolution)
         // A state added on the server after this build may still wait on a person, so the list is not
         // given without it.

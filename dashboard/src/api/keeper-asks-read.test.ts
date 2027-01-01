@@ -139,7 +139,16 @@ describe('keeper-asks-read Relay mappers', () => {
     }
     expect(read(null).ok).toBe(false)
     expect(read(row, row).ok).toBe(false)
-    expect(read(row, { ...row, keeperName: 'other' }).ok).toBe(false)
+    expect(read(row, { ...row, keeperName: 'other' }, { ...row, askId: 'third' })).toMatchObject({
+      ok: true, value: [
+        { keeper: 'ada', askId: 'ask' },
+        { keeper: 'other', askId: 'ask' },
+        { keeper: 'ada', askId: 'third' },
+      ],
+    })
+    expect(read(row, { ...row, askId: ' ask ' })).toMatchObject({
+      ok: true, value: [{ askId: 'ask' }, { askId: ' ask ' }],
+    })
     expect(read({ ...row, viewerCanAnswer: 'false' })).toMatchObject({ ok: true, value: [{ viewerCanAnswer: false }] })
     // Identifiers are scoped to their parent and are sent exactly as issued.
     const other = { ...q, questionId: ' q ', choices: [choice, { ...choice, choiceId: ' id ' }] }

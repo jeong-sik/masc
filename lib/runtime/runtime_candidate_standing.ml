@@ -206,7 +206,10 @@ let observe_at ~now ~candidate ~quota_scope = function
          | None -> Backpressure.note_unstarted_answer_at ~answered_at:now ~candidate)
       candidate;
     Option.iter (fun scope ->
-      Runtime_quota_window.note_succeeded_at ~answered_at:now ~scope;
+      (match started_at with
+       | Some started_at ->
+         Runtime_quota_window.note_answered_at ~started_at ~answered_at:now ~scope
+       | None -> Runtime_quota_window.note_succeeded_at ~answered_at:now ~scope);
       Runtime_credential_refusal.note_answered_at ~answered_at:now ~scope) quota_scope
   | Credential_refused {noted_at} ->
     Option.iter (fun scope ->
@@ -216,7 +219,7 @@ let observe_at ~now ~candidate ~quota_scope = function
     Option.iter (fun candidate -> Backpressure.note_rate_limit_at ~noted_at:now ~candidate ~retry_after) candidate
   | Hard_quota {source; resets_at} ->
     Option.iter (fun scope -> match resets_at with
-      | Some resets_at -> Runtime_quota_window.note_exhausted ~scope ~source ~resets_at
+      | Some resets_at -> Runtime_quota_window.note_exhausted_at ~now ~scope ~source ~resets_at
       | None -> Runtime_quota_window.note_observed_exhausted_at ~now ~scope ~source) quota_scope
 
 let observe ~candidate ~quota_scope observation =

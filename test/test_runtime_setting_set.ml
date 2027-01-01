@@ -483,8 +483,10 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "vision.candidate_backoff_base_sec", "0.1234567"
         ; "vision.candidate_backoff_max_sec", "1.1234567"
         ; "heartbeat.rate_limit_backoff_cap_sec", "900.1234567"
+        ; "heartbeat.resting_usage_read_interval_sec", "1200.1234567"
         ; "turn.stall_retry_interval_sec", "10.1234567"
         ; "sandbox.microvm_remove_timeout_sec", "180.1234567"
+        ; "sandbox.answer_timeout_sec", "120.2234567"
         ; "bootstrap.startup_stall_sec", "240.1234567"
         ; "session.max_age_sec", "3600.1234567"
         ; "session.sse_grace_period_sec", "3600.1234567"
@@ -583,6 +585,8 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         (Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ());
       exact "microVM removal timeout" 180.1234567
         (Env_config_sandbox.Runtime.microvm_remove_timeout_sec ());
+      exact "sandbox answer timeout" 120.2234567
+        (Env_config_sandbox.Runtime.answer_timeout_sec ());
       exact "startup watchdog limit" 240.1234567
         (Env_config_runtime.Transport.startup_stall_sec ());
       exact "1Password read timeout" 15.1234567

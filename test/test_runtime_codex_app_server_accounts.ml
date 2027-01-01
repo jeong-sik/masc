@@ -249,7 +249,7 @@ let test_rate_limits_read_without_turn () =
           Runtime_codex_account_probe.read_rate_limits ~mgr:(Eio.Stdenv.process_mgr env)
             ~clock:(Eio.Stdenv.clock env) ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
             ~account:(fixture_account ()) config) in
-        let report = match outcome with Ok report -> report | Error error -> fail (Runtime_codex_error.error_to_string error) in
+        let report = match outcome with Ok (read : Runtime_provider_usage_window.codex_read) -> read.report | Error error -> fail (Runtime_codex_error.error_to_string error) in
         check string "source" "codex.account_rate_limits_read"
           (Runtime_provider_usage_window.source_to_string report.source);
         let seen =

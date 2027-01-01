@@ -78,6 +78,10 @@ let decode_ok = function
   | Error error -> fail (Usage.decode_error_to_string error)
 ;;
 
+let decode_codex_read json =
+  Result.map (fun (read : Usage.codex_read) -> read.report) (Usage.decode_codex_rate_limits_read json)
+;;
+
 let kind_to_string : Usage.window_kind -> string = function
   | Five_hour -> "five_hour"
   | Seven_day -> "seven_day"
@@ -475,7 +479,7 @@ let test_claude_default_and_explicit_home_share_scope =
 (* A read without the per-limit map falls back to the single [rateLimits];
    a map of the wrong type is refused with its path, not skipped. *)
 let test_codex_read_falls_back_and_refuses_a_bad_map () =
-  let read json = Usage.decode_codex_rate_limits_read (Yojson.Safe.from_string json) in
+  let read json = decode_codex_read (Yojson.Safe.from_string json) in
   let single =
     decode_ok
       (read
@@ -577,34 +581,34 @@ let refused decode body =
 let test_codex_credits () =
   check (list string) "a finite Codex balance is retained in credit units"
     [ "limit=codex label \"credit balance\" credit credits total=none remaining=2500.75 resets=- role=other" ]
-    (decoded_windows Usage.decode_codex_rate_limits_read ~source:"codex.account_rate_limits_read"
+    (decoded_windows decode_codex_read ~source:"codex.account_rate_limits_read"
        {|{"rateLimits":{"limitId":"codex","primary":null,"credits":{"hasCredits":true,"unlimited":false,"balance":"2500.75"}},"rateLimitsByLimitId":null}|});
   check (list string) "unlimited Codex credits are explicit"
     [ "limit=codex label \"credit balance\" credit_unlimited resets=- role=other" ]
-    (decoded_windows Usage.decode_codex_rate_limits_read ~source:"codex.account_rate_limits_read"
+    (decoded_windows decode_codex_read ~source:"codex.account_rate_limits_read"
        {|{"rateLimits":{"limitId":"codex","primary":null,"credits":{"hasCredits":false,"unlimited":true,"balance":null}},"rateLimitsByLimitId":null}|});
   check (list string) "a disabled balance retracts the earlier balance"
     [ "limit=codex label \"credit balance\" credit_retracted resets=- role=other" ]
-    (decoded_windows Usage.decode_codex_rate_limits_read ~source:"codex.account_rate_limits_read"
+    (decoded_windows decode_codex_read ~source:"codex.account_rate_limits_read"
        {|{"rateLimits":{"limitId":"codex","primary":null,"credits":{"hasCredits":false,"unlimited":false,"balance":"2500"}},"rateLimitsByLimitId":null}|});
   check (list string) "an unavailable balance retracts the earlier balance"
     [ "limit=codex label \"credit balance\" credit_retracted resets=- role=other" ]
-    (decoded_windows Usage.decode_codex_rate_limits_read ~source:"codex.account_rate_limits_read"
+    (decoded_windows decode_codex_read ~source:"codex.account_rate_limits_read"
        {|{"rateLimits":{"limitId":"codex","primary":null,"credits":{"hasCredits":true,"unlimited":false,"balance":null}},"rateLimitsByLimitId":null}|});
   let retracted = [ "limit=- label \"credit balance\" credit_retracted resets=- role=other" ] in
   check (list string) "a negative Codex balance revokes the earlier balance and does not fail the read"
     retracted
-    (decoded_windows Usage.decode_codex_rate_limits_read ~source:"codex.account_rate_limits_read"
+    (decoded_windows decode_codex_read ~source:"codex.account_rate_limits_read"
        {|{"rateLimits":{"primary":null,"credits":{"hasCredits":true,"unlimited":false,"balance":"-1"}},"rateLimitsByLimitId":null}|});
   check (list string) "a numeric balance is outside the wire schema and revokes the earlier balance"
     retracted
-    (decoded_windows Usage.decode_codex_rate_limits_read ~source:"codex.account_rate_limits_read"
+    (decoded_windows decode_codex_read ~source:"codex.account_rate_limits_read"
        {|{"rateLimits":{"primary":null,"credits":{"hasCredits":true,"unlimited":false,"balance":25}},"rateLimitsByLimitId":null}|});
   List.iter
     (fun malformed ->
       check (list string) "non-JSON decimal forms revoke the earlier balance"
         retracted
-        (decoded_windows Usage.decode_codex_rate_limits_read ~source:"codex.account_rate_limits_read"
+        (decoded_windows decode_codex_read ~source:"codex.account_rate_limits_read"
            (Printf.sprintf
               {|{"rateLimits":{"primary":null,"credits":{"hasCredits":true,"unlimited":false,"balance":%S}},"rateLimitsByLimitId":null}|}
               malformed)))
@@ -613,13 +617,13 @@ let test_codex_credits () =
     [ "limit=codex five_hour percent 40 resets=1790200000 role=gates"
     ; "limit=codex label \"credit balance\" credit_retracted resets=- role=other"
     ]
-    (decoded_windows Usage.decode_codex_rate_limits_read ~source:"codex.account_rate_limits_read"
+    (decoded_windows decode_codex_read ~source:"codex.account_rate_limits_read"
        {|{"rateLimits":{"limitId":"codex","primary":{"usedPercent":40,"windowDurationMins":300,"resetsAt":1790200000},"credits":{"hasCredits":true,"unlimited":false,"balance":"-1"}},"rateLimitsByLimitId":null}|})
 ;;
 
 let test_codex_credit_retraction () =
   let scope = Runtime_quota_window.scope_of_credential ~provider_id:"codex_credit_retraction" None in
-  let read json = decode_ok (Usage.decode_codex_rate_limits_read (Yojson.Safe.from_string json)) in
+  let read json = decode_ok (decode_codex_read (Yojson.Safe.from_string json)) in
   let finite =
     read {|{"rateLimits":{"limitId":"codex","primary":null,"credits":{"hasCredits":true,"unlimited":false,"balance":"2500.75"}},"rateLimitsByLimitId":null}|}
   in
@@ -661,7 +665,7 @@ let test_codex_credit_retraction () =
 
 let test_codex_credit_retraction_across_sources () =
   let scope = Runtime_quota_window.scope_of_credential ~provider_id:"codex_credit_retraction_sources" None in
-  let read json = decode_ok (Usage.decode_codex_rate_limits_read (Yojson.Safe.from_string json)) in
+  let read json = decode_ok (decode_codex_read (Yojson.Safe.from_string json)) in
   let updated json = decode_ok (Usage.decode_codex_rate_limits_updated (Yojson.Safe.from_string json)) in
   let finite_read =
     read {|{"rateLimits":{"limitId":"codex","primary":null,"credits":{"hasCredits":true,"unlimited":false,"balance":"2500.75"}},"rateLimitsByLimitId":null}|}
@@ -2137,26 +2141,26 @@ let test_only_gating_windows_explain_a_refusal () =
      spent limit has room again. *)
   check string "spent buckets of two Codex limits rest until the earliest has room"
     "spent until 1790300000"
-    (refusal_read Usage.decode_codex_rate_limits_read
+    (refusal_read decode_codex_read
        {|{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000},"secondary":null},"codex_other":{"primary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1790900000},"secondary":null}}}|});
   check string "an unrepresentable Codex date leaves the refusal undated"
     "spent without reset"
-    (refusal_read Usage.decode_codex_rate_limits_read
+    (refusal_read decode_codex_read
        {|{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000000}}}|});
   check string "two spent windows of one Codex limit rest until the later reset"
     "spent until 1790900000"
-    (refusal_read Usage.decode_codex_rate_limits_read
+    (refusal_read decode_codex_read
        {|{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000},"secondary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1790900000}},"codex_other":{"primary":{"usedPercent":12,"windowDurationMins":300,"resetsAt":1790301000},"secondary":null}}}|});
   (* A spent limit that states no reset has an unknown bound, and it may be
      the limit that refused the call, so the earliest of the others is not a
      rest the call can count on. *)
   check string "a spent limit without a reset among several names no rest"
     "spent without reset"
-    (refusal_read Usage.decode_codex_rate_limits_read
+    (refusal_read decode_codex_read
        {|{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000},"secondary":null},"codex_other":{"primary":{"usedPercent":100,"windowDurationMins":10080},"secondary":null}}}|});
   check string "one limit with a spent window without a reset names no rest"
     "spent without reset"
-    (refusal_read Usage.decode_codex_rate_limits_read
+    (refusal_read decode_codex_read
        {|{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000},"secondary":{"usedPercent":100,"windowDurationMins":10080}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000},"secondary":{"usedPercent":100,"windowDurationMins":10080}}}}|})
 ;;
 
@@ -2304,6 +2308,7 @@ let test_catalogue_publication_wakes_usage_reads () =
     ; how = Codex codex_exec } in
   Eio.Fiber.first
     (fun () -> Read.watch_readables ~clock ~codex ~antigravity:no_antigravity ~muse:no_muse ~fetch
+      ~resting_period_s:(fun () -> second_account_period_s)
       ~catalogue:(fun () -> !current) ~revision:(fun () -> !revision) ~await_change)
     (fun () ->
       Eio.Fiber.yield ();
@@ -2319,6 +2324,55 @@ let test_catalogue_publication_wakes_usage_reads () =
       publish [http];
       await_count http_count 3;
       check int "restored account gets an immediate read" 3 !http_count)
+;;
+
+(* A resting account gets no turn, so nothing else would say that its limit
+   opened before the stated reset. An account that does not rest is not read
+   again, and neither is the resting one once it has room. *)
+let test_a_resting_account_is_read_until_it_has_room () =
+  let module Q = Runtime_quota_window in
+  Q.reset_for_testing ();
+  Fun.protect ~finally:Q.reset_for_testing @@ fun () ->
+  Eio_mock.Backend.run_full @@ fun env ->
+  let clock = env#clock in
+  let account provider_id =
+    { Read.scope = Q.scope_of_credential ~provider_id None; how = Codex codex_exec } in
+  let resting = account "usage_resting_codex" and serving = account "usage_serving_codex" in
+  let reset = 432_000 in
+  Q.note_read_spent_until_at ~now:(Eio.Time.now clock) ~scope:resting.scope
+    ~resets_at:(float_of_int reset);
+  let window utilization =
+    { Usage.limit_id = Some "codex"; model_group = None; kind = Usage.Seven_day
+    ; role = Usage.Gates_model_calls; utilization; resets_at = Some reset } in
+  let opens_at = 2.5 *. second_account_period_s in
+  let reads = ref [] in
+  let codex ~scope (_ : Runtime_execution.codex_app_server) =
+    let now = Eio.Time.now clock in
+    reads := (Q.scope_equal scope resting.scope, now) :: !reads;
+    let used = if now < opens_at && Q.scope_equal scope resting.scope then 100 else 0 in
+    Usage.record_codex_read ~scope ~asked_at:now ~observed_at:now
+      { report =
+          { source = Codex_account_rate_limits_read; windows = [ window (Usage.Percent used) ] }
+      ; usage_allowed = Some (used < 100)
+      };
+    Ok () in
+  let fetch ~api_key:_ _ = fail "no HTTP account was declared" in
+  Eio.Fiber.first
+    (fun () ->
+      Read.watch_readables ~clock ~codex ~antigravity:no_antigravity ~muse:no_muse ~fetch
+        ~resting_period_s:(fun () -> second_account_period_s)
+        ~catalogue:(fun () -> [ resting; serving ]) ~revision:(fun () -> 0)
+        ~await_change:(fun ~after:_ -> Eio.Fiber.await_cancel ()))
+    (fun () -> Eio.Time.sleep clock (5.5 *. second_account_period_s));
+  check (list (pair bool (float 0.))) "both at the start, then the resting one until it has room"
+    [ true, 0.; false, 0.
+    ; true, second_account_period_s
+    ; true, 2. *. second_account_period_s
+    ; true, 3. *. second_account_period_s
+    ]
+    (List.rev !reads);
+  check bool "the account is called again" false
+    (Q.is_exhausted ~scope:resting.scope ~now:(Eio.Time.now clock))
 ;;
 
 let test_runtime_publication_is_visible_before_wait () =
@@ -2356,7 +2410,7 @@ let test_nonpositive_window_durations_rejected () =
              {|{"rateLimits":{"limitId":"codex","secondary":{"usedPercent":25,"windowDurationMins":%d,"resetsAt":1790200000}},"rateLimitsByLimitId":null}|}
              bad_mins
          in
-         match Usage.decode_codex_rate_limits_read (Yojson.Safe.from_string read_json) with
+         match decode_codex_read (Yojson.Safe.from_string read_json) with
          | Error (Usage.Unexpected_value _) -> ()
          | Error err -> failf "expected Unexpected_value for read %d, got %s" bad_mins (Usage.decode_error_to_string err)
          | Ok _ -> failf "expected Codex read with windowDurationMins=%d to be rejected" bad_mins)
@@ -3166,13 +3220,63 @@ let test_record_without_a_reset_rests_until_a_success () =
       (Runtime_quota_window.is_exhausted ~scope ~now:room_now))
 ;;
 
+(* Codex says itself whether the account may be used. Low percentages without
+   that word say nothing, and neither does the word beside a limit the same
+   answer states as spent. *)
+let test_codex_read_with_room_ends_a_stated_rest () =
+  let module Q = Runtime_quota_window in
+  let reset = int_of_float room_now + 432_000 in
+  let limit id used =
+    id, `Assoc [ "primary", `Assoc [ "usedPercent", `Int used; "windowDurationMins", `Int 10080
+                                   ; "resetsAt", `Int reset ] ] in
+  let answer ?allowed limits =
+    let allowed = Option.to_list (Option.map (fun word -> "ordinaryUsageAllowed", word) allowed) in
+    match
+      Usage.decode_codex_rate_limits_read
+        (`Assoc (allowed @ [ "rateLimits", snd (List.hd limits); "rateLimitsByLimitId", `Assoc limits ]))
+    with
+    | Ok read -> read
+    | Error error -> fail (Usage.decode_error_to_string error) in
+  List.iter
+    (fun (label, read, rests) ->
+      Q.reset_for_testing ();
+      Fun.protect ~finally:Q.reset_for_testing @@ fun () ->
+      let scope = fresh_scope ("codex-room " ^ label) in
+      Q.note_read_spent_until_at ~now:room_now ~scope ~resets_at:(float_of_int reset);
+      let read_at = room_now +. 900. in
+      Usage.record_codex_read ~scope ~asked_at:read_at ~observed_at:(read_at +. 1.) read;
+      check bool label rests (Q.is_exhausted ~scope ~now:(read_at +. 1.));
+      check bool (label ^ ", so it waits for room") rests
+        (Usage.waits_for_room ~scope ~now:(read_at +. 1.)))
+    [ "usage is allowed", answer ~allowed:(`Bool true) [ limit "codex" 1 ], false
+    ; ( "usage is allowed beside a limit that is spent"
+      , answer ~allowed:(`Bool true) [ limit "codex" 1; limit "premium" 100 ]
+      , true )
+    ; "usage is not allowed", answer ~allowed:(`Bool false) [ limit "codex" 1 ], true
+    ; "the backend does not know", answer ~allowed:`Null [ limit "codex" 1 ], true
+    ; "an older client does not say", answer [ limit "codex" 1 ], true
+    ; ( "the answer lists one limit instead of all"
+      , (match
+           Usage.decode_codex_rate_limits_read
+             (`Assoc
+                 [ "ordinaryUsageAllowed", `Bool true
+                 ; "rateLimits", snd (limit "codex" 1)
+                 ; "rateLimitsByLimitId", `Null
+                 ])
+         with
+         | Ok read -> read
+         | Error error -> fail (Usage.decode_error_to_string error))
+      , true )
+    ]
+;;
+
 let test_record_with_room_settles_a_spent_report () =
   let module Q = Runtime_quota_window in
   Q.reset_for_testing ();
   Fun.protect ~finally:Q.reset_for_testing @@ fun () ->
   let scope = fresh_scope "scope-room-refilled" in
   let read ~observed_at utilization =
-    Usage.record ~scope ~observed_at
+    Usage.record_read ~scope ~asked_at:observed_at ~observed_at
       (report_of Usage.Deepseek_balance_read [ gating utilization ]);
     (Q.read ~scope ~now:observed_at).Q.unanswered
   in
@@ -3180,7 +3284,7 @@ let test_record_with_room_settles_a_spent_report () =
     (read ~observed_at:room_now spent = [ Q.Usage_read, room_now ]);
   let refilled = room_now +. 1. in
   check bool "a refilled balance takes it back" true (read ~observed_at:refilled open_ = []);
-  check bool "the rest keeps its end" true (Q.is_exhausted ~scope ~now:refilled);
+  check bool "and ends the rest" false (Q.is_exhausted ~scope ~now:refilled);
   let scope = fresh_scope "scope-room-group-left-out" in
   let group index =
     { (gating ~limit_id:(Some (string_of_int index)) spent) with
@@ -3188,7 +3292,8 @@ let test_record_with_room_settles_a_spent_report () =
     }
   in
   let read ~observed_at windows =
-    Usage.record ~scope ~observed_at (report_of Usage.Antigravity_usage_read windows);
+    Usage.record_read ~scope ~asked_at:observed_at ~observed_at
+      (report_of Usage.Antigravity_usage_read windows);
     (Q.read ~scope ~now:observed_at).Q.unanswered
   in
   check bool "every model group spent stays on the account" true
@@ -3219,22 +3324,42 @@ let test_record_leaves_sparse_sources_to_their_refusals () =
       ])
 ;;
 
-let test_record_never_says_a_scope_has_room () =
-  Runtime_quota_window.reset_for_testing ();
-  Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
-    let scope = fresh_scope "scope-room-later-read" in
-    Usage.record ~scope ~observed_at:room_now
-      (report_of Usage.Ollama_balance_read
-         [ gating ~limit_id:(Some "weekly") ~resets_at:in_two_hours spent ]);
-    check bool "a spent window rests the scope" true
-      (Runtime_quota_window.is_exhausted ~scope ~now:room_now);
-    Usage.record ~scope ~observed_at:(room_now +. 1.0)
-      (report_of Usage.Ollama_balance_read
-         [ gating ~limit_id:(Some "weekly") open_ ]);
-    check bool "a later read with room does not clear a stated window" true
-      (Runtime_quota_window.is_exhausted ~scope ~now:(room_now +. 2.0));
-    check bool "it ends at its own reset" false
-      (Runtime_quota_window.is_exhausted ~scope ~now:two_hours))
+(* A call can be refused while a read is under way. The answer then arrives
+   after the refusal and still says what held before it. *)
+let test_room_counts_from_when_the_read_was_sent () =
+  let module Q = Runtime_quota_window in
+  let answered = room_now +. 10. in
+  let weekly = gating ~limit_id:(Some "weekly") in
+  let room = report_of Usage.Ollama_balance_read [ weekly open_ ] in
+  List.iter
+    (fun (label, record, rests) ->
+      Q.reset_for_testing ();
+      Fun.protect ~finally:Q.reset_for_testing @@ fun () ->
+      let scope = fresh_scope ("room-order " ^ label) in
+      Usage.record ~scope ~observed_at:room_now
+        (report_of Usage.Ollama_balance_read [ weekly ~resets_at:in_two_hours spent ]);
+      check bool (label ^ ": the spent window rests the scope") true
+        (Q.is_exhausted ~scope ~now:room_now);
+      record ~scope;
+      check bool label rests (Q.is_exhausted ~scope ~now:answered))
+    [ ( "a read sent after the window was spent"
+      , (fun ~scope ->
+          Usage.record_read ~scope ~asked_at:(room_now +. 1.) ~observed_at:answered room)
+      , false )
+    ; ( "a read sent before it"
+      , (fun ~scope ->
+          Usage.record_read ~scope ~asked_at:(room_now -. 1.) ~observed_at:answered room)
+      , true )
+    ; ( "an answer that repeats a reading from before it"
+      , (fun ~scope ->
+          (* A limit of its own: an older reading of a held one is dropped. *)
+          Usage.record_read ~scope ~asked_at:answered ~observed_at:(room_now -. 1.)
+            (report_of Usage.Muse_usage_read [ gating open_ ]))
+      , true )
+    ; ( "a report that does not say when it was asked for"
+      , (fun ~scope -> Usage.record ~scope ~observed_at:answered room)
+      , true )
+    ]
 ;;
 
 let () =
@@ -3303,12 +3428,14 @@ let () =
             test_late_report_keeps_its_observation_time
         ; test_case "a spent window with no reset rests until a success" `Quick
             test_record_without_a_reset_rests_until_a_success
+        ; test_case "a Codex read with room ends a stated rest" `Quick
+            test_codex_read_with_room_ends_a_stated_rest
         ; test_case "a report with room settles a spent one" `Quick
             test_record_with_room_settles_a_spent_report
         ; test_case "sparse sources are left to their refusals" `Quick
             test_record_leaves_sparse_sources_to_their_refusals
-        ; test_case "a report never says a scope has room" `Quick
-            test_record_never_says_a_scope_has_room
+        ; test_case "room counts from when the read was sent" `Quick
+            test_room_counts_from_when_the_read_was_sent
         ] )
     ; ( "antigravity /usage"
       , [ test_case "antigravity-usage" `Quick test_antigravity_usage
@@ -3349,6 +3476,8 @@ let () =
     ; ( "repeating a read"
       , [ test_case "new and restored catalogue accounts start reading" `Quick
             test_catalogue_publication_wakes_usage_reads
+        ; test_case "a resting account is read until it has room" `Quick
+            test_a_resting_account_is_read_until_it_has_room
         ; test_case "runtime publication has no lost wake" `Quick
             test_runtime_publication_is_visible_before_wait
         ; test_case "repeats follow the catalogue and end when it drops the account" `Quick

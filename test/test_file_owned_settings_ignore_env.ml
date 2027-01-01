@@ -58,6 +58,7 @@ let file_owned_keys =
   ; "heartbeat.work_as_heartbeat"
   ; "heartbeat.sleep_chunk_sec"
   ; "heartbeat.rate_limit_backoff_cap_sec"
+  ; "heartbeat.resting_usage_read_interval_sec"
   ; "heartbeat.turn_tick_sec"
   ; "heartbeat.body_timeout_sec"
   ; "wire_capture.enabled"

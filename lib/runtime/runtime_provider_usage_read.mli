@@ -113,12 +113,19 @@ val watch_readables :
   antigravity:(scope:Runtime_quota_window.scope -> antigravity_read -> (unit, string) result) ->
   muse:(scope:Runtime_quota_window.scope -> Runtime_execution.acp_client -> (unit, string) result) ->
   fetch:(api_key:Llm_provider.Secret.t -> string -> (string, http_error) result) ->
+  resting_period_s:(unit -> float) ->
   catalogue:(unit -> readable list) ->
   revision:(unit -> int) ->
   await_change:(after:int -> int) ->
   unit
 (** Read the current catalogue immediately, then maintain its declared HTTP
-    repeats. A catalogue publication cancels that generation's reads and repeats
+    repeats. The accounts that their own client reads (Codex, Antigravity and
+    Muse Code) and that wait for a usage window
+    ({!Runtime_provider_usage_window.waits_for_room}) are read again in rounds,
+    one after another; an account that does not wait, or that a refusal is
+    having read ({!read_codex_after_spent_usage_refusal}), is left out. A
+    round starts [resting_period_s ()] seconds after the one before it ended.
+    A catalogue publication cancels that generation's reads and repeats
     and starts a fresh read, including Codex, Antigravity and Muse Code. An empty catalogue
     waits for publication. The surrounding switch owns cancellation. *)
 

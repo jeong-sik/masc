@@ -450,13 +450,31 @@ let decode_codex_rate_limits_updated params =
   Ok { source = Codex_account_rate_limits_updated; windows }
 ;;
 
+let bool_at ~path = function
+  | `Bool value -> Ok value
+  | _ -> Error (Wrong_type { path; expected = "a boolean" })
+;;
+
+(* Absent and null both mean the provider stated no such value. *)
+let optional_as read ~path name fields =
+  match List.assoc_opt name fields with
+  | None | Some `Null -> Ok None
+  | Some json -> Result.map Option.some (read ~path:(member_path path name) json)
+;;
+
 (* The read answers with both views of the same account. The per-limit map
    carries every metered limit; the single [rateLimits] mirrors one of them
    for older clients, so it is read only when the map is absent or null. *)
+type codex_read =
+  { report : report
+  ; usage_allowed : bool option
+  }
+
 let decode_codex_rate_limits_read response =
   let path = "account/rateLimits/read" in
   let* fields = fields_at ~path response in
-  let* windows =
+  let* stated_allowed = optional_as bool_at ~path "ordinaryUsageAllowed" fields in
+  let* windows, usage_allowed =
     match List.assoc_opt "rateLimitsByLimitId" fields with
     | Some (`Assoc buckets) ->
       let path = member_path path "rateLimitsByLimitId" in
@@ -466,16 +484,18 @@ let decode_codex_rate_limits_read response =
              codex_snapshot ~keyed_by:key ~path:(member_path path key) snapshot)
           buckets
       in
-      Ok (List.concat per_bucket)
+      Ok (List.concat per_bucket, stated_allowed)
     | None | Some `Null ->
       let* snapshot = required ~path "rateLimits" fields in
-      codex_snapshot ~path:(member_path path "rateLimits") snapshot
+      let* windows = codex_snapshot ~path:(member_path path "rateLimits") snapshot in
+      (* One limit out of several says nothing of the others. *)
+      Ok (windows, None)
     | Some _ ->
       Error
         (Wrong_type
            { path = member_path path "rateLimitsByLimitId"; expected = "an object or null" })
   in
-  Ok { source = Codex_account_rate_limits_read; windows }
+  Ok { report = { source = Codex_account_rate_limits_read; windows }; usage_allowed }
 ;;
 
 (* --- HTTP usage endpoints ---------------------------------------------- *)
@@ -509,21 +529,9 @@ let string_at ~path = function
   | _ -> Error (Wrong_type { path; expected = "a string" })
 ;;
 
-let bool_at ~path = function
-  | `Bool value -> Ok value
-  | _ -> Error (Wrong_type { path; expected = "a boolean" })
-;;
-
 let required_as read ~path name fields =
   let* json = required ~path name fields in
   read ~path:(member_path path name) json
-;;
-
-(* Absent and null both mean the provider stated no such value. *)
-let optional_as read ~path name fields =
-  match List.assoc_opt name fields with
-  | None | Some `Null -> Ok None
-  | Some json -> Result.map Option.some (read ~path:(member_path path name) json)
 ;;
 
 (* Absent and null both mean the provider stated no such object. *)
@@ -1668,8 +1676,15 @@ let changed_pools ~now before after =
 (* Both live and restored reports can change just one model. Account
    writes already notify the standing observer. When there is no such
    write, still wake readers of a changed model and its next deadline.
-   A report ends no rest already recorded. One that finds room settles only
-   what a view says of the account ([note_read_room_left_at]). *)
+   A read that finds room ends a rest that was recorded before the read was
+   sent because a usage window was spent ([note_read_room_left_at]). A report
+   the provider pushed does not say how old it is, and a restored one is older
+   than the restart, so neither ends a rest. *)
+type origin =
+  | Read_at of float
+  | Pushed
+  | Restored
+
 let publish_limits ~scope ~now ~origin ~source ~before after =
   match gate_coverage source with
   | None -> ()
@@ -1681,13 +1696,15 @@ let publish_limits ~scope ~now ~origin ~source ~before after =
     in
     let held = List.filter (fun (r : recorded) -> r.source = source) (windows after) in
     (match scope_room ~coverage ~now held, origin with
-     | Spent_until resets_at, _ ->
-       Runtime_quota_window.note_read_spent_until ~scope ~resets_at
-     | Spent_without_reset, `Live ->
+     | Spent_until resets_at, (Read_at _ | Pushed | Restored) ->
+       Runtime_quota_window.note_read_spent_until_at ~now ~scope ~resets_at
+     | Spent_without_reset, (Read_at _ | Pushed) ->
        Runtime_quota_window.note_read_without_reset_at ~now ~scope
-     | Room_left, `Live -> Runtime_quota_window.note_read_room_left_at ~now ~scope
-     | (Spent_without_reset | Room_left), `Restore
-     | (No_gating_window | Groups_incomplete), _ ->
+     | Room_left, Read_at asked_at ->
+       Runtime_quota_window.note_read_room_left_at ~asked_at ~scope
+     | Room_left, (Pushed | Restored)
+     | Spent_without_reset, Restored
+     | (No_gating_window | Groups_incomplete), (Read_at _ | Pushed | Restored) ->
        if changed <> [] then Runtime_candidate_backpressure.notify_rest_recorded ());
     if changed <> [] then Runtime_exact_output_registry.notify_model_changes ~scope ~pools:changed
 ;;
@@ -1700,7 +1717,7 @@ let is_person_scope scope =
   | Credential_at (Source_provider_row (_ : string) | Source_env (_ : string)) -> false
 ;;
 
-let record ~scope ~observed_at (report : report) =
+let record_from ~origin ~scope ~observed_at (report : report) =
   if is_person_scope scope then () else
   let shape = report_shape report.source in
   match shape, report.windows with
@@ -1720,13 +1737,34 @@ let record ~scope ~observed_at (report : report) =
         Some (accepted, held, entry))
     in
     Option.iter (fun (accepted, before, after) ->
-      publish_limits ~scope ~now:observed_at ~origin:`Live ~source:report.source ~before after;
+      publish_limits ~scope ~now:observed_at ~origin ~source:report.source ~before after;
       try (Atomic.get record_observer) ~scope ~observed_at accepted
        with Eio.Cancel.Cancelled _ as exn -> raise exn
           | exn ->
               mark_record_observer_failure observed_at;
               Log.Runtime.warn "provider usage history sink failed: %s"
                 (Printexc.to_string exn)) accepted
+;;
+
+let record ~scope ~observed_at report = record_from ~origin:Pushed ~scope ~observed_at report
+
+(* An answer can repeat a reading the client took earlier (Muse Code states
+   when), so it is no newer than the earlier of the two times. *)
+let record_read ~scope ~asked_at ~observed_at report =
+  record_from ~origin:(Read_at (Float.min asked_at observed_at)) ~scope ~observed_at report
+;;
+
+(* Codex says itself whether the account may be used, and its schema
+   (codex-cli 0.180.0) forbids reading that from percentages or reset times.
+   A window the same answer states as spent still holds: the permission is
+   for ordinary usage, and a model can be metered by a limit of its own. *)
+let record_codex_read ~scope ~asked_at ~observed_at { report; usage_allowed } =
+  record_read ~scope ~asked_at ~observed_at report;
+  match usage_allowed, Refusal.of_report report with
+  | Some true, Refusal.No_window_spent when not (is_person_scope scope) ->
+    Runtime_quota_window.note_read_room_left_at ~asked_at ~scope
+  | Some true, (Refusal.No_window_spent | Refusal.Spent_until _ | Refusal.Spent_without_reset)
+  | (Some false | None), _ -> ()
 ;;
 
 (* Reports read back from the durable history after a restart. They enter
@@ -1755,12 +1793,22 @@ let restore ~scope ~now (reports : (float * report) list) =
         Scopes.replace table scope after;
         before, after, sources)
     in
-    List.iter (fun source -> publish_limits ~scope ~now ~origin:`Restore ~source ~before after) sources
+    List.iter (fun source -> publish_limits ~scope ~now ~origin:Restored ~source ~before after) sources
 ;;
 
 let state ~scope =
   let entry = Stdlib.Mutex.protect mu (fun () -> scope_entry scope) in
   reading entry
+;;
+
+(* An Antigravity model group can rest while its account does not. *)
+let waits_for_room ~scope ~now =
+  Runtime_quota_window.rests_on_usage ~scope ~now
+  ||
+  let usage = state ~scope in
+  List.exists
+    (fun pool -> Option.is_some (pool_reset ~now ~usage pool))
+    Runtime_schema.Antigravity_pool.all
 ;;
 
 let recorded_scopes () =

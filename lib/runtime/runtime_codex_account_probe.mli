@@ -12,10 +12,11 @@ val probe_subscription :
 
 val read_rate_limits :
   mgr:_ Eio.Process.mgr -> clock:_ Eio.Time.clock -> cwd:Eio.Fs.dir_ty Eio.Path.t ->
-  account:Runtime_codex_config.authorized_account -> Runtime_codex_config.config -> (Runtime_provider_usage_window.report, Runtime_codex_error.error) result
+  account:Runtime_codex_config.authorized_account -> Runtime_codex_config.config -> (Runtime_provider_usage_window.codex_read, Runtime_codex_error.error) result
 (** Account admission followed by [account/rateLimits/read], without
     thread/start or turn/start. The windows are for the operator projection;
-    the app-server's schema says clients must not infer recovery from them. *)
+    the app-server's schema says clients must not infer recovery from them.
+    [usage_allowed] is what it says of that itself. *)
 
 val delete_threads :
   ?timeout_s:float ->

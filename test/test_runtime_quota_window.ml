@@ -214,6 +214,150 @@ let test_a_stated_window_outranks_an_observation () =
     (Q.is_exhausted ~scope ~now:(resets_at +. 0.1))
 ;;
 
+(* A provider can open a window before the reset it stated. Only what is newer
+   than the last time the account was said to be spent ends the rest, and only
+   what answers the same question: room in the usage windows says nothing of a
+   payment. Each case reads the account right after its steps. *)
+let test_what_ends_a_stated_window_early () =
+  let scope = provider_scope "opens-early" in
+  let noted = 1_000. and resets_at = 500_000. in
+  let near = 5_000. and far = 600_000. in
+  let after = noted +. 10. in
+  let refused source ?(until = resets_at) at =
+    Q.note_exhausted_at ~now:(noted +. at) ~scope ~source ~resets_at:until in
+  let quota = refused Q.Provider_quota_refused and payment = refused Q.Payment_refused in
+  let read_spent at = Q.note_read_spent_until_at ~now:(noted +. at) ~scope ~resets_at in
+  let room asked = Q.note_read_room_left_at ~asked_at:(noted +. asked) ~scope in
+  let answer sent =
+    Q.note_answered_at ~started_at:(noted +. sent) ~answered_at:after ~scope in
+  List.iter
+    (fun (label, steps, rests_until) ->
+      reset ();
+      steps ();
+      Alcotest.(check (option (float 0.))) label rests_until (Q.active_until ~scope ~now:after))
+    [ "room after a spent read", (fun () -> read_spent 0.; room 6.), None
+    ; "room after a refusal for the limit", (fun () -> quota 0.; room 6.), None
+    ; "room from before the spent read", (fun () -> read_spent 0.; room (-1.)), Some resets_at
+    ; "room after a payment refusal", (fun () -> payment 0.; room 6.), Some resets_at
+    ; ( "room from before the account was refused once more"
+      , (fun () -> quota 0.; quota 5.; room 4.)
+      , Some resets_at )
+    ; ( "room from before a refusal that stated a nearer reset"
+      , (fun () -> quota 0.; quota ~until:near 5.; room 4.)
+      , Some near )
+    ; ( "an older refusal with a farther reset does not date the newer one back"
+      , (fun () -> quota 5.; quota ~until:far 2.; room 4.)
+      , Some resets_at )
+    ; "a refusal from before the room that arrives late", (fun () -> quota 0.; room 6.; quota 3.), None
+    ; ( "a spent read from before the room that arrives late"
+      , (fun () -> read_spent 0.; room 6.; read_spent 3.)
+      , None )
+    ; "a refusal after the room", (fun () -> quota 0.; room 6.; quota 7.), Some resets_at
+    ; ( "a payment refusal from before the room that arrives late"
+      , (fun () -> quota 0.; room 6.; payment 3.)
+      , Some resets_at )
+    ; ( "room leaves a payment due sooner than the window reset"
+      , (fun () -> read_spent 0.; payment ~until:near 3.; room 6.)
+      , Some near )
+    ; ( "room leaves a payment due later than the window reset"
+      , (fun () -> payment ~until:far 0.; read_spent 3.; room 6.)
+      , Some far )
+    ; "an answer to a call sent later", (fun () -> quota 0.; answer 1.), None
+    ; "an answer ends a payment refusal too", (fun () -> payment 0.; quota 2.; answer 3.), None
+    ; "an answer to a call that was under way", (fun () -> quota 2.; answer 1.), Some resets_at
+    ; ( "a payment refusal from before the answered call that arrives late"
+      , (fun () -> answer 5.; payment 3.)
+      , None )
+    ]
+;;
+
+let rec every_order = function
+  | [] -> [ [] ]
+  | events ->
+    List.concat_map
+      (fun ((name, _) as event) ->
+         List.filter (fun (other, _) -> not (String.equal other name)) events
+         |> every_order
+         |> List.map (fun later -> event :: later))
+      events
+;;
+
+(* Calls and usage reads overlap, so what they say can reach the store in any
+   order. What happened decides the rest, not what was noted first. *)
+let test_the_order_of_arrival_does_not_matter () =
+  let scope = provider_scope "any-order" in
+  let cap = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () in
+  let far = 500_000. and near = 400_000. in
+  let asked_at = 1_020. and answered_at = 1_022. in
+  let stated ~resets_at now =
+    ( Printf.sprintf "reset %.0f stated at %.0f" resets_at now
+    , fun () ->
+        Q.note_exhausted_at ~now ~scope ~source:Q.Provider_quota_refused ~resets_at ) in
+  let refused source now =
+    ( Printf.sprintf "refused without a reset at %.0f" now
+    , fun () -> Q.note_observed_exhausted_at ~now ~scope ~source ) in
+  let room = "room", fun () -> Q.note_read_room_left_at ~asked_at ~scope in
+  let answer = "answer", fun () -> Q.note_answered_at ~started_at:asked_at ~answered_at ~scope in
+  let check_orders title events expected =
+    List.iter
+      (fun events ->
+         reset ();
+         List.iter (fun (_, note) -> note ()) events;
+         Alcotest.(check bool)
+           (title ^ ": " ^ String.concat ", " (List.map fst events))
+           true
+           (Q.rest ~scope ~now:1_030. = expected))
+      (every_order events)
+  in
+  let until at = Some (Q.Observed_until (at +. cap)) in
+  List.iter
+    (fun source ->
+       let of_source at = [ stated ~resets_at:far 1_010.; refused source at ] in
+       check_orders "refused before the read was sent" (room :: of_source 1_015.) (until 1_015.);
+       check_orders "refused while the read was under way" (room :: of_source 1_025.)
+         (until 1_025.);
+       check_orders "refused before the answered call" (answer :: of_source 1_015.) None;
+       check_orders "refused after the answered call" (answer :: of_source 1_025.) (until 1_025.))
+    [ Q.Provider_quota_refused; Q.Payment_refused ];
+  List.iter
+    (fun evidence ->
+       check_orders "a nearer reset stated after the evidence"
+         [ stated ~resets_at:far 1_010.; evidence; stated ~resets_at:near 1_025. ]
+         (Some (Q.Reset_stated near)))
+    [ room; answer ]
+;;
+
+(* A window a read took back no longer explains what was refused under it. Once
+   its own rest is over, a refusal for the quota says nothing more, but the
+   account may still be out of credits. *)
+let test_what_shows_after_an_early_opening () =
+  let scope = provider_scope "opened" in
+  let noted = 1_000. and resets_at = 500_000. in
+  List.iter
+    (fun (label, refusals, expected) ->
+       reset ();
+       Q.note_read_spent_until_at ~now:noted ~scope ~resets_at;
+       List.iter
+         (fun (source, now) -> Q.note_observed_exhausted_at ~now ~scope ~source)
+         refusals;
+       let opened = noted +. 86_400. in
+       Alcotest.(check int) (label ^ ": the window explains it") 0
+         (List.length (Q.read ~scope ~now:opened).Q.unanswered);
+       Q.note_read_room_left_at ~asked_at:opened ~scope;
+       let reading = Q.read ~scope ~now:opened in
+       Alcotest.(check bool) (label ^ ": nothing rests the account") true
+         (Option.is_none reading.Q.spent);
+       Alcotest.(check bool) label true (reading.Q.unanswered = expected))
+    [ "a refusal for the quota", [ Q.Provider_quota_refused, noted +. 1. ], []
+    ; ( "a refusal for a payment"
+      , [ Q.Payment_refused, noted +. 1. ]
+      , [ Q.Refused Q.Payment_refused, noted +. 1. ] )
+    ; ( "a refusal for the quota after one for a payment"
+      , [ Q.Payment_refused, noted +. 1.; Q.Provider_quota_refused, noted +. 2. ]
+      , [ Q.Refused Q.Payment_refused, noted +. 1. ] )
+    ]
+;;
+
 (* A stated window that has passed names no rest. A refusal without a reset
    after it must still rest the scope: were the passed window kept in its
    place, the refusal would leave nothing (a failed usage read then rests
@@ -280,7 +424,7 @@ let test_what_an_account_left_unanswered_outlives_its_rest () =
     Q.note_observed_exhausted_at ~scope ~source:Q.Provider_quota_refused ~now:at in
   let state_reset at = Q.note_exhausted ~scope ~source:Q.Provider_quota_refused ~resets_at:at in
   let read_spent at = Q.note_read_without_reset_at ~scope ~now:at in
-  let read_room at = Q.note_read_room_left_at ~scope ~now:at in
+  let read_room at = Q.note_read_room_left_at ~scope ~asked_at:at in
   let answer at = Q.note_succeeded_at ~scope ~answered_at:at in
   let small_request at = Q.note_small_request_answered ~scope ~sent_at:at in
   let payment = "payment_refused" and usage = "usage_read" in
@@ -301,9 +445,9 @@ let test_what_an_account_left_unanswered_outlives_its_rest () =
     ; ( "a refusal reported after the spent read that followed it"
       , (fun () -> read_spent (noted +. 1.); refuse noted)
       , [ payment; usage ] )
-    ; ( "a refusal reported after a newer one"
-      , (fun () -> refuse (noted +. 1.); refuse_quota noted)
-      , [ payment ] )
+    ; ( "a refusal for the quota after one for a payment"
+      , (fun () -> refuse noted; refuse_quota (noted +. 1.))
+      , [ payment; "provider_quota_refused" ] )
     ; "an answer from before the refusal", (fun () -> refuse noted; answer (noted -. 1.)), [ payment ]
     ; "an answer", (fun () -> refuse noted; answer (noted +. 1.)), []
     ; ( "an answer from between a spent read and a refusal"
@@ -341,8 +485,6 @@ let test_what_an_account_left_unanswered_outlives_its_rest () =
       , (fun () ->
           read_spent noted;
           read_room (noted +. 1.);
-          Alcotest.(check bool) "room leaves the walk's rest alone" true
-            (Q.is_exhausted ~scope ~now:(noted +. 1.));
           refuse (noted +. 2.))
       , [ payment ] )
     ]
@@ -508,6 +650,12 @@ let () =
             "a stated window outranks an observation"
             `Quick
             test_a_stated_window_outranks_an_observation
+        ; Alcotest.test_case "what ends a stated window early" `Quick
+            test_what_ends_a_stated_window_early
+        ; Alcotest.test_case "the order of arrival does not matter" `Quick
+            test_the_order_of_arrival_does_not_matter
+        ; Alcotest.test_case "what shows after an early opening" `Quick
+            test_what_shows_after_an_early_opening
         ; Alcotest.test_case
             "a passed window gives way to a later observation"
             `Quick

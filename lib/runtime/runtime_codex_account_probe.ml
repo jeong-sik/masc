@@ -206,7 +206,7 @@ let rate_limits_read_protocol io =
     ~params:(`Assoc [ "excludeResetCreditDetails", `Bool true ]);
   let* response = Runtime_codex_wire.await_response io ~id:3 ~method_:stage in
   match Runtime_provider_usage_window.decode_codex_rate_limits_read response with
-  | Ok report -> Ok report
+  | Ok read -> Ok read
   | Error error ->
     Runtime_codex_error.protocol_error stage (Runtime_provider_usage_window.decode_error_to_string error)
 ;;

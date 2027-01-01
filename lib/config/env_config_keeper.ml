@@ -737,6 +737,28 @@ module KeeperKeepalive = struct
       rate_limit_backoff_cap_sec_env
   ;;
 
+  let resting_usage_read_interval_sec_env = "MASC_KEEPER_RESTING_USAGE_READ_INTERVAL_SEC"
+  let resting_usage_read_interval_sec_toml_key = "heartbeat.resting_usage_read_interval_sec"
+  let resting_usage_read_interval_min_sec = 60.0
+  let resting_usage_read_interval_max_sec = 86400.0
+
+  (** Seconds between two rounds of usage reads. A round reads the accounts that
+      rest because a usage window is spent, when their own client answers
+      without a turn (Codex, Antigravity, Muse Code). A read starts that client
+      and calls no model.
+      Range: [[resting_usage_read_interval_min_sec],
+      [resting_usage_read_interval_max_sec]]. The default is in the
+      runtime.toml this build carries, under [[heartbeat]].
+      @category Thresholds
+      @ops_class operator *)
+  let resting_usage_read_interval_sec () =
+    get_float_clamped
+      ~default:(Shipped_runtime_toml.float resting_usage_read_interval_sec_toml_key)
+      ~min_v:resting_usage_read_interval_min_sec
+      ~max_v:resting_usage_read_interval_max_sec
+      resting_usage_read_interval_sec_env
+  ;;
+
   let parse_timeout_seconds raw =
     match Float.of_string_opt (String.trim raw) with
     | Some seconds when Float.is_finite seconds && Float.compare seconds 0.0 > 0 ->

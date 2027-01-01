@@ -274,7 +274,7 @@ export const SETTINGS_PAGES = [
         en: 'Applies to every Keeper. The [model orders](#/models) set which model is called.',
       }, holds: ['turn.enable_thinking', 'turn.temperature'] },
       { id: 'waits', title: { ko: '답을 기다리는 시간', en: 'How long to wait for an answer' }, holds: ['turn.first_event_timeout_sec', 'turn.stream_idle_timeout_sec', 'turn.provider_call_deadline_sec', 'heartbeat.body_timeout_sec', 'official_clients.admission_timeout_sec'] },
-      { id: 'stalled', title: { ko: '모델이 답하다 멈추거나 한도에 걸렸을 때', en: 'When a model stalls or hits a limit' }, holds: ['turn.stall_retry_max', 'turn.stall_retry_interval_sec', 'heartbeat.rate_limit_backoff_cap_sec'] },
+      { id: 'stalled', title: { ko: '모델이 답하다 멈추거나 한도에 걸렸을 때', en: 'When a model stalls or hits a limit' }, holds: ['turn.stall_retry_max', 'turn.stall_retry_interval_sec', 'heartbeat.rate_limit_backoff_cap_sec', 'heartbeat.resting_usage_read_interval_sec'] },
     ],
   },
 ] as const satisfies readonly SettingsPageSpec[]

@@ -100,7 +100,6 @@ module Make (Mac : S) = struct
       let unconfirmed window = Some (window, Some Doubt.File_unsaid) in
       match List.filter (fun (window : window) -> is_the_name window.title file) fresh with
       | [ window ] when stable window -> Some (window, None)
-      | [ window ] when late -> unconfirmed window
       | [] when late ->
         (* Old windows whose titles mention the file cannot obscure the
            only newly named one. A tie within a group remains unresolved. *)

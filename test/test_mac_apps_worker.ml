@@ -3905,6 +3905,21 @@ let a_file_window_is_judged_among_its_peers () =
       if exact then check bool "the other window's timer does not hold it up" true (!S.Mac.time < 3.))
     [ false; true ]
 
+let an_exact_title_can_appear_after_the_app_starts_slowly () =
+  let module S = Scene () in
+  S.Mac.on_disk := [ mail_on_disk ];
+  S.Mac.starts := (fun _ _ ->
+      S.Mac.after 4. (fun () ->
+          ignore (S.Mac.window S.mail ~number:203 ~title:"rye.psd" S.frame [] : element));
+      S.mail.pid);
+  let ran = S.run ~window:None [
+      step "open" [ "app", `String "Mail"; "file", `String "/b/rye.psd" ]; press "Enter" ] in
+  went_well ran;
+  check bool "the opening is confirmed" false (List.hd (doubts ran));
+  let _, window, _, _ = drawn (last ran.pictures) in
+  check int "the stable file window is used" 203 window;
+  check int "the next key is sent once" 1 (List.length (S.keys ()))
+
 let windows_with_the_same_name_wait_for_the_document () =
   List.iter (fun identifies ->
       let module S = Scene () in
@@ -4348,6 +4363,7 @@ let () =
       case "an app that nobody can mean is not started" an_app_that_nobody_can_mean_is_not_started;
       case "a title about a file cannot confirm the target" a_title_about_a_file_does_not_confirm_it;
       case "a file window is judged among its peers" a_file_window_is_judged_among_its_peers;
+      case "an exact file title may appear after a slow start" an_exact_title_can_appear_after_the_app_starts_slowly;
       case "windows with the same name wait for the document" windows_with_the_same_name_wait_for_the_document;
       case "a file opens in the window that shows it" a_file_opens_in_the_window_that_shows_it;
       case "a new window with the name of the file is enough" a_new_window_with_the_name_of_the_file_is_enough;

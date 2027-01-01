@@ -133,17 +133,35 @@ export async function probe(page, app, directory, size, dense) {
       await cdp.send('Performance.enable')
       const read=async()=>Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(r=>[r.name,r.value]))
       const settle=async()=>await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))))
-      const grid='.ms-collaboration {display:grid!important;grid-template-columns:minmax(0,1fr)}'
-      const notice='.music-studio .ms-notice {position:static!important;height:auto!important}.music-studio .ms-notice > div {position:static!important}'
-      const pane='.ms-document {container-type:inline-size!important}'
-      const block='.ms-collaboration {display:block!important}'
-      const quiet='.ms-collaboration > :not(.ms-score-coach){display:none!important}'
-      const score='.music-studio [data-el=paper]{contain:strict!important}'
-      const lite='.ms-document > :not(.ms-collaboration){contain:size layout style!important}'
-      const test={base:'',grid,notice,gridNotice:grid+notice,pane,block,quiet,score,lite,all:grid+notice+pane+score,baseAgain:''}
-      console.log('BARS_TREE',await app.locator('.ms-collaboration').evaluate(n=>[...n.children].map(c=>[c.dataset.el,c.childElementCount,c.querySelectorAll('*').length])))
-      for(const [name,content] of Object.entries(test)){
-        const style=await page.addStyleTag({content:content||"/* current style */"})
+      const rules=await page.evaluateHandle(()=>{
+        const list=[],errors=[]
+        function get(sheet,source){
+          try{
+            for(const rule of sheet.cssRules) {
+              if(rule.styleSheet)get(rule.styleSheet,rule.styleSheet.href)
+              if(rule.cssRules?.length)get(rule,source)
+              if(rule.selectorText?.includes(':has('))list.push({rule,source,selector:rule.selectorText})
+            }
+          }catch{errors.push(source?.split('/').at(-1))}
+        }
+        for(const s of document.styleSheets)get(s,s.href)
+        return {list,errors}
+      })
+      console.log('RULE_LIST',JSON.stringify(await rules.evaluate(({list,errors})=>[errors,list.length,list.filter(s=>s.selector.includes('.ms-')).length])))
+      for(const name of ['base','notice','collab','both','document','tool','musicHas','otherHas','all','baseAgain']){
+        const count=await rules.evaluate(({list},name)=>{
+          let applied=0
+          for(const {rule,selector:s} of list){
+            const notice=s.includes('.ms-score-coach'),collab=s.includes('.ms-collaboration')
+            const music=s.includes('.ms-')||s.includes('.music-studio')
+            const which={base:false,baseAgain:false,notice,collab,both:notice||collab,document:s.includes('.ms-document'),tool:s.includes('.is-away'),
+              musicHas:music,otherHas:!music,all:true}[name]
+            const next=which?':not(*)':s
+            if(which)applied++
+            if(rule.selectorText!==next)rule.selectorText=next
+          }
+          return applied
+        },name)
         const group=[]
         for(let i=0;i<5;i++){
           await page.keyboard.press('Control+c')
@@ -151,12 +169,12 @@ export async function probe(page, app, directory, size, dense) {
           const a=await read()
           await measure('ask-'+name,'k')
           const b=await read()
-          group.push([samples.at(-1).dispatch,b.LayoutCount-a.LayoutCount,1000*(b.LayoutDuration-a.LayoutDuration),1000*(b.RecalcStyleDuration-a.RecalcStyleDuration)].map(n=>Math.round(10*n)/10))
+          group.push([samples.at(-1).dispatch,1000*(b.LayoutDuration-a.LayoutDuration),1000*(b.RecalcStyleDuration-a.RecalcStyleDuration)].map(n=>Math.round(10*n)/10))
           await page.keyboard.press('Escape')
         }
-        console.log('BARS_COST '+JSON.stringify([name,group]))
-        await style.evaluate(node=>node.remove())
+        console.log('RULE_COST '+JSON.stringify([name,count,group]))
       }
+      await rules.dispose()
       await cdp.detach()
       await settle()
     }

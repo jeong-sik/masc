@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { isEpochCurrent } from '../../../core/auth'
 import type { Rehearse } from '../../../api/patchbay-plan-wire'
 import { html } from '../../../lib/html'
@@ -8,6 +8,7 @@ import { renderPatchToml, type PatchbayPatch, type PatchbaySnapshot } from '../.
 import { useDialogWhileMounted } from '../patchbay-dialog'
 import { currentPatchEdit } from '../patchbay-edit-rights'
 import { RecipeBrowser, type BrowserProps } from './browser'
+import { recipes } from './catalog'
 
 export interface RecipeSheetProps extends Pick<BrowserProps, 'refresh' | 'keeperNow'> {
   readonly initialId?: string
@@ -42,6 +43,16 @@ function editable(props: RecipeSheetProps) {
 }
 
 export function RecipeSheet(props: RecipeSheetProps) {
+  const { initialId, close } = props
+  const missing = initialId !== undefined && !recipes.some(recipe => recipe.id === initialId)
+  // An unknown deep link must never open the first recipe as a substitute.
+  useLayoutEffect(() => {
+    if (missing) close()
+  }, [missing, close])
+  return missing ? null : html`<${RecipeDialog} ...${props} />`
+}
+
+function RecipeDialog(props: RecipeSheetProps) {
   const dialog = useDialogWhileMounted(props.focusAfter)
   const panel = useRef<HTMLDivElement>(null)
   useFocusScope({

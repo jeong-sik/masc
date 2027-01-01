@@ -115,7 +115,8 @@
 .pb-recipe-results button {
   display: grid;
   width: 100%;
-  grid-template-columns: 2.1em minmax(0, 1fr);
+  grid-template-columns: minmax(2.1em, max-content) minmax(0, 1fr);
+  column-gap: var(--sp-1);
   align-items: baseline;
   padding: var(--sp-3);
   background: none;

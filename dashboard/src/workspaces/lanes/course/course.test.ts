@@ -743,7 +743,7 @@ describe('Patchbay course', () => {
     expect(verdictOf(task82.rows, '후임 지원')).toBe('other')
   })
 
-  it('builds a connected visual diagram model for every recipe (01-99) with every wire anchored at both ends', () => {
+  it('builds a connected visual diagram model for every recipe with every wire anchored at both ends', () => {
     for (const recipe of recipes) {
       const task = activity(recipe)
       if (!task.ok) throw new Error(recipe.id + ' ' + task.reason)

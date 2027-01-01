@@ -209,7 +209,7 @@ function Course({ id, storageKey }: { readonly id?: string; readonly storageKey:
           ${section === 'lessons' && html`<div className="pc-overview pc-intro">
             <div className="pc-stack">
               <h2>신호가 들어오면 어디로 갈까요?</h2>
-              <p>당직 교대부터 그룹사 분할까지, 배선을 읽고 다음 경로를 예측한 뒤 직접 바꿔 보세요. 실습에는 가상 명단을 씁니다.</p>
+              <p>코드 검수, 시장 분석, 장기 투자, 연구와 생활 비서 등에서 신호가 전달될 곳을 예측하고 배선을 바꿔 보세요. 실습에는 가상 명단을 씁니다.</p>
               <div className="pc-actions">
                 ${recommendation ? html`<a data-testid="course-start" className="pb-btn pb-btn--primary"
                   href=${'#' + patchbayCoursePath(recommendation.id)}>

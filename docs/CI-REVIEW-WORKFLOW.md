@@ -265,8 +265,12 @@ Push the selected commit first. The job logs its checked-out SHA. It installs
 the pinned radio wheels on Ubuntu and fails on a skip, an empty suite or a
 test failure. It does not build OCaml programs. Use the PR workflow for
 `*_in_ocaml.py` and tests listed under `programs` in `scripts/ci/radio-pr.json`.
-With only these two inputs, the other job is the workflow ref's credential
-scan. Neither job supplies a PR check or a proof report for the selected SHA.
+For tests that exercise audio, add `-F radio-audio-tools=true`. This installs
+ffmpeg and ffprobe for this run and keeps the rule that every test must run.
+For example, `test_radio_listening.py` exercises the approved recording masters
+and `test_radio_web.py` mixes an announcement with its background track.
+The other job is the workflow ref's credential scan. Neither job supplies a PR
+check or a proof report for the selected SHA.
 
 To check dashboard work on a branch without starting Rocq, the server build
 or the radio tests, use the manual workflow on a ref that includes the action.

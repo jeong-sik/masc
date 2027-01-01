@@ -13,6 +13,11 @@ on:
         required: false
         default: ''
         type: string
+      radio-audio-tools:
+        description: Supply ffmpeg and ffprobe to the selected radio test
+        required: false
+        default: false
+        type: boolean
       dashboard_since:
         description: Check the dashboard on this ref against a full commit SHA. Leave empty to skip.
         required: false
@@ -75,7 +80,7 @@ jobs:
 
   radio-python:
     name: Standalone radio test
-    if: inputs.radio-python-test != '' || inputs.radio-source-sha != ''
+    if: inputs.radio-python-test != '' || inputs.radio-source-sha != '' || inputs.radio-audio-tools
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -104,6 +109,13 @@ jobs:
             scripts/ci/radio-pr.json >/dev/null ||
             { echo 'Use the PR workflow for tests that require compiled programs' >&2; exit 1; }
           printf 'Testing %s at %s\n' "$file" "$SOURCE_SHA"
+      - name: Install audio tools for the selected radio test
+        if: inputs.radio-audio-tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version
+          ffprobe -version
       - name: Run the selected test without skips
         shell: bash
         run: |

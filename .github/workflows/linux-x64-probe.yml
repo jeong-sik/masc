@@ -112,6 +112,7 @@ on:
           - radio-before-signoff
           - radio-full-reserve
           - radio-private-intro
+          - radio-recent-invites
           - radio-talk-end
           - radio-catalogue-pair
           - radio-find-fit
@@ -879,6 +880,52 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: radio-private-intro-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-recent-invites:
+    if: inputs.target == 'radio-recent-invites'
+    name: Host invitation history across spoken breaks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Exercise the same timeline with each station
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          mkdir "$RUNNER_TEMP/proof" "$RUNNER_TEMP/parent"
+          git rev-parse HEAD HEAD^ | tee "$RUNNER_TEMP/proof/versions.txt"
+          git -C driver rev-parse HEAD | tee -a "$RUNNER_TEMP/proof/versions.txt"
+          git archive HEAD^ addons | tar -x -C "$RUNNER_TEMP/parent"
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          compare_presenter() {
+            (cd "$1" && "$RUNNER_TEMP/radio/bin/python" -B -I "$GITHUB_WORKSPACE/driver/scripts/ci/radio_endurance/recent_invites.py" "$2" "$RUNNER_TEMP/proof")
+          }
+          err=0
+          compare_presenter "$RUNNER_TEMP/parent" parent || err=1
+          compare_presenter . change || err=1
+          "$RUNNER_TEMP/radio/bin/python" -B -I -m unittest discover -s addons/tests -p test_radio_desk_panel_turns.py && "$RUNNER_TEMP/radio/bin/python" -B -I -m unittest discover -s addons/tests -p test_radio_desk_host_notes.py || err=1
+          exit "$err"
+      - name: Keep measured times and statuses
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: radio-recent-invites-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

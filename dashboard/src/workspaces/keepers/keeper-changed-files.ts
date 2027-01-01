@@ -155,16 +155,17 @@ function Committed(props: {
 
 function FolderChangesView(props: {
   readonly keeper: string
-  readonly folder: string
+  readonly folder: WorkFolder
   readonly open: OpenChange | null
   readonly onOpen: OnOpenChange
 }) {
   const { keeper, folder } = props
-  // The cache is the system kept in step with; it dedupes and keeps the TTL.
+  // A scan can change the order and timestamps without changing the checkout.
+  const key = folderChangesKey(keeper, folder)
   useEffect(() => {
     void loadFolderChanges(keeper, folder, 'mount')
-  }, [keeper, folder])
-  const observed = resourceCache.observe<FolderChanges>(folderChangesKey(keeper, folder)).value
+  }, [key])
+  const observed = resourceCache.observe<FolderChanges>(key).value
   switch (observed.kind) {
     case 'loading':
     case 'unreported':
@@ -183,6 +184,7 @@ function FolderChangesView(props: {
     case 'value': {
       const { root, uncommitted, committed } = observed.data
       return html`
+        ${observed.stale && html`<p className="kp-changed-note" role="status">이전 조회의 파일 목록입니다.</p>`}
         <${ChangeList}
           title="커밋하지 않음"
           testId="files-uncommitted"
@@ -270,7 +272,7 @@ export function ChangedFilesPanel(props: {
   }
   const reread = () => {
     void loadWorkFolders(keeper, 'manual')
-    for (const { path } of folders) if (isOpen(path)) void loadFolderChanges(keeper, path, 'manual')
+    for (const folder of folders) if (isOpen(folder.path)) void loadFolderChanges(keeper, folder, 'manual')
   }
 
   const folderRow = ({ path, head, workedAtMs }: WorkFolder) => html`
@@ -292,7 +294,7 @@ export function ChangedFilesPanel(props: {
       </button>
       ${isOpen(path) && html`
         <div className="kp-changed-inside">
-          <${FolderChangesView} keeper=${keeper} folder=${path} open=${props.open} onOpen=${props.onOpen} />
+          <${FolderChangesView} keeper=${keeper} folder=${{ path, head, workedAtMs }} open=${props.open} onOpen=${props.onOpen} />
         </div>
       `}
     </div>
@@ -317,7 +319,10 @@ export function ChangedFilesPanel(props: {
           ${gitReadFailureText(observed.error)}
         </p>
       `}
-      ${observed.kind === 'value' && folders.length === 0 && html`
+      ${observed.kind === 'value' && observed.stale && html`
+        <p className="kp-changed-note" role="status">이전 조회의 작업 폴더입니다.</p>
+      `}
+      ${observed.kind === 'value' && !observed.stale && observed.data.complete && folders.length === 0 && html`
         <p className="kp-changed-note" data-testid="files-folders-empty">git 저장소가 없습니다.</p>
       `}
       ${folderGroups(shown)}

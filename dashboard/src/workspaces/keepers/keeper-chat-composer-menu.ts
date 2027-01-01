@@ -5,7 +5,7 @@
  * `@` mentions surface warm Keepers + lazily loaded Changed Files (gated by RBAC).
  */
 
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 import { revokeComposerPreviews } from '../../components/attachments'
 import {
   extractCommandTrigger,
@@ -416,7 +416,7 @@ export function buildKeeperMentionItems(opts: {
 
 /**
  * Observe warm Keepers, pending approvals, and Changed Files for the composer menu.
- * Lazily fetches work folders + folder changes ONLY on first `@` open when
+ * Asks the cache for work folders and changes on each `@` open when
  * `canAccessKeeperPrivateContent(keeper.ownership, session)` holds.
  */
 export function useComposerMenuSources(opts: {
@@ -445,49 +445,40 @@ export function useComposerMenuSources(opts: {
   const foldersObs = canReadPrivate
     ? resourceCache.observe<WorkFolders>(workFoldersKey(keeper.name)).value
     : null
-  const folderPaths = foldersObs?.kind === 'value'
-    ? foldersObs.data.folders.slice(0, MAX_OBSERVED_WORK_FOLDERS).map((f) => f.path)
+  const folders = foldersObs?.kind === 'value' && !foldersObs.stale
+    ? foldersObs.data.folders.slice(0, MAX_OBSERVED_WORK_FOLDERS)
     : []
 
   const folderChangesList: FolderChanges[] = []
   if (canReadPrivate) {
-    for (const folderPath of folderPaths) {
-      const obs = resourceCache.observe<FolderChanges>(folderChangesKey(keeper.name, folderPath)).value
-      if (obs.kind === 'value') folderChangesList.push(obs.data)
+    for (const folder of folders) {
+      const obs = resourceCache.observe<FolderChanges>(folderChangesKey(keeper.name, folder)).value
+      if (obs.kind === 'value' && !obs.stale) folderChangesList.push(obs.data)
     }
   }
 
   const changedFiles = collectChangedFiles(folderChangesList)
 
-  const loadedMentionKeyRef = useRef<string | null>(null)
-
+  // A failed read is not a completed mention session. On reopen the
+  // resource cache reuses fresh answers and retries missing ones.
   useEffect(() => {
     if (!mentionOpen) return
-    const loadKey = `${epoch}:${keeper.name}:${canReadPrivate ? 'p' : 'n'}`
-    if (loadedMentionKeyRef.current === loadKey) return
-
-    const controller = new AbortController()
-    const startEpoch = currentSessionEpoch()
 
     if (isMember && resourceCache.peek<KeeperListing>(keeperRosterSources.listing)?.kind !== 'value') {
       void loadKeeperRoster('mount').catch(() => undefined)
     }
 
-    if (!canReadPrivate) {
-      loadedMentionKeyRef.current = loadKey
-      return () => {
-        controller.abort('composer_mention_closed')
-      }
-    }
+    if (!canReadPrivate) return
+    const controller = new AbortController()
+    const startEpoch = currentSessionEpoch()
 
     void (async () => {
       try {
         const foldersRes = await loadWorkFolders(keeper.name, 'mount')
         if (!isEpochCurrent(startEpoch) || controller.signal.aborted) return
-        if (foldersRes.kind !== 'value') return
+        if (foldersRes.kind !== 'value' || foldersRes.stale) return
         const targets = foldersRes.data.folders.slice(0, MAX_OBSERVED_WORK_FOLDERS)
-        const changesPromises = targets.map((folder) => loadFolderChanges(keeper.name, folder.path, 'mount'))
-        loadedMentionKeyRef.current = loadKey
+        const changesPromises = targets.map(folder => loadFolderChanges(keeper.name, folder, 'mount'))
         await Promise.allSettled(changesPromises)
       } catch {
         // Silent background fill: composer stays usable even if git endpoints fail.

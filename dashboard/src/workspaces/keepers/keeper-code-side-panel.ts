@@ -17,7 +17,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import { HighlightedCodeBlock } from '../../components/common/rich-code-preview'
 import { languageTagOfPath } from '../../components/common/source-payload'
 import {
-  apiRequest,
   authSession,
   canAccessAdmin,
   currentSessionEpoch,
@@ -48,8 +47,6 @@ import { currentRoute, keeperTabAddress, navigate } from '../../routes/router'
 import { isPersonKeeperOwner } from './keeper-access'
 import { ChangedFilesPanel, type OpenChange } from './keeper-changed-files'
 import {
-  decodeFolderChanges,
-  decodeWorkFolders,
   folderChangesKey,
   loadFolderChanges,
   loadWorkFolders,
@@ -78,7 +75,6 @@ import type { KeeperOwnership, KeeperRosterItem } from './types'
 import './keeper-code-side-panel.css'
 
 const REFRESH_DEBOUNCE_MS = 350
-const LIVE_REFRESH_TTL_MS = 15_000
 
 type CodePanelViewMode = 'diff' | 'source'
 
@@ -135,34 +131,6 @@ function observedCodeChange(
     return resourceCache.observeKeepingLastValue<FileChange>(changeKey(keeperName, path, comparison)).value
   }
   return file.kind === 'value' ? { ...file, data: newFileChange(file.data.content) } : file
-}
-
-function refreshWorkFoldersRetaining(keeper: string): Promise<Observed<WorkFolders>> {
-  return resourceCache.fetch<WorkFolders>(
-    workFoldersKey(keeper),
-    (signal) => apiRequest<WorkFolders>({
-      method: 'GET',
-      path: `/api/v1/git/checkouts?keeper=${encodeURIComponent(keeper)}`,
-      envelope: 'flat',
-      decode: decodeWorkFolders,
-      signal,
-    }),
-    { ttlMs: LIVE_REFRESH_TTL_MS, reason: 'mount', retainOnRetryableError: true },
-  )
-}
-
-function refreshFolderChangesRetaining(keeper: string, folder: string): Promise<Observed<FolderChanges>> {
-  return resourceCache.fetch<FolderChanges>(
-    folderChangesKey(keeper, folder),
-    (signal) => apiRequest<FolderChanges>({
-      method: 'GET',
-      path: `/api/v1/git/changes?keeper=${encodeURIComponent(keeper)}&path=${encodeURIComponent(folder)}`,
-      envelope: 'flat',
-      decode: decodeFolderChanges,
-      signal,
-    }),
-    { ttlMs: LIVE_REFRESH_TTL_MS, reason: 'mount', retainOnRetryableError: true },
-  )
 }
 
 function hasRetainedRefreshError(obs: Observed<unknown> | null | undefined): boolean {
@@ -254,16 +222,15 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
 
       const foldersObs = resourceCache.peek<WorkFolders>(workFoldersKey(keeperName))
       const openFolders = foldersObs?.kind === 'value'
-        ? foldersObs.data.folders
-          .map((folder) => folder.path)
-          .filter((folderPath) => resourceCache.peek<FolderChanges>(folderChangesKey(keeperName, folderPath)) !== undefined)
+        ? foldersObs.data.folders.filter(folder =>
+            resourceCache.peek<FolderChanges>(folderChangesKey(keeperName, folder)) !== undefined)
         : []
 
       resourceCache.invalidateKey(workFoldersKey(keeperName))
-      const loads: Promise<unknown>[] = [refreshWorkFoldersRetaining(keeperName)]
-      for (const folderPath of openFolders) {
-        resourceCache.invalidateKey(folderChangesKey(keeperName, folderPath))
-        loads.push(refreshFolderChangesRetaining(keeperName, folderPath))
+      const loads: Promise<unknown>[] = [loadWorkFolders(keeperName, 'sse')]
+      for (const folder of openFolders) {
+        resourceCache.invalidateKey(folderChangesKey(keeperName, folder))
+        loads.push(loadFolderChanges(keeperName, folder, 'sse'))
       }
 
       const curSelected = selectedRef.current
@@ -342,13 +309,12 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
   }, [keeperName, liveSync, runRefresh])
 
   const foldersObs = resourceCache.observeKeepingLastValue<WorkFolders>(workFoldersKey(keeperName)).value
-  const openFolderPaths = foldersObs.kind === 'value'
-    ? foldersObs.data.folders
-      .map((folder) => folder.path)
-      .filter((folderPath) => resourceCache.peek<FolderChanges>(folderChangesKey(keeperName, folderPath)) !== undefined)
+  const openFolders = foldersObs.kind === 'value'
+    ? foldersObs.data.folders.filter(folder =>
+        resourceCache.peek<FolderChanges>(folderChangesKey(keeperName, folder)) !== undefined)
     : []
-  const loadedFolderChanges = openFolderPaths.map(
-    (folderPath) => resourceCache.observeKeepingLastValue<FolderChanges>(folderChangesKey(keeperName, folderPath)).value,
+  const loadedFolderChanges = openFolders.map(
+    folder => resourceCache.observeKeepingLastValue<FolderChanges>(folderChangesKey(keeperName, folder)).value,
   )
 
   const file: Observed<FilesFileRead> | null =
@@ -375,6 +341,9 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
     || hasHardReadFailure(file)
 
   const connected = observerConnected.value
+  const isCurrent = (obs: Observed<unknown>) => obs.kind === 'value' && !obs.stale
+  const complete = foldersObs.kind === 'value' && foldersObs.data.complete && !foldersObs.stale
+    && loadedFolderChanges.every(isCurrent) && (activeViewerObs === null || isCurrent(activeViewerObs))
   const liveStatus: {
     readonly kind: 'live' | 'refreshing' | 'error' | 'snapshot'
     readonly label: string
@@ -392,14 +361,14 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
               ? { kind: 'snapshot', label: '공유 스냅샷' }
               : !connected
                 ? { kind: 'snapshot', label: '스냅샷' }
-                : foldersObs.kind === 'value' && activeViewerObs?.kind !== 'loading'
+                : complete
                   ? { kind: 'live', label: '실시간' }
                   : { kind: 'snapshot', label: '스냅샷' }
 
   const retryChangesList = () => {
     void loadWorkFolders(keeperName, 'manual')
-    for (const folderPath of openFolderPaths) {
-      void loadFolderChanges(keeperName, folderPath, 'manual')
+    for (const folder of openFolders) {
+      void loadFolderChanges(keeperName, folder, 'manual')
     }
   }
 

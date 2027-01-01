@@ -242,7 +242,7 @@ let successor_fields = function
 type standing =
   | Pending of string
   | Returned of string
-  | Live_return of Masc_domain.pending_completion_rejection
+  | Live_return of { producer : string; reason : string option }
   | Inactive
   | Unknown
 
@@ -274,14 +274,16 @@ let outstanding backlog t ~submitter ~decision =
       else if Option.exists (fun name -> not (String.equal name item.producer)) submitter
       then Unknown
       else
-        match decision with
-        | None -> Live_return item
-        | Some d ->
-            if String.equal d.authority_actor (Masc_domain.completion_authority_actor item.authority)
-               && String.equal (Authority.to_string d.authority_kind)
-                    (Masc_domain.completion_authority_kind item.authority)
-            then Returned item.producer
-            else Unknown
+        match decision, submitter with
+        | None, _ -> Live_return { producer = item.producer; reason = Some item.reason }
+        | Some d, _ when not
+            (String.equal d.authority_actor (Masc_domain.completion_authority_actor item.authority)
+             && String.equal (Authority.to_string d.authority_kind)
+                  (Masc_domain.completion_authority_kind item.authority)) -> Unknown
+        | Some _, Some producer -> Returned producer
+        (* The decision still carries the reason. Only the identity of
+           the current producer comes from the live return. *)
+        | Some _, None -> Live_return { producer = item.producer; reason = None }
 ;;
 
 let standing config t =
@@ -294,32 +296,35 @@ let standing config t =
   | Indeterminate | Unconfirmed _ -> Unknown
   | Not_observed -> observe (fun backlog -> outstanding backlog t ~submitter:None ~decision:None)
   | Correction_only _ | Observed { next = Some _; _ } -> Inactive
-  | Observed { submission = (None | Some { submitted_by = None; _ }); _ } -> Unknown
-  | Observed { submission = Some { submitted_by = Some producer; _ }; decision; next = None } ->
-      match decision with
-      | None | Some { verdict = Rejected; _ } ->
-          observe (fun backlog -> outstanding backlog t ~submitter:(Some producer) ~decision)
-      | Some { verdict = Approved; _ } -> Inactive
+  | Observed { submission; decision; next = None } ->
+      let submitter = Option.bind submission (fun s -> s.submitted_by) in
+      match decision, submitter with
+      | Some { verdict = Rejected; _ }, _ | None, Some _ ->
+          observe (fun backlog -> outstanding backlog t ~submitter ~decision)
+      | Some { verdict = Approved; _ }, Some _ -> Inactive
+      | (None | Some { verdict = Approved; _ }), None -> Unknown
 ;;
 
 let current_review config ~reader ~unreadable_rows ~include_reason t =
   let mine = Workspace_task_classify.same_task_actor config reader in
-  let active state name =
-    [ "state", `String state; "reader_is_submitter", `Bool (mine name) ]
+  let active state ~reader_is_submitter =
+    [ "state", `String state; "reader_is_submitter", `Bool reader_is_submitter ]
   in
   let view =
     if unreadable_rows <> 0 || String.trim reader = "" then Unknown
     else standing config t
   in
   `Assoc (match view with
-    | Pending name -> active "pending" name
-    | Returned name -> active "returned" name
-    | Live_return item ->
-        if not (mine item.producer) then [ "state", `String "unknown" ]
+    | Pending name -> active "pending" ~reader_is_submitter:(mine name)
+    | Returned name -> active "returned" ~reader_is_submitter:(mine name)
+    | Live_return { producer; reason } ->
+        if not (mine producer) then [ "state", `String "unknown" ]
         else
-          active "returned" item.producer
+          active "returned" ~reader_is_submitter:true
           @ [ "source", `String "current_rejection" ]
-          @ (if include_reason then [ "reason", `String item.reason ] else [])
+          @ (match reason with
+             | Some text when include_reason -> [ "reason", `String text ]
+             | Some _ | None -> [])
     | Inactive -> [ "state", `String "inactive" ]
     | Unknown -> [ "state", `String "unknown" ])
 ;;

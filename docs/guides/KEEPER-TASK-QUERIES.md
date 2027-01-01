@@ -130,12 +130,15 @@ that request. You can also use it with a positive limit. It returns the same
 | `unknown` | The reader cannot establish the relation. Stop and check the missing evidence. |
 
 Only the first two states include `current_review.reader_is_submitter`.
-A rejection can still be open after the historical rows and finished
-review are gone. With the exact pair and `include_current=true`, its producer
-then sees `current_review.source = "current_rejection"`. A positive
-`limit` adds `current_review.reason`. The live record supplies no historical
-timestamp or verdict. The history can still say `not_observed` or
-`submission_only`. Acknowledging the notification does not end a return.
+A rejection can still be open after the submission or decision expires.
+With the exact pair and `include_current=true`, only its current producer
+can confirm this from `current_review.source = "current_rejection"`.
+If the decision remains, its authority must match the return. Read its
+reason from the verdict row or `verification.reason` as usual. If the
+decision is gone, a positive `limit` adds `current_review.reason`. The live
+record supplies no historical timestamp or verdict. The history can still
+say `not_observed` or `submission_only`. Acknowledging the notification does
+not end a return.
 Release, resubmission or a conflicting record prevents using that reason
 as a current correction.
 

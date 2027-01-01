@@ -772,10 +772,9 @@ let test_current_review_observation () =
   decide_task config ~task_id ~verification_id:final ~verdict:Masc_domain.Verdict_approved;
   check "completion leaves no active review" ("approved", "inactive", None) (observe final)
 
-(* The Task and its live return can outlast both histories. Seed just the
-   state that survives retention. No submission or verdict is manufactured
-   in either historical store. *)
-let test_current_return_outlives_history () =
+(* An earlier day's submission expires before its decision. Exercise
+   both points in retention with the same still-open return. *)
+let test_current_return_outlives_history ~retained_decision () =
   with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
   let module D = Masc_domain in
   let module J = Yojson.Safe.Util in
@@ -792,6 +791,20 @@ let test_current_return_outlives_history () =
   let put row =
     Workspace.write_backlog config { backlog with delivered_completion_rejections = [row] }
   in
+  if retained_decision then (
+    let module L = Workspace_task_loop_event in
+    let module S = D.Task_status_tag in
+    Workspace_utils_ops.log_event config
+      (`Assoc [ L.Key.event_type, `String L.verdict_type
+              ; L.Key.verdict_task, `String task_id
+              ; L.Key.recorded_at, `String item.committed_at
+              ; L.Key.from_status, `String (S.to_string S.Awaiting_verification)
+              ; L.Key.to_status, `String (S.to_string S.In_progress)
+              ; L.Key.verdict, `String "rejected"
+              ; "verification_id", `String item.verification_id
+              ; "authority_actor", `String (D.completion_authority_actor item.authority)
+              ; "authority_kind", `String (D.completion_authority_kind item.authority)
+              ; "reason", `String item.reason ]));
   let read ?(reader = producer) ?(id = item.verification_id) ?(limit = 1) () =
     let args = `Assoc [ "task_id", `String task_id; "verification_id", `String id
                       ; "include_current", `Bool true; "limit", `Int limit ] in
@@ -802,11 +815,23 @@ let test_current_return_outlives_history () =
       | Some result -> Alcotest.fail (Tool_result.message result)
       | None -> Alcotest.fail "history not routed"
     in
-    Alcotest.(check string) "no historical decision is asserted" "not_observed"
-      J.(page |> member "verification" |> member "state" |> to_string);
-    Alcotest.(check bool) "no history rows added" true (J.member "changes" page = `List []);
+    let retained = retained_decision && String.equal id item.verification_id in
+    let history = J.member "verification" page in
+    Alcotest.(check string) "the historical result is unchanged"
+      (if retained then "rejected" else "not_observed")
+      J.(history |> member "state" |> to_string);
+    Alcotest.(check bool) "no submission was inferred" true
+      (J.member "submitted_at" history = `Null);
+    let changes = J.(page |> member "changes" |> to_list) in
+    Alcotest.(check (list string)) "only the retained reason is in history"
+      (if retained && limit > 0 then [item.reason] else [])
+      (List.map (fun row -> J.(row |> member "reason" |> to_string)) changes);
     let current = J.member "current_review" page in
-    J.(current |> member "state" |> to_string),
+    let state = J.(current |> member "state" |> to_string) in
+    Alcotest.(check (option bool)) "only a confirmed producer can act"
+      (if String.equal state "returned" then Some true else None)
+      J.(current |> member "reader_is_submitter" |> to_bool_option);
+    state,
     J.(current |> member "source" |> to_string_option),
     J.(current |> member "reason" |> to_string_option)
   in
@@ -814,13 +839,19 @@ let test_current_return_outlives_history () =
   let unknown = "unknown", None, None in
   put item;
   check "an exact producer can still correct the live return"
-    ("returned", Some "current_rejection", Some item.reason) (read ());
+    ("returned", Some "current_rejection", if retained_decision then None else Some item.reason)
+    (read ());
   check "the summary omits the reason"
     ("returned", Some "current_rejection", None) (read ~limit:0 ());
   check "another reader gets no outbox detail" unknown (read ~reader:"other" ());
   check "another version gets no outbox detail" unknown (read ~id:"vrf-older" ());
   put { item with producer = "other" };
   check "an inconsistent owner proves nothing" unknown (read ~reader:"other" ());
+  if retained_decision then (
+    put { item with authority = D.Human_operator { operator_id = "another-reviewer" } };
+    check "the retained authority must agree" unknown (read ());
+    put { item with authority = D.System_llm_agent { agent_run_id = "reviewer" } };
+    check "the same name in another authority is insufficient" unknown (read ()));
   put item;
   task_moved (Workspace_task.transition_task_r config ~task_id ~agent_name:producer
                 ~action:D.Release ());
@@ -857,7 +888,9 @@ let suites =
     , [ Alcotest.test_case "live review of one submission across rejection and replacement"
           `Quick test_current_review_observation
       ; Alcotest.test_case "current producer reads a return after history retention"
-          `Quick test_current_return_outlives_history
+          `Quick (test_current_return_outlives_history ~retained_decision:false)
+      ; Alcotest.test_case "current producer reads a return with only a retained verdict"
+          `Quick (test_current_return_outlives_history ~retained_decision:true)
       ; Alcotest.test_case
             "a goal filter hears the moves of its Goal's Tasks" `Quick
             test_a_goal_filter_hears_the_moves_of_its_goals_tasks

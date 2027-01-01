@@ -1875,6 +1875,7 @@ let test_pool_wait_does_not_occupy_the_command_slot () =
   let file = Filename.concat base_path in
   let gate = file "gate" in
   Unix.mkfifo gate 0o600;
+  Unix.mkfifo (file "joined") 0o600;
   let signal = Unix.openfile gate [Unix.O_RDWR; Unix.O_NONBLOCK; Unix.O_CLOEXEC] 0 in
   Fun.protect ~finally:(fun () -> Unix.close signal) @@ fun () ->
   let script = file "machine-bin/masc-workspace" in
@@ -1883,6 +1884,20 @@ dir=%s
 if [ "$1" = cold ]; then
   : > "$dir/$2"
   read -r grant < "$dir/gate" || exit 1
+  case "$2" in
+    open)
+      [ "$(dd bs=1 count=1 2>/dev/null)" = + ] || exit 1
+      masc-exec-shim --probe || exit 1
+      [ "$(dd bs=1 count=1 2>/dev/null)" = - ] || exit 1
+      : > "$dir/returned"
+      echo joined > "$dir/joined"
+      exec cat ;;
+    run)
+      [ ! -e "$dir/returned" ] || exit 1
+      echo ready
+      read -r joined < "$dir/joined" || exit 1
+      exec masc-exec-shim ;;
+  esac
 fi
 case "$2" in
   open) masc-exec-shim --probe && exec cat ;;
@@ -1909,6 +1924,7 @@ esac
   while_blocked "open";
   while_blocked "run";
   Eio.Promise.await_exn waiting;
+  check bool "the run released the opening probe" true (Sys.file_exists (file "returned"));
   command "warm"
 ;;
 

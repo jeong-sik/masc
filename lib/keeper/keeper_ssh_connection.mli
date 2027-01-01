@@ -91,14 +91,18 @@ type no_lease =
 
 val no_lease_to_string : no_lease -> string
 
-val borrow : sw:Eio.Switch.t -> t -> (lease, no_lease) result
+val borrow : ?for_pool_command:bool -> sw:Eio.Switch.t -> t -> (lease, no_lease) result
 (** The open connection, or the next one once it has opened, until [sw]
     finishes. Reads both files first, so a replaced key counts from the next
     command on. Commands that come while a connection opens wait for that
     one and share how it ends; nothing is tried again. A caller that stops
     waiting does not stop the opening. Once [sw] releases the lease, {!run}
     returns [Not_ready] without starting a process. A command that already
-    started holds its own use of the connection. *)
+    started holds its own use of the connection.
+
+    When opening a connection for a Firecracker pool command, ask the
+    worker to keep the probed guest until the first command is ready or
+    the borrower leaves. A standalone health probe makes no such request. *)
 
 val first_answer : lease -> Exec_ssh_protocol.probe option
 (** What the shim answered, when {!borrow} waited for the connection to open.

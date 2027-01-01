@@ -60,9 +60,9 @@ def await_result(invoke, seconds=30):
 def exercise_queue(ssh, overview, inventory):
     # Keep two real leases pinned with their shim input withheld. Deliver
     # each frame once, only after this same SSH command receives its grant.
-    def start(stack, owner):
+    def start(stack, owner, *, action="run", control=()):
         proc = stack.enter_context(subprocess.Popen(
-            [*ssh, "masc-workspace", owner, "run"], stdin=subprocess.PIPE,
+            [ssh[0], *control, *ssh[1:], "masc-workspace", owner, action], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE))
         stack.callback(proc.kill)
         return proc
@@ -106,9 +106,37 @@ def exercise_queue(ssh, overview, inventory):
         elapsed = time.monotonic() - started
         assert not waiting()
         assert {vm["id"] for vm in inventory()} == {"queue-second", "queue-third"}
+        # Both slots are still in use. A new master opens for a command
+        # and another Keeper queues behind it. Even with that pressure the
+        # master and the first run must reach the same VM generation.
+        path = Path(stack.enter_context(TemporaryDirectory())) / "master"
+        control = ("-S", str(path))
+        master = start(stack, "queue-open", action="open", control=("-M", *control))
+        master.stdin.write(b"+")
+        master.stdin.flush()
+        await_result(lambda: waiting() == 1)
+        last = start(stack, "queue-last")
+        await_result(lambda: waiting() == 2)
         run(third, "queue-third")
+        assert select.select([master.stdout], [], [], 30)[0], "opening probe did not answer"
+        probe = json.loads(master.stdout.readline())
+        assert probe["name"] == "masc-exec-shim" and path.is_socket(), probe
+        generation, = [vm["generation"] for vm in inventory() if vm["id"] == "queue-open"]
+        # As on the server, fail if SSH cannot use this exact master.
+        command = start(stack, "queue-open", control=(*control, "-o", "ProxyCommand=false"))
+        granted(command)
+        assert overview()["activity"][generation]["users"] == 2 and waiting() == 1
+        master.stdin.write(b"-")
+        master.stdin.flush()
+        await_result(lambda: overview()["activity"][generation]["users"] == 1)
+        run(command, "queue-open")
+        granted(last)
+        assert master.poll() is None and generation not in overview()["activity"] and waiting() == 0
+        run(last, "queue-last")
         run(second, "queue-second")
-    print(f"Workspace queue PASS: same SSH request granted in {elapsed:.3f}s, one disconnect, three isolated writes.")
+    print(f"Workspace queue PASS: same SSH request granted in {elapsed:.3f}s, one disconnect, five isolated writes.")
+    print("Workspace handoff PASS: one generation from the probe through the first command, "
+          "next Keeper admitted while the SSH master stayed open.")
 
 
 def exercise_terminal(ssh, overview, stale, disconnect):

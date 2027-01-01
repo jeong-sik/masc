@@ -285,8 +285,25 @@ let serve t connection ~socket ~answer =
        Eio.Fiber.await_cancel ())
 ;;
 
+let write_request output request =
+  try Eio.Flow.write output [ Cstruct.of_string request ] with
+  | exn when Eio_process_capture.is_downstream_pipe_closed exn -> ()
+;;
+
+(* The pool master's stdin goes to the forced command, never to the
+   guest. Announce a pending run while SSH opens. A worker that hears
+   this after its probe has already returned simply echoes it. *)
+let bridge_probe ~sw output release =
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    if not (Eio.Promise.is_resolved release) then (
+      write_request output "+";
+      Eio.Promise.await release;
+      write_request output "-");
+    `Stop_daemon)
+;;
+
 (* One [ssh -M], from its start until it is gone. *)
-let hold_open t connection =
+let hold_open t connection ~handoff =
   let said = Exec_buffer.create ~head_cap:said_bytes ~tail_cap:said_bytes in
   let until_over socket =
     Eio.Switch.run (fun sw ->
@@ -301,7 +318,8 @@ let hold_open t connection =
             spawned t ~sw ~phase:connection.phase
               ~on_stderr_chunk:(Exec_buffer.add_string said)
               (t.machine.ssh ~control:(opening_control socket) @ [ t.machine.open_command ])
-              (fun ~input ~output:_ ->
+              (fun ~input ~output ->
+                Option.iter (bridge_probe ~sw output) handoff;
                 Option.iter (Eio.Promise.resolve set_answer) (first_line input);
                 read_to_end input ignore)
           in
@@ -323,13 +341,13 @@ let hold_open t connection =
     remove_socket_folder folder
 ;;
 
-let start t connection =
+let start t connection ~handoff =
   match Eio.Switch.get_error t.sw with
   | Some _ -> settle t connection Cut_off ~said:""
   | None ->
     t.live <- connection :: t.live;
     Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
-      hold_open t connection;
+      hold_open t connection ~handoff;
       `Stop_daemon)
 ;;
 
@@ -340,6 +358,7 @@ type lease =
   ; held : connection option ref
   ; socket : string
   ; first_answer : Exec_ssh_protocol.probe option
+  ; release_probe : unit -> unit
   }
 
 let first_answer lease = lease.first_answer
@@ -365,10 +384,17 @@ let read_files t =
     Error (Files_unreadable (Printexc.to_string exn))
 ;;
 
-let borrow ~sw t =
+let borrow ?(for_pool_command = false) ~sw t =
   check_domain t;
   let held = ref None in
+  let probe = ref None in
+  let release_probe () =
+    let pending = !probe in
+    probe := None;
+    Option.iter (fun signal -> Eio.Promise.resolve signal ()) pending
+  in
   Eio.Switch.on_release sw (fun () ->
+    release_probe ();
     let borrowed = !held in
     held := None;
     Option.iter (fun connection -> adopt t (Plan.leave t.plan connection)) borrowed);
@@ -384,10 +410,18 @@ let borrow ~sw t =
       Error (No_connection { cause = Cut_off; said = "" })
     | Plan.Use connection ->
       let* { socket; answer; since = _ } = await_opened connection in
-      Ok { owner = t; held; socket; first_answer = (if waited then Some answer else None) }
+      Ok { owner = t; held; socket; first_answer = (if waited then Some answer else None); release_probe }
     | Plan.Start connection ->
       held := Some connection;
-      start t connection;
+      release_probe ();
+      let handoff =
+        if for_pool_command then (
+          let finished, signal = Eio.Promise.create () in
+          probe := Some signal;
+          Some finished)
+        else None
+      in
+      start t connection ~handoff;
       ask_again_once_open connection
     | Plan.Wait connection -> ask_again_once_open connection
   and ask_again_once_open connection =
@@ -484,11 +518,6 @@ let connection_end t connection =
 let output_buffer () =
   Exec_buffer.create ~head_cap:Common.max_process_capture_head_bytes
     ~tail_cap:Common.max_process_capture_tail_bytes
-;;
-
-let write_request output request =
-  try Eio.Flow.write output [ Cstruct.of_string request ] with
-  | exn when Eio_process_capture.is_downstream_pipe_closed exn -> ()
 ;;
 
 (* One [ssh -S], from its start until it is gone, in a fiber of the server.
@@ -685,6 +714,7 @@ let run ?admit lease ~command ~ready_line ~ready_within_sec ~request ~on_request
       | None -> late ()
       | Some (Over outcome) -> finish outcome
       | Some (Ready go) ->
+        lease.release_probe ();
         (match prepare () with
          | None -> hear_exit go
          | Some (Error reason) -> not_sent (Withdrawn reason)

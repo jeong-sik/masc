@@ -230,11 +230,22 @@ connections share one place until the last leaves or a guest starts.
 Waiting for that Keeper's own boot or disk release uses no queue place.
 A full workspace queue refuses new owners that need to wait. If a queued Keeper
 can already start with returned capacity, it gets to claim its slot before the
-worker decides whether the queue is still full. Existing users can still share a
+worker decides whether the queue is still full. Owners still waiting keep their
+places even when another client arrives during the handoff. Existing users can still share a
 running VM. A terminal can only attach to the confirmed running generation.
 MASC limits SSH channels on each Keeper's connection while the guest starts.
 Commands take the shared endpoint slot only once the guest is ready, before
 the first input byte. Both limits use `max_concurrent_sessions`.
+
+When opening a pool master for a command, the server sends `+` on the
+master's stdin while SSH connects. If the worker sees it when the opening
+probe finishes, that probe keeps its VM until the command has a channel
+or its caller leaves. The server sends `-` to release it. The guest never
+sees these bytes. A disconnected master also releases the probe, and a
+stalled handoff expires after one configured `idle_sec` interval. A standalone
+probe or a late marker leaves the guest eligible for immediate reuse by
+another Keeper. The master itself can remain open through an idle stop.
+
 Closing SSH, the caller's readiness timeout or stopping the worker drops the
 wait. Workspace requests are never persisted or replayed. The operator's
 `workspace_overview` reports `capacity.workspace_queue.waiting` and `limit`

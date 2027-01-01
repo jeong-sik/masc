@@ -2543,7 +2543,7 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
           unavailable Connection_not_ready;
           let* lease =
             Result.bind (ssh_connection t openssh) (fun connection ->
-              Keeper_ssh_connection.borrow ~sw connection
+              Keeper_ssh_connection.borrow ~for_pool_command:(Option.is_some pool) ~sw connection
               |> Result.map_error (opening_detail t.transport))
             |> Result.map_error (fun detail ->
               ( Connection_not_ready

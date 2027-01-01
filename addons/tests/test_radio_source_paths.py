@@ -45,7 +45,7 @@ class SourceIdDuneClosureTests(unittest.TestCase):
     ) -> set[str]:
         """Collect external repository file inputs declared by `(rule ...)` stanzas."""
         # lib/radio_source/dune invokes radio-source-id.sh itself to emit the
-        # stamp; scripts/install-radio.py verifies the script separately.
+        # stamp. The radio publisher verifies the script separately.
         self_script = "scripts/lib/radio-source-id.sh"
         found: set[str] = set()
 

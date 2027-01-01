@@ -4777,8 +4777,8 @@
  (name runtest)
  (deps (alias runtest-test_install_progress)))
 
-; A local install hands an installed radio station to scripts/install-radio.py
-; upgrade. The suite stands a fake in for it and borrows the fixtures of
+; A local install uses the built add-on worker to upgrade the station.
+; The suite supplies a test double and borrows the fixtures of
 ; test_install_local_build.py and test_install_local_build_pele.py.
 (rule
  (alias runtest-test_install_local_build_radio)

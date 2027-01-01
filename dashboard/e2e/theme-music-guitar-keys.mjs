@@ -121,4 +121,27 @@ export async function checkGuitarKeys(page, app, directory) {
   assert.match(await coach('scope').textContent(), /1–2마디/)
   await keys('Escape')
   assert.equal((await sent()).length, 1)
+
+  // Grab the left edge of the length handle on the saved eighth note.
+  // Moving down a string must not shorten it or dirty the saved score.
+  await app.locator('[data-tool=palette] button[title="32분음표"]').click()
+  await paper.locator('[data-part=tab] .ms-sheet-hit').nth(2).click()
+  assert.equal(await picked.count(), 1)
+  assert.equal(await el('snap').inputValue(), '32')
+  assert(await el('save').isDisabled())
+  const grip = paper.locator('[data-grip] .ms-sheet-hit')
+  await grip.scrollIntoViewIfNeeded()
+  const from = await grip.boundingBox()
+  const gx = from.x + 2, gy = from.y + from.height / 2
+  await page.mouse.move(gx, gy)
+  await page.mouse.down()
+  try {
+    await page.mouse.move(gx, gy + 16, { steps: 3 })
+    assert.equal(await paper.locator('.ms-sheet-length .ms-sheet-entry-name').textContent(), '0.5박')
+    assert.equal((await grip.boundingBox()).x, from.x)
+  } finally {
+    await page.mouse.up()
+  }
+  assert(await el('save').isDisabled())
+  assert.equal(await paper.locator('.ms-sheet-length .ms-sheet-entry-name').count(), 0)
 }

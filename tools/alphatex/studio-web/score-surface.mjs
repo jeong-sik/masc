@@ -77,14 +77,14 @@ export function scoreSurface(host, actions, inspector) {
     const pitch = page.clef.drum ? 38 : page.tab ? openString(state.instrument, 1) : page.compact?.keyAt?.(playhead)?.center ?? 60
     return { tick: playhead, pitch }
   }
-  function point(event) {
+  function point(event, offset = 0) {
     const rect = host.getBoundingClientRect()
-    const x = (event.clientX - rect.left + host.scrollLeft - host.clientLeft) / state.scale
+    const x = (event.clientX - rect.left + host.scrollLeft - host.clientLeft) / state.scale + offset
     const y = (event.clientY - rect.top + host.scrollTop - host.clientTop) / state.scale
     const target = scorePoint(page, state.step, x, y)
     if (!target) return null
     const { row } = target
-    return { ...target, margin: x < row.left || x > row.bars.at(-1).right || y < row.top || y > row.bottom }
+    return { ...target, paperX: x, margin: x < row.left || x > row.bars.at(-1).right || y < row.top || y > row.bottom }
   }
   // To tell a size the browser first lays out all that has changed, and that takes far
   // longer than drawing. One reading serves until the page is scrolled, resized or hidden.
@@ -176,6 +176,8 @@ export function scoreSurface(host, actions, inspector) {
   // The end follows the grid of its bar and never passes the start of the note.
   function lengthTo(at) {
     const { note } = drag, { bar, time } = at
+    // An unsnapped release should survive a purely vertical gesture too.
+    if (Math.round(time) === endOf(note)) return endOf(note)
     const end = bar.startTick + Math.round((time - bar.startTick) / state.step) * state.step
     return Math.max(note.tick + Math.min(state.step, note.duration), end)
   }
@@ -206,7 +208,7 @@ export function scoreSurface(host, actions, inspector) {
     page = visible()
     // The paper can move under a stationary pointer, even within a
     // system. Read its new coordinates before mounting any new lines.
-    const at = drag?.pointer && point(drag.pointer)
+    const at = drag?.pointer && point(drag.pointer, drag.endOffset)
     if (page !== previous) {
       drawing.viewport(page, state)
       showEntry(typed && !typed.invalid ? typed : state.entry)
@@ -419,7 +421,12 @@ export function scoreSurface(host, actions, inspector) {
     typed = click = undefined
     if (e.target.closest('[data-grip]')) {
       const note = lead()
-      drag = { ...p, note, ids: [...state.picked], length: true, id: e.pointerId, x: e.clientX, y: e.clientY }
+      // The grip sits inside the note, and can be grabbed at either
+      // edge. Move the true end by the distance the pointer travelled.
+      const end = endOf(note), bar = atTick(page, end - 1)?.bar ?? p.bar
+      const endOffset = xAt(bar, end) - p.paperX
+      drag = { ...p, note, ids: [...state.picked], length: true, endOffset,
+        id: e.pointerId, x: e.clientX, y: e.clientY }
       host.setPointerCapture(e.pointerId)
       return
     }
@@ -458,14 +465,14 @@ export function scoreSurface(host, actions, inspector) {
   on('pointermove', e => {
     if (!drag || drag.id !== e.pointerId || (!drag.pointer && !moved(e))) return
     drag.pointer = { clientX: e.clientX, clientY: e.clientY }
-    previewDrag(point(e))
+    previewDrag(point(e, drag.endOffset))
   })
   on('pointerup', e => {
     if (!drag || drag.id !== e.pointerId) return
     const start = drag, movedAway = !!start.pointer || moved(e)
     // A release can reach us before the native scroll event.
     if (movedAway && host.scrollTop !== look().top) syncPaper()
-    const at = movedAway ? point(e) : start
+    const at = movedAway ? point(e, start.endOffset) : start
     if (start.length) {
       const by = lengthTo(at) - endOf(start.note)
       cancel()

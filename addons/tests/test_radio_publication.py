@@ -1320,20 +1320,47 @@ fi"""):
             self.assertTrue(knows(said))
 
     def test_publish_and_upgrade_record_the_worker_interpreter_without_starting_it(self):
+        from worker import build_parser
+
         marker = self.base / "interpreter-started"
         interpreter = self.installer.parent / "python3"
         interpreter.write_text(f"#!/bin/sh\n: > {shlex.quote(str(marker))}\nexit 1\n")
         interpreter.chmod(0o700)
         interpreter.with_name("python").symlink_to(interpreter.name)
 
-        preview = self.install("--dry-run")
-        first = Path(self.install("--publish", preview["publish_id"])["manifest_path"])
+        data = self.multi_channel_station().parent
+        music, media, voices, soloist = [data / name for name in ("music", "media", "models", "soloist")]
+        for folder in (music, media, voices, soloist, soloist / "data"):
+            folder.mkdir(mode=0o700)
+        shutil.copy2(interpreter, soloist / "soloist")
+        speech, music_token = data / "voice.key", data / "music.key"
+        for key in (speech, music_token):
+            key.write_bytes(b"fixture")
+            key.chmod(0o600)
+        # Exercise the receiver, guest, speaker and audio options together.
+        # Launching any of the configured programs would touch the marker.
+        args = ["--data-dir", str(data), "--music-dir", str(music), "--media-dir", str(media),
+                "--web-port", "19424", "--local-port", "19425", "--origin", "https://radio.example.org",
+                "--ffmpeg", str(interpreter), "--elevenlabs-key-file", str(speech),
+                "--dialogue-model", "runtime", "--dialogue-chime", "--prepare-panel", "--runtime-tts",
+                "--voice-python", str(interpreter), "--voice-model-dir", str(voices),
+                "--apple-music-token-file", str(music_token), "--spotify-soloist", str(soloist),
+                "--local-channel", "main"]
+        preview = self.install(*args, "--dry-run")
+        first = Path(self.install(*args, "--publish", preview["publish_id"])["manifest_path"])
         self.release("Upgrade with the same interpreter")
         self.assertIn("Published", self.upgrade())
         second = Path(tomllib.loads(self.declaration.read_text())["manifest_path"])
         self.assertNotEqual(first, second)
-        for manifest in (first, second):
-            self.assertEqual(tomllib.loads(manifest.read_text())["command"][0], str(interpreter))
+        commands = [tomllib.loads(manifest.read_text())["command"] for manifest in (first, second)]
+        self.assertEqual(commands[0], commands[1])
+        self.assertEqual(commands[1][0], str(interpreter))
+        command = commands[1]
+        worker_args = [arg.replace("{max_reply_bytes}", "524288") for arg in command[command.index("worker.py") + 1:]]
+        parser = build_parser()
+        base_args = ["--state-dir", "{state_dir}", "--base-path", str(self.base), "--masc-port", "8935",
+                     "--patchbay-worker", "./masc-addon-worker"]
+        self.assertEqual(parser.parse_args(worker_args), parser.parse_args([*base_args, *args]))
         self.assertFalse(marker.exists())
 
     def test_a_program_that_the_worker_would_refuse_is_not_published(self):

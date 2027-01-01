@@ -40,7 +40,7 @@ import type { DashboardGateQuery } from '../../__generated__/DashboardGateQuery.
 import type { DashboardGateReadModeStatus_mode$data } from '../../__generated__/DashboardGateReadModeStatus_mode.graphql'
 import { GoalConfirm } from './goal-confirm'
 import { useSettledDecision } from './settled-decision'
-import { awaitingGoals, inboxGoalsRead, useAwaitingGoals } from './inbox-goals'
+import { inboxGoalsRead, useAwaitingGoals } from './inbox-goals'
 import { readGoalMeasureText } from './planning-relay'
 import {
   activeWorkspaceId,

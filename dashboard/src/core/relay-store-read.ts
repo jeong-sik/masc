@@ -37,7 +37,7 @@ import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { ok, type Result } from '../lib/result'
 import { authSession, canAccessMemberWorkspace, sessionEpoch } from './auth'
 import { fetchRelayQuery, getRelayEnvironment, type FetchRelayQueryOptions } from './relay-environment'
-import { resourceCache, type FetchReason, type Observed } from './resource-cache'
+import { resourceCache, type CacheFetchOptions, type FetchReason, type Observed } from './resource-cache'
 import type { ApiError } from './transport'
 
 /**
@@ -57,7 +57,33 @@ export interface StoreReadReceipt {
   readonly environment: Environment
 }
 
+/** Capture only the evidence of a live read. Changes to the normalized
+ * store from other reads or local updaters cannot satisfy this check. */
+export type CheckStoreAnswer = (answer: unknown) => () => void
+
+export function fetchStoreReceipt<T extends StoreReadReceipt>(
+  key: string,
+  load: (signal: AbortSignal, observe?: (answer: unknown) => void) => Promise<Result<T, ApiError>>,
+  options: CacheFetchOptions<T>,
+  begin?: () => CheckStoreAnswer | undefined,
+): Promise<Observed<T>> {
+  if (!begin) return resourceCache.fetch<T>(key, load, options)
+  let received: T | undefined
+  let accept: (() => void) | undefined
+  return resourceCache.fetch<T>(key, async signal => {
+    const check = begin()
+    const result = await load(signal, check && (answer => { accept = check(answer) }))
+    if (result.ok) received = result.value
+    return result
+  }, options).then(read => {
+    if (read.kind === 'value' && !read.stale && !read.refreshError
+      && received === read.data && resourceCache.peek(key) === read) accept?.()
+    return read
+  })
+}
+
 export interface StoreReadSpec<Q extends OperationType> {
+  readonly beginCheck?: () => CheckStoreAnswer | undefined
   readonly key: string
   /** The generated artifact of the query. */
   readonly node: ConcreteRequest
@@ -135,6 +161,7 @@ export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>)
     environment: Environment,
     abort: AbortSignal,
     fetchImpl: typeof fetch | undefined,
+    observeAnswer?: (answer: unknown) => void,
   ): Promise<Result<StoreReadReceipt, ApiError>> {
     const res = await fetchRelayQuery<Q>(spec.node, spec.variables, {
       signal: abort,
@@ -142,6 +169,7 @@ export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>)
       environment,
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,
       refusal: spec.refusal,
+      observeAnswer,
     })
     if (!res.ok) return res
     const current = preparation.peek()
@@ -160,10 +188,11 @@ export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>)
     if (recorded !== undefined && recorded.kind === 'value' && recorded.data.environment !== prepared.environment) {
       resourceCache.clearKey(spec.key)
     }
-    return resourceCache.fetch<StoreReadReceipt>(
+    return fetchStoreReceipt<StoreReadReceipt>(
       spec.key,
-      (abort) => readIntoStore(prepared.environment, abort, fetchImpl),
+      (abort, observe) => readIntoStore(prepared.environment, abort, fetchImpl, observe),
       { ttlMs: spec.ttlMs, topics: spec.topics, reason },
+      spec.beginCheck,
     )
   }
 

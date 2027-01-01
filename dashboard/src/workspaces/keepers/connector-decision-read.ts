@@ -137,10 +137,10 @@ function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: b
       running = true
       do {
         dirty = false
-        const read = mutationOutbox.captureRead('approval',
+        const check = mutationOutbox.captureRead('approval',
           source === 'asks' ? ['ask_answer'] : source === 'approvals' ? ['tool_approval']
             : source === 'gate' ? ['gate_resolve', 'gate_retry'] : [])
-        const snapshot = await load(source, readers, personal, ctrl.signal, force || read.pending, scope, before).catch(() => null)
+        const snapshot = await load(source, readers, personal, ctrl.signal, force || check.pending, scope, before).catch(() => null)
         if (!active()) return
         // A terminal decision stays final even when a newer head replaces
         // this page, or an observer invalidation supersedes this read.
@@ -148,12 +148,12 @@ function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: b
         if (!dirty) {
           // A request can outlive a filter or a Keeper selection. Only the
           // active, validated rows on this page attest to those requests.
-          if (read.pending && snapshot) {
-            if (source === 'asks') read.release(['ask_answer'], snapshot.rows.flatMap(({ decision, outcome }) =>
+          if (check.pending && snapshot) {
+            if (source === 'asks') check.release(['ask_answer'], snapshot.rows.flatMap(({ decision, outcome }) =>
               decision.kind === 'ask' && outcome === 'waiting' ? [decision.item.askId] : []))
-            if (source === 'approvals') read.release(['tool_approval'], snapshot.rows.flatMap(({ decision }) =>
+            if (source === 'approvals') check.release(['tool_approval'], snapshot.rows.flatMap(({ decision }) =>
               decision.kind === 'approval' ? [toolDecisionTarget(decision.item)] : []))
-            if (source === 'gate') read.release(['gate_resolve', 'gate_retry'], snapshot.rows.flatMap(({ decision }) =>
+            if (source === 'gate') check.release(['gate_resolve', 'gate_retry'], snapshot.rows.flatMap(({ decision }) =>
               decision.kind === 'gate' ? [decision.item.id] : []))
           }
           // Keep only immutable history on failure. A valid page may have

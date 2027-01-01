@@ -457,6 +457,9 @@ export interface FetchRelayQueryOptions<TResponse = unknown> {
    * then fails in those words and the store keeps what it had, so a screen can leave up what it shows.
    */
   readonly refusal?: (answer: TResponse) => string | null
+  /** Inspect the network answer before normalization. A subscriber joining
+   * an older execution receives no such observation of its own. */
+  readonly observeAnswer?: (answer: unknown) => void
 }
 
 export interface FetchRelaySnapshotOptions extends FetchRelayQueryOptions {
@@ -541,7 +544,14 @@ function runRelayQuery<TQuery extends OperationType>(
   if (opts.fetchImpl) metadata.fetchImpl = opts.fetchImpl
   if (policy === 'private-input') metadata.privateVariables = true
   if (policy === 'no-store') metadata.noStore = true
-  if (opts.refusal) metadata.refusal = opts.refusal
+  if (opts.refusal || opts.observeAnswer) {
+    if (opts.observeAnswer) metadata.noStore = true
+    metadata.refusal = (answer: TQuery['response']) => {
+      const refusal = opts.refusal?.(answer) ?? null
+      if (refusal === null) opts.observeAnswer?.(answer)
+      return refusal
+    }
+  }
 
   return new Promise<Result<TQuery['response'], ApiError>>((resolvePromise) => {
     let settled = false

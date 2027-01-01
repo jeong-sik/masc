@@ -765,7 +765,7 @@ export class MutationOutbox {
    * in the same clock tick, including a retry with an identical payload. */
   captureRead<K extends string>(domain: OutboxMutationDomain, actionKinds: readonly K[]): {
     readonly pending: boolean
-    release: (kinds: readonly K[], targetIds: readonly string[]) => number
+    release: (kinds: readonly K[], targetIds: readonly string[], revision?: string) => number
   } {
     this.syncScope()
     const allowed = new Set<string>(actionKinds)
@@ -773,7 +773,7 @@ export class MutationOutbox {
       entry.domain === domain && allowed.has(entry.actionKind) && entry.state.kind === 'reconciling')
     return {
       pending: attempts.length > 0,
-      release: (kinds, targetIds) => {
+      release: (kinds, targetIds, revision) => {
         if (!attempts.length || !targetIds.length) return 0
         this.syncScope()
         const actions = new Set<string>(kinds)
@@ -781,6 +781,7 @@ export class MutationOutbox {
         let count = 0
         for (const entry of attempts) {
           if (!actions.has(entry.actionKind) || !targets.has(entry.targetId)) continue
+          if (revision !== undefined && entry.expectedRevision !== revision) continue
           if (this.entriesByFingerprint.get(entry.fingerprint) !== entry) continue
           this.entriesByFingerprint.delete(entry.fingerprint)
           count += 1

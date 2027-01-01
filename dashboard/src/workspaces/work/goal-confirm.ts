@@ -28,6 +28,7 @@ import { err, ok } from '../../lib/result'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
+import { confirmationRefusal, proofRevision } from './goal-read-evidence'
 import { goalListKey, refreshGoalList } from './goals-tab-reads'
 import { inboxGoalsRead, takeOffAwaitingGoals } from './inbox-goals'
 import { useSettledDecision } from './settled-decision'
@@ -164,7 +165,10 @@ function GoalProof(props: Omit<GoalConfirmProps, 'goal'> & {
   const [confirm, confirmingHere] = useMutation<GoalConfirmMutation>(confirmMutation, (environment, config) =>
     commitMutation<GoalConfirmMutation>(environment, {
       ...config,
-      cacheConfig: { metadata: { timeoutMs: DEFAULT_POST_TIMEOUT_MS } },
+      cacheConfig: { metadata: {
+        timeoutMs: DEFAULT_POST_TIMEOUT_MS,
+        refusal: (answer: unknown) => confirmationRefusal(config.variables.input, answer),
+      } },
     }),
   )
   const confirming = props.confirming ?? confirmingHere
@@ -184,7 +188,7 @@ function GoalProof(props: Omit<GoalConfirmProps, 'goal'> & {
       requestId: verdict.requestId,
       verificationRunId: verdict.verificationRunId,
     }
-    const revision = `${verdict.criterion.revision}:${verdict.requestId}:${verdict.verificationRunId}`
+    const revision = proofRevision(input)
     if (mutationOutbox.isTargetInFlight('goal', props.goalId)) return
     props.onSend()
     void mutationOutbox.submit<GoalConfirmMutation['response']>(

@@ -545,11 +545,6 @@ export function GoalsTab(props: GoalsTabProps) {
     if (!isEpochCurrent(epoch)) return Promise.resolve()
     return startGoalsTabReads(reason).then((result) => {
       if (isEpochCurrent(epoch)) {
-        const current = resourceCache.peek(goalListKey)
-        const goalReadStartedAt = resourceCache.readStartedAt(goalListKey)
-        if (current?.kind === 'value' && !current.stale && !current.refreshError && goalReadStartedAt !== null) {
-          mutationOutbox.reconcileDomain('goal', 'not_applied', { readStartedAt: goalReadStartedAt })
-        }
         const currentVerif = resourceCache.peek(verificationListKey)
         const verifReadStartedAt = resourceCache.readStartedAt(verificationListKey)
         if (currentVerif?.kind === 'value' && !currentVerif.stale && !currentVerif.refreshError && verifReadStartedAt !== null) {

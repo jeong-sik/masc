@@ -32,7 +32,8 @@ import {
 } from '../../core/auth'
 import { followReads, noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { fetchRelayQuery, getRelayEnvironment } from '../../core/relay-environment'
-import type { StoreReadReceipt } from '../../core/relay-store-read'
+import { fetchStoreReceipt, type StoreReadReceipt } from '../../core/relay-store-read'
+import { beginGoalCheck } from './goal-read-evidence'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
@@ -185,8 +186,9 @@ function prepareGoalsQuery(): PreparedGoalsQuery {
 async function readGoalsIntoStore(
   environment: Environment,
   signal: AbortSignal,
+  observeAnswer?: (answer: unknown) => void,
 ): Promise<Result<GoalsQueryAnswer, ApiError>> {
-  const res = await fetchRelayQuery<GoalsTabGoalsQuery>(goalsTabGoalsQueryNode, {}, { signal, environment })
+  const res = await fetchRelayQuery<GoalsTabGoalsQuery>(goalsTabGoalsQueryNode, {}, { signal, environment, observeAnswer })
   if (!res.ok) return res
   const current = goalsQueryPreparation.peek()
   if (current.kind === 'awaiting_answer' && current.environment === environment) {
@@ -203,10 +205,11 @@ export function refreshGoalList(reason: FetchReason): Promise<Observed<GoalsQuer
   if (recorded !== undefined && recorded.kind === 'value' && recorded.data.environment !== prepared.environment) {
     resourceCache.clearKey(goalListKey)
   }
-  return resourceCache.fetch<GoalsQueryAnswer>(
+  return fetchStoreReceipt<GoalsQueryAnswer>(
     goalListKey,
-    (signal) => readGoalsIntoStore(prepared.environment, signal),
+    (signal, observe) => readGoalsIntoStore(prepared.environment, signal, observe),
     { ttlMs: READ_TTL_MS, topics: goalTopics, reason },
+    () => beginGoalCheck('goals'),
   )
 }
 

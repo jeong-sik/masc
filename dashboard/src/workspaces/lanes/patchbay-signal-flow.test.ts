@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { cableLanes, laneOffset, singleLane } from './patchbay-cable-lanes'
 import { computeCableGeometry, jackClearances, type SocketMeasurement } from './patchbay-cables-svg'
 import type { PatchbayCable } from '../../patchbay/patchbay-model'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
@@ -97,6 +98,61 @@ describe('patchbay-signal-flow & catenary geometry', () => {
     expect(gaps.has('loop')).toBe(false)
   })
 
+  it('gives each branch a separate hit area even with wrapped receivers and a return wire', () => {
+    const sockets = new Map<string, SocketMeasurement>([
+      ['out', { shelf: 'top', point: { x: 20, y: 50 } }],
+    ])
+    const cables = Array.from({ length: 8 }, (_, i) => {
+      const id = 'branch-' + i
+      sockets.set(id, { shelf: 'bot', point: { x: 420 + i * 50, y: 600 + i * 75 } })
+      return i === 0 ? { id, fromJack: id, toJack: 'out' } : { id, fromJack: 'out', toJack: id }
+    })
+    const { byId, height } = cableLanes(sockets, cables, 'x')
+    const corridor = { top: 200, bottom: 200 + height }
+    const tracks = cables.map(({ id, fromJack, toJack }) => {
+      const from = sockets.get(fromJack)!
+      const to = sockets.get(toJack)!
+      const route = (selected: boolean) => computeCableGeometry(
+        from.point, to.point, from.shelf, to.shelf, byId.get(id)!, corridor, selected,
+      )
+      const wire = route(false)
+      expect(route(true).mid).toEqual(wire.mid)
+      expect(wire.isFeedback).toBe(from.shelf === 'bot')
+      expect(wire.mid.y - 11).toBeGreaterThan(corridor.top)
+      expect(wire.mid.y + 11).toBeLessThan(corridor.bottom)
+      return wire.mid.y
+    })
+    for (let i = 1; i < tracks.length; i++) {
+      // The nearer receiver turns below the next wire instead of crossing it.
+      expect(tracks[i - 1]! - tracks[i]!).toBeGreaterThanOrEqual(14)
+    }
+    expect(cableLanes(sockets, [...cables].reverse(), 'x').byId).toEqual(byId)
+  })
+
+  it('reuses room between disjoint runs and measures connected columns along the rows', () => {
+    const sockets = new Map<string, SocketMeasurement>([
+      ['a', { shelf: 'top', point: { x: 40, y: 50 } }],
+      ['b', { shelf: 'bot', point: { x: 140, y: 480 } }],
+      ['c', { shelf: 'top', point: { x: 180, y: 150 } }],
+      ['d', { shelf: 'bot', point: { x: 320, y: 600 } }],
+    ])
+    const separate = [
+      { id: 'left', fromJack: 'a', toJack: 'b' },
+      { id: 'right', fromJack: 'c', toJack: 'd' },
+    ]
+    const bridge = { id: 'both', fromJack: 'a', toJack: 'd' }
+    const connected = cableLanes(sockets, separate, 'y')
+    const left = connected.byId.get('left')!
+    const right = connected.byId.get('right')!
+    expect(laneOffset(left, 40)).not.toBe(laneOffset(right, 40))
+    const { byId, height } = cableLanes(sockets, [...separate, bridge], 'x')
+    expect(height).toBe(connected.height)
+    expect(byId.get('left')).toEqual(byId.get('right'))
+    expect(byId.get('both')!.index).not.toBe(byId.get('left')!.index)
+    sockets.delete('d')
+    expect(cableLanes(sockets, [...separate, bridge], 'x').byId).toEqual(new Map([['left', singleLane]]))
+  })
+
   it('keeps captions and stop marks clear of wrapped ports on either shelf', () => {
     const corridor = { top: 400, bottom: 482 }
     for (const [fromShelf, fromY, toShelf, toY] of [
@@ -107,7 +163,7 @@ describe('patchbay-signal-flow & catenary geometry', () => {
     ] as const) {
       for (const selected of [false, true]) {
         const { mid, arrow, toMid } = computeCableGeometry(
-          { x: 245, y: fromY }, { x: 35, y: toY }, fromShelf, toShelf, 2, corridor, selected,
+          { x: 245, y: fromY }, { x: 35, y: toY }, fromShelf, toShelf, singleLane, corridor, selected,
         )
         expect(mid.y - 11).toBeGreaterThan(corridor.top)
         expect(mid.y + 11).toBeLessThan(corridor.bottom)
@@ -124,24 +180,24 @@ describe('patchbay-signal-flow & catenary geometry', () => {
   it('routes the usual loops and handoffs with their direction and tension', () => {
     const corridor = { top: 240, bottom: 360 }
 
-    const topRelaxed = computeCableGeometry({ x: 180, y: 232 }, { x: 520, y: 232 }, 'top', 'top', 0, corridor, false)
-    const topLifted = computeCableGeometry({ x: 180, y: 232 }, { x: 520, y: 232 }, 'top', 'top', 0, corridor, true)
+    const topRelaxed = computeCableGeometry({ x: 180, y: 232 }, { x: 520, y: 232 }, 'top', 'top', singleLane, corridor, false)
+    const topLifted = computeCableGeometry({ x: 180, y: 232 }, { x: 520, y: 232 }, 'top', 'top', singleLane, corridor, true)
     expect(topRelaxed.isFeedback).toBe(false)
     expect(topRelaxed.mid.y).toBeGreaterThan(232)
     expect(topRelaxed.mid.y).toBeLessThan(corridor.bottom)
     expect(topLifted.mid.y).toBeLessThan(topRelaxed.mid.y)
 
-    const botLoop = computeCableGeometry({ x: 640, y: 368 }, { x: 260, y: 368 }, 'bot', 'bot', 1, corridor, false)
+    const botLoop = computeCableGeometry({ x: 640, y: 368 }, { x: 260, y: 368 }, 'bot', 'bot', singleLane, corridor, false)
     expect(botLoop.isFeedback).toBe(true)
     expect(botLoop.mid.y).toBeLessThan(368)
     expect(botLoop.mid.y).toBeGreaterThan(corridor.top)
 
-    const topToBot = computeCableGeometry({ x: 300, y: 232 }, { x: 760, y: 368 }, 'top', 'bot', 0, corridor, false)
+    const topToBot = computeCableGeometry({ x: 300, y: 232 }, { x: 760, y: 368 }, 'top', 'bot', singleLane, corridor, false)
     expect(topToBot.isFeedback).toBe(false)
     expect(topToBot.mid.y).toBeGreaterThanOrEqual(232)
     expect(topToBot.mid.y).toBeLessThanOrEqual(368)
 
-    const botToTop = computeCableGeometry({ x: 820, y: 368 }, { x: 460, y: 232 }, 'bot', 'top', 0, corridor, false)
+    const botToTop = computeCableGeometry({ x: 820, y: 368 }, { x: 460, y: 232 }, 'bot', 'top', singleLane, corridor, false)
     expect(botToTop.isFeedback).toBe(true)
     expect(botToTop.mid.y).toBeGreaterThanOrEqual(232)
     expect(botToTop.mid.y).toBeLessThanOrEqual(368)

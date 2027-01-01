@@ -29,6 +29,7 @@ import type { CableActivity } from './patchbay-cable-activity'
 import { PatchbayPreviewStop, PatchbayWirePacket, previewStopLabel, previewTag } from './patchbay-wire-packet'
 import type { PreviewGateStop } from './patchbay-signal-flow'
 import { clamp } from '../../components/common/pan-zoom'
+import { cableLanes, laneOffset, shelfLaneY, singleLane, type CableLane } from './patchbay-cable-lanes'
 
 export type JackShelf = 'top' | 'bot'
 
@@ -116,7 +117,7 @@ export function computeCableGeometry(
   to: Point2D,
   fromShelf: JackShelf,
   toShelf: JackShelf,
-  laneIndex: number,
+  lane: CableLane,
   corridor: CorridorBounds,
   tensionLift: boolean,
 ): {
@@ -131,12 +132,29 @@ export function computeCableGeometry(
   const corridorH = Math.max(48, corridor.bottom - corridor.top)
   const lift = tensionLift ? 0.78 : 1
 
+  // Separate the long, shared part of crowded runs. Their flat middle
+  // holds the stop, the direction arrow and the hit area on the same wire.
+  // Keep the route still while the pointer moves over it.
+  if (lane.count > 1) {
+    const y = shelfLaneY(lane, corridor.top, corridor.bottom)
+    const isFeedback = fromShelf === toShelf ? dx < 0 : fromShelf === 'bot'
+    const x = (from.x + to.x) / 2
+    const mid = { x, y }
+    const shoulder = dx / 4
+    const toMid = `M ${xy(from)} Q ${fmt(from.x)} ${fmt(y)}, ${fmt(from.x + shoulder)} ${fmt(y)} L ${xy(mid)}`
+    return {
+      pathD: `${toMid} H ${fmt(to.x - shoulder)} Q ${fmt(to.x)} ${fmt(y)}, ${xy(to)}`,
+      toMid, mid, isFeedback,
+      arrow: { x: x + shoulder / 2, y, deg: dx === 0 ? Math.sign(to.y - from.y) * 90 : dx > 0 ? 0 : 180 },
+    }
+  }
+
   const pack = (c1: Point2D, c2: Point2D, isFeedback: boolean) => {
     const midPt = cubicPointAndAngle(from, c1, c2, to, 0.5)
     // On deep jack banks even the midpoint of a loop can land behind a
     // port name. Join two smooth cubics in the open space instead. Keep
-    // enough room for the 20px label, its border and staggered neighbours.
-    const inset = Math.min(12 + (laneIndex % 5) * 3, (corridor.bottom - corridor.top) / 2)
+    // enough room for the 20px label and its border.
+    const inset = Math.min(12, (corridor.bottom - corridor.top) / 2)
     const y = clamp(midPt.y, corridor.top + inset, corridor.bottom - inset)
     // Split at t = 1/2 (de Casteljau). The two halves can have very
     // different lengths, so a stopped packet travels just the first path.
@@ -159,7 +177,7 @@ export function computeCableGeometry(
   }
 
   if (fromShelf === 'top' && toShelf === 'top') {
-    const baseDepth = clamp(28 + absDx * 0.08 + laneIndex * 12, 26, corridorH * 0.72) * lift
+    const baseDepth = clamp(28 + absDx * 0.08, 26, corridorH * 0.72) * lift
     const lowY = Math.max(from.y, to.y)
     const maxY = Math.max(lowY + 12, corridor.bottom - 8)
     const ctrlY = clamp(corridor.top + baseDepth, lowY + 12, maxY)
@@ -167,31 +185,15 @@ export function computeCableGeometry(
   }
 
   if (fromShelf === 'bot' && toShelf === 'bot') {
-    const baseDepth = clamp(28 + absDx * 0.08 + laneIndex * 12, 26, corridorH * 0.72) * lift
+    const baseDepth = clamp(28 + absDx * 0.08, 26, corridorH * 0.72) * lift
     const highY = Math.min(from.y, to.y)
     const minY = Math.min(highY - 12, corridor.top + 8)
     const ctrlY = clamp(corridor.bottom - baseDepth, minY, highY - 12)
     return pack({ x: from.x, y: ctrlY }, { x: to.x, y: ctrlY }, dx < 0)
   }
 
-  if (fromShelf === 'top' && toShelf === 'bot') {
-    const vSpan = Math.max(24, to.y - from.y)
-    const stagger = ((laneIndex % 5) - 2) * 0.05
-    const r1 = clamp((tensionLift ? 0.38 : 0.48) + stagger, 0.28, 0.68)
-    const r2 = clamp((tensionLift ? 0.38 : 0.48) - stagger, 0.28, 0.68)
-    const c1 = { x: from.x, y: clamp(from.y + vSpan * r1, from.y, to.y) }
-    const c2 = { x: to.x, y: clamp(to.y - vSpan * r2, from.y, to.y) }
-    return pack(c1, c2, false)
-  }
-
-  // `bot -> top` feedback S-curve rising strictly within `[to.y, from.y]`.
-  const vSpan = Math.max(24, from.y - to.y)
-  const stagger = ((laneIndex % 5) - 2) * 0.05
-  const r1 = clamp((tensionLift ? 0.38 : 0.48) + stagger, 0.28, 0.68)
-  const r2 = clamp((tensionLift ? 0.38 : 0.48) - stagger, 0.28, 0.68)
-  const c1 = { x: from.x, y: clamp(from.y - vSpan * r1, to.y, from.y) }
-  const c2 = { x: to.x, y: clamp(to.y + vSpan * r2, to.y, from.y) }
-  return pack(c1, c2, true)
+  const bend = (to.y - from.y) * (tensionLift ? 0.38 : 0.48)
+  return pack({ x: from.x, y: from.y + bend }, { x: to.x, y: to.y - bend }, fromShelf === 'bot')
 }
 
 export interface SocketMeasurement {
@@ -221,7 +223,7 @@ function columnGap(sockets: ReadonlyMap<string, MeasuredSocket>) {
 }
 
 function acrossColumns(
-  from: Point2D, to: Point2D, gap: ReturnType<typeof columnGap>, lane: number, shape: 'step' | 'curve',
+  from: Point2D, to: Point2D, gap: ReturnType<typeof columnGap>, lane: CableLane, shape: 'step' | 'curve',
 ): ReturnType<typeof computeCableGeometry> {
   const width = gap.right - gap.left
   const y = (from.y + to.y) / 2
@@ -235,10 +237,9 @@ function acrossColumns(
   // plus its stroke. Leave room even for the two outermost bends.
   const centre = (gap.labels.left + gap.labels.right) / 2
   const spread = Math.max(0, (gap.labels.right - gap.labels.left) / 2 - 5)
-  const laneOffset = [0, 1, -1, 2, -2][lane % 5]! * Math.min(16, width / 10, spread / 2)
-  const x = centre + laneOffset
+  const x = centre + laneOffset(lane, 2 * spread)
   const dy = to.y - from.y
-  const radius = Math.min(14, Math.abs(dy) / 2, width / 8)
+  const radius = Math.max(0, Math.min(14, Math.abs(dy) / 2, width / 8, x - gap.left, gap.right - x))
   const turn = Math.sign(dy) * radius
   const step = shape === 'step'
   const start = `M ${xy(from)} H ${fmt(gap.left)}`
@@ -458,31 +459,21 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
     nowSec: props.nowSec,
     producedByJack: props.producedByJack,
   }
-  // Assign staggered depth lanes per shelf-pair bucket so adjacent cords never stack.
-  let topLoopLane = 0
-  let botLoopLane = 0
-  let downLane = 0
-  let upLane = 0
+  const horizontal = props.horizontal !== undefined
+  const lanes = useMemo(() => cableLanes(layout.sockets, props.cables, horizontal ? 'y' : 'x'),
+    [layout.sockets, props.cables, horizontal])
+  useLayoutEffect(() => {
+    const corridor = chassisEl?.querySelector<HTMLElement>('[data-pb-corridor]')
+    if (horizontal || !corridor) return
+    corridor.style.setProperty('--pb-wire-height', `${lanes.height}px`)
+    return () => { corridor.style.removeProperty('--pb-wire-height') }
+  }, [chassisEl, lanes.height, horizontal])
 
   const drawn = props.cables.flatMap((cable) => {
     const fromSock = layout.sockets.get(cable.fromJack)
     const toSock = layout.sockets.get(cable.toJack)
-    if (fromSock === undefined || toSock === undefined) return []
-
-    let lane = 0
-    if (fromSock.shelf === 'top' && toSock.shelf === 'top') {
-      lane = topLoopLane
-      topLoopLane += 1
-    } else if (fromSock.shelf === 'bot' && toSock.shelf === 'bot') {
-      lane = botLoopLane
-      botLoopLane += 1
-    } else if (fromSock.shelf === 'top' && toSock.shelf === 'bot') {
-      lane = downLane
-      downLane += 1
-    } else {
-      lane = upLane
-      upLane += 1
-    }
+    const lane = lanes.byId.get(cable.id)
+    if (!fromSock || !toSock || !lane) return []
 
     const isSelected = props.selectedCableId === cable.id
     const isHovered = props.hoveredCableId === cable.id
@@ -570,8 +561,8 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
         ? snapSock.shelf
         : (targetPt.y >= (layout.corridor.top + layout.corridor.bottom) / 2 ? 'bot' : 'top')
       ghostPath = gap && props.horizontal
-        ? acrossColumns(startSock.point, targetPt, gap, 0, props.horizontal).pathD
-        : computeCableGeometry(startSock.point, targetPt, startSock.shelf, targetShelf, 0, layout.corridor, true).pathD
+        ? acrossColumns(startSock.point, targetPt, gap, singleLane, props.horizontal).pathD
+        : computeCableGeometry(startSock.point, targetPt, startSock.shelf, targetShelf, singleLane, layout.corridor, true).pathD
     }
   }
 

@@ -11,10 +11,31 @@ Each configured Keeper has one authored TOML file (plus an optional directory fo
 
 `<config-root>` is `<base-path>/.masc/config`.
 
+## Where to put an instruction
+
+| Applies to | Source | Example |
+| --- | --- | --- |
+| Every Keeper in the product | Shared `keeper` body in `config/prompts/keeper.md` | How to verify a returned Task before resubmitting |
+| Every Keeper in one World | `keeper.worldview` | How to follow a conversation on a shared channel |
+| One team | `groups/<id>.toml`, `[group].instructions` | Whose approval the team needs and how one role hands off to another |
+| One role | `keepers/<name>.toml`, `[keeper].instructions` | What to inspect, what evidence to return and where to stop |
+| One current decision | Goal, Task and review records read for the turn | Current target, measurement, assignee and verdict |
+
+Keep a rule in the narrowest shared scope that needs it. When moving a
+team convention out of World, check group membership and save the group
+first. Verify the next newly rendered input for a member and a nonmember.
+The renderer preserves authored wording. It never infers that similar
+sentences in different scopes mean the same thing.
+
+Use `[group].goals` for the team's Goal references. See
+[choosing the next action](guides/KEEPER-TASK-QUERIES.md#choosing-the-next-action)
+for where a turn shows them and how to check the current owner.
+
 ## `keepers/<name>.toml` — `keeper.instructions`
 
 `[keeper].instructions` is the Keeper's complete individual prompt. Its full UTF-8 content
-is loaded into `keeper_meta.instructions` and included in autonomous turns.
+is loaded into `keeper_meta.instructions` and included in newly rendered
+direct and autonomous turns.
 
 `instructions` is mandatory whenever `keepers/<name>.toml` exists. Missing, empty,
 or placeholder content is a typed profile error.

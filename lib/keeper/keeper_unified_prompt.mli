@@ -160,9 +160,12 @@ val active_work_goal_ids : goal_summary list -> string list
     offered as work on either path. *)
 
 val format_active_goal_summaries :
+  ?group_goals:string list ->
   (goal_summary list, Goal_store.unavailable) result -> string option
-(** The shared Active Goals prompt layer: the id and title of each
-    progressable Goal, the same for every keeper, ordered by
+(** The shared Active Goals prompt layer. Mark rows named by [group_goals]
+    and keep the other references separate from active work, including when
+    the store could not be read. Every keeper gets the same set of
+    progressable Goals ordered by
     (priority, created_at, id) so a phase move, a refuted proof or an edited
     criterion leaves its bytes as they were. [Ok []]
     explicitly renders the empty observation; [Error] renders the
@@ -218,7 +221,7 @@ val render_system_prompt :
   workspace_root:string ->
   meta:Keeper_meta_contract.keeper_meta ->
   ?profile_defaults:Keeper_types_profile.keeper_profile_defaults ->
-  group:Keeper_group_config.t option ->
+  group:Keeper_declared_instructions.group_context ->
   World_constitution_types.t list ->
   string
 (** {!build_system_prompt} with the given articles in place of the ledger's
@@ -257,6 +260,7 @@ val prepare_prompt :
   turn_decision:Keeper_world_observation.keeper_cycle_decision ->
   origin_channel:Keeper_wake_reply_delivery.origin option ->
   current_task:Keeper_world_observation_inputs.current_task_observation ->
+  ?group_goals:string list ->
   ?active_goal_summaries:(goal_summary list, Goal_store.unavailable) result ->
   ?workspace_memory:Workspace_memory_ledger.observation ->
   ?wiki_contents:Keeper_wiki_contents.t ->
@@ -299,6 +303,7 @@ val build_prompt :
   turn_decision:Keeper_world_observation.keeper_cycle_decision ->
   origin_channel:Keeper_wake_reply_delivery.origin option ->
   current_task:Keeper_world_observation_inputs.current_task_observation ->
+  ?group_goals:string list ->
   ?active_goal_summaries:(goal_summary list, Goal_store.unavailable) result ->
   ?workspace_memory:Workspace_memory_ledger.observation ->
   ?workspace_memory_access:Keeper_request_tool_access.t ->
@@ -322,6 +327,8 @@ val build_prompt :
       that takes posts, the [keeper_surface_post] surface that posts there.
     - [current_task] renders the held task or its explicit missing/unavailable
       state. [No_current_task] omits the layer.
+    - [?group_goals]: declarations from the same group snapshot that supplied
+      System guidance. They never establish phase, ownership or authority.
     - [?active_goal_summaries]: the Active Goals layer, the Goals Awaiting
       Proof rows for [Verifying] goals, and the Goal observation rows, with a
       [yours] annotation on goals a held task serves and an unknown-link

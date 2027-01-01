@@ -515,6 +515,7 @@ let handle_keeper_msg_admitted
              ~config
              ~meta
              ~profile_defaults:start.profile_defaults
+             ~turn_group:prompt.turn_group
              ~publication_recovery:start.publication_recovery
              ~base_dir:start.base_dir
              ~keeper_turn_id

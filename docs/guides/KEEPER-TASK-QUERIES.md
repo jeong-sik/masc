@@ -2,11 +2,19 @@
 
 ## Choosing the next action
 
-The group block of a newly rendered Keeper prompt carries the Goal IDs
-declared in `[group].goals`, even when the group has no instructions.
+A direct or autonomous turn reads the group's instructions and
+`[group].goals` together. In **Active Goals**, a row with
+`group_reference=true` names a Goal the team follows. Other teams' open
+Goals stay visible in the same order. **Group Goal References** lists only
+the remaining declared IDs. A Goal awaiting confirmation, a closed Goal
+or an unreadable catalog can all leave an ID here. A standalone System
+without a catalog includes all references in the group block.
+
 Read the current criterion, phase and latest measurement with
-`masc_goal_list` for the relevant ID. A reference can outlive an active
-Goal. It does not assign a Task or change who can claim one.
+`masc_goal_list` for the relevant ID. Group membership grants no Task
+ownership or permission. Held Task links, proof decisions and outstanding
+human confirmations have their own observations. A native continuation
+can reuse the exact System it recorded earlier.
 
 Before opening another Task, look for the work that would supply the
 missing evidence. Check ongoing work with `keeper_tasks_list` by Goal and

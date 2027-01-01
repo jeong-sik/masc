@@ -162,6 +162,7 @@ let run_turn
       ~(publication_recovery :
           Keeper_publication_recovery_availability.turn_context)
       ~(profile_defaults : Keeper_types_profile.keeper_profile_defaults)
+      ?turn_group
       ~(turn_ctx_cell : Keeper_tool_call_log.turn_ctx_cell)
       ~(base_dir : string)
       ~(max_context : int)
@@ -316,6 +317,7 @@ let run_turn
       ~config
       ~meta
       ~profile_defaults
+      ?turn_group
       ~base_dir
       ~runtime_id
       ?model_choice

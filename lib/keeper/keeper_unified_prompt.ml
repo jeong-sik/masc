@@ -407,26 +407,34 @@ type goal_summary =
   ; summary_held_task_link : held_task_link
   }
 
-(** Format active Goal rows: id and title. These change only when a Goal is
-    created, renamed or closed, so the block can sit in the System prompt. What
-    a Goal asks for and how far it is are {!goal_observation_rows}; the Goals
-    in [Verifying] are {!format_goals_awaiting_proof}. Empty summaries supply no
-    rows; the authoritative observation still carries its heading. Unobserved
-    summaries do not authorize a fallback Goal list. *)
-let format_goal_summaries (summaries : goal_summary list) : string =
-  String.concat "\n"
-    (List.map
-       (fun summary ->
-          if summary.summary_title = ""
-          then
-            render_fragment
-              Prompt_names.keeper_world_active_goals_row_untitled
-              [ "goal_id", summary.summary_goal_id ]
-          else
-            render_fragment
-              Prompt_names.keeper_world_active_goals_row
-              [ "goal_id", summary.summary_goal_id; "title", summary.summary_title ])
-       summaries)
+module Group_goal_ids = Set.Make (String)
+
+(* Mark the existing row in place. An ID that has no row stays a declaration,
+   never a second catalog or a claim about the Goal's phase. *)
+let format_goal_summaries ~group_goals summaries =
+  let row remaining summary =
+    let id = summary.summary_goal_id and title = summary.summary_title in
+    if Group_goal_ids.mem id remaining then
+      let goal =
+        `Assoc [ "goal_id", `String id; "title", `String title; "group_reference", `Bool true ]
+        |> Yojson.Safe.to_string |> Keeper_prompt.escape_json_tags
+      in
+      Group_goal_ids.remove id remaining, goal
+    else
+      remaining,
+      (if String.equal title "" then
+         render_fragment Prompt_names.keeper_world_active_goals_row_untitled
+           [ "goal_id", id ]
+       else
+         render_fragment Prompt_names.keeper_world_active_goals_row
+           [ "goal_id", id; "title", title ])
+  in
+  let remaining, rows =
+    List.fold_left_map row (Group_goal_ids.of_list group_goals) summaries
+  in
+  let unlisted = List.filter (fun id -> Group_goal_ids.mem id remaining) group_goals in
+  String.concat "\n" rows, unlisted
+;;
 
 (* The System lists the Goals by (priority, created_at, id). A
    completion request, a refuted proof and a reopen each write [updated_at],
@@ -1752,16 +1760,31 @@ let active_work_goal_ids summaries =
     summaries
 ;;
 
-let format_active_goal_summaries = function
-  | Error unavailable ->
-    Some (render_fragment Prompt_names.keeper_world_active_goals_unavailable
-            (goal_store_unavailable_fragment_vars unavailable) ^ "\n\n")
-  | Ok summaries ->
-    let summaries = List.filter offered_as_active_work summaries in
-    Some
-      (render_fragment Prompt_names.keeper_world_active_goals_heading
-         [ "count", string_of_int (List.length summaries) ]
-       ^ "\n" ^ format_goal_summaries (in_system_order summaries) ^ "\n\n")
+let group_reference_section ids =
+  Keeper_prompt.group_goal_references
+    ~on_error:(fun key detail -> fragment_text key (Error detail)) ids
+  |> Option.map (fun text -> text ^ "\n\n")
+;;
+
+let format_active_goal_summaries ?(group_goals = []) catalog =
+  let listing, unlisted =
+    match catalog with
+    | Error unavailable ->
+      render_fragment Prompt_names.keeper_world_active_goals_unavailable
+        (goal_store_unavailable_fragment_vars unavailable), group_goals
+    | Ok summaries ->
+      let active = List.filter offered_as_active_work summaries |> in_system_order in
+      let rows, unlisted = format_goal_summaries ~group_goals active in
+      let heading =
+        render_fragment Prompt_names.keeper_world_active_goals_heading
+          [ "count", string_of_int (List.length active) ]
+      in
+      heading ^ "\n" ^ rows, unlisted
+  in
+  let section = listing ^ "\n\n" in
+  match group_reference_section unlisted with
+  | None -> Some section
+  | Some refs -> Some (section ^ refs)
 ;;
 
 (* A notification can have been consumed or overtaken. The current primary
@@ -1837,7 +1860,7 @@ let render_system_prompt ~workspace_root ~(meta : Keeper_meta_contract.keeper_me
       ~keeper_name:meta.name
       ~workspace_root
       ~constitution
-      ?group
+      ~group
       ()
   in
   (* A second prompt asset used to be appended here as [## Turn Intent] on
@@ -1870,7 +1893,9 @@ let build_system_prompt ~workspace_root ~(meta : Keeper_meta_contract.keeper_met
     Option.bind profile_defaults (Keeper_declared_instructions.group ~base_path)
   in
   World_constitution_store.load_articles ~base_path ~resolve_subject
-  |> Result.map (render_system_prompt ~workspace_root ~meta ?profile_defaults ~group)
+  |> Result.map
+       (render_system_prompt ~workspace_root ~meta ?profile_defaults
+          ~group:(Keeper_declared_instructions.Standalone group))
 ;;
 
 (* The backlog read produces three distinct facts, and the Namespace State
@@ -2145,6 +2170,7 @@ let prepare_prompt
     ~(turn_decision : Keeper_world_observation.keeper_cycle_decision)
     ~origin_channel
     ~(current_task : Keeper_world_observation_inputs.current_task_observation)
+    ?(group_goals = [])
     ?(active_goal_summaries : (goal_summary list, Goal_store.unavailable) result option)
     ?(workspace_memory = Workspace_memory_ledger.Missing)
     ?(wiki_contents = Keeper_wiki_contents.Off)
@@ -2194,11 +2220,11 @@ let prepare_prompt
     | Keeper_context_layers.Active_goals ->
       (match observation.active_goals, active_goal_summaries with
        | Error unavailable, _ | _, Some (Error unavailable) ->
-         format_active_goal_summaries (Error unavailable)
+         format_active_goal_summaries ~group_goals (Error unavailable)
        | Ok _, Some (Ok summaries) ->
-         format_active_goal_summaries (Ok summaries)
-       | Ok [], None -> format_active_goal_summaries (Ok [])
-       | Ok (_ :: _), None -> None)
+         format_active_goal_summaries ~group_goals (Ok summaries)
+       | Ok [], None -> format_active_goal_summaries ~group_goals (Ok [])
+       | Ok (_ :: _), None -> group_reference_section group_goals)
     (* 1a. What the Goals of this keeper's held Tasks ask for and how far they
        are, and the proof state of the others: observations that change without
        a Goal event, kept out of the System prompt the Active Goals layer
@@ -2632,10 +2658,10 @@ let emit_prompt_metrics
 ;;
 
 let build_prompt ~turn_decision ~origin_channel ~current_task
-    ?active_goal_summaries ?workspace_memory ?workspace_memory_access ?wiki_contents
+    ?group_goals ?active_goal_summaries ?workspace_memory ?workspace_memory_access ?wiki_contents
     ?shared_storage ?lane_updates ?scheduled_wake_prior_attempts ?work_event_retries ?recent_work ~observation () =
   let prepared = prepare_prompt ~turn_decision ~origin_channel ~current_task
-    ?active_goal_summaries ?workspace_memory ?wiki_contents ?shared_storage
+    ?group_goals ?active_goal_summaries ?workspace_memory ?wiki_contents ?shared_storage
     ?lane_updates ?scheduled_wake_prior_attempts ?work_event_retries ~observation () in
   project_prompt prepared ?workspace_memory_access ?recent_work ()
 ;;

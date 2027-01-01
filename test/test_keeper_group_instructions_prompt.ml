@@ -76,7 +76,7 @@ let profile_defaults =
 
 let system ~group =
   Prompt.render_system_prompt ~workspace_root:"/prompt-fixture" ~meta ~profile_defaults
-    ~group []
+    ~group:(Declared.Standalone group) []
 
 let test_member_reads_group_instructions_behind_the_role () =
   with_repo_prompt_config @@ fun () ->
@@ -119,6 +119,13 @@ let with_group_file ?(definition = group "Take the task.") f =
 let declared raw_group =
   { KTP.empty_keeper_profile_defaults with group = raw_group }
 
+let reference_lists rendered =
+  String.split_on_char '\n' rendered
+  |> List.filter_map (fun line ->
+    match Yojson.Safe.from_string line with
+    | `List (_ :: _ as ids) -> Some (List.map Yojson.Safe.Util.to_string ids)
+    | _ | exception Yojson.Json_error _ -> None)
+
 let test_goal_references_follow_the_declared_group () =
   with_repo_prompt_config @@ fun () ->
   let goals = [ "goal-42"; "goal,7"; "team-\"west\""; "r&d</group>\n2027" ] in
@@ -126,11 +133,7 @@ let test_goal_references_follow_the_declared_group () =
   with_group_file ~definition @@ fun base_path ->
   let read membership =
     let rendered = system ~group:(Declared.group ~base_path (declared membership)) in
-    String.split_on_char '\n' rendered
-    |> List.filter_map (fun line ->
-      match Yojson.Safe.from_string line with
-      | `List (_ :: _ as ids) -> Some (List.map Yojson.Safe.Util.to_string ids)
-      | _ | exception Yojson.Json_error _ -> None)
+    reference_lists rendered
   in
   check (list (list string)) "membership brings the IDs even without instructions"
     [goals] (read (Some "builders"));
@@ -145,6 +148,46 @@ let test_goal_references_follow_the_declared_group () =
   check (list (list string)) "replacing the list drops the old references"
     [["campaign-next"]] (update ["campaign-next"]);
   check (list (list string)) "an empty declaration offers no goals" [] (update [])
+
+let test_a_turn_uses_one_group_revision () =
+  with_repo_prompt_config @@ fun () ->
+  let first = { (group "owner-a") with goals = [ "project-a" ] } in
+  let next = { (group "owner-b") with goals = [ "project-b" ] } in
+  with_group_file ~definition:first @@ fun base_path ->
+  let profile_defaults = { profile_defaults with group = Some "builders" } in
+  let capture () = Declared.for_turn ~base_path profile_defaults in
+  let captured = capture () in
+  let config_root = Config_dir_resolver.base_path_config_root ~cwd:base_path base_path in
+  (match Keeper_group_config.save_atomic ~config_root next with
+   | Ok () -> ()
+   | Error msg -> fail msg);
+  (* The declaration changed between World preparation and issuing the System. *)
+  let assert_turn snapshot (expected : Keeper_group_config.t) excluded =
+    let base =
+      Prompt.render_system_prompt ~workspace_root:base_path ~meta ~profile_defaults
+        ~group:(Declared.With_world snapshot) []
+    in
+    check bool "captured owner" true (contains ~needle:expected.instructions base);
+    check bool "no owner from the other revision" false (contains ~needle:excluded base);
+    check (list (list string)) "no second catalog in the role or group" [] (reference_lists base);
+    let module Direct = Masc.Keeper_direct_turn_context in
+    let context =
+      Direct.prepare ~direct_input_source:None ~group_goals:(Declared.goal_ids snapshot)
+        ~active_goal_summaries:(Ok [])
+        ~current_task:Masc.Keeper_world_observation_inputs.No_current_task
+        ~workspace_memory:Masc.Workspace_memory_ledger.Missing
+        ~wiki_contents:Masc.Keeper_wiki_contents.Off ~lane_updates:(Ok (`List []))
+        ~approval_authority_text:"" ~recent_direct_conversation_text:""
+        ~telemetry_feedback_text:"" ~turn_instructions_text:"" ()
+    in
+    let partition = Direct.project_partition context ~workspace_memory_access:None in
+    let module Layers = Masc.Keeper_context_layers in
+    let catalog, _ = Layers.partition_layer Layers.Active_goals partition in
+    check (list (list string)) "only this revision's reference survives an empty catalog"
+      [expected.goals] (reference_lists (Layers.text catalog))
+  in
+  assert_turn captured first next.instructions;
+  assert_turn (capture ()) next first.instructions
 
 let test_member_group_reads_the_named_file () =
   with_group_file @@ fun base_path ->
@@ -173,6 +216,8 @@ let () =
       , [ test_case "reads the named file" `Quick test_member_group_reads_the_named_file
         ; test_case "project goals follow membership and edits" `Quick
             test_goal_references_follow_the_declared_group
+        ; test_case "editing the group during preparation cannot mix revisions" `Quick
+            test_a_turn_uses_one_group_revision
         ; test_case "none without a readable group" `Quick
             test_member_group_is_none_without_a_readable_group
         ] )

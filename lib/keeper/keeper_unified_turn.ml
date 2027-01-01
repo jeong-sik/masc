@@ -591,6 +591,9 @@ let run_keeper_cycle
                    ~phase:Keeper_turn_preview.Skill_preparation @@ fun () ->
                  Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name
                in
+               let turn_group =
+                 Keeper_declared_instructions.for_turn ~base_path:config.base_path profile_defaults
+               in
                let active_goal_summaries =
                  Keeper_unified_prompt.active_goal_summaries ~config ~keeper_name:meta.name
                in
@@ -650,6 +653,7 @@ let run_keeper_cycle
                      ~turn_decision
                      ~origin_channel
                      ~current_task
+                     ~group_goals:(Keeper_declared_instructions.goal_ids turn_group)
                      ~active_goal_summaries
                      ~workspace_memory
                      ~wiki_contents
@@ -876,6 +880,7 @@ let run_keeper_cycle
                          ; turn_ctx_cell
                          ; observation
                          ; profile_defaults
+                         ; turn_group
                          ; publication_recovery
                          ; skill_snapshot
                          ; tool_authority

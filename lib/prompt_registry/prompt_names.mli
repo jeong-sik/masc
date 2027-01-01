@@ -225,6 +225,9 @@ val keeper_group_goals : string
 (** The group's declared references, independent of current progress.
     Variable: [goal_ids]. *)
 
+val keeper_group_goal_scope : string
+(** Explains the group annotation without listing the same IDs again. *)
+
 val keeper_group_checks : string
 (** The line in the group block that names the group's checks and how a
     member starts one. Variable: [check_names]. *)

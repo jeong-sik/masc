@@ -16,6 +16,21 @@ let group ~base_path declared =
   | Keeper_group_config.Unreadable_group _ -> None
 ;;
 
+type turn_group = { definition : Keeper_group_config.t option }
+
+let for_turn ~base_path declared =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
+  { definition = group ~base_path declared }
+;;
+
+let goal_ids snapshot =
+  match snapshot.definition with None -> [] | Some definition -> definition.goals
+;;
+
+type group_context =
+  | Standalone of Keeper_group_config.t option
+  | With_world of turn_group
+
 type t =
   { keeper : string
   ; group : string option

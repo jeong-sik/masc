@@ -94,9 +94,25 @@ let escape_json_tags json =
   String.split_on_char '<' json |> String.concat "\\u003c"
 ;;
 
+let group_goal_references ?(on_error = invalid_prompt) = function
+  | [] -> None
+  | ids ->
+    let encoded =
+      `List (List.map (fun id -> `String id) ids)
+      |> Yojson.Safe.to_string |> escape_json_tags
+    in
+    let key = Prompt_names.keeper_group_goals in
+    (match
+       Prompt_registry.resolve_and_render_prompt_template
+         ~required_variables:[ "goal_ids" ] key [ "goal_ids", encoded ]
+     with
+     | Ok (_, text) -> Some (String.trim text)
+     | Error detail -> Some (on_error key detail ^ "\n" ^ encoded))
+;;
+
 let build_keeper_system_prompt
     ~instructions ?(keeper_name = "") ?(workspace_root = "")
-    ?(constitution = "") ?group () =
+    ?(constitution = "") ?(group = Keeper_declared_instructions.Standalone None) () =
   (* The keeper's role is the operator's own text; it goes between the role
      tags as written, with no heading of our own in front of it. *)
   let role =
@@ -141,33 +157,34 @@ let build_keeper_system_prompt
   in
   (* The group the keeper belongs to. Its instructions are the operator's text
      for every member, so they go between the group tags as written, behind
-     the keeper's own role. Keep declarations here and the changing Goal
-     state in the turn's observations. The file is already loaded. *)
+     the keeper's own role. Standalone prompts include references here.
+     For a turn [Keeper_declared_instructions.for_turn] puts them in World. *)
   let group_block =
-    match group with
+    let declaration =
+      match group with
+      | Keeper_declared_instructions.Standalone definition -> definition
+      | With_world snapshot -> snapshot.definition
+    in
+    match declaration with
     | None -> ""
-    | Some (group : Keeper_group_config.t) ->
+    | Some (definition : Keeper_group_config.t) ->
       let goals =
-        match group.goals with
-        | [] -> []
-        | ids ->
-          let encoded =
-            `List (List.map (fun id -> `String id) ids)
-            |> Yojson.Safe.to_string
-            |> escape_json_tags
-          in
-          [ String.trim (render_instruction Prompt_names.keeper_group_goals
-                           [ "goal_ids", encoded ]) ]
+        match group, definition.goals with
+        | _, [] -> []
+        | Keeper_declared_instructions.Standalone _, ids ->
+          Option.to_list (group_goal_references ids)
+        | With_world _, _ :: _ ->
+          [ String.trim (render_instruction Prompt_names.keeper_group_goal_scope []) ]
       in
       let checks =
-        match group.checks with
+        match definition.checks with
         | [] -> []
         | _ :: _ ->
           let names =
             List.map
               (fun (check : Keeper_group_check.t) ->
                  Patchbay_first_class.slug_to_string check.name)
-              group.checks
+              definition.checks
           in
           [ String.trim
               (render_instruction Prompt_names.keeper_group_checks
@@ -176,7 +193,7 @@ let build_keeper_system_prompt
       in
       (match
          List.filter (fun part -> not (String.equal part ""))
-           (String.trim group.instructions :: (goals @ checks))
+           (String.trim definition.instructions :: (goals @ checks))
        with
        | [] -> ""
        | parts ->
@@ -185,7 +202,7 @@ let build_keeper_system_prompt
            [ "\n"
            ; String.trim
                (render_instruction Prompt_names.keeper_tags_group_open
-                  [ "group_name", String_util.escape_xml group.name ])
+                  [ "group_name", String_util.escape_xml definition.name ])
            ; "\n"
            ; String.concat "\n" parts
            ; "\n"

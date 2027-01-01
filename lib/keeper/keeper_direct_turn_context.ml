@@ -31,13 +31,15 @@ let direct_turn_task_context
   | Some rendered -> rendered
   | None -> ""
 
-let prepare ~direct_input_source ~active_goal_summaries ~current_task
+let prepare ~direct_input_source ?group_goals ~active_goal_summaries ~current_task
     ~workspace_memory ~wiki_contents ?(shared_storage = Ok []) ~lane_updates ~approval_authority_text
     ~recent_direct_conversation_text ~telemetry_feedback_text
     ~turn_instructions_text () =
   let direct_input_source = Option.map
       (fun source -> Keeper_direct_input_source.render source ^ "\n\n") direct_input_source in
-  let goal_context = Keeper_unified_prompt.format_active_goal_summaries active_goal_summaries in
+  let goal_context =
+    Keeper_unified_prompt.format_active_goal_summaries ?group_goals active_goal_summaries
+  in
   let goal_observations =
     Keeper_unified_prompt.format_goal_observation_summaries active_goal_summaries in
   let goals_awaiting_proof =

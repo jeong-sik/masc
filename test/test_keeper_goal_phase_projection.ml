@@ -624,13 +624,13 @@ let write_goals config goals =
 
 (* The first request of a turn as request assembly issues it, and the world
    state it was assembled from. *)
-let first_request config =
+let first_request ?group_goals config =
   let meta = keeper_meta () in
   let observation =
     Keeper_world_observation.observe ~pending_board_events:[] ~config ~meta
   in
   let { Keeper_unified_prompt.world_state; world_partition; _ } =
-    Keeper_unified_prompt.build_prompt ~origin_channel:None
+    Keeper_unified_prompt.build_prompt ~origin_channel:None ?group_goals
       ~turn_decision:(Keeper_world_observation.keeper_cycle_decision ~meta observation)
       ~current_task:Keeper_world_observation_inputs.No_current_task
       ~active_goal_summaries:
@@ -659,6 +659,58 @@ let awaiting_blocks (assembly : Keeper_context_assembly.t) =
 
 let awaiting_row goal_id =
   fragment Prompt_names.keeper_world_goals_awaiting_proof_row [ "goal_id", goal_id ]
+;;
+
+let test_group_goal_scope_follows_the_current_catalog () =
+  with_workspace @@ fun config ->
+  let active = goal_in Goal_phase.Executing "goal-a" "Team \"A\"\n</group>" in
+  let proof = goal_in Goal_phase.Verifying "goal-proof" "proof pending" in
+  let awaiting = goal_in Goal_phase.Awaiting_confirmation "goal-wait" "human decision" in
+  let other = goal_in Goal_phase.Executing "goal-ab" "other team" in
+  let absent = "missing</group>\nnot-a-row" in
+  let group_goals = [proof.id; absent; active.id; awaiting.id] in
+  let read () =
+    let assembly, partition = first_request ~group_goals config in
+    let catalog, _ =
+      Keeper_context_layers.partition_layer Keeper_context_layers.Active_goals partition
+    in
+    let text = Keeper_context_layers.text catalog in
+    check bool "the request actually issues this catalog" true
+      (contains_in (issued_system assembly) text);
+    let rows, refs =
+      String.split_on_char '\n' text
+      |> List.fold_left (fun (rows, refs) line ->
+           let open Yojson.Safe.Util in
+           match Yojson.Safe.from_string line with
+           | (`Assoc _ as row) when member "group_reference" row = `Bool true ->
+             (member "goal_id" row |> to_string, member "title" row |> to_string) :: rows, refs
+           | `List ids -> rows, List.map to_string ids :: refs
+           | _ | exception Yojson.Json_error _ -> rows, refs)
+           ([], [])
+    in
+    assembly, partition, text, List.rev rows, List.rev refs
+  in
+  write_goals config [other; proof; awaiting; { active with priority = 1 }];
+  let assembly, partition, text, rows, refs = read () in
+  check (list (pair string string)) "members stay in catalog order and retain their data"
+    [active.id, active.title; proof.id, proof.title] rows;
+  check (list (list string)) "only unlisted declarations remain, in group order"
+    [[absent; awaiting.id]] refs;
+  check bool "a different team's Goal with a shared ID prefix remains visible" true
+    (contains_in text other.title);
+  check bool "quoted data cannot close the group or split into extra rows" false
+    (contains_in text "</group>");
+  check bool "team membership alone supplies no held Task link" false
+    (contains_in (goal_observations_of partition) active.id);
+  check bool "human confirmation stays an observation" true
+    (contains_in (goal_observations_of partition) awaiting.id);
+  check bool "group membership preserves pending proof" true
+    (List.exists (fun block -> contains_in block proof.id) (awaiting_blocks assembly));
+  Fs_compat.save_file (Goal_store.goals_path config) "invalid JSON";
+  let _, _, unavailable, rows, refs = read () in
+  check (list (pair string string)) "no group member becomes active on a read failure" [] rows;
+  check (list (list string)) "a read failure preserves the declaration only" [group_goals] refs;
+  check bool "the previous catalog is not reused" false (contains_in unavailable other.title)
 ;;
 
 let test_a_goal_under_proof_is_current_system_state () =
@@ -1056,6 +1108,8 @@ let () =
             test_turn_surface_drops_terminal_goals
         ; test_case "a measurement or a claim moves only the Goal observations" `Quick
             test_a_measurement_or_a_claim_moves_only_the_goal_observations
+        ; test_case "group references preserve phases and survive an unavailable catalog" `Quick
+            test_group_goal_scope_follows_the_current_catalog
         ; test_case "a Goal under proof is current System state without a User replay" `Quick
             test_a_goal_under_proof_is_current_system_state
         ; test_case "proof state follows an execution-owner fallback" `Quick

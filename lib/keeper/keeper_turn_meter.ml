@@ -13,7 +13,12 @@ type t =
 
 let start ~started = { started; usage = Agent_core.Types.empty_usage; last = None }
 
-let observe meter ~model sample =
+let observe meter ~model (sample : Keeper_usage_resolution.sample option) =
+  let sample =
+    match sample with
+    | Some s when s.input_tokens < 0 || s.output_tokens < 0 -> None
+    | Some _ | None -> sample
+  in
   { meter with
     usage =
       Agent_core.Agent_turn.accumulate_usage
@@ -31,7 +36,7 @@ let observe meter ~model sample =
 let round meter = meter.usage.api_calls + 1
 
 let group_digits n =
-  let digits = string_of_int (Int.max 0 n) in
+  let digits = string_of_int n in
   let length = String.length digits in
   let buffer = Buffer.create (length + (length / 3)) in
   String.iteri
@@ -42,21 +47,35 @@ let group_digits n =
   Buffer.contents buffer
 ;;
 
-let last_request_text = function
-  | Unreported -> "last request usage unknown"
-  | Reported (sample : Keeper_usage_resolution.sample) ->
+type cache_share = Unknown | Empty_input | Percent of float
+
+let last_request_cache meter =
+  match meter.last with
+  | None | Some Unreported -> Unknown
+  | Some (Reported s) ->
+    (match Prompt_cache_counts.make ~input:s.input_tokens
+             ~read:s.cache_read_input_tokens ~write:s.cache_creation_input_tokens with
+     | None -> Unknown
+     | Some counts ->
+       match Prompt_cache_counts.percent counts with
+       | None -> Empty_input
+       | Some percent -> Percent percent)
+;;
+
+let last_request_text meter =
+  match meter.last with
+  | None -> None
+  | Some Unreported -> Some "last request usage unknown"
+  | Some (Reported sample) ->
     let cache =
-      match sample.cache_read_input_tokens with
-      | None -> " (cache unknown)"
-      | Some _ when sample.input_tokens <= 0 -> ""
-      | Some read ->
-        (* [input_tokens] is the inclusive prompt total, cache reads included
-           (Llm_provider.Types.api_usage). *)
-        Printf.sprintf
-          " (cache %.0f%%)"
-          (100. *. float_of_int (Int.max 0 read) /. float_of_int sample.input_tokens)
+      match last_request_cache meter with
+      | Unknown -> " (cache unknown)"
+      | Empty_input -> ""
+      | Percent share when share > 0. && share < 0.01 -> " (cache <0.01%)"
+      | Percent share when share > 99.99 && share < 100. -> " (cache >99.99%)"
+      | Percent share -> Printf.sprintf " (cache %.4g%%)" share
     in
-    Printf.sprintf "last request %s input tokens%s" (group_digits sample.input_tokens) cache
+    Some (Printf.sprintf "last request %s input tokens%s" (group_digits sample.input_tokens) cache)
 ;;
 
 let totals_text (usage : Agent_core.Types.usage_stats) =
@@ -106,7 +125,7 @@ let elapsed_text ~started ~now =
 let render meter ~now =
   let fields =
     [ Some (Printf.sprintf "round %d" (round meter))
-    ; Option.map last_request_text meter.last
+    ; last_request_text meter
     ; Some (totals_text meter.usage)
     ; Some (cost_text meter.usage)
     ; Some (elapsed_text ~started:meter.started ~now)

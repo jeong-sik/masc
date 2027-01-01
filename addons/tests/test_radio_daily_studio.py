@@ -159,6 +159,28 @@ class DailyTests(NewsDeskCase):
         self.assertFalse(self.csv("choices")[1:])
         self.assertNotIn("잠시 둘 후보", (self.output / (day.day + ".html")).read_text())
 
+    async def test_opening_the_show_and_resaving_unchanged_candidates_keep_the_actual_start(self):
+        self.enable()
+        self.clock.advance(-601)
+        track = self.recording("abcdefghijk", "원곡 가수")
+        choice = (track, "도입부에 나오는 피아노")
+        await self.choose(choice)
+
+        async def evidence():
+            await self.refresh()
+            return self.csv("choices")[1][10:]
+
+        self.assertEqual(await evidence(), ["", ""])
+        self.clock.advance(1)
+        self.assertEqual(await evidence(), ["0", ""])
+        self.finish(self.start(kind=SegmentKind.TRACK, track_id=track))
+        before = await evidence()
+        self.assertEqual(before, ["1", "2026-12-13 18:00:00 +0900"])
+        await self.choose(choice)
+        self.assertEqual(await evidence(), before)
+        await self.choose((track, "다음 순서에서 다시 들려줄 이유"))
+        self.assertEqual(await evidence(), ["0", ""])
+
     async def test_actual_playlist_and_spoken_words_use_airtime_credits(self):
         self.enable()
         track = self.store.upsert_track(track_id="abcdefghijk", source=TrackSource.YOUTUBE, artist="밴드",

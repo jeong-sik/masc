@@ -819,8 +819,10 @@ cannot establish what a listener heard through the independent receiver.
 who saved them and why. Tomorrow's page shows only that date's candidates.
 Today's ZIP includes `choices.csv`. For each candidate it counts starts of
 that recording on the channel during the effective programme window, strictly
-after the list was saved and through the observation time. A change to the
-list restarts the comparison for all its entries. A future window has a blank
+after the last edit and through the observation time. Changing the order,
+recordings, reasons or chooser restarts the comparison for all entries.
+Saving an identical list preserves the comparison, even when a song's
+playback eligibility changes. A future window has a blank
 count. A start cut to zero duration does not count. A match alone cannot tell
 who triggered playback or whether a listener heard it. Use `playlist.csv` for
 the actual order and credits captured at airtime. A candidate's artist and

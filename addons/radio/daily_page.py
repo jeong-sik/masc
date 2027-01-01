@@ -183,7 +183,7 @@ class Book:
             by = self.credit(song["chosen_by"])
             saved = self.when(song["chosen_at"], "%m.%d %H:%M")
             label = f'{position}. {song["artist"]} · {song["title"]}'
-            caption = f"{by} · {saved} 저장"
+            caption = f"{by} · {saved} 선곡"
             if times:
                 matches += 1
                 caption += f" · 송출 시작 {self.when(min(times))}"
@@ -198,7 +198,7 @@ class Book:
                            len(times) if begin <= self.edition.at else "", self.when(min(times), dated) if times else ""])
         intro = f"선곡 후보 {len(chosen)}개"
         if begin <= self.edition.at:
-            intro += f" · 마지막 저장 이후 이 시간대에 시작한 녹음 {matches}개"
+            intro += f" · 마지막 목록 변경 이후 이 시간대에 시작한 녹음 {matches}개"
         return paragraph(intro, "방송 순서는 달라질 수 있습니다. 같은 녹음의 시작 시각만 대조합니다.") + "".join(detail)
 
     def schedule(self, air=(), *, preview=False):
@@ -270,8 +270,8 @@ class Book:
             return
         # Put today's active and upcoming shows first. The CSV stays in airtime order.
         self.sheets["choices.csv"] = sheet(
-            ("채널", "편성 시작", "프로그램", "후보 순서", "녹음 ID", "가수", "곡", "선곡자", "목록 저장", "선곡 이유",
-             "저장 후 회차 내 시작 횟수", "첫 시작"), selections)
+            ("채널", "편성 시작", "프로그램", "후보 순서", "녹음 ID", "가수", "곡", "선곡자", "목록 변경", "선곡 이유",
+             "변경 후 회차 내 시작 횟수", "첫 시작"), selections)
         self.section("programmes", "방송별 준비", "현재 시간대와 다음 순서부터 보입니다. 실제 출연은 대담과 송출 기록에서 확인하세요.",
                      current + upcoming + past, ("채널", "시작", "종료", "방송", "진행", "패널 후보", "주제", "청취자", "목표", "콘셉트",
                              "음악", "관점", "진행 방향", "판본", "작성", "작성 시각", "제작 메모", "취재 자료", "편성 시작"), rows)

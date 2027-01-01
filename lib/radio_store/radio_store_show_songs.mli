@@ -31,5 +31,6 @@ val invoke :
   (Yojson.Safe.t, Radio_store_command.trouble) result
 (** Replace one show's list, or remove it with an empty list. Recheck
     authority, the team's revision, all the songs and the reply size
-    under the writer lock before marking an effect. [None] is the
-    authenticated station operator. *)
+    under the writer lock before marking an effect. Saving the same
+    ordered choices again preserves their timestamp and refreshes playback
+    eligibility in the reply. [None] is the authenticated station operator. *)

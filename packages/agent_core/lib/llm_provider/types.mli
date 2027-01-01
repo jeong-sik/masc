@@ -760,7 +760,9 @@ type delta_usage =
   ; cache_write_updates : cache_write_updates [@default []]
     (** The write counters supplied by a sparse packet, including explicit
         zeroes and invalidations. Lifetime buckets and the total are
-        independent. Older events have no per-field update list. *)
+        independent. An empty list retains the lifetime group semantics
+        used by Messages and earlier events. A rejected total there
+        withholds attribution but does not erase the last raw report. *)
   ; cache_snapshot : bool [@default false]
     (** Replace the entire cache observation, including explicit withdrawals.
         Older events update only the fields they carry. *)

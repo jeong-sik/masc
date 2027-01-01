@@ -294,7 +294,7 @@ let test_raw_cache_write_updates () =
   in
   let rejected = update previous (buckets 0 0 [ Write_total ]) in
   let refreshed = update rejected (buckets 0 0 []) in
-  Alcotest.(check (option int)) "legacy allocation cannot restore a total" None
+  Alcotest.(check (option int)) "legacy last report remains diagnostic" (Some 0)
     refreshed.cache_creation_input_tokens;
   Alcotest.(check bool) "legacy rejection survives the allocation" true
     (refreshed.cache_write_breakdown = buckets 0 0 [ Write_total ]);

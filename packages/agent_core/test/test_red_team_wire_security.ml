@@ -412,7 +412,11 @@ let test_provider_usage_parsers_clamp_negatives_and_saturate () =
        (Some "message_start")
        {|{"type":"message_start","message":{"id":"m2","model":"claude-sonnet-4-5","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0}}}|}
    with
-   | [ Llm_provider.Types.MessageStart { usage = Some u; _ } ] ->
+   | [ Llm_provider.Types.MessageStart { usage = Some u; _ }
+     ; Llm_provider.Types.MessageDelta { stop_reason = None; usage = Some evidence } ] ->
+     check bool "replace missing cache evidence" true evidence.cache_snapshot;
+     check (option int) "omitted write stays absent" None evidence.cache_creation_input_tokens;
+     check (option int) "explicit zero read remains" (Some 0) evidence.cache_read_input_tokens;
      check int "reported zero input" 0 u.input_tokens;
      check int "reported zero output" 0 u.output_tokens;
      check int "reported zero cache read" 0 u.cache_read_input_tokens

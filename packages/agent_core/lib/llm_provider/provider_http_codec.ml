@@ -836,8 +836,17 @@ module Token_usage = struct
       let default = bucket Types.Default_bucket (fun b -> b.provider_default_input_tokens) in
       let hour = bucket Types.One_hour_bucket (fun b -> b.one_hour_input_tokens) in
       let extended = bucket Types.Twelve_hour_bucket (fun b -> b.twelve_hour_input_tokens) in
+      (* Messages and older events report a lifetime group. As in
+         [Cache_usage.resolve], a rejected group preserves the last
+         reported total for diagnostics. The rejection remains binding.
+         A named sparse update can explicitly withdraw the count. *)
+      let reported =
+        match creation, delta.cache_write_updates with
+        | Invalid, [] -> previous.cache_creation_input_tokens
+        | Invalid, _ :: _ | (Absent | Reported _), _ -> value creation
+      in
       { delta with
-        cache_creation_input_tokens = value creation
+        cache_creation_input_tokens = reported
       ; cache_write_updates = Cache_usage.write_updates ~creation ~default ~hour ~extended
       ; cache_write_breakdown = Cache_usage.allocation ~creation ~default ~hour ~extended }
   ;;

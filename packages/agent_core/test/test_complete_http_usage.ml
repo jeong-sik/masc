@@ -1272,6 +1272,67 @@ let test_rejected_anthropic_write () =
     ~update:{|"cache_creation_input_tokens":-1|} ~total:0 ~reported:None ~priced:false ~withdrawn:true ()
 ;;
 
+let test_raw_anthropic_write_rejection () =
+  let module Usage = Provider_http_codec.Token_usage in
+  let codec = Provider_http_codec.anthropic_messages in
+  let run previous =
+    let acc = Complete_stream_acc.create_stream_acc () in
+    let observation = ref Usage.empty in
+    let feed kind raw =
+      let json = Yojson.Safe.from_string raw in
+      (match kind with
+       | "message_start" ->
+         observation := Usage.observe codec !observation (Yojson.Safe.Util.member "message" json)
+       | "message_delta" -> observation := Usage.observe codec !observation json
+       | _ -> ());
+      List.iter (Complete_stream_acc.accumulate_event acc)
+        (Streaming.parse_sse_events (Some kind) raw)
+    in
+    let initial = match previous with
+      | None -> ""
+      | Some n -> Printf.sprintf {|,"cache_creation_input_tokens":%d|} n
+    in
+    feed "message_start"
+      ({|{"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3,"output_tokens":1,"cache_read_input_tokens":5|}
+       ^ initial ^ "}}}");
+    feed "content_block_start"
+      {|{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}|};
+    feed "content_block_delta"
+      {|{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}|};
+    feed "content_block_stop" {|{"type":"content_block_stop","index":0}|};
+    feed "message_delta"
+      {|{"type":"message_delta","delta":{},"usage":{"cache_creation_input_tokens":-1}}|};
+    feed "message_delta"
+      {|{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}|};
+    feed "message_stop" {|{"type":"message_stop"}|};
+    let replay = match Complete_stream_acc.finalize_stream_acc acc with
+      | Ok response -> response
+      | Error _ -> fail "raw Messages replay failed"
+    in
+    let http = Usage.attach codec !observation { replay with telemetry = None } in
+    List.iter (fun (path, (response : Types.api_response)) ->
+      let telemetry = Option.get response.telemetry in
+      let reported = Option.get telemetry.reported_cache_usage in
+      check (option int) (path ^ " last write remains diagnostic") previous
+        reported.cache_creation_input_tokens;
+      check (option int) (path ^ " independent read") (Some 5) reported.cache_read_input_tokens;
+      check (option int) (path ^ " invalid inclusive input") None
+        (Types.reported_tokens response).reported_input_tokens;
+      check (option int) (path ^ " independent output") (Some 2)
+        (Types.reported_tokens response).reported_output_tokens;
+      check bool (path ^ " rejected total") true
+        (match Types.cache_partition ~input_tokens:None response.telemetry with
+         | Cache_rejected _ -> true
+         | Cache_reported _ | Cache_unreported -> false);
+      check (option int) (path ^ " no attributed write") None
+        (Types.attributed_cache_usage response).cache_creation_input_tokens;
+      check (option bool) (path ^ " no hit") None (Types.cache_hit response);
+      check bool (path ^ " no subtotal") true (Option.is_none (Usage.subtotal response))
+    ) [ "raw", replay; "HTTP", http ]
+  in
+  List.iter run [ None; Some 0; Some 7 ]
+;;
+
 let test_split_anthropic_lifetimes () =
   exercise_anthropic_lifetimes
     ~start:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
@@ -1941,6 +2002,8 @@ let suites =
       ; test_case "inclusive input can be withdrawn and recovered" `Quick test_inclusive_overflow_and_recovery
       ; test_case "rejected writes do not replay as reported zero"
             `Quick test_rejected_anthropic_write
+      ; test_case "Messages replay keeps the prior raw write without authorizing it"
+            `Quick test_raw_anthropic_write_rejection
       ; test_case "lifetimes replace invalid flat count" `Quick test_valid_lifetimes_after_invalid_flat
       ; test_case "a valid Chat total replaces a rejected total" `Quick test_chat_corrected_total
       ; test_case "Chat reconciles lifetimes independently" `Quick test_chat_partial_lifetime

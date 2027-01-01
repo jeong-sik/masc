@@ -3,8 +3,9 @@
 
 val parse_event : string option -> string -> Types.sse_event
 
-(** A message start with write details or an unusable input total also
-    emits a usage-only delta carrying its independent observations. *)
+(** A message start with missing cache counts, lifetime details or an
+    unusable input total emits an accompanying usage-only delta. It
+    preserves omitted cache readings separately from measured zeroes. *)
 val parse_events
   :  ?on_start:(Yojson.Safe.t -> unit)
   -> ?observe_usage:(start:bool -> Yojson.Safe.t -> Types.delta_usage)

@@ -148,7 +148,9 @@ module Token_usage : sig
     previous:Types.delta_usage -> Types.delta_usage -> Types.delta_usage
   (** Replace only the write counters named by a sparse event. Resolve
       lifetime allocations and rejected fields as for an HTTP response.
-      Full snapshots replace the entire allocation. *)
+      Full snapshots replace the entire allocation. For unmasked events
+      a rejection can retain the prior reported count as diagnostic
+      evidence. It cannot authorize attribution while rejected. *)
 
   val chat_metadata_only : Yojson.Safe.t -> bool
   (** A single empty choices array with absent, null or empty usage.

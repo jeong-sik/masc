@@ -4,9 +4,13 @@ import { Profiler } from 'react'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { signal } from '@preact/signals-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, sessionEpoch } from '../../core/auth'
+import { startObserverStream, stopObserverStream } from '../../core/observer'
 import { observedFailed, observedValue, resourceCache } from '../../core/resource-cache'
-import { getActiveViewStreamKey } from '../../core/view-stream-slot'
+import { acquireViewStream, getActiveViewStreamKey, releaseAllViewStreams } from '../../core/view-stream-slot'
+import { ok } from '../../lib/result'
+import type { PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { html } from '../../lib/html'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { pendingApprovals, pendingGateApprovals, viewportWidth } from '../../shell/shell-state'
@@ -33,6 +37,8 @@ import {
   SplitWallTile,
 } from './keeper-split-wall'
 import { splitWallStorageKey, writeSplitWallState } from './keeper-split-wall-state'
+import { WORKBENCH_PATCHBAY_CACHE_KEY } from './keeper-workbench-patchbay-pane'
+import { WORKBENCH_LIVE_STREAM_CAP } from './keeper-workbench-stream-budget'
 import type { TurnListItem } from './keeper-turns-relay'
 import { makeRosterKeeper, setUpKeeperScreens } from './keeper-screens.test-fixture'
 import type { KeeperActiveTurn, KeeperActiveTurnPreview } from './types'
@@ -83,6 +89,7 @@ describe('KeeperSplitWall & SplitWallTile', () => {
 
   afterEach(() => {
     cleanup()
+    releaseAllViewStreams()
     sessionStorage.clear()
     localStorage.clear()
     resetRouterForTests()
@@ -349,7 +356,7 @@ describe('KeeperSplitWall & SplitWallTile', () => {
         rosterItems=${[alpha, maint]}
         turnPreviews=${turnPreviews}
         turnsObservation=${null}
-        layout="2-pane"
+        layout="2-col"
         onLayoutChange=${vi.fn()}
         onUnpinKeeper=${vi.fn()}
         onOpenFullChat=${vi.fn()}
@@ -453,7 +460,7 @@ describe('KeeperSplitWall & SplitWallTile', () => {
         rosterItems=${[alpha, beta]}
         turnPreviews=${turnPreviews}
         turnsObservation=${null}
-        layout="2-pane"
+        layout="2-col"
         onLayoutChange=${vi.fn()}
         onUnpinKeeper=${vi.fn()}
         onOpenFullChat=${onOpenFullChat}
@@ -679,7 +686,7 @@ describe('KeeperSplitWall & SplitWallTile', () => {
     const session = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-replace' })
     authSession.value = session
     const key = splitWallStorageKey(session, 'operator')
-    writeSplitWallState(key, { pinned: ['alpha', 'beta'], active: true, layout: '2-pane' })
+    writeSplitWallState(key, { pinned: ['alpha', 'beta'], active: true, layout: '2-col', paneKinds: {} })
 
     // 1. Returning to bare /keepers does NOT resurrect stale Split Wall over the normal roster
     resetRouterForTests('/keepers')
@@ -748,7 +755,7 @@ describe('KeeperSplitWall & SplitWallTile', () => {
         rosterItems=${[runningWithOpenTool, runningWithoutPreview]}
         turnPreviews=${turnPreviews}
         turnsObservation=${{ observedAt: 1700000000000, stale: true }}
-        layout="2-pane"
+        layout="2-col"
         onLayoutChange=${vi.fn()}
         onUnpinKeeper=${vi.fn()}
         onOpenFullChat=${vi.fn()}
@@ -863,7 +870,7 @@ describe('KeeperSplitWall & SplitWallTile', () => {
         rosterItems=${[alphaNoToken, makeRosterKeeper({ name: 'beta' })]}
         turnPreviews=${turnPreviews}
         turnsObservation=${null}
-        layout="2-pane"
+        layout="2-col"
         onLayoutChange=${vi.fn()}
         onUnpinKeeper=${vi.fn()}
         onOpenFullChat=${vi.fn()}
@@ -942,7 +949,7 @@ describe('KeeperSplitWall & SplitWallTile', () => {
         rosterItems=${[makeRosterKeeper({ name: 'alpha' }), makeRosterKeeper({ name: 'beta' })]}
         turnPreviews=${turnPreviews}
         turnsObservation=${null}
-        layout="2-pane"
+        layout="2-col"
         onLayoutChange=${vi.fn()}
         onUnpinKeeper=${vi.fn()}
         onOpenFullChat=${vi.fn()}
@@ -1023,10 +1030,10 @@ describe('KeeperSplitWall & SplitWallTile', () => {
     expect(view.queryByTestId('keeper-split-wall')).toBeNull()
     expect(view.getByTestId('keeper-split-wall-bar').textContent).toContain('1/4')
 
-    // Pin 2 -> Split Wall opens automatically in 2-pane layout and navigates to ?view=wall
+    // Pin 2 -> Split Wall opens automatically in 2-col layout and navigates to ?view=wall
     fireEvent.click(pinBeta)
     const wall = await waitFor(() => view.getByTestId('keeper-split-wall'))
-    expect(wall.getAttribute('data-layout')).toBe('2-pane')
+    expect(wall.getAttribute('data-layout')).toBe('2-col')
     expect(onNavigate).toHaveBeenCalledWith('/keepers?view=wall')
     expect(view.getByTestId('split-wall-tile-alpha')).toBeTruthy()
     expect(view.getByTestId('split-wall-tile-beta')).toBeTruthy()
@@ -1043,8 +1050,9 @@ describe('KeeperSplitWall & SplitWallTile', () => {
     expect(view.getByTestId('keeper-split-wall')).toBeTruthy()
     expect(onNavigate.mock.calls.length).toBe(navCallsBeforeKeys)
 
-    // Pin 3 & 4 -> upgrades to 2x2 and disables 5th pin button
+    // Pin 3 -> upgrades to 1+2; Pin 4 -> upgrades to 2x2 and disables 5th pin button
     fireEvent.click(view.getByTestId('keeper-pin-btn-gamma'))
+    expect(view.getByTestId('keeper-split-wall').getAttribute('data-layout')).toBe('1+2')
     fireEvent.click(view.getByTestId('keeper-pin-btn-delta'))
     expect(view.getByTestId('keeper-split-wall').getAttribute('data-layout')).toBe('2x2')
     expect((view.getByTestId('keeper-pin-btn-epsilon') as HTMLButtonElement).disabled).toBe(true)
@@ -1110,7 +1118,7 @@ describe('KeeperSplitWall & SplitWallTile', () => {
 
     // Pre-seed active Split Wall in sessionStorage, then deep-link directly to /keepers/gamma/config
     const key = splitWallStorageKey(session, 'operator')
-    writeSplitWallState(key, { pinned: ['alpha', 'beta'], active: true, layout: '2-pane' })
+    writeSplitWallState(key, { pinned: ['alpha', 'beta'], active: true, layout: '2-col', paneKinds: {} })
     resetRouterForTests('/keepers/gamma/config')
 
     const deepLinkView = render(html`
@@ -1196,7 +1204,7 @@ describe('KeeperSplitWall & SplitWallTile', () => {
         rosterStatus="loading"
         turnPreviews=${turnPreviews}
         turnsObservation=${null}
-        layout="2-pane"
+        layout="2-col"
         onLayoutChange=${vi.fn()}
         onUnpinKeeper=${vi.fn()}
         onOpenFullChat=${onOpenFullChat}
@@ -1217,7 +1225,7 @@ describe('KeeperSplitWall & SplitWallTile', () => {
         onRetryRoster=${onRetryRoster}
         turnPreviews=${turnPreviews}
         turnsObservation=${null}
-        layout="2-pane"
+        layout="2-col"
         onLayoutChange=${vi.fn()}
         onUnpinKeeper=${vi.fn()}
         onOpenFullChat=${onOpenFullChat}
@@ -1241,7 +1249,7 @@ describe('KeeperSplitWall & SplitWallTile', () => {
         onRetryRoster=${onRetryRoster}
         turnPreviews=${turnPreviews}
         turnsObservation=${null}
-        layout="2-pane"
+        layout="2-col"
         onLayoutChange=${vi.fn()}
         onUnpinKeeper=${vi.fn()}
         onOpenFullChat=${onOpenFullChat}
@@ -1254,5 +1262,582 @@ describe('KeeperSplitWall & SplitWallTile', () => {
     expect(missingTile.textContent).not.toContain('읽는 중')
     fireEvent.click(within(missingTile).getByTestId('split-tile-open-chat'))
     expect(onOpenFullChat).toHaveBeenCalledWith('beyond-page')
+  })
+
+  it('switches among all 4 fixed-grid presets with URL replace:true sync, ?view=wall backward compat, and 0 cross-account bleed', async () => {
+    const names = ['alpha', 'beta', 'gamma']
+    const rosterPayload = {
+      keepers: names.map((name) => ({
+        name,
+        phase: 'running',
+        status: 'running',
+        health: 'healthy',
+        paused: false,
+        keepalive_running: true,
+        ownership: { kind: 'operator' },
+        runtime_id: 'claude-code',
+        activation_mode: 'autonomous',
+        active_turn: null,
+        attention: { state: 'clear' },
+      })),
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isKeepersRosterGqlUrl(url, init)) {
+        return Response.json(makeKeepersRosterGqlEnvelope(rosterPayload))
+      }
+      if (isKeepersTurnsGqlUrl(url, init)) {
+        return Response.json(makeKeepersTurnsGqlEnvelope({
+          keepers: names.map((name) => ({ keeper_name: name, status: 'ok', turn: null, chat_control_token: `tok-${name}` })),
+        }))
+      }
+      return Response.json({ data: {}, messages: [], operations: [], has_more: false, next_cursor: null })
+    }))
+
+    resourceCache.clearAll()
+    bumpSessionEpoch()
+    const acctA = makeSignedInSession({ accountId: 'acct-a', workspaceId: 'ws-1', role: 'admin', csrfToken: 'csrf-a' })
+    authSession.value = acctA
+    const keyA = splitWallStorageKey(acctA, 'operator')
+    writeSplitWallState(keyA, { pinned: ['alpha', 'beta', 'gamma'], active: true, layout: '1+2', paneKinds: {} })
+
+    // 1. Legacy ?view=wall without preset preserves persisted 1+2 preset
+    resetRouterForTests('/keepers?view=wall')
+    const pushSpy = vi.spyOn(window.history, 'pushState')
+    const replaceSpy = vi.spyOn(window.history, 'replaceState')
+
+    const view = render(html`
+      <${RoutedScreen}
+        screen=${KeepersWorkspace}
+        subroute="fleet"
+        onNavigate=${navigate}
+        onInspect=${vi.fn()}
+      />
+    `)
+
+    const wall = await waitFor(() => view.getByTestId('keeper-split-wall'))
+    expect(wall.getAttribute('data-layout')).toBe('1+2')
+
+    // All 4 presets exist in toolbar
+    const presets = ['1+1', '2-col', '1+2', '2x2'] as const
+    for (const preset of presets) {
+      expect(view.getByTestId(`split-wall-layout-${preset}`)).toBeTruthy()
+    }
+
+    pushSpy.mockClear()
+    replaceSpy.mockClear()
+
+    // Switching presets updates grid layout + URL via replace:true (0 history push pollution)
+    for (const preset of ['1+1', '2-col', '2x2', '1+2'] as const) {
+      fireEvent.click(view.getByTestId(`split-wall-layout-${preset}`))
+      await waitFor(() => expect(view.getByTestId('keeper-split-wall').getAttribute('data-layout')).toBe(preset))
+      expect(view.getByTestId('split-wall-grid').getAttribute('data-layout')).toBe(preset)
+    }
+    expect(replaceSpy).toHaveBeenCalled()
+    expect(pushSpy).not.toHaveBeenCalled()
+    expect(window.location.hash).toContain('view=wall')
+    expect(window.location.hash).toContain('preset=1%2B2')
+
+    // 2. Switching to account B yields 0 cross-account bleed (wall exits cleanly, account A state intact)
+    const acctB = makeSignedInSession({ accountId: 'acct-b', workspaceId: 'ws-1', role: 'admin', csrfToken: 'csrf-b' })
+    const keyB = splitWallStorageKey(acctB, 'operator')
+    act(() => {
+      bumpSessionEpoch()
+      authSession.value = acctB
+    })
+    await waitFor(() => expect(view.queryByTestId('keeper-split-wall')).toBeNull())
+    expect(sessionStorage.getItem(keyB!)).toBeNull()
+    expect(sessionStorage.getItem(keyA!)).toContain('"1+2"')
+  })
+
+  it('switches slot PaneKind strictly among chat, code_diff, and patchbay_monitor with 0 stubs, real embedded views, and shared patchbay cache', async () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const snapshot: PatchbaySnapshot = {
+      groups: [],
+      refusedGroups: [],
+      unresolvedKeepers: [],
+      patches: [
+        {
+          id: 'p-ops',
+          revision: '1',
+          name: 'Operations Route',
+          description: 'Routes alpha events',
+          enabled: true,
+          operatorAuthority: false,
+          archetype: null,
+          cover: null,
+          toml: '',
+          utilities: [],
+          walks: [],
+          judges: [],
+          cables: [
+            {
+              id: 'c-1',
+              fromJack: 'keeper:alpha.out',
+              toJack: 'keeper:beta.in',
+              wake: 'NOW',
+              whenFilter: '',
+              excludeActor: false,
+              gate: null,
+              waiting: { rowCount: 2, oldestAt: 100 },
+              turns: [{ keeperName: 'beta', startedAt: 101 }],
+              undelivered: [{ reason: 'keeper_absent', lastAt: 102 }],
+            },
+          ],
+          selfRunningLoop: null,
+        },
+      ],
+      refusedPatches: [],
+      shutGuestPaths: [],
+      templates: [],
+      refusedTemplates: [],
+      availableTools: [],
+      availableAddons: [],
+      outJacks: [],
+      goalThroughput: { linkedGoalIds: [] },
+      passageReadError: null,
+      passageUnreadQueues: [],
+      passageOldestAt: null,
+      passageUnreadableLines: null,
+    }
+    const loadPatchbay = vi.fn(async () => ok(snapshot))
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/api/v1/git/checkouts')) {
+        return Response.json({ folders: [{ path: '.', label: 'repo', changes_count: 1 }] })
+      }
+      if (url.includes('/api/v1/git/changes')) {
+        return Response.json({ files: [] })
+      }
+      return Response.json({ ok: true })
+    }))
+
+    resourceCache.invalidateKey(WORKBENCH_PATCHBAY_CACHE_KEY)
+    const alpha = makeRosterKeeper({ name: 'alpha', ownership: { kind: 'operator' } })
+    const beta = makeRosterKeeper({ name: 'beta', ownership: { kind: 'operator' } })
+    const onNavigate = vi.fn()
+
+    const view = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alpha', 'beta']}
+        rosterItems=${[alpha, beta]}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        layout="2-col"
+        onNavigate=${onNavigate}
+        patchbayTransport=${{ loadSnapshot: loadPatchbay }}
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    const alphaTile = view.getByTestId('split-wall-tile-alpha')
+    const betaTile = view.getByTestId('split-wall-tile-beta')
+
+    // Strictly 3 honest PaneKinds — zero stub collab_graph or sandbox_pty buttons
+    const options = Array.from(
+      within(alphaTile).getByTestId('workbench-pane-kind-switcher').querySelectorAll('button'),
+    ).map((btn) => btn.getAttribute('data-pane-option'))
+    expect(options).toEqual(['chat', 'code_diff', 'patchbay_monitor'])
+    expect(view.container.querySelector('[data-pane-option="collab_graph"]')).toBeNull()
+    expect(view.container.querySelector('[data-pane-option="sandbox_pty"]')).toBeNull()
+
+    // Switch alpha -> code_diff: embeds live KeeperCodeSidePanel
+    fireEvent.click(within(alphaTile).getByTestId('workbench-pane-btn-code_diff'))
+    await waitFor(() => expect(within(alphaTile).getByTestId('keeper-code-side-panel')).toBeTruthy())
+    expect(alphaTile.getAttribute('data-pane-kind')).toBe('code_diff')
+
+    // Switch beta -> patchbay_monitor: renders read-only cables, waiting rows, and undelivered fault
+    fireEvent.click(within(betaTile).getByTestId('workbench-pane-btn-patchbay_monitor'))
+    await waitFor(() => expect(within(betaTile).getByTestId('patchbay-monitor-patch-p-ops')).toBeTruthy())
+    expect(betaTile.textContent).toContain('Operations Route')
+    expect(betaTile.textContent).toContain('keeper:alpha.out → keeper:beta.in')
+    expect(betaTile.textContent).toContain('전달 오류 1')
+    expect(loadPatchbay).toHaveBeenCalledTimes(1)
+
+    // Switch alpha -> patchbay_monitor as well: shares the single resourceCache entry (0 duplicate fetches)
+    fireEvent.click(within(alphaTile).getByTestId('workbench-pane-btn-patchbay_monitor'))
+    await waitFor(() => expect(within(alphaTile).getByTestId('patchbay-monitor-patch-p-ops')).toBeTruthy())
+    expect(loadPatchbay).toHaveBeenCalledTimes(1)
+
+    // Clicking "패치베이 열기" navigates to /lanes?view=patchbay
+    fireEvent.click(within(betaTile).getByTestId('patchbay-monitor-open-rack'))
+    expect(onNavigate).toHaveBeenCalledWith('/lanes?view=patchbay')
+  })
+
+  it('enforces 2-live-slot stream cap in 2x2 workbench, isolates secondary slots from live frames, preserves approvals, and backs off for view-stream-slot', () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const keepers = ['alpha', 'beta', 'gamma', 'delta'].map((name) =>
+      makeRosterKeeper({
+        name,
+        active_turn: makeTurn({
+          owner_key: `owner-${name}`,
+          preview: makePreview({ text_tail: `${name} snapshot`, revision: 1 }),
+        }),
+      }),
+    )
+
+    // Seed an approval on secondary slot 'delta' to prove approvals are NEVER starved by stream cap
+    pendingGateApprovals.value = []
+    pendingApprovals.value = [{
+      approvalId: 'appr-delta',
+      workspaceId: 'default',
+      keeper: 'delta',
+      tool: 'delta_deploy_tool',
+      toolCallId: 'tc-d',
+      args: '{}',
+      question: 'Approve delta deploy?',
+      because: 'release',
+      askedAt: 100,
+      timeoutSec: null,
+      revision: '1',
+      pushedToOperator: true,
+      viewerCanAnswer: true,
+    }]
+
+    const view = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alpha', 'beta', 'gamma', 'delta']}
+        rosterItems=${keepers}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${{ observedAt: Date.now(), stale: false }}
+        layout="2x2"
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    // Strict cap: 2 live (alpha, beta) + 2 shared_snapshot (gamma, delta); view-stream-slot untouched
+    const wall = view.getByTestId('keeper-split-wall')
+    expect(Number(wall.getAttribute('data-stream-cap'))).toBe(WORKBENCH_LIVE_STREAM_CAP)
+    expect(Number(wall.getAttribute('data-live-streams'))).toBe(2)
+    expect(getActiveViewStreamKey()).toBeNull()
+
+    expect(view.getByTestId('split-wall-tile-alpha').getAttribute('data-stream-mode')).toBe('live')
+    expect(view.getByTestId('split-wall-tile-beta').getAttribute('data-stream-mode')).toBe('live')
+    expect(view.getByTestId('split-wall-tile-gamma').getAttribute('data-stream-mode')).toBe('shared_snapshot')
+    expect(view.getByTestId('split-wall-tile-delta').getAttribute('data-stream-mode')).toBe('shared_snapshot')
+
+    // Secondary slot 'delta' still renders live Shell HITL approvals without starvation
+    expect(view.getByTestId('split-wall-tile-delta').textContent).toContain('delta_deploy_tool')
+
+    // Emit live preview frame for 'alpha' (live) and 'gamma' (shared_snapshot):
+    // 'alpha' updates immediately; 'gamma' stays on shared snapshot until promoted
+    act(() => {
+      turnPreviews.value = retainFleetTurnPreview(turnPreviews.peek(), 'alpha', {
+        ownerKey: 'owner-alpha',
+        receivedAt: Date.now(),
+        live: true,
+        preview: makePreview({ text_tail: 'alpha live frame 2', revision: 2 }),
+      })
+      turnPreviews.value = retainFleetTurnPreview(turnPreviews.peek(), 'gamma', {
+        ownerKey: 'owner-gamma',
+        receivedAt: Date.now(),
+        live: true,
+        preview: makePreview({ text_tail: 'gamma live frame 2', revision: 2 }),
+      })
+    })
+    expect(view.getByTestId('split-wall-tile-alpha').textContent).toContain('alpha live frame 2')
+    expect(view.getByTestId('split-wall-tile-gamma').textContent).toContain('gamma snapshot')
+    expect(view.getByTestId('split-wall-tile-gamma').textContent).not.toContain('gamma live frame 2')
+
+    // Clicking the calm '공유 스냅샷' badge on 'gamma' promotes it to 'live' (still capped at 2 total!)
+    fireEvent.click(within(view.getByTestId('split-wall-tile-gamma')).getByTestId('workbench-slot-stream-mode'))
+    expect(view.getByTestId('split-wall-tile-gamma').getAttribute('data-stream-mode')).toBe('live')
+    expect(view.getByTestId('split-wall-tile-gamma').textContent).toContain('gamma live frame 2')
+    expect(Number(view.getByTestId('keeper-split-wall').getAttribute('data-live-streams'))).toBe(2)
+    expect(view.getByTestId('split-wall-tile-beta').getAttribute('data-stream-mode')).toBe('shared_snapshot')
+
+    // External Layer-3 view-stream-slot acquisition dynamically caps workbench live slots to 1 without preemption
+    let ext!: ReturnType<typeof acquireViewStream>
+    act(() => { ext = acquireViewStream('logs:tail', () => {}) })
+    expect(getActiveViewStreamKey()).toBe('logs:tail')
+    expect(Number(view.getByTestId('keeper-split-wall').getAttribute('data-stream-cap'))).toBe(1)
+    expect(Number(view.getByTestId('keeper-split-wall').getAttribute('data-live-streams'))).toBe(1)
+    expect(view.getByTestId('workbench-stream-budget').textContent).toContain('1/1')
+    act(() => { ext.release() })
+    expect(Number(view.getByTestId('keeper-split-wall').getAttribute('data-stream-cap'))).toBe(2)
+  })
+
+  it('supports Alt+1..4 keyboard slot focus via shortcut-dispatcher (chains across slots, respects editable/modal/IME) and degrades cleanly to a single-slot switcher on mobile', async () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const keepers = ['alpha', 'beta', 'gamma', 'delta'].map((name) => makeRosterKeeper({ name }))
+
+    const view = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alpha', 'beta', 'gamma', 'delta']}
+        rosterItems=${keepers}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        layout="2x2"
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    // Alt+2 focuses the slot 2 container itself (NOT the inner textarea), so Alt+3 chains directly from activeElement
+    fireEvent.keyDown(window, { key: '2', code: 'Digit2', altKey: true })
+    await waitFor(() => expect(document.activeElement).toBe(view.getByTestId('split-wall-tile-beta')))
+    expect(document.activeElement?.tagName).not.toBe('TEXTAREA')
+    expect(view.getByTestId('split-wall-tile-beta').getAttribute('data-focused')).toBe('true')
+
+    // Chaining Alt+3 directly on document.activeElement promotes & focuses slot 3 ('gamma')
+    fireEvent.keyDown(document.activeElement!, { key: '3', code: 'Digit3', altKey: true })
+    await waitFor(() => expect(document.activeElement).toBe(view.getByTestId('split-wall-tile-gamma')))
+    expect(view.getByTestId('split-wall-tile-gamma').getAttribute('data-focused')).toBe('true')
+    expect(view.getByTestId('split-wall-tile-gamma').getAttribute('data-stream-mode')).toBe('live')
+
+    // Inside a focused chat textarea, Alt+4 is NOT hijacked by slot switching
+    const gammaInput = within(view.getByTestId('split-wall-tile-gamma')).getByLabelText('gamma 빠른 메시지 입력') as HTMLTextAreaElement
+    gammaInput.focus()
+    fireEvent.keyDown(gammaInput, { key: '4', code: 'Digit4', altKey: true })
+    expect(view.getByTestId('split-wall-tile-gamma').getAttribute('data-focused')).toBe('true')
+    expect(document.activeElement).toBe(gammaInput)
+    gammaInput.blur()
+
+    // IME composition must NEVER trigger Alt+4 slot switch
+    fireEvent.keyDown(window, { key: '4', code: 'Digit4', altKey: true, isComposing: true })
+    expect(view.getByTestId('split-wall-tile-gamma').getAttribute('data-focused')).toBe('true')
+
+    // Open modal dialog blocks workspace Alt+4 shortcut via shortcut-dispatcher priority
+    const modal = document.createElement('div')
+    modal.setAttribute('role', 'dialog')
+    modal.setAttribute('aria-modal', 'true')
+    document.body.appendChild(modal)
+    try {
+      fireEvent.keyDown(modal, { key: '4', code: 'Digit4', altKey: true })
+      expect(view.getByTestId('split-wall-tile-gamma').getAttribute('data-focused')).toBe('true')
+    } finally {
+      modal.remove()
+    }
+
+    // Mobile (viewportWidth = 390): degrades strictly to a single-slot switcher (never crushes 2x2)
+    act(() => { viewportWidth.value = 390 })
+    const wall = view.getByTestId('keeper-split-wall')
+    expect(wall.getAttribute('data-mobile-single-slot')).toBe('true')
+    expect(view.getByTestId('split-wall-grid').getAttribute('data-layout')).toBe('single')
+    expect(view.queryByTestId('workbench-preset-toolbar')).toBeNull()
+    expect(view.getByTestId('workbench-mobile-slot-switcher')).toBeTruthy()
+    // Exactly ONE slot rendered on mobile, capped at 1 live stream
+    expect(view.container.querySelectorAll('.kp-wall-tile')).toHaveLength(1)
+    expect(view.getByTestId('split-wall-tile-gamma')).toBeTruthy()
+    expect(view.queryByTestId('split-wall-tile-alpha')).toBeNull()
+    expect(Number(wall.getAttribute('data-stream-cap'))).toBe(1)
+    expect(Number(wall.getAttribute('data-live-streams'))).toBe(1)
+
+    // Switching mobile tab shows only the newly selected slot
+    fireEvent.click(view.getByTestId('workbench-mobile-slot-tab-delta'))
+    expect(view.container.querySelectorAll('.kp-wall-tile')).toHaveLength(1)
+    expect(view.getByTestId('split-wall-tile-delta')).toBeTruthy()
+    expect(view.queryByTestId('split-wall-tile-gamma')).toBeNull()
+  })
+
+  it('coalesces an Observer patchbay refresh across two live patchbay_monitor slots into a single GraphQL read even with a deferred response', async () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const emptySnapshot: PatchbaySnapshot = {
+      groups: [],
+      refusedGroups: [],
+      unresolvedKeepers: [],
+      patches: [],
+      refusedPatches: [],
+      shutGuestPaths: [],
+      templates: [],
+      refusedTemplates: [],
+      availableTools: [],
+      availableAddons: [],
+      outJacks: [],
+      goalThroughput: { linkedGoalIds: [] },
+      passageReadError: null,
+      passageUnreadQueues: [],
+      passageOldestAt: null,
+      passageUnreadableLines: null,
+    }
+
+    let releaseSseRead!: () => void
+    const sseReadGate = new Promise<void>((resolve) => { releaseSseRead = resolve })
+    let calls = 0
+    const loadPatchbay = vi.fn(async () => {
+      calls += 1
+      if (calls === 2) {
+        await sseReadGate
+      }
+      return ok(emptySnapshot)
+    })
+
+    resourceCache.invalidateKey(WORKBENCH_PATCHBAY_CACHE_KEY)
+    const alpha = makeRosterKeeper({ name: 'alpha', ownership: { kind: 'operator' } })
+    const beta = makeRosterKeeper({ name: 'beta', ownership: { kind: 'operator' } })
+
+    const view = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alpha', 'beta']}
+        rosterItems=${[alpha, beta]}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        layout="2-col"
+        paneKinds=${{ alpha: 'patchbay_monitor', beta: 'patchbay_monitor' }}
+        patchbayTransport=${{ loadSnapshot: loadPatchbay }}
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    try {
+      // Wait for both live patchbay_monitor slots to mount and finish their coalesced initial read
+      await waitFor(() => {
+        expect(within(view.getByTestId('split-wall-tile-alpha')).getByTestId('patchbay-monitor-empty')).toBeTruthy()
+        expect(within(view.getByTestId('split-wall-tile-beta')).getByTestId('patchbay-monitor-empty')).toBeTruthy()
+      })
+      expect(view.getByTestId('split-wall-tile-alpha').getAttribute('data-stream-mode')).toBe('live')
+      expect(view.getByTestId('split-wall-tile-beta').getAttribute('data-stream-mode')).toBe('live')
+      expect(loadPatchbay).toHaveBeenCalledTimes(1)
+
+      // Deliver a single Observer patchbay invalidation frame over an open SSE stream to both live slots
+      const ssePayload = new TextEncoder().encode(
+        'id: 10\nevent: workspace_dataset_changed\ndata: {"type":"workspace_dataset_changed","dataset":"patchbay"}\n\n',
+      )
+      void startObserverStream({
+        fetchImpl: async () => new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(ssePayload)
+            },
+          }),
+          { headers: observerHeaders },
+        ),
+        autoReconnect: false,
+      })
+
+      // Wait for the 350ms debounced SSE refresh to enter flight (call #2)
+      await waitFor(() => expect(loadPatchbay).toHaveBeenCalledTimes(2), { timeout: 1500 })
+      // Allow Slot 2's 350ms timer to run while call #2 is still deferred in flight
+      await new Promise((r) => setTimeout(r, 60))
+      expect(loadPatchbay).toHaveBeenCalledTimes(2)
+
+      // Resolve call #2 and verify NO queued duplicate sequential read (#3) fires afterwards
+      await act(async () => { releaseSseRead() })
+      await new Promise((r) => setTimeout(r, 60))
+      expect(loadPatchbay).toHaveBeenCalledTimes(2)
+    } finally {
+      stopObserverStream()
+    }
+  })
+
+  it('triggers catch-up refreshes on paused/shared -> live transition for code_diff & patchbay_monitor and keeps refresh/status controls mounted across pointerDown + focus + click', async () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const emptySnapshot: PatchbaySnapshot = {
+      groups: [],
+      refusedGroups: [],
+      unresolvedKeepers: [],
+      patches: [],
+      refusedPatches: [],
+      shutGuestPaths: [],
+      templates: [],
+      refusedTemplates: [],
+      availableTools: [],
+      availableAddons: [],
+      outJacks: [],
+      goalThroughput: { linkedGoalIds: [] },
+      passageReadError: null,
+      passageUnreadQueues: [],
+      passageOldestAt: null,
+      passageUnreadableLines: null,
+    }
+
+    let gammaCheckoutsFetches = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/api/v1/git/checkouts') && url.includes('keeper=gamma')) {
+        gammaCheckoutsFetches += 1
+        return Response.json({ folders: [{ path: '.', label: 'repo', changes_count: gammaCheckoutsFetches }] })
+      }
+      if (url.includes('/api/v1/git/changes')) {
+        return Response.json({ files: [] })
+      }
+      return Response.json({ ok: true })
+    }))
+
+    const loadPatchbay = vi.fn(async () => ok(emptySnapshot))
+    resourceCache.invalidateKey(WORKBENCH_PATCHBAY_CACHE_KEY)
+
+    const keepers = ['alpha', 'beta', 'gamma', 'delta'].map((name) =>
+      makeRosterKeeper({ name, ownership: { kind: 'operator' } }),
+    )
+
+    const view = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alpha', 'beta', 'gamma', 'delta']}
+        rosterItems=${keepers}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        layout="2x2"
+        paneKinds=${{ gamma: 'code_diff', delta: 'patchbay_monitor' }}
+        patchbayTransport=${{ loadSnapshot: loadPatchbay }}
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    const gammaTile = view.getByTestId('split-wall-tile-gamma')
+    const deltaTile = view.getByTestId('split-wall-tile-delta')
+
+    // Wait for secondary slots gamma (code_diff) & delta (patchbay_monitor) to finish initial shared_snapshot reads
+    await waitFor(() => {
+      expect(within(gammaTile).getByTestId('code-panel-manual-refresh')).toBeTruthy()
+      expect(within(deltaTile).getByTestId('patchbay-monitor-empty')).toBeTruthy()
+    })
+    expect(gammaTile.getAttribute('data-stream-mode')).toBe('shared_snapshot')
+    expect(deltaTile.getAttribute('data-stream-mode')).toBe('shared_snapshot')
+    const initialGammaFetches = gammaCheckoutsFetches
+    expect(initialGammaFetches).toBeGreaterThanOrEqual(1)
+    expect(loadPatchbay).toHaveBeenCalledTimes(1)
+
+    // P2-2: pointerDown + focus + click on paused code_diff refresh button MUST keep the exact button
+    // mounted/focused in the DOM (no unmount before click) and trigger refresh cleanly!
+    const refreshBtn = within(gammaTile).getByTestId('code-panel-manual-refresh') as HTMLButtonElement
+    fireEvent.pointerDown(refreshBtn)
+    refreshBtn.focus()
+    fireEvent.focus(refreshBtn)
+    expect(refreshBtn.isConnected).toBe(true)
+    expect(gammaTile.getAttribute('data-stream-mode')).toBe('live')
+    expect(document.activeElement).toBe(refreshBtn)
+    const afterPromotionGammaFetches = gammaCheckoutsFetches
+    // P2-1: promoting gamma shared_snapshot -> live immediately triggers a catch-up read
+    await waitFor(() => expect(gammaCheckoutsFetches).toBeGreaterThan(initialGammaFetches))
+    fireEvent.click(refreshBtn)
+    await waitFor(() => expect(gammaCheckoutsFetches).toBeGreaterThan(afterPromotionGammaFetches))
+    expect(within(gammaTile).getByTestId('code-panel-manual-refresh')).toBe(refreshBtn)
+
+    // P2-2 + P2-1: stream mode badge on delta stays the exact same <button> DOM node across
+    // pointerDown + focus + click (no button->span swap) and triggers catch-up read on patchbay_monitor!
+    const deltaBadge = within(deltaTile).getByTestId('workbench-slot-stream-mode') as HTMLButtonElement
+    expect(deltaBadge.tagName).toBe('BUTTON')
+    expect(deltaBadge.getAttribute('data-stream-mode')).toBe('shared_snapshot')
+    fireEvent.pointerDown(deltaBadge)
+    deltaBadge.focus()
+    fireEvent.focus(deltaBadge)
+    fireEvent.click(deltaBadge)
+    expect(deltaBadge.isConnected).toBe(true)
+    expect(within(deltaTile).getByTestId('workbench-slot-stream-mode')).toBe(deltaBadge)
+    expect(deltaBadge.getAttribute('data-stream-mode')).toBe('live')
+    expect(document.activeElement).toBe(deltaBadge)
+    await waitFor(() => expect(loadPatchbay).toHaveBeenCalledTimes(2))
   })
 })

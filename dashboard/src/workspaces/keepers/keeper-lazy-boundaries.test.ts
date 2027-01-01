@@ -240,7 +240,7 @@ describe('Phase 2 5A lazy-loading chunk error and retry boundaries', () => {
     chunkControl.failSplitWall = true
     const storageKey = splitWallStorageKey(authSession.peek(), 'operator')
     if (!storageKey) throw new Error('Expected splitWallStorageKey for signed-in admin')
-    sessionStorage.setItem(storageKey, JSON.stringify({ pinned: ['alpha', 'beta'], layout: '2-pane', active: true }))
+    sessionStorage.setItem(storageKey, JSON.stringify({ pinned: ['alpha', 'beta'], layout: '2-col', active: true }))
 
     const route = makeRoute({ path: '/keepers', query: { view: 'wall' } })
     const view = render(html`

@@ -56,6 +56,27 @@ export async function checkRecipient({ target, keeper }, { access, revision }, s
   if (saved.revision !== target.revision) throw new Error('저장본이 바뀌었습니다. 최신 악보에서 구간을 다시 선택하세요.')
 }
 
+// Saving may advance the revision. It must not move an assignment to a
+// different part, range or project. Recheck the roster on the saved revision.
+export async function requestVariation({ keeper, wish }, scope, signal) {
+  const selected = scope.target()
+  if (!selected) throw new Error('마디를 고른 뒤에 맡기세요.')
+  const stillSelected = current => current && current.project_id === selected.project_id
+    && current.part_id === selected.part_id && current.start_tick === selected.start_tick
+    && current.end_tick === selected.end_tick
+  if (scope.dirty()) await scope.save()
+  signal.throwIfAborted()
+  if (scope.dirty()) throw new Error('저장을 마치지 못해 맡기지 않았습니다. 곡을 확인하고 다시 맡기세요.')
+  const target = scope.target()
+  if (!stillSelected(target)) throw new Error('고른 구간이 바뀌었습니다. 다시 선택하세요.')
+  await checkRecipient({ target, keeper }, scope, signal)
+  const current = scope.target()
+  if (!stillSelected(current) || current.revision !== target.revision || scope.dirty()) {
+    throw new Error('확인하는 동안 악보나 선택이 바뀌었습니다. 다시 선택하세요.')
+  }
+  return scope.ask({ keeper, instruction: wish })
+}
+
 const ended = message => Object.assign(new Error(message), { settled: true })
 const mismatch = () => new Error('다른 Keeper 요청의 응답을 받았습니다.')
 const recognized = new Set(['Queued', 'Running', 'Succeeded'])

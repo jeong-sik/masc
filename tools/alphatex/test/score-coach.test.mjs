@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { bindArrangementPort } from '../studio-web/arrangement-port.mjs'
-import { noteTarget, questionBody, readKeeperChat } from '../studio-web/score-chat.mjs'
+import { noteTarget, questionBody, readKeeperChat, requestVariation } from '../studio-web/score-chat.mjs'
 import { questionDrafts, sectionConversation } from '../studio-web/score-conversation.mjs'
 
 const frames = JSON.parse(readFileSync(new URL('../../../apps/fixtures/keeper_chat/agui_frames.json', import.meta.url), 'utf8'))
@@ -95,6 +95,39 @@ function studio(t) {
   const options = { access, revision: async id => { assert.equal(id, song.id); return { revision: music.saved } } }
   return { music, arrangements, options }
 }
+
+test('a variation stays on the selected bars and checks the invited Keeper after saving', async t => {
+  const { music, options } = studio(t)
+  const asked = []
+  let current = target, dirty = true
+  const scope = {
+    ...options, target: () => current, dirty: () => dirty,
+    save: async () => {
+      dirty = false
+      music.saved = 'b'.repeat(64)
+      current = { ...current, revision: music.saved }
+    },
+    ask: request => asked.push(request),
+  }
+  const send = () => requestVariation({ keeper, wish: '요청' }, scope, new AbortController().signal)
+  await send()
+  assert.deepEqual(asked, [{ keeper, instruction: '요청' }])
+  dirty = true
+  const save = scope.save
+  scope.save = async () => { await save(); music.granted = false }
+  await assert.rejects(send(), /다시 선택/)
+  music.granted = true
+  dirty = true
+  scope.save = async () => { await save(); current = { ...current, part_id: 'other' } }
+  await assert.rejects(send(), /구간/)
+  current = { ...target, revision: music.saved }
+  scope.revision = async () => {
+    current = { ...current, end_tick: current.end_tick + 1 }
+    return { revision: music.saved }
+  }
+  await assert.rejects(send(), /선택/)
+  assert.equal(asked.length, 1)
+})
 
 test('send the exact music_read_notes input to a Keeper on page two after checking the active workspace', async t => {
   const { music, arrangements, options } = studio(t)

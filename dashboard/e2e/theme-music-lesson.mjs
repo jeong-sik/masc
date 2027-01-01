@@ -310,6 +310,33 @@ export async function checkLesson(page, app, directory) {
   await app.locator('[data-el=scalePractice] .is-sounding').waitFor({ state: 'detached' })
   // The menu that asks a Keeper is the last of its row and as wide as any.
   assert(await edit('varyMenu').isVisible())
+  const recipients = async names => {
+    await page.evaluate(names => { window.invitedStudioKeepers = names }, names)
+    await open(edit('varyMenu'))
+    await edit('keeper').locator('option').last().waitFor({ state: 'attached' })
+    await page.waitForFunction(count => {
+      const select = document.querySelector('[data-edit=keeper]')
+      return !select.disabled && select.options.length === count + 1
+    }, names.length)
+  }
+  const dismiss = () => edit('varyMenu').evaluate(details => new Promise(resolve => {
+    details.addEventListener('toggle', () => resolve(), { once: true })
+    details.open = false
+  }))
+  await recipients(['first', 'selected'])
+  assert.equal(await edit('keeper').inputValue(), '')
+  assert(await edit('varySend').isDisabled())
+  await edit('keeper').selectOption('selected')
+  assert(await edit('varySend').isEnabled())
+  await dismiss()
+  await recipients(['first', 'another', 'selected'])
+  assert.equal(await edit('keeper').inputValue(), 'selected')
+  await dismiss()
+  await recipients(['music-sensei'])
+  assert.equal(await edit('keeper').inputValue(), '')
+  assert(await edit('varySend').isDisabled())
+  await dismiss()
+  console.info('Music Studio variation kept an explicit Keeper across reordering and reset after removal')
   await checkChoice(app, { el, directory })
   for (const choose of [leaveFirst, takeEveryOut]) {
     await page.setViewportSize({ width: 1440, height: 844 })

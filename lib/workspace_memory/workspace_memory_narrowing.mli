@@ -69,6 +69,9 @@ type memory
 val empty : generation -> slots:slot list -> memory
 (** Nothing remembered. [slots] are the lane's slots in walk order. *)
 
+val holds : memory -> generation:generation -> slots:slot list -> bool
+(** Whether {!start} will preserve this generation and slot order. *)
+
 val restart : memory -> requests:int -> memory
 (** An ask to start over (model [Reset]): nothing remembered, in the
     generation of the same lane and slots with [requests]. A pass that

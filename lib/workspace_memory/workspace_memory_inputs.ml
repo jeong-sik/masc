@@ -208,6 +208,17 @@ let observe (event : Commits.event) (rewrite : Commits.rewrite option) read =
     Installed (update apply stores)
 ;;
 
+let search_image read (fact : Ledger.fact_ref) =
+  match read, fact with
+  | Collecting _, _ | Installed _, Source_bound _ -> None
+  | Installed stores, Ordinary { keeper_id; claim_sha256 } ->
+    match Stores.find_opt (keeper_id, Commits.Ordinary) stores with
+    | Some (Tracked { image; remaining; _ }) ->
+      let id = Keeper_memory_os_types.ordinary_memory_id_of_digest claim_sha256 in
+      if Ids.mem id remaining then Some image else None
+    | None | Some (Broken _) -> None
+;;
+
 type loss =
   | Subject_affected
   | Neighbor_affected

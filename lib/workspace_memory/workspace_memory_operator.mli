@@ -3,6 +3,10 @@
 
 type t
 
+val same_readers : t -> t -> bool
+(** Exact equality of the two inventories' operator access decisions,
+    including every hidden owner. Does not replace {!confirm}. *)
+
 val capture :
   Workspace_memory_ledger.reconciliation ->
   (t * Workspace_memory_ledger.reconciliation, string) result

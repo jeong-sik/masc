@@ -771,8 +771,25 @@ Source-bound commits always invalidate requests using that store.
 Each new pass reads the stores again. A withdrawal discards the whole
 answer. For a fresh group, the Curator checks each row's dependencies and
 keeps the order of the remaining groups and the identities in each group
-until the next observation. It carries over no statements, search plans or
-answers. A temporarily unreadable store cannot prove a departure.
+until the next observation. A temporarily unreadable store cannot prove
+a departure.
+
+When a classification loses an input, the Curator can retain the alternate
+terms and query depths of its immediately preceding successful search.
+Only the first search request of the next read can use them. The host
+rebuilds the complete question and compares its digest, ordered subject
+identities and each subject's writer-confirmed revision and snapshot digest.
+Every subject must still be present on its uninterrupted chain. The operator
+reader decisions, lane generation and slot order must agree. A changed
+group, file-bound subject, interrupted or offline writer, another write
+before the fresh read is installed, prompt reset or lane change discards
+the expansion. The host checks the new read before using the terms.
+
+Original-only fallback after a failed plan supplies no reusable expansion.
+The Curator rebuilds original terms and rankings from the new inventory.
+It asks for the classification again and checks publication against that
+request. No retrieved evidence or classification result crosses the retry.
+The expansion stays in the workspace owner and is never written to disk.
 
 If a subject left or its evidence changed, the next read first offers
 the unaffected subjects from that selection. Each fresh group still

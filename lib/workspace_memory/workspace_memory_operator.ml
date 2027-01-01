@@ -5,6 +5,8 @@ open Result.Syntax
 
 type t = bool Owners.t
 
+let same_readers = Owners.equal Bool.equal
+
 let allowed scope keeper = Owners.find_opt keeper scope = Some true
 let ledger scope raw = Ledger.for_reader ~reads_keeper:(allowed scope) raw
 

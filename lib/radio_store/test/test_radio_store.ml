@@ -961,11 +961,12 @@ let () =
           let answer = using state Radio_studio_cases.refuse_withdrawal in
           using state (Radio_studio_cases.withdraw answer));
         station "a wire copy must still be published and unchanged" Radio_release_cases.wire;
-        station "one private source and one receipt per spoken proposal" Radio_citation_cases.submit;
+        station "one private source and one receipt per spoken proposal" (Radio_citation_cases.submit ~inviting:false);
+        station "a presenter can cite a fact when inviting a guest" (Radio_citation_cases.submit ~inviting:true);
         station "a returned script can get a source for the same words" (Radio_citation_cases.amend ~previous:None);
         station "a correction leaves the earlier source with its version"
           (Radio_citation_cases.amend ~previous:(Some "Eight daily"));
-        station "a guest invitation cannot take a private source" Radio_citation_cases.invitation;
+        station "a citation added in review stays private when inviting a guest" Radio_citation_cases.invitation;
         station "a private copy expires from its original date" Radio_release_cases.private_copy ];
       "approved reading", [
         station "a cancelled answer interrupts recording before installation" Radio_approved_cases.interrupted;

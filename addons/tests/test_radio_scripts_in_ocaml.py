@@ -372,6 +372,7 @@ class ScriptsInOcaml(unittest.TestCase):
             self.assertEqual(rows(ours / "radio.sqlite3"), rows(theirs / "radio.sqlite3"), folder)
         # The comparison means something only while the work is done and finds something.
         self.assertGreater(done.get("private source stored", 0), 10)
+        self.assertGreater(done.get("private source with invitation", 0), 10)
         self.assertGreater(min(done.values()), 10, done)
 
 
@@ -386,6 +387,8 @@ def answers_of(request: Request, wanted: dict[str, object]) -> Iterator[str]:
         return
     if kind == "script" and "refused" not in wanted and "script_source" in request[6]:
         yield "private source stored"
+        if request[6].get("ask_guest"):
+            yield "private source with invitation"
     match said:
         case _ if "refused" in wanted:
             yield f"{kind}: refused"
@@ -507,9 +510,13 @@ class Work(panel.Work):
         rng = self.rng
         copy = self.presents(ask_guest=rng.choice(GUESTS), question=rng.choice((None, *panel.PROMPTS)),
                              thread_id=self.thread(channel))
-        if rng.random() < 0.3:
+        reference = rng.random()
+        if reference < 0.3:
             copy["panel_report"] = {"publisher": "연합뉴스", "published_on": "2027-01-15",
                                     "url": "https://example.com/a", "fact": "눈이 온다"}
+        elif reference < 0.6:
+            copy["script_source"] = {"publisher": "교통공사", "checked_on": "2027-01-15",
+                                     "url": "https://example.org/bus", "fact": "평일 막차는 여덟 시"}
         return copy
 
     def replies(self, ask: sqlite3.Row | dict) -> Copy:

@@ -320,9 +320,6 @@ let presenter_of fields =
   let* thread = may as_text "thread_id" fields in
   let* invites = invites_of fields in
   let* citation = citation_of fields in
-  let* () = match citation, invites with
-    | Some (Checked _), Some _ -> Error "A private presenter source cannot accompany a guest invitation"
-    | Some (Checked _), None | Some (Panel _), _ | None, _ -> Ok () in
   let* excerpt = may as_text "excerpt_id" fields in
   let* continues = may as_text "panel_reply_id" fields in
   let* repeats = may as_text "repeat_of_ask_id" fields in

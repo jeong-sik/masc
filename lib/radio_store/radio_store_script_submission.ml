@@ -167,7 +167,7 @@ let present writer (ctx : Clock.context) ~desk ~author ~delivery ~consent ~mark_
   else if not scripted && (has_note || Option.is_some reflection || Option.is_some about.excerpt) then
     invalid "Notes, excerpts and personal observations belong to scripted delivery"
   else
-    let* () = match Form.eligible ~scripted ~inviting:question ~needs_report about.citation with
+    let* () = match Form.eligible ~scripted ~needs_report about.citation with
       | Error why -> invalid why
       | Ok () -> Ok () in
     let* about = credit db desk about in

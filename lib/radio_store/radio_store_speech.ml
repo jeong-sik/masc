@@ -115,7 +115,7 @@ let reference (ctx : Clock.context) ~actor ~scripted (said : Request.spoken) =
       let* today = Command.failed (Date.at ctx.station.zone (Instant.second ctx.at)) in
       let+ citation = checked (Form.citation ~today source) in
       Some citation in
-  let+ () = checked (Form.eligible ~scripted:(scripted && Option.is_some actor) ~inviting ~needs_report citation) in
+  let+ () = checked (Form.eligible ~scripted:(scripted && Option.is_some actor) ~needs_report citation) in
   citation
 
 let introduction (ctx : Clock.context) checks ~actor ~speaker (r : request) selected (said : Request.spoken) =

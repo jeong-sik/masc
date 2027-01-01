@@ -402,7 +402,8 @@ class AirLiveActionsMixin:
             # Show both rules together. A question may need a source even
             # when a music editor also reviews this programme's songs.
             if (actor and approval is None and clean_guest and not track
-                    and (break_note is not None or missing_report or extra_report)):
+                    and (break_note is not None or missing_report or extra_report
+                         or (opener and script_source is not None))):
                 raise GuestQuestionFields(report_required=bool(opener))
             if missing_report:
                 raise ValueError("This programme opens a panel with a checked report. Check radio_newsroom leads. "
@@ -422,8 +423,10 @@ class AirLiveActionsMixin:
         if report is not None:
             report = checked_reference(report, datetime.fromtimestamp(ts, st.tz()).date(), "published_on")
         if script_source is not None:
-            if not actor or clean_guest or (delivery or st.script_delivery) != Delivery.SCRIPTED:
-                raise ValueError("Use script_source only on a scripted presenter line without a guest invitation")
+            if report is not None:
+                raise ValueError("Keep the panel_report on this opening and omit script_source")
+            if not actor or (delivery or st.script_delivery) != Delivery.SCRIPTED:
+                raise ValueError("Use script_source only on a scripted presenter line")
             script_source = checked_reference(script_source, datetime.fromtimestamp(ts, st.tz()).date(), "checked_on")
         req_row = None
         if request_id is not None:

@@ -91,7 +91,7 @@ let deliver config ~at ~sender ~receiver ~event_id ?(cable_id = "handoff")
     Patchbay_producer.envelope (Keeper_turn_closed { event_id; keeper_name = sender })
   in
   let line : Patchbay_passage.t =
-    { at; patch_id = "work"; cable_id; ends; envelope
+    { at; patch_id = "work"; patch_revision = None; cable_id; ends; envelope
     ; receiver = Keeper { name = receiver; wake = FC.Wake_now }
     ; outcome; origin_turn_ref = Some origin
     }

@@ -78,17 +78,18 @@ let test_a_pass_that_fires_announces_the_patchbay () =
   | frames ->
       Alcotest.failf "expected one announcement, heard %d" (List.length frames)
 
+let read_enabled_patch ~config_root id =
+  match List.find_opt (fun (doc : Patchbay_toml.patch_doc) -> String.equal id doc.id)
+          (Patchbay_routing.read_patches ~config_root ()).enabled with
+  | Some patch -> patch
+  | None -> Alcotest.failf "missing patch %s" id
+
 let test_coalesced_wake_keeps_each_planned_revision () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->
   let cable = carry_cable ~id:"shared" ~from:"domain:tasks.out.task_submitted"
       ~to_:"keeper:watcher.in.inbox" in
   List.iter (fun name -> write_carry_patch ~config_root ~name [ cable ]) [ "first"; "second" ];
-  let read id =
-    match List.find_opt (fun (doc : Patchbay_toml.patch_doc) -> String.equal id doc.id)
-            (Patchbay_routing.read_patches ~config_root ()).enabled with
-    | Some patch -> patch
-    | None -> Alcotest.failf "missing patch %s" id
-  in
+  let read = read_enabled_patch ~config_root in
   let plan event_id =
     Patchbay_routing.plan ~config ~subject_owner:Patchbay_routing.Owner_in_backlog
       (task_submitted_envelope ~event_id)
@@ -147,6 +148,7 @@ let test_a_delivery_is_a_line_of_the_passage_record () =
     ; carry_cable ~id:"c-nobody" ~from:"domain:tasks.out.task_submitted"
         ~to_:"keeper:nobody.in.inbox"
     ];
+  let revision = Patchbay_toml.revision (read_enabled_patch ~config_root "told") in
   let deliveries = ref [] in
   Otel_spans.with_test_event_emitter ~enabled:true ~emit_event:(fun ~name:_ ~attrs:_ -> ())
     ~emit_attrs:(fun ~attrs ->
@@ -175,7 +177,11 @@ let test_a_delivery_is_a_line_of_the_passage_record () =
         (fun (line : Patchbay_passage.t) -> String.equal line.cable_id cable_id)
         lines
     with
-    | [ line ] -> line
+    | [ line ] ->
+        Alcotest.(check (option string)) ("planned revision on " ^ cable_id)
+          (Some (Agent_core_sha256.to_hex revision))
+          (Option.map Agent_core_sha256.to_hex line.patch_revision);
+        line
     | found ->
         Alcotest.failf "expected one line for %s, got %d" cable_id
           (List.length found)

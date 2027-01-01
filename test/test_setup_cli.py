@@ -1016,9 +1016,8 @@ printf '%s\\n' '{"port":22565}'
         # holder_kind: what the lease holder behind the stand-in announces.
         # withdraw_at: 'ready' or 'load', the answer before which that
         # holder withdraws its announcement, as a server that shuts down does.
-        # while_waiting: 'withdraws' or 'leaves'. The stand-in is not ready,
-        # and at the first readiness read after the model check the holder
-        # withdraws its announcement, or ends.
+        # while_waiting: before any check of a model the announced owner
+        # either becomes ready, withdraws the announcement or leaves.
         # own_server: nothing holds the workspace and the port is free, so
         # setup starts the real server and waits for the kernel to name it.
         # reads_another_directory: the server that was already running reads
@@ -1120,12 +1119,14 @@ printf '%s\\n' '{"port":22565}'
                     # /health/ready and the compact /health: setup reads no
                     # identity from the port, the kernel names the server.
                     if self.path == '/health/ready':
-                        # The model check reads it once, and the server step after it.
+                        # The model check waits here, and the server step checks again.
                         checked = 'checked' in held
                         held['checked'] = True
                         if checked:
                             withdraw_before('ready')
-                        if while_waiting is not None:
+                        if while_waiting == 'starts' and checked:
+                            held['ready_after_wait'] = True
+                        elif while_waiting is not None:
                             if checked and 'waited' not in held:
                                 held['waited'] = True
                                 if while_waiting == 'withdraws':
@@ -1300,6 +1301,7 @@ printf '%s\\n' '{"port":22565}'
                         self.assertEqual(receipt['model'],'setup-fixture-owned-model')
                         self.assertEqual(receipt['observed_model'],'setup-fixture-owned-model')
                         self.assertEqual(receipt['checks'],{'response':True,'tool_called':True,'tool_roundtrip':True})
+                    before_setup = len(model_requests)
                     # The server setup starts gets no sandbox, the way the
                     # wizard runs setup on a workspace it opens again; every
                     # other case names Docker, whose stand-in answers.
@@ -1363,6 +1365,15 @@ printf '%s\\n' '{"port":22565}'
                 self.assertNotIn('--page patchbay', result.stdout)
                 self.assertIsNone(patchbay)
                 self.assertEqual(link_requests, [])
+            if holder_kind == 'none' or while_waiting in ('leaves', 'withdraws'):
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(len(model_requests), before_setup)
+                self.assertEqual(accepted_auth, [])
+                self.assertNotIn('choose another connection', result.stderr)
+            if while_waiting == 'starts':
+                self.assertTrue(held.get('ready_after_wait'))
+                self.assertEqual(len(model_requests), before_setup)
+                self.assertEqual([path for path, _, _ in accepted_auth].count('/api/v1/runtime/models/check'), 1)
             if holder_kind == 'none':
                 # The stand-in answers on the port, and the kernel names no
                 # server there: nothing is minted, sent or started.
@@ -1498,6 +1509,9 @@ printf '%s\\n' '{"port":22565}'
 
     def test_a_server_that_withdrew_as_it_loaded_the_settings_is_not_the_patchbay_s(self):
         self.scenario(withdraw_at='load')
+
+    def test_setup_waits_for_a_starting_server_then_checks_the_model_there(self):
+        self.scenario(while_waiting='starts')
 
     def test_a_server_that_leaves_while_setup_waits_for_it_ends_the_wait(self):
         self.scenario(while_waiting='leaves')

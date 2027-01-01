@@ -403,11 +403,13 @@ steps = [{ service = "own", model = "tiny" }]
                         ended = subprocess.run(
                             [str(MASC), 'models', 'check-default', '--base-path', str(self.base), '--port', selected],
                             env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
-                    self.assertEqual(ended.returncode, NOBODY_CAN_WORK if setup else 1, ended.stdout + ended.stderr)
+                    self.assertEqual(ended.returncode, 1, ended.stdout + ended.stderr)
+                    self.assertNotIn('choose another connection', ended.stderr)
                     self.assertFalse(started.exists(), ended.stdout + ended.stderr)
                     self.assertEqual(local.asked, [])
                     self.assertEqual(sent, [])
-                    self.assertIn('starting' if selected == port else f'--port {port}', ended.stderr)
+                    reason = 'masc restart' if setup else 'starting'
+                    self.assertIn(reason if selected == port else f'--port {port}', ended.stderr)
 
     def test_check_default_cannot_claim_an_unconfirmed_reply_or_ask_the_next_account(self):
         # Two configured calls. A refusal can move to the next. An unreadable

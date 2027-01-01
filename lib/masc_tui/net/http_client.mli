@@ -253,7 +253,7 @@ val get_response :
 (** {!get_raw} for a caller whose contract names one success status: the
     response keeps which status answered. *)
 
-val put_raw :
+val put_response :
   io:Io_domain.t ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
@@ -262,9 +262,9 @@ val put_raw :
   body:string ->
   endpoint ->
   path:string ->
-  (string, http_error) result
+  (Masc_http_client.response, http_error) result
 
-val delete_raw :
+val delete_response :
   io:Io_domain.t ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
@@ -273,7 +273,7 @@ val delete_raw :
   ?body:string ->
   endpoint ->
   path:string ->
-  (string, http_error) result
+  (Masc_http_client.response, http_error) result
 
 val validate_event_stream : status:int -> headers:(string * string) list -> (unit, string) result
 (** Validate successful response headers before exposing a stream to its consumer. *)

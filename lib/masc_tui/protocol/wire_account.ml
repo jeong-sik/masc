@@ -11,10 +11,6 @@ let setup_accounts_key_path = "/api/v1/setup/accounts/key"
 let setup_accounts_key_entry_path ~provider_account_id =
   "/api/v1/setup/accounts/key/" ^ percent_encode (String.trim provider_account_id)
 
-let require_object ~context = function
-  | `Assoc _ as obj -> Ok obj
-  | bad -> field_type_error context "an object" bad
-
 (* ---- Provider Accounts & Runtimes ---- *)
 
 type provider_key_state =
@@ -122,6 +118,23 @@ let provider_runtime_of_graphql (r : Provider_accounts_graphql_t.runtime) :
     unread = Option.map runtime_unread_reason_of_graphql r.unread;
   }
 
+module Account_ids = Set.Make (String)
+
+(* A row is the target of a verification, key change or removal. Never
+   silently normalize a target or choose between rows for the same ID. *)
+let provider_accounts rows =
+  let rec read seen acc = function
+    | [] -> Ok (List.rev acc)
+    | (row : Provider_accounts_graphql_t.account) :: rest ->
+        let* id = authz_id ~field:"providerAccountId" row.provider_account_id in
+        if Account_ids.mem id seen then Error "duplicate provider account"
+        else if String.equal row.integration_id ""
+                || not (String.equal (String.trim row.integration_id) row.integration_id)
+        then Error "invalid provider account integration"
+        else read (Account_ids.add id seen) (provider_account_of_graphql row :: acc) rest
+  in
+  read Account_ids.empty [] rows
+
 let decode_provider_accounts_snapshot json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Provider_accounts_graphql_t.query_root) =
@@ -135,10 +148,10 @@ let decode_provider_accounts_snapshot json =
     | Yojson.Json_error msg ->
         Error ("provider accounts GraphQL JSON error: " ^ msg)
   in
+  let* accounts = provider_accounts root.provider_accounts.accounts in
   Ok
     {
-      provider_accounts =
-        List.map provider_account_of_graphql root.provider_accounts.accounts;
+      provider_accounts = accounts;
       runtimes =
         List.map provider_runtime_of_graphql root.provider_accounts.runtimes;
     }
@@ -282,33 +295,33 @@ let encode_key_register ~integration_id ~key =
 let encode_key_replace ~key = `Assoc [ ("key", `String key) ]
 let encode_login_cancel () = `Assoc []
 
-let decode_key_register_response json =
-  let* obj = require_object ~context:setup_accounts_key_path json in
-  let* provider_account_id =
-    required_nonblank_string obj "provider_account_id"
-  in
-  let* kind = required_nonblank_string obj "kind" in
-  let* () =
-    if String.equal kind "key" then Ok ()
-    else
-      Error
-        (Printf.sprintf "unexpected key register kind %S (expected \"key\")"
-           kind)
-  in
-  Ok { provider_account_id; kind }
+let key_receipt ~status ~fields json =
+  if not (Int.equal status 200) then Error "unexpected key account status"
+  else
+    let* _ =
+      object_fields ~context:"key account" ~required:("provider_account_id" :: fields) json
+      |> Result.map_error (fun _ -> "unexpected key account receipt")
+    in
+    let* id = required_string_field json "provider_account_id" in
+    authz_id ~field:"provider_account_id" id
 
-let checked_key_entry ~provider_account_id ~fields json =
-  let* _ = object_fields ~context:"key account" ~required:("provider_account_id" :: fields) json in
-  let* id = required_nonblank_string json "provider_account_id" in
-  if String.equal (String.trim provider_account_id) id then Ok id
+let decode_key_register_response ~status json =
+  let* provider_account_id = key_receipt ~status ~fields:["kind"] json in
+  let* kind = required_string_field json "kind" in
+  if String.equal kind "key" then Ok { provider_account_id; kind }
+  else Error "unexpected key registration kind"
+
+let checked_key_entry ~provider_account_id ~status ~fields json =
+  let* id = key_receipt ~status ~fields json in
+  if String.equal provider_account_id id then Ok id
   else Error "key account reply belongs to another account"
 
-let decode_key_replace_response ~provider_account_id json =
+let decode_key_replace_response ~provider_account_id ~status json =
   let* provider_account_id =
-    checked_key_entry ~provider_account_id ~fields:["old_keys_removed"] json in
+    checked_key_entry ~provider_account_id ~status ~fields:["old_keys_removed"] json in
   let* old_keys_removed = required_bool_field json "old_keys_removed" in
   Ok { provider_account_id; old_keys_removed }
 
-let decode_key_remove_response ~provider_account_id json =
-  let* provider_account_id = checked_key_entry ~provider_account_id ~fields:[] json in
+let decode_key_remove_response ~provider_account_id ~status json =
+  let* provider_account_id = checked_key_entry ~provider_account_id ~status ~fields:[] json in
   Ok { provider_account_id }

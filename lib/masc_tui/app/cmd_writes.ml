@@ -183,11 +183,17 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       in
       say (Reply_model_listing { request; result })
   | Post_ma_setup_account_key { integration_id; _ } ->
-      let result = read Wire_account.decode_key_register_response in
+      let result =
+        read_status (fun status -> Wire_account.decode_key_register_response ~status)
+          ~refusal:(fun _ -> None)
+      in
       say (Reply_ma_setup_account_key_register { integration_id; result })
   | Post_setup_account_verify request ->
       let expected = Account_store.verification_target request in
-      let result = read (Wire_account.decode_account_verify_response ~expected) in
+      let result =
+        Executor_http.post_and_decode ~expected_status:200 ~wait t ~path ~body
+          ~decode:(Wire_account.decode_account_verify_response ~expected)
+      in
       say (Reply_setup_account_verify { request; result })
   | Post_setup_login_start { attempt; integration_id; _ } ->
       start_setup_login t ~epoch ~attempt ~integration_id ~path ~body ~say
@@ -612,12 +618,12 @@ let execute_post t ~epoch req =
 (* A form waits for these, so whatever stops one is told as its answer. *)
 let read_or_say_why t ~decode send =
   let read () =
-    let* raw =
+    let* (response : Masc_http_client.response) =
       send ~io:t.Executor_state.io ~clock:t.Executor_state.clock
         (Executor_state.current_endpoint t)
       |> Result.map_error Executor_http.msg_error_of_http
     in
-    Executor_http.decode_raw_json t ~decode raw
+    Executor_http.decode_raw_json t ~decode:(decode ~status:response.status) response.body
   in
   let stopped why = Error (Msg.Transport (Health.Other_io why)) in
   match read () with
@@ -632,7 +638,7 @@ let put t ~epoch (req : Cmd.put_request) =
   let say = publish_reply t ~epoch in
   let read decode =
     read_or_say_why t ~decode (fun ~io ~clock endpoint ->
-        Http_client.put_raw ~io ~clock ~timeout_sec:Cmd.standard_timeout_sec
+        Http_client.put_response ~io ~clock ~timeout_sec:Cmd.standard_timeout_sec
           ~content_type:"application/json" ~body endpoint ~path)
   in
   match req with
@@ -645,16 +651,16 @@ let delete t ~epoch (req : Cmd.delete_request) =
   let say = publish_reply t ~epoch in
   let read ~timeout_sec decode =
     read_or_say_why t ~decode (fun ~io ~clock endpoint ->
-        Http_client.delete_raw ~io ~clock ~timeout_sec endpoint ~path)
+        Http_client.delete_response ~io ~clock ~timeout_sec endpoint ~path)
   in
   match req with
   | Delete_skill_editor { reference; reference_json; modal_submission_id; _ } ->
       let body = Yojson.Safe.to_string (Cmd.delete_request_body req) in
       let request = Wire_skills.Delete_skill reference_json in
       let result =
-        read_or_say_why t ~decode:(Wire_skills.decode_skill_editor_outcome ~request)
+        read_or_say_why t ~decode:(fun ~status:_ -> Wire_skills.decode_skill_editor_outcome ~request)
           (fun ~io ~clock endpoint ->
-            Http_client.delete_raw ~io ~clock ~content_type:"application/json" ~body endpoint
+            Http_client.delete_response ~io ~clock ~content_type:"application/json" ~body endpoint
               ~path)
       in
       say (Reply_skill_editor_outcome { modal_submission_id; action = `Delete; reference; result })
@@ -667,7 +673,7 @@ let delete t ~epoch (req : Cmd.delete_request) =
   | Delete_auth_keeper_conversation { keeper_id; conversation_id } ->
       let result =
         read ~timeout_sec:Wire_personal_keepers.delete_timeout_sec
-          (Wire_personal_keepers.decode_deleted_conversation
+          (fun ~status:_ -> Wire_personal_keepers.decode_deleted_conversation
              ~expected_conversation_id:conversation_id)
       in
       say (Reply_auth_keeper_conversation_delete { keeper_id; conversation_id; result })

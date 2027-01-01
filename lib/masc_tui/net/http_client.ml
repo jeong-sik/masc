@@ -1155,16 +1155,16 @@ let post_response_until_answer ~io ~clock ?extra_headers ~content_type ~body ep
     ?extra_headers ~content_type ~method_:`POST ~body ep ~path
   |> response_of_sent ~accept_not_modified:false ep ~path
 
-let put_raw ~io ~clock ?timeout_sec ?extra_headers ~content_type ~body ep ~path =
-  send_raw ~io ~clock ?timeout_sec ?extra_headers ~content_type ~method_:`PUT
+let put_response ~io ~clock ?timeout_sec ?extra_headers ~content_type ~body ep ~path =
+  send_response ~io ~clock ?timeout_sec ?extra_headers ~content_type ~method_:`PUT
     ~body ep ~path
 
 let get_response ~io ~clock ?timeout_sec ep ~path =
   send_response ~io ~clock ?timeout_sec ~method_:`GET ep ~path
 
-let delete_raw ~io ~clock ?timeout_sec ?extra_headers ?content_type ?body ep
+let delete_response ~io ~clock ?timeout_sec ?extra_headers ?content_type ?body ep
     ~path =
-  send_raw ~io ~clock ?timeout_sec ?extra_headers ?content_type ~method_:`DELETE
+  send_response ~io ~clock ?timeout_sec ?extra_headers ?content_type ~method_:`DELETE
     ?body ep ~path
 
 let validate_event_stream ~status ~headers =

@@ -1507,6 +1507,46 @@ let test_provider_verification_lifetime () =
   let checked, _ = reply pending (success first) in
   check bool "current receipt kept" true (has_result checked);
   ignored checked (success first);
+  let observes_only (after : Model.t) commands =
+    check bool "reads accounts and runtimes, never repeats a write" true
+      (has_get_req (function Cmd.Get_auth_provider_accounts _ -> true | _ -> false) commands
+       && has_get_req (function Cmd.Get_runtime_resolved -> true | _ -> false) commands
+       && not (has_cmd (function
+           | Cmd.Http_put _ | Cmd.Http_post _ | Cmd.Http_delete _ -> true
+           | _ -> false) commands));
+    check bool "does not claim success" true
+      (match after.toast with Some {level = Model.Toast_error; _} -> true | _ -> false)
+  in
+  List.iter (fun err ->
+      let lost_rotation provider_account_id = Msg.Reply_ma_setup_account_key_replace
+          { provider_account_id; result = Error err } in
+      let lost_removal = Msg.Reply_ma_setup_account_key_remove
+          { provider_account_id = "mine"; result = Error err } in
+      List.iter (fun change ->
+          let after, commands = reply checked change in
+          observes_only after commands;
+          check bool "uncertain key cannot keep a verification" false (has_result after);
+          let waiting, _ = reply pending change in
+          ignored waiting (made first))
+        [lost_rotation "mine"; lost_removal];
+      let other, _ = reply checked (lost_rotation "another") in
+      check bool "other key is still verified" true (has_result other);
+      let added, commands = reply checked (Msg.Reply_ma_setup_account_key_register
+          { integration_id = "provider"; result = Error err }) in
+      observes_only added commands;
+      check bool "registration does not invalidate another key" true (has_result added);
+      let lost, commands = reply pending
+          (Msg.Reply_setup_account_verify {request = first; result = Error err}) in
+      observes_only lost commands;
+      check bool "no invented verification" false (has_result lost))
+    [Msg.Transport (Health.Other_io "reply lost"); Msg.Decode_error "missing receipt";
+     Msg.Http_error { status = 503; body = "cleanup interrupted"; api_error = None }];
+  let forbidden, commands = reply checked (Msg.Reply_ma_setup_account_key_remove
+      { provider_account_id = "mine"; result = Error denied }) in
+  check bool "on forbidden, retire the accounts instead of fetching them" true
+    (Option.is_some forbidden.account.own_provider_forbidden
+     && Account_store.accounts_list forbidden.account = []
+     && not (has_get_req (function Cmd.Get_auth_provider_accounts _ -> true | _ -> false) commands));
   let other, _ = reply checked (rotation "someone-else") in
   check bool "another account keeps this receipt" true (has_result other);
   let unchanged, _ = reply other (roster other [own]) in

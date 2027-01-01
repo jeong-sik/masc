@@ -133,11 +133,13 @@ document independent.
 Run `gh workflow run linux-x64-probe.yml --ref <branch> -f target=dashboard-looks`
 on a ref containing the probe. Each manual run builds that ref and launches
 one browser with local fixtures. Add `-f dashboard_journeys='design design-flow'`
-to walk only the screens that you changed. [The browser scenario](e2e/theme-gallery.mjs)
+to walk only the screens that you changed, or `-f dashboard_journeys=-routes`
+to leave one out. [The browser scenario](e2e/theme-gallery.mjs)
 lists the names, and the job shows the ones it was given. Without names it walks
 all of them and opens every page in every theme, which a change to a theme, the
 shared styles or the shell needs. Main walks all of them once a day in Chromium
-and WebKit, so a change to one screen needs only that screen. Chromium is the default. Add
+and WebKit, with the tour of every route in a job of its own, so a change to one
+screen needs only that screen. Chromium is the default. Add
 `-f dashboard_browser=firefox` or `-f dashboard_browser=webkit` on Ubuntu.
 Use `-f dashboard_browser=webkit-macos` for the same WebKit scenarios on
 a GitHub-hosted macOS runner. Chromium and WebKit run headless. Each WebKit job has
@@ -164,7 +166,8 @@ must agree with a fresh query, and the colour scheme must stay unchanged.
 The check covers both entering and leaving high contrast.
 
 Chromium uploads the desktop and phone captures under `dashboard-looks-<commit>`.
-The other runs append `-firefox`, `-webkit` or `-webkit-macos`. Each archive includes
+The other runs append `-firefox`, `-webkit` or `-webkit-macos`. A run that was given
+names adds them in brackets. Each archive includes
 the engine, platform and architecture in `browser.json` and the choices in `desktop-saved.json` and
 `phone-saved.json`. The picker has to restore the chosen option and the
 rendered colours after reloading without a theme in the URL.

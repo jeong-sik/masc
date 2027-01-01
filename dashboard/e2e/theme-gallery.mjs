@@ -483,7 +483,7 @@ try {
       recordFailure('wait-push', 'closed dashboard', error)
     }
   }
-  // Walked in this order. --journeys chooses some of them.
+  // Walked in this order. --journeys chooses some of them, and a name after a minus sign leaves that one out.
   const journeys = [
     'keeper-prompt',
     'keeper-services',
@@ -528,7 +528,9 @@ try {
   ]
   // The comparison shows the pictures that these take.
   const sources = { 'patchbay-comparison': ['approval-route', 'rack-names'] }
-  const names = values.journeys.split(/\s+/).filter(Boolean)
+  const given = values.journeys.split(/\s+/).filter(Boolean)
+  const names = given.filter(name => !name.startsWith('-'))
+  const leftOut = given.filter(name => name.startsWith('-')).map(name => name.slice(1))
   // Targeted operator check. The scheduled gallery still covers the empty
   // Sandboxes preflight in the route tour without provisioning any worker.
   if (names.includes('runtime-cache')) journeys.push('runtime-cache')
@@ -537,11 +539,11 @@ try {
   if (names.includes('webhook-conditions')) journeys.push('webhook-conditions')
   if (names.includes('goal-measurement')) journeys.push('goal-measurement')
   if (names.includes('readme')) journeys.push('readme')
-  assert.deepEqual(names.filter(name => !journeys.includes(name)), [],
+  assert.deepEqual([...names, ...leftOut].filter(name => !journeys.includes(name)), [],
     'Unknown journeys. Choose from ' + journeys.join(' '))
   const chosen = new Set(names.flatMap(name => [name, ...(sources[name] ?? [])]))
   const walked = journeys.filter(name =>
-    values.constitution ? name === 'constitution' : (chosen.size === 0 || chosen.has(name)),
+    values.constitution ? name === 'constitution' : (chosen.size === 0 || chosen.has(name)) && !leftOut.includes(name),
   )
   const runtime = {
     browser: engine.name(), channel, version: browser.version(), platform: process.platform, arch: process.arch,

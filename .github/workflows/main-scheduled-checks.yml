@@ -10,6 +10,8 @@ name: Main scheduled checks
 #   selected (#64271). A full run took 43 to 67 minutes.
 # - Every dashboard screen in every theme, once a day. A session that changes a
 #   screen walks that screen (`dashboard_journeys` of linux-x64-probe.yml).
+#   The tour of every route has a job of its own. On 2026-12-31 WebKit took 35
+#   minutes to reach it and about 33 for the tour, past the limit of 60.
 # - The Swift and ALSA probes of the music terminal, once a day. A pull request
 #   runs them when it changes the native programs.
 # - A Firecracker guest, booted once a day. A pull request boots one when it
@@ -65,10 +67,12 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium, webkit-macos]
+        journeys: ['-routes', routes]
     uses: ./.github/workflows/linux-x64-probe.yml
     with:
       target: dashboard-looks
       dashboard_browser: ${{ matrix.browser }}
+      dashboard_journeys: ${{ matrix.journeys }}
 
   music:
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '13 21 * * *'

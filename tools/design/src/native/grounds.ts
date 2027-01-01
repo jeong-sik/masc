@@ -2,7 +2,7 @@
 // Over all of it they are what it wears. One with a size of its own comes again
 // and again, or is there once, as a thing that stands behind the others.
 import type { Hex } from '../colour.ts'
-import type { Area, LayoutBox } from '../eyes/layout.ts'
+import { type Area, backgroundUrls, type LayoutBox } from '../eyes/layout.ts'
 import { tenth } from './areas.ts'
 import { BARE, type Corners, type End, FILLS, type Free, type Node, NOWHERE, type Paint, type Part, PLAINLY, type Size, type Stop } from './screen.ts'
 import { colourOf, edgeWidths, isHex, isPx, listed, type Miss, partIn, px } from './styles.ts'
@@ -115,10 +115,14 @@ function placeOf(value: string): readonly [Part, Part] {
   return [all[0] ?? START, all[1] ?? MIDDLE]
 }
 /** One side of a picture follows from the other, and both are those of its file where nothing is said of them. */
-function sizesOf(value: string, room: Room, file: Room | undefined): readonly [Part, Part] {
+function sizesOf(value: string, room: Room, file: Room | null | undefined): readonly [Part, Part] | undefined {
   const [first, second] = listed(value, ' '), wide = lengthOf(first), high = lengthOf(second), fixed = (and: number): Part => ({ is: 'part', of: 0, and })
-  if (!file) return [wide ?? ALL, high ?? ALL]
-  const ratio = file.w && file.h ? file.w / file.h : 1
+  if (wide && high) return [wide, high]
+  // A gradient takes the available room. A picture with an automatic
+  // dimension needs a real intrinsic size, even when only one side is auto.
+  if (file === undefined) return [wide ?? ALL, high ?? ALL]
+  if (!file || !file.w || !file.h) return undefined
+  const ratio = file.w / file.h
   return [wide ?? fixed(high ? inPx(high, room.h) * ratio : file.w), high ?? fixed(wide ? inPx(wide, room.w) / ratio : file.h)]
 }
 const NEAR: readonly (readonly [share: number, end: End])[] = [[0, 'start'], [0.5, 'center'], [1, 'end']]
@@ -137,18 +141,25 @@ const shown = (paint: Paint): Pick<Node, 'look' | 'means'> & ({ readonly is: 'pi
 
 interface Laid { readonly paint: Paint; /** Once, at a place of its own. */ readonly piece?: Node; readonly isOver?: boolean }
 export function groundOf({ style, files = [] }: Pick<LayoutBox, 'style' | 'files'>, at: Room, corners: Corners, pictureAt: PictureAt, miss: Miss): Ground {
-  const colour = colourOf(style['background-color']), edges = edgeWidths(style), room: Room = { w: at.w - edges.left - edges.right, h: at.h - edges.top - edges.bottom }, own = files.values()
+  const colour = colourOf(style['background-color']), edges = edgeWidths(style), room: Room = { w: at.w - edges.left - edges.right, h: at.h - edges.top - edges.bottom }
+  const images = style['background-image'] ?? 'none'
+  const byAddress = files.length ? new Map(backgroundUrls(images).map((url, index) => [url, files[index]] as const)) : undefined
   const said = (property: string, usual: string, i: number): string => { const all = listed(style[property] ?? usual); return all[i % all.length] ?? usual }
-  const laid = listed(style['background-image'] ?? 'none').flatMap((image, i): readonly Laid[] => {
+  const laid = listed(images).flatMap((image, i): readonly Laid[] => {
     if (image === 'none') return []
-    const address = /^url\("([^]*)"\)$/.exec(image)?.[1]?.replace(/\\(.)/g, '$1'), file = address === undefined ? undefined : own.next().value ?? { w: 0, h: 0 }, picture = address === undefined ? undefined : pictureAt(address)
+    const address = /^url\("([^]*)"\)$/.exec(image)?.[1]?.replace(/\\(.)/g, '$1')
+    const file = address === undefined ? undefined : byAddress?.get(address)
+    if (file === null) { miss(`background image ${i + 1}`, 'The browser could not decode it.'); return [] }
+    const picture = address === undefined ? undefined : pictureAt(address)
     if (address !== undefined && picture === undefined) { miss('a picture in its ground', 'The design has no picture of that name.'); return [] }
     const size = said('background-size', 'auto', i), [left, top] = placeOf(said('background-position', '0% 0%', i)), again = said('background-repeat', 'repeat', i), [x = '', y = x] = again.split(' ')
     if (picture !== undefined && (size === 'cover' || size === 'contain')) {
       if (left.of !== 0.5 || top.of !== 0.5) miss('where a picture behind it stands', 'Its middle is seen.', 'approximated')
       return [{ paint: { is: 'picture', picture, fit: size } }]
     }
-    const [wide, high] = sizesOf(size, room, file), w = inPx(wide, room.w), h = inPx(high, room.h), isAsWide = Math.abs(w - room.w) < 0.5, isAsHigh = Math.abs(h - room.h) < 0.5
+    const sides = sizesOf(size, room, address === undefined ? undefined : file ?? null)
+    if (!sides) { miss(`background image ${i + 1}`, 'Its automatic size needs the dimensions of the original picture.'); return [] }
+    const [wide, high] = sides, w = inPx(wide, room.w), h = inPx(high, room.h), isAsWide = Math.abs(w - room.w) < 0.5, isAsHigh = Math.abs(h - room.h) < 0.5
     const paint: Paint | undefined = picture === undefined ? gradientOf(image, { w, h }) : { is: 'picture', picture, fit: 'fill' }, isOwn = picture !== undefined && size === 'auto'
     if (!paint) { miss('a gradient', `Nothing here can say "${image.slice(0, 60)}".`); return [] }
     if (isAsWide && isAsHigh) return [{ paint }]

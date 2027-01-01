@@ -1735,10 +1735,205 @@ let test_secrets () =
         (Env_config_discord.credential_source () = source_before)))
 ;;
 
+module Workflow = Server_workflow_settings
+module Workflow_file = Server_workflow_toml
+module Payload = Masc.Schedule_payload_projection
+
+let workflow_preview config file =
+  Workflow.preview ~config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn file
+  |> ok "workflow preview"
+;;
+
+let workflow_apply config file plan =
+  let chosen =
+    List.map (fun (row : Plan.row) ->
+      { Apply.item = row.item; name = Bundle.Document_name.to_string row.name; seen = row.seen }) plan
+  in
+  Workflow.apply ~config ~agent:"operator" ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn file chosen
+;;
+
+let workflow_file text = Workflow_file.parse text |> ok "read workflow"
+let find_row rows item = List.find (fun (row : Plan.row) -> row.item = item) rows
+
+let test_workflow_documents () =
+  with_place (fun place ->
+    Masc_test_deps.with_workspace place.base (fun () ->
+      let config = Masc.Workspace.default_config place.base in
+      let author = keeper ^ "# A literal ''' and a backslash \\ stay here.\n" in
+      put place.config_root "keepers/alpha.toml" author;
+      put place.config_root "groups/lab.toml" group;
+      put place.config_root "patches/line.toml" (patch ());
+      put place.config_root "lane-subscriptions.toml" {|
+[[subscriptions]]
+keeper_name = "alpha"
+installation_id = "clock"
+run_id = "world"
+output_id = "ticks"
+wake = false
+|};
+      let exported = Workflow.export ~config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+          [ Item.Keepers; Item.Groups; Item.Patches; Item.Lane_subscriptions ] |> ok "export workflow" in
+      let file = workflow_file exported.toml in
+      let rows = workflow_preview config file in
+      List.iter (fun item ->
+        let row = find_row rows item in
+        Alcotest.(check string) "same stored document" "same" (standing_word row))
+        [ Item.Keepers; Item.Groups; Item.Patches; Item.Lane_subscriptions ];
+      let draft = workflow_file {|version = 1
+[[subscriptions]]
+keeper_name = "alpha"
+installation_id = "clock"
+run_id = "world"
+output_id = "ticks"
+wake = true
+|} in
+      let plan = workflow_preview config draft in
+      let changed = workflow_apply config draft plan in
+      Alcotest.(check (list string)) "only the named subscription changed"
+        [ "written" ] (List.map outcome_word changed);
+      let subscriptions = Masc.Lane_addon_subscription.configured ~config |> ok "subscriptions" in
+      (match subscriptions with
+       | [sub] -> Alcotest.(check bool) "new output can wake the subscriber" true sub.wake
+       | _ -> Alcotest.fail "the old subscription was duplicated or lost");
+      Alcotest.(check string) "untouched Keeper" author (read place.config_root "keepers/alpha.toml")))
+;;
+
+let schedule_file ?(keeper = "alpha") ?(id = "daily") ?(delivery = "patchbay") () =
+  Printf.sprintf "version = 1\n[[schedules]]\nid = %S\nkeeper = %S\ndelivery = %S\n" id keeper delivery
+;;
+
+let daily_cable ?(target = "alpha") wake =
+  Printf.sprintf {|
+[patches]
+clock = '''
+[patch]
+name = "Morning"
+enabled = true
+[[cables]]
+id = "start"
+from = "schedule:daily.out.tick"
+to = "keeper:%s.in.inbox"
+wake = "%s"
+when = "any"
+'''
+|} target wake
+;;
+
+let test_workflow_rejects_ambiguous_files () =
+  List.iter (fun text ->
+    match Workflow_file.parse text with
+    | Error _ -> ()
+    | Ok _ -> Alcotest.fail "invalid workflow admitted")
+    [ schedule_file ~delivery:"unknown" ()
+    ; schedule_file () ^ "urgnecy = 3\n"
+    ; schedule_file () ^ "\n[[schedules]]\nid = 'daily'\nkeeper = 'beta'\ndelivery = 'queue'\n"
+    ; "version = 1\n[patches]\n'../outside' = 'payload'\n"
+    ; "version = 1\n[[subscriptions]]\nkeeper_name = 'alpha'\nwake = 'true'\n"
+    ; "version = 2\n[groups]\nfoo='x'\n"
+    ; "version = 1\n[[unknown]]\nvalue = 1\n"
+    ]
+;;
+
+let with_workflow_wake f =
+  with_place (fun place ->
+    Masc_test_deps.with_workspace place.base (fun () ->
+      let config = Masc.Workspace.default_config place.base in
+      let registered = Workspace_hooks.schedule_wake_target_registered_fn in
+      let previous = Atomic.exchange registered (fun _ name -> Ok (String.equal name "alpha")) in
+      Fun.protect ~finally:(fun () -> Atomic.set registered previous) (fun () ->
+        put place.config_root "keepers/alpha.toml" keeper;
+        let channel =
+          Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some "team-1")
+            ~channel_id:"channel-1" ~thread_ts:None ~user_id:"user-1" |> ok "reply address"
+        in
+        let payload = `Assoc [ "kind", `String "masc.keeper_wake"; "body",
+          `Assoc [ "keeper_name", `String "alpha"; "title", `String "Morning"
+                 ; "message", `String "Read the first record."; "urgency", `String "normal" ] ] in
+        let payload = Payload.set_keeper_wake_result_delivery ~payload ~channel:(Some channel)
+                      |> ok "route the reply" in
+        let now = Unix.gettimeofday () in
+        let request = Schedule_service.create config ~now ~runner_tick_sec:1. ~schedule_id:"daily"
+            ~requested_by:operator ~scheduled_by:operator ~due_at:(now +. 3_600.) ~payload
+            ~source:Schedule_domain.Operator_request
+            ~recurrence:(Schedule_domain.Interval { interval_sec = 3_600 }) ()
+          |> Result.map_error Schedule_service.service_error_to_string |> ok "create daily" in
+        let read_current () =
+          match Schedule_store.read_state_result config with
+          | Error err -> Alcotest.fail (Schedule_store.read_error_to_string err)
+          | Ok state ->
+            (match Schedule_store.find_schedule state ~schedule_id:"daily" with
+             | None -> Alcotest.fail "no daily schedule"
+             | Some d -> d)
+        in
+        f place config request read_current)))
+;;
+
+let test_workflow_change_delivery () =
+  with_workflow_wake (fun place config before read_current ->
+    schedule_wake place ~id:"once" ~recurrence:Schedule_domain.One_shot;
+    let rows text = workflow_preview config (workflow_file text) in
+    let original = Workflow.export ~config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+        [ Item.Schedules ] |> ok "export schedule routing" in
+    let exported = workflow_file original.toml in
+    (match exported.schedules with
+     | [{ id = "daily"; keeper = "alpha"; delivery = Workflow_file.Queue }] -> ()
+     | _ -> Alcotest.fail "recurring queue wake not exported or one-shot exposed");
+    List.iter (fun text ->
+      match (find_row (rows text) Item.Schedules).standing with
+      | Plan.Refused _ -> ()
+      | Plan.Same | Plan.Change _ | Plan.Add -> Alcotest.fail "unsafe change offered")
+      [ schedule_file ()
+      ; schedule_file () ^ daily_cable "carry"
+      ; schedule_file ~id:"once" ()
+      ; schedule_file ~keeper:"beta" () ^ daily_cable ~target:"beta" "now"
+      ; schedule_file () ^ daily_cable ~target:"beta" "now" ];
+    let file = workflow_file (schedule_file () ^ daily_cable "now") in
+    let plan = workflow_preview config file in
+    let route = find_row plan Item.Schedules in
+    (match route.standing with
+     | Plan.Change _ -> ()
+     | Plan.Refused why -> Alcotest.fail why
+     | Plan.Same | Plan.Add -> Alcotest.fail "no proposed delivery change");
+    let skipped = workflow_apply config file [route] in
+    (match skipped with
+     | [{outcome = Apply.Refused _; _}] -> ()
+     | _ -> Alcotest.fail "an unselected patch was treated as stored");
+    Alcotest.(check string) "preview and rejected handoff left the queue intact"
+      before.schedule_instance_id (read_current ()).schedule_instance_id;
+    let saved = workflow_apply config file plan in
+    Alcotest.(check (list string)) "saved patch and then changed delivery"
+      ["written"; "written"] (List.map outcome_word saved);
+    let after = read_current () in
+    Alcotest.(check bool) "one new registration, same timing and actors" true
+      (before.schedule_instance_id <> after.schedule_instance_id
+       && before.due_at = after.due_at && before.recurrence = after.recurrence
+       && before.requested_by = after.requested_by && before.scheduled_by = after.scheduled_by);
+    let value request = Schedule_domain.payload_to_yojson request.Schedule_domain.payload in
+    let field r k = value r |> Yojson.Safe.Util.member "body" |> Yojson.Safe.Util.member k in
+    List.iter (fun k -> Alcotest.(check bool) ("preserved " ^ k) true (field before k = field after k))
+      ["title";"message";"result_delivery";"keeper_name"];
+    Alcotest.(check bool) "the schedule dispatches through its cable" true
+      (Payload.route_of_payload (value after) = Ok Payload.Patchbay_route && field after "urgency" = `Null);
+    let unchanged = workflow_apply config file (workflow_preview config file) in
+    Alcotest.(check (list string)) "applying twice does not reschedule" ["unchanged";"unchanged"]
+      (List.map outcome_word unchanged);
+    let restore = workflow_preview config exported in
+    Alcotest.(check (list string)) "restore queue" ["written"]
+      (List.map outcome_word (workflow_apply config exported restore));
+    Alcotest.(check bool) "back to queue" true (Payload.route_of_payload (value (read_current ())) = Ok Payload.Queue_route);
+    Alcotest.(check (list string)) "even an A to B to A invalidates the old comparison" ["conflict"]
+      (List.map outcome_word (workflow_apply config file [route])))
+;;
+
 let () =
   Alcotest.run
     "Server_settings_transfer"
-    [ ( "export"
+    [ ( "workflow TOML"
+      , [ Alcotest.test_case "documents and a subscription" `Quick test_workflow_documents
+        ; Alcotest.test_case "reject ambiguous inputs" `Quick test_workflow_rejects_ambiguous_files
+        ; Alcotest.test_case "reroute and restore a recurring Keeper wake" `Quick test_workflow_change_delivery
+        ] )
+    ; ( "export"
       , [ Alcotest.test_case "files keep their text" `Quick test_files_keep_their_text
         ; Alcotest.test_case
             "prompt overrides are one document each"

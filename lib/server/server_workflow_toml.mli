@@ -1,0 +1,32 @@
+(** One editable operator workflow. The file is an input to preview and
+    apply, never a second store or a file watched by the scheduler. *)
+
+type delivery = Queue | Patchbay
+
+type schedule =
+  { id : string
+  ; keeper : string
+  ; delivery : delivery
+  }
+
+type t =
+  { documents : Settings_bundle.t
+  ; schedules : schedule list
+  }
+(** [documents] contains named TOML documents and subscriptions. [schedules]
+    names existing recurring wakes to route without copying messages, reply
+    addresses, actors, or the schedule ledger into the file. *)
+
+val parse : string -> (t, string) result
+(** Rejects unknown fields, repeated documents or schedules, and an empty
+    file. The stores validate the actual documents on preview and again
+    on apply. *)
+
+val document_items : Settings_item.t list
+(** The settings documents the workflow may carry, excluding schedules. *)
+
+val render : t -> (string, string) result
+(** Writes full TOML documents as single values so their comments, quoting
+    and any keys named like workflow fields survive an edit. *)
+
+val delivery_name : delivery -> string

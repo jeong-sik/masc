@@ -12,6 +12,11 @@
       "selected": [{"item", "name", "seen"}]}]: writes those documents, [seen]
       being the preview's, and answers what became of each.
 
+    - POST [/api/v1/settings/workflow/export] with [{"items": [...]}]: editable
+      operator workflow TOML without schedule messages or return channels.
+    - POST [/api/v1/settings/workflow/preview] with [{"toml": "..."}] and
+      [/api/v1/settings/workflow/apply] with the same TOML and [selected].
+
     Each needs an Admin token. A response can hold confidential settings and is
-    not cached. Only the last changes a setting. *)
+    not cached. Only apply operations change settings. *)
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

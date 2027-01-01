@@ -15,6 +15,10 @@ type outcome =
       (** It may be written. The save could not tell, or the file does not
           show it. *)
 
+val schedule_failure : Schedule_service.service_error -> outcome
+(** Translate the schedule store's comparison and durability results for
+    both new imports and edits to an existing wake. *)
+
 val record
   :  config:Workspace.config
   -> agent:string

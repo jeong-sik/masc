@@ -519,6 +519,41 @@ let dispatch_view_detailed request =
   | None -> Error (Dispatch_unsupported_kind view.raw_kind)
 ;;
 
+let reroute_recurring_wake request ~destination =
+  let* () =
+    match request.Schedule_domain.recurrence with
+    | One_shot -> Error "a one-shot schedule is not a recurring wake"
+    | Interval _ | Daily _ | Cron _ -> Ok ()
+  in
+  let* kind, view =
+    dispatch_view_detailed request |> Result.map_error dispatch_rejection_message
+  in
+  match kind with
+  | Lane_act -> Error "a Lane action is not a Keeper wake"
+  | Keeper_wake ->
+    let* current = route_of_body view.body in
+    (match current with
+     | Receipt_route _ -> Error "a receipt belongs to its waiting call"
+     | Queue_route | Patchbay_route ->
+       let other = remove_all_assoc "delivery" view.body in
+       let delivery, other =
+         match destination with
+         | `Queue -> "queue", other
+         | `Patchbay -> "patchbay", remove_all_assoc "urgency" other
+       in
+       let payload =
+         `Assoc
+           [ "kind", `String view.raw_kind
+           ; "body", `Assoc (("delivery", `String delivery) :: other)
+           ]
+       in
+       let+ () =
+         validate_request_payload_for_creation_detailed ~payload
+         |> Result.map_error creation_rejection_message
+       in
+       payload)
+;;
+
 let log_projection_error (request : Schedule_domain.schedule_request) ~surface message =
   Log.Misc.warn
     "schedule_payload_projection.%s failed schedule_id=%s: %s"

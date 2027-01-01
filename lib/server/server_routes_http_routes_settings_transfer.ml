@@ -206,26 +206,27 @@ let chosen_of_yojson json : (Apply.chosen, string) result =
   | _ -> Error "name is a text, and seen is a text or null"
 ;;
 
+let selections = function
+  | `List (_ :: _ as rows) ->
+    List.fold_right
+      (fun row rest ->
+        let* rest = rest in
+        let* chosen = chosen_of_yojson row in
+        let same (other : Apply.chosen) =
+          other.item = chosen.item && String.equal other.name chosen.name
+        in
+        if List.exists same rest
+        then Error ("chosen twice: " ^ chosen.name)
+        else Ok (chosen :: rest))
+      rows
+      (Ok [])
+  | _ -> Error "selected must be a list of at least one document"
+;;
+
 let requested_apply body =
   let* field = requested_object [ "bundle"; "selected" ] body in
   let* bundle = bundle_of_yojson (field "bundle") in
-  let* chosen =
-    match field "selected" with
-    | `List (_ :: _ as rows) ->
-      List.fold_right
-        (fun row rest ->
-          let* rest = rest in
-          let* chosen = chosen_of_yojson row in
-          let same (other : Apply.chosen) =
-            other.item = chosen.item && String.equal other.name chosen.name
-          in
-          if List.exists same rest
-          then Error ("chosen twice: " ^ chosen.name)
-          else Ok (chosen :: rest))
-        rows
-        (Ok [])
-    | _ -> Error "selected must be a list of at least one document"
-  in
+  let* chosen = selections (field "selected") in
   Ok (bundle, chosen)
 ;;
 
@@ -408,6 +409,50 @@ let secret_routes router =
   |> route "/api/v1/settings/transfer/secrets/apply" (fun ~config ~agent body -> apply_secrets ~config ~agent body |> bad)
 ;;
 
+let workflow_file = function
+  | `String text -> Server_workflow_toml.parse text
+  | _ -> Error "toml must be a string"
+;;
+
+let workflow_routes router =
+  let module Workflow = Server_workflow_settings in
+  let route path handle router =
+    Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) path
+      (fun state agent _request reqd ->
+        let config = Mcp_server.workspace_config state in
+        let keeper_caller = Server_auth_context.keeper_caller () in
+        Http.Request.read_body_async reqd (handle reqd ~config ~agent ~keeper_caller))
+      router
+  in
+  let bad result = Result.map_error (fun reason -> `Bad_request, reason) result in
+  let exported (file : Workflow.exported) =
+    `Assoc [ "ok", `Bool true; "toml", `String file.toml; "omitted", `Int file.omitted
+           ; "lock_warnings", `List (List.map (fun w -> `String w) file.lock_warnings) ]
+  in
+  router
+  |> route "/api/v1/settings/workflow/export" (fun reqd ~config ~agent:_ ~keeper_caller body ->
+    respond reqd (fun () ->
+      let* items = requested_items body |> bad in
+      let+ file = Workflow.export ~config ~keeper_caller items |> bad in
+      exported, file))
+  |> route "/api/v1/settings/workflow/preview" (fun reqd ~config ~agent:_ ~keeper_caller body ->
+    respond reqd (fun () ->
+      let* field = requested_object [ "toml" ] body |> bad in
+      let* file = workflow_file (field "toml") |> bad in
+      let+ rows = Workflow.preview ~config ~keeper_caller file |> bad in
+      plan_to_yojson, rows))
+  |> route "/api/v1/settings/workflow/apply" (fun reqd ~config ~agent ~keeper_caller body ->
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      let* field = requested_object [ "toml"; "selected" ] body in
+      let* file = workflow_file (field "toml") in
+      let+ selected = selections (field "selected") in
+      file, selected)
+    |> bad
+    |> Result.map (fun (file, selected) ->
+      applied_to_yojson, Workflow.apply ~config ~agent ~keeper_caller file selected)
+    |> answer reqd)
+;;
+
 let add_routes router =
   router
   |> Server_route.get
@@ -467,5 +512,6 @@ let add_routes router =
                  chosen ))
            |> Result.map_error (fun message -> `Bad_request, message)
            |> answer reqd))
+  |> workflow_routes
   |> secret_routes
 ;;

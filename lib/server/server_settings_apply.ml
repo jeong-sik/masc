@@ -409,6 +409,35 @@ let operator_here ~agent (actor : Schedule_domain.actor) =
   | Schedule_domain.Automated_actor | Schedule_domain.System -> actor
 ;;
 
+let schedule_failure = function
+  | Schedule_service.Store_error (Schedule_store.Schedule_already_exists | Schedule_store.Stale_instance _) ->
+    Conflict
+  | Schedule_service.Store_error (Schedule_store.Persistence_failed _) as error ->
+    Unconfirmed (Schedule_service.service_error_to_string error)
+  | ( Schedule_service.Invalid_request _
+     | Schedule_service.Creation_rejected _
+     | Schedule_service.Due_already_past _
+     | Schedule_service.Store_error
+         ( Schedule_store.Schedule_not_found
+         | Schedule_store.Not_schedule_owner _
+         | Schedule_store.Invalid_initial_status _
+         | Schedule_store.Invalid_timing _
+         | Schedule_store.Transition_refused _
+         | Schedule_store.Occurrence_may_have_begun _
+         | Schedule_store.Changed_due_already_past _
+         | Schedule_store.Interval_below_runner_tick _
+         | Schedule_store.Expiry_before_reachable_due _
+         | Schedule_store.Running_wake_absent _
+         | Schedule_store.Running_wake_settled _
+         | Schedule_store.Schedule_not_due_candidate
+         | Schedule_store.Running_attempt_superseded _
+         | Schedule_store.Running_attempt_unavailable _
+         | Schedule_store.Queued_wake_withdrawal_failed _
+         | Schedule_store.Primary_ledger_unavailable _
+         | Schedule_store.Corrupt_ledger _ ) ) as error ->
+    Refused (Schedule_service.service_error_to_string error)
+;;
+
 let write_schedule { config; agent; _ } { name = id; text; here = _ } =
   let store () =
     let* request = Settings_arrival.schedule_of_text ~id text |> refuse in
@@ -436,34 +465,7 @@ let write_schedule { config; agent; _ } { name = id; text; here = _ } =
         ()
     with
     | Ok (_ : Schedule_domain.schedule_request) -> Ok Written
-    | Error (Schedule_service.Store_error Schedule_store.Schedule_already_exists) ->
-      Error Conflict
-    | Error (Schedule_service.Store_error (Schedule_store.Persistence_failed _) as error) ->
-      Error (Unconfirmed (Schedule_service.service_error_to_string error))
-    | Error
-        (( Schedule_service.Invalid_request _
-         | Schedule_service.Creation_rejected _
-         | Schedule_service.Due_already_past _
-         | Schedule_service.Store_error
-             ( Schedule_store.Schedule_not_found
-             | Schedule_store.Not_schedule_owner _
-             | Schedule_store.Invalid_initial_status _
-             | Schedule_store.Invalid_timing _
-             | Schedule_store.Transition_refused _
-             | Schedule_store.Occurrence_may_have_begun _
-             | Schedule_store.Changed_due_already_past _
-             | Schedule_store.Interval_below_runner_tick _
-             | Schedule_store.Expiry_before_reachable_due _
-             | Schedule_store.Running_wake_absent _
-             | Schedule_store.Running_wake_settled _
-             | Schedule_store.Schedule_not_due_candidate
-             | Schedule_store.Running_attempt_superseded _
-             | Schedule_store.Running_attempt_unavailable _
-             | Schedule_store.Stale_instance _
-             | Schedule_store.Queued_wake_withdrawal_failed _
-             | Schedule_store.Primary_ledger_unavailable _
-             | Schedule_store.Corrupt_ledger _ ) ) as error) ->
-      Error (Refused (Schedule_service.service_error_to_string error))
+    | Error err -> Error (schedule_failure err)
   in
   settled (store ())
 ;;

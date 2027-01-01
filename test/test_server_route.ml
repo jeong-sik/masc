@@ -898,6 +898,7 @@ let test_settings_transfer_routes () =
   let items = "/api/v1/settings/transfer/items" and export = "/api/v1/settings/transfer/export" in
   let preview = "/api/v1/settings/transfer/preview" and apply = "/api/v1/settings/transfer/apply" in
   let secrets path = "/api/v1/settings/transfer/secrets/" ^ path in
+  let workflow path = "/api/v1/settings/workflow/" ^ path in
   let body = {|{"items":["keepers"]}|} in
   List.iter (fun (method_, path) ->
     check int "no credential" 401 (dispatch ~method_ ~body router path).status;
@@ -905,6 +906,7 @@ let test_settings_transfer_routes () =
     check int "a Worker reads no settings file" 403
       (dispatch ~method_ ~headers:worker ~body router path).status)
     [ "GET", items; "POST", export; "POST", preview; "POST", apply
+    ; "POST", workflow "export"; "POST", workflow "preview"; "POST", workflow "apply"
     ; "POST", secrets "export"; "POST", secrets "preview"; "POST", secrets "apply" ];
   let uncached label response =
     check bool label true (List.mem ("cache-control", "no-store") response.headers) in
@@ -953,6 +955,33 @@ let test_settings_transfer_routes () =
     check int "a choice that does not read writes nothing" 400
       (send apply [ "selected", `List selected ]).status)
     [ []; [ chosen (`Int 1) ]; [ chosen (`String "cut") ]; [ chosen seen; chosen seen ] ];
+  let workflow_file = post_to (workflow "export") body in
+  check int "workflow export" 200 workflow_file.status;
+  uncached "workflow export is uncached" workflow_file;
+  let toml = Yojson.Safe.from_string workflow_file.body |> member "toml" |> to_string in
+  let post_workflow name toml fields =
+    post_to (workflow name) (Yojson.Safe.to_string (`Assoc (("toml", `String toml) :: fields)))
+  in
+  let unchanged = post_workflow "preview" toml [] in
+  check int "workflow preview" 200 unchanged.status;
+  uncached "workflow preview is uncached" unchanged;
+  check string "Keeper round-trips without changes" "same"
+    (row unchanged |> member "standing" |> member "kind" |> to_string);
+  let changed = "version = 1\n[keepers]\nalpha = '''\n[keeper]\ninstructions = \"Second edition\"\nalways_allow = false\n'''\n" in
+  let seen_workflow = row (post_workflow "preview" changed []) |> member "seen" in
+  let accept text =
+    post_workflow "apply" text [ "selected", `List [ chosen seen_workflow ] ]
+  in
+  check int "unknown workflow fields cannot be applied" 400 (accept (changed ^ "\n[[typo]]\n")).status;
+  let wrote = accept changed in
+  check int "workflow apply" 200 wrote.status;
+  uncached "the workflow outcome is uncached" wrote;
+  check string "updated through the Keeper save" "written"
+    (row wrote |> member "outcome" |> member "kind" |> to_string);
+  check string "the old comparison cannot replace the update" "conflict"
+    (row (accept toml) |> member "outcome" |> member "kind" |> to_string);
+  check string "read back the new Keeper" "same"
+    (row (post_workflow "preview" changed []) |> member "standing" |> member "kind" |> to_string);
   let secret_env = Keeper_secret_projection.set_env_entry ~base_path ~keeper_name:"alpha"
     ~scope:Keeper_secret_projection.Keeper_secret ~name:"FIXTURE" ~value:"fixture-value" in
   check (result unit string) "the Keeper has a secret" (Ok ()) secret_env;

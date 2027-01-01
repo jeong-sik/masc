@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   authSession, bumpSessionEpoch, canWriteWorkspaceContent, currentSessionEpoch, resetAuthStateForTests,
 } from '../../core/auth'
+import { mutationOutbox } from '../../core/mutation-outbox'
 import { rereadMountedViews } from '../../core/observer'
 import { isRecord } from '../../lib/type-guards'
 import { html } from '../../lib/html'
@@ -28,6 +29,7 @@ const afterSave = { ...latest, total_count: 3, next_before_note_id: '3', notes: 
 type Call = { readonly name: string; readonly arguments: Record<string, unknown> }
 type Reply = {
   readonly data: unknown
+  readonly status?: number
   readonly error?: boolean
   readonly failureClass?: string
   readonly facts?: Readonly<Record<string, unknown>>
@@ -61,7 +63,7 @@ beforeEach(() => {
       const call: Call = { name: 'masc_schedule_note_add', arguments: JSON.parse(String(init.body)) }
       calls.push(call)
       const reply = await respond(call)
-      return Response.json(receipt(reply, call.arguments), { status: reply.error ? 400 : 200 })
+      return Response.json(receipt(reply, call.arguments), { status: reply.status ?? (reply.error ? 400 : 200) })
     }
     if (!String(input).endsWith('/mcp')) return Response.json({})
     const rpc: { id: string; params: Call } = JSON.parse(String(init?.body))
@@ -153,6 +155,27 @@ it('keeps a blank note as the page boundary and shows the readable notes on both
   expect(calls.every(call => call.name === 'masc_schedule_notes_list')).toBe(true)
 })
 
+function noteState(index: number) {
+  const sent = calls.filter(call => call.name === 'masc_schedule_note_add')[index]!.arguments
+  return mutationOutbox.entryForTarget('schedule', `${sent.schedule_id}:${sent.submission_id}`)?.state.kind
+}
+
+it('retains the unsent draft if it cannot allocate a submission ID', async () => {
+  const view = openPanel()
+  await view.findByText(recent.body)
+  const input = view.getByRole('textbox') as HTMLTextAreaElement
+  fireEvent.change(input, { target: { value: added.body } })
+  const source = vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementationOnce(() => { throw new Error('unavailable') })
+  try {
+    fireEvent.submit(input.closest('form')!)
+    await view.findByRole('alert')
+    expect(input.value).toBe(added.body)
+    expect(calls.map(call => call.name)).toEqual(['masc_schedule_notes_list'])
+  } finally {
+    source.mockRestore()
+  }
+})
+
 it('sends one append without claiming an author and clears the input on a matching receipt', async () => {
   const view = openPanel()
   await view.findByText(recent.body)
@@ -221,6 +244,10 @@ it.each([
 
 it.each([
   { data: { error: 'Replaced' }, error: true },
+  { data: saved, status: 202 },
+  { data: { ...saved, success: false } },
+  { data: { ...saved, schedule_id: 'other' } },
+  { data: { ...saved, submission_id: 'other' } },
   { data: saved, facts: { tool_name: 'masc_schedule_create' } },
   { data: saved, facts: { disposition: 'deferred' } },
   { data: saved, facts: { effect_disposition: 'effect_outcome_unknown' } },
@@ -245,6 +272,7 @@ it.each([
   await view.findByRole('alert')
   await expectAddedNote(view)
   expect(input.value).toBe(added.body)
+  expect(noteState(0)).toBe('reconciling')
   expect(calls.map(c => c.name)).toEqual(['masc_schedule_notes_list', 'masc_schedule_note_add', 'masc_schedule_notes_list'])
 })
 
@@ -273,6 +301,7 @@ it('keeps the same submission after a lost reply, a refusal and a fresh read of 
   expect(writes).toHaveLength(2)
   expect(writes[0]).toEqual({ ...target, body: added.body, submission_id: expect.any(String) })
   expect(writes[1]).toEqual(writes[0])
+  expect(noteState(1)).toBe('reconciling')
   first.unmount()
 
   const next = openPanel('m2')
@@ -289,6 +318,7 @@ it('keeps the same submission after a lost reply, a refusal and a fresh read of 
   fireEvent.click(next.getByRole('button', { name: '같은 번호로 다시 보내기' }))
   await waitFor(() => expect(input.value).toBe(''))
   expect(writes[2]).toEqual({ ...writes[0], expected_schedule_instance_id: 'm2' })
+  expect(noteState(2)).toBe('confirmed')
   await next.findByText(recent.body)
   fireEvent.change(input, { target: { value: added.body } })
   fireEvent.click(next.getByRole('button', { name: '메모 남기기' }))

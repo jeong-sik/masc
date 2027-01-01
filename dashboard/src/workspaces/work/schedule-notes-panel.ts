@@ -8,9 +8,9 @@ import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { isImeComposing } from '../../lib/keyboard'
 import { useLatestRead, useOneWrite } from '../../lib/use-request'
-import { uuidV7 } from '../../lib/uuid'
+import { tryUuidV7 } from '../../lib/uuid'
 import { scheduleTime, type ScheduleActorKind } from './schedule-observation'
-import { addScheduleNote, confirmsScheduleNote, readNotesPage, refusedScheduleNote, type ScheduleNotesPage } from './schedule-notes'
+import { addScheduleNote, readNotesPage, refusedScheduleNote, type ScheduleNotesPage } from './schedule-notes'
 import { callMcpToolViaCore } from './types'
 
 const authorLabel: Record<ScheduleActorKind, string> = {
@@ -126,9 +126,14 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
       setError('예약 정보를 다시 확인한 뒤 메모를 남겨 주세요.')
       return
     }
+    const id = retry?.id ?? tryUuidV7()
+    if (!id) {
+      setNotice({ kind: 'refused', message: '전송 번호를 만들 수 없어 요청을 보내지 않았습니다.' })
+      return
+    }
     void write.run('add', async wanted => {
       setNotice(null)
-      const send: NoteSend = { scheduleId, body, id: retry?.id ?? uuidV7(), phase: 'sending' }
+      const send: NoteSend = { scheduleId, body, id, phase: 'sending' }
       outstanding.value = retry
         ? outstanding.peek().map(entry => entry === retry ? send : entry)
         : [...outstanding.peek(), send]
@@ -139,10 +144,8 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
         // A refusal on a retry says nothing about the first write.
         const refused = !retry && refusedScheduleNote(result.error)
         outcome = { kind: refused ? 'refused' : 'unconfirmed', message: failureMessage(result.error) }
-      } else if (confirmsScheduleNote(result.value, input, author)) {
-        outcome = { kind: 'saved' }
       } else {
-        outcome = { kind: 'unconfirmed', message: '메모 저장을 확인할 수 없습니다.' }
+        outcome = { kind: 'saved' }
       }
       settle(send, outcome.kind)
       if (!wanted()) return

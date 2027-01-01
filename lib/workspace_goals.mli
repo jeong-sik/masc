@@ -11,8 +11,9 @@
     criterion_revision, title, priority, phase, created_at, updated_at) unless
     [detailed] is true. [goal_id] reads that one Goal's whole row: an unknown
     id is [not_found] and a [goal_id] together with [phase] is a validation
-    error. Validation errors return [(false, error_json)] without touching
-    the store. *)
+    error. [expected_workspace] requests a checked single-ID read. Only a
+    unique row or a confirmed absence carries [metadata.goal_lookup] with
+    the checked workspace, exact ID and [found] flag. *)
 val handle_goal_list
   :  tool_name:string
   -> start_time:Tool_timing.started

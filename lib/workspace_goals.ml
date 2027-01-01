@@ -353,7 +353,35 @@ let goal_list_answer ~tool_name ~start_time (ctx : context) ~rows
     ]
 ;;
 
-let handle_goal_list ~tool_name ~start_time (ctx : context) args : Tool_result.result =
+(* A refused [expected_workspace] precondition: one that is not well formed is
+   a validation error, one that names another workspace is a conflict. *)
+let expected_workspace_refusal ~tool_name ~start_time error =
+  let message = Workspace.expected_workspace_error_message error in
+  match error with
+  | Workspace.Invalid_workspace_precondition ->
+    error_result_typed ~tool_name ~start_time ~code:Validation_error message
+  | Workspace.Workspace_precondition_failed ->
+    error_result_typed ~tool_name ~start_time ~code:Conflict message
+;;
+
+let checked_goal_lookup ~tool_name ~start_time (ctx : context) ~workspace ~goal_id =
+  let observed found response =
+    Tool_result.with_metadata
+      (`Assoc [ "goal_lookup", `Assoc
+          [ "goal_id", `String goal_id; "workspace", workspace; "found", `Bool found ] ])
+      response
+  in
+  match Goal_store.read_creation ctx.config ~goal_id with
+  | Error unavailable -> unavailable_result ~tool_name ~start_time unavailable
+  | Ok Goal_store.Creation_ambiguous ->
+      error_result_typed ~tool_name ~start_time ~code:Conflict "goal ID is ambiguous"
+  | Ok Goal_store.Creation_absent ->
+      error_result_typed ~tool_name ~start_time ~code:Not_found "goal not found" |> observed false
+  | Ok (Goal_store.Creation_found goal) ->
+      goal_list_answer ~tool_name ~start_time ctx ~rows:Whole_rows [ goal ] |> observed true
+;;
+
+let list_in_workspace ~tool_name ~start_time (ctx : context) ~expected args =
   match
     ( reject_retired_goal_list_status args
     , parse_optional_goal_phase args "phase"
@@ -362,13 +390,24 @@ let handle_goal_list ~tool_name ~start_time (ctx : context) args : Tool_result.r
   | Error err, _, _ | _, Error err, _ | _, _, Error err ->
     validation_error_result ~tool_name ~start_time [ err ]
   | Ok (), Ok phase, Ok goal_id ->
-    (match goal_id, phase with
-     | Some _, Some _ ->
+    (match goal_id, phase, expected with
+     | Some _, Some _, _ ->
        error_result_typed ~tool_name ~start_time ~code:Validation_error
          "goal_id reads one Goal and phase filters the list; pass one of them"
+     | None, _, Some _ ->
+       error_result_typed ~tool_name ~start_time ~code:Validation_error
+         "expected_workspace requires a single goal_id"
+     | Some goal_id, None, Some workspace ->
+       (match args with
+        | `Assoc fields when String_assoc.find "goal_id" fields = String_assoc.One (`String goal_id)
+                             && Result.is_ok (Goal_store.validate_goal_id goal_id) ->
+            checked_goal_lookup ~tool_name ~start_time ctx ~workspace ~goal_id
+        | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+            error_result_typed ~tool_name ~start_time ~code:Validation_error
+              "expected_workspace requires exactly one canonical goal_id")
      (* A read that names a Goal is a read of that one Goal, so it keeps the
         whole row whatever [detailed] says. *)
-     | Some goal_id, None ->
+     | Some goal_id, None, None ->
        (match Goal_store.find_goal ctx.config ~goal_id with
         | Goal_store.Goal_absent ->
           error_result_typed ~tool_name ~start_time ~code:Not_found "goal not found"
@@ -378,7 +417,7 @@ let handle_goal_list ~tool_name ~start_time (ctx : context) args : Tool_result.r
           unavailable_result ~tool_name ~start_time unavailable
         | Goal_store.Goal_found goal ->
           goal_list_answer ~tool_name ~start_time ctx ~rows:Whole_rows [ goal ])
-     | None, phase ->
+     | None, phase, None ->
        let rows = if get_bool args "detailed" false then Whole_rows else Short_rows in
        (match Goal_store.list_goals_result ctx.config ?kind:phase () with
         (* A store this build cannot read is the typed
@@ -386,6 +425,15 @@ let handle_goal_list ~tool_name ~start_time (ctx : context) args : Tool_result.r
         | Error unavailable -> unavailable_result ~tool_name ~start_time unavailable
         | Ok goals -> goal_list_answer ~tool_name ~start_time ctx ~rows goals))
 ;;
+let handle_goal_list ~tool_name ~start_time (ctx : context) args : Tool_result.result =
+  match Json_util.assoc_member_opt "expected_workspace" args with
+  | None -> list_in_workspace ~tool_name ~start_time ctx ~expected:None args
+  | Some _ as expected ->
+      (match Workspace.validate_expected_workspace ~config:ctx.config args with
+       | Error error -> expected_workspace_refusal ~tool_name ~start_time error
+       | Ok args -> list_in_workspace ~tool_name ~start_time ctx ~expected args)
+;;
+
 (* "Supplied" follows this module's optional-field convention: a missing key,
    an explicit [null], and a blank string all count as not supplied — the same
    three shapes the removed [parse_optional_goal_status] mapped to [Ok None].
@@ -564,17 +612,6 @@ let handle_goal_upsert_validated ~actor ~tool_name ~start_time (ctx : context) a
             ; ( "linked_task_title_example"
               , `String (Printf.sprintf "[child] %s" goal.title) )
             ])
-;;
-
-(* A refused [expected_workspace] precondition: one that is not well formed is
-   a validation error, one that names another workspace is a conflict. *)
-let expected_workspace_refusal ~tool_name ~start_time error =
-  let message = Workspace.expected_workspace_error_message error in
-  match error with
-  | Workspace.Invalid_workspace_precondition ->
-    error_result_typed ~tool_name ~start_time ~code:Validation_error message
-  | Workspace.Workspace_precondition_failed ->
-    error_result_typed ~tool_name ~start_time ~code:Conflict message
 ;;
 
 let with_expected_workspace handle ~actor ~tool_name ~start_time (ctx : context) args =

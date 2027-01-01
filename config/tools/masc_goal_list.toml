@@ -31,3 +31,16 @@ description = "Read this one Goal's whole row. An unknown id answers not found, 
 name = "detailed"
 type = "boolean"
 description = "true lists every Goal's whole row instead of the short row. A goal_id read is always whole."
+
+[[params]]
+name = "expected_workspace"
+type = "object"
+description = "With goal_id, check these canonical workspace paths before reading. A unique match or not_found includes metadata.goal_lookup with goal_id, workspace and found. Ambiguous rows, workspace mismatch and store failure carry no lookup."
+[[params.params]]
+name = "base_path"
+type = "string"
+required = true
+[[params.params]]
+name = "masc_root"
+type = "string"
+required = true

@@ -306,6 +306,25 @@ let find_goal config ~goal_id : lookup =
        | Some goal -> Goal_found goal
        | None -> Goal_absent)
 
+type creation_row = Creation_absent | Creation_found of goal | Creation_ambiguous
+
+let creation_row goals goal_id =
+  let rec scan found = function
+    | [] -> found
+    | (goal : goal) :: rest ->
+        if not (String.equal (String.trim goal.id) goal_id) then scan found rest
+        else match found with
+          | Creation_absent when String.equal goal.id goal_id -> scan (Creation_found goal) rest
+          | Creation_absent | Creation_found _ | Creation_ambiguous -> Creation_ambiguous
+  in
+  scan Creation_absent goals
+
+let read_creation config ~goal_id =
+  match load_source config with
+  | Unavailable reason -> Error reason
+  | Uninitialized -> Ok Creation_absent
+  | Available state -> Ok (creation_row state.goals goal_id)
+
 (* {1 Writing} *)
 
 (* The local JSON writer publishes by rename, which replaces a final symlink
@@ -491,13 +510,12 @@ let with_assignable_goals config ~goal_ids f =
         let rec first_rejection = function
           | [] -> None
           | goal_id :: remaining ->
-            (match List.filter (fun (goal : goal) ->
-              String.equal (String.trim goal.id) goal_id) prepared.state.goals with
-             | [] -> Some (Assignment_goal_missing goal_id)
-             | [goal] when String.equal goal.id goal_id ->
+            (match creation_row prepared.state.goals goal_id with
+             | Creation_absent -> Some (Assignment_goal_missing goal_id)
+             | Creation_found goal ->
                if Goal_phase.accepts_task goal.phase then first_rejection remaining
                else Some (Assignment_goal_closed { goal_id; phase = goal.phase })
-             | [_] | _ :: _ :: _ -> Some (Assignment_goal_ambiguous goal_id))
+             | Creation_ambiguous -> Some (Assignment_goal_ambiguous goal_id))
         in
         (match first_rejection goal_ids with
          | Some error -> Error error
@@ -1017,9 +1035,9 @@ type upsert_precondition =
 let goal_for_upsert goals id = function
   | Unconditional -> unique_goal_in goals id
   | Require_absent ->
-      if List.exists (fun (goal : goal) -> String.equal (String.trim goal.id) id) goals
-      then Error (Rejected "goal ID is already present")
-      else Ok None
+      (match creation_row goals id with
+       | Creation_absent -> Ok None
+       | Creation_found _ | Creation_ambiguous -> Error (Rejected "goal ID is already present"))
   | Require_current expected ->
       let* current = unique_goal_in goals id in
       match current with

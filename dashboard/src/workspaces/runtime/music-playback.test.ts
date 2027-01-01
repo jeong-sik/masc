@@ -322,17 +322,21 @@ it('restores the selected note and its properties after a drop onto an occupied 
   const { pointer } = notesOf(field)
   const properties = host.querySelector<HTMLButtonElement>('.ms-roll-properties')!
   const pitch = host.querySelector('.ms-roll-pitch')!
+  field('snap').value = '16'
+  field('feel').value = 'straight'
+  field('snap').dispatchEvent(new Event('change'))
   pointer('pointerdown', 80, 150)
   pointer('pointermove', 280, 130)
   await vi.waitFor(() => expect(pitch.textContent).toContain('D4'))
+  expect(host.querySelector('.ms-roll-time')!.textContent).toContain('1마디 2박')
   expect(properties.hidden).toBe(true)
   pointer('pointerup', 280, 130)
-  expect(field('message').textContent).toContain('겹칩니다')
   expect(properties.hidden).toBe(false)
   expect(pitch.textContent).toContain('C4')
   expect(field('pitch').valueAsNumber).toBe(60)
   expect(field('tick').valueAsNumber).toBe(0)
   expect(field('undo').disabled).toBe(true)
+  expect(field('message').textContent).toContain('겹칩니다')
   field('play').click()
   await vi.waitFor(() => expect(files.at(-1)?.notes).toMatchObject([
     { start: 0, pitch: 60 }, { start: 480, pitch: 62 },

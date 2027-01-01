@@ -253,7 +253,7 @@ export function WorkflowPanel() {
         ${step.kind === 'edit' && html`<p>비교하면 항목별 차이와 저장할 수 없는 이유를 확인할 수 있습니다.</p>`}
         ${'rows' in step && html`
           ${step.kind === 'review' && available.length > 0 && html`
-            <p>저장할 항목을 고르세요. 대기열 예약 → 설정 문서 → 패치베이 예약 → Add-on 예약 → 모델 배정 순으로 저장합니다. 켜진 패치는 즉시 동작합니다. 실패한 항목은 따로 표시합니다.</p>
+            <p>저장할 항목을 고르세요. 켜진 패치는 바로 동작하며, 항목마다 저장 결과가 다를 수 있습니다.</p>
             <label><input type="checkbox" checked=${chosen.length === available.length}
               onChange=${() => setSelected(new Set(chosen.length === available.length ? [] : available.map(settingKey)))}
               data-testid="workflow-all" /> 저장 가능한 항목 모두 선택</label>

@@ -97,42 +97,60 @@ let preview ~config ~keeper_caller (file : Workflow.t) =
   documents @ rows @ actions @ outputs
 ;;
 
-let apply ~config ~agent ~keeper_caller (file : Workflow.t) chosen =
-  let models, rest =
-    List.partition (fun (selection : Apply.chosen) -> selection.item = Item.Runtime) chosen
-  in
-  let schedules, documents =
-    List.partition (fun (selection : Apply.chosen) -> selection.item = Item.Schedules) rest
-  in
+type batch = Queue_wakes | Document of Item.t | Patchbay_wakes | Addon_actions | Models
+
+(* Use one partition of the file for both the preview and the write. The
+   caller's choice names the rows. Its order never determines what runs first. *)
+let batches (file : Workflow.t) ~item ~name chosen =
+  let models, rest = List.partition (fun row -> item row = Item.Runtime) chosen in
+  let schedules, documents = List.partition (fun row -> item row = Item.Schedules) rest in
   let actions, schedules =
-    List.partition (fun (s : Apply.chosen) ->
-      List.exists (fun (a : Workflow.action) -> String.equal s.name a.schedule_id) file.actions)
+    List.partition (fun row ->
+      List.exists (fun (a : Workflow.action) -> String.equal (name row) a.schedule_id) file.actions)
       schedules
   in
   let before, after =
-    List.partition (fun (s : Apply.chosen) ->
+    List.partition (fun row ->
       List.exists (fun (route : Workflow.schedule) ->
-        String.equal s.name route.id &&
+        String.equal (name row) route.id &&
         match route.delivery with Queue _ -> true | Patchbay -> false)
         file.schedules) schedules
   in
-  let change = function
-    | [] -> []
-    | selected -> Routes.apply ~config ~agent ~keeper_caller file.schedules selected
+  let settings =
+    List.map (fun key -> Document key, List.filter (fun row -> item row = key) documents) Item.all
   in
-  (* A return to the queue precedes any removal. Check the actual remaining
-     users under the patch lock even if a return was not selected or failed. *)
-  let returned = change before in
-  (* Each call sees earlier patch writes, including a replacement that
-     failed. A preview's projected rack is never used at this boundary. *)
+  (Queue_wakes, before) :: settings @ [ Patchbay_wakes, after; Addon_actions, actions; Models, models ]
+  |> List.filter (fun (_, rows) -> rows <> [])
+;;
+
+let in_save_order file rows =
+  let key = function
+    | Queue_wakes -> "queue_wakes"
+    | Document item -> Item.to_string item
+    | Patchbay_wakes -> "patchbay_wakes"
+    | Addon_actions -> "addon_schedules"
+    | Models -> Item.to_string Item.Runtime
+  in
+  batches file rows ~item:(fun (row : Plan.row) -> row.item)
+    ~name:(fun row -> Settings_bundle.Document_name.to_string row.name)
+  |> List.concat_map (fun (batch, rows) -> List.map (fun row -> key batch, row) rows)
+;;
+
+let apply ~config ~agent ~keeper_caller (file : Workflow.t) chosen =
+  (* A return to the queue precedes any removal. Each patch check sees
+     earlier writes and their failures under the patch lock. *)
   let before_replace_patch ~existing ~candidate =
     protect (Routes.before_replace_patch ~config ~keeper_caller)
       (Outputs.before_replace_patch ~config) ~existing ~candidate
   in
-  let saved = Apply.apply ~before_replace_patch ~config ~agent ~keeper_caller
-      ~bundled_skills:[] file.documents documents in
-  let handed_off = change after in
-  let retimed = Actions.apply ~config ~agent ~keeper_caller file.actions actions in
-  let outputs = Outputs.apply ~config ~agent file.outputs models in
-  returned @ saved @ handed_off @ retimed @ outputs
+  batches file chosen ~item:(fun (row : Apply.chosen) -> row.item) ~name:(fun row -> row.name)
+  |> List.concat_map (fun (batch, selected) ->
+    match batch with
+    | Queue_wakes | Patchbay_wakes ->
+      Routes.apply ~config ~agent ~keeper_caller file.schedules selected
+    | Document _ ->
+      Apply.apply ~before_replace_patch ~config ~agent ~keeper_caller
+        ~bundled_skills:[] file.documents selected
+    | Addon_actions -> Actions.apply ~config ~agent ~keeper_caller file.actions selected
+    | Models -> Outputs.apply ~config ~agent file.outputs selected)
 ;;

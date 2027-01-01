@@ -34,9 +34,9 @@ keeper = "${s.keeper}"
 delivery = "patchbay"
 `).join('')}`
 const plan = [
-  { item: 'patches', name: 'office-start.toml', seen: null, standing: { kind: 'add' } },
+  { item: 'patches', save_group: 'patches', name: 'office-start.toml', seen: null, standing: { kind: 'add' } },
   ...schedules.slice(0, 2).map((s, i) => ({
-    item: 'schedules', name: s.id, seen: String(i).repeat(64),
+    item: 'schedules', save_group: 'patchbay_wakes', name: s.id, seen: String(i).repeat(64),
     standing: { kind: 'change', diff: `${s.keeper}\n- queue\n+ patchbay · office-start → tick-${i + 1} → at_tick${s.has_reply ? '\n원래 대화에 답장 유지' : ''}` },
   })),
 ].map(row => ({ ...row, notes: [], changes: [] }))

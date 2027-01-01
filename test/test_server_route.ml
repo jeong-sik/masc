@@ -990,6 +990,7 @@ when = "any"
 |} in
   let reviewed = post_workflow "preview" new_patch [] in
   check int "new patch preview" 200 reviewed.status;
+  check string "the name of the patch save group" "patches" (row reviewed |> member "save_group" |> to_string);
   (match Yojson.Safe.from_string reviewed.body |> member "patches" |> to_list with
    | [patch] ->
      check string "the patch that will be stored" "daily.toml" (patch |> member "name" |> to_string);

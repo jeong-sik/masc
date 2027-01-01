@@ -2352,6 +2352,9 @@ let test_workflow_preserves_a_live_path () =
     let rollback = workflow_file (returning ^ disconnect) in
     let plan = workflow_preview config rollback in
     let patch = find_row plan Item.Patches in
+    let order = Workflow.in_save_order rollback plan in
+    Alcotest.(check (list string)) "preview shows the return before disconnection"
+      ["queue_wakes"; "patches"] (List.map fst order);
     Alcotest.(check string) "both changes can be saved together" "change" (standing_word patch);
     let loose = workflow_file ("version = 1\n" ^ disconnect) in
     Alcotest.(check string) "a patch alone would strand the schedule" "refused"
@@ -2367,7 +2370,12 @@ let test_workflow_preserves_a_live_path () =
     let cable = Patchbay_toml.parse_stored ~id:"clock" held
         |> Result.map_error Patchbay_toml.parse_error_to_string |> ok "preserved patch" in
     Alcotest.(check bool) "still has its active cable" true (cable.enabled && cable.cables <> []);
-    outcomes "return first, then disconnect" ["written"; "written"] (apply rollback);
+    let compared = workflow_preview config rollback in
+    let reversed = List.rev_map snd (Workflow.in_save_order rollback compared) in
+    let applied = workflow_apply config rollback reversed in
+    outcomes "return first, then disconnect" ["written"; "written"] applied;
+    Alcotest.(check bool) "the write follows the preview even if the caller sends the patch first" true
+      (List.map (fun (a : Apply.applied) -> a.chosen.item) applied = [Item.Schedules; Item.Patches]);
     route "can go back" Payload.Queue_route;
     Alcotest.(check bool) "the request time is not the edit time" true
       (before.requested_at = (read_current ()).requested_at))

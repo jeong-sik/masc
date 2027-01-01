@@ -125,8 +125,7 @@ let standing_to_yojson = function
   | Plan.Refused reason -> `Assoc [ "kind", `String "refused"; "reason", `String reason ]
 ;;
 
-let plan_row_to_yojson (row : Plan.row) =
-  `Assoc
+let plan_row_fields (row : Plan.row) =
     [ "item", `String (Item.to_string row.item)
     ; "name", `String (Settings_bundle.Document_name.to_string row.name)
     ; "standing", standing_to_yojson row.standing
@@ -135,6 +134,8 @@ let plan_row_to_yojson (row : Plan.row) =
     ; "notes", `List (List.filter_map note_to_yojson row.notes)
     ]
 ;;
+
+let plan_row_to_yojson row = `Assoc (plan_row_fields row)
 
 let plan_to_yojson rows =
   `Assoc [ "ok", `Bool true; "rows", `List (List.map plan_row_to_yojson rows) ]
@@ -461,8 +462,11 @@ let workflow_plan (file : Server_workflow_toml.t) rows =
                        ; "enabled", `Bool patch.enabled; "cables", `Int (List.length patch.cables) ]))
         section.documents
   in
-  `Assoc [ "ok", `Bool true; "rows", `List (List.map plan_row_to_yojson rows)
-         ; "patches", `List patches ]
+  let rows =
+    Server_workflow_settings.in_save_order file rows
+    |> List.map (fun (group, row) -> `Assoc (("save_group", `String group) :: plan_row_fields row))
+  in
+  `Assoc [ "ok", `Bool true; "rows", `List rows; "patches", `List patches ]
 ;;
 
 let workflow_routes router =

@@ -32,6 +32,13 @@ val preview
   -> Server_workflow_toml.t
   -> (Server_settings_plan.row list, string) result
 
+val in_save_order
+  :  Server_workflow_toml.t
+  -> Server_settings_plan.row list
+  -> (string * Server_settings_plan.row) list
+(** Each preview row with its save group, in the same order as a full
+    selection. The server determines the order again on apply. *)
+
 val apply
   :  config:Workspace.config
   -> agent:string

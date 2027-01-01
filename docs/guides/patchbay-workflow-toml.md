@@ -14,7 +14,7 @@ Lane 구독, Lane Add-on 선언과 출력별 모델, 그룹, Keeper 선언을 �
    같은 이름의 패치가 있으면 다른 ID를 쓰세요. 이때까지 서버에는 아무 변화가 없습니다.
 4. **변경 비교**를 누릅니다. 패치의 수신자와 켜짐 상태, 각 예약의 전달 시점,
    긴급도와 답장 유지 여부를 확인합니다. 저장할 새 패치와 그 패치를 쓸 예약을 체크합니다.
-5. **선택 저장**을 누릅니다. 켜진 패치는 저장 즉시 신호를 받을 수 있습니다.
+5. 선택한 항목의 **저장 순서**를 확인하고 **선택 저장**을 누릅니다. 켜진 패치는 저장 즉시 신호를 받을 수 있습니다.
    다음 회차의 실제 결과는 배선 랙의 **통과 기록**과 예약의 실행 기록에서 확인합니다.
 
 예를 들어 `daily-report` 예약이 이미 `reports`를 깨운다면 다음 파일로 그 한 건만 옮길 수 있습니다.
@@ -172,7 +172,7 @@ run_id = "desk"
 | --- | --- | --- |
 | `export` | `{"items":["patches","schedules"]}` | `toml`, 생략 수, 잠금 경고, 예약 선택 목록. 다른 항목은 `groups`, `keepers`, `lane_addons`, `lane_subscriptions`, `runtime`(Add-on 출력별 모델)입니다. |
 | `draft` | `{"patch":"morning","wake":"at_tick","schedules":[{"id":"daily-report","keeper":"reports"}]}` | 쓰기 없이 만든 `toml` |
-| `preview` | `{"toml":"…"}` | `rows`에 항목별 판정, 차이 또는 거부 사유와 `seen`. `patches`에 저장 후 켜짐 여부와 연결 수 |
+| `preview` | `{"toml":"…"}` | 저장 순서대로 `rows`에 항목별 판정, `save_group`, 차이 또는 거부 사유와 `seen`. `patches`에 저장 후 켜짐 여부와 연결 수 |
 | `apply` | 같은 `toml`과 저장할 행의 `item`, `name`, `seen`을 담은 `selected` 배열 | 각 행의 `outcome`. 새 문서의 `seen`은 `null`입니다. |
 
 `ok`만 보고 전체가 저장됐다고 판단하지 마세요. `written`과 `unchanged`가 반영된 항목입니다.

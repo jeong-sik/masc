@@ -1,0 +1,30 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["order", "notes"],
+  "properties": {
+    "order": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {"type": "string", "enum": ["가", "나", "다"]},
+      "description": "가장 나은 시안부터 셋의 이름을 한 번씩"
+    },
+    "notes": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "description": "시안마다 하나",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["idea", "strong", "weak"],
+        "properties": {
+          "idea": {"type": "string", "enum": ["가", "나", "다"]},
+          "strong": {"type": "string", "minLength": 1, "description": "다른 시안을 고르더라도 가져오고 싶은 점 하나"},
+          "weak": {"type": "string", "minLength": 1, "description": "독자가 막힐 곳 하나. 어느 장면에서 무엇을 몰라 막히는가"}
+        }
+      }
+    }
+  }
+}

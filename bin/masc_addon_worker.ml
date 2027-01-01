@@ -3,7 +3,7 @@
    it beside masc, where a carried host package's command is looked up. *)
 
 let usage = "usage: masc-addon-worker webhook | camera | operator-quiz | signal-triggers | trpg-table | \
-             candle-appraiser | vst-phrase | music-studio | music-diagnostic | design-studio | theme-studio | mac-apps | \
+             candle-appraiser | vst-phrase | music-studio | music-diagnostic | design-studio | theme-studio | mac-apps | madeof | \
              signal-hub | signal-send | radio-settings | radio-heard [options]"
 
 let () =
@@ -50,6 +50,10 @@ let () =
   | "mac-apps" :: arguments ->
     (match Mac_apps_worker.options_of_args arguments with
      | Ok options -> Eio_main.run (Mac_apps_worker.run options)
+     | Error message -> prerr_endline message; exit 2)
+  | "madeof" :: arguments ->
+    (match Madeof_worker.options_of_args arguments with
+     | Ok options -> Eio_main.run (Madeof_worker.run options)
      | Error message -> prerr_endline message; exit 2)
   (* The worker for Mac apps starts this one beside itself. *)
   | [ asked ] when String.equal asked Mac_apps_worker.asks_for_the_keyboard -> Mac_apps_worker.tell_the_keyboard ()

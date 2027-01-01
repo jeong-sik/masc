@@ -78,6 +78,7 @@ DOS·MSX의 컨테이너 패키지는 서버가 가진 패키지가 아니어서
 | `design-studio` | `host_process`, `masc-addon-worker design-studio` | `addons/design-studio/lane.toml`, `skills/` 아래 `.md` 파일, `engine/` 아래 파일. `engine/`은 `scripts/build-design-studio.sh`가 빌드 전에 만든다 |
 | `theme-studio` | `host_process`, `masc-addon-worker theme-studio` | `addons/theme-studio/lane.toml`, `bases.json`, `prompts/palette.md`와 `schemas/` 아래 `.json` 파일 |
 | `mac-apps` | `host_process`, `masc-addon-worker mac-apps`. 맥에서만 동작한다([맥 앱 쓰기](mac-apps.md)) | `addons/mac-apps/lane.toml`과 `skills/` 아래 `.md` 파일 |
+| `madeof` | `host_process`, `masc-addon-worker madeof`([README](../../addons/madeof/README.md)) | `addons/madeof/lane.toml`과 `schemas/` 아래 `.json` 파일 |
 
 [Theme Studio](../examples/lane-addons/theme-studio.toml)는 `[binding]`에 `sources = []`와
 `records = []`가 모두 있어야 한다. [VST Phrase](../examples/lane-addons/vst-phrase.toml)는

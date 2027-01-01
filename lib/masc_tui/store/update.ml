@@ -478,6 +478,9 @@ let step_raw ~now (m : Model.t) = function
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_health };
           Cmd.Voice_cmd Cmd.Probe_capabilities;
         ] )
+  | (Msg.Paste_text _ | Msg.Mouse_event _)
+    when Option.is_some m.held_verification_reason && Option.is_none m.nav.overlay ->
+      m, []
   | Msg.Key_event ev ->
       Update_key.apply_key_event ~now (Mouse_selection.clear_mouse_selection m) ev
   | Msg.Paste_text text ->
@@ -1650,6 +1653,7 @@ let step_unguarded ~now (m : Model.t) msg =
     else { m with freshness = { m.freshness with last_mono } }
   in
   let next0, cmds = step_raw ~now m msg in
+  let next0, cmds = Update_session.restore_verification_if_visible next0 cmds in
   let next0, scene_cmds = Memory_scene_view.reconcile ~now ~before:m next0 in
   let next0, poll_cmds = (match msg with
     | Msg.Tick _ -> Memory_scene_view.tick ~now next0

@@ -670,16 +670,23 @@ let suspend_verification_reason (m : Model.t) =
        } in
        let nav = { m.nav with overlay = None; return_overlay = None; modal_edit_cursor = 0 } in
        { m with nav; inline_modal = None; held_verification_reason }
+       |> Model.with_toast ~now:m.freshness.last_mono ~level:Model.Toast_info
+            (Say.make ~ko:"계정을 확인하는 동안 반려 사유 입력이 잠시 멈춥니다."
+               ~en:"Editing the reason is paused while checking your identity.")
    | _ -> m) [@warning "-4"]
 
 let resume_verification_reason (held : Model.held_verification_reason) (m : Model.t) commands =
-  let m = { m with held_verification_reason = None } in
   let kind = Nav.Verification_reject held.reason_target in
+  let verified =
+    Rbac.is_authenticated m.auth_session
+    && not (Rbac.session_identity_changed ~prev:held.reason_owner ~next:m.auth_session)
+    && Rbac_policy.can_access_inline_action m.auth_session kind
+  in
   match m.server_identity.workspace with
-  | Some ws when Rbac.is_authenticated m.auth_session
-                 && not (Rbac.session_identity_changed ~prev:held.reason_owner ~next:m.auth_session)
-                 && Rbac_policy.can_access_inline_action m.auth_session kind
-                 && Option.is_none m.nav.overlay && Option.is_none m.inline_modal ->
+  | Some _ when verified && (Option.is_some m.nav.overlay || Option.is_some m.inline_modal) ->
+      { m with held_verification_reason = Some held }, commands
+  | Some ws when verified ->
+      let m = { m with held_verification_reason = None } in
       let original =
         Work_decisions.same_verification_workspace held.reason_target
           ~base_path:ws.base_path ~masc_root:ws.masc_root
@@ -714,6 +721,13 @@ let resume_verification_reason (held : Model.held_verification_reason) (m : Mode
         in
         { m with work },
         others @ [ Cmd.Http_get { epoch = m.epoch; req = View_fetches.verification_requests_read work } ]
+  | Some _ | None -> { m with held_verification_reason = None }, commands
+
+let restore_verification_if_visible (m : Model.t) commands =
+  match m.held_verification_reason with
+  | Some held when Rbac.is_authenticated m.auth_session
+                   && Option.is_none m.nav.overlay && Option.is_none m.inline_modal ->
+      resume_verification_reason held m commands
   | Some _ | None -> m, commands
 
 (* Health may already have replaced a signed-in session with Probing_identity.

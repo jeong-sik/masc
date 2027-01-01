@@ -33,6 +33,10 @@ val suspend_verification_reason : Model.t -> Model.t
 (** Hide an unsent rejection during a handshake. Only the same signed-in
     owner can recover its fields, still bound to the original submission. *)
 
+val restore_verification_if_visible : Model.t -> Cmd.t list -> Model.t * Cmd.t list
+(** A verified owner may still be looking at another overlay when the
+    probe finishes. Reopen the draft as soon as the overlay closes. *)
+
 val apply_auth_session_transition :
   now:Clock.Mono.t ->
   next_session:Rbac.auth_session ->

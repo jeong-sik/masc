@@ -377,6 +377,53 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       (has_cmd (function Cmd.Http_post _ -> true | _ -> false) cmds);
     check_kept after
   in
+  let while_probing, _ =
+    Update.step ~now:t1 m_vrej_typed
+      (Msg.Server_health_result { epoch = m_vrej_typed.epoch; result = Ok original })
+  in
+  let now = Clock.Mono.after_s t1 10. in
+  let through_help opening overlay closing who =
+    let keypress m ev = Update.step ~now m (Msg.Key_event ev) in
+    let protected, writes =
+      List.fold_left (fun (m, acc) msg ->
+        let m, effects = Update.step ~now m msg in
+        m, effects @ acc)
+        (while_probing, [])
+        [ Msg.Key_event (char_key "1"); Msg.Key_event (char_key "a");
+          Msg.Paste_text "private comment"; Msg.Key_event (key Keymap.Input.Enter) ]
+    in
+    Alcotest.(check bool) "a slow probe does not send input to the workspace" true
+      (Option.is_none protected.inline_modal && Option.is_none protected.nav.overlay
+       && Nav.equal_workspace protected.nav.workspace Nav.Work
+       && Option.equal Nav.equal_inspector protected.nav.inspector while_probing.nav.inspector
+       && not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) writes));
+    let looking, _ = keypress protected opening in
+    let in_front m = Option.equal Nav.equal_overlay (Some overlay) m.Model.nav.overlay in
+    Alcotest.(check bool) "can open the requested overlay during the probe" true (in_front looking);
+    let identified, _ =
+      Update.step ~now looking
+        (Msg.Http_reply { epoch = looking.epoch; reply = Msg.Reply_auth_whoami (Ok who) })
+    in
+    Alcotest.(check bool) "the probe cannot close someone else's overlay" true
+      (in_front identified && Option.is_none identified.inline_modal);
+    let shown, commands = keypress identified closing in
+    Alcotest.(check bool) "closing an overlay never submits the suspended form" false
+      (has_cmd (function Cmd.Http_post _ -> true | _ -> false) commands);
+    shown
+  in
+  let from_help = through_help (char_key "?") Nav.Help (char_key "?") operator in
+  check_kept from_help;
+  refuse_move from_help;
+  let from_palette =
+    through_help (char_key ~ctrl:true "k") Nav.Palette (key Keymap.Input.Escape) operator
+  in
+  check_kept from_palette;
+  let unrelated =
+    through_help (char_key "?") Nav.Help (char_key "?")
+      { operator with principal = { operator.principal with id = "reviewer-2" } }
+  in
+  Alcotest.(check bool) "closing help cannot reveal the previous owner's input" true
+    (Option.is_none unrelated.inline_modal && Option.is_none unrelated.held_verification_reason);
   let moved = reconnect m_vrej_typed (sample_health ()) operator in
   Alcotest.(check bool) "the old list was cleared on a fresh epoch" true
     (not (Epoch.equal m_vrej_typed.epoch moved.epoch)

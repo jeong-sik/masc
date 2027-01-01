@@ -83,7 +83,8 @@ describe('Queue and Steer from the composer', () => {
       operationId: 'op-btw-2',
       mode: { kind: 'btw' },
     })
-    expect(btw.turn_instructions).toContain('/btw')
+    expect(btw.reply_mode).toBe('side_question')
+    expect(btw).not.toHaveProperty('turn_instructions')
   })
 
   it.each([

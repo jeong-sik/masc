@@ -1291,7 +1291,6 @@ let test_chat_submit_admission_roundtrip () =
         message = "second";
         origin = Wire_chat_submit.Origin_bare;
         mode;
-        turn_instructions = None;
         since_seq = None;
         attachments = [];
       }
@@ -1300,6 +1299,11 @@ let test_chat_submit_admission_roundtrip () =
       ~media_store:(Agent_core.History.Memory_store.create ())
       (Yojson.Safe.to_string (Wire_chat_submit.encode_chat_submit_request request))
   in
+  (match parse Wire_chat_submit.Side_question with
+  | Ok { admission_intent = Server_keeper_chat_request.Queue_only;
+         guidance = Masc.Keeper_chat_operation_payload.Side_question; message = "second"; _ } -> ()
+  | Ok _ -> Alcotest.fail "the side panel lost its question or changed admission"
+  | Error detail -> Alcotest.failf "server rejected the side question: %s" detail);
   (match parse Wire_chat_submit.Follow_up with
   | Ok { Server_keeper_chat_request.admission_intent = Server_keeper_chat_request.Queue_only; _ } -> ()
   | Ok { Server_keeper_chat_request.admission_intent = Server_keeper_chat_request.Interactive _; _ } ->

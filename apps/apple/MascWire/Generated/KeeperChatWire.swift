@@ -1752,6 +1752,7 @@ public struct KeeperChatStreamRequest: Equatable, Sendable, WireValue, WireWrita
     public let message: String?
     public let userBlocks: [JSONValue]?
     public let turnInstructions: String?
+    public let replyMode: String?
     public let surfaceContext: JSONValue?
     public let channel: String?
     public let channelUserId: String?
@@ -1767,6 +1768,7 @@ public struct KeeperChatStreamRequest: Equatable, Sendable, WireValue, WireWrita
         message: String? = nil,
         userBlocks: [JSONValue]? = nil,
         turnInstructions: String? = nil,
+        replyMode: String? = nil,
         surfaceContext: JSONValue? = nil,
         channel: String? = nil,
         channelUserId: String? = nil,
@@ -1781,6 +1783,7 @@ public struct KeeperChatStreamRequest: Equatable, Sendable, WireValue, WireWrita
         self.message = message
         self.userBlocks = userBlocks
         self.turnInstructions = turnInstructions
+        self.replyMode = replyMode
         self.surfaceContext = surfaceContext
         self.channel = channel
         self.channelUserId = channelUserId
@@ -1798,6 +1801,7 @@ public struct KeeperChatStreamRequest: Equatable, Sendable, WireValue, WireWrita
         self.message = try wire.optional("message")
         self.userBlocks = try wire.optional("user_blocks")
         self.turnInstructions = try wire.optional("turn_instructions")
+        self.replyMode = try wire.optional("reply_mode")
         self.surfaceContext = try wire.optional("surface_context")
         self.channel = try wire.optional("channel")
         self.channelUserId = try wire.optional("channel_user_id")
@@ -1819,6 +1823,7 @@ public struct KeeperChatStreamRequest: Equatable, Sendable, WireValue, WireWrita
             ("message", self.message),
             ("user_blocks", self.userBlocks),
             ("turn_instructions", self.turnInstructions),
+            ("reply_mode", self.replyMode),
             ("surface_context", self.surfaceContext),
             ("channel", self.channel),
             ("channel_user_id", self.channelUserId),

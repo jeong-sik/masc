@@ -39,7 +39,7 @@ interface Reading extends ChatStreamOutcome {
  * Mode-aware, epoch-fenced, 2+1 SSE slot-managed AG-UI chat client
  * (`POST /api/v1/keepers/chat/stream`). Acquires Layer 3 `acquireViewStream`
  * for main chat turns so at most one persistent view/chat SSE stream is live,
- * while ephemeral `/btw` side-queries run on their own abort controller so
+ * while `/btw` side questions run on their own abort controller so
  * they never preempt an active main chat turn.
  *
  * A hidden tab lets go of the main stream while the request runs on. Once the

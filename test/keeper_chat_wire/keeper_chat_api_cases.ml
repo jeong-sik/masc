@@ -333,8 +333,13 @@ let parse_request ~base_path ~media_store body : Yojson.Safe.t =
     let optional_nonempty name value =
       optional_string name (if String.equal value "" then None else Some value)
     in
+    let guidance =
+      match payload.guidance with
+      | Keeper_chat_operation_payload.Ordinary text -> optional_string "turn_instructions" text
+      | Side_question -> optional_string "reply_mode" (Some "side_question")
+    in
     let optional_fields =
-      [ optional_string "turn_instructions" payload.turn_instructions
+      [ guidance
       ; "surface_context", payload.surface_context
       ; optional_nonempty "channel" payload.channel
       ; optional_nonempty "channel_user_id" payload.channel_user_id

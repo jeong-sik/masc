@@ -440,6 +440,9 @@ type keeper_chat_stream_request = {
   ?message : string option;
   ?user_blocks : json list option;
   ?turn_instructions : string option;
+  (* "side_question" requests a concise answer in a separate panel. The
+     request still follows the ordinary journal and transcript path. *)
+  ?reply_mode : string option;
   ?surface_context : json option;
   ?channel : string option;
   ?channel_user_id : string option;

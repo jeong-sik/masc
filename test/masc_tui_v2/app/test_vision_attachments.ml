@@ -290,7 +290,6 @@ let test_wire_fleet_bidirectional_media () =
       request_id = "tui-1";
       origin = Wire_chat_submit.Origin_bare;
       mode = Wire_chat_submit.Follow_up;
-      turn_instructions = None;
       since_seq = None;
       attachments = [ sample_attachment ];
     }

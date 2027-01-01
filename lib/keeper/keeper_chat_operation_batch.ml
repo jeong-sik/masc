@@ -45,7 +45,10 @@ let blocks (input : Payload.decoded_input) =
 let select head candidates =
   match decode head with
   | Error _ -> Ok None
-  | Ok (source, first) ->
+  (* Each side panel owns the answer to one question. Two concurrent
+     questions must not be answered by the same batched reply. *)
+  | Ok (_, { guidance = Payload.Side_question; _ }) -> Ok None
+  | Ok (source, ({ guidance = Payload.Ordinary _; _ } as first)) ->
     let rec from_head = function
       | [] -> []
       | (operation : Operation.t) :: rest as candidates ->
@@ -60,7 +63,7 @@ let select head candidates =
         | Error _ -> members, inputs, attachments
         | Ok (candidate_source, input)
           when same_context source candidate_source
-            && input.turn_instructions = first.turn_instructions
+            && input.guidance = first.guidance
             && input.surface_context = first.surface_context ->
           (match merge_attachments attachments input.attachments with
            | None -> members, inputs, attachments
@@ -76,8 +79,7 @@ let select head candidates =
       let inputs = List.rev inputs in
       let message = String.concat "\n\n" (List.map (fun (input : Payload.decoded_input) -> input.message) inputs) in
       let user_blocks = List.concat_map blocks inputs in
-      let input = Payload.input_to_json ~message ~user_blocks ~attachments
-        ~turn_instructions:first.turn_instructions ~surface_context:first.surface_context in
+      let input = Payload.encode_input { first with message; user_blocks; attachments } in
       Ok (Some { Keeper_chat_operation_queue.members = List.rev members; input })
 
 let run_id operation_id = "keeper-operation-run-" ^ Operation.Operation_id.to_string operation_id

@@ -196,7 +196,8 @@ let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id ~from =
          | None -> Error "original direct runtime operation input is unavailable"
          | Some input ->
            let* decoded = Keeper_chat_operation_payload.input_of_json input in
-           let original_request = match decoded.turn_instructions with
+           let* instructions = Keeper_chat_operation_payload.render_guidance decoded.guidance in
+           let original_request = match instructions with
              | None -> decoded.message
              | Some instructions -> decoded.message ^ "\n\nOriginal turn instructions:\n" ^ instructions in
            let resume = Agent_core.Types.make_message ~origin:Recovery_instruction ~role:User [Text (Printf.sprintf

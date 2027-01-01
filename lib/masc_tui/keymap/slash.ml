@@ -654,8 +654,8 @@ let all : spec list =
       ~en:"Select a Discord message in Keeper chat and reply" ();
     mk Cmd_btw "/btw"
       ~arg_hint:(Say.make ~ko:"<질문>" ~en:"<question>")
-      ~ko:"현재 대화 흐름에 영향을 주지 않는 일회성 질문"
-      ~en:"Ask an ephemeral side-query without polluting thread" ();
+      ~ko:"옆 창에서 짧은 답을 요청합니다. 대화에 기록됩니다."
+      ~en:"Ask for a short answer in a panel. Saved in chat." ();
     mk Cmd_wake "/wake"
       ~arg_hint:(Say.make ~ko:"[이름]" ~en:"[name]")
       ~ko:"Keeper 깨우기 · 온라인 전환 · 일시정지 해제"

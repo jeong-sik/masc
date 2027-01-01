@@ -59,7 +59,6 @@ let build_chat_submit_cmd (m : Model.t) (tx : Drafts.pending_message) ~mode
       message = tx.body;
       origin = Wire_chat_submit.Origin_bare;
       mode;
-      turn_instructions = None;
       since_seq = None;
       attachments = tx.attachments;
     }
@@ -92,9 +91,7 @@ let start_btw_query ~now ~prompt (m : Model.t) =
             keeper_name = keeper;
             message = trimmed;
             origin = Wire_chat_submit.Origin_bare;
-            mode = Wire_chat_submit.Follow_up;
-            turn_instructions =
-              Some "Answer concisely as an ephemeral /btw side-query.";
+            mode = Wire_chat_submit.Side_question;
             since_seq = None;
             attachments = [];
           }

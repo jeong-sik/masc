@@ -1,6 +1,6 @@
 (** Per-Keeper persistent Composer draft map, honest pending transmission
     lifecycle ([tui-chat-design/SKILL.md]), [Steer | Follow_up] delivery mode,
-    Voice PTT state, and [/btw] ephemeral side-query state.
+    Voice PTT state, and [/btw] side panel state.
 
     Drafts are preserved across every workspace, dive, and overlay switch. *)
 
@@ -335,7 +335,7 @@ val set_voice_capabilities : voice_capabilities -> t -> t
 
 val start_btw :
   now:Clock.Mono.t -> keeper:string -> prompt:string -> t -> t * string
-(** Start an ephemeral [/btw] side-query, returning the updated store and fresh
+(** Start a recorded [/btw] side question, returning the updated store and fresh
     [request_id] without touching the keeper's main composer draft. *)
 
 val reset_btw_run : request_id:string -> t -> t

@@ -88,7 +88,7 @@ let send_to ~now ~mode (m : Model.t) keeper =
       let control_token =
         match wire_mode with
         | Steer { control_token; _ } | Steer_autonomous_turn { control_token; _ } -> Some control_token
-        | Follow_up -> None
+        | Follow_up | Side_question -> None
       in
       let drafts = Drafts.mark_sending ?control_token ~now ~request_id drafts in
       let fleet =

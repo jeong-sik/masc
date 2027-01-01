@@ -10,7 +10,7 @@ let inline_modal_for kind =
         [
           {
             Model.key = "prompt";
-            label = Say.make ~ko:"임시 질문 (/btw)" ~en:"Side query (/btw)";
+            label = Say.make ~ko:"/btw 질문 · 대화에 기록" ~en:"/btw question · saved in chat";
             value = "";
             required = true;
             secret = false;

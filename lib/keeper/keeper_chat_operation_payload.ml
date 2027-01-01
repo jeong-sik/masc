@@ -59,10 +59,12 @@ type decoded_source =
   ; origin_turn_ref : Ids.Turn_ref.t option
   }
 
+type guidance = Ordinary of string option | Side_question
+
 type decoded_input =
   { message : string
   ; user_blocks : Keeper_multimodal_input.user_input_block list
-  ; turn_instructions : string option
+  ; guidance : guidance
   ; surface_context : Yojson.Safe.t option
   ; attachments : Keeper_chat_store.attachment list
   }
@@ -79,18 +81,45 @@ let attachment_source_schema = "masc.keeper_chat_operation.source.v6"
 let choice_source_schema = "masc.keeper_chat_operation.source.v7"
 let input_schema = "masc.keeper_chat_operation.input.v1"
 
-let input_to_json ~message ~user_blocks ~turn_instructions ~surface_context
-      ~attachments =
+let guidance_of_fields ~mode ~instructions =
+  match mode, instructions with
+  | None, custom -> Ok (Ordinary custom)
+  | Some (`String "side_question"), None -> Ok Side_question
+  | Some (`String "side_question"), Some _ ->
+      Error "side_question cannot be combined with turn_instructions"
+  | Some _, _ -> Error "unsupported Keeper chat reply_mode"
+;;
+
+let render_guidance = function
+  | Ordinary custom -> Ok custom
+  | Side_question ->
+      Prompt_registry.render_prompt_template Prompt_names.keeper_side_question []
+      |> Result.map Option.some
+;;
+
+let encode_input {message; user_blocks; guidance; surface_context; attachments} =
+  (* Keep the original encoding for ordinary messages. Their admission
+     identity must survive a replay after an upgrade. *)
+  let instructions, mode =
+    match guidance with
+    | Ordinary custom -> custom, []
+    | Side_question -> None, [ "reply_mode", `String "side_question" ]
+  in
   `Assoc
-    [ "schema", `String input_schema
-    ; "message", `String message
-    ; "user_blocks", Keeper_multimodal_input.user_blocks_to_yojson user_blocks
-    ; ( "turn_instructions"
-      , match turn_instructions with None -> `Null | Some value -> `String value )
-    ; ( "surface_context"
-      , match surface_context with None -> `Null | Some value -> value )
-    ; "attachments", Keeper_multimodal_input.attachments_to_yojson attachments
-    ]
+    ([ "schema", `String input_schema
+     ; "message", `String message
+     ; "user_blocks", Keeper_multimodal_input.user_blocks_to_yojson user_blocks
+     ; ( "turn_instructions"
+       , match instructions with None -> `Null | Some value -> `String value )
+     ; ( "surface_context"
+       , match surface_context with None -> `Null | Some value -> value )
+     ; "attachments", Keeper_multimodal_input.attachments_to_yojson attachments
+     ] @ mode)
+;;
+
+let input_to_json ~message ~user_blocks ~turn_instructions ~surface_context ~attachments =
+  encode_input
+    {message; user_blocks; guidance = Ordinary turn_instructions; surface_context; attachments}
 ;;
 
 let string_field ~context fields name =
@@ -841,6 +870,7 @@ let input_of_json json =
         ; "surface_context"
         ; "attachments"
         ]
+      ~optional:[ "reply_mode" ]
       json
   in
   let* schema = string_field ~context fields "schema" in
@@ -860,6 +890,9 @@ let input_of_json json =
     | `String value -> Ok (Some value)
     | _ -> Error "Keeper chat operation input turn_instructions must be string or null"
   in
+  let* guidance =
+    guidance_of_fields ~mode:(List.assoc_opt "reply_mode" fields) ~instructions:turn_instructions
+  in
   let surface_context =
     match List.assoc "surface_context" fields with `Null -> None | value -> Some value
   in
@@ -870,5 +903,5 @@ let input_of_json json =
   let user_blocks =
     Keeper_multimodal_input.normalize_user_blocks ~attachments user_blocks
   in
-  Ok { message; user_blocks; turn_instructions; surface_context; attachments }
+  Ok { message; user_blocks; guidance; surface_context; attachments }
 ;;

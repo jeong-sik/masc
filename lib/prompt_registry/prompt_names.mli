@@ -283,6 +283,7 @@ val keeper_context_librarian_preview : string
 val keeper_codex_native_read : string
 val keeper_antigravity_native_none : string
 val keeper_official_client_resume : string
+val keeper_side_question : string
 val keeper_fork : string
 val keeper_fork_panel : string
 val keeper_fork_channel : string

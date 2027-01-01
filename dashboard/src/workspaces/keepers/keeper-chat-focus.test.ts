@@ -267,7 +267,7 @@ it('does not raise the keyboard of a touch screen', () => {
 it('takes a side question at once when its box is opened, and leaves the focus where one is asked from the message box', () => {
   open()
   const toggle = screen.getByRole('button', { name: '/btw 사이드 질의' })
-  const sideQuestion = () => screen.getByPlaceholderText('임시 사이드 질문을 입력하세요…')
+  const sideQuestion = () => screen.getByPlaceholderText('옆 창에서 물어볼 내용을 입력하세요…')
   fireEvent.click(toggle)
   expect(document.activeElement).toBe(sideQuestion())
 

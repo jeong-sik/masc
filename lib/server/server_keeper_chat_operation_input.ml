@@ -37,13 +37,14 @@ type batch =
   ; members : batch_member_input list
   }
 
-let operation_input_of_payload payload =
-  Keeper_chat_operation_payload.input_to_json
-    ~message:payload.Server_keeper_chat_request.message
-    ~user_blocks:payload.Server_keeper_chat_request.user_blocks
-    ~turn_instructions:payload.Server_keeper_chat_request.turn_instructions
-    ~surface_context:payload.Server_keeper_chat_request.surface_context
-    ~attachments:payload.Server_keeper_chat_request.attachments
+let operation_input_of_payload (payload : Server_keeper_chat_request.keeper_chat_stream_request) =
+  Keeper_chat_operation_payload.encode_input
+    { message = payload.message
+    ; user_blocks = payload.user_blocks
+    ; guidance = payload.guidance
+    ; surface_context = payload.surface_context
+    ; attachments = payload.attachments
+    }
 ;;
 
 type dashboard_person =
@@ -461,9 +462,13 @@ let assemble_payload ~resolved_base_path ?connector_source ?batch ~recorded
       undelivered_replies ~base_path ~keeper_name ~current_input:source
     | None -> []
   in
+  let* instructions =
+    Keeper_chat_operation_payload.render_guidance input.guidance
+    |> Result.map_error (fun detail -> Operation_source_unavailable detail)
+  in
   let turn_instructions =
     Server_keeper_chat_request.combined_turn_instructions
-      ~turn_instructions:input.turn_instructions
+      ~turn_instructions:instructions
       ~surface_context:input.surface_context
   in
   let slack_lines, slack_secondary_content, slack_bot_id = slack_context recorded source in
@@ -562,7 +567,7 @@ let assemble_payload ~resolved_base_path ?connector_source ?batch ~recorded
     ; name = keeper_name
     ; message
     ; user_blocks = input.user_blocks
-    ; turn_instructions = input.turn_instructions
+    ; guidance = input.guidance
     ; surface_context = input.surface_context
     ; channel = source.channel
     ; channel_user_id = source.channel_user_id

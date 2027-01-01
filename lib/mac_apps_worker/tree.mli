@@ -137,6 +137,9 @@ module Make (Mac : S) : sig
   val window_itself : Mac.element -> Mac.element option
   (** The window that this is in, or is itself. A sheet is in one, and the desktop is not. *)
 
+  val deepest : int
+  (** So many elements are around another one at most. *)
+
   val window_around : Mac.element -> int option
   (** Its number. *)
 

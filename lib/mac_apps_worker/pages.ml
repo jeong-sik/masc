@@ -44,6 +44,16 @@ module Make (Mac : S) = struct
   let is_of_chromium element = Option.is_some (Value.only Value.text (Mac.read element [ its_number ]))
   let is_of_webkit element = Option.is_some (Value.only Value.number (Mac.read element [ height_of_its_screen ]))
 
+  let view_around element =
+    let rec out left element =
+      if left = 0 then None
+      else match Mac.read element [ height_of_its_screen; "AXParent" ] with
+        | Ok [ height; around ] when Option.is_some (Value.number height) ->
+          Option.bind (Value.element around) (out (left - 1))
+        | Ok _ -> Some element
+        | Error _ -> None in
+    if is_of_webkit element then out Tree_of.deepest element else None
+
   let what_is_in_the_windows pid =
     let inside (_, window) = match Mac.read window [ "AXChildren" ] with
       | Ok [ them ] -> Value.elements them

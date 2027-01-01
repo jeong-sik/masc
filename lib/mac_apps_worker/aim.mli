@@ -88,6 +88,10 @@ module Make (Mac : S) : sig
 
   val has_the_keyboard : t -> Mac.element -> bool
 
+  val give_the_keyboard : t -> Mac.element -> unit
+  (** A field of this app, which stays where it is. Whether the field took it shows in
+      what is read next. *)
+
   val is_missing : t -> caret -> bool
   (** The caret stands where it was before the press. It can also have gone to
       something that the press has opened, and the field can be gone itself, as

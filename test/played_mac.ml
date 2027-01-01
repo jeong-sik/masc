@@ -102,6 +102,7 @@ module Make () = struct
   let starts : (string -> string option -> int) ref = ref (fun _ _ -> 0)
   let on_press : (point -> unit) ref = ref ignore
   let on_front : (int -> unit) ref = ref ignore  (* another app comes to the front *)
+  let on_news : (int -> unit) ref = ref ignore  (* this one is told that it is in front *)
   let on_write : (element -> string -> (unit, trouble) result) ref = ref (fun _ _ -> Ok ())
   let on_ask : (element -> unit) ref = ref ignore  (* an app is asked what is at a place, and this is *)
   let says_is_there : (point -> element option -> element option) ref = ref (fun _ there -> there)
@@ -109,6 +110,7 @@ module Make () = struct
   let enabled_error : trouble option ref = ref None
   let reading_takes = ref 0.  (* seconds, for each element *)
   let busy : (int * float) option ref = ref None  (* this app answers nothing until then *)
+  let answers_all_the_same : (element -> bool) ref = ref (Fun.const false)  (* as a page does, for its app *)
   let longest_answer = 2.
   let grey : (window -> int -> int -> char) ref = ref (fun _ _ _ -> 'g')
   let drawing = ref 0  (* another picture for another number *)
@@ -374,7 +376,8 @@ module Make () = struct
     | None -> Option.map (fun (window : window) -> window.pid) (Option.bind (window_of it) numbered)
 
   let is_busy_for it = match !busy with
-    | Some (pid, until) when app_that_has it = Some pid -> Float.max 0. (until -. !time)
+    | Some (pid, until) when app_that_has it = Some pid && not (!answers_all_the_same it) ->
+      Float.max 0. (until -. !time)
     | Some _ | None -> 0.
 
   let read it names =
@@ -543,7 +546,8 @@ module Make () = struct
     Option.iter (fun app ->
         if app.hears then begin
           app.active <- active;
-          app.key <- false
+          app.key <- false;
+          if active then !on_news pid
         end) (app_of pid)
 
   (* An app takes a press with the left button for one on a thing only in the window with its keyboard. In another one

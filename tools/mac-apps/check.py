@@ -1684,6 +1684,7 @@ def pointer_ways(s: Stage, name: str, look: Answer, *, rests: bool) -> list[Way]
 
 def use_a_page(s: Stage, name: str, window: int, ways: list[Way], *, front: bool = False) -> None:
     for way in ways:
+        times_left = len(s.cover.rows("went to the back"))
         ran = s.worker.run(window, *way.steps, front=front)
         said = re.search(r'"last: ([^"]*)"', ran.words)
         last = said[1] if said else ran.words[-500:]
@@ -1694,7 +1695,10 @@ def use_a_page(s: Stage, name: str, window: int, ways: list[Way], *, front: bool
         is_done = ran.failure is None and is_known and is_told
         s.expect(ran.failure is not None and not is_told if way.is_refused else is_done, f"{name}: {way.what}",
                  [ran.failure, ran.doubts, last, *typed])
-        if front and way.is_hidden:
+        if not front:
+            s.expect(len(s.cover.rows("went to the back")) == times_left, f"{name}: their app stays in front",
+                     s.cover.rows())
+        elif way.is_hidden:
             s.expect(s.cover.is_in_front(), f"{name}: the app that was in front is there again", s.cover.rows())
 
 
@@ -1864,6 +1868,11 @@ def browsers_are_used(s: Stage) -> None:
         s.went_well(ran)
         if ran.failure is None:
             use_a_page_in_every_way(s, app, ran.window, of_chromium=app == "Google Chrome")
+            look = s.worker.look(ran.window)
+            # Somebody has left the keyboard there, so the page is without it.
+            for way in (password_ways(look, front=False)[0], text_ways(look)[1]):
+                s.went_well(s.worker.run(ran.window, click(look.number(f'text field "{field}"'))))
+                use_a_page(s, f"{app}, with the keyboard in the address", ran.window, [way])
             failures = hover_over_all(s, app, ran.window)
             s.expect(all('middle of button "Below"' in why for why in failures),
                      f"{app}: nothing but Below is out of reach", failures)

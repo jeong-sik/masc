@@ -55,4 +55,7 @@ module Make (Mac : S) : sig
 
   val is_of_webkit : Mac.element -> bool
   (** Only what is in a page: Safari's own fields are like those of any app. *)
+
+  val view_around : Mac.element -> Mac.element option
+  (** What the app has around a page of WebKit, for something in that page. *)
 end

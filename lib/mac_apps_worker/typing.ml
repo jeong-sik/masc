@@ -571,7 +571,7 @@ module Make (Mac : S) = struct
     let* window = Aim_of.current run in
     (* What the field holds afterwards says whether it took the text. *)
     let (_ : Doubt.t option) = Aim_of.attend run (Aim_of.own_window item.element ~otherwise:window) in
-    Aim_of.try_to_write item.element "AXFocused" (Flag true);
+    Aim_of.give_the_keyboard run item.element;
     let called = Words.called ~number item.told in
     let filled doubt =
       let said = (if Option.is_none doubt then "filled " else "sent a value to ") ^ called in

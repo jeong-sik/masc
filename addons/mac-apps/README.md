@@ -230,6 +230,11 @@ not sent. When the new password has as many letters as the old one, a fill empti
 first, and after keys the caret has to stand behind the text. Safari tells its page nothing of
 a password that is put there as a whole, so the worker types it there.
 
+Safari comes to the front when a field of its page gets the keyboard while something else in
+the window has it, such as the address, or before the page has heard that its app is in front.
+With a field for a password it would stay there. So in the back the worker gives the keyboard
+to the page first, and to the field once the app says that this window has it.
+
 After the keys for a page the worker compares the whole field with what it should hold. The
 step fails when the field still holds what it did before, holds nothing, or no longer says
 what it holds. A terminal in a page hands every key to its shell, and its field stays empty.

@@ -116,7 +116,7 @@ module Make (Mac : S) = struct
       comes caret
       || match goal with
       | In_field field ->
-        is_only_chosen field before || (Aim_of.try_to_write field "AXFocused" (Flag true); comes caret)
+        is_only_chosen field before || (Aim_of.give_the_keyboard run field; comes caret)
       | At_place _ -> false in
     run.missing := Option.bind caret (fun caret -> if has_it caret then None else Some caret);
     match caret, !(run.missing) with

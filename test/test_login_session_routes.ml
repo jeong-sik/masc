@@ -216,7 +216,12 @@ let a_person_ends_one_or_all_the_others () =
     Alcotest.(check int) "one ended" 204 (code ended);
     Alcotest.(check (list string)) "this browser keeps its cookie" [] (cookies ended);
     Alcotest.(check (list bool)) "that one and no other" [ true; false; true; true ] (act ());
-    Alcotest.(check int) "it ended already" 409 (code (end_one (id lost)));
+    let again = end_one (id lost) in
+    Alcotest.(check int) "it ended already" 409 (code again);
+    Alcotest.check json "a session end" (`String "session_already_ended")
+      (Yojson.Safe.Util.member "code" (body again));
+    Alcotest.check json "the session that ended" (`String (id lost))
+      (Yojson.Safe.Util.member "session_id" (body again));
     let end_others () = body (S.end_others t.login_routes (changing here)) in
     Alcotest.check json "the two that were left" (`Assoc [ "ended", `Int 2 ]) (end_others ());
     Alcotest.(check (list bool)) "this browser stays" [ true; false; false; false ] (act ());

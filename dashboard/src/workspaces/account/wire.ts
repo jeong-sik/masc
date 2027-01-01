@@ -12,7 +12,7 @@
  * - `GET /api/v1/auth/changes` (the access changes of the authorization log, for an Admin)
  */
 
-import { apiGet, apiMutate, bumpPermissionRevision, type ApiError } from '../../core/transport'
+import { apiGet, apiMutate, apiReadOnce, bumpPermissionRevision, type ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { asCount } from '../../lib/json-coerce'
@@ -235,12 +235,28 @@ export function decodeIssuedPat(raw: unknown): IssuedPat {
   if (!isRecord(raw)) throw new Error('Invalid issued PAT payload')
   const id = nonEmptyString(raw.pat_id)
   const token = nonEmptyString(raw.token)
-  if (!id || !token) throw new Error('Issued PAT missing pat_id or token')
+  if (!isAuthzId(id) || !token || /\s/.test(token) || Object.keys(raw).length !== 2) throw new Error('Invalid issued PAT payload')
   return { id, token }
 }
 
+/** A follow-up after a lost write must not share a GET that started
+ * before it. Disabling the browser cache alone still shares that read. */
+export function readAccountList<T>(
+  path: string,
+  read: (raw: unknown) => T,
+  options: { fetchImpl?: typeof fetch; signal?: AbortSignal },
+): Promise<Result<T, ApiError>> {
+  return apiReadOnce<T>({ method: 'GET', path, cache: 'no-store' }, {
+    ...options,
+    decode(raw, status) {
+      if (status !== 200 || !isRecord(raw) || 'error' in raw) throw new Error('계정 목록을 확인하지 못했습니다.')
+      return read(raw)
+    },
+  })
+}
+
 export function listPats(fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<Result<PatsList, ApiError>> {
-  return apiGet<PatsList>('/api/v1/auth/pats', { fetchImpl, signal, decode: decodePatsList })
+  return readAccountList('/api/v1/auth/pats', decodePatsList, { fetchImpl, signal })
 }
 
 /** The server reads exactly these members in this order. A name has no white space at either end. */
@@ -263,12 +279,25 @@ export function issuePat(
       },
       expires_at_ms: expiresAtMs,
     },
-    { fetchImpl, decode: decodeIssuedPat },
+    {
+      fetchImpl,
+      decode(raw, status) {
+        if (status !== 200) throw new Error('개인 액세스 토큰 발급 결과를 확인하지 못했습니다.')
+        return decodeIssuedPat(raw)
+      },
+    },
   )
 }
 
+export function decodeNoContent(raw: unknown, status: number): null {
+  if (status !== 204 || raw !== null) throw new Error('계정 변경 결과를 확인하지 못했습니다.')
+  return null
+}
+
 export function revokePat(id: string, fetchImpl?: typeof fetch): Promise<Result<null, ApiError>> {
-  return apiMutate<null>('DELETE', `/api/v1/auth/pats/${encodeURIComponent(id)}`, undefined, { fetchImpl })
+  return apiMutate<null>('DELETE', `/api/v1/auth/pats/${encodeURIComponent(id)}`, undefined, {
+    fetchImpl, decode: decodeNoContent,
+  })
 }
 
 // ── External Identity (Shared by Members & Allowlist) ───────────────────
@@ -422,13 +451,7 @@ export function decodeMembersList(raw: unknown): MembersList {
 }
 
 export function listMembers(fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<Result<MembersList, ApiError>> {
-  return apiGet<MembersList>('/api/v1/auth/members', {
-    fetchImpl, signal,
-    decode(raw, status) {
-      if (status !== 200) throw new Error('구성원 목록을 확인하지 못했습니다.')
-      return decodeMembersList(raw)
-    },
-  })
+  return readAccountList('/api/v1/auth/members', decodeMembersList, { fetchImpl, signal })
 }
 
 // These routes return only the affected user and the committed change.
@@ -440,11 +463,6 @@ function memberReceipt<const T extends Readonly<Record<string, string>>>(expecte
     if (status !== 200 || !matches(raw)) throw new Error('구성원 변경 결과를 확인할 수 없습니다.')
     return raw
   }
-}
-
-function memberNoContent(raw: unknown, status: number): null {
-  if (status !== 204 || raw !== null) throw new Error('구성원 변경 결과를 확인할 수 없습니다.')
-  return null
 }
 
 export function disableMember(
@@ -494,7 +512,7 @@ export function revokeAdminMember(
 
 export function deleteMember(userId: string, fetchImpl?: typeof fetch): Promise<Result<null, ApiError>> {
   return apiMutate<null>('DELETE', `/api/v1/auth/members/${encodeURIComponent(userId)}`, undefined, {
-    fetchImpl, decode: memberNoContent,
+    fetchImpl, decode: decodeNoContent,
   })
 }
 
@@ -924,15 +942,7 @@ export function listPermissionSets(
   fetchImpl?: typeof fetch,
   signal?: AbortSignal,
 ): Promise<Result<PermissionSetList, ApiError>> {
-  return apiGet<PermissionSetList>('/api/v1/auth/permission-sets', {
-    fetchImpl,
-    signal,
-    cache: 'no-store',
-    decode(raw, status) {
-      if (status !== 200) throw new Error('권한 묶음 목록을 확인하지 못했습니다.')
-      return decodePermissionSetsList(raw)
-    },
-  })
+  return readAccountList('/api/v1/auth/permission-sets', decodePermissionSetsList, { fetchImpl, signal })
 }
 
 export function createPermissionSet(
@@ -985,7 +995,7 @@ export async function attachMemberPermissionSet(
     'POST',
     `/api/v1/auth/members/${encodeURIComponent(userId)}/permission-set`,
     { permission_set_id: permissionSetId },
-    { fetchImpl, decode: memberNoContent },
+    { fetchImpl, decode: decodeNoContent },
   )
   if (res.ok) bumpPermissionRevision()
   return res
@@ -999,7 +1009,7 @@ export async function detachMemberPermissionSet(
     'DELETE',
     `/api/v1/auth/members/${encodeURIComponent(userId)}/permission-set`,
     undefined,
-    { fetchImpl, decode: memberNoContent },
+    { fetchImpl, decode: decodeNoContent },
   )
   if (res.ok) bumpPermissionRevision()
   return res

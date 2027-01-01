@@ -52,7 +52,8 @@ val last_use : Authz_zone.t -> Authz_credential_use.credential -> field list
 
     A 404 when no session or PAT has the id, and the same 404 when the author is
     neither its owner nor an Admin, so it says nothing of what others have. A
-    409 for one that ended already, a 403 for an author who does not act now, and
+    409 for one that ended already, with [code] and the corresponding
+    [session_id] or [pat_id]. A 403 for an author who does not act now, and
     a 503 when the store or the log does not take a record. A 500 is a record
     that this server made wrong. *)
 val refused : ?fields:field list -> Authz_write.error -> Login_routes.answer

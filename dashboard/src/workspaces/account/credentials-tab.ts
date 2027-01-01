@@ -70,29 +70,30 @@ export function CredentialsTab(): ReactElement {
 
   const end = (what: 'session' | 'pat', id: string, whose: string) => {
     // The row says that its end is out. Nothing is asked while one is.
+    if (unread || loading) return
     setAsked(null)
     void write(`${what}:${id}`, async (wanted) => {
       const res = await (what === 'session' ? endSession(id) : revokePat(id))
       if (!wanted()) return
-      const wrong = tellEnd(what, res, whose)
-      setProblem(wrong)
-      if (wrong === null) await reload()
+      setProblem(tellEnd(what, id, res, whose))
+      await reload()
     })
   }
 
-  const confirmEnd = (key: End, question: string, client: string | null, onConfirm: () => void) => asked === key && html`
+  const confirmEnd = (key: End, question: string, client: string | null, onConfirm: () => void) => asked === key && unread === null && !loading && html`
     <${ConfirmEnd} question=${question} client=${client} onConfirm=${onConfirm} onCancel=${() => setAsked(null)} />
   `
 
   const endGuest = (keeper: string, grantId: string) => {
+    if (unread || loading) return
     setAsked(null)
     void write(`guest:${grantId}`, async (wanted) => {
       const res = await revokeSlackGuest(keeper, grantId)
       if (!wanted()) return
       const left = !res.ok && olderGuestLeft(res.error)
-      const wrong = left ? OLDER_GUEST_LEFT_WORDS : tellEnd('guest', res, keeper)
+      const wrong = left ? OLDER_GUEST_LEFT_WORDS : tellEnd('guest', grantId, res, keeper)
       setProblem(wrong)
-      if (left || wrong === null) await reload()
+      await reload()
     })
   }
 
@@ -132,7 +133,7 @@ export function CredentialsTab(): ReactElement {
           </div>
           <${EndButton}
             ending=${running === `guest:${row.grantId}`}
-            disabled=${running !== null}
+            disabled=${running !== null || unread !== null || loading}
             onEnd=${() => ask(`guest:${row.grantId}`)}
           />
         </li>
@@ -172,7 +173,7 @@ export function CredentialsTab(): ReactElement {
                   session=${session}
                   recordedSinceMs=${recordedSinceMs}
                   ending=${running === `session:${session.id}`}
-                  disabled=${running !== null}
+                  disabled=${running !== null || unread !== null || loading}
                   onEnd=${() => ask(`session:${session.id}`)}
                 />
                 ${confirmEnd(
@@ -194,7 +195,7 @@ export function CredentialsTab(): ReactElement {
                   <${PatFacts} pat=${pat} recordedSinceMs=${recordedSinceMs} />
                   <${EndButton}
                     ending=${running === `pat:${pat.id}`}
-                    disabled=${running !== null}
+                    disabled=${running !== null || unread !== null || loading}
                     onEnd=${() => ask(`pat:${pat.id}`)}
                   />
                 </li>

@@ -181,6 +181,27 @@ describe('Account → 로그인과 토큰 (CredentialsTab)', () => {
   const GUEST = wireSlackGuest('g-1', { keeper: 'operator-keeper' })
   const END_GUEST = 'DELETE /api/v1/auth/keepers/slack-guests/g-1?keeper=operator-keeper'
 
+  it.each([
+    [404, { error: 'no grant' }],
+    [409, { error: 'gone', code: 'pat_already_revoked', pat_id: 'g-1' }],
+    [202, null],
+  ] as const)('does not present a missing or unconfirmed Slack guest as ended (%i)', async (status, body) => {
+    const left = { now: { slack_guests: [GUEST] } }
+    const sent = await openWith(left, {
+      [END_GUEST]: () => {
+        left.now = { slack_guests: [GUEST, wireSlackGuest('g-2')] }
+        return answer(body, status)
+      },
+    })
+    await press(endButton('data-guest-id', 'g-1'))
+    await press(confirmButton())
+    await waitFor(() => expect(endButton('data-guest-id', 'g-2')).not.toBeNull())
+    expect(endButton('data-guest-id', 'g-1')).not.toBeNull()
+    expect(container.querySelector('[role="alert"]')).not.toBeNull()
+    expect(shellToasts.value).toHaveLength(0)
+    expect(writes(sent)).toEqual([END_GUEST])
+  })
+
   it('ends a Slack guest of an Operator Keeper only after the confirmation, and reads the list again', async () => {
     const left = { now: { slack_guests: [GUEST] } as Readonly<Record<string, unknown>> }
     const sent = await openWith(left, {

@@ -12,12 +12,14 @@
  * The lists hold only what still stands. One's own tokens, and the end of a token, are in `wire.ts`.
  */
 
-import { apiGet, apiMutate, type ApiError } from '../../core/transport'
+import { apiMutate, type ApiError } from '../../core/transport'
 import { asCount } from '../../lib/json-coerce'
 import type { Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { OLDER_GRANTS_LEFT_CODE } from '../keepers/slack-guests-words'
 import {
+  decodeNoContent,
+  readAccountList,
   decodeExternalIdentity,
   decodeLastUse,
   decodeMemberRole,
@@ -89,17 +91,21 @@ export function decodeSessionsList(raw: unknown): SessionsList {
 const SESSIONS_PATH = '/api/v1/auth/sessions'
 
 export function listSessions(signal: AbortSignal): Promise<Result<SessionsList, ApiError>> {
-  return apiGet<SessionsList>(SESSIONS_PATH, { signal, decode: decodeSessionsList })
+  return readAccountList(SESSIONS_PATH, decodeSessionsList, { signal })
 }
 
 export function endSession(id: string): Promise<Result<null, ApiError>> {
-  return apiMutate<null>('DELETE', `${SESSIONS_PATH}/${encodeURIComponent(id)}`)
+  return apiMutate<null>('DELETE', `${SESSIONS_PATH}/${encodeURIComponent(id)}`, undefined, { decode: decodeNoContent })
 }
 
-/** Whether the refused end of a session or a token found nothing left to end: it ended meanwhile (409), or the server
- *  has none with this id that this person may end (404). */
-export function endedAlready(error: ApiError): boolean {
-  return error.kind === 'not_found' || error.kind === 'conflict_cas'
+/** A missing or foreign credential has the same 404. A conflict can
+ * also precede the operation. Match the recorded end and its subject. */
+export function endedAlready(error: ApiError, what: 'session' | 'pat', id: string): boolean {
+  const raw = error.body
+  if (error.status !== 409 || !isRecord(raw) || typeof raw.error !== 'string' || Object.keys(raw).length !== 3) return false
+  return what === 'session'
+    ? raw.code === 'session_already_ended' && raw.session_id === id
+    : raw.code === 'pat_already_revoked' && raw.pat_id === id
 }
 
 function decodeCount(raw: unknown, field: string): number {
@@ -108,22 +114,21 @@ function decodeCount(raw: unknown, field: string): number {
   return count
 }
 
-/** A request that ends several stops at the first one that fails, and says beside the error how many it had ended. It
- *  says no count when it was refused before the first one, and there is none when no answer came: both read as 0. */
-function countBesideError(error: ApiError, field: string): number {
-  return (isRecord(error.body) ? asCount(error.body[field]) : null) ?? 0
-}
-
 /** Answers how many sessions it ended. */
 export function endOtherSessions(): Promise<Result<number, ApiError>> {
   return apiMutate<number>('POST', `${SESSIONS_PATH}/end-others`, undefined, {
-    decode: (raw) => decodeCount(raw, 'ended'),
+    decode(raw, status) {
+      if (status !== 200 || !isRecord(raw) || Object.keys(raw).length !== 1) throw new Error('로그아웃 결과를 확인하지 못했습니다.')
+      return decodeCount(raw, 'ended')
+    },
   })
 }
 
 /** How many sessions {@link endOtherSessions} had ended when it failed. */
-export function sessionsEndedBefore(error: ApiError): number {
-  return countBesideError(error, 'ended')
+export function sessionsEndedBefore(error: ApiError): number | null {
+  return isRecord(error.body) && typeof error.body.error === 'string' && Object.keys(error.body).length === 2
+    ? asCount(error.body.ended)
+    : null
 }
 
 // ── Everybody's credentials (Admin-only) ────────────────────────────────
@@ -213,7 +218,7 @@ function decodeSlackGuests(row: Record<string, unknown>): SlackGuestsRow {
 
 /** The end of a guest ended the named one, and another one of the same Slack account could not end. */
 export function olderGuestLeft(error: ApiError): boolean {
-  return error.code === OLDER_GRANTS_LEFT_CODE
+  return error.status === 503 && error.code === OLDER_GRANTS_LEFT_CODE
 }
 
 export function decodeStandingCredentials(raw: unknown): StandingCredentials {
@@ -264,13 +269,7 @@ export function decodeStandingCredentials(raw: unknown): StandingCredentials {
 }
 
 export function listStandingCredentials(signal: AbortSignal): Promise<Result<StandingCredentials, ApiError>> {
-  return apiGet<StandingCredentials>('/api/v1/auth/credentials', {
-    signal, cache: 'no-store',
-    decode(raw, status) {
-      if (status !== 200) throw new Error('로그인과 토큰 목록을 확인하지 못했습니다.')
-      return decodeStandingCredentials(raw)
-    },
-  })
+  return readAccountList('/api/v1/auth/credentials', decodeStandingCredentials, { signal })
 }
 
 /** How many sessions and tokens of a person a request ended. */

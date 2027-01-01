@@ -18,6 +18,8 @@ import { ConfirmButton } from '../../components/primitives/confirm-button'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { useUnnamedReads } from '../../core/followed-reads'
+import { classifyOutboxApiError } from '../../core/mutation-outbox'
+import { useOneWrite } from '../../lib/use-request'
 import { pushShellToast } from '../../shell/shell-state'
 import { PatFacts, tellEnd } from './credential-rows'
 import {
@@ -47,14 +49,18 @@ export function PatsTab(): ReactElement {
   const epoch = sessionEpoch.value
   const [{ recordedSinceMs, pats }, setList] = useState<PatsList>(NO_PATS)
   const [loading, setLoading] = useState(true)
+  const [problem, setProblem] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [preset, setPreset] = useState<PatUsePreset>('read_only')
   const [expiry, setExpiry] = useState<ExpiryChoice>('30d')
-  const [issuing, setIssuing] = useState(false)
+  const { run: write, running, drop } = useOneWrite<'issue' | `revoke:${string}`>()
+  const issuing = running === 'issue'
   const [issued, setIssued] = useState<IssuedPat | null>(null)
-  const [revokingId, setRevokingId] = useState<string | null>(null)
   const [loadedOnce, setLoadedOnce] = useState(false)
+  // A page restored from the back-forward cache may still have a write in flight.
+  // Keep the write locked but never reveal its return value in a later visit.
+  const visit = useRef(0)
   const mountedRef = useRef(true)
   const loadAbortRef = useRef<AbortController | null>(null)
 
@@ -69,6 +75,9 @@ export function PatsTab(): ReactElement {
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
     if (res.ok) {
       setList(res.value)
+      setIssued(current => current && res.value.pats.some(pat =>
+        pat.id === current.id && (pat.status === 'revoked' || pat.status === 'expired'),
+      ) ? null : current)
       setLoadedOnce(true)
     } else if (res.error.kind !== 'epoch_stale' && res.error.kind !== 'aborted') {
       setError(res.error.message)
@@ -82,9 +91,13 @@ export function PatsTab(): ReactElement {
     setLoadedOnce(false)
     setError(null)
     setIssued(null)
-    setRevokingId(null)
+    setProblem(null)
+    drop()
     void reload()
-    const onPageHide = () => setIssued(null)
+    const onPageHide = () => {
+      visit.current++
+      setIssued(null)
+    }
     window.addEventListener('pagehide', onPageHide)
     return () => {
       mountedRef.current = false
@@ -92,49 +105,47 @@ export function PatsTab(): ReactElement {
       window.removeEventListener('pagehide', onPageHide)
       setIssued(null)
     }
-  }, [reload, epoch])
+  }, [drop, reload, epoch])
   useUnnamedReads(() => { void reload() })
 
   const trimmedName = name.trim()
 
-  const handleIssue = async (event: SyntheticEvent) => {
+  const canIssue = running === null && issued === null && trimmedName !== '' && !loading && error === null
+  const handleIssue = (event: SyntheticEvent) => {
     event.preventDefault()
-    if (issuing || trimmedName === '') return
-    const startEpoch = currentSessionEpoch()
-    setIssuing(true)
-    setError(null)
-    try {
+    if (!canIssue || !isEpochCurrent(epoch)) return
+    void write('issue', async wanted => {
+      setProblem(null)
+      const started = visit.current
       const res = await issuePat(trimmedName, preset, computeExpiresAtMs(expiry))
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!wanted()) return
       if (!res.ok) {
-        setError(res.error.message)
+        if (classifyOutboxApiError(res.error) === 'reconciling') {
+          setProblem('토큰 발급 여부를 확인하지 못했습니다. 다시 발급하기 전에 새 토큰이 목록에 있는지 확인하세요.')
+          await reload()
+        } else setProblem(res.error.message)
         return
       }
-      setIssued(res.value)
       setName('')
-      pushShellToast('새 개인 액세스 토큰을 발급했습니다.', 'success')
+      if (started === visit.current) {
+        setIssued(res.value)
+        pushShellToast('새 개인 액세스 토큰을 발급했습니다.', 'success')
+      } else {
+        setProblem('페이지를 떠난 동안 토큰을 발급했습니다. 값을 볼 수 없으니 목록에서 해당 토큰을 해지하세요.')
+      }
       await reload()
-    } finally {
-      if (mountedRef.current) setIssuing(false)
-    }
+    })
   }
 
-  const handleRevoke = async (id: string) => {
-    const startEpoch = currentSessionEpoch()
-    setRevokingId(id)
-    try {
-      const res = await revokePat(id)
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      const wrong = tellEnd('pat', res)
-      if (wrong !== null) {
-        setError(wrong)
-        return
-      }
-      await reload()
-    } finally {
-      if (mountedRef.current) setRevokingId(null)
-    }
-  }
+  const handleRevoke = (id: string) => write(`revoke:${id}`, async wanted => {
+    if (error || loading || !isEpochCurrent(epoch)) return
+    const res = await revokePat(id)
+    if (!wanted()) return
+    const wrong = tellEnd('pat', id, res)
+    setProblem(wrong)
+    if (wrong === null) setIssued(current => current?.id === id ? null : current)
+    await reload()
+  })
 
   return html`
     <div className="ap-acct-stack" data-testid="account-pats-tab">
@@ -156,6 +167,7 @@ export function PatsTab(): ReactElement {
               className="ap-input"
               placeholder="예: 노트북 터미널"
               value=${name}
+              disabled=${issuing}
               onInput=${(e: SyntheticEvent) => setName((e.currentTarget as HTMLInputElement).value)}
             />
           </label>
@@ -165,6 +177,7 @@ export function PatsTab(): ReactElement {
             <select
               className="ap-input"
               value=${preset}
+              disabled=${issuing}
               onChange=${(e: SyntheticEvent) => setPreset((e.currentTarget as HTMLSelectElement).value as PatUsePreset)}
             >
               <option value="read_only">읽기 전용 (내 계정과 서버 상태)</option>
@@ -177,6 +190,7 @@ export function PatsTab(): ReactElement {
             <select
               className="ap-input"
               value=${expiry}
+              disabled=${issuing}
               onChange=${(e: SyntheticEvent) => setExpiry((e.currentTarget as HTMLSelectElement).value as ExpiryChoice)}
             >
               <option value="7d">7일</option>
@@ -186,7 +200,7 @@ export function PatsTab(): ReactElement {
             </select>
           </label>
 
-          <button type="submit" className="btn-primary" disabled=${issuing || trimmedName === ''}>
+          <button type="submit" className="btn-primary" disabled=${!canIssue}>
             ${issuing ? '발급하는 중…' : '토큰 발급'}
           </button>
         </form>
@@ -194,7 +208,7 @@ export function PatsTab(): ReactElement {
         ${issued && html`
           <div className="ap-secret-box" role="status" data-testid="issued-pat-secret">
             <div className="ap-secret-head">
-              <strong>일회용 토큰을 발급했습니다 (${issued.id}). 지금 복사하세요. 다시 볼 수 없습니다.</strong>
+              <strong>개인 액세스 토큰을 발급했습니다 (${issued.id}). 지금 복사하세요. 다시 볼 수 없습니다.</strong>
               <button type="button" className="btn-ghost" onClick=${() => setIssued(null)}>닫기</button>
             </div>
             <div className="ap-secret-value">
@@ -222,9 +236,10 @@ export function PatsTab(): ReactElement {
       <section className="ap-card">
         <header className="ap-card-head">
           <h2 className="ap-card-title">발급한 토큰 (${pats.length})</h2>
-          <${RefreshButton} onRefresh=${reload} />
+          <${RefreshButton} onRefresh=${() => { setProblem(null); return reload() }} />
         </header>
 
+        ${problem && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${problem}</div>`}
         ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
         ${loading
           ? html`<p className="ap-muted">토큰 목록을 불러오는 중…</p>`
@@ -240,9 +255,9 @@ export function PatsTab(): ReactElement {
                           label=${`${pat.name ?? '이름 없는 토큰'} 해지`}
                           question="이 토큰을 쓰는 프로그램이 바로 멈추고, 되살릴 수 없습니다."
                           className="btn-ghost"
-                          isWaiting=${revokingId === pat.id}
+                          isWaiting=${running !== null || error !== null || loading}
                           onConfirm=${() => { void handleRevoke(pat.id) }}
-                        >${revokingId === pat.id ? '해지하는 중…' : '해지'}<//>
+                        >${running === `revoke:${pat.id}` ? '해지하는 중…' : '해지'}<//>
                       `}
                     </li>
                   `)}

@@ -10,6 +10,7 @@ import type { ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 import { pushShellToast } from '../../shell/shell-state'
 import './account-ux.css'
+import { classifyOutboxApiError } from '../../core/mutation-outbox'
 import { endedAlready, type SessionRecord, type StandingStatus } from './credentials-wire'
 import type { CredentialUse, PatRecord } from './wire'
 import { END_WORDS, formatUtcTime, lastUseWords, patStatusWords, standingStatusWords } from './words'
@@ -160,15 +161,17 @@ export function OtherCredentialRow({ id, holder, issuedAtMs, expiresAtMs, status
 }
 
 /**
- * Tells what came of the end of one session or token. Answers what went wrong, or null when it is gone and the list is
- * to be read again. One that had ended already is gone as the person asked: that is news, not a failure. `whose` names
- * it where the list is not one's own.
+ * Only an end confirmed by the route or by a prior record is conclusive.
+ * Keep the feedback separate from the fresh list of what still stands.
  */
-export function tellEnd(what: keyof typeof END_WORDS, res: Result<null, ApiError>, whose?: string): string | null {
+export function tellEnd(what: keyof typeof END_WORDS, id: string, res: Result<null, ApiError>, whose?: string): string | null {
   const words = END_WORDS[what]
   const named = whose === undefined ? '' : ` (${whose})`
-  if (!res.ok && !endedAlready(res.error)) return `${words.failed}${named}: ${res.error.message}`
   if (res.ok) pushShellToast(`${words.done}${named}`, 'success')
-  else pushShellToast(`${words.already}${named}`, 'info')
+  else if (what !== 'guest' && endedAlready(res.error, what, id)) pushShellToast(`${words.already}${named}`, 'info')
+  else if (res.error.status === 404 || res.error.status === 409 || classifyOutboxApiError(res.error) === 'reconciling') {
+    const detail = res.error.kind === 'server' ? ' ' + res.error.message : ''
+    return `종료 결과를 확인하지 못했습니다${named}. 최신 목록을 확인하세요.${detail}`
+  } else return `${words.failed}${named}: ${res.error.message}`
   return null
 }

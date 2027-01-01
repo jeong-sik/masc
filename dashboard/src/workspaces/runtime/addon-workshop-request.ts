@@ -3,6 +3,7 @@ import { signal } from '@preact/signals-react'
 import { apiMutate, authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core'
 import { canWriteWorkspaceContent, resolveWorkspaceUrl, workspaceTargets } from '../../core/auth'
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
+import { actionResponse, admissionDenied } from './lane-action-response'
 import { randomUuid } from '../../lib/uuid'
 import { sameBrief, type Brief } from './addon-workshop-contract'
 import { readReceipt, type QuestionReceipt, type QuestionRequest, type WorkshopOffer } from './addon-workshop-model'
@@ -122,10 +123,10 @@ export function useQuestionRequest(target: QuestionTarget) {
       request_id: `question-${randomUuid()}`, action: { kind: 'ask', topic: topic.trim(), confirm: offer.scope, ...(brief && { brief }) },
     }
     put({ request, receipt: { state: 'sending' } })
-    const outcome = await apiMutate<unknown>('POST', actions, request, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+    const outcome = await apiMutate<unknown>('POST', actions, request, { timeoutMs: DEFAULT_POST_TIMEOUT_MS, decode: actionResponse })
     if (!allowed(epoch) || current().active?.request !== request) return
     if (!outcome.ok) {
-      const denied = ['unauthorized', 'forbidden', 'csrf_rejected', 'validation'].includes(outcome.error.kind)
+      const denied = admissionDenied(outcome.error)
       put({ request, receipt: denied
         ? { state: 'rejected', reason: '요청을 접수할 수 없습니다. 권한과 현재 Add-on 설정을 확인해 주세요.' }
         : { state: 'unverified' } })

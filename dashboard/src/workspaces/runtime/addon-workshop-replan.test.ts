@@ -160,10 +160,13 @@ it('allows restoring an edit on an explicit HTTP refusal before dispatch', async
   expect(calls.map(c => c.args.operation)).toEqual(['plan_opinion', 'request'])
 })
 
-it('keeps HTTP 409 ambiguous and never allows a second submission from its receipt', async () => {
+it.each([202, 409])('keeps HTTP %i ambiguous and never allows a second submission from its receipt', async status => {
   server(({ args }) => args.operation === 'plan_opinion' ? opinion()
-    : args.operation === 'request' ? Response.json({ error: 'operator outcome unknown' }, { status: 409 })
-      : confirmation(args, 'outcome_unknown'))
+    : args.operation !== 'request' ? confirmation(args, 'outcome_unknown')
+      : status === 409 ? Response.json({ error: 'operator outcome unknown' }, { status })
+      : Response.json({ status: 'confirmed', result: {
+          schema: replanSchema, run: args.run, request_id: args.request_id, expected_seq: args.expected_seq, stage: 'brief',
+        } }, { status }))
   render(workshop())
   open()
   await editor()

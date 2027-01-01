@@ -1,6 +1,7 @@
 /** A worker opts into the question form through a closed action variant. No
  * installation names, prompt text or event-name guesses select a workflow. */
-import { followKind, journalAt, offersBrief, offersControls, readBrief, readControls, readOriginal, readPlans, replanSchema, replanScope, sameAction, sameBrief, type Brief, type Controls, type Original, type Plans } from './addon-workshop-contract'
+import { followKind, journalAt, offersBrief, offersControls, readBrief, readControls, readOriginal, readPlans, replanSchema, replanScope, sameBrief, type Brief, type Controls, type Original, type Plans } from './addon-workshop-contract'
+import { matchesWorkshopReply } from './lane-action-response'
 import { isRecord } from '../../lib/type-guards'
 import { hostRequest, modelWaits, type ModelWait } from './addon-host-wait'
 import type { LaneAddonInstanceRow } from './types'
@@ -401,10 +402,11 @@ function rejection(raw: unknown) {
 
 export function readReceipt(raw: unknown, request: QuestionRequest): QuestionReceipt {
   const unverified = { state: 'unverified' } as const
-  if (!isRecord(raw) || raw.instance_id !== request.instance_id || raw.incarnation !== request.expected_incarnation ||
-      raw.request_id !== request.request_id || !sameAction(raw.action, request.action)) return unverified
+  if (!matchesWorkshopReply(raw, request)) return unverified
   const result = isRecord(raw.result) ? raw.result : null
   const run = line(result?.run)
+  if (run !== null && run.trim() !== run) return unverified
+  if (result && 'reused' in result && typeof result.reused !== 'boolean') return unverified
   const archived = result && progressOf(result)
   if (result && (raw.state === 'confirmed' || raw.state === 'outcome_unknown')) {
     // A starting question may have no receipt. A malformed progress envelope

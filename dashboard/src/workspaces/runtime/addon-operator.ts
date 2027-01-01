@@ -27,7 +27,13 @@ export async function operatorResult(
   timeoutMs = 0,
 ) {
   if (signal.aborted || !currentAdmin(epoch)) return null
-  const result = await apiMutate<unknown>('POST', port, { ...body, ...address }, { signal, cache: 'no-store', timeoutMs })
+  const result = await apiMutate<unknown>('POST', port, { ...body, ...address }, {
+    signal, cache: 'no-store', timeoutMs,
+    decode(raw, status) {
+      if (status !== 200) throw new Error('운영자 요청의 완료를 확인하지 못했습니다.')
+      return raw
+    },
+  })
   return !signal.aborted && currentAdmin(epoch) ? result : null
 }
 

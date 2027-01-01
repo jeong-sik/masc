@@ -329,7 +329,11 @@ describe('fetchLaneAddonActionStatusRelay (GraphQL Relay)', () => {
     })
   })
 
-  it('rejects malformed actionJson as decode error', async () => {
+  it.each([
+    { actionJson: '{bad', resultJson: null },
+    { actionJson: '{"kind":"stop","kind":"revise"}', resultJson: null },
+    { actionJson: '{"kind":"ask"}', resultJson: '{"run":"one","run":"two"}' },
+  ])('rejects malformed or ambiguous action status JSON %#', async ({ actionJson, resultJson }) => {
     globalThis.fetch = vi.fn(async () => Response.json({
       data: {
         laneAddonActionStatus: {
@@ -337,9 +341,9 @@ describe('fetchLaneAddonActionStatusRelay (GraphQL Relay)', () => {
           instanceId: 'inst-1',
           incarnation: 'inc-1',
           requestId: 'req-1',
-          state: 'QUEUED',
-          actionJson: '{bad',
-          resultJson: null,
+          state: resultJson === null ? 'QUEUED' : 'CONFIRMED',
+          actionJson,
+          resultJson,
           detail: null,
         },
       },

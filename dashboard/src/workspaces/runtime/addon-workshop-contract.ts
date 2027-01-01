@@ -1,4 +1,5 @@
 // These capabilities are advertised by the worker. An installation name never selects a workflow.
+import { sameJson as sameAction } from '../../lib/json-equality'
 import { isRecord } from '../../lib/type-guards'
 
 type Json = Record<string, unknown>
@@ -165,11 +166,4 @@ export function readControls(raw: unknown): Controls | undefined {
 export const journalSchema = 'masc.lane.workshop.journal.v1'
 export const journalAt = (raw: unknown) => isRecord(raw) && raw.schema === journalSchema && count(raw.sequence) ? raw.sequence : undefined
 
-// The host may order object keys differently. Unknown fields or a different consent must never resolve this action.
-export function sameAction(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => sameAction(v, b[i]))
-  if (!isRecord(a) || !isRecord(b)) return false
-  const keys = Object.keys(a)
-  return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && sameAction(a[key], b[key]))
-}
+export { sameAction }

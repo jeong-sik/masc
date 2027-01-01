@@ -3,6 +3,7 @@ import { apiMutate, authSession, isEpochCurrent } from '../../core'
 import { canManageWorkspaceContent, canWriteWorkspaceContent, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { html } from '../../lib/html'
+import { actionResponse, admissionDenied, matchesWorkshopReply } from './lane-action-response'
 import { isRecord } from '../../lib/type-guards'
 import { randomUuid } from '../../lib/uuid'
 import { answerInFlight } from './study-session'
@@ -38,8 +39,14 @@ interface Draft {
 }
 
 function receipt(raw: unknown, request: FollowUpRequest): FollowUpState {
-  if (!isRecord(raw) || raw.instance_id !== request.instance_id || raw.incarnation !== request.expected_incarnation
-    || raw.request_id !== request.request_id || !sameAction(raw.action, request.action)) return 'unverified'
+  if (!matchesWorkshopReply(raw, request)) return 'unverified'
+  const result = raw.result
+  const action = request.action
+  if (isRecord(result) && (('run' in result && result.run !== action.run)
+    || ('expected_seq' in result && result.expected_seq !== action.expected_seq)
+    || ('operation' in result && (action.kind !== followKind || result.operation !== action.operation)))) {
+    return 'unverified'
+  }
   switch (raw.state) {
     case 'queued': case 'running': return raw.state
     case 'failed_before_effect': return 'rejected'
@@ -208,9 +215,9 @@ function Actions({ target, run, askKey, subject, controls, sameScope, catalogRev
     if (request.action.kind === replanKind) {
       set(request, await replanOperation(epoch, request, 'request').catch(() => 'unverified' as const))
     } else {
-      const outcome = await apiMutate<unknown>('POST', actions, request, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+      const outcome = await apiMutate<unknown>('POST', actions, request, { timeoutMs: DEFAULT_POST_TIMEOUT_MS, decode: actionResponse })
       const state = outcome.ok ? receipt(outcome.value, request)
-        : ['unauthorized', 'forbidden', 'csrf_rejected', 'validation'].includes(outcome.error.kind) ? 'rejected' : 'unverified'
+        : admissionDenied(outcome.error) ? 'rejected' : 'unverified'
       set(request, state)
     }
     if (isEpochCurrent(epoch) && resolveWorkspaceUrl(actions) === base) refresh.current()

@@ -29,6 +29,16 @@ jobs:
   formats:
     if: github.event_name == 'workflow_dispatch' && github.ref_name == 'exp/keeper-question-formats-0102' && inputs.suite == 'question-study'
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: qwen3
+            path: Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf
+            sha256: 7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5
+          - version: qwen35
+            path: ggml-org/Qwen3.5-4B-GGUF/resolve/8d43d974efc48399cb58957ad49c8b26bf5a109c/Qwen3.5-4B-Q4_K_M.gguf
+            sha256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -36,6 +46,9 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/bench/question_trial
       - name: Run only the isolated development requests
+        env:
+          FILE_PATH: ${{ matrix.path }}
+          EXPECTED: ${{ matrix.sha256 }}
         run: |
           set -euo pipefail
           trial="$GITHUB_WORKSPACE/scripts/bench/question_trial"
@@ -44,13 +57,13 @@ jobs:
           python="$RUNNER_TEMP/qwen/bin/python"
           "$python" -m pip install --no-deps --only-binary=:all: --require-hashes --disable-pip-version-check -r "$trial/pinned.txt"
           curl -fsSL --retry 3 --max-time 600 --proto '=https' --proto-redir '=https' \
-            -o "$model" 'https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf'
-          echo "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5  $model" | sha256sum -c -
-          "$python" -I -u -B "$trial/study.py" "$trial/model.py" "$model" "$trial/study.json" "$RUNNER_TEMP/study.jsonl"
+            -o "$model" "https://huggingface.co/$FILE_PATH"
+          echo "$EXPECTED  $model" | sha256sum -c -
+          "$python" -I -u -B "$trial/study.py" "$trial/model.py" "$model" "$trial/judge-groups.json" "$RUNNER_TEMP/study.jsonl"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: question-study
+          name: question-study-${{ matrix.version }}
           path: ${{ runner.temp }}/study.jsonl
           retention-days: 14
   test:

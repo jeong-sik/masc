@@ -230,6 +230,26 @@ let test_attach_usage_on_parse_failure () =
       usage
   | Ok _ -> fail "expected Error with usage"
 
+let test_incomplete_judgment_keeps_usage () =
+  let panel = [ Panel_types.Answered { model = "A"; answer = "x"; usage = sample_usage } ] in
+  let scope = Panel_attribution.scope ~panel ~priors:[] in
+  let answer = {|{"resolved_answer":"x","decision":{"kind":"answer","answer":"x"}}|} in
+  let evidence = ref 0 in
+  let parse text =
+    Panel_judge.For_testing.parse_response ~scope
+      ~record_invalid:(fun _ -> incr evidence; "rejected") text sample_usage
+  in
+  (match parse ("```json\n" ^ answer) with
+   | Error (Panel_types.Parse_error _, usage) ->
+     check usage_t "truncation preserves the cost" sample_usage usage
+   | Error _ | Ok _ -> fail "a truncated judgment must not become a decision");
+  (match parse ("```json\n" ^ answer ^ "\n```") with
+   | Ok (decision, usage) ->
+     check usage_t "complete response has its own usage" sample_usage usage;
+     check string "accepted answer" "x" decision.synthesis.resolved_answer
+   | Error _ -> fail "complete judgment rejected");
+  check int "invalid response recorded once" 1 !evidence
+
 let test_participation_and_attribution () =
   let module T = Panel_types in
   let module A = Panel_attribution in
@@ -329,6 +349,8 @@ let () =
     ; ( "attach_usage"
       , [ test_case "reported zero, missing usage and attempt order" `Quick test_usage_coverage
         ; test_case "success carries usage" `Quick test_attach_usage_on_success
+        ; test_case "truncated judgment records one failure with usage" `Quick
+            test_incomplete_judgment_keeps_usage
         ; test_case "parse failure carries usage" `Quick
             test_attach_usage_on_parse_failure
         ] )

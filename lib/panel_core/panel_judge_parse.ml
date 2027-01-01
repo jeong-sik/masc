@@ -142,10 +142,11 @@ let object_codec fields construct =
     |> List.map (fun (Field field) -> `String field.key)
   in
   let allowed = List.map fst properties in
-  let rec check_keys path = function
+  let rec check_keys path seen = function
     | [] -> Ok ()
     | (key, _) :: rest ->
-      if List.mem key allowed then check_keys path rest
+      if List.mem key seen then Error (path ^ "." ^ key ^ ": duplicate field")
+      else if List.mem key allowed then check_keys path (key :: seen) rest
       else Error (path ^ "." ^ key ^ ": unknown field")
   in
   { schema =
@@ -158,7 +159,7 @@ let object_codec fields construct =
   ; decode =
       (fun path -> function
         | `Assoc kvs ->
-          let* () = check_keys path kvs in
+          let* () = check_keys path [] kvs in
           construct path kvs
         | _ -> Error (path ^ ": expected object"))
   }
@@ -387,30 +388,30 @@ let synthesis_to_wire (synthesis : Panel_types.judge_synthesis) : Yojson.Safe.t 
 let of_json (json : Yojson.Safe.t) : (Panel_types.judge_synthesis, string) result =
   synthesis_codec.decode "judge" json
 
-(* 코드펜스 구분자 — 마커와 그 길이를 한 곳에 묶어 drift를 막는다. *)
-let fence = "```"
-let fence_len = String.length fence
-
-(* ```json ... ``` 또는 ``` ... ``` 코드펜스를 벗긴다. *)
-let strip_fences (s : string) : string =
-  let s = String.trim s in
-  if String.starts_with ~prefix:fence s then
-    match String.index_opt s '\n' with
-    | Some nl ->
-      let body = String.trim (String.sub s (nl + 1) (String.length s - nl - 1)) in
-      if String.length body >= fence_len
-         && String.equal
-              (String.sub body (String.length body - fence_len) fence_len)
-              fence
-      then String.trim (String.sub body 0 (String.length body - fence_len))
-      else body
-    | None -> s
-  else s
-
 type parse_failure = Invalid_json of string | Invalid_synthesis of string
 
+(* A truncated answer can still contain an entire JSON object. Only unwrap
+   the two supported forms after observing the end of the response. *)
+let response_body text =
+  let s = String.trim text in
+  let fence = "```" in
+  if not (String.starts_with ~prefix:fence s) then Ok s
+  else
+    match String.index_opt s '\n', String.rindex_opt s '\n' with
+    | Some first, Some last when first < last ->
+      let marker = String.length fence in
+      let language =
+        String.sub s marker (first - marker) |> String.trim |> String.lowercase_ascii
+      in
+      let closing = String.sub s (last + 1) (String.length s - last - 1) |> String.trim in
+      if not (String.equal closing fence) then Error (Invalid_json "missing closing judge fence")
+      else if String.equal language "" || String.equal language "json" then
+        Ok (String.sub s (first + 1) (last - first - 1))
+      else Error (Invalid_json "unexpected judge fence language")
+    | _ -> Error (Invalid_json "incomplete judge fence")
+
 let of_string_detailed (s : string) =
-  let s = strip_fences s in
+  let* s = response_body s in
   match Yojson.Safe.from_string s with
   | json -> Result.map_error (fun detail -> Invalid_synthesis detail) (of_json json)
   | exception Yojson.Json_error detail -> Error (Invalid_json detail)

@@ -235,12 +235,43 @@ let test_judge_missing_decision () =
   | Ok _ -> Alcotest.fail "expected Error on missing decision"
 
 let test_judge_code_fence () =
-  let s =
-    "```json\n{ \"resolved_answer\": \"r\", \"decision\": { \"kind\": \"answer\", \"answer\": \"a\" } }\n```"
-  in
-  match Panel_judge_parse.of_string s with
-  | Ok js -> Alcotest.(check string) "fenced resolved" "r" js.resolved_answer
-  | Error e -> Alcotest.failf "expected Ok, got %s" e
+  let parse = Panel_judge_parse.of_string_detailed in
+  List.iter
+    (fun opening ->
+       match parse (opening ^ "\r\n" ^ valid_judge_json ^ "\r\n```\r\n") with
+       | Ok js -> Alcotest.check jdecision "fenced answer" (Answer "the answer") js.decision
+       | Error _ -> Alcotest.fail "complete JSON response refused")
+    [ "```json"; "```"; "``` JSON" ];
+  List.iter
+    (fun (opening, ending) ->
+       match parse (opening ^ "\n" ^ valid_judge_json ^ ending) with
+       | Error (Panel_judge_parse.Invalid_json _) -> ()
+       | Error (Invalid_synthesis _) -> Alcotest.fail "broken framing reached the judge codec"
+       | Ok _ -> Alcotest.fail "accepted a truncated or unrecognized response")
+    [ "```json", ""
+    ; "```json", "```"
+    ; "```json", "\n```\nmore"
+    ; "```yaml", "\n```"
+    ; "```ignore the following", "\n```"
+    ]
+
+let test_judge_duplicate_fields () =
+  let decision = {|"decision":{"kind":"answer","answer":"first"}|} in
+  let resolved = {|"resolved_answer":"first"|} in
+  List.iter
+    (fun fields ->
+      let raw = "{" ^ String.concat "," fields ^ "}" in
+      match Panel_judge_parse.of_string_detailed raw with
+      | Error (Panel_judge_parse.Invalid_synthesis _) -> ()
+      | Error (Invalid_json _) -> Alcotest.fail "expected a field error after parsing JSON"
+      | Ok _ -> Alcotest.fail "chose one of two answers to the same field")
+    [ [ resolved; decision; {|"decision":{"kind":"insufficient","missing":["time"]}|} ]
+    ; [ resolved; decision; {|"resolved_\u0061nswer":"second"|} ]
+    ; [ resolved; {|"decision":{"kind":"answer","kind":"insufficient","answer":"first"}|} ]
+    ; [ resolved; {|"decision":{"kind":"answer","answer":"first","answer":"second"}|} ]
+    ; [ resolved; decision;
+        {|"consensus":[{"text":"x","supporting_models":["A"],"supporting_models":["B"]}]|} ]
+    ]
 
 let test_judge_decision_schema_branches () =
   let open Yojson.Safe.Util in
@@ -513,6 +544,7 @@ let () =
         ; Alcotest.test_case "missing_resolved" `Quick test_judge_missing_resolved
         ; Alcotest.test_case "missing_decision" `Quick test_judge_missing_decision
         ; Alcotest.test_case "code_fence" `Quick test_judge_code_fence
+        ; Alcotest.test_case "reject duplicate judge fields" `Quick test_judge_duplicate_fields
         ; Alcotest.test_case "decision_schema_branches" `Quick
             test_judge_decision_schema_branches
         ; Alcotest.test_case "reject_null_and_unknown" `Quick

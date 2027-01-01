@@ -16,6 +16,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 
@@ -39,7 +40,17 @@ def publisher(case):
     return fixture
 
 
-class PublishTests(unittest.TestCase):
+class TimedPublicationTest(unittest.TestCase):
+    def run(self, result=None):
+        started = time.monotonic()
+        try:
+            return super().run(result)
+        finally:
+            elapsed = time.monotonic() - started
+            print(f"publication timing: {self.id()} {elapsed:.3f}s", file=sys.stderr, flush=True)
+
+
+class PublishTests(TimedPublicationTest):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -1593,7 +1604,7 @@ fi"""):
         self.assertEqual(command[command.index("--voice-python") + 1], str(venv_python))
 
 
-class StationInstallationTests(unittest.TestCase):
+class StationInstallationTests(TimedPublicationTest):
     def test_wake_modes_do_not_assign_roles_or_grant_access(self):
         rules = (RADIO_DIR / "patchbay.toml").read_text()
         altered = rules.replace('mic = "now"', 'mic = "steer"').replace('panel = "now"', 'panel = "carry"')

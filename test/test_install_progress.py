@@ -86,7 +86,7 @@ class InstallOnATerminal(unittest.TestCase):
         self.assertIn(PRINTED_BY_A_STEP, log.read_text())
         self.assertNotIn(PRINTED_BY_A_STEP, shown)
 
-    def test_from_old_installer_shows_recovery_advice_on_success(self):
+    def test_from_plain_installer_shows_advice_and_never_drops_a_refused_option(self):
         install = self.install()
         repo = install.temporary / "legacy-repo"
         scripts = repo / "scripts"
@@ -102,7 +102,8 @@ class InstallOnATerminal(unittest.TestCase):
         script = scripts / "install-local-build.sh"
         script.write_text(
             '#!/usr/bin/env bash\n'
-            'if [ "$#" -ne 0 ]; then exit 2; fi\n'
+            'echo "$#" >> "$TMPDIR/invocations"\n'
+            'if [ "$#" -ne 0 ]; then echo "unsupported $1" >&2; exit 2; fi\n'
             'echo "legacy: radio update failed; retry it from the workspace" >&2\n'
             'exit 0\n'
         )
@@ -112,13 +113,20 @@ class InstallOnATerminal(unittest.TestCase):
         script.write_bytes(local_build.SCRIPT.read_bytes())
         (scripts / "lib" / PROGRESS.name).write_bytes(PROGRESS.read_bytes())
 
-        status, shown = on_terminal(
-            ["bash", str(script), "--from", old, "--no-document-image"], install.env
-        )
+        command = ["bash", str(script), "--from", old]
+        status, shown = on_terminal(command, install.env)
         self.assertEqual(status, 0, shown)
         self.assertIn("legacy: radio update failed; retry it from the workspace", shown)
+        self.assertNotIn("MASC is installed", shown)
         self.assertNotIn("fatal:", shown)
         self.assertEqual(install.logs(), [])
+        status, shown = on_terminal([*command, "--no-document-image"], install.env)
+        self.assertEqual(status, 2, shown)
+        self.assertIn("unsupported --no-document-image", shown)
+        self.assertNotIn("MASC is installed", shown)
+        self.assertEqual((install.temporary / "invocations").read_text().splitlines(), ["0", "1"])
+        [diagnostic] = install.logs()
+        self.assertIn("unsupported --no-document-image", diagnostic.read_text())
 
     def test_verbose_prints_what_the_steps_print(self):
         install = self.install()
@@ -289,8 +297,8 @@ class InstallOfACommit(unittest.TestCase):
                 root = self.root / f"install-{index}"
                 root.mkdir()
                 install = Install(root)
-                # A caller that only forwards --no-document-image when
-                # the old display exists will pass no flag to this commit.
+                # The deploy checkout also honors an explicit caller policy
+                # when the command line has no image flag.
                 command = install.command()
                 command[1] = str(checkout / "scripts/install-local-build.sh")
                 install.env.pop("MASC_DEPLOY_DOCUMENT_IMAGE", None)
@@ -303,19 +311,27 @@ class InstallOfACommit(unittest.TestCase):
                 self.assertTrue((install.prefix / "masc").exists())
                 self.assertEqual((install.prefix / "document-calls").exists(), changes)
 
-    def test_an_older_event_writer_keeps_its_image_option_and_uses_the_current_display(self):
+    def test_event_writer_gets_its_image_option_with_or_without_a_display_file(self):
+        self.script("install-local-build.sh",
+                    '[[ "$#" = 3 && "$3" = --no-document-image && "$MASC_INSTALL_VIEW" = events ]] || exit 19\n'
+                    '[[ "$MASC_DEPLOY_DOCUMENT_IMAGE" = false ]] || exit 20\n'
+                    "printf 'selected output\\n\\036step\\tselected step\\nhidden details\\n'\n")
+        plain = self.commit("writer alone")
         old_display = self.repo / "scripts/lib/install_progress.py"
         old_display.write_text("raise SystemExit(97)\n")
-        self.script("install-local-build.sh",
-                    '[[ "$3" = --no-document-image && "$MASC_INSTALL_VIEW" = events ]] || exit 19\n'
-                    "printf '\\036step\\tolder installer\\n'\n")
-        old = self.commit("earlier display")
+        paired = self.commit("same writer beside a different display")
         old_display.unlink()
         self.commit_this_installer()
-        status, shown = self.install("--from", old, "--no-document-image")
-        self.assertEqual(status, 0, shown)
-        self.assertIn("older installer", shown)
-        self.assertEqual(len(list((self.root / "tmp").glob("masc-install-*.log"))), 1)
+        for commit in (plain, paired):
+            with self.subTest(commit=commit):
+                status, shown = self.install("--from", commit, "--no-document-image")
+                self.assertEqual(status, 0, shown)
+                self.assertIn("selected output", shown)
+                self.assertIn("selected step", shown)
+                self.assertNotIn("hidden details", shown)
+        logs = list((self.root / "tmp").glob("masc-install-*.log"))
+        self.assertEqual(len(logs), 2)
+        self.assertTrue(all("hidden details" in log.read_text() for log in logs))
 
 
 class ProgressOfACommand(unittest.TestCase):
@@ -356,6 +372,15 @@ class ProgressOfACommand(unittest.TestCase):
         self.assertIn("checkout refused", result.stdout)
         self.assertIn("The install stopped at getting ready", result.stdout)
         self.assertNotIn("MASC is installed", result.stdout)
+
+    def test_only_a_framed_event_ends_plain_handoff_output(self):
+        result = self.run_steps(
+            "printf '\\036handoff\\tcommit\\nstep\\tcopy\\n\\036step\\nkeep this advice\\n"
+            "\\036step\\tverify\\ninternal detail\\n\\036done\\tverify\\n'")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("keep this advice", result.stdout)
+        self.assertIn("verify", result.stdout)
+        self.assertNotIn("internal detail", result.stdout)
 
     def test_a_failure_after_the_copy_finished_reports_the_prefix_and_remaining_work(self):
         result = self.run_steps(

@@ -159,7 +159,8 @@
 #                   masc on this computer uses the same one, so a trial install
 #                   beside a running server names this. The reserved deploy
 #                   worktree also leaves the image alone unless the calling
-#                   installer explicitly passes the image policy.
+#                   installer explicitly passes the image policy. With --from
+#                   the selected installer must accept this option.
 #   --verbose       print everything the build and each step print. A terminal
 #                   with the Perl core modules otherwise shows the steps and
 #                   keeps the full output in a log. A minimal system or a
@@ -541,13 +542,6 @@ elif [ -f "$repo/.git" ] && [ "$document_image" = true ] && [ "$print_build_targ
 fi
 unset MASC_DEPLOY_DOCUMENT_IMAGE
 
-# The selected revision may have the same event protocol with its earlier
-# display, or predate both the protocol and --no-document-image.
-installer_reports_steps() {
-  git -C "$repo" cat-file -e "$commit:scripts/lib/install_progress.pl" 2>/dev/null ||
-    git -C "$repo" cat-file -e "$commit:scripts/lib/install_progress.py" 2>/dev/null
-}
-
 # Only the terminal display needs these Perl modules. A minimal Linux
 # installation can still run the installer in full with plain output.
 # Re-execute with the pinned commit even if the selected branch moves.
@@ -555,9 +549,7 @@ if [ -z "${MASC_INSTALL_VIEW:-}" ] && [ "$print_build_targets" = false ] &&
    [ -t 1 ] && [ -t 2 ] && [ "${TERM:-dumb}" != dumb ]; then
   progress="$repo/scripts/lib/install_progress.pl"
   progress_perl=(env -u PERL5OPT -u PERL5LIB -u PERLLIB -u PERL_UNICODE perl)
-  if [ -n "$from_ref" ] && ! installer_reports_steps; then
-    export MASC_INSTALL_VIEW=plain
-  elif ! "${progress_perl[@]}" -c "$progress" >/dev/null 2>&1; then
+  if ! "${progress_perl[@]}" -c "$progress" >/dev/null 2>&1; then
     echo "install-local-build: terminal progress needs Perl and its core modules. Using --verbose output." >&2
     export MASC_INSTALL_VIEW=plain
   else
@@ -646,22 +638,20 @@ if [ -n "$from_ref" ]; then
     case "$1" in
       --from) shift 2 ;;
       --verbose) shift ;;
-      --no-document-image)
-        # Earlier installers only supported the flag in the generation
-        # that shipped this display. New installers read the policy below.
-        if git -C "$repo" cat-file -e "$commit:scripts/lib/install_progress.py" 2>/dev/null; then
-          forward+=("$1")
-        fi
-        shift ;;
       --prefix|--base-path|--guest-shim-artifact|--workspace-pool) forward+=("$1" "$2"); shift 2 ;;
       *) forward+=("$1"); shift ;;
     esac
   done
-  echo "install-local-build: installing $commit from $deploy"
-  install_event source "$(git -C "$deploy" log -1 --format='%h %s')"
+  if [ "${MASC_INSTALL_VIEW:-}" = events ]; then
+    install_event handoff "$(git -C "$deploy" log -1 --format='%h %s')"
+  else
+    echo "install-local-build: installing $commit from $deploy"
+  fi
   # make install exports the caller's absolute _build path. The selected
   # installer reads binaries under its own checkout, so Dune must write there.
   unset DUNE_BUILD_DIR
+  # Pass an explicit --no-document-image through unchanged. A selected
+  # installer that rejects it must stop. Never retry without that option.
   export MASC_DEPLOY_DOCUMENT_IMAGE="$document_image"
   exec bash "$deploy/scripts/install-local-build.sh" ${forward[@]+"${forward[@]}"}
 fi

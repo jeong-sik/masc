@@ -259,7 +259,12 @@ readonly WS_DIRECT_SHA="d812d6fec4153efc11235661e0d4b4d0d789c45b"
 # no ROM. lib/msx_lane picks a cartridge's mapper with it. Save states do not
 # change. The top-level lib source digest moves
 # 07f37b0ab752b3d43a2a89322fe8d0a9 -> abb8d006433cf8e2d558ce05cfe72e09.
-readonly OCAML_MSX_SHA="a486c9a9e9a989696938d2b3ee5b25a16dd980f8"
+# 63e9d79 = ocaml-msx main, #189 squash-merged on a486c9a (#188). Rom_db reads
+# up to </softwaredb> and answers an error for a file that ends before it, so a
+# copy cut short no longer passes the ROMs after the cut for unlisted ones. Save
+# states do not change. The top-level lib source digest moves
+# abb8d006433cf8e2d558ce05cfe72e09 -> 35eb1bcc52e440150690c4e4a7525181.
+readonly OCAML_MSX_SHA="63e9d791fe4efbeec4e895fd5724c91ebdf8e885"
 # DOS emulator core (8086 + BIOS/DOS interrupt surface + CGA/EGA/VGA video).
 # Path-pinned locally for core development; SHA-pinned here for CI.
 # d887e45 = ocaml-dos #11: keys have names, so lib/dos_lane can take "up" and

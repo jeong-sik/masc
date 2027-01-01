@@ -286,6 +286,7 @@ type post_request =
     }
   | Post_goal_confirmation of {
       goal_id : string;
+      submission_id : int;
       proof : Wire_goal_confirmation.proof;
     }
   | Post_verification_verdict of {

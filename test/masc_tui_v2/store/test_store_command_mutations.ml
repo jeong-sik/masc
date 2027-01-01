@@ -1452,7 +1452,7 @@ let confirmations_after_enter (m : Model.t) =
   , List.filter_map
       (function
         | Cmd.Http_post
-            { req = Cmd.Post_goal_confirmation { goal_id; proof }; _ } ->
+            { req = Cmd.Post_goal_confirmation { goal_id; proof; _ }; _ } ->
             Some (goal_id, proof)
         | _ -> None)
       cmds )
@@ -1572,26 +1572,56 @@ let test_goal_confirmation_closes_with_its_server () =
       ("a dialog that shows a proof closes", shown);
     ]
 
+let send_goal_confirmation (goal : Wire_goals.goal) proof reading =
+  let shown = answer_goal_confirmation ~goal_id:goal.id
+      (Ok (Wire_goal_confirmation.Proven proof)) reading in
+  let sent, cmds = Update.step ~now:t2 shown (Msg.Key_event (key Keymap.Input.Enter)) in
+  match List.filter_map (function
+    | Cmd.Http_post { req = Cmd.Post_goal_confirmation { submission_id; _ }; _ } -> Some submission_id
+    | _ -> None) cmds with
+  | [submission_id] -> sent, submission_id
+  | _ -> Alcotest.fail "expected one confirmation"
+
+let deliver_goal_confirmation ~goal_id submission_id result (m : Model.t) =
+  fst (Update.step ~now:t2 m
+    (Msg.Http_reply { epoch = m.epoch;
+      reply = Msg.Reply_goal_confirmation_sent { goal_id; submission_id; result } }))
+
+let test_late_goal_confirmation () =
+  let goal = sample_goal () in
+  let proof = sample_goal_proof goal in
+  let first, _ = open_goal_confirmation goal in
+  let submitted, prior = send_goal_confirmation goal proof first in
+  let reopened, _ = Update_action_modals.open_goal_confirm_modal submitted goal in
+  let reply = deliver_goal_confirmation ~goal_id:goal.id in
+  let id = "goal:" ^ goal.id in
+  let unchanged (m : Model.t) answer =
+    let attention = Attention.mark_in_flight ~id m.attention in
+    let after = reply prior answer { m with attention } in
+    Alcotest.(check bool) "the current decision remains in flight" true
+      (Attention.is_in_flight ~id after.attention);
+    Alcotest.(check bool) "no stale success or refusal notice" true (m.toast = after.toast);
+    Alcotest.(check int) "no stale decision" 0 (List.length after.work.recent_decisions_24h);
+    after
+  in
+  let late_error = Error (Msg.Decode_error "earlier proof refused") in
+  let still_reading = unchanged (unchanged reopened (Ok ())) late_error in
+  Alcotest.(check int) "the second read is still active" (goal_read reopened) (goal_read still_reading);
+  let next, current = send_goal_confirmation goal { proof with request_id = "new-proof" } still_reading in
+  let pending = unchanged (unchanged next late_error) (Ok ()) in
+  let accepted = reply current (Ok ()) pending in
+  Alcotest.(check int) "the current submission is recorded once" 1
+    (List.length accepted.work.recent_decisions_24h);
+  Alcotest.(check int) "a duplicate response is ignored" 1
+    (List.length (reply current (Ok ()) accepted).work.recent_decisions_24h)
+
 let test_refused_goal_confirmation_says_why () =
   let goal = sample_goal () in
-  let m = Model.initial ~auth_session:Rbac.admin_session () in
+  let reading, _ = open_goal_confirmation goal in
+  let m, submission_id = send_goal_confirmation goal (sample_goal_proof goal) reading in
   let reason = "the Goal has another proof" in
-  let refused, _ =
-    Update.step ~now:t1 m
-      (Msg.Http_reply
-         {
-           epoch = m.epoch;
-           reply =
-             Msg.Reply_work_mutation
-               {
-                 label = Say.literal "Goal confirmed";
-                 attention_id = Some ("goal:" ^ goal.id);
-                 decision_kind = Some Work_store.Decision_goal_confirmed;
-                 target_id = Some goal.id;
-                 keeper = None;
-                 result = Error (Msg.Decode_error reason);
-               };
-         })
+  let refused =
+    deliver_goal_confirmation ~goal_id:goal.id submission_id (Error (Msg.Decode_error reason)) m
   in
   Alcotest.(check int) "no decision is recorded" 0
     (List.length refused.work.recent_decisions_24h);
@@ -1615,6 +1645,8 @@ let suites =
             test_goal_confirmation_sends_the_proof_shown
       ; Alcotest.test_case "goal confirmation closes with its server" `Quick
             test_goal_confirmation_closes_with_its_server
+      ; Alcotest.test_case "a submitted confirmation cannot settle the next one" `Quick
+            test_late_goal_confirmation
       ; Alcotest.test_case "refused goal confirmation says why" `Quick
             test_refused_goal_confirmation_says_why
       ] )

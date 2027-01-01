@@ -99,6 +99,13 @@ val gate_resolution :
   (Wire_gate.resolution, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
+val goal_confirmation_sent :
+  now:Clock.Mono.t ->
+  goal_id:string ->
+  submission_id:int ->
+  (unit, Msg.http_error) result ->
+  Model.t -> Model.t * Cmd.t list
+
 val work_mutation :
   ?level:Model.toast_level ->
   now:Clock.Mono.t ->

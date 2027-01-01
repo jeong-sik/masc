@@ -28,7 +28,9 @@ let open_goal_confirm_modal (m : Model.t) (g : Wire_goals.goal) =
   | Some modal when Nav.equal_inline_action_kind modal.kind kind ->
       let read_id, next = Model.next_modal_submission_id next in
       let modal = { modal with goal_standing = Model.Reading_goal_proof read_id } in
-      ( { next with inline_modal = Some modal }
+      let work = { next.work with
+        pending_goal_confirmations = List.remove_assoc g.id next.work.pending_goal_confirmations } in
+      ( { next with inline_modal = Some modal; work }
       , cmds
         @ [
             Cmd.Http_get

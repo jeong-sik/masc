@@ -513,6 +513,21 @@ let gate_audit_note = function
   | Audit_write_failed -> Some (Say.make ~ko:"감사 기록 저장 실패" ~en:"Audit write failed")
   | Audit_cleanup_failed -> Some (Say.make ~ko:"감사 기록 정리 실패" ~en:"Audit cleanup failed")
 
+let goal_confirmation_sent ~now ~goal_id ~submission_id result (m : Model.t) =
+  let pending = m.work.pending_goal_confirmations in
+  if List.assoc_opt goal_id pending = Some submission_id then
+    let work = { m.work with pending_goal_confirmations = List.remove_assoc goal_id pending } in
+    let label = Say.make ~ko:("목표 완료 확정됨 · " ^ goal_id) ~en:("Goal confirmed · " ^ goal_id) in
+    work_mutation ~now ~label ~attention_id:(Some ("goal:" ^ goal_id))
+      ~decision_kind:(Some Work_store.Decision_goal_confirmed) ~target_id:(Some goal_id)
+      ~keeper:None result { m with work }
+  else
+    match result with
+    | Ok () -> m, []
+    | Error err ->
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"목표 완료 확정" ~en:"Goal confirmation" err m
+
 let gate_resolution ~now ~id ~approved
     (result : (Wire_gate.resolution, Msg.http_error) result) (m : Model.t) =
   let attention_id = Some ("gate:" ^ id) in

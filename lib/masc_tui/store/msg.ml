@@ -1116,6 +1116,11 @@ type http_reply =
       modal_submission_id : int option;
       result : (Wire_goal_transition.receipt, http_error) result;
     }
+  | Reply_goal_confirmation_sent of {
+      goal_id : string;
+      submission_id : int;
+      result : (unit, http_error) result;
+    }
   | Reply_goal_confirmation of {
       read_id : int;
       goal_id : string;

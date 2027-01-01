@@ -1063,7 +1063,8 @@ describe('captured memory input evidence', () => {
     })]
     const judgment = {
       store: 'current_memory_snapshot', verdict: 'conflicting', search_count: 3, considered_count: 6,
-      more_hits: true, selected_count: 3, query_ranks: [4, null], conflict_sides: ['a', 'b'],
+      more_hits: true, selected_count: 3,
+      citations: [{ via: 'query', rank: 4, side: 'a' }, { via: 'expansion', side: 'b' }],
     }
     const result = { source: 'current', question: '승인된 값은 얼마입니까?', total_candidates: 17,
       truncated: true, judgment }
@@ -1084,7 +1085,7 @@ describe('captured memory input evidence', () => {
     const [left, right] = within(view.getByRole('list', { name: '기억 검색 반환 순서' })).getAllByRole('listitem')
     expect(within(left!).getByText('입장 A · 처음 검색 4위')).toBeTruthy()
     expect(within(left!).getByText(matches[0]!.text)).toBeTruthy()
-    expect(within(right!).getByText('입장 B · 추가 검색으로 찾음')).toBeTruthy()
+    expect(within(right!).getByText('입장 B · 모델이 제안한 표현으로 찾음')).toBeTruthy()
     expect(within(right!).getByText(matches[1]!.text)).toBeTruthy()
     expect(request).not.toHaveBeenCalled()
     fireEvent.click(within(right!).getByRole('button', { name: '형성 기록' }))
@@ -1097,13 +1098,20 @@ describe('captured memory input evidence', () => {
     expect(url.searchParams.get('fact_version')).toBe(matches[1]!.fact_version)
     expect(url.searchParams.has('question')).toBe(false)
 
+    const original = judgment.citations[0]!
+    const asked = { via: 'question', rank: 4, side: 'b' }
+    view.rerender(scene({ ...result, judgment: { ...judgment, citations: [original, asked] } }))
+    expect(view.getByText('입장 B · 질문 문장 검색 4위')).toBeTruthy()
     for (const invalid of [
       { ...result, judgment: undefined }, { ...result, question: undefined },
       { ...result, source: 'all' }, { ...result, truncated: false }, { ...result, no_match: true },
       { ...result, next_cursor: 'other-page' },
       ...[
-        { verdict: 'supported' }, { verdict: 'unknown' }, { conflict_sides: ['a', 'a'] },
-        { conflict_sides: ['b'] }, { query_ranks: [2, 2] }, { query_ranks: [0, null] },
+        { verdict: 'supported' }, { verdict: 'unknown' }, { citations: [original, original] },
+        { citations: [asked] }, { citations: [original, { ...asked, via: 'query' }] },
+        { citations: [original, { ...asked, via: 'expansion' }] },
+        { citations: [original, { ...asked, via: 'unknown' }] },
+        { citations: [original, { ...asked, rank: 0 }] },
         { considered_count: 2 }, { search_count: 1 }, { selected_count: 1 },
       ].map(change => ({ ...result, judgment: { ...judgment, ...change } })),
     ]) {
@@ -1120,7 +1128,7 @@ describe('captured memory input evidence', () => {
     const scene = (verdict: string, considered: number) => {
       const judgment = {
         store: 'current_memory_snapshot', verdict, search_count: 1, considered_count: considered,
-        more_hits: false, selected_count: 0, query_ranks: [],
+        more_hits: false, selected_count: 0, citations: [],
       }
       const result = { source: 'current', question: '검수는 끝났나요?', total_candidates: 7,
         truncated: false, judgment }

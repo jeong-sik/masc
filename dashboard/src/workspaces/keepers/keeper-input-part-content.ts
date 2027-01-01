@@ -391,7 +391,11 @@ function matchLabel(search: SearchEvidence | null, index: number): string | null
   const citation = search.review.citations[index]
   if (!citation) return null
   const side = citation.side === null ? '' : `입장 ${citation.side.toUpperCase()} · `
-  return side + (citation.rank === null ? '추가 검색으로 찾음' : `처음 검색 ${citation.rank}위`)
+  switch (citation.via) {
+    case 'query': return `${side}처음 검색 ${citation.rank}위`
+    case 'question': return `${side}질문 문장 검색 ${citation.rank}위`
+    case 'expansion': return side + '모델이 제안한 표현으로 찾음'
+  }
 }
 
 function searchTitle(search: SearchEvidence | null): string {

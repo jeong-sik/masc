@@ -384,9 +384,10 @@ reply can contain that earlier exchange. Reading it cannot establish that
 the claim is still current.
 
 When the search includes a question, a verified reply capture shows the
-model's judgment alongside the exact claims it returned. Original ranks
-refer to the first candidate page. A missing rank in the form of a JSON
-null identifies a claim found by an additional search. For a conflict,
+model's judgment alongside the exact claims it returned. Each citation
+reports the rank within the original keyword search or the question's
+own search, or identifies a hit only reached by a model's rewording.
+For a conflict,
 the two letters group claims by the account they describe. Neither group
 has priority. A return limit may leave out selected evidence without
 offering a next page. The tool log shows the question and omits claim

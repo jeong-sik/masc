@@ -73,7 +73,8 @@ function OriginalSummary({ keeper, executionId, input }: Props) {
   const read = useKeeperRead(useCallback((signal: AbortSignal) =>
     summary({ keeper, executionId, input }, signal), [keeper, executionId, input]),
   false, true, { retainOnError: false })
-  if (!read.received) return html`<${KeeperReadNotice} label="실행 원본" read=${read} />`
+  // A retry replaces the pending message. No previous judgment is on screen.
+  if (!read.received) return html`<${KeeperReadNotice} label="실행 원본" read=${{ ...read, data: null }} />`
   if (read.data?.state === 'pending') return html`
     <p className="kp-roster-sub" role="status">실행 원본이 아직 준비되지 않았습니다.</p>
     <button type="button" className="btn-ghost" onClick=${() => void read.refresh()}>원본 다시 확인</button>

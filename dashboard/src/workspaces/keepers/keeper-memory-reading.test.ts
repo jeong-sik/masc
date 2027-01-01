@@ -519,7 +519,7 @@ it('ties the judgment in a tool log to the complete search request and keeps evi
     ...input, source: 'current', total_candidates: 8, truncated: false, match_count: 1,
     matches: [{ store, memory_id: a, fact_version: b, text: '검수 전까지 보류한 내부 결정' }],
     judgment: { store, verdict: 'refuted', search_count: 2, considered_count: 3, more_hits: false,
-      selected_count: 1, query_ranks: [null] },
+      selected_count: 1, citations: [{ via: 'question', rank: 1 }] },
   }
   const output = JSON.stringify(result)
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) =>
@@ -563,7 +563,7 @@ it('recovers only a complete judgment from the same recorded execution after the
       store, memory_id, fact_version: i ? a : b, text: '별도 검수표의 수치와 원문. '.repeat(80),
     })),
     judgment: { store, verdict: 'supported', search_count: 1, considered_count: 2,
-      more_hits: false, selected_count: 2, query_ranks: [2, 1] },
+      more_hits: false, selected_count: 2, citations: [{ via: 'query', rank: 2 }, { via: 'query', rank: 1 }] },
   }
   const bytes = (s: string) => new TextEncoder().encode(s).length
   const raw = JSON.stringify(result)
@@ -585,8 +585,11 @@ it('recovers only a complete judgment from the same recorded execution after the
       const id = url.searchParams.get('execution_id')!
       const next = url.searchParams.has('offset')
       if (id === 'late') await reply
-      if (id === 'pending' && pending) {
+      if (id === 'pending' && next && pending) {
         return Response.json({ keeper: 'test', execution_id: id, state: 'pending' })
+      }
+      if (id === 'gone' && next) {
+        return Response.json({ keeper: 'test', execution_id: id, state: 'unavailable', reason: 'original_not_retained' })
       }
       const body = id === 'other' ? JSON.stringify({ ...result, question: '다른 질문' }) : raw
       const half = Math.floor(body.length / 2)
@@ -600,12 +603,12 @@ it('recovers only a complete judgment from the same recorded execution after the
       })
     }
     return toolCallsReply(toolCallsRead(path, init)!, { from: 90, until: 110, calls:
-      ['valid', 'changed', 'other', 'pending', 'late'].map(executionId => ({ ...call, executionId })) })
+      ['valid', 'changed', 'other', 'pending', 'gone', 'late'].map(executionId => ({ ...call, executionId })) })
   }))
   const view = render(html`<${MemoryTurnTools} keeper="test" turnRef=${turnRef} />`)
   fireEvent.click(view.getByRole('button', { name: '기억 도구 기록 보기' }))
   const list = await view.findByRole('list', { name: '기억 도구 실행 기록' })
-  const [valid, changed, other, waiting, late] = within(list).getAllByRole('listitem')
+  const [valid, changed, other, waiting, gone, late] = within(list).getAllByRole('listitem')
   expect(requests).toEqual([])
   const open = (row: HTMLElement) => fireEvent.click(within(row).getByRole('button', { name: '실행 원본에서 판정 확인' }))
   open(valid!)
@@ -632,6 +635,12 @@ it('recovers only a complete judgment from the same recorded execution after the
   pending = false
   fireEvent.click(check)
   expect(await within(waiting!).findByText(/모델 판단.*2건 반환/)).toBeTruthy()
+  expect(requests.filter(url => url.searchParams.get('execution_id') === 'pending')
+    .map(url => url.searchParams.has('offset'))).toEqual([false, true, false, true])
+  open(gone!)
+  expect(await within(gone!).findByText(/이 원본이 더 이상 없습니다/)).toBeTruthy()
+  expect(within(gone!).queryByRole('button', { name: /다시/ })).toBeNull()
+  expect(within(gone!).queryByText(/모델 판단/)).toBeNull()
   open(late!)
   await waitFor(() => expect(requests.at(-1)?.searchParams.get('execution_id')).toBe('late'))
   act(() => { bumpPermissionRevision() })

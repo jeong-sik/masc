@@ -10,7 +10,10 @@ const VERDICTS = {
 } as const
 
 type Verdict = keyof typeof VERDICTS
-type Citation = { readonly rank: number | null; readonly side: 'a' | 'b' | null }
+type Citation = { readonly side: 'a' | 'b' | null } & (
+  | { readonly via: 'query' | 'question'; readonly rank: number }
+  | { readonly via: 'expansion' }
+)
 
 export interface MemoryQuestion {
   readonly query: string
@@ -40,38 +43,43 @@ export function recordedMemoryQuestion(value: unknown): MemoryQuestion | null {
   const { query, question, matches, total_candidates: total } = value
   const {
     store, verdict, search_count: searches, considered_count: considered, more_hits: moreHits,
-    selected_count: selected, query_ranks: ranks, conflict_sides: sides,
+    selected_count: selected, citations: recorded,
   } = value.judgment
   const count = matches.length
   if (store !== 'current_memory_snapshot' || !isVerdict(verdict) || !isCount(searches)
     || !isCount(considered) || !isCount(selected) || typeof moreHits !== 'boolean'
-    || !Array.isArray(ranks) || ranks.length !== count || count > selected || selected > considered
+    || !Array.isArray(recorded) || recorded.length !== count || count > selected || selected > considered
     || considered > total || value.truncated !== (selected > count) || (value.truncated && count < 2)
     || (searches === 0) !== (total === 0) || (considered === 0) !== (verdict === 'no_candidates')
     || (considered === 0 && moreHits) || (count === 0) !== (selected === 0)
     || (count === 0) !== (verdict === 'insufficient' || verdict === 'no_candidates')) return null
-  if (verdict === 'conflicting') {
-    if (!Array.isArray(sides) || sides.length !== count || sides[0] !== 'a' || sides[1] !== 'b') return null
-  } else if (sides !== undefined) return null
-
   const ids = new Set<string>()
-  const original = new Set<number>()
+  const ranks = { query: new Set<number>(), question: new Set<number>() }
   const citations: Citation[] = []
   for (const [i, match] of matches.entries()) {
     if (!isRecord(match) || match.store !== store || !isMemoryOsMemoryId(match.memory_id)
       || ids.has(match.memory_id) || !isMemoryOsMemoryId(match.fact_version)
       || !isNonBlank(match.text) || 'source' in match || '_truncated' in match) return null
     ids.add(match.memory_id)
-    const rank: unknown = ranks[i]
-    if (rank !== null) {
-      if (!isCount(rank) || rank === 0 || rank > considered || original.has(rank)) return null
-      original.add(rank)
-    } else if (searches < 2) return null
-    const side: unknown = Array.isArray(sides) ? sides[i] : null
+    const raw: unknown = recorded[i]
+    if (!isRecord(raw) || '_truncated' in raw) return null
+    const { via, rank } = raw
+    if (verdict !== 'conflicting' && 'side' in raw) return null
+    const side = verdict === 'conflicting' ? raw.side : null
     if (side !== null && side !== 'a' && side !== 'b') return null
     if (verdict === 'conflicting' && side === null) return null
-    citations.push({ rank, side })
+    if (via !== 'query' && searches < 2) return null
+    if (via === 'expansion') {
+      if ('rank' in raw) return null
+      citations.push({ via, side })
+    } else {
+      if ((via !== 'query' && via !== 'question') || !isCount(rank) || rank === 0
+        || rank > considered || ranks[via].has(rank)) return null
+      ranks[via].add(rank)
+      citations.push({ via, rank, side })
+    }
   }
+  if (verdict === 'conflicting' && (citations[0]?.side !== 'a' || citations[1]?.side !== 'b')) return null
   return { query, question, verdict, searches, considered, selected, moreHits, citations }
 }
 

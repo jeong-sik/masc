@@ -32,7 +32,8 @@ const stationAnswer = {
   })),
   judgment: {
     store: stationStore, verdict: 'conflicting', search_count: 3, considered_count: 7,
-    more_hits: false, selected_count: 3, query_ranks: [null, 1], conflict_sides: ['a', 'b'],
+    more_hits: false, selected_count: 3,
+    citations: [{ via: 'question', rank: 2, side: 'a' }, { via: 'query', rank: 1, side: 'b' }],
   },
 }
 const turns = measuredTurns(keeper)
@@ -987,7 +988,7 @@ async function checkChatPositions({ page, origin, base, capture, size }) {
   await review.getByText('후보 7건 검토 · 3건 선택 · 2건 반환').waitFor()
   await review.getByText(/반환 한도/).waitFor()
   const citations = hits.filter({ hasText: stationAnswer.matches[0].text }).getByRole('listitem')
-  for (const [i, label] of ['입장 A · 추가 검색으로 찾음', '입장 B · 처음 검색 1위'].entries()) {
+  for (const [i, label] of ['입장 A · 질문 문장 검색 2위', '입장 B · 처음 검색 1위'].entries()) {
     await citations.nth(i).getByText(label, { exact: true }).waitFor()
     await citations.nth(i).getByText(stationAnswer.matches[i].text, { exact: true }).waitFor()
   }

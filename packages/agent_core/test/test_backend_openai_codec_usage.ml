@@ -214,6 +214,129 @@ let test_raw_cache_read_withdrawal () =
   | Ok response -> verify "Responses input details" 12 (Some 2) None response
 ;;
 
+(* Compare raw event replay with the cumulative HTTP observer on the same
+   packets. A later lifetime update cannot repair a rejected write total. *)
+let test_raw_cache_write_updates () =
+  let module Usage = Provider_http_codec.Token_usage in
+  let codec = Provider_http_codec.openai_chat in
+  let run label ~input updates ~total ~allocation =
+    let state = Streaming.create_openai_stream_state () in
+    let acc = Complete_stream_acc.create_stream_acc () in
+    let seen = ref Usage.empty in
+    let feed raw =
+      if raw <> "[DONE]" then seen := Usage.observe codec !seen (Yojson.Safe.from_string raw);
+      let parsed = Openai_wire.parse_openai_sse_chunk
+          ~streaming_reasoning:Reasoning_dialect.No_streaming_reasoning raw in
+      let events, _ = Streaming.openai_sse_parse_result_to_events state parsed in
+      List.iter (Complete_stream_acc.accumulate_event acc) events
+    in
+    feed {|{"id":"c","model":"m","choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}|};
+    feed (Printf.sprintf
+      {|{"id":"c","model":"m","choices":[],"usage":{"prompt_tokens":%d,"completion_tokens":2,"cost":0.04,"prompt_tokens_details":{"cached_tokens":10,"cache_write_tokens":%d}}}|}
+      input (input - 10));
+    List.iter (fun fields ->
+      feed ({|{"id":"c","model":"m","choices":[],"usage":{"prompt_tokens_details":{|} ^
+            fields ^ "}}}")) updates;
+    feed "[DONE]";
+    let raw = match Complete_stream_acc.finalize_stream_acc acc with
+      | Ok response -> response
+      | Error _ -> Alcotest.fail (label ^ " stream was lost")
+    in
+    let http = Usage.attach codec !seen { raw with telemetry = None } in
+    List.iter (fun (path, (response : Types.api_response)) ->
+      let label = label ^ " " ^ path in
+      let evidence = (Option.get response.telemetry).cache_write_breakdown in
+      Alcotest.(check (option int)) (label ^ " reported write") total
+        (Types.reported_cache_creation_input_tokens response);
+      Alcotest.(check (option int)) (label ^ " independent read") (Some 10)
+        (Types.reported_cache_read_input_tokens response);
+      Alcotest.(check (option bool)) (label ^ " hit") (Option.map (fun _ -> true) total)
+        (Types.cache_hit response);
+      Alcotest.(check (option int)) (label ^ " attributed read") (Option.map (fun _ -> 10) total)
+        (Types.attributed_cache_usage response).cache_read_input_tokens;
+      Alcotest.(check bool) (label ^ " subtotal") (Option.is_some total)
+        (Option.is_some (Usage.subtotal response));
+      Alcotest.(check bool) (label ^ " lifetime evidence") true (evidence = allocation);
+      Alcotest.(check (option (float 1e-9))) (label ^ " price")
+        (Some 0.04) (Option.get response.usage).cost_usd
+    ) [ "raw", raw; "HTTP", http ]
+  in
+  let buckets short extended rejected_fields =
+    Some { provider_default_input_tokens = short; one_hour_input_tokens = 0
+         ; twelve_hour_input_tokens = extended; rejected_fields }
+  in
+  let invalid = {|"cache_write_tokens":-1|} in
+  let zero = {|"cache_write_tokens":0|} in
+  let ttl members = {|"cache_write_tokens_details":{|} ^ members ^ "}" in
+  let short n = ttl (Printf.sprintf {|"ttl_30m_tokens":%d|} n) in
+  let extended n = ttl (Printf.sprintf {|"ttl_12h_tokens":%d|} n) in
+  run "rejected total survives TTL refresh" ~input:10 [ invalid; short 0; "" ]
+    ~total:None ~allocation:(buckets 0 0 [ Write_total ]);
+  run "duplicate total survives nullable total" ~input:10
+    [ zero ^ "," ^ zero; {|"cache_write_tokens":null|}; extended 0 ]
+    ~total:None ~allocation:(buckets 0 0 [ Write_total ]);
+  run "explicit zero repairs the total alone" ~input:10 [ invalid; ""; zero ]
+    ~total:(Some 0) ~allocation:None;
+  run "positive repair preserves both lifetimes" ~input:12
+    [ short 1; invalid; extended 1; {|"cache_write_tokens":2|} ]
+    ~total:(Some 2) ~allocation:(buckets 1 1 []);
+  run "changing one lifetime keeps its rejected sibling" ~input:12
+    [ short (-1); extended 2; {|"cache_write_tokens":2|} ]
+    ~total:(Some 2) ~allocation:(buckets 0 2 [ Default_bucket ]);
+  run "an explicit zero corrects just one lifetime" ~input:12
+    [ short (-1); extended 2; short 0 ]
+    ~total:(Some 2) ~allocation:(buckets 0 2 []);
+  (* An older journal has no field list. Its explicit total rejection
+     must survive even when it supplies a new allocation as a unit. *)
+  let previous = { Types.empty_delta_usage with cache_creation_input_tokens = Some 0 } in
+  let update previous allocation = Usage.overlay_cache_writes ~previous
+      { Types.empty_delta_usage with cache_write_breakdown = allocation }
+  in
+  let rejected = update previous (buckets 0 0 [ Write_total ]) in
+  let refreshed = update rejected (buckets 0 0 []) in
+  Alcotest.(check (option int)) "legacy allocation cannot restore a total" None
+    refreshed.cache_creation_input_tokens;
+  Alcotest.(check bool) "legacy rejection survives the allocation" true
+    (refreshed.cache_write_breakdown = buckets 0 0 [ Write_total ]);
+  let repaired = Usage.overlay_cache_writes ~previous:refreshed previous in
+  Alcotest.(check (option int)) "legacy zero is a real correction" (Some 0)
+    repaired.cache_creation_input_tokens;
+  Alcotest.(check bool) "only that rejection was lifted" true
+    (repaired.cache_write_breakdown = buckets 0 0 [])
+;;
+
+let test_raw_response_cache_omission () =
+  let run details update expected_write expected_read hit =
+    let state = Streaming.create_openai_stream_state () in
+    let acc = Complete_stream_acc.create_stream_acc () in
+    let feed name frame =
+      let events, _ = Streaming.responses_sse_to_events state (Some name) frame in
+      List.iter (Complete_stream_acc.accumulate_event acc) events
+    in
+    feed "response.created"
+      ({|{"type":"response.created","response":{"id":"resp","model":"m","status":"in_progress","usage":{"input_tokens":10,"output_tokens":2,"input_tokens_details":{|}
+       ^ details ^ "}}}}");
+    feed "response.output_text.delta"
+      {|{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"ok"}|};
+    feed "response.completed"
+      ({|{"type":"response.completed","response":{"id":"resp","model":"m","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens_details":{|}
+       ^ update ^ "}}}}");
+    match Complete_stream_acc.finalize_stream_acc acc with
+    | Error _ -> Alcotest.fail "Responses stream was lost"
+    | Ok response ->
+      Alcotest.(check (option int)) "reported write" expected_write (Types.reported_cache_creation_input_tokens response);
+      Alcotest.(check (option int)) "reported read" expected_read (Types.reported_cache_read_input_tokens response);
+      Alcotest.(check (option bool)) "hit" hit (Types.cache_hit response)
+  in
+  run "" "" None None None;
+  run {|"cached_tokens":0|} "" None (Some 0) (Some false);
+  run {|"cache_write_tokens":0|} "" (Some 0) None None;
+  run {|"cached_tokens":10,"cache_write_tokens":-1|}
+    {|"cache_write_tokens_details":{"ttl_30m_tokens":0}|} None (Some 10) None;
+  run {|"cached_tokens":10,"cache_write_tokens":-1|}
+    {|"cache_write_tokens":0|} (Some 0) (Some 10) (Some true)
+;;
+
 let test_raw_usage_ambiguity () =
   let run label suffix output charge =
     let verify path (response : Types.api_response) =
@@ -707,6 +830,10 @@ let suites =
             test_reported_openai_cost_reaches_sync_and_stream_usage
       ; Alcotest.test_case "raw reads can be withdrawn and restored independently" `Quick
             test_raw_cache_read_withdrawal
+      ; Alcotest.test_case "write totals and lifetimes have independent updates" `Quick
+            test_raw_cache_write_updates
+      ; Alcotest.test_case "Responses preserves omitted cache counts and corrected writes" `Quick
+            test_raw_response_cache_omission
       ; Alcotest.test_case "conflicting usage agrees in direct parsing and raw replay" `Quick
             test_raw_usage_ambiguity
       ; Alcotest.test_case "partial streaming usage preserves counter presence" `Quick

@@ -133,6 +133,9 @@ let delta_usage_of_json json : (Agent_core.Types.delta_usage, string) result =
   let open Yojson.Safe.Util in
   let open Result.Syntax in
   try
+    let* cache_write_updates =
+      opt_member json "cache_write_updates" Agent_core.Types.cache_write_updates_of_yojson
+    in
     let* cache_write_breakdown =
       opt_member json "cache_write_breakdown" Agent_core.Types.cache_write_breakdown_of_yojson
     in
@@ -149,6 +152,7 @@ let delta_usage_of_json json : (Agent_core.Types.delta_usage, string) result =
           Option.value ~default:false (json |> member "output_snapshot" |> to_bool_option)
       ; cache_read_snapshot =
           Option.value ~default:false (json |> member "cache_read_snapshot" |> to_bool_option)
+      ; cache_write_updates = Option.value ~default:[] cache_write_updates
       ; cache_snapshot =
           Option.value ~default:false (json |> member "cache_snapshot" |> to_bool_option)
       ; cost_usd = json |> member "cost_usd" |> to_float_option

@@ -39,10 +39,12 @@ let created event (t : State.t) =
   let response = Yojson.Safe.Util.member "response" event.json in
   observe_usage event response;
   let usage = Responses_usage.reported response in
-  (* A flat MessageStart cannot distinguish an omitted count from zero.
-     Deliver partial observations through a delta from the outset. *)
+  (* All four counters in a flat start are integers, including reads and
+     writes. Keep a sparse start sparse even if both token totals arrived. *)
   let initial = match usage with
-    | Some ({ input_tokens = Some _; output_tokens = Some _; _ } as reported) ->
+    | Some ({ input_tokens = Some _; output_tokens = Some _
+            ; cache_read_input_tokens = Some _; cache_creation_input_tokens = Some _
+            ; _ } as reported) ->
       Responses_usage.counted reported
     | Some _ | None -> None
   in

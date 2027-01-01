@@ -161,7 +161,8 @@ let test_container_isolation_args () =
 let nameserver = "192.0.2.53"
 
 (* Apple container as the renderer asks it. The image and each VM are files
-   beside this program. A build finds its packages only through [nameserver]. A
+   beside this program. A build finds its packages only through [nameserver], and
+   none comes of a quiet one, which the real engine never ends. A
    VM boots the image its tag named at create, or the one in [moved-to]. With
    [create-breaks] there, create makes the VM and then fails. The worker answers
    with what it was given, and like the real one it needs a /tmp it can write on
@@ -180,7 +181,7 @@ if argv[:2] == ['system', 'status']:
     emit({'status': 'running', 'paths': {'appRoot': '/fixture'}})
 elif argv[0] == 'build':
     assert (pathlib.Path(argv[-1]) / 'Dockerfile').is_file(), argv
-    if '--dns' not in argv or after('--dns') != (root / 'nameserver').read_text(): sys.exit(1)
+    if '--quiet' in argv or '--dns' not in argv or after('--dns') != (root / 'nameserver').read_text(): sys.exit(1)
     image.write_text(json.dumps({'tag': after('--tag'), 'digest': 'sha256:' + 'a' * 64, 'labels': labels()}))
 elif argv[:2] == ['image', 'inspect']:
     if not image.exists(): sys.exit(1)

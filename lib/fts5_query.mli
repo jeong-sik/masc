@@ -37,8 +37,10 @@ val full_text_score : Sqlite3.stmt -> int -> (float option, string) result
 type lengths
 
 val lengths : string array -> lengths
-(** Trigram token counts for an index with one searchable field per row.
-    Compute once if any query needs short terms. *)
+(** Length factors for one searchable field per row. Compute once if any
+    query needs short terms. We count Unicode trigrams in each field.
+    For malformed UTF-8 or embedded NUL, the string decoder's length and
+    a SQLite tokenizer's physical token count may differ. *)
 
 type posting = { ordinal : int; frequency : int }
 

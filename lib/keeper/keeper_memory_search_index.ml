@@ -232,9 +232,10 @@ let rows_holding memo term =
   match Hashtbl.find_opt memo.rows_of_term term with
   | Some rows -> rows
   | None ->
+    let occurrences = String_util.query_term_frequency_ci ~term in
     let rows = ref [] in
     for ordinal = Array.length memo.claims - 1 downto 0 do
-      let frequency = String_util.query_term_frequency_ci memo.claims.(ordinal) term in
+      let frequency = occurrences memo.claims.(ordinal) in
       if frequency > 0 then rows := { Fts5_query.ordinal; frequency } :: !rows
     done;
     let rows = Array.of_list !rows in

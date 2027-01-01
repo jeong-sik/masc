@@ -22,6 +22,8 @@
     [astronomy]), while short non-ASCII or punctuated terms keep case-insensitive
     substring matching. A hit uses its actual occurrence count and the
     document's trigram length in the same BM25 calculation as FTS5.
+    Lengths assume UTF-8 without embedded NUL. Malformed input can have
+    a different token count in the underlying SQLite version.
     Repeated query terms retain their multiplicity. Corpus statistics use
     the same input table as the trigrams, before owner or selected-source
     exclusions. *)

@@ -238,6 +238,7 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
   return html`<div className="wl-index">
     ${memory && html`<div className="wl-flex wl-filter">
       <input ref=${searchRef} type="search" enterKeyHint="search" aria-label=${history ? '변경 목록 검색' : '현재 기억 검색'}
+        aria-description="붙어 있는 영문과 숫자는 모두 입력하세요."
         data-shortcut-search="true" placeholder=${history ? '내용, Keeper, 기록 번호' : '내용이나 Keeper로 찾기'} value=${filter}
         onChange=${(event: ChangeEvent<HTMLInputElement>) => filterBy(event.currentTarget.value)}
         onKeyDown=${(event: KeyboardEvent<HTMLInputElement>) => {
@@ -281,6 +282,7 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
           }}>내 표시 전체 보기</button>
         </div>` : term ? html`<div className="wl-empty">
         <p>이 목록에서 일치하는 문구를 찾지 못했습니다.</p>
+        ${results.boundaries && html`<p>붙어 있는 영문과 숫자는 모두 입력하세요.</p>`}
         ${onAskAll && html`<p>다른 표현으로 적힌 내용은 AI에 질문해 보세요. 검색어는 보내지 않습니다.</p>`}
         <div className="wl-actions">
           ${onAskAll && html`<button type="button" className="btn-ghost btn-sm" onClick=${onAskAll}>

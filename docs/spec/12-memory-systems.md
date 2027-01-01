@@ -461,7 +461,13 @@ At each end of a query term an ASCII letter or digit must coincide with the
 end of an ASCII alphanumeric run. Thus `task-1` finds `task-1을` and excludes
 `task-10`. Use the complete name for `KeeperBoardQuery`, the full hash for
 a commit or the complete label for `v0.96.0`. Korean search remains literal
-within a word. For indexed English words made entirely of letters the
+within a word. The World dashboard's on-device phrase filter applies the
+same ASCII rule at the two ends of the phrase. It normalizes whitespace
+and Unicode, preserving the word order. Selecting its results for a
+question sends record coordinates and any required direct neighbours.
+The local phrase stays in the browser.
+
+For indexed English words made entirely of letters the
 [SQLite Porter tokenizer](https://www.sqlite.org/fts5.html#porter_tokenizer)
 retrieves whole words with the same stem in a second BM25 ranking.
 The original query keeps its scores and order. Append additional identities

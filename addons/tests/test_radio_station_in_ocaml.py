@@ -1,4 +1,4 @@
-"""masc-addon-worker radio-settings reads a station.toml as models.py reads it.
+"""The station settings and publication checks of masc-addon-worker.
 
 Each case is a station.toml made from a seed. The program and models.py must
 both take it or both refuse it. For one they take, the identity of the settings
@@ -320,6 +320,188 @@ class StationInOcaml(unittest.TestCase):
                 else:
                     self.assertEqual(answer.get("revision"), case.config.revision, (answer, case.path.read_text()))
         self.assertGreater(refused, BROKEN // 4)
+
+
+JACK = "addon:radio/radio.out.exact:script_verdict"
+JUDGE = "walk:listen.in.run"
+PRIVATE = "private-station-instructions"
+
+
+def judge_patch(*cables: tuple[str, str], enabled: bool = True, keeper: str = "reader",
+                instructions: str = PRIVATE, gate: str | None = None, memory: str = "none") -> str:
+    text = f"""[patch]
+name = "Story desk"
+description = ""
+operator_authority = true
+enabled = {toml(enabled)}
+[[walks]]
+id = "listen"
+keeper = {toml(keeper)}
+instructions = {toml(instructions)}
+memory = {toml(memory)}
+tools = []
+[[walks]]
+id = "backup"
+keeper = "second-reader"
+instructions = "Review the story."
+tools = []
+"""
+    if gate is not None:
+        text += f"""[[utilities]]
+id = "door"
+kind = "gate"
+gate = {toml(gate)}
+[[utilities]]
+id = "choose"
+kind = "switch"
+branches = ["take=any"]
+"""
+    for number, (source, target) in enumerate(cables):
+        text += f"""[[cables]]
+id = "line-{number}"
+from = {toml(source)}
+to = {toml(target)}
+wake = "now"
+when = "any"
+exclude_actor = false
+"""
+    return text
+
+
+@unittest.skipUnless(shutil.which(PROGRAM), f"{PROGRAM} is not installed")
+class RadioRoutes(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.patches = self.root / "patches"
+        self.patches.mkdir()
+        self.runtime = self.root / "runtime.toml"
+
+    def routes(self, installation: str = "radio", *, replace: bool = False,
+               refused: bool = False) -> list[dict[str, str]]:
+        command = [PROGRAM, "radio-patchbay", "--routes", "--config-root", str(self.root),
+                   "--installation", installation]
+        if replace:
+            command.append("--replace-station-patch")
+        result = subprocess.run(command, text=True, capture_output=True, timeout=ANSWER_SECONDS, check=False)
+        self.assertNotIn(PRIVATE, result.stdout + result.stderr)
+        if refused:
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(result.stdout)
+            self.assertTrue(result.stderr.strip())
+            return []
+        self.assertEqual(result.returncode, 0, result.stderr)
+        routes = json.loads(result.stdout)
+        self.assertIsInstance(routes, list)
+        for route in routes:
+            self.assertEqual(set(route), {"patch", "walk", "keeper", "digest"})
+            digest = bytes.fromhex(route["digest"])
+            self.assertEqual(len(digest), 32)
+            self.assertEqual(digest.hex(), route["digest"])
+        return routes
+
+    def test_only_the_connected_walk_gets_the_script_and_the_publication_binds_its_instructions(self) -> None:
+        patch = self.patches / "evening.toml"
+        self.assertEqual(self.routes(), [])
+        original = judge_patch((JACK, JUDGE))
+        patch.write_text(original)
+        first, = self.routes()
+        self.assertEqual((first["patch"], first["walk"], first["keeper"]), ("evening", "listen", "reader"))
+        patch.write_text("# desk notes\n" + original)
+        self.assertEqual(self.routes(), [first])
+        patch.write_text(judge_patch((JACK, JUDGE), instructions=PRIVATE + " changed"))
+        revised, = self.routes()
+        self.assertNotEqual(first["digest"], revised["digest"])
+        patch.write_text(judge_patch((JACK, "walk:backup.in.run")))
+        rewired, = self.routes()
+        self.assertEqual((rewired["walk"], rewired["keeper"]), ("backup", "second-reader"))
+        self.assertNotEqual(first["digest"], rewired["digest"])
+        patch.write_text(judge_patch((JACK, JUDGE), keeper="new-reader"))
+        changed, = self.routes()
+        self.assertEqual(changed["keeper"], "new-reader")
+        self.assertNotEqual(first["digest"], changed["digest"])
+
+    def test_exact_owner_and_jack_are_required_even_when_another_cable_or_walk_exists(self) -> None:
+        patch = self.patches / "evening.toml"
+        for source, target in (
+            ("addon:other/radio.out.exact:script_verdict", JUDGE),
+            ("addon:radio/other.out.exact:script_verdict", JUDGE),
+            ("addon:radio/radio.out.script_verdict", JUDGE), (JACK + "_old", JUDGE),
+            ("addon:radio/radio.out.script_review", JUDGE), (JACK, "keeper:reader.in.inbox"),
+        ):
+            with self.subTest(source=source, target=target):
+                patch.write_text(judge_patch((source, target)))
+                self.assertEqual(self.routes(), [])
+        patch.write_text(judge_patch((JACK, JUDGE), enabled=False))
+        self.assertEqual(self.routes(), [])
+        patch.write_text(judge_patch((JACK, JUDGE), memory="digest"))
+        self.assertEqual(self.routes(), [])
+        patch.write_text(judge_patch(("addon:radio-fm/radio-fm.out.exact:script_verdict", JUDGE)))
+        self.assertEqual(self.routes(), [])
+        self.assertEqual([r["keeper"] for r in self.routes("radio-fm")], ["reader"])
+        self.routes("../radio", refused=True)
+
+    def test_static_gate_and_switch_routes_are_checked_without_running_a_keeper(self) -> None:
+        patch = self.patches / "gate.toml"
+        cables = [(JACK, "utility:door.in.trigger"), ("utility:door.out.fire", "utility:choose.in.trigger"),
+                  ("utility:choose.out.branch:take", JUDGE)]
+        for gate in ("true", "goal_phase:no-such-goal=completed"):
+            with self.subTest(gate=gate):
+                patch.write_text(judge_patch(*cables, gate=gate))
+                self.assertEqual([r["walk"] for r in self.routes()], ["listen"])
+        patch.write_text(judge_patch(*cables, gate="false"))
+        self.assertEqual(self.routes(), [])
+
+    def test_replacement_omits_only_the_station_patch_and_never_changes_files(self) -> None:
+        station = self.patches / "radio.toml"
+        station.write_text(judge_patch((JACK, JUDGE)))
+        self.assertEqual(self.routes(replace=True), [])
+        (self.patches / "radio-desk.toml").write_text(judge_patch((JACK, JUDGE), (JACK, "walk:backup.in.run")))
+        before = self.routes()
+        self.assertEqual([(r["patch"], r["walk"]) for r in before],
+                         [("radio", "listen"), ("radio-desk", "backup"), ("radio-desk", "listen")])
+        self.assertEqual(self.routes(replace=True), before[1:])
+        self.assertEqual(self.routes(), before)
+        self.assertEqual(before[1]["digest"], before[2]["digest"])
+
+    def test_a_runtime_lane_wins_even_when_disabled_or_written_inline(self) -> None:
+        (self.patches / "desk.toml").write_text(judge_patch((JACK, JUDGE)))
+        for source in (
+            '[runtime.addon_exact_lanes.radio.script_verdict]\nenabled = false',
+            '[runtime.addon_exact_lanes."radio"."script_verdict"]',
+            'runtime = {addon_exact_lanes = {radio = {script_verdict = {enabled = true}}}}',
+            'runtime.addon_exact_lanes.radio.script_verdict.enabled = false',
+        ):
+            self.runtime.write_text(source + "\n")
+            self.routes(refused=True)
+        self.runtime.write_text(
+            '# [runtime.addon_exact_lanes.radio.script_verdict]\n'
+            '[runtime.addon_exact_lanes.radio.script_verdict_old]\nenabled = false\n'
+            '[runtime.addon_exact_lanes.other.script_verdict]\nenabled = false\n')
+        self.assertEqual([r["keeper"] for r in self.routes()], ["reader"])
+        self.routes("other", refused=True)
+
+    def test_read_failures_stop_the_check_and_quarantined_documents_do_not_route(self) -> None:
+        keeper = self.patches / "valid.toml"
+        keeper.write_text(judge_patch((JACK, JUDGE)))
+        broken = self.patches / "broken.toml"
+        broken.write_text(judge_patch((JACK, "walk:no-such-walk.in.run")))
+        self.assertEqual([r["patch"] for r in self.routes()], ["valid"])
+        broken.write_text(f'[patch]\nname = "{PRIVATE}')
+        self.assertEqual([r["patch"] for r in self.routes()], ["valid"])
+        for invalid in (f'[runtime\nkey = "{PRIVATE}"', f'runtime = "{PRIVATE}"'):
+            self.runtime.write_text(invalid)
+            self.routes(refused=True)
+        self.runtime.write_bytes(b"# \xff\n")
+        self.routes(refused=True)
+        self.runtime.unlink()
+        self.runtime.mkdir()
+        self.routes(refused=True)
+        self.runtime.rmdir()
+        self.patches.rename(self.root / "disabled")
+        self.patches.write_text(PRIVATE)
+        self.routes(refused=True)
 
 
 if __name__ == "__main__":

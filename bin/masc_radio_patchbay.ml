@@ -82,4 +82,5 @@ let command =
 
 let main = function
   | [ "--protocol" ] -> print_endline protocol; 0
+  | "--routes" :: arguments -> Masc_radio_routes.main arguments
   | arguments -> Cmd.eval' ~argv:(Array.of_list ("radio-patchbay" :: arguments)) command

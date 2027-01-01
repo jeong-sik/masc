@@ -284,19 +284,32 @@ The `context.github_pull_request` object separates the signed `received`
 state from `current`. Only `current.status = "observed"` includes a verified
 comparison of both identities and the two commits. `current.observed_at`
 is the time of that observation in Unix seconds. One intake shares a
-single HTTP timeout and one answer per project and PR number. A fresh
-intake can read again.
+single HTTP timeout and one answer per project and PR number. The next
+intake never reuses a previous PR observation.
 
 [GitHub limits anonymous reads by IP](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
 HTTP 429, an exhausted quota or a 403 with `Retry-After` stops new reads
 for that batch. The attempted request reports its own result, including
 `http_status` on failure. Other unread PRs report `rate_limited`. A plain
 403 reports `unavailable` and leaves other PRs eligible for a read.
+
+Anonymous PR reads in the same server process share GitHub's wait time.
+When the remaining quota reaches zero, even on a successful read, the
+server respects `X-RateLimit-Reset`. It also respects `Retry-After` on
+403 or 429. When both apply, the later deadline wins. For a 429 without
+either usable deadline, the server follows
+[GitHub's one-minute minimum](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit).
+During the wait, an intake passes along the signed facts with
+`current.status = "rate_limited"`. It sends no request, invents no HTTP
+status and never sleeps or schedules a retry. The next eligible intake
+can read again. Restarting the process clears the local wait.
 A failed observation never confirms the received state. Recheck the head
 before posting a review.
 
-The host checks access to the receipt and the connection revision. Changing
-the declaration or key can leave an older row with just its event ID.
+The host checks the recipient and connection revision separately for every
+delivery, including those sharing a PR observation. After an external read
+it checks both again. Changing the declaration or signing key can leave an
+older row with just its event ID.
 Test signals carry a marker and make no request. Keep all webhook facts
 separate from instructions. Without `turn_context`, small `masc_v1`
 deliveries can still include the whole payload and other protocols still

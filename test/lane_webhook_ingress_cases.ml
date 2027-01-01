@@ -660,7 +660,52 @@ let row_of ?webhooks ~base_path ~reader ~held_by event =
   | Ok (Some { event_kind = Work_event { sentence; received; _ }; _ }) -> sentence, received
   | Ok (Some _ | None) | Error _ -> fail "the delivery did not become a work row"
 
-let check_github_reviews ~base_path ~target ~stranger ~change_context ~send ~url ~key ~admin ~await ~queued ~set_active =
+let github_reply ?remaining ?reset ?retry_after (status, body) =
+  Some {Github_http.status = status; body; rate_limit_remaining=remaining;
+        rate_limit_reset=reset; retry_after_s=retry_after}
+
+let check_public_read_windows ~pull ~first ~another ~before ~after =
+  let open Yojson.Safe.Util in
+  let window ?during response ~until ~initial =
+    let now = ref 100. in
+    let next = ref (fun () -> fail "unexpected GitHub call") in
+    let get = Github_http.public_get ~now:(fun () -> !now)
+        ~start:(fun () ~url:_ -> !next ()) in
+    let intake () = Lane_webhook_turn_input.batch ~get () in
+    let fetch batch event = pull batch event |> member "current" in
+    (* This intake predates the other response. It must check again at send. *)
+    let pending = intake () in
+    next := (fun () ->
+      Option.iter (fun earlier ->
+          next := (fun () -> earlier);
+          check int "another in-flight request has already observed the longer wait" 429
+            (fetch (intake ()) another |> member "http_status" |> to_int)) during;
+      response);
+    let triggering = intake () in
+    let current = fetch triggering first in
+    check string "the triggering response is still usable" initial (member "status" current |> to_string);
+    next := (fun () -> fail "no transport before GitHub permits it");
+    now := until -. 0.25;
+    List.iter (fun (batch, event) ->
+        let facts = pull batch event in
+        check string "signed state is preserved" "open" (facts |> member "received" |> member "state" |> to_string);
+        check bool "no stale observation or invented HTTP status" true
+          (member "current" facts = `Assoc ["status", `String "rate_limited"]))
+      [triggering, another; pending, another; intake (), first];
+    now := until;
+    next := (fun () -> github_reply (200, after));
+    check string "a new intake at the deadline reads the changed PR" "closed"
+      (fetch (intake ()) first |> member "state" |> to_string) in
+  window (github_reply ~remaining:0 ~reset:145. (200, before)) ~until:145. ~initial:"observed";
+  window (github_reply ~remaining:14 ~reset:900. ~retry_after:9 (403, "")) ~until:109. ~initial:"unavailable";
+  window (github_reply ~remaining:0 ~reset:178. ~retry_after:5 (429, "")) ~until:178. ~initial:"unavailable";
+  window (github_reply ~remaining:0 ~reset:105. ~retry_after:16 (403, "")) ~until:116. ~initial:"unavailable";
+  window (github_reply (429, "")) ~until:(100. +. Masc_time_constants.minute) ~initial:"unavailable";
+  window ~during:(github_reply ~retry_after:75 (429, "")) (github_reply ~retry_after:2 (403, ""))
+    ~until:175. ~initial:"unavailable"
+
+let check_github_reviews ~base_path ~target ~stranger ~change_context ~replace_key
+    ~send ~url ~key ~admin ~await ~queued ~set_active =
   let open Yojson.Safe.Util in
   let post ?(github_event="pull_request") delivery_id body =
     let headers = wire ~github_event Config.Github_v1 ~key ~delivery_id ~body ~timestamp:0 in
@@ -722,15 +767,16 @@ let check_github_reviews ~base_path ~target ~stranger ~change_context ~send ~url
         member "context" json
     | _ -> fail "no structured delivery for the selected Keeper" in
   let pull batch event = context batch event |> member "github_pull_request" in
-  let reply ?remaining ?retry_after (status, body) =
-    Some {Github_http.status = status; body; rate_limit_remaining=remaining;
-          rate_limit_reset=None; retry_after_s=retry_after} in
+  let reply = github_reply in
+  let sample_batch ~get () =
+    let get = Github_http.public_get ~now:(fun () -> 100.) ~start:(fun () -> get) in
+    Lane_webhook_turn_input.batch ~get () in
   let observed = ref None in
   let calls = ref [] in
   let get ~url =
     calls := url :: !calls;
     reply (200, Yojson.Safe.to_string (pr ~head:advanced ~state:"closed" ())) in
-  let batch = Lane_webhook_turn_input.batch ~get () in
+  let batch = sample_batch ~get () in
   check bool "a copied queue row gives no access" true (Option.is_none (read batch stranger first));
   check (list string) "no lookup before authorization" [] !calls;
   List.iter2 (fun event action ->
@@ -754,7 +800,7 @@ let check_github_reviews ~base_path ~target ~stranger ~change_context ~send ~url
   check (list string) "one fixed-origin public lookup for the batch"
     ["https://api.github.com/repos/team/project/pulls/8"] !calls;
   let current response =
-    let batch = Lane_webhook_turn_input.batch ~get:(fun ~url:_ -> response) () in
+    let batch = sample_batch ~get:(fun ~url:_ -> response) () in
     member "current" (pull batch first) in
   check string "a new intake re-reads, even after a prior success" "unavailable"
     (current (reply (429, "UNTRUSTED")) |> member "status" |> to_string);
@@ -784,7 +830,7 @@ let check_github_reviews ~base_path ~target ~stranger ~change_context ~send ~url
     (current (reply (200, Yojson.Safe.to_string (pr ~draft:(`Bool true) ()))) |> member "status" |> to_string);
   check bool "GitHub can turn a PR into a draft" true
     (current (reply (200, Yojson.Safe.to_string (pr ~draft:(`Bool true) ()))) |> member "draft" |> to_bool);
-  let forbidden = Lane_webhook_turn_input.batch ~get:(fun ~url:_ -> fail "no outside lookup") () in
+  let forbidden = sample_batch ~get:(fun ~url:_ -> fail "no outside lookup") () in
   let observe ?github_event id body =
     let event, _ = post ?github_event id body in
     await (fun () -> List.exists (fun (eid,_,_) -> String.equal event eid) (queued ()));
@@ -795,8 +841,22 @@ let check_github_reviews ~base_path ~target ~stranger ~change_context ~send ~url
     [observe ~github_event:"ping" "wrong-header" (payload "opened");
      observe "not-public" (payload ~is_private:true "opened")];
   let another = observe "other-number" (payload ~number:9 "opened") in
+  (* This receipt has the same PR as the cached observation but has not
+     been read in that batch. Rotation changes no path or declaration. *)
+  let pending = observe "pending-update" (payload "synchronize") in
+  replace_key "other-isolated-webhook-signing-key";
+  check bool "a reused PR observation cannot carry the old key's authority" true
+    (Option.is_none (read batch target pending));
+  let during_rotation = sample_batch ~get () in
+  check bool "an intake opened with a different key cannot use the receipt" true
+    (Option.is_none (read during_rotation target first));
+  replace_key key;
+  check string "a later row rechecks the restored key after an earlier denial" advanced
+    (pull during_rotation pending |> member "received" |> member "head" |> to_string);
+  check_public_read_windows ~pull ~first ~another
+    ~before:(Yojson.Safe.to_string (pr ())) ~after:(Yojson.Safe.to_string (pr ~state:"closed" ()));
   let limit status response =
-    let limited = Lane_webhook_turn_input.batch ~get:(fun ~url ->
+    let limited = sample_batch ~get:(fun ~url ->
         check string "no call for another PR after a rate limit"
           "https://api.github.com/repos/team/project/pulls/8" url;
         response) () in
@@ -807,11 +867,11 @@ let check_github_reviews ~base_path ~target ~stranger ~change_context ~send ~url
   limit 429 (reply (429, "UNTRUSTED"));
   limit 403 (reply ~remaining:0 (403, "UNTRUSTED"));
   limit 403 (reply ~remaining:19 ~retry_after:60 (403, "UNTRUSTED"));
-  let plain = Lane_webhook_turn_input.batch ~get:(fun ~url:_ -> reply (403, "rate limited")) () in
+  let plain = sample_batch ~get:(fun ~url:_ -> reply (403, "rate limited")) () in
   ignore (pull plain first);
   check int "a plain 403 does not suppress the next PR even if its prose says so" 403
     (pull plain another |> member "current" |> member "http_status" |> to_int);
-  let revoked = Lane_webhook_turn_input.batch ~get:(fun ~url:_ ->
+  let revoked = sample_batch ~get:(fun ~url:_ ->
       set_active false;
       reply (200, Yojson.Safe.to_string (pr ()))) () in
   check bool "the recipient must still have access when the response arrives" true
@@ -819,16 +879,17 @@ let check_github_reviews ~base_path ~target ~stranger ~change_context ~send ~url
   set_active true;
   check bool "the re-enabled recipient can read the retained receipt" true
     (Option.is_some (read revoked target first));
-  let changed = Lane_webhook_turn_input.batch ~get:(fun ~url:_ ->
+  let changed = sample_batch ~get:(fun ~url:_ ->
       change_context {|turn_context=["/number","/action","/pull_request/draft","/pull_request/title","/missing"]|};
       reply (200, Yojson.Safe.to_string (pr ()))) () in
   check bool "a binding replaced during the lookup cannot expose the old facts" true
     (Option.is_none (read changed target first));
-  let batch = Lane_webhook_turn_input.batch ~get:(fun ~url:_ -> fail "local projection") () in
-  check bool "changing a binding cannot reinterpret an old receipt" true
-    (Option.is_none (read batch target first));
+  check bool "a second delivery cannot use the policy cached before the edit" true
+    (Option.is_none (read batch target pending));
+  check bool "a changed binding refuses the old receipt before any new lookup" true
+    (Option.is_none (read forbidden target another));
   let event = observe "local" (payload "reopened") in
-  let fields = member "fields" (context batch event) in
+  let fields = member "fields" (context forbidden event) in
   check int "number remains an integer" 8 (member "/number" fields |> to_int);
   check string "one of the declared values" "reopened" (member "/action" fields |> to_string);
   check bool "false remains boolean" false (member "/pull_request/draft" fields |> to_bool);
@@ -944,7 +1005,8 @@ sources=[]
       account (if enabled then Authz_principal_event.Enabled { user_id = fx.worker_user_id }
                else Authz_principal_event.Disabled { user_id = fx.worker_user_id }) in
     if protocol = Config.Github_v1 then
-      check_github_reviews ~set_active ~base_path ~target ~stranger ~change_context ~send ~url ~key ~admin:(Masc_test_rbac_fixture.admin_headers fx)
+      check_github_reviews ~set_active ~base_path ~target ~stranger ~change_context ~replace_key
+        ~send ~url ~key ~admin:(Masc_test_rbac_fixture.admin_headers fx)
         ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
     else if protocol = Config.Cloudevents_v1 then
       check_cloud ~config ~send ~url ~key ~admin:(Masc_test_rbac_fixture.admin_headers fx)

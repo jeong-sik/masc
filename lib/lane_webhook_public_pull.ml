@@ -78,26 +78,23 @@ type observation =
   | Rate_limited
 
 type batch = {
-  read : slug:string -> number:int -> Github_http.response option;
+  read : slug:string -> number:int -> Github_http.public_read;
   observed : (string * int, observation) Hashtbl.t;
-  mutable limited : bool;
 }
 
 let batch ?get () =
-  {read = Github_http.public_pulls ?get (); observed = Hashtbl.create 1; limited = false}
+  {read = Github_http.public_pulls ?get (); observed = Hashtbl.create 1}
 
 let observe batch ~after_read repo number =
   let key = repo.slug, number in
   match Hashtbl.find_opt batch.observed key with
   | Some answer -> answer
-  | None when batch.limited -> Rate_limited
   | None ->
-      let response = batch.read ~slug:repo.slug ~number in
-      after_read ();
-      let answer = match response with
-        | None -> Unavailable
-        | Some response ->
-            batch.limited <- Github_http.rate_limited response || response.rate_limit_remaining = Some 0;
+      let answer = match batch.read ~slug:repo.slug ~number with
+        | Github_http.Rate_limited -> Rate_limited
+        | Unavailable -> after_read (); Unavailable
+        | Response response ->
+            after_read ();
             if response.status <> 200 then Http_error response.status else
             match Lane_webhook_http.parse_body response.body with
             | Error _ -> Invalid_response

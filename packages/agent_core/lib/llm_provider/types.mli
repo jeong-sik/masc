@@ -1209,7 +1209,9 @@ val cache_hit : api_response -> bool option
 
 val attributed_cache_usage : api_response -> reported_cache_usage
 (** Cache counts usable with this response's usage in a ledger or live
-    reading. Both fields are absent on rejection or missing usage.
+    reading. The measured input must agree with the compatibility record.
+    A charge alone cannot authorize cache attribution. Both fields are
+    absent on rejection or missing usage.
     The [reported_cache_*] accessors below retain wire evidence, including
     individual counters from a rejected partition, for diagnostics. *)
 

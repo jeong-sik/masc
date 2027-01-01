@@ -299,18 +299,6 @@ let parse_tool_calls_field = function
     Error "malformed_tool_calls:not_list"
 ;;
 
-let member_int_fallback json field_names =
-  let open Yojson.Safe.Util in
-  let rec loop = function
-    | [] -> None
-    | key :: rest ->
-      (match json |> member key |> to_int_option with
-       | Some _ as value -> value
-       | None -> loop rest)
-  in
-  loop field_names
-;;
-
 let member_float_fallback json field_names =
   let open Yojson.Safe.Util in
   let rec loop = function
@@ -363,26 +351,12 @@ let reported_gateway_spend_of_usage usage : Types.reported_gateway_spend option 
 ;;
 
 (* Streaming usage objects are partial updates: an absent counter is not zero. *)
-let delta_usage ~cache_n json : Types.delta_usage option =
+let read_usage ~include_timing json =
   let open Yojson.Safe.Util in
-  let usage = json |> member "usage" in
-  if usage = `Null then None
-  else
-    let clamp_opt = Option.map Json_util.clamp_non_negative in
-    let input_tokens =
-      member_int_fallback usage [ "prompt_tokens"; "input_tokens" ] |> clamp_opt
-    in
-    let { Types.cache_read_input_tokens = cached_tokens; cache_creation_input_tokens }
-          : Types.reported_cache_usage =
-      Provider_http_codec.Cache_usage.chat ?cache_n usage
-    in
-    let cache_write_breakdown = Provider_http_codec.Cache_usage.chat_breakdown usage in
-    let reasoning_tokens =
-      match usage |> member "completion_tokens_details" with
-      | `Assoc _ as details ->
-        member_int_fallback details [ "reasoning_tokens" ] |> clamp_opt
-      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-    in
+  match Provider_http_codec.Token_usage.chat_delta ~include_timing json with
+  | None -> None, None
+  | Some (None, delta) -> None, Some delta
+  | Some (Some usage, delta) ->
     let direct_cost = parse_non_negative_cost (member "cost" usage) in
     let cost_usd =
       (* OpenRouter BYOK responses report OpenRouter's fee (often 0.0) in
@@ -407,64 +381,28 @@ let delta_usage ~cache_n json : Types.delta_usage option =
       | `Bool false | `Null | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _ ->
         direct_cost
     in
-    Some
-      { input_tokens
-      ; output_tokens =
-          member_int_fallback usage [ "completion_tokens"; "output_tokens" ] |> clamp_opt
-      ; cache_creation_input_tokens
-      ; cache_read_input_tokens = cached_tokens
-      ; cost_usd
-      ; reasoning_tokens
-      ; cache_write_lifetime = None
-      ; input_snapshot = false
-      ; output_snapshot = false
-      ; cache_snapshot = false
-      ; cache_write_breakdown
-      ; gateway_spend = reported_gateway_spend_of_usage usage
-      }
+    Some usage, Some { delta with cost_usd; gateway_spend = reported_gateway_spend_of_usage usage }
 ;;
 
-let delta_usage_of_openai_stream_json json = delta_usage ~cache_n:None json
-
-let delta_usage_of_openai_json json =
-  let cache_n = Provider_http_codec.Cache_usage.timing_count json in
-  delta_usage ~cache_n json
-;;
+let delta_usage_of_openai_stream_json json = snd (read_usage ~include_timing:false json)
+let delta_usage_of_openai_json json = snd (read_usage ~include_timing:true json)
 
 let usage_of_openai_json json : Types.api_usage option =
-  Option.map
-    (fun (usage : Types.delta_usage) ->
-      { input_tokens = Option.value usage.input_tokens ~default:0
-      ; output_tokens = Option.value usage.output_tokens ~default:0
-      ; cache_creation_input_tokens = Option.value usage.cache_creation_input_tokens ~default:0
-      ; cache_read_input_tokens = Option.value usage.cache_read_input_tokens ~default:0
-      ; cost_usd = usage.cost_usd
-      })
-    (delta_usage_of_openai_json json)
+  Option.bind (delta_usage_of_openai_json json) Provider_http_codec.Token_usage.compatibility_usage
 ;;
 
 (** Extract provider-reported inference telemetry from the raw JSON.
     llama-server populates [timings] and [system_fingerprint];
     cloud providers return [None] for those fields. *)
-let telemetry_of_openai_json json =
+let telemetry_of_openai_json json ~usage ~delta_usage =
   let open Yojson.Safe.Util in
-  let usage = json |> member "usage" in
-  let usage_float keys =
-    if usage = `Null then None else member_float_fallback usage keys
-  in
+  let usage_float keys = Option.bind usage (fun fields -> member_float_fallback fields keys) in
   let system_fingerprint = json |> member "system_fingerprint" |> to_string_option in
   let upstream_provider = non_blank_json_string (json |> member "provider") in
   let timings = Provider_http_codec.Timing.chat json in
   let reasoning_tokens =
-    if usage = `Null
-    then None
-    else (
-      let details = usage |> member "completion_tokens_details" in
-      if details = `Null
-      then None
-      else details |> member "reasoning_tokens" |> to_int_option)
+    Option.bind delta_usage (fun (delta : Types.delta_usage) -> delta.reasoning_tokens)
   in
-  let delta_usage = delta_usage_of_openai_json json in
   let cache_write_breakdown =
     Option.bind delta_usage (fun (usage : Types.delta_usage) ->
       usage.cache_write_breakdown)
@@ -624,7 +562,9 @@ let parse_openai_response_result_json_raw
         | Capabilities.Content_chunks )
         , _ -> Ok None
     in
-    let telemetry = match telemetry_of_openai_json json, inline_content_replay with
+    let usage, delta_usage = read_usage ~include_timing:true json in
+    let telemetry =
+      match telemetry_of_openai_json json ~usage ~delta_usage, inline_content_replay with
       | None, None -> None
       | existing, _ -> Some { (Option.value existing ~default:default_inference_telemetry) with inline_content_replay } in
     let stop_reason =
@@ -643,36 +583,18 @@ let parse_openai_response_result_json_raw
       if stop_reason = MaxTokens then [] else unreadable_tool_uses
     in
     let model = Cli_common_json.member_str "model" json in
-    let delta_usage = delta_usage_of_openai_json json in
-    let telemetry =
-      let telemetry = Types.with_reported_model ~model telemetry in
-      match member "usage" json with
-      | `Null -> telemetry
-      | usage ->
-        { telemetry with invalid_cache_partition =
-            Provider_http_codec.Cache_usage.chat_invalid_partition usage }
-    in
-    let cache_creation_input_tokens =
-      Option.bind delta_usage (fun (u : Types.delta_usage) ->
-        u.cache_creation_input_tokens)
-    in
-    let cache_read_input_tokens =
-      Option.bind delta_usage (fun (u : Types.delta_usage) -> u.cache_read_input_tokens)
-    in
+    let module Usage = Provider_http_codec.Token_usage in
+    let codec = Provider_http_codec.openai_chat in
     Ok
-      { id = Cli_common_json.member_str "id" json
-      ; model
-      ; unreadable_tool_uses
-      ; stop_reason
-      ; content
-      ; usage = usage_of_openai_json json
-      ; telemetry =
-          Some
-            (Types.with_reported_cache_usage
-               ~cache_creation_input_tokens
-               ~cache_read_input_tokens
-               (Some telemetry))
-      }
+      (Usage.attach codec (Usage.observe codec Usage.empty json)
+         { id = Cli_common_json.member_str "id" json
+         ; model
+         ; unreadable_tool_uses
+         ; stop_reason
+         ; content
+         ; usage = Option.bind delta_usage Usage.compatibility_usage
+         ; telemetry = Some (Types.with_reported_model ~model telemetry)
+         })
        | err ->
          (match Openai_error_envelope.of_error_value err with
           | Some envelope -> Error (provider_error envelope)

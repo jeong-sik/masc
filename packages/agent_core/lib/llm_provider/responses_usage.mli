@@ -5,5 +5,5 @@
     state is [None] in turn. *)
 val reported : Yojson.Safe.t -> Types.delta_usage option
 
-(** The flat counters, with 0 for a count that was not reported. *)
-val counted : Types.delta_usage -> Types.api_usage
+(** Compatibility counters, withheld when the reading was rejected. *)
+val counted : Types.delta_usage -> Types.api_usage option

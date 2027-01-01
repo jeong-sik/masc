@@ -396,7 +396,7 @@ let test_stream_clock_discontinuity scenario () =
 ;;
 
 let exercise_token_usage ?response_id ?decode_rate ?stream_input ?(withdrawn = false)
-    ?output_withdrawn_for_input ?deltas
+    ?output_withdrawn_for_input ?deltas ?rejected_charge
     ?cache_priced ?lifetimes ?prefill_ms ?prefill_hit ?cache_evidence ?models ?reasoning
     ?compatibility ?cache ?reported_cache ?attributed_cache stream label config_of body expected =
     Eio_main.run (fun env ->
@@ -407,7 +407,8 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?(withdrawn = f
         let last_delta = ref None and directions = ref [] in
         let replay =
           if stream && (Option.is_some stream_input || Option.is_some cache_priced
-                        || Option.is_some cache_evidence || Option.is_some deltas)
+                        || Option.is_some cache_evidence || Option.is_some deltas
+                        || Option.is_some rejected_charge)
           then Some (Complete_stream_acc.create_stream_acc ())
           else None
         in
@@ -443,6 +444,23 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?(withdrawn = f
              check (list (pair (option int) (option int))) (label ^ " observed deltas")
                expected (List.rev !directions)) deltas;
            let check_withdrawal source (r : Types.api_response) =
+             Option.iter (fun charge ->
+               let directions = match expected with
+                 | [ pair ] -> pair
+                 | [] -> None, None
+                 | _ -> fail "one provider call expected" in
+               let counts = Types.reported_tokens r in
+               check (pair (option int) (option int)) (label ^ source ^ " reported directions")
+                 directions (counts.reported_input_tokens, counts.reported_output_tokens);
+               check (option (float 1e-9)) (label ^ source ^ " independent charge") charge
+                 (Option.bind r.usage (fun usage -> usage.cost_usd));
+               check bool (label ^ source ^ " compatibility record only for an actual charge")
+                 (Option.is_some charge) (Option.is_some r.usage);
+               check bool (label ^ source ^ " no subtotal") true
+                 (Option.is_none (Provider_http_codec.Token_usage.subtotal r));
+               if Option.is_none counts.reported_input_tokens then
+                 check (option bool) (label ^ source ^ " no inferred hit") None (Types.cache_hit r))
+               rejected_charge;
              Option.iter (fun input ->
                let counts = Types.reported_tokens r in
                check (option int) (label ^ source ^ " independent input")
@@ -460,7 +478,7 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?(withdrawn = f
            in
            check_withdrawal " response" response;
            let verify_pricing source (response : Types.api_response) expected =
-             if withdrawn then
+             if withdrawn || Option.is_some rejected_charge then
                check bool (label ^ source ^ " no priceable usage") true
                  (not expected && Option.is_none (Provider_http_codec.Token_usage.subtotal response))
              else
@@ -1082,6 +1100,79 @@ data: {"type":"response.created","response":{"id":"resp-prelude-1","model":"gpt-
     responses "" {|"cached_tokens":0|}
 ;;
 
+let test_openai_rejected_counters () =
+  let chat stream fields =
+    if stream then
+      {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}
+
+data: {"id":"c","model":"m","choices":[],"usage":{|} ^ fields ^ "}}\n\ndata: [DONE]\n\n"
+    else
+      {|{"id":"c","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{|}
+      ^ fields ^ "}}"
+  in
+  let read = {|"prompt_tokens_details":{"cached_tokens":10}|} in
+  let run stream =
+    let reject config label fields expected charge =
+      exercise_token_usage ~cache_evidence:(None, Some 10) ~attributed_cache:(None, None)
+        ~rejected_charge:charge stream label config (chat stream (fields ^ "," ^ read)) [ expected ]
+    in
+    let split = {|"prompt_tokens":10,"input_tokens":11,"completion_tokens":2|} in
+    reject make_openai_config "Chat input aliases disagree" split (None, Some 2) None;
+    reject glm_config "GLM input aliases disagree" split (None, Some 2) None;
+    reject make_openai_config "explicit price survives invalid input"
+      (split ^ {|,"cost":0.125|}) (None, Some 2) (Some 0.125);
+    reject make_openai_config "reported zero price survives invalid input"
+      (split ^ {|,"cost":0|}) (None, Some 2) (Some 0.);
+    reject make_openai_config "repeated input cannot prove a perfect hit"
+      {|"prompt_tokens":10,"prompt_tokens":10,"completion_tokens":2|} (None, Some 2) None;
+    reject make_openai_config "completion conflict preserves input"
+      {|"prompt_tokens":10,"completion_tokens":2,"output_tokens":3|} (Some 10, None) None;
+    reject make_openai_config "a bill alone does not restore cache attribution"
+      {|"prompt_tokens":10,"completion_tokens":2,"output_tokens":3,"cost":0.125|}
+      (Some 10, None) (Some 0.125);
+    let matched = {|"input_tokens":10,"prompt_tokens":10,"completion_tokens":2,|} ^ read in
+    exercise_token_usage ~cache_evidence:(None, Some 10) ~attributed_cache:(None, Some 10)
+      ~compatibility:(Some (10, 2)) stream "equal aliases are one count" make_openai_config
+      (chat stream matched) [ Some 10, Some 2 ];
+    let response =
+      {|{"id":"resp-prelude-1","model":"gpt-5.5","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":10,"input_tokens":11,"output_tokens":2,"input_tokens_details":{"cached_tokens":10}}}|}
+    in
+    let body = if stream then
+        responses_sse_frame_created ^ responses_sse_frame_text_delta "ok"
+        ^ "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":" ^ response ^ "}\n\n"
+      else response in
+    exercise_token_usage ~rejected_charge:None ~cache_evidence:(None, Some 10)
+      ~attributed_cache:(None, None) stream "Responses ambiguous input"
+      (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
+      body [ None, Some 2 ]
+  in
+  run false;
+  run true
+;;
+
+let test_chat_counter_recovery () =
+  let first =
+    {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":10}}}
+
+|}
+  in
+  let update fields =
+    {|data: {"id":"c","model":"m","choices":[],"usage":{|} ^ fields ^ "}}\n\n"
+  in
+  let bad = update {|"prompt_tokens":10,"input_tokens":11|} in
+  let sparse = update {|"output_tokens":3|} in
+  let done_frame = "data: [DONE]\n\n" in
+  let deltas = [ Some 10, Some 2; None, Some 2; None, Some 3 ] in
+  let body = first ^ bad ^ sparse in
+  exercise_token_usage ~rejected_charge:None ~cache_evidence:(None, Some 10)
+    ~attributed_cache:(None, None) ~deltas true "sparse output does not restore rejected input"
+    make_openai_config (body ^ done_frame) [ None, Some 3 ];
+  exercise_token_usage ~compatibility:(Some (12, 3)) ~cache_evidence:(None, Some 10)
+    ~attributed_cache:(None, Some 10) ~deltas:(deltas @ [ Some 12, Some 3 ])
+    true "explicit input corrects the rejected count"
+    make_openai_config (body ^ update {|"input_tokens":12|} ^ done_frame) [ Some 12, Some 3 ]
+;;
+
 let test_chat_ambiguous_terminal_usage () =
   let body =
     {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"prompt_tokens_details":{"cache_write_tokens":5}}}
@@ -1091,7 +1182,7 @@ data: {"id":"c","model":"m","choices":[],"usage":null,"usage":{"completion_token
 data: [DONE]
 
 |} in
-  exercise_token_usage ~cache_evidence:(None, None) ~cache_priced:false true
+  exercise_token_usage ~cache_evidence:(None, None) ~cache_priced:false ~rejected_charge:None true
     "ambiguous Chat usage" make_openai_config body []
 ;;
 
@@ -1105,8 +1196,8 @@ data: {"type":"response.created","response":{"id":"resp-prelude-1","model":"gpt-
 data: {"type":"response.completed","response":{"id":"resp-prelude-1","model":"gpt-5.5","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],|}
     ^ usage ^ "}}\n\n" in
   let input, read = if valid then Some 7, Some 5 else None, None in
-  exercise_token_usage ~cache_evidence:(None, read) ~cache_priced:valid true
-    "Responses terminal usage"
+  exercise_token_usage ~cache_evidence:(None, read) ~cache_priced:valid
+    ?rejected_charge:(if valid then None else Some None) true "Responses terminal usage"
     (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
     body (if valid then [ input, None ] else [])
 ;;
@@ -1833,6 +1924,8 @@ let suites =
             `Quick test_repeated_anthropic_prelude
       ; test_case "equal flat counters cannot hide different start evidence"
             `Quick test_prelude_conflicting_cache_evidence
+      ; test_case "OpenAI keeps charges independent from conflicting counts" `Quick test_openai_rejected_counters
+      ; test_case "Chat counter withdrawal and recovery" `Quick test_chat_counter_recovery
       ; test_case "Chat duplicated terminal usage withdraws obsolete writes"
             `Quick test_chat_ambiguous_terminal_usage
       ; test_case "Responses rejects a malformed terminal reading" `Quick

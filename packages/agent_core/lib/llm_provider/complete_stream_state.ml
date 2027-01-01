@@ -489,17 +489,7 @@ let input_withdrawn (usage : Types.delta_usage) =
   usage.input_snapshot && Option.is_none usage.input_tokens
 ;;
 
-let terminal_usage (usage : Types.delta_usage) : Types.api_usage option =
-  if input_withdrawn usage || (usage.output_snapshot && Option.is_none usage.output_tokens)
-  then None
-  else Some
-      { input_tokens = Option.value usage.input_tokens ~default:0
-      ; output_tokens = Option.value usage.output_tokens ~default:0
-      ; cache_creation_input_tokens = Option.value usage.cache_creation_input_tokens ~default:0
-      ; cache_read_input_tokens = Option.value usage.cache_read_input_tokens ~default:0
-      ; cost_usd = usage.cost_usd
-      }
-;;
+let terminal_usage = Provider_http_codec.Token_usage.compatibility_usage
 
 let telemetry state ~model ~response_replay ~inline_content_replay =
   let usage = Option.value state.usage ~default:Types.empty_delta_usage in

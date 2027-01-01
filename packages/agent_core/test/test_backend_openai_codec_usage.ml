@@ -148,6 +148,50 @@ let test_reported_openai_cost_reaches_sync_and_stream_usage () =
     (Option.is_none (Parse.usage_of_openai_json (`Assoc [])))
 ;;
 
+let test_raw_usage_ambiguity () =
+  let run label suffix output charge =
+    let verify path (response : Types.api_response) =
+      let check name test = Alcotest.check test (label ^ " " ^ path ^ " " ^ name) in
+      let counts = Types.reported_tokens response in
+      check "input" Alcotest.(option int) None counts.reported_input_tokens;
+      check "output" Alcotest.(option int) output counts.reported_output_tokens;
+      check "hit" Alcotest.(option bool) None (Types.cache_hit response);
+      check "attribution" Alcotest.(option int) None
+        (Types.attributed_cache_usage response).cache_read_input_tokens;
+      check "charge" Alcotest.(option (float 1e-9)) charge
+        (Option.bind response.usage (fun u -> u.cost_usd));
+      check "charge-only record" Alcotest.bool (Option.is_some charge)
+        (Option.is_some response.usage)
+    in
+    let full =
+      {|{"id":"c","model":"m","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],|}
+      ^ suffix ^ "}"
+    in
+    (match Parse.parse_openai_response_result full with
+     | Ok response -> verify "direct" response
+     | Error _ -> Alcotest.fail "the answer must survive unusable counters");
+    let state = Streaming.create_openai_stream_state () in
+    let acc = Complete_stream_acc.create_stream_acc () in
+    let feed raw =
+      let parsed = Openai_wire.parse_openai_sse_chunk
+          ~streaming_reasoning:Reasoning_dialect.No_streaming_reasoning raw in
+      let events, _ = Streaming.openai_sse_parse_result_to_events state parsed in
+      List.iter (Complete_stream_acc.accumulate_event acc) events
+    in
+    feed {|{"id":"c","model":"m","choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":10}}}|};
+    feed ({|{"id":"c","model":"m","choices":[],|} ^ suffix ^ "}");
+    feed "[DONE]";
+    match Complete_stream_acc.finalize_stream_acc acc with
+    | Ok response -> verify "raw event replay" response
+    | Error _ -> Alcotest.fail "the stream must survive unusable counters"
+  in
+  run "conflicting aliases"
+    {|"usage":{"prompt_tokens":10,"input_tokens":11,"completion_tokens":2,"cost":0.04,"prompt_tokens_details":{"cached_tokens":10}}|}
+    (Some 2) (Some 0.04);
+  run "duplicated object" {|"usage":{"prompt_tokens":10,"cost":0.04},"usage":null|} None None;
+  run "invalid object" {|"usage":false|} None None
+;;
+
 let test_partial_stream_usage_preserves_counter_presence () =
   let run ~terminal_usage updates =
     let state = Streaming.create_openai_stream_state () in
@@ -595,6 +639,8 @@ let suites =
             test_parse_top_level_error_declares_status
       ; Alcotest.test_case "reported cost survives sync and stream accounting" `Quick
             test_reported_openai_cost_reaches_sync_and_stream_usage
+      ; Alcotest.test_case "conflicting usage agrees in direct parsing and raw replay" `Quick
+            test_raw_usage_ambiguity
       ; Alcotest.test_case "partial streaming usage preserves counter presence" `Quick
             test_partial_stream_usage_preserves_counter_presence
       ; Alcotest.test_case "usage fallbacks" `Quick test_usage_openai_fallbacks

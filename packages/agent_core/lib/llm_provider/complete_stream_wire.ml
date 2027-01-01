@@ -198,12 +198,12 @@ let chat_payload t ~message_stopped data =
      the event stream is already closed. *)
   if carries_no_usage
      && (not after_message_stop)
-     && Usage.cache_changed t.codec ~before:usage_before t.usage
+     && Usage.usage_changed t.codec ~before:usage_before t.usage
   then (
-    let cache_only =
+    let update =
       Types.MessageDelta { stop_reason = None; usage = Some Types.empty_delta_usage }
     in
-    of_projection (events @ [ cache_only ], telemetry))
+    of_projection (events @ [ update ], telemetry))
   else of_projection (events, telemetry)
 ;;
 

@@ -39,20 +39,27 @@ let created event (t : State.t) =
   let response = Yojson.Safe.Util.member "response" event.json in
   observe_usage event response;
   let usage = Responses_usage.reported response in
+  (* A flat MessageStart cannot distinguish an omitted count from zero.
+     Deliver partial observations through a delta from the outset. *)
+  let initial = match usage with
+    | Some ({ input_tokens = Some _; output_tokens = Some _; _ } as reported) ->
+      Responses_usage.counted reported
+    | Some _ | None -> None
+  in
   let start =
     MessageStart
       { id = Option.value response_id ~default:""
       ; model = Option.value (Frame.string "model" response) ~default:""
-      ; usage = Option.map Responses_usage.counted usage
+      ; usage = initial
       }
   in
   let t = State.emit start { t with response_id } in
   (* The start has room for the flat counters only. How long the cached tokens
      live is sent beside it: the event that ends the stream may omit usage. *)
-  match usage with
-  | Some { cache_write_breakdown = Some _; _ } ->
+  match usage, initial with
+  | Some _, None | Some { cache_write_breakdown = Some _; _ }, Some _ ->
     State.emit (MessageDelta { stop_reason = None; usage }) t
-  | Some _ | None -> t
+  | Some _, Some _ | None, _ -> t
 ;;
 
 (* While the answer is on its way only the model is worth knowing. *)

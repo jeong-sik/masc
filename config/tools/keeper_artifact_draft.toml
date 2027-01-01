@@ -23,6 +23,14 @@ large desktop screen, one screen after another: down the page, and through slide
 lists the numbers of the screens in the pictures, in the same order, and screens
 is how many the page has: ask for the next ones with first_screen.
 wider_than_screen_px above 0 means that the page reaches past the right edge.
+The pictures show the page in light colors, and a shared link follows the
+reader's device. So faint_letters reads the letters on these screens in light
+and in dark, and lists those with less contrast than WCAG AA asks for: in which
+colors, the color of the letters and the one behind them, the contrast and what
+it needs, how many texts and the first of them. Give such letters another color
+in the next revision, or set the colors of the letters and of what is behind
+them together. Leave them only when they are meant to recede. It does not read
+letters in a folded part or under aria-hidden.
 formulas comes with a page that carries data-masc-formula. kept is
 how many formulas its Excel file holds. problems names the cells that keep a
 fixed number instead, why, and in gives what the formula comes to; it lists the

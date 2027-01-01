@@ -217,6 +217,31 @@ type formulas =
         [span] or in a table inside a cell. *)
   }
 
+(** What the device of a reader asks a page for ([prefers-color-scheme]). *)
+type reader_colors =
+  | Light
+  | Dark
+
+val reader_colors_to_string : reader_colors -> string
+
+(** Texts of one color on one color, with less contrast than WCAG 2.2 asks for
+    (success criterion 1.4.3, level AA). *)
+type faint_group =
+  { reader_colors : reader_colors list  (** At least one. *)
+  ; letters : string  (** As the screen shows it, such as [#66707a]. *)
+  ; behind : string
+  ; contrast : float
+  ; needs : float
+  ; screen : int  (** The first screen that shows one of them. *)
+  ; texts : int
+  ; examples : string list  (** The beginnings of the first texts. *)
+  }
+
+type faint_letters =
+  { count : int  (** How many groups the screens in the pictures hold. *)
+  ; listed : faint_group list  (** The faintest of them. *)
+  }
+
 type look =
   { pictures : (int * string) list
     (** PNG bytes of one screen after another, each with its number. Empty when
@@ -224,6 +249,7 @@ type look =
   ; screens : int  (** How many screens the whole page takes. *)
   ; wider_by : int
     (** How far the page reaches past the right edge, in CSS pixels. *)
+  ; faint_letters : faint_letters
   ; formulas : formulas option
     (** [None] when no cell of the page carries [data-masc-formula]. *)
   }

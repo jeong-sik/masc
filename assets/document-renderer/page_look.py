@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 import page_browser
 import page_export
+import page_letters
 
 SCREENS = {
     "phone": page_browser.Screen(width=390, height=844, scale=2, mobile=True, motion=True),
@@ -119,15 +120,6 @@ COUNT_FORMULAS = """document.evaluate(
   'count(//@data-masc-formula | //@masc-formula)', document, null, XPathResult.NUMBER_TYPE
 ).numberValue"""
 
-# An entrance is over when the reader looks. One that repeats has no end.
-END_ENTRANCES = """(() => {
-  for (const change of document.getAnimations()) {
-    if (!(change.timeline instanceof DocumentTimeline)) continue
-    if (change.effect.getComputedTiming().endTime !== Infinity) change.finish()
-  }
-})()"""
-
-
 @dataclass(frozen=True, slots=True)
 class Look:
     # Each with its number. Empty when the page ends before the first one asked.
@@ -138,24 +130,32 @@ class Look:
     wider_by: int
     # How many formulas for its Excel file the page carries, in a cell or elsewhere.
     formulas: int
+    # Letters on the screens in the pictures that hardly stand out.
+    faint: tuple[page_letters.Faint, ...]
 
 
 def look(files: dict[str, str], workdir: str, screen: page_browser.Screen, first: int) -> Look:
     with page_export.open_page(files, workdir, screen) as browser:
         page_export.finish_loading(browser)
         # A slide that is still coming in stands somewhere else.
-        browser.run(END_ENTRANCES)
+        browser.end_entrances()
         match browser.run(LAY_THE_WAY % screen.width):
             case [int(screens), int(wider_by)]:
                 pass
             case _:
                 raise page_browser.PageError("the page could not be measured")
-        pictures: list[tuple[int, bytes]] = []
-        for number in range(first, min(screens, first + PICTURES_IN_ONE_LOOK - 1) + 1):
+
+        def go_to(number: int) -> None:
             browser.run(GO_TO % (number - 1))
-            browser.run(END_ENTRANCES)
+
+        shown = range(first, min(screens, first + PICTURES_IN_ONE_LOOK - 1) + 1)
+        pictures: list[tuple[int, bytes]] = []
+        for number in shown:
+            go_to(number)
+            browser.end_entrances()
             pictures.append((number, browser.screen_picture()))
         formulas = browser.run(COUNT_FORMULAS)
         if not isinstance(formulas, int):
             raise page_browser.PageError("the formulas of the page could not be counted")
-    return Look(tuple(pictures), screens, max(0, wider_by), formulas)
+        faint = page_letters.faint_letters(browser, shown, go_to)
+    return Look(tuple(pictures), screens, max(0, wider_by), formulas, faint)

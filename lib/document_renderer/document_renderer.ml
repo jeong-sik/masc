@@ -1025,10 +1025,31 @@ type formulas =
   ; unread : int
   }
 
+type reader_colors =
+  | Light
+  | Dark
+
+type faint_group =
+  { reader_colors : reader_colors list
+  ; letters : string
+  ; behind : string
+  ; contrast : float
+  ; needs : float
+  ; screen : int
+  ; texts : int
+  ; examples : string list
+  }
+
+type faint_letters =
+  { count : int
+  ; listed : faint_group list
+  }
+
 type look =
   { pictures : (int * string) list
   ; screens : int
   ; wider_by : int
+  ; faint_letters : faint_letters
   ; formulas : formulas option
   }
 
@@ -1065,6 +1086,49 @@ let formulas_of_json json =
   else Ok { kept; problem_count; problems; unread }
 ;;
 
+let reader_colors_to_string = function
+  | Light -> "light"
+  | Dark -> "dark"
+;;
+
+let reader_colors_of_json json =
+  expect_string "colors" json
+  >>= function
+  | "light" -> Ok Light
+  | "dark" -> Ok Dark
+  | other -> Error ("unknown colors " ^ other)
+;;
+
+let faint_group_of_json json =
+  let* fields = expect_object json in
+  let field name expect = assoc_field fields name >>= expect name in
+  let* listed = field "colors" expect_list in
+  let* reader_colors = Masc_result_list.map reader_colors_of_json listed in
+  let* letters = field "letters" expect_string in
+  let* behind = field "behind" expect_string in
+  let* contrast = field "contrast" expect_float in
+  let* needs = field "needs" expect_float in
+  let* screen = expect_count fields "screen" in
+  let* texts = expect_count fields "texts" in
+  let* shown = field "examples" expect_list in
+  let* examples = Masc_result_list.map (expect_string "examples") shown in
+  if List.is_empty reader_colors
+  then Error "faint letters without the colors that show them"
+  else if List.length examples > texts
+  then Error "more examples than texts"
+  else Ok { reader_colors; letters; behind; contrast; needs; screen; texts; examples }
+;;
+
+let faint_letters_of_json json =
+  let* fields = expect_object json in
+  let* count = expect_count fields "count" in
+  let* listed = assoc_field fields "listed" >>= expect_list "listed" in
+  let* listed = Masc_result_list.map faint_group_of_json listed in
+  if List.length listed > count
+  then Error "more faint letters than count"
+  else Ok { count; listed }
+;;
+
 let validate_look_tar ~first archive =
   let picture_number = parse_numbered_png ~prefix:"screen-" in
   let* entries =
@@ -1091,6 +1155,11 @@ let validate_look_tar ~first archive =
   in
   let* screens = count "screens" fields in
   let* wider_by = count "wider_by" fields in
+  let* faint_letters =
+    assoc_field fields "faint_letters"
+    >>= faint_letters_of_json
+    |> Result.map_error (fun m -> Output_invalid m)
+  in
   let* formulas =
     match List.assoc_opt "formulas" fields with
     | None -> Ok None
@@ -1121,7 +1190,7 @@ let validate_look_tar ~first archive =
     let+ _ =
       Masc_result_list.map (fun (index, bytes) -> verify_png_bytes ~index bytes) pictures
     in
-    { pictures; screens; wider_by; formulas }
+    { pictures; screens; wider_by; faint_letters; formulas }
 ;;
 
 type workbook_loss =

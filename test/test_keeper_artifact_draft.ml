@@ -353,7 +353,7 @@ let test_a_keeper_looks_at_its_page () =
     Document_renderer_tar.create_tar
       (("manifest.json",
         Printf.sprintf
-          {|{"screens":%d,"wider_by":40,"formulas":{"kept":3,"problem_count":2,"problems":[{"table":"예산","cell":"B2","why":"다름","formula":"=2*3","gives":"6"},{"table":"예산","cell":"B9","why":"그대로"}],"unread":1}}|}
+          {|{"screens":%d,"wider_by":40,"faint_letters":{"count":3,"listed":[{"colors":["dark"],"letters":"#ebf1f7","behind":"#f5f7fa","contrast":1.06,"needs":4.5,"screen":5,"texts":4,"examples":["Next"]}]},"formulas":{"kept":3,"problem_count":2,"problems":[{"table":"예산","cell":"B2","why":"다름","formula":"=2*3","gives":"6"},{"table":"예산","cell":"B9","why":"그대로"}],"unread":1}}|}
           screens)
        :: List.map (fun n -> Printf.sprintf "screen-%d.png" n, png) shown)
     |> require
@@ -393,6 +393,20 @@ let test_a_keeper_looks_at_its_page () =
   Alcotest.(check int) "how many screens the page has" screens (member "screens" data |> int_of);
   Alcotest.(check int) "how far it reaches past the edge" 40
     (member "wider_than_screen_px" data |> int_of);
+  Alcotest.(check bool) "which letters are hard to read" true
+    (Yojson.Safe.equal (member "faint_letters" data)
+       (`Assoc
+          [ "count", `Int 3
+          ; ( "listed"
+            , `List
+                [ `Assoc
+                    [ "colors", `List [ `String "dark" ]
+                    ; "letters", `String "#ebf1f7"; "behind", `String "#f5f7fa"
+                    ; "contrast", `Float 1.06; "needs", `Float 4.5
+                    ; "screen", `Int 5; "texts", `Int 4; "examples", `List [ `String "Next" ]
+                    ]
+                ] )
+          ]));
   Alcotest.(check bool) "what becomes of its formulas" true
     (Yojson.Safe.equal (member "formulas" data)
        (`Assoc

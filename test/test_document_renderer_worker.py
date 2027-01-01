@@ -22,6 +22,7 @@ sys.path.append(str(PROGRAM.parent))
 
 import page_blocks  # noqa: E402
 import page_export  # noqa: E402
+import page_letters  # noqa: E402
 import sheet_formula  # noqa: E402
 import word_reference  # noqa: E402
 import workbook  # noqa: E402
@@ -357,6 +358,44 @@ class WorkerTests(unittest.TestCase):
         rows = [["", "금액"], ["가", "2"], ["나", "3"], ["합계", "5"], ["작년", "4"]]
         kept, problems = workbook.check_formulas([workbook.Sheet("표", rows, head=1, foot=2)])
         self.assertEqual((kept, [problem.cell for problem in problems]), (1, ["B5"]))
+
+    def test_large_letters_need_less_contrast(self) -> None:
+        for size, weight, expected in (
+            (16, 400, 4.5), (23.9, 400, 4.5), (24, 400, 3), (18, 700, 4.5), (19, 700, 3), (19, 600, 4.5),
+        ):
+            with self.subTest(size=size, weight=weight):
+                self.assertEqual(page_letters.needed(size, weight), expected)
+
+    def test_faint_letters_that_look_alike_are_told_together(self) -> None:
+        def seen(screen: int, text: str, contrast: float, color: str, needs: float = 4.5) -> tuple[int, page_letters.Letters]:
+            return screen, page_letters.Letters(text, contrast, needs, color, "#ffffff", True)
+
+        told = page_letters.told(page_letters.grouped({
+            "light": {4: seen(3, "둘째 화면에도\n  있는 글", 4.496, "#777777")},
+            "dark": {
+                1: seen(2, "가" * 60, 1.5, "#dddddd"),
+                4: seen(3, "둘째 화면에도\n  있는 글", 4.496, "#777777"),
+                7: seen(2, "먼저 보이는 글", 4.496, "#777777"),
+                9: seen(2, "큰 글", 2.9, "#777777", needs=3),
+            },
+        }))
+        self.assertEqual(told["count"], 3)
+        faintest, large, both = told["listed"]
+        self.assertEqual((faintest["colors"], faintest["examples"]), (["dark"], ["가" * 39 + "…"]))
+        self.assertEqual((large["needs"], large["texts"]), (3, 1))
+        self.assertEqual(
+            (both["colors"], both["contrast"], both["screen"], both["texts"], both["examples"]),
+            (["light", "dark"], 4.49, 2, 2, ["둘째 화면에도 있는 글", "먼저 보이는 글"]),
+        )
+
+    def test_a_page_of_faint_letters_is_told_in_part(self) -> None:
+        many = {
+            number: (1, page_letters.Letters("글", 1 + number / 100, 4.5, f"#{number:06x}", "#ffffff", True))
+            for number in range(60)
+        }
+        told = page_letters.told(page_letters.grouped({"light": many}))
+        self.assertEqual((told["count"], len(told["listed"])), (60, page_letters.MOST_TOLD))
+        self.assertEqual(told["listed"][0]["contrast"], 1)
 
     def test_a_sorted_table_keeps_the_formulas_of_its_rows(self) -> None:
         body = range(1, 4)  # rows 2 to 4, over a total in row 5

@@ -345,6 +345,29 @@ main section { scroll-snap-align: start } .cards { margin-top: 500px; grid-auto-
 <section style="background: #660000"></section></main><main class="slides"><section style="background: #001100"></section>
 <section style="background: #002200"></section><section style="background: #003300"></section></main></body></html>|};
   look ~base_path ~save ~name:"budget" ~screens:[ "laptop" ] page_with_formulas;
+  (* The styles of these letters do not say how they look: one lies on a layer, and
+     one wears the color of a dark page on a box that stays white. The thin ones have
+     just enough contrast, and a folded line has its place where a faint one is drawn.
+     Two lines are faint only while a bar covers them. *)
+  look ~base_path ~save ~name:"faint" ~screens:[ "phone"; "laptop" ]
+    {|<!doctype html><html lang="ko" data-masc-foundation="off"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><style>
+:root { --ink: #222222; --paper: #ffffff } @media (prefers-color-scheme: dark) { :root { --ink: #eeeeee; --paper: #111111 } }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px sans-serif }
+header, footer { z-index: 1; height: 40px; background: var(--paper); opacity: .9 }
+header { position: sticky; top: 0; margin-bottom: -40px } footer { position: fixed; bottom: 0; width: 100% }
+section { position: relative; box-sizing: border-box; height: 100vh } section:first-of-type { padding-top: 40px } p { margin: 0; padding: 8px }
+</style></head><body><header></header><section><p>읽기 쉬운 글</p>
+<p style="background: #ffffff; color: #767676; font: 300 11px 'Noto Sans CJK KR'">작고 가는 글</p>
+<details><summary>펼치기</summary><p style="background: #ffffff; color: #fefefe">접힌 글</p></details>
+<p style="background: #ffffff; color: #949494">흐린 글 <b>굵은 글</b></p>
+<p style="background: #ffffff; color: #949494; font-size: 24px">큰 글은 이만큼 흐려도 된다</p>
+<p style="background: #ffffff">밝은 상자에 남은 글</p>
+<div style="position: relative"><i style="position: absolute; inset: 0; background: #222222"></i><p style="position: relative; color: #333333">층 위의 글</p></div>
+<p style="position: absolute; bottom: 0">아래 막대에 가린 글</p>
+<p aria-hidden="true" style="color: var(--paper); background: var(--paper)">장식</p></section>
+<section><p>위 막대에 가린 글</p>
+<svg viewBox="0 0 200 50" width="200" height="50"><rect width="200" height="50" fill="#333333"/><text x="10" y="30" font-size="16" fill="#777777">그림 속 글</text></svg></section><footer></footer></body></html>|};
   look ~base_path ~save ~name:"wide" ~screens:[ "phone" ]
     {|<!doctype html><html lang="ko" data-masc-foundation="off"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"></head>

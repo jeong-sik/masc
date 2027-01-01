@@ -717,7 +717,7 @@ let find_input path =
 let test_image_inputs_preserve_bytes_and_digest () =
   let paths =
     [ "Dockerfile"; "artifact-masc-charts.ts"; "hwpx_inline.py"; "page_blocks.py"
-    ; "page_browser.py"; "page_export.py"; "page_look.py"; "sheet_formula.py"
+    ; "page_browser.py"; "page_export.py"; "page_letters.py"; "page_look.py"; "sheet_formula.py"
     ; "word_reference.py"; "workbook.py"; "workbook_kept.py"; "worker.py" ]
   in
   let embedded =
@@ -1169,8 +1169,12 @@ let test_page_export_formats () =
     Page_export_format.all
 ;;
 
-let look_tar ?(screens = 5) ?(more = "") pictures =
-  let manifest = Printf.sprintf {|{"screens":%d,"wider_by":12%s}|} screens more in
+let no_faint_letters = {|{"count":0,"listed":[]}|}
+
+let look_tar ?(screens = 5) ?(faint_letters = no_faint_letters) ?(more = "") pictures =
+  let manifest =
+    Printf.sprintf {|{"screens":%d,"wider_by":12,"faint_letters":%s%s}|} screens faint_letters more
+  in
   Document_renderer_tar.create_tar
     (("manifest.json", manifest)
      :: List.map (fun (n, bytes) -> Printf.sprintf "screen-%d.png" n, bytes) pictures)
@@ -1180,7 +1184,7 @@ let look_tar ?(screens = 5) ?(more = "") pictures =
 let test_a_look_holds_the_screens_that_were_asked_for () =
   let numbers ~first tar =
     Document_renderer.validate_look_tar ~first tar
-    |> Result.map (fun { Document_renderer.pictures; screens; wider_by; formulas = _ } ->
+    |> Result.map (fun { Document_renderer.pictures; screens; wider_by; faint_letters = _; formulas = _ } ->
       List.map fst pictures, screens, wider_by)
     |> Result.to_option
   in
@@ -1237,6 +1241,48 @@ let test_a_look_tells_of_the_formulas_of_the_page () =
     ; "no word of the unread ones", {|,"formulas":{"kept":0,"problem_count":0,"problems":[]}|}
     ; "more problems than it counted",
       {|,"formulas":{"kept":0,"problem_count":0,"problems":[{"table":"예산","cell":"B2","why":"다름"}],"unread":0}|}
+    ]
+;;
+
+let test_a_look_tells_of_faint_letters () =
+  let read faint_letters =
+    Document_renderer.validate_look_tar ~first:1
+      (look_tar ~screens:1 ~faint_letters [ 1, test_png_1x1 ])
+    |> Result.map (fun look -> look.Document_renderer.faint_letters)
+    |> Result.to_option
+  in
+  let check name expected actual = Alcotest.(check bool) name true (actual = expected) in
+  let group ?(colors = {|["light","dark"]|}) ?(texts = 7) () =
+    Printf.sprintf
+      {|{"colors":%s,"letters":"#bec9d3","behind":"#ffffff","contrast":1.68,"needs":3,"screen":2,"texts":%d,"examples":["지름","와"]}|}
+      colors texts
+  in
+  let told count group = Printf.sprintf {|{"count":%d,"listed":[%s]}|} count group in
+  check "all of them can be read" (Some { Document_renderer.count = 0; listed = [] })
+    (read no_faint_letters);
+  check "the first of four groups"
+    (Some
+       { Document_renderer.count = 4
+       ; listed =
+           [ { Document_renderer.reader_colors = [ Light; Dark ]
+             ; letters = "#bec9d3"
+             ; behind = "#ffffff"
+             ; contrast = 1.68
+             ; needs = 3.
+             ; screen = 2
+             ; texts = 7
+             ; examples = [ "지름"; "와" ]
+             }
+           ]
+       })
+    (read (told 4 (group ())));
+  List.iter
+    (fun (name, faint_letters) -> check name None (read faint_letters))
+    [ "nothing was read", "null"
+    ; "more groups than it counted", told 0 (group ())
+    ; "colors that no device asks for", told 1 (group ~colors:{|["sepia"]|} ())
+    ; "no word of the colors", told 1 (group ~colors:"[]" ())
+    ; "more examples than texts", told 1 (group ~texts:1 ())
     ]
 ;;
 
@@ -1327,6 +1373,8 @@ let () =
             test_the_losses_of_a_workbook_are_read
         ; Alcotest.test_case "a look holds the screens that were asked for" `Quick
             test_a_look_holds_the_screens_that_were_asked_for
+        ; Alcotest.test_case "a look tells of letters that are hard to read" `Quick
+            test_a_look_tells_of_faint_letters
         ; Alcotest.test_case "a look tells of the formulas of the page" `Quick
             test_a_look_tells_of_the_formulas_of_the_page
         ] )

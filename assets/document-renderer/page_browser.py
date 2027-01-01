@@ -37,6 +37,14 @@ BROWSER_WRITES = 4
 FIRST_FREE_DESCRIPTOR = 10
 READ_BYTES = 1 << 16
 
+# An entrance is over when the reader looks. One that repeats has no end.
+END_ENTRANCES = """(() => {
+  for (const change of document.getAnimations()) {
+    if (!(change.timeline instanceof DocumentTimeline)) continue
+    if (change.effect.getComputedTiming().endTime !== Infinity) change.finish()
+  }
+})()"""
+
 
 class PageError(Exception):
     """The browser could not do what the export needs."""
@@ -221,18 +229,9 @@ class PageBrowser:
                 raise PageError("the browser opened no page")
         self.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
         self.call("Emulation.setScriptExecutionDisabled", {"value": True})
-        self.call("Emulation.setDeviceMetricsOverride", {
-            "width": self.screen.width, "height": self.screen.height,
-            "deviceScaleFactor": self.screen.scale, "mobile": self.screen.mobile,
-        })
+        self.draw_with(self.screen.scale)
         # Paper is white, whatever the reader's screen prefers.
-        self.call("Emulation.setEmulatedMedia", {
-            "features": [
-                {"name": "prefers-color-scheme", "value": "light"},
-                {"name": "prefers-reduced-motion",
-                 "value": "no-preference" if self.screen.motion else "reduce"},
-            ],
-        })
+        self.prefer("light")
         self.call("Page.enable")
         # about:blank may have fired its own load event while it was set up.
         self.loaded = False
@@ -241,6 +240,26 @@ class PageBrowser:
                 raise PageError(f"the page did not open: {reason}")
         while not self.loaded:
             self.step()
+
+    def draw_with(self, scale: int) -> None:
+        """That many device pixels for one CSS pixel. The page keeps its layout."""
+        self.call("Emulation.setDeviceMetricsOverride", {
+            "width": self.screen.width, "height": self.screen.height,
+            "deviceScaleFactor": scale, "mobile": self.screen.mobile,
+        })
+
+    def prefer(self, colors: str) -> None:
+        """The colors that the reader's device asks for: light or dark."""
+        self.call("Emulation.setEmulatedMedia", {
+            "features": [
+                {"name": "prefers-color-scheme", "value": colors},
+                {"name": "prefers-reduced-motion",
+                 "value": "no-preference" if self.screen.motion else "reduce"},
+            ],
+        })
+
+    def end_entrances(self) -> None:
+        self.run(END_ENTRANCES)
 
     def run(self, program: str) -> object:
         """Evaluate our own program in the page and return its JSON value."""

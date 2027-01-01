@@ -799,6 +799,7 @@ def told_formulas(files: dict[str, str], workdir: str, written: int) -> dict[str
 
 
 def handle_look(screen: str, first: str, payload: bytes) -> None:
+    import page_letters
     import page_look
     from page_browser import PageError
 
@@ -816,7 +817,11 @@ def handle_look(screen: str, first: str, payload: bytes) -> None:
             fail_refusal("corrupt", "look input tar missing page.html")
         try:
             seen = page_look.look(files, workdir, page_look.SCREENS[screen], int(first))
-            manifest: dict[str, object] = {"screens": seen.screens, "wider_by": seen.wider_by}
+            manifest: dict[str, object] = {
+                "screens": seen.screens,
+                "wider_by": seen.wider_by,
+                "faint_letters": page_letters.told(seen.faint),
+            }
             if seen.formulas > 0:
                 manifest["formulas"] = told_formulas(files, workdir, seen.formulas)
         except (PageError, ValueError) as exc:

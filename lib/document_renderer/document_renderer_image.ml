@@ -20,6 +20,7 @@ let image_inputs =
     ; { path = "page_blocks.py"; contents = Document_renderer_image_source.page_blocks_py }
     ; { path = "page_browser.py"; contents = Document_renderer_image_source.page_browser_py }
     ; { path = "page_export.py"; contents = Document_renderer_image_source.page_export_py }
+    ; { path = "page_letters.py"; contents = Document_renderer_image_source.page_letters_py }
     ; { path = "page_look.py"; contents = Document_renderer_image_source.page_look_py }
     ; { path = "sheet_formula.py"; contents = Document_renderer_image_source.sheet_formula_py }
     ; { path = "word_reference.py"; contents = Document_renderer_image_source.word_reference_py }

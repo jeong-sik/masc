@@ -409,6 +409,24 @@ let formulas_to_json { Document_renderer.kept; problem_count; problems; unread }
     ; "unread", `Int unread
     ]
 
+let faint_letters_to_json { Document_renderer.count; listed } =
+  let group
+        { Document_renderer.reader_colors; letters; behind; contrast; needs; screen; texts; examples }
+    =
+    let strings texts = `List (List.map (fun text -> `String text) texts) in
+    `Assoc
+      [ "colors", strings (List.map Document_renderer.reader_colors_to_string reader_colors)
+      ; "letters", `String letters
+      ; "behind", `String behind
+      ; "contrast", `Float contrast
+      ; "needs", `Float needs
+      ; "screen", `Int screen
+      ; "texts", `Int texts
+      ; "examples", strings examples
+      ]
+  in
+  `Assoc [ "count", `Int count; "listed", `List (List.map group listed) ]
+
 let look ?renderer ~base_path ~keeper ~start_time ~artifact_id ~revision ~screen ~first () =
   match
     Systhread_host.run ~label:__FUNCTION__ (fun () ->
@@ -435,11 +453,17 @@ let look ?renderer ~base_path ~keeper ~start_time ~artifact_id ~revision ~screen
          ()
      with
      | Error error -> refused_look error
-     | Ok { Document_renderer.pictures = []; screens; wider_by = _; formulas = _ } ->
+     | Ok
+         { Document_renderer.pictures = []
+         ; screens
+         ; wider_by = _
+         ; faint_letters = _
+         ; formulas = _
+         } ->
        fail Tool_result.Policy_rejection
          (Printf.sprintf "On a %s the page has %d screens, so it has no screen %d."
             (Document_renderer.screen_to_string screen) screens first)
-     | Ok { Document_renderer.pictures; screens; wider_by; formulas } ->
+     | Ok { Document_renderer.pictures; screens; wider_by; faint_letters; formulas } ->
        let data =
          `Assoc
            ([ "artifact_id", `String artifact_id
@@ -448,6 +472,7 @@ let look ?renderer ~base_path ~keeper ~start_time ~artifact_id ~revision ~screen
             ; "shown", `List (List.map (fun (number, _) -> `Int number) pictures)
             ; "screens", `Int screens
             ; "wider_than_screen_px", `Int wider_by
+            ; "faint_letters", faint_letters_to_json faint_letters
             ]
             @ (match formulas with
                | None -> []

@@ -7,7 +7,7 @@ module Names = Set.Make (String)
 
 let record ~installation ~(roster : Wiring.roster) ~steer =
   let quote = Otoml_strings.quote in
-  let handles names = "[" ^ String.concat ", " (List.map quote names) ^ "]" in
+  let handles names = "[" ^ String.concat ", " (List.map quote (Wiring.distinct names)) ^ "]" in
   Printf.sprintf
     "installation = %s\nname = %s\nmotto = %s\nsteer = %b\nhosts = %s\n\
      standby_hosts = %s\npanelists = %s\nnewsroom = %s\n"

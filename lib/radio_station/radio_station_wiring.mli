@@ -14,6 +14,10 @@ type roster = {
 
 type policy
 
+val distinct : string list -> string list
+(** Preserve the first occurrence of each name. A person appearing in
+    several programmes owns one set of outputs per role. *)
+
 val policy : wake:(string -> (string, string) result) -> string -> (policy, string) result
 (** Read the shared webhook names and each role's wake setting from the
     radio package's TOML. [wake] validates and returns Patchbay's spelling

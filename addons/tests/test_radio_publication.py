@@ -1347,8 +1347,8 @@ command = ["keep-subtable-cmd"]
             declaration_path = Path(normal["declaration_path"])
             before = declaration_path.read_bytes()
             # A legal literal handle may equal the spelling chosen for a dotted handle.
-            folded = binding_id("return", "Guest.Upper").removeprefix("return-")
-            collision = SAMPLE_STATION_TOML.replace('["host-b", "guest-c"]', json.dumps(["Guest.Upper", folded]))
+            folded = binding_id("return", "guest.lower").removeprefix("return-")
+            collision = SAMPLE_STATION_TOML.replace('["host-b", "guest-c"]', json.dumps(["guest.lower", folded]))
             station.write_text(collision)
             with self.assertRaisesRegex(ValueError, "Conflicting recipients"):
                 self.installer.install_radio(self._base_args(root, home, steer=True, dry_run=True))

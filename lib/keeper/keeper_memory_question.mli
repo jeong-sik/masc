@@ -1,6 +1,7 @@
 (** A question about the asking Keeper's ordinary current claims. The
-    Keeper's own order supplies the Exact slots. Neither stage uses tools.
-    Only the second sees memories, as request-local numbered candidates. *)
+    Keeper's own order supplies the Exact slots. Only the judge receives
+    numbered claims. Request other expressions only when the original
+    searches leave the question open with records still unseen. *)
 
 type refusal
 
@@ -39,4 +40,5 @@ val page
   -> Keeper_memory_os_types.fact list * (string * Yojson.Safe.t) list
 (** Limit only the returned evidence. [limit] is the validated question
     limit, at least two. Interleave conflicting accounts so each retains
-    a cited claim and report the side of every returned claim. *)
+    a cited claim. The entry for each returned claim gives the first
+    search that found it and, for a conflict, its side. *)

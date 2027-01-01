@@ -50,7 +50,8 @@ let description = function
   | Snapshot_failed (Observation.Undecodable _) ->
     "memory_question_snapshot_invalid", "The stored snapshot cannot be decoded. Recover the store."
   | Writer_unconfirmed _ ->
-    "memory_question_writer_unconfirmed", "Check memory_writer for the cause and recovery step."
+    "memory_question_writer_unconfirmed",
+    "Check memory_writer. Retry once the writer has confirmed the snapshot, or omit question for local lookup."
   | Snapshot_changed ->
     "memory_question_snapshot_unconfirmed", "The memory changed while the question was open."
   | Order_unavailable _ ->
@@ -121,7 +122,8 @@ let report ~keeper_name ~may_have_sent problem =
   refusal
 ;;
 
-type candidate = { fact : Fact.fact; query_rank : int option }
+type origin = Original of int | Wording of int | Expansion
+type candidate = { fact : Fact.fact; origin : origin }
 type citations = candidate * candidate list
 
 type judgment =
@@ -150,29 +152,35 @@ let rec alternate left right =
 ;;
 
 let page ~limit answer =
-  let verdict, evidence, sides = match answer.judgment with
-    | Supported (x, xs) -> "supported", x :: xs, []
-    | Refuted (x, xs) -> "refuted", x :: xs, []
+  let group side (x, xs) = List.map (fun row -> row, side) (x :: xs) in
+  let verdict, evidence = match answer.judgment with
+    | Supported rows -> "supported", group None rows
+    | Refuted rows -> "refuted", group None rows
     | Conflicting (first, second) ->
-      let side tag (x, xs) = List.map (fun row -> row, `String tag) (x :: xs) in
-      let evidence, sides = alternate (side "a" first) (side "b" second) |> List.split in
-      "conflicting", evidence, [ "conflict_sides", `List (List.take limit sides) ]
-    | Insufficient -> "insufficient", [], []
-    | No_candidates -> "no_candidates", [], []
+      "conflicting", alternate (group (Some "a") first) (group (Some "b") second)
+    | Insufficient -> "insufficient", []
+    | No_candidates -> "no_candidates", []
   in
   let shown = List.take limit evidence in
-  let rank hit = match hit.query_rank with Some i -> `Int i | None -> `Null in
-  List.map (fun hit -> hit.fact) shown,
+  let citation (hit, side) =
+    let fields = match hit.origin with
+      | Original n -> [ "via", `String "query"; "rank", `Int n ]
+      | Wording n -> [ "via", `String "question"; "rank", `Int n ]
+      | Expansion -> [ "via", `String "expansion" ]
+    in
+    `Assoc (match side with None -> fields | Some s -> ("side", `String s) :: fields)
+  in
+  List.map (fun (hit, _) -> hit.fact) shown,
   [ "truncated", `Bool (List.compare_lengths shown evidence < 0)
   ; "judgment", `Assoc
-      ([ "store", `String Keeper_memory_os_fact_version.store_wire_name
+      [ "store", `String Keeper_memory_os_fact_version.store_wire_name
       ; "verdict", `String verdict
       ; "search_count", `Int answer.searches
       ; "considered_count", `Int answer.considered
       ; "more_hits", `Bool answer.more_hits
       ; "selected_count", `Int (List.length evidence)
-      ; "query_ranks", `List (List.map rank shown)
-      ] @ sides)
+      ; "citations", `List (List.map citation shown)
+      ]
   ]
   @ (match answer.judgment with
      | Insufficient | No_candidates ->
@@ -182,74 +190,80 @@ let page ~limit answer =
      | Supported _ | Refuted _ | Conflicting _ -> [])
 ;;
 
-(* Every probe contributes its own full page before the caller's result
-   limit. BM25 scores for different expressions are not comparable. Give
-   the reader each identity once, in store order, without ranks or probes. *)
-let candidates ~queries facts =
-  let* rankings =
-    Index.rank_many ~queries (List.map (fun (f : Fact.fact) -> f.claim) facts)
+(* Close the transient table before calling a model. Only the first page
+   of row positions and the presence of more hits survive each search. *)
+type hits = { positions : (int * origin) list; overflow : bool }
+
+let search ~queries facts =
+  let+ rankings =
+    Index.rank_many ~queries:(List.map fst queries) (List.map (fun (f : Fact.fact) -> f.claim) facts)
     |> Result.map_error (fun error -> Ranking_failed error)
   in
   let depth = Keeper_memory_search_request.max_results in
-  let more = List.exists (fun hits -> List.compare_length_with hits depth > 0) rankings in
-  let positions = Hashtbl.create depth in
-  List.iteri (fun probe hits ->
-    List.iteri (fun i (row, _) ->
-      if not (Hashtbl.mem positions row) then
-        Hashtbl.add positions row (if probe = 0 then Some (i + 1) else None))
-      (List.take depth hits)) rankings;
+  List.map2 (fun (_, origin) hits ->
+    { positions = List.mapi (fun i (row, _) -> row, origin (i + 1)) (List.take depth hits)
+    ; overflow = List.compare_length_with hits depth > 0 }) queries rankings
+;;
+
+(* BM25 scores for different expressions are not comparable. Give the
+   judge each identity once, in store order, without ranks or probes. *)
+let candidates pages facts =
+  let positions = Hashtbl.create Keeper_memory_search_request.max_results in
+  List.iter (fun page ->
+    List.iter (fun (row, origin) ->
+      if not (Hashtbl.mem positions row) then Hashtbl.add positions row origin)
+      page.positions) pages;
   let seen = Hashtbl.create (Hashtbl.length positions) in
   let take row fact =
-    Option.bind (Hashtbl.find_opt positions row) (fun query_rank ->
+    Option.bind (Hashtbl.find_opt positions row) (fun origin ->
       let id = Fact.memory_id fact in
       if Hashtbl.mem seen id then None
-      else (Hashtbl.add seen id (); Some { fact; query_rank }))
+      else (Hashtbl.add seen id (); Some { fact; origin }))
   in
-  Ok (List.filter_map Fun.id (List.mapi take facts) |> Array.of_list, more)
+  List.filter_map Fun.id (List.mapi take facts) |> Array.of_list
+;;
+
+let original_queries ~query ~question =
+  let module Key = Index.Query_key in
+  let original = Workspace_memory_terms.for_index query in
+  let phrasing = Workspace_memory_terms.for_index question in
+  let anchor = original, (fun n -> Original n) in
+  if Key.compare (Key.of_text original) (Key.of_text phrasing) = 0 then [anchor]
+  else [anchor; phrasing, (fun n -> Wording n)]
 ;;
 
 let evidence_shape rows =
   let open Shape in
-  let verdict =
-    one_of
-      [ "supported", `Supported; "refuted", `Refuted
-      ; "conflicting", `Conflicting; "insufficient", `Insufficient ]
-  in
   let last = Array.length rows in
   let sources =
-    many ~most:last (whole ~least:1 ~most:last) |> marked ("uniqueItems", `Bool true)
+    many ~least:1 ~most:last (whole ~least:1 ~most:last)
+    |> marked ("uniqueItems", `Bool true)
   in
-  closed
-    (let+ verdict = need "verdict" verdict
-     and+ first = need "sources" sources
-     and+ second = may "opposing_sources" sources in
-     verdict, first, second)
-  |> checked (fun (verdict, first, second) ->
-    let opposing = match second with None -> [] | Some rows -> rows in
-    let numbers = first @ opposing in
-    let cited = List.map (fun n -> rows.(n - 1)) in
+  let answer =
+    closed
+      (let+ stance = need "answer" (one_of [ "yes", `Yes; "no", `No; "value", `Value ])
+       and+ citations = need "sources" sources in
+       stance, citations)
+  in
+  closed (need "answers" (many ~most:2 answer))
+  |> checked (fun answers ->
+    let numbers = List.concat_map snd answers in
+    let cite (stance, ids) = stance, List.map (fun n -> rows.(n - 1)) ids in
     if List.compare_lengths (List.sort_uniq Int.compare numbers) numbers <> 0
     then Error "repeats a source"
     else
-      match verdict, cited first, cited opposing with
-      | `Supported, x :: xs, [] -> Ok (Supported (x, xs))
-      | `Refuted, x :: xs, [] -> Ok (Refuted (x, xs))
-      | `Conflicting, x :: xs, y :: ys -> Ok (Conflicting ((x, xs), (y, ys)))
-      | `Insufficient, [], [] -> Ok Insufficient
-      | (`Supported | `Refuted), [], [] | (`Supported | `Refuted | `Insufficient), _, _ :: _
-      | `Conflicting, [], _ | `Conflicting, _ :: _, [] | `Insufficient, _ :: _, [] ->
-        Error "gives inconsistent evidence for the verdict")
+      match List.map cite answers with
+      | [] -> Ok Insufficient
+      | [(`Yes | `Value), x :: xs] -> Ok (Supported (x, xs))
+      | [`No, x :: xs] -> Ok (Refuted (x, xs))
+      | [`Yes, x :: xs; `No, y :: ys]
+      | [`No, x :: xs; `Yes, y :: ys]
+      | [`Value, x :: xs; `Value, y :: ys] -> Ok (Conflicting ((x, xs), (y, ys)))
+      | _ -> Error "requires a citation per answer and compatible answer types")
 ;;
 
 let numbered rows =
-  let number i { fact; _ } =
-    string_of_int (i + 1),
-    `Assoc
-      [ "text", `String fact.claim
-      ; "category", `String (Fact.category_to_string fact.category)
-      ; "basis", Fact.basis_to_json fact.basis
-      ]
-  in
+  let number i { fact; _ } = string_of_int (i + 1), `String fact.claim in
   `Assoc (List.mapi number (Array.to_list rows))
 ;;
 
@@ -330,8 +344,8 @@ let run ~(config : Workspace.config) ~keeper_name ~(binding : Keeper_memory_writ
       ~query ~question ~sent =
   let base_path = config.base_path in
   let* () = authorized ~base_path ~keeper_name in
-  Option.iter (fun table -> Librarian_writers.await_publication table keeper_name) binding.table;
   let read_current () =
+    Option.iter (fun table -> Librarian_writers.await_publication table keeper_name) binding.table;
     let* read =
       Observation.read ~config ~keepers_dir:binding.keepers_dir ~keeper_id:keeper_name
       |> Result.map_error (fun e -> Snapshot_failed e)
@@ -388,29 +402,50 @@ let run ~(config : Workspace.config) ~keeper_name ~(binding : Keeper_memory_writ
     let ask ~stage ~shape input =
       call ~net ~clock ~base_path ~slots ~check:dispatch ~stage ~shape input
     in
-    let original = Workspace_memory_terms.for_index query in
-    let* alternatives =
-      ask ~stage:Expand
-        ~shape:(Shape.closed (Shape.need "queries"
-          (Workspace_memory_search_plan.alternate_queries ~original)))
-        [ "query", `String query; "question", `String question
-        ; "max_words", `Int Workspace_memory_terms.max_words
-        ; "max_bytes", `Int Workspace_memory_terms.max_query_bytes ]
-    in
-    let queries = original :: alternatives in
-    let* rows, more_hits = candidates ~queries facts in
-    let considered = Array.length rows in
-    let* judgment =
-      if considered = 0 then Ok No_candidates
+    let judge rows =
+      if Array.length rows = 0 then Ok No_candidates
       else
         ask ~stage:Judge ~shape:(evidence_shape rows)
           [ "question", `String question; "memories", numbered rows ]
+    in
+    let queries = original_queries ~query ~question in
+    let* pages = search ~queries facts in
+    let rows = candidates pages facts in
+    let* initial = judge rows in
+    (* An expansion cannot add evidence when the whole projection was
+       judged. A refusal is never an instruction to try a different task. *)
+    let* pages, rows, judgment =
+      match initial with
+      | Supported _ | Refuted _ | Conflicting _ -> Ok (pages, rows, initial)
+      | (Insufficient | No_candidates) when List.compare_length_with facts (Array.length rows) = 0 ->
+        Ok (pages, rows, initial)
+      | Insufficient | No_candidates ->
+        let searched = List.map fst queries in
+        let* extra =
+          ask ~stage:Expand ~shape:(Workspace_memory_search_plan.alternate_queries ~searched)
+            [ "query", `String query; "question", `String question
+            ; "max_words", `Int Workspace_memory_terms.max_words
+            ; "max_bytes", `Int Workspace_memory_terms.max_query_bytes ]
+        in
+        (match extra with
+         | [] -> Ok (pages, rows, initial)
+         | _ :: _ ->
+           let* additions = search ~queries:(List.map (fun text -> text, Fun.const Expansion) extra) facts in
+           let pages = pages @ additions in
+           let all = candidates pages facts in
+           (* The union is a superset. Equal cardinality means the judge
+              would see exactly the same records in the same order. *)
+           if Array.length all = Array.length rows then Ok (pages, rows, initial)
+           else
+             let+ final = judge all in
+             pages, all, final)
     in
     let* fresh = read_current () in
     if Observation.identity fresh <> image then Error Snapshot_changed
     else
       let+ () = check () in
-      fresh, { judgment; searches = List.length queries; considered; more_hits; dispatched = !sent }
+      fresh, { judgment; searches = List.length pages; considered = Array.length rows
+             ; more_hits = List.exists (fun page -> page.overflow) pages; dispatched = !sent }
 ;;
 
 let ask ~config ~keeper_name ~binding ~query ~question =

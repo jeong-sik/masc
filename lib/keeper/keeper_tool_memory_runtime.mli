@@ -69,6 +69,18 @@ val keeper_memory_search_with_outcome
     [turn_ref] names the Keeper turn that searched, for the decision log;
     a call outside a Keeper turn leaves it out. *)
 
+module For_testing : sig
+  val search
+    :  after_question:(unit -> unit)
+    -> config:Workspace.config
+    -> meta:Keeper_meta_contract.keeper_meta
+    -> ctx_work:Keeper_types.working_context
+    -> args:Yojson.Safe.t
+    -> Keeper_tool_execution.t
+  (** Let a real write intervene between forming a question response
+      and the tool's last check of the writer. *)
+end
+
 val keeper_context_status_with_outcome
   :  config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta

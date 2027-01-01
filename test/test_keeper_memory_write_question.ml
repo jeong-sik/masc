@@ -110,15 +110,17 @@ let input body =
 
 let sources body =
   input body |> Json.member "memories" |> Json.to_assoc
-  |> List.map (fun (n, row) -> string_field "text" row, int_of_string n)
+  |> List.map (fun (n, row) -> Json.to_string row, int_of_string n)
 ;;
 
-let plan queries = `Assoc [ "queries", `List (List.map (fun query -> `String query) queries) ]
-let verdict ?opposing word numbers =
-  let refs ids = `List (List.map (fun i -> `Int i) ids) in
-  let other = match opposing with None -> [] | Some ids -> ["opposing_sources", refs ids] in
-  `Assoc (["verdict", `String word; "sources", refs numbers] @ other)
+let plan phrases = `Assoc (List.map (fun (key, value) -> key, `String value) phrases)
+let answers groups =
+  let group (stance, ids) =
+    `Assoc [ "answer", `String stance; "sources", `List (List.map (fun i -> `Int i) ids) ]
+  in
+  `Assoc ["answers", `List (List.map group groups)]
 ;;
+
 let raw (out : Keeper_tool_execution.t) = Yojson.Safe.from_string out.raw_output
 let success out =
   if Option.is_some (failure_class_of out) then fail out.raw_output;
@@ -136,6 +138,12 @@ let question ?(extra = []) query text =
   `Assoc (("query", `String query) :: ("question", `String text) :: extra)
 ;;
 
+let citations judgment = json_field "citations" judgment |> Json.to_list
+
+let only_citation judgment =
+  match citations judgment with [row] -> row | _ -> fail "expected one citation"
+;;
+
 let alternate_only () =
   with_reader @@ fun ~fx ~remember ~serve ~search ~events ->
   let query = "야간 주차" and ask = "해가 진 뒤 차를 어디 두면 됩니까?" in
@@ -147,6 +155,9 @@ let alternate_only () =
   let server = serve (fun i body ->
     match i with
     | 0 ->
+      check (list string) "first read sees the decoy alone" [decoy] (List.map fst (sources body));
+      answers []
+    | 1 ->
       (* The writer handles a request without changing a single claim.
          A long question must survive such a new observation interval. *)
       let writers = Option.get (Keeper_memory_writers.find ~base_path:fx.base_path) in
@@ -155,8 +166,8 @@ let alternate_only () =
        | Already_absent -> ()
        | Written _ | Already_done | Already_held | Refused _ | Not_a_snapshot _
        | Recovery_required _ | Unavailable _ -> fail "expected an unchanged snapshot");
-      plan ["차량"; "일몰"; "차량"; query]
-    | 1 -> verdict "supported" [List.assoc target (sources body)]
+      plan ["subject","차량"; "event","일몰"; "alternative",query]
+    | 2 -> answers ["value", [List.assoc target (sources body)]]
     | _ -> fail "unexpected dispatch") in
   let before = search (`Assoc [ "query", `String query ]) |> success in
   check (list string) "only the decoy is a literal hit" [decoy] (match_texts before);
@@ -165,19 +176,23 @@ let alternate_only () =
   let result = search args |> success in
   let judgments = json_field "judgment" result in
   check string "verdict" "supported" (string_field "verdict" judgments);
-  check int "one original and two additional queries" 3 (int_field "search_count" judgments);
-  check bool "outside original page" true (json_field "query_ranks" judgments = `List [`Null]);
+  check int "anchor, question and two more searches" 4 (int_field "search_count" judgments);
+  check int "a record seen twice counts once" 2 (int_field "considered_count" judgments);
+  let found = only_citation judgments in
+  check string "only the planner found this claim" "expansion" (string_field "via" found);
+  check bool "no combined rank across planned searches" true (Json.member "rank" found = `Null);
   check (list string) "stored evidence" [target] (match_texts result);
   (match F.request_bodies server with
-   | [first; second] ->
-     check string "original anchor" query (string_field "query" (input first));
-     check string "search intent" ask (string_field "question" (input first));
-     check bool "the planner gets no memories" true (Json.member "memories" (input first) = `Null);
+   | [initial; planner; second] ->
+     check string "original question" ask (string_field "question" (input initial));
+     check string "original anchor" query (string_field "query" (input planner));
+     check string "search intent" ask (string_field "question" (input planner));
+     check bool "the planner gets no memories" true (Json.member "memories" (input planner) = `Null);
      check string "unchanged question" ask (string_field "question" (input second));
      check (list string) "one of each ordinary claim, no personal claim"
        (List.sort String.compare [target; decoy])
        (sources second |> List.map fst |> List.sort String.compare)
-   | _ -> fail "expected planning then evidence");
+   | _ -> fail "expected abstention, planning and a new judgment");
   let recorded = string_field "retrieval_id" result in
   let matching (event : Events.event) =
     Option.exists (fun (v : Events.observed_version) -> String.equal v.retrieval_id recorded)
@@ -195,6 +210,34 @@ let alternate_only () =
 ;;
 
 let ask = question "permit" "Is the permit valid today?"
+let no_hit = question "clearance" "May visitors enter?"
+
+let direct_evidence () =
+  with_reader @@ fun ~fx:_ ~remember ~serve ~search ~events:_ ->
+  let anchor = "Badge policy under discussion." in
+  let answer = "Visitors must leave before sunset." in
+  List.iter (fun text -> remember text) [anchor; answer; "The shop sells coffee."];
+  let server = serve (fun i body ->
+    match i with
+    | 0 ->
+      let seen = sources body in
+      check (list string) "the anchor and the unmodified question have independent pages"
+        (List.sort String.compare [anchor; answer]) (List.map fst seen |> List.sort String.compare);
+      answers ["value", [List.assoc answer seen]]
+    | 1 -> answers []
+    | 2 -> plan ["subject","policy"; "event","badge"; "alternative","policy"]
+    | _ -> fail "the material for a second judgment did not change") in
+  let reply = search (question "badge" "When must visitors leave?") |> success in
+  check (list string) "question-only hit retained" [answer] (match_texts reply);
+  let citation = only_citation (json_field "judgment" reply) in
+  check string "the question reached it without a model rewrite" "question" (string_field "via" citation);
+  check int "rank within the question alone" 1 (int_field "rank" citation);
+  check int "a decisive read needs no expansion" 1 (F.post_count server);
+  let open_question = search (question "Badge" "badge") |> success |> json_field "judgment" in
+  check string "no new matches, still indeterminate" "insufficient" (string_field "verdict" open_question);
+  check int "one unique initial and one additional expression" 2 (int_field "search_count" open_question);
+  check int "no repeat of an identical read" 3 (F.post_count server)
+;;
 
 let transport_refusals () =
   let respond _ i _ =
@@ -217,7 +260,7 @@ let transport_refusals () =
   check int "no plan for the empty store" 0 (F.post_count server);
   remember "The permit is valid today.";
   refused Tool_result.Dependency_unavailable "memory_question_too_large" (search ask);
-  refused Tool_result.Dependency_unavailable "memory_question_expansion_failed" (search ask);
+  refused Tool_result.Dependency_unavailable "memory_question_judgment_failed" (search ask);
   check int "both slots had their say on each request" 4 (F.post_count server);
   check bool "neither failure records evidence" true (List.is_empty (events ()))
 ;;
@@ -227,7 +270,7 @@ let strict_answers () =
   let issued = "The permit is valid today." and revoked = "The permit is invalid today." in
   let duplicate_view = "The office confirms today's permit is valid." in
   List.iter (fun claim -> remember claim) [issued; revoked; duplicate_view];
-  let answer = ref (verdict "insufficient" []) in
+  let answer = ref (answers []) in
   let expansion = ref (plan []) in
   let server = serve (fun _ body ->
     match Json.member "memories" (input body) with
@@ -236,30 +279,35 @@ let strict_answers () =
   let first = search ask |> success in
   check string "abstention" "insufficient" (string_field "verdict" (json_field "judgment" first));
   check bool "abstention proves no absence" true (Json.member "no_match" first = `Null);
-  let none = search (question "nohit" "Is anything known?") |> success in
+  check int "all evidence already reviewed" 1 (F.post_count server);
+  let none = search no_hit |> success in
   check string "nothing for a reader to judge" "no_candidates"
     (string_field "verdict" (json_field "judgment" none));
-  check int "no judgment on empty input" 3 (F.post_count server);
+  check int "no judgment on empty input" 2 (F.post_count server);
   List.iter (fun bad ->
     answer := bad;
     refused Tool_result.Dependency_unavailable "memory_question_judgment_failed" (search ask))
-    [ verdict "supported" [4]; verdict "refuted" []; verdict "conflicting" [1;2]
-    ; verdict ~opposing:[1] "conflicting" [1;2]; verdict "supported" [1;1]
-    ; verdict ~opposing:[2] "supported" [1]; verdict ~opposing:[] "conflicting" [1;2]
-    ; verdict "insufficient" [2]; verdict "other" []
-    ; `Assoc ["verdict", `String "supported"; "sources", `List [`Int 1]; "text", `String "invented"] ];
+    [ answers ["yes", [4]]; answers ["no", []]; answers ["value", [0]]
+    ; answers ["yes", [1; 2]; "no", [1]]; answers ["yes", [1; 1]]
+    ; answers ["yes", [1]; "yes", [2]]; answers ["no", [1]; "no", [2]]
+    ; answers ["value", [2]; "no", [1]]; answers ["yes", [1]; "value", [2]]
+    ; answers ["yes", [1]; "no", []]; answers ["other", [2]]
+    ; answers ["value", [1]; "value", [2]; "value", [3]]
+    ; `Assoc ["answers", `List []; "text", `String "invented"]
+    ; `Assoc ["answers", `List [`Assoc [
+        "answer", `String "yes"; "sources", `List [`Int 1]; "text", `String "invented"]]] ];
   let many = List.init Workspace_memory_terms.max_words (fun _ -> "word") in
   List.iter (fun bad ->
     expansion := bad;
-    refused Tool_result.Dependency_unavailable "memory_question_expansion_failed" (search ask))
-    [ `Assoc [ "queries", `String "one\ntwo" ]; plan ["one"; " "; "two"]; plan ["x\000y"]
-    ; plan ["one"; String.concat " " many]; plan ("word" :: many)
-    ; plan [String.make Workspace_memory_terms.max_query_bytes 'a'; "b"] ];
+    refused Tool_result.Dependency_unavailable "memory_question_expansion_failed" (search no_hit))
+    [ plan ["invented","words"]; plan ["event"," "]; plan ["subject","x\000y"]
+    ; plan ["subject","one"; "event",String.concat " " many]
+    ; plan ["subject",String.make Workspace_memory_terms.max_query_bytes 'a'; "alternative","b"] ];
   check bool "no events for invalid or absent evidence" true (List.is_empty (events ()));
   expansion := plan [];
-  let rows = sources (List.nth (F.request_bodies server) 1) in
+  let rows = sources (List.hd (F.request_bodies server)) in
   let number text = List.assoc text rows in
-  answer := verdict ~opposing:[number revoked] "conflicting" [number issued; number duplicate_view];
+  answer := answers ["yes", [number issued; number duplicate_view]; "no", [number revoked]];
   let limited n = search (question ~extra:["limit", `Int n] "permit" "Is the permit valid today?") in
   let sent = F.post_count server in
   refused Tool_result.Policy_rejection "invalid_memory_search_arguments" (limited 1);
@@ -273,11 +321,18 @@ let strict_answers () =
   check (list string) "a third citation stays with its own side" [issued; revoked; duplicate_view]
     (match_texts full);
   check (list string) "source grouping reaches the caller" ["a"; "b"; "a"]
-    (Json.(member "judgment" full |> member "conflict_sides" |> to_list |> List.map to_string));
-  answer := verdict ~opposing:[] "refuted" [number revoked];
+    (citations (json_field "judgment" full) |> List.map (string_field "side"));
+  answer := answers ["no", [number revoked]];
   let refuted = search ask |> success in
   check string "counterevidence" "refuted" (string_field "verdict" (json_field "judgment" refuted));
-  check (list string) "no substituted source" [revoked] (match_texts refuted)
+  check (list string) "no substituted source" [revoked] (match_texts refuted);
+  answer := answers ["no", [number revoked]; "yes", [number issued]];
+  let reverse = search ask |> success in
+  check (list string) "the second side can affirm" [revoked; issued] (match_texts reverse);
+  answer := answers ["value", [number issued]; "value", [number revoked]];
+  let statuses = search (question "permit" "What is today's permit status?") |> success in
+  check string "incompatible values in an open question" "conflicting"
+    (string_field "verdict" (json_field "judgment" statuses))
 ;;
 
 let changed ~during_plan =
@@ -285,11 +340,11 @@ let changed ~during_plan =
   remember "The permit is valid today.";
   let server = serve (fun i _ ->
     match i with
-    | 0 -> if during_plan then Rbac.stop_log fx; plan []
-    | 1 -> remember "The permit was revoked."; verdict "supported" [1]
+    | 0 when during_plan -> Rbac.stop_log fx; plan ["subject","permit"]
+    | 0 -> remember "The permit was revoked."; answers ["yes", [1]]
     | _ -> fail "unexpected dispatch") in
   if during_plan then (
-    refused Tool_result.Policy_rejection "memory_question_access_denied" (search ask);
+    refused Tool_result.Policy_rejection "memory_question_access_denied" (search no_hit);
     check int "a revoked account receives no candidates" 1 (F.post_count server))
   else
     refused Tool_result.Dependency_unavailable "memory_question_snapshot_unconfirmed" (search ask);
@@ -308,18 +363,18 @@ let original_page () =
   let last = List.hd (List.rev original) in
   let _server = serve (fun i body ->
     match i with
-    | 0 -> plan []
-    | 1 ->
+    | 0 ->
       let offered = sources body in
       check (list string) "the entire original page participates"
         (List.sort String.compare original) (List.map fst offered |> List.sort String.compare);
-      verdict "supported" [List.assoc last offered]
+      answers ["yes", [List.assoc last offered]]
     | _ -> fail "unexpected dispatch") in
   let answer = search ask |> success in
   let judged = json_field "judgment" answer in
   check (list string) "reader can advance the last match" [last] (match_texts answer);
-  check bool "original rank survives reranking" true
-    (json_field "query_ranks" judged = `List [`Int Request.max_results]);
+  let citation = only_citation judged in
+  check string "original search has priority" "query" (string_field "via" citation);
+  check int "original rank survives reranking" Request.max_results (int_field "rank" citation);
   check bool "unconsidered matches remain" true (json_field "more_hits" judged = `Bool true)
 ;;
 
@@ -343,6 +398,27 @@ let unconfirmed_snapshot () =
   check bool "no spurious retrieval" true (List.is_empty (events ()))
 ;;
 
+let final_writer_check () =
+  with_reader @@ fun ~fx ~remember ~serve ~search:_ ~events ->
+  let config = Workspace.default_config fx.base_path in
+  let late_write text expected =
+    let out =
+      Keeper_tool_memory_runtime.For_testing.search
+        ~after_question:(fun () -> remember text)
+        ~config ~meta:(make_meta keeper) ~ctx_work:(empty_ctx ()) ~args:ask
+    in
+    refused Tool_result.Dependency_unavailable "memory_question_writer_unconfirmed" out;
+    check bool "keep the actual dispatch status" true (out.failure_effect_disposition = expected)
+  in
+  remember ~basis:(personal_memory_fixture_basis ()) "An assigned permit";
+  let server = serve (fun _ _ -> answers ["yes", [1]]) in
+  late_write "The permit is valid." Tool_result.Proven_pre_effect;
+  check int "no ordinary records to send" 0 (F.post_count server);
+  late_write "The permit was revoked." Tool_result.Effect_outcome_unknown;
+  check int "a judgment was requested" 1 (F.post_count server);
+  check bool "neither answer was published" true (List.is_empty (events ()))
+;;
+
 let order_withdrawn () =
   with_reader @@ fun ~fx:_ ~remember ~serve ~search ~events ->
   remember "The permit is valid today.";
@@ -350,8 +426,8 @@ let order_withdrawn () =
     (match Registry.unpublish () with
      | Ok () -> ()
      | Error error -> fail (Registry.publication_error_to_string error));
-    plan []) in
-  let response = search ask in
+    plan ["subject","permit"]) in
+  let response = search no_hit in
   refused Tool_result.Dependency_unavailable "memory_question_order_unavailable" response;
   check bool "planning was sent" true
     (response.failure_effect_disposition = Tool_result.Effect_outcome_unknown);
@@ -365,8 +441,7 @@ let cancellation () =
   let asked, send = Eio.Promise.create () in
   let _server = serve (fun i _ ->
     match i with
-    | 0 -> plan []
-    | 1 -> Eio.Promise.resolve send (); Eio.Fiber.await_cancel ()
+    | 0 -> Eio.Promise.resolve send (); Eio.Fiber.await_cancel ()
     | _ -> fail "unexpected dispatch") in
   let finished = ref None in
   Eio.Fiber.first
@@ -416,10 +491,12 @@ let boundaries () =
 let suites =
   [ "question",
     [ test_case "alternative-only evidence keeps the original version and scope" `Quick alternate_only
+    ; test_case "read direct evidence first and never judge the same set twice" `Quick direct_evidence
     ; test_case "numbered evidence, conflicts and abstention" `Quick strict_answers
     ; test_case "only unanimous input refusals prove excessive size" `Quick transport_refusals
     ; test_case "original ranking and unseen candidates" `Quick original_page
     ; test_case "unverified and corrupt snapshots keep their own causes" `Quick unconfirmed_snapshot
+    ; test_case "writer changes after an empty or a judged answer" `Quick final_writer_check
     ; test_case "withdrawn order receives no evidence" `Quick order_withdrawn
     ; test_case "cancellation while judging evidence" `Quick cancellation
     ; test_case "loss of authorization withholds the candidates" `Quick (fun () -> changed ~during_plan:true)

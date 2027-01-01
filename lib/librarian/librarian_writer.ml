@@ -298,6 +298,7 @@ let tail t () =
 let await_publication t =
   match status t, Atomic.get t.between with
   | Open _, None ->
+    Log.Keeper.debug ~keeper_name:t.place.keeper_id "memory reader waiting for writer publication";
     Eio.Fiber.first
       (fun () -> ignore (tail t () : Log_line.line option))
       (fun () -> Eio.Promise.await t.gone)

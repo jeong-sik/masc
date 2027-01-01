@@ -52,10 +52,10 @@ val input : (string * Workspace_memory_ledger.pending_fact) list -> Yojson.Safe.
 (** New statements, request-local IDs and the shared search resource bounds.
     No source paths, ledger IDs, Keeper names or previously classified text. *)
 
-val alternate_queries : original:string -> string list Argument_shape.t
-(** A JSON array of nonblank queries for one Keeper question. Use the
-    Curator's total word and byte allowances before removing index-equivalent
-    spellings, including the original. No line-oriented encoding. *)
+val alternate_queries : searched:string list -> string list Argument_shape.t
+(** Alternate descriptions of the subject, event or contrary outcome of a
+    Keeper question. Use the Curator's total word and byte allowances before
+    removing index-equivalent spellings, including previous searches. *)
 
 val originals : because:(problem * problem list) -> Workspace_memory_ledger.pending_fact list -> t
 (** If expansion failed, look up the stored words at the standard depth.

@@ -653,7 +653,8 @@ let current_page_offset ~revision ~count ~verification = function
     else Ok offset
 ;;
 
-let keeper_memory_search_with_outcome
+let search_with_outcome
+      ~after_question
       ?turn_ref
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
@@ -786,6 +787,7 @@ let keeper_memory_search_with_outcome
       match Question.ask ~config ~keeper_name:meta.name ~binding ~query ~question with
       | Error reason -> Error (Question_refused reason)
       | Ok (read, answer) ->
+        after_question ();
         let snapshot = Observation.snapshot read in
         let selected, fields = Question.page ~limit answer in
         let facts, observations =
@@ -1096,6 +1098,16 @@ let keeper_memory_search_with_outcome
     Keeper_tool_execution.success (Yojson.Safe.to_string (`Assoc result))
     |> Keeper_tool_execution.with_retained_artifacts retained_artifacts
 ;;
+
+let keeper_memory_search_with_outcome =
+  search_with_outcome ~after_question:Fun.id
+;;
+
+module For_testing = struct
+  let search ~after_question ~config ~meta ~ctx_work ~args =
+    search_with_outcome ~after_question ~config ~meta ~ctx_work ~args ()
+  ;;
+end
 
 let keeper_memory_search_json ~config ~meta ~ctx_work ~args =
   (keeper_memory_search_with_outcome ~config ~meta ~ctx_work ~args ()).raw_output

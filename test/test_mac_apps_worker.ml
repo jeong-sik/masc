@@ -2065,6 +2065,50 @@ let an_accepted_insertion_is_not_typed_twice () =
       check int "one write" 1 !writes;
       check int "no second try with the keyboard" 0 (List.length (S.keys ()))) [ false; true ]
 
+let a_caret_can_move_without_the_text () =
+  List.iter (fun after ->
+    let module S = Scene () in
+    let send = click [ on (number_of (S.look 1) "button \"New\"") ] in
+    S.Mac.put_caret S.body;
+    S.body.keeps <- Some (fun name _ ->
+        if name = "AXSelectedText" then begin
+          set S.body "AXSelectedTextRange" (Span (2, 0));
+          set S.body "AXValue" after
+        end);
+    stops_at 0 (S.run [ write "Rye"; send ]);
+    check int "no retry on the first attempt" 0 (List.length (S.keys ()));
+    check (list string) "no click on a caret change" [] !S.pressed;
+    if after = Text "Slow bread" then begin
+      stops_at 0 (S.run [ write "Rye"; send ]);
+      check int "one explicit retry by keys" 3 (List.length (S.keys ()));
+      check (list string) "a lost retry is still no text" [] !S.pressed
+    end) [ Text "Slow bread"; Text ""; Unread ]
+
+let a_native_insertion_is_checked_with_its_surroundings () =
+  List.iter (fun (now, exact) ->
+    let module S = Scene () in
+    let submitted = ref [] in
+    S.new_note.does <- [ "AXPress", (fun () -> submitted := held S.body :: !submitted; Ok ()) ];
+    let send = click [ on (number_of (S.look 1) "button \"New\"") ] in
+    S.Mac.put_caret S.body;
+    set S.body "AXValue" (Text "Slow bread\n");
+    set S.body "AXNumberOfCharacters" (Number 11.);
+    set S.body "AXSelectedTextRange" (Span (0, 4));
+    set S.body "AXSelectedText" (Text "Slow");
+    S.body.keeps <- Some (fun name _ ->
+        if name = "AXSelectedText" then begin
+          set S.body "AXSelectedTextRange" (Span (3, 0));
+          S.Mac.after 0.4 (fun () -> set S.body "AXValue" (Text now))
+        end);
+    let ran = S.run [ write "Rye"; send ] in
+    went_well ran;
+    check (list string) "waits for the value, not just the caret" [now] !submitted;
+    let doubt = member "doubt" (List.hd (rows "completed" ran)) in
+    check bool "the app's change is reported" true
+      (doubt = (if exact then `Null else `Assoc ["kind", `String "holds"; "text", `String now]));
+    check int "only one insertion" 0 (List.length (S.keys ())))
+    [ "Rye bread\n", true; "R-y-e bread\n", false; "Rye", false; "Rye bread", false ]
+
 (* It says that it takes a text, and leaves everything as it is. The Keeper looks, and types it again. A field that
    hides its text tells how many letters it has. *)
 let an_app_that_ignores_a_text_gets_keys_the_next_time () =
@@ -2244,6 +2288,34 @@ let a_password_that_is_cut_short_is_not_sent () =
       check (list string) "and nothing is pressed" [] !S.pressed)
     [ true, (fun _ -> write "s3cret"); false, (fun _ -> write "s3cret");
       true, (fun told -> step "fill" [ on (number_of told "secure text field"); "text", `String "s3cret" ]) ]
+
+(* A range beyond the end of the mask is contradictory. Not reporting
+   a range at all still allows an observed increase in the mask. *)
+let the_mask_and_the_caret_must_agree () =
+  (* Six UTF-16 units, five scalars and twelve UTF-8 bytes. The fake app
+     masks the backing value when it is read. *)
+  let full = "한🌾글ab" in
+  let cases =
+    [ "한", Span (6, 0), false; full, Span (7, 0), false; full, Span (5, 2), false;
+      full, Span (-1, 0), false; full, Span (1, max_int), false;
+      full, Unread, true; full, Span (6, 0), true ] in
+  List.iter (fun takes_text ->
+    List.iter (fun (value, caret, accepted) ->
+      let module S = Scene () in
+      let secret = S.field ~takes_text "" (at 720. 250. 100. 20.) in
+      set secret "AXSubrole" (Text "AXSecureTextField");
+      let observed () =
+        set secret "AXValue" (Text value);
+        set secret "AXSelectedTextRange" caret in
+      secret.keeps <- Some (fun name _ -> if name = "AXSelectedText" then observed ());
+      S.Mac.on_key := (fun ~code:_ ~text:_ _ -> observed ());
+      add S.window secret;
+      S.Mac.put_caret secret;
+      let send = click [ on (number_of (S.look 1) "button \"New\"") ] in
+      let ran = S.run [ write full; send ] in
+      if accepted then went_well ran else stops_at 0 ran;
+      check (list string) "only compatible observations allow a submission"
+        (if accepted then ["New"] else []) !S.pressed) cases) [true; false]
 
 let hidden_typing_never_reports_a_character_count () =
   let enter ~hides ~interrupt =
@@ -4609,6 +4681,8 @@ let () =
       case "keys go to the list that a name is in" keys_go_to_the_list_that_a_name_is_in;
       case "after a choice it goes to the box" what_is_typed_after_a_choice_goes_to_its_box;
       case "a prefix is not the whole selection" a_partial_selection_is_not_replaced;
+      case "a caret can move without the text" a_caret_can_move_without_the_text;
+      case "checks a native insertion with its surroundings" a_native_insertion_is_checked_with_its_surroundings;
       case "an accepted insertion is not typed twice" an_accepted_insertion_is_not_typed_twice;
       case "an app that ignores a text gets keys the next time" an_app_that_ignores_a_text_gets_keys_the_next_time;
       case "a text that comes after the run is there once" a_text_that_comes_after_the_run_is_there_once;
@@ -4620,6 +4694,7 @@ let () =
       case "a field can be emptied twice" a_field_can_be_emptied_twice;
       case "a password takes the place of one as long" a_password_takes_the_place_of_one_as_long;
       case "a password that was not seen to go is not sent" a_password_that_was_not_seen_to_go_is_not_sent;
+      case "the mask and the caret must agree" the_mask_and_the_caret_must_agree;
       case "a password that is cut short is not sent" a_password_that_is_cut_short_is_not_sent;
       case "hidden typing reports no character count" hidden_typing_never_reports_a_character_count;
       case "fill replaces what is there" fill_replaces_what_is_there;

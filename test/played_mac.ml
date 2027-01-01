@@ -321,10 +321,22 @@ module Make () = struct
 
   (* macOS tells a text with its letters whole, and of a password only how many it has. While there is none, Safari
      tells the hint. *)
+  let masked_value text =
+    let masked = Buffer.create (String.length text) in
+    let rec next at =
+      if at = String.length text then Buffer.contents masked
+      else
+        let decoded = String.get_utf_8_uchar text at in
+        let width = Uchar.utf_16_byte_length (Uchar.utf_decode_uchar decoded) / 2 in
+        for _ = 1 to width do Buffer.add_string masked "\u{F79A}" done;
+        next (at + Uchar.utf_decode_length decoded)
+    in
+    next 0
+
   let told it name = match get it name with
     | Text text when name = "AXValue" && get it "AXSubrole" = Text "AXSecureTextField"
                      && get it "AXPlaceholderValue" <> Text text ->
-      Text (String.concat "" (List.map (Fun.const "\u{F79A}") (List.of_seq (String.to_seq text))))
+      Text (masked_value text)
     | Text text -> Text (Uunf_string.normalize_utf_8 `NFC text)
     | value -> value
 

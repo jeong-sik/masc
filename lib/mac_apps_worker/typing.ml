@@ -158,13 +158,19 @@ module Make (Mac : S) = struct
   let answer_of (item : Mac.element Tree.item) =
     if item.hides then fst (hidden item.element) else answer item.element
 
-  (* All of a hidden text is in when the caret stands behind it, or when there are as many dots more. Where it takes the
-     place of as many others, only the caret tells. *)
+  (* A caret can move before the text arrives. It can disambiguate an
+     equal-length replacement, but never override a wrong number of dots. *)
   let has_come_in text ~before:(had, chosen) ~now:(has, caret) =
     let count = dots_for text in
     let dots = function Says now -> Some (how_many now) | Has_none -> Some 0 | Unsaid -> None in
-    let is_behind had (from, length) =
-      caret = Some (from + count, 0) || (count <> length && dots has = Some (had - length + count)) in
+    let fits total (from, length) =
+      from >= 0 && length >= 0 && from <= total && length <= total - from in
+    let is_behind had ((from, length) as range) =
+      fits had range &&
+      let expected = had - length + count in
+      dots has = Some expected
+      && Option.fold caret ~none:true ~some:(fits expected)
+      && (count <> length || caret = Some (from + count, 0)) in
     match dots had, chosen with
     | Some had, Some chosen -> is_behind had chosen
     | Some 0, None -> is_behind 0 (0, 0)
@@ -176,23 +182,26 @@ module Make (Mac : S) = struct
     Mac.may_write element "AXSelectedText" && not (Pages_of.is_of_chromium element || Pages_of.is_of_webkit element)
     && not (Desk_of.gets_keys run.desk element)
 
-  (* Any text that goes in moves the caret, or changes what the field holds. An app can say that it has taken one and
-     leave both as they were. Nobody can tell then whether the text is still to come, and keys could write it a second
-     time. So the Keeper looks first, and the field gets keys after that. *)
-  let insert (run : Aim_of.t) element text =
-    let caret_before = caret element and held_before = held element in
+  (* On an accepted but unobserved write never send keys in the same run.
+     The app could still insert the text later. *)
+  let write_selected (run : Aim_of.t) element text accepted =
     match Mac.write element "AXSelectedText" (Text text) with
-    | Ok () when text = "" && held_before = Some "" -> Took None
     | Ok () ->
-      let has_changed before now = Option.is_some before && Option.is_some now && now <> before in
-      let has_come () = has_changed caret_before (caret element) || has_changed held_before (held element) in
-      if Aim_of.until run ~most:longest_for_a_text_to_show has_come then Took None
-      else begin
-        Desk_of.tell_keys run.desk ~pid:run.pid element;
-        Shows_nothing
-      end
+      (match accepted () with
+       | Shows_nothing -> Desk_of.tell_keys run.desk ~pid:run.pid element; Shows_nothing
+       | (Took _ | Did_not_take | Broke_off _) as took -> took)
     | Error No_answer -> Broke_off unsure
     | Error (Gone | Not_offered | Code _) -> Did_not_take
+
+  (* For fill and hidden input the caller checks the resulting whole
+     value or mask. A change of selection only ends this first wait. *)
+  let insert run element text =
+    let caret_before = caret element and held_before = held element in
+    write_selected run element text @@ fun () ->
+    let has_changed before now = Option.is_some before && Option.is_some now && now <> before in
+    let has_come () = has_changed caret_before (caret element) || has_changed held_before (held element) in
+    if (text = "" && held_before = Some "") || Aim_of.until run ~most:longest_for_a_text_to_show has_come
+    then Took None else Shows_nothing
 
   (* What is typed after a press on a field is meant for this field, and so it is when nobody has read of it. *)
   let find_the_caret (run : Aim_of.t) = match !(run.missing) with
@@ -278,15 +287,32 @@ module Make (Mac : S) = struct
   (* Tapping the keys does not mean that the page received them. Observe
      the selection before the first stroke and compare the entire result.
      The counts above only pace line breaks in an input method. *)
-  let expected_insertion field text =
+  let insertion ~page field text =
     match Mac.read field [ "AXValue"; "AXSelectedText"; "AXSelectedTextRange"; "AXChildren" ] with
     | Ok [ value; selected; range; children ] ->
       (* Value.elements also returns [] when the read fails. *)
       let no_children = children = Many [||] in
-      Option.bind (Value.text value) (fun before ->
-          Page_insertion.expect ~before ~selected:(Value.text selected) ~range:(Value.span range)
-            ~no_children ~text)
+      Option.map (fun before ->
+          before, Page_insertion.expect ~page ~before ~selected:(Value.text selected) ~range:(Value.span range)
+            ~no_children ~text) (Value.text value)
     | Ok _ | Error _ -> None
+
+  let shows_insertion field ~allows_paragraph expected now =
+    match Page_insertion.compare_value expected now with
+    | Match -> true
+    | Needs_rich_text -> allows_paragraph && is_rich field
+    | Different -> false
+
+  let insert_visible run field ~before ~expected ~allows_paragraph text =
+    let shows now = Option.fold expected ~none:false
+        ~some:(fun expected -> shows_insertion field ~allows_paragraph expected now) in
+    write_selected run field text @@ fun () ->
+    let complete () = Option.fold (held field) ~none:false ~some:shows in
+    if Aim_of.shows run field ~most:longest_for_a_text_to_show complete then Took None
+    else match held field with
+      | Some now when shows now -> Took None
+      | Some now when not (is_blank now || Words.same_text before now) -> Took (Some (Doubt.Holds now))
+      | Some _ | None -> Shows_nothing
 
   let text run text =
     let* unsaid, pressed = find_the_caret run in
@@ -306,17 +332,29 @@ module Make (Mac : S) = struct
       sent ^ ", and it does not show as many letters as it should have now. Look at the picture: if all of them are \
               there, go on from there, and if not, press Meta+a and type the whole text again" in
     (* A field that does not tell both what it holds and where its caret is could have the text and not show it. *)
-    let tells_of_it field = Option.is_some (caret field) && Option.is_some (held field) in
+    let is_a_text_area = Option.fold at ~none:false ~some:(fun (item : Mac.element Tree.item) ->
+        item.role = Tree.text_area) in
     let as_a_whole field =
-      if not (takes_a_text run field && tells_of_it field) then Did_not_take
-      else match insert run field text with
-        | Took _ when hides ->
-          if Aim_of.shows run field ~most:longest_for_a_text_to_show (all_letters_show field) then
-            Took (Some Doubt.Value_hidden)
-          else Broke_off (lacks_letters ("sent the text" ^ into))
-        | (Took _ | Shows_nothing | Did_not_take | Broke_off _) as took -> took in
+      if not (takes_a_text run field) || Option.is_none (caret field) then Did_not_take
+      else if hides then (
+        if Option.is_none (held field) then Did_not_take
+        else match insert run field text with
+          | Took _ ->
+            if Aim_of.shows run field ~most:longest_for_a_text_to_show (all_letters_show field) then
+              Took (Some Doubt.Value_hidden)
+            else Broke_off (lacks_letters ("sent the text" ^ into))
+          | (Shows_nothing | Did_not_take | Broke_off _) as took -> took)
+      else
+        let page = Tree_of.is_in_a_page field in
+        match insertion ~page field text with
+        | None -> Did_not_take
+        | Some (before, expected) ->
+          insert_visible run field ~before ~expected ~allows_paragraph:(page && is_a_text_area) text in
     match Option.fold field ~none:Did_not_take ~some:as_a_whole with
-    | Took doubt -> Ok { Aim.said = typed; doubt; outcome }
+    | Took doubt ->
+      let doubt = if Option.is_none at && Option.is_some doubt then Some Doubt.Value_unsaid else doubt in
+      let said = if Option.is_some doubt then "sent the text" ^ into else typed in
+      Ok { Aim.said; doubt; outcome }
     | Shows_nothing ->
       Error ("the app says that it took the text" ^ into
              ^ ", and nothing of it shows. Look at the field. If the text is not there, type it again: then it goes in \
@@ -326,8 +364,12 @@ module Make (Mac : S) = struct
       let in_a_page = match Option.bind field Tree_of.field_at with
         | Some field when Tree_of.is_in_a_page field -> Some field
         | Some _ | None -> None in
-      let is_a_text_area = Option.fold at ~none:false ~some:(fun (item : Mac.element Tree.item) ->
-          item.role = Tree.text_area) in
+      (* A retry after an ignored selection write is still a field we
+         can read. A key-only native terminal need not expose its buffer. *)
+      let observed = match in_a_page, field with
+        | Some field, _ -> Some field
+        | None, Some field when Desk_of.gets_keys run.desk field -> Some field
+        | None, (Some _ | None) -> None in
       (match strokes_for text ~in_lines:(is_a_text_area && Option.is_some in_a_page) with
        | None ->
          let as_keys = "a line break or a tab is a key of its own there: " in
@@ -339,9 +381,10 @@ module Make (Mac : S) = struct
                   ^ "click the field right before you type, or press Enter or Tab between the parts")
        | Some strokes ->
          let break = Option.fold field ~none:at_once ~some:(breaks_in run) in
-         let before = Option.fold in_a_page ~none:Unsaid ~some:answer in
-         let stay = Option.fold in_a_page ~none:0 ~some:letters_that_stay in
-         let expected = Option.bind in_a_page (fun field -> expected_insertion field text) in
+         let before = Option.fold observed ~none:Unsaid ~some:answer in
+         let stay = Option.fold observed ~none:0 ~some:letters_that_stay in
+         let expected = Option.bind observed (fun field ->
+             Option.bind (insertion ~page:(Option.is_some in_a_page) field text) snd) in
          let* () = type_all run window strokes ~hides ~break in
          let went_in = Ok { Aim.said = typed ^ ", key by key"; doubt = (if Option.is_some doubt then doubt else unsaid);
                             outcome } in
@@ -355,10 +398,7 @@ module Make (Mac : S) = struct
            if all_letters_show field () then Ok { Aim.said = sent; doubt = Some Doubt.Value_hidden; outcome }
            else Error (lacks_letters (sent ^ at_rest)) in
          let after_keys field =
-           let shows expected now = match Page_insertion.compare_value expected now with
-             | Match -> true
-             | Needs_rich_text -> is_a_text_area && is_rich field
-             | Different -> false in
+           let shows = shows_insertion field ~allows_paragraph:(Option.is_some in_a_page && is_a_text_area) in
            wait_for field (fun () -> match expected with
                | Some expected -> Option.fold (held field) ~none:false ~some:(fun now ->
                    Page_insertion.has_changed expected now && shows expected now)
@@ -370,17 +410,19 @@ module Make (Mac : S) = struct
            match before, now with
            | _ when is_there -> went_in
            | (Says _ | Has_none), Says held when not (is_blank held) && now <> before ->
-             Ok { Aim.said = sent; doubt = Some (Doubt.Holds held); outcome }
+             let doubt = if Option.is_some at then Doubt.Holds held else Doubt.Value_unsaid in
+             Ok { Aim.said = sent; doubt = Some doubt; outcome }
            (* A terminal in a page hands its keys on to a shell, and its field stays empty. So does a field that makes
               nothing of them. The Keeper can tell the two apart in the picture. *)
            | (Says _ | Has_none | Unsaid), (Says _ | Has_none | Unsaid) ->
              Error (sent ^ at_rest
                     ^ ", and the field does not show that they went in. Look at the picture: if the text is there, as \
                        in a terminal, go on from there, and if it is not, type it again") in
-         match field, in_a_page with
+         match field, observed with
          | Some field, (Some _ | None) when hides -> after_hidden_keys field
          | (Some _ | None), Some field -> after_keys field
-         | (Some _ | None), None -> went_in)
+         | (Some _ | None), None ->
+           Ok { Aim.said = sent; doubt = (if Option.is_some doubt then doubt else unsaid); outcome })
 
   let key run (key : Keys.t) ~called ~times =
     let* unsaid, (_ : Mac.element option) = find_the_caret run in

@@ -1,4 +1,4 @@
-(** The expected effect of typing in a web field, with the text before
+(** The expected effect of typing in a field, with the text before
     and after the selection left intact. *)
 type t
 
@@ -6,10 +6,11 @@ val units : string -> int
 (** How far a range of macOS goes over this text: its UTF-16 code units. *)
 
 val expect :
-  before:string -> selected:string option -> range:(int * int) option ->
+  page:bool -> before:string -> selected:string option -> range:(int * int) option ->
   no_children:bool -> text:string -> t option
 (** Accessibility ranges count UTF-16 code units. An unreadable selection
-    or a range inside a surrogate pair gives no prediction. Some rich
+    or a range inside a surrogate pair gives no prediction. Native selections
+    preserve every character beyond the indicated range. Some rich
     fields omit paragraph breaks from the length of a full selection.
     [no_children] requires an explicitly empty list in the same reading
     as the value and caret. Unavailable children give no such evidence. *)

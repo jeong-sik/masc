@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>약속과 젓가락 · 주파수 24</title>
+<style>
+*{box-sizing:border-box}
+:root{--night:#0a2023;--white:#fcf8e9;--sand:#ffcc72;--gray:#aec7c4;--teal:#8ae8cf;--line:#345055}
+body{margin:0;color:var(--white);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;font-variant-numeric:tabular-nums;background:var(--night);word-break:keep-all;overflow-wrap:anywhere}
+button,input,a{font:inherit;touch-action:manipulation}button,a{color:inherit;cursor:pointer}button{background:transparent;min-width:44px;min-height:44px;border:none;padding:0}a{color:var(--teal);text-decoration-thickness:1px;text-underline-offset:5px}a:hover{color:var(--white)}
+:focus-visible{outline:3px solid #ffcc72;outline-offset:4px}
+header,footer,.stage{max-width:1200px;padding:0 clamp(18px,5vw,64px);margin:auto}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header>span{font-size:13px;letter-spacing:.04em}
+header{padding-block:21px;color:var(--gray)}.station{font-size:18px;color:var(--white);font-weight:780;display:inline-flex;align-items:center;gap:9px;letter-spacing:-.015em}
+.logo{display:flex;align-items:center;gap:3px;height:26px}
+.logo i{display:block;width:4px;border-radius:3px;height:10px;background:var(--sand)}
+.logo i:nth-child(2){height:21px}.logo i:nth-child(3){height:15px}.logo i:nth-child(4){height:25px}.logo i:nth-child(5){height:8px}
+main{padding-block:clamp(5px,3.3vw,36px)}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(36px,6.6vw,78px);font-weight:750;letter-spacing:-.06em;line-height:1.17;margin:9px 0 19px}
+h1 span{color:var(--teal)}
+p.muted,footer{color:var(--gray);font-size:15px}
+.tag{font-weight:680;color:var(--sand);font-size:13px;letter-spacing:.06em}
+.desk{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.13fr);align-items:start;gap:clamp(21px,4vw,51px);border-top:1px solid var(--line);margin-top:32px;padding-top:30px}
+.deck{background:#113238;border:1px solid #39595e;padding:clamp(17px,2.5vw,29px);border-radius:20px}
+h2{font-size:clamp(22px,2.5vw,31px);letter-spacing:-.04em;line-height:1.38}
+.lcd{display:flex;align-items:baseline;justify-content:space-between;color:var(--teal);font-size:13px}
+#time{font-size:clamp(36px,5.2vw,61px);font-weight:500;color:var(--white);line-height:1.28;letter-spacing:-.027em}
+#length{font-size:16px;font-weight:500;color:var(--gray)}
+#meter{width:100%;margin:3px 0;min-height:42px;cursor:pointer;accent-color:var(--teal)}
+.tools{display:flex;gap:13px;align-items:center}
+.tools button{border:1px solid #466971;border-radius:100px;padding:3px 14px}.tools button:disabled{opacity:.36;cursor:default}
+.tools button:not(:disabled):hover{border-color:var(--teal)}#toggle{background:var(--teal);color:#0c2526;font-weight:720;font-size:17px;flex:1;border-color:var(--teal)}
+#feedback{color:var(--gray);font-size:14px;text-align:center;min-height:22px;margin-top:14px}
+.chapters{margin:17px 0 0}.chapter{background:transparent;padding:14px 5px;border-top:1px solid var(--line);display:grid;grid-template-columns:36px 1fr auto;width:100%;text-align:left;column-gap:13px;align-items:center}
+.chapter b{font-weight:690;letter-spacing:-.01em;line-height:1.5}.chapter small{display:block;color:var(--gray);font-weight:450}
+.chapter>span{color:var(--gray);font-size:14px}.chapter[aria-current="true"] b,.chapter[aria-current="true"] small{color:var(--teal)}
+.chapter .order{display:grid;place-items:center;font-size:14px;border:1px solid var(--line);border-radius:100%;width:34px;height:34px}.chapter[aria-current="true"] .order{background:var(--teal);color:var(--night);font-weight:780}
+.chapter:hover{background:#17383b}.reading{padding:3px 0}.reading>.tag{margin-bottom:13px}
+#words{font-size:clamp(18px,1.84vw,22px);line-height:1.85;letter-spacing:-.012em;color:#faf6e9;margin-top:19px}
+#words p+p{margin-top:.6em}
+aside{margin:25px 0 0;border-left:3px solid var(--sand);background:#153438;padding:13px 17px 15px}
+#note{font-size:15px;line-height:1.64;color:#d7e7e1;margin:5px 0 10px}#links a{display:inline-flex;font-size:14px;margin-right:17px}
+footer{margin-top:12px;padding-block:16px 28px;border-top:1px solid var(--line);align-items:baseline;flex-wrap:wrap}
+footer p{font-size:13px}#save{font-size:14px;min-height:36px}
+#startline{display:inline-flex;align-items:center;gap:10px;margin-top:6px}
+#startline::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+@media(max-width:780px){.desk{grid-template-columns:1fr;gap:22px;padding-top:18px;margin-top:17px}.chapters{margin-top:12px}.chapter{padding:11px 3px;column-gap:9px}.chapter small{font-size:12px}h1{font-size:clamp(30px,8.45vw,52px);margin:3px 0 11px}header{padding-block:15px 8px}p.muted{font-size:14px}#time{font-size:42px}.tools{gap:8px}.tools button{padding-inline:12px}#feedback{margin-top:11px;font-size:13px}}
+@media(max-width:360px){header>span:last-child{font-size:11px}h1{font-size:28px}.tools button{font-size:14px;padding-inline:8px}.lcd{flex-wrap:wrap}}
+.acts{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding-top:15px}
+.acts button{background:transparent;border:1px solid var(--line);padding:8px 3px;border-radius:10px;color:var(--gray);font-size:14px}
+.acts button[aria-pressed=true]{color:var(--sand);border-color:var(--sand)}
+#total{font-size:13px;margin-top:10px;color:var(--sand)}
+#narrator{color:var(--white);font-size:1.03rem;font-weight:700;line-height:1.42;margin:0 0 8px}
+#feedback{min-height:3em;display:flex;align-items:center;justify-content:center}
+#stamp{letter-spacing:0}
+.chapter[aria-current=true]{background:#092b30;border-radius:5px}
+@media(max-width:780px){.desk>section:first-child{display:contents}.reading{grid-row:3}.desk{gap:14px}.acts{padding-top:0}.chapters{margin-top:2px}.deck{padding:18px}.tools{gap:7px}.tools button{padding:4px 10px}#feedback{font-size:13px}#narrator{font-size:15px}.chapter small{font-size:13px}.acts button{font-size:13px}.reading{min-width:0}footer{align-items:flex-start}}
+@media(max-width:370px){.tools button{padding:4px 8px}#toggle{font-size:15px}}
+</style></head>
+<body>
+<header><span class="station"><span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>주파수 24</span><span>방송 기록　 2027. 1. 1.</span></header>
+<main class="stage"><div class="tag" id="startline">구양봉의 무협세계　 /　두 사람의 저녁</div>
+<h1>약속과 <span>젓가락</span></h1>
+<p class="muted">구양봉이 시작하고 대타 DJ가 받았습니다. 다시 마이크를 잡은 구양봉은 어디까지 이어 갔을까요?</p>
+<p class="muted" id="total"></p>
+<div class="desk"><section aria-label="재생과 목록">
+<div class="deck"><div id="narrator"></div><div class="lcd"><div><span id="time">0:00</span> <span id="length"></span></div><div id="index"></div></div>
+<input type="range" aria-label="현재 멘트에서 이동" min="0" max="1" step="0.05" value="0" id="meter">
+<div class="tools"><button id="prev" aria-label="앞 멘트로">이전</button><button id="toggle">▶ 연속 재생</button><button id="next" aria-label="다음 멘트로">다음</button></div>
+<p id="feedback" role="status"></p></div>
+<nav class="acts" aria-label="이야기 선택"><button id="part-one">1부　대도의 약속</button><button id="part-two">2부　왼손잡이 제자</button></nav>
+<div class="chapters" role="group" aria-label="실제 시작 시각으로 선택" id="list"></div>
+<audio id="deck" preload="metadata"></audio></section>
+<section class="reading" aria-label="방송 원고"><p class="tag" id="stamp"></p><h2 id="title" aria-live="polite"></h2>
+<div id="words"></div>
+<aside><div class="tag">사실과 이야기</div><p id="note"></p><div id="links"></div></aside></section></div>
+</main>
+<footer><div><p>진행 4건은 원고 검수, 대타 2건은 수락 후 방송했습니다. 한국 시각 · 합성 음성</p><p id="proof"></p></div><a id="save" download>이 멘트 MP3 저장</a></footer>
+<script id="items" type="application/json">__ITEMS__</script>
+<script>
+"use strict";
+const el=x=>document.getElementById(x), clips=JSON.parse(el('items').textContent);
+const audio=el("deck"), meter=el("meter");
+let chapter=0, request=0, finished=false;
+const clock=s=>Math.floor(s/60)+":"+String(Math.floor(s)%60).padStart(2,"0");
+const actual=()=>Number.isFinite(audio.duration)&&audio.duration>0?audio.duration:clips[chapter].length;
+el("total").textContent="발언 6건 · "+clips.reduce((a,c)=>a+c.length,0).toFixed(2)+"초　 /　중간의 곡과 안내 등은 생략했습니다.";
+el("part-one").onclick=()=>set(0,true);
+el("part-two").onclick=()=>set(3,true);
+function status(text){el("feedback").textContent=text}
+function position(){
+ let time=Math.min(audio.currentTime,actual());
+ meter.max=actual();meter.value=time;meter.setAttribute("aria-valuetext",clock(time)+" / "+clock(actual()));el("time").textContent=clock(time);
+}
+function state(){
+ let go=el("toggle");
+ go.textContent=finished?"▶ 다시 듣기":audio.paused?(audio.currentTime>0?"▶ 계속 듣기":"▶ 연속 재생"):"Ⅱ 일시정지";
+ el("prev").disabled=chapter===0;el("next").disabled=chapter===clips.length-1;
+}
+async function play(){
+ const id=++request;
+ try{await audio.play()}catch(err){
+  if(request===id&&err.name!=="AbortError"){status("재생을 눌러 듣거나 아래에서 음성을 저장하세요.");state()}
+ }
+}
+function set(i,run){
+ if(i<0||i>=clips.length)return;
+ request++;finished=false;chapter=i;let c=clips[i];
+ audio.pause();audio.src=c.src;audio.load();
+ el("index").textContent=(i+1)+" / "+clips.length+"　·　"+c.length.toFixed(2)+"초";
+ el("part-one").setAttribute("aria-pressed",String(i<3));el("part-two").setAttribute("aria-pressed",String(i>=3));
+ el("narrator").textContent=c.role+"　·　"+c.title;
+ el("title").textContent=c.title;el("stamp").textContent=c.role+"　·　"+c.time+"　·　"+c.seq+"번";el("length").textContent="/ "+clock(c.length);
+ el("words").replaceChildren(...c.lines.map(t=>{let p=document.createElement("p");p.textContent=t;return p}));
+ el("note").textContent=c.note;
+ el("links").replaceChildren(...c.links.map(([title,url])=>{let a=document.createElement("a");a.textContent=title+" ↗";a.href=url;a.target="_blank";a.rel="noreferrer noopener";return a}));
+ el("proof").textContent="원본과 공개 다시듣기 대조 완료　·　"+c.bytes.toLocaleString("ko-KR")+"바이트";
+ el("save").href=c.src;el("save").download="FM24-"+c.seq+".mp3";
+ for(const [idx,b] of [...el("list").children].entries())b.setAttribute("aria-current",i===idx?"true":"false");
+ status(c.skip||"마지막 발언입니다.");
+ state();position();if(run)play()
+}
+clips.forEach((c,i)=>{
+ let b=document.createElement("button");b.className="chapter";b.type="button";
+ let order=document.createElement("span");order.className="order";order.textContent=String(i+1).padStart(2,"0");
+ let line=document.createElement("b");line.textContent=c.title;let sub=document.createElement("small");sub.textContent=c.time+"　·　"+c.role;line.appendChild(sub);
+ let size=document.createElement("span");size.textContent=clock(c.length);
+ b.append(order,line,size);b.addEventListener("click",()=>set(i,true));el("list").appendChild(b)
+});
+meter.addEventListener("input",()=>{if(audio.readyState>=1){finished=false;audio.currentTime=Number(meter.value);state();position()}});
+el("prev").onclick=()=>set(chapter-1,!audio.paused);
+el("next").onclick=()=>set(chapter+1,!audio.paused);
+el("toggle").onclick=()=>{if(finished)set(0,true);else if(audio.paused)play();else{request++;audio.pause()}};
+audio.addEventListener("play",state);audio.addEventListener("pause",state);
+audio.addEventListener("timeupdate",position);
+audio.addEventListener("loadedmetadata",()=>{el("length").textContent="/ "+clock(actual());position()});
+audio.addEventListener("ended",()=>{if(!audio.ended)return;if(chapter<clips.length-1)set(chapter+1,true);else{finished=true;status("여섯 발언을 모두 들었습니다.");state()}});
+audio.addEventListener("error",()=>{if(audio.error){status("음성을 열 수 없습니다. 아래에서 MP3를 저장하세요.");state()}});
+set(0,false);
+</script></body></html>

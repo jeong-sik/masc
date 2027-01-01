@@ -62,6 +62,28 @@ let rate json key =
 
 (* scorecard.py rounds probabilities to four decimal places. *)
 let rate_unit = 1e-4
+let half_unit = rate_unit /. 2. +. Float.epsilon
+
+(* A Task needs k failures to miss every attempt and k passes to pass
+   every attempt. If the entire cohort has fewer, no eligible Task can
+   do so. The writer returns the corresponding endpoint exactly. *)
+type criterion = At_least_one of int | All of int
+
+let respects_counts ~scored ~passed criterion value =
+  let passes_needed, failures_needed =
+    match criterion with
+    | At_least_one k -> 1, k
+    | All k -> k, 1
+  in
+  (passed >= passes_needed || value = 0.)
+  && (scored - passed >= failures_needed || value = 1.)
+;;
+
+let matches_ratio ~scored ~passed value =
+  scored > 0
+  && respects_counts ~scored ~passed (At_least_one 1) value
+  && Float.abs (value -. (float_of_int passed /. float_of_int scored)) <= half_unit
+;;
 
 let sample json =
   let* () = unique json in
@@ -74,10 +96,7 @@ let sample json =
   let consistent_rate =
     match run_pass_rate with
     | None -> scored_episodes = 0
-    | Some value ->
-      scored_episodes > 0 &&
-      Float.abs (value -. (float_of_int passed /. float_of_int scored_episodes))
-      <= rate_unit /. 2. +. Float.epsilon
+    | Some value -> matches_ratio ~scored:scored_episodes ~passed value
   in
   if scored_episodes + unscored_episodes <> episodes || passed > scored_episodes
      || not consistent_rate
@@ -95,7 +114,7 @@ let consistent_metrics sample ~k ~pass_at_1 ~pass_at_k ~pass_hat_k =
      where the writer computes 1 - failed/scored and passed/scored. *)
   let tolerance = rate_unit +. Float.epsilon in
   let close a b = Float.abs (a -. b) <= tolerance in
-  let possible p = (passed > 0 || close p 0.) && (failed > 0 || close p 1.) in
+  let possible = respects_counts ~scored ~passed in
   let first =
     match pass_at_1 with
     | None -> scored = 0
@@ -105,21 +124,20 @@ let consistent_metrics sample ~k ~pass_at_1 ~pass_at_k ~pass_hat_k =
          to the mean. The denominator is largest at the midpoint. The same
          bound applies to failures in the complementary probability. *)
       let denominator = float_of_int ((scored + 1) / 2) *. float_of_int ((scored + 2) / 2) in
-      scored > 0 && possible p
-      && p +. tolerance >= float_of_int passed /. denominator
-      && 1. -. p +. tolerance >= float_of_int failed /. denominator
+      scored > 0 && possible (At_least_one 1) p
+      && p +. half_unit >= float_of_int passed /. denominator
+      && 1. -. p +. half_unit >= float_of_int failed /. denominator
   in
   let repeated =
     match pass_at_k, pass_hat_k with
     | None, None -> scored = 0 || k > 1
     | Some _, None | None, Some _ -> false
     | Some any, Some all ->
-      scored >= k && possible any && possible all && all <= any +. tolerance
-      && (passed >= k || close all 0.) && (failed >= k || close any 1.)
+      scored >= k && possible (At_least_one k) any && possible (All k) all
+      && all <= any +. tolerance
       (* When k consumes the whole cohort, a reported k metric implies
          one scored task. Compare against the unrounded ratio. *)
-      && (scored <> k || Option.exists (fun p ->
-            close p (float_of_int passed /. float_of_int scored)) pass_at_1)
+      && (scored <> k || Option.exists (matches_ratio ~scored ~passed) pass_at_1)
       && (k <> 1 || (close all any
                      && Option.exists (fun p -> close p any && close p all) pass_at_1))
   in

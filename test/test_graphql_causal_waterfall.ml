@@ -576,10 +576,32 @@ let test_scorecard () =
   List.iter (fun (field, expected) ->
     Alcotest.(check (float 1e-9)) field expected (Json.member field cohort |> Json.to_number))
     ["passAt1", 0.0062; "passAtK", 0.0062; "passHatK", 0.0063];
+  (* Drawing both runs with one pass and one failure always finds some
+     success, and can never find two. Neither endpoint incurs rounding. *)
+  let mixed_pair = smoke ~passed:1 ~smoke_rate:0.5 ~pass_at_1:0.5 ~k:2 in
+  save latest (mixed_pair ~pass_at_k:1. ~pass_hat_k:0. ());
+  let exact = read () in
+  Alcotest.(check string) "all runs drawn" "AVAILABLE" (string "status" exact);
+  let cohort = List.hd (rows "cohorts" (Json.member "internalSmoke" exact)) in
+  Alcotest.(check (float 0.)) "at least one pass is certain" 1.
+    (Json.member "passAtK" cohort |> Json.to_number);
+  Alcotest.(check (float 0.)) "two passes are impossible" 0.
+    (Json.member "passHatK" cohort |> Json.to_number);
   List.iter (fun invalid -> save latest invalid; unavailable ())
     [ smoke ~smoke_rate:0.5 ()
     ; one_of_160 ~pass_hat_k:0.0064 ()
     ; one_of_160 ~pass_hat_k:0.0060 ()
+    ; mixed_pair ~pass_at_k:1. ~pass_hat_k:0.0001 ()
+    ; mixed_pair ~pass_at_k:0.9999 ~pass_hat_k:0. ()
+    ; smoke ~pass_at_1:0.9999 ()
+    ; smoke ~passed:0 ~smoke_rate:0. ~pass_at_1:0.0001 ()
+    ; smoke ~k:2 ~pass_at_k:1. ~pass_hat_k:0.9999 ()
+    ; smoke ~passed:0 ~smoke_rate:0. ~pass_at_1:0. ~k:2 ~pass_at_k:0.0001 ~pass_hat_k:0. ()
+    ; smoke ~smoke_rate:0.99999 ()
+    ; smoke ~passed:0 ~smoke_rate:0.00001 ~pass_at_1:0. ()
+    ; smoke ~passed:1 ~smoke_rate:0.5 ~pass_at_1:0.4999 ()
+    ; smoke ~episodes:3 ~passed:1 ~smoke_rate:0.3333 ~pass_at_1:0.3334
+        ~pass_at_k:1. ~pass_hat_k:0. ()
     ; smoke ~pass_at_1:0. ()
     ; smoke ~passed:0 ~smoke_rate:0. ~pass_at_1:1. ()
     ; smoke ~passed:1 ~smoke_rate:0.5 ~pass_at_1:0. ()

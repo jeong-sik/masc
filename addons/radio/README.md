@@ -4691,9 +4691,9 @@ free, the host can use `channel.next_break.panel_song_intro` in
 revision. It reserves nothing. Verify the recording with `radio_search`,
 then supply consent, the track ID, and a single text that answers the guest
 and introduces the music. If `required` lists `allow_station_music`, make
-the choice for an ordinary song. For a listener pick, supply `request_id` instead. Until
-approval there is no paired introduction to air. Put any promise of immediate
-playback in that introduction. Use a private `break_note` explaining what changed, what remains open or why
+the choice for an ordinary song. For a listener pick, supply `request_id` instead.
+For a scripted introduction, wait for approval before promising playback.
+Use a private `break_note` explaining what changed, what remains open or why
 the guest is unavailable. The reviewer reads `history[0].copy.break_note`.
 For a threaded draft or a break note, the assigned editor's current
 `radio_scripts` detail can include `aired_dialogue`. Compare the spoken
@@ -4709,6 +4709,28 @@ the note out of the spoken text. An existing track under review or queued for
 this presenter and occurrence holds the next music break until it starts or is
 cancelled. The option governs new presenter submissions. Operator overrides,
 relief and automatic playout keep their own rules.
+
+### Answering a listener on a show that reviews music breaks
+
+A request notification carries the channel and `request_id`. Open
+`radio_requests` to read the song, listener and note. The host decides
+when to answer. In one `radio_speak` call send the introduction, consent,
+`request_id` and `track_id`. For `radio_play`, include the introduction in
+`intro`. The listener's song keeps its priority with either delivery.
+
+- If the request has a `track` from the station catalogue, the host can
+  introduce that exact `track.id` with `delivery="ad_lib"`. The host can also
+  send it with `delivery="scripted"` for review. Neither needs a break note.
+- If `track` is empty, use `radio_search` to check the recording from the
+  title or link. Submit it with `delivery="scripted"` and a private
+  `break_note` explaining the choice. A matching title alone cannot identify
+  a recording.
+- A guest invitation still goes without a song. A recording offered by a
+  curator still needs independent review.
+
+The request stays pending until the song starts. To save it for later,
+leave the ID off a spoken acknowledgement. A spoken line with the
+`request_id` and no song closes the request when it airs.
 
 A Keeper's `radio_scripts` list has `scope="authored"`. Its `count` covers the
 Keeper's own scripts only. An editor with an empty list may still have a review

@@ -23,7 +23,8 @@ let blank = match Draft.presenter () with
 let entry page = Json.to_string (Json.member "script_id" page)
 
 let submit ?(station = config) ?(by = author) ?(outputs = []) ?(fits = Fun.const true)
-    ?(curator = "first") ?reflection ?(about = blank) ?(consent = true) ?(at = now) db =
+    ?(curator = "first") ?(offered = true) ?(delivery = Radio_station.Config.Scripted)
+    ?reflection ?(about = blank) ?(consent = true) ?(at = now) db =
   let effects = ref 0 and retired = ref 0 in
   let invoke writer ~now =
     let open Result.Syntax in
@@ -38,7 +39,8 @@ let submit ?(station = config) ?(by = author) ?(outputs = []) ?(fits = Fun.const
       Author.retire_presenter writer in
     let origin (song : Copy.song) =
       Alcotest.(check bool) "look up the current credit without the previous pick" true (song.offer = None);
-      Ok (Some { Copy.proposals = [{ edition = "today"; curator }]; deadline = 500 }) in
+      Ok (if offered then Some { Copy.proposals = [{ edition = "today"; curator }]; deadline = 500 }
+          else None) in
     let desk : Submission.desk = {
       actions = { current_settings = true;
                   inputs = { current; usable = current; refusal = Fun.const None }; retire };
@@ -48,7 +50,7 @@ let submit ?(station = config) ?(by = author) ?(outputs = []) ?(fits = Fun.const
       music = (fun _ ~reserve:_ ~planned:_ ~for_request:_ -> Ok ());
     } in
     Submission.present writer ctx ~desk ~author:by
-      ~delivery:Radio_station.Config.Scripted ~consent ~mark_effect:(fun () -> incr effects)
+      ~delivery ~consent ~mark_effect:(fun () -> incr effects)
       ~fits ~words ~reflection about in
   let result = Command.in_one_piece db ~now:(fun () -> at) invoke in
   let count = match result with
@@ -201,3 +203,42 @@ let unjudged_song db =
   let about = introduction db in
   let song = Option.map (fun (song : Copy.song) -> { song with station_music = None }) about.song in
   unjudged db { about with song; request = Some request }
+
+let reviews_music = ok (Radio_station.Config.of_toml (Printf.sprintf {|
+station = { timezone = "UTC" }
+participants = { newsroom = ["editor"] }
+[[channels]]
+id = "main"
+name = "Main"
+shows = [ { start_hour = 0, end_hour = 1, title = "Morning", host = %S, review_music_breaks = true } ]
+|} author))
+
+let requested_in_a_planned_show db =
+  let module Requests = Radio_store.Requests in
+  let about = introduction db in
+  let selected = require "missing selection" about.song in
+  let recording = Radio_station.Track.to_string selected.recording.track in
+  let about = { about with song = Some { selected with station_music = None } } in
+  let send ?(offered = false) ?(delivery = Radio_station.Config.Ad_lib) about =
+    submit ~station:reviews_music ~offered ~delivery ~about db in
+  let request ?song () =
+    match write db (fun w ->
+      Requests.add w ~channel:"main" ~listener:"listener" ~query:"A quiet song"
+        ~note:"" ?song ~accepting:true ~at:99. ()) with
+    | Requests.Added kept -> { about with request = Some kept.id }
+    | Requests.Full | Requests.Closed | Requests.Repeated _ | Requests.Submission_mismatch ->
+      Alcotest.fail "expected a new request" in
+  refused "invalid_input" (send about);
+  let text = request () in
+  refused "invalid_input" (send text);
+  refused "invalid_input" (send ~delivery:Scripted text);
+  let chosen = request ~song:recording () in
+  let guest : Copy.invitation = { guest = "editor"; question = None } in
+  refused "invalid_input" (send { chosen with invites = Some guest });
+  refused "review_required" (send ~offered:true chosen);
+  (match accepted (send chosen) with
+   | Submission.No_review -> ()
+   | Filed _ | Repeated _ -> Alcotest.fail "the presenter can introduce the selected recording live");
+  Alcotest.(check (list string)) "no draft for a live introduction or a refusal" [] (scripts db);
+  let id = submitted (send ~delivery:Scripted chosen) in
+  Alcotest.(check (list string)) "the presenter can still request review" [id] (scripts db)

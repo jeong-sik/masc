@@ -56,7 +56,7 @@ from news_wire import selected_article
 from panel_mix import Backchannel
 from programme_music import Opening
 from reading_clock import ReadingEnd, SongReady
-from script_desk import Approval, checked_reference
+from script_desk import MUSIC_BREAK_GUIDANCE, Approval, checked_reference
 from voice import DialogueVoices, SpeechTiming, VoiceSynthesizer
 
 LOG = logging.getLogger("radio.air")
@@ -460,18 +460,25 @@ class AirLiveActionsMixin:
         if allow_station_music and (not track or request_id or (approval is None and delivery != Delivery.SCRIPTED)):
             raise ValueError("Station alternatives require a scripted song without a listener request")
 
+        def check_music_break(station: StationConfig, current: ChannelConfig, at: float, request: dict | None):
+            if not (track and actor):
+                return
+            show = current.current_show(at, station.tz())[0]
+            if not (show and show.review_music_breaks):
+                return
+            if clean_guest:
+                raise ValueError("Ask the guest without track_id. Hear the answer before choosing a music break.")
+            # Only the listener can supply the recording on the stored request.
+            # A presenter choosing a version from a title still needs review.
+            if request is not None and request["track_id"] == track["id"]:
+                return
+            if delivery != Delivery.SCRIPTED or break_note is None:
+                raise ValueError(MUSIC_BREAK_GUIDANCE)
+
         def submit_if_needed(station: StationConfig, current: ChannelConfig, at: float) -> dict | None:
             if approval is not None:
                 return None
-            show = current.current_show(at, station.tz())[0]
-            if track and actor and show and show.review_music_breaks:
-                if clean_guest:
-                    raise ValueError("Ask the guest without track_id. Hear the answer before choosing a music break.")
-                if delivery != Delivery.SCRIPTED or break_note is None:
-                    raise ValueError(
-                        "This show reviews music breaks. Follow up with radio_speak and ask_guest without track_id, "
-                        "or submit delivery=scripted with a private break_note explaining why music belongs here."
-                    )
+            check_music_break(station, current, at, req_row)
             if break_note is not None and (not track or delivery != Delivery.SCRIPTED):
                 raise ValueError("A private break_note belongs to a scripted song introduction")
             if self_review is not None and delivery != Delivery.SCRIPTED:
@@ -523,8 +530,7 @@ class AirLiveActionsMixin:
                     )
                 self._check_music_turn(current, issued, at)
             self._check_intro(ch.id, track, previous_id, now=at)
-            if req_row:
-                self.store.check_listener_request(req_row["id"], ch.id, track_id)
+            request = self.store.check_listener_request(req_row["id"], ch.id, track_id) if req_row else None
             if approval is not None:
                 self.scripts.check_approval(approval, at)
                 if clean_guest and self.config.station.review_prepared_replies and not self._preparation_wired(clean_guest):
@@ -533,6 +539,9 @@ class AirLiveActionsMixin:
                         "A prepared answer requires the guest's direct panel output and --prepare-panel",
                     )
             else:
+                # The station and the request can change during synthesis.
+                if duration is not None:
+                    check_music_break(self.config.station, current, at, request)
                 if actor and track and reserve_desk.origin(self, current, actor, track, at):
                     raise ValueError("An offered recording requires a scripted introduction and independent review")
                 if track_id:
@@ -819,7 +828,7 @@ class AirLiveActionsMixin:
         self._check_host_authority(st, ch, actor, ts)
         show = ch.current_show(ts, st.tz())[0]
         if actor is not None and show and show.review_music_breaks:
-            raise ValueError("Use a scripted introduction with a private break_note on this show")
+            raise ValueError("Include intro and consent=true. " + MUSIC_BREAK_GUIDANCE)
         if self.uses_station_breaks and actor is not None:
             raise ValueError("This station requires a live introduction. Use radio_speak with track_id.")
 

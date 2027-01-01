@@ -133,7 +133,12 @@ After a reading programme, even with unscheduled hours after it, the handover na
   17이면 소개와 곡 전환까지 17초 안에 마쳐야 하고,
   −28이면 곡만으로도 28초가 넘칩니다. 모두 빠듯하면 더 짧은 판본을 찾거나 대화를 이어 가세요.
   검색만으로 곡이 예약되지는 않습니다.
-- Link a listener's `request_id` to the selected track. The request stays pending until playout starts. Review outstanding requests via `radio_requests`.
+- Open `radio_requests` after a listener notification. Decide when the song fits the programme.
+  Send the introduction, `request_id` and `track_id` together. The request stays pending until the song starts.
+  A spoken answer with the ID alone closes it. On a show that reviews music breaks, you can introduce
+  the exact `track.id` supplied on the request with `delivery=ad_lib`. For a title or link without a track,
+  choose the recording with `radio_search`, then submit it with `delivery=scripted` and a private `break_note`.
+  A curator offer still needs independent review.
 - After a worker change or uncertain delivery, check the current show, scripts, recent air log and full queue. Follow `next_queue_offset` within one `queue_revision`. On `queue_changed`, read again before deciding if another submission is needed. Supply the fresh revision when required.
 - Use `radio_media`, `radio_generate` and `radio_cue` for authorized stage material. Refer decisions that need a person to `masc_ask`. The operator answers on the dashboard or in the TUI, and the answer wakes you.
 

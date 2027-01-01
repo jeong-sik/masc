@@ -67,6 +67,13 @@ _SONG_SCRIPT_IDS = """
     WHERE seg.channel=?1 AND seg.status=?4
 """
 
+MUSIC_BREAK_GUIDANCE = (
+    "When show.review_music_breaks is on, use delivery=scripted with a private break_note "
+    "if you choose the recording, even from a listener's title or link. For the exact track.id "
+    "from radio_requests, send its request_id to use delivery=ad_lib or scripted without a break_note. "
+    "Curator offers still need review."
+)
+
 AUTHORED_GUIDANCE = (
     "A Keeper's list shows only scripts they wrote. Its count excludes assigned reviews. "
     "For a radio_script_review, call radio_scripts with the full webhook_event_id "

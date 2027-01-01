@@ -7,7 +7,7 @@ from music_research import MUSIC_CHECK, MUSIC_SOURCES
 from programme_briefs import ACTIONS as BRIEF_ACTIONS
 from radio_mcp import closed, tool_description
 import report_excerpt
-from script_desk import AUTHORED_GUIDANCE, Verdict
+from script_desk import AUTHORED_GUIDANCE, MUSIC_BREAK_GUIDANCE, Verdict
 from shift_log import HOST_LINE_WINDOW
 from show_songs import ACTION as SONG_LIST_ACTION, SONGS
 from stage import CUE_MODES
@@ -329,8 +329,8 @@ TOOL_SPECS = {
         "Send a prepared follow-up for review if you want another turn from the guest. "
         "Keep unanswered material private. If leaving for music, use next_break.panel_song_intro if available. "
         "Put your response and the introduction in ONE text with track_id. Do not promise immediate "
-        "playback in a separate ad lib. Omit break_note without a track_id. With show.review_music_breaks, "
-        "introduce a track using delivery=scripted and a private break_note. "
+        "playback in a separate ad lib. Omit break_note without a track_id. "
+        f"{MUSIC_BREAK_GUIDANCE} "
         "For scripted speech use self_review to show the editor how you improved on an earlier on-air line. "
         "{song} expands the catalog label. {previous_song} references a current track with an empty queue. "
         "Requires consent=true.",
@@ -360,8 +360,8 @@ TOOL_SPECS = {
         }, ("text", "consent")),
     ),
     "radio_play": (
-        "Submit a verified catalog track. On review_music_breaks shows, hosts submit intro with "
-        "delivery=scripted and a private break_note explaining why music fits now. Keep version details, omit upload labels. "
+        "Submit a verified catalog track. Include intro on shows that review music breaks. "
+        f"{MUSIC_BREAK_GUIDANCE} Keep version details, omit upload labels. "
         "An intro accepts {song} and {previous_song} as in radio_speak and requires consent=true.",
         closed({
             "track_id": STR,

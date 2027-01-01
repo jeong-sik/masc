@@ -2,6 +2,8 @@ module Ref = Ids.Turn_ref
 module Origin = Causal_origin
 module Passage = Patchbay_passage
 
+open Result.Syntax
+
 type gap = Missing | Unreadable
 
 type event =
@@ -21,6 +23,11 @@ type relation =
 type node = { id : string; depth : int; keeper : string; event : event }
 type edge = { parent_id : string; child_id : string; relation : relation }
 type t = { root_id : string; nodes : node list; edges : edge list; truncated : bool }
+type error = Discovery_unavailable
+
+(* A failed inventory or stream cannot establish the connected component.
+   Its error may name private Keepers, files or counts. *)
+let discovery result = Result.map_error (fun _ -> Discovery_unavailable) result
 
 (* References are local to a Keeper. A single event can go to several
    Keepers, or to one Keeper through several cables. *)
@@ -100,7 +107,6 @@ let requests ~base_path ~readable =
     Verification.listing ~project:(fun (req : Verification.verification_request) ->
       if not (readable req.worker && Float.is_finite req.created_at) then Ok None
       else
-        let open Result.Syntax in
         let* () = Verification.check_shown req in
         let entry =
           { worker = req.worker; verification_id = req.id; task_id = req.task_id;
@@ -108,9 +114,8 @@ let requests ~base_path ~readable =
         in
         Ok (Some (entry, req.causal_origin))) ()
   in
-  match Verification.list_projected listing base_path with
-  | Ok scan -> List.filter_map Fun.id scan.readable
-  | Error _ -> []
+  let* scan = discovery (Verification.list_projected listing base_path) in
+  Ok (List.filter_map Fun.id scan.readable)
 ;;
 
 (* Reverse references exist only on downstream ledger rows. Retain at
@@ -121,14 +126,17 @@ let replay ~limit scan =
   let saved = ref None in
   fun visit ->
     match !saved with
-    | Some rows -> List.iter visit rows
+    | Some rows -> Ok (List.iter visit rows)
     | None ->
       let left = ref limit and rows = ref [] in
-      scan (fun row ->
-        if !left > 0 then rows := row :: !rows;
-        decr left;
-        visit row);
-      if !left >= 0 then saved := Some (List.rev !rows)
+      let* () =
+        scan (fun row ->
+          if !left > 0 then rows := row :: !rows;
+          decr left;
+          visit row)
+      in
+      if !left >= 0 then saved := Some (List.rev !rows);
+      Ok ()
 ;;
 
 let scan store decode visit =
@@ -141,17 +149,13 @@ let scan store decode visit =
   in
   (* Discovery only. Absence or damage is determined by [exact] at an
      authorized address, never inferred from an unrelated malformed row. *)
-  ignore (Dated_jsonl.iter_all_entries_result store take)
+  discovery (Dated_jsonl.iter_all_entries_result store take)
 ;;
 
 let openings config ~readable ~limit =
-  let names =
-    match Keeper_meta_store.retained_keepers_read_only_result config with
-    | Ok inventory -> List.filter readable inventory.names
-    | Error _ -> []
-  in
-  replay ~limit @@ fun visit ->
-  List.iter (fun name ->
+  let* inventory = discovery (Keeper_meta_store.retained_keepers_read_only_result config) in
+  let names = List.filter readable inventory.names in
+  let scan_keeper visit name =
     let decode json =
       let open Option.Syntax in
       let* _ = Json_util.assoc_member_opt "causal_origin" json in
@@ -163,8 +167,15 @@ let openings config ~readable ~limit =
         if String.equal name row.keeper then Some ({ name; reference = row.turn_ref }, cause)
         else None
     in
-    scan (Keeper_types_support.keeper_turn_record_store config name) decode visit)
-    names
+    scan (Keeper_types_support.keeper_turn_record_store config name) decode visit
+  in
+  let rec scan_all visit = function
+    | [] -> Ok ()
+    | name :: rest ->
+      let* () = scan_keeper visit name in
+      scan_all visit rest
+  in
+  Ok (replay ~limit (fun visit -> scan_all visit names))
 ;;
 
 let deliveries config ~readable ~limit =
@@ -218,7 +229,8 @@ let wake ((parent, opening) : key * Origin.t option) child (cause : Origin.t) =
   | Verification_followup { task_id; verification_id; origin_turn_ref } ->
     (match parent with
      | Submission r ->
-       if String.equal r.task_id task_id && String.equal r.verification_id verification_id
+       if String.equal child.name r.worker && String.equal r.task_id task_id
+          && String.equal r.verification_id verification_id
           && Option.fold ~none:true ~some:(fun actual -> matches Ref.equal actual origin_turn_ref) r.producer
        then Some Followed_up else None
      | Invocation _ | Delivery _ -> None)
@@ -268,25 +280,27 @@ let walk ~max_nodes ~max_depth ~describe ~expand root =
       nodes := { id = Hashtbl.find ids key; depth; keeper; event } :: !nodes;
       key, origin) keys
     in
-    expand current connect;
-    if !next <> [] then layer (depth + 1) (List.rev !next)
+    let* () = expand current connect in
+    match !next with
+    | [] -> Ok ()
+    | _ :: _ as keys -> layer (depth + 1) (List.rev keys)
   in
-  layer 0 [root];
+  let* () = layer 0 [root] in
   let by_time a b = Option.compare Float.compare (at a.event) (at b.event) in
-  { root_id
-  ; nodes = List.stable_sort by_time (List.rev !nodes)
-  ; edges = Hashtbl.to_seq_keys edges |> List.of_seq |> List.sort Stdlib.compare
-  ; truncated = !truncated
-  }
+  Ok { root_id
+     ; nodes = List.stable_sort by_time (List.rev !nodes)
+     ; edges = Hashtbl.to_seq_keys edges |> List.of_seq |> List.sort Stdlib.compare
+     ; truncated = !truncated
+     }
 ;;
 
 let read ~config ~readable ~keeper ~turn_ref ~max_depth ~max_nodes =
   Eio_guard.check_if_ready ();
   let max_depth = Int.min 16 (Int.max 0 (Option.value max_depth ~default:6)) in
   let max_nodes = Int.min 256 (Int.max 1 (Option.value max_nodes ~default:64)) in
-  let openings = openings config ~readable ~limit:max_nodes in
+  let* openings = openings config ~readable ~limit:max_nodes in
   let deliveries = deliveries config ~readable ~limit:max_nodes in
-  let requests = requests ~readable ~base_path:config.Workspace.base_path in
+  let* requests = requests ~readable ~base_path:config.Workspace.base_path in
   let records = Hashtbl.create max_nodes in
   let record turn =
     match Hashtbl.find_opt records turn with
@@ -331,12 +345,14 @@ let read ~config ~readable ~keeper ~turn_ref ~max_depth ~max_nodes =
         Option.iter (link other key) (relation vertex candidate);
         Option.iter (link key other) (relation candidate vertex)) current
     in
-    openings (fun (turn, cause) -> consider (Invocation turn, Some cause));
+    let* () = openings (fun (turn, cause) -> consider (Invocation turn, Some cause)) in
     let has_turn =
       List.exists (function Invocation _, _ -> true | (Delivery _ | Submission _), _ -> false)
         current
     in
-    if has_turn then deliveries (fun d -> consider (Delivery d, None));
+    let* () =
+      if has_turn then deliveries (fun d -> consider (Delivery d, None)) else Ok ()
+    in
     let meter = Eio_guard.create_yield_meter () in
     List.iter (fun ((r, _) as request) ->
       Eio_guard.yield_step meter;
@@ -350,7 +366,8 @@ let read ~config ~readable ~keeper ~turn_ref ~max_depth ~max_nodes =
           | Turn _ | Passage _ | Verification _ -> false
         in
         consider ~confirm (Invocation turn, Some cause)) (producer request))
-      requests
+      requests;
+    Ok ()
   in
   walk ~max_depth ~max_nodes ~describe ~expand
     (Invocation { name = keeper; reference = turn_ref })

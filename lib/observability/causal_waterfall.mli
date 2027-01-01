@@ -21,6 +21,8 @@ type node = { id : string; depth : int; keeper : string; event : event }
 type edge = { parent_id : string; child_id : string; relation : relation }
 type t = { root_id : string; nodes : node list; edges : edge list; truncated : bool }
 
+type error = Discovery_unavailable
+
 val read :
   config:Workspace.config ->
   readable:(string -> bool) ->
@@ -28,7 +30,9 @@ val read :
   turn_ref:Ids.Turn_ref.t ->
   max_depth:int option ->
   max_nodes:int option ->
-  t
+  (t, error) result
 (** The caller authorizes the root before parsing its reference. The same
     judge is applied to every endpoint before it can affect this answer.
-    Depth counts edges from the root in either direction. *)
+    Depth counts edges from the root in either direction. A failed ledger
+    walk returns [Discovery_unavailable]. Only an exact, authorized address
+    can produce a [Gap]. *)

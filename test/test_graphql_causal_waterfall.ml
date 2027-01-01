@@ -285,13 +285,19 @@ let test_retained_origins () =
   in
   turn config "beta" ~at:(Unix.time () +. 1.) ~causal_origin:(followup "task-42") (turn_ref "c");
   turn config "beta" ~at:2. ~causal_origin:(followup "another-task") (turn_ref "wrong");
+  let other = turn_ref "other-worker" in
+  turn config "gamma" ~at:3. ~causal_origin:(followup "task-42") other;
+  let unrelated = history config "gamma" other in
+  Alcotest.(check (list string)) "a different readable Keeper cannot trace back to the submission"
+    ["gamma"] (List.map (string "keeper") (rows "nodes" unrelated));
+  check_path unrelated (rows "nodes" unrelated);
   let graph = history config "alpha" root in
   let find kind = List.find (fun n -> string "kind" n = kind) (rows "nodes" graph) in
   let gap = find "GAP" in
   Alcotest.(check string) "known producer has expired" "MISSING" (string "gap" gap);
   Alcotest.(check bool) "unknown time stays absent" true (Json.member "recordedAt" gap = `Null);
   let turns = List.filter (fun n -> string "kind" n = "TURN") (rows "nodes" graph) in
-  Alcotest.(check (list string)) "only a matching verification and Task connect"
+  Alcotest.(check (list string)) "only a matching worker, verification and Task connect"
     ["trace-a#1"; "trace-c#1"] (List.map (string "turnRef") turns);
   check_path graph [List.hd turns; gap; find "VERIFICATION"; List.nth turns 1];
   append config "beta" (`Assoc ["keeper", `String "beta"; "turn_ref", Ref.to_yojson lost]);
@@ -308,6 +314,54 @@ let test_retained_origins () =
   with
   | exception Eio.Cancel.Cancelled Exit -> ()
   | _ -> Alcotest.fail "ledger cancellation became an ordinary answer"
+;;
+
+let test_discovery_failures () =
+  workspace @@ fun _ config ->
+  let root = turn_ref "root" in
+  turn config "alpha" ~at:1. root;
+  turn config "beta" ~at:2. ~causal_origin:(delegated "alpha" root) (turn_ref "child");
+  let variables_json = `Assoc ["name", `String "alpha"; "ref", Ref.to_yojson root] in
+  let read reads_keeper = execute ~reads_keeper ~variables_json config query in
+  let only_alpha = String.equal "alpha" in
+  let before = read only_alpha |> data "causalWaterfall" in
+  let unavailable label =
+    let response = read (fun _ -> true) in
+    Alcotest.(check bool) (label ^ " discards the partial graph") true
+      (Json.member "data" response = `Null);
+    match rows "errors" response with
+    | [error] ->
+      Alcotest.(check string) (label ^ " discloses no paths or Keeper details")
+        "Causal history unavailable" (string "message" error)
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected a single discovery error"
+  in
+  (* A file in place of a store fails even with elevated filesystem permissions. *)
+  let obstruct path check =
+    Fs_compat.mkdir_p path;
+    let saved = path ^ ".saved" in
+    Unix.rename path saved;
+    Fun.protect ~finally:(fun () -> Unix.rename saved path) @@ fun () ->
+    Out_channel.with_open_bin path (fun _ -> ());
+    Fun.protect ~finally:(fun () -> Unix.unlink path) check
+  in
+  let peer = Keeper_types_support.keeper_turn_record_store config "beta" in
+  obstruct (Dated_jsonl.base_dir peer) (fun () ->
+    let restricted = read only_alpha |> data "causalWaterfall" in
+    Alcotest.(check bool) "hidden ledger damage cannot change the answer" true
+      (Yojson.Safe.equal before restricted);
+    unavailable "authorized turn ledger");
+  let passages =
+    Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Patchbay_passages
+  in
+  obstruct (Dated_jsonl.Store.dir passages) (fun () -> unavailable "Patchbay store");
+  obstruct (Workspace_verification_store.verifications_dir config.base_path)
+    (fun () -> unavailable "verification store");
+  obstruct (Workspace.keepers_runtime_dir config) (fun () -> unavailable "Keeper inventory");
+  let restored = history config "alpha" root in
+  let events = rows "nodes" restored in
+  Alcotest.(check (list string)) "the repaired ledgers are read on the next request"
+    ["alpha"; "beta"] (List.map (string "keeper") events);
+  check_path restored events
 ;;
 
 let test_privacy () =
@@ -400,8 +454,10 @@ let test_privacy () =
 
 (* The selected fields of scorecard.py's v1 report. A smoke run has
    scored successes, the official run was an infrastructure error. *)
-let scorecard ?(smoke_rate = 1.) ~official_tag () =
-  let evidence tag suite episodes passed rate =
+let scorecard ?(episodes = 2) ?(passed = 2) ?(smoke_rate = 1.) ?(k = 3)
+    ?(pass_at_1 = 1.) ?pass_at_k ?pass_hat_k ~official_tag () =
+  let metric = function Some p -> `Float p | None -> `Null in
+  let evidence ?first ?any ?all tag suite episodes passed rate =
     let scored = if rate = `Null then 0 else episodes in
     let counts =
       [ "episodes", `Int episodes; "scored_episodes", `Int scored
@@ -418,12 +474,16 @@ let scorecard ?(smoke_rate = 1.) ~official_tag () =
         [ "evidence_tier", `String tag; "suite_id", `String suite
         ; "harness", `String "masc"; "arm", `String "service:model"
         ; "profile_kind", `String "default"; "settings_id", `String "unspecified"
-        ; "k", `Int 3; "pass_at_1", rate; "pass_at_k", `Null; "pass_hat_k", `Null ])
+        ; "k", `Int k; "pass_at_1", metric first
+        ; "pass_at_k", metric any; "pass_hat_k", metric all ])
     in
     summary, cohort
   in
   let external_summary, official = evidence official_tag "terminal-bench-2" 1 0 `Null in
-  let internal_summary, smoke = evidence "internal_smoke" "local-smoke" 2 2 (`Float smoke_rate) in
+  let internal_summary, smoke =
+    evidence ~first:pass_at_1 ?any:pass_at_k ?all:pass_hat_k
+      "internal_smoke" "local-smoke" episodes passed (`Float smoke_rate)
+  in
   `Assoc
     [ "schema", `String "masc.benchmark_scorecard.v1"; "campaign_id", `String "campaign-a"
     ; "generated_at", `Float 1781200000.
@@ -441,7 +501,7 @@ let test_scorecard () =
            status campaignId generatedAt
            officialExternal { episodes scoredEpisodes unscoredEpisodes passed runPassRate
                               cohorts { suiteId passAt1 passAtK passHatK } }
-           internalSmoke { episodes passed runPassRate cohorts { suiteId passAt1 passHatK } }
+           internalSmoke { episodes passed runPassRate cohorts { suiteId passAt1 passAtK passHatK } }
          } }|}
     |> data "reliabilityScorecard"
   in
@@ -478,12 +538,43 @@ let test_scorecard () =
     (Json.member "passAt1" smoke_cohort |> Json.to_number);
   Alcotest.(check bool) "insufficient trials for pass^3" true (Json.member "passHatK" smoke_cohort = `Null);
   Unix.utimes first 1_781_200_000. 1_781_200_000.;
+  Fs_compat.mkdir_p (Filename.dirname latest);
+  Alcotest.(check string) "a campaign without a report is skipped"
+    "AVAILABLE" (string "status" (read ()));
+  (* A directory at the report path is rejected even when running as root.
+     Its inspection failure must not resurrect campaign-a. *)
+  Unix.mkdir latest 0o700;
+  Fun.protect ~finally:(fun () -> Unix.rmdir latest) unavailable;
   save latest "{";
   unavailable ();
   save latest (scorecard ~official_tag:"internal_smoke" ());
   unavailable ();
-  save latest (scorecard ~official_tag:"official_external" ~smoke_rate:0.5 ());
-  unavailable ()
+  let smoke = scorecard ~official_tag:"official_external" in
+  List.iter (fun invalid -> save latest invalid; unavailable ())
+    [ smoke ~smoke_rate:0.5 ()
+    ; smoke ~pass_at_1:0. ()
+    ; smoke ~passed:0 ~smoke_rate:0. ~pass_at_1:1. ()
+    ; smoke ~passed:1 ~smoke_rate:0.5 ~pass_at_1:0. ()
+    ; smoke ~episodes:3 ~passed:1 ~smoke_rate:0.3333 ~pass_at_1:0.5
+        ~pass_at_k:1. ~pass_hat_k:0. ()
+    ; smoke ~k:2 ~pass_at_k:1. ~pass_hat_k:0. ()
+    ; smoke ~episodes:6 ~passed:3 ~smoke_rate:0.5 ~pass_at_1:0.5
+        ~pass_at_k:0.25 ~pass_hat_k:0.75 ()
+    ; smoke ~passed:1 ~smoke_rate:0.5 ~pass_at_1:0.5 ~k:2 ~pass_at_k:1. ~pass_hat_k:0.5 ()
+    ; smoke ~passed:1 ~smoke_rate:0.5 ~pass_at_1:0.5 ~k:2 ~pass_at_k:0.5 ~pass_hat_k:0. ()
+    ; smoke ~passed:1 ~smoke_rate:0.5 ~pass_at_1:0.5 ~k:1 ~pass_at_k:1. ~pass_hat_k:1. ()
+    ];
+  (* A single success on one Task and three failures on another. Only
+     the second Task contributes to either metric at k = 3. *)
+  save latest (smoke ~episodes:4 ~passed:1 ~smoke_rate:0.25 ~pass_at_1:0.5
+                 ~pass_at_k:0. ~pass_hat_k:0. ());
+  let recovered = read () in
+  Alcotest.(check string) "valid evidence restores availability" "AVAILABLE" (string "status" recovered);
+  let tier = Json.member "internalSmoke" recovered in
+  let cohort = List.hd (rows "cohorts" tier) in
+  Alcotest.(check (float 1e-9)) "pooled rate" 0.25 (Json.member "runPassRate" tier |> Json.to_number);
+  Alcotest.(check (float 1e-9)) "task average" 0.5 (Json.member "passAt1" cohort |> Json.to_number);
+  Alcotest.(check (float 1e-9)) "eligible tasks only" 0. (Json.member "passAtK" cohort |> Json.to_number)
 ;;
 
 let () =
@@ -498,6 +589,7 @@ let () =
         ; test_case "cycle at the exact limit" `Quick test_cycle
         ; test_case "delegation completion requires both Keepers" `Quick test_delegation_completion
         ; test_case "expired and corrupt producer, followup and cancellation" `Quick test_retained_origins
+        ; test_case "discovery errors respect Keeper scope" `Quick test_discovery_failures
         ; test_case "Person Keeper non-disclosure and cache isolation" `Quick test_privacy
         ]
       ; "reliabilityScorecard",

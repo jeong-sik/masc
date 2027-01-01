@@ -60,6 +60,9 @@ let rate json key =
   | Some _ -> Error ("invalid rate: " ^ key)
 ;;
 
+(* scorecard.py rounds probabilities to four decimal places. *)
+let rounding = 0.00005 +. Float.epsilon
+
 let sample json =
   let* () = unique json in
   let* episodes = count json "episodes" in
@@ -67,21 +70,54 @@ let sample json =
   let* unscored_episodes = count json "unscored_episodes" in
   let* passed = count json "passed" in
   let* run_pass_rate = rate json "run_pass_rate" in
-  (* scorecard.py rounds this ratio to four decimal places. Check that
-     the stored rate and its own denominator agree, but return the
-     writer's number, including null if no run was scored. *)
+  (* Return the writer's number, including null if no run was scored. *)
   let consistent_rate =
     match run_pass_rate with
     | None -> scored_episodes = 0
     | Some value ->
       scored_episodes > 0 &&
-      Float.abs (value -. (float_of_int passed /. float_of_int scored_episodes))
-        <= 0.00005 +. Float.epsilon
+      Float.abs (value -. (float_of_int passed /. float_of_int scored_episodes)) <= rounding
   in
   if scored_episodes + unscored_episodes <> episodes || passed > scored_episodes
      || not consistent_rate
   then Error "inconsistent episode counts"
   else Ok { episodes; scored_episodes; unscored_episodes; passed; run_pass_rate }
+;;
+
+(* pass@1 averages per Task. Only Tasks with at least k scored attempts
+   contribute to pass@k and pass^k, so the three rates need not bracket
+   the pooled run rate. An all-pass or all-fail cohort is unambiguous. *)
+let consistent_metrics sample ~k ~pass_at_1 ~pass_at_k ~pass_hat_k =
+  let scored = sample.scored_episodes and passed = sample.passed in
+  let failed = scored - passed in
+  let possible p = (passed > 0 || p = 0.) && (failed > 0 || p = 1.) in
+  let first =
+    match pass_at_1 with
+    | None -> scored = 0
+    | Some p ->
+      (* With t scored tasks, each has at most scored - t + 1 runs.
+         Each pass therefore contributes at least 1 / (t * (scored - t + 1))
+         to the mean. The denominator is largest at the midpoint. The same
+         bound applies to failures in the complementary probability. *)
+      let denominator = float_of_int ((scored + 1) / 2) *. float_of_int ((scored + 2) / 2) in
+      scored > 0 && possible p
+      && p +. rounding >= float_of_int passed /. denominator
+      && 1. -. p +. rounding >= float_of_int failed /. denominator
+  in
+  let repeated =
+    match pass_at_k, pass_hat_k with
+    | None, None -> scored = 0 || k > 1
+    | Some _, None | None, Some _ -> false
+    | Some any, Some all ->
+      scored >= k && possible any && possible all && all <= any
+      && (passed >= k || all = 0.) && (failed >= k || any = 1.)
+      (* When k consumes the whole cohort, a reported k metric implies
+         one scored task. Compare against the unrounded ratio. *)
+      && (scored <> k || Option.exists (fun p ->
+            Float.abs (p -. float_of_int passed /. float_of_int scored) <= rounding) pass_at_1)
+      && (k <> 1 || (pass_at_1 = Some any && all = any))
+  in
+  k > 0 && first && repeated
 ;;
 
 let cohort tier json =
@@ -96,10 +132,7 @@ let cohort tier json =
   let* pass_at_1 = rate json "pass_at_1" in
   let* pass_at_k = rate json "pass_at_k" in
   let* pass_hat_k = rate json "pass_hat_k" in
-  if not (String.equal tag tier) || k = 0
-     || (sample.scored_episodes = 0) <> Option.is_none pass_at_1
-     || Option.is_some pass_at_k <> Option.is_some pass_hat_k
-     || (sample.scored_episodes < k && Option.is_some pass_at_k)
+  if not (String.equal tag tier && consistent_metrics sample ~k ~pass_at_1 ~pass_at_k ~pass_hat_k)
   then Error "inconsistent cohort evidence"
   else Ok { suite_id; harness; arm; profile_kind; settings_id; sample;
             k; pass_at_1; pass_at_k; pass_hat_k }
@@ -145,26 +178,29 @@ let decode content =
     Ok { campaign_id; generated_at; official_external; internal_smoke }
 ;;
 
-(* The CLI writes one file per campaign. Select by file metadata first:
-   a corrupt new report must not silently fall back to an older result.
-   Read one bounded document through the workspace's no-follow reader. *)
+(* An absent file cannot win. A failed inspection leaves the newest
+   campaign unknown, even if another campaign was readable. *)
 let read ~base_path =
   Eio_guard.check_if_ready ();
   let dir = Filename.concat base_path "artifacts/benchmarks" in
   let load = Fs_compat.load_owned_regular_file_prefix ~ownership_root:base_path in
   let meter = Eio_guard.create_yield_meter () in
-  let newer newest campaign =
-    Eio_guard.yield_step meter;
-    let path = Filename.concat (Filename.concat dir campaign) "scorecard.json" in
-    match load ~max_bytes:0 path with
-    | Ok None | Error _ -> newest
-    | Ok (Some file) ->
-      let candidate = file.modified_at, path in
-      Some (Option.fold ~none:candidate ~some:(max candidate) newest)
+  let rec latest newest = function
+    | [] -> newest
+    | campaign :: rest ->
+      Eio_guard.yield_step meter;
+      let path = Filename.concat (Filename.concat dir campaign) "scorecard.json" in
+      match load ~max_bytes:0 path with
+      | Error _ -> None
+      | Ok None -> latest newest rest
+      | Ok (Some file) ->
+        let candidate = file.modified_at, path in
+        let newest = Option.fold ~none:candidate ~some:(max candidate) newest in
+        latest (Some newest) rest
   in
   let open Option.Syntax in
   let* names = Result.to_option (Fs_compat.read_owned_directory ~ownership_root:base_path dir) in
-  let* _, path = List.fold_left newer None names in
+  let* _, path = latest None names in
   match load ~max_bytes:(8 * 1024 * 1024) path with
   | Ok (Some file) when not file.truncated && String.is_valid_utf_8 file.content ->
     Result.to_option (decode file.content)

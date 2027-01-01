@@ -131,6 +131,8 @@ let field =
         Error (Gql_field_error.Failed "noncanonical turnRef")
       | Some turn_ref ->
         let readable name = Result.is_ok (check name) in
-        Ok (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-          W.read ~config:live.workspace_config ~readable ~keeper ~turn_ref ~max_depth ~max_nodes)))
+        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+          W.read ~config:live.workspace_config ~readable ~keeper ~turn_ref ~max_depth ~max_nodes)
+        |> Result.map_error (function
+          | W.Discovery_unavailable -> Gql_field_error.Failed "Causal history unavailable"))
 ;;

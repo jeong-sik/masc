@@ -176,6 +176,7 @@ function Approval({ row, controls }: Props) {
           original=${gateEnvelope ? gateEnvelope.original : decision.item.original_input} whole=${gateEnvelope?.whole ?? null} formatMasked=${gateFormatMasked} />`
       : html`<${ApprovalInputPreview} key=${row.id} ...${preview} source=${input} />`)}
     ${input === null && html`<p>요청 인자 원문이 제공되지 않았습니다.</p>`}
+    ${tool && !tool.viewerCanAnswer && html`<p className="ct-notice">${KEEPER_ANSWER_LOCKED}</p>`}
     ${controls.canWrite(row) && html`<fieldset className="ct-submit" disabled=${!controls.fresh(row) || controls.sending !== null}>
       ${gate && html`<label>거절 사유
         <input type="text" placeholder="거절 시 필수" value=${reason}

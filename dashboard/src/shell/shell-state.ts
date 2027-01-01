@@ -1048,31 +1048,11 @@ export interface PendingApprovalItem {
   readonly viewerCanAnswer: boolean
 }
 
-/** A wait without a tool call id names no call an operator could answer, so it is not listed. */
 function pendingApprovalsOf(
   rows: readonly KeeperToolApprovalRow[],
   workspaceId: string,
 ): readonly PendingApprovalItem[] {
-  const items: PendingApprovalItem[] = []
-  for (const row of rows) {
-    if (!row.toolCallId) continue
-    items.push({
-      approvalId: row.approvalId,
-      keeper: row.keeper,
-      toolCallId: row.toolCallId,
-      tool: row.tool,
-      args: row.args,
-      question: row.question,
-      because: row.because,
-      askedAt: row.askedAt,
-      timeoutSec: row.timeoutSec,
-      workspaceId,
-      revision: row.revision,
-      pushedToOperator: row.pushedToOperator,
-      viewerCanAnswer: row.viewerCanAnswer,
-    })
-  }
-  return items
+  return rows.map(row => ({ ...row, workspaceId }))
 }
 
 export interface PendingAskItem extends Omit<OpenKeeperAsk, 'promptSummary'> {

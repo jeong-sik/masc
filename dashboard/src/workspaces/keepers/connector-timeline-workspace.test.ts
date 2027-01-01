@@ -652,7 +652,7 @@ describe('Keeper workspace connector timeline', () => {
     network({ extra: url => {
       if (url.searchParams.get('operationName') === 'KeeperToolApprovalsQuery') return Response.json({ data: {
         keeperToolApprovals: [{ id: 'tool:1', approvalId: first.approval_id, keeperName: first.keeper, tool: first.tool,
-          toolCallId: 't1', args: '{}', question: 'Proceed?', because: '', askedAt: first.asked_at, timeoutSec: 120 }] } })
+          toolCallId: 't1', viewerCanAnswer: true, args: '{}', question: 'Proceed?', because: '', askedAt: first.asked_at, timeoutSec: 120 }] } })
       if (url.pathname === '/api/v1/external-activity/decisions') {
         const before = url.searchParams.get('before')
         cursors.push(before)
@@ -686,7 +686,7 @@ describe('Keeper workspace connector timeline', () => {
     const first = { id: 'f'.repeat(64), keeper: 'studio', tool: 'deploy', approval_id: 'newer', asked_at: 600,
       ts: 700, outcome: 'approve' }
     const expired = { ...first, id: 'a'.repeat(64), approval_id: 'expired', asked_at: 300, ts: 310, outcome: 'timed_out' }
-    const wait = { approvalId: expired.approval_id, keeperName: 'studio', tool: expired.tool, toolCallId: 't1',
+    const wait = { approvalId: expired.approval_id, keeperName: 'studio', tool: expired.tool, toolCallId: 't1', viewerCanAnswer: true,
       args: '{}', question: 'Proceed?', because: '', askedAt: expired.asked_at, timeoutSec: 10 }
     let fail = false
     let posts = 0
@@ -1828,14 +1828,14 @@ describe('Keeper workspace connector timeline', () => {
     expect(view.getByRole('article', { name: /slack_post_message/ })).toBeTruthy()
   })
 
-  it('keeps related approvals in the connected service column and writes only the canonical request', async () => {
+  it.each([' read-1 ', '\u00a0'])('keeps approvals in the service column and writes the exact call %j', async toolCallId => {
     const sent: unknown[] = []
     const pending = { id: 'tool:1', approvalId: 'review-1', keeperName: 'studio', tool: 'github_get_pr_info',
-      toolCallId: 'read-1', args: '{}', question: '조회 허용', because: '', askedAt: 700, timeoutSec: 60 }
+      toolCallId, viewerCanAnswer: true, args: '{}', question: '조회 허용', because: '', askedAt: 700, timeoutSec: 60 }
     network({ extra: (url, init) => {
       if (url.searchParams.get('operationName') === 'KeeperToolApprovalsQuery') return Response.json({ data: {
         keeperToolApprovals: sent.length ? [] : [pending, { ...pending, id: 'tool:2', keeperName: 'unattached',
-          approvalId: 'review-2', question: '연결 없음' }],
+          approvalId: 'review-2', toolCallId: 'read-1', question: '연결 없음' }],
       } })
       if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') return asksResponse({
         ...ask, keeperName: 'studio', questions: [{ ...question, header: pending.tool }] })
@@ -1860,7 +1860,7 @@ describe('Keeper workspace connector timeline', () => {
     fireEvent.click(view.getByRole('button', { name: '결정' }))
     await waitFor(() => expect(view.getAllByRole('article')).toHaveLength(1))
     fireEvent.click(view.getByRole('button', { name: '이번만 승인' }))
-    await waitFor(() => expect(sent).toEqual([{ name: 'studio', approval_id: 'review-1', tool_call_id: 'read-1', decision: 'approve' }]))
+    await waitFor(() => expect(sent).toEqual([{ name: 'studio', approval_id: 'review-1', tool_call_id: toolCallId, decision: 'approve' }]))
   })
 
   it('distinguishes a late tool decision and a Gate rejection with its audit receipt', async () => {
@@ -1875,7 +1875,7 @@ describe('Keeper workspace connector timeline', () => {
     network({ extra: (url, init) => {
       if (url.searchParams.get('operationName') === 'KeeperToolApprovalsQuery') return Response.json({ data: {
         keeperToolApprovals: bodies.length ? [] : [{ id: 'tool:1', approvalId: 'a1', keeperName: 'art', tool: 'write',
-          toolCallId: 't1', args: '{"password":"do-not-print"}', question: 'Proceed?', because: 'Confirm', askedAt: 700, timeoutSec: 60 }],
+          toolCallId: 't1', viewerCanAnswer: true, args: '{"password":"do-not-print"}', question: 'Proceed?', because: 'Confirm', askedAt: 700, timeoutSec: 60 }],
       } })
       if (url.pathname === '/api/v1/external-activity/gate') return Response.json(bodies.length < 2 ? gateSnapshot([gate])
         : gateSnapshot([], [{ ...gate, event: 'resolved', decision: 'reject:취소', decision_kind: 'reject',

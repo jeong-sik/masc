@@ -3,6 +3,7 @@
 import { signal } from '@preact/signals-react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { toolReceipt } from '../../../test-support/keeper-decision'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../../core/auth'
 import { askTarget } from '../../../api/keeper-ask-target'
 import { h } from '../../../lib/html'
@@ -92,7 +93,7 @@ describe('answers in a look', () => {
       posted.push(String(input))
       return String(input).endsWith('/ask-answer')
         ? new Promise<Response>((resolve) => { reply = resolve })
-        : json({ settled: true })
+        : json(toolReceipt(JSON.parse(String(init?.body))))
     }))
   })
   afterEach(() => {

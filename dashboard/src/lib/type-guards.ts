@@ -19,3 +19,10 @@ export function isStringArray(value: unknown): value is ReadonlyArray<string> {
 export function isNonBlank(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== ''
 }
+
+/** Keeper journals and approval registries compare IDs byte for byte.
+ *  Match Server_json_object_body.nonblank_field (OCaml String.trim).
+ *  Other characters, including U+00A0, belong to the ID. */
+export function isKeeperRequestId(value: unknown): value is string {
+  return typeof value === 'string' && /[^ \t\n\f\r]/.test(value)
+}

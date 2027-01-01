@@ -88,6 +88,32 @@ describe('readKeeperToolApprovals', () => {
     expect(res.ok).toBe(false)
   })
 
+  it('rejects damaged rows before exposing an actionable subset or an unbounded wait', async () => {
+    const row = keeperToolApprovalsData([{}]).keeperToolApprovals[0]!
+    const other = { ...row, id: 'other', approvalId: 'other', toolCallId: 'other' }
+    const read = async (...waits: unknown[]) => {
+      resetRelayEnvironmentForTest()
+      const { fetchImpl } = graphqlAnswer({ data: { keeperToolApprovals: waits } })
+      return readKeeperToolApprovals({ fetchImpl, noStore: true })
+    }
+    const durable = await read({ ...row, timeoutSec: null }, other)
+    expect(durable).toMatchObject({ ok: true, value: [{ timeoutSec: null }, { toolCallId: 'other' }] })
+    const exact = await read(row, { ...other, toolCallId: ' tc-1 ' },
+      { ...other, id: 'nbsp', approvalId: 'third', toolCallId: '\u00a0' })
+    expect(exact).toMatchObject({ ok: true, value: [
+      { toolCallId: 'tc-1' }, { toolCallId: ' tc-1 ' }, { toolCallId: '\u00a0' },
+    ] })
+    for (const patch of [
+      { approvalId: '' }, { toolCallId: ' ' }, { toolCallId: ' \t\n\f\r' }, { keeperName: 'other ' }, { tool: null },
+      { args: {} }, { question: 12 }, { because: null }, { askedAt: 'now' },
+      { timeoutSec: -1 }, { timeoutSec: undefined }, { viewerCanAnswer: 'false' },
+      { toolCallId: row.toolCallId }, { approvalId: row.approvalId },
+    ]) {
+      expect((await read(row, { ...other, ...patch })).ok, JSON.stringify(patch)).toBe(false)
+    }
+    expect((await read(row, null)).ok).toBe(false)
+  })
+
   it('returns the server error instead of an empty list when the read is refused', async () => {
     const { fetchImpl } = graphqlAnswer({
       data: null,

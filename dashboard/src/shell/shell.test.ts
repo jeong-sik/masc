@@ -2443,6 +2443,32 @@ describe('Proposal A+ Shell components', () => {
     expect(container.querySelector('#ap-cmdk-opt-1')?.getAttribute('aria-selected')).toBe('true')
   })
 
+  it('does not carry a press to a different call with the same approval id and time', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    const approval = {
+      approvalId: 'same', keeper: 'one', toolCallId: 'call', tool: 'write', args: '{}', question: 'Allow?',
+      because: '', askedAt: 20, timeoutSec: 30, workspaceId: 'default', pushedToOperator: null,
+      viewerCanAnswer: true, revision: 'same:20',
+    }
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) =>
+      String(input).endsWith('/keepers/tool-approval')
+        ? hitlJson(toolReceipt(JSON.parse(String(init?.body))))
+        : hitlJson({}))
+    const clock = stillClock()
+    pendingApprovals.value = [approval]
+    await act(async () => { render(h(FastApprovalStrip, {}), { container }) })
+    clock.pass(1_000)
+    await act(async () => { pendingApprovals.value = [{ ...approval, keeper: 'two' }] })
+    const click = async () => act(async () => { fireEvent.click(container.querySelector('.btn-primary')!) })
+    const posts = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/keepers/tool-approval'))
+    await click()
+    expect(posts()).toHaveLength(0)
+    clock.pass(1_000)
+    await click()
+    expect(posts()).toHaveLength(1)
+    expect(JSON.parse(String(posts()[0]?.[1]?.body))).toMatchObject({ name: 'two', approval_id: 'same' })
+  })
+
   it('FastApprovalStrip locks on CAS revision drift for the same approvalId and surfaces an error toast on failed approval', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     const fetchEmpty: typeof fetch = async (input) => hitlJson(EMPTY_HITL[new URL(String(input), location.href).pathname] ?? {})

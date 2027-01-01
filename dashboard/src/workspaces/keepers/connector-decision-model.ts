@@ -2,7 +2,7 @@ import type { GateTimeline, GateTimelinePending } from '../../api/dashboard-gate
 import type { KeeperToolApprovalRow } from '../../api/keeper-tool-approvals'
 import type { KeeperApprovalQueueItem, KeeperResolvedApprovalItem } from '../../types/gate'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
-import { isNonBlank, isRecord } from '../../lib/type-guards'
+import { isKeeperRequestId, isNonBlank, isRecord } from '../../lib/type-guards'
 import type { InputRequest } from './connector-input'
 import type { TimelineAsk } from './connector-questions'
 import { calendarDay, normalizeActivity } from './connector-timeline-model'
@@ -100,7 +100,7 @@ export function askRow(ask: TimelineAsk): TimelineDecision | null {
 }
 
 export function approvalRow(item: KeeperToolApprovalRow): TimelineDecision | null {
-  if (!isNonBlank(item.keeper) || !isNonBlank(item.approvalId) || !isNonBlank(item.toolCallId)
+  if (!isNonBlank(item.keeper) || !isKeeperRequestId(item.approvalId) || !isKeeperRequestId(item.toolCallId)
     || !isNonBlank(item.tool) || !Number.isFinite(item.askedAt) || typeof item.args !== 'string'
     || typeof item.question !== 'string') return null
   return row('approvals', { kind: 'approval', item }, item.keeper, item.approvalId, item.askedAt,
@@ -118,7 +118,7 @@ export function settlementPage(raw: unknown, readers: ReadonlySet<string>, befor
   const rows = visible.map((entry): TimelineDecision | null => {
     if (!isRecord(entry) || !isNonBlank(entry.id) || !/^[a-f0-9]{64}$/.test(entry.id)
       || entry.id === before || seen.has(entry.id) || !isNonBlank(entry.keeper)
-      || !isNonBlank(entry.approval_id) || !isNonBlank(entry.tool) || !isNonBlank(entry.outcome)
+      || !isKeeperRequestId(entry.approval_id) || !isNonBlank(entry.tool) || !isNonBlank(entry.outcome)
       || !isSettlement(entry.outcome)
       || ![entry.asked_at, entry.ts].every(ts => typeof ts === 'number' && ts > 0 && Number.isFinite(new Date(ts * 1000).getTime()))) return null
     seen.add(entry.id)
@@ -175,7 +175,7 @@ function identityOperations(raw: unknown) {
     isNonBlank(s) && !/[^A-Za-z0-9_.-]/u.test(s) && !isSecretJsonValue(s)
   const indexed = new Map<string, IdentityOperation | undefined>()
   if (Array.isArray(raw)) for (const record of raw) {
-    if (!isRecord(record) || !isNonBlank(record.keeper) || !isNonBlank(record.approval_id)) continue
+    if (!isRecord(record) || !isNonBlank(record.keeper) || !isKeeperRequestId(record.approval_id)) continue
     const key = JSON.stringify([record.keeper, record.approval_id])
     indexed.set(key, indexed.has(key) || !label(record.provider_id) || !label(record.remote_name)
       ? undefined : { provider: record.provider_id, name: record.remote_name })

@@ -3,7 +3,7 @@ import { call, type Code, number } from '../code.ts'
 import { type Field, type FieldKind, leadOf, type Node, type Run, type Taken, type Type, type Words } from '../screen.ts'
 import type { Miss } from '../styles.ts'
 import { type Given, type Links, made, nameFor, quoted, sp, worn } from './code.ts'
-import { changeOf, isHeard, isTick, type Kept, sayingBy, type Says } from './component.ts'
+import { changeOf, isTick, type Kept, sayingBy, type Says } from './component.ts'
 import type { Remembered } from './remembered.ts'
 import type { Ink, Theme } from './theme.ts'
 
@@ -30,14 +30,14 @@ export function wording({ ink, face, once, chosen, takes, remember }: Names, mis
   /** Some of the words among others: what they have that those have not. */
   const appended = (run: Run, main: Run): string => {
     // How far something is raised is told by its own size.
-    const { text, made, type, ground, raised, to } = run, around = { face: raised ? '' : faceOf(main), size: raised ? '' : sp(main.type.size), ...letters(main.type) }, more = [...apart({ face: faceOf(run), size: sp(type.size), ...letters(type) }, around), ...(ground === undefined ? [] : [`ground = ${ink(ground)}`]), ...(raised ? [`raised = ${sp(raised)}`] : []), ...(to === undefined ? [] : ['onClick = {}'])]
+    const { text, made, type, ground, raised } = run, around = { face: raised ? '' : faceOf(main), size: raised ? '' : sp(main.type.size), ...letters(main.type) }, more = [...apart({ face: faceOf(run), size: sp(type.size), ...letters(type) }, around), ...(ground === undefined ? [] : [`ground = ${ink(ground)}`]), ...(raised ? [`raised = ${sp(raised)}`] : [])]
     return `append(${[says(text, made), ...more].join(', ')})`
   }
   const words = (node: Words): Draw => {
     const { runs, align, straight, balanced, mostRows, byWord, rows, width } = node, main = runs.reduce((a, b) => (b.text.length > a.text.length ? b : a)), [first] = runs, isMade = runs.some(run => run.made !== undefined), all = runs.map(run => run.text).join('')
-    if (runs.some(run => run.ground !== undefined)) missAt(node)('a colour behind a few words', 'It is as high as the whole line.', 'approximated')
+    if (runs.some(run => run.to !== undefined)) missAt(node)('a link among other words', 'It looks like one, and leads nowhere yet.')
     if (runs.some(run => run.type.lined?.ink)) missAt(node)('a line in a colour of its own', 'It has the colour of its words.', 'approximated')
-    const isPlain = runs.length === 1 && !first!.raised && first!.ground === undefined && first!.to === undefined, text: Given = isPlain ? says(all, first!.made) : { head: 'buildAnnotatedString', held: runs.map(run => appended(run, main)) }
+    const isPlain = runs.length === 1 && !first!.raised && first!.ground === undefined, text: Given = isPlain ? says(all, first!.made) : { head: 'buildAnnotatedString', held: runs.map(run => appended(run, main)) }
     const isShort = straight && rows === 1 && width.is === 'hug'
     return (links, on) => made('Words', [
       text, faceOf(main), sp(main.type.size), `line = ${sp(leadOf(runs))}`, ...apart(letters(main.type), PLAIN), !isShort && ALIGNED[align] && `align = ${ALIGNED[align]}`, mostRows !== undefined && `rows = ${mostRows}`, straight && mostRows === undefined && 'straight = true',
@@ -46,12 +46,12 @@ export function wording({ ink, face, once, chosen, takes, remember }: Names, mis
   }
 
   const keptBy: Writer['keptBy'] = (keeps, of, { called = '', text, on, among, ends }) => {
-    if (keeps !== undefined) return { before: [], now: keeps, ...(isHeard(of) ? { change: changeOf(keeps, takes) } : {}) }
+    if (keeps !== undefined) return { before: [], now: keeps, ...(isTick(of) ? { change: changeOf(keeps, takes) } : {}) }
     const all = among === undefined ? undefined : chosen.get(among)
     if (all !== undefined) return { before: [], now: `${all} == ${quoted(text)}`, change: `{ ${all} = ${quoted(text)} }` }
-    const now = once(nameFor(called) ?? (isTick(of) ? 'isOn' : of === 'choice' ? 'chosen' : 'field'))
-    if (isHeard(of)) return { before: remember([`var ${now} by rememberSaveable { mutableStateOf(${isTick(of) ? on : quoted(text)}) }`]), now, change: `{ ${now} = it }` }
-    // All that somebody does goes into the saved state of the app, which Android makes its screen of again when the phone is turned. A password does not.
+    const now = once(nameFor(called) ?? (isTick(of) ? 'isOn' : 'field'))
+    if (isTick(of)) return { before: remember([`var ${now} by remember { mutableStateOf(${on}) }`]), now, change: `{ ${now} = it }` }
+    // What stands in a field goes into the saved state of the app, and a password does not.
     return { before: remember([`val ${now} = ${of === 'range' ? call('rememberSliderState', [`${number(Number(text) || 0)}f`, ends && `trackRange = ${ends.map(end => `${number(end)}f`).join('..')}`]) : of === 'password' ? `remember { TextFieldState(${text ? quoted(text) : ''}) }` : `rememberTextFieldState(${text ? quoted(text) : ''})`}`]), now }
   }
   const field = (node: Field, box: Links = []): Draw => {
@@ -62,7 +62,7 @@ export function wording({ ink, face, once, chosen, takes, remember }: Names, mis
       other('a slider', 'It is the one of Material.')
       return (links, on) => [...before, ...made('Slider', [now, `{ ${now}.value = it }`, off, accent && `colors = ${call('SliderDefaults.colors', [`thumbColor = ${ink(accent)}`, `activeTrackColor = ${ink(accent)}`])}`, worn(label === undefined ? links : [...links, `.semantics { contentDescription = ${label} }`], on)])]
     }
-    if (kind === 'other') other('a field with a picker', 'It is a field to write in. A picker of the toolkit can take its place.')
+    if (kind === 'choice' || kind === 'other') other('a field with a list or a picker', 'It is a field to write in. A menu or a date picker can take its place.')
     return (links, on) => [...before, ...made('Field', [now, face(type), sp(type.size), `line = ${sp(type.lead)}`, ...apart(letters(type), PLAIN), hint !== '' && `hint = ${says(hint, hinted)}`, hint !== '' && `hintInk = ${ink(hintInk)}`, kind === 'long text' && 'many = true', kind === 'password' && 'secret = true', off, name, worn(links, on), worn(box, 'Modifier', 'box')])]
   }
   return { says, words, field, keptBy }

@@ -10,7 +10,6 @@ import { wordsOf } from './gifts.ts'
 import { isOff } from './means.ts'
 import { type Described, HOLE, isMade, joined, keyOf, type Placed, readAt, type Reads, seenAt, type Signing, SLOT, WHY, wovenIn } from './places.ts'
 import { type Component, FILLS, type Gift, HUGS, type Made, type Node, nodesIn, nodesOf, type Run, type Screen, type Taken, turned, type Use, withEach } from './screen.ts'
-import { isChoice } from './seen.ts'
 import { boxesIn } from './widths.ts'
 
 type Side = 'width' | 'height'
@@ -106,11 +105,9 @@ function takenBy(places: readonly Placed[], { holes }: Described): readonly Take
 const rowsIn = ({ body }: Placed): number => nodesIn(body).reduce((sum, node) => sum + (node.is === 'words' ? node.rows : 0), 0)
 /** The body with every letter that a place gives, since these tell which fonts it needs. */
 function lettered(from: Placed, places: readonly Placed[]): Node {
-  const letters = new Map<Run | Node, Set<string>>(), all = places.map(({ body }) => nodesIn(body))
+  const letters = new Map<Run, Set<string>>(), all = places.map(({ body }) => nodesIn(body))
   nodesIn(from.body).forEach((node, i) => { if (node.is === 'words') node.runs.forEach((run, j) => { if (run.made) letters.set(run, new Set(all.flatMap(nodes => { const its = nodes[i]; return its?.is === 'words' ? [...its.runs[j]?.text ?? ''] : [] }))) }) })
-  nodesIn(from.body).forEach((node, i) => { if (isChoice(node)) letters.set(node, new Set(all.flatMap(nodes => { const its = nodes[i]; return its && isChoice(its) ? [...its.value, ...(its.offers ?? []).flatMap(({ text }) => [...text])] : [] }))) })
-  const said = (one: Run | Node): { readonly letters?: string } => { const its = letters.get(one); return its ? { letters: [...its].join('') } : {} }
-  const turn = (node: Node): Node => { const held = withEach(node, turn); return held.is === 'words' ? { ...held, runs: held.runs.map(run => ({ ...run, ...said(run) })) } : held.is === 'field' ? { ...held, ...said(node) } : held }
+  const turn = (node: Node): Node => { const held = withEach(node, turn); return held.is === 'words' ? { ...held, runs: held.runs.map(run => { const its = letters.get(run); return its ? { ...run, letters: [...its].join('') } : run }) } : held }
   return turn(from.body)
 }
 /** A component, and the place that shows how it looks. */

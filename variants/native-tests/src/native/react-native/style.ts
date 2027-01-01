@@ -3,7 +3,8 @@
 // by itself, and has no grid.
 import type { Hex } from '../../colour.ts'
 import { number } from '../code.ts'
-import type { Across, Along, Edge, Look, Node, Paint, Part, Sides, Size, Words } from '../screen.ts'
+import { cleared } from '../grounds.ts'
+import type { Across, Along, Edge, Look, Node, Paint, Part, Sides, Size, Stop, Words } from '../screen.ts'
 import { Live, type Style, type Value } from './code.ts'
 
 export type Ink = (colour: Hex) => Value
@@ -58,10 +59,11 @@ export function padded({ pad, look: { edges } }: Pick<Node, 'pad' | 'look'>): St
 const percent = (n: number) => `${Math.round(n * 1000) / 10}%`
 /** Whether it has the same line all around. */
 export const isEven = (edges: Look['edges']): boolean => { const all = Object.values(edges), first = all[0]; return all.length === 4 && all.every(({ width, colour, dashed }) => width === first!.width && colour === first!.colour && dashed === first!.dashed) }
+const rampOf = (stops: readonly Stop[]): string => cleared(stops).map(({ colour, at }) => `${colour} ${percent(at)}`).join(', ')
 /** None for what is a view of its own there: a picture, and a gradient that comes again. */
 export const gradientOf = (paint: Paint): string | undefined =>
-  (paint.is === 'linear' && paint.every === undefined ? `linear-gradient(${Math.round(paint.angle * 100) / 100}deg, ${paint.stops.map(s => `${s.colour} ${percent(s.at)}`).join(', ')})`
-    : paint.is === 'radial' ? `radial-gradient(${paint.circle ? 'circle' : 'ellipse'} farthest-corner at ${percent(paint.x)} ${percent(paint.y)}, ${paint.stops.map(s => `${s.colour} ${percent(s.at)}`).join(', ')})` : undefined)
+  (paint.is === 'linear' && paint.every === undefined ? `linear-gradient(${Math.round(paint.angle * 100) / 100}deg, ${rampOf(paint.stops)})`
+    : paint.is === 'radial' ? `radial-gradient(${paint.circle ? 'circle' : 'ellipse'} farthest-corner at ${percent(paint.x)} ${percent(paint.y)}, ${rampOf(paint.stops)})` : undefined)
 
 export function wornBy({ ground, edges, corners, shades, opacity, cuts, turn }: Look, ink: Ink): Style {
   const [a, b, c, d] = corners, sides = Object.entries(edges) as readonly (readonly [string, Edge])[], first = sides[0]?.[1], colour = ground.findLast(one => one.is === 'colour'), images = ground.flatMap(one => gradientOf(one) ?? [])

@@ -8,7 +8,6 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { build } from 'esbuild'
-import ts from 'typescript'
 import { nativeOf } from '../src/carry/native.ts'
 import type { Kit, Start } from '../src/carry/starts.ts'
 import { compose } from '../src/compose.ts'
@@ -24,8 +23,8 @@ import { drawnFrom } from '../src/native/drawn.ts'
 import { gradientOf, groundOf } from '../src/native/grounds.ts'
 import { ownFont } from '../src/native/own-font.ts'
 import { ungridded } from '../src/native/plain.ts'
-import { isStack, type Node, nodesIn, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
-import { isChoice, isCovered, isOpening, liftOf } from '../src/native/seen.ts'
+import { isStack, type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
+import { isCovered, isOpening, liftOf } from '../src/native/seen.ts'
 import { spaceOf } from '../src/native/spaces.ts'
 import { screenOf } from '../src/native/tree.ts'
 import { OTHER_WIDTHS } from '../src/native/widths.ts'
@@ -132,8 +131,6 @@ const PAGE = `<style>
   <div class="half"><p>가운데</p><p>그 아래</p></div>
   <div class="send"><input class="write"><button>보내기</button></div>
   <div class="send"><input class="write"><i></i></div>
-  <div class="send"><select class="write"><option>느린 화덕에서 구운 호밀빵</option></select><button>고르기</button></div>
-  <label class="row"><b>포장</b><select><option>종이봉투</option><option selected>상자</option></select></label>
   <textarea class="write" rows="3"></textarea>
   <div class="halves"><p>식빵</p><p>바게트</p></div>
   <div class="reel"><p>오늘</p><p>내일</p></div>
@@ -385,29 +382,6 @@ test('a control keeps its name and its state, and words that nobody sees are sai
   assert.deepEqual(nodes.flatMap(({ means }) => (means.button || means.whole ? [means.label] : [])), ['장바구니에서 빼기', '빵 메뉴'])
   // The steps of the slider, a title that no other says, a film, and a bar that goes to and fro.
   assert.deepEqual(lost.map(({ what }) => what.split(':')[0]).toSorted(), ['range', 'h2', 'video', 'progress'].map(tag => marks.get(tag)!).toSorted())
-})
-
-test('a list has what somebody can choose of it, and the room and the arrow that a browser gives it, and what lets a touch through says so', { ...drawing, timeout: 60_000 }, async t => {
-  const eyes = await startBrowser(browser!), frame = frameOf('390'), tags = new Map<string, string>(), wide = new Map<string, number>()
-  t.after(() => eyes.close())
-  const read = await openHand(eyes, noFonts).layout(jobOf(`<style>* { box-sizing: border-box; margin: 0 } body { font: 16px/24px sans-serif } select { font: inherit; color: #2b1a1080 } main, .pick { position: relative } .own { appearance: none; padding: 4px 30px 4px 12px; border: 1px solid #b06c34 }
-      svg, s { position: absolute; inset: 0; pointer-events: none } main::after { content: ''; position: absolute; inset: 0; border: 2px solid #b06c34; pointer-events: none } s b { pointer-events: auto } .beside { position: absolute; left: 0; right: 0; pointer-events: none }</style>
-    <main><label>빵 <select><option>호밀빵</option><option selected label="긴 빵">바게트</option><option disabled>식빵</option><option hidden>과자</option></select></label>
-      <div class="pick"><select class="own" aria-label="때"><option>느린화덕빵</option><optgroup label="밤" disabled><option>밤</option></optgroup></select><svg width="12" height="12"><path d="M2 4l4 4 4-4"/></svg></div>
-      <select multiple aria-label="모두"><option>버터</option></select><input aria-label="이름"><p><u>호밀빵</u><ins>느린화덕빵</ins></p><s>가루</s><s><b>여기</b></s><div class="beside"><p>가루 조금</p></div></main>`), frame)
-  const walk = (box: LayoutBox): void => { tags.set(box.mark!, box.tag); if (box.at) wide.set(box.tag, box.at.w); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
-  walk(read)
-  const { screen, lost } = screenOf(read, { frame, pictureAt: () => undefined }), nodes = nodesOf(screen), fields = nodes.flatMap(node => (node.is === 'field' ? [node] : [])), lists = fields.filter(isChoice)
-  assert.deepEqual(fields.map(({ kind, means, value, offers }) => [kind, means.label, value, offers?.map(one => one.text)]), [['choice', '빵', '긴 빵', ['호밀빵', '긴 빵']], ['choice', '때', '느린화덕빵', ['느린화덕빵']], ['other', '모두', '', undefined], ['text', '이름', '', undefined]])
-  // What a group of them is called, and what one that lies open offers, are told of.
-  assert.deepEqual(lost.map(({ what }) => what.replace(/^.*?: /, '')).filter(what => /\blist\b/.test(what)).toSorted(), ['a list that lies open', 'the names of groups in a list'])
-  // The longest of its words fit in just what it keeps free, which a browser rounds up. A line of them does in every control, also where only its font says how high that is.
-  const spare = lists.map(({ at, pad }, i) => at!.w - pad.left - pad.right - wide.get(i ? 'ins' : 'u')!), over = fields.filter(({ kind }) => kind !== 'other').map(({ at, pad, type }) => at!.h - pad.top - pad.bottom - type.lead)
-  assert.ok(spare.every(px => px > -0.02 && px <= 1) && over.every(px => Math.abs(px) < 0.1), JSON.stringify({ spare, over }))
-  // A browser draws the arrow of the first one alone, in the colour of its words.
-  assert.deepEqual(lists.map(({ over }) => over.flatMap(({ node }) => nodesIn(node)).flatMap(node => (node.is === 'drawing' ? [/stroke="[^"]+" stroke-opacity="[^"]+"/.exec(node.svg)?.[0]] : []))), [['stroke="#2b1a10" stroke-opacity="0.502"'], []])
-  // Somebody can touch what stands in one of them. The last one is nothing but room around its words, which say it in its place.
-  assert.deepEqual(nodes.filter(node => node.through).map(({ mark, look, through }) => `${mark === undefined ? (look.edges.top ? 'a line around it' : 'an arrow') : tags.get(mark)}: ${through}`).toSorted(), ['a line around it: all', 'an arrow: all', 'p: all', 's: all', 's: itself', 'svg: all'])
 })
 
 test('what goes with the width of the screen, where no row or column says so, is told', { ...drawing, timeout: 60_000 }, async t => {
@@ -698,7 +672,7 @@ test('the code for apps comes with every file that it asks for, and none of it r
   t.after(() => rm(folder, { recursive: true, force: true }))
   await hello()
   const sheet = `<style>.paper { padding: 20px; background: url(asset:grain.png) } button { border: 0 } .pick { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Cpath d='M1 1h7'/%3E%3C/svg%3E") }</style>
-<main class="paper"><h1>"느린" \\(빵) \${x} {y}</h1><img src="asset:loaf.svg" alt="빵 하나"><img src="asset:oven.png" alt="화덕"><svg width="24" height="24" viewBox="0 0 9 9" id="종"><path d="M1 1h7"/></svg><button class="pick">예약하기</button>${['Public', 'Internal', 'Name', 'Set name', '면적(m²)'].map(label => `<label><input type="checkbox">${label}</label>`).join('')}<label><input type="radio" name="bag">봉투</label><label>받는 날<input type="date"></label><select aria-label="크기"><option>작게</option><option>크게</option></select><p>자세한 것은 <a href="#more">여기</a>에 있어요</p><section class="slow-bread-screen">${'<p>빵</p>'.repeat(45)}</section><loaf-row name="식빵">4,500원</loaf-row><loaf-row name="바게트">3,800원</loaf-row></main>
+<main class="paper"><h1>"느린" \\(빵) \${x} {y}</h1><img src="asset:loaf.svg" alt="빵 하나"><img src="asset:oven.png" alt="화덕"><svg width="24" height="24" viewBox="0 0 9 9" id="종"><path d="M1 1h7"/></svg><button class="pick">예약하기</button>${['Public', 'Internal', 'Name', 'Set name', '면적(m²)'].map(label => `<label><input type="checkbox">${label}</label>`).join('')}<label><input type="radio" name="bag">봉투</label><label>받는 날<input type="date"></label><p>자세한 것은 <a href="#more">여기</a>에 있어요</p><section class="slow-bread-screen">${'<p>빵</p>'.repeat(45)}</section><loaf-row name="식빵">4,500원</loaf-row><loaf-row name="바게트">3,800원</loaf-row></main>
 <nav class="till" style="position: fixed; right: 0; bottom: 0; left: 0"><input aria-label="Note"><label><input type="radio" name="bag">상자</label>${'<p>빵</p>'.repeat(12)}</nav>`, row = '<!-- 빵 한 줄이에요 */ stop() /* -->\n<a href="#" style="display: flex"><b>{name}</b><slot></slot></a>'
   const picture = async (name: string, type: string, data: string | Buffer) => ({ name, type, bytes: await kept.put(data) })
   const draft = { lang: 'ko', order: [], sheet: await kept.put(sheet), parts: [{ name: 'loaf-row', text: await kept.put(row) }], pictures: [await picture('loaf.svg', 'image/svg+xml', LOAF), await picture('grain.png', 'image/png', DOTS[0]), await picture('oven.png', 'image/png', DOTS[1]), await picture('unused.png', 'image/png', DOTS[2])] }
@@ -724,13 +698,8 @@ test('the code for apps comes with every file that it asks for, and none of it r
   const pubspec = await read('pubspec.yaml'), given = new Map([...pubspec.matchAll(/- family: (\S+)\s+fonts:\s+- asset: (\S+)/g)].map(([, family, file]) => [family!, file!] as const)), pictured = all(pubspec, /^ +- (pictures\/\S+)$/gm)
   assert.deepEqual([[...given.keys()].toSorted(), pictured.toSorted(), missedBy('flutter', [...given.values(), ...pictured])], [[...new Set(files.has('lib/src/theme.dart') ? all(await read('lib/src/theme.dart'), /'([\w-]+)'/g) : [])].toSorted(), all(await read('lib/src/pictures.dart'), /AssetImage\(\s*'([^']+)'/g).toSorted(), []])
   const app = startOf('react-native').writes.at(-1)!.code
-  assert.deepEqual(begin.map(({ kit, opens, takes }) => [kit, takes.includes(opens), takes.filter(file => !files.has(file))]), ['web', 'react', 'swiftui', 'compose', 'react-native', 'flutter', 'other'].map(kit => [kit, true, []]))
+  assert.deepEqual(begin.map(({ kit, opens, takes }) => [kit, takes.includes(opens), takes.filter(file => !files.has(file))]), ['web', 'react', 'swiftui', 'compose', 'react-native', 'flutter'].map(kit => [kit, true, []]))
   assert.deepEqual(missedIn(await read('DESIGN.md'), begin, [...files]), [])
-  // Whoever reads screen.json by what screen.d.ts says finds all of that there, and nothing that it does not tell of.
-  const reader = join(folder, 'reader.ts')
-  await writeFile(reader, `import type { Screen } from './slow-bread/screen'\nexport const it: Screen = ${await read('screen.json')}`)
-  const wrong = ts.getPreEmitDiagnostics(ts.createProgram([reader], { strict: true, exactOptionalPropertyTypes: true, noEmit: true, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, types: [] }))
-  assert.deepEqual(wrong.map(one => ts.flattenDiagnosticMessageText(one.messageText, '\n')), [])
   // TypeScript reads whatever lies in a site or an app. Whoever takes one kind of code alone has files that find each other, and that ask for no package of another kind.
   const besides = async (kit: Kit) => {
     const own = startOf(kit).takes, at = join(folder, kit)
@@ -754,7 +723,7 @@ test('the code for apps comes with every file that it asks for, and none of it r
   assert.match(native, /const \[publicView, setPublicView\] = useState\(false\)/)
   assert.match(native, /^function SlowBreadScreen2\(\) \{$/m)
   const inNative = 'react-native/SlowBreadScreen.tsx'
-  const untold = ([[inNative, 'a field with a picker'], ['screen.json', 'one of several to choose from']] as const).filter(([file, what]) => !lost.some(one => one.in === file && one.what.endsWith(`: ${what}`)))
+  const untold = ([[inNative, 'a field with a picker'], [inNative, 'a link among other words'], ['screen.json', 'one of several to choose from']] as const).filter(([file, what]) => !lost.some(one => one.in === file && one.what.endsWith(`: ${what}`)))
   assert.deepEqual(untold, [])
   // What stays on the screen while the page moves is in a view of its own, which has all that it shows and keeps.
   for (const view of swift.split(/^(?=(?:public )?struct )/m).slice(1)) {

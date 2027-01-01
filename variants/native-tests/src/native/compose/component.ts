@@ -9,9 +9,7 @@ export const TOLD = 'told'
 export const tapOf = (action: string): string => (action === ACTION ? 'onClick' : `on${capped(action)}`)
 /** Of a tick there is whether it is on, and what hears of a change. What people write, and where they move a slider, is kept in a state that goes from hand to hand. */
 export const isTick = (of: FieldKind): boolean => of === 'check' || of === 'one of'
-/** So there is of a list what is chosen. */
-export const isHeard = (of: FieldKind): boolean => isTick(of) || of === 'choice'
-export const changeOf = (state: string, takes: readonly Taken[]): string => `onChange${takes.filter(one => one.is === 'state' && isHeard(one.of)).length > 1 ? capped(state) : ''}`
+export const changeOf = (state: string, takes: readonly Taken[]): string => `onChange${takes.filter(one => one.is === 'state' && isTick(one.of)).length > 1 ? capped(state) : ''}`
 
 /** A Double says so by its point. */
 const decimal = (n: number): string => (Number.isInteger(n) ? `${n}.0` : String(n))
@@ -23,7 +21,7 @@ function paramsOf(taken: Taken, takes: readonly Taken[], scopes: Scopes): readon
   switch (taken.is) {
     case 'words': return [{ name, type: 'String', ...(taken.otherwise === undefined ? {} : { otherwise: quoted(taken.otherwise) }) }]
     case 'number': return [{ name, type: taken.whole ? 'Int' : 'Double', ...(taken.otherwise === undefined ? {} : { otherwise: taken.whole ? String(taken.otherwise) : decimal(taken.otherwise) }) }]
-    case 'state': return isHeard(taken.of) ? (type => [{ name, type }, { name: changeOf(name, takes), type: `(${type}) -> Unit` }])(isTick(taken.of) ? 'Boolean' : 'String') : [{ name, type: taken.of === 'range' ? 'SliderState' : 'TextFieldState' }]
+    case 'state': return isTick(taken.of) ? [{ name, type: 'Boolean' }, { name: changeOf(name, takes), type: '(Boolean) -> Unit' }] : [{ name, type: taken.of === 'range' ? 'SliderState' : 'TextFieldState' }]
     case 'action': return [{ name: tapOf(name), type: '() -> Unit', otherwise: '{}' }]
     case 'nodes': { const scope = scopes.get(name); return [{ name, type: `@Composable ${scope === undefined ? '' : `${scope}.`}() -> Unit` }] }
   }

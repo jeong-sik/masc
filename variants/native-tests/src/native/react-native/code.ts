@@ -12,7 +12,7 @@ export type Style = Readonly<Record<string, Value>>
 export const WORDS: ReadonlySet<string> = new Set('arguments await break case catch class const continue debugger default delete do else enum eval export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof undefined var void while with yield require styles useSafeAreaInsets useState'.split(' '))
 export const nameFor = (called: string): string | undefined => { const name = camel(called); return name !== undefined && WORDS.has(name) ? `${name}View` : name }
 /** What a part cannot be called, because React Native has it, or a file that goes with every screen. */
-export const NAMES: ReadonlySet<string> = new Set('Array Children Choice Folds Image ImageStyle KeyboardAvoidingView Math Modal Number Object Platform Pressable ReactNode ScrollView StatusBar String StyleProp StyleSheet SvgXml Switch Text TextInput TextProps TextStyle Tick Tiles View ViewProps ViewStyle Words'.split(' '))
+export const NAMES: ReadonlySet<string> = new Set('Array Children Folds Image ImageStyle KeyboardAvoidingView Math Number Object Platform Pressable ReactNode ScrollView StatusBar String StyleProp StyleSheet SvgXml Switch Text TextInput TextProps TextStyle Tick Tiles View ViewProps ViewStyle Words'.split(' '))
 /** What the files of a design give each other. No value in a view has one of these names. */
 export const SHARED = ['colors', 'drawings', 'fonts', 'share'] as const
 

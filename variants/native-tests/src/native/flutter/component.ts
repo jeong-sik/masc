@@ -8,8 +8,7 @@ import { type Dart, listed, live, type Made, made, nameFor, px, quoted, returned
 /** The place that a component stands at, for a test. */
 export const TOLD = 'told'
 /** Whoever has one of these says what it shows, and hears what somebody makes of that. What people write is in a controller that goes from hand to hand. */
-export const isShown = (of: FieldKind): boolean => of === 'check' || of === 'one of' || of === 'range' || of === 'choice'
-const shownAs = (of: FieldKind): string => (of === 'range' ? 'double' : of === 'choice' ? 'String' : 'bool')
+export const isShown = (of: FieldKind): boolean => of === 'check' || of === 'one of' || of === 'range'
 
 /** What the files of a design give each other. A component that called something of its own so could not ask for that any more. */
 const SHARED: ReadonlySet<string> = new Set(['percent', 'plain', 'share'])
@@ -28,7 +27,7 @@ export function callingsOf(takes: readonly Taken[]): ReadonlyMap<string, Calling
       case 'action': return called(one.name === ACTION ? 'onPressed' : `on${capped(own ?? 'pressed')}`)
       case 'state': {
         if (!isShown(one.of)) return called(isOneText || own === undefined ? 'controller' : `${own}Controller`)
-        const its = own ?? (one.of === 'range' || one.of === 'choice' ? 'value' : 'isOn')
+        const its = own ?? (one.of === 'range' ? 'value' : 'isOn')
         return called(its, shown > 1 ? `on${capped(its)}Changed` : 'onChanged')
       }
     }
@@ -43,7 +42,7 @@ function paramsOf(taken: Taken, { its: name, change }: Calling): readonly Param[
     case 'number': return [{ name, type: taken.whole ? 'int' : 'double', ...(taken.otherwise === undefined ? {} : { otherwise: String(taken.otherwise) }) }]
     case 'nodes': return [{ name, type: 'List<Widget>', otherwise: 'const []' }]
     case 'action': return [{ name, type: 'VoidCallback?', isFree: true }]
-    case 'state': return isShown(taken.of) ? (type => [{ name, type }, { name: change!, type: `ValueChanged<${type}>` }])(shownAs(taken.of)) : [{ name, type: 'TextEditingController' }]
+    case 'state': return isShown(taken.of) ? (type => [{ name, type }, { name: change!, type: `ValueChanged<${type}>` }])(taken.of === 'range' ? 'double' : 'bool') : [{ name, type: 'TextEditingController' }]
   }
 }
 /** What has no name comes first, then what everybody has to give, then what can be left out, and last what stands in it. */
@@ -106,8 +105,8 @@ export const sayingBy = (own: Takes): Says => (text, pieces) => {
   return live(templated(pieces.map(piece => (typeof piece === 'string' ? piece : { is: numberOf(piece.takes)?.whole === false ? `plain(${nameIn(own, piece.takes)})` : nameIn(own, piece.takes) }))))
 }
 
-/** Where something is that somebody writes or chooses, and what hears of a change. `Says` knows it by that name. */
-export interface Now { readonly now: Dart; readonly change?: Dart; readonly name: string }
+/** Where something is that somebody writes or chooses, and what hears of a change. */
+export interface Now { readonly now: Dart; readonly change?: Dart }
 /** What is around one place of a component. */
 export interface Calls {
   readonly use: Use

@@ -67,9 +67,18 @@ async function inkContrast(line, frame) {
   return lightest / darkest
 }
 
+function averageShift(before, after) {
+  const sums = [0, 0, 0]
+  for (let i = 0; i < before.length; i++) if (i % 4 < 3) sums[i % 4] += after[i] - before[i]
+  return Math.max(...sums.map(sum => Math.abs(sum) / (before.length / 4)))
+}
+
 // Switch the spread under the visible face from black to white. The
 // exposed edge should change, but neither the ink nor the open page
-// across the spine may be covered by the other face.
+// across the spine may be covered by the other face. WebKit rounds shaded
+// pixels up or down differently when it repaints, even over the same colour.
+// A page showing through moves every pixel the same way, so read the average
+// over a short strip, in 8-bit steps.
 async function checkOpacity(page, face, below, left) {
   const sheet = await face.boundingBox()
   const flat = await below.boundingBox()
@@ -95,20 +104,21 @@ async function checkOpacity(page, face, below, left) {
       canvas.height = 1
       const ctx = canvas.getContext('2d')
       ctx.drawImage(img, 0, 0)
+      const strip = x => Array.from(ctx.getImageData(x - 20, 0, 41, 1).data)
       const at = x => Array.from(ctx.getImageData(x, 0, 1, 1).data.slice(0, 3), c => c / 255)
-      return { covered: at(covered), exposed: at(exposed), across: at(across) }
+      return { covered: strip(covered), exposed: at(exposed), across: strip(across) }
     }, { png: line.toString('base64'), covered, exposed, across })
   }
   try {
     const black = await probe('brightness(0)')
     const white = await probe('brightness(0) invert(1)')
     const outside = contrastRatio(black.exposed, white.exposed)
-    const inside = contrastRatio(black.covered, white.covered)
-    const opposite = contrastRatio(black.across, white.across)
-    console.info('Constitution under-page contrast', { outside, inside, opposite })
+    const inside = averageShift(black.covered, white.covered)
+    const opposite = averageShift(black.across, white.across)
+    console.info('Constitution under-page change', { outside, inside, opposite })
     assert(outside >= 4.5, 'The experiment must visibly change the uncovered paper')
-    assert.equal(inside, 1, 'Another page is showing through or covering the visible ink')
-    assert.equal(opposite, 1, 'An edge-on face is still hanging over the opposite page')
+    assert(inside < .5, 'Another page is showing through or covering the visible ink')
+    assert(opposite < .5, 'An edge-on face is still hanging over the opposite page')
   } finally {
     await recolor('')
   }

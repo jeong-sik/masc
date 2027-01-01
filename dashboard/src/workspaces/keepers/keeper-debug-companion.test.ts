@@ -702,6 +702,7 @@ describe('the debug companion', () => {
     const chat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     await waitFor(() => expect(chat.container.textContent).toContain('Unavailable usage answer'))
     // Hidden by default until toggled in 표시 ▾ menu
+    expect(requestedEndpoints.some(url => url.includes('/turn-records'))).toBe(false)
     expect(chat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')).toHaveLength(0)
     fireEvent.click(chat.getByTestId('chat-display-menu'))
     fireEvent.click(await chat.findByTestId('chat-toggle-cache-hit'))

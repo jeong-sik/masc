@@ -42,7 +42,8 @@ import {
   type Observed,
 } from '../../core'
 import { useFollowedReads } from '../../core/followed-reads'
-import { noticeNamesFor } from '../../core/observer-notice'
+import type { RecordLink } from './turn-record-selection'
+import { HISTORY_READS, HISTORY_TOPICS, loadTurnRecords } from './keeper-turn-history-read'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { USAGE_SCOPE_LABELS } from '../../components/common/turn-usage-scope'
 import { turnContextWindow } from '../../lib/turn-context-window'
@@ -61,7 +62,7 @@ import { formatSharePercent } from '../../lib/format-metrics'
 import { TurnCachePanel } from './turn-cache-panel'
 import { checkedPromptRecord, checkedReading, rememberCacheCheck, type CacheChecks } from './prompt-cache-checks'
 import {
-  describeCachePoint, preparationUsage, TURN_RECORD_ORIGIN, type RecordLink,
+  describeCachePoint, preparationUsage, TURN_RECORD_ORIGIN,
 } from './prompt-cache-reading'
 import {
   keeperTurnRecordsCacheKey,
@@ -73,7 +74,6 @@ import {
   fetchKeeperPromptDiffApi,
   fetchKeeperProviderInputApi,
   fetchKeeperProviderInputPartApi,
-  fetchKeeperTurnRecordsApi,
 } from './keeper-prompt-api'
 import {
   compareIndexEntries,
@@ -158,8 +158,6 @@ interface TimelineTurn {
 const LIMIT_STEPS = [60, 180, 500] as const
 type TurnLimit = (typeof LIMIT_STEPS)[number]
 
-const HISTORY_READS = ['keeper_prompts'] as const
-const HISTORY_TOPICS = noticeNamesFor(HISTORY_READS)
 type PromptReadReason = 'mount' | 'manual' | 'sse'
 
 function retryableDetail(key: string, detail: Observed<unknown>) {
@@ -190,14 +188,6 @@ function loadIndex(keeper: string, limit: number, reason: PromptReadReason) {
   return resourceCache.fetch<PromptCaptureIndexPage>(
     indexKey(keeper, limit),
     (signal) => fetchKeeperPromptCapturesApi(keeper, limit, signal),
-    { ttlMs: 30_000, topics: HISTORY_TOPICS, reason },
-  )
-}
-
-function loadTurnRecords(keeper: string, limit: number, reason: PromptReadReason) {
-  return resourceCache.fetch<TurnRecordsResponse>(
-    turnRecordsKey(keeper, limit),
-    (signal) => fetchKeeperTurnRecordsApi(keeper, limit, signal),
     { ttlMs: 30_000, topics: HISTORY_TOPICS, reason },
   )
 }
@@ -243,10 +233,13 @@ function buildTimeline(
   const ordered = [...byRef.entries()]
     .map(([turnRef, { indexEntry, rows }]) => {
       const { row: turnRow, link: recordLink } = checkedPromptRecord(indexEntry, rows, cacheChecks)
-      const identity = indexEntry ?? turnRow?.record ?? rows[rows.length - 1]!.record
+      // The decoder verifies trace and turn against turnRef on every row.
+      // In an ambiguous group these shared coordinates can label the
+      // timeline, but no record can supply a measurement or a diff.
+      const identity = indexEntry ?? turnRow?.record ?? rows[0]!.record
       const traceId = identity.trace_id
       const absoluteTurn = identity.absolute_turn
-      const ts = indexEntry?.captured_at ?? (turnRow ?? rows[rows.length - 1]!).record.ts
+      const ts = indexEntry?.captured_at ?? turnRow?.record.ts ?? Math.max(...rows.map(row => row.record.ts))
       return { turnRef, traceId, absoluteTurn, ts, indexEntry, turnRow, recordLink }
     })
     .sort((a, b) => (a.ts !== b.ts ? a.ts - b.ts : a.absoluteTurn - b.absoluteTurn))

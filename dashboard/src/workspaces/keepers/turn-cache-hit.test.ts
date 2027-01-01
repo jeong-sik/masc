@@ -108,6 +108,36 @@ describe('turn-cache-hit', () => {
     expect(historyCacheReader([fits], [valid], restored)(fits)?.hitPct).toBe(80)
   })
 
+  it('does not pick an attempt by order, counter presence, or recency on an uncaptured turn', () => {
+    const older = makeRecord({ prompt_capture_id: A })
+    const newer = makeRecord({ prompt_capture_id: B, ts: older.ts + 1, cache_read_input_tokens: 0 })
+    const empty = makeRecord({ usage_scope: 'unavailable', cache_read_input_tokens: undefined })
+    const good = makeRecord({ turn_ref: 'trace-2#10', trace_id: 'trace-2' })
+    for (const attempts of [[older, newer], [newer, older], [older, empty], [empty, newer, older]]) {
+      const records = [...attempts, good]
+      const rows = records.map(record => ({ record, diff_vs_prev: null }))
+      const chat = indexTurnCacheHitsByRef(rows)
+      const read = historyCacheReader(records, null, new Map())
+      expect(chat.get(good.turn_ref)?.hitPct).toBe(80)
+      expect(read(good)?.hitPct).toBe(80)
+      expect(chat.has(older.turn_ref)).toBe(false)
+      for (const record of attempts) expect(read(record)).toBeNull()
+      expect(checkedPromptRecord(null, rows.slice(0, -1), new Map()).link).toBe('ambiguous')
+    }
+    const [index] = comparison(B, {})
+    const captured = historyCacheReader([older, newer], [index], new Map())
+    expect(captured(older)).toBeNull()
+    expect(captured(newer)?.hitPct).toBe(0)
+  })
+
+  it.each(['duplicate', 'unverified'] as const)('honors a %s receipt even with only one row on this page', issue => {
+    const record = makeRecord({ prompt_capture_id: A, prompt_capture_issue: issue })
+    const rows = [{ record, diff_vs_prev: null }]
+    expect(indexTurnCacheHitsByRef(rows).has(record.turn_ref)).toBe(false)
+    expect(historyCacheReader([record], null, new Map())(record)).toBeNull()
+    expect(checkedPromptRecord(null, rows, new Map()).row).toBeNull()
+  })
+
   it('does not chart an earlier positive request after a measured zero settlement', () => {
     const [entry, body] = comparison(A, {
       client_cache: { ...settled, input_tokens: 0, cache_read_input_tokens: 0 },

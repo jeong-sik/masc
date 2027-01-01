@@ -12,8 +12,7 @@ import {
   providerInputPartRelayUnavailable,
 } from '../../test-support/turn-diagnostics-graphql'
 import { html } from '../../lib/html'
-import * as observer from '../../core/observer'
-import { WORK_READ_COALESCE_MS } from '../../config/constants'
+import { turnNotices } from './keeper-turn-notices.test-fixture'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
@@ -263,32 +262,6 @@ const CAPTURE_6 = '/api/v1/keepers/albini/prompt-capture?turn_ref=trace-one%236'
 const DIFF_6_7 = '/api/v1/keepers/albini/prompt-diff?from=trace-one%236&to=trace-one%237'
 const PROVIDER_7 = '/api/v1/keepers/albini/provider-input?turn_ref=trace-one%237&reply_evidence=1'
 const PART_ZERO = '/api/v1/keepers/albini/provider-input/part?turn_ref=trace-one%237&index=0'
-
-// Drive the same observer callbacks as a notice burst. Advance the shared
-// coalescing delay, leaving HTTP promises under each scenario's control.
-function turnNotices() {
-  const listeners = new Set<observer.ObserverListener>()
-  vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation(listener => {
-    listeners.add(listener)
-    return () => { listeners.delete(listener) }
-  })
-  return async (...keepers: string[]) => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      await act(async () => {
-        const frames = keepers.map(name => observer.observerFrame('message', JSON.stringify({
-          type: 'workspace_dataset_changed', dataset: 'dashboard_observation',
-          topic: 'keeper_turns', scope: ['keeper', name],
-        })))
-        resourceCache.invalidateTopics(new Set(frames.flatMap(frame => observer.extractObserverTopics(frame))))
-        for (const frame of frames) for (const listen of listeners) listen(frame)
-        await vi.advanceTimersByTimeAsync(WORK_READ_COALESCE_MS)
-      })
-    } finally {
-      vi.useRealTimers()
-    }
-  }
-}
 
 const INDEX = '/api/v1/keepers/albini/prompt-captures?limit=60'
 const RECORDS = '/api/v1/keepers/albini/turn-records?keeperInputPreparation=promptCaptureId&limit=60'

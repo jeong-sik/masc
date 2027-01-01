@@ -1,6 +1,7 @@
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
 import type { PromptCapture, PromptCaptureIndexEntry } from './prompt-capture-wire'
-import { captureReading, preparationUsage, selectPromptRecord } from './prompt-cache-reading'
+import { captureReading, preparationUsage } from './prompt-cache-reading'
+import { groupTurnRecords, selectPromptRecord } from './turn-record-selection'
 import { computeTurnCacheHit } from './turn-cache-hit'
 
 type Check = {
@@ -65,26 +66,18 @@ export function checkedPromptRecord<T extends { readonly record: TurnRecordEntry
 export function historyCacheReader(
   records: readonly TurnRecordEntry[], entries: readonly PromptCaptureIndexEntry[] | null, checks: CacheChecks,
 ) {
-  const byTurn = new Map<string, { record: TurnRecordEntry }[]>()
-  for (const record of records) {
-    const group = byTurn.get(record.turn_ref) ?? []
-    group.push({ record })
-    byTurn.set(record.turn_ref, group)
-  }
-  // A receipt can identify a different, healthy attempt at the same
-  // turn. Reuse the panel's selection and settlement rules for that row.
-  const reviewed = new Map<string, TurnRecordEntry | null>()
-  for (const entry of entries ?? []) {
-    const ref = entry.turn_ref
-    const selection = checkedPromptRecord(entry, byTurn.get(ref) ?? [], checks)
+  const byTurn = groupTurnRecords(records.map(record => ({ record })))
+  const byRef = new Map(entries?.map(entry => [entry.turn_ref, entry] as const))
+  // Each chart point and badge must have the same evidence as the panel,
+  // including when there is no capture or the index has not loaded yet.
+  const reviewed = new Set<TurnRecordEntry>()
+  for (const [ref, rows] of byTurn) {
+    const entry = byRef.get(ref)
+    const selection = checkedPromptRecord(entry, rows, checks)
+    if (!selection.row) continue
     const reading = checkedReading(entry, null, ref, checks)
-    const usage = preparationUsage(selection.row?.record ?? null, selection.link, reading)
-    reviewed.set(ref, usage.range === 'conflict' && !usage.last ? null : usage.record)
+    const usage = preparationUsage(selection.row.record, selection.link, reading)
+    if (usage.record && (usage.range !== 'conflict' || usage.last)) reviewed.add(usage.record)
   }
-  return (record: TurnRecordEntry) => {
-    if (record.prompt_capture_issue !== undefined) return null
-    const ref = record.turn_ref
-    if (reviewed.has(ref) ? reviewed.get(ref) !== record : checks.has(ref)) return null
-    return computeTurnCacheHit(record)
-  }
+  return (record: TurnRecordEntry) => reviewed.has(record) ? computeTurnCacheHit(record) : null
 }

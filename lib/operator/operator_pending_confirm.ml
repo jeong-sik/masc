@@ -439,7 +439,7 @@ let read_pending_confirms_result config =
   | Ok entries when List.exists pending_confirm_expired entries ->
       with_observed_store_lock config (fun write ->
         read_pending_confirms_result_unlocked ~write config)
-  | result -> result
+  | (Ok _ | Error _) as result -> result
 ;;
 
 let read_pending_confirms config : pending_confirm list =

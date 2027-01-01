@@ -255,32 +255,41 @@ let test_publication_during_read_rearms_deadline () =
       wait_for clock (fun () -> !invalidations >= 2);
       check int "the new deadline wakes health" 2 !invalidations))
 
-let test_non_eio_failed_attempt_wakes_worker () =
+let test_lease_refusal_and_failed_publication () =
   with_workspace (fun env config ->
     let clock = Eio.Stdenv.clock env in
     let text, _ = future_time clock 20.0 in
     let reads = ref 0 and invalidations = Atomic.make 0 in
     Eio.Switch.run (fun sw ->
       Expiry.For_testing.start ~sw ~clock ~config
-        ~read:(fun config -> incr reads; Ok (Store.raw_pending_confirms config))
+        (* Isolate the wake-up from the read error a directory would cause. *)
+        ~read:(fun _ -> incr reads; Ok [])
         ~invalidate:(fun ~base_path:_ -> ignore (Atomic.fetch_and_add invalidations 1));
       wait_for clock (fun () -> !reads >= 1);
       let outside_eio, rejected =
         Eio.Domain_manager.run_raw (Eio.Stdenv.domain_mgr env) (fun () ->
           let outside_eio = Fs_compat.execution_context () = Non_eio in
           let rejected =
-            match Store.write_pending_confirms config
-              [fixture ~token:"domain" ~expires_at:(Some text)] with
-            | _ -> false
-            | exception Effect.Unhandled _ -> true in
+            Store.write_pending_confirms config
+              [fixture ~token:"domain" ~expires_at:(Some text)] |> Result.is_error in
           outside_eio, rejected) in
       check bool "attempt was outside Eio" true outside_eio;
-      check bool "the Eio-only backend rejected the attempt" true rejected;
-      wait_for clock (fun () -> !reads >= 2);
-      check int "failed attempt invalidates once" 1 (Atomic.get invalidations);
-      check int "failed attempt wakes the worker" 2 !reads;
+      check bool "the Eio-only backend refused the lease" true rejected;
+      check int "lease refusal is not a publication" 0 (Atomic.get invalidations);
       check int "the rejected write did not commit" 0
-        (List.length (Store.raw_pending_confirms config))))
+        (List.length (Store.raw_pending_confirms config));
+      (* Let the same caller acquire the lease in Eio. Only the destination
+         of the publication is blocked, not the lease record. *)
+      let path = Store.pending_confirms_path config in
+      Unix.mkdir path 0o755;
+      check bool "a directory cannot be replaced with a document" true
+        (Store.write_pending_confirms config
+           [fixture ~token:"blocked" ~expires_at:(Some text)] |> Result.is_error);
+      check bool "failed publication preserved the destination" true
+        (Sys.is_directory path);
+      wait_for clock (fun () -> !reads >= 2);
+      check int "failed publication invalidates once" 1 (Atomic.get invalidations);
+      check int "failed publication wakes the worker" 2 !reads))
 
 let test_store_and_deadline_publish_sse () =
   with_workspace (fun env config ->
@@ -696,8 +705,8 @@ let () =
           test_expired_at_start_wakes_once
       ; test_case "publication during read rearms deadline" `Quick
           test_publication_during_read_rearms_deadline
-      ; test_case "non-Eio failed attempt wakes worker" `Quick
-          test_non_eio_failed_attempt_wakes_worker
+      ; test_case "lease refusal stays quiet and attempted publication wakes worker" `Quick
+          test_lease_refusal_and_failed_publication
       ; test_case "store and deadline publish SSE" `Quick
           test_store_and_deadline_publish_sse
       ; test_case "shutdown preserves successor observer" `Quick

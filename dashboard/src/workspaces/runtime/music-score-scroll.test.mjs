@@ -271,6 +271,22 @@ it('engraves nearby systems, restores a picked TAB cell, and keeps the first lin
   expect(center(previous).y).toBeLessThan(host.clientHeight)
 })
 
+it('keeps the dragged fret when its line scrolls out and the destination line is drawn', () => {
+  const { host, initial, draw, hit, pointer, scroll, center, actions } = editor([note(0), note(11)], 390)
+  draw({ pages: scorePages(initial.song, 12 * ticks, 12) })
+  const tab = hit(0, 'tab')
+  expect(hit(11, 'tab')).toBeNull()
+  pointer(tab, 'pointerdown', center(tab))
+  scroll(Number(host.querySelector('svg').getAttribute('height')) - host.clientHeight)
+  expect(hit(0, 'tab')).toBeNull()
+  const { x, y } = center(hit(11, 'tab'))
+  // One string below the other open E, at the start of bar 12.
+  pointer(host, 'pointermove', { x, y: y + 16 })
+  pointer(host, 'pointerup', { x, y: y + 16 })
+  expect(actions.move).toHaveBeenCalledWith(['n0'], { tick: 11 * ticks, pitch: -5, string: 2 })
+  expect(actions.pickAt).not.toHaveBeenCalled()
+})
+
 it('scrolls past bar 12, keeps the clicked head and range in place, and restores them after a trip to bar 64', () => {
   const { host, actions, hit, center, click, press, scroll } = editor()
   const sheet = host.querySelector('.ms-sheet')

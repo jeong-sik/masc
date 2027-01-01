@@ -64,9 +64,9 @@ image in the same directory as the C-BIOS ROMs, named `fmpac.rom`. It must be
   by name.
 - A load that does not ask leaves slot 1 empty, even with `fmpac.rom` present.
 
-The observation names the plugged cartridge under `sound_cartridge` (`fmpac`
-or null). A checkpoint keeps the FM-PAC with its SRAM, and a restore brings
-them back. A new load starts the SRAM blank.
+The observation names it under `sound_cartridge` as `fmpac`, and is null
+without a sound cartridge. A checkpoint keeps the FM-PAC with its SRAM, and a
+restore brings them back. A new load starts the SRAM blank.
 
 ## SCC and SCC+
 

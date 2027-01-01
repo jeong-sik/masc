@@ -686,8 +686,8 @@ let sound_rate =
    from T-state 0 but the core publishes no T-state, so a recording names
    where it began by the frames the machine had completed; its sample 0 is
    the first on that grid that nothing before that moment reaches through the
-   core's filter, about half a millisecond later. Taking samples never changes
-   the machine's path. *)
+   core's filter and mean, some 24 milliseconds later. Taking samples never
+   changes the machine's path. *)
 let start_sound m =
   Msx.start_audio m ~rate:sound_rate;
   let origin = Msx.frame_number m in
@@ -1466,7 +1466,7 @@ let change_disk ~path ~backup_path =
    _build/default/lib/identity/msx_core_identity.ml. The digest covers only
    lib/ top-level (dune plus *.ml/*.mli, by base name), so an additive-only
    core change in a subdirectory keeps the value. *)
-let pinned_core_source_digest = "e18b8cd859430587707671170d1075cf"
+let pinned_core_source_digest = "7d84bcf10c6e9bff7f3f6a0e4c1d7ada"
 
 (* The Git commit [scripts/opam-pin-external-deps.sh] pins as OCAML_MSX_SHA.
    This is the build-time identity of the core a pinned build links, recorded
@@ -1474,7 +1474,7 @@ let pinned_core_source_digest = "e18b8cd859430587707671170d1075cf"
    still names the exact commit. Bump together with the script and with
    [pinned_core_source_digest]; nothing checks that this constant matches the
    script. *)
-let pinned_core_commit = "c56c8bb93746ccbc883ca55da88225d738f27bd8"
+let pinned_core_commit = "6763b4776b6911a235f692838ed44968912496af"
 
 (* The exact commit of the linked core, when this build can establish it:
    the pinned commit when the running core's digest matches the pin, else

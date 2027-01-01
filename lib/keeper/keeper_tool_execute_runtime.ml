@@ -785,7 +785,9 @@ let run_authorized attempt command (authorization : Keeper_gate.authorization) ~
 ;;
 
 let run call ~factory ~gate ~shell_ir_rewrite ~projection =
-  Keeper_sandbox_remote.with_workspace_dispatch @@ fun () ->
+  (* A deferred run may start before or after the requesting turn leaves.
+     Its own command, never the return of its receipt, ends the handoff. *)
+  Keeper_sandbox_remote.with_workspace_dispatch ~fresh:true @@ fun () ->
   let open Result.Syntax in
   let receipts = Receipts.create () in
   let timeout_sec = Keeper_tool_execute_input.typed_input_timeout_sec call.input in

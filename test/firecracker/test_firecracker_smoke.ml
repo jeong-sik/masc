@@ -156,30 +156,66 @@ let tools ?under_pressure ~visit ~pool_state ~(config : Workspace.config)
       ["mode", `String "patch"; "old_string", `String initial; "new_string", `String edited]
   in
   let file = ["path", `String path] in
-  let execute argv = Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
-      ~config ~meta ~turn_sandbox_factory ~result_projection
+  let execute ?defer argv = Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
+      ~config ~meta ~turn_sandbox_factory ~result_projection ?defer
       ~shell_ir_rewrite:Keeper_shell_tool_command.refuse_reserved_command
-      ~args:(`Assoc ["argv", `List (List.map (fun arg -> `String arg) argv)]) ()
+      ~args:(`Assoc ["argv", `List (List.map (fun arg -> `String arg) argv);
+                     "run_in_background", `Bool (Option.is_some defer)]) ()
       |> answer "Execute" in
   let read () = Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
       ~config ~meta ~turn_sandbox_factory
       ~fits_ceiling:(Tool_projection.within_ceiling ~model_projection:result_projection)
       ~args:(`Assoc file) |> answer "Read" in
   let compete next =
+    (* Control when the deferred continuation runs without a lasting
+       Keeper or a wakeup. The child inherits the caller's fiber bindings
+       but only starts its own preflight after the parent scope closes. *)
+    let deferred () =
+      Eio.Switch.run @@ fun sw ->
+      let start, go = Eio.Promise.create () in
+      let pending = ref None in
+      let defer run =
+        pending := Some (Eio.Fiber.fork_promise ~sw (fun () ->
+          Eio.Promise.await start;
+          let factory = Keeper_sandbox_factory.create_for_switch ~sw ~config ~meta in
+          run ~turn_sandbox_factory:(Some factory)));
+        Keeper_tool_execution.success_data (`Assoc ["ok", `Bool true])
+      in
+      ignore (Remote.with_workspace_dispatch (fun () -> execute ~defer ["cat"; path]));
+      match !pending with
+      | None -> failwith "Execute did not defer the command"
+      | Some job ->
+        Eio.Promise.resolve go ();
+        answer "deferred Execute" (Eio.Promise.await_exn job)
+    in
+    let query () =
+      (* The word was on the previous boot's disk, before Edit. A name
+         with no matches needs only rg, available in the minimal image. *)
+      let result = Keeper_tool_in_process_runtime.handle_keeper_code_query_with_outcome
+          ~config ~meta ~turn_sandbox_factory ~name:"keeper_code_query"
+          ~args:(`Assoc (("symbol", `String "written") :: file)) () in
+      match result.disposition with
+      | Tool_result.Completed () ->
+        expect "the query did not see the later edit"
+          (String_util.contains_substring result.raw_output "Nothing under")
+      | Tool_result.Deferred _ | Tool_result.Failed _ -> failwith result.raw_output
+    in
     expect "readiness checks must run for every competing dispatch"
       (Env_config_sandbox.Preflight.enabled () && Env_config_sandbox.Preflight.ssh_ttl_sec () = 0
        && Env_config_sandbox.Preflight.ssh_read_ttl_sec () = 0);
     List.iteri (fun i tool ->
       next ();
-      let bytes = match tool with
-        | `Execute -> member "output" (execute ["cat"; path])
-        | `Read -> member "content" (read ())
+      let verify bytes =
+        expect "the contended tool did not read this Keeper's disk" (bytes = `String edited)
       in
-      expect "the contended tool did not read this Keeper's disk" (bytes = `String edited);
+      (match tool with
+       | `Execute -> verify (member "output" (execute ["cat"; path]))
+       | `Read -> verify (member "content" (read ()))
+       | `Deferred -> verify (member "output" (deferred ()))
+       | `Code_query -> query ());
       let marker = Filename.concat config.base_path (Printf.sprintf ".checked-dispatch-%d" i) in
-      Out_channel.with_open_text (marker ^ ".tmp") (fun out -> output_string out edited);
-      Sys.rename (marker ^ ".tmp") marker)
-      [`Execute; `Execute; `Read]
+      Out_channel.with_open_text marker (fun _ -> ()))
+      [`Execute; `Execute; `Read; `Deferred; `Code_query]
   in
   let run () =
     let written = Keeper_tool_filesystem_runtime.handle_file_write_with_outcome

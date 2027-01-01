@@ -340,13 +340,13 @@ let dispatch_holds : probe_hold list option Atomic.t Eio.Fiber.key = Eio.Fiber.c
 
 let release_holds holds = List.iter (fun hold -> Eio.Promise.resolve hold.end_probe ()) holds
 
-let with_workspace_dispatch f =
+let with_workspace_dispatch ?(fresh = false) f =
   match Fs_compat.execution_context () with
   | Non_eio -> f ()
   | Eio_fiber ->
     match Eio.Fiber.get dispatch_holds with
-    | Some _ -> f ()
-    | None ->
+    | Some holds when not fresh && Option.is_some (Atomic.get holds) -> f ()
+    | None | Some _ ->
       let holds = Atomic.make (Some []) in
       Fun.protect
         ~finally:(fun () -> Option.iter release_holds (Atomic.exchange holds None))

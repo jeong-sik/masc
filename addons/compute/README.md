@@ -245,7 +245,11 @@ channel is ready or the caller leaves. The server sends `-` on a new
 master or closes the temporary probe channel on an existing master.
 The guest never sees these bytes. A disconnect or timeout also releases
 the probe. Even if the caller stalls, the worker waits at most one
-configured `idle_sec` interval. A standalone probe or a late marker leaves
+configured `idle_sec` interval. On an existing master the server also
+limits the temporary channel to `answer_timeout_sec` after the reply.
+If a session is refused or silent, the next call opens a new master
+and any other commands already on the old one can finish.
+A standalone probe or a late marker leaves
 the guest eligible for immediate reuse by another Keeper. The master
 itself can remain open through an idle stop.
 

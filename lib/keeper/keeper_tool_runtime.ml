@@ -202,6 +202,7 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) ~defer 
          ~args
          ())
   | Tool_search_files ->
+    Keeper_sandbox_remote.with_workspace_dispatch @@ fun () ->
     Some
       (Keeper_workspace_ops.handle_tool_search_files_with_outcome
          ~turn_sandbox_factory:ctx.turn_sandbox_factory
@@ -782,9 +783,7 @@ let rec handle ?prepared_file ctx ~descriptor ~args =
       | Filesystem ->
         Keeper_sandbox_remote.with_workspace_dispatch (fun () ->
           handle_filesystem ?prepared_file ctx descriptor args)
-      | Shell_ir ->
-        Keeper_sandbox_remote.with_workspace_dispatch (fun () ->
-          handle_shell_ir ctx ~dispatch:(handle ctx) ~defer descriptor args)
+      | Shell_ir -> handle_shell_ir ctx ~dispatch:(handle ctx) ~defer descriptor args
       | In_process -> handle_in_process ctx descriptor args
     in
     (match Keeper_workspace_trace.with_tool

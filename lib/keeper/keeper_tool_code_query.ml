@@ -805,6 +805,7 @@ let handle ~turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_me
   if not (String.equal name tool_name)
   then None
   else (
+    Keeper_sandbox_remote.with_workspace_dispatch @@ fun () ->
     let start_time = Tool_timing.start () in
     let refuse refusal = Some (refused ~start_time refusal) in
     try

@@ -538,6 +538,45 @@ let test_no_socket () =
   expect_changes server
     [ "opened"; "opened"; "ended with 0 commands: session refused" ]
 
+(* Exactly one probe per call. A failure goes back to that caller. Only
+   the next call may establish a fresh master. *)
+let pool_probe server =
+  let until, release = Eio.Promise.create () in
+  Fun.protect ~finally:(fun () -> Eio.Promise.resolve release ()) @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  match Ssh.borrow ~pool_open:(Ssh.Preflight until) ~sw server.connections with
+  | Error reason -> fail (Ssh.no_lease_to_string reason)
+  | Ok lease ->
+    match Ssh.first_answer lease with
+    | Some _ -> "new master"
+    | None ->
+      let returned = ref 0 in
+      match Ssh.probe_for_dispatch lease ~until ~on_ended:(fun () -> incr returned) with
+      | Ok _ -> "existing master"
+      | Error (Ssh.Files_unreadable reason) -> fail reason
+      | Error (Ssh.No_connection { cause; said = _ }) ->
+        check int "the failed probe returned its session" 1 !returned;
+        cause_text cause
+
+let test_pool_probe_no_socket () =
+  with_machine @@ fun machine ->
+  with_server machine @@ fun server ->
+  check string "initial probe" "new master" (pool_probe server);
+  List.iter Sys.remove (List.sort_uniq String.compare !(server.sockets));
+  check string "no fallback login" "ssh exit 255" (pool_probe server);
+  check string "a later probe opens a new connection" "new master" (pool_probe server);
+  check string "it also runs the command" "exit 0: next\n" (sh server "echo next");
+  expect_changes server [ "opened"; "opened"; "ended with 0 commands: session refused" ]
+
+let test_pool_probe_no_session_left () =
+  with_machine ~sshd_options:one_at_a_time @@ fun machine ->
+  with_server machine @@ fun server ->
+  let running = start server until_go in
+  Eio.Promise.await running.printed;
+  check string "one more probe is refused" "ssh exit 255" (pool_probe server);
+  check string "a later probe opens a new connection" "new master" (pool_probe server);
+  expect_drained server running "session refused"
+
 let test_connection_breaks () =
   with_machine @@ fun machine ->
   with_server machine @@ fun server ->
@@ -745,6 +784,19 @@ let test_other_first_line () =
 (* ── A connection that is up and says nothing ──────────────────────────── *)
 
 let short_answers = { limits with Ssh.answers_within_sec = 3. }
+
+let test_pool_probe_silent () =
+  let ssh machine ~control =
+    if opens_connection control
+    then ssh_argv machine ~control
+    else [ "/bin/sh"; "-c"; "exec sleep 20" ]
+  in
+  with_machine @@ fun machine ->
+  with_server machine ~ssh ~limits:short_answers @@ fun server ->
+  check string "initial probe" "new master" (pool_probe server);
+  check string "the refresh cannot wait forever" "no answer" (pool_probe server);
+  check string "the next probe recovers" "new master" (pool_probe server);
+  expect_changes server [ "opened"; "opened"; "ended with 0 commands: silent" ]
 
 let test_never_ready () =
   with_machine @@ fun machine ->
@@ -1005,6 +1057,8 @@ let () =
         , [ case "has no session left" test_no_session_left
           ; case "has none left for a command whose caller went" test_refused_without_a_caller
           ; case "has lost its socket" test_no_socket
+          ; case "loses its socket before a pool probe" test_pool_probe_no_socket
+          ; case "refuses a pool probe while a command runs" test_pool_probe_no_session_left
           ; case "breaks under its commands" test_connection_breaks
           ; case "survives a machine that stops for a moment" test_short_stop
           ; case "ends when the machine stays silent" test_long_stop
@@ -1029,6 +1083,7 @@ let () =
           ] )
       ; ( "a silent connection"
         , [ case "sends no ready line" test_never_ready
+          ; case "sends no pool probe answer" test_pool_probe_silent
           ; case "does not end a command" test_never_ends
           ; case "is not blamed for a slow caller" test_slow_listener
           ; case "leaves its ssh behind" test_ssh_outlives_its_output

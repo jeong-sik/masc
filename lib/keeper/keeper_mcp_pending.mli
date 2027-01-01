@@ -27,6 +27,8 @@ type result = Recorded of decision | Invalid | Unavailable
 val answer :
   base_path:string -> authorize:(keeper:string -> string option) -> id:string ->
   response:Yojson.Safe.t -> result
-(** [Recorded] means one waiting caller received an explicit answer.
-    It is not evidence that the subsequent tool request succeeded.
-    [Unavailable] includes foreign, expired and already answered ids. *)
+(** [Recorded] means the waiting caller acknowledged the answer after
+    its cancellable wait. Call from the answering fiber, outside the
+    waiting caller's synchronous change notification. The receipt does
+    not cover any subsequent tool request. [Unavailable] includes foreign,
+    expired, cancelled and already answered ids. *)

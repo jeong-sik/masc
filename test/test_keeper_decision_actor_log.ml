@@ -203,11 +203,7 @@ let test_connector_input ~sw ~clock ~base_path ~state ~headers ~actor ~keeper ~f
       changes := (owner,payload.scope) :: !changes
     | _ -> ()) in
   Fun.protect ~finally:unsubscribe (fun () ->
-    let publish question =
-      changes := [];
-      let result, finish = Eio.Promise.create () in
-      Eio.Fiber.fork ~sw (fun () ->
-        Eio.Promise.resolve finish (handler.ask ~deadline:(Monotonic_deadline.after ~seconds:30.) question));
+    let published result =
       let rec opened () = match !changes with
         | [] when not (Eio.Promise.is_resolved result) -> Eio.Fiber.yield (); opened ()
         | _ -> () in
@@ -218,6 +214,14 @@ let test_connector_input ~sw ~clock ~base_path ~state ~headers ~actor ~keeper ~f
       let answer headers fields =
         let body = Yojson.Safe.to_string (`Assoc (("id",`String id)::fields)) in
         dispatch_post ~sw ~clock ~state ~headers ~path ~body in
+      id, answer
+    in
+    let ask question = handler.ask ~deadline:(Monotonic_deadline.after ~seconds:30.) question in
+    let publish question =
+      changes := [];
+      let result, finish = Eio.Promise.create () in
+      Eio.Fiber.fork ~sw (fun () -> Eio.Promise.resolve finish (ask question));
+      let id, answer = published result in
       id, result, answer
     in
     let check_receipt id decision received =
@@ -267,7 +271,40 @@ let test_connector_input ~sw ~clock ~base_path ~state ~headers ~actor ~keeper ~f
     check bool "each action reaches its original position" true
       (match Eio.Promise.await result with
        | Ok (Input.Replies [{action=Decline;content=None};{action=Cancel;content=None}]) -> true
-       | _ -> false))
+       | _ -> false);
+    (* The submitter owns the id but has not yet handed off the answer.
+       Let the original caller leave in the synchronous removal notification. *)
+    changes := [];
+    let context, started = Eio.Promise.create () in
+    let left, finish = Eio.Promise.create () in
+    Eio.Fiber.fork ~sw (fun () ->
+        let cancelled =
+          match Eio.Cancel.sub (fun scope ->
+            Eio.Promise.resolve started scope;
+            ask prompt) with
+          | exception Eio.Cancel.Cancelled _ -> true
+          | Ok _ | Error _ -> false in
+        Eio.Promise.resolve finish cancelled);
+    let id, answer = published left in
+    let scope = Eio.Promise.await context in
+    let interrupted = ref false in
+    let interrupt = Commit.subscribe (function
+      | Commit.Workspace {base_path=owner;payload}
+          when owner = base_path && payload.Sse_event.Types.topic = `Connector_inputs
+               && payload.scope = `Keeper keeper && not (Eio.Promise.is_resolved left) ->
+        Eio.Cancel.cancel scope Exit;
+        interrupted := Eio.Promise.await left
+      | _ -> ()) in
+    let before = latest_seq () in
+    let received = Fun.protect ~finally:interrupt (fun () -> answer headers [good]) in
+    check bool "waiter left during handoff" true !interrupted;
+    check int "no receipt for an abandoned promise" 409 (status_of_response received);
+    check bool "no success attributed to the actor" false
+      (List.exists (fun (entry : Log.Ring.entry) ->
+          Astring.String.is_infix ~affix:id entry.message
+          && Astring.String.is_infix ~affix:actor entry.message) (keeper_entries_since before));
+    check int "abandoned form is gone" 0 (List.length (list headers));
+    check int "no replay after cancellation" 409 (status_of_response (answer headers [good])))
 
 (* An ask exists to answer, so the success path — not merely a refusal — is
    what gets its responder checked. *)

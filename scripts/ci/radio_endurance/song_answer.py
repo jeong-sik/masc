@@ -32,10 +32,10 @@ class Run(ScriptDeskCase):
         intro=await self.draft(track_id=second)
         song=await self.review(EDITOR,**intro,decision="approve")
         offer=await self.draft(track_id=None,text="아까 문이 닫히고도 소리가 남았어요.",ask_guest="guest-c")
-        await self.review(EDITOR, **offer, decision="approve")
+        await self.review(EDITOR, **offer, decision="approve", feedback="문 뒤에 남은 소리를 같이 떠올리게 합니다.")
         invite,=(await self.call("guest-c","radio_inbox"))["questions"]
         take=await self.answer_draft(invite,text="그때 객석에서 누가 혼자 박수를 치더라고요.")
-        await self.review(EDITOR,**take,decision="approve")
+        await self.review(EDITOR,**take,decision="approve",feedback="어디에서 어떤 소리가 났는지 들려줍니다.")
         def signals(kind):
             return [s for s in self.store.due_signals(self.now,limit=50,prepare_panel=True)
                      if s["kind"]==kind and s["binding"]=="mic-host-a"]

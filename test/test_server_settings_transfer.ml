@@ -1887,7 +1887,8 @@ let with_workflow_models f =
     Masc_test_deps.with_workspace place.base (fun () ->
       let config = Masc.Workspace.default_config place.base in
       let original =
-        runtime ^ grade_table ^ "enabled = false\nmax_output_tokens = 2000\n"
+        runtime ^ "[runtime.services.fixture.models.fixture-model]\nmax-context = 8192\ntools-support = false\n"
+        ^ grade_table ^ "enabled = false\nmax_output_tokens = 2000\n"
         ^ "[runtime.addon_exact_lanes.other.read]\nenabled = false\n"
       in
       let save = put place.config_root "runtime.toml" in

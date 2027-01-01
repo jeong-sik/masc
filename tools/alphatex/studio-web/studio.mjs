@@ -1,7 +1,7 @@
 import { bindArrangementPort } from './arrangement-port.mjs'
 import { arrangementPanel } from './arrangement-panel.mjs'
 import { barsSelection, selectionBar, selectionSpan, proposalAudition } from './proposal-audition.mjs'
-import { projectKeepers } from './score-chat.mjs'
+import { noteTarget, projectKeepers, requestVariation } from './score-chat.mjs'
 import { activeKeys } from './score-numbered.mjs'
 import { keyOnward, withKey } from './section-keys.mjs'
 import { chordMidi, noteMidi, plainly, scaleMidi } from './note-midi.mjs'
@@ -987,13 +987,18 @@ export function mountStudio(host, bridge) {
       commit({ ...draft, sheet: { ...sheet, endTick: Math.max(sheet.endTick, bars.endTick) } })
     },
     keepers: signal => projectKeepers(bridge.keeperAccess, song.id, signal).then(names => [...names]),
-    async vary({ keeper, wish }) {
-      if (busy || !range || !track()) throw new Error('마디를 고른 뒤에 맡기세요.')
-      if (dirty()) await save()
-      if (dirty()) throw new Error('저장을 마치지 못해 맡기지 않았습니다. 곡을 확인하고 다시 맡기세요.')
+    async vary(request) {
       const from = document.activeElement
-      await proposals.ask({ keeper, instruction: wish })
-      if (document.activeElement === from) ui.arrangePanel.querySelector('summary').focus()
+      await requestVariation(request, {
+        target: () => active() && !busy && !inspecting && song && song.kind !== 'audio'
+          ? noteTarget(song, track(), range) : null,
+        dirty: () => dirty() || pendingValues(),
+        save,
+        access: bridge.keeperAccess,
+        revision: (id, signal) => bridge.command({ op: 'revision', id }, signal),
+        ask: input => proposals.ask(input),
+      }, bridge.signal)
+      if (active() && document.activeElement === from) ui.arrangePanel.querySelector('summary').focus()
     },
     focus() { if (view === 'score') ui.paper.focus({ preventScroll: true }) },
     menu: openMenu,

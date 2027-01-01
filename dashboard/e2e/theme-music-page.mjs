@@ -66,6 +66,7 @@ const withKeepers = (studio, chat) => `export * from ${studio}
   import { mountStudio as mount } from ${studio}
   import { checkRecipient, questionBody } from ${chat}
   window.studioQuestions = []
+  window.invitedStudioKeepers = ['music-sensei']
   export const mountStudio = (host, bridge) => mount(host, { ...bridge,
     arrangements: { action: async () => ({ items: [], next_offset: null }), notify: async () => {},
       async question(input, options) {
@@ -73,7 +74,7 @@ const withKeepers = (studio, chat) => `export * from ${studio}
         window.studioQuestions.push(questionBody(input))
         return '선택한 구간을 확인했습니다.'
       } },
-    keeperAccess: { list: async () => ({ items: ['music-sensei'], next_offset: null }), set: async () => {} } })`
+    keeperAccess: { list: async () => ({ items: window.invitedStudioKeepers, next_offset: null }), set: async () => {} } })`
 
 // Only the library, metadata and the workspace SoundFont response are local
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and

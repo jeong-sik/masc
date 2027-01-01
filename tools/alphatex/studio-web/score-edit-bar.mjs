@@ -90,7 +90,7 @@ export function scoreEditBar(host, actions) {
         <form data-edit="varyForm">
           <textarea data-edit="wish" rows="2" required aria-label="어떻게 바꿀지" placeholder="예: 마지막 박에 셋잇단을 넣어 줘"></textarea>
           <label>Keeper<select data-edit="keeper" required></select></label>
-          <button type="submit" class="ms-primary" data-edit="varySend">맡기기</button>
+          <button type="submit" class="ms-primary" data-edit="varySend" disabled>맡기기</button>
         </form>
         <p data-edit="varyHint" role="status"></p>
       </div>
@@ -198,43 +198,56 @@ export function scoreEditBar(host, actions) {
     return button
   }))
   // The Keepers that this song is shared with, read each time the menu opens.
-  let roster
-  function showKeepers(names) {
-    const chosen = ui.keeper.value
-    ui.keeper.replaceChildren(...names.map(name => new Option(name, name)))
-    ui.keeper.value = names.includes(chosen) ? chosen : names[0] ?? ''
-    updateControl(ui.varySend, { disabled: !names.length })
+  let roster, chosen = '', invited = [], sending = false
+  function syncRecipient() {
+    updateControl(ui.keeper, { disabled: sending || !invited.length })
+    updateControl(ui.varySend, { disabled: sending || !chosen || chosen !== ui.keeper.value || !invited.includes(chosen) })
+  }
+  function resetRoster() {
+    invited = []
+    ui.keeper.replaceChildren(new Option('선택하세요', ''))
+    syncRecipient()
+  }
+  ui.keeper.onchange = () => {
+    chosen = invited.includes(ui.keeper.value) ? ui.keeper.value : ''
+    syncRecipient()
   }
   ui.varyMenu.ontoggle = async () => {
     roster?.abort()
+    resetRoster()
     if (!ui.varyMenu.open || !state?.range) return
     only(ui.varyMenu)
     showIdeas(state.track.channel === drumChannel)
     const read = roster = new AbortController()
-    showKeepers([])
     writeLabel(ui.varyHint, '이 곡에 초대한 Keeper를 읽는 중입니다.')
     try {
       const names = await actions.keepers(read.signal)
-      if (read.signal.aborted) return
-      showKeepers(names)
-      writeLabel(ui.varyHint, names.length ? '저장하고 맡깁니다. 답이 오면 원곡과 비교해 듣고 고른 마디에 바꿔 넣습니다.'
+      if (read.signal.aborted || !ui.varyMenu.open) return
+      invited = names
+      if (!invited.includes(chosen)) chosen = ''
+      ui.keeper.append(...invited.map(name => new Option(name, name)))
+      ui.keeper.value = chosen
+      syncRecipient()
+      writeLabel(ui.varyHint, names.length ? 'Keeper를 고르면 저장하고 맡길 수 있습니다. 답이 오면 원곡과 비교해 듣고 고른 마디에 바꿔 넣습니다.'
         : '이 곡에 초대한 Keeper가 없습니다. 「Keeper와 작업」에서 먼저 초대하세요.')
     } catch (error) { if (!read.signal.aborted) writeLabel(ui.varyHint, error.message) }
   }
   // Saving comes first and takes a while. The words stay until the request is kept,
   // so that one that fails can be sent again.
-  let sending = false
   ui.varyForm.onsubmit = async event => {
     event.preventDefault()
     const keeper = ui.keeper.value, wish = ui.wish.value.trim()
-    if (sending || state?.busy || !keeper || !wish) return
+    if (sending || !ui.varyMenu.open || !state?.range || state.busy || !state.canVary
+      || !keeper || keeper !== chosen || !invited.includes(keeper) || !wish) return
     sending = true
+    syncRecipient()
     writeLabel(ui.varyHint, '저장하고 맡기는 중입니다.')
     try {
       await actions.vary({ keeper, wish })
       if (ui.wish.value.trim() === wish) ui.wish.value = ''
       close()
-    } catch (error) { writeLabel(ui.varyHint, error.message) } finally { sending = false }
+    } catch (error) { writeLabel(ui.varyHint, error.message) }
+    finally { sending = false; syncRecipient() }
   }
   host.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !menus.some(menu => menu.open)) return
@@ -243,6 +256,11 @@ export function scoreEditBar(host, actions) {
   })
   closeOnFocusExit(host, close)
   function draw(next) {
+    if (state?.song.id !== next?.song.id) {
+      roster?.abort()
+      chosen = ''
+      resetRoster()
+    }
     if (!next || state?.song.id !== next.song.id || state?.range?.startTick !== next.range?.startTick ||
       state?.range?.endTick !== next.range?.endTick) close()
     state = next

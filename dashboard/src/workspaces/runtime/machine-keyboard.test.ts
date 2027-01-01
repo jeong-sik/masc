@@ -10,6 +10,14 @@ const typed = (keys: readonly string[]) => {
   return keyboard
 }
 
+it.each([['dos', { keys: ['0', 'return'] }], ['msx', { keys: ['0', 'return'], sequence: true }]] as const)(
+  'presses keys in turn for a %s program', (machine, move) => {
+    const keyboard = newKeyboard(machine)
+    keyboard.inTurn(['0', 'return'], 0)
+    expect(keyboard.next(0)).toMatchObject({ kind: 'move', move })
+    expect(keyboard.idle).toBe(true)
+  })
+
 it('sends the keys made since the last call together, in the order they were made', () => {
   const keyboard = typed(['1', '0', '0', 'return'])
   expect(keyboard.waiting()).toEqual(['1', '0', '0', 'return'])

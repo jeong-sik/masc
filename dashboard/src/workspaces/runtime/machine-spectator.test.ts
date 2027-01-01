@@ -2,7 +2,7 @@
 
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { html } from '../../lib/html'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, registerWorkspaceTargets } from '../../core/auth'
 import { setObserverSseInstanceId } from '../../core/observer'
 import { OBSERVER_IDLE_TIMEOUT_HEADER, OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
@@ -439,8 +439,21 @@ it('sends DOS input to the workspace showing the stream', async () => {
 // An MSX on screen that answers every press at once, unless [answers] holds it. Time moves only in [pass].
 const liveMsx = () => liveHeld(machineStreamSources[1])
 
+// A gamepad somebody has in their hands: what it gives is read at each look.
+function connectGamepad() {
+  const buttons = Array.from({ length: 17 }, () => ({ pressed: false }))
+  Object.defineProperty(navigator, 'getGamepads', {
+    configurable: true, value: () => [{ mapping: 'standard', axes: [0, 0, 0, 0], buttons }, null],
+  })
+  onTestFinished(() => { Reflect.deleteProperty(navigator, 'getGamepads') })
+  const press = (pressed: boolean, ...indices: number[]) => {
+    for (const index of indices) buttons[index] = { pressed }
+  }
+  return { press }
+}
+
 // A machine whose program watches the keys.
-async function liveHeld(machine: MachineStreamSource) {
+async function liveHeld(machine: MachineStreamSource, padLayout = () => Response.json({ code: 'no_layout' }, { status: 404 })) {
   vi.useFakeTimers()
   registerWorkspaceTargets([{ id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' }])
   const stream = machineStream()
@@ -460,6 +473,7 @@ async function liveHeld(machine: MachineStreamSource) {
     loseNext: () => { loseReply = true },
   }
   stubFetch(async (input, init) => {
+    if (String(input).endsWith('/api/v1/play/pad')) return padLayout()
     if (String(input) !== '/ws/alpha/api/v1/' + machine.id + '/press') return stream.response
     const move = JSON.parse(String(init?.body)) as KeyMove & { hold_id?: string }
     moves.push(move)
@@ -580,6 +594,102 @@ it.each(['offline', 'new session'])('leaves a named DOS hold to expire when clea
   view.unmount()
   await pass(300)
   expect(moves.slice(1)).toEqual(reason === 'offline' ? [{ keys: [], hold_id }] : [])
+})
+
+it('plays the machine whose screen has the focus with a gamepad', async () => {
+  const { press } = connectGamepad()
+  const { canvas, moves, pass, isUp } = await liveMsx()
+  const [south, right] = [0, 15]
+  press(true, right)
+  await pass(100)
+  press(false, right)
+  await pass(50)
+  expect(moves).toEqual([])
+
+  act(() => { canvas.focus() })
+  press(true, right)
+  await pass(300)
+  press(true, south)
+  await pass(200)
+  press(false, south, right)
+  await pass(50)
+  const chords = [...new Set(moves.map(move => move.keys.join('+')))]
+  expect(chords).toEqual(['right', 'right+space+trigger_a'])
+  expect(isUp()).toBe(true)
+
+  // The focus leaves the screen while a button is down.
+  press(true, right)
+  await pass(200)
+  expect(isUp()).toBe(false)
+  act(() => { canvas.blur() })
+  await pass(50)
+  expect(isUp()).toBe(true)
+  const sent = moves.length
+  await pass(500)
+  expect(moves).toHaveLength(sent)
+})
+
+it('plays a DOS program with the gamepad layout it has', async () => {
+  const { press } = connectGamepad()
+  const layout = { saves_name: 'game', source: 'workspace', buttons: [
+    { button: 'BTN_SOUTH', keys: ['0', 'return'], label: '끝' }, { button: 'BTN_EAST', keys: ['space'], label: '뛰기' },
+  ] }
+  const { canvas, moves, pass, isUp } = await liveHeld(machineStreamSources[0], () => Response.json(layout))
+  act(() => { canvas.focus() })
+  await pass(50)
+  // Two keys on one button are typed once, however long it is down.
+  press(true, 0)
+  await pass(300)
+  press(false, 0)
+  await pass(50)
+  expect(moves).toEqual([expect.objectContaining({ keys: ['0', 'return'], sequence: true })])
+  press(true, 1)
+  await pass(300)
+  press(false, 1)
+  await pass(50)
+  expect(new Set(moves.slice(1).map(move => move.keys.join('+')))).toEqual(new Set(['space']))
+  expect(moves.slice(1).reduce((sum, move) => sum + move.hold_frames, 0)).toBeGreaterThanOrEqual(15)
+  expect(isUp()).toBe(true)
+})
+
+it('does not play a machine with a gamepad while another window has the focus', async () => {
+  const { press } = connectGamepad()
+  const { canvas, moves, pass } = await liveMsx()
+  act(() => { canvas.focus() })
+  const away = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+  onTestFinished(() => { away.mockRestore() })
+  press(true, 0)
+  await pass(200)
+  // Coming back with the button still down is not a press either.
+  away.mockReturnValue(true)
+  await pass(200)
+  expect(document.activeElement).toBe(canvas)
+  expect(moves).toEqual([])
+  press(false, 0)
+  await pass(50)
+  press(true, 0)
+  await pass(50)
+  expect(moves[0]?.keys).toEqual(['space', 'trigger_a'])
+})
+
+it('says why a gamepad layout cannot be read, and reads it again', async () => {
+  const { press } = connectGamepad()
+  let layout = () => Response.json({ error: '배치 3번째 줄: 모르는 키' }, { status: 500 })
+  const { view, canvas, moves, pass } = await liveHeld(machineStreamSources[0], () => layout())
+  act(() => { canvas.focus() })
+  await pass(3000)
+  press(true, 0)
+  await pass(50)
+  expect(view.container.textContent).toContain('배치 3번째 줄: 모르는 키')
+  expect(moves).toEqual([])
+  layout = () => Response.json({ buttons: [{ button: 'BTN_SOUTH', keys: ['space'] }] })
+  press(false, 0)
+  act(() => { canvas.blur() })
+  act(() => { canvas.focus() })
+  await pass(50)
+  press(true, 0)
+  await pass(50)
+  expect(moves[0]?.keys).toEqual(['space'])
 })
 
 it('holds a key for a DOS program that watches the keys, and types for one that waits for characters', async () => {

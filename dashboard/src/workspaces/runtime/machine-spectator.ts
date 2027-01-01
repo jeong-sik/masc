@@ -15,6 +15,7 @@ import {
   decodeActionFeed, decodeMachineSound, decodeSeat, isSeatChange, readWav, screenFit, seatLine, SHOWN_ACTIONS,
   wavChannel, type ActionFeed, type MachineSound, type Seat, type WavClip,
 } from './machine-spectator-facts'
+import { buttonsDown, decodePadLayout, type PadButton, type PadLayout, type PadPress } from './machine-gamepad'
 import type { Hand, KeyMove } from './machine-held-keys'
 import { controllerReleased, holdReleaseResult, pressResult, newKeyboard, type Modifier, type TypedMove } from './machine-keyboard'
 import { isRecord } from '../../lib/type-guards'
@@ -97,6 +98,22 @@ async function readClip(source: MachineStreamSource, mark: Mark, signal: AbortSi
   if (!response.ok || response.headers.get('content-type') !== 'audio/wav') return { kind: 'failed' }
   const clip = readWav(await response.arrayBuffer())
   return clip.ok ? { kind: 'clip', clip: clip.value } : { kind: 'failed' }
+}
+
+// The layout the loaded DOS program has for a gamepad, from masc or the
+// workspace. Most have none.
+type ProgramPad =
+  | { readonly kind: 'layout'; readonly layout: PadLayout }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unreadable'; readonly why: string }
+
+async function readProgramPad(): Promise<ProgramPad> {
+  const result = await apiGet<unknown>('/api/v1/play/pad')
+  if (!result.ok) {
+    return result.error.kind === 'not_found' ? { kind: 'none' } : { kind: 'unreadable', why: result.error.message }
+  }
+  const layout = decodePadLayout(result.value)
+  return layout === null ? { kind: 'unreadable', why: '모르는 모양의 응답' } : { kind: 'layout', layout }
 }
 
 type SoundSwitch = 'off' | 'on' | 'stalled'
@@ -240,6 +257,10 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const passing = useRef(false)
   const [keyboard] = useState(() => newKeyboard(source.id))
   const [modifiers, setModifiers] = useState(keyboard.modifiers)
+  // The program on the screen, by the incarnation of its frames, and the one
+  // whose gamepad layout was asked for with what came back.
+  const program = useRef<string | null>(null)
+  const programPad = useRef<{ readonly program: string; readonly pad: ProgramPad | null } | null>(null)
   const nextPiece = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [waitingCount, setWaitingCount] = useState(0)
   // If the focused button disappears, the next digit would otherwise
@@ -491,6 +512,32 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const letGo = (hand?: Hand) => {
     if (keyboard.letGo(performance.now(), hand)) drainSoon()
   }
+  const followProgramPad = () => {
+    const asked = program.current
+    if (source.id !== 'dos' || asked === null || programPad.current?.program === asked) return
+    programPad.current = { program: asked, pad: null }
+    void readProgramPad().then((pad) => {
+      if (programPad.current?.program === asked) programPad.current = { program: asked, pad }
+    })
+  }
+  const pressOfButton = (button: PadButton): PadPress | undefined => {
+    if (source.id !== 'dos') return keyboard.pad[button]
+    const pad = programPad.current?.pad ?? null
+    switch (pad?.kind) {
+      case 'layout':
+        return pad.layout[button]
+      case 'none':
+        return keyboard.pad[button]
+      case 'unreadable':
+        // Asked for again before the next press.
+        programPad.current = null
+        reportInput('게임패드 배치를 읽지 못해 보내지 않았습니다: ' + pad.why)
+        return undefined
+      case undefined:
+        reportInput('게임패드 배치를 읽는 중이라 보내지 않았습니다.')
+        return undefined
+    }
+  }
   const keyButton = (label: string, key: string) => html`
     <button key=${key} type="button" className="btn-ghost" disabled=${!live()}
       style=${/* A thumb that moves a little must not scroll the page and end the hold. */
@@ -647,6 +694,59 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     return () => view.removeEventListener('blur', release)
   }, [source, epoch])
 
+  // A gamepad is read, not heard: its buttons are looked at once a drawn
+  // frame while one is connected. Like the keyboard it plays the screen that
+  // has the focus, so two machines side by side do not both take it. A window
+  // somebody has left keeps its focused element, and a browser may still read
+  // the gamepad for it, so the window is asked for as well.
+  useEffect(() => {
+    const view = canvas.current?.ownerDocument.defaultView
+    if (!view || typeof navigator.getGamepads !== 'function') return
+    let look: number | null = null
+    let down: ReadonlySet<PadButton> = new Set()
+    // The keys each button holds down, which its layout may not name any more
+    // when it goes up.
+    const pressed = new Map<PadButton, readonly string[]>()
+    const read = () => {
+      const pads = navigator.getGamepads()
+      const now = buttonsDown(pads)
+      // What changed since the last look changed in one moment.
+      const at = performance.now()
+      let changed = false
+      for (const [button, keys] of pressed) {
+        if (now.has(button)) continue
+        pressed.delete(button)
+        for (const key of keys) changed = keyboard.up('gamepad', button + ' ' + key, at) || changed
+      }
+      const page = canvas.current?.ownerDocument
+      if (page?.hasFocus() && page.activeElement === canvas.current) {
+        followProgramPad()
+        for (const button of now) {
+          if (down.has(button)) continue
+          const press = pressOfButton(button)
+          if (press === undefined || !takes(press.keys.join(' '))) continue
+          changed = true
+          if (press.kind === 'type') {
+            keyboard.inTurn(press.keys, at)
+            continue
+          }
+          pressed.set(button, press.keys)
+          for (const key of press.keys) keyboard.down('gamepad', button + ' ' + key, key, at)
+        }
+      }
+      down = now
+      if (changed) drainSoon()
+      look = pads.some(pad => pad !== null) ? requestAnimationFrame(read) : null
+    }
+    const connected = () => { if (look === null) look = requestAnimationFrame(read) }
+    connected()
+    view.addEventListener('gamepadconnected', connected)
+    return () => {
+      view.removeEventListener('gamepadconnected', connected)
+      if (look !== null) cancelAnimationFrame(look)
+    }
+  }, [source, epoch])
+
   useEffect(() => {
     if (source.id !== 'dos') return
     return subscribeObserverFrames((frame) => {
@@ -690,6 +790,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     const clearFrame = () => {
       stopInputs()
       incarnation = null
+      program.current = null
       publication += 1
       const screen = canvas.current
       if (screen) {
@@ -765,6 +866,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           } else {
             if (incarnation !== null && incarnation !== frame.mark.incarnation) clearFrame()
             incarnation = frame.mark.incarnation
+            program.current = incarnation
             if (frame.watchesKeys !== null) {
               keyboard.follow(frame.watchesKeys, performance.now())
               setModifiers(keyboard.modifiers)
@@ -866,7 +968,14 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
             if (!event.repeat) keyDown('keyboard', event.code || event.key, key)
           }}
           onKeyUp=${(event: ReactKeyboardEvent) => keyUp('keyboard', event.code || event.key)}
-          onBlur=${() => letGo('keyboard')}
+          onFocus=${() => {
+            // Somebody may have changed the layout since the screen was last clicked.
+            programPad.current = null
+          }}
+          onBlur=${() => {
+            letGo('keyboard')
+            letGo('gamepad')
+          }}
           style=${{
             display: 'block', margin: '0 auto', height: 'auto', background: 'black',
             width: fit === null || !fit.crisp ? '100%' : fit.width + 'px',
@@ -888,7 +997,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
         </div>
         ${canPress && html`
           <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-            화면을 클릭하면 키보드로도 입력합니다.${source.id === 'dos' ? ' 누르면 DOS 컨트롤러를 쥐게 됩니다.' : ''}
+            화면을 클릭하면 키보드와 게임패드로도 입력합니다.${source.id === 'dos' ? ' 누르면 DOS 컨트롤러를 쥐게 됩니다.' : ''}
           </div>
         `}
       `}

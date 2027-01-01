@@ -6,6 +6,7 @@
 // order. Which of the two is decided here and nowhere else: another machine is
 // another entry in [machines].
 
+import { hold, type PadLayout } from './machine-gamepad'
 import { HeldKeys, type Hand, type KeyMove, type KeyTurn } from './machine-held-keys'
 import { isRecord } from '../../lib/type-guards'
 
@@ -16,6 +17,8 @@ export type TypedMove = { readonly keys: readonly string[] }
 interface Keys {
   /** [id] names the physical key or button, which a later [up] gives again. */
   down(hand: Hand, id: string, key: string, at: number): void
+  /** Each of [keys] down and up again, one after another. */
+  inTurn(keys: readonly string[], at: number): void
   /** Whether the key going up leaves something to send. */
   up(hand: Hand, id: string, at: number): boolean
   /** Every key [hand] holds goes up; without a hand, every key. Answers as [up]. */
@@ -41,6 +44,10 @@ export class TypedKeys implements Keys {
 
   down(_hand: Hand, _id: string, key: string): void {
     this.typed.push(key)
+  }
+
+  inTurn(keys: readonly string[]): void {
+    this.typed.push(...keys)
   }
 
   up(): boolean {
@@ -76,17 +83,44 @@ type Machine = {
   /** Whether its programs watch the keys, until a frame says so itself. */
   readonly watchesKeys: boolean
   readonly modifiers: readonly Modifier[]
+  /** What a gamepad's buttons stand for in a program that watches the keys and
+      has no layout of its own. */
+  readonly pad: PadLayout
 }
 
 const shift: Modifier = { name: 'Shift', label: 'Shift', key: 'shift' }
 const ctrl: Modifier = { name: 'Control', label: 'Ctrl', key: 'ctrl' }
 
+const directions = {
+  BTN_DPAD_UP: hold('up'), BTN_DPAD_DOWN: hold('down'), BTN_DPAD_LEFT: hold('left'), BTN_DPAD_RIGHT: hold('right'),
+} satisfies PadLayout
+
 const machines = {
-  // A DOS program says with each frame how it takes keys.
-  dos: { watchesKeys: false, modifiers: [shift, ctrl, { name: 'Alt', label: 'Alt', key: 'alt' }] },
-  // An MSX program reads the key matrix.
-  msx: { watchesKeys: true, modifiers: [shift, ctrl, { name: 'Alt', label: 'GRAPH', key: 'graph' }] },
+  // A DOS program says with each frame how it takes keys. Its games had no
+  // button in common, but most use a modifier or the space bar.
+  dos: {
+    watchesKeys: false, modifiers: [shift, ctrl, { name: 'Alt', label: 'Alt', key: 'alt' }],
+    pad: {
+      ...directions, BTN_SOUTH: hold('space'), BTN_EAST: hold('alt'), BTN_WEST: hold('ctrl'), BTN_NORTH: hold('up'),
+      BTN_TL: hold('shift'), BTN_TR: hold('shift'), BTN_START: hold('return'), BTN_SELECT: hold('esc'),
+    },
+  },
+  // An MSX program reads the key matrix, or the joystick in port 1. The arrows
+  // are both at once; a game fires with the space bar or trigger A.
+  msx: {
+    watchesKeys: true, modifiers: [shift, ctrl, { name: 'Alt', label: 'GRAPH', key: 'graph' }],
+    pad: {
+      ...directions, BTN_SOUTH: hold('space', 'trigger_a'), BTN_EAST: hold('trigger_b'), BTN_WEST: hold('graph'),
+      BTN_TL: hold('shift'), BTN_TR: hold('ctrl'), BTN_START: hold('return'), BTN_SELECT: hold('esc'),
+    },
+  },
 } satisfies Record<string, Machine>
+
+// A program that waits for characters is a menu to walk or a question to answer.
+const menuPad: PadLayout = {
+  ...directions, BTN_SOUTH: hold('return'), BTN_EAST: hold('esc'), BTN_NORTH: hold('y'), BTN_WEST: hold('n'),
+  BTN_START: hold('space'),
+}
 
 const noModifiers: readonly Modifier[] = []
 
@@ -104,6 +138,11 @@ export class MachineKeyboard implements Keys {
     return this.watches ? this.machine.modifiers : noModifiers
   }
 
+  /** What a gamepad's buttons stand for when the program has no layout. */
+  get pad(): PadLayout {
+    return this.watches ? this.machine.pad : menuPad
+  }
+
   /** Another program can take keys the other way. What was made for the one
       before it still goes out first, and no key stays down for it. */
   follow(watches: boolean, at: number): void {
@@ -115,6 +154,11 @@ export class MachineKeyboard implements Keys {
   down(hand: Hand, id: string, key: string, at: number): void {
     if (this.watches) this.held.down(hand, id, key, at)
     else this.typed.down(hand, id, key)
+  }
+
+  inTurn(keys: readonly string[], at: number): void {
+    if (this.watches) this.held.inTurn(keys, at)
+    else this.typed.inTurn(keys)
   }
 
   up(hand: Hand, id: string, at: number): boolean {

@@ -185,6 +185,8 @@ let masked_arguments (ctx : context) =
   Secret_patterns.redact_json_by ~masks_key:(Fun.const false)
     ~on_string:(Keeper_secret_redaction.redact_prose redaction) ctx.arguments
 
+let open_count_json = function Some count -> `Int count | None -> `Null
+
 (* [post_to_slack] and [post_to_discord] show the recorded question in the
    Slack or Discord conversation its answer returns to and say what became of
    that, or [None] when the question has no such conversation. They run after
@@ -236,14 +238,16 @@ let handle_ask ?source_turn_ref ?continuation_channel ?discord_origin ?post_to_s
                again instead of waiting, and a human reading a list of
                five answers the top one. *)
             let open_count =
-              Keeper_ask_store.open_ask_count ~base_path ~keeper_name
+              Keeper_ask_store.observed_open_count ~base_path ~keeper_name
+                ~ask_id:a.ask_id ~after:`Asked
             in
             (* Recording a question spends an operator's attention
                later, so the act is logged where it happens rather than
                inferred from the store's file changing. *)
             Log.Keeper.info
-              "keeper_ask: keeper=%s ask_id=%s questions=%d open=%d" keeper_name
-              a.ask_id (List.length a.questions) open_count;
+              "keeper_ask: keeper=%s ask_id=%s questions=%d open=%s" keeper_name
+              a.ask_id (List.length a.questions)
+              (Option.fold ~none:"unavailable" ~some:string_of_int open_count);
             let posted field post =
               match Option.bind post (fun post -> post a) with
               | None -> []
@@ -255,7 +259,7 @@ let handle_ask ?source_turn_ref ?continuation_channel ?discord_origin ?post_to_s
             let body =
               match ask_json a with
               | `Assoc fields ->
-                  `Assoc (fields @ (("open_count", `Int open_count) :: posts))
+                  `Assoc (fields @ (("open_count", open_count_json open_count) :: posts))
               | other -> other
             in
             Some
@@ -429,9 +433,7 @@ let handle_ask_status ~tool_name ~start_time (ctx : context) : Tool_result.resul
   let rows = match snapshot with
     | Keeper_ask_store.Missing_log -> []
     | Keeper_ask_store.Stored_rows rows -> rows in
-  let open_count = List.fold_left
-      (fun count (_, (_, resolution)) -> if is_open resolution then count + 1 else count)
-      0 rows in
+  let open_count = Keeper_ask_store.count_open_rows rows in
   let selected =
     List.filter
       (fun (ask_id, (_, resolution)) ->
@@ -514,6 +516,8 @@ let handle_ask_withdraw ~tool_name ~start_time (ctx : context) : Tool_result.res
                         ("withdrawn", `Bool true);
                         ("ask_id", `String ask_id);
                         ( "open_remaining",
-                          `Int (Keeper_ask_store.open_ask_count ~base_path ~keeper_name)
+                          open_count_json
+                            (Keeper_ask_store.observed_open_count ~base_path ~keeper_name
+                               ~ask_id ~after:`Withdrawn)
                         );
                       ]))))

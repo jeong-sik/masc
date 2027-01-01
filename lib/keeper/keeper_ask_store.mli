@@ -137,9 +137,18 @@ val settled :
     recorded. *)
 
 val open_ask_count : base_path:string -> keeper_name:string -> int
-(** How many questions this Keeper is waiting on. Counts the stored rows
-    without loading every ask into the caller; the ask tool handlers and the
-    answer route report it, the waiting inventory does not read it. *)
+(** Best-effort count for existing local readers. A read error also
+    produces zero. Do not use this for a receipt. *)
+
+val count_open_rows : row list -> int
+(** Count the open questions in one authoritative snapshot. *)
+
+val observed_open_count :
+  base_path:string -> keeper_name:string -> ask_id:string ->
+  after:[ `Asked | `Answered | `Withdrawn ] -> int option
+(** A post-write observation. A missing, unreadable or older snapshot that
+    cannot see the requested transition gives [None], independently of
+    whether the write itself was acknowledged. *)
 
 module For_testing : sig
   val answer_with_interleaving :

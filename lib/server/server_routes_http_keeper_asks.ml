@@ -90,7 +90,7 @@ let ask_answer_response ~keeper_name ~ask_id ~actor ~workspace ~answers ~open_re
     ; "actor", `String actor
     ; "answer_count", `Int (List.length answers)
     ; "answered_question_ids", question_ids answers
-    ; "open_remaining", `Int open_remaining ]
+    ; "open_remaining", (match open_remaining with Some count -> `Int count | None -> `Null) ]
   in
   let fields = match workspace with
     | Some value -> ("workspace", value) :: fields
@@ -156,6 +156,6 @@ let handle_keeper_ask_answer ~actor state request reqd =
                 let status, body =
                   ask_answer_response ~keeper_name ~ask_id ~actor ~workspace ~answers
                     ~open_remaining:
-                      (Keeper_ask_store.open_ask_count ~base_path ~keeper_name)
+                      (Keeper_ask_store.observed_open_count ~base_path ~keeper_name ~ask_id ~after:`Answered)
                 in
                 respond_json_value_with_cors ~status request reqd body))

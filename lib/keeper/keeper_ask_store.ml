@@ -282,6 +282,32 @@ let find_row rows_list ask_id =
     (fun (id, row) -> if String.equal id ask_id then Some row else None)
     rows_list
 
+let count_open_rows rows =
+  List.fold_left
+    (fun count (_, (_, resolution)) ->
+      match resolution with
+      | Keeper_ask.Open -> count + 1
+      | Keeper_ask.Answered_by _ | Keeper_ask.Withdrawn_because _ -> count)
+    0 rows
+
+let observed_open_count ~base_path ~keeper_name ~ask_id ~after =
+  match rows_result ~base_path ~keeper_name with
+  | Error error ->
+      Log.Keeper.warn "keeper_ask_store: open count unavailable: %s" (read_error_to_string error);
+      None
+  | Ok Missing_log -> None
+  | Ok (Stored_rows rows) ->
+      match find_row rows ask_id with
+      | None -> None
+      | Some (_, resolution) ->
+          (* A newly asked question might already have been answered. *)
+          match after, resolution with
+          | `Asked, _
+          | `Answered, Keeper_ask.Answered_by _
+          | `Withdrawn, Keeper_ask.Withdrawn_because _ -> Some (count_open_rows rows)
+          | `Answered, (Keeper_ask.Open | Keeper_ask.Withdrawn_because _)
+          | `Withdrawn, (Keeper_ask.Open | Keeper_ask.Answered_by _) -> None
+
 (* Append [Answered] and confirm the canonical first terminal row. *)
 let append_answered ~before_append ~after_append ~base_path ~keeper_name ~ask_id ~answers
     ~responder ~now =

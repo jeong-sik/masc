@@ -60,14 +60,16 @@ let decisions () =
     [ conflicting; `Null; `Assoc []; response ~target:"other" (); response ~decision:"reject" () ];
   let ask = Cmd.Post_ask_answer { keeper = "alpha"; ask_id = "q";
                                   answers = [ "part-1", Ask_wrote "ok"; "part-2", Ask_skipped ] } in
-  let answer ?(recorded = true) ?(count = 2) ?(ask_id = "q") () =
+  let answer ?(recorded = true) ?(count = 2) ?(ask_id = "q") ?(remaining = `Int 0) () =
     `Assoc [ "recorded", `Bool recorded; "ask_id", `String ask_id; "answer_count", `Int count;
-             "actor", `String "operator"; "open_remaining", `Int 0 ]
+             "actor", `String "operator"; "open_remaining", remaining ]
   in
   List.iter (unknown ask (Cmd.Get_asks { keeper = None; include_resolved = false }))
     [ `String "queued"; `Assoc [ "ok", `Bool true ]; answer ~count:1 (); answer ~ask_id:"other" ();
-      answer ~recorded:false () ];
-  let _, answered, _ = post m ask (answer ()) in
+      answer ~recorded:false (); answer ~remaining:(`Int (-1)) (); answer ~remaining:(`String "0") () ];
+  let _, known, _ = post m ask (answer ()) in
+  Alcotest.(check bool) "a measured zero is accepted" true (toast Model.Toast_success known);
+  let _, answered, _ = post m ask (answer ~remaining:`Null ()) in
   Alcotest.(check bool) "a complete recorded submission enters the activity log" true
     (match recorded answered with
      | [ d ] -> d.kind = Work_store.Decision_ask_answered && d.keeper = Some "alpha"

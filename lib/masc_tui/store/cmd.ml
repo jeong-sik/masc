@@ -221,7 +221,7 @@ type get_request =
   | Get_presets
   | Get_preset_show of { name : string }
   | Get_exact_lane_run_detail of { run_id : string }
-  | Get_goal_confirmation of { goal_id : string; node_id : string }
+  | Get_goal_confirmation of { goal_id : string; node_id : string; read_id : int }
   | Get_lane_addon_declaration of { source_path : string; read_id : int }
   | Get_lane_addon_action_status of {
       submission_id : int;
@@ -267,6 +267,7 @@ type post_request =
     }
   | Post_goal_confirmation of {
       goal_id : string;
+      submission_id : int;
       proof : Wire_goal_confirmation.proof;
     }
   | Post_verification_verdict of {

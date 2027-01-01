@@ -128,6 +128,7 @@ type t = {
   late_approval_attempts : Wire_gate.late_approval_attempt list Observed.t;
   late_approval_absent : bool;
   late_approval_auth_denied : bool;
+  pending_goal_confirmations : (string * int) list;
   recent_decisions_24h : decision_audit_entry list;
   wardrobe : (Wire_wardrobe.target * Wire_wardrobe.t Observed.t) option;
   receipt_book : receipt_book option;
@@ -203,6 +204,7 @@ let empty =
     late_approval_attempts = Observed.unreported;
     late_approval_absent = false;
     late_approval_auth_denied = false;
+    pending_goal_confirmations = [];
     recent_decisions_24h = [];
     wardrobe = None;
     receipt_book = None;

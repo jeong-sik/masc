@@ -138,6 +138,9 @@ type t = {
   late_approval_attempts : Wire_gate.late_approval_attempt list Observed.t;
   late_approval_absent : bool;
   late_approval_auth_denied : bool;
+  pending_goal_confirmations : (string * int) list;
+  (** The submission that still owns the UI response for each Goal.
+      Reopening the dialog retires the previous submission for that Goal. *)
   recent_decisions_24h : decision_audit_entry list;
   wardrobe : (Wire_wardrobe.target * Wire_wardrobe.t Observed.t) option;
   receipt_book : receipt_book option;

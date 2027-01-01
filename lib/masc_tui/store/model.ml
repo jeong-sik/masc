@@ -177,6 +177,11 @@ type correction_recovery =
       observed : Wire_verification.correction_history option;
     }
 
+type goal_proof_read =
+  | No_goal_read
+  | Reading_goal_proof of int
+  | Goal_standing of Wire_goal_confirmation.standing
+
 type inline_modal_state = {
   kind : Nav.inline_action_kind;
   fields : modal_form_field list;
@@ -191,7 +196,7 @@ type inline_modal_state = {
   skill_preview_id : int option;
   addon_check_failed_for : (string * string) option;
   note_prefill_id : int option;
-  goal_standing : Wire_goal_confirmation.standing option;
+  goal_standing : goal_proof_read;
   prompt_as_read : Wire_prompts.prompt_item option;
   error : string option;
 }

@@ -247,11 +247,14 @@ let confirm_goal (form : Form.t) ~goal_id =
   match Modal_form.goal_proof_to_confirm form.modal with
   | None -> Ok (form.m, [])
   | Some proof ->
-      Form.close_and_post form
+      let submission_id, m = Model.next_modal_submission_id form.m in
+      let pending = List.remove_assoc goal_id m.work.pending_goal_confirmations in
+      let work = { m.work with pending_goal_confirmations = (goal_id, submission_id) :: pending } in
+      Form.close_and_post { form with m = { m with work } }
         (Say.make
            ~ko:("Goal 완료 확정 전송 중: " ^ goal_id)
            ~en:("Submitting goal confirmation: " ^ goal_id))
-        (Cmd.Post_goal_confirmation { goal_id; proof })
+        (Cmd.Post_goal_confirmation { goal_id; proof; submission_id })
 
 let seconds_per_delay_unit = function
   | 's' -> Some 1

@@ -193,6 +193,11 @@ type correction_recovery =
       observed : Wire_verification.correction_history option;
     }
 
+type goal_proof_read =
+  | No_goal_read
+  | Reading_goal_proof of int
+  | Goal_standing of Wire_goal_confirmation.standing
+
 type inline_modal_state = {
   kind : Nav.inline_action_kind;
   fields : modal_form_field list;
@@ -214,10 +219,9 @@ type inline_modal_state = {
   note_prefill_id : int option;
   (** [Some id] allows that note read to seed this open draft. [None] means
       there is no eligible prefill, including after an operator edit. *)
-  goal_standing : Wire_goal_confirmation.standing option;
-  (** What proves the Goal of a [Nav.Goal_confirm] dialog. [None] until the
-      read sent for that Goal when the dialog opened has answered, and in
-      every other dialog. *)
+  goal_standing : goal_proof_read;
+  (** A pending proof belongs to one opening of the confirmation dialog.
+      Only that read can supply a proof for the person to confirm. *)
   prompt_as_read : Wire_prompts.prompt_item option;
   (** The prompt a [Nav.Prompt_override_form] saves over: as the list had it
       when the form opened, or as the server answered a save with it because

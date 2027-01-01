@@ -26,7 +26,11 @@ let open_goal_confirm_modal (m : Model.t) (g : Wire_goals.goal) =
   let next, cmds = Nav_forms.open_inline_modal m kind in
   match next.inline_modal with
   | Some modal when Nav.equal_inline_action_kind modal.kind kind ->
-      ( next
+      let read_id, next = Model.next_modal_submission_id next in
+      let modal = { modal with goal_standing = Model.Reading_goal_proof read_id } in
+      let work = { next.work with
+        pending_goal_confirmations = List.remove_assoc g.id next.work.pending_goal_confirmations } in
+      ( { next with inline_modal = Some modal; work }
       , cmds
         @ [
             Cmd.Http_get
@@ -34,7 +38,7 @@ let open_goal_confirm_modal (m : Model.t) (g : Wire_goals.goal) =
                 epoch = m.epoch;
                 req =
                   Cmd.Get_goal_confirmation
-                    { goal_id = g.id; node_id = g.node_id };
+                    { goal_id = g.id; node_id = g.node_id; read_id };
               };
           ] )
   | Some _ | None -> (next, cmds)

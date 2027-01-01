@@ -460,8 +460,10 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_runtime.exact_lane_run_detail ~now ~run_id result m
   | Msg.Reply_goal_transition { goal_id; modal_submission_id; result } ->
       Update_action_ack.goal_transition ~now ~goal_id ~modal_submission_id result m
-  | Msg.Reply_goal_confirmation { goal_id; result } ->
-      Update_http_goal.goal_confirmation ~now ~goal_id result m
+  | Msg.Reply_goal_confirmation_sent { goal_id; submission_id; result } ->
+      Update_http_work.goal_confirmation_sent ~now ~goal_id ~submission_id result m
+  | Msg.Reply_goal_confirmation { goal_id; read_id; result } ->
+      Update_http_goal.goal_confirmation ~now ~goal_id ~read_id result m
   | Msg.Reply_lane_addon_declaration { source_path; read_id; result } ->
       Update_http_lanes.lane_addon_declaration ~now ~read_id ~source_path result m
   | Msg.Reply_lane_addon_declaration_saved { file_name; submission_id; result } ->

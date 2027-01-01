@@ -210,9 +210,12 @@ let test_active_and_stale_workspace_mismatch_8_handlers () =
   let m_goal, _ =
     Nav_forms.open_inline_modal (base_model ()) (Nav.Goal_confirm { goal_id = "g-1" })
   in
+  let read_id, m_goal = Model.next_modal_submission_id m_goal in
+  let m_goal = { m_goal with inline_modal = Option.map (fun (modal : Model.inline_modal_state) ->
+       { modal with goal_standing = Model.Reading_goal_proof read_id }) m_goal.inline_modal } in
   let active_goal_ws =
     deliver
-      (Msg.Reply_goal_confirmation { goal_id = "g-1"; result = Error err_ws_mismatch })
+      (Msg.Reply_goal_confirmation { read_id; goal_id = "g-1"; result = Error err_ws_mismatch })
       m_goal
   in
   assert_mismatch_recovered ~label:"active goal_confirmation Workspace_mismatch"
@@ -223,12 +226,12 @@ let test_active_and_stale_workspace_mismatch_8_handlers () =
   assert_mismatch_recovered ~label:"stale goal_confirmation Workspace_mismatch"
     ~before:m_goal
     (deliver
-       (Msg.Reply_goal_confirmation { goal_id = "g-other"; result = Error err_ws_mismatch })
+       (Msg.Reply_goal_confirmation { read_id; goal_id = "g-other"; result = Error err_ws_mismatch })
        m_goal);
   assert_stale_500_ignored ~label:"stale goal_confirmation 500"
     ~before:m_goal
     (deliver
-       (Msg.Reply_goal_confirmation { goal_id = "g-other"; result = Error err_500 })
+       (Msg.Reply_goal_confirmation { read_id; goal_id = "g-other"; result = Error err_500 })
        m_goal);
 
   (* 1d. machine_screen *)

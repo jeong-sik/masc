@@ -2360,7 +2360,7 @@ let test_setup_key_inline_modal_masks_secret () =
       skill_preview_id = None;
       addon_check_failed_for = None;
       note_prefill_id = None;
-      goal_standing = None;
+      goal_standing = Model.No_goal_read;
       prompt_as_read = None;
       error = None;
     }
@@ -2424,7 +2424,7 @@ let test_goal_confirmation_shows_all_of_a_long_proof () =
         Some
           {
             (Modal_form.inline_modal_for kind) with
-            goal_standing = Some (Wire_goal_confirmation.Proven proof);
+            goal_standing = Model.Goal_standing (Wire_goal_confirmation.Proven proof);
           };
     }
   in

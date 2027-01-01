@@ -37,8 +37,8 @@ let goal_rows ~lang ~width (modal : Model.inline_modal_state) =
   in
   let standing =
     match modal.goal_standing with
-    | Some (Wire_goal_confirmation.Proven p) -> proof p
-    | Some (Wire_goal_confirmation.Confirmed_unfinished p) ->
+    | Model.Goal_standing (Wire_goal_confirmation.Proven p) -> proof p
+    | Model.Goal_standing (Wire_goal_confirmation.Confirmed_unfinished p) ->
         rows `Warning
           (say
              ~ko:
@@ -48,7 +48,7 @@ let goal_rows ~lang ~width (modal : Model.inline_modal_state) =
                "The confirmation is recorded, but the Goal is not complete yet. \
                 Confirming again finishes it.")
         @ proof p
-    | Some Wire_goal_confirmation.Not_waiting ->
+    | Model.Goal_standing Wire_goal_confirmation.Not_waiting ->
         rows `Hint
           (say
              ~ko:
@@ -57,14 +57,16 @@ let goal_rows ~lang ~width (modal : Model.inline_modal_state) =
              ~en:
                "This Goal no longer waits for a confirmation: someone confirmed \
                 it, or it moved to another phase.")
-    | Some Wire_goal_confirmation.Unproven ->
+    | Model.Goal_standing Wire_goal_confirmation.Unproven ->
         rows `Warning
           (say ~ko:"지금 기준으로 증명된 기록이 없어 확정할 수 없습니다."
              ~en:
                "Nothing proves the Goal under its current criterion, so it \
                 cannot be confirmed.")
-    | None when Option.is_some modal.error -> []
-    | None ->
+    | Model.No_goal_read when Option.is_some modal.error -> []
+    | Model.No_goal_read ->
+        rows `Warning (say ~ko:"완료 증명을 조회하지 않았습니다." ~en:"The proof has not been requested.")
+    | Model.Reading_goal_proof _ ->
         rows `Waiting
           (Glyph.to_utf8 Glyph.Live_working ^ " "
           ^ say ~ko:"완료 증명을 읽는 중…" ~en:"Reading the proof…")

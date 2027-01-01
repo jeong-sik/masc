@@ -2143,7 +2143,7 @@ let goal_standing_read ~config ~node_id =
       ~query:Masc_tui_protocol.Goal_confirmation_graphql_query.query ()
   in
   Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
-  Wire_goal_confirmation.decode_standing (Yojson.Safe.from_string response.body)
+  Wire_goal_confirmation.decode_standing ~node_id (Yojson.Safe.from_string response.body)
 
 let goal_confirmation_sent ~config proof =
   let response =
@@ -2153,7 +2153,7 @@ let goal_confirmation_sent ~config proof =
       (Yojson.Safe.to_string (Wire_goal_confirmation.confirm_body proof))
   in
   Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
-  Wire_goal_confirmation.decode_confirmed (Yojson.Safe.from_string response.body)
+  Wire_goal_confirmation.decode_confirmed proof (Yojson.Safe.from_string response.body)
 
 (* Query.node and Mutation.confirmGoal: the id the Goals screen holds reads the
    Goal's proof once the verifier commits it, while the Goal waits. The server

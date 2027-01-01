@@ -148,6 +148,72 @@ let test_reported_openai_cost_reaches_sync_and_stream_usage () =
     (Option.is_none (Parse.usage_of_openai_json (`Assoc [])))
 ;;
 
+let test_raw_cache_read_withdrawal () =
+  let verify label input write expected (response : Types.api_response) =
+    let usage = Option.get response.usage in
+    check_int (label ^ " input retained") input usage.input_tokens;
+    Alcotest.(check (option int)) (label ^ " independent write") write
+      (Types.reported_cache_creation_input_tokens response);
+    Alcotest.(check (option int)) (label ^ " read") expected
+      (Types.reported_cache_read_input_tokens response);
+    Alcotest.(check (option int)) (label ^ " attributed read") expected
+      (Types.attributed_cache_usage response).cache_read_input_tokens;
+    Alcotest.(check (option bool)) (label ^ " hit") (Option.map (fun n -> n > 0) expected)
+      (Types.cache_hit response)
+  in
+  let run label input write updates expected =
+    let state = Streaming.create_openai_stream_state () in
+    let acc = Complete_stream_acc.create_stream_acc () in
+    let feed raw =
+      let parsed = Openai_wire.parse_openai_sse_chunk
+          ~streaming_reasoning:Reasoning_dialect.No_streaming_reasoning raw in
+      let events, _ = Streaming.openai_sse_parse_result_to_events state parsed in
+      List.iter (Complete_stream_acc.accumulate_event acc) events
+    in
+    let packet fields = feed ({|{"id":"c","model":"m","choices":[],"usage":{|} ^ fields ^ "}}") in
+    let writing = match write with
+      | None -> ""
+      | Some n -> Printf.sprintf {|,"cache_write_tokens":%d|} n
+    in
+    feed {|{"id":"c","model":"m","choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}|};
+    packet (Printf.sprintf
+      {|"prompt_tokens":%d,"completion_tokens":2,"cost":0.04,"prompt_tokens_details":{"cached_tokens":10%s}|}
+      input writing);
+    List.iter packet updates;
+    feed "[DONE]";
+    match Complete_stream_acc.finalize_stream_acc acc with
+    | Error _ -> Alcotest.fail (label ^ " stream was lost")
+    | Ok response ->
+      verify label input write expected response;
+      Alcotest.(check (option (float 1e-9))) (label ^ " independent charge")
+        (Some 0.04) (Option.get response.usage).cost_usd
+  in
+  let omitted = {|"completion_tokens":4|} in
+  let duplicate = {|"prompt_tokens_details":{"cached_tokens":10,"cached_tokens":10}|} in
+  let conflict = {|"prompt_cache_hit_tokens":10,"prompt_tokens_details":{"cached_tokens":9}|} in
+  run "omission alone" 10 None [ omitted ] (Some 10);
+  run "duplicate after full hit" 10 None [ duplicate ] None;
+  run "omission after withdrawal" 10 None [ duplicate; omitted ] None;
+  run "ambiguous read preserves writes" 12 (Some 2) [ conflict; omitted ] None;
+  run "explicit zero" 12 (Some 2) [ duplicate; omitted; {|"prompt_cache_hit_tokens":0|} ] (Some 0);
+  run "explicit correction" 12 (Some 2) [ conflict; omitted; {|"prompt_tokens_details":{"cached_tokens":6}|} ] (Some 6);
+  let state = Streaming.create_openai_stream_state () in
+  let acc = Complete_stream_acc.create_stream_acc () in
+  let feed name frame =
+    let events, _ = Streaming.responses_sse_to_events state (Some name) frame in
+    List.iter (Complete_stream_acc.accumulate_event acc) events
+  in
+  feed "response.created"
+    {|{"type":"response.created","response":{"id":"resp_1","model":"m","status":"in_progress","usage":{"input_tokens":12,"output_tokens":2,"input_tokens_details":{"cached_tokens":10,"cache_write_tokens":2}}}}|};
+  feed "response.output_text.delta"
+    {|{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"ok"}|};
+  feed "response.completed"
+    {|{"type":"response.completed","response":{"id":"resp_1","model":"m","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens_details":{"cached_tokens":10,"cached_tokens":4}}}}|};
+  match Complete_stream_acc.finalize_stream_acc acc with
+  | Error _ -> Alcotest.fail "Responses stream was lost"
+  | Ok response -> verify "Responses input details" 12 (Some 2) None response
+;;
+
 let test_raw_usage_ambiguity () =
   let run label suffix output charge =
     let verify path (response : Types.api_response) =
@@ -639,6 +705,8 @@ let suites =
             test_parse_top_level_error_declares_status
       ; Alcotest.test_case "reported cost survives sync and stream accounting" `Quick
             test_reported_openai_cost_reaches_sync_and_stream_usage
+      ; Alcotest.test_case "raw reads can be withdrawn and restored independently" `Quick
+            test_raw_cache_read_withdrawal
       ; Alcotest.test_case "conflicting usage agrees in direct parsing and raw replay" `Quick
             test_raw_usage_ambiguity
       ; Alcotest.test_case "partial streaming usage preserves counter presence" `Quick

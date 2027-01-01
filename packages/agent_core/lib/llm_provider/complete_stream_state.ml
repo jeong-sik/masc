@@ -102,13 +102,15 @@ let overlay_delta_usage (current : Types.delta_usage option) (delta : Types.delt
           (if delta.output_snapshot then delta.output_tokens
            else latest delta.output_tokens previous.output_tokens)
       ; output_snapshot = delta.output_snapshot || previous.output_snapshot
+      ; cache_read_snapshot = delta.cache_read_snapshot || previous.cache_read_snapshot
       ; cache_snapshot = delta.cache_snapshot || previous.cache_snapshot
       ; cache_creation_input_tokens =
           latest_cache
             delta.cache_creation_input_tokens
             previous.cache_creation_input_tokens
       ; cache_read_input_tokens =
-          latest_cache delta.cache_read_input_tokens previous.cache_read_input_tokens
+          (if delta.cache_read_snapshot then delta.cache_read_input_tokens
+           else latest_cache delta.cache_read_input_tokens previous.cache_read_input_tokens)
       ; cost_usd = latest delta.cost_usd previous.cost_usd
       ; reasoning_tokens = latest delta.reasoning_tokens previous.reasoning_tokens
       ; cache_write_lifetime =

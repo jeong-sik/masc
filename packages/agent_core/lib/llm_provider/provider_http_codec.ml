@@ -750,6 +750,7 @@ module Token_usage = struct
       ; cache_write_lifetime = (if creation then writes.inferred_write_lifetime else None)
       ; cache_write_breakdown = (if creation then writes.cache_write_breakdown else None)
       ; reasoning_tokens = None
+      ; cache_read_snapshot = false
       ; cache_snapshot = false
       ; gateway_spend = None
       ; cost_usd = None
@@ -828,7 +829,12 @@ module Token_usage = struct
       in
       (* A rejected envelope has no usable cache fields. A valid sparse
          packet updates just the counts it supplies. *)
-      Some (fields, { delta with cache_snapshot = Option.is_none fields })
+      let sparse =
+        { delta with
+          cache_read_snapshot = observation.cache.read <> Absent
+        ; cache_snapshot = Option.is_none fields }
+      in
+      Some (fields, sparse)
   ;;
 
   let chat_delta ~include_timing = openai_delta Openai_chat ~include_timing

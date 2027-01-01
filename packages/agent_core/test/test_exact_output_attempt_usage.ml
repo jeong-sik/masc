@@ -26,7 +26,10 @@ let rules =
       let body =
         {|{"id":"c","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":7,"output_tokens":-1}}|} in
       match parse ~http_codec:Provider_http_codec.anthropic_messages ~provider_kind:Provider_config.Anthropic body with
-      | Ok (({ usage = Some u; _ }, None), _) -> u.output_tokens = -1
+      | Ok ((answer, None), _) ->
+        let reported = Types.reported_tokens answer in
+        Option.is_none answer.usage && reported.reported_input_tokens = Some 7
+        && reported.reported_output_tokens = None
       | Ok _ | Error _ -> false)
   ; holds "a queued Responses projection retains its observed cost on the refused visit" (fun () ->
       let body =

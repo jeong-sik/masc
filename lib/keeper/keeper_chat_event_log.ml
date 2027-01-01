@@ -147,6 +147,8 @@ let delta_usage_of_json json : (Agent_core.Types.delta_usage, string) result =
           Option.value ~default:false (json |> member "input_snapshot" |> to_bool_option)
       ; output_snapshot =
           Option.value ~default:false (json |> member "output_snapshot" |> to_bool_option)
+      ; cache_read_snapshot =
+          Option.value ~default:false (json |> member "cache_read_snapshot" |> to_bool_option)
       ; cache_snapshot =
           Option.value ~default:false (json |> member "cache_snapshot" |> to_bool_option)
       ; cost_usd = json |> member "cost_usd" |> to_float_option

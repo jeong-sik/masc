@@ -751,6 +751,9 @@ type delta_usage =
   ; output_snapshot : bool [@default false]
     (** Replace the cumulative output. [None] withdraws an earlier output
         without withdrawing a valid input or its cache observation. *)
+  ; cache_read_snapshot : bool [@default false]
+    (** A sparse packet can replace or withdraw a cache read without
+        changing the independently reported write and its allocation. *)
   ; cache_snapshot : bool [@default false]
     (** Replace the entire cache observation, including explicit withdrawals.
         Older events update only the fields they carry. *)

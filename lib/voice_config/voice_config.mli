@@ -63,13 +63,14 @@ type endpoint = {
     environment variable holding the credential (not the
     credential itself).  [base_url] / [mcp_url]
     are populated based on [kind]; an [Elevenlabs_direct] endpoint that is
-    loaded without a [base_url] gets {!Voice_address.elevenlabs}, and a
-    [Google_tts] one gets {!Voice_address.google_tts}.
+    loaded without a [base_url] gets {!Voice_address.elevenlabs}. A
+    [Google_tts] one always has {!Voice_address.google_tts}: a file that writes
+    an address for it is refused, because the Google login is sent there.
 
     [quota_project] is the Google Cloud project a [Google_tts] endpoint's
     requests are counted and billed to. Google asks for it when the login is a
     person's; a service account brings its own project. No other kind takes it,
-    and [Google_tts] takes neither [api_key_env] nor [model]: it sends the
+    and [Google_tts] takes no [base_url], [api_key_env] or [model]: it sends the
     Google login of this computer, and the voice name carries the model.
 
     [default_voice] is the voice name this endpoint answers to. A voice id is

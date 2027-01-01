@@ -579,13 +579,14 @@ built — not a string match on the URL:
 |---|---|---|---|
 | `elevenlabs_direct` | `POST <base>/text-to-speech/<voice_id>` | `POST <base>/speech-to-text` | `xi-api-key` |
 | `openai_compat` | `POST <base>/audio/speech` | `POST <base>/audio/transcriptions` | `Authorization: Bearer`, omitted entirely when no `api_key_env` |
-| `google_tts` | `POST <base>/text:synthesize` | — | Google login of this computer (`gcloud`) |
+| `google_tts` | `POST https://texttospeech.googleapis.com/v1/text:synthesize` | — | Google login of this computer (`gcloud`) |
 | `voice_mcp` | MCP tool call | — | — |
 | `macos_say` | `say -v <voice> --file-format=WAVE --data-format=LEI16@22050 -o <clip>.wav -- <text>` | — | — |
 | `whisper_cli` | — | `whisper-cli -m <model> -l auto -nt -f <audio>` | — |
 
 The two command kinds take an optional `command` naming the executable and
-refuse a `base_url`.
+refuse a `base_url`. `google_tts` refuses one too: it sends a Google login, and
+that goes to Google's address only.
 
 An address (`base_url`, `mcp_url`) starts with `http://` or `https://` and names
 a host, without a user name. Any other text fails the load with the name of the
@@ -621,7 +622,9 @@ timeout_seconds = 20.0
 - The request carries the Application Default Credentials of the computer the
   server runs on. Sign in once with `gcloud auth application-default login`, and
   enable the Text-to-Speech API in the project. The server keeps the token for
-  up to 45 minutes and drops it when Google answers 401.
+  up to 45 minutes and drops it when Google answers 401. After signing in as
+  another account, restart the server or wait that long for the new one to be
+  used.
 - `quota_project` is the project the characters are billed to. Google asks for
   it when a person is signed in; a service account brings its own project, so it
   can be left out there. The signed-in account needs permission to use that

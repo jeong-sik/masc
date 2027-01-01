@@ -290,11 +290,33 @@ let parse_endpoint ~ctx json =
        | Some model -> Ok (Some model)
        | None -> Error (Printf.sprintf "%s.model must be a non-blank string" ctx))
   in
+  let* quota_project = optional_project ~ctx json in
+  (* A field the kind reads from nowhere is refused, as an address on a command
+     is. Google's address is one of them: the login it is sent opens more than
+     speech, so the file does not choose where that login goes. *)
+  let* () =
+    let unread =
+      match kind with
+      | Google_tts ->
+        [ "base_url", Option.is_some base_url, "whose login goes to Google's own address only"
+        ; "api_key_env", Option.is_some api_key_env, "which sends the Google login of this computer"
+        ; "model", Option.is_some model, "whose voice name carries the model"
+        ]
+      | Openai_compat | Elevenlabs_direct | Voice_mcp | Macos_say | Espeak_ng | Whisper_cli ->
+        [ "quota_project", Option.is_some quota_project, "which bills no Google Cloud project" ]
+    in
+    match List.find_opt (fun (_, written, _) -> written) unread with
+    | None -> Ok ()
+    | Some (field, _, why) ->
+      Error
+        (Printf.sprintf "%s.%s means nothing for %s, %s" ctx field
+           (string_of_endpoint_kind kind) why)
+  in
   let base_url =
     match kind, base_url with
     | Elevenlabs_direct, None -> Some Voice_address.elevenlabs
-    | Google_tts, None -> Some Voice_address.google_tts
-    | ((Elevenlabs_direct | Google_tts), Some _)
+    | Google_tts, (None | Some _) -> Some Voice_address.google_tts
+    | (Elevenlabs_direct, Some _)
     | ((Openai_compat | (Voice_mcp | (Macos_say | (Espeak_ng | Whisper_cli)))), _) -> base_url
   in
   let* () =
@@ -313,26 +335,6 @@ let parse_endpoint ~ctx json =
           Error
             (Printf.sprintf "%s.base_url means nothing for %s, which runs a command"
                ctx (string_of_endpoint_kind kind))
-  in
-  let* quota_project = optional_project ~ctx json in
-  (* A field the kind reads from nowhere is refused, as an address on a command
-     is. *)
-  let* () =
-    let unread =
-      match kind with
-      | Google_tts ->
-        [ "api_key_env", Option.is_some api_key_env, "which sends the Google login of this computer"
-        ; "model", Option.is_some model, "whose voice name carries the model"
-        ]
-      | Openai_compat | Elevenlabs_direct | Voice_mcp | Macos_say | Espeak_ng | Whisper_cli ->
-        [ "quota_project", Option.is_some quota_project, "which bills no Google Cloud project" ]
-    in
-    match List.find_opt (fun (_, written, _) -> written) unread with
-    | None -> Ok ()
-    | Some (field, _, why) ->
-      Error
-        (Printf.sprintf "%s.%s means nothing for %s, %s" ctx field
-           (string_of_endpoint_kind kind) why)
   in
   Ok
     {

@@ -84,7 +84,9 @@ let test_settings_nothing_reads_are_refused () =
       match Voice_config.parse_runtime_toml_text (section ~kind lines) with
       | Error (_ : string) -> ()
       | Ok _ -> Alcotest.failf "%s loaded with %s" kind (String.concat "; " lines))
-    [ "google_tts", [ "api_key_env = \"SOME_KEY\"" ]
+    [ "google_tts", [ "base_url = \"https://speech.invalid/v1\"" ]
+    ; "google_tts", [ "base_url = \"http://texttospeech.googleapis.com/v1\"" ]
+    ; "google_tts", [ "api_key_env = \"SOME_KEY\"" ]
     ; "google_tts", [ "model = \"chirp\"" ]
     ; "google_tts", [ "quota_project = \"two words\"" ]
     ; "google_tts", [ "quota_project = 7" ]

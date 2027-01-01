@@ -138,8 +138,8 @@ let test_no_voice_reads_as_the_system_voice () =
   Alcotest.(check string) "blank" "512 bytes of audio in the system voice"
     (Masc.Voice_bridge.spoke_detail ~bytes:512 ~voice:"   ")
 
-(* The folder a command happens to run in may name any address, so its settings
-   are not sent the Google login of whoever runs the command. *)
+(* The folder a command happens to run in may name any project to bill, so its
+   settings are not sent the Google login of whoever runs the command. *)
 let test_the_google_login_needs_a_named_workspace () =
   let text =
     "[voice.tts]\n\
@@ -147,7 +147,7 @@ let test_the_google_login_needs_a_named_workspace () =
      [[voice.tts.endpoints]]\n\
      id = \"google\"\n\
      kind = \"google_tts\"\n\
-     base_url = \"https://speech.invalid/v1\"\n"
+     quota_project = \"some-project\"\n"
   in
   let endpoint =
     match Voice_config.parse_runtime_toml_text text with

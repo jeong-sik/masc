@@ -40,11 +40,14 @@ title="Station"
 image="fixture:1"
 command=["server"]
 contributions=["observe"]
+[world.state]
+mode="persistent"
 [world.tools]
 invocation="host_context"
 callers="keeper"
-export=["radio_inbox","radio_panel_reply"]
-read_tools=["radio_inbox"]
+replacement_check={read="radio_status",scope="channel",revision="queue_revision",tools=["radio_speak"]}
+export=["radio_status","radio_speak","radio_inbox","radio_panel_reply"]
+read_tools=["radio_status","radio_inbox"]
 [resources]
 cpus=0.5
 memory_bytes=134217728
@@ -104,11 +107,18 @@ let lose_reply (lab:Lab.t) event =
 ;;
 
 let station ~before_dispatch calls (connection : Lane_addon_runtime.For_testing.connection) =
-  let schema = Yojson.Safe.from_string
+  (* A station enrols for directed delivery through its read-only status
+     tool. An installation that merely exports an inbox is insufficient. *)
+  let recipient = Yojson.Safe.from_string
     {|{"type":"object","properties":{"webhook_event_id":{"type":"string"}},"x-io.github.jeong-sik/masc.webhook-recipient":true}|} in
-  let tool name = ok (Mcp.tool_of_yojson (`Assoc ["name",`String name; "inputSchema",schema])) in
-  let tools = [tool "radio_inbox"; tool "radio_panel_reply"] in
+  let ordinary = `Assoc ["type",`String "object"] in
+  let tool name schema = ok (Mcp.tool_of_yojson (`Assoc ["name",`String name; "inputSchema",schema])) in
+  let tools = [tool "radio_status" ordinary; tool "radio_speak" ordinary;
+               tool "radio_inbox" recipient; tool "radio_panel_reply" recipient] in
   { connection with exported_tools=(fun () -> tools);
+    observation_effect=(function
+      | "radio_status" | "radio_inbox" -> Call.Reads_only
+      | _ -> Call.May_change);
     call_exported_tool=(fun ~on_result ~on_dispatch ~authorize ~principal ~name ~arguments ->
       let invoke = function
         | Some (Call.Checked_webhook_recipient {event_id;recheck}) ->
@@ -154,7 +164,14 @@ let replace ~worker_backend ~attach ~detach_all ~await () =
     let resolve () = B.resolve_inbound ~config ~installation_id:installation ~binding_id in
     await clock (fun () -> Result.is_ok (resolve ()));
     await clock (fun () -> List.mem "radio_inbox" (Lane_addon_exports.exported_tool_names ~config));
-    B.inbound_connection (bound (resolve ())) in
+    let c = B.inbound_connection (bound (resolve ())) in
+    let route : Lane_addon_tool_export.webhook_route =
+      {webhook_run=c.run_id;webhook_installation=installation;webhook_package=installation} in
+    (match Lane_addon_exports.webhook_availability ~config ~access:(Keeper keeper) ~route
+             ~reserved:(Unified_tool_registry.reserved_tool_names ()) with
+     | Serving _ -> c
+     | Replaced -> fail "a different station owns the run"
+     | Unavailable -> fail "station has no directed tools for this recipient") in
   Eio.Time.with_timeout_exn clock 15. @@ fun () ->
   Fun.protect ~finally:(fun () -> detach_all ~clock ~config ~directory) @@ fun () ->
   let before = install "first-package" in
@@ -171,14 +188,16 @@ let replace ~worker_backend ~attach ~detach_all ~await () =
     | Created row -> row
     | Existing _ -> fail "two distinct invitations shared a ticket" in
   let refused row = match panel.capture row with
-    | Refusal _ -> ()
-    | Not_available | Question _ -> fail "an obsolete invitation must lose its authority" in
+    | Refusal why -> why
+    | Not_available -> fail "the original station should still be available"
+    | Question _ -> fail "a revoked invitation reached the question" in
   (* The worker was busy. Its turn comes after the operator rotated the
      signing key, even though the initial check found the original key. *)
   let reached = ref false in
   waiting := (fun () -> reached := true; write key "replacement");
-  refused pending;
-  check bool "the new key stopped the read before dispatch" true (!reached && !calls = []);
+  let refusal = refused pending in
+  if not !reached then failf "invitation never reached the worker queue (%s)" refusal;
+  check (list string) "the new key stopped the read before dispatch" [] !calls;
   waiting := (fun () -> ());
   write key secret;
   detach_all ~clock ~config ~directory;
@@ -188,10 +207,10 @@ let replace ~worker_backend ~attach ~detach_all ~await () =
   check bool "the new package cannot prepare an answer for an earlier receipt" true
     (B.retained_fork ~config ~installation_id:installation ~binding_id
        ~output_id:output ~authority_revision:before.authority_revision = Error B.Authority_changed);
-  refused pending;
+  ignore (refused pending);
   let evidence = match panel.observe held with
     | Some value -> value
-    | None -> fail "no evidence of closure from the replacement station" in
+    | None -> failf "no closure from the replacement station after %d reads" (List.length !calls) in
   let closed = saved (S.change lab.database ~now:4. held (Destination_closed evidence)) in
   check bool "the original outcome is unchanged and its hold is gone" true
     (not (S.held closed) && S.receipt held = S.receipt closed && held.phase = closed.phase);

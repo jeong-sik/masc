@@ -236,6 +236,34 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
   })
   const NEWEST = [lineOf('t-new', 2, false), lineOf('t-old', 200, true), lineOf('t-older', 300, null)]
 
+  it('compares historical configuration to a newer read without relabelling the event', async () => {
+    const recorded = 'a'.repeat(64)
+    const newest = [
+      { ...lineOf('versioned', 2, false), patchRevision: recorded, event: { ref: 'v', verificationId: null, history: null } },
+      { ...lineOf('legacy', 20, false), patchRevision: null, event: { ref: 'old', verificationId: null, history: null } },
+    ]
+    const read = async () => ok<CablePassagesOutcome>({ kind: 'lines', newest, total: 2, waiting: null, unreadQueues: [] })
+    const log = (savedRevision: string | null) => h(CablePassageLog, {
+      patchId: 'handoff', savedRevision, cableId: 'events', fromJack: 'domain:tasks.out.task_submitted',
+      toJack: 'keeper:k-1.in.inbox', recordOldestAt: null, unreadableLines: 0, nowSec: NOW_SEC, read, startOpen: true,
+    })
+    const view = render(log(recorded))
+    fireEvent.click(await view.findByRole('button', { name: 'versioned' }))
+    const matched = await view.findByText('배선 판본 · 최근 읽은 저장본과 같음')
+    fireEvent.click(matched)
+    expect(matched.closest('details')!.open).toBe(true)
+    view.rerender(log('c'.repeat(64)))
+    expect(view.getByText('배선 판본 · 최근 읽은 저장본과 다름')).toBeTruthy()
+    expect(view.getByText(recorded)).toBeTruthy()
+    view.rerender(log(null))
+    expect(view.getByText('배선 판본 · 저장본 비교 불가')).toBeTruthy()
+    view.unmount()
+    const old = render(log(recorded))
+    fireEvent.click(await old.findByRole('button', { name: 'legacy' }))
+    expect(await old.findByText('배선 판본 미기록')).toBeTruthy()
+    expect(old.queryByText(recorded)).toBeNull()
+  })
+
   it('opens each exact receiving turn, including a failed attempt before recovery', async () => {
     const requested: (string | undefined)[] = []
     const selected = { ref: 'id-a', verificationId: 'vrf-a' }

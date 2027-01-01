@@ -1628,6 +1628,7 @@ let cable_input ~at : Patchbay_passage.t =
   { at; patch_id = "calls"; cable_id = "called"; ends; envelope;
       receiver = P.Keeper {name = "alpha"; wake = F.Wake_now};
       outcome = P.Delivered {row_id = Some "queue-row"};
+      patch_revision = None;
       origin_turn_ref = None }
 ;;
 
@@ -1980,6 +1981,7 @@ let test_cable_wait_overlap () =
     { at = ws.now; patch_id = "p"; cable_id = "c"; ends; envelope;
       receiver = Keeper {name = "alpha"; wake = Wake_now};
       outcome = Delivered {row_id = Some "arrival-row"};
+      patch_revision = None;
       origin_turn_ref = None }
   in
   let write number from until stimuli =
@@ -2044,6 +2046,7 @@ let test_wait_coverage () =
     { at = ws.now +. at; patch_id = "p"; cable_id = "c"; ends; envelope;
       receiver = Keeper {name = "alpha"; wake = Wake_now};
       outcome = Delivered {row_id = Some id};
+      patch_revision = None;
       origin_turn_ref = None }
   in
   let idle = delivery "idle" 2. and earlier = delivery "earlier" (-1.)

@@ -513,7 +513,7 @@ let uncancelled f =
    changes nothing else. [origin_turn_ref] is taken strictly as supplied by the
    caller — never guessed from ambient fiber state, so stored-row retries and
    queued drainers cannot borrow an unrelated turn. *)
-let record_passage ~(config : Workspace.config) ~now ~patch_id ~cable_id ~ends
+let record_passage ~(config : Workspace.config) ~now ~patch_id ~patch_revision ~cable_id ~ends
     ~(envelope : Patchbay_signal.trigger_envelope) ~receiver ?origin_turn_ref
     outcome =
   match
@@ -522,6 +522,7 @@ let record_passage ~(config : Workspace.config) ~now ~patch_id ~cable_id ~ends
           {
             Patchbay_passage.at = now;
             patch_id;
+            patch_revision;
             cable_id;
             ends;
             envelope;
@@ -540,13 +541,14 @@ let record_passage ~(config : Workspace.config) ~now ~patch_id ~cable_id ~ends
 (* The cables that merged into one wake carried the same event to the same
    Keeper, so each gets the line of the one delivery. *)
 let record_wake ~config ~now ~keeper_name ~wake ~patch_id ~cable_id ~ends
-    ~also_via ~envelope ?origin_turn_ref outcome =
+    ~also_via ~revision_for ~envelope ?origin_turn_ref outcome =
   let receiver = Patchbay_passage.Keeper { name = keeper_name; wake } in
   record_passage ~config ~now ~patch_id ~cable_id ~ends ~envelope ~receiver
-    ?origin_turn_ref outcome;
+    ~patch_revision:(revision_for patch_id) ?origin_turn_ref outcome;
   List.iter
     (fun (via : Patchbay_engine.cable_ref) ->
       record_passage ~config ~now ~patch_id:via.ref_patch_id
+        ~patch_revision:(revision_for via.ref_patch_id)
         ~cable_id:via.ref_cable_id ~ends:via.ref_ends ~envelope ~receiver
         ?origin_turn_ref outcome)
     also_via

@@ -31,6 +31,8 @@ export interface CablePassageLine {
   }
   /** Unix seconds. */
   readonly at: number
+  /** Version of the patch selecting this line, independent of the event or Task. */
+  readonly patchRevision?: string | null
   readonly subjectKey: string
   /** The channel of a post that called the Keeper's owner. Null for every other event. */
   readonly channelId: string | null
@@ -222,6 +224,7 @@ export function decodeCablePassages(payload: Payload): Result<CablePassagesOutco
         const history = decodeHistory(line)
         if (!history.ok) return history
         newest.push({
+          patchRevision: line.patchRevision ?? null,
           event: { ref: line.eventRef, verificationId: line.verificationId ?? null, history: history.value },
           at: line.at,
           subjectKey: line.subjectKey,

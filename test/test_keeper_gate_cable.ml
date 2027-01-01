@@ -555,6 +555,13 @@ let test_the_cable_is_read_again_after_the_judgment () =
       ];
     check string "the same cable" "first-judge let calls-to-run of calls run"
       (during (for_posts ()) lets_run);
+    let patch =
+      Patchbay_toml.parse_toml ~id:Cable.patch_id (for_posts ())
+      |> get Patchbay_toml.parse_error_to_string
+    in
+    let renamed = Patchbay_toml.to_toml_string { patch with name = "renamed" } in
+    check string "the name changes the revision but leaves the same judge and path"
+      "first-judge let calls-to-run of calls run" (during renamed lets_run);
     let asked = ref 0 in
     let closed () =
       incr asked;
@@ -873,6 +880,15 @@ let test_the_servers_host_keeps_a_line_of_each_taken_call () =
     check (list string) "one line for each call the cable took"
       [ "ran"; "shut"; "refused"; "refused" ]
       (List.rev_map of_line newest);
+    let expected gate =
+      Patchbay_toml.parse_toml ~id:Cable.patch_id (for_posts ?gate ())
+      |> get Patchbay_toml.parse_error_to_string
+      |> Patchbay_toml.revision |> Agent_core_sha256.to_hex |> Option.some
+    in
+    check (list (option string)) "each line keeps the condition that governed its call"
+      (List.map expected [None; Some "false"; Some "true"; None])
+      (List.rev_map (fun (line : Patchbay_passage.t) ->
+        Option.map Agent_core_sha256.to_hex line.patch_revision) newest);
     List.iter
       (fun (line : Patchbay_passage.t) ->
          check bool "the line says whose call of which tool it was" true

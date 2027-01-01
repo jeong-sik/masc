@@ -164,6 +164,13 @@ val to_toml_string : patch_doc -> string
 (** Render the editable TOML 1.0 document that round-trips through
     {!parse_toml}. Internal Slack mention generations stay on disk. *)
 
+val revision_of_canonical_toml : string -> Agent_core_sha256.t
+(** Version of an already rendered {!to_toml_string} document. *)
+
+val revision : patch_doc -> Agent_core_sha256.t
+(** The editor and a delivery through this reading of the patch name
+    the same version. It does not include rosters or external inputs. *)
+
 (** Who saves or deletes a patch. *)
 type caller =
   | Operator of Owner.t  (** A browser session that holds CanAdmin. *)

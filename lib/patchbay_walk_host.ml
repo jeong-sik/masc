@@ -125,7 +125,7 @@ let no_patch_rev = "no_patch"
 
 let wiring_rev = function
   | None -> no_patch_rev
-  | Some patch -> Agent_core_sha256.hex (Patchbay_toml.to_toml_string patch)
+  | Some patch -> Agent_core_sha256.to_hex (Patchbay_toml.revision patch)
 
 (* What a Keeper is told with the event: the answer itself, and whose text it
    was written from. The event the walk started from names no writer here, so

@@ -149,6 +149,9 @@ val patches_unread_detail : string list -> string
 
 type pass = {
   passed_at : float;
+  revision_for : string -> Agent_core_sha256.t option;
+      (** The configuration selected when planning, including when a
+          schedule settles later. [None] for a patch outside the pass. *)
   unread : string list;
       (* The patch folder or files that could not be read
          ([patches_read]). *)

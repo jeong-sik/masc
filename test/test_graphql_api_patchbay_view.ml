@@ -44,6 +44,7 @@ let test_patchbay_passage_names_its_source_record () =
   let line : Patchbay_passage.t =
     { at = Unix.gettimeofday ()
     ; patch_id = "calls"
+    ; patch_revision = None
     ; cable_id = "owner-called"
     ; ends
     ; envelope =
@@ -66,20 +67,21 @@ let test_patchbay_passage_names_its_source_record () =
   in
   let task_end = ok_or_fail "task jack"
       (Patchbay_first_class.parse_out_jack "domain:tasks.out.task_submitted") in
+  let revision = Agent_core_sha256.digest_string "configuration at dispatch" in
   ok_or_fail "append submission"
     (Masc.Patchbay_passage_store.append ~masc_root:(Workspace.masc_dir config)
        { line with cable_id = "submitted"; ends = { ends with from_end = task_end }
-       ; envelope = submission });
+       ; patch_revision = Some revision; envelope = submission });
   let data =
     exec_ok ~config
       {|{
           calls: patchbayCablePassages(patchId: "calls", cableId: "owner-called",
             fromJack: "keeper:desk.out.owner_mention", toJack: "keeper:desk.in.inbox", limit: 5) {
-            ... on PatchbayCablePassageLines { newest { subjectKey channelId verificationId } }
+            ... on PatchbayCablePassageLines { newest { subjectKey channelId patchRevision verificationId } }
           }
           submitted: patchbayCablePassages(patchId: "calls", cableId: "submitted",
             fromJack: "domain:tasks.out.task_submitted", toJack: "keeper:desk.in.inbox", limit: 5) {
-            ... on PatchbayCablePassageLines { newest { subjectKey channelId verificationId } }
+            ... on PatchbayCablePassageLines { newest { subjectKey channelId patchRevision verificationId } }
           }
         }|}
     |> member "data"
@@ -89,13 +91,16 @@ let test_patchbay_passage_names_its_source_record () =
     |> List.map (fun row ->
          ( row |> member "subjectKey" |> to_string
          , row |> member "channelId" |> to_string_option
-         , row |> member "verificationId" |> to_string_option ))
+         , (row |> member "verificationId" |> to_string_option,
+            row |> member "patchRevision" |> to_string_option) ))
   in
-  let record_list = Alcotest.(list (triple string (option string) (option string))) in
-  Alcotest.check record_list "the post and its channel"
-    [ ("post-1", Some "C0123456789", None) ] (records "calls");
-  Alcotest.check record_list "the Task and exact verification"
-    [ ("task-1", None, Some "verification-1") ] (records "submitted")
+  let record_list =
+    Alcotest.(list (triple string (option string) (pair (option string) (option string)))) in
+  Alcotest.check record_list "a legacy post has no inferred patch version"
+    [ ("post-1", Some "C0123456789", (None, None)) ] (records "calls");
+  Alcotest.check record_list "patch revision is independent of Task and verification"
+    [ ("task-1", None, (Some "verification-1", Some (Agent_core_sha256.to_hex revision))) ]
+    (records "submitted")
 
 (* 14. Query.patchbay snapshot: groups, refused files, unresolved keepers,
        patches, availableTools and goalThroughput. *)

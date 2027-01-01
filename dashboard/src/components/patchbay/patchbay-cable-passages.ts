@@ -145,6 +145,8 @@ type LogState =
 
 export interface CablePassageLogProps {
   readonly patchId: string
+  /** Last server read for this saved patch. Never the locally edited draft. */
+  readonly savedRevision?: string | null
   readonly cableId: string
   /** The cable's emitting jack. */
   readonly fromJack: string
@@ -462,6 +464,17 @@ export function CablePassageLog(props: CablePassageLogProps) {
                         <strong>${props.toLabel ?? toJack}</strong>
                       </div>
                       <time>${formatDateTimeKo(line.at)}</time>
+                      ${line.patchRevision ? html`
+                        <details className="pb-passage-revision">
+                          <summary>${!props.savedRevision ? '배선 판본 · 저장본 비교 불가'
+                            : line.patchRevision === props.savedRevision
+                              ? '배선 판본 · 최근 읽은 저장본과 같음'
+                              : '배선 판본 · 최근 읽은 저장본과 다름'}</summary>
+                          <span>경로를 정할 때 사용한 패치</span>
+                          <code>${line.patchRevision}</code>
+                          <small>패치 전체를 비교합니다. 이름이나 설명이 바뀌어도 판본이 달라집니다.</small>
+                        </details>
+                      ` : html`<span>배선 판본 미기록</span>`}
                       ${line.event.verificationId && html`<code>제출 ${line.event.verificationId}</code>`}
                       ${!recipient && line.keeperName && line.outcome.kind === 'delivered' && html`
                         <${PassageTurnDetail} history=${line.event.history} queued=${queued} receivedAt=${line.at} />

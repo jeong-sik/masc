@@ -1496,6 +1496,9 @@ let to_toml_string (doc : patch_doc) =
     doc.cables;
   Buffer.contents buf
 
+let revision_of_canonical_toml toml = Agent_core_sha256.digest_string toml
+let revision doc = revision_of_canonical_toml (to_toml_string doc)
+
 (* Save the grant identity with its cable in the same atomic replacement.
    The current document comes from the locked store. A draft, a copied
    patch or a recreated cable cannot choose the identity of an old grant. *)

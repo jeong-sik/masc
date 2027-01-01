@@ -580,7 +580,7 @@ describe('following a saved Keeper input to its own turn', () => {
           __typename: 'PatchbayCablePassageLines', total: 1, waiting: null, unreadQueues: [], currentCursor: 'here', nextCursor: null,
           pinnedKeeperReadable: false,
           newest: [{ at, subjectKey: 'message', channelId: 'C1234', keeperName: keeper, outcome: 'DELIVERED',
-            undelivered: null, refusalDetail: null, inQueue: true, eventRef: event, verificationId: null,
+            undelivered: null, refusalDetail: null, inQueue: true, eventRef: event, verificationId: null, patchRevision: null,
             turnHistory: selected === event ? { before: null, overlaps: [], waitCoverage: 'REACHED_DELIVERY',
               runningRef: waits.origin.turnRef, runningSince: at + 12, boundary: 'LOG_START',
               queueSample: { observedAt: at + 15, current: { turnRef: waits.origin.turnRef, startedAt: at + 12,

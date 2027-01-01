@@ -8,7 +8,7 @@ val submit_event :
   ?approval_late_store:Masc.Keeper_late_approval.t ->
   ?approval_operator_keeper_authorized:bool ->
   ?edit_message:(channel_id:string -> ts:string -> text:string -> blocks:Yojson.Safe.t list -> (unit, string) result) ->
-  ?post_ephemeral:(authorize:(unit -> bool) -> channel_id:string -> user_id:string -> ?thread_ts:string -> text:string -> unit -> (unit, string) result) ->
+  ?post_ephemeral:(authorize:(unit -> bool) -> channel_id:string -> user_id:string -> ?thread_ts:string -> text:string -> unit -> (unit, Slack_rest_client.error) result) ->
   ?mention_channels:Server_slack_names.mention_channels ->
   ?reaction_reads:Server_slack_reaction_turn.reads -> Connector_ingress_lane.t ->
   dispatch_for_delivery:(Masc.Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
@@ -31,7 +31,7 @@ val submit_thread_message :
   app:Server_slack_gateway_app.gateway_app -> ?deliver:(unit -> unit) ->
   ?user_directory:Slack_user_directory.t -> ?bot_user_id:string ->
   context_cache:Slack_context_cache.t ->
-  ?post_ephemeral:(authorize:(unit -> bool) -> channel_id:string -> user_id:string -> ?thread_ts:string -> text:string -> unit -> (unit, string) result) ->
+  ?post_ephemeral:(authorize:(unit -> bool) -> channel_id:string -> user_id:string -> ?thread_ts:string -> text:string -> unit -> (unit, Slack_rest_client.error) result) ->
   Connector_ingress_lane.t ->
   dispatch_for_delivery:(Masc.Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> base_dir:string ->

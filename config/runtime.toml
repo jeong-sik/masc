@@ -1012,6 +1012,8 @@ user_info_failure_ttl_sec = 300.0
 # its writer's. When Slack does not say who was looking, the app keeps one
 # for the whole workspace, and any writer's message gets that. Past this
 # many, the context used longest ago is dropped.
+# The same limit applies independently to recent sender refusal notices.
+# When that history fills, the oldest notice entry is dropped.
 context_max_entries = 1024
 
 # 운영자 Keeper 의 기록을 Admin 세션 말고 누가 읽는지 정한다. 채팅, 추론, 도구 인자와

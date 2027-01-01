@@ -86,7 +86,7 @@ type t =
   ; other_approvals : Keeper_tool_approval_registry.t
         (** The waits reached by [submit_other]. *)
   ; own_app : Gw.slack_event -> receipt  (** Through [keeper]'s own app, in [team]. *)
-  ; own_app_thread : Gw.slack_event -> receipt
+  ; own_app_thread : ?bot_user_id:string -> Gw.slack_event -> receipt
   ; with_bot : Gw.slack_event -> receipt
         (** Through [keeper]'s own app in [team], whose bot is [own_bot]:
             a channel message there can be offered to a fork. *)
@@ -144,7 +144,7 @@ let install_apps ~workspace =
   claim other_keeper host_team "UOTHERBOT" "AOTHER"
 ;;
 
-let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id) ?read_profile
+let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id) ?read_profile ?first_notice_error
     ?(read_mention_channel = fun ~channel_id:_ -> fail "unexpected conversations.info") f =
   let previous = Env_config_slack.connector_state () in
   Fun.protect ~finally:(fun () ->
@@ -196,11 +196,17 @@ let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id) ?read_profile
   let ephemerals = ref [] in
   let slack_calls = ref [] in
   let notice_checks = ref [] in
+  let first_notice_error = ref first_notice_error in
   let post_ephemeral ~authorize ~channel_id:_ ~user_id:_ ?thread_ts:_ ~text () =
     slack_calls := "chat.postEphemeral" :: !slack_calls;
     notice_checks := authorize :: !notice_checks;
-    ephemerals := text :: !ephemerals;
-    Ok ()
+    match !first_notice_error with
+    | Some error ->
+      first_notice_error := None;
+      Error error
+    | None ->
+      ephemerals := text :: !ephemerals;
+      Ok ()
   in
   let looked_up = ref [] in
   let user_directory =
@@ -284,8 +290,9 @@ let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id) ?read_profile
           ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; own_app_thread =
-        Server_slack_event_intake.submit_thread_message ~app:own_app_gateway ~context_cache ~deliver:mark ~user_directory
-          ~post_ephemeral ingress ~dispatch_for_delivery ~clock ~base_dir
+        (fun ?bot_user_id ->
+          Server_slack_event_intake.submit_thread_message ~app:own_app_gateway ~context_cache ~deliver:mark ~user_directory
+            ?bot_user_id ~post_ephemeral ingress ~dispatch_for_delivery ~clock ~base_dir)
     ; with_bot =
         Server_slack_event_intake.submit_event ~app:own_app_gateway ~context_cache
           ~bot_user_id:own_bot ~deliver:mark ~user_directory ~mention_channels

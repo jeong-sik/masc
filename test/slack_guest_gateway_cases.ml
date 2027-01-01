@@ -106,7 +106,9 @@ let the_messages_tab_is_a_guest_s_turn () =
   let (_ : string) = Rig.grant_guest rig guest_subject in
   let root = "1710000000.000701" in
   let in_tab ~thread_ts ~ts =
-    let submit = if Option.is_some thread_ts then rig.own_app_thread else rig.own_app in
+    let submit =
+      if Option.is_some thread_ts then rig.own_app_thread ?bot_user_id:None else rig.own_app
+    in
     Rig.receipt_label
       (submit
          (Rig.message ~channel_id:"D0HOME" ~thread_ts ~conversation:(Some Gw.App_home_messages)

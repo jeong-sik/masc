@@ -43,6 +43,65 @@ let an_unlinked_writer_is_told_to_ask_for_a_guest_code_and_no_turn_runs () =
   nothing_kept_of rig "U0STRANGER"
 ;;
 
+let check_refused_mention_notices ?first_notice_error ~attempts ~delivered (user_id, refusal) =
+  Rig.with_rig ?first_notice_error @@ fun rig ->
+  let ts = "1710000000.000240" in
+  let conversation = Some Gw.Public_channel in
+  let message = Rig.message ~conversation ~thread_ts:None ~user_id ~ts () in
+  let mention =
+    Gw.App_mention
+      { conversation; channel_id = Rig.channel; thread_ts = None; user_id; user_name = None
+      ; text = "wake the keeper"; blocks = Slack_block_text.none; ts; bot_id = None
+      ; files = []; team_id = Some Rig.team; sender_team_id = Some Rig.team }
+  in
+  check string "the message is refused" refusal (Rig.receipt_label (rig.submit message));
+  check string "the mention is refused" refusal (Rig.receipt_label (rig.submit mention));
+  rig.drain ();
+  let posts = List.filter (String.equal "chat.postEphemeral") !(rig.slack_calls) in
+  check int ("post attempts for " ^ refusal) attempts (List.length posts);
+  check int ("successful posts for " ^ refusal) delivered (List.length !(rig.ephemerals))
+;;
+
+let a_refused_mention_sends_one_notice_across_both_events () =
+  List.iter (fun sender -> check_refused_mention_notices ~attempts:1 ~delivered:1 sender)
+    [ "U0STRANGER", "sender_not_linked"; "U0MEMBER1", "sender_not_allowed" ]
+;;
+
+let a_refused_mention_retries_after_not_sent () =
+  check_refused_mention_notices ~first_notice_error:(Slack_rest_client.Http_status { code = 429; body = "" })
+    ~attempts:2 ~delivered:1 ("U0STRANGER", "sender_not_linked")
+;;
+
+let a_refused_mention_does_not_retry_after_maybe_sent () =
+  check_refused_mention_notices ~first_notice_error:(Slack_rest_client.Other "unreadable reply")
+    ~attempts:1 ~delivered:0 ("U0STRANGER", "sender_not_linked")
+;;
+
+let a_refused_dm_and_unmentioned_thread_each_send_one_notice () =
+  Rig.with_rig @@ fun rig ->
+  let user_id = "U0STRANGER" in
+  let ts = "1710000000.000241" in
+  let dm =
+    Rig.message ~channel_id:"D0GUEST" ~thread_ts:None ~conversation:(Some Gw.Direct_message)
+      ~mentions_bot:false ~user_id ~ts ()
+  in
+  check string "DM refused" "sender_not_linked" (Rig.receipt_label (rig.own_app dm));
+  rig.drain ();
+  check int "one DM notice" 1 (List.length !(rig.ephemerals));
+  let reply =
+    Gw.Message_create
+      { channel_id = Rig.channel; thread_ts = Some "1710000000.000001"; user_id; user_name = None
+      ; text = "a reply"; blocks = Slack_block_text.none; ts; parent_user_id = Some Rig.own_bot
+      ; mentioned_user_ids = []; mentions_bot = false; bot_id = None; files = []
+      ; conversation = Some Gw.Public_channel; team_id = Some Rig.team; sender_team_id = Some Rig.team
+      ; context_entities = [] }
+  in
+  check string "reply refused" "sender_not_linked"
+    (Rig.receipt_label (rig.own_app_thread ~bot_user_id:Rig.own_bot reply));
+  rig.drain ();
+  check int "one more notice for the thread in a different channel" 2 (List.length !(rig.ephemerals))
+;;
+
 let a_linked_allowed_writer_reaches_a_turn () =
   Rig.with_rig @@ fun rig ->
   check string "admitted" "durable"
@@ -402,6 +461,11 @@ let () =
     [ "verdict", Slack_sender_gate_verdict_cases.cases
     ; ( "turn"
       , [ test_case "an unlinked writer" `Quick an_unlinked_writer_is_told_to_ask_for_a_guest_code_and_no_turn_runs
+        ; test_case "one notice per refused mention" `Quick a_refused_mention_sends_one_notice_across_both_events
+        ; test_case "retry refused notice after not sent" `Quick a_refused_mention_retries_after_not_sent
+        ; test_case "keep refused notice after maybe sent" `Quick a_refused_mention_does_not_retry_after_maybe_sent
+        ; test_case "one notice for a DM and for an unmentioned reply" `Quick
+            a_refused_dm_and_unmentioned_thread_each_send_one_notice
         ; test_case "a linked allowed writer" `Quick a_linked_allowed_writer_reaches_a_turn
         ; test_case "named as admission keeps it" `Quick
             a_turn_is_asked_for_under_the_name_admission_keeps

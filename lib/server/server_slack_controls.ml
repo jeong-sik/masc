@@ -31,7 +31,6 @@ let default_edit_message ~(app : Server_slack_gateway_app.gateway_app) ~authoriz
 let default_post_ephemeral ~(app : Server_slack_gateway_app.gateway_app) ~authorize ~clock ~channel_id ~user_id ?thread_ts ~text () =
   Slack_rest_client.post_ephemeral ~authorize ~clock ~token:app.Server_slack_gateway_app.bot_token ~channel_id ~user_id ?thread_ts
     ~text ()
-  |> Result.map_error (Format.asprintf "slack rest error: %a" Slack_rest_client.pp_error)
 
 let question_notice ~(app : Server_slack_gateway_app.gateway_app) ~clock ?post_ephemeral ?authorize (press : Slack_ask_choice.press)
     (outcome : Keeper_ask_interaction.outcome) =
@@ -131,7 +130,8 @@ let handle_tool_approval_action ~(app : Server_slack_gateway_app.gateway_app) ~i
       | Error detail ->
         Log.Server.warn
           "Slack tool approval ephemeral notice failed keeper=%s approval_id=%s channel=%s: %s"
-          keeper_name approval_id channel_id detail)
+          keeper_name approval_id channel_id
+          (Format.asprintf "slack rest error: %a" Slack_rest_client.pp_error detail))
   in
   let send_ephemeral = send_if notice_authorized in
   let expired_notice = "이미 처리되었거나 만료된 도구 승인 요청입니다." in
@@ -318,15 +318,29 @@ let handle_tool_approval_action ~(app : Server_slack_gateway_app.gateway_app) ~i
 (* The ephemeral a writer the sender gate turns away is told, posted on the
    Keeper's lane like every other notice of the gateway. *)
 
-let tell_sender ~ingress ~post_ephemeral ~keeper_name ~channel_id ~thread_ts ~event_id ~user_id
-    ~after_notice text =
+let tell_sender ~notice_history ~ingress ~post_ephemeral ~keeper_name ~channel_id ~thread_ts ~event_id
+    ~user_id ~after_notice text =
   let run () =
-    (match post_ephemeral ~channel_id ~user_id ?thread_ts ~text () with
-     | Ok () -> ()
-     | Error _ ->
-       Log.Server.warn "Slack sender notice failed keeper=%s channel=%s event=%s"
-         keeper_name channel_id event_id);
-    after_notice ()
+    (* Slack can send both a message and an app_mention for this timestamp.
+       Claim inside the callback so a failed handoff leaves no claim. A
+       failed post can have reached Slack, so release only on Not_sent. *)
+    if Option.fold ~none:true
+         ~some:(fun cache ->
+           Slack_context_cache.claim_sender_notice cache ~keeper_name ~channel_id ~message_ts:event_id)
+         notice_history
+    then (
+      (match post_ephemeral ~channel_id ~user_id ?thread_ts ~text () with
+       | Ok () -> ()
+       | Error error ->
+         (match Slack_rest_client.send_effect error with
+          | Not_sent ->
+            Option.iter (fun cache ->
+              Slack_context_cache.release_sender_notice cache ~keeper_name ~channel_id
+                ~message_ts:event_id) notice_history
+          | Maybe_sent | Refused _ -> ());
+         Log.Server.warn "Slack sender notice failed keeper=%s channel=%s event=%s"
+           keeper_name channel_id event_id);
+      after_notice ())
   in
   match
     Connector_ingress_lane.submit ingress

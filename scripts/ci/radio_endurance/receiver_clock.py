@@ -30,6 +30,10 @@ def recording(home):
 
 async def observe(home):
     mp3,seconds=recording(home)
+    from receiver_breaks import Reserve
+    masters=Reserve.load(home,ffmpeg=shutil.which('ffmpeg'))
+    assert len(masters.clips)==1 and masters.audio(masters.clips[0])==mp3
+    print("Checked station master",len(mp3),seconds,flush=True)
     packages=home/".radio.published"
     old,new=packages/("a"*64),packages/("c"*64)
     for path in old,new:

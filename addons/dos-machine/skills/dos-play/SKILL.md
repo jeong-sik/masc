@@ -132,7 +132,9 @@ need to look: add `include_frame: true` and keep each move short enough that wha
 did is on the picture. `settled` is always false here.
 
 A game that reads characters takes a timed press too. A key held for more than half
-a second then repeats about eleven times a second, as on a real keyboard.
+a second then repeats about eleven times a second, as on a real keyboard. `shift`,
+`ctrl` and `alt` change nothing for it: it reads `c` for `["ctrl","c"]`, and a capital
+is its own key, `"A"`.
 
 ## Pressing and waiting
 

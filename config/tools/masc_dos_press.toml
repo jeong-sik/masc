@@ -15,8 +15,10 @@ hold_frames, and the call runs exactly frames. Both are 1/60 s of the machine's 
 time. To hold a key for longer than one call, pass hold_frames equal to frames and \
 send the same keys again: no time passes between calls, so the game sees one long \
 press. A call whose frames is larger lets them go. sequence=true taps the keys one \
-after another, frames for each, 300 frames in all. shift, ctrl and alt are keys here too. watches_keys=true in an answer \
-says this program reads keys going down and up, so their length matters.
+after another, frames for each, 300 frames in all. watches_keys=true in an answer \
+says this program reads keys going down and up, so their length matters. shift, \
+ctrl and alt are keys here too, for such a program: one that reads characters gets \
+"c" for ["ctrl", "c"] and "a" for ["shift", "a"]; send it "A" for a capital.
 
 Without hold_frames each key enters the BIOS ring in turn. By default, the call returns \
 settled=true once the program has polled an empty keyboard in \

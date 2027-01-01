@@ -345,6 +345,12 @@ let test_keys_go_down_together_or_in_turn () =
     check int "both keys went in" 2 (int_field "keys_pressed" chord);
     let taps = press_timed ~base_path ~sequence:true [ "x"; "space" ] ~hold:5 ~frames:10 in
     check string "in turn" "-9¡╣-¡9╣" (keys_seen taps);
+    let filled = press_timed ~base_path ~sequence:true [ "x"; "x" ] ~hold:5 ~frames:5 in
+    check bool "two taps that leave no time between them are two" true
+      (String.ends_with ~suffix:"-\u{a1}-" (keys_seen filled));
+    let after = press_timed ~base_path [ "space" ] ~hold:5 ~frames:10 in
+    check bool "and the last one is up before the next key" true
+      (String.ends_with ~suffix:"-\u{a1}-\u{a1}9\u{2563}" (keys_seen after));
     let grab = press_timed ~base_path [ "shift"; "x" ] ~hold:5 ~frames:10 in
     check bool "shift goes down before x and up after it" true
       (String.ends_with ~suffix:"*-\u{a1}\u{ac}" (keys_seen grab));

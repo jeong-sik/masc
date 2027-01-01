@@ -173,8 +173,9 @@ let core =
   }
 
 (* What the autosave at the end of a call did. [Not_attempted] is the value a
-   [ran] starts with, and the one a program that has exited keeps: there is
-   nothing left to resume. *)
+   [ran] starts with. A program that has exited keeps it, there is nothing left
+   to resume, and so does a call that goes on holding a key: the autosave is
+   less than a second of the machine's time behind it ([ran_and_goes_on]). *)
 type autosave =
   | Not_attempted
   | Autosaved
@@ -252,6 +253,9 @@ type machine = {
       (* What this machine knows about the autosave files and the resume mark.
          [Saves] decides from it what the next autosave may write over; only
          [carry_out] and an install change it. *)
+  mutable unsaved_since : int option;
+      (* The machine's cycle from which the autosave is behind, while calls
+         hold a key down without writing one. See [ran_and_goes_on]. *)
   sound : recorder;
       (* Made with the machine by [attach_observers]: a load, a restore and an
          eject each start a new incarnation, and none carries samples over. *)
@@ -496,7 +500,9 @@ let keep_previous_autosave ~dir =
    removes it. It is removed whenever the autosave stops holding what the
    machine is: a load or a restore of another slot installs a different
    machine, the program exits, an autosave fails, a run ends without one (a
-   guest fault, an exception), or the machine is ejected. The name has no
+   guest fault, an exception), or the machine is ejected. While a key is held
+   from call to call it stays, and the autosave under it is less than a second
+   of the machine's time old ([ran_and_goes_on]). The name has no
    checkpoint extension, so no listing of the directory shows it as a slot. *)
 let resume_mark_path ~dir = Filename.concat dir "autosave.current"
 
@@ -663,7 +669,9 @@ let with_control ~who f =
       let failed (got : Pad.reach) =
         st.controller <- pad_after got;
         match got with
-        | Broke_off -> leave ~dir:st.checkpoint_dir Saves.leave
+        | Broke_off ->
+          st.unsaved_since <- None;
+          leave ~dir:st.checkpoint_dir Saves.leave
         | Not_begun | Answered -> None
       in
       match running st (fun () -> f st) with
@@ -1030,6 +1038,7 @@ let write_checkpoint st ~who ~dir ~slot =
    [Saves.after_run] says what may be written: a new game's first autosave
    keeps the file it finds, and nothing is written when that copy fails. *)
 let autosave_after st ~who =
+  st.unsaved_since <- None;
   let write () =
     Result.map_error error_to_string
       (write_checkpoint st ~who ~dir:st.checkpoint_dir ~slot:autosave_slot)
@@ -1177,10 +1186,33 @@ let ran_then_kept st ~who ran =
   Ok (observe st, { ran with unsaved; autosave })
 ;;
 
-(* As [ran_then_kept] for a run that ends with a key still down: the next call
-   goes on from there, several of them a second while a person holds the key,
-   and the one in which it goes up writes the autosave. *)
-let ran_and_goes_on st ran = Ok (observe st, { ran with unsaved = ran.unsaved @ keep_writes st })
+let clock st = Cpu86.cycles (Dos_machine.cpu_of st.m)
+
+(* As [ran_then_kept] for a run from cycle [from] that ends with a key still
+   down. The next call goes on from there, several of them a second while a
+   person holds the key, and an autosave is megabytes: one is written for each
+   second of the machine's time, and by the call in which the key goes up. So
+   a holder who is never heard from again costs the autosave that second. *)
+let ran_and_goes_on st ~who ~from ran =
+  let since = Option.value st.unsaved_since ~default:from in
+  if Dos_machine.exited st.m || clock st - since >= Dos_machine.cpu_hz st.m
+  then ran_then_kept st ~who ran
+  else begin
+    st.unsaved_since <- Some since;
+    Ok (observe st, { ran with unsaved = ran.unsaved @ keep_writes st })
+  end
+;;
+
+(* The controller changes hands: whoever had it holds no key any more, and the
+   autosave is not behind. *)
+let let_go st ~who =
+  if Option.is_some st.unsaved_since then begin
+    Dos_machine.hold_keys st.m [];
+    match autosave_after st ~who with
+    | Autosaved | Not_attempted -> ()
+    | Autosave_failed reason -> note_activity ~who ("autosave failed: " ^ reason)
+  end
+;;
 
 (* The saves over inventory, matched the way DOS matches names. Preparation
    snapshots the lane counter first; commit rejects a concurrent guest run. *)
@@ -1413,7 +1445,7 @@ let commit_load ~who prepared ~announce =
         let st = {m; steps=0; program=prepared.load_program; ledger_path; entries=[];
           saves_dir=prepared.load_saves_dir; checkpoint_dir=prepared.load_checkpoint_dir; kept;
           controller=pad_after_install ~who; incarnation=Random_id.uuid_v7 ();
-          notes=Saves.first_notes None; sound} in
+          notes=Saves.first_notes None; unsaved_since=None; sound} in
         state := Some st;
         mark_change ();
         note_activity ~who (Printf.sprintf "load %s" prepared.load_program);
@@ -1483,6 +1515,7 @@ let pass ~who ~to_ ~announce =
     match refuse_other st ~who with
     | Error e -> Error e
     | Ok () ->
+      let_go st ~who;
       let ask : Pad.ask = match to_ with Some name -> Hand_to name | None -> Free_the_pad in
       st.controller <- Pad.after_call st.controller who ask Ran;
       note_activity ~who
@@ -1498,6 +1531,7 @@ let pass ~who ~to_ ~announce =
 let release_left ~holder ~announce =
   with_machine (fun st ->
     if Pad.holds st.controller holder then begin
+      let_go st ~who:holder;
       st.controller <- None;
       note_activity ~who:holder "released (idle)";
       announce ();
@@ -1721,11 +1755,10 @@ let frames_per_second = 60
 let max_frames_per_call = 300
 
 let run_frames st ~down ~frames =
-  let clock m = Cpu86.cycles (Dos_machine.cpu_of m) in
   let cycles = frames * Dos_machine.cpu_hz st.m / frames_per_second in
-  let until = clock st.m + cycles in
+  let until = clock st + cycles in
   (* A machine step takes at least one cycle, so the budget never ends a run early. *)
-  advance_blind st ~down ~budget:cycles ~stop:(fun m -> clock m >= until)
+  advance_blind st ~down ~budget:cycles ~stop:(fun _ -> clock st >= until)
 ;;
 
 let why_not_timed { hold_frames; frames; sequence = _ } = function
@@ -1777,16 +1810,21 @@ let press_timed_on st ~who ~keys timed =
       |> Result.map_error (fun message -> Unreadable (message ^ ", so nothing was pressed"))
     in
     note_activity ~who ("press " ^ names);
+    (* A chord held for the whole call stays down after it: the next call says
+       whether it goes on. *)
+    let goes_on = (not timed.sequence) && timed.hold_frames = timed.frames in
+    let from = clock st in
     let (_ : Dos_keymap.finger list), ran =
       List.fold_left
         (fun (down, ran) deed ->
           match deed with
           | Play.Press (_, finger) -> down @ [ finger ], ran
           | Play.Release (_, finger) -> List.filter (fun other -> other <> finger) down, ran
-          (* What is left of a call whose hold fills it. No time passes, so the
-             program sees nothing; a run that named the keys here would let go
-             of them, and holding on from call to call would tap instead. *)
-          | Play.Run 0 -> down, ran
+          (* No time is left after a hold that fills its call. The keys let go
+             by then go up all the same, or two taps of one key would be one. *)
+          | Play.Run 0 ->
+            if not goes_on then Dos_machine.hold_keys st.m down;
+            down, ran
           | Play.Run frames ->
             let more = run_frames st ~down ~frames in
             ( down
@@ -1808,7 +1846,7 @@ let press_timed_on st ~who ~keys timed =
           } )
         deeds
     in
-    if (not timed.sequence) && timed.hold_frames = timed.frames then ran_and_goes_on st ran
+    if goes_on then ran_and_goes_on st ~who ~from ran
     else ran_then_kept st ~who ran
 ;;
 
@@ -2091,7 +2129,8 @@ let commit_admitted ~controller ~by prepared ~announce =
           saves_dir=owned.restore_saves_dir;checkpoint_dir=owned.restore_checkpoint_dir;
           kept=owned.restore_kept;controller;
           incarnation=Random_id.uuid_v7 ();
-          notes=Saves.first_notes (Some owned.restore_slot); sound=owned.restore_sound} in
+          notes=Saves.first_notes (Some owned.restore_slot); unsaved_since=None;
+          sound=owned.restore_sound} in
         (* Read before anything changes: the core's readers can raise, and a
            machine must not be published, nor the mark removed, for a commit
            that then fails. *)

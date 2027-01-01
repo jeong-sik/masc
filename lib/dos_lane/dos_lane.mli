@@ -201,7 +201,7 @@ val core : core
 type autosave =
   | Not_attempted
       (** nothing was written: the program has exited, so there is nothing to
-          resume *)
+          resume, or the call goes on holding a key ({!press_timed}) *)
   | Autosaved  (** the machine is in the {!autosave_slot} checkpoint *)
   | Autosave_failed of string
       (** the write did not reach disk, or {!resume_mark_path} could not be
@@ -557,12 +557,17 @@ val press_timed :
     The machine runs only inside a call, so a key that is down at the end of
     this one and named again first in the next never went up for the program.
     To hold a key for longer than a call, pass [hold_frames] equal to [frames]
-    and the same keys again. Any other call lets the key go as it begins. A
-    call that ends with its keys down writes no autosave ([Not_attempted]); the
-    one in which they go up does.
+    and the same keys again. Any other call lets the key go as it begins, and
+    {!pass} and {!release_left} let it go at once. With [sequence] every key
+    goes up before the next one goes down, and the last before the call ends.
+
+    A call that ends with its keys down writes an autosave once for each second
+    of the machine's time, and otherwise none ([Not_attempted]); the one in
+    which they go up writes it, and so does a controller that changes hands.
 
     A program that reads characters gets a held key again 500 ms after it went
-    down and then 10.9 times a second, as from a PC keyboard. *)
+    down and then 10.9 times a second, as from a PC keyboard. It gets the key's
+    own character, whatever modifier is held by itself beside it. *)
 
 val press_timed_into :
   saves_name:string -> who:string -> keys:string list -> timed ->

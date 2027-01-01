@@ -168,6 +168,11 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
            hits
        in
        let fields = source_fields ~reads_keeper ~base_path facts in
+       let positions =
+         List.map (function
+           | World_memory_search.Resource_hit row | Fact_hit (row, _) -> row.matched_terms) hits
+         |> Workspace_memory_terms.positions terms
+       in
        let hit_json = function
          | World_memory_search.Resource_hit row -> `Assoc (World_memory_types.search_hit_fields row)
          | Fact_hit (row, fact) ->
@@ -186,7 +191,8 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
             ; "truncated", `Bool (total_matches > List.length hits)
             ; "semantic_verification", `String "not_performed"
             ; "matches", `List (List.map hit_json hits)
-            ] @ Workspace_memory_terms.search_fields ~query terms))
+            ] @ Workspace_memory_terms.position_fields positions
+              @ Workspace_memory_terms.search_fields ~query terms))
      | Error e -> world_error e)
   | Detail id when not (World_memory_types.is_world_fact_id id) ->
     Keeper_tool_execution.refused
@@ -362,6 +368,7 @@ type captured =
   | Search_page of
       { query : string
       ; all_terms_count : int option
+      ; all_terms_positions : int list option
       ; facts : captured_hit list
       }
   | Question_page of
@@ -407,18 +414,23 @@ let captured ~input ~payload =
          then None
          else picks seen (hit :: facts) rest)
   in
-  let rec page terms complete seen facts = function
+  let rec page terms complete positions seen facts = function
     | [] -> if facts = [] then None else Some (List.rev facts)
     | (position, item) :: rest ->
       let* row = fields item in
       let* kind = Option.bind (text "entry_type" row) World.fts_entry_kind_of_string in
-      let partial = Option.fold ~none:false ~some:(fun n -> position >= n) complete in
+      let partial = match positions with
+        | Some indices -> not (List.mem position indices)
+        | None -> Option.fold ~none:false ~some:(fun n -> position >= n) complete in
       let* matched_terms = Workspace_memory_terms.recorded terms ~partial row in
+      let* () = match positions, partial, matched_terms with
+        | Some _, true, Omitted -> None
+        | None, _, _ | Some _, false, _ | Some _, true, Matched _ -> Some () in
       match kind with
-      | Fts_indexed _ -> page terms complete seen facts rest
+      | Fts_indexed _ -> page terms complete positions seen facts rest
       | Fts_world_fact ->
         let* hit, seen = distinct_fact seen row in
-        page terms complete seen ({ position; fact = hit; matched_terms } :: facts) rest
+        page terms complete positions seen ({ position; fact = hit; matched_terms } :: facts) rest
   in
   let* result = fields payload in
   let* memory = nested "workspace_memory" result in
@@ -432,7 +444,7 @@ let captured ~input ~payload =
          when text "status" memory = Some "available" && text "question" memory = Some question
               && text "semantic_verification" memory = Some "not_performed"
               && not (List.exists (fun key -> List.mem_assoc key memory)
-                        ["query"; "total_matches"; "all_terms_count"; "found"; "fact"])
+                        ["query"; "total_matches"; "all_terms_count"; "all_terms_positions"; "found"; "fact"])
               && left_since_count >= 0 && read_count >= left_since_count
               && List.length rows <= read_count - left_since_count ->
          let* facts = picks Set_util.StringSet.empty [] rows in
@@ -460,11 +472,13 @@ let captured ~input ~payload =
            | _ -> None
          in
          let* terms = Workspace_memory_terms.recorded_world ~query memory in
+         let* all_terms_positions = Workspace_memory_terms.recorded_positions
+             ~total ~shown:(List.length rows) ~complete:all_terms_count memory in
          let* facts =
-           page terms all_terms_count
+           page terms all_terms_count all_terms_positions
              Set_util.StringSet.empty [] (List.mapi (fun i row -> i, row) rows)
          in
-         Some (Search_page {query; all_terms_count; facts})
+         Some (Search_page {query; all_terms_count; all_terms_positions; facts})
        | _ -> None)
     | None | Some (Look_up (Inventory | Index | Conflicts | Briefing)) -> None
 ;;

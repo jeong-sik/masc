@@ -2252,7 +2252,8 @@ let test_world_fact_reply_evidence () =
                ; "turn_ref", Ids.Turn_ref.to_yojson (turn_ref 13)
                ; "index", `Int 2; "query", `String "service"; "all_terms_count", `Int 2
                ; "facts", `List [modify "position" (`Int (Option.get (List.find_index is_fact rows)))
-                                   (Json.member "fact" (exact 13))] ]));
+                                   (Json.member "fact" (exact 13))]
+               ; "all_terms_positions", `List [`Int 0; `Int 1] ]));
   let page_history id = searched 13 ^ "&view=history&fact_id=" ^ id in
   ignore (expect "an unrelated ID cannot open history" admin (page_history mismatched_id) 404 : string);
   let sequence = expect "search proves its exact history after retirement" admin

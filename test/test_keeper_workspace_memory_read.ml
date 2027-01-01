@@ -171,7 +171,7 @@ let test_recorded_search_words () =
   | Completed () | Deferred () -> fail "blank input entered search"
 ;;
 
-let test_complete_terms_precede_partial_evidence () =
+let test_term_coverage_and_privacy () =
   with_workspace @@ fun base_path ->
   let search query = read base_path (`Assoc [ "query", `String query ]) in
   let complete = publish base_path keeper_name 1. "배포일은 목요일로 정했다. 프리징은 수요일이다." in
@@ -185,7 +185,8 @@ let test_complete_terms_precede_partial_evidence () =
   let matches = items "matches" result in
   check string "both terms reach the first result" complete (field "target_id" (List.hd matches));
   check bool "a complete hit needs no repeated terms" true
-    (List.assoc_opt "matched_terms" (Json.to_assoc (List.hd matches)) = None);
+    (List.assoc_opt "matched_terms" (Json.to_assoc (List.hd matches)) = None
+     && items "all_terms_positions" result = [`Int 0]);
   List.iter (fun hit ->
     check (list string) "the incidental result matches only the deployment term"
       [ "배포" ] (List.map Json.to_string (items "matched_terms" hit))) (List.tl matches);
@@ -202,6 +203,7 @@ let test_complete_terms_precede_partial_evidence () =
   check bool "the result cannot establish coverage of a shortened query" true
     (Json.(shortened |> member "query_truncated" |> to_bool)
      && Json.member "all_terms_count" shortened = `Null
+     && not (List.mem_assoc "all_terms_positions" (Json.to_assoc shortened))
      && List.for_all (fun row -> not (List.mem_assoc "matched_terms" (Json.to_assoc row)))
           (items "matches" shortened));
   let cafe = publish base_path keeper_name 9. "Café by the water" in
@@ -214,6 +216,45 @@ let test_complete_terms_precede_partial_evidence () =
     check (list string) "present, no literal matches" []
       (List.map Json.to_string (items "matched_terms" hit))
   | _ -> fail "expected one Unicode trigram hit"
+;;
+
+let test_coverage_does_not_override_rank () =
+  with_workspace @@ fun base_path ->
+  let put i text = publish base_path keeper_name (float_of_int i) text in
+  let notice = put 1 "안개로 결항" in
+  let log = put 2 ("결항 사유 " ^ String.make 1800 'x') in
+  List.iteri (fun i text -> ignore (put (i + 3) text))
+    ["정비 사유"; "지각 사유"; "연기 사유"; "초대 사유"; "변경 사유"; "지연 사유"];
+  let input = `Assoc ["query", `String "결항 사유"] in
+  let result = Reader.handle ~keeper_name ~base_path ~args:input in
+  let payload = match result.data with Some page -> page | None -> fail result.raw_output in
+  let page = Json.member "workspace_memory" payload in
+  let rows = items "matches" page in
+  let ids = List.map (field "target_id") rows in
+  check string "the concise notice reaches the caller before the long mention" notice (List.hd ids);
+  let full = List.find_index (String.equal log) ids |> Option.get in
+  check (list int) "the complete row has its own position" [full]
+    (List.map Json.to_int (items "all_terms_positions" page));
+  let first = world (Masc.World_memory_search.find ~base_path ~reads_keeper:(Fun.const true)
+    ~query:"결항 사유" ~limit:1) in
+  check bool "the first page excludes the complete hit but counts it" true
+    (first.all_terms_count = Some 1 && match first.hits with
+     | [ Fact_hit (_, fact) ] -> String.equal notice fact.fact_id
+     | _ -> false);
+  let capture positions =
+    let memory = `Assoc (("all_terms_positions", `List (List.map (fun n -> `Int n) positions))
+      :: List.remove_assoc "all_terms_positions" (Json.to_assoc page)) in
+    Reader.captured ~input ~payload:(`Assoc (("workspace_memory", memory)
+      :: List.remove_assoc "workspace_memory" (Json.to_assoc payload)))
+  in
+  check bool "the partial first row remains linked to its own evidence" true
+    (match Reader.captured ~input ~payload with
+     | Some (Search_page { facts = { matched_terms = Matched ["결항"]; fact; _ } :: _; _ }) ->
+       fact.fact_id = notice
+     | Some _ | None -> false);
+  List.iter (fun positions ->
+    check bool "inconsistent recorded coverage cannot attest the return" true
+      (Option.is_none (capture positions))) [[0]; [full; full]; [List.length rows]; []; [-1]]
 ;;
 
 (* The reader has more matches than fit even on the largest page.
@@ -756,7 +797,8 @@ let () =
     [ "conflicts",
       [ test_case "Curator source groups and conflicts remain separate from World edges" `Quick
           test_visible_curator_classification_of_world_sources
-      ; test_case "complete terms precede partial evidence" `Quick test_complete_terms_precede_partial_evidence
+      ; test_case "visible term coverage" `Quick test_term_coverage_and_privacy
+      ; test_case "term coverage follows ranked hits across a page" `Quick test_coverage_does_not_override_rank
       ; test_case "a reply keeps the words searched at the time" `Quick test_recorded_search_words
       ; test_case "trigram frequency excludes private resources before pagination" `Quick
           test_rank_resources_before_pagination

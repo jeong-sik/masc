@@ -302,12 +302,12 @@ let find ~reads_keeper ~base_path ~query ~limit =
          would just run inline at its I/O weight. *)
       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
         let+ hits = rank words terms corpus in
-        let complete, partial = List.partition (fun row -> row.complete) hits in
-        let ranked = List.sort compare_hits complete @ List.sort compare_hits partial in
+        let complete = List.fold_left (fun n row -> if row.complete then n + 1 else n) 0 hits in
+        let ranked = List.sort compare_hits hits in
         let selected = List.take (Int.max 0 (Int.min max_limit limit)) ranked in
         { terms = query
         ; hits = List.map (project query) selected
         ; total_matches = List.length hits
-        ; all_terms_count = count (List.length complete)
+        ; all_terms_count = count complete
         })
 ;;

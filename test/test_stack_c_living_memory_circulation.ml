@@ -1316,9 +1316,13 @@ let test_words_rank_within_the_readers_world () =
     check int "the other reader gets all matching sources" 8 total;
     unchanged previous) before;
   put "pilot" "RC violet and DB amber";
-  let best, _, _, complete = first "DB violet" visible in
-  check (pair string (option int)) "complete hits precede partial matches"
-    ("RC violet and DB amber", Some 1) (best, complete);
+  let best, score, total, complete = first "DB violet" visible in
+  let page = world (Search.find ~reads_keeper:visible ~base_path ~query:"DB violet" ~limit:total) in
+  let complete_score = List.find_map (function
+    | Search.Fact_hit (hit, fact) when fact.claim = "RC violet and DB amber" -> Some hit.score
+    | Fact_hit _ | Resource_hit _ -> None) page.hits |> Option.get in
+  check bool "a complete hit is counted even when the better score takes the only place" true
+    (complete = Some 1 && best = single && score < complete_score);
   (* The title, body and facets have their own trigram boundaries.
      Compare with SQLite for the same occurrences, once in each of
      two fields. An unreadable row must not affect either score. *)

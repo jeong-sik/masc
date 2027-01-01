@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, redirect_stderr
+from contextlib import closing, redirect_stderr, suppress
 import hmac
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib.util import module_from_spec, spec_from_file_location
 import io
-from itertools import count
 import json
 import os
 from pathlib import Path
@@ -1501,16 +1500,17 @@ class GuestRelayTest(unittest.TestCase):
             self.assertEqual(future.result(timeout=4), b"P")
 
     def greet_a_guest_still_booting(self, address, *, within):
-        """The first connection finds no agent, and an hour passes at each look at the clock."""
-        hours = SimpleNamespace(monotonic=count(step=3600).__next__)
+        """The first connection finds no agent, and an hour passes before the next."""
+        clock = [0]
         with (socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, ThreadPoolExecutor() as pool,
-              mock.patch.object(compute_guest, "time", hours)):
+              mock.patch.object(compute_guest, "time", SimpleNamespace(monotonic=lambda: clock[0]))):
             listener.bind(address)
             listener.listen()
             listener.settimeout(4)
 
             def relay():
                 early, _ = listener.accept()
+                clock[0] += 3600
                 early.close()
                 try:
                     live, _ = listener.accept()
@@ -1713,6 +1713,32 @@ class GuestRelayTest(unittest.TestCase):
                 connection.sendall(struct.pack(">BI", 3, len(trailer)) + trailer
                                    + struct.pack(">BI", 4, 5) + bytes(5))
                 self.assertTrue(command.result(timeout=10).trailer["timed_out"])
+
+    def test_a_guest_that_never_finishes_its_answer_is_left_at_the_deadline(self):
+        state = Path(self.enterContext(TemporaryDirectory()))
+        address = str(state / "relay")
+        ended = Event()
+        self.addCleanup(ended.set)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, ThreadPoolExecutor() as pool:
+            listener.bind(address)
+            listener.listen()
+            listener.settimeout(4)
+            command = pool.submit(run_on_guest, address, self.identity, "/masc-work", ["yes"],
+                                  cancellation=Cancellation(), timeout=1, silence=1, within=30)
+            connection, _ = listener.accept()
+            with connection, connection.makefile("rb") as incoming:
+                self.receive_request(connection, incoming)
+
+                def keep_talking():
+                    with suppress(OSError):
+                        while not ended.wait(0.05):
+                            connection.sendall(struct.pack(">BI", 2, 1) + b"y")
+
+                talking = pool.submit(keep_talking)
+                with self.assertRaises(GuestTransportError):
+                    command.result(timeout=20)
+                ended.set()
+                talking.result(timeout=4)
 
     def test_a_guest_that_stops_answering_is_left_once_nobody_waits_for_it(self):
         state = Path(self.enterContext(TemporaryDirectory()))

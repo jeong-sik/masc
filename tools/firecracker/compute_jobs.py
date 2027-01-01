@@ -49,8 +49,12 @@ class Backend(Protocol):
 
 
 def fields(value, required: Set[str], optional: Set[str] = frozenset()) -> dict:
-    if not isinstance(value, dict) or not required <= value.keys() <= required | optional:
-        raise Refusal("invalid or unknown request fields")
+    if not isinstance(value, dict):
+        raise Refusal("not an object with named fields")
+    if missing := required - value.keys():
+        raise Refusal("missing " + ", ".join(sorted(missing)))
+    if not value.keys() <= required | optional:
+        raise Refusal("unknown fields")
     return value
 
 

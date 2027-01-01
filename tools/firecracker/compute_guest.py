@@ -170,7 +170,7 @@ _T = TypeVar("_T")
 
 
 class Answers(RawIOBase):
-    """What the guest sends. A caller that leaves ends a read at once, and so does [until]."""
+    """What the guest sends, until its caller leaves or [until] comes, also while it still sends."""
 
     def __init__(self, conn: socket.socket, cancellation: Cancellation, until: float | None):
         self.conn = conn
@@ -183,11 +183,12 @@ class Answers(RawIOBase):
         return True
 
     def readinto(self, buffer) -> int:
-        while not self.poller.poll(1000 * _CALLER_POLL_SECONDS):
+        while True:
             self.cancellation.check()
             if self.until is not None and time.monotonic() >= self.until:
-                raise TimeoutError("the guest is silent")
-        return self.conn.recv_into(buffer)
+                raise TimeoutError("the guest did not finish its answer in time")
+            if self.poller.poll(1000 * _CALLER_POLL_SECONDS):
+                return self.conn.recv_into(buffer)
 
 
 def with_guest(vsock: str, identity: str, cancellation: Cancellation,

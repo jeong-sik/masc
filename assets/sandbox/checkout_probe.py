@@ -183,10 +183,17 @@ def repository_dir(path):
 def lone_head(repository):
     """The HEAD file of a repository that has no worktree but its own, or None
     where git has to be asked."""
+    own = os.path.join(repository, 'HEAD')
     try:
         if os.path.lexists(os.path.join(repository, 'worktrees')):
             return None
-        with open(os.path.join(repository, 'HEAD'), encoding='utf-8') as f:
+        # Without these two git finds no repository there.
+        if not all(os.path.isdir(os.path.join(repository, part)) for part in ('objects', 'refs')):
+            return None
+        # A link names a branch by where it leads, and a pipe never ends.
+        if not stat.S_ISREG(os.lstat(own).st_mode):
+            return None
+        with open(own, encoding='utf-8') as f:
             head, _, more = f.read(8192).partition('\n')
         return head if not more else None
     except (OSError, ValueError):

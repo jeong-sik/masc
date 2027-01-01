@@ -308,7 +308,8 @@ type worktree_state =
 
 val worktree_state_of_head_file : string -> worktree_state option
 (** What a checkout has checked out, from the line in its [HEAD] file. [None]
-    where the file does not say it and Git has to be asked. *)
+    where the line is not a branch's name or a full commit id as Git writes
+    them, so Git has to be asked. *)
 
 (** One linked or main worktree. The directory is reduced to its last path
     component: the list is meant for clients that must not learn the host's

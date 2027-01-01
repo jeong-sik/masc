@@ -71,7 +71,9 @@ type found_checkout =
           else. Read from the files that link a worktree to its repository. *)
   ; lone_state : Repo_git.worktree_state option
       (** What it has checked out, where its repository has no worktree but its
-          own and its files say so. [None] where Git has to be asked. *)
+          own and its files say so. [None] where Git has to be asked. A clone
+          set to [core.bare] has one too, where Git lists it as bare and
+          without its branch. *)
   }
 
 type layout =

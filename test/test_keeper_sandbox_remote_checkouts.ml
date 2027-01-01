@@ -497,7 +497,16 @@ let test_a_layout_says_what_git_would_of_a_lone_clone () =
           git [ "clone"; "-q"; "branch"; name ];
           set_head name head)
         [ "reftable", "ref: refs/heads/.invalid\n"; "remote-ref", "ref: refs/remotes/origin/main\n"
-        ; "emptied", "" ];
+        ; "blank-name", "ref: refs/heads/ \n"; "emptied", "" ];
+      List.iter
+        (fun (name, replace) ->
+          git [ "clone"; "-q"; "branch"; name ];
+          let head = at (name ^ "/.git/HEAD") in
+          Sys.remove head;
+          replace head)
+        [ "link", Unix.symlink "refs/heads/feat/가지"; "pipe", (fun head -> Unix.mkfifo head 0o600) ];
+      git [ "clone"; "-q"; "branch"; "no-objects" ];
+      Unix.rename (at "no-objects/.git/objects") (at "no-objects/.git/objects-gone");
       let { R.found; entries = _; limit = _ } = layout_of tree in
       let lone_state name =
         match
@@ -519,7 +528,8 @@ let test_a_layout_says_what_git_would_of_a_lone_clone () =
         [ "branch"; "unborn"; "detached" ];
       List.iter
         (fun name -> check string name (told None) (told (lone_state name)))
-        [ "shared"; "linked"; "reftable"; "remote-ref"; "emptied" ])
+        [ "shared"; "linked"; "reftable"; "remote-ref"; "blank-name"; "emptied"; "link"; "pipe"
+        ; "no-objects" ])
 ;;
 
 let test_a_layout_names_more_checkouts_than_an_inspection_reports () =

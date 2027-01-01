@@ -86,30 +86,56 @@ tool = "lane_act"
   manifest
 (* The old worker records the write before it may answer. The second
    invocation is admitted by the host, waiting on that worker's RPC mutex. *)
-let replace_during_export outcome () = with_fixture (fun clock root config ->
+let replace_during_export ?port outcome () = with_fixture (fun clock root config ->
   let sw = Option.get (Eio_context.get_root_switch_opt ()) in
   let path = Filename.concat root in
   write (path "hold-exports") "";
+  ignore (Workspace.init config ~agent_name:None);
   let original = write_native_manifest root in
   let manifest = In_channel.with_open_bin original In_channel.input_all
-    ^ "\n[world.tools]\nexport = [\"fixture_write\"]\n" in
+    ^ "\n[world.tools]\nexport = [\"fixture_write\"]\n"
+    ^ "[world.outputs.air]\nlanes = [\"native/air\"]\n[world.outputs.cue]\nlanes = [\"native/cue\"]\n" in
   let publish name =
     let dir = path name in
     Unix.mkdir dir 0o700;
     let file = Filename.concat dir "lane.toml" in
     write file manifest; file in
   let first = publish "first" and next = publish "next" in
-  let directory = path "declarations" in
-  Unix.mkdir directory 0o700;
-  let configure ?(authorized = true) ~enabled file =
+  (* The server reads the declaration from here for each signal it takes in. *)
+  let directory = Lane_addon_config.directory
+    ~config_root:(Config_dir_resolver.config_root_path_for_base_path ~base_path:root) in
+  Fs_compat.mkdir_p directory;
+  let key = "replacement-fixture-signature-key" in
+  let secret = List.fold_left Filename.concat (Workspace.masc_dir config)
+    [Keeper_secret_projection.secrets_dirname; "lane-webhooks"; "studio"; "incoming"; "signing"] in
+  Fs_compat.mkdir_p (Filename.dirname secret);
+  write secret key; Unix.chmod secret 0o600;
+  let configure ?(authorized = true) ?port:(declared = port) ~enabled file =
+    let webhook = match declared with
+      | None -> ""
+      | Some port -> Printf.sprintf {|[[webhooks]]
+id = "incoming"
+direction = "inbound"
+protocol = "masc_v1"
+identity = {kind = "installation"}
+output_id = %S
+secret_name = "signing"
+|} port in
     write (Filename.concat directory "studio.toml") (Printf.sprintf {|id = "studio"
 enabled = %b
 operator_authority = %b
 run_id = "native-world"
 manifest_path = %S
-[binding]
+%s[binding]
 sources = []
-|} enabled authorized file) in
+|} enabled authorized file webhook) in
+  let signal_retained () =
+    let body = {|{"delivery_id":"during-replacement","payload":{"song":"next"}}|} in
+    let signature = Digestif.SHA256.(to_hex (hmac_string ~key body)) in
+    match Lane_webhook_ingress.accept_http ~config ~installation_id:"studio" ~binding_id:"incoming"
+            ~headers:["X-MASC-Signature", "sha256=" ^ signature] ~body with
+    | Ok (Lane_webhook_ingress.Event_retained {acceptance = Lane_webhook_ingress_store.Retained; _}) -> true
+    | Ok _ | Error _ -> false in
   let reconcile () =
     ignore (require (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory)) in
   let access = Lane_addon_sources.Operator_configuration in
@@ -148,9 +174,12 @@ sources = []
   check bool "the old instance takes no new work" true (exports () = []);
   check bool "a stale handle is refused" true
     (match call old with Error (Lane_addon_exports.Unavailable _) -> true | _ -> false);
+  if Option.is_some port then
+    check bool "a signal sent while the old instance finishes is kept" true (signal_retained ());
   (match outcome with
-  | (`Disable | `Revoke | `Timeout | `Exit) as interruption ->
+  | (`Disable | `Revoke | `Rewire _ | `Timeout | `Exit) as interruption ->
     (match interruption with
+     | `Rewire port -> configure ~enabled:true ~port:(Some port) next; reconcile ()
      | `Disable | `Revoke ->
          configure ~enabled:(outcome = `Revoke) ~authorized:(outcome <> `Revoke) next;
          reconcile ()
@@ -938,6 +967,10 @@ let () =
       (replace_during_export `Roll_back);
     test_case "a silent worker loses its slot at the first refresh deadline" `Quick
       (replace_during_export `Timeout);
+    test_case "a package refresh finishes the sent call of a worker with webhooks" `Quick
+      (replace_during_export ~port:"air" `Finish);
+    test_case "moving a webhook to another port interrupts a pending package refresh" `Quick
+      (replace_during_export ~port:"air" (`Rewire "cue"));
     test_case "an exiting worker releases the slot before the grace expires" `Quick
       (replace_during_export `Exit);
     test_case "switching Off interrupts a package refresh waiting on a call" `Quick

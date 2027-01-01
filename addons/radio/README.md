@@ -3895,11 +3895,15 @@ gh run download "$run_id" --name "radio-programs-macos-$commit"
 tar -xzf radio-programs-macos.tar.gz
 ```
 
-For a first installation or an update, start at the root of the checkout
-you just built. These commands use the worker from that build directly for
-the preview, the publication and the packaged copy. Keep the checkout and
-the build unchanged between the two commands. Save your station options in
-the operator's private workspace for subsequent updates.
+The archive contains the clock and recording programs. To build the
+publisher, follow the [source build prerequisites](../../docs/guides/build-from-source.md)
+through the opam dependency installation. From the root of the checkout
+you intend to publish, run `opam exec -- dune build bin/masc_addon_worker.exe`.
+
+For a first installation or an update, use that build directly for the
+preview, the publication and the packaged copy. Keep the checkout and the
+build unchanged between commands. Save your station options in the
+operator's private workspace for subsequent updates.
 
 ```bash
 checkout="$PWD"
@@ -3980,9 +3984,11 @@ connects one.
    removing or rewiring a listener invalidates the preview. Publish its ID
    with the same options between programmes.
 
-For the default station, start with the publisher and station arguments
-from the manual preview above. If you already set `--presenter-review`,
-replace its value in those arguments instead of appending the option again.
+For the default station, continue in the shell used for the manual preview.
+In a new shell, repeat the assignments to `checkout`, `publisher` and
+`radio_base` and restore the station arguments with `set --` first.
+The example below adds `--presenter-review` once. If the option is already
+present, change its value to `script_verdict` and skip the `set --` line.
 
 ```bash
 "$publisher" radio-patchbay --routes --config-root "$radio_base/.masc/config" --installation radio

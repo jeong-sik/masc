@@ -995,6 +995,53 @@ let test_cancelled_counter ~resume () =
       (after.runtime.usage.total_input_tokens + rest) final.runtime.usage.total_input_tokens)
 ;;
 
+let test_retry_beside_a_newer_cut () =
+  with_owned_keeper (fun config meta ->
+    let first = counter_report ~turn:1 ~session:"old" ~position:Fresh 120 in
+    let start = start_execution config meta in
+    raw_counter config meta ~turn:1 ~run:"first" first;
+    Dated_jsonl.set_append_guard (fun _ -> ());
+    let stored =
+      Fun.protect ~finally:(fun () -> Dated_jsonl.set_append_guard (fun append -> append ()))
+        (fun () ->
+           let posted = finish_counter config meta ~turn:1 ~run:"first" ~start first in
+           let stored = stored_meta config posted in
+           ignore (start_execution config stored : Keeper_unsettled_spend.settled_start option);
+           stored)
+    in
+    check_counter_ledger config [];
+    let cut = counter_report ~turn:2 ~session:"old" ~position:Resumed 180 in
+    raw_counter config stored ~turn:2 ~run:"second" cut;
+    (* A process that would have written the old row before the new
+       commit now stops. No resolved row can hide the newer cut. *)
+    ignore (start_execution config stored : Keeper_unsettled_spend.settled_start option);
+    check_counter_ledger config [];
+    let start = start_execution config stored in
+    let third = counter_report ~turn:3 ~session:"new" ~position:Fresh 30 in
+    let done_ = finish_counter config stored ~turn:3 ~run:"third" ~start third in
+    check_counter_ledger config [1, ("first", 120); 2, ("second", 60); 3, ("third", 30)];
+    check int "the failed append and its retry were accounted once"
+      (meta.runtime.usage.total_input_tokens + 210) done_.runtime.usage.total_input_tokens;
+    let receipts = Keeper_usage_resolution.publications done_.runtime.usage_cursor in
+    check int "only the latest batch is kept" 3 (List.length receipts);
+    let unreadable cursor =
+      let invalid = { done_ with runtime = { done_.runtime with usage_cursor = cursor } } in
+      Result.is_error (Keeper_meta_json.current_write_json invalid)
+    in
+    let with_rows = Keeper_usage_resolution.with_publications done_.runtime.usage_cursor in
+    let receipt = List.hd receipts in
+    check bool "a repeated inference identity cannot be republished twice" true
+      (unreadable (with_rows (receipt :: receipts)));
+    let foreign = match receipt.payload with
+      | `Assoc fields ->
+        `Assoc (("agent", `String "another-keeper") :: List.remove_assoc "agent" fields)
+        |> Keeper_spend_publication.of_json |> Result.get_ok
+      | _ -> fail "expected an object"
+    in
+    check bool "a Keeper cannot republish someone else's row" true
+      (unreadable (with_rows [foreign])))
+;;
+
 let test_interrupted_publication ~allow_last () =
   with_owned_keeper (fun config meta ->
     let first = counter_report ~turn:1 ~session:"old" ~position:Fresh 120 in
@@ -1141,7 +1188,9 @@ let () =
             test_an_empty_attempt_in_between_changes_nothing
         ] )
     ; ( "interrupted counters"
-      , [ test_case "session switches and later resumes" `Quick (test_cancelled_counter ~resume:false)
+      , [ test_case "missing publication and a newer cut survive another restart" `Quick
+            test_retry_beside_a_newer_cut
+        ; test_case "session switches and later resumes" `Quick (test_cancelled_counter ~resume:false)
         ; test_case "same session continues after two cuts" `Quick (test_cancelled_counter ~resume:true)
         ; test_case "commit before any row landed" `Quick (test_interrupted_publication ~allow_last:false)
         ; test_case "a later row landed before restart" `Quick (test_interrupted_publication ~allow_last:true)

@@ -16,8 +16,8 @@ type outcome =
   ; settled_turns : int
   ; settled_readings : int
   ; unplaced_rows : int
-  ; pending : pending
   ; undecodable : string list
+  ; pending : pending
   ; unwritten_turns : int
   }
 
@@ -25,24 +25,6 @@ let belongs_to ~agent_name json =
   match Json_util.assoc_member_opt "agent" json with
   | Some (`String agent) -> String.equal agent agent_name
   | Some _ | None -> false
-;;
-
-(* A manual cost entry has no inference identity. It cannot close a Keeper
-   execution even if it names the same agent and was appended later. *)
-let collect_until_settlement ~agent_name ~collect json =
-  if not (belongs_to ~agent_name json) then None
-  else match Cost_ledger.of_json json with
-    | Ok { source = Manual_cli; _ } -> None
-    | Ok { source = Auto_trajectory _; usage_projection = Resolved_delta | Resolved_attempt_delta _; _ } -> Some ()
-    | Ok { source = Auto_trajectory _; usage_projection = Raw_observation _; _ }
-    | Error _ -> collect json; None
-;;
-
-let unsettled_rows ~agent_name newest_first =
-  let rows = ref [] in
-  let collect json = rows := json :: !rows in
-  ignore (List.find_map (collect_until_settlement ~agent_name ~collect) newest_first);
-  !rows
 ;;
 
 type placed =
@@ -76,7 +58,7 @@ let attempt_of_json json =
 (* The producer writes the observation it consumed and a scope next to
    it. A conflicting scope must not turn a running count into a request,
    or move the cursor of a different conversation. *)
-let observation_of_json ~scope json =
+let observation_of_json ~scope ~usage json =
   let open Result.Syntax in
   match Keeper_metric_usage.values Keeper_spend_observation.field json with
   | [] | [ `Null ] -> Ok None
@@ -85,8 +67,19 @@ let observation_of_json ~scope json =
     let* observation = Keeper_spend_observation.of_json observation_json
       |> Result.map_error (Printf.sprintf "%s: %s" Keeper_spend_observation.field) in
     match observation with
-    | Agent_core_response _ ->
-      if scope = Runtime_usage_scope.Per_request then Ok (Some observation)
+    | Agent_core_response response ->
+      let module Cost = Keeper_hooks_agent_core_cost_events in
+      let* reading =
+        match usage, response.usage with
+        | Cost_ledger.Usage_missing, None -> Ok (Cost.Sample None)
+        | Usage_partial fields, None -> Ok (Cost.Partial fields)
+        | Usage_reported counts, Some sample
+          when counts.input_tokens = sample.input_tokens && counts.output_tokens = sample.output_tokens ->
+          Ok (Cost.Sample (Some sample))
+        | (Usage_reported _ | Usage_partial _ | Usage_missing), _ ->
+          Error "response and cost row counts differ"
+      in
+      if scope = Cost.agent_core_scope reading then Ok (Some observation)
       else Error "response and cost row scopes differ"
     | Client_report report ->
       if scope <> report.usage_scope then Error "client and cost row scopes differ"
@@ -110,7 +103,7 @@ let place json =
   | Ok row ->
     (match row.source, row.usage_projection with
      | Cost_ledger.Auto_trajectory identity, Cost_ledger.Raw_observation scope ->
-       (match observation_of_json ~scope json, attempt_of_json json with
+       (match observation_of_json ~scope ~usage:row.usage json, attempt_of_json json with
         | Error error, _ -> Undecodable error
         | Ok (Some observation), Some attempt ->
           Placed
@@ -329,11 +322,13 @@ let read_and_settle ~masc_root ~agent_name ~cursor ~created_at (start : settled_
       "settling a cancelled execution's spend raised: %s" (Printexc.to_string exn);
     None
   | Ok outcome ->
-    if outcome.settled_readings > 0 || outcome.unplaced_rows > 0
+    let awaiting_owner = List.length outcome.pending.interrupted in
+    if outcome.settled_readings > 0 || awaiting_owner > 0 || outcome.unplaced_rows > 0
     then
       Log.Keeper.info ~keeper_name:agent_name
-        "settled spend a cancelled execution left out: turns=%d readings=%d unplaced=%d scanned=%d"
-        outcome.settled_turns outcome.settled_readings outcome.unplaced_rows outcome.scanned_rows;
+        "interrupted spend: settled_turns=%d settled_readings=%d turns_awaiting_owner=%d unplaced=%d scanned=%d"
+        outcome.settled_turns outcome.settled_readings awaiting_owner outcome.unplaced_rows
+        outcome.scanned_rows;
     (match outcome.undecodable with
      | [] -> ()
      | oldest :: _ ->

@@ -48,7 +48,6 @@ let raw
       ?(replaced = false)
       ?cost_usd
       ?(recorded = true)
-      ?(usage_reported = true)
       ?(lane = 0)
       ~turn
       ~ordinal
@@ -66,7 +65,7 @@ let raw
           { response_id = ""
           ; ordinal
           ; model = "glm-fixture"
-          ; usage = (if usage_reported then Some usage else None)
+          ; usage = Some usage
           } )
     | Some (response_id, conversation_id) ->
       ( Some response_id
@@ -102,7 +101,7 @@ let raw
     ~keeper_turn_id:turn
     ~agent_core_turn_ordinal:ordinal
     ~model:"glm-fixture"
-    ~usage:(if usage_reported && not replaced then Some usage else None)
+    ~usage:(if replaced then None else Some usage)
     ~usage_projection:(Cost_ledger.Raw_observation scope)
     ?response_id
     ?conversation
@@ -518,18 +517,47 @@ let test_a_replaced_client_count_is_observed_as_replaced () =
     check int "a reading with no count, not a count of zero" 1 (List.length missing))
 ;;
 
-(* An Agent Core response that carried no usage is a reading with no count,
-   as the execution observed it. *)
+(* A response with no fields has no scope. A partial response still
+   belongs to a request, but neither provides a pair to settle. *)
 let test_a_response_without_usage_is_a_reading_with_no_count () =
   with_ledger (fun masc_root ->
+    let module Cost = Keeper_hooks_agent_core_cost_events in
     committed ~masc_root ~turn:10 ~ordinal:4 ~input:90 ();
-    raw ~masc_root ~usage_reported:false ~turn:11 ~ordinal:5 ~run:"run-b" ~input:0 ();
-    raw ~masc_root ~turn:11 ~ordinal:6 ~run:"run-b" ~input:200 ();
+    let incomplete ordinal usage =
+      let scope = Cost.agent_core_scope usage in
+      landed
+      @@ Cost.emit_cost_event ~masc_root ~agent_name:keeper ~task_id:None ~trace_id:trace
+           ~keeper_turn_id:11 ~agent_core_turn_ordinal:ordinal ~model:"glm-fixture"
+           ~usage ~usage_projection:(Cost_ledger.Raw_observation scope)
+           ~spend_observation:(Keeper_spend_observation.Agent_core_response
+             { response_id = ""; ordinal; model = "glm-fixture"; usage = None })
+           ~runtime_attempt:("run-b", "glm-coding.fixture", 0) ()
+    in
+    incomplete 5 (Sample None);
+    incomplete 6 (Partial { input = Some 90; output = None; price = None });
+    incomplete 7 (Partial { input = None; output = Some 0; price = None });
+    incomplete 8 (Partial { input = None; output = None; price = Some 0. });
+    raw ~masc_root ~turn:11 ~ordinal:9 ~run:"run-b" ~input:200 ();
     let outcome = settle masc_root in
-    check int "both readings" 2 outcome.settled_readings;
-    check (list (pair int string)) "the first resolves as missing"
-      [ 0, "usage_missing"; 1, "exact_cost_unavailable" ]
-      (resolution_statuses masc_root))
+    check (list string) "all producer rows decode" [] outcome.undecodable;
+    check int "every response is represented" 5 outcome.settled_readings;
+    check (list (pair int string)) "only the last response has a count"
+      [ 0, "usage_missing"; 1, "usage_missing"; 2, "usage_missing"
+      ; 3, "usage_missing"; 4, "exact_cost_unavailable" ]
+      (resolution_statuses masc_root);
+    check int "no repeated gaps" 0 (settle masc_root).settled_readings)
+;;
+
+let test_a_reported_request_needs_its_scope () =
+  with_ledger (fun masc_root ->
+    raw ~masc_root ~scope:Runtime_usage_scope.Usage_scope_unavailable
+      ~turn:11 ~ordinal:5 ~run:"run-b" ~input:300 ();
+    raw ~masc_root ~scope:Runtime_usage_scope.Conversation_cumulative
+      ~turn:11 ~ordinal:6 ~run:"run-b" ~input:500 ();
+    let outcome = settle masc_root in
+    check int "both scopes contradict the observation" 2 (List.length outcome.undecodable);
+    check int "neither produces spend" 0 outcome.settled_readings;
+    check (list (pair int string)) "no settled readings" [] (resolution_statuses masc_root))
 ;;
 
 let observation_round_trips observation =
@@ -602,34 +630,17 @@ let test_observations_round_trip () =
 ;;
 
 let test_rows_above_the_newest_resolved_row () =
-  let row ~agent ~projection =
-    `Assoc
-      [ "agent", `String agent
-      ; "task_id", `Null
-      ; "model", `String "m"
-      ; "input_tokens", `Int 1
-      ; "output_tokens", `Int 1
-      ; "cost_usd", `Float 0.0
-      ; "usage_missing", `Bool false
-      ; "usage_projection", `String projection
-      ; "usage_scope", (if String.equal projection "raw_observation" then `String "per_request" else `Null)
-      ; "timestamp", `String "2026-10-06T00:00:00Z"
-      ; "source", `String "auto_trajectory"
-      ; "trace_id", `String trace
-      ; "keeper_turn_id", `Int 1
-      ; "agent_core_turn_ordinal", `Int 1
-      ]
-  in
-  let newest_first =
-    [ row ~agent:keeper ~projection:"raw_observation"
-    ; row ~agent:"other-keeper" ~projection:"resolved_delta"
-    ; row ~agent:keeper ~projection:"raw_observation"
-    ; row ~agent:keeper ~projection:"resolved_delta"
-    ; row ~agent:keeper ~projection:"raw_observation"
-    ]
-  in
-  check int "the two raw rows above this keeper's resolved row" 2
-    (List.length (Keeper_unsettled_spend.unsettled_rows ~agent_name:keeper newest_first))
+  with_ledger (fun masc_root ->
+    raw ~masc_root ~turn:10 ~ordinal:4 ~run:"paid" ~input:90 ();
+    committed ~masc_root ~turn:10 ~ordinal:4 ~input:90 ();
+    raw ~masc_root ~turn:11 ~ordinal:5 ~run:"cut" ~input:120 ();
+    committed ~masc_root ~agent:"other-keeper" ~turn:16 ~ordinal:2 ~input:500 ();
+    raw ~masc_root ~turn:11 ~ordinal:6 ~run:"cut" ~input:150 ();
+    let outcome = settle masc_root in
+    check int "two rows after this Keeper's last settlement" 2 outcome.settled_readings;
+    check settled_entry "an unrelated settlement cannot close this Keeper's suffix"
+      (flatten [11, "cut", 0, 0, 120, 60; 11, "cut", 0, 1, 150, 75])
+      (flatten (settled masc_root)))
 ;;
 
 let created_at = "2020-01-01T00:00:00Z"
@@ -728,6 +739,8 @@ let () =
             test_a_replaced_client_count_is_observed_as_replaced
         ; test_case "a response without usage is a reading with no count" `Quick
             test_a_response_without_usage_is_a_reading_with_no_count
+        ; test_case "a reported request needs its scope" `Quick
+            test_a_reported_request_needs_its_scope
         ; test_case "observations round trip" `Quick test_observations_round_trip
         ; test_case "rows above the newest resolved row" `Quick
             test_rows_above_the_newest_resolved_row

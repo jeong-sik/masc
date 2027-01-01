@@ -14,7 +14,8 @@ type t =
       ; ordinal : int
       ; model : string
       ; usage : Keeper_usage_resolution.sample option
-            (** [None]: the response carried no usage. *)
+            (** [None] means no complete pair. The cost row distinguishes
+                a partial report from a response with no usage. *)
       }
   | Client_report of Keeper_client_usage_report.t
 

@@ -484,6 +484,11 @@ type reading =
   | Sample of Keeper_usage_resolution.sample option
   | Partial of Cost_ledger.observed_usage
 
+let agent_core_scope = function
+  | Sample None -> Runtime_usage_scope.Usage_scope_unavailable
+  | Partial _ | Sample (Some _) -> Runtime_usage_scope.Per_request
+;;
+
 type append_failure =
   | Append_declined
   | Append_raised of string

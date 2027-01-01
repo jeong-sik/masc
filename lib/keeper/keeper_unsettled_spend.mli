@@ -29,10 +29,6 @@ type outcome =
         (** Settled turns with a resolved row that is not in the file. *)
   }
 
-(** The Keeper's raw rows after its newest resolved row, oldest first, from
-    rows given newest first. *)
-val unsettled_rows : agent_name:string -> Yojson.Safe.t list -> Yojson.Safe.t list
-
 (** Read the day files from [born_at]'s day to [observed_at]'s day newest
     first, until the last settlement and any outstanding committed rows
     are accounted for. [born_at] is when the Keeper was created. *)

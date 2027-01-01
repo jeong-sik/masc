@@ -37,8 +37,9 @@ type cursors
 
 val publications : cursors -> Keeper_spend_publication.t list
 val with_publications : cursors -> Keeper_spend_publication.t list -> cursors
-(** The last Owner commit's resolved rows until publication has been
-    acknowledged, plus any earlier rows still awaiting ledger I/O. *)
+(** A commit that advances a counter keeps its rows through publication.
+    The next Owner commit drops acknowledged rows and carries forward any
+    still waiting for the ledger. *)
 
 val empty_cursors : cursors
 val find_cursor : cursors -> runtime_id:string -> conversation_id:string -> cursor option

@@ -321,6 +321,11 @@ let positions_of_json json =
     (Ok Cursor_map.empty) entries
 ;;
 
+module Publication_keys = Set.Make (struct
+  type t = Cost_ledger.inference_key
+  let compare = Cost_ledger.compare_inference_key
+end)
+
 let cursors_of_json json =
   match json with
   | `Assoc fields when List.mem_assoc "committed_rows" fields ->
@@ -330,10 +335,13 @@ let cursors_of_json json =
     let* publications =
       match List.assoc "committed_rows" fields with
       | `List (_ :: _ as entries) ->
-        let* rev = List.fold_left (fun result entry ->
-          let* rows = result in
+        let* _, rev = List.fold_left (fun result entry ->
+          let* keys, rows = result in
           let* row = Keeper_spend_publication.of_json entry in
-          Ok (row :: rows)) (Ok []) entries in
+          if Publication_keys.mem row.key keys
+          then Error "duplicate committed usage row"
+          else Ok (Publication_keys.add row.key keys, row :: rows))
+          (Ok (Publication_keys.empty, [])) entries in
         Ok (List.rev rev)
       | _ -> Error "expected a non-empty list of committed rows"
     in

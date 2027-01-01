@@ -373,7 +373,7 @@ let test_resume_after_cancelled_turn () =
     ; conversation_id = "conversation"; position = Fresh
     ; usage_scope = Runtime_usage_scope.Conversation_cumulative
     ; count = Running_count old; vendor_total_tokens = None } in
-  let trace_id = Masc.Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+  let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
   (match Masc.Keeper_hooks_agent_core.emit_cost_event
     ~masc_root ~agent_name:meta.name ~task_id:None ~trace_id ~keeper_turn_id:1
     ~agent_core_turn_ordinal:1 ~model:start.model ~usage:(Some old)

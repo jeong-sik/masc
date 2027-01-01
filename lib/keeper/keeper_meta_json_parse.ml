@@ -139,7 +139,11 @@ let decode_current_meta fields =
   let* usage_cursor =
     let* json = required_field fields "usage_cursor" in
     match Keeper_usage_resolution.cursors_of_json json with
-    | Ok value -> Ok value
+    | Ok value ->
+      if List.for_all (fun (row : Keeper_spend_publication.t) -> String.equal row.agent name)
+           (Keeper_usage_resolution.publications value)
+      then Ok value
+      else invalidf "usage_cursor: committed cost row belongs to another Keeper"
     | Error detail -> invalidf "usage_cursor: %s" detail
   in
   let* last_usage_resolution =

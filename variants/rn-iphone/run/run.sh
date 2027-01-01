@@ -21,10 +21,11 @@ iphone() {
   within 400 xcrun simctl boot "$udid"; within 400 xcrun simctl bootstatus "$udid" > "$out/boot.txt" 2>&1; log "phone is up: $?"
 }
 metro() {
-  mkdir -p $app/pages; for page in $PAGES; do cp -R /tmp/released/$page $app/pages/$page; done
+  mkdir -p $app/pages; for page in $PAGES lists-was; do cp -R /tmp/released/$page $app/pages/$page; done
   node "$engine/node_modules/typescript/bin/tsc" -p $app > "$out/types.txt" 2>&1; log "types: $? $(grep -c 'error TS' "$out/types.txt")"; head -20 "$out/types.txt"
   : > $app/pages.ts; local n=0 all=""
   for page in $PAGES; do local t; t=$(named $page); echo "import { ${t}Screen } from './pages/$page/react-native/${t}Screen'" >> $app/pages.ts; echo "import { fontFiles as f$n } from './pages/$page/react-native/theme'" >> $app/pages.ts; all="$all '$page': { Screen: ${t}Screen, fontFiles: f$n },"; n=$((n + 1)); done
+  echo "import { ListsScreen as ListsWasScreen } from './pages/lists-was/react-native/ListsScreen'" >> $app/pages.ts; echo "import { fontFiles as fw } from './pages/lists-was/react-native/theme'" >> $app/pages.ts; all="$all 'lists-was': { Screen: ListsWasScreen, fontFiles: fw },"
   echo "export const pages: Record<string, { Screen: () => any; fontFiles: Record<string, number> }> = {$all }" >> $app/pages.ts
   ( cd $app && CI=1 EXPO_NO_TELEMETRY=1 EXPO_NO_TYPESCRIPT_SETUP=1 EXPO_NO_DEPENDENCY_VALIDATION=1 nohup npx expo start --no-dev --port 8081 --localhost > "$out/metro.txt" 2>&1 & )
   for n in $(seq 60); do curl -sf http://127.0.0.1:8081/status > /dev/null && break; sleep 1; done; log "metro is up after ${n}s"
@@ -40,6 +41,9 @@ for page in $PAGES; do
   { within 70 node run/turns-$page.ts "$out/$page.json" || within 70 node run/turns-$page.ts "$out/$page.json"; } > "$out/turns-$page.txt" 2>&1; log "turns of $page: $? $(tail -1 "$out/turns-$page.txt" | cut -c1-120)"
   mkdir -p "$out/$page"; cp /tmp/released/$page.390.webp "$out/$page/was.webp"; cp -R /tmp/released/$page/react-native "$out/$page/"
 done
+# The same page again, with a list that does not say how else the screen can lie.
+cp -R /tmp/released/lists /tmp/released/lists-was; perl -pi -e 's/ supportedOrientations=\{\[[^\]]*\]\}//' /tmp/released/lists-was/react-native/choice.tsx; log "said of the screen: $(grep -c supportedOrientations /tmp/released/lists/react-native/choice.tsx) and $(grep -c supportedOrientations /tmp/released/lists-was/react-native/choice.tsx)"
+mkdir -p "$out/lists-was"; cp "$out/lists.json" "$out/lists-was.json"
 ( cd $app && within 300 npm install --no-audit --no-fund --legacy-peer-deps > "$out/npm.txt" 2>&1; log "packages: $?" ) & packages=$!
 ( cd /tmp/go && for n in 1 2 3; do within 300 npx --yes expo-go@0.2.0 download ios 58 >> "$out/go.txt" 2>&1; ls /tmp/go | grep -q . && break; sleep 10; done; log "Expo Go: $(ls /tmp/go | tr '\n' ' ')" ) & go=$!
 picked; wait $packages $go

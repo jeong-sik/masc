@@ -161,14 +161,20 @@ struct Gap {
     }
     shoot("ends")
     log("\(same) of \(told.turns.count) turns leave what the page has")
-    try await lie(told.turns.last!, choosing: "바게트", of: "빵")
-  }
-  /// Somebody lays the phone on its side, opens a list there, and takes the phone up again.
-  private func lie(_ last: ListTurn, choosing offer: String, of name: String) async throws {
-    func size() -> String { let it = app.windows.firstMatch.frame.size; return "\(Int(it.width)) by \(Int(it.height))" }
     // A touch beside the field takes the keyboard away, and nothing of the page hears of it.
     at(12, 300).tap(); try await wait(1.5)
     for _ in 0..<2 { pull(320, from: 260); try await wait(0.6) }
+    try await lie(told.turns.last!.lists, told.turns.last!.ticks, choosing: "바게트", of: "빵")
+  }
+  /// The same page with a list that does not say how else the screen can lie.
+  func testListsWithout() async throws {
+    try await open("lists-was")
+    let told = try read(Lists.self)
+    try await lie(told.lists, told.ticks, choosing: "크루아상", of: "빵")
+  }
+  /// Somebody lays the phone on its side, opens a list there, and takes the phone up again.
+  private func lie(_ lists: [String: String], _ ticks: [String: Bool], choosing offer: String, of name: String) async throws {
+    func size() -> String { let it = app.windows.firstMatch.frame.size; return "\(Int(it.width)) by \(Int(it.height))" }
     log("upright: the screen is \(size())")
     XCUIDevice.shared.orientation = .landscapeLeft; try await wait(3)
     shoot("lying"); log("on its side: the screen is \(size())")
@@ -178,7 +184,7 @@ struct Gap {
     if let it = offered(try all(), offer, by: one) { touch(it); try await wait(2) } else { log("nothing opened there") }
     shoot("lying-chosen"); log("with the list closed: the screen is \(size())")
     XCUIDevice.shared.orientation = .portrait; try await wait(3)
-    let wrong = differs(try all(), last.lists.merging([name: offer]) { $1 }, last.ticks)
+    let wrong = differs(try all(), lists.merging([name: offer]) { $1 }, ticks)
     shoot("again"); log("turned and back: \(wrong.isEmpty ? "as somebody left it" : "OTHER: \(wrong.joined(separator: "; "))")")
   }
 }

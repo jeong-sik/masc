@@ -220,6 +220,8 @@ let unready_text = function
   | Ssh.Ended_before_ready None -> "ended"
   | Ssh.Ended_before_ready (Some status) -> status_text status
   | Ssh.Failed_before_ready detail -> "failed: " ^ detail
+  | Ssh.Ended_before_input None -> "ended before input"
+  | Ssh.Ended_before_input (Some status) -> "before input: " ^ status_text status
   | Ssh.Withdrawn reason -> "withdrawn: " ^ reason
 
 let connection_text = function
@@ -704,6 +706,34 @@ let test_a_withdrawn_request () =
   expect_place_free server command;
   expect_not_run server
 
+let test_exit_while_waiting_to_send () =
+  with_machine ~sshd_options:one_at_a_time @@ fun machine ->
+  with_server machine @@ fun server ->
+  let heard = Buffer.create 32 in
+  let ended = ref 0 in
+  let outcome =
+    Eio.Switch.run @@ fun sw ->
+    match Ssh.borrow ~sw server.connections with
+    | Error _ -> fail "the server could not open a session"
+    | Ok lease ->
+      Eio.Time.with_timeout_exn server.clock 10.0 @@ fun () ->
+      Ssh.run ~admit:Eio.Fiber.await_cancel lease
+        ~command:"echo ready; echo slot-lost >&2; exit 23"
+        ~ready_line:"ready" ~ready_within_sec:10.
+        ~request:(fun () -> fail "built a request without a slot")
+        ~on_request_write:(fun () -> fail "a request was sent to the exited session")
+        ~on_stdout_chunk:ignore ~on_stderr_chunk:(Buffer.add_string heard)
+        ~on_ended:(fun () -> incr ended)
+  in
+  (match outcome with
+   | Ssh.Not_ready { cause = Ended_before_input (Some (Unix.WEXITED 23)); stderr; connection = None } ->
+     check bool "kept the error from the session" true
+       (List.mem "slot-lost" (String.split_on_char '\n' stderr));
+     check string "delivered the same error to the caller" stderr (Buffer.contents heard)
+   | other -> fail ("lost the session's exit: " ^ outcome_text other));
+  check int "one session ended" 1 !ended;
+  check string "the same connection still runs commands" "exit 0: next\n" (sh server "echo next")
+
 let test_other_first_line () =
   with_machine ~sshd_options:one_at_a_time @@ fun machine ->
   with_server machine @@ fun server ->
@@ -994,6 +1024,7 @@ let () =
           ; case "has a listener that never returns" test_listener_hangs
           ; case "had no ready line in its caller's time" test_ready_line_late
           ; case "was withdrawn when the machine was ready" test_a_withdrawn_request
+          ; case "hears the exit and stderr during admission" test_exit_while_waiting_to_send
           ; case "began with another line" test_other_first_line
           ] )
       ; ( "a silent connection"

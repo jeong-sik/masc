@@ -228,7 +228,9 @@ one VM. The previous VM holds its reservation until teardown is confirmed.
 `max_queued` limits waiting Keepers and queued jobs separately. A Keeper's
 connections share one place until the last leaves or a guest starts.
 Waiting for that Keeper's own boot or disk release uses no queue place.
-A full workspace queue refuses new owners that need to wait. Existing users can still share a
+A full workspace queue refuses new owners that need to wait. If a queued Keeper
+can already start with returned capacity, it gets to claim its slot before the
+worker decides whether the queue is still full. Existing users can still share a
 running VM. A terminal can only attach to the confirmed running generation.
 MASC limits SSH channels on each Keeper's connection while the guest starts.
 Commands take the shared endpoint slot only once the guest is ready, before

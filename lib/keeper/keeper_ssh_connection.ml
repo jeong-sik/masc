@@ -194,7 +194,7 @@ let spawned t ~sw ~phase ~on_stderr_chunk argv talk =
 (* Asks the kernel, so it is true before the last output has been read here. *)
 let exited phase =
   match !phase with
-  | Eio_process_capture.Running { all_exited } -> all_exited ()
+  | Eio_process_capture.Running { all_exited; _ } -> all_exited ()
   | Eio_process_capture.Spawning | Eio_process_capture.Launching _ -> false
 ;;
 
@@ -408,6 +408,7 @@ type unready =
   | Other_first_line of string
   | Ended_before_ready of Unix.process_status option
   | Failed_before_ready of string
+  | Ended_before_input of Unix.process_status option
   | Withdrawn of string
 
 type request =
@@ -439,7 +440,7 @@ type outcome =
 
 (* What the fiber of an [ssh -S] hands to the fiber that called {!run}. *)
 type step =
-  | Ready of string Eio.Promise.u  (* the request is written once this is resolved *)
+  | Ready of string option Eio.Promise.u  (* [None] closes stdin without sending a request. *)
   | Over of (stdout:string -> stderr:string -> outcome)
 
 type event =
@@ -464,6 +465,7 @@ let refused = function
           | Ready_line_late
           | Other_first_line _
           | Failed_before_ready _
+          | Ended_before_input _
           | Withdrawn _ )
       ; connection = _
       ; stderr = _
@@ -525,7 +527,7 @@ let converse t ~connection ~socket ~phase ~command ~ready_line ~gone ~tell =
     tell (Step (Ready set_go));
     match
       Eio.Fiber.first
-        (fun () -> Some (Eio.Promise.await go))
+        (fun () -> Eio.Promise.await go)
         (fun () ->
           Eio.Promise.await gone;
           None)
@@ -588,6 +590,8 @@ let converse t ~connection ~socket ~phase ~command ~ready_line ~gone ~tell =
         if failed_in_ssh status then connection_end t connection else None
       in
       (match first with
+       | Some Eio_process_capture.Expected_line when not !written ->
+         not_sent ?connection:connection_over (Ended_before_input (Some status))
        | Some Eio_process_capture.Expected_line ->
          fun ~stdout ~stderr ->
            Exited { status; stdout; stderr; connection = connection_over }
@@ -601,7 +605,7 @@ let converse t ~connection ~socket ~phase ~command ~ready_line ~gone ~tell =
   | exn -> lost (Printexc.to_string exn)
 ;;
 
-let run lease ~command ~ready_line ~ready_within_sec ~request ~on_request_write
+let run ?admit lease ~command ~ready_line ~ready_within_sec ~request ~on_request_write
     ~on_stdout_chunk ~on_stderr_chunk ~on_ended =
   let t = lease.owner in
   check_domain t;
@@ -655,19 +659,38 @@ let run lease ~command ~ready_line ~ready_within_sec ~request ~on_request_write
         next_step ()
       | Step step -> step
     in
+    let not_sent cause =
+      Not_ready { cause; stderr = Exec_buffer.render stderr; connection = None }
+    in
+    let finish outcome =
+      outcome ~stdout:(Exec_buffer.render stdout) ~stderr:(Exec_buffer.render stderr)
+    in
+    let prepare () =
+      match admit with
+      | None -> Some (request ())
+      | Some wait ->
+        Option.map (fun slot -> Result.bind slot request)
+          (Eio_process_capture.before_exit !phase wait)
+    in
+    let hear_exit go =
+      (* Keep listening for the child's stderr and status. [gone] would
+         discard both. A connection may be ending along with this session. *)
+      Eio.Promise.resolve go None;
+      match within t phase end_notice_sec next_step with
+      | Some (Over outcome) -> finish outcome
+      | None | Some (Ready _) -> not_sent (Ended_before_input None)
+    in
     let rec follow ~within_sec ~late =
       match within t phase within_sec next_step with
       | None -> late ()
-      | Some (Over outcome) ->
-        outcome ~stdout:(Exec_buffer.render stdout) ~stderr:(Exec_buffer.render stderr)
+      | Some (Over outcome) -> finish outcome
       | Some (Ready go) ->
-        (match request () with
-         | Error reason ->
-           Not_ready
-             { cause = Withdrawn reason; stderr = Exec_buffer.render stderr; connection = None }
-         | Ok { text; timeout_sec } ->
+        (match prepare () with
+         | None -> hear_exit go
+         | Some (Error reason) -> not_sent (Withdrawn reason)
+         | Some (Ok { text; timeout_sec }) ->
            on_request_write ();
-           Eio.Promise.resolve go text;
+           Eio.Promise.resolve go (Some text);
            follow ~within_sec:timeout_sec ~late:(fun () ->
              Timed_out { stdout = Exec_buffer.render stdout; stderr = Exec_buffer.render stderr }))
     in

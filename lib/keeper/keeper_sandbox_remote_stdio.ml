@@ -77,24 +77,43 @@ let with_stdio prepared ~on_dispatch ~on_receipt ~on_stderr_chunk
            (* The host budget starts now, or for OpenSSH at the ready line. *)
            let ready, resolve_ready = Eio.Promise.create () in
            if Option.is_none ready_within_sec then Eio.Promise.resolve resolve_ready ();
+           let unsent detail =
+             observation := Remote.Execution_unavailable Remote.Connection_not_ready;
+             Request.record_incomplete prepared ~failure:Remote.Not_sent ~detail;
+             Error (Connection_not_ready detail)
+           in
            let run () =
-             match Process_eio.with_stdio ~context ~env
+             let phase_ref = ref Eio_process_capture.Spawning in
+             let prepare input =
+               match ready_within_sec with
+               | None -> Ok ()
+               | Some within_sec ->
+                 await_ready clock ~within_sec input;
+                 match launch.admit_ready with
+                 | Some wait when Option.is_none (Eio_process_capture.before_exit !phase_ref wait) ->
+                   (* Return without writing so the process owner can drain
+                      the channel's stderr and report the actual exit. *)
+                   Error within_sec
+                 | Some _ | None ->
+                   Eio.Promise.resolve resolve_ready ();
+                   Ok ()
+             in
+             match Process_eio.with_stdio ~context ~env ~phase_ref
                  ~on_stderr_chunk:(Stderr.stream_chunk stderr) ~on_stdout_tail
                  argv (fun ~input ~output ->
-                   Option.iter (fun within_sec ->
-                     await_ready clock ~within_sec input;
-                     launch.admit_ready ();
-                     Eio.Promise.resolve resolve_ready ()) ready_within_sec;
-                   on_request_write ();
-                   Eio.Flow.copy_string launch.frame output;
-                   use ~input ~output)
+                   Result.map (fun () ->
+                     on_request_write ();
+                     Eio.Flow.copy_string launch.frame output;
+                     use ~input ~output) (prepare input))
              with
              | Error refusal -> Error (Process_unavailable refusal)
-             | Ok (value, status) -> finish value (Request.Local_status status)
-             | exception Not_ready detail ->
-               observation := Remote.Execution_unavailable Remote.Connection_not_ready;
-               Request.record_incomplete prepared ~failure:Remote.Not_sent ~detail;
-               Error (Connection_not_ready detail)
+             | Ok (Ok value, status) -> finish value (Request.Local_status status)
+             | Ok (Error waited_sec, status) ->
+               Stderr.settle_head stderr;
+               Stderr.flush_payload stderr (Stderr.tail stderr);
+               unsent (Remote.request_not_ready ~waited_sec
+                 (Keeper_ssh_connection.Ended_before_input (Some status)))
+             | exception Not_ready detail -> unsent detail
            in
            let budget_spent () =
              Eio.Promise.await ready;

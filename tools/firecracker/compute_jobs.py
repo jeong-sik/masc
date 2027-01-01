@@ -23,7 +23,7 @@ from compute_guest import (
     Cancellation, Cancelled, GuestTransportError, MAX_FILES, MAX_FILE_BYTES,
     Profile, encode, guest_path,
 )
-from compute_workspaces import Phase as WorkspacePhase, PriorGuest, SchedulerChanges, Workspaces
+from compute_workspaces import Headroom, Phase as WorkspacePhase, PriorGuest, SchedulerChanges, Workspaces
 from workspace_history import History
 
 
@@ -323,7 +323,7 @@ class Jobs:
             cpus, memory = self.workspaces.reserved()
             return self.max_cpus - reserved[0] - cpus, self.max_memory_mib - reserved[1] - memory
 
-    def workspace_headroom(self, *, before: str | None = None) -> tuple[int, int]:
+    def workspace_headroom(self, *, before: str | None = None) -> Headroom:
         # A cold boot cannot win the wakeup race for capacity that a queued
         # job asked us to free. Keep spare CPU and RAM available to others.
         with self.changed:
@@ -338,12 +338,15 @@ class Jobs:
                     memory -= row[1]
             # Earlier workspace owners get first choice of slots they can
             # actually use. Resolve their profiles again after settings edits.
+            waiter_can_start = False
             for name in self.workspaces.pending_profiles(before):
                 size = self.profiles[name]
+                if size.cpus <= cpus and size.memory_mib <= memory:
+                    waiter_can_start = True
                 if size.cpus <= cpus + yielding_cpus and size.memory_mib <= memory + yielding_memory:
                     cpus -= size.cpus
                     memory -= size.memory_mib
-            return cpus, memory
+            return Headroom(cpus, memory, waiter_can_start)
 
     def workspace_overview(self, profile: str) -> dict:
         """One scheduler observation. Queued work can have priority over a new workspace."""
@@ -352,7 +355,7 @@ class Jobs:
             if size is None:
                 raise Refusal("unknown workspace profile")
             free_cpu, free_ram = self.free_resources()
-            head_cpu, head_ram = self.workspace_headroom()
+            room = self.workspace_headroom()
             entries = self.workspaces.allocations.values()
             jobs = {phase: n for phase, n in self.db.execute(
                 "SELECT phase, COUNT(*) FROM jobs WHERE phase!=? GROUP BY phase", (Phase.FINISHED,))}
@@ -361,8 +364,8 @@ class Jobs:
                     "max_cpus": self.max_cpus, "max_memory_mib": self.max_memory_mib,
                     "guest_cpus": size.cpus, "guest_memory_mib": size.memory_mib,
                     "reserved_cpus": self.max_cpus - free_cpu, "reserved_memory_mib": self.max_memory_mib - free_ram,
-                    "available_cpus": 0 if self.stopping else max(0, head_cpu),
-                    "available_memory_mib": 0 if self.stopping else max(0, head_ram),
+                    "available_cpus": 0 if self.stopping else max(0, room.cpus),
+                    "available_memory_mib": 0 if self.stopping else max(0, room.memory_mib),
                     "starting": sum(e.phase == WorkspacePhase.STARTING for e in entries),
                     "busy": sum(e.phase == WorkspacePhase.READY and e.users > 0 for e in entries),
                     "idle": sum(e.phase == WorkspacePhase.READY and e.idle is not None for e in entries),

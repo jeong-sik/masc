@@ -544,7 +544,7 @@ let rec finished phase_ref () =
   | Eio_process_capture.Launching answered ->
     Eio.Promise.await answered;
     finished phase_ref ()
-  | Eio_process_capture.Running { all_exited } -> all_exited ()
+  | Eio_process_capture.Running { all_exited; _ } -> all_exited ()
 
 type stdio_refusal =
   | Runtime_unavailable of string
@@ -559,7 +559,8 @@ let capture_stdio_context () =
 
 let stdio_context_clock (context : stdio_context) = context.clock
 
-let with_stdio ?context ?env ?cwd ~on_stderr_chunk ~on_stdout_tail argv callback =
+let with_stdio ?context ?(phase_ref = ref Eio_process_capture.Spawning) ?env ?cwd
+    ~on_stderr_chunk ~on_stdout_tail argv callback =
   match argv with
   | [] -> Error (Spawn_refused Empty_argv)
   | executable :: _ ->
@@ -578,7 +579,6 @@ let with_stdio ?context ?env ?cwd ~on_stderr_chunk ~on_stdout_tail argv callback
          ~argv ?env ?cwd ();
        with_spawn_guard (fun () ->
          let cwd = effective_cwd runtime.cwd_default cwd in
-         let phase_ref = ref Eio_process_capture.Spawning in
          try
            Ok (Eio.Switch.run (fun sw ->
              Eio_process_capture.with_stdio ~phase_ref ~sw runtime.proc_mgr

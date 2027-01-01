@@ -14,11 +14,19 @@ type phase =
       (** A launch was asked for and has not answered here. The child may
           already run, or have ended. The promise resolves once the phase says
           what came of the launch. *)
-  | Running of { all_exited : unit -> bool }
+  | Running of { all_exited : unit -> bool; await_exit : unit -> unit }
       (** Every child is started. [all_exited] asks the kernel, so it can be
-          true while their output and exit statuses are still unread. *)
+          true while their output and exit statuses are still unread.
+          [await_exit] waits for all their statuses without consuming them. *)
 
 val running : _ Eio.Process.t list -> phase
+
+val before_exit : phase -> (unit -> 'a) -> 'a option
+(** Wait for permission to send input to a started process. Return [None]
+    if it has already exited or exits during the wait. The wait must be
+    cancellable and its resources scoped independently of its result.
+    The actual write and any effects must come after [Some]. *)
+
 val timeout_origin : phase -> Timeout_origin.t
 
 val launch : ?phase_ref:phase ref -> launched:('proc -> phase) -> (unit -> 'proc) -> 'proc

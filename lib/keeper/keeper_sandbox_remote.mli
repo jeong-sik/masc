@@ -622,7 +622,7 @@ module Stdio_request : sig
     ; frame : string
     ; budget_sec : float
     ; acceptance_frame : bool
-    ; admit_ready : unit -> unit
+    ; admit_ready : (unit -> unit) option
         (** After the SSH ready line, before writing the frame. A Firecracker
             pool takes its shared command slot here. *)
     }

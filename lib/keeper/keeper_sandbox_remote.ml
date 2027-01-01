@@ -901,6 +901,9 @@ let request_not_ready ?connection ~waited_sec (cause : Keeper_ssh_connection.unr
       Printf.sprintf "ssh %s before the machine was ready" (Process_exit_text.of_status status)
     | Ended_before_ready None -> "the connection closed before the machine was ready"
     | Failed_before_ready reason -> "ssh failed before the machine was ready: " ^ reason
+    | Ended_before_input None -> "the SSH channel ended while waiting for a command slot"
+    | Ended_before_input (Some status) ->
+      Printf.sprintf "ssh %s while waiting for a command slot" (Process_exit_text.of_status status)
     | Withdrawn reason -> reason
   in
   String.concat "; "
@@ -2063,7 +2066,7 @@ module Stdio_request = struct
     ; frame : string
     ; budget_sec : float
     ; acceptance_frame : bool
-    ; admit_ready : unit -> unit
+    ; admit_ready : (unit -> unit) option
     }
 
   type runtime = Process_runtime | Guest_runtime
@@ -2087,7 +2090,7 @@ module Stdio_request = struct
   let with_lease prepared use =
     Eio.Switch.run (fun sw ->
       let _channel, pool = take_channel ~sw prepared.endpoint.shared in
-      let admit_ready () = Option.iter (fun slots -> ignore (take_session ~sw slots : session)) pool in
+      let admit_ready = Option.map (fun slots () -> ignore (take_session ~sw slots : session)) pool in
       match probe_answer prepared.endpoint with
       | Error refusal -> Error refusal
       | Ok answer ->
@@ -2301,17 +2304,20 @@ let send_over_ssh (openssh : openssh) lease ~base_path ~trace ~(answer : probe_a
       held := None;
       Option.iter (List.iter (fun release -> release ())) releases
     in
-    let request () =
-      let* payload = admit_ready () in
+    let admit = Option.map (fun take () ->
+      let* slot = take () in
       match !held with
       | None -> Error "the SSH channel ended before command admission"
       | Some releases ->
-        Option.iter (fun slot -> held := Some (hand_over slot :: releases)) payload;
-        match deadline with
-        | None -> Ok { Keeper_ssh_connection.text = outgoing.frame; timeout_sec = outgoing.budget }
-        | Some deadline -> outgoing.within (left deadline)
+        held := Some (hand_over slot :: releases);
+        Ok ()) admit_ready
     in
-    Keeper_ssh_connection.run lease ~command
+    let request () =
+      match deadline with
+      | None -> Ok { Keeper_ssh_connection.text = outgoing.frame; timeout_sec = outgoing.budget }
+      | Some deadline -> outgoing.within (left deadline)
+    in
+    Keeper_ssh_connection.run ?admit lease ~command
       ~ready_line ~ready_within_sec ~request ~on_request_write
       ~on_stdout_chunk ~on_stderr_chunk ~on_ended
   in
@@ -2339,7 +2345,7 @@ let send_over_ssh (openssh : openssh) lease ~base_path ~trace ~(answer : probe_a
        in
        if ready_within_sec < patience_sec then Wire_withheld { detail; raw_stderr }
        else Wire_not_ready { detail; raw_stderr }
-     | Other_first_line _ | Ended_before_ready _ | Failed_before_ready _ ->
+     | Other_first_line _ | Ended_before_ready _ | Ended_before_input _ | Failed_before_ready _ ->
        Wire_not_ready { detail; raw_stderr })
   | Exited { status; stdout; stderr; connection } ->
     let ended =
@@ -2528,14 +2534,11 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
           (* The slot comes first: a connection borrowed before it could be
              due for replacement by the time the slot is free. *)
           let session, pool = take_channel ~sw t.shared in
-          let admit_ready () =
-            match pool with
-            | None -> Ok None
-            | Some slots ->
-              match start_within deadline ~overhead:finish_allowance_sec ~timeout_sec
-                      (fun () -> take_session ~sw slots) with
-              | Start (slot, _) -> Ok (Some slot)
-              | Withheld detail -> Error detail
+          let admit_ready = Option.map (fun slots () ->
+            match start_within deadline ~overhead:finish_allowance_sec ~timeout_sec
+                    (fun () -> take_session ~sw slots) with
+            | Start (slot, _) -> Ok slot
+            | Withheld detail -> Error detail) pool
           in
           unavailable Connection_not_ready;
           let* lease =

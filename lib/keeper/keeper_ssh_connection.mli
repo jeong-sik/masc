@@ -113,6 +113,9 @@ type unready =
       (** Its stdout ended first. [None] when its exit was not read. *)
   | Failed_before_ready of string
       (** Starting it, or reading what it wrote, failed as the text says. *)
+  | Ended_before_input of Unix.process_status option
+      (** The ready channel exited while awaiting permission to send.
+          [None] if draining its final diagnostics timed out. *)
   | Withdrawn of string
       (** It was ready, and the caller had nothing to send any more. *)
 
@@ -150,6 +153,7 @@ val refused : outcome -> bool
     the session, or the socket is gone. Nothing was sent. *)
 
 val run :
+  ?admit:(unit -> (unit, string) result) ->
   lease ->
   command:string ->
   ready_line:string ->
@@ -161,8 +165,9 @@ val run :
   on_ended:(unit -> unit) ->
   outcome
 (** Run [command], for the machine's shell, which has to print [ready_line]
-    first. [request] is asked for when that line has come, so what it gives can
-    depend on how long that took. An [Error] ends the command unsent. The text
+    first. Optional [admit] waits for a shared command slot after that line
+    and is cancelled when the channel exits. [request] runs after admission
+    and can use the time that remains. An [Error] ends the command unsent. The text
     is written once [on_request_write] has returned, and the input then stays
     open until the command has ended.
 

@@ -84,7 +84,7 @@ let with_fixture ?(mode = "real") f =
 
 (* The same shim behind ssh. The machine runs [before_session] first when a
    session starts on it, and not for a probe. *)
-let with_ssh_fixture ?(before_session = "") f =
+let with_ssh_transport ~before_session f =
   with_fixture @@ fun fixture ->
   let ssh_bin =
     Ssh_stand_in.install ~dir:fixture.dir
@@ -105,10 +105,13 @@ let with_ssh_fixture ?(before_session = "") f =
     ; remote_root = Filename.concat fixture.dir "remote"; connect_timeout_sec = 1
     ; max_concurrent_sessions = 1; env_allowlist = []; channel = Exec_ssh_endpoint.Shell; tenant = None
     ; private_home = false; allowed_paths = [] } in
+  f fixture { Remote.endpoint; workspace_keeper = None; ssh_bin; identity_file; known_hosts_file }
+
+let with_ssh_fixture ?(before_session = "") f =
+  with_ssh_transport ~before_session @@ fun fixture openssh ->
   f { fixture with endpoint =
         Remote.of_openssh ~base_path:(Filename.concat fixture.dir "host")
-          ~keeper_name:"stdio-fixture"
-          { endpoint; workspace_keeper = None; ssh_bin; identity_file; known_hosts_file } }
+          ~keeper_name:"stdio-fixture" openssh }
 
 let with_runtime f =
   Eio_main.run @@ fun env ->
@@ -283,6 +286,60 @@ let test_an_ssh_session_that_never_got_ready_sends_nothing () =
       (if Sys.file_exists sent then load sent else ""))
     [ "exit 255", "closed"
     ; "echo Welcome to fixture; exec cat > sent", "Welcome to fixture" ]
+
+let test_pool_session_exits_while_waiting_for_admission () =
+  with_ssh_transport ~before_session:":" @@ fun fixture openssh ->
+  let command = Filename.concat fixture.dir "machine-bin/masc-workspace" in
+  save command {|#!/bin/sh
+case "$2" in
+  open) masc-exec-shim --probe && exec cat ;;
+  probe) echo ready && exec masc-exec-shim --probe ;;
+  run) echo ready; echo slot-lost >&2; exit 255 ;;
+  *) exit 1 ;;
+esac
+|};
+  Unix.chmod command 0o700;
+  let endpoint =
+    { openssh.endpoint with channel = Firecracker_pool { default_for_new_keepers = true; internet = false } }
+  in
+  let prepared keeper_name =
+    let endpoint = Remote.of_openssh ~base_path:(Filename.concat fixture.dir "host")
+        ~keeper_name { openssh with endpoint } in
+    prepare { fixture with endpoint } ["/bin/true"]
+  in
+  with_ssh_runtime @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let owner = prepared "owner" and pending = prepared "waiting" in
+  let release, finish = Eio.Promise.create () and held, acquired = Eio.Promise.create () in
+  let on_dispatch () =
+    Eio.Fiber.fork ~sw (fun () ->
+      match Request.with_lease owner (fun launch ->
+        (Option.get launch.admit_ready) ();
+        Eio.Promise.resolve acquired ();
+        Eio.Promise.await release)
+      with
+      | Ok () -> ()
+      | Error _ -> fail "the holder could not take the pool slot");
+    Eio.Promise.await held;
+    Ok ()
+  in
+  let receipts = ref [] in
+  let on_receipt value = receipts := value :: !receipts in
+  let heard = Buffer.create 32 in
+  let result = Fun.protect ~finally:(fun () -> Eio.Promise.resolve finish ()) (fun () ->
+      invoke pending ~on_dispatch ~on_receipt ~on_stderr_chunk:(Buffer.add_string heard)
+        (fun ~input:_ ~output:_ -> fail "a lost channel was given a request")) in
+  (match result with
+   | Error (Stdio.Connection_not_ready detail) ->
+     check bool "reported the session exit" true (String_util.contains_substring detail "255");
+     check bool "the caller heard the channel's error" true
+       (String_util.contains_substring (Buffer.contents heard) "slot-lost")
+   | Error _ | Ok _ -> fail "the exited channel did not end its own wait");
+  check bool "one unsent receipt before the holder returned" true
+    (!receipts = [Remote.Execution_unavailable Remote.Connection_not_ready]);
+  match Request.with_lease pending (fun launch -> (Option.get launch.admit_ready) ()) with
+  | Ok () -> ()
+  | Error _ -> fail "the pool did not return both slots"
 
 let test_dispatch_decline_sends_no_request () =
   with_fixture @@ fun fixture -> with_runtime @@ fun _ ->
@@ -680,6 +737,8 @@ let () =
           test_an_ssh_session_starts_after_the_ready_line;
         test_case "an ssh session that never got ready sends nothing" `Quick
           test_an_ssh_session_that_never_got_ready_sends_nothing;
+        test_case "a ready channel that exits gives up its command slot wait" `Quick
+          test_pool_session_exits_while_waiting_for_admission;
         test_case "typed dispatch decline sends no request" `Quick test_dispatch_decline_sends_no_request;
         test_case "dispatch hook cannot redirect carrier cwd" `Quick test_dispatch_hook_cannot_redirect_carrier_cwd;
         test_case "actual shim MCP preserves two full results" `Quick test_actual_shim_mcp_retains_full_results;

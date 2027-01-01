@@ -85,9 +85,16 @@ export async function checkStudioPage(parent, options) {
   await studioSession(parent, { ...options, keepers: true }, checkLesson)
 }
 
-async function studioSession(parent, { prefix, url, serveScore, directory, keepers = false }, exercise) {
+export async function checkTabLatency(parent, options) {
+  const { probe } = await import('./tab-keyboard-probe.mjs')
+  for (const dense of options.size === 'desktop' ? [false, true] : [false]) {
+    await studioSession(parent, { ...options, keepers: true, dense }, (page, app) =>
+      probe(page, app, options.directory, options.size, dense))
+  }
+}
+async function studioSession(parent, { prefix, url, serveScore, directory, keepers = false, dense, size }, exercise) {
   const context = await parent.context().browser().newContext({
-    viewport: { width: 1440, height: 900 }, acceptDownloads: true,
+    viewport: size === 'phone' ? { width: 390, height: 844 } : { width: 1440, height: 900 }, acceptDownloads: true,
   })
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
   const projects = new Map()
@@ -144,6 +151,8 @@ async function studioSession(parent, { prefix, url, serveScore, directory, keepe
         }
         if (command.op === 'new' && command.instrument === 'guitar') {
           song = blankGuitar(command.title)
+          if (dense) song.parts[0].notes = Array.from({length:2048}, (_, i) =>
+            ({id:'n' + i, tick:i * 240, pitch:64, velocity:64, duration:120}))
           projects.set(song.id, song)
           return reply(song)
         }

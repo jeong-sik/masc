@@ -284,23 +284,61 @@ describe('confirming a proven Goal', () => {
   }, { base_path: '/repo', masc_root: '/repo/.masc' })
   const measurements = () => vi.mocked(globalThis.fetch).mock.calls.filter(([url]) => String(url).endsWith('/mcp'))
 
-  it('blocks Inbox confirmation after a lost measurement until the Goals tab reads that Goal', async () => {
+  it('rechecks the full Goal for a lost measurement from the Inbox itself', async () => {
+    const fullList = gate()
     const confirmations = serve([goal('g', 'AWAITING_CONFIRMATION', proven('g'))], () =>
-      ({ __typename: 'GoalConfirmationFailed', detail: 'changed' }))
+      ({ __typename: 'GoalConfirmationFailed', detail: 'changed' }),
+    { hold: op => op === 'GoalsTabGoalsQuery' ? fullList.opened : null })
     const inbox = await openInbox(1)
     fireEvent.click(inbox.row('Goal g')!)
     expect(await measure()).toMatchObject({ ok: false, error: { kind: 'decode' } })
     expect(measurements()).toHaveLength(1)
     expect(inbox.button().disabled).toBe(false)
-    await act(async () => inbox.press())
-    await waitFor(() => expect(inbox.detail().textContent).toContain('이전 요청 결과'))
-    expect(confirmations).toHaveLength(0)
-    expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(true)
-    await act(async () => { await refreshGoalList('manual') })
+    try {
+      await act(async () => inbox.press())
+      await waitFor(() => expect(inbox.detail().textContent).toContain('이전 요청 결과'))
+      expect(confirmations).toHaveLength(0)
+      expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(true)
+    } finally {
+      await act(async () => fullList.open())
+    }
+    await waitFor(() => expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(false))
     await waitFor(() => expect(inbox.button().disabled).toBe(false))
     await act(async () => inbox.press())
     await waitFor(() => expect(confirmations).toHaveLength(1))
     expect(confirmations[0]).toMatchObject({ input: { goalId: nodeId('g') } })
+  })
+
+  it.each(['g', 'other'])('checks the completed proof for %s after a lost answer leaves the Inbox empty', async proof => {
+    const rows = [goal('g', 'AWAITING_CONFIRMATION', proven('g'))]
+    const full = gate()
+    const confirmations = serve(rows, () => {
+      rows[0] = goal('g', 'COMPLETED', confirmed(proof))
+      throw new TypeError('connection lost after commit')
+    }, { hold: op => op === 'GoalsTabGoalsQuery' ? full.opened : null })
+    const inbox = await openInbox(1)
+    fireEvent.click(inbox.row('Goal g')!)
+    try {
+      await act(async () => inbox.press())
+      await waitFor(() => expect(inbox.row('Goal g')).toBeUndefined())
+      await waitFor(() => expect(vi.mocked(globalThis.fetch).mock.calls.some(
+        ([url, init]) => parseGraphqlRequest(url, init)?.op === 'GoalsTabGoalsQuery',
+      )).toBe(true))
+      expect(confirmations).toHaveLength(1)
+      expect(await measure()).toMatchObject({ ok: false, error: { code: 'outbox_reconciling' } })
+      expect(measurements()).toHaveLength(0)
+    } finally {
+      await act(async () => full.open())
+    }
+    if (proof === 'g') {
+      await waitFor(() => expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(false))
+      expect(await measure()).toMatchObject({ ok: false, error: { kind: 'decode' } })
+      expect(measurements()).toHaveLength(1)
+    } else {
+      expect(await measure()).toMatchObject({ ok: false, error: { code: 'outbox_reconciling' } })
+      expect(measurements()).toHaveLength(0)
+    }
+    expect(confirmations).toHaveLength(1)
   })
 
   it('blocks a measurement while the Inbox rechecks a mismatched confirmation', async () => {

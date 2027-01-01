@@ -41,6 +41,7 @@ import type { DashboardGateReadModeStatus_mode$data } from '../../__generated__/
 import { GoalConfirm } from './goal-confirm'
 import { useSettledDecision } from './settled-decision'
 import { inboxGoalsRead, useAwaitingGoals } from './inbox-goals'
+import { refreshGoalList } from './goals-tab-reads'
 import { readGoalMeasureText } from './planning-relay'
 import {
   activeWorkspaceId,
@@ -949,6 +950,13 @@ export function InboxTab(props: WorkspaceViewProps) {
       if (!isEpochCurrent(epoch)) return
       if (result.kind === 'failed' && result.error.status === 401) rejected.set(source, epoch)
       if (result.kind === 'value') rejected.delete(source)
+      // A committed confirmation leaves the waiting queue. That filtered
+      // list cannot attest to a completed proof or a measurement. Follow a
+      // manual check or a visit with the complete read only if still needed.
+      if (source === 'goal_confirmation' && reason !== 'sse' && result.kind === 'value'
+        && mutationOutbox.hasReconciling('goal') && canAccessMemberWorkspace(authSession.peek())) {
+        await refreshGoalList('manual')
+      }
       return result
     }))
   }, [availableSources, epoch])

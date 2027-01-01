@@ -478,9 +478,35 @@ it('connects distinct editions by the selected exact source and keeps unrelated 
   expect(board.faults).toEqual([])
 })
 
-it('does not publish a broken current reference as an empty constitution', async () => {
+it('keeps the server order and limits the status to visible evidence when history has gaps', async () => {
   const { state } = fixture()
-  state.book = () => Response.json({ data: { worldConstitution: { ...ledger, current: [1] } } })
+  const visible = { ...ledger, restricted: true, current: [5, 4],
+    records: [first, { ...amendment, previous: [] }, reintroduced] }
+  state.book = () => Response.json({ data: { worldConstitution: visible } })
+  read()
+  const article = () => within(screen.getByRole('region', { name: '조문' }))
+  const people = () => within(screen.getByRole('region', { name: '조항에 참여한 사람들' }))
+  await screen.findByRole('region', { name: '조문' })
+  expect(article().getByText(reintroduced.article.text)).toBeTruthy()
+  expect(people().getByText(/Keeper별 열람 여부가 기록되지 않습니다/)).toBeTruthy()
+  act(() => { navigate(`${ROUTE.knowledgeConstitution}/${articleId}?record=1`) })
+  expect(article().getByText(first.article.text)).toBeTruthy()
+  expect(people().getByText(/지난 문안입니다/)).toBeTruthy()
+  expect(screen.getByText(/이 문안의 변경 경위를 알 수 없습니다/)).toBeTruthy()
+  expect(state.seats).toEqual([])
+})
+
+it.each([
+  { name: 'an ended edition', current: [1], records: ledger.records },
+  { name: 'a repeated current position', current: [4, 4], records: ledger.records },
+  { name: 'two active editions of the same article', current: [1, 5], records: [first, reintroduced] },
+  { name: 'a repeal reusing another position', current: [5],
+    records: [first, { ...repeal, sequence: 5 }, reintroduced] },
+  { name: 'an out-of-order ledger', current: [4, 5], records: [reintroduced, { ...amendment, previous: [] }] },
+  { name: 'a zero position', current: [0], records: [{ ...first, sequence: 0 }] },
+])('rejects $name before opening a page and retries from the server', async ({ current, records }) => {
+  const { state } = fixture()
+  state.book = () => Response.json({ data: { worldConstitution: { ...ledger, current, records } } })
   read()
   await screen.findByRole('alert')
   expect(screen.queryByRole('article')).toBeNull()

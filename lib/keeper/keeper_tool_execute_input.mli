@@ -1,13 +1,19 @@
 (** Typed Execute input projections (quote, render). *)
 
 val assoc_upsert : string -> Yojson.Safe.t -> Yojson.Safe.t -> Yojson.Safe.t
+
+val git_grep_argv : Yojson.Safe.t -> string list
+(** Materialize a validated public [git_grep] request before authorization.
+    The query is a separate argument to the embedded program. *)
+
 val typed_input_command_text : Keeper_tool_execute_typed_input.execute_input -> string
 
 val typed_input_call_summary
   :  Keeper_tool_execute_typed_input.execute_input
   -> string option
-(** The one line an Execute approval is about: the first non-blank line of
-    {!typed_input_command_text}, whole, followed by the stored result the
+(** An Execute approval names the query and possible fetch for the exact
+    {!git_grep_argv} program. Other commands show the first non-blank line of
+    {!typed_input_command_text}, whole. Both include the stored result the
     command reads when it names one. This is the Execute tool's declared
     call summary; the Gate request carries it and the replay engine recovers
     it from the approved input through the same function. [None] when the

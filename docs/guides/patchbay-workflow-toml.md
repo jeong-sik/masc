@@ -114,8 +114,23 @@ max_output_tokens = 2000
 
 ### 모델이 맡은 출력을 패치에 넘기기
 
-모델 표가 있는 출력은 랙의 연결 목록에 나타나지 않습니다. 이때는 한 파일에 새 패치와
-전환 요청을 함께 적을 수 있습니다. 다음은 `desk`에서 실행 중인 `quiz`의 채점 요청을
+모델 표가 있는 출력은 랙의 연결 목록에 나타나지 않습니다. **Add-on 출력을 패치로 넘기기**를
+누르면 활성 설치에 배정된 출력 중 하나를 골라 새 배선과 전환 요청을 함께 만들 수 있습니다.
+
+1. 설치 이름과 출력, `run_id`를 확인하고 전환할 출력을 고릅니다. **현재 꺼짐**인 출력은
+   전환을 저장하면 다음 요청부터 실행 절차가 답합니다.
+2. 실행을 맡길 운영자 Keeper와 새 패치 ID를 지정하고 판단 기준과 답변 방법을 적습니다.
+   **TOML 초안 만들기**를 누르면 담당자의 모델 설정을 사용하는 실행 절차가 생깁니다.
+   도구와 기억은 쓰지 않습니다. 기존 편집 내용이 있으면 교체하기 전에 확인합니다.
+3. **변경 비교**에서 사용할 운영자 권한과 담당자를 확인한 뒤 패치와 모델 배정을 함께
+   선택합니다. 이 단계까지 저장하거나 실행하지 않습니다.
+
+같은 Add-on의 선언도 바꿀 계획이면 **선언을 먼저 저장하고 전환 요청을 다시 비교**하세요.
+현재 설치 버전으로 비교하므로 선언이 바뀌면 이전 비교 결과로 전환할 수 없습니다.
+
+#### TOML을 직접 작성하는 경우
+
+다음은 `desk`에서 실행 중인 `quiz`의 채점 요청을
 운영자 Keeper `judge`가 담당하는 예시입니다. 실제 설치 ID와 `run_id`, 출력 이름,
 등록된 담당자를 쓰세요. `quiz-review`에는 아직 사용하지 않는 패치 ID를 씁니다.
 
@@ -201,6 +216,8 @@ run_id = "desk"
 | --- | --- | --- |
 | `export` | `{"items":["patches","schedules"]}` | `toml`, 생략 수, 잠금 경고, 예약 선택 목록. 다른 항목은 `groups`, `keepers`, `lane_addons`, `lane_subscriptions`, `runtime`(Add-on 출력별 모델)입니다. |
 | `draft` | `{"patch":"morning","wake":"at_tick","schedules":[{"id":"daily-report","keeper":"reports"}]}` | 쓰기 없이 만든 `toml` |
+| `output-options` | `{}` | 모델이 배정된 `outputs`와 실행을 맡을 수 있는 `keepers` |
+| `output-draft` | `{"patch":"quiz-review","keeper":"judge","instructions":"기준에 따라 채점하세요.","installation_id":"quiz","output":"grade","run_id":"desk","enabled":true}` | 현재 출력과 담당자를 재확인한 뒤 쓰기 없이 만든 `toml`. `enabled`에는 읽어 온 모델의 현재 값을 보냅니다. |
 | `preview` | `{"toml":"…"}` | 저장 순서대로 `rows`에 항목별 판정, `save_group`, 차이 또는 거부 사유와 `seen`. `patches`에 저장 후 켜짐 여부, 운영자 권한과 연결 수 |
 | `apply` | 같은 `toml`과 저장할 행의 `item`, `name`, `seen`을 담은 `selected` 배열 | 각 행의 `outcome`. 새 문서의 `seen`은 `null`입니다. |
 

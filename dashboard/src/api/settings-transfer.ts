@@ -355,6 +355,60 @@ export function draftWorkflow(patch: string, wake: DraftWake, targets: readonly 
   )
 }
 
+export interface WorkflowOutput {
+  readonly installation_id: string
+  readonly output: string
+  readonly run_id: string
+  readonly enabled: boolean
+}
+
+export interface OutputOptions {
+  readonly outputs: readonly WorkflowOutput[]
+  readonly keepers: readonly string[]
+}
+
+export interface OutputDraft {
+  readonly target: WorkflowOutput
+  readonly patch: string
+  readonly keeper: string
+  readonly instructions: string
+}
+
+export function workflowOutputOptions(signal: AbortSignal) {
+  return apiReadOnce<OutputOptions>(
+    { method: 'POST', path: '/api/v1/settings/workflow/output-options', body: {}, cache: 'no-store' },
+    {
+      signal,
+      decode: (raw) => {
+        if (!isRecord(raw) || raw.ok !== true) throw new Error('Expected installed outputs')
+        const outputs = decodeList(raw.outputs, 'assigned outputs', row => {
+          if (!isRecord(row) || typeof row.enabled !== 'boolean') throw new Error('Expected a model assignment')
+          return {
+            installation_id: decodeText(row.installation_id, 'installation'),
+            output: decodeText(row.output, 'output'),
+            run_id: decodeText(row.run_id, 'run'),
+            enabled: row.enabled,
+          }
+        })
+        const keepers = decodeTexts(raw.keepers, 'hosts')
+        const keys = outputs.map(o => JSON.stringify([o.installation_id, o.output]))
+        if (new Set(keys).size !== outputs.length || new Set(keepers).size !== keepers.length) {
+          throw new Error('Repeated output or host')
+        }
+        return { outputs, keepers }
+      },
+    },
+  )
+}
+
+export function draftWorkflowOutput({ target, patch, keeper, instructions }: OutputDraft, signal: AbortSignal) {
+  return apiReadOnce<string>(
+    { method: 'POST', path: '/api/v1/settings/workflow/output-draft', cache: 'no-store',
+      body: { ...target, patch, keeper, instructions } },
+    { decode: workflowFile, signal },
+  )
+}
+
 export function exportWorkflow(items: readonly WorkflowItem[], signal: AbortSignal) {
   return apiReadOnce<WorkflowExport>(
     { method: 'POST', path: '/api/v1/settings/workflow/export', body: { items }, cache: 'no-store' },

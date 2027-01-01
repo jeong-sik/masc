@@ -43,6 +43,31 @@ let export ~config =
   visible, List.length rows - List.length visible
 ;;
 
+type choice =
+  { lane : Schema.addon_lane
+  ; run_id : string
+  ; enabled : bool
+  }
+
+let choices ~config =
+  let* source = read ~config in
+  let rack = Walks.read ~config ~patches:(lazy (Store.active_patches ~config)) in
+  let option_of_job (job : Edit.job) =
+    match job.owner with
+    | Schema.Builtin _ -> Ok None
+    | Addon lane ->
+      let* declaration = Walks.find_declaration rack lane in
+      match declaration with
+      | Some d when d.enabled ->
+        let+ visible = Store.shared_addon ~purpose:Store.Listing ~config
+            ~installation_id:lane.declaration_id in
+        if visible then Some { lane; run_id = d.run_id; enabled = job.enabled } else None
+      | Some _ | None -> Ok None
+  in
+  let+ rows = Masc_result_list.map option_of_job (Edit.stated_jobs source.config) in
+  List.filter_map Fun.id rows
+;;
+
 let mentions rules lane =
   List.exists (fun (rule : Rules.t) -> Schema.equal_addon_lane rule.lane lane) rules
 ;;

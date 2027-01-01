@@ -26,6 +26,22 @@ val draft
 (** Pairs of schedule id and Keeper from the read. Generate ordinary,
     editable TOML for a new patch and those queue wakes. No writes. *)
 
+val output_options
+  :  config:Workspace.config
+  -> (Server_workflow_outputs.choice list * string list, string) result
+(** Installed outputs assigned to models and configured Operator Keeper
+    names eligible to host a walk. No provider settings or instructions. *)
+
+val draft_output
+  :  config:Workspace.config
+  -> patch_id:string
+  -> keeper:string
+  -> instructions:string
+  -> Server_workflow_outputs.choice
+  -> (string, string) result
+(** Recheck the chosen assignment and host. Draft a patch with a single
+    tool-free walk and the corresponding explicit output handoff. No writes. *)
+
 val preview
   :  config:Workspace.config
   -> keeper_caller:Keeper_access.caller

@@ -9,6 +9,13 @@ val read
   -> rack
 (** The declarations and patches are read only when needed for this request. *)
 
+val find_declaration
+  :  rack
+  -> Runtime_schema.addon_lane
+  -> (Lane_addon_config.declaration option, string) result
+(** An uninstalled or unselected output is absent. An incomplete scan
+    is an error, never an empty list of choices. *)
+
 val declaration
   :  rack
   -> Runtime_schema.addon_lane

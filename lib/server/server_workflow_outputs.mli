@@ -6,6 +6,16 @@ val export
   :  config:Workspace.config
   -> (Server_workflow_model_rules.t list * int, string) result
 
+type choice =
+  { lane : Runtime_schema.addon_lane
+  ; run_id : string
+  ; enabled : bool
+  }
+
+val choices : config:Workspace.config -> (choice list, string) result
+(** Current model assignments on enabled shared installations. A model
+    explicitly turned off stays distinguishable from an active one. *)
+
 val plan
   :  config:Workspace.config
   -> Server_workflow_toml.t

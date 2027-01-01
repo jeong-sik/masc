@@ -8,6 +8,7 @@
  * decoding loudly instead of falling back to generic strings or defaults.
  */
 
+import type { ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { PROMPT_BLOCK_IDS, type PromptBlockId } from '../../api/dashboard-turn-records'
 import { isCount, isRecord } from '../../lib/type-guards'
 import { Schema } from '../../lib/wire-schema'
@@ -423,8 +424,9 @@ export function decodePromptCapture(input: unknown): PromptCapture {
   const partition = capture.system_prompt_partition?.partition
   if (encoder.encode(capture.assembled ?? '').byteLength !== capture.assembled_bytes
     || capture.blocks.some(block => encoder.encode(block.text).byteLength !== block.bytes)
-    || (partition && (partition.bytes !== encoder.encode(capture.system_prompt ?? '').byteLength
-      || partition.spans.some(span => !isCount(span.bytes))
+    // The receipt describes issued System bytes, before redaction.
+    // Only its own spans must add up to the issued length.
+    || (partition && (!isCount(partition.bytes) || partition.spans.some(span => !isCount(span.bytes))
       || partition.bytes !== partition.spans.reduce((sum, span) => sum + span.bytes, 0)))) {
     throw new Error('prompt-capture: inconsistent UTF-8 byte counts')
   }
@@ -440,7 +442,7 @@ export function matchesCapture(entry: PromptCaptureIndexEntry, body: PromptCaptu
     && entry.has_assembled === (body.assembled !== null)
     && entry.assembled_bytes === body.assembled_bytes
     && entry.has_system_prompt === (body.system_prompt !== null)
-    && entry.system_prompt_bytes === (body.system_prompt_partition?.partition.bytes ?? 0)
+    && entry.system_prompt_bytes === new TextEncoder().encode(body.system_prompt ?? '').byteLength
     && entry.blocks.length === body.blocks.length
     && entry.blocks.every((block, position) => {
       const actual = body.blocks[position]
@@ -448,6 +450,24 @@ export function matchesCapture(entry: PromptCaptureIndexEntry, body: PromptCaptu
         && actual.sha256 === block.sha256
         && (actual.destination === block.destination || block.destination === 'unverified')
     })
+}
+
+// A request may have been serialized much later than its first-round
+// prompt. Its wire.captureId is the tracing run id, not a preparation id.
+// Time can disprove a legacy link, but cannot establish an exact one.
+export function providerPreparation(
+  entry: PromptCaptureIndexEntry | null | undefined,
+  provider: ProviderInputSnapshot,
+): 'exact' | 'turn' | 'unverified' | 'different' {
+  if (!entry) return 'turn'
+  if (provider.turnRef !== entry.turn_ref) return 'different'
+  if (provider.promptCaptureId === null) return 'unverified'
+  if (provider.promptCaptureId === undefined) {
+    if (provider.capturedAt < entry.captured_at) return 'different'
+    return entry.capture_id === undefined ? 'turn' : 'unverified'
+  }
+  if (!entry.capture_id) return 'unverified'
+  return entry.capture_id === provider.promptCaptureId ? 'exact' : 'different'
 }
 
 export function decodePromptCaptureIndex(input: unknown): PromptCaptureIndexPage {

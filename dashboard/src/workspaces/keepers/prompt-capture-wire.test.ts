@@ -178,9 +178,16 @@ describe('prompt capture wire decoders', () => {
       { blocks: [{ ...block, bytes: block.text.length }] },
       { blocks: [{ ...block, sha256: 'broken' }] },
       { assembled: null }, { assembled_bytes: -1 }, { assembled_bytes: block.text.length },
-      { system_prompt: '가' },
       { system_prompt_partition: { carrier: 'system_prompt', partition: { bytes: 20, spans: [] } } },
     ]) expect(() => decodePromptCapture({ ...valid, ...altered })).toThrow()
+  })
+
+  it('compares redacted System with stored bytes and checks the issued partition independently', () => {
+    const entry = decodePromptCaptureIndex(indexPayload()).entries[1]!
+    const body = decodePromptCapture(capture({ system_prompt: '가' }))
+    expect(body.system_prompt_partition?.partition.bytes).toBe(20)
+    expect(matchesCapture({ ...entry, system_prompt_bytes: 3 }, body)).toBe(true)
+    expect(matchesCapture(entry, body)).toBe(false)
   })
 
   it('distinguishes an exact settlement, a legacy pair and a replacement', () => {

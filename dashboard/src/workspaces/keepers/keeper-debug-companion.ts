@@ -73,7 +73,7 @@ import type {
   KeeperToolCallsData,
   RawTraceTurnItem,
 } from './types'
-import { matchesCapture, type PromptCapture, type PromptCaptureIndexEntry } from './prompt-capture-wire'
+import { matchesCapture, providerPreparation, type PromptCapture, type PromptCaptureIndexEntry } from './prompt-capture-wire'
 import type { ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { turnChartWindow } from './turn-chart-window'
 import {
@@ -617,11 +617,11 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     : promptResult.ok || promptResult.error.kind === 'not_found' ? null : 'failed'
   const promptUnread: Unread | null = indexUnread
     ?? (promptIndex?.some((e) => e.turn_ref === effectiveTurnRef) ? captureUnread : null)
-  const visibleProviderInput =
-    providerInput !== null && effectiveTurnRef !== null && providerInput.turnRef === effectiveTurnRef
-    && !unmatched && (!selectedIndex || providerInput.value.capturedAt >= selectedIndex.captured_at)
-      ? providerInput.value
-      : null
+  const provider = canAdminDebug && providerInput !== null && providerInput.turnRef === effectiveTurnRef
+    ? providerInput.value : null
+  const providerLink = provider && providerPreparation(selectedIndex, provider)
+  const visibleProviderInput = !unmatched && (providerLink === 'exact' || providerLink === 'turn')
+    ? provider : null
 
   const handleOpenRawTrace = async (file: string) => {
     const cur = authSession.peek()
@@ -988,8 +988,12 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                         </button>
                       `
                     : html`<div className="kp-empty">${promptUnread ? UNREAD_TEXT[promptUnread] : '선택한 턴의 프롬프트 캡처 없음'}</div>`}
+                  ${(providerLink === 'different' || providerLink === 'unverified') && html`
+                    <div className="kp-empty" role="status">선택한 준비본과 제공자 입력의 연결을 확인할 수 없습니다.</div>
+                  `}
                   ${visibleProviderInput && html`
                     <div className="kp-roster-sub" data-testid="companion-provider-summary">
+                      ${providerLink === 'turn' && html`<span>턴 기준 · 준비본 연결 미확인</span>`}
                       Provider Input: ${visibleProviderInput.wire.provider}/${visibleProviderInput.wire.model} (${visibleProviderInput.parts.length} parts · ${visibleProviderInput.wire.bodyBytes.toLocaleString('en-US')} B)
                       <div>${visibleProviderInput.replyRequest === null ? '턴 스냅샷 · 답변 생성 호출 미확인' : '답변 생성 호출'}</div>
                     </div>

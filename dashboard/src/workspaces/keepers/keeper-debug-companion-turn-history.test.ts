@@ -231,11 +231,20 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     let windowFailed = false
     let preparedAgain = false
     let staleBody = false
+    let staleProvider = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
       const captured = windowFailed ? 11 : 9
       const pi = parseProviderInputManifestGql(input, init)
-      if (pi) return jsonResponse(providerInputManifestRelayData(pi.keeper, pi.turnRef, makeProviderManifest(captured)))
+      if (pi) {
+        if (url.searchParams.get('keeperInputPreparation') !== 'promptCaptureId') return jsonResponse({}, 400)
+        const manifest = makeProviderManifest(captured)
+        return jsonResponse(providerInputManifestRelayData(pi.keeper, pi.turnRef, {
+          ...manifest, captured_at: manifest.captured_at + 1,
+          prompt_capture_id: staleProvider ? SHA_B : SHA_A,
+          wire: { ...manifest.wire, capture_id: staleProvider ? SHA_A : 'trace-run' },
+        }))
+      }
       const tr = parseTurnRecordGql(input, init)
       if (tr) {
         lookups.push(tr.turnRef)
@@ -275,6 +284,15 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     })
     expect(lookups).toEqual(['trace-cmp#9'])
 
+    await view.findByTestId('companion-provider-summary')
+    fireEvent.click(view.getByRole('tab', { name: '실행 추적' }))
+    staleProvider = true
+    fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
+    await view.findByText(/선택한 준비본과 제공자 입력의 연결/)
+    expect(view.queryByTestId('companion-provider-summary')).toBeNull()
+    expect(view.getByTestId('companion-prompt-summary')).toBeTruthy()
+    await view.findByTestId('keeper-cache-panel')
+    staleProvider = false
     // Same clock, turn and blocks, but the detail comes from another attempt.
     fireEvent.click(view.getByRole('tab', { name: '실행 추적' }))
     staleBody = true
@@ -283,13 +301,13 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     expect(view.queryByTestId('keeper-cache-panel')).toBeNull()
     expect(view.queryByTestId('companion-prompt-summary')).toBeNull()
     expect(view.queryByTestId('companion-provider-summary')).toBeNull()
-    await waitFor(() => expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#9']))
+    await waitFor(() => expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#9', 'trace-cmp#9']))
 
     fireEvent.click(view.getByRole('tab', { name: '실행 추적' }))
     staleBody = false
     preparedAgain = true
     fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
-    await waitFor(() => expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#9', 'trace-cmp#9']))
+    await waitFor(() => expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#9', 'trace-cmp#9', 'trace-cmp#9']))
     await waitFor(() => expect(view.queryByTestId('keeper-cache-panel')).toBeNull())
 
     fireEvent.click(view.getByRole('tab', { name: '실행 추적' }))
@@ -298,7 +316,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #11'))
     await waitFor(() => expect(lookups).toContain('trace-cmp#11'))
     expect(view.queryByTestId('keeper-cache-panel')).toBeNull()
-    expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#9', 'trace-cmp#9', 'trace-cmp#11'])
+    expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#9', 'trace-cmp#9', 'trace-cmp#9', 'trace-cmp#11'])
     view.unmount()
   })
 

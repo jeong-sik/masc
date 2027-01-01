@@ -332,8 +332,10 @@ function executeGraphqlOperation(
     const operationName = params.name || undefined
     // Keep the same document and id across server versions. The URL also
     // separates ETags and in-flight reads for the two representations.
-    const preparation = isQuery && cacheConfig.metadata?.keeperTurnPreparation === 'addonStartWait'
-      ? 'keeperTurnPreparation=addonStartWait' : null
+    const preparation = isQuery ? [
+      cacheConfig.metadata?.keeperTurnPreparation === 'addonStartWait' && 'keeperTurnPreparation=addonStartWait',
+      cacheConfig.metadata?.keeperInputPreparation === 'promptCaptureId' && 'keeperInputPreparation=promptCaptureId',
+    ].filter(Boolean).join('&') : ''
 
     const options = { headers: GRAPHQL_CLIENT_HEADERS, signal: controller.signal, timeoutMs, fetchImpl }
     const send = (document: GraphqlDocument) => {
@@ -442,6 +444,8 @@ export function resetRelayEnvironmentForTest(): void {
 export interface FetchRelayQueryOptions<TResponse = unknown> {
   /** A preparation phase this reader can handle beyond the original enum. */
   readonly keeperTurnPreparation?: 'addonStartWait'
+  /** Opt into prompt receipts on provider manifests with strict legacy readers. */
+  readonly keeperInputPreparation?: 'promptCaptureId'
   readonly signal?: AbortSignal
   /** Total wait for this caller, including a document retry. Only the
    * last subscriber leaving cancels the request. Disabled by default. */
@@ -533,6 +537,7 @@ function runRelayQuery<TQuery extends OperationType>(
   const env = opts.environment ?? getRelayEnvironment()
   const metadata: Record<string, unknown> = {}
   if (opts.keeperTurnPreparation) metadata.keeperTurnPreparation = opts.keeperTurnPreparation
+  if (opts.keeperInputPreparation) metadata.keeperInputPreparation = opts.keeperInputPreparation
   if (opts.fetchImpl) metadata.fetchImpl = opts.fetchImpl
   if (policy === 'private-input') metadata.privateVariables = true
   if (policy === 'no-store') metadata.noStore = true

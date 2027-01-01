@@ -16,6 +16,7 @@
 type authorized =
   { config : Workspace.config
   ; reads_keeper : string -> bool
+  ; include_input_prompt_link : bool
   }
 
 val make_fields :

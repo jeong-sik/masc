@@ -9,12 +9,14 @@ open Result.Syntax
 type authorized =
   { config : Workspace.config
   ; reads_keeper : string -> bool
+  ; include_input_prompt_link : bool
   }
 
 type diagnostics_scope =
   { td_config : Workspace.config
   ; td_keeper : string
   ; td_turn_ref : Ids.Turn_ref.t
+  ; td_include_input_prompt_link : bool
   }
 
 (* ------------------------------------------------------------------------- *)
@@ -588,7 +590,7 @@ let make_fields (type ctx)
                   manifest_as_ready
                     (Yojson.Safe.to_string
                        (Snapshot.manifest_to_json ~include_reply_evidence
-                          manifest))
+                          ~include_prompt_link:s.td_include_input_prompt_link manifest))
               | Error
                   ((Snapshot.Snapshot_not_found _ | Snapshot.Part_not_found _)
                    as err) ->
@@ -675,6 +677,7 @@ let make_fields (type ctx)
               { td_config = auth.config
               ; td_keeper = keeper
               ; td_turn_ref = parsed
+              ; td_include_input_prompt_link = auth.include_input_prompt_link
               })
   ]
 ;;

@@ -621,6 +621,12 @@ let test_native_response_capture () =
     in
     let absent label value = check bool label true (Option.is_none value) in
     begin_attempt ();
+    let issued =
+      Keeper_prompt_capture.write_with_receipt ~config ~keeper ~trace_id ~absolute_turn:7
+        ~ordinary_memory_ids:None ~assembly
+      |> Option.get
+    in
+    acc.issued_prompt_id <- Some issued;
     Acc.record_assembly acc ~prompt_blocks:[] assembly;
     let masc_root = Workspace.masc_dir config in
     let hooks =
@@ -682,6 +688,8 @@ let test_native_response_capture () =
     Requests.note_sent requests ~runtime_id ~body_bytes:final_wire.body_bytes
       ~serialized:(Some final_wire)
       ~projected_messages:(Some [ Agent_core.Types.text_message User "final input" ]);
+    (* A later preparation cannot rebind the already serialized request. *)
+    acc.issued_prompt_id <- Some (Agent_core_sha256.digest_string "a different preparation");
     let final_response =
       (* Same compatibility counts, no wire-reported cache fields. *)
       { response with id = "final-response"; stop_reason = EndTurn
@@ -709,6 +717,23 @@ let test_native_response_capture () =
     check bool "the matching reply claims exactly the raw row's identity" true
       (Keeper_reply_capture.equal_id reserved (save ()));
     check bool "the named archive now exists" true (Result.is_ok (lookup ()));
+    let archived = Result.get_ok (lookup ()) in
+    (match archived.mf_snapshot.prompt_link with
+     | Prompt_receipt id ->
+       check bool "a tool round keeps its original prompt" true (Agent_core_sha256.equal id issued)
+     | No_prompt_receipt | Legacy_prompt_link -> fail "lost the issued preparation");
+    let fields = Yojson.Safe.Util.to_assoc (Snapshot.to_json archived.mf_snapshot) in
+    let altered xs = Snapshot.of_json (`Assoc xs) in
+    let no_id = List.remove_assoc "prompt_capture_id" fields in
+    List.iter (fun broken ->
+        check bool "an invalid v6 link must not become legacy evidence" true
+          (Result.is_error (altered broken)))
+      [no_id; ("prompt_capture_id", `String "bad") :: no_id; ("prompt_capture_id", `Null) :: fields];
+    let missing = Result.get_ok (altered (("prompt_capture_id", `Null) :: no_id)) in
+    let no_receipt = Snapshot.manifest_to_json ~include_prompt_link:true
+        {archived with mf_snapshot = missing} in
+    check bool "a failed write is explicitly unlinked" true
+      (List.assoc_opt "prompt_capture_id" (Yojson.Safe.Util.to_assoc no_receipt) = Some `Null);
     let first_change (reading : Reading.reading) =
       match reading.outcome with
       | First_request { request; earlier = Earlier { prefix; _ }; _ } ->
@@ -772,6 +797,7 @@ let test_native_response_capture () =
     prepare ();
     begin_attempt ();
     absent "the next attempt cannot inherit a capture" (reserve 0);
+    absent "the next attempt cannot inherit the prompt receipt" acc.issued_prompt_id;
     prepare ();
     sent None;
     absent "unavailable input cannot leave the prior capture behind" (reserve 0);

@@ -282,6 +282,7 @@ let turn_diagnostics_query_fields =
     Result.map
       (fun (live : Graphql_request_context.live_ctx) ->
         { Graphql_turn_diagnostics.config = live.workspace_config
+        ; include_input_prompt_link = live.sources.include_input_prompt_link
         ; reads_keeper = live.sources.reads_keeper
         })
       (Graphql_field_permissions.authorize_entry ctx ~parent ~field))

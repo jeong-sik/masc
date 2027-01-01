@@ -75,6 +75,7 @@ import {
 import {
   compareIndexEntries,
   matchesCapture,
+  providerPreparation,
   movedBlock,
   type BlockChangeBadge,
   type BlockDestination,
@@ -174,7 +175,7 @@ const diffKey = (keeper: string, from: PromptCaptureIndexEntry | null, to: Promp
 function providerKey(keeper: string, turn: TimelineTurn | null) {
   if (!turn) return `keeper:${keeper}:provider-input`
   const version = turn.turnRow ? `record:${turn.turnRow.record.ts}` : `prepared:${turn.ts}`
-  return `keeper:${keeper}:provider-input:${turn.turnRef}@${version}`
+  return `keeper:${keeper}:provider-input:${turn.turnRef}@${version}:${captureVersion(turn.indexEntry)}`
 }
 
 function loadIndex(keeper: string, limit: number, reason: PromptReadReason) {
@@ -312,13 +313,14 @@ function providerSummary(obs: Observed<ProviderInputSnapshot>): string {
   switch (obs.kind) {
     case 'value': {
       const count = (kind: ProviderInputPart['kind']) => obs.data.parts.filter((p) => p.kind === kind).length
-      return `${obs.data.wire.provider}/${obs.data.wire.model} · system ${count('system_prompt')} · message ${count('message')} · tool ${count('tool_schema')} · ${obs.data.wire.bodyBytes.toLocaleString('en-US')} bytes`
+      const scope = obs.data.promptCaptureId === undefined ? '턴 기준 · ' : ''
+      return `${scope}${obs.data.wire.provider}/${obs.data.wire.model} · system ${count('system_prompt')} · message ${count('message')} · tool ${count('tool_schema')} · ${obs.data.wire.bodyBytes.toLocaleString('en-US')} bytes`
     }
     case 'loading':
       return '불러오는 중…'
     case 'absent':
     case 'unreported':
-      return '이 턴의 요청 기록이 없습니다'
+      return obs.reason ?? '이 턴의 요청 기록이 없습니다'
     case 'failed':
       return '읽지 못했습니다'
   }
@@ -1170,6 +1172,7 @@ function ProviderView({ keeper, turnRef, obs }: { readonly keeper: string; reado
     case 'value':
       return html`
         <div className="kpt-stack-col">
+          ${obs.data.promptCaptureId === undefined && html`<div className="kpt-note">턴 기준 기록입니다. 어느 준비본과 연결되는지 확인되지 않았습니다.</div>`}
           <div className="kpt-note">${obs.data.wire.provider}/${obs.data.wire.model} · ${obs.data.wire.httpCodec} · ${obs.data.runtimeProfile}</div>
           <div className="kpt-note">
             ${obs.data.replyRequest === null
@@ -1183,7 +1186,7 @@ function ProviderView({ keeper, turnRef, obs }: { readonly keeper: string; reado
       return html`<div className="kp-empty">불러오는 중…</div>`
     case 'absent':
     case 'unreported':
-      return html`<div className="kp-empty" data-testid="keeper-prompt-provider-absent">이 턴의 Provider 요청 기록이 없습니다${obs.reason === undefined ? '.' : `: ${obs.reason}`}</div>`
+      return html`<div className="kp-empty" data-testid="keeper-prompt-provider-absent">${obs.reason ?? '이 턴의 Provider 요청 기록이 없습니다.'}</div>`
     case 'failed':
       return html`<div className="ap-error" role="alert">이 턴의 Provider 요청을 읽지 못했습니다: ${obs.error.message}</div>`
   }
@@ -1467,11 +1470,11 @@ export function KeeperPromptView({
       || diffObs.data.from_captured_at !== baseEntry.captured_at || diffObs.data.to_captured_at !== currentEntry.captured_at)
   const capture = currentEntry && !captureChanged && captureObs.kind === 'value' ? captureObs.data : null
 
-  const latestPreparation = currentEntry && captureObs.kind === 'value'
-    && captureObs.data.captured_at > currentEntry.captured_at ? captureObs.data : currentEntry
+  const providerLink = rawProvider.kind === 'value'
+    ? providerPreparation(currentEntry, rawProvider.data) : null
   const providerObs: Observed<ProviderInputSnapshot> =
-    rawProvider.kind === 'value' && latestPreparation && rawProvider.data.capturedAt < latestPreparation.captured_at
-      ? { kind: 'absent', reason: '현재 준비본보다 앞선 요청만 기록되어 있습니다.' }
+    rawProvider.kind === 'value' && (captureChanged || providerLink === 'different' || providerLink === 'unverified')
+      ? { kind: 'absent', reason: '현재 준비본과 제공자 입력의 연결을 확인할 수 없습니다.' }
       : rawProvider
 
   const handleRefresh = async () => {

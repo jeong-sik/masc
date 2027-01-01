@@ -275,7 +275,7 @@ export async function fetchKeeperProviderInputRelay(
   const res = await fetchRelaySnapshot<KeeperProviderInputManifestRelayQuery>(
     keeperProviderInputManifestRelayQuery,
     { keeper, turnRef, includeReplyEvidence: true },
-    { signal, noStore: true, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+    { signal, noStore: true, timeoutMs: DEFAULT_GET_TIMEOUT_MS, keeperInputPreparation: 'promptCaptureId' },
   )
   if (!res.ok) return res
   return mapRelayProviderInputManifest(res.value, keeper, turnRef)

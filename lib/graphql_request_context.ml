@@ -135,6 +135,7 @@ type sources = {
   (* A representation the client explicitly accepts, independent of its
      identity, version, authorization and query document. *)
   include_addon_start_wait : bool;
+  include_input_prompt_link : bool;
 }
 
 type live_ctx = {

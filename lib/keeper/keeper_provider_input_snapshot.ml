@@ -75,6 +75,11 @@ let world_use_token = function
   | For_comparison -> "comparison"
 ;;
 
+type prompt_link =
+  | Legacy_prompt_link
+  | No_prompt_receipt
+  | Prompt_receipt of Agent_core_sha256.t
+
 type t =
   { keeper : string
   ; trace_id : string
@@ -84,6 +89,7 @@ type t =
   ; captured_at : float
   ; wire : Llm_provider.Request_wire_observer.observation
   ; reply_request_node_id : string option
+  ; prompt_link : prompt_link
   ; reply_capture_id : Keeper_reply_capture.id option
   ; automatic_memory_digest : ordinary_digest option
   ; automatic_world_recall : automatic_world_recall option
@@ -248,6 +254,12 @@ let save_reply_message_rows ~config ~keeper ~capture ~captured_at ~messages
   | None | Some _ -> ()
 ;;
 
+let prompt_link_fields = function
+  | Legacy_prompt_link -> []
+  | No_prompt_receipt -> [ "prompt_capture_id", `Null ]
+  | Prompt_receipt id -> [ "prompt_capture_id", `String (Agent_core_sha256.to_hex id) ]
+;;
+
 let to_json snapshot =
   let ordinary =
     match snapshot.automatic_memory_digest with
@@ -269,6 +281,12 @@ let to_json snapshot =
     | None -> schema, automatic
     | Some id -> "masc.provider-input-snapshot.v5",
       ("reply_capture_id", Keeper_reply_capture.id_to_json id) :: automatic
+  in
+  let schema, automatic =
+    match snapshot.prompt_link with
+    | Legacy_prompt_link -> schema, automatic
+    | (Prompt_receipt _ | No_prompt_receipt) as link ->
+      "masc.provider-input-snapshot.v6", prompt_link_fields link @ automatic
   in
   `Assoc
     ([ "schema", `String schema
@@ -511,6 +529,16 @@ let world_recall_of_json json =
   | _ -> Error "World recall must carry at least one fact"
 ;;
 
+let prompt_link_of_json = function
+  | `Null -> Ok No_prompt_receipt
+  | `String raw ->
+    (match Agent_core_sha256.of_hex raw with
+     | Ok id when String.equal (Agent_core_sha256.to_hex id) raw -> Ok (Prompt_receipt id)
+     | Ok _ | Error _ -> Error "invalid prompt capture id")
+  | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+    Error "prompt capture id must be null or a SHA-256 digest"
+;;
+
 let of_json = function
   | `Assoc fields ->
     let* schema_json = field "schema" fields in
@@ -526,8 +554,21 @@ let of_json = function
       let* digest = field "automatic_memory_digest" fields in
       ordinary_digest_of_json digest
     in
+    let v6 = String.equal schema "masc.provider-input-snapshot.v6" in
+    let* prompt_link =
+      if v6 then
+        let* json = field "prompt_capture_id" fields in
+        prompt_link_of_json json
+      else Ok Legacy_prompt_link
+    in
     let* reply_capture_id, fields, schema =
-      if String.equal schema "masc.provider-input-snapshot.v5" then
+      if v6 then (
+        match List.assoc_opt "reply_capture_id" fields with
+        | None -> Ok (None, fields, schema)
+        | Some json ->
+          let* id = Keeper_reply_capture.id_of_json json in
+          Ok (Some id, fields, schema))
+      else if String.equal schema "masc.provider-input-snapshot.v5" then
         let* id_json = field "reply_capture_id" fields in
         let* id = Keeper_reply_capture.id_of_json id_json in
         let fields = List.remove_assoc "reply_capture_id" fields in
@@ -548,6 +589,22 @@ let of_json = function
     in
     let* reply_request_node_id, automatic_memory_digest, automatic_world_recall =
       match schema with
+      | "masc.provider-input-snapshot.v6" ->
+        let* () = exact ("prompt_capture_id" :: bound_fields)
+            ~optional:[ "reply_capture_id"; "automatic_memory_digest"; "automatic_world_recall" ] in
+        let* node = read_reply_node () in
+        let optional name decode =
+          match List.assoc_opt name fields with
+          | None -> Ok None
+          | Some json -> Result.map Option.some (decode json)
+        in
+        let* ordinary = optional "automatic_memory_digest" ordinary_digest_of_json in
+        let* world = optional "automatic_world_recall" world_recall_of_json in
+        if Option.is_some node <> Option.is_some reply_capture_id then
+          Error "reply capture and reply request node must be present together"
+        else if Option.is_none node && (Option.is_some ordinary || Option.is_some world) then
+          Error "automatic recall needs a bound reply request"
+        else Ok (node, ordinary, world)
       | "masc.provider-input-snapshot.v1" ->
         let* () = exact snapshot_fields in
         Ok (None, None, None)
@@ -651,6 +708,7 @@ let of_json = function
       ; captured_at
       ; wire
       ; reply_request_node_id
+      ; prompt_link
       ; reply_capture_id
       ; automatic_memory_digest
       ; automatic_world_recall
@@ -760,7 +818,7 @@ type writer =
   tools:Agent_core.Tool.t list ->
   Keeper_reply_capture.id option
 
-let write_with_reservation reservation
+let write_with_reservation ?(prompt_link = Legacy_prompt_link) reservation
       ~(config : Workspace.config)
       ~keeper
       ~trace_id
@@ -885,6 +943,7 @@ let write_with_reservation reservation
       ; captured_at = Time_compat.now ()
       ; wire
       ; reply_request_node_id
+      ; prompt_link
       ; reply_capture_id
       ; automatic_memory_digest
       ; automatic_world_recall = None
@@ -1182,6 +1241,7 @@ let public_wire_to_json
 ;;
 
 let manifest_to_json
+      ?(include_prompt_link = false)
       ?(include_reply_evidence = false)
       ?(include_message_origin = false)
       ?wire_message_rows
@@ -1230,6 +1290,7 @@ let manifest_to_json
      ; "wire", public_wire_to_json snapshot.wire
      ; "parts", `List (List.map (part_to_json ~include_message_origin) manifest.mf_parts)
      ]
+     @ (if include_prompt_link then prompt_link_fields snapshot.prompt_link else [])
      @ reply_request
      @ wire_message_rows
      @ automatic

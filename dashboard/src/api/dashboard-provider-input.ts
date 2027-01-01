@@ -60,6 +60,9 @@ export type ProviderInputSnapshot = {
   turnRef: string
   runtimeProfile: string
   capturedAt: number
+  // Absent on older rows, null when no prompt write was committed.
+  // wire.captureId identifies the raw trace run, not this preparation.
+  readonly promptCaptureId?: string | null
   wire: ProviderInputWire
   parts: ProviderInputPart[]
   // Exact reply manifests can name which archived messages contributed to each
@@ -313,6 +316,9 @@ function decodeProviderInputManifest(
   requireSurface = true,
 ): ProviderInputSnapshot | null {
   if (!isRecord(raw)) return null
+  const hasPromptLink = !exactReply && Object.hasOwn(raw, 'prompt_capture_id')
+  const promptCaptureId = sha256(raw.prompt_capture_id)
+  if (hasPromptLink && raw.prompt_capture_id !== null && promptCaptureId === null) return null
   const hasReplyRequest = Object.hasOwn(raw, 'reply_request')
   const hasAutomaticMemoryDigest = Object.hasOwn(raw, 'automatic_memory_digest')
   const hasAutomaticWorldRecall = Object.hasOwn(raw, 'automatic_world_recall')
@@ -328,6 +334,7 @@ function decodeProviderInputManifest(
     'captured_at',
     'wire',
     'parts',
+    ...(hasPromptLink ? ['prompt_capture_id'] : []),
     ...(hasReplyRequest ? ['reply_request'] : []),
     ...(hasAutomaticMemoryDigest ? ['automatic_memory_digest'] : []),
     ...(hasAutomaticWorldRecall ? ['automatic_world_recall'] : []),
@@ -372,6 +379,7 @@ function decodeProviderInputManifest(
     turnRef,
     runtimeProfile,
     capturedAt,
+    ...(hasPromptLink ? { promptCaptureId } : {}),
     wire,
     parts,
     ...(wireMessageRows === undefined ? {} : { wireMessageRows }),

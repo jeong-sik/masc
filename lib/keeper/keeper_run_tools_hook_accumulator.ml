@@ -36,6 +36,7 @@ type hook_accumulator =
         assembly hook has not produced a value yet. Prefix coverage and empty
         carrier presence are preserved inside the immutable proof. *)
   ; mutable injected_context_bytes : int option
+  ; mutable issued_prompt_id : Agent_core_sha256.t option
   ; mutable issued_ordinary_digest :
       (string * Keeper_memory_os_recall.ordinary_digest_proof) option
   ; mutable wire_prompt_tokens : Keeper_agent_result.wire_prompt_tokens option
@@ -63,6 +64,7 @@ let create ~meta ~tool_surface ~turn_started =
   ; prompt_blocks = []
   ; extra_system_context_assembly = None
   ; injected_context_bytes = None
+  ; issued_prompt_id = None
   ; issued_ordinary_digest = None
   ; wire_prompt_tokens = None
   ; delivered_source_invalidations = None

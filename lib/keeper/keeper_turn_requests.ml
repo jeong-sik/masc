@@ -77,6 +77,7 @@ let begin_attempt t attempt =
      source again. Its new handoff cannot inherit the previous one's bytes. *)
   Acc.clear_request_capture t.accumulator;
   t.accumulator.injected_context_bytes <- None;
+  t.accumulator.issued_prompt_id <- None;
   t.accumulator.issued_ordinary_digest <- None
 ;;
 
@@ -263,6 +264,14 @@ let keep_body t ~runtime_id ~body_bytes
        ; wire_schema_observation_scope = Schema_observation.current_scope ()
        ; serialized_observation = serialized
        ; wire_projected_messages = messages
+       (* Capture the receipt now, while it names the preparation this
+          serialization used. A retry can replace it before save_input. *)
+       ; wire_prompt_id =
+           (match t.runtime_attempt, serialized with
+            | Some attempt, Some wire
+              when String.equal attempt.runtime_id runtime_id && wire.body_bytes = body_bytes ->
+              accumulator.issued_prompt_id
+            | Some _, _ | None, _ -> None)
        ; wire_ordinary_digest =
            bound accumulator.issued_ordinary_digest (fun (outside_text, proof) messages ->
              Keeper_provider_input_snapshot.bind_ordinary_digest
@@ -472,13 +481,18 @@ let save_input t visible_reply =
       ; wire_observation
       ; wire_schema_observation_scope
       ; wire_ordinary_digest
+      ; wire_prompt_id
       ; wire_tools
       } ->
     let reply_request_node_id = node_of_reply t visible_reply wire in
     let reservation = Acc.take_response_capture t.accumulator in
     let saved =
       in_scope wire_schema_observation_scope (fun () ->
-        Keeper_provider_input_snapshot.write_with_reservation reservation
+        let prompt_link = match wire_prompt_id with
+          | Some id -> Keeper_provider_input_snapshot.Prompt_receipt id
+          | None -> Keeper_provider_input_snapshot.No_prompt_receipt
+        in
+        Keeper_provider_input_snapshot.write_with_reservation ~prompt_link reservation
           ~config:t.config
           ~keeper:t.keeper_name
           ~trace_id:(Keeper_id.Trace_id.to_string t.trace_id)

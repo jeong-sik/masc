@@ -74,6 +74,13 @@ val world_recall_fact_to_json :
   include_details:bool -> captured_world_fact -> Yojson.Safe.t
 (** Details include the captured claim and the recorded selection use, if known. *)
 
+(** A receipt attaches the first-round prompt from this attempt to its
+    subsequent provider serializations, including post-tool requests. *)
+type prompt_link =
+  | Legacy_prompt_link
+  | No_prompt_receipt
+  | Prompt_receipt of Agent_core_sha256.t
+
 type t =
   { keeper : string
   ; trace_id : string
@@ -86,6 +93,7 @@ type t =
     (** [Some] binds this capture to the native journal request that generated
         the Keeper's finalized visible reply for [turn_ref]. [None] leaves
         this row as a serialization observation only. *)
+  ; prompt_link : prompt_link
   ; reply_capture_id : Keeper_reply_capture.id option
     (** Identity of the saved observation. Older snapshots have no identity. *)
   ; automatic_memory_digest : ordinary_digest option
@@ -166,7 +174,7 @@ type writer =
   tools:Agent_core.Tool.t list ->
   Keeper_reply_capture.id option
 
-val write_with_reservation : reservation option -> writer
+val write_with_reservation : ?prompt_link:prompt_link -> reservation option -> writer
 (** [None] or an unrelated or already claimed reservation gives a bound
     reply a fresh identity. The archive cannot replace an earlier one. *)
 
@@ -252,12 +260,16 @@ val of_json : Yojson.Safe.t -> (t, string) result
 val manifest_schema : string
 val part_schema : string
 val manifest_to_json
-  :  ?include_reply_evidence:bool
+  :  ?include_prompt_link:bool
+  -> ?include_reply_evidence:bool
   -> ?include_message_origin:bool
   -> ?wire_message_rows:Llm_provider.Request_wire_observer.message_layout
   -> manifest
   -> Yojson.Safe.t
-(** The existing manifest shape is the default. The opt-in wire rows are
+(** The existing manifest shape is the default. Opting into the prompt
+    link returns the exact earlier preparation id or an explicit null for
+    a failed write. Historical rows have no such field. The raw tracing
+    run's [wire.capture_id] is independent of this receipt. The opt-in wire rows are
     only for bound reply evidence and refer to zero-based archived message
     ordinals, excluding system prompt and tool-schema parts. *)
 

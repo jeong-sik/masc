@@ -170,12 +170,14 @@ function InternetRow({ view, saving, applying, failedRead, uncertain, paused, on
   // Explicitly re-asserting "off" is safe even when the file already says "off".
   const canCut = on || failed || uncertain
   const label = on ? '허용' : '차단'
+  const applied = view.operation?.phase === 'succeeded' && view.operation.action === (on ? 'internet_on' : 'internet_off')
+    ? view.operation : null
   const status = failedRead ? '상태 확인 필요'
     : saving === 'internet_off' ? '차단 중…'
     : saving === 'internet_on' ? '여는 중…'
     : uncertain || failed ? '적용 확인 필요'
     : applying ? '워커 작업 중'
-    : paused ? '자동 측정 일시정지' : null
+    : paused && !applied ? '자동 측정 일시정지' : null
   return html`
     <div className="fc-internet" data-tone=${canCut ? 'warn' : 'idle'}>
       <div className="fc-actions">
@@ -188,12 +190,11 @@ function InternetRow({ view, saving, applying, failedRead, uncertain, paused, on
         </button>
         <span id="fc-internet-state" role="status">
           ${status ? html`<span className="sbx-pill" data-tone="warn">${status}</span>`
-            : view.operation?.phase === 'succeeded' && view.operation.action === (on ? 'internet_on' : 'internet_off')
-              && html`<span className="sbx-pill" data-tone="ok">${label} 적용 · ${formatUnixTs(view.operation.finished_at)}</span>`}
+            : applied && html`<span className="sbx-pill" data-tone="ok">${label} 적용 · ${formatUnixTs(applied.finished_at)}</span>`}
         </span>
       </div>
       <div className="fc-internet-scope" id="fc-internet-scope">
-        ${view.endpoint ? html`<b>${view.endpoint}</b>` : '관리 풀'}의 모든 VM에 적용합니다.
+        ${view.endpoint ? html`<b>${view.endpoint}</b>` : '관리 풀'}의 모든 VM에 적용합니다.${' '}
         ${canCut ? '차단하면 열려 있는 외부 연결도 즉시 끊깁니다.' : '허용해도 공개 HTTPS만 열리고 Mac과 내부망은 계속 차단됩니다.'}
       </div>
       <button type="button" className=${canCut ? 'btn-danger' : 'btn-ghost'}

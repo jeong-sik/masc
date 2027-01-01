@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { fullyVisible, resizeDashboard } from './theme-inspection.mjs'
 import { observerHeaders } from '../fixtures/observer/headers.ts'
 import { entityPath, keeperPath, ROUTE } from '../src/routes/paths.ts'
-import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { graphqlOperation, parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { toolCallsData, toolCallsRead } from '../src/test-support/tool-calls-graphql.ts'
 import {
   isKeeperSandboxGqlUrl, isSandboxesFleetGqlUrl, keeperSandboxFoundGqlBody, sandboxesFleetFromLegacy,
@@ -229,7 +229,16 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
   const writes = []
   await page.route(url => url.pathname === '/graphql', route => {
     const request = route.request()
-    const operation = graphqlOperation(request.url(), { body: request.postData() })
+    const { op: operation, vars } = parseGraphqlRequest(request.url(), { body: request.postData() }) ?? {}
+    if (operation === 'GlobalSearchRelayQuery') {
+      // The local command must remain selectable after a server search returns no matches.
+      const { query, scopes, limitPerBucket } = vars
+      return route.fulfill({ json: { data: { globalSearch: {
+        query, scopes, limitPerBucket, totalHitCount: 0, degradedBuckets: [], unsearchedSandboxes: [],
+        buckets: scopes.map(scope => ({ scope, status: 'OK', hitCount: 0, truncated: false,
+          searchedRootCount: 0, unsearchedSandboxCount: 0, hits: [] })),
+      } } } })
+    }
     if (operation === 'DashboardShellPathsQuery') {
       return route.fulfill({ json: { data: { dashboardShell: {
         paths: { effectiveBasePath: '/gallery', effectiveMascRoot: '/gallery/.masc' },
@@ -326,7 +335,11 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
   await review.waitFor({ state: 'detached' })
   // Return from deep in the same route. Neither shortcut is allowed to change the pool.
   await page.getByTestId('cmdk-trigger').click()
-  await page.getByRole('combobox', { name: '명령 검색' }).fill('긴급 차단')
+  await Promise.all([
+    page.waitForResponse(response => graphqlOperation(response.url(), { body: response.request().postData() }) === 'GlobalSearchRelayQuery'),
+    page.getByRole('combobox', { name: '명령 검색' }).fill('긴급 차단'),
+  ])
+  await page.locator('.ap-cmdk-loading').waitFor({ state: 'hidden' })
   await page.locator('[data-command-id="route:vm-internet"]').click()
   await page.getByRole('dialog', { name: '명령 팔레트' }).waitFor({ state: 'detached' })
   await consoleView.locator('.fc-internet-anchor:focus').waitFor()

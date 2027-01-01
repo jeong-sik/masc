@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { html } from '../../lib/html'
 import { WorkspaceConsole } from './workspace-console'
+import { formatUnixTs } from './types'
 import type { PoolView } from './workspace-pool'
 
 const preflight: PoolView = {
@@ -249,6 +250,8 @@ describe('Firecracker setup in the workspace', () => {
     const ui = render(surface(0))
     const cut = await button('VM 인터넷 긴급 차단') as HTMLButtonElement
     const internet = screen.getByRole('switch', { name: 'VM 인터넷' })
+    // Pausing metric samples must not hide the eventual worker confirmation.
+    await click('자동 측정 일시정지')
     fireEvent.click(cut)
     fireEvent.click(cut)
     fireEvent.click(internet)
@@ -273,6 +276,8 @@ describe('Firecracker setup in the workspace', () => {
     ui.rerender(surface(2))
     await waitFor(() => expect(internet.getAttribute('aria-checked')).toBe('false'))
     expect(internet.getAttribute('aria-busy')).toBe('false')
+    const controls = within(screen.getByRole('group', { name: 'Firecracker VM 인터넷' }))
+    expect(controls.getByRole('status').textContent).toContain(formatUnixTs(1788504016))
     expect(cut.disabled).toBe(true)
     fireEvent.click(cut)
     expect(writes).toHaveLength(2)

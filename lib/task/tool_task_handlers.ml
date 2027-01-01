@@ -121,6 +121,9 @@ let creation_priority ?(default = Tool_defaults.Masc_add_task.priority.default) 
 ;;
 
 let handle_add_task ?created_by ~tool_name ~start_time ctx args =
+  (* Only acknowledge a precondition that the workspace actually checked.
+     The success path must not re-resolve files after committing the task. *)
+  let expected_workspace = Json_util.assoc_member_opt "expected_workspace" args in
   match Workspace.validate_expected_workspace ~config:ctx.config args with
   | Error error ->
       Tool_result.error ~failure_class:Tool_result.Workflow_rejection
@@ -199,7 +202,7 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
              ~start_time
              ~data:
                (`Assoc
-                  [ "ok", `Bool true
+                  ([ "ok", `Bool true
                   ; "task_id", `String created.task_id
                   ; "creation_request_id", Json_encode.string_opt
                       (Option.map Masc_domain.task_creation_request_id_to_string creation_request_id)
@@ -210,7 +213,7 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
                   ; "goal_id", Json_encode.string_opt goal_id
                   ; ( "predecessor_task_id"
                     , Json_encode.string_opt predecessor_task_id )
-                  ])
+                  ] @ Option.fold ~none:[] ~some:(fun observed -> ["workspace", observed]) expected_workspace))
              ()
          | Error (Workspace.Goal_source_unavailable unavailable) ->
            Goal_unavailable_envelope.tool_result ~tool_name ~start_time unavailable

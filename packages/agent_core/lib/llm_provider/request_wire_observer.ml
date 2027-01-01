@@ -111,7 +111,7 @@ let matches_input observation messages =
   | None -> false
 ;;
 
-let matches_history layout ~http_codec ~roles =
+let matches_history layout ~http_codec ~(roles : Types.role list) =
   let length = List.length roles in
   let rec grouped previous = function
     | [] -> true

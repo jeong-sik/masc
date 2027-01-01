@@ -43,7 +43,9 @@ let refused_for_its_size = `Assoc [ "status", `String "input_refused"; "kind", `
 
 let list_requests db ~prepare ~now ~max_reply_bytes fields =
   let* () = Fields.only [ "after" ] fields in
-  let* after = Fields.may Fields.as_text "after" fields in
+  let* after = match List.assoc_opt "after" fields with
+    | None -> Ok None
+    | Some value -> Result.map Option.some (Fields.as_text "after" value) in
   let prepared = match after with None -> prepare () | Some _ -> Ok () in
   let* waiting = waiting db in
   let listed, too_large = List.partition (fun one -> fits ~max_reply_bytes one.size) waiting in

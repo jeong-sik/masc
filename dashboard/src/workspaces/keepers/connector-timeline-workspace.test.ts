@@ -2504,7 +2504,7 @@ describe('Keeper workspace connector timeline', () => {
 
   it('leaves out withdrawn or all questions by the saved choice, and still opens the ones that wait', async () => {
     const key = timelinePreferenceKey(authSession.value)!
-    const asks = [ask, { ...ask, askId: 'ask02', questions: [{ ...question, header: '숙소' }],
+    const asks = [ask, { ...ask, askId: 'ask02', taskId: 'team:42', questions: [{ ...question, header: '숙소' }],
       resolution: { __typename: 'KeeperAskWithdrawn', reason: '여행을 미뤘습니다', withdrawnAt: 500 } }]
     network({
       activity: () => activityPage([incoming]),
@@ -2536,6 +2536,14 @@ describe('Keeper workspace connector timeline', () => {
     fireEvent.click(await view.findByRole('button', { name: 'AskUser 모두로 변경' }))
     await view.findByText('여행을 미뤘습니다')
     expect(JSON.parse(window.localStorage.getItem(key)!).asks).toBe('all')
+
+    // A Task link shows its questions whatever is saved, and says so.
+    choose('hidden')
+    view.unmount()
+    resetRouterForTests(connectorTimelinePath({ kind: 'task', id: 'team:42' }))
+    const linked = render(html`<${route} />`)
+    await linked.findByText('여행을 미뤘습니다')
+    linked.getByText('이 링크를 보는 동안 AskUser를 모두 표시합니다.')
   })
 
   it('hides untemplated tool calls by the saved choice, explains hidden matches, and reveals them on a tools link', async () => {

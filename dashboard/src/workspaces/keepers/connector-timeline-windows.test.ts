@@ -106,6 +106,20 @@ describe('Timeline lines folded by the clock', () => {
     expect(column(earlier!, 'ASANA')).toBe(column(later!, 'ASANA'))
   })
 
+  it('shows the first line of a stretch opened at the end of a page', () => {
+    // One message an hour, and two in the hour that ends the first page of 40 lines.
+    const hourly = Array.from({ length: 42 }, (_, i) => message(clock(21 - i, 30), 'hour-' + i))
+    const paged = [...hourly.slice(0, 40), message(clock(21 - 39, 10), 'early'), ...hourly.slice(40)]
+    const Paged = () => html`<${ConnectorTimeline} sources=${[source]} rows=${paged} sourcesReady renderResult=${() => null}
+      preferences=${useTimelinePreferences(key)} />`
+    window.localStorage.setItem(key, JSON.stringify({ compact: false, webhooks: 'all', window: 60, filters: {} }))
+    const view = render(html`<${Paged} />`)
+    const [last] = windows(view)
+    expect(Array.from(view.container.querySelectorAll('[data-ct-nav-index]')).at(-1)!.contains(last!)).toBe(true)
+    fireEvent.click(last!)
+    view.getByText('#hour-39')
+  })
+
   it('reads no result for a call behind a closed stretch and reads it once it is on the list', () => {
     window.localStorage.setItem(key, JSON.stringify({ compact: false, webhooks: 'all', window: 15, filters: {} }))
     const view = render(html`<${Timeline} />`)

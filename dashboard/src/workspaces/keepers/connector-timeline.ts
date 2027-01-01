@@ -523,7 +523,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const readerIndex = useMemo(() => reader?.id ? itemForRow(ordered, reader.id) : -1, [ordered, reader?.id])
   const readerLine = useMemo(() => reader?.id ? lineFor(lines, reader.id) : -1, [lines, reader?.id])
   const extent = Math.max(limit, cursorIndex + 2, sourceGroup + 1, readerLine + 1)
-  const items = useMemo(() => lines.slice(0, extent), [lines, extent])
+  // A page never ends between an open window and its first line.
+  const items = useMemo(() => lines.slice(0, extent + Number(lines[extent - 1]?.item.kind === 'window' && lines[extent]?.nested)), [lines, extent])
   // An open window's rows come with its own lines.
   const shown = useMemo(() => items.flatMap<TimelineRow>(({ item }, i) =>
     item.kind === 'row' ? [item.row] : item.kind === 'window' && lines[i + 1]?.nested ? [] : item.rows), [items, lines])
@@ -1236,7 +1237,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
           </label>`}
         ${decisions && !linked && !messagesOnly && (!filters.flow || filters.flow === 'decision') && html`
           <${DecisionCoverage} controls=${decisions} rows=${results} filters=${filters} sources=${sources}
-            questionsHidden=${askView === 'hidden'}
+            questionsHidden=${askView === 'hidden' || (askView === 'unwithdrawn' && filters.outcome === 'withdrawn')}
             onHistory=${() => {
               decisions.setIncludeEarlier(!decisions.includeEarlier)
               returnToStart()
@@ -1259,7 +1260,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               원문 전용 숨김 설정으로 일치하는 템플릿 없는 호출 ${hiddenRawMatches.toLocaleString()}건을 볼 수 없습니다.
               <button type="button" className="ct-next" onClick=${() => showRawTools('all')}>원문 전용 모두로 변경</button>`
             : hiddenAskMatches > 0 ? html`
-              AskUser 숨김 설정으로 일치하는 질문 ${hiddenAskMatches.toLocaleString()}건을 볼 수 없습니다.
+              AskUser 표시 설정으로 일치하는 질문 ${hiddenAskMatches.toLocaleString()}건을 볼 수 없습니다.
               <button type="button" className="ct-next" onClick=${() => showAsks('all')}>AskUser 모두로 변경</button>`
             : hiddenPatches > 0 && later === filters ? html`
               패치 활동은 Keeper별로 나뉘지 않습니다. 필터를 해제하면 ${hiddenPatches.toLocaleString()}건을 볼 수 있습니다.

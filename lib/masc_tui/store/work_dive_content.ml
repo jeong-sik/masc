@@ -140,8 +140,16 @@ let json_of_verification (v : Wire_verification.verification_request) :
       ("submitted_by", `String v.submitted_by);
       ( "completion_contract"
       , `List (List.map (fun s -> `String s) v.completion_contract) );
-      ( "required_artifacts"
-      , `List (List.map (fun s -> `String s) v.required_artifacts) );
+      ("required_artifacts",
+       (match v.required_artifacts with
+        | Ok names -> `List (List.map (fun s -> `String s) names)
+        | Error _ -> `Null));
+      ("required_artifacts_error",
+       (match v.required_artifacts with Ok _ -> `Null | Error reason -> `String reason));
+      ("submitted_evidence_error",
+       (match v.submitted_evidence with
+        | Wire_verification.Submitted _ -> `Null
+        | Submission_gap (Submission_unavailable reason) -> `String reason));
       ( "submitted_evidence"
       , Wire_verification.submitted_evidence_json v.submitted_evidence );
       ("evidence_projection_error", opt_s v.evidence_projection_error);

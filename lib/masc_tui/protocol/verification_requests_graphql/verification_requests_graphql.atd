@@ -48,6 +48,7 @@ type request = {
   submitted_by <json name="submittedBy"> : string;
   completion_contract <json name="completionContract"> : string list;
   required_artifacts <json name="requiredArtifacts"> : string list;
+  required_artifacts_error <json name="requiredArtifactsError"> : string nullable;
   submitted_evidence <json name="submittedEvidence"> : string list;
   submitted_evidence_error <json name="submittedEvidenceError"> : string nullable;
   evidence_projection_error <json name="evidenceProjectionError"> : string nullable;
@@ -55,6 +56,7 @@ type request = {
 }
 
 type requests_result = {
+  total : int;
   truncated : bool;
   requests : request list;
   backlog_error <json name="backlogError"> : string nullable;

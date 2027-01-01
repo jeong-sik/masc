@@ -435,7 +435,7 @@ let test_ux_sweep_12_fixes () =
       submitted_by = "alpha";
       created_at_unix = Some 1000.0;
       completion_contract = [ "check-1" ];
-      required_artifacts = [ "art-1" ];
+      required_artifacts = Ok [ "art-1" ];
       submitted_evidence = Wire_verification.Submitted [ "ev-1" ];
       evidence_projection_error = None;
       review_observation = obs;
@@ -1202,7 +1202,7 @@ let test_ux_sweep_12_fixes () =
 
   (* Finding #9: Zoomed Task pane 1 PgDn + description=None single-pane Verification *)
   let many_reqs = List.init 30 (fun i -> Printf.sprintf "required-artifact-%02d" i) in
-  let v1_big = { v1 with required_artifacts = many_reqs } in
+  let v1_big = { v1 with required_artifacts = Ok many_reqs } in
   let tk_nodesc : Wire_tasks.task =
     {
       tk1 with

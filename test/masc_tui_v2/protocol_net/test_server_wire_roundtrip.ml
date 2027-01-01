@@ -4085,15 +4085,16 @@ let test_served_path_prefixes_match_server_routes () =
 (* The requests as the TUI reads them: its own generated query, run by the
    server's GraphQL handler, decoded by the TUI. *)
 let verification_requests_read ~config ~view =
+  let view_name = match view with `All -> "ALL" | `Pending -> "AWAITING" in
   let response =
     Masc_test_graphql.handle_query ~config ~caller:(operator_caller ())
       ~variables_json:
         (`Assoc
-           [ ("view", `String view); ("limit", `Int 50); ("offset", `Int 0) ])
+           [ ("view", `String view_name); ("limit", `Int 50); ("offset", `Int 0) ])
       ~query:Masc_tui_protocol.Verification_requests_graphql_query.query ()
   in
   Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
-  Wire_verification.decode_verification_snapshot (Yojson.Safe.from_string response.body)
+  Wire_verification.decode_verification_snapshot ~view ~offset:0 (Yojson.Safe.from_string response.body)
 
 (* Query.verificationRequests: a submitted request arrives with its contract,
    its artifacts and its evidence line, and with no review run recorded it is
@@ -4128,7 +4129,7 @@ let test_verification_requests_roundtrip () =
        with
        | Ok _ -> ()
        | Error e -> Alcotest.fail ("create_request failed: " ^ e));
-      (match verification_requests_read ~config ~view:"ALL" with
+      (match verification_requests_read ~config ~view:`All with
        | Error e -> Alcotest.fail ("verification requests decode failed: " ^ e)
        | Ok snapshot -> (
            Alcotest.(check bool) "the whole store fits one page" false
@@ -4148,8 +4149,8 @@ let test_verification_requests_roundtrip () =
                  request.submitted_by;
                Alcotest.(check (list string)) "completion contract"
                  [ "build green" ] request.completion_contract;
-               Alcotest.(check (list string)) "required artifacts"
-                 [ "report.md" ] request.required_artifacts;
+               Alcotest.(check (result (list string) string)) "required artifacts"
+                 (Ok [ "report.md" ]) request.required_artifacts;
                Alcotest.(check bool) "evidence line" true
                  (request.submitted_evidence
                   = Wire_verification.Submitted [ "build.log" ]);
@@ -4159,7 +4160,7 @@ let test_verification_requests_roundtrip () =
            | other ->
                Alcotest.failf "expected one request, got %d"
                  (List.length other)));
-      match verification_requests_read ~config ~view:"AWAITING" with
+      match verification_requests_read ~config ~view:`Pending with
       | Error e -> Alcotest.fail ("awaiting view decode failed: " ^ e)
       | Ok snapshot ->
           Alcotest.(check bool) "the awaiting view names its unresolved count"

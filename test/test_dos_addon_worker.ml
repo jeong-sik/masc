@@ -798,6 +798,8 @@ let test_capture_sound_false_emits_no_wav_artifact () =
     let live = live_observation observed in
     check bool "machine_live.sound is off" true
       (Yojson.Safe.Util.member "sound" live = `Assoc ["kind", `String "off"]);
+    check bool "and says whether the program watches the keys" true
+      (Yojson.Safe.Util.member "watches_keys" live = `Bool false);
     let artifacts = Yojson.Safe.Util.(data observed |> member "artifacts" |> to_list) in
     check bool "no audio/wav artifact is emitted" false
       (List.exists

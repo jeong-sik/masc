@@ -436,13 +436,16 @@ it('sends DOS input to the workspace showing the stream', async () => {
 })
 
 // An MSX on screen that answers every press at once, unless [answers] holds it. Time moves only in [pass].
-async function liveMsx() {
+const liveMsx = () => liveHeld(machineStreamSources[1])
+
+// A machine whose program watches the keys.
+async function liveHeld(machine: MachineStreamSource) {
   vi.useFakeTimers()
   registerWorkspaceTargets([{ id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' }])
-  const machine = machineStreamSources[1]
   const stream = machineStream()
   setObserverSseInstanceId(fixtureInstance)
-  stream.push('machine_frame', frame(machine, red, 1))
+  const first = frame(machine, red, 1)
+  stream.push('machine_frame', machine.id === 'dos' ? { ...first, watches_keys: true } : first)
   const moves: KeyMove[] = []
   let answer = Promise.resolve()
   const answers = {
@@ -450,7 +453,7 @@ async function liveMsx() {
     hold: () => { answer = new Promise(resolve => { answers.release = resolve }) },
   }
   stubFetch(async (input, init) => {
-    if (String(input) !== '/ws/alpha/api/v1/msx/press') return stream.response
+    if (String(input) !== '/ws/alpha/api/v1/' + machine.id + '/press') return stream.response
     moves.push(JSON.parse(String(init?.body)) as KeyMove)
     await answer
     return Response.json({ ok: true })
@@ -488,6 +491,30 @@ it('keeps an MSX key down for as long as a person holds it', async () => {
   const sent = moves.length
   await pass(1_000)
   expect(moves).toHaveLength(sent)
+})
+
+it('holds a key for a DOS program that watches the keys, and types for one that waits for characters', async () => {
+  const dos = machineStreamSources[0]
+  const { view, canvas, stream, moves, pass, held, isUp } = await liveHeld(dos)
+  const right = { key: 'ArrowRight', code: 'ArrowRight' }
+  fireEvent.keyDown(canvas, right)
+  await pass(500)
+  expect(moves.every(move => move.keys.join() === 'right' && move.hold_frames === move.frames)).toBe(true)
+  expect(view.container.textContent).toContain('right 누르는 중')
+  fireEvent.keyUp(canvas, right)
+  await pass(50)
+  expect(isUp()).toBe(true)
+  expect(held()).toBeGreaterThanOrEqual(27)
+  expect(held()).toBeLessThanOrEqual(33)
+
+  stream.push('machine_frame', { ...frame(dos, green, 2), watches_keys: false })
+  await pass(50)
+  const sent = moves.length
+  fireEvent.keyDown(canvas, { key: 'y', code: 'KeyY' })
+  await pass(500)
+  fireEvent.keyUp(canvas, { key: 'y', code: 'KeyY' })
+  await pass(50)
+  expect(moves.slice(sent)).toEqual([{ keys: ['y'] }])
 })
 
 it('holds an MSX key button while the pointer is down, and taps it once from the keyboard', async () => {
@@ -794,6 +821,21 @@ it('does not send the rest of a DOS call once the waiting keys were taken back',
   expect(pressed()).toEqual([['1'], ['2', '3', '4'], ['5']])
 })
 
+it('says both when a DOS key and letting the controller go after it fail', async () => {
+  let answer!: (response: Response) => void
+  const refused = (message: string) => Response.json({ ok: false, message }, { status: 400 })
+  const { view, canvas, fetchMock } = await liveDos([
+    new Promise<Response>((resolve) => { answer = resolve }),
+    refused('둘째 거절'),
+  ])
+  fireEvent.keyDown(canvas, { key: '1' })
+  fireEvent.click(view.getByText('컨트롤러 놓기'))
+  answer(refused('첫째 거절'))
+  await waitFor(() => expect(view.container.textContent).toContain('컨트롤러 놓기 실패'))
+  expect(view.container.textContent).toContain('1 실패')
+  expect(routes(fetchMock)).toEqual([['press', '{"keys":["1"]}'], ['pass', '{}']])
+})
+
 it('takes no DOS key while the controller is being let go, and takes the next one after', async () => {
   let answer!: (response: Response) => void
   const { view, canvas, fetchMock } = await liveDos([
@@ -802,7 +844,9 @@ it('takes no DOS key while the controller is being let go, and takes the next on
   ])
   fireEvent.click(view.getByText('컨트롤러 놓기'))
   fireEvent.keyDown(canvas, { key: '1' })
+  expect(view.container.textContent).toContain('보내지 않음: 1')
   fireEvent.click(view.getByRole('button', { name: '2' }))
+  expect(view.container.textContent).toContain('보내지 않음: 2')
   fireEvent.click(view.getByText('컨트롤러 놓기'))
   answer(Response.json({ ok: true }))
   await waitFor(() => expect(view.container.textContent).toContain('컨트롤러 놓기 전달됨'))

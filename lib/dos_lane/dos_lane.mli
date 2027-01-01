@@ -41,6 +41,10 @@ type observation = {
       (** Latched observation that a keyboard read or poll found the ring
           empty. Nonblocking polls and direct BIOS ring reads also set it;
           this does not mean the guest is blocked or ready for another key. *)
+  watches_keys : bool;
+      (** The program has its own INT 9 and reads keys going down and up
+          itself, as an action game does. {!press_timed} holds a key for it.
+          False while it reads the characters the BIOS gives it. *)
   ticks : int;  (** BIOS timer ticks, 18.2/s by default *)
   screen_text : string;
       (** the 80x25 (or 40x25) text page as UTF-8, code page 437 kept — box
@@ -374,7 +378,12 @@ val check_key_name : string -> (unit, string) result
 (** Whether {!press} knows [name] ({!Dos_machine.key_of_string}), without a
     machine: a layout that names keys is checked when it is read. *)
 
-type frame = { width : int; height : int; rgb : string }
+type frame = {
+  width : int;
+  height : int;
+  rgb : string;
+  watches_keys : bool;  (** as in {!observation} *)
+}
 (** The frame as the display would show it: [width * height] pixels, three
     bytes each, rows top to bottom. *)
 
@@ -524,6 +533,40 @@ val press_into :
     nothing is pressed. The check is made under the machine's lock, where
     the keys go in, so a program loaded after the caller read the screen is
     refused rather than handed keys meant for the one before it. *)
+
+type timed = {
+  hold_frames : int;  (** how long the keys stay down *)
+  frames : int;
+      (** how long the call runs, the hold included; for each key with
+          [sequence] *)
+  sequence : bool;  (** one key after another instead of all together *)
+}
+(** A press that says how long it lasts, in 1/60 s of the machine's time, with
+    the words and the rules of the MSX lane's press. *)
+
+val max_frames_per_call : int
+
+val press_timed :
+  who:string -> keys:string list -> timed -> (observation * ran, error) result
+(** Runs exactly the time it says, whatever the program does with it, unless
+    the program exits: {!ran.settled} is always false and {!ran.keys_pressed}
+    the number of keys. The whole call is at most {!max_frames_per_call}
+    frames, and one ledger line.
+
+    The machine runs only inside a call, so a key that is down at the end of
+    this one and named again first in the next never went up for the program.
+    To hold a key for longer than a call, pass [hold_frames] equal to [frames]
+    and the same keys again. Any other call lets the key go as it begins. A
+    call that ends with its keys down writes no autosave ([Not_attempted]); the
+    one in which they go up does.
+
+    A program that reads characters gets a held key again 500 ms after it went
+    down and then 10.9 times a second, as from a PC keyboard. *)
+
+val press_timed_into :
+  saves_name:string -> who:string -> keys:string list -> timed ->
+  (observation * ran, error) result
+(** {!press_timed} with the check of {!press_into}. *)
 
 val click :
   who:string -> x:int -> y:int -> buttons:int -> steps:int ->

@@ -334,6 +334,8 @@ let test_a_person_plays_in_turn () =
             (status_of (post ~headers:player "/api/v1/dos/step" {|{"steps":1000,"until_ready":false}|}));
           check int "the invite types" 200
             (status_of (post ~headers:player "/api/v1/dos/type" {|{"text":"y"}|}));
+          check int "the invite holds a key" 200
+            (status_of (post ~headers:player "/api/v1/dos/press" {|{"keys":["right"],"hold_frames":5,"frames":10}|}));
           check int "a press by the operator out of turn is refused" 400
             (status_of (post ~headers:operator "/api/v1/dos/press" {|{"keys":["x"]}|}));
           check int "the invite passes back" 200

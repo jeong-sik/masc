@@ -15,6 +15,7 @@ type observation = {
   exit_code : int;
   halted : bool;
   waiting_for_key : bool;
+  watches_keys : bool;
   ticks : int;
   screen_text : string;
   frame_nonblack : int;
@@ -734,6 +735,7 @@ let observe st =
     exit_code = Dos_machine.exit_code m;
     halted = Dos_machine.halted m;
     waiting_for_key = Dos_machine.kbd_waiting m;
+    watches_keys = Dos_machine.watches_keys m;
     ticks = Dos_machine.tick_count m;
     screen_text = Dos_machine.screen_text_utf8 m;
     frame_nonblack = nonblack;
@@ -804,13 +806,19 @@ let clamp_steps steps =
 (* [run_until] calls [stop] once per completed machine step, including idle
    wait clocks. Preserve that execution clock for the input ledger and its
    deterministic timing. The report separately counts guest instructions.
-   Keep the clock aligned after a fault, before returning its original trace. *)
-let run_counted st ~max_steps =
+   Keep the clock aligned after a fault, before returning its original trace.
+
+   Every run says which keys are down while it lasts. A key that is down in one
+   run and in the next never went up for the program, because no time passes
+   between two runs; one that only the earlier run named goes up as the later
+   one begins. So a call leaves no key down for anyone else's. *)
+let run_counted st ~down ~max_steps ~stop =
+  Dos_machine.hold_keys st.m down;
   let completed = ref 0 in
   match
-    Dos_machine.run_until st.m ~max_steps ~stop:(fun _ ->
+    Dos_machine.run_until st.m ~max_steps ~stop:(fun m ->
       incr completed;
-      false)
+      stop m)
   with
   | report ->
     st.steps <- st.steps + report.Dos_machine.machine_steps;
@@ -821,10 +829,13 @@ let run_counted st ~max_steps =
     Printexc.raise_with_backtrace fault backtrace
 ;;
 
-(* Runs the budget straight through, with nothing watching. *)
-let advance_blind st ~budget =
+let to_the_end _ = false
+
+(* Runs straight through to [stop] or the end of the budget, with nothing
+   watching. *)
+let advance_blind st ~down ~budget ~stop =
   let before = Dos_machine.input_requests st.m in
-  let report = run_counted st ~max_steps:budget in
+  let report = run_counted st ~down ~max_steps:budget ~stop in
   { steps_run = report.Dos_machine.machine_steps
   ; instructions_run = report.Dos_machine.instructions
   ; elapsed_cycles = report.Dos_machine.elapsed_cycles
@@ -865,7 +876,9 @@ let advance_watching st ~budget ~stops =
   let settled = ref false in
   while (not !settled) && !ran < budget && not (Dos_machine.exited m) do
     let asked_before = Dos_machine.input_requests m in
-    let report = run_counted st ~max_steps:(min settle_chunk (budget - !ran)) in
+    let report =
+      run_counted st ~down:[] ~max_steps:(min settle_chunk (budget - !ran)) ~stop:to_the_end
+    in
     ran := !ran + report.Dos_machine.machine_steps;
     instructions := !instructions + report.Dos_machine.instructions;
     cycles := !cycles + report.Dos_machine.elapsed_cycles;
@@ -886,7 +899,7 @@ let advance_watching st ~budget ~stops =
 
 let advance st ~budget ~stop =
   match stop with
-  | Budget_spent -> advance_blind st ~budget
+  | Budget_spent -> advance_blind st ~down:[] ~budget ~stop:to_the_end
   | Next_key ->
     let previous = ref (Dos_machine.screen_digest st.m) in
     advance_watching st ~budget ~stops:(fun ~asked ~complete:_ ~screen ->
@@ -1163,6 +1176,11 @@ let ran_then_kept st ~who ran =
   let autosave = autosave_after st ~who in
   Ok (observe st, { ran with unsaved; autosave })
 ;;
+
+(* As [ran_then_kept] for a run that ends with a key still down: the next call
+   goes on from there, several of them a second while a person holds the key,
+   and the one in which it goes up writes the autosave. *)
+let ran_and_goes_on st ran = Ok (observe st, { ran with unsaved = ran.unsaved @ keep_writes st })
 
 (* The saves over inventory, matched the way DOS matches names. Preparation
    snapshots the lane counter first; commit rejects a concurrent guest run. *)
@@ -1492,12 +1510,16 @@ let check_key_name name = Result.map (fun (_ : int) -> ()) (Dos_machine.key_of_s
 
 let screen () = with_machine (fun st -> Ok (observe st))
 
-type frame = { width : int; height : int; rgb : string }
+type frame = { width : int; height : int; rgb : string; watches_keys : bool }
+
+let frame_of st =
+  let width, height = Dos_machine.frame_dims st.m in
+  { width; height; rgb = Dos_machine.frame_rgb st.m; watches_keys = Dos_machine.watches_keys st.m }
+;;
 
 let capture () =
   with_machine (fun st ->
-    let width, height = Dos_machine.frame_dims st.m in
-    Ok (observe st, { width; height; rgb = Dos_machine.frame_rgb st.m }))
+    Ok (observe st, frame_of st))
 ;;
 
 type identified_capture = {
@@ -1510,11 +1532,10 @@ type identified_capture = {
 
 let capture_with_identity () =
   with_machine (fun st ->
-    let width, height = Dos_machine.frame_dims st.m in
     Ok
       { incarnation = st.incarnation
       ; observation = observe st
-      ; frame = { width; height; rgb = Dos_machine.frame_rgb st.m }
+      ; frame = frame_of st
       ; input_count = List.length st.entries
       ; input_ledger = st.entries
       })
@@ -1537,9 +1558,7 @@ let live ~since =
       (match since with
        | Some seen when seen.count = mark.count
                         && String.equal seen.incarnation mark.incarnation -> Unchanged mark
-       | Some _ | None ->
-         let width, height = Dos_machine.frame_dims st.m in
-         Changed (mark, { width; height; rgb = Dos_machine.frame_rgb st.m })))
+       | Some _ | None -> Changed (mark, frame_of st)))
 ;;
 
 (* An observation: the mark, the pixels and the sound of the same machine
@@ -1551,14 +1570,13 @@ let live_with_sound () =
     | None -> None
     | Some st ->
       let mark = Machine_live_publication.mark changes ~incarnation:st.incarnation in
-      let width, height = Dos_machine.frame_dims st.m in
-      Some (mark, { width; height; rgb = Dos_machine.frame_rgb st.m }, seal_sound st ~count:mark.count))
+      Some (mark, frame_of st, seal_sound st ~count:mark.count))
 ;;
 
 let sound_samples clip = Machine_pcm.samples clip.pcm
 
 let sound_wav clip =
-  Machine_pcm.wav ~header:Dos_audio.wav_header ~rate:clip.rate clip.pcm
+  Machine_pcm.wav ~header:(Dos_audio.wav_header ~channels:Dos_audio.Mono) ~rate:clip.rate clip.pcm
 ;;
 
 let step ~who ~steps ~until_ready =
@@ -1684,6 +1702,102 @@ let press_into ~saves_name ~who ~keys ~steps ~until_ready =
   with_control ~who (fun st ->
     let loaded = saves_name_of st in
     if String.equal loaded saves_name then press_on st ~who ~keys ~steps ~until_ready
+    else Error (Other_program { expected = saves_name; loaded }))
+;;
+
+(* ---------- keys by time ---------- *)
+
+(* What a key held for a while does, in the words of masc_msx_press. The rules
+   are proved for any kind of key (proofs/msx_play/MsxPlayLaws.v): every key
+   that goes down goes up again, and a refused call presses nothing. *)
+module Play = Msx_play_laws
+
+type timed = { hold_frames : int; frames : int; sequence : bool }
+
+let frames_per_second = 60
+let max_frames_per_call = 300
+
+let run_frames st ~down ~frames =
+  let clock m = Cpu86.cycles (Dos_machine.cpu_of m) in
+  let cycles = frames * Dos_machine.cpu_hz st.m / frames_per_second in
+  let until = clock st.m + cycles in
+  (* A machine step takes at least one cycle, so the budget never ends a run early. *)
+  advance_blind st ~down ~budget:cycles ~stop:(fun m -> clock m >= until)
+;;
+
+let why_not_timed { hold_frames; frames; sequence = _ } = function
+  | Play.No_keys -> "keys must name at least one key"
+  | Play.Hold_out_of_range ->
+    Printf.sprintf "hold_frames must be 1..%d, got %d" max_frames_per_call hold_frames
+  | Play.Frames_out_of_range ->
+    Printf.sprintf "frames must be 1..%d, got %d" max_frames_per_call frames
+  | Play.Held_longer_than_the_call ->
+    Printf.sprintf "hold_frames (%d) cannot exceed frames (%d)" hold_frames frames
+  | Play.No_such_key (name, _) -> Printf.sprintf "the keyboard has no key for %S" name
+;;
+
+(* One ledger line for the call, as a click has one. *)
+let timed_entry names { hold_frames; frames; sequence } =
+  Printf.sprintf "%s(%s,%d/%d)" (if sequence then "tap" else "hold") names hold_frames frames
+;;
+
+let press_timed_on st ~who ~keys timed =
+  let* resolved = resolve_keys keys in
+  let whole = if timed.sequence then timed.frames * List.length keys else timed.frames in
+  match
+    Play.press max_frames_per_call timed.sequence timed.hold_frames timed.frames
+      (fun _ -> true) resolved
+  with
+  | Play.Refused why -> Error (Invalid_request (why_not_timed timed why))
+  | Play.Do_all _ when whole > max_frames_per_call ->
+    Error
+      (Invalid_request
+         (Printf.sprintf "%d keys of %d frames are %d frames, and a call runs at most %d"
+            (List.length keys) timed.frames whole max_frames_per_call))
+  | Play.Do_all deeds ->
+    let names = String.concat (if timed.sequence then " " else "+") (List.map fst resolved) in
+    let* () =
+      append_entry st { at_step = st.steps; who; key_name = timed_entry names timed }
+      |> Result.map_error (fun message -> Unreadable (message ^ ", so nothing was pressed"))
+    in
+    note_activity ~who ("press " ^ names);
+    let (_ : int list), ran =
+      List.fold_left
+        (fun (down, ran) deed ->
+          match deed with
+          | Play.Press (_, word) -> down @ [ word ], ran
+          | Play.Release (_, word) -> List.filter (fun other -> other <> word) down, ran
+          | Play.Run frames ->
+            let more = run_frames st ~down ~frames in
+            ( down
+            , { ran with
+                steps_run = ran.steps_run + more.steps_run
+              ; instructions_run = ran.instructions_run + more.instructions_run
+              ; elapsed_cycles = ran.elapsed_cycles + more.elapsed_cycles
+              ; input_requests = ran.input_requests + more.input_requests
+              } ))
+        ( []
+        , { steps_run = 0
+          ; instructions_run = 0
+          ; elapsed_cycles = 0
+          ; settled = false
+          ; input_requests = 0
+          ; keys_pressed = List.length keys
+          ; unsaved = []
+          ; autosave = Not_attempted
+          } )
+        deeds
+    in
+    if (not timed.sequence) && timed.hold_frames = timed.frames then ran_and_goes_on st ran
+    else ran_then_kept st ~who ran
+;;
+
+let press_timed ~who ~keys timed = with_control ~who (fun st -> press_timed_on st ~who ~keys timed)
+
+let press_timed_into ~saves_name ~who ~keys timed =
+  with_control ~who (fun st ->
+    let loaded = saves_name_of st in
+    if String.equal loaded saves_name then press_timed_on st ~who ~keys timed
     else Error (Other_program { expected = saves_name; loaded }))
 ;;
 

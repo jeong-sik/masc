@@ -277,6 +277,90 @@ let test_a_sequence_has_a_length () =
             [ ("text", `String (String.make 257 'a')) ])))
 ;;
 
+(* ---------- keys by time ---------- *)
+
+let press_timed ~base_path ?sequence keys ~hold ~frames =
+  dispatch ~base_path "masc_dos_press"
+    ([ ("keys", `List (List.map (fun key -> `String key) keys))
+     ; ("hold_frames", `Int hold)
+     ; ("frames", `Int frames)
+     ]
+     @ match sequence with None -> [] | Some b -> [ ("sequence", `Bool b) ])
+;;
+
+(* What [key_watcher_com] saw of the keyboard so far. *)
+let keys_seen result =
+  String.trim (List.hd (String.split_on_char '\n' (string_field "screen_text" result)))
+;;
+
+let with_key_watcher f =
+  with_workspace (fun base_path ->
+    install_program ~base_path "keys.com" key_watcher_com;
+    boot ~base_path "keys.com";
+    f base_path)
+;;
+
+let test_a_key_stays_down_from_one_call_to_the_next () =
+  with_key_watcher (fun base_path ->
+    let hold frames = press_timed ~base_path [ "space" ] ~hold:frames ~frames in
+    let first = hold 20 in
+    check bool "the program watches the keys" true (bool_field "watches_keys" first);
+    check string "the key went down" "9" (keys_seen first);
+    let second = hold 16 in
+    let seen = keys_seen second in
+    check bool "36 frames are long enough for the keyboard to repeat it" true
+      (String.length seen > 1);
+    check bool "and it never went up between the calls" true (String.for_all (Char.equal '9') seen);
+    check bool "no autosave is written while it is down" true
+      (member "autosave" (Tool_result.data second) = None);
+    let last = press_timed ~base_path [ "space" ] ~hold:1 ~frames:10 in
+    check string "it goes up once, in the call that runs on after it" (seen ^ "╣") (keys_seen last);
+    check bool "which writes the autosave" true
+      (member "autosave" (Tool_result.data last) <> None))
+;;
+
+let test_any_other_call_lets_a_held_key_go () =
+  with_key_watcher (fun base_path ->
+    ignore (press_timed ~base_path [ "space" ] ~hold:10 ~frames:10 : Tool_result.result);
+    let stepped =
+      dispatch ~base_path "masc_dos_step" [ ("steps", `Int 100_000); ("until_ready", `Bool false) ]
+    in
+    check string "up as the step begins" "9╣" (keys_seen stepped))
+;;
+
+let test_keys_go_down_together_or_in_turn () =
+  with_key_watcher (fun base_path ->
+    let chord = press_timed ~base_path [ "x"; "space" ] ~hold:5 ~frames:10 in
+    check string "together" "-9¡╣" (keys_seen chord);
+    check int "both keys went in" 2 (int_field "keys_pressed" chord);
+    let taps = press_timed ~base_path ~sequence:true [ "x"; "space" ] ~hold:5 ~frames:10 in
+    check string "in turn" "-9¡╣-¡9╣" (keys_seen taps);
+    let time result = int_field "elapsed_cycles" result in
+    check bool "ten frames for each key, as against ten for all" true
+      (abs (time taps - (2 * time chord)) * 100 < time taps))
+;;
+
+let test_a_timed_press_that_cannot_be_is_refused () =
+  with_key_watcher (fun base_path ->
+    let refused what result = refused_before_any_effect what result in
+    refused "a hold longer than the call" (press_timed ~base_path [ "x" ] ~hold:31 ~frames:30);
+    refused "a hold of no time" (press_timed ~base_path [ "x" ] ~hold:0 ~frames:30);
+    refused "taps longer than a call runs"
+      (press_timed ~base_path ~sequence:true (List.init 11 (fun _ -> "x")) ~hold:5 ~frames:30);
+    refused "a time without a hold"
+      (dispatch ~base_path "masc_dos_press" [ ("keys", `List [ `String "x" ]); ("frames", `Int 30) ]);
+    check int "and nothing was pressed" 0 (List.length (Dos_lane.ledger ())))
+;;
+
+let test_a_program_that_waits_for_characters_takes_a_timed_press () =
+  with_workspace (fun base_path ->
+    install_program ~base_path "echo.com" echo_com;
+    boot ~base_path "echo.com";
+    let result = press_timed ~base_path [ "a" ] ~hold:5 ~frames:30 in
+    check bool "it does not watch the keys" false (bool_field "watches_keys" result);
+    check string "and was given one character" "a" (keys_seen result))
+;;
+
 let test_type_treats_line_endings_as_enter () =
   with_workspace (fun base_path ->
     install_program ~base_path "echo.com" echo_com;
@@ -707,6 +791,13 @@ let suites =
       ; test_case "a fault keeps the steps that ran" `Quick
             test_a_fault_keeps_the_steps_that_ran
       ; test_case "unknown key" `Quick test_unknown_key_is_refused
+      ; test_case "a held key stays down between calls" `Quick
+          test_a_key_stays_down_from_one_call_to_the_next
+      ; test_case "another call lets a held key go" `Quick test_any_other_call_lets_a_held_key_go
+      ; test_case "keys together or in turn" `Quick test_keys_go_down_together_or_in_turn
+      ; test_case "a timed press that cannot be" `Quick test_a_timed_press_that_cannot_be_is_refused
+      ; test_case "a timed press gives a character" `Quick
+          test_a_program_that_waits_for_characters_takes_a_timed_press
       ; test_case "step cap" `Quick test_step_cap
       ; test_case "peek" `Quick test_peek_reads_the_text_page
       ; test_case "read-only" `Quick test_read_only_classification

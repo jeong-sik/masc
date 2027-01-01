@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { pressResult, TypedKeys } from './machine-keyboard'
+import { pressResult, MachineKeyboard, TypedKeys } from './machine-keyboard'
 
 const typed = (keys: readonly string[]) => {
   const keyboard = new TypedKeys()
@@ -27,6 +27,26 @@ it('goes on in another call after the most keys one call takes', () => {
     sent.push(...turn.move.keys)
   }
   expect(sent).toEqual(keys)
+})
+
+it('sends the keys typed for one program before those held for the next, and the other way round', () => {
+  const keyboard = new MachineKeyboard(false)
+  keyboard.down('keyboard', 'Digit1', '1', 0)
+  keyboard.follow(true, 10)
+  keyboard.down('keyboard', 'ArrowRight', 'right', 20)
+  expect(keyboard.waiting()).toEqual(['1', 'right'])
+  expect(keyboard.next(100)).toEqual({ kind: 'move', move: { keys: ['1'] } })
+  expect(keyboard.next(100)).toMatchObject({ kind: 'move', move: { keys: ['right'] } })
+
+  // No key stays down for a program that waits for characters.
+  keyboard.follow(false, 200)
+  keyboard.down('keyboard', 'KeyY', 'y', 210)
+  const last = keyboard.next(220)
+  expect(last).toMatchObject({ kind: 'move', move: { keys: ['right'] } })
+  if (last.kind !== 'move' || !('hold_frames' in last.move)) throw new Error('right was not held')
+  expect(last.move.frames).toBeGreaterThan(last.move.hold_frames)
+  expect(keyboard.next(220)).toEqual({ kind: 'move', move: { keys: ['y'] } })
+  expect(keyboard.idle).toBe(true)
 })
 
 it('requires a positive acknowledgment and the delivered DOS count, even for one key', () => {

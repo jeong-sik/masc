@@ -9,7 +9,16 @@ where it acts without enter. If you do not know which, send the digit alone \
 once and look. Pass include_frame=true and read that picture before the next \
 answer.
 
-Each key enters the BIOS ring (no hold time). By default, the call returns \
+In a game that keeps moving by itself, say how long instead, as with \
+masc_msx_press: the keys go down together, e.g. ["right", "up"], stay down for \
+hold_frames, and the call runs exactly frames. Both are 1/60 s of the machine's \
+time. To hold a key for longer than one call, pass hold_frames equal to frames and \
+send the same keys again: no time passes between calls, so the game sees one long \
+press. A call whose frames is larger lets them go. sequence=true taps the keys one \
+after another, frames for each, 300 frames in all. watches_keys=true in an answer \
+says this program reads keys going down and up, so their length matters.
+
+Without hold_frames each key enters the BIOS ring in turn. By default, the call returns \
 settled=true once the program has polled an empty keyboard in \
 twenty-four 50000-step readings since its last new screen; between keys one such poll \
 over an unchanged screen admits the next key. Settled does not prove a \
@@ -30,6 +39,27 @@ items = { type = "string" }
 min_items = 1
 max_items = 64
 description = "Keys in order, e.g. [\"down\", \"return\"] or [\"y\"]."
+
+[[params]]
+name = "hold_frames"
+type = "integer"
+description = "Press by time: how long the keys stay down, in 1/60 s. 5 is a tap. steps and until_ready then say nothing."
+minimum = 1
+maximum = 300
+
+[[params]]
+name = "frames"
+type = "integer"
+description = "With hold_frames: how long the call runs, the hold included; for each key with sequence. Default 30 (half a second)."
+minimum = 1
+maximum = 300
+default = 30
+
+[[params]]
+name = "sequence"
+type = "boolean"
+description = "With hold_frames: tap the keys one after another instead of holding them together. Default false."
+default = false
 
 [[params]]
 name = "steps"

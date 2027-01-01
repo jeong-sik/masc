@@ -86,6 +86,7 @@ let observation_fields (o : Dos_lane.observation) =
   ; ("exit_code", `Int o.exit_code)
   ; ("halted", `Bool o.halted)
   ; ("waiting_for_key", `Bool o.waiting_for_key)
+  ; ("watches_keys", `Bool o.watches_keys)
   ; ("ticks", `Int o.ticks)
   ; ("screen_text", `String (trim_text_page o.screen_text))
   ; ("frame_nonblack", `Int o.frame_nonblack)
@@ -1236,6 +1237,32 @@ let handle_step ~tool_name ~start_time ~base_path ~who args =
        ~until_ready:(Tool_defaults.read get_bool args Tool_defaults.Masc_dos_step.until_ready))
 ;;
 
+(* How a press call wants its keys: [hold_frames] makes it one that lasts a
+   while, and [frames] and [sequence] say nothing without it. *)
+type pressing =
+  | Until_ready
+  | Timed of Dos_lane.timed
+
+let pressing args =
+  let given name =
+    match args with
+    | `Assoc fields -> List.mem_assoc name fields
+    | _ -> false
+  in
+  match get_int_opt args "hold_frames" with
+  | Some hold_frames ->
+    Ok
+      (Timed
+         { hold_frames
+         ; frames = Tool_defaults.read get_int args Tool_defaults.Masc_dos_press.frames
+         ; sequence = Tool_defaults.read get_bool args Tool_defaults.Masc_dos_press.sequence
+         })
+  | None ->
+    (match List.find_opt given [ "frames"; "sequence" ] with
+     | Some name -> Error (Dos_lane.Invalid_request (name ^ " needs hold_frames beside it"))
+     | None -> Ok Until_ready)
+;;
+
 let handle_press ~tool_name ~start_time ~base_path ~who args =
   after_announcing @@
   of_lane_run ~base_path ~tool_name ~start_time
@@ -1243,9 +1270,13 @@ let handle_press ~tool_name ~start_time ~base_path ~who args =
       let keys = get_string_list args "keys" in
       let steps = Tool_defaults.read get_int args Tool_defaults.Masc_dos_press.steps in
       let until_ready = Tool_defaults.read get_bool args Tool_defaults.Masc_dos_press.until_ready in
-      match get_string_opt args "expected_program" with
-      | None -> Dos_lane.press ~who ~keys ~steps ~until_ready
-      | Some saves_name -> Dos_lane.press_into ~saves_name ~who ~keys ~steps ~until_ready)
+      Result.bind (pressing args) (fun pressing ->
+        match pressing, get_string_opt args "expected_program" with
+        | Until_ready, None -> Dos_lane.press ~who ~keys ~steps ~until_ready
+        | Until_ready, Some saves_name ->
+          Dos_lane.press_into ~saves_name ~who ~keys ~steps ~until_ready
+        | Timed timed, None -> Dos_lane.press_timed ~who ~keys timed
+        | Timed timed, Some saves_name -> Dos_lane.press_timed_into ~saves_name ~who ~keys timed))
 
 ;;
 

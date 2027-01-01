@@ -33,20 +33,24 @@ type Mark = { readonly count: number; readonly incarnation: string }
 
 type Frame =
   | { readonly kind: 'no_machine'; readonly feed: ActionFeed }
-  | { readonly kind: 'changed'; readonly feed: ActionFeed; readonly mark: Mark; readonly sound: MachineSound }
+  | {
+    readonly kind: 'changed'; readonly feed: ActionFeed; readonly mark: Mark; readonly sound: MachineSound
+    // Whether the program watches keys go down and up; null when the machine does not say.
+    readonly watchesKeys: boolean | null
+  }
 
 // A frame event names the screen's PNG blob and size; it carries no pixels.
 function decodeFrame(value: unknown, source: MachineStreamSource): Frame {
   if (isRecord(value) && value.source_kind === source.captureKind) {
     // The feed outlives an eject, so the watcher still sees who ejected.
     if (value.state === 'no_machine') return { kind: value.state, feed: decodeActionFeed(value.activity) }
-    const { state, change_count: count, incarnation, screen } = value
+    const { state, change_count: count, incarnation, screen, watches_keys: watches } = value
     if (state === 'changed' && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
       && typeof incarnation === 'string' && incarnation.length > 0 && isRecord(screen)
       && screen.format === 'png' && isRecord(screen.png)) {
       return {
         kind: state, feed: decodeActionFeed(value.activity), mark: { count, incarnation },
-        sound: decodeMachineSound(value.sound),
+        sound: decodeMachineSound(value.sound), watchesKeys: typeof watches === 'boolean' ? watches : null,
       }
     }
   }
@@ -312,6 +316,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     let outcome = ''
     // Keys of this run that failed, said again beside what came after them.
     let failed = ''
+    const afterFailed = (line: string) => failed === '' ? line : failed + ' · ' + line
     for (let input = takeInput(); input !== undefined; input = takeInput()) {
       if (!mounted.current || !isEpochCurrent(epoch)) {
         for (const left of [input, ...waiting.current]) left.settle()
@@ -321,7 +326,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       }
       if (!input.ready()) {
         waiting.current.unshift(input)
-        const line = (outcome === '' ? '' : outcome + ' · ') + '화면이 끊겨 입력을 멈췄습니다.'
+        const line = afterFailed((outcome === '' ? '' : outcome + ' · ') + '화면이 끊겨 입력을 멈췄습니다.')
         failed = isPass(input) ? dropWaiting(line) : dropKeys(line)
         continue
       }
@@ -378,7 +383,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           else line += ' · 보내지 않음: ' + rest.sent
         }
       }
-      outcome = failed === '' ? line : failed + ' · ' + line
+      outcome = afterFailed(line)
       failed = ''
       reportInput(outcome)
     }
@@ -406,16 +411,23 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       drainSoon()
     })
   }
+  // Whether the machine takes [key] now. One it does not take while the
+  // controller is being let go is named, or it would vanish without a word.
+  const takes = (key: string) => {
+    if (!live()) return false
+    if (passing.current) reportInput('컨트롤러를 놓는 중이라 보내지 않음: ' + key)
+    return !passing.current
+  }
   // A button pressed without a pointer: its length says nothing.
   const tap = (key: string) => {
-    if (!live() || passing.current) return
+    if (!takes(key)) return
     const now = performance.now()
     keyboard.down('button', key, key, now)
     keyboard.up('button', key, now)
     drainSoon()
   }
   const keyDown = (hand: Hand, id: string, key: string) => {
-    if (!live() || passing.current) return
+    if (!takes(key)) return
     keyboard.down(hand, id, key, performance.now())
     drainSoon()
   }
@@ -699,6 +711,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           } else {
             if (incarnation !== null && incarnation !== frame.mark.incarnation) clearFrame()
             incarnation = frame.mark.incarnation
+            if (frame.watchesKeys !== null) keyboard.follow(frame.watchesKeys, performance.now())
             const turn = ++publication
             const newest = () => current() && turn === publication
             void readPicture(source, signal).then((bitmap) => {

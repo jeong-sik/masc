@@ -83,15 +83,16 @@ test('a part that is off because of what is around it says so in its name, and o
 test('what a part is called does not hang on how many of it are off', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts)
   t.after(() => eyes.close())
-  // The button is off twice by what it is given and once by the fieldset. Two of the three chips have a radio that is off, and since nobody sees that, all of them look the same.
+  // All three buttons are off for both reasons where they look the same. The second looks otherwise in a wide fieldset, which has no other name than that, and the third looks otherwise in a wide place for both reasons again. Two of the three chips have a radio that is off, and since nobody sees that, all of them look the same.
   const parts = [
-    { name: 'gift-button', html: '<button disabled="{disabled}">포장</button>' },
+    ...['gift-button', 'order-button', 'run-button'].map(name => ({ name, html: '<button disabled="{disabled}">포장</button>' })),
     { name: 'pick-chip', html: '<label style="display: inline-block; position: relative; padding: 8px 12px; border: 1px solid #333"><input type="radio" style="position: absolute; inset: 0; opacity: 0">10시</label>' },
   ]
-  const html = `<style>body { font: 16px/1.5 Pretendard, sans-serif } * { margin: 0 }</style><fieldset disabled><gift-button></gift-button><pick-chip></pick-chip><pick-chip></pick-chip></fieldset>
-    <gift-button disabled></gift-button><gift-button disabled></gift-button><pick-chip></pick-chip>`
+  const html = `<style>body { font: 16px/1.5 Pretendard, sans-serif } * { margin: 0 } button { border: 0; padding: 4px } .wide button { padding: 12px }</style><fieldset disabled><gift-button></gift-button><order-button></order-button><run-button></run-button><pick-chip></pick-chip><pick-chip></pick-chip></fieldset>
+    <gift-button disabled></gift-button><gift-button disabled></gift-button><order-button disabled></order-button><order-button disabled></order-button><run-button disabled></run-button><pick-chip></pick-chip>
+    <fieldset class="wide" disabled><order-button></order-button><run-button></run-button></fieldset><p class="wide"><run-button disabled></run-button><run-button disabled></run-button></p>`
   const { screen } = await readFrom(hand, html, parts)
-  assert.deepEqual(screen.components.map(({ name }) => name), ['GiftButtonOff', 'PickChip'])
+  assert.deepEqual(screen.components.map(({ name, body }) => [name, body.pad.top]), [['GiftButtonOff', 4], ['OrderButtonDisabled', 4], ['OrderButtonOff', 12], ['PickChip', 9], ['RunButtonDisabled', 12], ['RunButtonOff', 4]])
 })
 
 type Read = (file: string) => Promise<string>

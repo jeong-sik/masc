@@ -31,11 +31,13 @@ const LINE: Place = { among: 'line', x: 'start', y: 'baseline' }
 
 const isBlank = (kid: Kid): boolean => isWords(kid) && !kid.text.trim()
 const flipped = (along: Along): Along => (along === 'start' ? 'end' : along === 'end' ? 'start' : along)
-/** The room that a block keeps below itself. That of the last one in it goes through its end, where nothing stands between them. */
-function roomBelow({ style, asked, kids }: LayoutBox): number {
+/** What a block and the last one in it keep below themselves, as far as that goes through its end because nothing stands between them. */
+function marginsBelow({ style, asked, kids }: LayoutBox): readonly number[] {
   const last = asked['height'] === undefined && !px(style['padding-bottom']) && !px(style['border-bottom-width']) && displayOf({ style } as LayoutBox) === 'block' ? lifted(kids).findLast(kid => !isBlank(kid) && (isWords(kid) || !isFree(kid))) : undefined
-  return Math.max(px(style['margin-bottom']), last && !isWords(last) && !isInline(last) ? roomBelow(last) : 0)
+  return [px(style['margin-bottom']), ...(last && !isWords(last) && !isInline(last) ? marginsBelow(last) : [])]
 }
+/** The largest of them is the room of all, and what is below zero takes off from that. */
+const roomBelow = (box: LayoutBox): number => { const all = marginsBelow(box); return Math.max(0, ...all) + Math.min(0, ...all) }
 /** One that has no box of its own gives its place to what it holds. */
 const lifted = (kids: readonly Kid[]): readonly Kid[] => kids.flatMap(kid => (isWords(kid) || displayOf(kid) !== 'contents' ? [kid] : lifted(kid.kids)))
 /** It holds what is taken out of the row or the column inside it. What hangs beside a thing of a list hangs at that thing. */
@@ -156,8 +158,8 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
       return [{ ...PLAINLY, at: { x: inside.x, y: tenth(y), w: inside.w, h: tenth(h) }, width: FILLS, height: HUGS, ...inner, apart: { ...NOWHERE, top: tenth(gap) } }]
     })
     // The room below the last one is its own where nothing else asked for it.
-    const last = groups.at(-1), left = inside.y + inside.h - below, own = last && !Array.isArray(last) ? roomBelow(last) : 0, end = nodes.at(-1)
-    if (end && own > 0 && left > 0.5 && box.asked['height'] === undefined) nodes[nodes.length - 1] = { ...end, apart: { ...end.apart, bottom: tenth(Math.min(left, own)) } }
+    const last = groups.at(-1), left = inside.y + inside.h - below, own = last && !Array.isArray(last) ? roomBelow(last) : 0, room = own > 0 ? Math.min(left, own) : Math.max(left, own), end = nodes.at(-1)
+    if (end && room * own > 0 && Math.abs(left) > 0.5 && box.asked['height'] === undefined) nodes[nodes.length - 1] = { ...end, apart: { ...end.apart, bottom: tenth(room) } }
     if (stands === 'start') return { ...EMPTY, kids: nodes }
     // What is above the first one is its own room, and a part of what is left.
     const [first, ...others] = nodes, [group] = groups, top = group && !Array.isArray(group) ? px(group.style['margin-top']) : 0

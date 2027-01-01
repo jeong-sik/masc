@@ -230,6 +230,64 @@ struct Dashes: View {
   }
 }
 
+/// The edges of a box with round corners that are not all alike. Where two colours meet, a line from the outer corner through the inner one divides them, as in a browser.
+struct Edges: View {
+  private let lines: [(Color, CGFloat)?], corners: RectangleCornerRadii
+  init(top: (Color, CGFloat)? = nil, trailing: (Color, CGFloat)? = nil, bottom: (Color, CGFloat)? = nil, leading: (Color, CGFloat)? = nil, corners: RectangleCornerRadii) {
+    (self.lines, self.corners) = ([top, trailing, bottom, leading], corners)
+  }
+  var body: some View {
+    Canvas { context, size in
+      let widths = lines.map { $0?.1 ?? 0 }, (top, trailing, bottom, leading) = (widths[0], widths[1], widths[2], widths[3])
+      let ways = [CGSize(width: leading, height: top), CGSize(width: trailing, height: top), CGSize(width: trailing, height: bottom), CGSize(width: leading, height: bottom)]
+      // Corners that have no room beside each other get smaller together.
+      let radii = [corners.topLeading, corners.topTrailing, corners.bottomTrailing, corners.bottomLeading]
+      let fits = min(1, size.width / max(radii[0] + radii[1], radii[2] + radii[3], 1), size.height / max(radii[1] + radii[2], radii[3] + radii[0], 1))
+      let outer = radii.map { CGSize(width: $0 * fits, height: $0 * fits) }
+      let inner = zip(outer, ways).map { CGSize(width: max(0, $0.width - $1.width), height: max(0, $0.height - $1.height)) }
+      var ring = box(CGRect(origin: .zero, size: size), outer)
+      ring.addPath(box(CGRect(x: leading, y: top, width: max(0, size.width - leading - trailing), height: max(0, size.height - top - bottom)), inner))
+      func point(_ corner: Int, _ along: CGFloat) -> CGPoint {
+        let isRight = corner == 1 || corner == 2, isLow = corner > 1, x = ways[corner].width * along, y = ways[corner].height * along
+        return CGPoint(x: isRight ? size.width - x : x, y: isLow ? size.height - y : y)
+      }
+      for colour in Set(lines.compactMap { $0?.0 }) {
+        var part = context, its = Path()
+        for side in 0..<4 where lines[side]?.0 == colour && widths[side] > 0 {
+          let next = (side + 1) % 4, isLevel = side % 2 == 0
+          let most = (isLevel ? size.width : size.height) / max(widths[(side + 3) % 4] + widths[next], 0.01)
+          // It goes as far in as the curve of its corner does.
+          func far(_ corner: Int) -> CGFloat { min(most, max(1, (isLevel ? outer[corner].height : outer[corner].width) / widths[side])) }
+          its.addLines([point(side, -1), point(side, far(side)), point(next, far(next)), point(next, -1)])
+          its.closeSubpath()
+        }
+        part.clip(to: its)
+        part.fill(ring, with: .color(colour), style: FillStyle(eoFill: true))
+      }
+    }
+    .allowsHitTesting(false)
+  }
+  /// A box whose corners can be wider than they are high, from the top leading one on.
+  private func box(_ box: CGRect, _ corners: [CGSize]) -> Path {
+    let turns: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [(box.minX, box.minY, 1, 1), (box.maxX, box.minY, -1, 1), (box.maxX, box.maxY, -1, -1), (box.minX, box.maxY, 1, -1)]
+    // What is left between the corner and the handle of a curve that is a quarter of an ellipse.
+    let left: CGFloat = 0.4477
+    var path = Path()
+    for (i, (x, y, right, down)) in turns.enumerated() {
+      let across = corners[i].width * right, high = corners[i].height * down
+      let beside = CGPoint(x: x + across, y: y), below = CGPoint(x: x, y: y + high), isDown = i % 2 == 1
+      let nearBeside = CGPoint(x: x + across * left, y: y), nearBelow = CGPoint(x: x, y: y + high * left)
+      if i == 0 { path.move(to: below) } else { path.addLine(to: isDown ? beside : below) }
+      path.addCurve(to: isDown ? below : beside, control1: isDown ? nearBeside : nearBelow, control2: isDown ? nearBelow : nearBeside)
+    }
+    path.closeSubpath()
+    return path
+  }
+}
+extension RectangleCornerRadii {
+  static func all(_ radius: CGFloat) -> Self { Self(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius) }
+}
+
 /// A gradient by its angle, as CSS has it: 0 goes up and 90 to the right. With \`every\` it comes again after so many points.
 struct Slope: View {
   var angle: Double, every: CGFloat?, stops: [(Color, CGFloat)]

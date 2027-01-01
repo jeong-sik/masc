@@ -42,7 +42,12 @@ const SIDES = { top: 'Side.Top', right: 'Side.Right', bottom: 'Side.Bottom', lef
 function edgesOf(edges: Edges, ink: Ink, shape: string, isCovered: boolean): Links {
   const sides = Object.entries(edges) as readonly (readonly [keyof typeof SIDES, Edge])[], first = sides[0]?.[1]
   if (first && sides.length === 4 && sides.every(([, one]) => isSame(one, first))) return [`.${call(first.dashed || isCovered ? 'line' : 'border', [dp(first.width), ink(first.colour), shape !== PLAIN && shape, first.dashed && 'dashed = true'])}`]
-  return sides.map(([side, one]) => `.${call('edge', [SIDES[side], dp(one.width), ink(one.colour), one.dashed && 'dashed = true'])}`)
+  // A straight line would stand out of a round corner.
+  const bent = shape === PLAIN ? [] : sides.filter(([, one]) => !one.dashed)
+  return [
+    ...(bent.length ? [`.${call('edges', [shape, ...bent.map(([side, one]) => `${side} = ${dp(one.width)} to ${ink(one.colour)}`)])}`] : []),
+    ...sides.flatMap(([side, one]) => (shape === PLAIN || one.dashed ? [`.${call('edge', [SIDES[side], dp(one.width), ink(one.colour), one.dashed && 'dashed = true'])}`] : [])),
+  ]
 }
 
 /** `taps` is one that somebody presses, and what shows that ends at its round edge. On one that is `covered` something can stand over its border, which Compose would draw above that. */

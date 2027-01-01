@@ -78,6 +78,13 @@ function stripesOf({ angle, every, stops }: Stripes, { w, h }: Room): string {
 }
 
 // -- Tiles --
+/** Stripes within a tile, each written as often as it comes there. What goes on beyond the end of the tile ends with it. */
+function unrolled({ every, ...once }: Slope, { w, h }: Room): Slope {
+  const turn = (once.angle * Math.PI) / 180, long = Math.abs(w * Math.sin(turn)) + Math.abs(h * Math.cos(turn))
+  if (every === undefined || !long) return once
+  const stops = Array.from({ length: Math.ceil(long / every) }, (_, n) => once.stops.map(({ at, colour }): Stop => ({ at: ((n + at) * every) / long, colour }))).flat(), out = stops.findIndex(({ at }) => at > 1), last = stops[out - 1], next = stops[out]
+  return { ...once, stops: last && next ? [...stops.slice(0, out), { at: 1, colour: between(last.colour, next.colour, (1 - last.at) / (next.at - last.at)) }] : stops }
+}
 /** From one end of the piece to the other. One that lies straight goes with its size on other phones. */
 function rampOf(paint: Tiles['of'], { w, h }: Room, id: string): string {
   const stops = paint.stops.map(stopOf).join('')
@@ -101,7 +108,7 @@ const areaOf = (side: Side) => (side.again ? { at: undefined, long: '100%' } : {
 /** `at` is how large the box came out. */
 export function drawnAgain(paint: Again, at: Room = { w: 0, h: 0 }): Drawn {
   if (paint.is === 'linear') return { svg: stripesOf(paint, at), left: 0, top: 0 }
-  const { of } = paint, wide = sideOf(paint.size?.width, at.w, paint.x, paint.across), high = sideOf(paint.size?.height, at.h, paint.y, paint.down)
+  const wide = sideOf(paint.size?.width, at.w, paint.x, paint.across), high = sideOf(paint.size?.height, at.h, paint.y, paint.down), of = paint.of.is === 'linear' ? unrolled(paint.of, { w: wide.px, h: high.px }) : paint.of
   const whole = of.is === 'linear' ? ((of.angle % 360) + 360) % 360 : undefined, isAcross = whole === 90 || whole === 270, ramp = (id: string) => rampOf(of, { w: wide.px, h: high.px }, id)
   if (whole === undefined || STRAIGHT[whole] === undefined) {
     // The first one begins at the edge of the view, which stands out of the room by what is left of it.

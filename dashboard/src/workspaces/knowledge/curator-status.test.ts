@@ -201,6 +201,58 @@ it('keeps assignment outcomes separate from claim counts, totals and the reader 
   expect(values(view.container)).toEqual([])
 })
 
+it('keeps wait outcomes, calls and overlapping withdrawal checks separate across owner reads', async () => {
+  const { owner } = ended({ kind: 'drained' })
+  const search = { dispatched: 5, granted: 2, stopped: 1, wait_ms: 4035.2 }
+  const classify = { dispatched: 6, granted: 0, stopped: 1, wait_ms: 0.6 }
+  const work = {
+    since: history.since, search, classify, search_reuses: 1,
+    withdrawals: { input_committed: 2, lane_changed: 1 },
+    input_checks: { neighbor: 2, continuity: 1 },
+    continuity_checks: { read_unverified: 1, notice_without_proof: 1 },
+  }
+  const report = (work_history: unknown) => ({ owner: { ...owner, assignment_history: history, work_history } })
+  const numbers = (node: Element) => Array.from(node.querySelectorAll('data'), d => Number(d.value))
+  const refresh = async (next: unknown) => {
+    answer = next
+    act(() => { rereadMountedViews() })
+    expect(view.container.querySelector('table, data, time')).toBeNull()
+    await waitFor(() => expect(view.container.querySelector('[aria-busy="false"]')).not.toBeNull())
+  }
+  answer = report(work)
+  const view = render(html`<${CuratorStatus} />`)
+  const table = await view.findByRole('table')
+  expect(Array.from(table.querySelectorAll('tbody tr'), numbers))
+    .toEqual([[5, 4035.2, 2, 1], [6, 0.6, 0, 1]])
+  const button = view.getByRole('button', { expanded: false })
+  expect(numbers(button)).toEqual([3])
+  fireEvent.click(button)
+  expect(numbers(view.getByRole('list', { name: '철회 사유' }))).toEqual([2, 1])
+  expect(numbers(view.getByRole('list', { name: '입력 확인 실패' }))).toEqual([2, 1])
+  expect(numbers(view.getByRole('list', { name: '저장 이력 확인 실패' }))).toEqual([1, 1])
+  await refresh(report({ ...work, search: { ...search, dispatched: 8 }, search_reuses: 2 }))
+  expect(numbers(view.getByRole('table'))[0]).toBe(8)
+  expect(numbers(view.getByRole('group', { name: '검색어 재사용과 철회' }))).toEqual([2, 3])
+  expect(view.getByRole('button', { expanded: true })).toBeTruthy()
+  for (const fields of [
+    { since: latest.committed_at }, { search_reuses: 3 },
+    { input_checks: { neighbor: 1 } }, { continuity_checks: { read_unverified: 2 } },
+    { withdrawals: { 'private-keeper': 1 } }, { search: { ...search, granted: 0, stopped: 0 } },
+    { classify: { ...classify, wait_ms: -1 } }, { classify: { ...classify, id: 'private-keeper' } },
+  ]) {
+    await refresh(report({ ...work, ...fields }))
+    expect(view.queryByRole('table')).toBeNull()
+    expect(view.queryByRole('list')).toBeNull()
+    expect(view.container.textContent).not.toContain('private-keeper')
+    expect(numbers(view.getByText('누적 분류').nextElementSibling!)[0]).toBe(history.confirmed)
+  }
+  await refresh(report(work))
+  expect(view.getByRole('list', { name: '철회 사유' })).toBeTruthy()
+  await refresh({ owner: { phase: 'reading', work_history: work } })
+  expect(view.container.querySelector('dl, data, table, ul, time')).toBeNull()
+  expect(view.getByRole('status')).toBeTruthy()
+})
+
 it('drops an inconsistent owner history independently of the observed pass', async () => {
   const { owner } = ended({ kind: 'drained' })
   answer = { owner }

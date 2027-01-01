@@ -6,6 +6,7 @@ import { apiReadOnce } from '../../core/transport'
 import { formatDuration } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { Schema } from '../../lib/wire-schema'
+import { continuityWords, count, inputCheckWords, withdrawalWords, workHistory } from './curator-work'
 import { useSnapshot } from './use-snapshot'
 
 const PATH = '/api/v1/dashboard/workspace-memory-curator'
@@ -127,32 +128,6 @@ const ActivitySchema = Schema.Union(
   }),
 )
 
-// A newer server may add reasons. Keep the counts and stage usable
-// without displaying unrecognised wire values as diagnoses.
-const withdrawalWords = new Map<string, string>([
-  ['read_scope_changed', '기억을 읽을 수 있는 범위가 달라져 요청을 거두었습니다.'],
-  ['pass_retired', '정리 작업이 중단되거나 새로 시작되어 이전 요청을 거두었습니다.'],
-  ['lane_changed', '정리에 사용할 모델 구성이 바뀌어 요청을 거두었습니다.'],
-  ['input_committed', '참고한 기억 저장소에서 쓰기 알림을 받아 요청을 거두었습니다.'],
-])
-
-const inputCheckWords = new Map<string, string>([
-  ['subject', '분류하려던 기억이 변경 대상에 포함됐습니다.'],
-  ['neighbor', '비교하려고 찾은 원문이 변경 대상에 포함됐습니다.'],
-  ['conflict', '인용한 충돌에 같은 기록들이 남았는지 확인할 수 없었습니다.'],
-  ['previous_claims', '이전 주장과의 연결이 유지됐는지 확인할 수 없었습니다.'],
-  ['continuity', '일반 기억의 저장 이력이 이어지는지 확인할 수 없었습니다.'],
-  ['source_bound', '파일에 연결된 기억의 저장소가 갱신됐습니다.'],
-])
-
-const continuityWords = new Map<string, string>([
-  ['read_unverified', '읽은 기억의 기준 버전을 확인할 수 없었습니다.'],
-  ['notice_without_proof', '쓰기 알림에 저장 전후를 대조할 정보가 없었습니다.'],
-  ['disconnected_notices', '수집 중 받은 쓰기 알림의 앞뒤 버전이 이어지지 않았습니다.'],
-  ['read_outside_chain', '수집 중 받은 쓰기 알림에서 읽은 버전을 찾지 못했습니다.'],
-  ['predecessor_mismatch', '수집 후 받은 쓰기 알림의 이전 버전이 마지막으로 확인한 버전과 달랐습니다.'],
-])
-
 const searchProblemWords = new Map<string, string>([
   ['template', '검색어 요청에 쓸 지침을 준비하지 못했습니다.'],
   ['walk_unavailable', '검색어를 요청할 실행 환경을 준비하지 못했습니다.'],
@@ -211,6 +186,7 @@ const AnswerSchema = Schema.Struct({
     current_inventory: Schema.optional(Schema.NullOr(InventorySchema)),
     current_progress: Schema.optional(Schema.Unknown),
     assignment_history: Schema.optional(Schema.Unknown),
+    work_history: Schema.optional(Schema.Unknown),
     last_pass: Schema.NullOr(Schema.Struct({
       started_at: Schema.optional(Schema.String),
       ended_at: Schema.String,
@@ -231,8 +207,6 @@ type Owner = Exclude<NonNullable<Answer['owner']>, Summary>
 type LastPass = NonNullable<Owner['last_pass']>
 
 const decode = Schema.decodeUnknownSync(AnswerSchema)
-
-const count = (n: number) => html`<data value=${n}>${n.toLocaleString('ko-KR')}</data>`
 
 // A pass may be withdrawn after earlier assignments were recorded.
 // Its last request size and the next read's subjects cannot prove progress.
@@ -331,7 +305,7 @@ function outcomeRows(
         </li>`)}
       </ul>
       <span>묶음을 기록할 때의 근거입니다. 같은 주장에 속한 기억도 각각 셉니다.</span>
-      ${supportChange && html`<div>각 주장에 새로 합류한 Keeper마다 새 지지 1건을 셉니다. 이미 지지한 Keeper가 근거를 보태면 합류 건수만 늘어납니다.</div>`}
+      ${supportChange && html`<div>남아 있는 근거에 같은 Keeper가 보태면 합류만 늘어납니다. 마지막 근거가 사라진 뒤 다시 합류하면 새 지지도 늘어납니다.</div>`}
     </div>`}
   </dd></div>`
 }
@@ -440,7 +414,7 @@ function inventoryRow(pass: 'current' | 'previous', inventory: Owner['current_in
     <dd>
       <span role="status" className="kn-curator-limits">
         <span className="kn-curator-gaps">
-          <strong>미확인 자료</strong>
+          <strong className="kn-curator-warning">미확인 자료</strong>
           ${ordinary > 0 && html`<span>일반 기억 · Keeper ${count(ordinary)}명</span>`}
           ${source_bound > 0 && html`<span>파일에 연결된 기억 · Keeper ${count(source_bound)}명</span>`}
           ${departures > 0 && html`<span>보관·병합 등 변경 이력 · Keeper ${count(departures)}명</span>`}
@@ -555,6 +529,8 @@ export function CuratorStatus() {
   // their counts always come from the currently authorized response.
   const [expanded, setExpanded] = useState(false)
   const outcomesId = useId()
+  const [workExpanded, setWorkExpanded] = useState(false)
+  const workId = useId()
   const [reading, refresh] = useSnapshot(readStatus)
   useFollowedReads(CURATOR_READS, refresh)
   const busy = reading.kind === 'loading'
@@ -616,8 +592,10 @@ export function CuratorStatus() {
       <dl aria-label="공유 기억 분류 기록">
         ${currentProgress && html`<div><dt>이번 정리</dt><dd>${currentProgress}</dd></div>`}
         ${history.ok && assignmentHistory(history.value)}
+        ${history.ok && workHistory(owner.work_history, history.value.since, workId, workExpanded,
+          () => setWorkExpanded(value => !value))}
         ${history.ok && outcomeRows(history.value, outcomesId, expanded, () => setExpanded(value => !value))}
-        <div><dt>직전 정리</dt><dd>${last && end
+        <div><dt className=${end && !end.well ? 'kn-curator-warning' : undefined}>직전 정리</dt><dd>${last && end
           ? html`${previousProgress}
               <${TimeAgo} timestamp=${last.ended_at} /> 종료${elapsed(last)} · ${end.words}
               ${limits(last.coverage, '직전 정리에서 원문만 검색한 이유')}`

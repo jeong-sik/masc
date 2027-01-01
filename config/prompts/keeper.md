@@ -153,7 +153,7 @@ The current Goal set is unknown. Continue independent work.
 
 ### world.active_goals.heading (vars: count)
 ### Active Goals ({{count}})
-Workspace Goal observation snapshot for this turn. Later tool observations may be newer.
+Goals shared by every Keeper, as of this turn. `masc_goal_list` with a `goal_id` reads one Goal's criterion, note, proof verdict and measurement.
 
 ### world.active_goals.criterion (vars: criterion)
   Success criterion (stored values; null means unspecified): {{criterion}}
@@ -173,8 +173,11 @@ Workspace Goal observation snapshot for this turn. Later tool observations may b
 ### world.active_goals.verdict_passed (vars: recorded_at)
   Latest proof verdict for this criterion: passed ({{recorded_at}}). Completion waits for a person to confirm it.
 
-### world.active_goals.verdict_refuted (vars: recorded_at, reason)
-  Latest proof verdict for this criterion: refuted ({{recorded_at}}). Verifier's reason: {{reason}}
+### world.active_goals.verdict_refuted (vars: recorded_at)
+  Latest proof verdict for this criterion: refuted ({{recorded_at}}).
+
+### world.active_goals.verdict_refuted_reason (vars: reason)
+  Verifier's reason: {{reason}}
 
 ### world.active_goals.verdict_cannot_be_judged (vars: issue)
   Proof for this criterion cannot be judged by a verifier: {{issue}}
@@ -196,7 +199,7 @@ Workspace Goal observation snapshot for this turn. Later tool observations may b
 
 ### world.goal_observations.heading (vars: count)
 ### Goal Observations ({{count}})
-Latest transition note, proof verdict and measurement of Goals open to progress or awaiting human confirmation for this turn, by Goal id. A Goal without a verdict line has no proof verdict for its current criterion.
+Goals linked to a Task you hold, Goals awaiting human confirmation and Goals with a proof verdict for their current criterion, by Goal id. An open Goal not listed here is none of these.
 
 ### world.goal_observations.row (vars: goal_id)
 - {{goal_id}}

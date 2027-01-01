@@ -14,16 +14,17 @@
 
 type layer_id =
   | Active_goals
-      (** Goal ids, titles and criteria. Changes when a Goal is created,
-          edited or closed. *)
+      (** Goal ids and titles. Changes when a Goal is created, renamed,
+          reprioritized or closed. *)
   | Direct_input_source
       (** The original admitted operation id and typed input source.
           Promoted from its producer-issued partition to a separate immutable
           System observation after [Active_goals]; never an authority grant. *)
   | Goal_observations
-      (** Each Active Goal's latest review and measurement and this keeper's
-          held-Task link marker. These change without a Goal event, so they
-          stay out of the System prompt that precedes the history. *)
+      (** The criterion, latest review and measurement of the Goals this
+          keeper's held Tasks are linked to, and the proof state of the others.
+          These change without a Goal event, so they stay out of the System
+          prompt that precedes the history. *)
   | Goals_awaiting_proof
       (** The ids of the Goals in [Verifying] with the proof-pending mark.
           Agent Core carries this turn's state in System; official clients

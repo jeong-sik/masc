@@ -3,7 +3,7 @@ rfc: "keeper-world-state-shows-open-work"
 title: "Keeper 의 World State 에 열린 PR 과 할 일을 보여 준다"
 status: Draft
 created: 2026-09-27
-updated: 2026-11-12
+updated: 2027-01-01
 author: dancer + claude
 supersedes: []
 superseded_by: null
@@ -637,14 +637,19 @@ Keeper 쪽 task_id 없는 claim 을 없앨지는 D2 로 둔다. 이 RFC 의 스�
 
 ### 6.4 Goal 은 모두에게
 
-[제안] Active Goals 절은 진행 중인 Goal 을 모든 Keeper 에게 보여 준다. "Task 가 없으면 Goal 도 없음"을 지운다.
+[제안] Active Goals 절은 진행 중인 Goal 의 id 와 제목을 모든 Keeper 에게 보여 준다. "Task 가 없으면 Goal 도 없음"을 지운다.
+Goal 이 무엇을 바라고 어디까지 왔는지는 그 Goal 에 이어진 Task 를 쥔 Keeper 에게 간다. 다른 Keeper 는 `masc_goal_list` 에 `goal_id` 를 넣어 읽는다.
+
+[사실] 2026-12-31~2027-01-01 하루 5,450턴에서 Goal 9개의 성공 조건과 관측이 Keeper 57명 모두에게 갔다. 턴 평균 5.8KB 이고, 관측 글의 91% 는 이어진 Task 를 쥐지 않은 Keeper 에게 간 것이다.
+Goal 을 통째로 거르지는 않는다. [사실] 8일 동안 Goal 을 도구로 다룬 (Keeper, Goal) 짝 36개 중 이어진 Task 를 쥔 짝은 4개다. 나머지는 제목을 보고 스스로 고른 것이다.
 
 Active Goals 는 `ordered` 의 맨 앞 절이다(`lib/keeper/keeper_context_layers.ml:33-35`). 이 절이 자주 바뀌면 뒤따르는 모든 절의 prefix cache 가 깨진다.
-그래서 두 곳으로 나눈다.
+그래서 나눠 싣는다.
 
 | 어디 | 무엇 | 언제 바뀌나 |
 |---|---|---|
-| Active Goals (맨 앞) | 제목, 성공 조건, `Verifying` 표시(지금과 같다), 이 Keeper 가 쥔 Task 가 이 Goal 에 이어져 있으면 `yours` | Goal 이 바뀔 때, 이 Keeper 가 Task 를 잡거나 놓을 때. 잡고 놓을 때는 Current Task 절(둘째 절)도 어차피 바뀐다 |
+| Active Goals (맨 앞) | id 와 제목. 모든 Keeper 에게 같다 | Goal 이 들고 날 때, 제목이나 우선순위를 고칠 때 |
+| Goal Observations (턴 끝 문맥) | 이 Keeper 가 쥔 Task 에 이어진 Goal: `yours`, 성공 조건, 마지막 메모, 측정, 심사 결과와 이유. 그 밖의 Goal: 사람의 확인을 기다리는 중이거나 심사 결과가 있다는 한 줄 | 이 Keeper 가 Task 를 잡거나 놓을 때, 자기 Goal 의 측정·메모가 바뀔 때, 어느 Goal 이든 심사 결과가 나올 때 |
 | Namespace State (다섯째 절) | Goal 마다 이어진 Task 수(todo, 진행 중)와 진행 중 Task 를 쥔 Keeper 이름 | 이어진 Task 가 움직일 때. Namespace State 는 지금도 턴마다 바뀐다(실행 중 fiber 수) |
 
 진행 중 Task 를 쥔 Keeper 이름이 "누가 이미 하고 있나"에 대한 Goal 쪽 답이다.
@@ -653,8 +658,7 @@ Active Goals 는 `ordered` 의 맨 앞 절이다(`lib/keeper/keeper_context_laye
 
 - Task 행은 지금처럼 10행(`claimable_task_render_budget_rows`)이다. 7+3 으로 나누던 것은 한 목록으로 합친다.
   행 약 200바이트 × 10 ≈ 2KB. 나머지 수는 지금 조각(`world.namespace_state.claimable_more`)이 그대로 말한다.
-- Goal 행도 10행까지다. 넘치면 머리에 "N개 중 10개 보임"을 쓰고 `masc_goal_list` 를 안내 조각에 적는다.
-  [사실] 라이브 진행 중 Goal 9개, 제목 70~131바이트. 행 약 250바이트 × 9 ≈ 2.2KB.
+- Active Goals 행은 한 줄이다. [사실] 라이브 진행 중 Goal 9개의 id 와 제목은 합쳐 약 1.1KB 다.
 
 ## 7. 지우는 것 (hard cut)
 

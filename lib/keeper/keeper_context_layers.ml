@@ -3,7 +3,7 @@
 (* Declared in render order. Prefix-cache ordering: emit larger, more stable
    sections first so providers can reuse a longer shared prefix across cycles;
    highly volatile reactive signals stay later in the same user message. [Goal_observations] follows
-   [Active_goals] so each Goal's latest review and measurement read next to
+   [Active_goals] so what is said about a Goal reads next to
    the Goals they name, and [Goals_awaiting_proof] names the ones under proof
    right after. [Current_task] sits directly
    after them: the claimed task is standing context that changes on

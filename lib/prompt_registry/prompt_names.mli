@@ -326,11 +326,12 @@ val keeper_world_active_goals_measurement_reported : string
 val keeper_world_active_goals_measurement_unavailable : string
 val keeper_world_active_goals_verdict_passed : string
 val keeper_world_active_goals_verdict_refuted : string
+val keeper_world_active_goals_verdict_refuted_reason : string
 val keeper_world_active_goals_verdict_cannot_be_judged : string
 val keeper_world_active_goals_verdict_unavailable : string
-(** One proof verdict line of a Goal Observations row: passed, refuted with
-    the verifier's reason, a proof row no verifier can judge, or a ledger that
-    could not be read. *)
+(** One proof verdict line of a Goal Observations row: passed, refuted, a proof
+    row no verifier can judge, or a ledger that could not be read. The refuted
+    reason is its own line, on the rows of Goals a held Task is linked to. *)
 
 val keeper_world_active_goals_row : string
 val keeper_world_active_goals_row_untitled : string

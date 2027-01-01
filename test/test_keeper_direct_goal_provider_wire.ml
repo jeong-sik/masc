@@ -122,7 +122,9 @@ let run_case source () =
   let goal, measurement = match source with
     | Empty -> None, None
     | Current | Revised | Measurement_unavailable | Goal_unavailable ->
-      let goal = create_goal config in Some goal, Some (observe config goal) in
+      let goal = create_goal config in
+      ignore (Masc_test_deps.hold_task_for_goals config ~agent_name:"direct-goal-wire" [goal.id]);
+      Some goal, Some (observe config goal) in
   let original = prepare config in
   let goal = match source, goal with
     | Revised, Some goal ->
@@ -194,16 +196,18 @@ let run_case source () =
   let carrier = String.concat "" (List.filter (contains ~needle:"[system context]") content) in
   (match source, goal, measurement with
    | Current, Some goal, Some observation ->
-     List.iter (fun needle -> check bool "receiver System sees the current Goal and criterion" true
-       (contains ~needle context)) [goal.id; goal.criterion_revision];
-     List.iter (fun needle -> check bool "receiver carrier sees the current measurement provenance" true
-       (contains ~needle carrier)) [goal.id; observation.id; reported_value;
+     List.iter (fun needle -> check bool "receiver System sees the current Goal" true
+       (contains ~needle context)) [goal.id; goal.title];
+     List.iter (fun needle ->
+       check bool "receiver carrier sees the criterion and the measurement provenance" true
+         (contains ~needle carrier)) [goal.id; goal.criterion_revision; observation.id; reported_value;
          "note:fixture operator inspected the persisted first result"];
-     List.iter (fun needle -> check bool "the System carries no measurement" false
-       (contains ~needle context)) [observation.id; reported_value]
+     List.iter (fun needle -> check bool "the System carries no criterion or measurement" false
+       (contains ~needle context)) [goal.criterion_revision; observation.id; reported_value]
    | Revised, Some goal, Some observation ->
+     check bool "receiver System still sees the Goal" true (contains ~needle:goal.id context);
      List.iter (fun needle -> check bool "receiver sees revised current criterion" true
-       (contains ~needle context)) [goal.id; goal.criterion_revision; "3/3"];
+       (contains ~needle carrier)) [goal.criterion_revision; "3/3"];
      List.iter (fun needle -> check bool "stale measurement never reaches new revision" false
        (contains ~needle context || contains ~needle carrier))
        [observation.id; observation.criterion_revision; reported_value]
@@ -465,6 +469,8 @@ let test_goal_survives_read_then_task_creation ~peer () =
   ignore (Workspace.init config ~agent_name:(Some "goal-loop-wire"));
   install_prompts base_path;
   let goal = create_goal config in
+  let held_task =
+    Masc_test_deps.hold_task_for_goals config ~agent_name:"goal-loop-wire" [goal.id] in
   let measurement = observe config goal in
   let turn_ref = Ids.Turn_ref.make ~trace_id:"trace-goal-loop-wire" ~absolute_turn:1 in
   let prepared = Direct.prepare
@@ -572,8 +578,8 @@ let test_goal_survives_read_then_task_creation ~peer () =
       let bytes = String.sub context span.offset span.bytes in
       check string "every issued physical span matches received bytes" span.sha256
         (Agent_core_sha256.hex bytes)) physical.partition.spans;
-    List.iter (fun needle -> check bool "every receiver request's System keeps the Goal and criterion" true
-      (contains ~needle context)) [goal.id;goal.criterion_revision];
+    List.iter (fun needle -> check bool "every receiver request's System keeps the Goal" true
+      (contains ~needle context)) [goal.id;goal.title];
     List.iter (fun needle ->
       check bool "no receiver System carries the peer source" false
         (contains ~needle context);
@@ -583,10 +589,10 @@ let test_goal_survives_read_then_task_creation ~peer () =
     check bool "the original request remains unchanged on the wire" true
       (List.exists (fun message -> Json.member "role" message = `String "user"
         && Json.member "content" message = `String owner_request) messages);
-    List.iter (fun needle -> check bool "no request's System carries the latest measurement" false
-      (contains ~needle context)) [measurement.id;reported_value];
-    List.iter (fun needle -> check bool "only the first request's carrier carries the latest measurement" (index=0)
-      (List.exists (contains ~needle) contexts)) [measurement.id;reported_value];
+    List.iter (fun needle -> check bool "no request's System carries the criterion or the latest measurement" false
+      (contains ~needle context)) [goal.criterion_revision;measurement.id;reported_value];
+    List.iter (fun needle -> check bool "only the first request's carrier carries them" (index=0)
+      (List.exists (contains ~needle) contexts)) [goal.criterion_revision;measurement.id;reported_value];
     check bool "the Active Goals list is not duplicated in the extra User carrier" false
       (List.exists (contains ~needle:"### Active Goals") contexts);
     let extra = String.concat "" contexts in
@@ -619,7 +625,9 @@ let test_goal_survives_read_then_task_creation ~peer () =
   let links = match Workspace_goal_index.read_goal_task_links_authoritative_r config with
     | Ok links -> links | Error detail -> fail detail in
   check bool "real Task creation persisted its explicit Goal association" true
-    (match List.assoc_opt goal.id links with Some [_] -> true | None | Some [] | Some (_::_::_) -> false);
+    (match List.assoc_opt goal.id links with
+     | None -> false
+     | Some linked -> List.compare_length_with (List.filter (fun id -> id <> held_task) linked) 1 = 0);
   check (option string) "the per-request override is not written into the checkpoint"
     (Some "Read the metric, then record the remaining work as a Task.") checkpoint.system_prompt;
   let capture = match Keeper_prompt_capture.read ~config ~keeper:"goal-loop-wire" with

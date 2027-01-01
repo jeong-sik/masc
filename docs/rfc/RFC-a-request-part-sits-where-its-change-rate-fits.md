@@ -320,9 +320,9 @@ Anthropic 공식 방법(Tool search tool, Custom tool search implementation):
 
 | 층 | 쓴 사람 | 바이트가 바뀌는 때 | 도착 방식 | 한도 |
 |---|---|---|---|---|
-| `Active_goals` | 섞임: Goal 제목·기준(운영자나 Keeper) | Goal 편집·단계 변화 | 바뀔 때 | 없음 |
+| `Active_goals` | 섞임: Goal 제목(운영자나 Keeper) | Goal 이 들고 날 때·제목과 우선순위 편집 | 바뀔 때 | 없음 |
 | `Direct_input_source` | 섞임: 바깥 사용자 이름·채널 | 작업마다 | 바뀔 때 | 1줄 |
-| `Goal_observations` | 섞임: 리뷰 메모·측정 글 | 리뷰·측정·Task claim | 바뀔 때 | 없음 |
+| `Goal_observations` | 섞임: 쥔 Task 의 Goal 기준·리뷰 메모·측정 글 | 그 Goal 의 리뷰·측정, Task claim, 심사 결과 | 바뀔 때 | 없음 |
 | `Goals_awaiting_proof` | 호스트 | Verifying 에 들고 날 때 | 도착 | 없음 |
 | `Current_task` | 섞임: Task 제목·앞 담당자 인계 | claim·상태·인계 | 바뀔 때 | 없음 |
 | `Approval_authority` | 호스트 | 승인 저장소 revision | 바뀔 때 | 없음 |
@@ -403,7 +403,7 @@ L5 에서 정하는 것:
   - 그 뒤 한 턴 안에서 앞 글을 되풀이한 assistant 글이 늘었다. 2026-11-19~21 에 2/14,894, 11-23~30 에 2,479/24,644 다(#56322).
   - 같은 배포에서 `keeper.md` 를 다시 썼고 compaction 도 바뀌었다(#54361). 기록만으로는 셋을 가르지 못했다.
   - 대가: 두 층의 바이트가 바뀐 턴은 System 의 그 절부터 뒤 이력 전체의 캐시를 다시 쓴다.
-  - `Active_goals` 는 active Goal 목록에 Goal 이 들고 날 때, 제목·기준을 고칠 때, 우선순위를 고쳐 행 순서가 바뀔 때, Goal 저장소를 읽지 못할 때 바뀐다. `Goals_awaiting_proof` 는 Goal 이 Verifying 에 들고 날 때 바뀐다. 리뷰·측정·Task 연결 표시는 `Goal_observations` 층이라 끝 문맥에 있고 이 예외와 상관없다.
+  - `Active_goals` 는 active Goal 목록에 Goal 이 들고 날 때, 제목을 고칠 때, 우선순위를 고쳐 행 순서가 바뀔 때, Goal 저장소를 읽지 못할 때 바뀐다. `Goals_awaiting_proof` 는 Goal 이 Verifying 에 들고 날 때 바뀐다. 기준·리뷰·측정·Task 연결 표시는 `Goal_observations` 층이라 끝 문맥에 있고 이 예외와 상관없다.
   - 위 「지금 자리」의 4.3%, 첫 요청 적중 40.2% 가 이 대가의 값이다.
   - User 자리로 옮기는 길은 배포 뒤 측정(#56322)을 본 뒤 다시 정한다.
 

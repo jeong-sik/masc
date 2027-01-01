@@ -111,8 +111,7 @@ type proof_verdict =
     ledger cannot be read; the Goal stays listed and its row says the verdict
     is unknown.
     This is an observation, never verified completion or mutation authority.
-    The model can
-    pursue its success conditions without a second read. [summary_criterion]
+    [summary_criterion]
     and [summary_phase] are options for a caller that states a summary
     directly; {!active_goal_summaries} always fills both from the store.
     [summary_phase] carries the phase so a [Verifying] goal is named in the
@@ -162,21 +161,26 @@ val active_work_goal_ids : goal_summary list -> string list
 
 val format_active_goal_summaries :
   (goal_summary list, Goal_store.unavailable) result -> string option
-(** The shared Active Goals prompt layer: each Goal's id, title and current
-    criterion for progressable Goals only, ordered by (priority, created_at, id)
-    so a phase move or a refuted proof leaves its bytes as they were. [Ok []]
+(** The shared Active Goals prompt layer: the id and title of each
+    progressable Goal, the same for every keeper, ordered by
+    (priority, created_at, id) so a phase move, a refuted proof or an edited
+    criterion leaves its bytes as they were. [Ok []]
     explicitly renders the empty observation; [Error] renders the
     authoritative store failure. This projection grants no effect
     authority. *)
 
 val format_goal_observation_summaries :
   (goal_summary list, Goal_store.unavailable) result -> string option
-(** The Goal Observations prompt layer: progressable Goals and Goals awaiting
-    human confirmation, with their latest transition note,
-    proof verdict for the current criterion, measurement provenance and this
-    keeper's held-Task link, one row per Goal id. A Goal with no verdict for
-    its current criterion has no verdict line. [None] when there is no Goal or
-    the store is unreadable; the Active Goals layer states both. *)
+(** The Goal Observations prompt layer, one row per Goal that has something to
+    say to this keeper. A Goal a held Task is linked to carries its criterion,
+    latest transition note, latest measurement and, when its proof was refuted,
+    the verifier's reason. Any Goal awaiting human confirmation, or with a proof
+    verdict for its current criterion, has a row that says so without that
+    detail; [masc_goal_list] with the Goal's id reads it. Every Goal has a row
+    when the held-Task links cannot be read, because whether one is this
+    keeper's is unknown. The heading stays when no Goal has a row. [None] when
+    there is no Goal or the store is unreadable; the Active Goals layer states
+    both. *)
 
 val format_goals_awaiting_proof_summaries :
   (goal_summary list, Goal_store.unavailable) result -> string option

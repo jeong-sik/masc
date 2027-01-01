@@ -251,6 +251,8 @@ let keeper_world_active_goals_measurement_unavailable =
   "keeper.world.active_goals.measurement_unavailable"
 let keeper_world_active_goals_verdict_passed = "keeper.world.active_goals.verdict_passed"
 let keeper_world_active_goals_verdict_refuted = "keeper.world.active_goals.verdict_refuted"
+let keeper_world_active_goals_verdict_refuted_reason =
+  "keeper.world.active_goals.verdict_refuted_reason"
 let keeper_world_active_goals_verdict_cannot_be_judged =
   "keeper.world.active_goals.verdict_cannot_be_judged"
 let keeper_world_active_goals_verdict_unavailable =

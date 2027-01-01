@@ -826,10 +826,11 @@ class PanelTurns(ScriptDeskCase):
         self.assertNotIn("panel_followup", await self.panel_choices())
         draft = await self.answer_draft(ask, text="윗집에서 딱 한 번 더 친다는 말을 벌써 세 번 했어요.")
         self.assertNotIn("panel_followup", await self.panel_choices())
+        self.assertNotIn("panel_comment", await self.panel_choices())
         approved = await self.review(EDITOR, **draft, decision="approve", feedback="반복한 횟수가 들립니다.")
         choices = await self.panel_choices()
         self.assertNotIn("panel_song_intro", choices)
-        self.assertNotIn("panel_comment", choices)
+        self.assertEqual(choices["panel_comment"]["basis"], "prepared")
         cue = choices["panel_followup"]
         self.assertEqual(cue["basis"], "prepared")
         self.assertEqual(cue["reply_segment_id"], approved["voice_segment_id"])
@@ -867,6 +868,94 @@ class PanelTurns(ScriptDeskCase):
         self.assertEqual(played[1]["id"], cue["reply_segment_id"])
         self.assertEqual(played[2]["text"], words)
         self.assertEqual(played[3]["id"], accepted["voice_segment_id"])
+
+    async def recorded_comment(self, *, during_question=False):
+        ask = await self.review_invitation()
+        answer = "소리가 한 번만 더 났으면 했어요."
+        ref = await self.answer_draft(ask, text=answer)
+        guest = await self.review(EDITOR, **ref, decision="approve", feedback="마지막 소리에 집중합니다.")
+        before = (await self.panel_choices())["panel_comment"]
+        if during_question:
+            self.assertEqual((await self.next_daily_item())["text"], ask["host_text"])
+            self.assertNotIn("panel_followup", await self.panel_choices())
+            self.assertNotIn("panel_song_intro", await self.panel_choices())
+        choices = await self.panel_choices()
+        offer = choices["panel_comment"]
+        self.assertEqual(offer["basis"], "prepared")
+        self.assertEqual(offer["reply_segment_id"], guest["voice_segment_id"])
+        for other in (None, "guest-c", "host-b"):
+            self.assertNotIn("panel_comment", await self.panel_choices(other))
+        self.assertNotIn("panel_comment", str(self.air.public_on_air("main")))
+        words = "저는 한 번 더 들리면 창문을 열어 볼 것 같아요."
+        call = offer["suggested_call"]
+        self.assertEqual(call["panel_reply_id"], guest["voice_segment_id"])
+        self.assertTrue(call["no_reply"])
+        self.assertFalse({"ask_guest", "track_id", "text", "consent", "request_id"}.intersection(call))
+        if during_question:
+            await self.call("host-a", **before["suggested_call"], text=words, consent=True, rejected=True)
+        for change in (dict(delivery="ad_lib"), dict(track_id=self.track["id"])):
+            await self.call("host-a", **{**call, **change}, text=words, consent=True, rejected=True)
+        with patch.object(self.air, "wired_outputs", self.air.wired_outputs - {"script_review"}):
+            self.assertNotIn("panel_comment", await self.panel_choices())
+            await self.call("host-a", **call, text=words, consent=True, rejected=True)
+        rendered = list(self.voice.calls)
+        submitted = await self.call("host-a", **call, text=words, consent=True)
+        self.assertEqual(submitted["state"], "in_review")
+        self.assertEqual((await self.call("host-a", **call, text=words, consent=True))["script_id"],
+                         submitted["script_id"])
+        self.assertEqual(self.voice.calls, rendered)
+        self.assertNotIn("panel_comment", await self.panel_choices())
+        draft = {k: submitted[k] for k in ("script_id", "revision")}
+        read = await self.call(EDITOR, "radio_scripts", grant=self.event(draft))
+        self.assertNotIn(answer, str(read))
+        self.assertNotIn("aired_dialogue", read)
+        approved = await self.review(EDITOR, **draft, decision="approve")
+        self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
+        self.assertEqual(self.store.get_segment(approved["voice_segment_id"])["text"], words)
+        return self.store.get_panel_ask(ask["ask_id"]), approved["voice_segment_id"]
+
+    async def test_recorded_comment_follows_both_complete_voices_and_reserves_no_song(self):
+        pair, closing = await self.recorded_comment()
+        items = [await self.next_daily_item() for _ in range(3)]
+        self.assertEqual([line["id"] for line in items],
+                         [pair["ask_segment_id"], pair["reply_segment_id"], closing])
+        self.assertEqual(items[1]["ends_at"], items[2]["started_at"])
+        self.assertFalse(self.store.queued_segments())
+
+    async def test_recorded_comment_can_be_reviewed_while_its_invitation_is_on_air(self):
+        pair, closing = await self.recorded_comment(during_question=True)
+        self.assertEqual((await self.next_daily_item())["id"], pair["reply_segment_id"])
+        self.assertEqual((await self.next_daily_item())["id"], closing)
+
+    async def test_recorded_comment_cannot_air_if_the_guest_withdraws_before_playout(self):
+        pair, closing = await self.recorded_comment()
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=pair["id"])
+        await self.next_daily_item()
+        self.assertIsNone(self.store.get_segment(closing)["started_at"])
+        self.assertFalse(any(s["id"] == closing for s in self.store.queued_segments()))
+
+    async def test_a_cut_question_leaves_the_music_choice_but_cannot_support_a_comment(self):
+        self.music_review_show()
+        _, ask_id, _ = await self.aired_panel_pair()
+        pair = self.store.get_panel_ask(ask_id)
+        choices = await self.panel_choices()
+        solo = choices["panel_comment"]["suggested_call"]
+        self.store.db.execute("UPDATE segments SET ends_at=ends_at-1 WHERE id=?", (pair["ask_segment_id"],))
+        held = await self.panel_choices()
+        self.assertNotIn("panel_comment", held)
+        self.assertIn("panel_song_intro", held)
+        self.assertTrue(self.store.completed_panel_return("main", ask_id, pair["thread_id"], self.now))
+        await self.call("host-a", **solo, text="저도 그 소리가 먼저 떠올랐어요.", consent=True, rejected=True)
+
+    async def test_recorded_comment_requires_the_full_recording_at_the_cut(self):
+        pair, closing = await self.recorded_comment()
+        await self.next_daily_item()
+        answer = await self.next_daily_item()
+        self.assertEqual(answer["id"], pair["reply_segment_id"])
+        self.store.db.execute("UPDATE segments SET ends_at=ends_at-1 WHERE id=?", (answer["id"],))
+        await self.next_daily_item()
+        self.assertIsNone(self.store.get_segment(closing)["started_at"])
+        self.assertFalse(any(s["id"] == closing for s in self.store.queued_segments()))
 
     async def test_prepared_choice_stays_at_the_desk_even_when_the_station_defaults_to_ad_lib(self):
         self.cfg.write_text(STATION.replace('script_delivery = "scripted"', 'script_delivery = "ad_lib"')
@@ -1035,6 +1124,7 @@ class PanelTurns(ScriptDeskCase):
         draft = await self.answer_draft(ask, text="북소리보다 건반은 어때요?", callout_guest="host-b")
         await self.review(EDITOR, **draft, decision="approve", feedback="다른 악기를 물었어요.")
         self.assertNotIn("panel_followup", await self.panel_choices())
+        self.assertNotIn("panel_comment", await self.panel_choices())
 
     async def test_presenter_can_answer_with_a_reviewed_comment_without_inviting_or_promising_music(self):
         self.cfg.write_text(self.cfg.read_text().replace(
@@ -1055,6 +1145,7 @@ class PanelTurns(ScriptDeskCase):
         self.assertNotIn("panel_song_intro", choices)
         self.assertNotIn("panel_followup", choices)
         offer = choices["panel_comment"]
+        self.assertEqual(offer["basis"], "aired")
         call = offer["suggested_call"]
         self.assertEqual(offer["required"], ["text", "consent"])
         self.assertEqual(call["thread_id"], speech["thread_id"])

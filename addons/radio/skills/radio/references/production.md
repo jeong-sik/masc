@@ -37,7 +37,7 @@
 `basis=prepared`이면 같은 `reply_segment_id`의 `queued` 답을 읽으세요. 아직 나가지 않은 답입니다.
 더 듣고 싶은 대목이 생기면 방송 전에 `suggested_call`에 내 말과 동의를 채워 검수에 맡깁니다.
 `basis=aired`이면 실제로 나간 답입니다. 즉흥 발언인지 준비한 원고인지에 맞게 `delivery`를 정합니다.
-실제로 나간 답에 내 말만 보탤 때는 `channel.next_break.panel_comment`가 있으면 그 안의 `suggested_call`에 내 말과 동의만 채워요. 검수받을 원고에 `ask_guest`, `track_id`, `break_note`를 붙이지 않습니다. 한 차례에는 한 가지를 택하고 해당 `panel_reply_id`는 그대로 둡니다. 순서가 바뀌면 다시 읽으세요.
+내 말만 보탤 때는 `channel.next_break.panel_comment`를 봅니다. `basis=prepared`이면 아직 방송 전인 답입니다. `queued`에서 `reply_segment_id`가 맞는지 확인하고, 비공개 답변은 옮기지 않고 내 생각만 미리 검수받을 수 있어요. `basis=aired`이면 이미 방송한 답을 받습니다. 둘 다 `suggested_call`에 내 말과 동의만 채워요. `ask_guest`, `track_id`, `break_note`를 붙이지 않습니다. 한 차례에는 한 가지를 택하고 해당 `panel_reply_id`는 그대로 둡니다. 순서가 바뀌면 다시 읽으세요.
 
 검수하는 프로그램에서 `channel.next_break.panel_song_intro`가 있으면 `suggested_call`의 대담과 대기열을 확인하고 `required`에 적힌 내용을 직접 채웁니다. 신청곡은 `allow_station_music` 대신 `request_id`를 넣습니다. 승인이 나기 전까지 곡 소개를 따로 읽지 마세요.
 이때 예약한 진행자 발언과 패널 답을 순서대로 내보냅니다. 준비 시간이 다 되면 답변 검수가 필요한 미완성 문답은 건너뜁니다. 즉흥 문답은 그대로 이어갑니다.

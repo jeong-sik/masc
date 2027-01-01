@@ -188,8 +188,11 @@ type held_observation = {
   refresh_dependents : bool;
   settle : Lifecycle.state -> Lifecycle.state;
 }
-type retirement = Immediate | Package_refresh
-type export_activity = Taking_calls of int | Finishing_calls of int | Calls_closed
+type retirement = Immediate | Package_refresh of { successor : string }
+type export_activity =
+  | Taking_calls of int
+  | Finishing_calls of { count : int; successor : string }
+  | Calls_closed
 type entry = {
   mutable export_activity : export_activity;
   instance_id : string; run_id : string; package : package; binding : Yojson.Safe.t;
@@ -250,22 +253,25 @@ let begin_export e =
 let finish_export e =
   match e.export_activity with
   | Taking_calls count -> e.export_activity <- Taking_calls (count - 1)
-  | Finishing_calls 1 ->
+  | Finishing_calls { count = 1; _ } ->
       e.export_activity <- Calls_closed;
       Eio.Condition.broadcast e.changed
-  | Finishing_calls count -> e.export_activity <- Finishing_calls (count - 1)
+  | Finishing_calls { count; successor } ->
+      e.export_activity <- Finishing_calls { count = count - 1; successor }
   | Calls_closed -> ()
 
 let retire_admission ?(mode = Immediate) e =
   e.stopping <- true;
   (match mode, e.export_activity with
-   | Package_refresh, Taking_calls count when count > 0 ->
-       e.export_activity <- Finishing_calls count
-   | Package_refresh, Finishing_calls _ | (Package_refresh | Immediate), Calls_closed -> ()
+   | Package_refresh { successor }, Taking_calls count when count > 0 ->
+       e.export_activity <- Finishing_calls { count; successor }
+   | Package_refresh { successor }, Finishing_calls { count; successor = _ } ->
+       e.export_activity <- Finishing_calls { count; successor }
+   | (Package_refresh _ | Immediate), Calls_closed -> ()
    | Immediate, Finishing_calls _ ->
        e.export_activity <- Calls_closed;
        Eio.Condition.broadcast e.changed
-   | (Package_refresh | Immediate), Taking_calls _ -> e.export_activity <- Calls_closed);
+   | (Package_refresh _ | Immediate), Taking_calls _ -> e.export_activity <- Calls_closed);
   e.host_progress <- Host_progress.advance e.host_progress Retire;
   (* Every running exact call is cancelled even when one cancel raises. The
      first such exception is raised after the last cancel. *)

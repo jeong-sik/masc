@@ -2258,36 +2258,68 @@ let test_handle_request_tools_call_transition_claim_guidance () =
   ignore
     (Masc_test_deps.add_task (Mcp_server.workspace_config state) ~title:"transition-claim"
        ~priority:2 ~description:"");
-  let request =
-    Yojson.Safe.to_string
-      (`Assoc
-        [
-          ("jsonrpc", `String "2.0");
-          ("id", `Int 114);
-          ("method", `String "tools/call");
-          ( "params",
-            `Assoc
-              [
-                ("name", `String "masc_transition");
-                ( "arguments",
-                  `Assoc
-                    [
-                      ("_agent_name", `String "codex");
-                      ("task_id", `String "task-001");
-                      ("action", `String "claim");
-                    ] );
-              ] );
+  let config = Mcp_server.workspace_config state in
+  let base = Unix.realpath config.base_path in
+  let workspace path =
+    `Assoc ["base_path", `String path; "masc_root", `String (Unix.realpath (Masc.Workspace.masc_dir config))]
+  in
+  let call id path action =
+    let request =
+      Yojson.Safe.to_string
+        (`Assoc [
+          "jsonrpc", `String "2.0";
+          "id", `Int id;
+          "method", `String "tools/call";
+          "params", `Assoc [
+            "name", `String "masc_transition";
+            "arguments", `Assoc [
+              "_agent_name", `String "codex";
+              "task_id", `String "task-001";
+              "action", `String action;
+              "expected_workspace", workspace path;
+            ];
+          ];
         ])
+    in
+    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw
+      ~mcp_session_id:sid state (Mcp_request_body.parse request)
   in
-  let response =
-    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~mcp_session_id:sid state (Mcp_request_body.parse request)
+  let receipt response =
+    let open Yojson.Safe.Util in
+    `Assoc (result_fields_exn response)
+    |> member "_meta" |> member Masc.Mcp_server.tool_call_meta_key
+    |> member "metadata" |> member "task_transition"
   in
+  let check_outcome response action noop =
+    let open Yojson.Safe.Util in
+    let result = receipt response in
+    Alcotest.(check string) "task" "task-001" (member "task_id" result |> to_string);
+    Alcotest.(check string) "action" action (member "action" result |> to_string);
+    Alcotest.(check bool) "no-op" noop (member "noop" result |> to_bool);
+    Alcotest.(check bool) "checked workspace" true
+      (Yojson.Safe.equal (workspace base) (member "workspace" result))
+  in
+  let version () = (Masc.Workspace.read_backlog config).version in
+  let before = version () in
+  let refused = call 112 (base ^ "-other") "claim" in
+  Alcotest.(check bool) "workspace mismatch rejected" true
+    (List.assoc_opt "isError" (result_fields_exn refused) = Some (`Bool true));
+  Alcotest.(check int) "refusal did not change backlog" before (version ());
+  let response = call 114 base "claim" in
+  check_outcome response "claim" false;
+  Alcotest.(check bool) "backlog advanced" true (version () > before);
   let steps = workflow_next_step_names response in
   Alcotest.(check (option string)) "claim binds current_task" (Some "task-001")
     (Masc.Task.Planning_eio.get_current_task (Mcp_server.workspace_config state)
        ~agent_name:(Masc.Workspace.resolve_agent_name (Mcp_server.workspace_config state) "codex"));
   Alcotest.(check bool) "claim guidance omits plan_set_task" false
     (List.mem "masc_plan_set_task" steps);
+  let claimed = version () in
+  check_outcome (call 115 base "release") "release" false;
+  let released = version () in
+  Alcotest.(check bool) "first release advanced backlog" true (released > claimed);
+  check_outcome (call 116 base "release") "release" true;
+  Alcotest.(check int) "repeat release wrote nothing" released (version ());
   cleanup_dir base_path
 
 let test_handle_request_tools_call_transition_claim_requires_action () =

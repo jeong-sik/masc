@@ -55,6 +55,7 @@ let handle_transition ~tool_name ~start_time ctx args =
       (Printf.sprintf "Unknown argument(s): %s. Valid: %s"
         names (String.concat ", " transition_known_args))
   else
+  let expected_workspace = Json_util.assoc_member_opt "expected_workspace" args in
   match Workspace.validate_expected_workspace ~config:ctx.config args with
   | Error error ->
     let rule_id =
@@ -165,7 +166,7 @@ let handle_transition ~tool_name ~start_time ctx args =
       Ok ())
   in
   let result =
-    Workspace.transition_task_r
+    Workspace.transition_task_outcome_r
       ctx.config
       ~agent_name:ctx.agent_name
       ~task_id
@@ -199,7 +200,7 @@ let handle_transition ~tool_name ~start_time ctx args =
      The transition itself is already recorded elsewhere; this hook exists to
      measure duration. *)
   (match result, action, started_at_actual with
-   | Ok _, Masc_domain.Cancel, Some started_at ->
+  | Ok { noop = false; _ }, Masc_domain.Cancel, Some started_at ->
        (Atomic.get Workspace_hooks.record_task_metric_fn)
          ctx.config
          ~agent_id:ctx.agent_name
@@ -224,6 +225,7 @@ let handle_transition ~tool_name ~start_time ctx args =
          ~collaborators:collaborators_from_task
          ~handoff_from:None
          ~handoff_to:None
+  | Ok { noop = true; _ }, Masc_domain.Cancel, Some _
   | Ok _, Masc_domain.Cancel, None
   | Ok _, (Masc_domain.Claim | Masc_domain.Start | Masc_domain.Submit_for_verification
             | Masc_domain.Release | Masc_domain.Done_action), _
@@ -261,11 +263,29 @@ let handle_transition ~tool_name ~start_time ctx args =
         ~class_:Tool_result.Workflow_rejection ~data (Yojson.Safe.to_string data)
     | (Error (Masc_error.Task (Masc_error.Task_error.NotFound _ | (Masc_error.Task_error.AlreadyClaimed _ | (Masc_error.Task_error.InvalidId _ | Masc_error.Task_error.VerificationSuperseded _)))) | Error (Masc_error.Agent _ | (Masc_error.Auth _ | Masc_error.System _)) | Ok _) as result -> result_to_response ~tool_name ~start_time result
   in
-  match result, !submission_receipt with
-  | Ok message, Some receipt ->
-    Tool_result.make_ok ~tool_name ~start_time
-      ~data:(`Assoc ["result", `String message; "evidence_capture", receipt]) ()
-  | Ok _, None | Error _, _ -> transition_result_to_response result
+  match result with
+  | Error error -> transition_result_to_response (Error error)
+  | Ok { message; noop } ->
+    let data =
+      match !submission_receipt with
+      | None -> `String message
+      | Some receipt -> `Assoc ["result", `String message; "evidence_capture", receipt]
+    in
+    (* The precondition was checked before the transition. Do not reopen
+       the workspace after committing, or infer the outcome from [message]. *)
+    let metadata =
+      Option.map (fun workspace ->
+        `Assoc [
+          "task_transition", `Assoc [
+            "workspace", workspace;
+            "task_id", `String task_id;
+            "action", `String action_s;
+            "noop", `Bool noop;
+          ]
+        ])
+        expected_workspace
+    in
+    Tool_result.make_ok ~tool_name ~start_time ~data ?metadata ()
 
 let handle_update_priority ~tool_name ~start_time ctx args =
   let task_id = get_string args "task_id" "" in

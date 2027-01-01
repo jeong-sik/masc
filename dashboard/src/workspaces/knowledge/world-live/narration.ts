@@ -24,6 +24,8 @@ export type Selection = {
   readonly matches?: readonly string[]
 }
 
+export const WHOLE_MEMORY = { place: 'memory', key: null, collection: true } as const satisfies Selection
+
 export function sameSelection(a: Selection | null, b: Selection | null) {
   if (!a || !b) return a === b
   if (a.place !== b.place || a.key !== b.key || a.compareTo !== b.compareTo) return false

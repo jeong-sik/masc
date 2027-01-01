@@ -548,6 +548,10 @@ it('does not carry marks across a revision, an unreadable list, ambiguous rows o
   await view.findByRole('heading', { name: '부두 개방' })
   expect(view.queryByRole('group', { name: '내 표시' })).toBeNull()
   expect(view.queryByRole('combobox', { name: '내 표시로 거르기' })).toBeNull()
+  fireEvent.change(view.getByRole('searchbox'), { target: { value: '승선 일정' } })
+  expect(view.getByRole('button', { name: '검색어 지우기' })).toBeTruthy()
+  expect(view.queryByRole('button', { name: /전체에 질문 쓰기/ })).toBeNull()
+  expect(host.requests).toEqual([])
   expect(host.writes).toHaveLength(1)
 })
 
@@ -599,6 +603,60 @@ it('follows the exact writing of a current claim and restores its own filtered l
   await view.findByRole('heading', { name: '부두 개방' })
   expect(document.activeElement).toBe(index().getByRole('button', { name: /tide/, pressed: true }))
   expect(host.requests).toEqual([])
+})
+
+it('opens a whole-memory draft from a phrase miss without sending the filter or accepting a stale read', async () => {
+  resetRouterForTests(ROUTE.knowledgeMemory)
+  const west = { claimId: 'west', revision: 2, updatedSeq: 3, claim: '해가 지면 서쪽 부두를 비운다.' }
+  const east = { claimId: 'east', revision: 1, updatedSeq: 1, claim: '저녁에는 동쪽에서 승선한다.' }
+  const { host, view, click } = openWorld({ revision: 3, initial: { claims: [west, east] } })
+  await view.findByRole('heading', { name: west.claim })
+  const privateFilter = '야간 항로 (개인 메모)'
+  fireEvent.change(view.getByRole('searchbox'), { target: { value: privateFilter } })
+  expect(view.queryByRole('textbox')).toBeNull()
+  click(/현재 기억 전체에 질문 쓰기/)
+  const question = view.getByRole('textbox', { name: /현재 공유 기억 전체/ })
+  expect(document.activeElement).toBe(question)
+  expect(question).toHaveProperty('value', '')
+  const words = '밤에는 어디서 배를 타나요?'
+  fireEvent.change(question, { target: { value: words } })
+  click('질문 접기')
+  click(/현재 기억 전체에 질문 쓰기/)
+  expect(view.getByRole('textbox')).toHaveProperty('value', words)
+  host.world = { claims: [east] }
+  click('다시 읽기')
+  const change = await view.findByRole('button', { name: /질문 대상 변경 · 현재 공유 기억 전체/ })
+  fireEvent.submit(view.getByRole('textbox').closest('form')!)
+  expect(host.requests).toEqual([])
+  fireEvent.click(change)
+  host.answer = async () => reply('밤에는 동쪽에서 승선합니다.', [1], [1], ['selector'])
+  click('물어보기')
+  await view.findByText('밤에는 동쪽에서 승선합니다.')
+  expect(host.requests).toHaveLength(1)
+  const sent = host.requests[0]!
+  expect(sent.question).toBe(words)
+  expect(sent.focus).toBeNull()
+  expect(sent.evidence).toEqual([{ kind: 'memory', fact_id: 'east', revision: 1 }])
+  expect(sent.memory_matches).toBeUndefined()
+  expect(sent.memory_range).toBeUndefined()
+  expect(JSON.stringify(sent)).not.toContain(privateFilter)
+  expect(host.writes).toEqual([])
+})
+
+it('keeps the history period when an empty local filter leads to a question', async () => {
+  resetRouterForTests(MEMORY_HISTORY_PATH)
+  const { host, view, log, click } = openWorld()
+  await view.findByRole('heading', { name: '부두 개방' })
+  fireEvent.change(view.getByRole('searchbox'), { target: { value: '운항 재개' } })
+  click(/이 기간의 변경 전체에 질문 쓰기/)
+  fireEvent.change(view.getByRole('textbox', { name: /변경 전체/ }), { target: { value: '무엇이 달라졌나요?' } })
+  expect(host.requests).toEqual([])
+  host.answer = async () => reply('공사 후 부두가 열렸습니다.', [1, 2], [1, 2], ['selector'])
+  click('물어보기')
+  await view.findByText('공사 후 부두가 열렸습니다.')
+  expect(host.requests[0]?.evidence).toEqual([{ kind: 'memory', seq: 2 }, { kind: 'memory', seq: 1 }])
+  expect(host.requests[0]?.memory_range?.to_unix).toBe(Date.parse(log.now) / 1000)
+  expect(host.requests[0]?.memory_matches).toBeUndefined()
 })
 
 it('keeps the range draft on the desk and opens a replacement at the same time as confirming it', async () => {

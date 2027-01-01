@@ -897,7 +897,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const fetchMock = serveWorld(() => ({
       writers: {
         errorCount: 1, warnCount: 0,
-        keepers: [{ keeper: 'atlas', state: 'STOPPED', stopReason: null, availableActs: ['RESUME'], snapshotFile: null }],
+        keepers: [{ keeper: 'atlas', state: 'STOPPED', level: 'ERROR', alarms: ['E1'], backlog: 'NO_OPEN_STORE', hasLane: null, stopReason: null, availableActs: ['RESUME'], snapshotFile: null }],
       },
     }), fakeWorldLog())
 

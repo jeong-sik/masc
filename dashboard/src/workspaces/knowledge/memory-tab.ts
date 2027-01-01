@@ -95,6 +95,7 @@ import { WorldMemoryRelationMatrix, type WorldMemoryMatrixPosition } from './wor
 import { WorldMemoryLinkContext } from './world-memory-reply-link'
 import { WorldMemoryKeeperComparison, type WorldMemoryKeeperComparisonState } from './world-memory-keeper-comparison'
 import { indexWorldMemoryParticipation } from './world-memory-participation'
+import { knownWriterAlarms, knownWriterBacklog, knownWriterLevel } from './memory-writer-alerts'
 import { WorldMemoryReading } from './world-memory-reading'
 import { memorySurface, readWorldMemoryLocation, type ReaderSection, type WorldMemoryLocation, worldMemoryHash } from './world-memory-location'
 import {
@@ -207,6 +208,10 @@ const memoryTabWorldMemoryQuery = graphql`
         keepers {
           keeper
           state
+          level
+          alarms
+          backlog
+          hasLane
           stopReason
           availableActs
           snapshotFile {
@@ -409,6 +414,10 @@ function mapWorldMemoryData(
       if (state === null) {
         return err(worldMemoryDecodeError(`알 수 없는 WorldMemoryWriterState: ${String(w.state)}`))
       }
+      if (!knownWriterLevel(w.level) || !knownWriterAlarms(w.alarms)
+        || !knownWriterBacklog(w.backlog) || (w.hasLane != null && typeof w.hasLane !== 'boolean')) {
+        return err(worldMemoryDecodeError('기억 정리 상태를 확인할 수 없습니다.'))
+      }
       const availableActs: MemoryRecoveryAct[] = []
       for (const act of w.availableActs) {
         const mapped = mapWorldMemoryAct(act)
@@ -449,6 +458,10 @@ function mapWorldMemoryData(
       writers.push({
         keeper,
         state,
+        level: w.level,
+        alarms: w.alarms,
+        backlog: w.backlog,
+        hasLane: w.hasLane ?? null,
         stopReason: asNonEmptyString(w.stopReason),
         availableActs,
         snapshotSha,

@@ -365,6 +365,32 @@ let close_a_turn_with_an_item ?after_first config =
   | Error (_ : Masc.Keeper_turn_log_store.append_error) -> fail "the turn was not appended"
 ;;
 
+(* The same writer can have W2 and no pending work. A reader may see
+   this distinction only for a Keeper they are allowed to read. *)
+let dashboard_writers ~config ~reads_keeper =
+  let query =
+    "{ worldMemory { writers { warnCount keepers { keeper state level alarms backlog hasLane } } } }"
+  in
+  let response =
+    Masc_test_graphql.handle_query ~config ~caller:(Deps.operator_caller ()) ~reads_keeper
+      ~allow_mutations:false ~query ()
+  in
+  let json = Yojson.Safe.from_string response.body in
+  if response.status <> `OK || Yojson.Safe.Util.member "errors" json <> `Null
+  then failf "writer query failed: %s" response.body;
+  json |> member "data" |> member "worldMemory" |> member "writers"
+;;
+
+let only_row visible =
+  match member "keepers" visible with
+  | `List [ entry ] when String.equal keeper (text "keeper" entry) -> entry
+  | _ -> fail "expected the Keeper's own writer"
+;;
+
+let writer_status config =
+  only_row (dashboard_writers ~config ~reads_keeper:(String.equal keeper))
+;;
+
 let test_paused_reading () =
   let key = Env_config.KeeperMemoryOs.librarian_env_key in
   Deps.with_file_owned_values [ key, "false" ] @@ fun () ->
@@ -374,8 +400,13 @@ let test_paused_reading () =
     let paused = row_of config in
     check bool "the unread turn stays visible" true (member "unread" paused = `Bool true);
     check (list string) "no model is expected" [] (alarms paused);
+    check string "known work, paused" "PAUSED" (text "backlog" (writer_status config));
     Deps.with_saved_value key "true" (fun () ->
-      check (list string) "a missing model still warns" [ "W1" ] (alarms (row_of config))))
+      check (list string) "a missing model still warns" [ "W1" ] (alarms (row_of config));
+      let visible = writer_status config in
+      check bool "the writer has no lane" true (member "hasLane" visible = `Bool false);
+      check string "known work, no longer paused" "PENDING" (text "backlog" visible);
+      check (list string) "missing lane" [ "W1" ] (alarms visible)))
     ()
 ;;
 
@@ -385,7 +416,9 @@ let test_paused_reading_with_a_broken_log () =
     let (_ : Writer.view) = Deps.booted_memory_writer_view ~sw ~config keeper in
     Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 (turns_path config) (fun channel ->
       output_string channel "not json\n");
-    check (list string) "an unreadable log still warns" [ "W1" ] (alarms (row_of config)))
+    check (list string) "an unreadable log still warns" [ "W1" ] (alarms (row_of config));
+    check string "no evidence that work is waiting" "CHECK_FAILED"
+      (text "backlog" (writer_status config)))
     ()
 ;;
 
@@ -429,6 +462,7 @@ let test_pausing_keeps_the_last_read_and_reports_request_gaps () =
 ;;
 
 let test_worker_reads_the_current_writer_and_request () =
+  Deps.with_file_owned_values [ Env_config.KeeperMemoryOs.librarian_env_key, "true" ] @@ fun () ->
   let module Start = Masc.Keeper_request_start in
   Eio_main.run (fun env ->
     Eio.Switch.run (fun sw ->
@@ -454,19 +488,35 @@ let test_worker_reads_the_current_writer_and_request () =
       let row = refresh () in
       check bool "the read end is current" true (member "unread" row = `Bool false);
       check bool "the request omits an unread message" true (List.mem "W2" (alarms row));
+      let dashboard () = dashboard_writers ~config ~reads_keeper:(String.equal keeper) in
+      let visible = dashboard () in
+      let shown = only_row visible in
+      check bool "one warning, even without pending work" true (member "warnCount" visible = `Int 1);
+      check string "the writer is idle" "IDLE" (text "state" shown);
+      check string "the row has the observed level" "WARN" (text "level" shown);
+      check (list string) "same request warning as health" (alarms row) (alarms shown);
+      check string "no backlog" "CAUGHT_UP" (text "backlog" shown);
+      let hidden = dashboard_writers ~config ~reads_keeper:(Fun.const false) in
+      check bool "no hidden rows" true (member "keepers" hidden = `List []);
+      check bool "no hidden warnings" true (member "warnCount" hidden = `Int 0);
       record 1;
-      close_a_turn_with_an_item config;
+      close_a_turn_with_an_item ~after_first:unit config;
       let row = refresh () in
       check bool "a new item is unread" true (member "unread" row = `Bool true);
       check bool "the latest request covers the gap" false (List.mem "W2" (alarms row));
       check string "both views use the new request" "not_behind" (text "kind" (member "request" row));
+      let shown = only_row (dashboard ()) in
+      check string "new work arrived" "PENDING" (text "backlog" shown);
+      check (list string) "no stale W2" (alarms row) (alarms shown);
       check bool "the same observation as on the calling fiber" true
         (Yojson.Safe.equal (row_of config) row);
       Unix.truncate (turns_path config) unit.line;
       let row = refresh () in
       check string "a lost unit cannot validate the request" "not_comparable"
         (text "kind" (member "request" row));
-      check bool "a failed read remains unread" true (member "unread" row = `Bool true)))
+      check bool "a failed read remains unread" true (member "unread" row = `Bool true);
+      check string "do not report a failed check as confirmed work" "CHECK_FAILED"
+        (text "backlog" (writer_status config))))
 ;;
 
 let question_id =

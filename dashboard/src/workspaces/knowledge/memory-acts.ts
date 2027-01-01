@@ -238,10 +238,15 @@ export function useMemoryActs({ canAct, onActed }: {
   }
 }
 
-export function MemoryActButtons({ acts, target }: { readonly acts: MemoryActs; readonly target: MemoryActTarget }) {
+export function MemoryActButtons({ acts, target, emptyLabel }: {
+  readonly acts: MemoryActs
+  readonly target: MemoryActTarget
+  readonly emptyLabel?: string
+}) {
   // The file as it is can only be taken when there is one.
   const offered = target.acts.filter((act) => act !== 'adopt' || target.file.kind !== 'absent')
   if (!acts.mayAct) return null
+  if (!offered.length && emptyLabel) return html`<span className="dtable-absent">${emptyLabel}</span>`
   return html`
     <div className="kn-actions">
       ${offered.map((act) => html`

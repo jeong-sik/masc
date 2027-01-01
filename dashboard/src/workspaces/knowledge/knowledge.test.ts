@@ -819,7 +819,7 @@ describe('workspaces/knowledge', () => {
         errorCount: 1,
         warnCount: 0,
         keepers: [{
-          keeper: 'sangsu', state: 'STOPPED', stopReason: 'snapshot_mismatch', availableActs: ['RESUME', 'ADOPT'],
+          keeper: 'sangsu', state: 'STOPPED', level: 'ERROR', alarms: ['E1'], backlog: 'NO_OPEN_STORE', hasLane: null, stopReason: 'snapshot_mismatch', availableActs: ['RESUME', 'ADOPT'],
           snapshotFile: { kind: 'PRESENT', sha: 'snapsha999', bytes: 2048 },
         }],
       },

@@ -10,7 +10,7 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
 | 관측 | 의미 | 다음 행동 |
 |---|---|---|
 | `booting` | 잠금이나 저장소를 여는 중 | 기다린다. |
-| `idle`, `unread`가 `false` | 읽지 않은 턴이 없음 | 할 일이 없다. |
+| `idle`, `unread`가 `false` | 턴 로그에 읽을 기록이 없음 | 읽기를 다시 시작할 이유는 없다. `W2`가 보이면 [요청에서 빠진 구간](#요청의-시작-위치를-비교할-수-없는-경우)을 확인한다. |
 | `idle`, `unread`가 `true`, `lane`이 `false` | 읽을 턴이 있지만 모델에 묻지 않음 | 먼저 `memory_os.librarian`을 확인한다. 자동 추출을 켰다면 아래 순서로 모델 설정을 확인한다. |
 | `asking` | Librarian에게 묻고 답을 기다림 | 기다린다. |
 | `resting` | 읽지 않은 것이 있고 마지막 질문이 반영 없이 끝남 | 다음 주기에 다시 묻는다. 모든 slot이 제공자 때문에 휴식 중이면 하나가 풀릴 때까지 묻지 않는다. |
@@ -132,7 +132,13 @@ World 정리에는 질문별 실행 기록이 없다. 저장된 기억에서 인
 `/health?full=1`에서 해당 Keeper의 `request.kind`가 `behind`이면
 [`W2`와 읽기 위치](#요청의-시작-위치를-비교할-수-없는-경우)를 확인한다.
 
-`available_acts`에 나온 조치는 터미널 화면의 Memory에서 `A`로 연다. [TUI 안내](../TUI-GUIDE.md#viewing-memory-evolution)에 키가 있다. 대시보드에서는 공유 기억 화면의 「기억 정리」(`#/knowledge/memory?section=writers`)에 Keeper마다 단추로 나온다. Keeper 하나만 볼 때는 그 Keeper의 기억 탭에서 「자세히 보기」를 누르면 같은 단추가 있다. `adopt`는 `stopped`에서만 나오고, `restart_reading`, `skip_item`, `skip_line`은 저장소가 열린 상태에서만 나온다.
+대시보드에서는 **기억 → 정리 작업**을 연다. 「기억 정리」 표는 오류가 있는
+Keeper, 경고만 있는 Keeper, 나머지 Keeper 순으로 연다. 같은 행의 코드가
+여럿이어도 합계는 가장 높은 등급으로 한 명만 센다. `W2`와 「읽을 기록 없음」이
+함께 보이면 아래의 요청 위치를 먼저 확인한다. `W3`는 마지막으로 반영한
+읽기에서 기존 기억을 빼고 한 항목만 읽었다는 뜻이다.
+
+`available_acts`에 나온 조치는 터미널 화면의 Memory에서 `A`로 연다. [TUI 안내](../TUI-GUIDE.md#viewing-memory-evolution)에 키가 있다. 대시보드의 「기억 정리」(`#/knowledge/memory?section=writers`)에서는 서버가 허용한 조치만 해당 Keeper 옆에 나온다. Keeper 하나만 볼 때는 그 Keeper의 기억 탭에서 「자세히 보기」를 누르면 같은 단추가 있다. `adopt`는 `stopped`에서만 나오고, `restart_reading`, `skip_item`, `skip_line`은 저장소가 열린 상태에서만 나온다.
 
 ## 답변의 기억 근거가 열리지 않을 때
 
@@ -152,7 +158,18 @@ World 정리에는 질문별 실행 기록이 없다. 저장된 기억에서 인
 ## 관측 범위와 배포
 
 Memory writer의 상태와 할 수 있는 조치는 `/health?full=1`의 `librarian` 섹션(`available_acts`)과
-GraphQL `worldMemory`의 `writers`(`availableActs`)에 나온다. Keeper별 Memory의 크기, 읽기 실패,
+GraphQL `worldMemory`의 `writers`(`availableActs`)에 나온다.
+`writers.keepers`의 `level`과 `alarms`는 같은 관측의 등급과 경고·오류 코드다.
+`backlog`는 읽을 기록이 없는 `CAUGHT_UP`, 남은 `PENDING`, 남았지만 자동
+읽기를 꺼 둔 `PAUSED`, 확인에 실패한 `CHECK_FAILED`, 열린 저장소가 없는
+`NO_OPEN_STORE`를 구분한다. 건강 상태의 `unread`는 `PENDING`, `PAUSED`,
+`CHECK_FAILED` 세 경우 모두 `true`다. 확인 실패만으로 대기 기록을 확정할 수 없다.
+`hasLane`은 작성기에 모델 순서가 지정됐는지를 나타낸다. 지금 그 모델을 쓸 자리가
+있는지는 별도다. 시작 전과 종료 후에는 `null`이다. `W1`에서 읽을 기록이 있고
+`hasLane`이 `false`이면 기억 정리 모델 설정을 확인한다. 턴 기록을 확인하지
+못했다면 그 원인부터 확인한다. 요청 위치와 원문은 이 조회에 추가하지 않는다.
+
+Keeper별 Memory의 크기, 읽기 실패,
 경보는 GraphQL `keeperMemoryHealth`와 `keeperMemoryHealthFleet`으로 읽는다. 읽을 권한이
 있는 Keeper만 나온다. 서버·TUI·dashboard는 같은 버전으로 배포한다. 다른 모양의 응답을
 읽는 호환 경로는 없다.
@@ -477,7 +494,23 @@ Writer 시작 전에도 과거 기억을 검색하면 저널의 마지막 행과
 ## 요청의 시작 위치를 비교할 수 없는 경우
 
 W2는 요청에서 생략한 메시지 중 Writer가 아직 읽지 않은 것이 있을 때의
-경고다. 요청과 읽기 위치의 턴 로그 ID가 다르거나, 줄이 사라졌거나, 그 사이에
+경고다. 여기서 요청은 이 프로세스가 시작 위치를 마지막으로 기록한 요청이다.
+공식 클라이언트가 같은 세션을 이어서 사용하면 이전 시작 위치가 남을 수 있다.
+`unread`는 턴 로그에 남은 읽기 작업을 가리키므로 두 신호는 따로 본다.
+
+`/health?full=1`의 `librarian.keepers[].row.request`에서 다음을 확인한다.
+
+1. `sends_from`은 요청이 생략한 마지막 메시지 다음 위치다. `read_end`는
+   Writer가 읽은 체크포인트의 닫힌 메시지 수다. 둘의 차이로 대기 건수를 세지 않는다.
+2. 바로 앞에 공식 클라이언트의 연속된 행이 있다면 `rows_before.last_turn`을
+   `read_through`와 비교한다. 마지막 턴까지 읽었고 행의 시작점 `rows_before.from`이
+   `read_end` 이하면 해당 행 때문에 경고가 생기지 않는다.
+3. 턴을 다 읽어도 그 행 앞에 닫히지 않은 메시지가 있으면 빈 구간이 남을 수 있다.
+   예를 들어 `read_end`가 6이고 `rows_before.from`이 7이면 그 사이 한 자리는
+   공식 클라이언트의 턴 번호로 설명할 수 없다. 경고만 보고 읽기 위치를 넘기거나
+   작업을 재실행하지 않는다. 해당 답변에 필요한 결정과 도구 결과는 원문에서 확인한다.
+
+요청과 읽기 위치의 턴 로그 ID가 다르거나, 줄이 사라졌거나, 그 사이에
 초기화가 있으면 비교를 보류한다. 로그 시작 줄과 끝 위치, 읽은 줄의 끝과
 각 저장소의 기록 지점을 대조한다. 일부만 반영한 줄은 위의 구간 검사를 따른다.
 전부 반영한 줄에는 원문 해시가 없다. 같은 ID와 위치, 기록 지점을 모두 유지한

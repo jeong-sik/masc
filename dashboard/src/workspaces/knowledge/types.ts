@@ -8,6 +8,7 @@
 
 import type { ArtifactFormat } from '../../api/artifact-format'
 import type { MemoryRecoveryAct } from '../../lib/memory-recovery'
+import type { WriterAlarm, WriterBacklog, WriterLevel } from './memory-writer-alerts'
 
 export type { WorkspaceViewProps } from '../types'
 
@@ -92,6 +93,11 @@ export type MemoryWriterState = 'booting' | 'retired' | 'idle' | 'asking' | 'res
 export interface LibrarianWriterRow {
   readonly keeper: string
   readonly state: MemoryWriterState
+  readonly level: WriterLevel
+  readonly alarms: readonly WriterAlarm[]
+  readonly backlog: WriterBacklog
+  /** A declaration says nothing about whether a slot is free now. */
+  readonly hasLane: boolean | null
   readonly stopReason: string | null
   /** What the server would do now if asked. */
   readonly availableActs: readonly MemoryRecoveryAct[]

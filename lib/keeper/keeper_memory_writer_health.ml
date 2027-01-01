@@ -56,8 +56,19 @@ type snapshot_file =
       }
   | Snapshot_fault of Librarian_snapshot_fault.t
 
+type backlog =
+  | No_open_store
+  | Caught_up
+  | Paused
+  | Pending
+  | Check_failed
+[@@deriving enumerate]
+
 type row =
   { state : state
+  ; alarms : Level.alarm list
+  ; backlog : backlog
+  ; has_lane : bool option
   ; available_acts : act list
   ; pending_molt : Librarian_lifecycle.molt_trigger option
   ; pending_molt_categories : Keeper_memory_os_types.category list
@@ -72,8 +83,6 @@ type section =
       ; keepers : (string * row) list
       }
 
-type backlog = Caught_up | Paused | Pending
-
 (* A paused reader still has unread turns. Only an ordinary, readable
    backlog can be intentionally paused. A broken log or an invalid setting
    still needs attention. *)
@@ -87,7 +96,7 @@ let backlog ~check ~config ~keeper store =
     Librarian_unread.read_with_check ~check ~turns_path ~until:(First_with_items 1) (Store.tail store)
   in
   match reading with
-  | Error _ | Ok { stop = (Unreadable_line _ | Unannounced_reset _); _ } -> Pending
+  | Error _ | Ok { stop = (Unreadable_line _ | Unannounced_reset _); _ } -> Check_failed
   | Ok { stop = (Log_end | Limit_reached); _ } ->
     if not (Librarian_unread.has_unread reading) then Caught_up
     else
@@ -313,13 +322,13 @@ let state_token_of : state -> string = function
 
 type assessment =
   { level : Level.level
-  ; alarms : Level.alarm list
   ; input_fault : bool
   }
 
-let shown ?(input_fault = false) ~(row : row) ~alarms ~request fields =
+let shown ?(input_fault = false) ~(row : row) ~request fields =
+  let alarms = row.alarms in
   let level = Level.level alarms in
-  ( { level; alarms; input_fault }
+  ( { level; input_fault }
   , `Assoc
       ([ "state", `String (state_token_of row.state)
        ; "level", `String (level_token level)
@@ -417,8 +426,11 @@ let molt_fields (row : row) =
 
 (* The row of a writer that holds no machine: nothing can be done to it and
    it holds no molt request. *)
-let without_machine state =
+let without_machine state alarms =
   { state
+  ; alarms
+  ; backlog = No_open_store
+  ; has_lane = None
   ; available_acts = []
   ; pending_molt = None
   ; pending_molt_categories = []
@@ -443,17 +455,15 @@ let row_with_level ~check ~config ~keepers_dir ~keeper
   : Librarian_writer.held -> assessment * Yojson.Safe.t * row
   = function
   | Held_booting ->
-    let row = without_machine State_booting in
+    let row = without_machine State_booting (Level.alarms Booting) in
     shown
       ~row
-      ~alarms:(Level.alarms Booting)
       ~request:(Request_start.standing ~config ~keeper_name:keeper None)
       (("unread", `Null) :: acts_field row :: molt_fields row)
   | Held_retired ->
-    let row = without_machine State_retired in
+    let row = without_machine State_retired (Level.alarms Retired) in
     shown
       ~row
-      ~alarms:(Level.alarms Retired)
       ~request:(Request_start.standing ~config ~keeper_name:keeper None)
       (acts_field row :: molt_fields row)
   | Held machine ->
@@ -472,7 +482,17 @@ let row_with_level ~check ~config ~keepers_dir ~keeper
       | Refused_at_bottom store ->
         Some store, open_fields store, State_refused_at_bottom, None
     in
-    let backlog = Option.fold ~none:Caught_up ~some:(backlog ~check ~config ~keeper) store in
+    let backlog = Option.fold ~none:No_open_store ~some:(backlog ~check ~config ~keeper) store in
+    (* The health JSON has always treated an unreadable boundary as unread.
+       Keep that and the alarm predicate separate from evidence of actual work. *)
+    let unread, due =
+      match backlog with
+      | No_open_store -> `Null, false
+      | Caught_up -> `Bool false, false
+      | Paused -> `Bool true, false
+      | Pending | Check_failed -> `Bool true, true
+    in
+    let has_lane = Option.is_some machine.lane in
     let request =
       Request_start.standing_with_check
         ~check
@@ -487,10 +507,13 @@ let row_with_level ~check ~config ~keepers_dir ~keeper
         false
     in
     let alarms =
-      Level.alarms (Running { machine; unread = (backlog = Pending); request_behind })
+      Level.alarms (Running { machine; unread = due; request_behind })
     in
     let row =
       { state
+      ; alarms
+      ; backlog
+      ; has_lane = Some has_lane
       ; available_acts = available_acts_of_machine ~alarms machine
         (* The label the next molt ask will carry; the other held reasons are
            discharged by the same ask. *)
@@ -507,10 +530,9 @@ let row_with_level ~check ~config ~keepers_dir ~keeper
         | Some (Input_fault _) -> true
         | Some (Committed | Refused_not_all_sized _ | Lane _ | Ask_failed _) | None -> false)
       ~row
-      ~alarms
       ~request
-      ([ "unread", (match store with Some _ -> `Bool (backlog <> Caught_up) | None -> `Null)
-       ; "lane", `Bool (Option.is_some machine.lane)
+      ([ "unread", unread
+       ; "lane", `Bool has_lane
        ; "asking", asking_json machine
        ; "last_read", Option.fold ~none:`Null ~some:(read_json machine) machine.last_read
        ; "last_room", Option.fold ~none:`Null ~some:(room_json machine) machine.last_room
@@ -601,7 +623,7 @@ let grade rows =
         | E4 -> issue false "read_refused"
         | E5 -> issue false "room_refused"
         | W1 | W2 | W3 -> None)
-        seen.alarms)
+        row.alarms)
       rows
   in
   let actions = List.filter fst errors in

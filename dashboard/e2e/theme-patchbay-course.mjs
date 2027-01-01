@@ -38,7 +38,7 @@ async function checkSources({ live, sheet, pick, capture, size }) {
   const failure = sheet.getByTestId('recipe-from-3')
   await success.selectOption(outJack('tool:' + resultTools[0], 'succeeded'))
   assert.equal(await failure.inputValue(), '')
-  const fill = sheet.getByRole('button', { name: '같은 도구로 빈 실패 출력 채우기' })
+  const fill = sheet.getByRole('button', { name: '실패 알림도 이 도구로 받기' })
   await show(fill, 'paired-tool')
   await pick(fill)
   assert.equal(await failure.inputValue(), outJack('tool:' + resultTools[0], 'failed'))

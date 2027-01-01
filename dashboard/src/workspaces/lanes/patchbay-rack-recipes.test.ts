@@ -1084,7 +1084,7 @@ describe('choosing work recipes in the rack', () => {
     const next: { current: PatchbaySnapshot } = { current: initial }
     const rack = await mountListening(initial, next)
     const sheet = await configure('103')
-    const fill = () => sheet.queryByRole('button', { name: '같은 도구로 빈 실패 출력 채우기' })
+    const fill = () => sheet.queryByRole('button', { name: '실패 알림도 이 도구로 받기' })
     expect(sheet.getByRole('region', { name: '출력 준비 확인' }).textContent).toContain('도구 1개')
     click('recipe-include-0')
     click('recipe-include-1')
@@ -1113,12 +1113,12 @@ describe('choosing work recipes in the rack', () => {
     await waitFor(() => expect(fill()).toBeTruthy())
     select('recipe-from-3', counterpart.jack)
     select('recipe-from-2', '')
-    fireEvent.click(sheet.getByRole('button', { name: '같은 도구로 빈 성공 출력 채우기' }))
+    fireEvent.click(sheet.getByRole('button', { name: '성공 알림도 이 도구로 받기' }))
     click('recipe-apply')
     expect(rack.transport.savePatch).not.toHaveBeenCalled()
     await act(async () => { fireEvent.click(saveButton()) })
     const packet = parse(vi.mocked(rack.transport.savePatch).mock.calls[0]![1])
-    expect(packet.patch.enabled).toBe(false)
+    expect(packet.patch).toMatchObject({ enabled: false })
     expect(packet.cables).toMatchObject([
       { from: first.jack, to: inJack('keeper:coordinator', 'inbox') },
       { from: counterpart.jack, to: inJack('keeper:auditor', 'inbox') },

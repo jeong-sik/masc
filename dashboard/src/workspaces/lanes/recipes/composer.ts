@@ -112,7 +112,7 @@ export function Composer(props: DraftOptions & {
     const next = pairedToolOutput(chosen, active, ports)
     if (!next) return null
     return {
-      label: next.signal === 'success' ? '같은 도구로 빈 성공 출력 채우기' : '같은 도구로 빈 실패 출력 채우기',
+      label: next.signal === 'success' ? '성공 알림도 이 도구로 받기' : '실패 알림도 이 도구로 받기',
       apply: () => {
         setRoutes(previous => previous.map(row =>
           row.included && row.signal === next.signal && !row.source ? { ...row, source: next.source } : row))

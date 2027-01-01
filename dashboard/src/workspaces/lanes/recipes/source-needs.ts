@@ -60,7 +60,7 @@ export function SourceNeeds({ signals, ports, rows = [], admin, inline = false }
       `)}
       ${admin && addons.length > 0 && html`<a href=${'#' + ROUTE.lanesAddons} target="_blank" rel="noopener">Add-on 설정 열기 ↗</a>`}
       ${check && html`<p>${check}</p>
-        <a href=${'#' + patchbayManualPath('events')} target="_blank" rel="noopener">그룹 검사 설정과 판정 안내 ↗</a>`}
+        <a href=${'#' + patchbayManualPath('events')} target="_blank" rel="noopener">매뉴얼 E. 그룹 검사 설정과 판정 ↗</a>`}
       ${tool}
     </section>
   `

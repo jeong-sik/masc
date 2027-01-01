@@ -84,7 +84,7 @@ export function RecipeBrowser(props: BrowserProps) {
     <div className="pb-recipes" data-detail=${detail && !!selected}>
       <div className="pb-recipe-head">
         <div className="pb-setup-scope">
-          <h2>업무 조합 <span>${recipes.length}</span></h2>
+          <h2>업무 조합 <span>${recipes.length}개</span></h2>
           ${(!editing || !props.canWrite) && html`<b>${props.trial?.kind === 'example' ? '실습 · 예시 명단' : props.canWrite ? '내 작업공간' : '읽기 전용'}</b>`}
         </div>
         ${props.refresh?.stale && html`<span className="pb-recipe-warn" role="alert">갱신 실패 · 이전 목록</span>`}

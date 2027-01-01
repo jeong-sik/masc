@@ -31,17 +31,6 @@ type fact_identity =
       }
   | File_source of Keeper_memory_source_current.file_source
 
-(* Lexical evidence describes the selected claim. It does not decide
-   which of a revision and its predecessor is still useful. *)
-type lexical_match = Query_match.reason = Unfiltered | Whole_query | All_terms | Query_terms
-
-let lexical_match_to_string = function
-  | Unfiltered -> "unfiltered"
-  | Whole_query -> "whole_query"
-  | All_terms -> "all_terms"
-  | Query_terms -> "query_terms"
-;;
-
 (* [first_seen] is the stored insertion time. Every current fact has one, so
    it is a field of the match, not of an identity. *)
 type fact_match =
@@ -51,7 +40,7 @@ type fact_match =
   ; basis : Keeper_memory_os_types.basis
   ; store : fact_store
   ; first_seen : float
-  ; lexical_match : lexical_match
+  ; lexical_match : Query_match.reason
   }
 
 (* The durable stores a search reads. Either failing is the store, not the
@@ -387,7 +376,7 @@ let history_read_error_fields history =
 let add_match ~terms ~limit kept (said : Keeper_memory_recall.said) =
   let same (other : Keeper_memory_recall.said) = String.equal other.text said.text in
   if List.length kept >= limit || terms = []
-     || not (List.for_all (String_util.contains_query_term_ci said.text) terms)
+     || not (List.for_all (String_util.Memory_term.contains_ci said.text) terms)
      || List.exists same kept
   then kept
   else kept @ [said]
@@ -757,7 +746,7 @@ let keeper_memory_search_with_outcome
                ; "source_changed", `Int changed_sources
                ; "duplicate_matches_removed", `Int duplicates_removed
                ; "match_reasons", `List (List.map (fun (matched : fact_match) ->
-                 `String (lexical_match_to_string matched.lexical_match)) fact_matches)
+                 `String (Query_match.reason_to_string matched.lexical_match)) fact_matches)
                ]
            in
            let page_fields =

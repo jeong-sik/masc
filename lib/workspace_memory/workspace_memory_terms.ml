@@ -94,7 +94,7 @@ type evidence = Omitted | Matched of string list
 
 let partial query ~text =
   if query.shortened then Omitted
-  else Matched (List.filter (String_util.contains_query_term_ci text) query.words)
+  else Matched (List.filter (String_util.Memory_term.contains_ci text) query.words)
 ;;
 
 let field = "matched_terms"

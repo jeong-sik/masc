@@ -151,13 +151,24 @@ let test_short_queries_remain_retrievable () = with_base (fun base_path ->
     let result =
       View.search ~reads_keeper:reads_all ~base_path ~query ~limit:5 |> require in
     Alcotest.(check int) (query ^ " is searchable despite trigram length") 1
-      Yojson.Safe.Util.(result |> member "matches" |> to_list |> List.length)) ["배포"; "CI"])
+      Yojson.Safe.Util.(result |> member "matches" |> to_list |> List.length)) ["배포"; "CI"];
+  let open Yojson.Safe.Util in
+  let found = View.search ~reads_keeper:reads_all ~base_path ~query:"observation" ~limit:5 |> require in
+  let row = match found |> member "matches" |> to_list with
+    | [row] -> row
+    | _ -> Alcotest.fail "the related plural must remain searchable"
+  in
+  Alcotest.(check string) "the ledger returns the actual claim"
+    "Unrelated orchard observations." (row |> member "text" |> to_string);
+  Alcotest.(check bool) "an index-only hit cannot establish literal coverage" true
+    (member "all_terms_count" found = `Int 0 && member "all_terms_positions" found = `List []
+     && member "matched_terms" row = `List []))
 
 let test_index_failure_preserves_matching_without_filler () = with_base (fun base_path ->
   let literal = ["CI deploy requires approval."; "CI deploy happened yesterday."] in
   let all_terms = ["deploy waits for CI approval."; "CI checks gate the deploy."] in
   let database = ledger (literal @ all_terms @
-    ["CI unrelated checks."; "Unrelated orchard observations."]) in
+    ["CI unrelated checks."; "Unrelated orchard observations."; "CI deployment ledger."]) in
   Ledger.save ~base_path database |> require;
   let stored = List.map snd (Ledger.claims database) in
   let expected = List.filter (fun text -> List.mem text (literal @ all_terms)) stored in
@@ -185,11 +196,16 @@ let test_index_failure_preserves_matching_without_filler () = with_base (fun bas
   Alcotest.(check int) "term coverage follows the read scope" (List.length expected)
     (indexed |> member "all_terms_count" |> to_int);
   let longer = View.search ~reads_keeper:reads_all ~base_path ~query:"ci\u{00a0}CI\u{202f}deploy"
-      ~limit:5 |> require in
+      ~limit:10 |> require in
   let partial = longer |> member "matches" |> to_list
       |> List.find (fun row -> row |> member "text" |> to_string = "CI unrelated checks.") in
   Alcotest.(check (list string)) "the Curator reports only the literal term in its claim"
     [ "ci" ] (partial |> member "matched_terms" |> to_list |> List.map to_string);
+  let collision = View.search ~reads_keeper:reads_all ~base_path ~query:"CI deploy" ~limit:10
+    |> require |> member "matches" |> to_list
+    |> List.find (fun hit -> member "text" hit = `String "CI deployment ledger.") in
+  Alcotest.(check (list string)) "the longer word cannot turn a partial hit into a complete one"
+    ["CI"] (collision |> member "matched_terms" |> to_list |> List.map to_string);
   Alcotest.(check (list string)) "the incomplete scan preserves store order without reranking"
     expected (texts result);
   Alcotest.(check int) "partial and unrelated matches do not fill the result" 4

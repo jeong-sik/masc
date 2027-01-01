@@ -520,7 +520,7 @@ let test_phrase_hits_still_compete () =
     [[long; short]; [short; long]]
 ;;
 
-let test_fragment_contract_is_whitespace_split_substring_matching () =
+let test_memory_term_boundaries () =
   with_temp_dir
   @@ fun base_path ->
   let config = Masc.Workspace.default_config base_path in
@@ -533,34 +533,50 @@ let test_fragment_contract_is_whitespace_split_substring_matching () =
     ~keeper_id:meta.name
     [ fact "concatenate task-10 safely"
     ; fact "alpha deploys tuesday"
-    ; fact "\xEC\x86\x8C\xEC\xA3\xBC\xEB\xA5\xBC \xEC\xA2\x8B\xEC\x95\x84\xED\x95\x9C\xEB\x8B\xA4" (* 소주를 좋아한다 *)
+    ; fact "소주를 좋아한다"
+    ; fact "CAT가 task-1을 확인한다"
+    ; fact "concatenate task-11 after alpha"
+    ; fact "KeeperBoardQuery now reports v0.96.0 for 6ff31b2a4632"
     ];
-  let search query =
-    Runtime.keeper_memory_search_json
-      ~config
-      ~meta
-      ~ctx_work:(empty_ctx ())
+  let response query =
+    Runtime.keeper_memory_search_json ~config ~meta ~ctx_work:(empty_ctx ())
       ~args:(`Assoc [ "query", `String query; "source", `String "current" ])
     |> Yojson.Safe.from_string
-    |> match_texts
   in
-  Alcotest.(check (list string))
-    "ASCII fragments are substrings rather than lexical words"
-    [ "concatenate task-10 safely" ]
-    (search "cat task-1");
-  Alcotest.(check (list string))
-    "punctuation stays in a whitespace-delimited term"
-    []
-    (search "alpha,");
-  Alcotest.(check (list string))
-    "and a term that does not match leaves the others answering"
-    [ "alpha deploys tuesday" ]
-    (search "alpha, tuesday");
-  Alcotest.(check (list string))
-    "a term of three or more characters matches inside a word, so a Korean \
-     suffix does not hide the claim"
-    [ "\xEC\x86\x8C\xEC\xA3\xBC\xEB\xA5\xBC \xEC\xA2\x8B\xEC\x95\x84\xED\x95\x9C\xEB\x8B\xA4" ]
-    (search "\xEC\x86\x8C\xEC\xA3\xBC\xEB\xA5\xBC \xEB\xA7\x88\xEC\x85\xA8\xEB\x8B\xA4" (* 소주를 마셨다 *));
+  let search query = match_texts (response query) in
+  List.iter (fun term ->
+    Alcotest.(check (list string)) "term interiors cannot select a claim"
+      ["CAT가 task-1을 확인한다"] (search term))
+    ["cat"; "task-1"; "cat task-1"];
+  List.iter (fun term ->
+    Alcotest.(check (list string)) "an incomplete identifier cannot select the record"
+      [] (search term)) ["Board"; "0.96"; "6ff31b2a46"];
+  let deploy = response "deploy" in
+  Alcotest.(check (list string)) "an English inflection still finds the action"
+    ["alpha deploys tuesday"] (match_texts deploy);
+  check_current_search_selection ~eligible:1 ~offset:0 ~reasons:["index_only"] deploy;
+  check_current_search_selection ~eligible:1 ~offset:0 ~reasons:["query_terms"]
+    (response "deploy tuesday");
+  let partial = response "cat alpha" in
+  check_current_search_selection ~eligible:3 ~offset:0
+    ~reasons:["query_terms"; "query_terms"; "query_terms"] partial;
+  Alcotest.(check (list string)) "punctuation stays in a whitespace-delimited term"
+    [] (search "alpha,");
+  Alcotest.(check (list string)) "other words remain eligible"
+    ["alpha deploys tuesday"] (search "alpha, tuesday");
+  List.iter (fun query ->
+    Alcotest.(check (list string)) "Korean inflections do not hide the claim"
+      ["소주를 좋아한다"] (search query))
+    ["소주"; "소주를 마셨다"; "좋아한"];
+  let history =
+    Runtime.keeper_memory_search_json ~config ~meta
+      ~ctx_work:(Masc.Keeper_context_runtime.append (empty_ctx ())
+        (Agent_core.Types.user_msg "concatenate task-10 safely"))
+      ~args:(`Assoc ["query", `String "cat task-1"; "source", `String "history"])
+    |> Yojson.Safe.from_string
+  in
+  Alcotest.(check (list string)) "a message cannot supply false evidence"
+    [] (match_texts history);
   let history_empty =
     Runtime.keeper_memory_search_json
       ~config
@@ -863,9 +879,9 @@ let suites =
             test_combined_ranking_before_limit
       ; tool_case "literal phrases still compete" `Quick test_phrase_hits_still_compete
       ; tool_case
-            "fragment matching contract is explicit"
+            "memory search observes ASCII token boundaries"
             `Quick
-            test_fragment_contract_is_whitespace_split_substring_matching
+            test_memory_term_boundaries
       ; tool_case
             "an unreadable memory log leaves all its current facts"
             `Quick

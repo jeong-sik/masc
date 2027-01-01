@@ -2,10 +2,12 @@
 
     Transient ranking builds a private in-memory SQLite FTS5 table over the
     supplied texts, asks it for every text holding any whitespace-separated term of
-    the query, and drops the table. SQLite owns tokenization (the [trigram]
-    tokenizer: case-insensitive substrings of three or more characters, so a
-    Korean suffix does not hide a stem) and BM25 ranking; this module adds no
-    stop-word, stemming, regular-expression, or intent rules. Per-Keeper cached
+    the query, and drops the table. SQLite supplies trigram candidates and
+    BM25 scores. {!String_util.Memory_term} defines the lexical boundaries.
+    For indexed ASCII alphabetic words, SQLite's Porter tokenizer
+    retrieves additional hits after the literal ranking. A literal
+    hit keeps its original score and position. Evidence never includes a word solely
+    because its stem matched. Per-Keeper cached
     ranking checks the supplied facts against the stored content digest.
 
     The table is built and queried as one job on the process domain pool when
@@ -16,11 +18,12 @@
     transient index finds its rows once per index and keeps them for later
     queries (RFC curator-ranks-each-short-term-once);
     the persistent index compares it with the Keeper's rows on each query.
-    Both judge a row with {!String_util.contains_query_term_ci}: short ASCII word
-    terms (1–2 alphanumeric characters) enforce ASCII word boundaries (so [RC]
-    matches [RC는] and [RC-12] while excluding [source]/[SRC], and [no] excludes
-    [astronomy]), while short non-ASCII or punctuated terms keep case-insensitive
-    substring matching. A hit uses its actual occurrence count and the
+    Both require ASCII alphanumeric endpoints to line up at every length.
+    [RC] matches [RC는] and [RC-12], [cat] skips [concatenate] and [task-1]
+    skips [task-10]. Korean terms remain searchable before a suffix.
+    For a trigram term with interior occurrences in this corpus, count only
+    aligned starts and recompute its document frequency before filtering or
+    applying a limit. A hit uses its actual occurrence count and the
     document's trigram length in the same BM25 calculation as FTS5.
     Lengths assume UTF-8 without embedded NUL. Malformed input can have
     a different token count in the underlying SQLite version.
@@ -44,8 +47,9 @@ end
 
 val rank : query:string -> string list -> ((int * float) list, error) result
 (** [rank ~query texts] is the positions in [texts] of the texts holding any
-    term of [query], best first, each with its BM25 score (lower is better;
-    ties keep input order). A query with no term ranks nothing. *)
+    term of [query], followed by additional stem matches. Each list has
+    its own BM25 scores (lower is better within a list, ties keep input
+    order). A query with no term ranks nothing. *)
 
 val rank_by : query:string -> claim_of:('a -> string) -> 'a list -> ((int * float) list, error) result
 (** Rank immutable rows as {!rank} would rank their claims. For a nonempty
@@ -164,7 +168,7 @@ val sync_snapshot
   -> (int, error) result
 
 (** Query the persistent per-Keeper SQLite WAL FTS5 index directly off-domain.
-    Returns matching facts ordered by BM25 score (best first). *)
+    Returns matching facts in the same order as {!rank}. *)
 val search_persistent
   :  keepers_dir:string
   -> keeper_id:string

@@ -165,8 +165,21 @@ let test_short_term_bm25 () =
     ["계류장 안내문"; "계류장 계류장"; "안내문 제목"; "항구"; "승선"; "출항"];
   (* A case variant can follow a multi-byte character. Reuse the
      counter for misses, two matches and a final single match. *)
-  same ~short:"가A" ~indexed:"가AB" ~matches:2
-    ["가"; "가ab. 가AB."; "아무것도"; "가Ab"; "다른 항목"];
+  same ~short:"가A" ~indexed:"가A형" ~matches:2
+    ["가"; "가a형. 가A형."; "아무것도"; "가A형"; "다른 항목"; "가AB"];
+  (* Equivalent term and document frequencies, including a valid and
+     several invalid occurrences in the same document. A post-filter on
+     already ranked rows cannot achieve this. *)
+  same ~short:"cat" ~indexed:"lynx" ~matches:2
+    ["concatenate"; "cat cat lynx lynx bobcat"; "cat가 lynx도"; "catalog"; "catch"; "quiet"; "rest"];
+  same ~short:"task-1" ~indexed:"west" ~matches:2
+    ["task-10"; "subtask-1"; "Task-1, west."; "task-1은 west에"; "task-11"; "other"];
+  same ~short:"cat CAT 계류" ~indexed:"lynx lynx 계류장" ~matches:3
+    ["a catalog"; "cat lynx"; "wildcat"; "계류장"; "계류장 CAT lynx"; "other"];
+  same ~short:"reports" ~indexed:"cedar" ~matches:2
+    ["reporting cedar"; "reported report cedar cedar"; "unreported"; "port"; "gate"; "rest"];
+  same ~short:"CAFÉ" ~indexed:"forest" ~matches:2
+    ["Café forest"; "CAFÉ café forest forest"; "xCAFÉ"; "xcafé"; "gate"; "rest"];
   same ~short:"12" ~indexed:"12항" ~matches:2
     ["A12 120"; "12항. 12항"; "112호"; "12항"; "부록"];
   (* Three overlapping bigrams in the first row and one in the second. *)
@@ -446,7 +459,7 @@ let test_short_terms_looked_up_together_rank_the_same () =
     "the same rows, scores and order" alone (ok together);
   Alcotest.(check bool) "every query finds a claim" true (List.for_all (fun rows -> rows <> []) alone)
 
-(* Both indexes judge short terms with the same contains_query_term_ci (RFC
+(* Both indexes judge short terms with the same boundary rule (RFC
    curator-ranks-each-short-term-once): the persistent per-Keeper index over
    its rows on each query, the transient one from its per-index memo. Both
    index only the claim, so for the same facts they give the same claims in
@@ -468,6 +481,20 @@ let test_transient_ranks_like_the_persistent_index () =
     ; "RC-12 release DB"
     ; "CI가 끝났다. CI도 성공했다"
     ; "city notes on schema"
+    ; "catalog task-10"
+    ; "bobcat subtask-1"
+    ; "CAT가 task-1을 확인한다"
+    ; "cat cat catalog"
+    ; "task-11 and task-12"
+    ; "gamma deploys on friday"
+    ; "redeploys on tuesday"
+    ; "CAFÉ by the lake"
+    ; "xcafé"
+    ; "The operator is responsible for the local ferry terminal and its operation."
+    ; "operation"
+    ; "suboperator"
+    ; "new"
+    ; "daily news"
     ]
   in
   let facts = List.map fact claims in
@@ -493,7 +520,25 @@ let test_transient_ranks_like_the_persistent_index () =
          (persistent query) (transient query))
     [ "db"; "c"; "가"; "50%"; "RC"; "CI"; "no"; "schema db"; "DB rc"; "db c C";
       "migration RC db"; "release 가 CI"; "absent DB"; "absent ZZ"; "schema CI";
-      "pipeline service migration 보류한다 policy release 끝났다 notes CI" ];
+      "pipeline service migration 보류한다 policy release 끝났다 notes CI";
+      "cat"; "task-1"; "CAT task-1"; "cat cat schema DB"; "task-1 CI"; "ask-1";
+      "deploy"; "deployed task-1"; "café"; "CAFÉ deploy"; "operator"; "news";
+      "operator deploy"; "OPERATOR operator deployed" ];
+  Alcotest.(check (list string)) "stem siblings never crowd an existing word out of a page"
+    [List.nth claims 17] (List.map fst (persistent ~limit:1 "operator"));
+  Alcotest.(check (list string)) "each channel keeps its own matches, the spelling comes first"
+    ["daily news"; "new"] (List.map fst (persistent "news"));
+  Alcotest.(check (list string)) "a direct hit shared with the other ranking consumes one slot"
+    [List.nth claims 17; "operation"] (List.map fst (persistent ~limit:2 "operator"));
+  Alcotest.(check (list string)) "either word can supply an additional hit"
+    (List.sort String.compare [List.nth claims 17; "operation"; "gamma deploys on friday"])
+    (List.sort String.compare (List.map fst (persistent "operator deploy")));
+  Alcotest.(check (list string)) "a related form without a trigram match still answers"
+    ["gamma deploys on friday"] (List.map fst (persistent "deployed"));
+  Alcotest.(check (list string)) "an interior occurrence cannot remove a Unicode fold"
+    ["CAFÉ by the lake"] (List.map fst (persistent "café"));
+  Alcotest.(check (list string)) "the page excludes numeric and left-edge collisions before limiting"
+    [List.nth claims 10] (List.map fst (persistent ~limit:1 "task-1"));
   Alcotest.(check (list string)) "a short-only hit can win before the page limit"
     [ List.nth claims 6 ] (List.map fst (persistent ~limit:1 "schema CI"));
   Alcotest.(check (list string)) "both terms, the rarer term, then the common one"

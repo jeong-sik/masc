@@ -30,17 +30,27 @@ val query_token_is_whole_word : string -> bool
 (** Whether {!contains_query_term_ci} accepts this token of {!query_tokens}
     only where no ASCII letter or digit touches it. *)
 
-val query_token_boundaries_at : string -> token:string -> at:int -> bool
-(** For a token already matched at byte offset [at], check both word
-    boundaries as in {!contains_query_term_ci}. This checks no spelling. *)
-
 val find_query_term_ci : string -> string -> int option
 (** The byte index of the first match {!contains_query_term_ci} accepts. *)
 
-val query_term_frequency_ci : term:string -> string -> int
-(** [query_term_frequency_ci ~term] prepares one counter for many texts.
-    It counts matching starts including overlaps, using the boundaries
-    of {!find_query_term_ci}, without copying each text. *)
+module Memory_term : sig
+  (** For memory lookup, an ASCII letter or digit at either end of the
+      query must coincide with the edge of an ASCII alphanumeric run.
+      This rule is independent of the minimum size of an index token. *)
+  val contains_ci : string -> string -> bool
+  val frequency_ci : term:string -> string -> int
+  val aligned_at : string -> token:string -> at:int -> bool
+  (** The spelling already matches. Check just the endpoints. *)
+
+  val needs_boundaries : string -> bool
+  val iter_words : (string -> unit) -> string -> unit
+  (** Visit whole ASCII alphanumeric runs in ASCII lowercase. A run
+      containing digits is one identifier, never two English words. *)
+  type occurrences = Absent | Interior_only | Aligned_only | Both
+  val observe_ci : term:string -> occurrences -> string -> occurrences
+  (** Accumulate aligned and rejected starts across fields. A rejected
+      start must neither suppress a spelling fallback nor affect BM25. *)
+end
 
 val contains_all_query_terms_ci : string -> string -> bool
 (** Like [contains_all_tokens_ci], using [contains_query_term_ci] for each

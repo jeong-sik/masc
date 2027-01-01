@@ -173,10 +173,6 @@ let boundaries_at haystack ~at ~after ~left ~right =
   (not left || at = 0 || not (is_ascii_word haystack.[at - 1]))
   && (not right || after = String.length haystack || not (is_ascii_word haystack.[after]))
 
-let query_token_boundaries_at haystack ~token ~at =
-  let whole = query_token_is_whole_word token in
-  boundaries_at haystack ~at ~after:(at + String.length token) ~left:whole ~right:whole
-
 (* Only ASCII letters have case variants under the search contract.
    Prepare the search once. A case-invariant term can use the byte search
    on the original text. Other terms fold just the bytes being compared. *)
@@ -205,17 +201,69 @@ let find_query_term_ci haystack term =
   | None -> None
   | Some bounds -> query_term_from term bounds haystack 0
 
-let query_term_frequency_ci ~term =
-  match query_term_boundaries term with
-  | None -> Fun.const 0
-  | Some bounds ->
-    let find = query_term_from term bounds in
-    let rec count text hits pos =
-      match find text pos with
-      | None -> hits
-      | Some at -> count text (hits + 1) (at + 1)
+module Memory_term = struct
+  let ends token =
+    let length = String.length token in
+    length > 0 && is_ascii_word token.[0], length > 0 && is_ascii_word token.[length - 1]
+
+  let needs_boundaries token =
+    let left, right = ends token in
+    left || right
+
+  let aligned_at text ~token ~at =
+    let left, right = ends token in
+    boundaries_at text ~at ~after:(at + String.length token) ~left ~right
+
+  let bounds term =
+    if String.for_all is_ascii_space term then None else Some (ends term)
+
+  let frequency_ci ~term =
+    match bounds term with
+    | None -> Fun.const 0
+    | Some edges ->
+      let find = query_term_from term edges in
+      let rec count text hits pos =
+        match find text pos with
+        | None -> hits
+        | Some at -> count text (hits + 1) (at + 1)
+      in
+      fun text -> count text 0 0
+
+  let iter_words emit text =
+    let length = String.length text in
+    let rec walk start at =
+      if at < length && is_ascii_word text.[at] then walk start (at + 1)
+      else (
+        if start < at then emit (String.lowercase_ascii (String.sub text start (at - start)));
+        if at < length then walk (at + 1) (at + 1))
     in
-    fun text -> count text 0 0
+    walk 0 0
+
+  let contains_ci text term =
+    match bounds term with
+    | None -> false
+    | Some (false, false) -> contains_substring_ci text term
+    | Some edges -> Option.is_some (query_term_from term edges text 0)
+
+  type occurrences = Absent | Interior_only | Aligned_only | Both
+
+  let observe_ci ~term =
+    let find = query_term_from term (false, false) in
+    let rec check seen text pos =
+      if seen = Both then Both
+      else match find text pos with
+      | None -> seen
+      | Some at ->
+        let next = match seen, aligned_at text ~token:term ~at with
+          | (Absent | Aligned_only), true -> Aligned_only
+          | (Absent | Interior_only), false -> Interior_only
+          | Interior_only, true | Aligned_only, false | Both, _ -> Both
+        in
+        check next text (at + 1)
+    in
+    if String.length term = 0 then fun seen _ -> seen
+    else fun seen text -> check seen text 0
+end
 
 let contains_query_term_ci haystack term =
   match query_term_boundaries term with

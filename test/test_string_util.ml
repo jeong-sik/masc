@@ -337,14 +337,14 @@ let test_short_query_terms_use_boundaries () =
   check (option int) "the place is that of the match the boundary admits" (Some 12)
     (SU.find_query_term_ci "source then RC" "RC");
   check (option int) "the place counts bytes" (Some 4) (SU.find_query_term_ci "갑 소주를" "소주");
-  let phrase = SU.query_term_frequency_ci ~term:"RC 조건" in
+  let phrase = SU.Memory_term.frequency_ci ~term:"RC 조건" in
   check (list int) "a prepared phrase keeps word boundaries across documents" [0; 2; 0; 1]
     (List.map phrase ["SRC 조건"; "rc 조건, RC 조건"; ""; "SRC 조건 뒤 RC 조건"]);
-  let counts = SU.query_term_frequency_ci ~term:"가가" in
+  let counts = SU.Memory_term.frequency_ci ~term:"가가" in
   check (list int) "distinct starts can overlap and never span documents" [2; 0; 0; 1]
     (List.map counts ["가가가"; "가"; "가"; "가가"]);
   check int "a term without words has no occurrences" 0
-    (SU.query_term_frequency_ci ~term:" \t" "a \tb");
+    (SU.Memory_term.frequency_ci ~term:" \t" "a \tb");
   check bool "AND fallback cannot restore short-term noise" false
     (SU.contains_all_query_terms_ci "source policy" "RC policy");
   check bool "AND fallback finds genuine short term" true

@@ -301,9 +301,7 @@ let search_with_rank ~rank ~reads_keeper ~base_path ~query ~limit =
       Keeper_memory_search_match.select ~query:expression ~claim_of
         ~rank:(fun () -> rank ~query:expression (List.map claim_of candidates)) candidates
     in
-    let complete (_, reason) = match (reason : Keeper_memory_search_match.reason) with
-      | Whole_query | All_terms -> true
-      | Query_terms | Unfiltered -> false in
+    let complete (_, reason) = Keeper_memory_search_match.covers_all_terms reason in
     (* A Curator fallback only publishes complete lexical matches. The
        caller must know that missing fragments could not be ranked. *)
     let selected, ranking_unavailable =

@@ -209,7 +209,7 @@ let collect ~reads_keeper words db =
       let* score = score_of_row stmt in
       let skip = Ok (count + 1) in
       let problem cause =
-        if Option.is_some score || words.short <> [] then invalid_row stmt cause else skip
+        if Option.is_some score || words.counted <> [] then invalid_row stmt cause else skip
       in
       match row_key_opt stmt with
       | None -> problem Unknown_kind
@@ -224,15 +224,7 @@ let collect ~reads_keeper words db =
             Option.iter (Hashtbl.replace scores key) score;
             Ok (count + 1)))
   in
-  (* Only one exact visible copy per key has survived. When this leaves
-     out any row, discard all scores that used that row's statistics. *)
-  let ranking =
-    match words.matching with
-    | Some expression when physical <> Hashtbl.length documents && Hashtbl.length scores > 0 ->
-      `Reindex expression
-    | Some _ | None -> `Scored scores
-  in
-  Ok (documents, ranking)
+  Ok (documents, scores, physical <> Hashtbl.length documents)
 ;;
 
 (* SQL visibility predicates cannot change the corpus of bm25(). Only
@@ -258,22 +250,52 @@ let reader_scores documents expression =
     scores)
 ;;
 
-let rank words terms (documents, ranking) =
-  let+ scores =
-    match ranking with
-    | `Reindex expression -> reader_scores documents expression
-    | `Scored scores -> Ok scores
+let rank plan terms (documents, raw, excluded) =
+  (* Only inspect already authorized trigram candidates. Hidden documents
+     cannot choose the scorer or supply related words. *)
+  let probe term =
+    let inspect = Fts5_query.probe_field ~term in
+    Ok (Hashtbl.fold (fun key _ seen ->
+      let row, _ = Hashtbl.find documents key in
+      inspect (inspect (inspect seen row.title) row.body) row.facets)
+      raw String_util.Memory_term.Absent)
   in
-  let scan = Fts5_query.scan words in
+  let module Vocabulary = Fts5_query.Vocabulary in
+  let* rankings =
+    if not (Vocabulary.needed plan) || Hashtbl.length documents = 0 then
+      Fts5_query.for_corpus plan ~related:(fun _ -> Ok []) ~probe
+    else
+      (* The shared FTS index also covers other readers. Build the
+         vocabulary from this read's checked documents, field by field. *)
+      World_memory_db.with_search_table (fun db ->
+        let texts = Hashtbl.to_seq_values documents
+          |> Seq.concat_map (fun (row, _) -> List.to_seq [row.title; row.body; row.facets]) in
+        let available result = Result.map_error (fun detail -> World_memory_db.Db_unavailable detail) result in
+        let* () = Sql.transaction db Sqlite_statement.Write (fun () ->
+          available (Vocabulary.replace db texts)) in
+        let related term = available (Vocabulary.related db term) in
+        Fts5_query.for_corpus plan ~related ~probe)
+  in
+  let words = rankings.literal in
+  let+ scores =
+    match Fts5_query.matching words with
+    | None -> Hashtbl.clear raw; Ok raw
+    | Some expression when (excluded || words.indexed <> plan.indexed)
+                            && Hashtbl.length raw > 0 ->
+      reader_scores documents expression
+    | Some _ -> Ok raw
+  in
+  let scan = Fts5_query.scan rankings in
   Hashtbl.iter (fun key (row, subject) ->
     let full_text = Hashtbl.find_opt scores key in
-    if Option.is_some full_text || words.short <> [] then (
+    if Option.is_some full_text || words.counted <> [] || Option.is_some rankings.related then (
       Fts5_query.observe scan ~full_text ~columns:[row.title; row.body; row.facets] (fun () ->
         let text = searchable row in
-        let complete = List.for_all (String_util.contains_query_term_ci text) terms in
+        let complete = List.for_all (String_util.Memory_term.contains_ci text) terms in
         fun ~score -> { row; subject; score; complete })))
     documents;
   Fts5_query.scored scan ~make:(fun finish ~score -> finish ~score)
+    ~key:(fun hit -> hit.row.kind, hit.row.id) ~compare:compare_hits
 ;;
 
 type page =
@@ -303,8 +325,7 @@ let find ~reads_keeper ~base_path ~query ~limit =
       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
         let+ hits = rank words terms corpus in
         let complete = List.fold_left (fun n row -> if row.complete then n + 1 else n) 0 hits in
-        let ranked = List.sort compare_hits hits in
-        let selected = List.take (Int.max 0 (Int.min max_limit limit)) ranked in
+        let selected = List.take (Int.max 0 (Int.min max_limit limit)) hits in
         { terms = query
         ; hits = List.map (project query) selected
         ; total_matches = List.length hits

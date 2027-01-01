@@ -207,6 +207,18 @@ let test_term_coverage_and_privacy () =
      && List.for_all (fun row -> not (List.mem_assoc "matched_terms" (Json.to_assoc row)))
           (items "matches" shortened));
   let cafe = publish base_path keeper_name 9. "Café by the water" in
+  ignore (publish base_path keeper_name 10. "xCAFÉ");
+  let action = publish base_path keeper_name 11. "The pilot deploys on Friday" in
+  ignore (publish base_path keeper_name 12. "The team redeploys on Saturday");
+  let stemmed = search "deployed" in
+  check int "an English inflection cannot certify literal coverage" 0
+    Json.(stemmed |> member "all_terms_count" |> to_int);
+  (match items "matches" stemmed with
+   | [hit] ->
+     check string "the shared vocabulary finds an inflection without its trigram"
+       action (field "target_id" hit);
+     check int "no invented literal words" 0 (List.length (items "matched_terms" hit))
+   | _ -> fail "expected one inflected term");
   let folded = search "CAFÉ" in
   check int "trigram case folding is broader than literal ASCII folding" 0
     Json.(folded |> member "all_terms_count" |> to_int);
@@ -216,6 +228,39 @@ let test_term_coverage_and_privacy () =
     check (list string) "present, no literal matches" []
       (List.map Json.to_string (items "matched_terms" hit))
   | _ -> fail "expected one Unicode trigram hit"
+;;
+
+let test_spelling_before_stemming () =
+  with_workspace @@ fun base_path ->
+  let module Search = Masc.World_memory_search in
+  let lookup reads_keeper =
+    let page = world (Search.find ~reads_keeper ~base_path ~query:"operator"
+        ~limit:Search.default_limit) in
+    List.map (function
+      | Search.Fact_hit (hit, _) -> hit.target_id, hit.score
+      | Search.Resource_hit _ -> fail "unexpected resource") page.hits
+  in
+  let reader = String.equal keeper_name in
+  let related = ["operation"; "operate"; "operating"; "operative"; "one operation"] in
+  List.iteri (fun i word -> ignore (publish base_path keeper_name (Float.of_int (i + 1)) word)) related;
+  ignore (publish base_path keeper_name 6. "cooperator");
+  let fallback = lookup reader in
+  check int "the related words can fill a page" Search.default_limit (List.length fallback);
+  let exact = publish base_path "writer" 7.
+      "The operator responsible for the long distance passenger line is named in the agreement." in
+  check string "a short stem sibling cannot displace the requested word"
+    exact (fst (List.hd (lookup (Fun.const true))));
+  check (list (pair string (float 0.))) "an unreadable exact spelling cannot suppress or reorder the fallback"
+    fallback (lookup reader);
+  let page = read base_path (`Assoc ["query", `String "operator"]) in
+  let shown = items "matches" page in
+  check string "the literal record leads the Keeper's first page"
+    exact (field "target_id" (List.hd shown));
+  check bool "other records are retained as additional hits without literal evidence" true
+    (Json.member "truncated" page = `Bool true &&
+     List.for_all (fun row -> Json.member "matched_terms" row = `List []) (List.tl shown));
+  check (list int) "its displayed position is backed by the literal word"
+    [0] (List.map Json.to_int (items "all_terms_positions" page))
 ;;
 
 let test_coverage_does_not_override_rank () =
@@ -798,6 +843,8 @@ let () =
       [ test_case "Curator source groups and conflicts remain separate from World edges" `Quick
           test_visible_curator_classification_of_world_sources
       ; test_case "visible term coverage" `Quick test_term_coverage_and_privacy
+      ; test_case "visible literal evidence ranks independently of stem relatives" `Quick
+          test_spelling_before_stemming
       ; test_case "term coverage follows ranked hits across a page" `Quick test_coverage_does_not_override_rank
       ; test_case "a reply keeps the words searched at the time" `Quick test_recorded_search_words
       ; test_case "trigram frequency excludes private resources before pagination" `Quick

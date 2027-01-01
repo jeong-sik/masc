@@ -2,7 +2,14 @@
 
 type coverage = Complete | Index_unavailable
 
-type reason = Unfiltered | Whole_query | All_terms | Query_terms
+type reason
+
+val reason_to_string : reason -> string
+(** The stored name of the evidence for one returned hit. *)
+
+val covers_all_terms : reason -> bool
+(** Only a literal match of the full phrase or all terms establishes
+    coverage. A related word from the index cannot establish it. *)
 
 type 'a t =
   { hits : ('a * reason) list
@@ -16,8 +23,8 @@ val select :
   ?file_path_of:('a -> string option) ->
   rank:(unit -> ((int * float) list, Keeper_memory_search_index.error) result) ->
   claim_of:('a -> string) -> query:string -> 'a list -> 'a t
-(** The index returns positions in rank order. A literal match describes a
-    hit but never moves it ahead of a better-ranked claim. An exact path
+(** The index returns positions in rank order. Literal term coverage
+    describes a hit and does not change that order. An exact path
     or basename addresses the file directly. A term naming a file can
     also retrieve an otherwise unranked row. A fallback scan uses store
     order and reports [Index_unavailable] when the index failed. *)

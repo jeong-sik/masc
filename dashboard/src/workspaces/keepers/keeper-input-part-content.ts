@@ -54,6 +54,7 @@ const SEARCH_MATCH_REASONS = {
   whole_query: '검색 문구 전체 포함',
   all_terms: '모든 검색어 포함',
   query_terms: '검색어 일부 일치',
+  index_only: '색인으로 찾음 · 검색어 직접 일치 없음',
 } as const
 
 type SearchMatchReason = keyof typeof SEARCH_MATCH_REASONS

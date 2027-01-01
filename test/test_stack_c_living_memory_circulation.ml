@@ -1404,7 +1404,33 @@ let test_words_rank_within_the_readers_world () =
   in
   let before = compare () in
   put "other" ("계류장 계류장 " ^ String.make 512 'x');
-  check (float 0.) "only readable documents contribute lengths" before (compare ())
+  check (float 0.) "only readable documents contribute lengths" before (compare ());
+  let evidence = "task-1을 고친 기록" in
+  put ~facets:["cat"; "lynx"] "pilot" evidence;
+  put "pilot" "concatenate task-10";
+  put "pilot" "subtask-1 wildcat";
+  put "pilot" "catalog and task-11";
+  let verify () =
+    let best, score, total, complete = first "cat task-1" visible in
+    check string "only an aligned body and facet survive" evidence best;
+    check (pair int (option int)) "interiors count as neither hits nor complete evidence"
+      (1, Some 1) (total, complete);
+    let _, clean, _, _ = first "lynx task-1" visible in
+    check (float Float.epsilon) "interior occurrences do not contribute to document frequency"
+      clean score;
+    let partial = world (Search.find ~reads_keeper:visible ~base_path ~query:"cat violet" ~limit:10) in
+    check int "mixed query keeps native matches and corrected matches" 3 partial.total_matches;
+    List.iter (function
+      | Search.Fact_hit (hit, fact) ->
+        let word = if fact.claim = evidence then "cat" else "violet" in
+        check bool "only the matching term appears in the evidence" true
+          (hit.matched_terms = Masc.Workspace_memory_terms.Matched [word])
+      | Resource_hit _ -> fail "unexpected resource") partial.hits;
+    score
+  in
+  let prior = verify () in
+  put "other" "cat cat task-1";
+  check (float 0.) "a hidden direct match cannot change corrected term scores" prior (verify ())
 ;;
 
 (* task-3978: a ledger written by v0.78.0 or earlier keeps rows under the

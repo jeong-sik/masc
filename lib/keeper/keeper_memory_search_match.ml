@@ -1,7 +1,20 @@
 module Names = Set.Make (String)
 
 type coverage = Complete | Index_unavailable
-type reason = Unfiltered | Whole_query | All_terms | Query_terms
+type reason = Unfiltered | Whole_query | All_terms | Query_terms | Index_only
+
+let reason_to_string = function
+  | Unfiltered -> "unfiltered"
+  | Whole_query -> "whole_query"
+  | All_terms -> "all_terms"
+  | Query_terms -> "query_terms"
+  | Index_only -> "index_only"
+;;
+
+let covers_all_terms = function
+  | Whole_query | All_terms -> true
+  | Query_terms | Index_only | Unfiltered -> false
+;;
 
 type 'a t =
   { hits : ('a * reason) list
@@ -35,12 +48,13 @@ let select ?file_path_of ~rank ~claim_of ~query items =
     let explain item =
       let claim = claim_of item in
       let holds term =
-        String_util.contains_query_term_ci claim term || names_file item (String.equal term)
+        String_util.Memory_term.contains_ci claim term || names_file item (String.equal term)
       in
       let reason =
-        if direct item || String_util.contains_query_term_ci claim query then Whole_query
+        if direct item || String_util.Memory_term.contains_ci claim query then Whole_query
         else if terms <> [] && List.for_all holds terms then All_terms
-        else Query_terms
+        else if List.exists holds terms then Query_terms
+        else Index_only
       in
       item, reason
     in
@@ -51,7 +65,7 @@ let select ?file_path_of ~rank ~claim_of ~query items =
         Log.Keeper.warn "keeper_memory_search has partial index coverage: %s"
           (Keeper_memory_search_index.error_to_string error);
       let hits = List.filter_map (fun item ->
-        if direct item || locator item || List.exists (String_util.contains_query_term_ci (claim_of item)) terms
+        if direct item || locator item || List.exists (String_util.Memory_term.contains_ci (claim_of item)) terms
         then Some (explain item) else None) items in
       { hits; coverage = Index_unavailable }
     | Ok ranked ->

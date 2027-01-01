@@ -354,6 +354,11 @@ let test_live_keeper_asks_roundtrip () =
     let with_questions questions = replace "questions" (`List questions) row in
     let invalid label rows = ignore (expect_err label (decode rows) : string) in
     invalid "same ask twice" [ row; row ];
+    invalid "blank ask ID" [ replace "askId" (`String "  ") row ];
+    let named = replace "askId" (`String " ask-open ") row in
+    let both = ok_or_fail "distinct padded ID" (decode [ row; named ]) in
+    Alcotest.(check (list string)) "both original ask IDs" [ "ask-open"; " ask-open " ]
+      (List.map (fun (r : Wire_approvals.ask_row) -> r.ask_id) both);
     invalid "inconsistent open" [ replace "resolution" (replace "open" (`Bool false) resolution) row ];
     invalid "no questions" [ with_questions [] ];
     invalid "duplicate question" [ with_questions [ question; question ] ];

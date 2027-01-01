@@ -120,17 +120,24 @@ let decode_ask_resolution json =
 
 let distinct_by field key rows =
   let seen = Hashtbl.create ~random:true 8 in
-  let rec visit = function
+  let rec visit index = function
     | [] -> Ok ()
     | row :: rest ->
         let id = key row in
-        if Hashtbl.mem seen id then Error ("duplicate " ^ field)
-        else begin
-          Hashtbl.add seen id ();
-          visit rest
-        end
+        (match Hashtbl.find_opt seen id with
+        | Some earlier ->
+            Error (Printf.sprintf "duplicate %s at indices %d and %d" field earlier index)
+        | None ->
+            Hashtbl.add seen id index;
+            visit (index + 1) rest)
   in
-  visit rows
+  visit 0 rows
+
+(* Provider call IDs and journal keys are opaque. Only use trimming to
+   detect a missing identifier, never to select another request. *)
+let opaque_id field raw =
+  if String.equal (String.trim raw) "" then Error (field ^ " must be nonblank")
+  else Ok raw
 
 let decision_target field raw =
   if String.equal raw "" || not (String.equal raw (String.trim raw)) then
@@ -138,19 +145,19 @@ let decision_target field raw =
   else Ok raw
 
 let decode_graphql_ask_choice (c : Keeper_asks_graphql_t.keeper_ask_choice) =
-  let* _ =
-    Wire_schedules.sched_nonblank ~field:"keeperAsks.asks[].questions[].choices[].choiceId"
+  let* choice_id =
+    opaque_id "keeperAsks.asks[].questions[].choices[].choiceId"
       c.choice_id
   in
   let* label =
     Wire_schedules.sched_nonblank ~field:"keeperAsks.asks[].questions[].choices[].label"
       c.label
   in
-  Ok { choice_id = c.choice_id; label; description = nonblank_opt_str c.description }
+  Ok { choice_id; label; description = nonblank_opt_str c.description }
 
 let decode_graphql_ask_question (q : Keeper_asks_graphql_t.keeper_ask_question) =
-  let* _ =
-    Wire_schedules.sched_nonblank ~field:"keeperAsks.asks[].questions[].questionId"
+  let* question_id =
+    opaque_id "keeperAsks.asks[].questions[].questionId"
       q.question_id
   in
   let* _ =
@@ -176,7 +183,7 @@ let decode_graphql_ask_question (q : Keeper_asks_graphql_t.keeper_ask_question) 
   in
   Ok
     {
-      question_id = q.question_id;
+      question_id;
       header = q.header;
       prompt;
       mode;
@@ -204,7 +211,7 @@ let decode_graphql_ask_resolution = function
       Ok (Ask_withdrawn { reason; withdrawn_at })
 
 let decode_graphql_ask_row (row : Keeper_asks_graphql_t.keeper_ask) =
-  let* ask_id = decision_target "keeperAsks.asks[].askId" row.ask_id in
+  let* ask_id = opaque_id "keeperAsks.asks[].askId" row.ask_id in
   let* keeper = decision_target "keeperAsks.asks[].keeperName" row.keeper in
   let* asked_at =
     Wire_schedules.sched_finite_float ~field:"keeperAsks.asks[].askedAt" row.asked_at
@@ -269,9 +276,9 @@ let require_approval_seconds ~non_negative field f =
 let decode_tool_approval_row
     (row : Keeper_tool_approvals_graphql_t.keeper_tool_approval) =
   let* approval_id = decision_target "keeperToolApprovals[].approvalId" row.approval_id in
-  let* tool_call_id = decision_target "keeperToolApprovals[].toolCallId" row.tool_call_id in
+  let* tool_call_id = opaque_id "keeperToolApprovals[].toolCallId" row.tool_call_id in
   let* keeper = decision_target "keeperToolApprovals[].keeper" row.keeper in
-  let* tool = decision_target "keeperToolApprovals[].tool" row.tool in
+  let* tool = opaque_id "keeperToolApprovals[].tool" row.tool in
   let* asked_at = require_approval_seconds ~non_negative:false "askedAt" row.asked_at in
   let* timeout_sec =
     match row.timeout_sec with

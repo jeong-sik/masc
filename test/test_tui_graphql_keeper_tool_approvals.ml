@@ -175,14 +175,20 @@ let test_a_malformed_answer_is_rejected () =
        Alcotest.(check (option (float 0.0))) "timeoutSec" (Some 60.0) row.timeout_sec
    | Ok rows -> Alcotest.failf "baseline: expected one row, got %d" (List.length rows)
    | Error msg -> Alcotest.failf "baseline: %s" msg);
-  let pair second =
+  let two_waits second =
     let open Yojson.Safe.Util in
     let first json = member "data" json |> member "keeperToolApprovals" |> index 0 in
     `Assoc [ "data", `Assoc [ "keeperToolApprovals", `List [ first (answer ()); first second ] ] ]
   in
-  check_rejected "two approvals for one call" (pair (answer ~approval_id:"ap-2" ()));
+  check_rejected "two approvals for one call" (two_waits (answer ~approval_id:"ap-2" ()));
   Alcotest.(check bool) "a different Keeper may have its own call" true
-    (Result.is_ok (Wire_approvals.decode_tool_approvals (pair (answer ~keeper:"other" ()))));
+    (Result.is_ok (Wire_approvals.decode_tool_approvals (two_waits (answer ~keeper:"other" ()))));
+  (match Wire_approvals.decode_tool_approvals
+           (two_waits (answer ~approval_id:"ap-2" ~tool_call_id:" tc-1 " ())) with
+   | Ok [ first; second ] ->
+       Alcotest.(check (pair string string)) "original calls"
+         ("tc-1", " tc-1 ") (first.tool_call_id, second.tool_call_id)
+   | Ok _ | Error _ -> Alcotest.fail "both original call IDs must remain visible");
   check_rejected "padded approvalId" (answer ~approval_id:" ap-1" ());
   check_rejected "blank approvalId" (answer ~approval_id:"  " ());
   check_rejected "blank toolCallId" (answer ~tool_call_id:"" ());

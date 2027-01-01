@@ -1614,7 +1614,23 @@ let handle_write
           (Schedule_store.Invalid_initial_status _ | Schedule_store.Invalid_timing _
            | Schedule_store.Interval_below_runner_tick _
            | Schedule_store.Expiry_before_reachable_due _) -> Tool_result.Proven_pre_effect
-      | Schedule_service.Store_error _ -> Tool_result.Effect_outcome_unknown
+      | Schedule_service.Store_error
+          ( Schedule_store.Schedule_already_exists
+          | Schedule_store.Schedule_not_found
+          | Schedule_store.Not_schedule_owner _
+          | Schedule_store.Transition_refused _
+          | Schedule_store.Occurrence_may_have_begun _
+          | Schedule_store.Changed_due_already_past _
+          | Schedule_store.Running_wake_absent _
+          | Schedule_store.Running_wake_settled _
+          | Schedule_store.Schedule_not_due_candidate
+          | Schedule_store.Running_attempt_superseded _
+          | Schedule_store.Running_attempt_unavailable _
+          | Schedule_store.Stale_instance _
+          | Schedule_store.Queued_wake_withdrawal_failed _
+          | Schedule_store.Persistence_failed _
+          | Schedule_store.Primary_ledger_unavailable _
+          | Schedule_store.Corrupt_ledger _ ) -> Tool_result.Effect_outcome_unknown
     in
     refusal_result ~effect_disposition ~tool_name ~start_time
       (refusal_of_service_error ?on_duplicate error)

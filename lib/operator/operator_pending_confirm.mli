@@ -58,6 +58,9 @@ val raw_pending_confirms_result : Workspace.config -> (pending_confirm list, str
 val raw_pending_confirms : Workspace.config -> pending_confirm list
 val write_pending_confirms :
   Workspace.config -> pending_confirm list -> (unit, string) result
+(** Like all pending changes, a filesystem publication requires an Eio
+    fiber to carry the lease until commit. Refusal to take the lease does
+    not notify the observer. *)
 val pending_confirm_expired : pending_confirm -> bool
 val read_pending_confirms_result :
   Workspace.config -> (pending_confirm list, string) result

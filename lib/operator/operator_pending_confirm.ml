@@ -397,11 +397,18 @@ let with_observed_write config f =
 (* All changes, including shutdown withdrawal and expiry cleanup, serialize
    against the same backend key. Notify readers only after releasing it. *)
 let with_observed_store_lock config f =
-  with_observed_write config (fun write ->
-    match Workspace_utils.with_file_lock_r config (pending_confirms_path config)
-            (fun () -> f write) with
-    | Ok result -> result
-    | Error error -> Error (Masc_domain.masc_error_to_string error))
+  (* A filesystem lease is bound to the current Eio fiber. A raw domain
+     cannot carry the lease into commit or wait on the Eio retry clock. *)
+  match config.Workspace_utils.backend, Fs_compat.execution_context () with
+  | Workspace_utils.FileSystem _, Non_eio ->
+    Error "a pending confirmation file change requires an Eio fiber"
+  | Workspace_utils.FileSystem _, Eio_fiber
+  | Workspace_utils.Memory _, (Eio_fiber | Non_eio) ->
+    with_observed_write config (fun write ->
+      match Workspace_utils.with_file_lock_r config (pending_confirms_path config)
+              (fun () -> f write) with
+      | Ok result -> result
+      | Error error -> Error (Masc_domain.masc_error_to_string error))
 ;;
 
 let write_pending_confirms config entries =

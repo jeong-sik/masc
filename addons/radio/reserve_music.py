@@ -569,11 +569,15 @@ class MusicReserve:
             return again
         return None
 
-    def _last_song(self, air, ch, opening: Window, now: float, start: float) -> bool:
-        """Before a fixed handoff, can the programme hold at most one more reserve?"""
+    def _last_song(self, air, ch, ready: Pick, now: float, start: float) -> bool:
+        """Would the prepared pair rule out even the shortest second song?"""
+        opening = ready.window
         st = air.config.station
+        # Leave the ordinary draw alone if a second introduction still has
+        # any room. Its length is unknown until the station records it.
+        following = start + ready.duration + AIR_TICK_SECONDS
         if (not ch.shows or not st.timed_minutes or opening.question or opening.wanted
-                or start <= now or start + 2 * (self.plan.min_seconds + AIR_TICK_SECONDS) < opening.deadline):
+                or start <= now or following + self.plan.min_seconds + AIR_TICK_SECONDS < opening.deadline):
             return False
         host, _, _, end = air.effective_host(ch, now, st.tz())
         turn = air._host_turns.get(ch.id)
@@ -630,7 +634,7 @@ class MusicReserve:
                 continue
             closing = ready.fits(start, until=prefer_end)
             if closing and (not math.isinf(prefer_end) or ready.last_heard is not None
-                            or not self._last_song(air, ch, opening, now, start)):
+                            or not self._last_song(air, ch, ready, now, start)):
                 continue
             # Keep a playable pair throughout. Never run an unbounded synthesis loop.
             ready = replace(ready, tried=(start, prefer_end))
@@ -694,8 +698,8 @@ class MusicReserve:
             at = air.clock()
             return (plan == self.plan and st.revision == air.config.station.revision
                     and opening == self._opening(air, ch, at)
-                    and (closing_at is None or (self._cut(air, ch, at) == closing_at
-                                                and self._last_song(air, ch, opening, at, closing_at)))
+                    and (closing_at is None or (ready is not None and self._cut(air, ch, at) == closing_at
+                                                and self._last_song(air, ch, ready, at, closing_at)))
                     and (not ready or (self.prepared.get(ch.id) is ready
                                        and prefer_end == self._prefer_end(air, ch, opening, at)))
                     and self._cut(air, ch, at) + song.seconds + AIR_TICK_SECONDS < deadline)

@@ -3089,8 +3089,11 @@ Listener requests, guest conversations and booked spots keep their priority.
 
 Near the end of a scheduled show with timed notices, there may be room
 for just one more reserve song. While the current item is still playing,
-the station can record one alternative if even two minimum-length songs
-would not fit. It estimates the room using the introduction already on hand,
+the station can record one alternative if the prepared introduction and
+song leave no room for another minimum-length song with its own introduction.
+It uses the measured length of the first pair and leaves the regular draw in
+place if the second introduction could still fit. It estimates the room for
+a longer recording using the introduction already on hand,
 then compares both complete recordings. The longer pair must fit with the
 playout tick to spare and still leave room for any campaign that becomes
 eligible during the song. A failed or late introduction leaves the first

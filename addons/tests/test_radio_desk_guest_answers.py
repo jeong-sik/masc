@@ -15,6 +15,112 @@ from station_breaks import Rotation, StationBreaks, StationClip
 
 
 class GuestAnswers(ScriptDeskCase):
+    async def recorded_behind_song(self, *, heard=True):
+        second = self.next_song_policy()
+        self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\nreview_prepared_replies = true"))
+        self.cfg_live.reload_strict()
+        self.air.prepare_panel = True
+        self.steer_presenter()
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        intro = await self.draft(track_id=second)
+        song = await self.review(EDITOR, **intro, decision="approve")
+        question = await self.draft(track_id=None, text="아까 문이 닫히고도 소리가 남았어요.", ask_guest="guest-c")
+        await self.review(EDITOR, **question, decision="approve", feedback="문 뒤에 남은 소리를 같이 떠올리게 합니다.")
+        ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        answer = await self.answer_draft(ask, text="그때 객석에서 누가 혼자 박수를 치더라고요.")
+        await self.review(EDITOR, **answer, decision="approve", feedback="어디에서 어떤 소리가 났는지 들려줍니다.")
+        sig, = [s for s in self.store.due_signals(self.now, limit=50, prepare_panel=True)
+                if s["kind"] == SignalKind.PANEL_REPLY]
+        if heard:
+            self.confirm_on_return(sig)
+        first = await self.story_break(discussion=True)
+        self.assertTrue(first["song_reserved"])
+        self.assertNotIn("panel_comment", first)
+        self.assertEqual((await self.next_daily_item())["id"], song["voice_segment_id"])
+        self.assertEqual(self.comment_cues(), [])
+        self.assertEqual((await self.next_daily_item())["id"], song["track_segment_id"])
+        return self.store.get_panel_ask(ask["ask_id"]), sig
+
+    def confirm_on_return(self, sig):
+        self.assertEqual(sig["return_binding"], "return-host-a")
+        self.assertTrue(self.store.begin_signal_delivery(sig))
+        self.store.mark_signal_delivered(sig["id"], event_id("radio", sig["return_binding"], sig["id"]), self.now)
+
+    def comment_cues(self):
+        return [s for s in self.store.due_signals(self.now, limit=50, prepare_panel=True)
+                if s["kind"] == SignalKind.BREAK_DUE and s["binding"] == "mic-host-a"
+                and "prepared_reply_id" in json.loads(s["payload_json"])]
+
+    async def test_started_song_restores_the_presenters_choice_once_and_keeps_the_exchange_in_order(self):
+        pair, _ = await self.recorded_behind_song()
+        sig, = self.comment_cues()
+        payload = json.loads(sig["payload_json"])
+        self.assertEqual(payload["prepared_reply_id"], pair["reply_segment_id"])
+        self.assertTrue(self.air.return_ready(sig, payload, self.now))
+        self.assertTrue(self.air.signal_current(sig, payload, self.now))
+        self.assertTrue(self.air.receipt_current(sig))
+        self.assertNotIn("guest-c", sig["payload_json"])
+        self.assertNotIn(self.store.get_segment(pair["reply_segment_id"])["text"], sig["payload_json"])
+        self.assertNotIn("main", self.air._host_silent_since)
+        self.confirm_on_return(sig)
+        self.now += 2
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.prepare_panel = True
+        self.steer_presenter()
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        self.assertFalse(self.comment_cues())
+        view = await self.story_break(discussion=True)
+        self.assertTrue(view["script_ready"])
+        self.assertEqual(view["panel_comment"]["basis"], "prepared")
+        call = view["panel_comment"]["suggested_call"]
+        self.assertEqual(call["panel_reply_id"], pair["reply_segment_id"])
+        words = "저 같아도 그 한 사람 옆에 앉고 싶어요."
+        draft = await self.call("host-a", **call, consent=True, text=words)
+        self.assertEqual(draft["state"], "in_review")
+        self.assertFalse(self.air.signal_current(sig, payload, self.now))
+        comment = await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve")
+        lines = [await self.next_daily_item() for _ in range(3)]
+        self.assertEqual([line["id"] for line in lines],
+                         [pair["ask_segment_id"], pair["reply_segment_id"], comment["voice_segment_id"]])
+        self.assertEqual([line["ends_at"] for line in lines[:2]], [line["started_at"] for line in lines[1:]])
+
+    async def test_unread_answer_needs_only_its_original_notice_even_when_the_song_starts(self):
+        _, original = await self.recorded_behind_song(heard=False)
+        self.assertTrue(self.air.return_ready(original, json.loads(original["payload_json"]), self.now))
+        self.assertFalse(self.comment_cues())
+        self.now += 2
+        self.confirm_on_return(original)
+        await self.air.tick()
+        self.assertFalse(self.comment_cues())
+        self.assertIn("panel_comment", await self.story_break(discussion=True))
+
+    async def test_listener_and_withdrawal_supersede_an_unsent_comment_cue(self):
+        pair, _ = await self.recorded_behind_song()
+        sig, = self.comment_cues()
+        payload = json.loads(sig["payload_json"])
+        self.air.wired_outputs.remove("return-host-a")
+        self.assertIsNone(self.air.return_ready(sig, payload, self.now))
+        self.air.wired_outputs.add("return-host-a")
+        self.assertTrue(self.air.return_ready(sig, payload, self.now))
+        self.store.add_listener_request(channel="main", listener_name="anonymous", query_text="바다", now=self.now)
+        self.assertFalse(self.air.return_ready(sig, payload, self.now))
+        self.assertFalse(self.air.signal_current(sig, payload, self.now))
+        self.assertTrue((await self.story_break(discussion=True))["request_holds_fill"])
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=pair["id"])
+        self.assertNotIn("panel_comment", await self.story_break(discussion=True))
+        self.assertFalse(self.air.receipt_current(sig))
+
+    async def test_unanswered_prepare_cue_expires_at_the_song_cut_without_holding_playout(self):
+        pair, _ = await self.recorded_behind_song()
+        sig, = self.comment_cues()
+        payload = json.loads(sig["payload_json"])
+        self.assertEqual((await self.next_daily_item())["id"], pair["ask_segment_id"])
+        self.assertFalse(self.air.signal_current(sig, payload, self.now))
+        self.assertEqual((await self.next_daily_item())["id"], pair["reply_segment_id"])
+        self.assertFalse(self.store.queued_segments("main"))
+
     async def test_fifo_and_explicit_ad_lib(self):
         ref = await self.draft()
         another = await self.call("host-a", "radio_play", intro=REVISION, track_id=self.track["id"], consent=True)

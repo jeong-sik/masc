@@ -84,6 +84,12 @@ participating Keepers through Patchbay cables.
   Check both margins when present. A new track, a pending review, a guest,
   a request or a stage takeover can change the opening during a lookup.
 
+  With `one_song_ahead = true`, a presenter introducing the last booked
+  song in the handover window can see `after_introduction.seconds_after_track`.
+  It estimates the interval to the programme cut assuming the whole recording
+  plays. It includes any time needed for station notices and campaigns.
+  A scheduled break can shorten a song. Check `programme_end` when it starts.
+
   Keeper search results, suggested songs and requested tracks include `auto_sources`.
   For a script with music, the detail view in `radio_scripts` shows the current list beside
   `track_id`, outside the saved revision. It lists distinct catalog sources Automatic
@@ -5014,6 +5020,15 @@ out of the new script. The editor sees no advance copy of the answer via
 this choice. Both the invitation and that answer must play in full before
 the new line can start. With `basis=aired`, the guest has finished and the
 assigned editor can read the completed exchange in `aired_dialogue`.
+
+An introduction and a reserved song can precede that recorded pair. If
+the host's microphone already received the answer notice before the song
+started, a single `prepare_script` call can now arrive while `script_ready`
+is true. The original invitation still covers the break. Read
+`radio_status(discussion=true)` for the current choice. Listeners, open
+invitations and pending reviews take precedence. The station does not
+delay playout or start a relief timer for this call.
+
 Supply the host's own words and consent. Keep `delivery=scripted`. This submits a script with
 `no_reply=true` for independent review. It leaves the guest free and the
 music schedule unchanged. An ordinary solo line without `panel_reply_id`

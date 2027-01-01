@@ -21,6 +21,10 @@
 
 ## 곡이 끝나기 전에 답이 왔다면
 
+답이 왔을 때 앞에 예약한 곡이 있었다면 그 곡이 시작되고 `prepare_script`가 한 번 더 올 수 있어요.
+`script_ready=true`여도 `radio_status(discussion=true)`를 다시 읽으세요. 앞의 초대와 답은 그대로 나갑니다.
+신청과 대기 원고를 먼저 확인하고 그 답 뒤에 보탤 말이 있을 때만 `panel_comment`를 쓰세요.
+
 1. `radio_panel_reply` 알림을 받으면 해당 채널의 `radio_status(discussion=true)`를 다시 여세요. 내가 계속 진행 중인지 확인합니다. `channel.next_queue_offset`이 있으면 그 값을 `queue_offset`으로 보내 끝까지 읽습니다. 도중에 `queue_revision`이 달라지면 처음부터 다시 봅니다.
 2. `queued` 끝에 내가 건넨 말과 그 패널의 답(`is_panel=true`)이 있는지 봅니다. `prepared_panel_decisions`에서 이번 수락(`decision=accept`)의 `thread_id`와 `guest`가 답의 `thread_id`와 `speaker`에 맞는지 확인합니다. 앞서 받은 `ask_id`가 있으면 함께 대조하세요. 거절이나 철회, 교대가 있었거나 어느 답인지 모호하면 새 초대를 보내기 전에 실제 방송 기록과 대기열을 다시 확인합니다.
 3. 아직 답을 기다리는 초대나 검수·수정 중인 원고가 있으면 다시 제출하지 마세요. 답변까지 검수하는 초대에서는 패널이 초안을 보낸 뒤에도 승인된 답이 대기열에 들어올 때까지 기다립니다.

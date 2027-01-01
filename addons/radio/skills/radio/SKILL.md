@@ -66,6 +66,10 @@ Use the current channel, local slot, host and guest assignments from `radio_stat
 그 안에 들어갈지 가늠하세요. 빠듯하면 멘트만 준비해도 됩니다. 0이면 1초도 남지 않습니다.
 안내가 없어도 시간이 비었다고 단정하지 마세요. 방송 중인 곡을 끊거나 사연과 대화를 재촉하지 마세요.
 
+`one_song_ahead=true`인 방송의 마지막 곡을 소개할 때 `after_introduction.seconds_after_track`이 보이면
+곡 전체를 재생한다고 가정해 교대까지 남은 시간을 계산한 값입니다. 광고와 안내 시간도 포함합니다.
+편성에 따라 곡이 일찍 끝날 수 있으니 시작 뒤 `programme_end`와 신청을 다시 살펴보세요.
+
 곡이 나가는 동안 멘트 하나가 검수를 마치면 `radio_status`에서
 `channel.next_break.after_solo.seconds_before_notice`를 확인할 수 있어요.
 지금 곡과 대기 중인 멘트가 모두 끝난 뒤 광고나 캠페인 시각까지 남는 초입니다.

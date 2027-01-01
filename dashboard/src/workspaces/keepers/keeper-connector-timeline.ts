@@ -24,7 +24,7 @@ import { identityConnectionsFailure, loadKeeperIdentityConnections, readKeeperId
 import { nextAccount } from './keeper-model-words'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import type { KeeperListing } from './keeper-roster-read'
-import { readKeeperToolCalls } from './keeper-tool-calls-read'
+import { KEEPER_TOOL_CALL_LIMIT as HISTORY_MAX, readKeeperToolCalls } from './keeper-tool-calls-read'
 import type { KeeperRosterItem } from './types'
 import { ConnectorOAuthSummary } from '../settings/connector-oauth-summary'
 
@@ -160,9 +160,6 @@ function PersonalTimeline({ route, session, back }: { route: ResolvedRoute; sess
       if (id) navigate(keeperPath(id, 'chat') + '?scope=personal')
     }} />`
 }
-
-// The server's most rows for one Keeper's read (Keeper_tool_call_view.max_limit).
-const HISTORY_MAX = 200
 
 interface Request {
   readonly scope: string

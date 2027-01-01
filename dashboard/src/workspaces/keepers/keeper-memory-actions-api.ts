@@ -9,6 +9,7 @@ import { type ApiError, apiMutate } from '../../core/transport'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { randomUuid } from '../../lib/uuid'
 import { isRecord } from '../../lib/type-guards'
+import { ordinaryMemoryIdPattern } from './keeper-memory-postcards-api'
 
 // A confirmed edit stays confirmed if an older server has no observation.
 // Only the writer can say a summary was retained in that same commit.
@@ -41,6 +42,21 @@ function removalCount(row: Record<string, unknown>, original: string, replacemen
     if (!Array.isArray(missing) || !missing.length || !missing.every(memoryId) || new Set(missing).size !== missing.length) return null
   }
   return pending.size === 0 ? lost.length : null
+}
+
+/** Only a complete ordinary replacement receipt identifies a committed
+ * target when the log no longer contains the request arguments. */
+export function recordedReplacementTarget(row: unknown): string | undefined {
+  if (!isRecord(row) || row.ok !== true || row.error_kind !== ''
+    || row.outcome !== 'persisted_current_snapshot' || row.store !== 'current_memory_snapshot'
+    || row.rows_written !== 1 || (row.identity_disposition !== 'inserted' && row.identity_disposition !== 'reobserved')
+    || '_truncated' in row) return undefined
+  const before = row.superseded_memory_id
+  const after = row.memory_id
+  if (typeof before !== 'string' || !ordinaryMemoryIdPattern.test(before)
+    || typeof after !== 'string' || !ordinaryMemoryIdPattern.test(after) || before === after
+    || removalCount(row, before, after) === null) return undefined
+  return before
 }
 
 /** Ordinary memory IDs are the SHA-256 of the exact UTF-8 claim in the request. */

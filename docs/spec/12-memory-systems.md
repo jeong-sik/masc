@@ -282,6 +282,28 @@ A resource has no World fact coordinates. An absent sequence, repeated fact
 or mismatched result leaves the raw input readable without a verified link.
 No reader infers the original version from today's record or a timestamp.
 
+The Memory tab can separately open the selected turn's recorded tool calls.
+This works for official clients without a provider input snapshot. The panel
+reads `keeperTurnToolCalls` on demand, subject to the existing private view
+and Keeper permissions. It shows only recorded memory operations with the
+exact turn reference and an unambiguous execution ID on that page. A log
+entry can identify a request to replace, retract or cite the selected ID
+even when it failed. Its outcome is separate. The panel does not infer
+model use or link the call to a particular reply.
+
+The tool log may shorten a result, store it separately, or have incomplete
+coverage. An empty turn inside the retained period needs no warning.
+A recorded gap, an empty ledger or a turn starting before the oldest
+retained call leaves coverage uncertain. A preview or reference cannot
+identify a request's target or premises. If the request is missing, a
+complete successful ordinary write receipt can still identify a committed
+replacement. The old and new IDs must be distinct. The removals must
+account for the old ID and any invalidated dependents. Otherwise the kind
+of write stays unknown.
+A complete question result can supply counts only if its question
+matches the recorded request. Omitted rows never count as picks. This view
+does not fetch external result bodies or rerun tools.
+
 `keeper_memory_search` requires a string query. A deliberately blank query
 browses durable stores. An invalid query, source, limit or cursor shape
 is refused before file revalidation. A stale but well-formed cursor can

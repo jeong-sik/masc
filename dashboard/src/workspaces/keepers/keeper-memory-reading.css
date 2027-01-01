@@ -47,3 +47,10 @@
 .km-times dd { margin: 0; font-variant-numeric: tabular-nums; }
 .km-times dt { color: var(--fg-3); }
 .km-times[open] { padding-block-end: .4rem; }
+
+.km-tool-activity { flex: 1 0 100%; min-width: 0; overflow-wrap: anywhere; }
+.km-tool-activity ul { list-style: none; padding: 0; margin: .25rem 0; }
+.km-tool-activity li { padding-block: .5rem; border-top: 1px solid var(--line-quiet); }
+.km-tool-activity li p { margin: .25rem 0 0; }
+.km-tool-activity [data-outcome="failed"] { color: var(--brass-1); }
+.km-tool-activity .tnum { margin-inline-start: auto; color: var(--fg-2); }

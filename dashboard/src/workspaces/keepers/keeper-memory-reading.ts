@@ -24,6 +24,7 @@ import type { KeeperMemoryFactsGraphData, KeeperMemoryJournalGraphData, RichOrdi
 import type { PromptCaptureIndexBlock, PromptCaptureIndexEntry, PromptCaptureIndexPage } from './prompt-capture-wire'
 import { blockActionLabel } from './prompt-cache-reading'
 import { memoryReadingRows, orderMemoryRows, type MemoryDelivery, type MemoryReadingOrder } from './keeper-memory-reading-model'
+import { MemoryTurnTools } from './keeper-memory-turn-tools'
 import './keeper-memory-reading.css'
 
 function fetchTranscript(keeper: string, turnRef: string, signal: AbortSignal) {
@@ -106,8 +107,8 @@ function recordedTime(seconds: number | undefined) {
     : html`<time dateTime=${new Date(instant * 1000).toISOString()}>${memoryDate(instant)}</time>`
 }
 
-function TurnScene({ keeper, turn, canReadChat, fact }: {
-  keeper: string; turn: PromptCaptureIndexEntry; canReadChat: boolean; fact?: RichOrdinaryMemoryFact | null
+function TurnScene({ keeper, turn, canReadChat, memoryId, fact }: {
+  keeper: string; turn: PromptCaptureIndexEntry; canReadChat: boolean; memoryId?: string; fact?: RichOrdinaryMemoryFact | null
 }) {
   const [full, setFull] = useState(false)
   const [inputOpen, setInputOpen] = useState(false)
@@ -149,6 +150,8 @@ function TurnScene({ keeper, turn, canReadChat, fact }: {
         onClick=${() => setFull(!full)}>${full ? '발화 접기' : `${turn.absolute_turn}턴 발화 원문`}</button>`}
       ${canReadChat && html`<button type="button" className="btn-ghost" aria-expanded=${inputOpen}
         onClick=${() => setInputOpen(!inputOpen)}>${inputOpen ? '조립본 접기' : '기억 조립본 보기'}</button>`}
+      ${canReadChat && html`<${MemoryTurnTools} key=${JSON.stringify([keeper, ref, turn.captured_at])}
+        keeper=${keeper} turnRef=${ref} memoryId=${memoryId} />`}
     </div>
     ${inputOpen && canReadChat && html`<${CapturedMemoryText} keeper=${keeper} turn=${turn} />`}
   </section>`
@@ -299,7 +302,7 @@ function ReadingList({ rows, currentIds, order, range, keeper, canReadChat, dive
             ${observed?.delivery === 'partial' && html`<p className="kp-roster-sub">묶음의 일부만 보냈습니다. 이 기억이 그 안에 있었는지는 알 수 없습니다.</p>`}
             ${observed?.delivery === 'held' && html`<p className="kp-roster-sub">이전 전달 기록이 있어 이번에는 이 묶음을 다시 보내지 않았습니다.</p>`}
             ${observed?.delivery === 'unknown' && html`<p className="kp-roster-sub">조립본에는 이 기억이 있습니다. 묶음의 전달 여부는 확인되지 않았습니다.</p>`}
-            <${TurnScene} key=${recent.turn_ref} keeper=${keeper} turn=${recent} canReadChat=${canReadChat} fact=${fact} />`}
+            <${TurnScene} key=${recent.turn_ref} keeper=${keeper} turn=${recent} canReadChat=${canReadChat} memoryId=${row.id} fact=${fact} />`}
           ${activeDerivations !== null && html`<p className="kp-roster-sub">현재 전제가 모두 남은 근거 경로 ${activeDerivations}개</p>`}
           <div className="km-actions">
             ${row.fact?.basis.kind === 'observed_board' && html`<a href=${boardMemorySourceHref(row.fact.basis)}>

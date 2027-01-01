@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { keeperPath } from '../src/routes/paths.ts'
 import { measuredTurns } from '../src/test-support/keeper-prompt-turns.ts'
+import { toolCallsRead, toolCallsData } from '../src/test-support/tool-calls-graphql.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import {
   KEEPER_MEMORY_FACTS_GQL_OP, KEEPER_MEMORY_JOURNAL_GQL_OP,
@@ -507,6 +508,8 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   // the decision for dynamic_context differs from the recall decision.
   const id = 'sha256:' + 'a'.repeat(64)
   const samples = captures.filter(({ index }) => [4, 3, 1].includes(index.absolute_turn))
+  const memoryRequests = []
+  const questionText = '해 뜨기 전 관측은 어디에서 시작하나요?'
   const sampleTime = turn => samples.find(s => s.index.absolute_turn === turn).index.captured_at
   const latest = sampleTime(3)
   const first = sampleTime(1) - 3600
@@ -514,6 +517,22 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
     const req = route.request()
     const init = { body: req.postData() }
+    const read = toolCallsRead(req.url(), init)
+    if (read?.kind === 'turn' && read.keeper === keeper) {
+      const turnRef = read.turnRef
+      memoryRequests.push(turnRef)
+      const at = sampleTime(1)
+      return route.fulfill({ json: { data: toolCallsData(read, { from: at - 60, until: at + 30, calls: [
+        { tool: 'keeper_workspace_memory_read', turnRef, executionId: 'ask', durationMs: 7654,
+          input: { question: questionText }, truncatedTo: 4000, output: '{"_truncated":true}' },
+        { tool: 'keeper_memory_write', turnRef, executionId: 'edit', durationMs: 17,
+          input: { supersedes: id, content: '다음 주부터 관측 장소가 바뀝니다.' } },
+        { tool: 'keeper_memory_write', turnRef, executionId: 'short-write', durationMs: 26,
+          input: '{"supersedes":"' + id + '","content":"잘린 본문…' },
+        { tool: 'keeper_memory_retract', turnRef, executionId: 'failed', durationMs: 31,
+          outcome: 'FAILED', input: { memory_id: 'sha256:' + 'b'.repeat(64) } },
+      ] }) } })
+    }
     const transcriptReq = parseTurnTranscriptGql(req.url(), init)
     if (transcriptReq && transcriptReq.keeper === keeper) {
       const turn_ref = transcriptReq.turnRef
@@ -561,6 +580,18 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
     await details.locator('summary').click()
   }
   assert.equal(bodyReads, readsBeforeExpansion)
+  assert.deepEqual(memoryRequests, [])
+  await reader.getByRole('button', { name: '기억 도구 기록 보기' }).click()
+  const activities = reader.getByRole('list', { name: '기억 도구 실행 기록' })
+  await activities.getByText(questionText, { exact: true }).waitFor()
+  assert.deepEqual(memoryRequests, [samples.find(item => item.index.absolute_turn === 1).index.turn_ref])
+  assert.equal(await activities.locator('[data-outcome=failed]').count(), 1)
+  await activities.getByText('기억 작성·교체', { exact: true }).waitFor()
+  assert.equal(await activities.getByText(/잘린 본문/).count(), 0)
+  await activities.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  assert(await activities.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+  await capture(page, size + '-keeper-memory-tools')
+  await reader.getByRole('button', { name: '기억 도구 기록 접기' }).click()
   await reader.getByRole('button', { name: '기억 조립본 보기' }).click()
   const prepared = reader.locator('.km-scene pre')
   await prepared.waitFor()

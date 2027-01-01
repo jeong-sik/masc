@@ -61,10 +61,10 @@ let of_turn ~config ~keeper_name ~turn_ref ~limit =
   in
   match found with
   | None -> Ok None
-  | Some { Keeper_connector_turns.from; until; entries; truncated; clock_reversed } ->
+  | Some { Keeper_connector_turns.from; until; entries; truncated; ledger_from; clock_reversed } ->
     let* rows = View.rows_of_entries entries in
     let window =
-      window ~config ~keeper_name ~from ~until ~truncated ~ledger_from:None rows
+      window ~config ~keeper_name ~from ~until ~truncated ~ledger_from rows
     in
     Ok (Some { turn_ref; clock_reversed; window })
 ;;

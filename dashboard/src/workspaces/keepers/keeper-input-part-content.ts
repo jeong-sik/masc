@@ -6,8 +6,9 @@ import { parseUniqueJson } from '../../lib/json-unique'
 import { KeeperReplyMemoryFormation, type CapturedReply } from './keeper-reply-memory-formation'
 import {
   capturedWorldFact, capturedWorldPage, KeeperReplyWorldMemory, KeeperReplyWorldPage,
-  type CapturedWorldFact, type CapturedWorldPage,
+  type CapturedWorldPage,
 } from './keeper-reply-world-memory'
+import type { CapturedWorldFact } from './keeper-world-page'
 
 function parseJson(text: string): unknown {
   try {

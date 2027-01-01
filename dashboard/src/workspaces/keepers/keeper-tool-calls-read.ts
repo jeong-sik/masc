@@ -171,6 +171,13 @@ async function readRecent(keeper: string, limit: number, options: ReadOptions): 
   })
 }
 
+// Keeper_tool_call_view.max_limit is the largest window the server returns.
+export const KEEPER_TOOL_CALL_LIMIT = 200
+
+export function readKeeperTurnToolCalls(keeper: string, turnRef: string, signal: AbortSignal) {
+  return readTurn(keeper, turnRef, KEEPER_TOOL_CALL_LIMIT, { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS })
+}
+
 async function readTurn(
   keeper: string, turnRef: string, limit: number, options: ReadOptions, bounds?: { readonly from: number; readonly until: number },
 ): Promise<Result<KeeperToolCallsData, ApiError>> {
@@ -184,7 +191,12 @@ async function readTurn(
   if (bounds && (page.from !== bounds.from || page.until !== bounds.until)) {
     return err(decodeFailed('링크의 턴 시각이 기록과 다릅니다.'))
   }
-  return windowOf(keeper, page, { truncated: page.truncated, clockReversed: turn.clockReversed })
+  return windowOf(keeper, page, {
+    truncated: page.truncated, clockReversed: turn.clockReversed,
+    // No retained row anywhere means an empty turn cannot be distinguished
+    // from an expired one. Older servers omitted this time even with rows.
+    partial: page.ledgerFrom == null ? page.calls.length === 0 : page.ledgerFrom > page.from,
+  })
 }
 
 async function readFailures(

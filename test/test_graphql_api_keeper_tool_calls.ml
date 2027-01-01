@@ -258,6 +258,8 @@ let test_a_turn_keeps_its_own_calls () =
   Alcotest.(check string) "the turn that was asked" "trace-a#1" Json.(member "turnRef" turn |> to_string);
   Alcotest.(check bool) "its clock ran forwards" false Json.(member "clockReversed" turn |> to_bool);
   let window = Json.member "window" turn in
+  Alcotest.(check (float 0.)) "the turn can report a gap before the first retained call" 1.5
+    Json.(member "ledgerFrom" window |> to_number);
   Alcotest.(check bool) "other turns' calls take no room" false
     Json.(member "truncated" window |> to_bool);
   Alcotest.(check string_list) "only its own call" [ "wanted" ] (ids (calls window));

@@ -17,6 +17,7 @@ const limits = {
   sound: Schema.Int, lens: Schema.Int, direction: Schema.Int, credit: Schema.Int,
 } satisfies Record<TextKey, unknown>
 const programme = Schema.Struct({
+  index: Schema.optional(Schema.Int.pipe(Schema.between(0, 999))),
   format: Schema.Literal('hosted', 'reading'), start_hour: hour, end_hour: hour,
   ...texts, host: Schema.String, panelists: Schema.Array(name),
 })
@@ -32,12 +33,12 @@ export type Timetable = Schema.Schema.Type<typeof timetable>
 export type Programme = Schema.Schema.Type<typeof programme>
 export type Channel = Timetable['channels'][number]
 /** What the page can change. A programme's format is set in the file. */
-export type Values = Omit<Programme, 'format'>
+export type Values = Omit<Programme, 'format' | 'index'>
 
-/** What the operator did since the page read the file. `start` is the hour that the file says. */
+/** Keep the programme the operator saw, including its original start and booking number. */
 export type Draft =
-  | { readonly kind: 'change'; readonly channel: string; readonly start: number; readonly values: Partial<Values> }
-  | { readonly kind: 'remove'; readonly channel: string; readonly start: number }
+  | { readonly kind: 'change'; readonly channel: string; readonly saved: Programme; readonly values: Partial<Values> }
+  | { readonly kind: 'remove'; readonly channel: string; readonly saved: Programme }
   | { readonly kind: 'add'; readonly channel: string; readonly id: string; readonly values: Values }
 
 /** One programme as it will be, with its draft. */
@@ -94,11 +95,15 @@ function valuesOf(now: Values, before: Values | null): Value[] {
   ]
 }
 
+function sameProgramme(saved: Programme, fresh: Programme) {
+  return saved.index === fresh.index && saved.format === fresh.format && valuesOf(fresh, saved).length === 0
+}
+
 /** The programmes of a channel with the drafts in them, by the hour they will start. */
 export function rowsOf(channel: Channel, drafts: readonly Draft[]): Row[] {
   const own = drafts.filter(draft => draft.channel === channel.id)
   const rows: Row[] = channel.programmes.map(saved => {
-    const draft = own.find(item => item.kind !== 'add' && item.start === saved.start_hour) ?? null
+    const draft = own.find(item => item.kind !== 'add' && sameProgramme(item.saved, saved)) ?? null
     const now = draft?.kind === 'change' ? { ...saved, ...draft.values } : saved
     return { key: `${saved.start_hour}`, saved, now, draft }
   })
@@ -124,8 +129,10 @@ export function gapsOf(rows: readonly Row[]): { start: number; end: number }[] {
 export function liveDrafts(timetable: Timetable, drafts: readonly Draft[]): Draft[] {
   return drafts.filter(draft => {
     const channel = timetable.channels.find(item => item.id === draft.channel)
-    if (!channel || draft.kind === 'add') return !!channel
-    const saved = channel.programmes.find(item => item.start_hour === draft.start)
+    if (!channel) return false
+    if (draft.kind === 'add') return !channel.programmes.some(item =>
+      item.format === 'hosted' && valuesOf(item, draft.values).length === 0)
+    const saved = channel.programmes.find(item => sameProgramme(draft.saved, item))
     return !!saved && (draft.kind === 'remove' || valuesOf({ ...saved, ...draft.values }, saved).length > 0)
   })
 }
@@ -152,7 +159,7 @@ export function planOf(timetable: Timetable, drafts: readonly Draft[]): Plan {
     for (const { key, saved, now, draft } of rows) {
       if (!draft) continue
       if (draft.kind === 'remove') {
-        edits.push({ channel: channel.id, start_hour: draft.start, remove: true })
+        edits.push({ channel: channel.id, start_hour: draft.saved.start_hour, remove: true })
         continue
       }
       const problem = problemOf(now, rows, key, timetable.limits)

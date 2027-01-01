@@ -1043,9 +1043,9 @@ title = "b"
 # the next one
 [[channels.shows]]
 title = "c" # as on the page
-panel = [
-  "x", # ]
-]
+panel = [ # keep this
+  "x#part", # ]
+] # last
 
 [station]
 title = "d"
@@ -1069,7 +1069,9 @@ title = "b"
 # the next one
 [[channels.shows]]
 title = "e" # as on the page
-panel = ["y"]
+# keep this
+# ]
+panel = ["y"] # last
 host = "z"
 
 [station]
@@ -1107,9 +1109,9 @@ id = "two"
 # the next one
 [[channels.shows]]
 title = "c" # as on the page
-panel = [
-  "x", # ]
-]
+panel = [ # keep this
+  "x#part", # ]
+] # last
 
 [station]
 title = "d"

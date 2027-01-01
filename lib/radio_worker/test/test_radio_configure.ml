@@ -76,6 +76,34 @@ default_host = "newhost"
   let restored = answer (Configure.status config db ~load ~now ~fits) in
   Alcotest.(check (option string)) "the warning clears on a compatible read" None (warning restored)
 
+let test_programme_conflict ~folder db =
+  let module Desk = Radio_station.Desk in
+  let _active = open_night db in
+  let path = Filename.concat folder "station.toml" in
+  let text = original ^ {|
+[[channels.shows]]
+start_hour = 8
+end_hour = 10
+title = "Morning"
+|} in
+  Out_channel.with_open_bin path (fun channel -> output_string channel text);
+  Unix.chmod path 0o600;
+  let on_air base = Database.snapshot db (fun db -> Channels.on_air db base) in
+  let change host = ok (Desk.request (`Assoc [
+    "action", `String "save_programmes"; "revision", `String (Desk.revision text);
+    "programmes", `List [ `Assoc [
+      "channel", `String "main"; "start_hour", `Int 8;
+      "values", `List [ `Assoc [ "key", `String "host"; "text", `String host ] ] ] ] ])) in
+  (match Desk.perform ~on_air ~fits None path (change "guest") with
+   | Error (Desk.Private _) -> ()
+   | Error (Desk.Invalid why) -> Alcotest.fail why
+   | Ok _ -> Alcotest.fail "the guest is already hosting the pop-up");
+  Alcotest.(check string) "the conflict changed no bytes" text (ok (Desk.read path));
+  let page = ok (Result.map_error Desk.diagnostic (Desk.perform ~on_air ~fits None path (change "another"))) in
+  let first field row = Json.member field row |> Json.to_list |> List.hd in
+  Alcotest.(check string) "the original revision still works" "another"
+    (page |> first "channels" |> first "programmes" |> Json.member "host" |> Json.to_string)
+
 let test_unreadable_records ~folder:_ db =
   let config = configuration (Some (open_night db)) in
   let load () = Config.of_toml original in
@@ -371,6 +399,7 @@ let () =
   let case name test = Alcotest.test_case name `Quick (with_station test) in
   Alcotest.run "radio configuration"
     [ "status", [ case "a new file conflicts with a live pop-up" test_lineup_conflict;
+                  case "a proposed programme conflicts with a live pop-up" test_programme_conflict;
                   case "unreadable records stay an error" test_unreadable_records ];
       "reload", [ case "a linked folder adds tracks, an unusable root refuses before writing" test_reload_folder ];
       "chart", [

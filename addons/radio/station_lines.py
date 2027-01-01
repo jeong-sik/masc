@@ -54,7 +54,18 @@ def splice(text: str, key: str, current: object, value: Value) -> str:
     kept = body[comment:]
     spacing = body[:comment][len(body[:comment].rstrip()):] if kept else ""
     indent = body[:len(body) - len(body.lstrip())]
-    return f"{indent}{assignment(key, value)}{spacing}{kept}{ending}"
+    notes = []
+    if isinstance(current, list):
+        # Preserve comments from the old elements above the new list. A
+        # hash inside a quoted string cannot terminate a valid list prefix.
+        prefix = ""
+        for line in body.splitlines(keepends=True)[:-1]:
+            for i, ch in enumerate(line):
+                if ch == "#" and parse(prefix + line[:i] + "]") is not None:
+                    notes.append(indent + line[i:])
+                    break
+            prefix += line
+    return "".join(notes) + f"{indent}{assignment(key, value)}{spacing}{kept}{ending}"
 
 
 def statements(lines: list[str], start: int, end: int) -> Iterator[tuple[int, int, dict]]:

@@ -53,7 +53,9 @@ type edit =
 val programmes : string -> edit list -> (string, string) result
 (** Make all these edits, each in the lines below its programme's own header. The
     station is asked about the result alone, so that programmes can change
-    places. *)
+    places. Removing a programme preserves the numbers of the other
+    programmes, even when those numbers came from their positions.
+    Additions cannot reuse numbers removed in the same edit. *)
 
 val save : Addon_records.Writes.t option -> string -> was:string -> string -> (unit, string) result
 (** Check the expected contents and permissions before staging and again

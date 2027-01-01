@@ -1045,7 +1045,26 @@ let insert_into_section section_lines block =
 (* [table] is the key path of the table the body belongs to, and [headers] the
    lines whose headers can open a table under one of its keys; see
    {!key_in_body}. *)
-let replace_or_append_line section_lines ~table ~headers ~key ~line =
+(* Comments attached to old list elements have no unambiguous new element.
+   Keep them in order just above the replacement. The closing line is
+   handled separately by [trailing_comment_of_span]. *)
+let inside_list_comments opening extra_lines =
+  let found = ref [] in
+  let read state line =
+    let on_inline_token index _ = function
+      | Comment -> found := String.sub line index (String.length line - index) :: !found
+      | Open_inline | Close_inline | Comma | Equal -> ()
+    in
+    scan_line ~on_inline_token state line
+  in
+  let rec before_last state = function
+    | [] | [ _ ] -> List.rev !found
+    | first :: rest -> before_last (read state first) rest
+  in
+  before_last outside (opening :: extra_lines)
+;;
+
+let replace_or_append_line ?(keep_list_comments = false) section_lines ~table ~headers ~key ~line =
   match key_in_body ~table ~headers ~key section_lines with
   | Not_held -> Ok (insert_into_section section_lines [ line ])
   | Held_as_table -> Error (held_as_table ~table ~key)
@@ -1055,12 +1074,16 @@ let replace_or_append_line section_lines ~table ~headers ~key ~line =
      | [] -> Ok (before @ [ line ])
      | opening :: rest ->
        let extra_lines, after = split_value ~opening rest in
+       let notes = if keep_list_comments then inside_list_comments opening extra_lines else [] in
        let line = line ^ trailing_comment_of_span ~opening ~extra_lines in
-       Ok (before @ (line :: after)))
+       Ok (before @ notes @ (line :: after)))
 ;;
 
 let replace_or_append_value section_lines ~table ~headers ~key ~value =
-  replace_or_append_line section_lines ~table ~headers ~key ~line:(value_line ~key ~value)
+  let keep_list_comments = match value with
+    | String_list _ -> true
+    | String _ | Int _ | Float _ | Bool _ | Inline_table _ -> false in
+  replace_or_append_line ~keep_list_comments section_lines ~table ~headers ~key ~line:(value_line ~key ~value)
 ;;
 
 let remove_key section_lines ~table ~headers ~key =

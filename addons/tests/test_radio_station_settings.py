@@ -135,7 +135,7 @@ class EditTimetableTests(unittest.TestCase):
         self.assertEqual([line for line in before if line not in after], [
             '  concept = "둘이 따져 묻는 풍자 대담"', "  panelists = [", '    "ann", # first', '    "ben",', "  ] # both"])
         self.assertEqual([line for line in after if line not in before], [
-            '  concept = "기사로 따져 보는 대담"', '  panelists = ["ben"] # both', '  aim = "출처까지 짚는다"'])
+            '  concept = "기사로 따져 보는 대담"', '  # first', '  panelists = ["ben"] # both', '  aim = "출처까지 짚는다"'])
 
     def test_the_same_hour_of_another_channel_is_another_programme(self):
         document = tomllib.loads(self.edit(Change("cinema", 8, {"title": "둘째 상영", "sound": "영화음악"})))
@@ -155,8 +155,8 @@ class EditTimetableTests(unittest.TestCase):
             "start_hour": 8, "end_hour": 11, "title": "새 아침", "panelists": [], "host": "", "aim": "짧게"}))
         document = tomllib.loads(updated)
         self.assertEqual(document["channels"][0]["shows"], [
-            {"start_hour": 14, "end_hour": 16, "title": "낭독", "format": "reading"},
-            {"index": 1, "start_hour": 8, "end_hour": 11, "title": "새 아침", "aim": "짧게"}])
+            {"index": 1, "start_hour": 14, "end_hour": 16, "title": "낭독", "format": "reading"},
+            {"index": 2, "start_hour": 8, "end_hour": 11, "title": "새 아침", "aim": "짧게"}])
         self.assertEqual(document["channels"][1], tomllib.loads(TIMETABLE)["channels"][1])
         # What is written above a programme can be about more than that programme.
         self.assertEqual([line for line in updated.splitlines() if line.strip().startswith("#")],
@@ -168,6 +168,20 @@ class EditTimetableTests(unittest.TestCase):
         updated = self.edit(*(Addition("main", {"start_hour": hour, "end_hour": hour + 1, "title": "밤"})
                               for hour in (20, 21)), source=source)
         self.assertEqual([show["index"] for show in tomllib.loads(updated)["channels"][0]["shows"]], [2, 0, 1, 3])
+
+    def test_removing_a_show_does_not_move_a_booking_or_invalidate_its_script(self):
+        original = TIMETABLE.replace(
+            "  # a book", '  [[channels.shows]]\n  start_hour = 10\n  end_hour = 12\n  title = "정오"\n\n  # a book'
+        ).replace("  start_hour = 14", "  index = 0\n  start_hour = 14").replace(
+            "  start_hour = 8\n  end_hour = 10", "  index = 3\n  start_hour = 8\n  end_hour = 10")
+        def live(source):
+            return StationConfig._parse_station_doc(tomllib.loads(source)).channel("main").shows
+        before = live(original)
+        after = live(self.edit(Removal("main", 8), Addition("main", {
+            "start_hour": 8, "end_hour": 9, "title": "대체"}), source=original))
+        self.assertEqual({s.index: s for s in before if s.start_hour != 8},
+                         {s.index: s for s in after if s.start_hour != 8})
+        self.assertEqual(next(s.index for s in after if s.start_hour == 8), 2)
 
     def test_a_channel_loses_its_last_programme_and_gets_a_first_one(self):
         emptied = self.edit(Removal("cinema", 8))
@@ -211,8 +225,9 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.path = self.root / "station.toml"
         self.path.write_text(SOURCE)
-        self.config = LiveConfig(self.root)
         self.store = RadioStore(self.root / "state")
+        self.config = LiveConfig(self.root, dynamic_provider=self.store.list_dynamic_channels,
+                                 schedule_provider=self.store.list_channel_slots)
         self.addCleanup(self.store.close)
         self.air = AirEngine(self.store, self.config, VoiceSynthesizer(self.store.audio_dir),
                              local_playback=LocalPlayback(enabled=False))
@@ -255,6 +270,27 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
                                     values=[{"key": "song_cooldown_hours", "integer": 12}])
         self.assertIn("changed", refused["message"])
         self.assertEqual(self.path.read_bytes(), written)
+
+    async def test_live_conflicts_leave_the_station_file_and_editor_usable(self):
+        self.path.write_text(TIMETABLE)
+        self.store.upsert_dynamic_channel(channel_id="extra", name="임시", host="guest.dj", start_hour=8, end_hour=10)
+        self.store.replace_channel_slots("cinema", [
+            {"start_hour": 14, "end_hour": 16, "title": "영화", "host": "radio.dj"}])
+        page = await self.invoke("programmes")
+        for edit in [
+            {"channel": "main", "start_hour": 8, "values": [{"key": "host", "text": "guest.dj"}]},
+            {"channel": "main", "start_hour": 14, "remove": True},
+        ]:
+            with self.subTest(edit=edit):
+                refused = await self.invoke("save_programmes", expected="failed_before_effect",
+                                            revision=page["revision"], programmes=[edit])
+                self.assertIn("simultaneously", refused["message"])
+                self.assertEqual(self.path.read_text(), TIMETABLE)
+                self.assertIsNone(self.config.last_error)
+                self.assertEqual(await self.invoke("programmes"), page)
+        saved = await self.invoke("save_programmes", revision=page["revision"], programmes=[
+            {"channel": "main", "start_hour": 8, "values": [{"key": "title", "text": "새 아침"}]}])
+        self.assertEqual(saved["channels"][0]["programmes"][0]["title"], "새 아침")
 
     async def test_a_saved_programme_is_on_the_live_timetable(self):
         self.path.write_text(TIMETABLE)

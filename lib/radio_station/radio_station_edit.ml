@@ -156,9 +156,10 @@ let distinct values = match Json.repeated (List.map key values) with
 let starts_at hour (entry : Table.table) = Option.bind (Table.find entry "start_hour") Table.whole_of = Some hour
 
 (* A guest is booked by this number, so it cannot be another programme's. *)
-let unused_index programmes =
-  let used = List.mapi (fun position (entry : Table.table) ->
-    Option.value ~default:position (Option.bind (Table.find entry "index") Table.whole_of)) programmes in
+let unused_index original programmes =
+  let indices = List.mapi (fun position (entry : Table.table) ->
+    Option.value ~default:position (Option.bind (Table.find entry "index") Table.whole_of)) in
+  let used = indices original @ indices programmes in
   let rec first index = if List.mem index used then first (index + 1) else index in
   first 0
 
@@ -200,6 +201,18 @@ let programmes text edits =
       Some (position, path)) edits in
   (* The last first, so that the others keep their place. *)
   let removed = List.sort (fun (a, _) (b, _) -> compare b a) (List.filter_map Fun.id removed) in
+  (* Make implicit booking numbers explicit before the removal shifts the
+     positions in this channel. Leave other channels untouched. *)
+  let numbered = List.mapi (fun number (path, entries) ->
+    let deleted = List.filter_map (fun ((at, position), _) ->
+      if at = number then Some position else None) removed in
+    if deleted = [] then [] else
+      List.mapi (fun position entry ->
+        if List.mem position deleted || Option.is_some (Table.find entry "index") then None
+        else Some (path @ [ "shows", position ], position)) entries
+      |> List.filter_map Fun.id) before |> List.concat in
+  let number_entry text (path, index) =
+    in_lines (Lines.edit_entry_at text ~path [ "index", Some (Lines.Int index) ]) in
   let add text = function
     | Change _ | Remove _ -> Ok text
     | Add { channel = id; values } ->
@@ -211,10 +224,12 @@ let programmes text edits =
         match said with
         | About (_, "") | Host "" | Panel [] -> None
         | Start _ | End _ | About _ | Host _ | Panel _ -> Some (key said, in_file said)) values in
-      in_lines (Lines.add_entry_at text ~path ~key:"shows" (("index", Lines.Int (unused_index programmes)) :: fields)) in
+      let index = unused_index (snd (List.nth before number)) programmes in
+      in_lines (Lines.add_entry_at text ~path ~key:"shows" (("index", Lines.Int index) :: fields)) in
   let all step text items =
     List.fold_left (fun text item -> Result.bind text (fun text -> step text item)) (Ok text) items in
   let* text = all change text edits in
+  let* text = all number_entry text numbered in
   let* text = all (fun text (_, path) -> in_lines (Lines.remove_entry_at text ~path)) text removed in
   let* text = all add text edits in
   checked text

@@ -147,8 +147,9 @@ let respond worker port ?id ~previous_pending args =
   match target with
   | Settings ->
     let* request = invalid (Settings.request fields) in
+    let on_air base = Radio_store.Database.snapshot worker.db (fun db -> Radio_store.Channels.on_air db base) in
     send (Settings.edit request) (fun change ~fits ->
-      edit worker ~desk:"settings" change (fun writes -> Settings.perform ~fits (Some writes) worker.station request))
+      edit worker ~desk:"settings" change (fun writes -> Settings.perform ~fits ~on_air (Some writes) worker.station request))
   | Voices ->
     let* request = invalid (Voices.request fields) in
     send (Voices.edit request) (fun change ~fits ->

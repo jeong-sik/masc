@@ -64,7 +64,7 @@ export function ProgrammeDesk({ session }: { session: RadioVoiceSession }) {
     if (row.draft?.kind === 'add') return put(row.draft, { ...row.draft, values: { ...row.draft.values, ...values } })
     if (!row.saved) return
     const earlier = row.draft?.kind === 'change' ? row.draft.values : {}
-    put(row.draft, { kind: 'change', channel: channel.id, start: row.saved.start_hour, values: { ...earlier, ...values } })
+    put(row.draft, { kind: 'change', channel: channel.id, saved: row.saved, values: { ...earlier, ...values } })
   }
   function add(channel: Channel, start: number, end: number) {
     const id = `new-${added.current++}`
@@ -88,8 +88,13 @@ export function ProgrammeDesk({ session }: { session: RadioVoiceSession }) {
         setTyped([])
         setOpened('')
         setNotice('저장했습니다. station.toml에 쓰고 편성표를 다시 읽었습니다.')
-      } else if (liveDrafts(fresh, drafts).length < drafts.length) {
-        setNotice('편성표를 다시 읽었습니다. 파일에 이미 들어갔거나 프로그램이 없어진 변경은 뺐습니다.')
+      } else {
+        const kept = liveDrafts(fresh, drafts)
+        setTyped(kept)
+        if (kept.length < drafts.length) {
+          setOpened('')
+          setNotice(`편성표를 다시 읽었습니다. 원래 프로그램이 바뀌었거나 이미 반영된 초안 ${drafts.length - kept.length}건을 제외했습니다.`)
+        }
       }
     } catch (error) {
       if (session.current()) setIssue(message(error))
@@ -179,7 +184,7 @@ export function ProgrammeDesk({ session }: { session: RadioVoiceSession }) {
             <${Undo2} size=${14} />이 프로그램 되돌리기</button>`}
           <button type="button" onClick=${() => {
             setOpened('')
-            put(row.draft, row.saved ? { kind: 'remove', channel: channel.id, start: row.saved.start_hour } : null)
+            put(row.draft, row.saved ? { kind: 'remove', channel: channel.id, saved: row.saved } : null)
           }}><${Trash2} size=${14} />편성에서 빼기</button>
         </div>
       </fieldset>
@@ -208,11 +213,12 @@ export function ProgrammeDesk({ session }: { session: RadioVoiceSession }) {
   }
 
   function gap(channel: Channel, start: number, end: number) {
+    const fallback = channel.default_host ? `기본 진행자 ${credit(channel.default_host)}` : '기본 편성'
     return html`
       <li key=${`gap-${start}`}>
         <button type="button" className="rprog-row rprog-gap" disabled=${!!busy} onClick=${() => add(channel, start, end)}>
           <span className="rprog-hours">${two(start)}–${two(end)}</span>
-          <span>비어 있음</span>
+          <span>${start === 0 && end === 24 ? `종일 · ${fallback}` : '비어 있음'}</span>
           <span className="rprog-edited"><${Plus} size=${13} /> 프로그램 넣기</span>
         </button>
       </li>

@@ -33,14 +33,15 @@ const timetable: Timetable = {
 }
 
 type Call = { action: string; revision?: string; programmes?: ProgrammeEdit[] }
-function stub(save: (args: Call) => unknown = () => ({ status: 'confirmed', result: timetable })) {
+function stub(save: (args: Call) => unknown = () => ({ status: 'confirmed', result: timetable }),
+              read: () => Timetable = () => timetable) {
   const calls: Call[] = []
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
     const request = JSON.parse(String(init.body))
     expect(request.arguments.tool).toBe('radio_settings')
     const args: Call = request.arguments.arguments
     calls.push(args)
-    return Response.json(args.action === 'programmes' ? { status: 'confirmed', result: timetable } : save(args))
+    return Response.json(args.action === 'programmes' ? { status: 'confirmed', result: read() } : save(args))
   }))
   return calls
 }
@@ -157,4 +158,36 @@ it('keeps the drafts when a save is refused and the file is read again', async (
   fireEvent.click(screen.getByRole('button', { name: '다시 불러오기' }))
   await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   expect(screen.getByLabelText('제목')).toHaveProperty('value', '새 아침')
+})
+
+it.each(['delete', 'change'])('does not transfer or revive a %s draft when the programme changes', async kind => {
+  let live = timetable
+  const calls = stub(() => ({ status: 'failed_before_effect', result: { code: 'refused', message: 'Changed' } }),
+    () => live)
+  const screen = await open()
+  fireEvent.click(screen.getByRole('button', { name: /아침 대담/ }))
+  if (kind === 'delete') fireEvent.click(screen.getByRole('button', { name: '편성에서 빼기' }))
+  else fireEvent.change(screen.getByLabelText('제목'), { target: { value: '내 초안' } })
+  fireEvent.click(save(screen)!)
+  await screen.findByRole('alert')
+  const channel = timetable.channels[0]!
+  live = { ...timetable, revision: 'b'.repeat(64), channels: [{ ...channel,
+    programmes: channel.programmes.map(item => item.start_hour === 8 ? { ...item, title: '특집' } : item) }] }
+  fireEvent.click(screen.getByRole('button', { name: '다시 불러오기' }))
+  await screen.findByRole('button', { name: /특집/ })
+  expect(screen.getByRole('status').textContent).toContain('초안 1건')
+  expect(save(screen)).toBeNull()
+  live = timetable
+  fireEvent.click(screen.getByRole('button', { name: '다시 불러오기' }))
+  await screen.findByRole('button', { name: /아침 대담/ })
+  expect(save(screen)).toBeNull()
+  expect(calls.filter(call => call.action === 'save_programmes')).toHaveLength(1)
+})
+
+it('shows the default host when the last scheduled programme is removed', async () => {
+  stub(undefined, () => ({ ...timetable, channels: [{ ...timetable.channels[0]!, programmes: [empty] }] }))
+  const screen = await open()
+  fireEvent.click(screen.getByRole('button', { name: /밤/ }))
+  fireEvent.click(screen.getByRole('button', { name: '편성에서 빼기' }))
+  expect(screen.getByRole('button', { name: /00–24.*기본 진행자 디제이/ })).toBeTruthy()
 })

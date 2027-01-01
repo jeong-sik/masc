@@ -16,7 +16,7 @@ from pathlib import Path
 import tomllib
 
 from inputs import fields, require_enum, require_str
-from models import LiveConfig, read_private_file, token
+from models import LiveConfig, StationConfig, read_private_file, token
 from station_lines import checked, is_header, parse, splice
 from station_programmes import edit_programmes, parse_edits, programmes
 from voice_config import replace_station
@@ -207,6 +207,8 @@ class StationSettings:
         if token(revision) != _revision(raw):
             raise ValueError(STALE)
         updated = edit(raw)
+        candidate = StationConfig._parse_station_doc(tomllib.loads(updated.decode("utf-8")))
+        self.config.for_broadcast(candidate)
         await asyncio.to_thread(replace_station, self._path(), raw, updated, mark_effect)
         fresh = self._read()
         if fresh != updated:

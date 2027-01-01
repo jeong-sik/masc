@@ -2052,6 +2052,13 @@ class LiveConfig:
         self._dynamic_error = dyn_err
         return merged
 
+    def for_broadcast(self, base: StationConfig) -> StationConfig:
+        """Apply the live overlays strictly, without installing the candidate or changing last_error."""
+        dynamic = self._dynamic_provider() if self._dynamic_provider is not None else []
+        merged = base.with_dynamic_channels(dynamic) if dynamic else base
+        slots = self._schedule_provider() if self._schedule_provider is not None else {}
+        return merged.with_channel_slots(slots, strict_unknown=False) if slots else merged
+
     @property
     def station(self) -> StationConfig:
         stamp = self._stamp(self.station_path)
@@ -2065,11 +2072,7 @@ class LiveConfig:
             elif stamp is not None:
                 try:
                     loaded = StationConfig.load(self.station_path)
-                    dyn_rows = self._dynamic_provider() if self._dynamic_provider is not None else []
-                    merged = loaded.with_dynamic_channels(dyn_rows) if dyn_rows else loaded
-                    sched_map = self._schedule_provider() if self._schedule_provider is not None else {}
-                    if sched_map:
-                        merged = merged.with_channel_slots(sched_map, strict_unknown=False)
+                    merged = self.for_broadcast(loaded)
                     self._station = loaded
                     self._has_station_file = True
                     self._station_mtime = stamp
@@ -2113,11 +2116,7 @@ class LiveConfig:
             raise ValueError("station.toml is missing")
         loaded = StationConfig.load(self.station_path if self.data_dir is not None else None)
         # Validate dynamic channels & schedules strictly BEFORE committing reload so conflicts fail closed
-        dyn_rows = self._dynamic_provider() if self._dynamic_provider is not None else []
-        merged = loaded.with_dynamic_channels(dyn_rows) if dyn_rows else loaded
-        sched_map = self._schedule_provider() if self._schedule_provider is not None else {}
-        if sched_map:
-            merged = merged.with_channel_slots(sched_map, strict_unknown=False)
+        merged = self.for_broadcast(loaded)
         try:
             spots = load_spots(self.spots_path) if (self.spots_path and self.spots_path.exists()) else []
         except (KeyError, json.JSONDecodeError) as exc:

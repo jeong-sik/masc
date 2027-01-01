@@ -122,7 +122,8 @@ let people (station : Config.t) =
              "host", `Bool (List.mem name hosts); "panel", `Bool (List.mem name panel) ] in
   List.map person (List.sort_uniq String.compare (hosts @ panel))
 
-let programme (entry : Table.table) =
+let programme position (entry : Table.table) =
+  let index = Option.value ~default:position (Option.bind (Table.find entry "index") Table.whole_of) in
   let* format = Table.given_or "hosted" Result.ok entry "format" in
   let+ said = Masc_result_list.map (Edit.now entry) Edit.unsaid in
   let value : Edit.said -> Yojson.Safe.t = function
@@ -132,12 +133,12 @@ let programme (entry : Table.table) =
   let starts = List.find_map (function
     | Edit.Start hour -> Some hour
     | End _ | About _ | Host _ | Panel _ -> None) said in
-  starts, `Assoc (("format", `String format) :: List.map (fun said -> Edit.key said, value said) said)
+  starts, `Assoc (("index", `Int index) :: ("format", `String format) :: List.map (fun said -> Edit.key said, value said) said)
 
 let programmes text =
   let* station, channels = Edit.channels text in
   let channel ((channel : Config.channel), entries) =
-    let+ programmes = Masc_result_list.map programme entries in
+    let+ programmes = Masc_result_list.mapi programme entries in
     let programmes = List.sort (fun (a, _) (b, _) -> Option.compare Int.compare a b) programmes in
     `Assoc [ "id", `String channel.id; "name", `String channel.name; "enabled", `Bool channel.air.ch_enabled;
              "default_host", `String (Option.value ~default:"" channel.air.ch_default);
@@ -153,7 +154,7 @@ let input result = Result.map_error (fun why -> Invalid why) result
 let internal result = Result.map_error (fun why -> Private why) result
 let diagnostic = function Invalid why | Private why -> why
 
-let perform ~fits writes path request =
+let perform ?(on_air = Result.ok) ~fits writes path request =
   let show page = internal (Result.bind (read path) page) in
   let save ~seen change page =
     let* was = internal (read path) in
@@ -161,6 +162,8 @@ let perform ~fits writes path request =
     else
       let* (_ : Config.t) = internal (Config.of_toml was) in
       let* text = input (change was) in
+      let* candidate = input (Config.of_toml text) in
+      let* (_ : Config.t) = internal (on_air candidate) in
       let* page = internal (page text) in
       if not (fits page) then Error (Invalid "the station's settings do not fit in one answer")
       else

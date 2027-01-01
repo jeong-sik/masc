@@ -58,8 +58,9 @@ def _tables(document: dict) -> list[dict]:
     return document["channels"] if "channels" in document else [document]
 
 
-def _shown(row: dict) -> dict:
-    return {"format": row.get("format", SlotFormat.HOSTED.value), **{key: row[key] for key in HOURS},
+def _shown(position: int, row: dict) -> dict:
+    return {"index": row.get("index", position), "format": row.get("format", SlotFormat.HOSTED.value),
+            **{key: row[key] for key in HOURS},
             **{key: row.get(key, _nothing(key)) for key in (*SHOW_TEXT_LIMITS, HOST, PANEL)}}
 
 
@@ -72,8 +73,8 @@ def programmes(document: dict) -> dict:
                     "panel": name in panel} for name in sorted({*hosts, *panel})],
         "channels": [{"id": channel.id, "name": channel.name, "enabled": channel.enabled,
                       "default_host": channel.default_host or "",
-                      "programmes": [_shown(row) for row in sorted(table.get("shows", []),
-                                                                   key=lambda row: row["start_hour"])]}
+                      "programmes": sorted((_shown(i, row) for i, row in enumerate(table.get("shows", []))),
+                                           key=lambda row: row["start_hour"])}
                      for channel, table in zip(station.channels, _tables(document), strict=True)],
     }
 
@@ -239,12 +240,22 @@ def edit_programmes(data: bytes, edits: tuple[Edit, ...]) -> bytes:
     changed = [(found(edit), edit) for edit in edits if isinstance(edit, Change)]
     removed = sorted(((found(edit), edit) for edit in edits if isinstance(edit, Removal)),
                      key=lambda item: item[0], reverse=True)
+    # A booking names the programme by its index, which defaults to the
+    # position in the original file. Reserve even the numbers just removed.
+    reserved = {cid: {row.get("index", n) for n, row in enumerate(table.get("shows", []))}
+                for cid, (_, table) in tables.items()}
+    deleting = {position for position, _ in removed}
     for (at, place), edit in changed:
         row = table_of(edit.channel)[1]["shows"][place]
         changes = {key: value for key, value in edit.values.items() if row.get(key, _nothing(key)) != value}
         if changes:
             source = _rewritten(_Block.of(source, nested, at, place), row, changes)
             row.update(changes)
+    for at in sorted({at for (at, _) in deleting}):
+        for place, row in enumerate(_tables(document)[at]["shows"]):
+            if (at, place) not in deleting and "index" not in row:
+                source = _rewritten(_Block.of(source, nested, at, place), row, {"index": place})
+                row["index"] = place
     for (at, place), edit in removed:
         table = table_of(edit.channel)[1]
         source = _without(_Block.of(source, nested, at, place))
@@ -258,8 +269,9 @@ def edit_programmes(data: bytes, edits: tuple[Edit, ...]) -> bytes:
                 raise ValueError(PROGRAMME_FORM)
             rows = table.setdefault("shows", [])
             # A guest is booked by this number, so it cannot be another programme's.
-            used = {row.get("index", number) for number, row in enumerate(rows)}
+            used = reserved[edit.channel]
             index = next(number for number in count() if number not in used)
+            used.add(index)
             row = {"index": index, **{key: value for key, value in edit.values.items() if value not in ("", [])}}
             source = _with(source, nested, at, len(rows) - 1 if rows else None, row)
             rows.append(row)

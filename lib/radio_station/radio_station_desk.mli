@@ -25,8 +25,11 @@ val diagnostic : problem -> string
 (** For local diagnostics only. *)
 
 val perform :
+  ?on_air:(Radio_station_config.t -> (Radio_station_config.t, string) result) ->
   fits:(Yojson.Safe.t -> bool) -> Addon_records.Writes.t option -> string -> request ->
   (Yojson.Safe.t, problem) result
+(** Check the candidate with the live channel and schedule overrides
+    before replacing the file. A file-only caller can omit [on_air]. *)
 
 val answer :
   ?fits:(Yojson.Safe.t -> bool) -> Addon_records.Writes.t option -> string -> request ->

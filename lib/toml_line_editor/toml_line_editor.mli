@@ -340,7 +340,8 @@ val edit_entry_at
 (** Set or remove fields of the entry that [path] counts its way to, from zero:
     [["channels", 0; "shows", 4]] is the fifth [\[\[channels.shows\]\]] below the
     first [\[\[channels\]\]]. Its other lines stay, as for
-    {!upsert_table_array_entry}. [None] when no header opens that entry, such as
+    {!upsert_table_array_entry}. Comments among the values of a string list
+    stay above its replacement. [None] when no header opens that entry, such as
     for an array written as a value. *)
 
 val remove_entry_at : string -> path:(string * int) list -> (string option, refusal) result

@@ -194,6 +194,55 @@ class InstallScriptsCompanionsSsotTests(unittest.TestCase):
             ):
                 self.assertEqual((prefix / asset).read_bytes(), source.read_bytes(), asset)
 
+    def test_target_query_needs_only_one_complete_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            scripts = root / "scripts"
+            scripts.mkdir()
+            script = shutil.copy2(LOCAL_INSTALL_SH, scripts)
+            manifest = scripts / MANIFEST.name
+            tools = root / "tools"
+            tools.mkdir()
+            for tool in ("bash", "dirname", "uname", "sysctl", "sw_vers", "jq"):
+                if binary := shutil.which(tool):
+                    (tools / tool).symlink_to(binary)
+            prefix, lock = root / "prefix", root / "build.lock"
+            env = {"HOME": str(root), "PATH": str(tools), "DUNE_LOCAL_LOCK": str(lock)}
+
+            def query(data: str) -> subprocess.CompletedProcess[str]:
+                manifest.write_text(data, encoding="utf-8")
+                return subprocess.run(
+                    ["bash", script, "--print-build-targets", "--prefix", str(prefix)],
+                    env=env, cwd=root, text=True, capture_output=True,
+                )
+
+            data = json.loads(MANIFEST.read_text(encoding="utf-8"))
+            entries = data["executables"]
+            extra = dict(kind="companion", builder="dune", asset_name="demo", build_target=r"bin/demo\test.exe")
+            entries.append(extra)
+            result = query(json.dumps(data))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("./" + extra["build_target"], result.stdout.splitlines())
+            self.assertFalse((root / "_build").exists())
+            self.assertFalse(lock.exists())
+            self.assertFalse(prefix.exists())
+            for change in (
+                {"kind": "primary"}, {"builder": ["dune"]}, {"asset_name": "masc"},
+                {"asset_name": "nested/tool"}, {"asset_name": "two\tfields"}, {"asset_name": "a\0b"},
+                {"build_target": entries[0]["build_target"]}, {"build_target": "bin/subdir/demo.exe"},
+                {"build_target": "/bin/demo.exe"}, {"build_target": "bin/tool\nnext.exe"},
+                {"builder": "script", "build_target": "scripts/../demo.sh"}, {"builder": "cargo"},
+            ):
+                with self.subTest(change=change):
+                    entries[-1] = {**extra, **change}
+                    result = query(json.dumps(data))
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(result.stdout, "")
+            for invalid in ("", MANIFEST.read_text(encoding="utf-8") + "\n{}"):
+                result = query(invalid)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, "")
+
     def test_install_local_build_fails_closed_on_missing_or_invalid_manifest(self) -> None:
         for case in ("missing", "bad_json", "bad_schema"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:

@@ -193,7 +193,8 @@ workspace_kind=""
 guest_shim_artifact=""
 workspace_pool=auto
 install_args=("$@")
-case "$(uname -s)" in
+platform=$(uname -s)
+case "$platform" in
   Darwin)
     if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" != 1 ]; then
       echo "install-local-build: Intel Macs are not supported." >&2
@@ -362,70 +363,45 @@ load_release_companions() {
     echo "install-local-build: missing release companion manifest $manifest; nothing installed" >&2
     exit 2
   fi
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "install-local-build: jq is required to read $manifest; nothing installed" >&2
+    exit 2
+  fi
   local parsed
-  if ! parsed=$(python3 -I - "$manifest" <<'PY'
-import json
-import pathlib
-import sys
+  # This also runs in a checkout with no build products. Read exactly one
+  # manifest and validate the whole list before emitting any shell fields.
+  # read -r below expects literal backslashes, including in a target path.
+  if ! parsed=$(jq -ers '
+    def field:
+      type == "string" and length > 0
+      and (explode | all(. != 0 and . != 9 and . != 10 and . != 13));
+    def builder: . == "dune" or . == "cargo" or . == "node" or . == "script";
+    def asset: field and . != "." and . != ".." and (test("[/ ]") | not);
+    def target: field and (startswith("/") | not) and (split("/") | all(. != ".."));
+    def executable:
+      if type != "object" then error("malformed executable")
+      elif (.kind != "primary" and .kind != "companion") or (.builder | builder | not)
+        then error("invalid kind/builder")
+      elif (.asset_name | asset | not) then error("invalid asset_name")
+      elif (.build_target | target | not) then error("invalid build_target")
+      elif .builder == "dune" and (.build_target | test("^bin/[^/]+\\.exe$") | not)
+        then error("dune target must be bin/<name>.exe")
+      elif .builder == "cargo" and (.build_target | contains("/target/release/") | not)
+        then error("cargo target must contain /target/release/")
+      elif .kind == "primary" and (.builder != "dune" or .asset_name != "masc")
+        then error("primary executable must be masc built by dune")
+      else . end;
 
-path = pathlib.Path(sys.argv[1])
-try:
-    data = json.loads(path.read_text(encoding="utf-8"))
-except (OSError, json.JSONDecodeError) as exc:
-    print(f"install-local-build: cannot read {path}: {exc}", file=sys.stderr)
-    sys.exit(1)
-if not isinstance(data, dict) or data.get("schema") != "masc.release-companions.v1":
-    print(f"install-local-build: unsupported schema in {path}", file=sys.stderr)
-    sys.exit(1)
-entries = data.get("executables")
-if not isinstance(entries, list) or not entries:
-    print(f"install-local-build: missing executables list in {path}", file=sys.stderr)
-    sys.exit(1)
-seen_assets = set()
-seen_targets = set()
-primaries = 0
-for entry in entries:
-    if not isinstance(entry, dict):
-        print(f"install-local-build: malformed entry in {path}: {entry!r}", file=sys.stderr)
-        sys.exit(1)
-    kind = entry.get("kind")
-    builder = entry.get("builder")
-    asset = entry.get("asset_name")
-    target = entry.get("build_target")
-    if kind not in ("primary", "companion") or builder not in ("dune", "cargo", "node", "script"):
-        print(f"install-local-build: invalid kind/builder in {path}: {entry!r}", file=sys.stderr)
-        sys.exit(1)
-    if not isinstance(asset, str) or not asset or any(ch in asset for ch in "/\t\r\n "):
-        print(f"install-local-build: invalid asset_name in {path}: {asset!r}", file=sys.stderr)
-        sys.exit(1)
-    if (not isinstance(target, str) or not target or target.startswith("/")
-            or ".." in pathlib.PurePosixPath(target).parts
-            or any(ch in target for ch in "\t\r\n")):
-        print(f"install-local-build: invalid build_target in {path}: {target!r}", file=sys.stderr)
-        sys.exit(1)
-    if builder == "dune":
-        pure = pathlib.PurePosixPath(target)
-        if len(pure.parts) != 2 or pure.parts[0] != "bin" or not pure.parts[1].endswith(".exe"):
-            print(f"install-local-build: dune target must be bin/<name>.exe in {path}: {target!r}", file=sys.stderr)
-            sys.exit(1)
-    elif builder == "cargo" and "/target/release/" not in target:
-        print(f"install-local-build: cargo target must contain /target/release/ in {path}: {target!r}", file=sys.stderr)
-        sys.exit(1)
-    if asset in seen_assets or target in seen_targets:
-        print(f"install-local-build: duplicate asset or target in {path}: {entry!r}", file=sys.stderr)
-        sys.exit(1)
-    seen_assets.add(asset)
-    seen_targets.add(target)
-    if kind == "primary":
-        if builder != "dune" or asset != "masc":
-            print(f"install-local-build: primary executable must be masc built by dune in {path}", file=sys.stderr)
-            sys.exit(1)
-        primaries += 1
-    print(f"{kind}\t{builder}\t{asset}\t{target}")
-if primaries != 1:
-    print(f"install-local-build: expected exactly one primary executable in {path}, found {primaries}", file=sys.stderr)
-    sys.exit(1)
-PY
+    if length != 1 then error("expected one manifest") else .[0] end
+    | if type != "object" or .schema != "masc.release-companions.v1" then error("unsupported schema")
+      elif (.executables | type != "array" or length == 0) then error("missing executables list")
+      else .executables | map(executable) end
+    | if (unique_by(.asset_name) | length) != length or (unique_by(.build_target) | length) != length
+        then error("duplicate asset or target")
+      elif (map(select(.kind == "primary")) | length) != 1
+        then error("expected exactly one primary executable")
+      else .[] | [.kind, .builder, .asset_name, .build_target] | join("\t") end
+  ' "$manifest"
   ); then
     echo "install-local-build: invalid release companion manifest $manifest; nothing installed" >&2
     exit 2
@@ -561,32 +537,49 @@ if [ -z "${MASC_INSTALL_VIEW:-}" ] && [ "$print_build_targets" = false ] &&
   fi
 fi
 
+# The shell owns fd 7 across the deploy exec and every rollback trap. Only
+# lock that descriptor. Opening the path again would lose the lock as soon
+# as this helper exits. The system Perl on macOS supplies flock(2) directly.
+lock_install_descriptor() {
+  if [ "$platform" = Linux ] && command -v flock >/dev/null 2>&1; then
+    if [ "$1" = try ]; then
+      flock -n -E "$lock_is_held" 7
+    else
+      flock 7
+    fi
+  elif [ -x /usr/bin/perl ]; then
+    /usr/bin/perl -T -MFcntl=:flock -e '
+      open(my $lock, ">>&=", 7) or exit 1;
+      my $try = $ARGV[0] eq "try";
+      until (flock($lock, LOCK_EX | ($try ? LOCK_NB : 0))) {
+        next if $!{EINTR};
+        exit($try && ($!{EWOULDBLOCK} || $!{EAGAIN}) ? $ARGV[1] : 1);
+      }
+    ' "$1" "$lock_is_held"
+  else
+    echo "install-local-build: need flock or the system Perl to take the shared build lock" >&2
+    return 1
+  fi
+}
+
 # Use the same lock as dune-local.sh for the complete installation transaction.
 # Releasing it after build permits a concurrent wrapper clean to remove our input
 # while preflight, binary copies or browser refresh are still using it.
 if [ "${MASC_DUNE_LOCK_HELD:-0}" != 1 ] && [ "${MASC_DUNE_DRY_RUN:-0}" != 1 ]; then
   repo_lock_key=$(printf '%s' "$lock_repo" | cksum | awk '{print $1}')
   install_lock="${DUNE_LOCAL_LOCK:-${TMPDIR:-/tmp}/masc-dune-${UID:-$(id -u)}-${repo_lock_key}.lock}"
-  # lockf/flock and Python use the same advisory lock on this file. Keep
-  # the descriptor in this shell so its PID still owns the publish/rollback
-  # traps when an operator cancels the install.
   if ! exec 7>>"$install_lock"; then
     echo "install-local-build: could not take the shared build lock $install_lock" >&2
     exit 1
   fi
   lock_status=0
   lock_is_held=3
-  python3 -I -c '
-import fcntl, sys
-try:
-    fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    sys.exit(int(sys.argv[1]))' "$lock_is_held" || lock_status=$?
+  lock_install_descriptor try || lock_status=$?
   if [ "$lock_status" -eq "$lock_is_held" ]; then
     echo "install-local-build: another build or install holds $install_lock; waiting for it to finish"
     step "waiting for another build or install"
     lock_status=0
-    python3 -I -c 'import fcntl; fcntl.flock(7, fcntl.LOCK_EX)' || lock_status=$?
+    lock_install_descriptor wait || lock_status=$?
     [ "$lock_status" -ne 0 ] || step_done
   fi
   if [ "$lock_status" -ne 0 ]; then

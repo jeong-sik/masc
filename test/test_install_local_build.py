@@ -1275,6 +1275,42 @@ class LocalBuildInstall(unittest.TestCase):
                                          "./bin/masc_radio_recording.exe",
                                          *[f"./bin/{program}.exe" for program in BROWSER_ADDON_PROGRAMS]])
 
+    def test_install_waits_for_the_same_flock_and_keeps_it_during_the_build(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            scripts = root / "scripts"
+            scripts.mkdir()
+            script = shutil.copy2(SCRIPT, scripts)
+            shutil.copy2(REPO / "scripts/release-companions.json", scripts)
+            lock = root / "build.lock"
+            env = dict(os.environ, MASC_DUNE_LOCK_HELD="0", MASC_DUNE_DRY_RUN="0",
+                       DUNE_LOCAL_LOCK=str(lock), MASC_INSTALL_VIEW="plain")
+            guard = scripts / "dune-local.sh"
+            guard.write_text(f"""#!{sys.executable}
+import fcntl, os
+assert os.environ["MASC_DUNE_LOCK_HELD"] == "1"
+with open(os.environ["DUNE_LOCAL_LOCK"], "a") as other:
+    try:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit(23)
+    raise SystemExit("the installer released the lock before starting the build")
+""")
+            guard.chmod(0o755)
+            with lock.open("a") as holder:
+                fcntl.flock(holder, fcntl.LOCK_EX)
+                command = ["bash", script, "--prefix", str(root / "prefix")]
+                with subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, text=True) as installer:
+                    try:
+                        self.assertTrue(select.select([installer.stdout], [], [], 10)[0])
+                        self.assertIn("waiting for it to finish", installer.stdout.readline())
+                    finally:
+                        fcntl.flock(holder, fcntl.LOCK_UN)
+                    output, _ = installer.communicate(timeout=20)
+                    self.assertEqual(installer.returncode, 23, output)
+                fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
     def test_dune_local_shares_the_host_even_with_an_install_lock(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

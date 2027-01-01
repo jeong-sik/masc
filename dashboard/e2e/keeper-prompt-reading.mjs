@@ -524,6 +524,27 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   const samples = captures.filter(({ index }) => [4, 3, 1].includes(index.absolute_turn))
   const memoryRequests = []
   const historyRequests = []
+  const originalRequests = []
+  const logLimit = 4000
+  const longResult = JSON.stringify({ ...stationAnswer,
+    matches: stationAnswer.matches.map(row => {
+      const text = row.text + ' 관측 기록의 세부 수치와 점검 사항.'.repeat(58)
+      return { ...row, text, memory_id: 'sha256:' + createHash('sha256').update(text).digest('hex') }
+    }),
+  })
+  const resultBytes = Buffer.byteLength(longResult)
+  assert(resultBytes > logLimit)
+  await page.route(url => url.origin === origin && url.pathname === base + 'tool-result', route => {
+    const query = new URL(route.request().url()).searchParams
+    originalRequests.push([route.request().method(), query.get('execution_id')])
+    assert.equal(query.has('question') || query.has('query'), false)
+    return route.fulfill({ json: {
+      state: 'page', keeper, execution_id: 'station', is_error: false, recorded_bytes: resultBytes,
+      source_id: 'd'.repeat(64), body_sha256: createHash('sha256').update(longResult).digest('hex'),
+      page: { ok: true, offset: 0, next_offset: resultBytes, total_bytes: resultBytes,
+        encoding: 'utf-8', content: longResult, eof: true },
+    } })
+  })
   const writeRef = samples.find(item => item.index.absolute_turn === 1).index.turn_ref
   await page.route(url => url.origin === origin && url.pathname === base + 'memory-replacement', route => {
     const query = new URL(route.request().url()).searchParams
@@ -561,7 +582,8 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
         { tool: 'keeper_workspace_memory_read', turnRef, executionId: 'ask', durationMs: 7654,
           input: { question: questionText }, truncatedTo: 4000, output: '{"_truncated":true}' },
         { tool: 'keeper_memory_search', turnRef, executionId: 'station', durationMs: 4321,
-          input: stationInput, output: JSON.stringify(stationAnswer) },
+          input: stationInput, output: JSON.stringify({ ...stationAnswer, matches: [{ _truncated: true }] }),
+          truncatedTo: logLimit, resultBytes },
         { tool: 'keeper_memory_write', turnRef, executionId: 'edit', durationMs: 17,
           input: { supersedes: id, content: '다음 주부터 관측 장소가 바뀝니다.' } },
         { tool: 'keeper_memory_write', turnRef, executionId: 'short-write', durationMs: 26,
@@ -622,8 +644,13 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   const activities = reader.getByRole('list', { name: '기억 도구 실행 기록' })
   await activities.getByText(questionText, { exact: true }).waitFor()
   const asked = activities.getByRole('listitem').filter({ hasText: stationInput.question })
+  await asked.getByText('도구 기록에는 결과 일부만 남아 있습니다.').waitFor()
+  assert.deepEqual(originalRequests, [])
+  assert.equal(await asked.getByText(/후보 7건 검토/).count(), 0)
+  await asked.getByRole('button', { name: '실행 원본에서 판정 확인' }).click()
   await asked.getByText(/근거가 서로 엇갈립니다.*후보 7건 검토/).waitFor()
-  assert.equal(await activities.getByText(stationAnswer.matches[0].text).count(), 0)
+  assert.deepEqual(originalRequests, [['GET', 'station']])
+  assert.equal(await activities.getByText(/관측 기록의 세부 수치/).count(), 0)
   assert.deepEqual(memoryRequests, [samples.find(item => item.index.absolute_turn === 1).index.turn_ref])
   assert.equal(await activities.locator('[data-outcome=failed]').count(), 1)
   await activities.getByText('기억 작성·교체', { exact: true }).waitFor()

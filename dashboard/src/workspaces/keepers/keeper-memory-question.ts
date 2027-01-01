@@ -32,6 +32,7 @@ function isVerdict(value: unknown): value is Verdict {
 export function recordedMemoryQuestion(value: unknown): MemoryQuestion | null {
   if (!isRecord(value) || value.source !== 'current' || !isNonBlank(value.query)
     || !isNonBlank(value.question) || !isRecord(value.judgment)
+    || '_truncated' in value || '_truncated' in value.judgment
     || !Array.isArray(value.matches) || value.matches.length !== value.match_count
     || !isCount(value.total_candidates) || 'selection_evidence' in value || 'next_cursor' in value
     || 'no_match' in value || 'error' in value || 'error_kind' in value || 'source_verification' in value
@@ -59,7 +60,7 @@ export function recordedMemoryQuestion(value: unknown): MemoryQuestion | null {
   for (const [i, match] of matches.entries()) {
     if (!isRecord(match) || match.store !== store || !isMemoryOsMemoryId(match.memory_id)
       || ids.has(match.memory_id) || !isMemoryOsMemoryId(match.fact_version)
-      || !isNonBlank(match.text) || 'source' in match) return null
+      || !isNonBlank(match.text) || 'source' in match || '_truncated' in match) return null
     ids.add(match.memory_id)
     const rank: unknown = ranks[i]
     if (rank !== null) {
@@ -80,4 +81,28 @@ export function memoryVerdict(review: MemoryQuestion): string {
 
 export function memoryReviewCounts(review: MemoryQuestion): string {
   return `후보 ${review.considered}건 검토 · ${review.selected}건 선택 · ${review.citations.length}건 반환`
+}
+
+export interface MemoryQuestionRequest {
+  readonly question: string
+  readonly query: string
+  readonly limit: number | undefined
+}
+
+export function memoryQuestionRequest(input: Record<string, unknown>): MemoryQuestionRequest | null {
+  const { question, query, source, limit } = input
+  if (!isNonBlank(question) || !isNonBlank(query)
+    || (source !== undefined && (!isNonBlank(source) || source.trim().toLowerCase() !== 'current'))
+    || Object.keys(input).some(k => k !== 'query' && k !== 'question' && k !== 'limit' && k !== 'source')
+    || (limit !== undefined && (!isCount(limit) || limit < 2))) return null
+  return { question, query, limit }
+}
+
+export function memoryQuestionSummary(input: MemoryQuestionRequest, output: unknown): string | null {
+  const review = recordedMemoryQuestion(output)
+  if (!review || review.question !== input.question
+    || (input.query !== review.query && input.query.trim() !== review.query)
+    || (input.limit !== undefined && review.citations.length !== Math.min(input.limit, review.selected))) return null
+  const prefix = review.verdict === 'no_candidates' ? '' : '모델 판단 · '
+  return `${prefix}${memoryVerdict(review)} ${memoryReviewCounts(review)}`
 }

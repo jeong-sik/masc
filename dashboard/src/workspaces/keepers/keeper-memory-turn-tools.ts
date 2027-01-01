@@ -10,7 +10,8 @@ import { ReplacementHistory } from './keeper-memory-replacement'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { readKeeperTurnToolCalls } from './keeper-tool-calls-read'
 import { recordedQuestion } from './keeper-world-page'
-import { memoryReviewCounts, memoryVerdict, recordedMemoryQuestion } from './keeper-memory-question'
+import { memoryQuestionRequest, memoryQuestionSummary, type MemoryQuestionRequest } from './keeper-memory-question'
+import { MemoryQuestionOriginal } from './keeper-memory-question-original'
 import type { KeeperToolCallEntry, KeeperToolCallsData } from './types'
 
 const outcomeLabels: Record<RecordedToolOutcome, string> = {
@@ -25,6 +26,7 @@ interface Activity {
   detail?: string
   target?: string
   checkWrite?: boolean
+  checkQuestion?: MemoryQuestionRequest
   premises?: readonly string[]
 }
 
@@ -49,19 +51,19 @@ function questionDetail(entry: KeeperToolCallEntry, question: string): string | 
   return `읽음 ${readCount.toLocaleString('ko-KR')}건 · 선택 ${facts.length + leftSinceCount}건 · 재확인 중 제외 ${leftSinceCount}건 · 반환 ${facts.length}건`
 }
 
-function memoryQuestionDetail(entry: KeeperToolCallEntry, input: Record<string, unknown>): string | undefined {
-  if (entry.outcome !== 'succeeded') return undefined
-  const review = recordedMemoryQuestion(completeOutput(entry))
-  if (!review || review.question !== input.question || !isNonBlank(input.query)
-    || (input.query !== review.query && input.query.trim() !== review.query)
-    || ('source' in input && (!isNonBlank(input.source) || input.source.trim().toLowerCase() !== 'current'))
-    || 'cursor' in input
-    || ('limit' in input && (typeof input.limit !== 'number' || !Number.isSafeInteger(input.limit)
-      || input.limit < 2 || review.citations.length !== Math.min(input.limit, review.selected)))) {
-    return '이 질문에 대한 판정과 근거 수를 확인할 수 없습니다.'
+function memoryQuestionActivity(entry: KeeperToolCallEntry, args: Record<string, unknown>): Activity {
+  const action = { label: '기억 질문', request: isNonBlank(args.question) ? args.question : undefined }
+  if (entry.outcome !== 'succeeded') return action
+  const input = memoryQuestionRequest(args)
+  const detail = '이 질문에 대한 판정과 근거 수를 확인할 수 없습니다.'
+  if (!input) return { ...action, detail }
+  if (typeof entry.output !== 'string') {
+    return { ...action, detail: '결과가 별도로 저장되어 이 기록에서 판정과 근거 수를 확인할 수 없습니다.' }
   }
-  const prefix = review.verdict === 'no_candidates' ? '' : '모델 판단 · '
-  return `${prefix}${memoryVerdict(review)} ${memoryReviewCounts(review)}`
+  if (entry.truncated_to != null) {
+    return { ...action, detail: '도구 기록에는 결과 일부만 남아 있습니다.', checkQuestion: input }
+  }
+  return { ...action, detail: memoryQuestionSummary(input, completeOutput(entry)) ?? detail }
 }
 
 function activity(entry: KeeperToolCallEntry): Activity | null {
@@ -84,10 +86,7 @@ function activity(entry: KeeperToolCallEntry): Activity | null {
     }
     case 'keeper_memory_search':
       if (input === null) return { label: '기억 검색', detail }
-      if ('question' in input) {
-        if (!isNonBlank(input.question)) return { label: '기억 질문', detail }
-        return { label: '기억 질문', request: input.question, detail: memoryQuestionDetail(entry, input) }
-      }
+      if ('question' in input) return memoryQuestionActivity(entry, input)
       return { label: '기억 검색', request: isNonBlank(input.query) ? input.query : undefined }
     case 'keeper_memory_retract':
       if (input === null) return { label: '기억 철회', detail }
@@ -163,6 +162,8 @@ function Actions({ keeper, turnRef, memoryId, following }: Props) {
           </div>
           ${row.request && html`<p>${row.request}</p>`}
           ${row.detail && html`<p className="kp-roster-sub">${row.detail}</p>`}
+          ${row.checkQuestion && html`<${MemoryQuestionOriginal}
+            keeper=${keeper} executionId=${row.id} input=${row.checkQuestion} />`}
           ${memoryId && row.target === memoryId && html`<p>${subject}를 대상으로 지정했습니다.</p>`}
           ${memoryId && row.premises?.includes(memoryId) && html`<p>${subject}를 근거로 지정했습니다.</p>`}
           ${!following && row.checkWrite && (row.outcome === 'succeeded' || row.outcome === 'failed') && html`

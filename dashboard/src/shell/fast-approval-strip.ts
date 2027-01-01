@@ -31,7 +31,7 @@ import {
 import { TargetLockedAction, type TargetLockState } from '../components/primitives/target-locked-action'
 import { navigate } from '../routes/router'
 import { AskStripForm, AskStripRow, useAskStrip } from './ask-strip'
-import { toolDecisionPhase } from './inbox-decisions'
+import { toolDecisionPhase, toolDecisionTarget } from './inbox-decisions'
 import { ApprovalRecheck } from './approval-recheck'
 import {
   asksOnStage,
@@ -110,7 +110,9 @@ export function FastApprovalStrip(): ReactElement | null {
   }
 
   // The next request takes the place of an answered one at once, and the first one comes under a resting hand.
-  const settled = useSettled(headApproval?.approvalId ?? '')
+  const settled = useSettled(headApproval
+    ? JSON.stringify([epoch, headApproval.workspaceId, toolDecisionTarget(headApproval), headApproval.viewerCanAnswer])
+    : '')
   const decide = (approval: PendingApprovalItem, decision: 'approve' | 'deny') => {
     if (settled()) submitDecision(approval, decision)
     else pushShellToast('요청이 방금 바뀌어 누른 것을 받지 않았습니다. 확인하고 다시 누르세요.', 'warning')

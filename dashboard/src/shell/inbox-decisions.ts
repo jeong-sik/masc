@@ -19,24 +19,19 @@ export function decisionTarget(entry: InboxEntry): string {
 
 // A decision recheck and a normal Inbox read display the same server rows.
 export function inboxToolWaits(rows: readonly KeeperToolApprovalRow[]): ToolApprovalWait[] {
-  const waits: ToolApprovalWait[] = []
-  for (const row of rows) {
-    if (!row.toolCallId) continue
-    waits.push({
-      approvalId: row.approvalId,
-      toolCallId: row.toolCallId,
-      keeper: row.keeper,
-      tool: row.tool || 'tool',
-      argsPreview: row.args || '{}',
-      question: row.question,
-      because: row.because || null,
-      askedAt: row.askedAt,
-      timeoutSec: row.timeoutSec,
-      revision: row.revision,
-      viewerCanAnswer: row.viewerCanAnswer,
-    })
-  }
-  return waits
+  return rows.map(row => ({
+    approvalId: row.approvalId,
+    toolCallId: row.toolCallId,
+    keeper: row.keeper,
+    tool: row.tool,
+    argsPreview: row.args,
+    question: row.question,
+    because: row.because || null,
+    askedAt: row.askedAt,
+    timeoutSec: row.timeoutSec,
+    revision: row.revision,
+    viewerCanAnswer: row.viewerCanAnswer,
+  }))
 }
 
 export const lastInboxRequest = signal<OpenInboxRequest | null>(null)

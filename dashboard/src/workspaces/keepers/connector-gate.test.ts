@@ -376,7 +376,7 @@ describe('connector timeline Gate decisions', () => {
   ])('keeps the tool question actionable after $status $code', async ({ status, code, button, message }) => {
     const view = mountCards({ approvalError: { status, code }, approvals: [{
       id: 'tool:1', approvalId: 'a1', keeperName: 'studio', tool: 'write', toolCallId: 't1',
-      args: '{}', question: 'Proceed?', because: '', askedAt: 700, timeoutSec: 60,
+      args: '{}', question: 'Proceed?', because: '', askedAt: 700, timeoutSec: 60, viewerCanAnswer: true,
     }] })
     fireEvent.click(await view.findByRole('button', { name: button }))
     const feedback = await view.findByRole('status')
@@ -385,10 +385,22 @@ describe('connector timeline Gate decisions', () => {
     expect(view.paths.filter(p => p === '/api/v1/keepers/tool-approval')).toHaveLength(1)
   })
 
+  it('shows a readable tool call without offering a decision to a non-reviewer', async () => {
+    const view = mountCards({ approvals: [{
+      id: 'tool:1', approvalId: 'read-only', keeperName: 'studio', tool: 'write', toolCallId: 't1',
+      args: '{}', question: 'Review me', because: '', askedAt: 700, timeoutSec: null, viewerCanAnswer: false,
+    }] })
+    const card = await view.findByRole('article', { name: 'read-only' })
+    expect(card.textContent).toContain('권한이 없습니다')
+    expect(view.queryByRole('button', { name: '이번만 승인' })).toBeNull()
+    expect(view.queryByRole('button', { name: '거절' })).toBeNull()
+    expect(view.paths).not.toContain('/api/v1/keepers/tool-approval')
+  })
+
   it('distinguishes a tool decision without a waiting call and discloses recorded history coverage', async () => {
     const view = mountCards({ approvals: [{
       id: 'tool:1', approvalId: 'a1', keeperName: 'studio', tool: 'write', toolCallId: 't1',
-      args: '{}', question: 'Proceed?', because: '', askedAt: 700, timeoutSec: 60,
+      args: '{}', question: 'Proceed?', because: '', askedAt: 700, timeoutSec: 60, viewerCanAnswer: true,
     }] })
     fireEvent.click(await view.findByRole('button', { name: '이번만 승인' }))
     expect((await view.findByRole('status')).textContent).toContain('대기 중인 호출이 없어')

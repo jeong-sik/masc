@@ -100,10 +100,10 @@ type ToolOutcome = 'settled' | 'remembered'
 /** A current wait and a decision held for a later retry are mutually
  * exclusive. A reply about another call cannot retire this wait. */
 export async function decideKeeperTool(
-  item: ToolTarget, decision: 'approve' | 'deny', fetchImpl?: typeof fetch,
+  item: ToolTarget & Pick<KeeperToolApprovalRow, 'viewerCanAnswer'>, decision: 'approve' | 'deny', fetchImpl?: typeof fetch,
 ): Promise<Result<ToolOutcome, ApiError>> {
   const session = authSession.peek()
-  if (session.kind !== 'signed_in' || !session.accountId.trim()
+  if (session.kind !== 'signed_in' || !session.accountId.trim() || item.viewerCanAnswer !== true
     || !item.keeper.trim() || !item.toolCallId.trim() || !item.approvalId.trim()) {
     return err({ kind: 'validation', status: null, code: 'missing_approval_target',
       message: '결정할 요청과 계정을 다시 확인하세요.', retryable: false })
@@ -146,11 +146,30 @@ export async function readKeeperToolApprovals(
   if (!res.ok) return res
   // An answer without the list is a broken contract, not an empty list: an
   // operator who sees no waits would take it that nothing needs an answer.
-  if (!Array.isArray(res.value.keeperToolApprovals)) {
+  const waits = res.value?.keeperToolApprovals
+  if (!Array.isArray(waits as unknown)) {
     return err(decodeFailed('도구 승인 응답에서 대기 목록을 확인할 수 없습니다.'))
   }
-  return ok(
-    res.value.keeperToolApprovals.map((wait) => ({
+  const seenCalls = new Set<string>()
+  const seenApprovals = new Set<string>()
+  const rows: KeeperToolApprovalRow[] = []
+  const exact = (value: unknown) => typeof value === 'string' && !!value && value.trim() === value
+  for (const wait of waits) {
+    if (!wait || !exact(wait.keeperName) || !exact(wait.toolCallId) || !exact(wait.approvalId) || !exact(wait.tool)
+      || typeof wait.args !== 'string' || typeof wait.question !== 'string' || typeof wait.because !== 'string'
+      || !Number.isFinite(wait.askedAt) || typeof wait.viewerCanAnswer !== 'boolean'
+      || (wait.timeoutSec !== null && (typeof wait.timeoutSec !== 'number'
+        || !Number.isFinite(wait.timeoutSec) || wait.timeoutSec < 0))) {
+      return err(decodeFailed('도구 승인 대기의 대상과 내용을 확인할 수 없습니다.'))
+    }
+    const call = JSON.stringify([wait.keeperName, wait.toolCallId])
+    const approval = JSON.stringify([wait.keeperName, wait.approvalId])
+    if (seenCalls.has(call) || seenApprovals.has(approval)) {
+      return err(decodeFailed('같은 도구 승인 요청이 목록에 여러 번 나타납니다.'))
+    }
+    seenCalls.add(call)
+    seenApprovals.add(approval)
+    rows.push({
       approvalId: wait.approvalId,
       toolCallId: wait.toolCallId,
       keeper: wait.keeperName,
@@ -159,10 +178,11 @@ export async function readKeeperToolApprovals(
       question: wait.question,
       because: wait.because.trim(),
       askedAt: wait.askedAt,
-      timeoutSec: wait.timeoutSec ?? null,
+      timeoutSec: wait.timeoutSec,
       revision: `${wait.approvalId}:${wait.askedAt}`,
-      pushedToOperator: wait.pushedToOperator ?? null,
+      pushedToOperator: typeof wait.pushedToOperator === 'boolean' ? wait.pushedToOperator : null,
       viewerCanAnswer: wait.viewerCanAnswer,
-    })),
-  )
+    })
+  }
+  return ok(rows)
 }

@@ -184,6 +184,11 @@ limactl shell "$worker" -- systemctl show -p LoadState -p ActiveState -p SubStat
 limactl shell "$worker" -- sudo -n journalctl -n 80 --no-pager -u masc-pool-shim-update.service -u masc-pool.service
 ```
 
+`systemctl show`는 이렇게 읽습니다.
+
+- `ActiveState`가 `active`, `activating`, `deactivating` 가운데 하나면 아직 교체 중입니다. 실패한 뒤 이전 워커로 복구하는 일도 이 작업 안에서 합니다.
+- `LoadState=not-found`면 지금 도는 교체 작업이 없습니다. 이 작업은 끝나면 성공과 실패에 상관없이 목록에서 사라지므로, 끝났거나 아직 시작하지 않은 것입니다. 로그에서 `masc-pool-shim-update.service`가 시작하고 끝난 기록을 찾아 구분합니다.
+
 교체 작업이 끝난 것을 확인한 뒤 현재 패키지와 설정을 읽습니다. 교체 중이거나 접속이 되지 않아 결과를 확인할 수 없으면, 확인이 될 때까지 설정을 복원하거나 업데이트를 다시 누르지 않습니다.
 
 ```sh
@@ -203,7 +208,16 @@ limactl shell "$worker" -- sudo -n cp -p /opt/masc-pool/compute.toml.v0.98.0 /op
   limactl shell "$worker" -- sudo -n systemctl start masc-pool.service
 ```
 
-두 버전의 워커 코드에 설정을 넣어 거절하는 것과, v0.97.0의 업데이트가 줄을 남기는 것까지 시험했습니다. 실제 Linux 워커를 되돌려 보지는 않았습니다. v0.97.0 서버가 v0.98.0 워커와 잘 도는지도 확인하지 않았으니 이 상태로 오래 두지 않습니다.
+원인을 고치고 다시 시도할 때는 남아 있는 백업을 먼저 치웁니다. 백업이 있으면 2번의 명령이 줄을 지우지 않습니다. 아래 명령은 지금 설정이 백업과 똑같을 때만 백업을 지웁니다. 다르다고 나오면 백업을 그대로 두고 두 파일을 비교합니다.
+
+```sh
+limactl shell "$worker" -- sudo -n cmp /opt/masc-pool/compute.toml /opt/masc-pool/compute.toml.v0.98.0 &&
+  limactl shell "$worker" -- sudo -n rm /opt/masc-pool/compute.toml.v0.98.0
+```
+
+백업이 지워졌으면 1번부터 다시 합니다.
+
+두 버전의 워커 코드에 설정을 넣어 거절하는 것과, v0.97.0의 업데이트가 줄을 남기는 것까지 시험했습니다. 교체 작업의 상태를 읽는 법은 코드로만 확인했습니다. 실제 Linux 워커를 되돌려 보지는 않았습니다. v0.97.0 서버가 v0.98.0 워커와 잘 도는지도 확인하지 않았으니 이 상태로 오래 두지 않습니다.
 
 ### Keeper 메타 고치기
 

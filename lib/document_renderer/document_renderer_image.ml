@@ -140,8 +140,11 @@ let setup
            Error (Local_io_failure.detail exn)
          | () ->
            Result.bind (nameserver_arguments ~nameserver runtime) (fun dns ->
+             (* Not [--quiet]: Apple Container up to 1.8.0 then waits for ever at
+                the first line a step prints (apple/container#2387). The
+                progress goes to the terminal of who asked for the image. *)
              run
-               ([ "build"; "--quiet" ]
+               ([ "build" ]
                 @ dns
                 @ [ "--label"
                   ; image_label ^ "=" ^ image_digest

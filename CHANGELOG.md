@@ -1,5 +1,895 @@
 ## [Unreleased]
 
+## [0.97.0] - 2027-01-01
+
+### Upgrade notes
+
+- An app that reads the open pull requests over GraphQL asks each repository for them. `repositoryPulls.repositories` is gone, and each item of `repositories` has its own `pulls` and `slug` (its name on GitHub, which `PullRequest.repoSlug` used to repeat). `repositoryPulls` keeps `reader`, `keepers` and `repositoriesError`, which say how the server reads GitHub.
+- `Repository.syncInterval` and `Repository.codebase` are gone from GraphQL. `Repository.updatedAt` is null, not `0`, for a row of `repositories.toml` that could not be read.
+- Install the TUI together with the server. An older TUI cannot read the repository list of this one.
+- 새 까닭(`input_too_large`, `provider_held`, `model_stopped`)이 적힌 walk 기록은 이전 버전이 읽지 못합니다. 이전 버전으로 되돌리면 그 기록은 깨진 것으로 보입니다.
+- Before you go back to 0.96.0 or older, delete every `spare = …` line under `[runtime.orders.<order>]`. Those versions refuse the key, and the server starts without Keepers. Without the line the turns of that order go on to the spare order again. To prevent that, also delete `spare` under `[runtime]`.
+- Before rolling back to 0.96.0, remove `answer_timeout_sec` and `microvm_connect_timeout_sec` from `[sandbox]` in `runtime.toml`, including files generated for new workspaces. Remove `allow` and `attached_loading` from each Keeper’s `[keeper.tools]` if present. The older version rejects these keys.
+- If you keep Keepers from starting on their own with `MASC_KEEPER_AUTONOMOUS_ENABLED=false`, run `masc config set autonomous.enabled=false --base-path <path>` for each such workspace before you upgrade. This version ignores the variable and writes a warning to the server log. A `runtime.toml` that says `enabled = true`, as the shipped one does, then starts the Keepers.
+- Remove `BrowserSession` from any Keeper's `tools.deny` and `tools.allow` before upgrading; a profile that names a tool that does not exist does not load.
+- Before upgrading, resolve pending approvals for Codex or ACP Keepers that use browser tools or `keeper_code_query`. Tool definitions and arguments changed, so those approvals cannot resume in the original client conversation.
+- The space opens in the Profile that your `[browser.live.<source>.space]` or browser Add-on declaration names. Where no single Profile is declared (a space declared by its number, or spaces in several Profiles), a Keeper must open its space once with `open_space` and a `profile`.
+- A workflow that names `waitForTimeout` is refused as a whole, before its first
+  step runs. Take the name out of the instructions of your Keepers.
+- 이 버전에서 Keeper가 내보낸 디자인 판은 이전 버전의 masc로 되돌리면 파일 목록이 열리지 않습니다.
+- `runtime.toml`에 엑셀 편집 키(`dashboard.office_editor_url`, `dashboard.office_editor_masc_url`, `dashboard.office_editor_secret_file`)를 하나라도 적었다면 이전 버전으로 되돌리기 전에 지워 주세요. 이전 버전은 이 키를 몰라서 `runtime.toml`을 거절해요.
+- Turn the **VM internet** switch off before you go back to an earlier MASC. That
+  version refuses the setting, and removing the line by hand leaves the VMs open.
+  The Firecracker guide has the command that closes them.
+- Remove `sandbox.firecracker_worker_memory` from `runtime.toml` before going back to an earlier build, which refuses a key it does not know.
+- Update the server together with the terminal: the new terminal cannot read the
+  Tasks of an older server.
+- `Goal.linkedTaskSummary` in GraphQL is a union of `GoalLinkedTasksCounted` and
+  `GoalLinkedTasksUncounted`, so an app that reads it needs a new query. Reload a
+  dashboard tab that was open before the update: its Goals and Pulse ask for the
+  old shape.
+- Update all readers before using time windows or saving `out.measured` cables. Earlier builds cannot decode the new window records, measurement events in Patchbay or the new port. Existing text measurements keep their format.
+- A Keeper's `keeper_code_query` no longer takes `question = "symbols"`. Giving
+  `path` alone answers a file's outline.
+- `/tool-calls`를 직접 부르는 앱은 서버를 업그레이드할 때 함께 GraphQL로 바꿉니다. 새 서버에는 이 주소가 없고, v0.96.0에는 대신 쓸 필드 `keeperToolCallsBetween`, `keeperConnectorFailures`, `keeperTurnToolCalls`와 답의 `turnRef`, `storedOutput`이 없어서 미리 바꿔 둘 수 없습니다. `limit`은 `keeperToolCalls`, `execution_id`와 `execution_ids`는 `keeperToolCallsByExecutionIds`, `from`과 `until`은 `keeperToolCallsBetween`, 여기에 `selection=connector_failures`를 더한 요청은 `keeperConnectorFailures`, `turn_ref`는 `keeperTurnToolCalls`입니다.
+- 답의 모양도 다릅니다. `trace_id`와 `keeper_turn_id`는 `turnRef` 하나로 오고, `input`은 JSON 글자로 옵니다. 따로 저장한 결과는 `storedOutput`이 가리킵니다. 파일 변경 내용(`file_change_evidence`)과 첨부 목록(`artifact_refs`)은 오지 않습니다.
+- **Files in the workspace of a Remote_ssh Keeper can be deleted for good.** The
+  hourly storage cleanup runs again, about a minute after the new version
+  starts. No server of the last versions started it. In the workspaces of the
+  operator's Remote_ssh Keepers it deletes files and folders outside every git
+  repository that did not change for two days. Reading a file does not keep it.
+  An old folder inside a folder that changed within two days goes too, unless
+  the outer folder is a git repository or a Dune project. What a live process
+  uses stays.
+- Before you start the new version, move the files that you want to keep out of
+  those workspaces, or set `remote = false` under `[workspace_cleanup]` in
+  `runtime.toml`. That turns the cleanup of these workspaces off and lists
+  nothing. To see what would go, run the report in
+  `docs/guides/KEEPER-VM-BUILD-CLEANUP.md` on the endpoint, then turn it on.
+- A git repository that did not change for two days goes as well, unless it
+  has a stash, a change that was not committed, an untracked file or a commit
+  that its remote does not have. Files that `.gitignore` names go with it, such
+  as a local `.env`. An entry whose name starts with a dot stays.
+- The same cleanup deletes Dune build output untouched for a day in Apple
+  guests. `builds = false` turns that off.
+- 문서 변환 이미지를 새로 만들어야 합니다. 배포판으로 올렸다면
+  `masc document-renderer-setup`을 한 번 실행하세요. 그 전에는 변환기가 없다는
+  안내가 나오고 페이지 보기, 문서 내보내기, 올린 문서 보기와 글자 읽기,
+  엑셀 비교가 되지 않습니다. `document_renderer_runtime`을 `apple_container`로
+  바꾼 작업 공간은 그 폴더 밖에서 실행할 때 `--base-path <작업 공간>`을 붙입니다.
+  `scripts/install-local-build.sh`로 설치하면 이미지까지 만듭니다.
+- Going back to an earlier version: it refuses the settings of a Keeper that
+  have `mac_apps` in `[keeper.tools]`, so take that line out first. It also
+  reports `.masc/config/lane-addons/mac-apps.toml`, which names a package that
+  it does not carry. Deleting the file ends that.
+- 기본으로 기록하지 않은 작업 공간 안에서 옵션 없이 돌리던 스크립트에는 `--base-path .`를 붙입니다. `masc models listed`, `masc models check`, `masc models check-default`, `masc runtime-verify`, `masc runtime-token-sample`, 화면 없이 도는 `masc setup`, `masc-keeper-capability-probe`가 해당합니다. 붙이지 않으면 계정을 부르거나 모델에 묻기 전에 멈춥니다.
+- `masc voice-verify`도 그런 폴더에서는 `--base-path .`가 있어야 음성 설정의 `command`와 `api_key_env`를 받습니다. `api_key_env` 없이 `ELEVENLABS_API_KEY`를 쓰는 `elevenlabs_direct`도 같습니다.
+- `masc-lane-cli-probe`에는 업그레이드한 뒤에 `--base-path .`를 붙입니다. v0.96.0의 이 명령은 `--base-path`를 모르는 옵션으로 거절합니다.
+- 새 버전에서 저장한 MSX 체크포인트는 예전 버전에서 열 수 없습니다. 예전 버전에서 저장한 체크포인트는 새 버전에서 그대로 열립니다. 되돌릴 수 있게 하려면 업그레이드 전에 MSX 애드온의 상태 폴더를 통째로 복사해 둡니다. 호스트에서 돌리면 `<base-path>/.masc/lane-addons/native-state/<hash>/state/.masc/msx`이고, 컨테이너에서 돌리면 Docker 볼륨 안의 `/state/.masc/msx`입니다. `<base-path>/.masc/msx`는 이 애드온이 쓰는 폴더가 아닙니다. 자기 폴더나 볼륨을 찾는 법은 `docs/guides/machine-addon-state.md`에 있습니다. 새 버전에서 같은 이름으로 저장하거나 디스크를 바꾸면 예전 체크포인트를 덮어씁니다.
+- `msx-machine`을 컨테이너로 돌리는 곳은 `masc-lane-msx-machine:0.2.14` 이미지가 필요합니다. GitHub Actions의 `Lane Add-on package images`를 `mode=images`, `package=msx-machine`으로 돌리면 만들어집니다. 호스트에서 돌리는 `msx-machine-host`는 서버와 같은 커밋에서 `scripts/install-local-build.sh --machine-workers`를 실행해야 바뀝니다. `scripts/install.sh`로 릴리스를 설치하면 예전 워커가 그대로 남습니다.
+- GraphQL을 직접 묻는 바깥 앱이 있으면 업그레이드하기 전에 쿼리에서 승인 대기 요청의 `continuationChannel`과 그 타입 이름, `keeperCosts`의 `totalInputTokens`, `totalOutputTokens`, `p50LatencyMs`, `mcpClients`의 `source`를 뺍니다. 남아 있으면 쿼리가 통째로 거절됩니다.
+- An object store or webhook receiver at an address of the computer that MASC
+  runs on, or at an IPv6 address of another device on a network it is attached
+  to, is refused. Check where yours are before you upgrade.
+- If you use `masc-browser` from v0.96.0, stop the MASC server, run
+  `masc-browser quit`, and then install. While the server runs, a Keeper's next
+  browser command starts the old browser again. The new program cannot end a
+  browser that v0.96.0 started, and it does not read the task spaces that one
+  saved. Sign-ins stay.
+- If `[browser.live.masc]` and ego lite are both connected, sign MASC's own browser
+  in to the sites that the Keepers need before you install this version. Stop the
+  server, so that no Keeper starts the browser again, and run
+  `masc-browser quit && masc-browser login <url>`. When you have signed in, quit
+  that browser, and install after the `login` command has ended. On macOS it can
+  keep running when only its window is closed. Pages that Keepers left open in
+  ego lite stay there: after the restart the Keepers begin in MASC's browser and
+  do not find them, so close them yourself.
+- walk 가 답했거나 답 없이 끝난 Add-on 요청의 기록은 이전 버전이 읽지 못합니다. 이전 버전으로 되돌리면 그 요청은 실패로 끝납니다.
+- Repositories in a settings file saved by an earlier server are refused,
+  because they carry `default_branch`. Save the settings again from the
+  upgraded server.
+- `POST` and `PUT /api/v1/repositories` ignore `default_branch`, and the
+  registration forms no longer ask for it. It is `null` in the answers and in
+  GraphQL (`Repository.defaultBranch`) where the checkout does not record it,
+  and `is_default` of its branches is then `null` too.
+- An earlier server cannot read a repository whose default branch is not
+  known: its row in `repositories.toml` has no `default_branch`. Before you go
+  back to one, add the branch to those rows.
+- Reload an open dashboard and restart an open terminal. An earlier one cannot
+  read the changed files of a shallow checkout that does not hold where its
+  work began.
+- 「공유 기억 질문」을 켜거나 설정한 뒤 이전 서버로 되돌리려면, 먼저 `runtime.toml`에서
+  `[runtime.exact_output_lanes.workspace_memory_reader]` 표를 지우세요. 이전 서버는 모르는
+  작업의 표가 있으면 `runtime.toml`을 읽지 못합니다. 화면에서 끄면 빈 표는 지워지지만,
+  모델이나 출력 길이, 주석이 있는 표는 남습니다. 이 작업을 담아 저장한 프리셋은 이전 서버에서 열리지 않습니다.
+- 프리셋 상세 화면은 서버와 같은 버전의 대시보드와 터미널에서 여세요.
+- 이 버전을 처음 켜면 Codex와 ACP 대화가 한 번 새로 열립니다. 이 버전을 쓴 뒤 이전 서버로 되돌리면 저장된 Claude Code·Codex·ACP 세션 연결을 읽지 못해 시작하지 않습니다. `masc restart --accept-store-quarantine`으로 켜면 그 연결 파일을 옆으로 옮기고 해당 Keeper가 새 대화로 이어 갑니다. 지난 대화 기록과 기억은 지우지 않습니다. 턴 기록은 옮기지 않으므로, 이 버전에서 남긴 턴이 최근 200건에 남아 있는 동안 이전 서버의 대시보드는 그 Keeper의 대화 기록을 열지 못하고, 원시 추적 파일도 정리하지 않아 디스크 사용량이 늘어납니다. 이 버전에서 남긴 턴의 상세와 프롬프트는 200건이 지난 뒤에도 이전 서버에서 열리지 않습니다.
+- TRPG table 0.10.0은 앞 판으로 연 캠페인 기록을 읽지 못합니다. 서버를 멈추고 Add-on 상태 폴더의 `state/trpg-table`을 작업 공간 밖으로 옮긴 뒤 새 서버를 켜세요. 옛 캠페인은 이어서 할 수 없습니다. walk가 장면을 쓰게 하려면 켜기 전에 `runtime.toml`의 `[runtime.addon_exact_lanes.trpg-table.narrate]` 표도 지우세요. 그다음 옛 프리셋으로 만든 패치를 지우고 **TRPG 캠페인** 프리셋을 다시 적용한 뒤, walk마다 운영 Keeper를 고르고, 설치 선언의 `max_exact_in_flight`를 `5`로 바꾸세요. 순서는 [TRPG Add-on 사용법](docs/guides/trpg-table.md)의 「판을 올렸더니 캠페인이 없다」에 있습니다.
+- `Execute` 승인이 기다리는 중이면 올리기 전에 처리하세요. 4,096바이트가 넘는
+  저장 결과를 입력(`stdin_result`)으로 쓰는 명령은, 올린 뒤에 승인해도 한 번
+  거절되고 다시 승인해야 할 수 있습니다. 거절된 명령은 실행되지 않습니다.
+- Before you go back to an older MASC, take `browser_look`, `sites` and `runtime` out of your patches, and `patch_walks.browser_max_concurrent` out of `runtime.toml`. An older one does not read a patch file or a `runtime.toml` that has them. Let each Keeper take the walk answers that wait in its queue first, whatever tools the walk had, and then finish one more thing that is not a walk answer, such as a short chat. The queue keeps the last thing that it finished. An older MASC cannot read a walk answer there, and it then starts only with `--accept-store-quarantine`, which moves that Keeper's queue aside.
+
+### Known issues
+
+- When masc is killed during a `mac_run`, the worker process of `mac-apps` can
+  stay behind.
+
+### Added
+
+- Added the `Query.globalSearch` GraphQL entrypoint for bounded cross-domain search across board posts, board comments, wiki pages, tasks, goals, host checkout files, and `Ide_memo` annotations, enforcing `Board_access` Direct/Person-Keeper isolation and explicitly reporting unsearched Keeper sandboxes without booting stopped VMs. (#65680)
+- `look` of `keeper_artifact_draft` tells the author of a page which of its formulas reach the Excel file. It counts those that do, and names each cell that keeps a fixed number instead, with the reason. A number in any total row that would not follow the formulas above it is named too, and formulas written outside a cell are counted.
+- `[sandbox] answer_timeout_sec` sets how long the server waits for a sandbox
+  that is up and does not answer: a VM's boot, an SSH login, the start of a
+  command. The default is 120 seconds. It replaces fixed limits of 5, 30, 45
+  and 60 seconds.
+- A Keeper’s `[keeper.tools] attached_loading = "eager"` sends attached tool schemas at the start. The default, `"deferred"`, loads them on demand on clients that support deferred loading.
+- `[sandbox] microvm_connect_timeout_sec` sets how long one request waits for a
+  running microVM on this machine to take its connection. The default stays at
+  10 seconds.
+- Add-on이 형식을 정해 묻는 질문에 전용 나가는 잭 `out.exact:<출력>`이 생겼습니다.
+  `out.all`에 이은 케이블에는 이 질문이 가지 않습니다.
+- An order can say `spare = false` in `[runtime.orders.<order>]`. When no account of it answers, a turn of its Keepers does not go on to the spare order: the Keeper waits, or the turn fails. MASC's own jobs, such as the one that picks what a Keeper remembers, still follow their own steps or the default order. The menu of an order on the Models screen and in the terminal turns it on and off, and `masc models connect` takes `{"change":"set_takes_spare","order":"<order>","takes_spare":false}`.
+- `masc init --record-only`는 이미 있는 작업 공간을 기본으로 기록하고, 작업 공간 안에는 아무것도 쓰지 않습니다.
+- Infra > Disk says why the storage cleanup left Keepers alone: a Keeper that
+  is not the operator's, a sandbox no step cleans, a step switched off, or
+  stored meta that is missing or in another schema. Before, only the server
+  log had these counts.
+- The chat toolbar has a "코드 · 변경" button that opens the panel with a
+  Keeper's code and changed files. It was reachable only after opening Debug.
+  On a phone it is in the display menu. `⌘.` now always means Debug.
+- 커넥터 타임라인의 「피드」가 유리, 터미널, 기계, 먹, 조각보, 촛불시티, 촛불지, 심야극장, 여백, 잔광 테마에서도 각자의 모습을 갖는다. 새 글과 읽은 글이 색과 밝기, 그림으로 구별되고, 터미널의 막대와 기계의 손잡이와 잔광의 달은 글을 쓴 뒤 하루가 얼마나 지났는지 보여 준다.
+- 커넥터 타임라인의 「피드」가 클라우드, 카본, 자개, 촛불일보, 노선도, 촛불 테마에서 각자의 모습을 갖는다. 촛불일보는 첫 문단을 큰 활자로 앉히고, 나머지 다섯은 새 글과 읽은 글을 모양으로도 구별한다. 촛불에서는 오래된 글일수록 초가 짧다.
+- 운영자는 공유 기억 정리 작업에서 정리기 시작 이후 누적 분류 건수와 최근 한 묶음을 기록한 시각과 건수를 볼 수 있습니다.
+- 세계 보기에서 해설에 인용한 Keeper가 같은 턴에서 다음 활동으로 넘어가면 해설 당시의 활동과 최근 관측을 함께 볼 수 있습니다.
+- Drafts on the design board move every way with two fingers, past their own
+  edges and on to the drafts that did not fit beside each other. "맞춤" or `0`
+  brings them back.
+- "전체" (`Shift 1`) shows every draft from its top to its end in one view.
+- 디자인 스튜디오에서 내보낸 묶음에 Jetpack Compose 화면이 들어갑니다. 폴더를 Android 프로젝트에 모듈로 넣고 `SlowBreadScreen()`처럼 디자인 이름으로 된 함수를 놓습니다. 시안의 부품도 저마다 함수로 들어 있습니다. Android 7부터 됩니다.
+- 디자인 스튜디오의 **코드 받기**에 Flutter가 생겼습니다. 폴더를 앱에 넣고, 나오는 명령을 한 번 실행하고, `const SlowBreadScreen()`처럼 디자인 이름으로 된 위젯을 놓습니다. 시안의 부품도 `SlowBreadOrderButton`처럼 디자인 이름이 붙은 위젯으로 들어 있습니다. Flutter 3.47부터 됩니다.
+- 디자인 스튜디오에서 내보낸 묶음에 iPhone 앱에 바로 넣는 SwiftUI 화면이 들어갑니다. 묶음을 풀어 Xcode에 패키지로 더하고 `SlowBreadScreen()`처럼 디자인 이름으로 부르면 됩니다. 글꼴과 그림도 함께 들어옵니다. iOS 18부터 되고, Xcode 26 이상이 필요합니다. 포스터, 카드, 슬라이드에는 들어가지 않습니다.
+- 디자인 스튜디오에서 내보낸 묶음에 React Native 화면이 들어갑니다. `react-native/` 폴더를 앱에 넣고 `<SlowBreadScreen />`처럼 디자인 이름으로 된 컴포넌트를 놓습니다. 시안의 부품도 저마다 컴포넌트로 들어 있습니다. React Native 0.87과 Expo SDK 58부터 됩니다.
+- 디자인 스튜디오의 시안 화면에 **코드 받기**가 생겼습니다. Keeper에게 내보내 달라고 하지 않아도 웹, React, iOS, Android,
+  React Native 가운데 하나를 고르면 넣는 순서와 적을 줄이 나옵니다. 줄은 단추로 복사하고, 묶음도 거기서 내려받습니다.
+  이렇게 받아도 새 판은 생기지 않습니다.
+- 앱 코드가 없던 때에 내보낸 판에서도 **코드 받기**를 누르면 그 시안에서 앱 코드까지 새로 묶어 보여 줍니다. 그때 나간 묶음도 그대로 받을 수 있습니다.
+- 디자인 스튜디오에서 내보낸 iPhone 앱 화면에 시안의 부품이 저마다 뷰로 들어갑니다. `OrderButton(label: "호밀빵 주문") { … }`처럼 앱의 다른 화면에도 놓을 수 있습니다. 누르는 부품은 할 일을, 입력칸이 든 부품은 값을 받습니다.
+- 문서 변환을 Docker 없이 Apple Container에서 할 수 있습니다. `[sandbox] document_renderer_runtime`을
+  `apple_container`로 바꾸고 `masc document-renderer-setup`을 한 번 실행합니다. 기본값은 `docker`입니다.
+  이전 버전의 masc는 이 키가 든 `runtime.toml`을 거절하므로, 새 버전을 켠 뒤에 바꿉니다.
+  이미지를 만드는 VM은 `[sandbox] microvm_dns`에 적은 DNS로 인터넷 주소를 찾습니다.
+- [엑셀 첨부를 대시보드에서 고치는 방법](docs/guides/excel-editing.ko.md)을 안내합니다. 편집기를 바깥으로
+  나가는 길이 없는 네트워크에 켜고, 브라우저와 masc로 가는 두 길만 잇는 중계 설정(`assets/excel-editor/gate.conf`)을 더했습니다.
+- 「엑셀 편집」이 편집기를 열기 전에 이 파일을 저장하면 사라지는 기능을 알려요. 문서 변환 이미지를 새로 만들어야 확인할 수 있어요(`masc document-renderer-setup`). 확인하지 못하면 그 이유를 보이고, 계속할지 직접 골라요.
+- 대시보드의 `.xlsx` 첨부에 「엑셀 편집」 단추가 생겼어요. `runtime.toml`의 `dashboard.office_editor_url`, `dashboard.office_editor_masc_url`, `dashboard.office_editor_secret_file`로 따로 설치한 ONLYOFFICE Docs를 이어야 보여요. 저장하면 새 첨부가 생기고 원본은 그대로예요.
+- A cell of a page can carry a formula beside the number it shows, as `data-masc-formula="=C3*D3"`. The exported Excel sheet holds the formula, so its amounts follow when somebody changes a count. A formula that does not give the shown number, or that is more than arithmetic with `SUM`, `AVERAGE`, `MIN`, `MAX` and `ROUND` on the cells of its own table, stays out: the cell keeps the number, and a note on it says why.
+- The Sandboxes page has a **VM internet** switch for the managed Firecracker
+  workspace. One press opens the internet to every VM of the pool, and another
+  closes it and ends open connections, both at once and without a restart.
+  `curl`, `git` and package managers work. Addresses of this Mac and of private
+  networks stay blocked. It is off until you turn it on. A worker that is
+  already set up needs its service updated once from the same page.
+- `sandbox.firecracker_worker_memory` sets the memory of the Linux worker that runs Firecracker guests on a Mac. It is on the Sandbox settings page and in `runtime.toml`. Linux keeps 1 GiB and the two guests split the rest, so `"4g"` gives each guest 1.5 GiB. An existing worker follows a value written there at the next run check, or when the server starts a stopped worker. The run check does not start while a guest is running. It closes the workspace service and turns the worker off and on, and new requests to that pool fail meanwhile. If the Mac cannot give the size, the worker stays off with the size it had: write a smaller value or remove the line, and run the check again. Without a value, an existing worker keeps its size.
+- Record a quantity Goal over a time window with its source, scope and evidence from the dashboard or `masc_goal_measure`. A missing reading has a reason. Comparable windows retain the previous reading.
+- Goal and workspace `out.measured` outputs let a Keeper follow changes to readings or evidence without a Goal phase change. Existing Goal `out.all` cables also receive these events.
+- Keeper **파일** 탭 맨 위에 **바뀐 파일**이 나옵니다. Keeper가 일하는 폴더(복제한 저장소와 그 worktree)마다 가지 이름을 보여 주고, 폴더를 열면 아직 커밋하지 않은 파일과 기본 가지와 갈라진 뒤 커밋한 파일을 나눠 보여 줍니다. 명령으로 바꾼 파일, 새 파일, 지운 파일도 나옵니다. 파일을 고르면 바꾸기 전과 뒤가 바로 열립니다. 저장소의 기본 가지를 모르면 커밋한 파일은 나누지 못했다고 씁니다. Docker 샌드박스의 저장소는 읽지 않습니다.
+- `GET /api/v1/git/checkouts?keeper=`와 `GET /api/v1/git/changes?keeper=&path=`를 더했습니다. 볼 수 있는 사람은 Keeper 파일을 볼 수 있는 사람과 같습니다.
+- GraphQL로 Keeper의 도구 호출을 기간별(`keeperToolCallsBetween`), 실패한 커넥터 호출만(`keeperConnectorFailures`), 끝난 턴별(`keeperTurnToolCalls`)로 읽습니다. 호출마다 그 호출을 한 턴(`turnRef`)과 Task, 모델이 붙고, Slack·Discord에 보낸 글은 접수 번호를 받았는지까지 보입니다.
+- Lanes에 새 그림 두 가지가 생겼습니다. **클라우드**에서는 전달한 만큼 굵은 색종이 띠가 흐름에서 Keeper에게 이어집니다.
+  **카본**에서는 흐름이 별이고, 받는 Keeper가 그 둘레 궤도에 섭니다.
+- Keeper가 게시한 페이지를 큰 화면(1920×1080)에서도 그림으로 볼 수 있습니다.
+  `look`에서 휴대폰, 노트북에 더해 `desktop`을 고릅니다.
+- Keepers can use the apps of the Mac that masc runs on. The `mac-apps` Lane
+  Add-on gives them `mac_windows`, `mac_look` and `mac_run`: one call does
+  several steps in a window (click, fill, type, drag, choose from menus, wait),
+  shows the window in between and at the end, and says what each step did. The
+  app stays behind whatever is in front, or in the space that it is in, as when
+  it fills the screen. It needs macOS 26, and the Accessibility
+  and Screen & System Audio Recording permissions for the app that masc was
+  started in. An install on a Mac declares the package, and no Keeper gets the
+  tools before an admin turns `맥 앱 쓰기` on in its settings
+  (`[keeper.tools] mac_apps = true`). See `docs/guides/mac-apps.md`.
+- Every `mac_run` is approved before it starts, wherever the work came from and
+  whatever the Keeper's approval settings say. The approval model reads it first
+  and a person decides what it leaves open. Both read the names of the app and of
+  what is pressed.
+- `world.tools.callers` of an Add-on takes `"keeper_with_mac_apps"`: its tools go
+  only to the Keepers with that setting, no other Keeper carries its Skills, and
+  each call of a tool that is not in `read_tools` is approved. An Add-on worker can
+  say what the numbers in such a call stand for, with a `lane_explain` tool.
+- An Add-on tool can say that a picture is for the Keeper alone, with MCP's
+  `annotations.audience`. The call still shows it, and the reply does not attach it.
+- An argument that is wrong inside a list is named with its place in the list,
+  as in `steps #3 text`, in the refusals of Add-on workers that masc carries.
+- The conversation shows what a Keeper did in a Mac app as steps and pictures,
+  with a pointer where each step touched the window.
+- MSX-DOS 1로 시작하는 디스크가 켜집니다. 전에는 C-BIOS 화면에서 멈췄습니다.
+- MSX 카트리지의 매퍼를 openMSX의 소프트웨어 DB로 고릅니다. openMSX에 들어 있는 `softwaredb.xml`을 MSX 애드온 상태 폴더의 `.masc/msx/`에 두면 됩니다. 배터리 RAM이 달린 ASCII16, R-Type, Harry Fox, Cross Blaim, Wonder Kid, Super Lode Runner, 하이 노 마주츠시처럼 추정으로는 고르지 못하던 카트리지가 제 매퍼로 꽂힙니다. 추정이 ASCII8로 볼 때는 늘 Koei의 배터리 RAM이 달린 종류를 고르고, DB에 있으면 거기에 적힌 종류가 됩니다. 파일이 없으면 전처럼 추정합니다. 파일이 DB가 아니거나 복사하다 끊겼으면 카트리지를 꽂지 않고 파일 이름을 알려 줍니다. `masc_msx_load`의 `cartridge_mapper`에 고른 매퍼와 고른 방법이 나옵니다.
+- A window of MASC's own browser (`masc-browser`) now shows whether a Keeper is
+  working in it. The page has an orange border while a command runs and for five
+  seconds after, and the name of the task space, which is the Keeper's unless it
+  chose another, stands at the tab: orange while it works, grey otherwise. The
+  border goes when the page is handed to you; a page that a dialog stops or that is
+  busy keeps it until it answers again. Sites see neither, and the border is not in
+  the screenshots that a Keeper takes.
+- A window of MASC's own browser (`masc-browser`) now shows where the Keeper's
+  mouse is: a see-through orange disc follows it, for as long as the page has its
+  orange border. Sites do not see it, and it is not in the screenshots that a
+  Keeper takes. It does not follow the mouse into a frame of another site.
+- HTML artifacts have two lists for items with a value: `.masc-rows` puts a name, a large value and a sentence in each row, and `.masc-ranks` leads the eye from a name to its value with dots.
+- HTML artifacts can tell a few things large, one on each screen. `.masc-story` has bands that run from edge to edge, tiles of different sizes that each hold one number or picture, a table for two things side by side, a row of dots for what happened in order, and bars for a ranking. The design skill has a guide and a complete page for it.
+- 패치베이의 경로 시험에서 도구 승인 요청에 사용할 도구와 목표를 고를 수 있습니다. 같은 가상 작업에서 목표 연결에 따른 차이를 확인하고 저장본과 초안도 같은 요청으로 비교할 수 있습니다. 실제 승인이나 도구 실행은 일어나지 않습니다.
+- Add-on 이 모델에게 맡기는 일(예: 퀴즈 채점)을 패치의 walk 가 대신 답할 수 있습니다.
+  그 작업에 정해 둔 모델 표가 없으면 요청이 `out.exact:<작업>` 잭에서 나갑니다. walk 의 `in.run` 에 이으면 walk 의 답이 결과가 됩니다.
+  기억이나 로그인한 화면을 읽는 walk 는 이을 수 없습니다. 그런 walk 의 답은 자기 Keeper 에게만 갑니다.
+- Patchbay 카드가 Add-on 의 요청 잭을 보여 줍니다. 요청을 기다리는 까닭도 Add-on 화면에 나옵니다.
+- `masc-lane-cli-probe`에 작업 공간을 지정하는 `--base-path`가 생겼습니다.
+- 라디오 방송 준비실에서 편성별로 송출 기록이 연속해서 비었던 구간과 앞뒤 방송 종류를 확인할 수 있습니다. 날짜별 ZIP의 `unlogged.csv`에는 1초 미만의 구간도 담깁니다.
+- 진행자와 담당 검수자가 최근 세 멘트와 같은 회차의 첫 발언을 함께 볼 수 있습니다. 첫 발언에는 방송한 문장과 구간 ID, 종료 시각만 표시합니다.
+- 진행자가 혼자 전하는 소식과 노래 소개에도 원출처와 확인 날짜를 붙일 수 있습니다. 검수자는 원고의 해당 판본과 출처를 대조하고 확인 결과를 남깁니다. 출처 메모는 방송에 나가지 않습니다.
+- The radio declares the question `script_verdict`, so a patch can be connected to judge scripts before they air. The new template 「라디오 대본 판정」 connects one walk. The station on air does not ask the question yet: keep the `script_review` cable to your editors.
+- 비공개 방송 준비실에서 끝까지 방송한 진행 원고의 최종 판본을 확인할 수 있습니다. 제출부터 검수 알림 생성과 전달, 녹음 등록, 방송 시작까지 각 구간의 시간을 원고와 CSV에 표시합니다.
+- The radio station's OCaml store can ask a patch about a presenter's script and keep the answer. An approval counts only when it gives a reason, the station sent the text of every source that the script cites, and the answer confirms each of them. A script that nobody could judge lets the next one through. The station on air does not ask yet.
+- 편성 시작부터 흐른 시간과 채널에서 이미 시작한 곡 수를 진행자와 원고 검수자가 확인할 수 있습니다. 자동 선곡과 지금 재생 중인 곡도 셉니다.
+- Wiki와 산출물에서 열어 둔 문서 탭이 다른 화면에 다녀오거나 새로 고친 뒤에도 남습니다(최대 8개).
+  `Alt+[`와 `Alt+]`로 탭을 넘기고 `Alt+W`로 닫습니다. `?` 도움말에도 나옵니다.
+- 읽던 Wiki 문서가 목록에서 사라져도 다른 문서로 넘어가지 않습니다.
+- The `base` and `ocaml` sandbox images carry Universal Ctags, so a Keeper can
+  list the definitions in a file without building the project. Images built
+  earlier do not change: build again with `masc sandbox-image`, or with
+  `masc sandbox-image --recipe ocaml --source <checkout>` for `ocaml`, and
+  promote the new tag.
+- Keeper가 공유 기억을 문장으로 물어볼 수 있습니다. `keeper_workspace_memory_read`에
+  `question`을 주면 따로 둔 모델이 그 Keeper가 읽을 수 있는 공유 기억을 모두 읽고,
+  도움이 되는 것을 골라 원문 그대로 돌려줍니다. 낱말이 달라도 찾습니다.
+  처음에는 꺼져 있습니다. 모델 화면에서 「공유 기억 질문」을 켜거나
+  `[runtime.exact_output_lanes.workspace_memory_reader]`에 `enabled = true`를 적습니다.
+  모델을 적지 않으면 기본 순서를 따릅니다.
+- 이 작업을 켜면 질문마다 공유 기억이 모두 그 모델에 갑니다. 일부를 빼는 설정은 없습니다.
+  기억 1,598건으로 재니 질문 하나에 입력이 약 20만 6천 토큰이었습니다.
+  DeepSeek `deepseek-flash`로 답을 받는 데 가운데 값 5.2초, 가장 길 때 58.9초 걸렸습니다.
+- 화면 검수 전용 Goal에 새 작업을 만들면 작성자를 제외한 검수자 한 명을 부르는 Patchbay 템플릿과 `visual-review` 스킬을 추가했습니다.
+- `masc_task_history`에서 제출 ID와 `include_current=true`를 함께 지정하면 해당 제출이나 반려가 아직 유효한지 확인할 수 있습니다.
+- A patch's walk can look at web pages in MASC's own browser. Give it the tool `browser_look` and list the hosts it may open in `sites`. It opens an address in a tab of its own, reads the page with the addresses of its links, and closes the tab. It cannot press or type. An address outside `sites` is not opened. When a page leads outside them, by a redirect or by itself, MASC's browser does not send that request, and the model learns the host and nothing else. A frame in a page is named by its address and not read. The walk's record keeps addresses without their query.
+- MASC's own browser may be signed in to those sites, so the answer of such a walk goes to the inbox of its own Keeper and nowhere else. A patch that sends it to another place, or that lists no site, is refused.
+- `runtime` in `[[walks]]` names the model order a walk runs on. Without it the walk runs on that of its Keeper, as before.
+- `patch_walks.browser_max_concurrent` (default 2) is how many walks look through the browser at once. They are counted apart from `patch_walks.max_concurrent`.
+- The patch template `browser-errand`: a post on the `browser-errand` board is looked up on the sites you list, and the Keeper you seat gets the answer.
+- `scripts/review/wake-trace.py` can compare selected GitHub delivery attempts with the receiving webhook, Patchbay and Keeper records. It groups retries by GUID and leaves a missing local receipt explicit. If an attempt cannot be read, the command keeps the verified results, lists the unavailable IDs and exits with status 3. The command stays read-only.
+- Inbound webhooks can pass selected fields to a Keeper through `turn_context`. Installation owners can also compare a public GitHub.com PR's received commit with its status at turn intake. Upgrade the server and Dashboard together. Remove `turn_context` before rolling back to a server that cannot read it.
+- 위키 쪽을 쓰거나 고칠 때 `settles`에 공유 기억 ID를 적으면, 쪽이 저장된 뒤 그 기억이 공유 기억에서 빠집니다. 답에는 ID마다 빠졌는지, 이미 끝나 있었는지, 찾지 못했는지가 나옵니다. 사서는 그 내용이 어느 위키 쪽에 있는지 보고 같은 말을 다시 제안하지 않습니다.
+- 세계 보기와 공유 기억에서 검색 결과를 선택해 질문할 수 있습니다.
+  현재 기억에 직접 연결된 자료는 전송 전에 함께 보여 줍니다.
+  검색어와 개인 표시는 질문에 포함하지 않습니다.
+- Keeper 답변의 입력에서 공유 기억 질문을 펼치면 모델이 읽은 수와 고른 수,
+  다시 확인하면서 빠진 수, 실제 입력에 남은 수를 볼 수 있습니다.
+  받은 기억의 당시 판본과 형성 기록을 열어도 모델에 다시 묻지 않습니다.
+
+### Changed
+
+- In the terminal UI, the palette (`Ctrl+K`, `Ctrl+G`) and the micro cockpit write out each Keeper's state and use the marks of the Keeper list. An offline Keeper is `○ Offline` (`○ 오프라인`) instead of the `✕` of a failure, and an idle one is `○ Idle` (`○ 대기 중`). A degraded, recovering or booting Keeper has `◐` instead of `△` or `◌`, and so does an idle or healthy one while a turn runs. (#65647)
+- Unified the workspace confidential-path denylist (`Workspace_confidential_path`) across HTTP workspace file/tree routes and global search, and extended it to hide `*.env` filenames (such as `prod.env`) alongside `.env*` files. (#65680)
+- A Firecracker workspace on a Mac has every coreutils program, such as
+  `uname`, `cksum` and `base64`. A worker that is already set up gets them with
+  its next update, which now builds a new guest image when the files that make
+  it changed. If the new guest does not answer, the worker goes back to the
+  image it had.
+- The dashboard and the TUI read the repositories and their open pull requests in one request.
+- A pull request whose checks, review or merge state the dashboard has no wording for stays in the table with the server's own word. It used to be left out and counted as unreadable.
+- A Linux host that runs Firecracker VMs without a worker needs
+  `masc-firecracker` built from the same source as the server. The server now
+  tells it how long a VM may take to save (`--save-within-sec`), which an older
+  file refuses.
+- A walk with `browser_look` starts to open its browser when its model starts, not when the model asks for the first page. The first page no longer waits for the whole of that start. An answer that needed no page waits until the browser is ready and closed again.
+- 패치의 walk 가 답 없이 끝났을 때 `out.failed`가 까닭을 더 자세히 말합니다. 전에는 모두 `walk_error`였습니다.
+  - 입력이 너무 크면 `input_too_large`입니다.
+  - 부른 모델은 모두 거절했고 남은 모델은 provider가 밝힌 시각까지 쉬는 중이면 `provider_held`입니다.
+  - 모델이 출력 한도나 거절로 멈췄거나 같은 말을 되풀이하다 끊겼으면 `model_stopped`입니다.
+- 리뷰어의 입력이 너무 크거나 리뷰어의 모델이 쉬는 중일 때도 `input_too_large`와 `provider_held`로 끝납니다.
+  전에는 `review_error`였습니다.
+- Keeper 설정이나 리뷰어 설정이 틀려서 돌 수 없는 walk 는 `runtime_refused`나 `review_runtime_refused`로 끝납니다.
+  전에는 `walk_error`와 `review_error`였습니다. 설정 파일을 잠깐 못 읽은 것은 전처럼 `walk_error`와 `review_error`입니다.
+- 패치로 보낸 Add-on 요청이 멈추면 Add-on 화면이 어디에서 멈췄는지 가려서 말합니다. Gate·걸러내기에 막힌 것, walk 가 시작되지 못한 것, 패치 파일을 읽지 못한 것이 따로 보입니다.
+- Four more pictures on the Lanes screen are easier on the eye. 노선도 draws its
+  lines level or at 45 degrees across open paper, and a red board stands where
+  many wait. 조각보 is pieced like a real jogakbo: long slanted cuts, with bright
+  silk only where nothing lies. 촛불일보 sets resting Keepers apart, each over a
+  name. 기계 shows the day as smooth bars in place of a board of dots. 노선도,
+  조각보 and 촛불일보 scroll further than before.
+- Three pictures on the Lanes screen have a new layout with open space between
+  flows. 자개 is drawn after real najeon lacquer: a stem of shell winds from a
+  lotus round each Keeper. 촛불지 is one map where rivers divide the lands and
+  mountains stand in ranges. 촛불시티 is a bay at night with an island for each
+  flow. Fewer flows fit on one screen than before.
+- An add-on whose request a patch walk answers gets the answer as soon as the walk ends. It waited for the next maintenance pulse before, up to 60 seconds.
+- 터미널에서 하위 명령 없이 `masc`를 실행했을 때(`--port`만 준 실행도 같습니다), 현재 폴더의 작업 공간이 기본으로 기록한 곳이 아니면 서버를 켜거나 모델에 묻기 전에 그 작업 공간을 쓸지 먼저 묻습니다. 쓰겠다고 고르면 기본 작업 공간으로 기록하고 다음부터는 묻지 않습니다. 다른 작업 공간을 고르거나 그만둘 수도 있습니다. 기록한 작업 공간과 `--base-path`로 지정한 작업 공간은 그대로 열립니다.
+- `masc-tui`가 설치돼 있지 않을 때도, 터미널에서 하위 명령 없이 실행한 `masc`는 기록하지 않은 작업 공간의 서버를 바로 켜지 않습니다. 어느 작업 공간인지와 고르는 방법을 알려 주고 끝납니다. `--port`나 기본 주소와 같은 `--host`만 함께 준 실행도 같습니다. 기본과 다른 `--host`나 `--record-default` 같은 서버 옵션을 주면 전처럼 바로 켜집니다. `masc start`, `--base-path`로 지정하거나 기본으로 기록한 작업 공간, 터미널이 아닌 곳에서의 실행은 그대로입니다.
+- In a page that a Keeper works in, masc's own browser shows an arrow with its tip where the Keeper's mouse is. It was a see-through circle, which was hard to see on a button.
+- masc's own browser marks a page that a Keeper works in with a thick bar at the top as well as the border. The mark, the arrow and the colour of the tab's name now stay for a minute after a command, so they no longer go while the Keeper thinks of the next one. They still go at once when the Keeper is done or hands the page to a person.
+- Keepers are told to close browser tabs they are done with, and what to do when a Space refuses a new tab because its page limit is reached.
+- A Keeper's browser call that names no connection (`BrowserTabs {}`, `open_tab`, or reading the active tab) now goes to the task space named after the Keeper, and opens it first when it is not open. It used to be refused as `ambiguous_browsers` when several spaces were connected. Naming a `clientId` works as before. Each open space keeps a worker process and a browser script process, about 70 to 120 MB together.
+- A browser call no longer fails because another Keeper's space is opening or closing. A call refused for that is sent again once those spaces have settled, after a wait of up to 20 seconds. Going to the Keeper's own space first waits for the spaces of the same browser only, and fails after 60 seconds.
+- The `clientId` of a browser task space and the `tabId` of a page in it stay the
+  same when MASC or the space's worker starts again. They were new after every
+  restart, so a Keeper that went on with the ones it had was refused with
+  `selected_client_disconnected`. They change when the space is made anew, when
+  ego lite starts again, and when the folder of MASC's own browser is made anew.
+- `adopt_tab` needs `expectedUrl`, the URL the tab was observed at, and answers
+  the tab's new `tabId`. So does `release_tab`. A tab that no agent manages still
+  has a number of one connection only.
+- Keepers are told to use `waitForQuiet` before they read a page too, and not
+  only before a screenshot.
+- 바뀐 파일을 읽을 때 원격 가지와 몇 커밋 차이인지는 세지 않습니다. 화면에 쓰지 않는 값이고, 많이 뒤처진 가지에서는 세는 데 시간이 걸렸습니다.
+- The changed files list groups work folders by where they are, and shows the
+  name first with the branch below it. Checkouts in dot folders such as `.opam`
+  are behind one row that says how many there are.
+- 공유 기억 정리 모델이 현재 요청에서 고를 수 있는 분류와 필요한 응답 건수를 받습니다. 검색이나 분류 대상을 줄이면 응답 형식도 그에 맞게 바뀝니다. 공백으로만 된 값은 전각 공백도 거절합니다.
+- 공유 기억 화면과 모델 사용량 집계가 같은 실행 기록으로 HTTP 429를 판정합니다. 다른 후보가 검색 계획을 완성한 경우 앞선 거절은 사용량 집계에만 남습니다.
+- 공유 기억 정리기는 한 묶음의 판단을 모두 적용한 원장에서 그룹 ID와 근거 단계를 한 번에 확인합니다. 저장할 대상을 확인할 수 없으면 해당 묶음을 중단합니다.
+- 공유 기억 정리에서 이번·직전 분류와 누적 기록을 먼저 비교할 수 있습니다. 실행 대상과 대기열의 모델 ID는 필요할 때 펼쳐 봅니다.
+- Keeper가 기본적으로 스킬 이름을 필요할 때 검색합니다. 이름을 알면 바로 본문을 읽을 수 있습니다. `[skills] available-list`에 `"names"` 또는 `"names-and-descriptions"`를 지정한 경우에는 기존 표시를 유지합니다. 검색을 차단한 Keeper에는 선택한 이름만 표시됩니다.
+- Pinching on the design board makes the drafts smaller than what fits. It
+  stopped there before.
+- 이 버전부터 Keeper가 내보낸 디자인 판에는 플랫폼마다 넣는 방법이 적혀 있습니다.
+- 디자인 스튜디오에서 받은 React 코드를 React 17부터 쓸 수 있습니다. 전에는 모든 시안에 React 19 이상이 필요하다고 안내했습니다. `inert`나 `popover`처럼 React 19에서 생긴 속성을 쓴 시안에만 19 이상이 필요합니다.
+- iPhone 앱 화면의 체크 상자와 라디오가 시스템 스위치 대신 시안에 그려진 모습으로 나옵니다. 목록의 점과 접히는 칸의 세모는 브라우저가 그린 크기와 자리로 나오고, 필터나 반투명한 색이 든 도안은 검게 나오지 않고, 여백이 있는 도안은 눌리지 않습니다.
+- A managed Firecracker VM runs a whole minimal Debian with curl, git, Python
+  and ripgrep. The image used to hold a hand-picked list of programs and
+  libraries, so scripts and downloaded programs failed on whatever the list had
+  missed. The official Node.js build did not start, for one. An update that
+  changes the image downloads Debian packages and takes a few minutes. A worker
+  that is already set up gets the new image when you update its service and
+  guest on the Sandboxes page.
+- A Firecracker VM saves files to its work disk once, when a command ends, and
+  reports the end only after that. It used to wait for the disk at every single
+  write, so unpacking a large tool took minutes. A finished command's files are
+  kept as before, even when the VM is stopped right after it. If the VM dies
+  while a command is running, that command can lose more of what it had written
+  than before. A command whose files cannot be saved fails and says why. MASC
+  also has the VM save its files before it stops the VM.
+- The terminal of a managed Firecracker VM can open network sockets, so a local
+  server started there works, and it no longer lists folders outside those a
+  Keeper's command can read.
+- The VM image of the managed Firecracker workspace has git's https transport,
+  the public certificate authorities and the C++ runtime libraries that
+  downloaded programs such as Node.js need.
+- Updating the Linux worker of the managed workspace leaves a VM image that you
+  named in its settings. Only an image that MASC made follows the build.
+- The run check starts the workspace service of a managed Firecracker worker when it is stopped.
+- A newly set up Firecracker worker still has 3 GiB, and each of its guests now gets 1 GiB instead of 512 MiB.
+- The design skill for HTML artifacts asks for the answer on the first screen: a sentence and one picture that fits a phone and fills the width of a laptop. It drops an answer that has to be true, and looks for the counterexample of "only" and "the most".
+- Story pages no longer follow one order of light, coloured and dark surfaces. A surface changes where the story turns, and the first picture starts from a shape the subject already has.
+- The title and the margins of a story follow the height of the window too, so its first picture is on the first screen of a laptop.
+- 보고서 안내가 두 가지를 더 짚어요. 차트를 읽는 법을 적었으면 모든 항목에 대어 보고, 차트에 그린 숫자는 따로 둔 표에서 빼요.
+- 진행 중인 목표는 이름과 제목만 모든 Keeper에게 나갑니다. 성공 조건, 마지막 메모, 측정값, 심사 이유는 그 목표에 이어진 Task를 맡은 Keeper에게 나갑니다. Task를 맡으면 그 답(`claimed_task`)에도 이어진 목표가 `goals`로 모두 실립니다. 전에는 첫 목표의 이름만 `goal_id`로 있었고, 이제 `goal_ids`입니다. 다른 Keeper는 `masc_goal_list`에 `goal_id`를 넣어 읽습니다. 심사에서 되돌아온 목표라는 표시와 사람의 확인을 기다린다는 표시는 모두에게 그대로 나갑니다.
+- 지운 파일도 **파일** 탭에서 커밋 이력과 마지막 내용을 볼 수 있습니다. 폴더째 지운 파일도 됩니다.
+- `keeper_code_query` takes a name alone and answers where it is defined, the
+  comment on it, and the other places it appears. A file alone gives its
+  outline. Neither needs a language server, a project or a line number, neither
+  asks for approval, and both work for Docker Keepers. Telling definitions apart
+  needs Universal Ctags in the Keeper's sandbox image; without it a name still
+  answers the places it appears. A question to the language server still takes
+  `question` with a file, a line and a name.
+- `masc keeper-create --edit` 양식이 실행 환경을 `docker`로 미리 채우지 않습니다. `docker`, `microvm`, `remote_ssh`
+  가운데 하나를 직접 적습니다.
+  비워 두면 서버에 보내기 전에 알려 줍니다.
+- 대시보드의 도구 호출 상세에 나오는 「Turn #」과 Sandbox 탭의 「턴」 칸은 Keeper의 턴 번호를 보입니다. 지금까지는 모델 실행 안에서만 쓰는 번호를 턴 번호처럼 보였습니다.
+- 최근 호출이나 기간을 볼 때 읽지 못하는 기록이 한 줄 섞여 있어도 나머지 호출을 보입니다. 어느 줄이 빠졌는지는 대시보드의 Sandbox 탭과 터미널이 알려 줍니다.
+- The workspace cleanup keeps a git repository that has a change you did not
+  commit or an untracked file. Before, such a repository went with its entry
+  after two days without a change. A file outside every repository still goes,
+  and files that `.gitignore` names, such as a local `.env`, do not keep a
+  repository.
+- A commit that only a local tag holds keeps its repository.
+- A linked worktree is no longer kept because its main repository has a stash.
+  Its branches and stashes stay in the main repository.
+- Only the operator's Keepers are cleaned. A person's Keeper is left alone and
+  counted in the log line of the pass.
+- Remote_ssh workspaces are cleaned one after another.
+- The shared prompt every Keeper receives is shorter and written in plain Korean: 2,841 bytes instead of 9,162. The notes that come with a turn's events, recent actions, schedules and webhooks are shorter too. They drop what the tool descriptions already say.
+- The lesson guide of the `html-artifact-design` skill asks for a before-and-after figure wherever the learner drags, moves, folds or presses something, and its example lesson carries one.
+- 모델 확인 명령은 `--base-path`로 지정했거나 기본으로 기록한 작업 공간에서만 계정을 부릅니다. `masc models listed`, `masc models check`, `masc models check-default`, `masc runtime-verify`, `masc runtime-token-sample`이 해당합니다. 기록하지 않은 작업 공간 안에서 옵션 없이 실행하면 계정을 부르거나 프로그램을 실행하기 전에 멈추고 고치는 방법을 알려 줍니다. 그때는 `--base-path .`를 붙이면 됩니다. 기록한 작업 공간에서 쓰거나 설치 스크립트로 쓸 때는 그대로입니다.
+- MSX 화면에 그림을 채우고 옮기는 명령이 실제 기기처럼 시간이 걸립니다. 명령이 끝나기를 기다리는 게임이 제 속도로 움직입니다.
+- MSX 화면이 실제 기기에 더 가까워집니다. 글자·타일 화면이 212줄까지 나오고, 80열 글자가 깜빡이고, 게임이 화면 위치를 옮기면(R#18) 그림이 따라 움직입니다. 꺼진 화면은 검은색이 아니라 테두리 색으로 보입니다.
+- Music Studio prepares its audio processor and WebAssembly program while a score is open. Playback still starts with a user action. If preparation fails, playback can retry.
+- Music Studio redraws the track overview faster after moving a note in a dense track. Changing a note's velocity leaves the overview in place.
+- Keeper 브라우저 도구(`masc_browser_goto`, `masc_browser_read`,
+  `masc_browser_tabs`, `masc_browser_interact`, `masc_browser_act`의
+  `open_tab`·`back`·`forward`·`reload`·`accept_dialog`)가 세션 기록에 최상위
+  페이지·탭 주소의 `Web_domain`과 `Addon_output ("browser", tool_name)`을
+  남깁니다. 본문 안의 링크 도메인은 적지 않으며, `masc_browser_tabs`의 연결
+  목록(`mode = "connections"`)이나 빈 탭 목록은 외부 글쓴이를 더하지
+  않습니다. 페이지를 받은 뒤 실패한 읽기(예: `expectedUrl`과 다른 주소)와
+  일부만 된 뒤 실패한 조작·이동도 답에 실린 페이지의 글쓴이를 남깁니다.
+  여러 단계 조작(`workflow`)은 시작 페이지와 `goto`·`fetch` 단계의 도메인을
+  실행 전에 적어, 중간에 멈춰도 남습니다.
+- 이미 Patchbay `[[outside_text]]` 규칙에 `web` 또는 `addon_outside`를 켜 둔
+  Keeper(예: `outside-text-guard` 템플릿)는 브라우저 읽기·이동 뒤 `ask`에 적은
+  외부·쓰기 작업 전에 승인을 묻습니다. 위임 상태 조회는 위임 대상의 글쓴이를
+  모두 옮기므로 `linked_person`·`guest`·`stranger`·`bot` 등 규칙에 적은 다른
+  글쓴이에도 묻습니다. 브라우저 쪽만 되돌리려면 규칙에서 `web`·`addon_outside`를
+  빼고, 모두 되돌리려면 패치를 끄면(`enabled = false`) 됩니다.
+- MASC does not connect to an address of the computer it runs on when it
+  fetches a web page, link preview, image or podcast, delivers a webhook or a
+  web push, uses object storage, or relays a connection that a Keeper's
+  allowlist permits. This covers IPv4 and IPv6. It also refuses the IPv6 addresses of other devices on
+  a network the computer is attached to.
+- The signal bridge does not follow a redirect from a public address to one of
+  these addresses.
+- When the server cannot read its own addresses, the egress proxy answers 503
+  and says it cannot tell whether the destination is public. It used to answer
+  403 and call the address non-public.
+- The reason it could not read them goes to the server log. The reply to
+  whoever asked for the address no longer carries it.
+- MASC's own browser (`masc-browser`) works a page with the public SDK of ego
+  lite in place of Playwright. Playwright listened to the console of every page,
+  which a site can notice; the SDK does not. Clicks, waits, locators and events
+  are now those of ego lite. In a window a paste goes through the clipboard. On
+  macOS what was in yours is put back afterwards, as ego lite does. On Linux the
+  pasted content stays in the clipboard of that screen.
+- Where both MASC's own browser (`[browser.live.masc]`) and ego lite are connected, a
+  Keeper that names no browser now gets MASC's own, and ego lite while that has no
+  connection. It was the other way round. Tabs and sign-ins do not move.
+  A Space opened with a `profile` other than `Default` still opens in ego lite, which
+  has those sign-ins. A Keeper that finds a sign-in missing in MASC's browser asks you
+  to add it there. For work that needs the `Default` sign-ins of ego lite, declare a
+  Space there in `[browser.live.ego.space]`: a new Space with `Default` opens in MASC's browser.
+  Without `[browser.live.masc]` nothing changes.
+- MASC's own browser (`masc-browser`) now keeps the pages of all Keepers in one
+  window, where it gave each page a window of its own. Each Keeper has a tab group
+  with its name. A Keeper that works does not change the tab you look at. The page
+  of a Keeper is told that it is in front and has the focus even while another tab
+  covers it, so a site may count what the Keeper opens as read, as it already did
+  after the Keeper's first click. This ends when the page is left to you. Closing
+  the window closes the pages of all Keepers. On Linux a page behind another tab may
+  be drawn only once a second, so a click there can take a second longer.
+- In MASC's own browser (`masc-browser`) the mouse now moves to what a Keeper
+  presses or points at, where it was set down there at once. The way there takes
+  up to about a tenth of a second. If a menu opens on the way and covers the
+  target, the mouse leaves the page and is set down once the menu has closed. A
+  press is refused if the page changes or a dialog opens meanwhile. Drags go as
+  before.
+- Titles in HTML artifacts are larger next to the text. Cards and callouts are plain surfaces without an outline: `--bg-1` with a little of the text colour in it, so a page that sets `--bg-1` on `:root` keeps cards of its own colour. `--masc-card` sets that surface alone.
+- Tables, figures, charts, `<details>`, key numbers, name–value lists and timeline steps in HTML artifacts no longer stand in rounded boxes. Type size, space and thin lines separate them. Tables also lose the lines between columns, the shade on every other row and the highlight under the pointer. New words and questions in a lesson are set apart by lines too. Code keeps its box. Pages already published change the same way unless they style these parts themselves.
+- The Patchbay recipe picker groups panels by template and shows whether the output is a single answer, a list of responses or a comparison. Matching template names show their IDs. The preview identifies the module connected to the output or flags a missing or ambiguous connection.
+- Practice recipients and alternate paths stay with their wires when an exercise is reordered. The lesson data also supplies the initial conditions and judge comparison.
+- Add-on 카드의 내보냄 목록에서 모델이 답하는 작업의 이름(예: `grade`)이 빠졌습니다. 울린 적이 없는 잭이었습니다. 이미 그은 케이블은 그대로 보입니다.
+- `masc-keeper-capability-probe`와 `masc-lane-cli-probe`는 `--base-path`로 지정했거나 기본으로 기록한 작업 공간에서만 모델에 묻습니다. 기록하지 않은 작업 공간 안에서 옵션 없이 실행하면 묻지 않고 멈추며 고치는 방법을 알려 줍니다. 그때는 `--base-path .`를 붙이면 됩니다. `masc-keeper-capability-probe`의 `--surface-only`, `--list-runtimes`, `--list-tools`, `--doctor`는 모델에 묻지 않으므로 그대로입니다.
+- 첫 초대에 진행자의 생각을 들려주고 손님이 받아칠 수 있도록 원고·기획 안내를 고쳤습니다. 실제로 나간 답에는 곡이나 새 질문 없이 반응만 검수받는 방법도 안내합니다.
+- 음악 소개를 따로 검수하지 않는 라디오 편성에서도 패널의 답변이 끝나면 진행자가 새 질문이나 선곡 없이 마무리 멘트를 검수에 보낼 수 있습니다. 담당 검수자는 실제로 방송된 대화를 함께 확인합니다.
+- In the radio station's OCaml store, a presenter's script goes to the patch as soon as it is filed or revised, and nobody is invited to review it. When nobody could judge the words, the author sees why and which sources the station could not fetch, and can file the same words again. News and answers of guests still go to the editor. The station on air does not use this yet.
+- Keeper의 「바뀐 파일」에서 작업 폴더가 최근에 일한 순서로 나와요. 폴더마다 마지막 Git 작업이 언제였는지도 보여요. 터미널 화면의 목록도 같은 순서예요.
+- Keeper가 쓰는 보고서 안내에 무엇을 말할지가 들어갔어요. 맨 위에 개괄을 쓰고, 절 제목을 결론으로 쓰고, 차트마다 뜻을 적고, 같은 숫자의 표를 두 번 싣지 않아요. 예시 보고서와 게시 도구의 설명도 같은 기준으로 고쳤어요.
+- 화면 없이 도는 `masc setup`(`--no-browser`, `--connect` 등)은 `--base-path`로 지정했거나 기본으로 기록한 작업 공간에서만 모델에 묻습니다. 기록하지 않은 작업 공간 안에서 옵션 없이 실행하면 아무것도 만들지 않고 멈추며 고치는 방법을 알려 줍니다. 그때는 `--base-path .`를 붙이면 됩니다. 새 폴더에 처음 설치할 때, 터미널 화면으로 설정할 때, `--models-later`를 쓸 때는 그대로입니다.
+- 모델 화면이 꺼 둔 작업에도 켜면 어느 순서나 모델을 부르는지 보여 줍니다.
+  켜기 전에 모델을 따로 정할 수 있습니다. 대시보드와 터미널이 같습니다.
+- The signal bridge judges a redirect by the address it reached the redirecting
+  server at. A server reached at a public address cannot redirect to a private
+  one, also when its name stands for both.
+- The signal bridge treats a public address of the computer it runs on as this
+  computer. A server elsewhere, on the private network too, cannot redirect to
+  it.
+- `[skills] available-list`로 켠 스킬 목록을 `keeper_skill` 도구 설명이 아니라 대화에 싣습니다. 이미 열려 있던 Claude Code 대화도 목록이 바뀌면 다음 턴에 새 목록을 받습니다. 목록이 그대로면 다시 보내지 않습니다.
+- 스킬 목록에 언제 읽을지를 적습니다. 다 읽지 못한 스킬 폴더가 있으면 그 이름을 알려 주고, `[skills]` 설정을 읽지 못하면 스킬이 없다고 하지 않고 확인하지 못했다고 알려 줍니다.
+- TRPG table은 이제 MCP 도구를 내지 않습니다. 장면, 자리마다 할 일, 다음 이야기를 `out.exact:<질문>` 잭으로 묻고, Patchbay 케이블로 이은 walk나 `runtime.toml`에 적은 모델이 답합니다. 모두 답하면 라운드가 저절로 닫히고, 캠페인이 끝나면 다음 이야기를 물어 새 캠페인을 엽니다. 운영자 말고 네 자리까지 앉습니다.
+- TUI가 로그인 도구의 출력에서 찾은 주소를 자동으로 열지 않습니다. 개인 계정에서는 주소를 확인한 뒤 `o`, 모델 계정에서는 `Tab`으로 직접 열 수 있습니다.
+- Keeper의 턴에 위키 쪽 이름이 모두 보입니다.
+  지금까지는 몇 쪽인지만 보여서, 무엇이 있는지 알려면 먼저 검색해야 했습니다.
+  쪽을 만들거나 지우면 다음 턴의 목록도 바뀝니다.
+  위키를 읽을 수 없는 요청에는 이름이 나가지 않습니다.
+- 서버가 통과 기록의 일부 줄을 읽지 못하면 워크플로 그림 위의 띠 대신 Patchbay의 「설정 점검」 칸에 알립니다. 거절된 패치와 닫힌 손님 경로가 나오는 칸입니다.
+- Keeper가 자율 턴과 중단된 작업을 이어갈 때 최신 요청, 승인 범위, 원래 실행 결과를 확인하도록 공통 지침을 다듬었습니다.
+- `masc voice-verify`가 작업 공간이 아닌 폴더의 음성 설정에서는 `command`와 `api_key_env`를 받지 않습니다. `--base-path`로 지정했거나 기본으로 기록한 작업 공간의 설정만 받습니다. 그 밖의 폴더에서는 해당 업체를 거절하고, 어느 항목 때문인지와 고치는 방법을 알려 줍니다. `ELEVENLABS_API_KEY`를 쓰는 `elevenlabs_direct`도 같습니다. 작업 공간 안에서 옵션 없이 실행하던 경우에는 `--base-path .`를 붙이면 됩니다.
+- 패치의 walk 가 아직 받는 중인 페이지를 읽었는데 찾는 것이 없으면, 한 번 더 열거나 받는 중이었다고 답에 적도록 도구 설명에 적었습니다.
+- The answer of a walk that looked or searched now tells its Keeper which sites it had read, when its cable goes straight to the inbox. After another walk or a panel the sites are not named. An `[[outside_text]]` rule whose `writers` name `web` asks after such an answer as it does after a page the Keeper read itself. It used to ask only when `writers` named `unknown`.
+- After a connection, package, or signing key changes, queued `masc_v1` deliveries can arrive with just the event ID, even when `turn_context` was not set. An authorized Keeper can use that ID to read retained evidence.
+- 세계 보기와 공유 기억에서 과거 기록을 열면 당시 판과 지금 읽을 수 있는 판을
+  함께 보여 줍니다. 해설에서 대조한 판이 화면과 달라지면 답을 숨깁니다.
+  현재 판이 보이지 않는 경우와 철회 기록을 구분합니다.
+
+### Removed
+
+- The environment variable `MASC_KEEPER_AUTONOMOUS_ENABLED`. `[autonomous] enabled` in `runtime.toml` is now the only switch for Keepers that start and take turns on their own.
+- `masc_browser_session` (`BrowserSession`), which bound a space to a Goal. A `.masc/browser_goal_spaces.json` left from it is not read and can be deleted.
+- `pageLabel` of `adopt_tab`. The browser names the page, and the number in that
+  name is its `tabId`.
+- The step `waitForTimeout` of a browser workflow (`masc_browser_interact`,
+  `BrowserInteract`). It slept all of its time, however soon the page was ready.
+  `waitForQuiet` goes on as soon as the page is still. For what a page does on a
+  timer, `waitForSelector` and `waitForFunction` wait for its result. The steps
+  of `mac-apps` keep theirs.
+- 별도 자문단 Python 실행기와 전용 확인 도구를 제거했습니다. 기존 명령을 쓰던 곳은 [패치로 자문 요청하기](docs/guides/keeper-council.md)를 따라 시작 게시판과 수신자를 확인하고, 새 안건부터 공유 가능한 원글 한 건으로 요청하세요. 개인 대화, 접수한 안건과 결과 기록은 자동으로 옮기거나 재실행하지 않습니다.
+- `GET /api/v1/keepers/<이름>/tool-calls`를 지웁니다. 대시보드와 터미널은 같은 기록을 GraphQL에서 읽습니다.
+- GraphQL에서 대시보드와 터미널이 읽지 않는 필드를 지웁니다. 승인 대기 요청의 `continuationChannel`과 그 타입 아홉 개, `keeperCosts`의 `totalInputTokens`, `totalOutputTokens`, `p50LatencyMs`, `mcpClients`의 `source`입니다.
+- `masc-deployment-preflight-helper tool-blob-maintenance` is gone. The server
+  now does this by itself. The command did not look at
+  `jsonl_retention_days`, so its second run could delete a result made a moment
+  before. Its `.masc/tool_blob_maintenance/candidates.json` can be deleted.
+
+### Fixed
+
+- A Docker Keeper's old container is removed after its network, image or limits change. It used to stay until the Keeper was shut down, so a process left in it could still reach the internet after you had blocked it. The server removes it within about a minute of the end of the last turn or background command that uses it, and tries again if a removal fails or the server restarts. A container that the settings still name is kept. While the Keeper's image name cannot be resolved, nothing is removed and the server logs a warning. (#65650)
+- The first command a Keeper sends to a Firecracker workspace waits for its VM
+  to boot. The server gave up after 15 seconds at the default connect timeout,
+  and a busy Mac can take longer. It now allows 45 seconds more.
+- A command that ran in a Firecracker workspace reports `network_mode: none`.
+  It reported the Keeper's own setting, although the VM has no network.
+- A Keeper is no longer shown as blocked when only a machine it named for one
+  call did not answer.
+- `look` of `keeper_artifact_draft` no longer fails on a page whose formulas are written as `masc-formula`, without `data-`. The Excel export reads those too, so the count of unread formulas went below zero.
+- A request that went on after a restart could show the same tool call twice in
+  the conversation when its event journal became unreadable during the run. The
+  run now reads the journal once, when it starts, so each finished call keeps
+  one row.
+- The repository page of the dashboard keeps its list, and the repository that is open, when a later read fails.
+- After a repository is registered again under the same id with another address, the dashboard and the TUI no longer show the open pull requests of the address before.
+- A Firecracker workspace that takes long to boot no longer fails its first
+  command and shows its Keeper as blocked. The worker ended a VM whose
+  Firecracker was not up after 10 seconds, or that had not answered after 25,
+  which a Mac without a free CPU needs more than. It now waits until the VM
+  ends or the server gives up. A worker that is already set up keeps its old
+  limits until its next update (**워커 서비스와 게스트 업데이트** on the
+  Sandboxes page).
+- A plain SSH endpoint that is up and slow no longer fails after its connect
+  timeout and 5 seconds.
+- Stopping a Firecracker VM gives it as long to save its work disk as any
+  sandbox has to answer. It gave up after 10 seconds and stopped the VM anyway.
+  A VM that was just found silent is ended at once, without being asked.
+- A warm workspace VM that stopped answering is replaced also when every
+  request gives up on it early. What they waited counts together, and the one
+  that reaches the worker's limit runs in the new VM.
+- A GitHub MCP request with a long deadline waits for a VM that has to boot
+  first. The command then gets the time that the boot left.
+- An Apple container or a Firecracker VM that MASC boots itself has as long as
+  any other sandbox to come up and to say hello. The limits were 30 and 10
+  seconds, and a guest that missed the second was replaced.
+- Safari에서 글자를 크게 키웠을 때 이름이 긴 계정 단추가 옆의 첫 탭을 덮지 않습니다. (#65454)
+- 계정 연결 뒤 요청, 저장한 설정과 새 계정 및 호출 위치를 모두 확인할 때만 모델을 자동으로 점검합니다. 응답을 잃고 계정을 직접 확인한 경우에도 설정이 바뀌면 호출하지 않습니다.
+- The Add-on overview card shows the dashboard look's shadow again.
+- After an upgrade, the files of a Keeper that had been idle open again in the
+  dashboard. Its Apple VM still ran the previous build and the views showed an
+  error until the Keeper used its workspace. Now the first view starts a new VM
+  on the same workspace and then shows the files. That first view takes a few
+  seconds longer.
+- After an upgrade, an idle Keeper on an Apple VM is no longer shown as blocked
+  only because its VM still runs the previous build. The Keeper's next command
+  replaces that VM. A Keeper whose VM could not be started is now shown as
+  blocked, with the reason.
+- 같은 엑셀이나 HWP 첨부를 두 번째로 고치면 편집본이 원글에 올라가지 않던 문제를 고쳤습니다.
+  게시판은 이제 글과 첨부 파일이 모두 같을 때만 되풀이한 댓글로 봅니다.
+- 문서 초안을 저장하면 대시보드 API와 Keeper가 문서 세대, 저장 요청 ID와 기준 버전을 함께 반환합니다. 같은 요청을 다시 보내도 처음 저장한 버전을 확인할 수 있습니다.
+- Safari에서 테마를 바꾸면 HTML 산출물 미리보기가 앞 테마의 색으로 남던 문제를 고쳤습니다.
+- 첨부 저장 시 인증된 작성자를 그대로 기록하고 생성자나 시간이 유효하지 않은 저장을 거부합니다. 중복되거나 서로 어긋난 메타데이터를 거부하며 같은 파일을 다시 저장할 때 실제 길이를 대조합니다.
+- 같은 파일을 여러 번 올려도 각 업로드의 저장 결과를 구분할 수 있습니다. 선택 헤더 `X-Masc-Upload-Id`에 UUIDv7을 보내면 저장이 끝난 뒤 해당 요청의 응답에만 `upload_id`가 포함됩니다.
+- Old tool results are cleaned up again after `masc runtime-token-sample` ran on
+  the workspace server, or after a provider dispatch authority was set up. The
+  cleanup did not know `runtime-sample-receipts`, `provider-dispatch.sqlite3`
+  and `provider-dispatch-witness.sqlite3` below `.masc`, and it deletes nothing
+  while it sees an unknown name.
+- Old tool results are cleaned up again on a server whose Keepers receive
+  Discord messages without a mention. The cleanup read the inbox of those
+  messages, a SQLite file, as JSON text, failed, and deleted nothing. The inbox
+  now reads its own rows for the cleanup, so a result that a waiting message
+  names is kept.
+- A record that writes the address of a stored result in a wrong form no longer
+  stops that cleanup. Keepers write such text as a shortened address, an example
+  of the form or an argument of a tool call. A stored result whose digest the
+  text holds is kept, and the server log counts the ones that name no stored
+  result.
+- An image or a text that a completion review's own tool call returned no longer
+  stops the cleanup either. The review keeps those results in a store inside
+  its folder, and the cleanup read them as records.
+- The arrow no longer stays on the screen after the Keeper's mouse has left the page.
+- 브라우저의 요소 읽기(`mode=elements`)가 아주 긴 입력값이나 선택지, 링크가 든 페이지에서도 답합니다. 응답이 한도를 넘으면 `value`, `options`, `href`, `name` 가운데 가장 큰 것부터 빼고, 뺀 이름을 그 요소의 `omitted`에 적습니다. 전에는 요소 목록 전체가 거절됐습니다.
+- A browser command that came in the moment a space was listed ended the new
+  connection ("received input before attachment"). A space is now listed only
+  once its worker serves it.
+- `selected_client_disconnected` told a Keeper to look for its space among the
+  connections, where it is not after a restart. It now says how the space is
+  connected again: `BrowserTabs` without `clientId` for a Keeper's own space,
+  `open_space` with its name for a space opened that way, and `take_over` with
+  `lane=live` and no `clientId` for a space the operator declared.
+- `waitForQuiet` in a browser workflow comes to its end on a page that uses web
+  workers. It took the script of a worker for one that was still loading, and
+  waited until its time ran out.
+- In MASC's own browser (`masc-browser`) `:has-text("…")` and `:text-is("…")`
+  can stand anywhere in a CSS selector, as in `tr:has-text("Kim") button`, more
+  than once and in a list. They were taken at the end only.
+- 브라우저의 `text`, `scene`, `regions` 읽기가 문서를 아직 받는 중이면 `documentLoading: true`를 함께 돌려줍니다. 전에는 앞부분만 읽고도 다 읽은 것처럼 답했습니다.
+- Keeper가 여러 단어로 도구나 스킬을 찾으면 단어 하나만 맞아도 결과가 나옵니다. 전에는 입력한 말이 그대로 이어져 있어야 해서 `jira issue`로는 Jira 스킬을 찾지 못했습니다. 답에는 가까운 순서로 5개가 실리고, `limit`으로 100개까지 늘릴 수 있습니다. `match_count`가 찾은 전체 개수를 알려 줍니다.
+- 휴대폰에서 Keeper **파일** 탭의 바뀐 파일이나 커밋을 누르면, 바꾸기 전과 뒤가 보이는 곳까지 화면이 내려갑니다. 전에는 파일 이름만 화면 맨 아래에 걸렸습니다.
+- 휴대폰에서 산출물 차트의 날짜가 모두 `12/…`로 똑같이 잘리던 문제를 고쳤습니다.
+  세로 막대, 누적, 선, 영역, 히트맵 차트는 자리가 모자라면 이름을 띄엄띄엄 보여 주고, 줄인 이름은 어느 것인지 알 수 있을 때만 씁니다. 앞부분이 같은 긴 이름은 넓은 화면에서도 몇 개만 보일 수 있습니다.
+  내보내는 문서의 차트에도 적용하려면 `masc document-renderer-setup`을 다시 실행해야 합니다.
+- 앞부분이 길게 같은 차트 이름이 휴대폰에서 하나만 남지 않아요. 앞을 줄이고 끝을 남겨서 「… 설문 응답 A형」, 「… 설문 응답 B형」처럼 보여요. 내보내는 문서에도 적용하려면 masc를 새로 설치한 뒤 `masc document-renderer-setup`을 다시 실행해 주세요.
+- 산출물의 가로 막대 차트가 이름을 18칸에서 자르지 않고, 이름 길이에 맞춰 자리를 잡습니다.
+  값 숫자에 눈금선이 겹치지 않고, 휴대폰에서 차트 글자가 줄어들지 않습니다.
+  내보내는 문서의 차트에도 적용하려면 `masc document-renderer-setup`을 다시 실행해야 합니다.
+- 가져오기 요청의 원본 파일과 생성된 문서, 초안의 기준 버전 및 본문을 대조한 뒤 편집기를 엽니다. 다른 요청의 오류에 담긴 문서로 이동하지 않습니다.
+- The list of work folders beside a conversation lines up again. Its rows took
+  their styles from the Files tab, which that panel does not load.
+- 커넥터 연결과 해제 요청에 중복되거나 알 수 없는 필드, 모호한 대상, 명시적으로 비어 있는 소유자가 있으면 쓰기 전에 거부합니다. 소유자를 생략한 기존 관리자 요청은 그대로 지원합니다.
+- 저장과 감사 기록이 끝난 작업에는 적용한 연결 정보를 응답합니다. 이후 다시 읽은 목록과 구별해 확인할 수 있습니다.
+- 커넥터 피드에서 접힌 글의 마지막 줄이 글자 중간에서 잘려 보이지 않습니다. 끝이 서서히 흐려지고, 「더 보기」를 누르면 전부 보입니다.
+- On a 390px phone the connector timeline keeps its three view buttons beside the column select, so an incomplete-result notice stays on the first screen.
+- 여러 기억을 합쳤을 때 이전 주장을 뒷받침하지 않은 기억이 다시 나타나도 같은 문장으로 합쳐졌다는 이유만으로 진행 중인 분류를 거두지 않습니다. 실제 근거와 중간에 거친 기억은 계속 확인합니다.
+- 공유 기억 검색에서 영문 대소문자나 공백만 달라 같은 결과를 내는 질의가 검색 한도를 중복 차지하지 않습니다. 다른 표현이나 번역어를 함께 검색할 수 있습니다.
+- 공유 기억 정리 중 모델 거절로 나눈 묶음에서 첫 요청을 거둬도 다음 정기 점검 때 뒤 묶음이 먼저 기회를 얻습니다.
+- 공유 기억 정리기가 전각 공백과 줄바꿈 없는 공백으로 나뉜 검색어도 각각 찾습니다. 공백 종류만 다른 검색이 번역 검색의 결과 한도를 차지하지 않습니다.
+- 모델 응답을 받지 못한 공유 기억의 재시도 중 입력이 바뀌어도, 다음 정기 점검에 이르기 전 다른 저장 알림이 기존 대기 순서를 지우지 않습니다.
+- 공유 기억의 변경 기록을 쓸 수 없을 때 원장에서 근거만 먼저 사라지던 문제를 고쳤습니다. 기록 준비에 실패하면 다음 점검에서 철회를 다시 확인합니다.
+- 공유 기억 정리 도중 앞선 요청의 근거가 계속 바뀌어도 뒤에 기다리던 기억부터
+  분류를 시도합니다. 재시도할 때마다 원문과 권한을 다시 확인합니다.
+- 파일을 올린 요청과 서버의 저장 기록이 일치할 때만 첨부를 추가합니다. 저장되지 않은 파일이나 다른 요청의 결과를 성공으로 표시하지 않으며, 측정하지 않은 업로드 진행률을 없앴습니다.
+- 대시보드에서 커넥터 대상과 소유자, Discord 메시지 정책을 실제 변경 응답과 대조합니다. 결과를 확인할 수 없으면 입력을 유지하고 목록을 다시 읽습니다. 저장한 내용과 직후 다시 읽은 목록이 다른 경우도 알립니다.
+- 게시판이 댓글 추가, 글 수정과 닫기·다시 열기, 투표·반응·고정·삭제 결과의 대상을 확인한 뒤 화면에 반영합니다. 확인할 수 없으면 변경을 다시 보내지 않고 목록과 화면에 남은 대상 글을 다시 읽습니다.
+- 목표의 단계 전환과 완료 검증 요청에서 저장한 목표와 후속 기록의 전달 상태를 확인합니다. 서버가 전달을 재시도할 때는 화면에 안내하고, 저장을 확인하지 못하면 초안을 보존합니다. 구조화된 결과를 보내는 서버를 먼저 갱신해야 합니다. 이전 서버에서는 저장된 변경도 미확인으로 표시될 수 있습니다.
+- 계정이 조회해 준 모델을 선택한 뒤 설정이 바뀌면 이전 목록의 문맥 크기와 기능을 새 계정에 저장하지 않습니다. 설정 충돌 뒤의 자동 재시도에도 같은 확인을 거칩니다.
+- 기억 복구 후 기록기가 시작 중이면 대시보드에서 그 상태를 안내합니다. 대상과 작업이 다른 응답은 거부하고, 복구 후 상태를 다시 읽지 못한 경우 따로 알립니다.
+- 모델 선택 창은 설정이 바뀌면 이전 계정의 목록을 닫고 진행 중인 조회를 취소합니다. 선택한 계정과 설정을 확인할 수 없는 응답은 다시 조회할 수 있게 표시합니다. 서버가 알려 주지 않은 기능을 임의로 지원하지 않는다고 표시하지 않습니다.
+- The count on the selected tab of shared memory reads clearly in every theme, as
+  the count on a pressed filter does.
+- Wiki opens a page you left open when the list lacks pages that the server could
+  not read, instead of the page changed last.
+- The code panel beside a conversation says whether the source or the diff was not
+  read again when that view is not the one shown. The handle that sets the width of
+  the side panel is no longer named after Debug to a screen reader.
+- 디자인 보드에서 손으로 고친 요소나 부품을 Keeper가 복사해 새 시안을 그리면, 그 뒤로 하나를 고칠 때 둘이 함께
+  바뀌었습니다. 이제 고친 것만 바뀝니다.
+- 디자인 보드에서 **요소 속성**을 펴거나 남긴 말을 열어도 고른 자리가 화면 밖으로 밀려나지 않습니다.
+- **수정 요청**에서 의견을 줄 Keeper로 고른 Keeper가 그사이 일시정지되거나 없어지면 알려 줍니다.
+  처음 부르는 Keeper라면, 보낸 뒤에 이 디자인을 고칠 수 있게 된다는 것도 보여 줍니다.
+- 시안을 손으로 고칠 수 없고 다시 해도 소용없을 때는 까닭을 알려 줍니다. masc를 새 판으로 바꾼 뒤 서버를
+  다시 켜지 않았거나, 그리는 프로그램이 켜지지 않을 때입니다.
+- 디자인 스튜디오에서 앱으로 내보낸 화면을 밀면 글이 휴대폰 시계와 겹쳤습니다. 이제 시계 아래에서 끝납니다.
+- 디자인 스튜디오에서 Android 앱으로 내보낸 화면은 입력칸을 누르면 칸 아래쪽이 자판에 조금 가렸습니다. 이제 칸 전체가 자판 위에 보입니다.
+- 부품의 모양을 한국어 낱말로 나눈 디자인(`tone="급함"`)도 앱 코드로 내보냅니다. 그 낱말이 파일 이름에 들어가서 내보내기가 통째로 실패할 수 있었습니다. 이제 파일 이름에는 영문만 씁니다.
+- 디자인 스튜디오의 **코드 받기**에서 고른 플랫폼에 필요한 파일만 받습니다. 여섯 플랫폼의 파일이 한꺼번에 와서, React 프로젝트에 넣으면 함께 온 React Native 파일 때문에 빌드가 멈췄습니다. 시안을 그대로 보는 `page.html`과 안내서 `DESIGN.md`는 어느 플랫폼을 골라도 함께 옵니다. 전체는 아래의 **모든 파일 받기**로 받습니다.
+- 웹을 고르면 화면 전체를 여는 주소(`slow-bread/sheet.html`)가 먼저 나옵니다. 부품 하나를 넣는 줄만 있어서, 그대로 따라 하면 단추 하나만 보였습니다.
+- 예전에 나간 판을 새로 묶는 동안에도 **1.0.0 그대로 보기**로 그 판을 볼 수 있습니다.
+- 디자인 스튜디오에서 iPhone이나 React Native 앱으로 내보낼 때, 스르륵 그려지게 만든 선이 점선으로 끊겨 나왔습니다. 이제
+  원래 화면처럼 이어집니다. 아직 그려지기 전인 선이 점으로 남지도 않습니다.
+- 디자인 스튜디오에서 iPhone 앱으로 내보낸 화면은 iOS 26에서 줄 간격이 좁은 제목의 아랫부분이 잘렸습니다. `g`와 `y`의 꼬리가 사라져 `gypj`가 `gvpi`처럼 보였습니다. 이제 다 보입니다.
+- iPhone에서 비어 있는 여러 줄 칸을 누르면 커서가 안내 글보다 한 줄 가까이 아래에 섰습니다. 이제 안내 글과 같은 줄에 섭니다.
+- 디자인 스튜디오에서 React Native와 Android 앱으로 내보낸 화면은 자판이 올라오면 아래쪽 입력칸이 가려졌습니다. 이제 적고 있는
+  칸이 자판 위에 보입니다.
+- iPhone 앱으로 내보낸 화면은 아래에 붙은 버튼이 자판을 따라 올라와 입력칸을 덮었습니다. 이제 버튼이 자판 뒤에 그대로 있습니다.
+- iPhone과 Android 앱에서 입력칸의 여백을 누르면 커서가 들어가지 않았습니다. 이제 칸 어디를 눌러도 적을 수 있습니다.
+- 앱에서 입력칸 옆의 버튼이 좁게 눌려 글자가 세로로 쌓였고, 여러 줄을 적는 칸은 한 줄 높이로 나왔습니다. 이제 원래 화면과 같습니다.
+- 디자인 스튜디오에서 앱으로 내보낸 화면이 시안과 다르게 보이던 곳을 고쳤습니다. iPhone에서는 진행 막대가 실제보다 덜 찼습니다. iPhone, Android, Flutter에서는 변마다 테두리가 다른 상자의 둥근 모서리가 어긋났습니다. React Native에서는 빗금이 지그재그로 끊기고, 글자 폭에 딱 맞는 칸의 글이 두 줄로 꺾였습니다.
+- `::before`와 `::after`로 그은 선이 앱에서 사라지는 일이 있었습니다. 이제 시안처럼 보입니다.
+- 디자인 스튜디오에서 앱으로 내보낸 화면은 시안에서 꺼 둔(`disabled`) 버튼도 눌렸습니다. 이제 버튼과 칸이 시안에서처럼 꺼져 있습니다. 꺼 둔 부품은 이름으로 알 수 있습니다. 꺼진 `fieldset` 안에 놓았으면 `OrderButtonOff`, 부품에 `disabled`를 줬으면 `OrderButtonDisabled`입니다. 전에는 켜진 것과 꺼진 것 가운데 더 많이 놓인 쪽만 `OrderButton`이라는 부품으로 나왔습니다.
+- 격자로 놓은 `fieldset`은 앱으로 내보내면 안에 든 것이 한자리에 겹쳤습니다. 이제 위에서 아래로 놓입니다. 칸 여러 개의 제목(`legend`)도 첫 칸 옆이 아니라 시안처럼 칸들 위에 놓입니다.
+- 디자인 스튜디오에서 앱으로 내보낸 화면은 라디오 단추가 저마다 따로 켜져서, 하나만 골라야 하는 곳에서도 여럿이 켜졌습니다. 이제 이름이 같은 것끼리는 하나를 켜면 나머지가 꺼집니다.
+- 앱의 비밀번호 칸에 적은 글자가 그대로 보였습니다. 이제 점으로 보입니다.
+- 디자인 스튜디오의 **코드 받기**로 받은 React 화면이 사이트에 넣어도 시안 그대로 보입니다. 전에는 사이트가 `h1`이나 `:root`에 준 스타일이 시안의 글자 크기와 줄 간격을 바꾸고, 시안의 스타일이 사이트의 다른 화면을 바꿨습니다. 이제 화면의 스타일은 `components/Page.css` 하나에 있고 그 화면 안에서만 듣습니다.
+- React에 넣을 줄을 한 곳에만 적습니다. 전에는 시작 파일에 CSS를 부르고 다른 파일에 화면을 적었습니다. 전에 넣은 화면을 새로 받은 것으로 바꿀 때는 `ground.css`, `foundation.css`와 `components/`의 CSS를 부르던 줄을 지우고 `components/Page.css`를 부르는 줄만 남깁니다.
+- Keeper와 직접 대화할 때, 위키 쪽 이름 목록을 바뀌었을 때만 다시 보냅니다.
+  지금까지는 Lane 알림만 바뀌어도 목록이 함께 다시 나갔습니다.
+- 문서 초안에 여러 파일을 첨부할 때 각 파일을 저장하고 본문에서 확인한 뒤 다음 파일을 보냅니다. 충돌이나 저장 응답 누락이 생기면 이미 올린 파일과 아직 보내지 않은 파일을 구분하고 중복 업로드를 막습니다.
+- 초안을 저장한 뒤 본문 조회가 늦거나 실패하면 입력을 유지합니다. 읽기만 다시 시도할 수 있으며, 삭제 요청 이후 새로 입력한 내용은 다시 넣을 수 있도록 보관합니다.
+- 공유 초안에서 변경 내역의 문서, 기준 버전, 블록 순서와 삭제 목록이 맞지 않으면 원본을 다시 읽습니다. 조회 중 도착한 변경 알림도 처리하고, 복구하지 못한 경우에는 편집 내용을 유지한 채 다시 읽을 수 있게 했습니다.
+- 초안의 댓글·답글과 제안 처리를 보낸 명령과 대조합니다. 다른 요청의 응답이 입력을 지우지 않으며, 저장된 댓글의 멘션 전달 결과가 일치하지 않으면 전달 여부를 확인할 수 없다고 표시합니다.
+- 문서 내보내기 응답에 변환과 이력 저장에 사용한 실제 초안 세대를 포함합니다. 내보내기 요청마다 식별자를 보내면 생성한 파일과 요청을 대조할 수 있습니다.
+- 문서 편집기의 요청과 블록 ID를 대시보드의 공통 UUIDv7 생성기로 만듭니다. 브라우저에서 ID를 발급할 수 없으면 전송을 멈추고 입력한 내용을 보존합니다.
+- 문서를 가져올 때 요청 식별자와 원본 첨부를 대조할 수 있습니다. 문서 발행 후 초안 열기에 실패하더라도 이미 만든 문서와 원본 파일을 함께 확인할 수 있습니다.
+- 초안에서 블록을 옮기거나 삭제된 문장을 다시 넣는 동안 편집기를 닫아도 돌아온 화면에서 저장 결과를 확인합니다. 새로 입력한 내용은 보존하고, 반영된 복구 문장을 다시 넣으라고 요청하지 않습니다.
+- 초안 공개 후 기준 버전 기록이 끊겼을 때 API와 Keeper에서 `recover_publication`으로 해당 발행본만 복구할 수 있습니다. 본문이나 버전이 다르면 새 발행본을 만들지 않습니다. 응답은 실제로 발행한 초안 버전과 현재 편집 버전을 구분합니다.
+- 문서에서 블록을 추가하거나 수정하면 저장 응답의 본문도 요청과 대조합니다. 다른 내용이 왔거나 다른 편집과 합쳐질 수 없는 버전인데 병합으로 표시됐을 때 미저장 입력을 지우지 않습니다.
+- 검증 증거의 **제출한 파일**에서 다운로드를 누른 뒤 응답이 오기 전에 화면을 떠나도 파일이 저장됩니다. 전에는 안내 없이 취소됐습니다. 받지 못했을 때는 파일 이름과 이유를 토스트로 알립니다.
+- Closing the Excel editor right after typing keeps the last change. The window waits until the editor has sent it, and says that it would be lost if the person does not wait. The editor always sends changes as they are made; the choice to hold them until a save is gone from its menu.
+- 엑셀 편집기를 켠 지 몇 분 안에 편집을 열면, 편집기가 도중에 재시작해서 창이 열리지 않거나 편집이 끊길 수 있었어요. 이제 글꼴 목록을 먼저 만든 뒤에 편집기를 열어서 재시작하지 않아요. [안내서](docs/guides/excel-editing.ko.md)의 새 명령으로 편집기 컨테이너를 다시 만들어 주세요.
+- A page exported to Word, Hangul, PowerPoint or Markdown keeps the names that stand on a picture inside that picture. They were cut at its edge and came out once more as loose lines below it. A box with `role="img"` that holds a drawing is now one picture with everything in it.
+- A drawing that comes after a stored picture is exported whole. It was taken from the wrong place on the page, because the stored picture had already lost its size.
+- A row of won and lost dots (`.masc-run`) stays on one line in an exported document.
+- A page exported to Word, Hangul, PowerPoint or Markdown shows the pictures that a reader scrolls to. From the second slide of a sideways deck on, and further down a box that scrolls, they came out blank. A picture wider than its box lost its end and took in what stands beside the box.
+- Words that stand in a table cell together with a picture stay words. With `role="img"` around both, the cell of an Excel sheet came out empty, and a cell that had the role itself was missing from its row. In the other formats the picture keeps the name that the box gave it.
+- Both need the new converter image. `scripts/install-local-build.sh` renews it. After another way of installing, run `masc document-renderer-setup`.
+- On the route map, a line that delivered nothing stays hollow while another
+  flow is pointed at. It looked nearly filled before.
+- In the terminal picture, a flow whose newest event was lost is torn in one
+  place. Pointing at it could show two.
+- A Keeper on a Linux host with Firecracker and `network_mode = "policy"` boots again. The launcher refused the new name of the server's private proxy socket.
+- 산출물 차트가 표에 적은 「63.0」을 「63」으로 바꾸지 않고 그대로 써요. 표에 없는 소수점은 붙이지 않아요. 내보낸 PDF와 문서의 차트에도 쓰려면 설치한 뒤 `masc document-renderer-setup`을 한 번 실행해 주세요.
+- 보고서의 숫자 상자가 네 개일 때 하나만 다음 줄에 떨어지지 않아요. 화면 폭에 따라 네 개, 두 개, 한 개씩 나란히 놓여요.
+- A Goal now counts the linked Tasks that were moved to the archive after they
+  ended. Before, its total, its finished count and its Keepers shrank once a
+  Task was older than `task_archive_retention_days`. The Goal screen says how
+  many of them are archived.
+- The terminal shows the same counts. It used to count the Tasks in its own
+  list, which leaves out those that ended more than a day ago.
+- When a linked Task cannot be read, only its Goals have no count. The web and
+  the terminal say so and give the reason, and the other Goals keep their
+  counts. `Goal.linkedTaskSummary` in GraphQL is now a union of
+  `GoalLinkedTasksCounted` and `GoalLinkedTasksUncounted`.
+- What a Keeper does now is activity of the Goals it owes work to. A Goal whose
+  Tasks have all ended no longer looks active because of the Keepers that
+  finished them.
+- 판정 정정 시 서버가 기록한 제출물, 판정, 인용문 공유 선택을 TUI와 대시보드가 확인합니다. 기록을 확인할 수 없으면 초안을 유지하고, 기록 이후 처리만 실패하면 이를 구분해 알립니다. 응답에 비공개 사유나 제출문을 포함하지 않습니다.
+- 호스트 계정 재로그인 요청이 지정한 설정 버전과 실제 파일이 다르면 계정 이름과 로그인 위치가 같아도 프로그램을 시작하기 전에 거절합니다.
+- 모델 계정 재로그인에 사용자가 본 설정 버전을 지정합니다. 로그인 완료와 같은 계정의 설정을 다시 확인한 경우에만 모델을 호출합니다. 설정이 바뀌면 이전 점검을 현재 상태로 표시하지 않습니다.
+- Running the installer again keeps the HTTP port saved for the workspace. Without `MASC_HTTP_PORT` it used to pass `--port 8935` to setup, which saved 8935 over the workspace's port, and to print it in the commands it suggests. A workspace that was moved to 8935 this way stays there; `masc workspace-connection --base-path <workspace> --port <port> --save` saves its own port again.
+- An error about a workspace's `connection.toml` names the file, and tells a TOML syntax error from a port that is not an integer from 1 through 65535.
+- 설치 중 이미 연결된 서버에 이어서 설정할 때 선택한 계정과 주소, 설정 버전, 조회 번호를 확인합니다. 확인할 수 없는 목록으로 주문을 만들거나 다른 주소에 입력한 키를 보내지 않습니다.
+- A stop that could not finish no longer pauses its Keeper after a later
+  operation replaced it. The later operation's record now stays until the
+  unfinished stop is closed, so neither the recovery order at server start nor
+  the cleanup of old records can bring the stop back.
+- Keeper 대화 비우기에서 작업 전 거절과 공식 클라이언트 세션 삭제, 메시지 삭제 후 후속 처리 실패를 구분합니다. 부분 처리나 응답 유실 시 대시보드와 TUI가 상태를 다시 읽습니다.
+- Creating a Keeper no longer overwrites a stored record that this version
+  cannot read. The old file is first moved aside as
+  `<name>.json.rejected-<time>-*`, also when the Keeper is created with
+  `masc_keeper_up`. If it cannot be moved, nothing is written and the create
+  can be tried again.
+- 대시보드에서 Keeper를 시작·중지·재개·초기화·삭제할 때 현재 작업 공간을 서버와 대조합니다. 경로를 읽지 못하거나 확인 중 계정이 바뀌면 요청을 보내지 않습니다.
+- Keeper의 서비스 연결 해제에서 잘못된 요청은 변경 전에 거절하고, 삭제 도중 실패하면 결과가 불확실하다고 알립니다. 삭제가 끝난 뒤 기록 파일을 저장하지 못한 경우에도 삭제·서비스 폐기 결과를 반환합니다. 운영자가 별도 등록한 토큰은 삭제 목록에서 제외했습니다.
+- 대시보드와 TUI가 OAuth 서비스 전환 결과와 요청한 Keeper·서비스·상태가 일치하는지 확인합니다. 도구 갱신은 계정과 도구 목록도 대조합니다. 대시보드는 켜짐 여부를 모르는 서비스의 전환 스위치를 숨기고 원인을 안내합니다.
+- Keeper가 요청을 준비하는 동안 한 번만 쓸 메모가 교체되거나 이미 소비되면 이전 요청을 멈춥니다. 메모를 읽거나 소비 기록을 저장할 수 없을 때도 같은 지시를 반복해 보내지 않습니다.
+- 대화를 압축한 턴에서 불러온 도구를 다음 턴에서도 바로 쓸 수 있어요. 전에는 「이제 부를 수 있다」는 답만 남고 도구가 빠져서, Keeper가 그 도구를 부르면 거절됐어요.
+- The workspace cleanup can tell which files are in use on the endpoint. It ran
+  in a box that hides every other process, so it would have refused each time.
+- 남은 로그인 폴더 삭제 시 서버가 확인한 서비스와 폴더를 대조합니다. 404나 불완전한 응답을 받으면 목록을 다시 읽고 삭제 여부를 확인하도록 안내합니다.
+- When no flow of the day could be read in full, 자개, 촛불시티, 촛불지 and
+  조각보 drew one delivery as wide as thousands. Ways are now measured by what
+  could be read, as in 노선도. The flower, building or castle a flow starts
+  from is sized by that too, so it is no longer the smallest one when a single
+  receiver could not be read.
+- On such a day the wax in 촛불 could be wider than the whole hall. It is
+  measured the same way now, and a moon is as large as what could be read of
+  its flow, so no wax is wider than the moon it runs from.
+- 자개, 촛불시티, 촛불지, 조각보 and 노선도 no longer draw a line that delivered
+  nothing today like one that did. Each receiver is judged by its own count, so
+  one unread line does not make the others look unread. An unread line has gaps
+  in 촛불지 and 터미널 too, and 노선도 puts a `?` before the station and draws a
+  line that delivered nothing hollow. 터미널 tells them apart also on the lines
+  that come out only when a flow or a Keeper is pointed at. Keepers also
+  stay where they stand while a long queue goes a little under twenty and back,
+  and the river of 노선도 reaches the bottom beside a long timetable.
+- Pictures on the Lanes screen show how full the disk is in whole percent, as the
+  top bar does. Several used to print a dozen decimals.
+- 기억이 한도를 넘어서 시작한 정리에서는 Librarian이 겹치는 기억을 합치고 끝난 기록을 보관하기만 합니다.
+  새 교훈과 공유 제안은 대화가 압축될 때의 정리에서 다룹니다. 전에는 줄이려고 시작한 정리가 교훈을 더해 기억을 키웠습니다.
+- 모델 목록을 요청할 때 보고 있던 설정 버전과 조회 번호를 함께 보낼 수 있습니다. 그 사이 같은 이름의 계정이 바뀌면 다른 서버에 묻기 전에 멈춥니다. `masc models listed`도 선택한 계정의 응답인지 확인합니다.
+- 모델 로그인에서 페이지가 이미 열렸다고 단정하지 않고 직접 열 수 있는 주소를 표시합니다. 로그가 늦거나 지워져도 입력 중인 코드를 유지합니다.
+- 마켓플레이스에서 모델 호출을 허용하는 `disable-model-invocation: false`와 문자열 목록인 `references`를 읽을 수 있습니다. 폴더명과 스킬 이름이 다르면 문서에 적힌 이름으로 호출하고, 원본과 부속 파일은 기존 폴더에서 읽습니다. 모델 호출을 막은 스킬과 알 수 없는 필드는 계속 거부합니다.
+- 스킬 목록에서 이름, 원래 폴더, 출처를 검색할 수 있습니다. 같은 이름은 기본 호출 항목과 가려진 항목을 구분합니다. 읽기 화면은 본문만 보여주며, 가져온 원문은 읽기 전용으로 열어 검증할 수 있습니다.
+- When you close MASC's own browser, or end it with `masc-browser quit`, MASC starts it again at the next command and goes on. A connection that was open at that moment used to answer "the browser has ended" to every command until MASC was restarted.
+- 내보내기를 요청한 초안 버전과 파일, 저장된 이력의 일치를 확인합니다. 뒤늦은 문서 조회가 내보내기 기록을 지우지 않으며, 같은 파일이 다른 이름으로 저장됐더라도 현재 문서 제목과 버전을 사용해 내려받습니다.
+- 대시보드에서 Keeper 기억을 고친 결과를 제출한 문장의 ID와 비교합니다. 철회와 정정에서 실제로 빠진 기억과 근거를 잃은 기억이 맞지 않으면 완료로 처리하지 않습니다. 이미 같은 내용이 있는 경우와 새로 기록한 경우도 구분합니다.
+- TUI 기억 화면에서 선택한 Keeper의 복구 작업만 안내합니다. 대상이 없거나 화면과 일치하지 않으면 복구 단축키가 기록기를 임의로 재개하지 않고 대상 입력 창을 엽니다.
+- TUI에서 Keeper 기억을 철회하면 요청한 기억과 근거를 잃은 기억이 실제 제거 목록과 일치하는지 확인합니다. 버전과 목록이 맞지 않으면 철회를 완료로 표시하지 않습니다.
+- On the Models screen, an account that its provider refuses no longer pushes its text and menu button out of the card. What is said of an account stands at the end of its line, and under its name when the two do not fit beside each other.
+- 모델 점검이 시작된 이후 같은 ID에 다른 계정을 연결해도 새 계정의 실패 기록은 유지합니다. 같은 연결을 여러 문맥 크기로 쓰는 경우에만 확인된 응답을 함께 반영합니다.
+- 대시보드에서 모델 연결을 시험할 때 현재 설정과 점검 ID, 단계, 선택한 계정이 모두 맞는 응답만 표시합니다. 설정이 바뀌면 이전 결과를 닫고, 연결이 끊긴 경우에는 호출 여부를 단정하지 않습니다.
+- 모델명을 알려주지 않는 서비스도 이번 점검에서 받은 도구 결과를 실제로 돌려줘야 연결 확인을 통과합니다. 이전 답변을 반복하면 실패로 표시합니다.
+- 모델 계정 연결에 선택적 `connection_id`를 지원합니다. 지정한 경우 저장 응답에서 요청과 변경 전후 설정 버전을 함께 확인할 수 있습니다.
+- 모델 계정 키를 바꿀 때 요청한 계정과 설정 리비전, 저장 결과를 확인합니다. 다른 설정 변경이나 불완전한 응답으로 교체를 추측하지 않습니다. 저장이 불확실하면 키를 자동으로 보내거나 계정을 검사하지 않습니다.
+- 계정 키를 교체한 뒤 저장한 설정이 실행 중일 때만 해당 계정을 자동 검사합니다. TUI에서 이전 새로고침과 교체 후 확인 요청을 구분합니다.
+- 실행 중인 서버를 통한 `masc setup`과 `masc models check-default`가 선택한 계정과 설정 버전의 확인 결과만 사용합니다. 응답을 확인할 수 없으면 다음 계정에 자동으로 질문하지 않습니다.
+- 16KB 이하 BASIC 프로그램이 든 MSX 카트리지를 0x8000 자리에만 놓습니다. 전에는 카트리지 자리 전체에 되풀이해 보였습니다.
+- 뱅크를 바꾸지 않는 MSX ROM 파일의 크기가 8KB의 배수가 아니면, 남은 조각도 한 칸을 차지합니다. 칸의 나머지는 0xFF로 읽힙니다. 전에는 8KB보다 큰 파일은 조각을 버리고 앞의 온전한 칸을 되풀이했고, 8KB보다 작은 파일은 칸의 나머지를 마지막 바이트로 채웠습니다.
+- ASCII8로 추정한 MSX 카트리지를 새로 꽂으면 배터리 RAM이 0 대신 0xFF로 시작합니다. 저장본에 든 배터리 RAM은 그대로 열립니다.
+- MSX 게임이 화면을 위아래로 나눠 쓸 때 화면 모드나 화면 끔이 한 줄 먼저 바뀌던 것을 고쳤습니다.
+- MSX 게임이 화면을 그리는 동안 스프라이트를 옮겨도 충돌을 맞게 읽습니다. 충돌한 자리도 읽을 수 있습니다.
+- 줄 인터럽트를 끄고 화면이 어디까지 그려졌는지 읽는 MSX 게임이 그 자리에서 멈추지 않습니다.
+- MSX 게임이 화면을 위아래로 옮기거나 192줄과 212줄을 바꾸면 화면이 끝나는 시각도 함께 바뀝니다.
+- 대시보드와 TUI가 연결을 해제한 Keeper·서비스·계정과 실제 삭제 기록을 대조합니다. 연결 해제 뒤 기록 파일 저장이나 등록 정보 초기화, 서비스의 로그인 폐기 응답에 문제가 있으면 따로 표시합니다.
+- Keeper가 `masc_keeper_delegate_status`·`masc_keeper_delegate_status_many`로
+  끝난 위임의 답(`completed_reply`)을 동기 조회할 때도 비동기 위임 완료 알림과
+  마찬가지로 위임 대상 Keeper의 세션 글쓴이(`Outside_text_writer.handed`)를
+  호출한 Keeper의 세션 기록으로 옮긴 뒤 답을 돌려줍니다. 위임 대상의 기록을
+  지운 뒤에 조회하면 그 답을 쓴 대화의 글쓴이도 함께 옮깁니다. 세션 기록을
+  갱신하지 못하면 답을 돌려주지 않습니다.
+- `masc browser-lane-setup --mode masc`, its help, the `BrowserTabs` tool and
+  the browser guides say again which browser is chosen first: MASC's own, and
+  ego lite while that has no connection.
+- A heading in an HTML artifact no longer stays alone at the foot of a printed page, and the header of a table shows the line under it.
+- 패치베이에서 작업을 제출한 사람, 판정을 내린 주체, 자동 발행한 보고서를 구분합니다. 연결과 분기를 거쳐 실제로 남는 신호에 맞춰 작성자 제외와 첨부 자료 필터를 제시합니다.
+- 업무 조합에서 목표 제한을 적용할 알림과 그대로 보낼 알림을 구분합니다. 작성 도중 목표를 지정할 수 없게 되면 제한을 직접 해제하거나 출력을 다시 고를 수 있습니다.
+- 패치베이 경로 시험에서 판정 엔진이 확인한 작성자 제외, 목표·도구·자료 조건 불일치와 분기 결과를 표시합니다. 입력에서 멈춘 경우와 실제로 분기를 평가한 경우가 구별되며, 결과가 없는 선의 원인을 추측하지 않습니다.
+- 모델 점검 요청에 설정 버전과 점검 ID를 함께 보내면 설정이 바뀐 경우 계정을 호출하기 전에 중단합니다. 각 단계 응답에서 어떤 설정과 점검에 속하는지 확인할 수 있습니다.
+- 공개 기록 복구를 처음 발행한 초안과 발행본에 고정했습니다. 오류 응답이나 문서·버전·본문이 일치하지 않는 응답으로 공개 완료를 표시하지 않습니다. 발행 중 들어온 다른 사람의 편집도 다시 읽습니다.
+- 프리셋을 복원할 때 TUI는 런타임 파일의 저장 순서, 리비전, 잠금 경고와 내부 작업 적용 상태를 확인합니다. 저장 기록과 변경 없음이 함께 온 경우 TUI와 대시보드 모두 성공 표시를 보류합니다.
+- 다른 기기에서 송출 중인 방송을 조정실에서 지켜볼 때도 말 사이의 쉼에 같은 좌우·모노 경고를 다시 표시하지 않습니다. 화면을 갱신하기 전에 소리가 돌아오거나 방송 구간이 바뀌면 직전 경고를 지웁니다.
+- 패널이 답변을 철회하면 로컬 모니터의 종료를 기다리기 전에 해당 방송 화면을 비웁니다. 그사이 디코딩을 마친 첫 음성도 송출하지 않습니다.
+- 한 회차 도중 다른 방송이 끼어들면 재개한 뒤 처음으로 끝까지 나간 진행 멘트를 검수자와 진행자에게 보여 줍니다.
+- 진행자와 원고 검수자가 이번 편성의 곡 수를 확인할 때 방송국 자체 곡도 음악이 실제로 시작된 시점부터 셉니다. 앞에 붙은 안내만 나간 경우는 제외합니다.
+- 패널이 영상 전송 도중 답변을 철회하면 아직 보내지 않은 음성도 멈춥니다. 같은 녹음의 종료 시각을 앞당긴 경우에는 말 사이의 쉼에도 좌우·모노 경고가 유지됩니다.
+- 진행자와 편집자는 방송국이 받은 원문 주소로 기사를 찾고, 같은 채널과 기사 판본을 지정해 검수나 추천을 요청할 수 있습니다. 다른 항목을 고르면 보도 원고를 녹음하기 전에 거절합니다.
+- 통신사 기사로 만든 검수 대상 뉴스는 담당 검수자에게 해당 판본의 원문과 시각을 제공합니다. 승인하려면 진행자와 별개로 출처 확인과 근거를 남겨야 합니다.
+- The shortcut on a filled button, such as `Shift+J` on 답하기 when a Keeper asks
+  or `Y` on 승인, is as readable as the button's own words in every theme.
+- Words on tinted chips and pressed filters read clearly in every theme and
+  accent color: the accent, idle, error and info colors are a little stronger
+  where they were too close to their chip, and the count on a pressed filter
+  takes the color of the filter's name.
+- An account that ran out of quota is no longer faded, so its numbers read as
+  clearly as the others.
+- The default branch of a registered repository is read from its checkout. A
+  repository found by a scan, or registered by its address alone, was listed
+  with `main` whatever its default branch was, and was compared with `main` or
+  not kept up to date. Branches listed wrongly are corrected when the server
+  starts.
+- **Changed files** in a Keeper's **Files** tab lists what was committed also
+  where the Keeper's checkout does not record its default branch, if a
+  registered repository with the same address does.
+- TUI가 Git 조회 누락이나 실패를 변경 파일 0건 또는 최신 상태로 표시하지 않습니다. 확인한 비교 대상과 작업트리 상태를 따로 표시하고, 다른 저장소의 응답은 거부합니다.
+- 저장소 등록 시 TUI와 대시보드가 요청한 주소와 브랜치를 등록 결과에 대조합니다. 브랜치를 비우면 서버 기본값을 사용합니다. 결과를 확인할 수 없으면 입력을 유지하고 목록을 다시 읽습니다.
+- 대시보드는 서버가 부여한 ID로 새 저장소를 선택합니다. 자동 검색에서는 실제 등록 목록과 건수를, 등록 해제에서는 해제한 ID를 확인합니다.
+- TUI에서 런타임 설정을 저장하면 제출한 원문과 경로, 서버가 확인한 리비전과 디스크 저장 상태를 대조합니다. 결과가 불확실하면 초안을 유지하고 파일 잠금 해제가 확인되지 않으면 별도로 알립니다.
+- 예약 메모를 남길 때 실제 제출 번호, 예약 버전, 작성자와 본문을 확인합니다. 다른 제출의 응답이 도착하면 초안과 재시도 번호를 유지합니다. 제출 번호는 작성자의 HTTP 응답에만 돌려줍니다.
+- 관리자가 지정한 Keeper의 샌드박스 관측은 `POST /api/v1/infra/sandboxes/keeper-probe`에 `keeper`를 보냅니다. 전체 관측 시각은 그대로 유지합니다. 기존 `POST /api/v1/infra/sandboxes/probe`는 본문에 `{"scope":"all"}`을 명시해야 합니다. 서버, TUI와 대시보드를 함께 갱신하세요.
+- TUI에서 선택한 Keeper만 측정한 후 해당 상세를 다시 읽습니다. 전체 요청은 새 측정과 진행 중인 측정을 구분합니다. 서버에 개별 검사 경로가 없으면 전체로 확대하지 않습니다.
+- 설정을 저장하거나 가져오기 전에 보여 주는 바뀐 줄에서, 한 줄로 쓴 표 안의 비밀값이 세 따옴표 문자열 뒤에 있으면 그대로 보이던 것을 가립니다. 주석으로 꺼 둔 설정도 한 줄로 적혀 있으면 비밀값을 가립니다. 여러 줄 문자열 안에 `{ api_key = "…" }`처럼 적은 글은 이제 설정이 아니라 글로 읽어서, 키 이름만으로는 가리지 않습니다.
+- 설정을 저장하거나 가져오기 전에 보여 주는 바뀐 줄과 설정 화면에서, 계정의 `credentials` 표에 적은 `value`와 `headers` 표에 적은 값도 가립니다. 주석으로 꺼 둔 계정의 값도 바뀐 줄에서 가립니다. `credentials` 표의 `type`과 `path`, 헤더의 이름은 그대로 보입니다.
+- 대시보드에서 로그인 입력과 취소 요청이 해당 로그인에 접수됐는지 확인합니다. 응답이 끊기면 입력을 보류하고 실제 전달 결과를 기다립니다.
+- 대시보드가 개인·호스트 로그인 응답을 요청한 계정과 대조합니다. 개인 계정 연결이 확인되면 실제 연결된 계정으로 모델 검증을 한 번 요청합니다. 다른 로그인의 코드나 주소, 불완전한 완료 응답은 적용하지 않습니다.
+- **Changed files** in a Keeper's **Files** tab lists what was committed in a
+  shallow checkout (`git clone --depth 1`) only where the history it holds
+  proves where the work left the default branch. Elsewhere it says that this is
+  not known. It used to say that the two share no commit, or to list files that
+  other people had changed.
+- A server whose name stands for a public and a private address can redirect
+  within itself again when the signal bridge reached it at the public one. The
+  bridge then goes on to the public address alone.
+- The signal bridge treats every address of the computer it runs on as this
+  computer. While the bridge cannot read these addresses, its HTTP checks fail
+  and an event stream cannot connect. A stream that is already open stays open.
+  A loopback address still works, unless it redirects to an address that is not
+  loopback.
+- WebFetch no longer blames the URL when the server could not read its own
+  addresses to compare an IP address with.
+- The server log says once why these addresses could not be read, and not again
+  for every request.
+- 브라우저의 `snapshot` 읽기와 workflow 의 snapshot 이 문서를 아직 받는 중에 앞부분만 읽었으면 `documentLoading: true` 로 알려 줍니다. 전에는 다 받은 페이지와 구별할 수 없었습니다.
+- 실시간 연결이 상한(200개)에 닿았을 때 누구의 것인지 가리지 않고 가장 오래된 연결을 끊던 것을 고칩니다. 이제 가장 많이 연결한 에이전트의 가장 오래된 연결을 끊습니다. 한 에이전트가 연결을 되풀이해도, 그보다 많이 연결하지 않은 다른 에이전트의 연결은 끊기지 않습니다.
+- Radio reads song introductions, traffic, the national weather and news aired
+  without a presenter in the voice chosen for `station` in `station.toml`. Only
+  the introductions of reserve songs did. The others kept the default voice, so
+  one station spoke in two. Station IDs and spots mixed over music are unchanged.
+- masc를 다시 시작할 때 붙어 있던 MCP 클라이언트가 도구 대부분을 잃지 않습니다. 시작하는 동안 온 도구 목록 요청은 짧은 목록 대신, 준비가 끝난 뒤 전체 목록으로 답합니다. (#60566)
+- 터미널 모델 점검이 같은 설정과 계정에서 온 응답만 표시합니다. 확인하지 못한 단계가 남으면 완료로 표시하지 않고, 설정 파일이 바뀌면 이전 점검을 닫습니다.
+- TUI가 커넥터 연결과 해제 응답의 대상, 소유자와 Discord 메시지 정책을 대조합니다. 저장 직후 읽은 설정이 다르거나 목록을 읽지 못하면 따로 알립니다. 작업 결과를 확인하지 못하면 재전송 없이 입력을 보존합니다.
+- TUI에서 모델 계정을 연결할 때 서버가 확인한 요청과 저장한 설정이 모두 맞아야 새 계정을 자동 테스트합니다. 뒤늦게 같은 이름의 다른 계정이 나타나도 호출하지 않습니다. 응답이 이미 있던 계정을 가리키면 연결 창에서 그 사실을 알립니다.
+- 커넥터 설정 변경 전에 시작한 목록 조회가 늦게 끝나도 TUI가 이전 연결 목록을 최신으로 표시하거나 새 조회 결과를 덮어쓰지 않습니다.
+- 모델 계정 로그인에서 입력이 프로그램에 전달되기 전에 다음 키를 보내지 않습니다. 응답이 늦어도 새로 쓴 내용은 남기고, 취소 요청의 접수 여부와 실제 로그인 종료를 구분합니다.
+- 터미널에서 기존 호스트 계정에 다시 로그인하면 처음 선택한 설정 버전과 계정 위치를 확인합니다. 로그인 도중 계정이 교체되면 모델에 점검 질문을 보내지 않습니다.
+- TUI가 HTTP와 MCP 응답을 읽을 때 한 객체에서 같은 필드가 반복되거나 숫자가 유효하지 않으면 해당 결과를 사용하지 않습니다. 작업 결과가 비어 있거나 잘못된 JSON이어도 성공으로 표시하지 않습니다.
+- TUI의 Keeper 시작·중지·대화 지우기·초기화 요청에 확인한 작업 공간을 전달합니다. 작업 공간을 모를 때는 요청을 보내지 않습니다.
+- TUI가 로그인 시작과 같은 서비스·계정의 명시적인 완료만 반영합니다. 인증 주소와 기기 코드는 서버가 현재 로그인에 보낸 전용 이벤트에서만 읽습니다. 응답이 잘못되면 처음 시작한 로그인 상태를 다시 확인합니다.
+- TUI가 기억 복구 결과의 HTTP 상태, Keeper와 작업을 확인합니다. 복구 후 기록기가 아직 시작 중이거나 다시 멈춘 경우 그 상태를 안내합니다.
+- TUI에서 테마, 언어, 게시판 정렬을 빠르게 바꾸면 마지막 선택을 순서대로 저장합니다. 화면 미리보기와 실제 저장 결과를 구분하고, 저장을 확인하지 못하면 대기 중인 변경을 멈추고 서버 설정을 다시 읽습니다.
+- 터미널 설정 화면에서 비밀 칸을 고치려 하면 실제로 바꿀 수 있는 곳을 알려 줍니다. `BRAVE_SEARCH_API_KEY`처럼 환경 변수로만 받는 키는 그 변수를 서버에 설정하고 다시 시작하라고 하고, 설정 파일에 적은 비밀값은 대시보드나 설정 파일에서 바꾸라고 합니다. 전에는 환경 변수로만 받는 키에 읽기 전용이라고만 했습니다.
+- TUI 계정 로그인에서 응답이 끊기거나 늦게 도착해도 입력·취소를 중복 요청하지 않습니다. 로그인 ID와 제출 번호를 확인하고 전달 결과 또는 종료 상태를 기다립니다.
+- TUI는 업로드할 수 있는 크기를 확인한 뒤에만 로컬 파일을 읽습니다. 업로드 요청 ID와 바이트 수, 다이제스트, 파일 종류 및 저장 결과가 일치할 때만 파일을 첨부합니다.
+- A verdict's notes name the images the reviewer was really not given. When a
+  review went on after a restart or a failed attempt, the notes listed what the
+  evidence store could not read at that later moment, so an image the reviewer
+  had seen could be listed and one it had not seen could be left out.
+- 개인 모델 계정 검증에 사용한 계정·모델·추론 설정을 서버가 결과와 함께 돌려줍니다. 대시보드와 TUI는 다른 요청의 응답을 현재 계정의 검증으로 표시하지 않습니다. 서버와 클라이언트를 함께 업데이트해야 합니다.
+- 문서 편집기가 초안의 세대, 요청 ID, 기준 버전과 변경 블록을 확인한 뒤에만 미저장 표시를 지웁니다. 충돌할 때 보내지 않은 블록이 재시도에 섞이지 않도록 했습니다.
+- `masc voice-verify`가 키를 쓰는 음성 업체에도 요청을 보내고 업체마다 받은 답을 보여 줍니다. 전에는 요청을 보내기 전에 `this process has not published whether a CLI may start on an account`로 모두 거절했습니다. 작업 공간 없이 현재 폴더의 `.masc/voice_config.json`으로 점검할 때 내부 오류로 멈추던 것도 고쳤습니다.
+- 패치의 walk 가 아직 받는 중인 페이지를 읽으면 모델에게도 `documentLoading: true`를 알려 줍니다. 전에는 앞부분만 읽고도 다 읽은 것처럼 전했습니다. 브라우저 안내서에는 이 표시를 받았을 때 할 일을 적었습니다.
+- Keeper turns check the current webhook connection for every delivery, including when two notifications share a public PR lookup. A changed connection or signing key prevents earlier receipts from supplying inline content.
+- Anonymous GitHub PR lookups respect GitHub's rate limit across Keeper turns in the same server process. During a wait, the Keeper still receives the signed PR details with the current state marked `rate_limited`.
+- 위키 폴더에 직접 넣은 파일의 이름이 규칙(영문 소문자, 숫자, 안쪽 `-`)에 맞지 않으면 Keeper의 턴에 이름 대신 개수만 보입니다.
+  지금까지는 줄바꿈이나 쉼표가 든 이름도 그대로 실려 목록이 깨질 수 있었습니다.
+- 설치 마법사가 연결 요청과 실제 저장된 계정을 대조합니다. 점검 응답이 다른 파일·요청·계정에 속하거나 중복·누락된 경우 설정 완료로 안내하지 않습니다.
+- Setup, updates and the status of the Firecracker worker on a Mac no longer
+  end on fixed limits of 4 to 900 seconds. A slow machine may take as long as
+  it needs, and work ends when the worker stops answering for
+  `[sandbox] answer_timeout_sec`. A download ends when nothing arrives for that
+  long.
+- The Sandboxes page shows every running VM while one of them is starting. It
+  showed none of them.
+- An update whose new service keeps failing to start goes back to the old one as
+  soon as the worker gives that service up. It waited 30 seconds first. A
+  service that takes long to fail is given up after
+  `[sandbox] answer_timeout_sec`.
+- Keeper가 잘린 World 기억 ID를 열면 기억이 없다고 답하던 문제를 고쳤습니다.
+  이제 검색 결과에서 전체 ID를 복사하는 방법을 안내합니다.
+
 ## [0.96.0] - 2026-12-31
 
 ### Upgrade notes

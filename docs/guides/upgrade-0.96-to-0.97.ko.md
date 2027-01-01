@@ -2,7 +2,7 @@
 
 위에서부터 차례로, 해당하는 항목만 합니다. v0.95.1이나 그 전 버전에서 바로 올린다면 [v0.96.0 안내서](upgrade-0.95-to-0.96.ko.md)의 준비도 먼저 합니다.
 
-v0.97.0은 아직 발행 전이라 내용이 바뀔 수 있습니다. 변경 기록과 코드를 보고 정리했고, 전체 업그레이드와 되돌리기를 실제로 실행해 보지는 않았습니다.
+변경 기록과 코드를 보고 정리했습니다. 전체 업그레이드와 되돌리기는 실제로 실행해 보지 않았습니다.
 
 ## 먼저 볼 것
 
@@ -63,7 +63,7 @@ v0.97.0은 아직 발행 전이라 내용이 바뀔 수 있습니다. 변경 기
 
 3. Codex와 ACP 대화는 처음 한 번 새로 열립니다. 따로 할 일은 없습니다.
 4. v0.96.0에서 내보내 둔 설정 파일에 저장소가 들어 있으면 새 서버에서 다시 내보냅니다. 옛 파일을 가져오면 저장소가 거절됩니다. 서버가 쓰는 `repositories.toml`은 그대로 두면 됩니다.
-5. MSX를 쓰면 작업자도 바꿉니다. 컨테이너는 `masc-lane-msx-machine:0.2.13` 이미지가 필요합니다. 호스트에서 돌리면 서버와 같은 커밋에서 `scripts/install-local-build.sh --machine-workers`를 실행합니다. `scripts/install.sh`만으로는 바뀌지 않습니다.
+5. MSX를 쓰면 작업자도 바꿉니다. 컨테이너는 `masc-lane-msx-machine:0.2.14` 이미지가 필요합니다. 호스트에서 돌리면 서버와 같은 커밋에서 `scripts/install-local-build.sh --machine-workers`를 실행합니다. `scripts/install.sh`만으로는 바뀌지 않습니다.
 6. TRPG를 쓰면 옛 프리셋으로 만든 패치를 지우고 **TRPG 캠페인** 프리셋을 다시 적용합니다. walk마다 운영 Keeper를 고르고, 설치 선언의 `max_exact_in_flight`를 `5`로 바꿉니다.
 7. Keeper에게 준 지시에서 `keeper_code_query`의 `question = "symbols"`를 빼고 `path`만 주게 바꿉니다. v0.96.0에서는 `question`이 꼭 있어야 해서 올린 뒤에 바꿉니다.
 8. Patchbay의 `[[outside_text]]` 규칙에 `web`이나 `addon_outside`를 켜 두었다면 승인 요청이 늘어날 수 있습니다. 이제 브라우저로 읽은 페이지도 바깥 글로 셉니다.
@@ -83,17 +83,19 @@ Apple Container 문서 변환, 엑셀 편집, 맥 앱, VM 인터넷처럼 새로
 
 새 버전에서 Claude Code·Codex·ACP를 쓰는 Keeper가 일했다면 v0.96.0은 그냥은 켜지지 않을 수 있습니다. **새 버전이 켜져 있을 때** 아래를 먼저 합니다.
 
-| 쓴 것 | 되돌리기 전에 할 일 |
+| 설정이나 기능 | 되돌리기 전에 할 일 |
 | --- | --- |
 | 엑셀 편집 | `runtime.toml`에서 `dashboard.office_editor_url`, `dashboard.office_editor_masc_url`, `dashboard.office_editor_secret_file`을 지웁니다. |
 | 문서 변환 | `[sandbox]`에 `document_renderer_runtime`이 있으면 그 줄을 지웁니다. v0.97.0에서 새로 만든 작업 공간에는 처음부터 들어 있습니다. |
-| Firecracker 작업자 메모리 | `sandbox.firecracker_worker_memory`를 지웁니다. |
+| 샌드박스 설정 | `runtime.toml`의 `[sandbox]`에서 `firecracker_worker_memory`, `answer_timeout_sec`, `microvm_connect_timeout_sec`가 있으면 지웁니다. v0.97.0에서 새로 만든 작업 공간에는 세 키가 처음부터 들어 있습니다. |
+| 모델 순서 | `runtime.toml`의 모든 `[runtime.orders.<순서>]`에서 `spare`를 지웁니다. 이 순서가 예비 순서로 넘어가는 것까지 막으려면 `[runtime]`의 `spare`도 지웁니다. |
+| Keeper 도구 설정 | 각 Keeper 설정의 `[keeper.tools]`에서 `allow`와 `attached_loading`이 있으면 지웁니다. 남아 있으면 v0.96.0이 해당 Keeper 설정을 거절합니다. |
 | VM 인터넷 스위치 | 스위치를 끕니다. 줄만 지우면 VM의 인터넷이 열린 채 남습니다. 닫는 명령은 [Firecracker 안내서](FIRECRACKER.md#vm-인터넷-켜고-끄기)에 있습니다. |
 | 스킬 목록 `deferred` | `runtime.toml`의 `[skills]`에 `available-list = "deferred"`가 있으면 그 줄을 지웁니다. 남아 있으면 v0.96.0은 켜지지만 **Keeper에게 스킬이 하나도 보이지 않습니다.** |
 | 웹훅의 `turn_context` | 웹훅 연결 설정에서 `turn_context`를 지웁니다. 남아 있으면 v0.96.0은 켜지지만 그 Add-on의 웹훅과 도구가 모두 동작하지 않습니다. |
 | 공유 기억 질문 | `[runtime.exact_output_lanes.workspace_memory_reader]` 표를 지웁니다. |
 | 맥 앱 | Keeper 설정의 `[keeper.tools]`에서 `mac_apps`를 지웁니다. `.masc/config/lane-addons/mac-apps.toml`도 지웁니다. |
-| walk의 브라우저 | 패치에서 `browser_look`, `sites`, `runtime`을, `runtime.toml`에서 `patch_walks.browser_max_concurrent`를 뺍니다. |
+| walk의 브라우저 | 해당 패치에서 `browser_look`, `sites`, `runtime`을 뺍니다. `runtime.toml`에서 `patch_walks.browser_max_concurrent`도 지웁니다. v0.97.0에서 새로 만든 작업 공간에는 이 키가 처음부터 들어 있습니다. |
 | walk의 답 | 대기열에 있는 답을 Keeper가 모두 받게 합니다. 그 뒤 **그 Keeper가 walk의 답이 아닌 일을 하나 더 끝내게 합니다.** 짧은 대화 한 번이면 됩니다. 마지막으로 끝낸 일이 walk의 답이면 그 내용이 기록에 남아 v0.96.0이 켜지지 않습니다. |
 | 측정값이나 Add-on 질문을 잇는 케이블 | 패치에서 `out.measured` 케이블을 뺍니다. TRPG가 아닌 Add-on의 `out.exact:` 케이블도 뺍니다. |
 | 저장소 | `repositories.toml`에서 `default_branch`가 없는 줄에 기본 브랜치를 적습니다. |

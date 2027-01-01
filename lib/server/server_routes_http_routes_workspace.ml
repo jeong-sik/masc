@@ -1672,8 +1672,74 @@ let latest_first ~last_worked { folders; folders_complete } =
   ; dated_complete = folders_complete
   }
 
-(* How many clones Git lists the worktrees of at a time. *)
+(* How many repositories Git lists the worktrees of at a time. *)
 let work_folder_reads = 4
+
+module Repository_map = Map.Make (Int)
+
+(* Whether a failure is of the checkout that was asked, so that another one of
+   its repository can answer: it went after the scan, or its own settings are
+   broken. The other failures would meet the next one too. *)
+let another_checkout_can_answer = function
+  | Sandbox_directory_unavailable | Sandbox_repository_unavailable | Sandbox_git_failed _ -> true
+  | Sandbox_invalid_path | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing
+  | Sandbox_history_missing | Sandbox_not_running _ | Sandbox_unreadable _ -> false
+
+(* The work folders of the checkouts a scan found, each with the repository it
+   belongs to. Git lists the same ones from every checkout of a repository, so
+   it is asked in one of them, and in one more where that one cannot answer.
+
+   Git goes on listing a removed worktree until it is pruned, and takes
+   whatever checkout stands there next for it. The scan says whose that one
+   is, and only its own repository speaks for it. *)
+let folders_of_checkouts ~ask checkouts =
+  let repository_at =
+    List.fold_left
+      (fun at (folder_path, repository) -> Set_util.StringMap.add folder_path repository at)
+      Set_util.StringMap.empty checkouts
+  in
+  let repositories =
+    List.fold_left
+      (fun repositories (folder_path, repository) ->
+        Repository_map.update repository
+          (function
+            | None -> Some (folder_path, [])
+            | Some (asked, others) -> Some (asked, folder_path :: others))
+          repositories)
+      Repository_map.empty checkouts
+    |> Repository_map.bindings
+  in
+  let read (repository, (asked, others)) =
+    let others = List.rev others in
+    let ask args =
+      match ask ~folder_path:asked args, others with
+      | Error failure, other :: _ when another_checkout_can_answer failure ->
+        ask ~folder_path:other args
+      | ((Ok _ | Error _) as answer), ([] | _ :: _) -> answer
+    in
+    let answer = worktree_folders ~folder_path:asked ~ask in
+    let folders =
+      List.filter
+        (fun { folder_path; folder_head = _ } ->
+          match Set_util.StringMap.find_opt folder_path repository_at with
+          | Some owner -> Int.equal owner repository
+          | None -> true)
+        answer.folders
+    in
+    let listed folder_path =
+      List.exists (fun folder -> String.equal folder.folder_path folder_path) folders
+    in
+    let unlisted =
+      others
+      |> List.filter (fun folder_path -> not (listed folder_path))
+      |> List.map (fun folder_path -> { folder_path; folder_head = Folder_unread })
+    in
+    { answer with folders = folders @ unlisted }
+  in
+  let answers = Eio.Fiber.List.map ~max_fibers:work_folder_reads read repositories in
+  { folders = distinct_folders (List.concat_map (fun answer -> answer.folders) answers)
+  ; folders_complete = List.for_all (fun answer -> answer.folders_complete) answers
+  }
 
 let sandbox_work_folders ~state ~name ~base =
   let open Result.Syntax in
@@ -1689,23 +1755,17 @@ let sandbox_work_folders ~state ~name ~base =
             Root_not_directory _ | Root_unreadable _ | Root_probe_unreachable _) ->
           Sandbox_unreadable detail))
   in
-  let clones, scanned_all =
-    match layout.discovery with
-    | Keeper_playground_checkouts.Complete found -> found, true
-    | Keeper_playground_checkouts.Partial { found; limit = _ } -> found, false
-  in
   let listed =
-    clones
-    |> List.map (fun (clone : Keeper_playground_checkouts.checkout) ->
-      if String.equal clone.relative_path "." then "" else clone.relative_path)
-    |> List.filter (fun path -> sandbox_place_shown (String.split_on_char '/' path))
-    |> Eio.Fiber.List.map ~max_fibers:work_folder_reads (fun folder_path ->
-      worktree_folders ~folder_path ~ask:(sandbox_folder_git ~state ~name ~base ~path:folder_path))
+    layout.found
+    |> List.map
+         (fun ({ place; repository } : Keeper_sandbox_remote_checkouts.found_checkout) ->
+           (if String.equal place.relative_path "." then "" else place.relative_path), repository)
+    |> List.filter (fun (path, _) -> sandbox_place_shown (String.split_on_char '/' path))
+    |> folders_of_checkouts ~ask:(fun ~folder_path ->
+      sandbox_folder_git ~state ~name ~base ~path:folder_path)
   in
   let found =
-    { folders = distinct_folders (List.concat_map (fun clone -> clone.folders) listed)
-    ; folders_complete = scanned_all && List.for_all (fun clone -> clone.folders_complete) listed
-    }
+    { listed with folders_complete = Option.is_none layout.limit && listed.folders_complete }
   in
   Ok
     (latest_first found ~last_worked:(fun checkouts ->
@@ -1949,8 +2009,8 @@ module For_testing_sandbox_git = struct
 
   let asked answer = Result.map_error sandbox_failure_of_error answer
 
-  let work_folders ~ask ~last_worked ~folder_path =
-    worktree_folders ~folder_path ~ask:(fun args -> asked (ask args))
+  let work_folders ~ask ~last_worked ~checkouts =
+    folders_of_checkouts checkouts ~ask:(fun ~folder_path args -> asked (ask ~folder_path args))
     |> latest_first ~last_worked:(fun checkouts -> asked (last_worked checkouts))
     |> work_folders_json
 

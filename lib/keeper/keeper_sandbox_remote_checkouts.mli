@@ -63,10 +63,23 @@ type inspected_checkout =
   ; behind : int option
   }
 
+type found_checkout =
+  { place : Keeper_playground_checkouts.checkout
+  ; repository : int
+      (** The same for the checkouts of one repository: a clone and its
+          worktrees. It tells them apart within one layout and means nothing
+          else. Read from the files that link a worktree to its repository. *)
+  }
+
 type layout =
   { entries : string list
-  ; discovery : Keeper_playground_checkouts.discovery
+  ; found : found_checkout list  (** Sorted by [relative_path]. *)
+  ; limit : Keeper_playground_checkouts.limit option
+      (** Why there can be more checkouts than [found]. *)
   }
+
+val layout_discovery : layout -> Keeper_playground_checkouts.discovery
+(** The checkouts of a layout as a walk of this host reports them. *)
 
 val discover_layout :
   ?read_authority:Keeper_sandbox_remote_lane.read_authority ->
@@ -102,6 +115,9 @@ module For_testing : sig
 
   val budgets : timeout_sec:float -> budgets
   (** The budgets a probe run with [timeout_sec] uses. *)
+
+  val layout_argv : timeout_sec:float -> string list
+  (** What {!discover_layout} runs in the Keeper's tree. *)
 end
 
 val discover_and_inspect :

@@ -419,17 +419,20 @@ module For_testing_sandbox_git : sig
   type 'answer answered =
     ('answer, Keeper_sandbox_tree_search.refusal Keeper_sandbox_tree_read.error) result
 
-  (** The [GET /api/v1/git/checkouts] body for a Keeper with one clone, at
-      [folder_path]: [{folders; complete}], a folder being
+  (** The [GET /api/v1/git/checkouts] body for a Keeper where a scan found
+      [checkouts], each with its path and the number of its repository:
+      [{folders; complete}], a folder being
       [{path; state; branch; worked_at_ms}] where [state] is ["branch"],
       ["detached"] or ["unread"], and [worked_at_ms] is [null] where the time
       is not known. The latest worked in is first and the ones without a time
-      are last. [ask] runs Git in the clone, and [last_worked] answers as
-      {!Keeper_sandbox_tree_search.last_worked}. *)
+      are last. [ask] runs Git in the checkout at [folder_path], the first one
+      of its repository, and in the next one where that one is gone or Git
+      fails in it. [last_worked] answers as
+      {!Keeper_sandbox_tree_search.last_worked}. Runs in an Eio fiber. *)
   val work_folders :
-    ask:(string list -> Keeper_sandbox_tree_search.git_answer answered) ->
+    ask:(folder_path:string -> string list -> Keeper_sandbox_tree_search.git_answer answered) ->
     last_worked:(string list -> int Set_util.StringMap.t answered) ->
-    folder_path:string ->
+    checkouts:(string * int) list ->
     Yojson.Safe.t
 
   (** The [GET /api/v1/git/changes] body for the checkout [ask] runs Git in:

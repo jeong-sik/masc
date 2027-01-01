@@ -393,12 +393,62 @@ let test_layout_probe_observes_paths_without_git () =
       let raw = In_channel.with_open_bin output In_channel.input_all in
       match R.parse_layout_json ~root:tree raw with
       | Error detail -> fail detail
-      | Ok { discovery = C.Partial _; _ } -> fail "unexpected partial layout"
-      | Ok { entries; discovery = C.Complete checkouts } ->
+      | Ok { limit = Some limit; entries = _; found = _ } -> fail (C.limit_to_string limit)
+      | Ok { limit = None; entries; found } ->
         check (list string) "root entries include the endpoint's repository" ["elsewhere"; "linked"; "repo"] entries;
         check (list string) "arbitrary nesting and pointer files; no symlink traversal"
           ["elsewhere/deep/worktree"; "repo"]
-          (List.map (fun (checkout : C.checkout) -> checkout.relative_path) checkouts))
+          (List.map (fun (checkout : R.found_checkout) -> checkout.place.relative_path) found))
+;;
+
+(* The files are as Git leaves them, with an absolute link and a relative one. *)
+let test_a_layout_tells_which_checkouts_share_a_repository () =
+  let root = Filename.temp_dir "masc-layout-repositories-" "" in
+  let output = Filename.concat root "layout.json" in
+  let tree = Filename.concat root "tree" in
+  let rec mkdir path =
+    if not (Sys.file_exists path) then (mkdir (Filename.dirname path); Unix.mkdir path 0o700) in
+  let write path text =
+    let path = Filename.concat tree path in
+    mkdir (Filename.dirname path);
+    Out_channel.with_open_text path (fun ch -> output_string ch text) in
+  Fun.protect
+    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote root)))
+    (fun () ->
+      write "repo/.git/HEAD" "ref: refs/heads/main\n";
+      write "repo/.git/worktrees/absolute/commondir" "../..\n";
+      write "absolute/.git" (Printf.sprintf "gitdir: %s/repo/.git/worktrees/absolute\n" tree);
+      write "repo/.git/worktrees/relative/commondir" "../..\n";
+      write "relative/.git" "gitdir: ../repo/.git/worktrees/relative\n";
+      write "another/.git/HEAD" "ref: refs/heads/main\n";
+      write "clone-gone/.git" "gitdir: /not/there/.git/worktrees/clone-gone\n";
+      write "not-a-link/.git" "nothing\n";
+      let command =
+        match R.For_testing.layout_argv ~timeout_sec:R.probe_budget_sec with
+        | [] -> fail "the layout runs nothing"
+        | program :: arguments ->
+          Printf.sprintf "cd %s && %s" (Filename.quote tree)
+            (Filename.quote_command program ~stdout:output arguments) in
+      check int "the layout completes" 0 (Sys.command command);
+      match R.parse_layout_json ~root:tree (In_channel.with_open_bin output In_channel.input_all) with
+      | Error detail -> fail detail
+      | Ok { found; entries = _; limit = _ } ->
+        let sharing_with name =
+          let repository_of (checkout : R.found_checkout) = checkout.repository in
+          match
+            List.find_opt
+              (fun (checkout : R.found_checkout) -> String.equal checkout.place.relative_path name)
+              found
+          with
+          | None -> fail (name ^ " was not found")
+          | Some one ->
+            List.filter (fun other -> Int.equal (repository_of other) (repository_of one)) found
+            |> List.map (fun (checkout : R.found_checkout) -> checkout.place.relative_path) in
+        check (list string) "a clone and its worktrees" [ "absolute"; "relative"; "repo" ]
+          (sharing_with "repo");
+        List.iter
+          (fun name -> check (list string) "a repository of its own" [ name ] (sharing_with name))
+          [ "another"; "clone-gone"; "not-a-link" ])
 ;;
 
 (* #35039: guest admission and the absence check after a failure each read
@@ -635,7 +685,9 @@ let () =
   run
     "Keeper_sandbox_remote_checkouts"
     [ ( "layout", [ test_case "endpoint layout avoids git and preserves traversal boundaries" `Quick
-        test_layout_probe_observes_paths_without_git ] )
+        test_layout_probe_observes_paths_without_git
+      ; test_case "a layout tells which checkouts share a repository" `Quick
+          test_a_layout_tells_which_checkouts_share_a_repository ] )
     ; ( "docker"
       , [ test_case "a docker keeper's checkout starts nothing on this host" `Quick
             test_a_docker_keepers_checkout_starts_nothing_on_this_host

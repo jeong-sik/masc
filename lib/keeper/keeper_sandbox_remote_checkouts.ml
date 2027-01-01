@@ -56,10 +56,22 @@ type inspected_checkout =
   ; behind : int option
   }
 
+type found_checkout =
+  { place : Keeper_playground_checkouts.checkout
+  ; repository : int
+  }
+
 type layout =
   { entries : string list
-  ; discovery : Keeper_playground_checkouts.discovery
+  ; found : found_checkout list
+  ; limit : Keeper_playground_checkouts.limit option
   }
+
+let layout_discovery { entries = _; found; limit } : Keeper_playground_checkouts.discovery =
+  let found = List.map (fun { place; repository = _ } -> place) found in
+  match limit with
+  | None -> Keeper_playground_checkouts.Complete found
+  | Some limit -> Keeper_playground_checkouts.Partial { found; limit }
 
 let probe_script = Keeper_checkout_probe_source.program
 
@@ -258,13 +270,15 @@ let parse_layout_json ~root raw_json =
           (Ok []) entries |> Result.map List.rev
       | other -> wrong_shape "entries" "a list" other
     in
-    let* checkouts =
+    let* found =
       match field "checkouts" fields with
       | `List rows ->
         List.fold_left (fun result row ->
-          let* checkouts = result in
-          let* checkout = parse_checkout_path ~root row in
-          Ok (checkout :: checkouts)) (Ok []) rows |> Result.map List.rev
+          let* found = result in
+          let* place = parse_checkout_path ~root row in
+          let* fields = object_fields "checkout" row in
+          let* repository = int_field "repository" fields in
+          Ok ({ place; repository } :: found)) (Ok []) rows |> Result.map List.rev
       | other -> wrong_shape "checkouts" "a list" other
     in
     (* Missing [limit] must not be read as a complete scan. *)
@@ -274,11 +288,7 @@ let parse_layout_json ~root raw_json =
       | None -> Error "probe output is missing limit"
     in
     let* limit = parse_limit limit_json in
-    let discovery = match limit with
-      | None -> Keeper_playground_checkouts.Complete checkouts
-      | Some limit -> Keeper_playground_checkouts.Partial { found = checkouts; limit }
-    in
-    Ok { entries; discovery }
+    Ok { entries; found; limit }
 
 (* The probe runs in the Keeper's sandbox, where the Keeper's programs can read
    its arguments. It compares addresses without their account, so the account
@@ -342,6 +352,10 @@ module For_testing = struct
   let probe_script = probe_script
   let probe_mode_argv_index = probe_mode_argv_index
   let budgets = budgets
+
+  let layout_argv ~timeout_sec =
+    probe_argv ~catalog_arg:(catalog_to_json_arg (Ok Repo_store.empty)) ~mode:Layout
+      ~budgets:(budgets ~timeout_sec)
 end
 
 let run_probe ?read_authority ~timeout_sec ~(config : Workspace.config)

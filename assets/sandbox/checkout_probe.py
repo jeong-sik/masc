@@ -159,6 +159,27 @@ def git_link_at(path):
     if stat.S_ISREG(kind): return 'pointer_file'
     return None
 
+def repository_dir(path):
+    """Where the repository of a checkout is: the same for a clone and its
+    worktrees, which name it in [.git] and [commondir]. Read without git."""
+    own = os.path.join(path, '.git')
+    try:
+        found = own
+        if os.path.isfile(own):
+            with open(own, errors='surrogateescape') as f:
+                label, _, pointed = f.read(8192).rstrip('\r\n').partition(': ')
+            if label != 'gitdir':
+                raise ValueError('not a pointer to a Git directory')
+            found = os.path.join(path, pointed)
+        common = os.path.join(found, 'commondir')
+        if os.path.isfile(common):
+            with open(common, errors='surrogateescape') as f:
+                found = os.path.join(found, f.read(8192).rstrip('\r\n'))
+        return os.path.realpath(found)
+    except (OSError, ValueError):
+        # Unreadable, or no path: then it shares a repository with no other.
+        return os.path.realpath(own)
+
 def record_checkout(path, rel, git_link):
     checkouts.append({
         'relative_path': rel or '.',
@@ -229,6 +250,12 @@ if mode == 'inspect' and checkouts:
         inspections = pool.map(inspect_git, [paths[c['relative_path']] for c in checkouts])
         for row, info in zip(checkouts, inspections):
             row.update(info)
+
+if mode == 'layout':
+    repositories = {}
+    for row in checkouts:
+        found = repository_dir(paths[row['relative_path']])
+        row['repository'] = repositories.setdefault(found, len(repositories))
 
 result = {
     'checkouts': checkouts,

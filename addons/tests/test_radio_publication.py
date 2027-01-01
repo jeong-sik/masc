@@ -331,6 +331,93 @@ class PublishTests(unittest.TestCase):
         self.assertIn("Published", self.upgrade())
         self.assertEqual(self.cables(), after)
 
+    def test_guest_connections_keep_edits_and_only_grant_the_selected_panelists(self):
+        station = self.multi_channel_station()
+        args = ["--data-dir", str(station.parent), "--steer"]
+        original = self.install(*args)
+        # A return that the operator removed must stay disconnected.
+        edited = """[patch]
+name = "Evening"
+enabled = true
+operator_authority = true
+# Let this editor finish a turn.
+[[cables]]
+id = "edited"
+from = "addon:radio/radio.out.script_review"
+to = "keeper:desk.in.inbox"
+wake = "steer"
+when = "any"
+exclude_actor = false
+"""
+        self.patch.write_text(edited)
+        prior = self.declaration.read_bytes()
+        station.write_text(MULTI_CHANNEL_TOML.replace(
+            '["host-b", "guest-c"]', '["host-b", "guest-c", "guest-d", "guest-e"]'))
+        self.release("Two more guests")
+        self.assertTrue(json.loads(self.upgrade("--dry-run"))["changed"])
+        self.install(*args, "--connect-guest", "guest-d", "--dry-run", refused=True)
+        select = ["--connect-guest", "guest-d", "--connect-guest", "guest-e"]
+        self.install(*args, *select, "--connect-guest", "host-a", "--dry-run", refused=True)
+        self.install(*args[:-1], *select, "--dry-run", refused=True)
+        plan = self.install(*args, *select, "--dry-run")
+        self.assertEqual(self.declaration.read_bytes(), prior)
+        self.assertEqual(self.patch.read_text(), edited)
+        cables = plan["added_cables"]
+        people = ("guest-d", "guest-e")
+        self.assertCountEqual(cables, [
+            {"id": f"{role}-{who}", "from": f"addon:radio/radio.out.{role}-{who}",
+             "to": f"keeper:{who}.in.inbox", "wake": wake}
+            for who in people for role, wake in (("panel", "now"), ("return", "steer"))
+        ])
+        self.assertEqual(set(plan["webhooks"]) - set(original["webhooks"]), {c["id"] for c in cables})
+        self.patch.write_text(edited + "# another edit\n")
+        self.install(*args, *select, "--publish", plan["publish_id"], refused=True)
+        self.assertEqual(self.declaration.read_bytes(), prior)
+        self.assertEqual(self.patch.read_text(), edited + "# another edit\n")
+        self.patch.write_text(edited)
+        published = self.install(*args, *select, "--publish", plan["publish_id"])
+        self.assertEqual(published["added_cables"], cables)
+        self.assertTrue(self.patch.read_text().startswith(edited))
+        actual = tomllib.loads(self.patch.read_text())["cables"]
+        self.assertEqual(actual, tomllib.loads(edited)["cables"] + [
+            {**c, "when": "any", "exclude_actor": False} for c in cables
+        ])
+        hooks = tomllib.loads(self.declaration.read_text())["webhooks"]
+        for who in people:
+            self.assertCountEqual([h["id"] for h in hooks if h.get("fork") == {"kind": "radio_panel", "guest": who}],
+                                  [f"panel-{who}", f"return-{who}"])
+        before = self.declaration.read_bytes(), self.patch.read_bytes()
+        self.assertFalse(self.install(*args, *select, "--dry-run")["changed"])
+        self.assertFalse(json.loads(self.upgrade("--dry-run"))["changed"])
+        self.release("A newer package")
+        preview = json.loads(self.upgrade("--dry-run"))
+        self.assertTrue(preview["changed"])
+        self.assertEqual(preview["added_cables"], [])
+        self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
+        self.assertIn("Published", self.upgrade())
+        self.assertEqual(self.patch.read_bytes(), before[1])
+
+    def test_guest_connection_refuses_wrong_receivers_and_duplicate_outputs(self):
+        station = self.multi_channel_station()
+        args = ["--data-dir", str(station.parent), "--steer"]
+        self.install(*args)
+        original = self.patch.read_text()
+        declaration = self.declaration.read_bytes()
+        duplicate = """
+[[cables]]
+id = "alternate"
+from = "addon:radio/radio.out.panel-guest-c"
+to = "keeper:guest-c.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false
+"""
+        for edited in (original + duplicate, original.replace("keeper:guest-c.in.inbox", "keeper:other.in.inbox")):
+            self.patch.write_text(edited)
+            self.install(*args, "--connect-guest", "guest-c", "--dry-run", refused=True)
+            self.assertEqual(self.declaration.read_bytes(), declaration)
+            self.assertEqual(self.patch.read_text(), edited)
+
     def test_a_presenter_who_joins_the_panel_is_asked_on_the_return_line_too(self):
         station = self.multi_channel_station()
         self.install("--data-dir", str(station.parent), "--steer")
@@ -891,6 +978,21 @@ class PublishTests(unittest.TestCase):
 
 
 class StationInstallationTests(unittest.TestCase):
+    def test_wake_modes_do_not_assign_roles_or_grant_access(self):
+        rules = (RADIO_DIR / "patchbay.toml").read_text()
+        altered = rules.replace('mic = "now"', 'mic = "steer"').replace('panel = "now"', 'panel = "carry"')
+        plan = station_plan(SAMPLE_STATION_TOML, policy=altered)
+        cables = {c["id"]: c for c in plan["added_cables"]}
+        hooks = {h["id"]: h for h in tomllib.loads(plan["webhooks"])["webhooks"]}
+        self.assertEqual(cables["mic-host-b"]["wake"], "steer")
+        self.assertNotIn("fork", hooks["mic-host-b"])
+        self.assertEqual(cables["panel-host-b"]["wake"], "carry")
+        self.assertEqual(hooks["panel-host-b"]["fork"], {"kind": "radio_panel", "guest": "host-b"})
+        for bad in (rules.replace('mic = "now"', 'mic = "later"'), rules.replace('"cue"', '"cue", "cue"'),
+                    rules.replace('script_review = "now"', 'extra = "now"'), rules + 'extra = "now"\n'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                station_plan(SAMPLE_STATION_TOML, policy=bad)
+
     def test_manifest_edits_only_the_two_existing_root_keys(self):
         source = '''note = """
 [not-a-table]

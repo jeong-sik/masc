@@ -3658,6 +3658,33 @@ one you added goes. The patch keeps its cables. `--steer` connects a new return
 line; connect any other new output in Patchbay. When every presenter and guest
 is new, publish by hand too, because nothing tells whether you used `--steer`.
 
+Append `--dry-run` to the upgrade command for a preview. It reports changes
+without publishing and refuses to overwrite edited webhooks.
+
+For new panelists, keep the station's existing installation options, including
+`--steer` if the station uses returns. Add `--connect-guest HANDLE` for each
+new guest to the manual preview and repeat those arguments with `--publish`.
+Inspect `added_cables` in the preview for each output, destination, cable id
+and wake mode. This connects only the named invitations and their planned
+returns. A different or duplicate receiver, a missing panelist, a changed
+existing grant or an unrelated new grant cancels the edit. The operator's
+other cables and any disconnected returns stay as they were. Without a
+guest list, a manual `--steer` install still adds missing returns.
+
+The package's [patchbay.toml](patchbay.toml) orders the shared webhooks and
+sets wake modes for new cables. Each shared webhook must refer to an output
+of [lane.toml](lane.toml). A guest's authority follows their declared role.
+The companion reads the timetable, including participants listed only in
+a programme. Preview a new station's wiring without opening a live workspace,
+generating keys or sending invitations.
+
+```sh
+jq -n --rawfile station /path/to/radio-data/station.toml \
+  --rawfile policy addons/radio/patchbay.toml \
+  '{action:"wiring",installation:"radio",station:$station,policy:$policy,steer:true}' |
+  masc-addon-worker radio-patchbay --plan | jq '.added_cables'
+```
+
 A running MASC starts the published station at once, which
 pauses the programme for about half a minute, so install between presenter turns.
 An upgrade removes no older package. The next publish by hand does.
@@ -3680,7 +3707,8 @@ exchange on macOS or Linux. If this step fails, the new declaration is
 already active. Keep other installers stopped and rerun the publisher. Keep the declaration and patch as regular files.
 
 The publisher copies `masc-addon-worker` from the MASC installation into the
-immutable station package. It checks the radio protocol and includes the
+immutable station package. It asks that copy for the publication plan,
+checks the radio protocol and includes the
 executable bytes in the package digest. Pass `--patchbay-worker PATH` to
 select a particular build. Both private host calls and signed signals use
 that copy. The station still owns its clock, outbox reservations and retries.

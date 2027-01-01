@@ -1043,11 +1043,14 @@ def _plan(program: Path, request: dict) -> dict:
         plan = json.loads(result.stdout)
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
         raise ValueError("Cannot read this build's radio publication plan") from exc
-    fields = {"manifest", "webhooks", "bindings", "channels"}
+    fields = {"manifest", "webhooks", "bindings", "channels", "added_cables"}
     if request["action"] == "publish":
         fields.add("patch")
     if (not isinstance(plan, dict) or set(plan) != fields
-            or not all(isinstance(plan[k], str) for k in fields - {"bindings", "channels"})
+            or not all(isinstance(plan[k], str) for k in fields - {"bindings", "channels", "added_cables"})
+            or not isinstance(plan["added_cables"], list)
+            or not all(isinstance(c, dict) and set(c) == {"id", "from", "to", "wake"}
+                       and all(isinstance(v, str) and v for v in c.values()) for c in plan["added_cables"])
             or not all(isinstance(plan[k], list) and all(isinstance(v, str) and v for v in plan[k])
                        for k in ("bindings", "channels"))):
         raise ValueError("Invalid radio publication plan")
@@ -1240,7 +1243,9 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
     station_toml_path = (data_dir / "station.toml") if data_dir is not None else None
     station = _station_source(station_toml_path)
     patch_path = config_dir / "patches" / f"{installation}.toml"
+    decl_path = config_dir / "lane-addons" / f"{installation}.toml"
     installed = _installed_text(patch_path)
+    declaration = _installed_text(decl_path)
     replacing = not upgrade and (installed is None or args.replace_patch)
     manifest_source = (RADIO_PKG_DIR / "lane.toml").read_bytes()
     command = _worker_command(
@@ -1322,6 +1327,10 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
             request["declaration"] = upgrade_from
         else:
             request.update(steer=args.steer, review_to=args.review_to, connect_guests=args.connect_guest)
+            if args.connect_guest:
+                if replacing or declaration is None:
+                    raise ValueError("--connect-guest needs the existing declaration and patch")
+                request["declaration"] = declaration
             if not replacing:
                 request["patch"] = installed
         plan = _plan(companion, request)
@@ -1354,7 +1363,6 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
             + webhook_blocks
             + "\n[binding]\nsources = []\n"
         )
-        decl_path = config_dir / "lane-addons" / f"{installation}.toml"
 
         def check_published_package():
             if target.is_symlink():
@@ -1391,7 +1399,8 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
                 upgrade=upgrade, expected_head=source_head, source_record_text=source_record_text,
             )
             # The plan was built from these exact bytes before taking the lock.
-            if _installed_text(patch_path) != installed or _station_source(station_toml_path) != station:
+            if (_installed_text(decl_path) != declaration or _installed_text(patch_path) != installed
+                    or _station_source(station_toml_path) != station):
                 raise ValueError("Station configuration changed while planning. Preview again.")
             routes = (_review_routes(companion, config_dir, installation, replacing=replacing)
                       if review == PresenterReview.PATCH else [])
@@ -1439,6 +1448,7 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
         "declaration_path": str(decl_path),
         "patch_path": str(patch_path),
         "patch_preserved": preserve_patch,
+        "added_cables": plan["added_cables"],
         "presenter_review": review.value,
         "presenter_routes": routes,
         "channels": plan["channels"],

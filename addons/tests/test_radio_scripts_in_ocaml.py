@@ -112,7 +112,7 @@ class Desk(ScriptDesk):
         return copy.get("music_offer") if self.offered is KEEP or not copy.get("recording") else self.offered
 
     @staticmethod
-    def _fits_intro(*_: object, **__: object) -> bool:
+    def _fits_voice(*_: object, **__: object) -> bool:
         return True
 
     @staticmethod

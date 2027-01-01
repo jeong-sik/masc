@@ -478,7 +478,7 @@ class Requests(ScriptDeskCase):
         self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
 
     async def test_intro_needs_room_for_the_song_handoff_but_a_closing_remark_does_not(self):
-        self.now = _kst_ts(23, 59) + 58
+        self.now = _kst_ts(23, 59) + 54  # The six-second recording ends exactly at midnight.
         ref = await self.draft(ask_guest="guest-c")
         await self.review(EDITOR, **ref, decision="approve", rejected=True)
         self.assertFalse(self.store.current_segment())
@@ -487,7 +487,58 @@ class Requests(ScriptDeskCase):
         await self.call("host-a", "radio_script_cancel", **ref)
         close = await self.draft(track_id=None, text="오늘은 여기까지예요. 편안한 밤 보내세요.")
         await self.review(EDITOR, **close, decision="approve")
-        self.assertEqual(self.store.current_segment()["kind"], "voice")
+        line = self.store.current_segment()
+        self.assertEqual(line["kind"], SegmentKind.VOICE)
+        self.assertEqual(line["ends_at"], line["started_at"] + line["duration"])
+        self.now = line["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(line["id"])["status"], "finished")
+
+    async def test_a_shortened_goodbye_cannot_start_or_claim_a_listener_reply(self):
+        self.now = _kst_ts(23, 59) + 58
+        message = self.store.add_listener_request(listener_name="L", query_text="인사", now=self.now)
+        ref = await self.draft(track_id=None, request_id=message["id"], text="새해에도 이 시간에 만나요.")
+        refused = await self.review(EDITOR, **ref, decision="approve", rejected=True)
+        self.assertEqual(refused["code"], "no_airtime")
+        self.assertIsNone(self.store.current_segment())
+        self.assertFalse(self.store.queued_segments())
+        self.assertEqual(self.store.get_listener_request(message["id"])["status"], "pending")
+
+    async def test_a_late_song_exit_withdraws_a_reviewed_goodbye_after_restart(self):
+        end = _kst_ts(23, 59) + 60
+        self.now = end - self.track["seconds"] - 6
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        song = self.store.current_segment()
+        ref = await self.draft(track_id=None, text="세탁소 불이 꺼지면 우리 동네의 한 해도 저물어요.")
+        queued = await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(queued["voice_status"], "queued")
+        self.assertEqual(self.air.public_on_air("main")["up_next"][0]["id"], queued["voice_segment_id"])
+        await self.air.shutdown()
+        self.open_worker()
+        self.now = song["ends_at"] + 0.125
+        await self.air.tick()
+        result = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((result["state"], result["cancellation_reason"]), ("cancelled", "no_airtime"))
+        self.assertIsNone(self.store.get_segment(queued["voice_segment_id"])["started_at"])
+        self.assertEqual(self.store.get_segment(song["id"])["status"], "finished")
+        self.assertFalse(self.air.public_on_air("main")["up_next"])
+
+    async def test_listener_reply_that_cannot_follow_the_current_song_stays_private(self):
+        end = _kst_ts(23, 59) + 60
+        self.now = end - self.track["seconds"] - 5
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        song = self.store.current_segment()
+        message = self.store.add_listener_request(listener_name="L", query_text="해넘이", now=self.now)
+        ref = await self.draft(track_id=None, request_id=message["id"], text="그 시간에 저도 창밖을 봤어요.")
+        await self.review(EDITOR, **ref, decision="approve")
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], song["id"])
+        self.assertFalse(self.air.public_on_air("main")["up_next"])
+        self.now = song["ends_at"]
+        await self.air.tick()
+        result = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(result["voice_status"], "cancelled")
+        self.assertEqual(self.store.get_listener_request(message["id"])["status"], "pending")
 
     async def test_approved_catalog_text_is_not_expanded_again(self):
         track = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,

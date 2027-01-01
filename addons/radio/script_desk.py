@@ -1783,11 +1783,11 @@ class ScriptDesk:
         return None
 
     @staticmethod
-    def _fits_intro(row: dict, voice: dict, now: float, *, requested_seconds: float = 0.0) -> bool:
-        # Leave one air tick for the actual handoff. A continuous channel has no deadline.
+    def _fits_voice(row: dict, voice: dict, now: float, *, handoff: bool, requested_seconds: float = 0.0) -> bool:
+        # A last word can land on the cut. A guest or a song still needs a tick to start.
         deadline = json.loads(row["context_json"]).get("end")
         finish = now + voice["duration"]
-        return deadline is None or (finish + AIR_TICK_SECONDS < deadline
+        return deadline is None or ((not handoff or finish + AIR_TICK_SECONDS < deadline)
                                     and finish + requested_seconds <= deadline)
 
     @staticmethod
@@ -1881,10 +1881,10 @@ class ScriptDesk:
         guest = copy["ask_guest"]
         # A queued reservation can move earlier. At the actual start
         # of the introduction, the entire requested recording must fit.
-        if row["track_segment_id"] or guest:
-            song = copy["recording"] if starting and copy["request_id"] else None
-            if not self._fits_intro(row, row, start_at, requested_seconds=song["seconds"] if song else 0):
-                return "intro_too_late"
+        handoff = bool(row["track_segment_id"] or guest)
+        song = copy["recording"] if starting and copy["request_id"] else None
+        if not self._fits_voice(row, row, start_at, handoff=handoff, requested_seconds=song["seconds"] if song else 0):
+            return "intro_too_late" if handoff else "no_airtime"
         return self._cast_reason(row, copy, now)
 
     def _cast_reason(self, row, copy: dict, now: float) -> str | None:
@@ -1962,7 +1962,8 @@ class ScriptDesk:
         # Older approved requests can have no listener-to-segment link yet.
         if row["track_segment_id"]:
             copy = json.loads(row["copy_json"])
-            if copy["request_id"] and not self._fits_intro(row, row, start, requested_seconds=copy["recording"]["seconds"]):
+            if copy["request_id"] and not self._fits_voice(
+                    row, row, start, handoff=True, requested_seconds=copy["recording"]["seconds"]):
                 return row["track_segment_id"]
         return None
 
@@ -2348,8 +2349,10 @@ class ScriptDesk:
                 copy, self._next_start(row["channel"], now), voice["duration"]):
             raise NoAirtime("The introduction and offered recording cannot finish before handover",
                             too_long=not self._fits_offer(copy, now, voice["duration"]))
-        if (track or copy.get("ask_guest")) and not self._fits_intro(row, voice, now):
-            raise NoAirtime("There is no room for the introduction and handoff in this programme.", too_long=True)
+        handoff = bool(track or copy.get("ask_guest"))
+        if not self._fits_voice(row, voice, now, handoff=handoff):
+            raise NoAirtime("There is no room for the introduction and handoff in this programme." if handoff
+                            else "The recording cannot finish before handover.", too_long=True)
         if copy["request_id"]:
             self._check_request(copy["request_id"])
         if not self._awaiting_recording(row):  # The station records a decision that is already stored.

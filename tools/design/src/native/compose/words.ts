@@ -55,14 +55,14 @@ export function wording({ ink, face, once, chosen, takes }: Names, missAt: (node
   }
   const field = (node: Field, box: Links = []): Draw => {
     const { kind, value, hint, hintInk, type, on: isOn, among, ends, accent, means, called, keeps, made: hinted } = node, other = (what: string, say: string) => missAt(node)(what, say, 'approximated')
-    const label = means.label !== undefined ? says(means.label, means.made) : hint ? says(hint, hinted) : undefined, name = label !== undefined && `name = ${label}`, { before, now, change } = keptBy(keeps, kind, { called: means.label ?? called, text: value, on: isOn, among, ends })
-    if (kind === 'check' || kind === 'one of') return (links, on) => [...before, ...made('Tick', [now, change, kind === 'one of' && 'round = true', name, accent && `tint = ${ink(accent)}`, worn(links, on)])]
+    const label = means.label !== undefined ? says(means.label, means.made) : hint ? says(hint, hinted) : undefined, name = label !== undefined && `name = ${label}`, off = means.disabled && 'enabled = false', { before, now, change } = keptBy(keeps, kind, { called: means.label ?? called, text: value, on: isOn, among, ends })
+    if (kind === 'check' || kind === 'one of') return (links, on) => [...before, ...made('Tick', [now, change, kind === 'one of' && 'round = true', name, accent && `tint = ${ink(accent)}`, off, worn(links, on)])]
     if (kind === 'range') {
       other('a slider', 'It is the one of Material.')
-      return (links, on) => [...before, ...made('Slider', [now, `{ ${now}.value = it }`, accent && `colors = ${call('SliderDefaults.colors', [`thumbColor = ${ink(accent)}`, `activeTrackColor = ${ink(accent)}`])}`, worn(label === undefined ? links : [...links, `.semantics { contentDescription = ${label} }`], on)])]
+      return (links, on) => [...before, ...made('Slider', [now, `{ ${now}.value = it }`, off, accent && `colors = ${call('SliderDefaults.colors', [`thumbColor = ${ink(accent)}`, `activeTrackColor = ${ink(accent)}`])}`, worn(label === undefined ? links : [...links, `.semantics { contentDescription = ${label} }`], on)])]
     }
     if (kind === 'choice' || kind === 'other') other('a field with a list or a picker', 'It is a field to write in. A menu or a date picker can take its place.')
-    return (links, on) => [...before, ...made('Field', [now, face(type), sp(type.size), `line = ${sp(type.lead)}`, ...apart(letters(type), PLAIN), hint !== '' && `hint = ${says(hint, hinted)}`, hint !== '' && `hintInk = ${ink(hintInk)}`, kind === 'long text' && 'many = true', kind === 'password' && 'secret = true', name, worn(links, on), worn(box, 'Modifier', 'box')])]
+    return (links, on) => [...before, ...made('Field', [now, face(type), sp(type.size), `line = ${sp(type.lead)}`, ...apart(letters(type), PLAIN), hint !== '' && `hint = ${says(hint, hinted)}`, hint !== '' && `hintInk = ${ink(hintInk)}`, kind === 'long text' && 'many = true', kind === 'password' && 'secret = true', off, name, worn(links, on), worn(box, 'Modifier', 'box')])]
   }
   return { says, words, field, keptBy }
 }

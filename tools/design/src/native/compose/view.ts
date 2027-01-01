@@ -202,7 +202,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
     return {
       room: [...sizesOf(node, place), ...(tells && mark !== undefined ? [`.${call('tells', [toldAt(mark), ...unseenIn(node, place)])}`] : [])],
       shown: linksOf(seen, areaOf(node), { ink, picture }, { taps: isTapped, covered: isCovered }, missAt(node)),
-      said: [...(isTapped ? [node.means.does === undefined ? '.clickable(role = Role.Button) {}' : `.clickable(role = Role.Button, onClick = ${tapOf(node.means.does)})`] : []), ...saidBy(node), ...(isStack(node) && node.scrolls ? ['.horizontalScroll(rememberScrollState())'] : [])],
+      said: [...(isTapped ? [node.means.does === undefined ? `.clickable(${node.means.disabled ? 'enabled = false, ' : ''}role = Role.Button) {}` : `.clickable(role = Role.Button, onClick = ${tapOf(node.means.does)})`] : []), ...saidBy(node), ...(isStack(node) && node.scrolls ? ['.horizontalScroll(rememberScrollState())'] : [])],
     }
   }
   /** Something with all that it wears. */

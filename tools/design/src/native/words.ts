@@ -98,7 +98,9 @@ export function piecesOf(kids: readonly (LayoutBox | Said)[], around: Around, go
     const lined = typeOf(kid.style, undefined).lined ?? around.lined
     const own = kid.style, size = px(own['font-size']), beside = (side: 'left' | 'right'): readonly Piece[] => { const text = spaceOf(px(own[`margin-${side}`]) + px(own[`padding-${side}`]), size); return text ? [{ run: { text, type: typeOf(own, undefined) }, at: undefined, rows: 1 }] : [] }
     if (spaceIn(own)) miss('room beside a few words', 'A space of about that width keeps it free.', 'approximated')
-    return [...beside('left'), ...piecesOf(kid.kids, { style: own, to: kid.tag === 'a' ? kid.attributes['href'] ?? around.to : around.to, ground: colourOf(own['background-color']) ?? around.ground, lined, raised }, goesOn, miss), ...beside('right')]
+    const link = kid.tag === 'a' ? kid.attributes['href'] : undefined, isOff = link !== undefined && kid.attributes['disabled'] !== undefined
+    if (isOff) miss('a link among words that is turned off', 'It is words alone there, and nobody hears that it is a link.', 'approximated')
+    return [...beside('left'), ...piecesOf(kid.kids, { style: own, to: isOff ? undefined : link ?? around.to, ground: colourOf(own['background-color']) ?? around.ground, lined, raised }, goesOn, miss), ...beside('right')]
   })
 }
 

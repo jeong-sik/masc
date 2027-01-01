@@ -9,7 +9,7 @@ import type { Loss } from '../loss.ts'
 import { camel, naming, plainly, typeFor } from '../native/code.ts'
 import * as COMPOSE from '../native/compose/code.ts'
 import { openGifts, signedIn } from '../native/gifts.ts'
-import { ACTION, type Named, parted, usesIn } from '../native/parts.ts'
+import { ACTION, type Named, parted, shutIn, usesIn } from '../native/parts.ts'
 import type { Described } from '../native/places.ts'
 import * as REACT_NATIVE from '../native/react-native/code.ts'
 import { type Node, type Screen, turned, withEach } from '../native/screen.ts'
@@ -23,17 +23,18 @@ import { type Component, type Components, partAt } from './components/part.ts'
 export interface Source { readonly sheet: string; readonly lang: string; readonly parts: readonly Part[]; readonly components: Components }
 
 /** What the words in these attributes are for: a length or a picture, or something to read or to find. Those in all others name how something looks. */
-const SHAPES = new Set(['style', 'src', 'srcset', 'poster', 'width', 'height']), SAID = new Set(['alt', 'aria-controls', 'aria-describedby', 'aria-label', 'aria-labelledby', 'data-meant', 'datetime', 'for', 'href', 'id', 'name', 'placeholder', 'title', 'value'])
+const SHAPES = new Set(['style', 'src', 'srcset', 'poster', 'width', 'height']), SAID = new Set(['alt', 'aria-controls', 'aria-describedby', 'aria-label', 'aria-labelledby', 'data-meant', 'datetime', 'for', 'href', 'id', 'name', 'placeholder', 'title', 'value']), SHUTS = new Set(['disabled', 'aria-disabled'])
 function describedIn(component: Component, components: Components): Described {
-  const { about, holes, slots, tree } = component, looks = new Set<string>(), shapes = new Set<string>()
+  const { about, holes, slots, tree } = component, looks = new Set<string>(), shapes = new Set<string>(), shuts = new Set<string>()
   for (const node of nodesOf(tree)) if (isElement(node)) {
     const inner = partAt(components, node), its = inner && describedIn(inner, components)
     for (const { name, value } of node.attrs) for (const [, hole = ''] of value.matchAll(HOLE)) {
       if (its ? its.shapes.has(name) : SHAPES.has(name)) shapes.add(hole.toLowerCase())
       else if (its ? its.looks.has(name) : !SAID.has(name)) looks.add(hole.toLowerCase())
+      if (its ? its.shuts.has(name) : SHUTS.has(name)) shuts.add(hole.toLowerCase())
     }
   }
-  return { about, holes, slots, looks, shapes }
+  return { about, holes, slots, looks, shapes, shuts }
 }
 
 /** What a component cannot be called, and what it cannot call something that it is given: one name serves in every language but Dart, which gets its own. */
@@ -59,6 +60,6 @@ export function forFlutter(screen: Screen, design: string): Screen {
 export function inParts({ sheet, lang, parts, components }: Source, layout: LayoutBox, design: string, readAs: (layout: LayoutBox, uses: ReadonlyMap<string, string>) => { readonly screen: Screen; readonly lost: readonly Loss[] }): { readonly screen: Screen; readonly lost: readonly Loss[] } {
   const { signs, read } = openGifts(), { drawn, parts: { built } } = compose({ html: sheet, lang, css: '', parts, assets: new Map() }, signs), uses = usesIn(built), { screen, lost } = readAs(layout, uses)
   const { layout: signed, ...signing } = signedIn(layout, drawn), described = new Map(parts.flatMap(({ name }) => { const its = components.get(name); return its ? [[name, describedIn(its, components)] as const] : [] }))
-  const { screen: made, lost: left } = parted(screen, { ...signing, read, screen: readAs(signed, uses).screen }, built, described, namedIn(design))
+  const { screen: made, lost: left } = parted(screen, { ...signing, read, screen: readAs(signed, uses).screen }, built, described, shutIn(layout), namedIn(design))
   return { screen: made, lost: [...lost, ...left.map(one => ({ in: SCREEN_JSON, ...one }))] }
 }

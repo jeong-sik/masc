@@ -99,14 +99,14 @@ function phoneScore() {
   pane.append(inspector)
   let edge = 320
   const box = vi.spyOn(inspector, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, edge, 390, 55))
-  const { host, hit, click, center, surface, scroll, draw } = editor(undefined, 390, inspector)
+  const { host, hit, click, center, surface, scroll, draw, pointer, actions } = editor(undefined, 390, inspector)
   pane.prepend(host)
   document.body.append(pane)
   onTestFinished(() => pane.remove())
   click(hit(0, 'tab'))
   const fret = () => center(hit(0, 'tab')).y
   const controlsAt = top => { edge = top }
-  return { notify, pane, inspector, controlsAt, box, host, hit, center, surface, scroll, fret, draw }
+  return { notify, pane, inspector, controlsAt, box, host, hit, center, surface, scroll, fret, draw, pointer, actions }
 }
 
 it('uses the new control edge for the first TAB entry after a whole-bar selection', () => {
@@ -304,6 +304,22 @@ it('previews the same fret under the pointer as the paper scrolls, including a r
   pointer(host, 'pointerup', to)
   expect(actions.move).toHaveBeenCalledWith(['n0'], { tick: 11 * ticks, pitch: -5, string: 2 })
   expect(host.querySelector('.ms-sheet-cell')).toBeNull()
+})
+
+it('moves the TAB preview with the outer document and cancels a lost pointer without an edit', () => {
+  const { pane, host, hit, pointer, center, actions } = phoneScore()
+  vi.spyOn(host, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, -pane.scrollTop, 390, 320))
+  const tab = hit(0, 'tab'), { x, y } = center(tab)
+  pointer(tab, 'pointerdown', { x, y })
+  pointer(host, 'pointermove', { x, y: y + 16 })
+  pane.scrollTop = 16
+  pane.dispatchEvent(new Event('scroll'))
+  const cell = [...host.querySelectorAll('.ms-sheet-cell')].at(-1)
+  expect(center(cell).y - pane.scrollTop).toBe(y + 16)
+  pointer(host, 'lostpointercapture', { x, y: y + 16 })
+  expect(host.querySelector('.ms-sheet-cell')).toBeNull()
+  expect(tab.closest('.is-picked')).toBeTruthy()
+  expect(actions.move).not.toHaveBeenCalled()
 })
 
 it('keeps the end of a held note under the pointer as a later bar comes into view', () => {

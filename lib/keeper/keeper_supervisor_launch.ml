@@ -238,7 +238,6 @@ let launch_supervised_fiber_body
         (fun () ->
            try
              Keeper_keepalive.run_lane
-               ~first_self_wake:Keeper_keepalive_signal.At_launch
                ~registry_entry:reg ctx meta;
              (* A normal return is an explicit stop/shutdown path. Observed
                 idle/progress ages never rewrite it into a crash. *)

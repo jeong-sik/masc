@@ -44,6 +44,47 @@ let owned_operation ~base_path ~keeper_name operation_id =
     operation, source
 ;;
 
+(* The Owner can claim a chat or delegation before the heartbeat fiber starts.
+   Use the registration's deadline without taking the heartbeat's wake, and
+   re-read the actual lane after sleeping. A stop or replacement must not
+   release a request onto stale turn resources. *)
+let ready_resources ~(ctx : _ Keeper_types_profile.context) ~keeper_name =
+  let open Result.Syntax in
+  let config = ctx.config in
+  let resolve () =
+    Keeper_publication_recovery_scope.resolve_turn_resources
+      ~provider:ctx.publication_recovery_provider ~base_path:config.base_path ~keeper_name
+    |> Result.map_error resources_unavailable
+  in
+  let* ({ Keeper_publication_recovery_scope.entry; _ } as resources) = resolve () in
+  if not (Keeper_lane_start.waiting_for_addons entry.lane_start)
+  then Ok resources
+  else
+    let unavailable detail =
+      Error
+        (Outcome.failed ~failure_class:Tool_result.Dependency_unavailable
+           (Keeper_request_failure.Turn_resources_unavailable
+              { resource = Registry_entry_unhealthy; detail }))
+    in
+    let rec await () =
+      let wait =
+        Keeper_lane_addon_runtime.wait_before_turn ~config ~keeper_name entry.lane_start
+      in
+      let* ({ Keeper_publication_recovery_scope.entry = current; _ } as ready) = resolve () in
+      if not (Keeper_lane.Id.equal (Keeper_lane.id current.lane) (Keeper_lane.id entry.lane))
+      then unavailable "Keeper lane changed while waiting for Add-ons"
+      else if Atomic.get current.fiber_stop
+      then unavailable "Keeper lane stopped while waiting for Add-ons"
+      else
+        match wait with
+        | None -> Ok ready
+        | Some seconds ->
+          Eio.Time.sleep ctx.clock seconds;
+          await ()
+    in
+    await ()
+;;
+
 let admit ~(ctx : _ Keeper_types_profile.context) ~keeper_turn_id ~operation_id keeper_name =
   let open Result.Syntax in
   let config = ctx.config in
@@ -53,9 +94,7 @@ let admit ~(ctx : _ Keeper_types_profile.context) ~keeper_turn_id ~operation_id 
     |> Result.map_error (Outcome.unknown_keeper ~keeper_name)
   in
   let* { Keeper_publication_recovery_scope.entry; publication_recovery } =
-    Keeper_publication_recovery_scope.resolve_turn_resources
-      ~provider:ctx.publication_recovery_provider ~base_path ~keeper_name:known.name
-    |> Result.map_error resources_unavailable
+    ready_resources ~ctx ~keeper_name:known.name
   in
   let* profile_defaults, meta =
     Keeper_unified_turn_pre_dispatch.turn_profile_and_meta ~base_path ~entry_meta:entry.meta

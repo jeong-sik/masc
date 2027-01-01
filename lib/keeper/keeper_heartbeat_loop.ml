@@ -1945,7 +1945,6 @@ let refresh_work_as_heartbeat = Keeper_heartbeat_loop_refresh_work.refresh_work_
    actual outcome. See docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md. *)
 
 let run_heartbeat_loop
-      ~(first_self_wake : Keeper_keepalive_signal.first_self_wake)
       ~(registry_entry : Keeper_registry.registry_entry)
       (ctx : _ context)
       (m : keeper_meta)
@@ -1995,24 +1994,12 @@ let run_heartbeat_loop
      read and written by [settle_stall_retry] once per cycle. Single-fiber
      owned, like the other loop-local refs above. *)
   let stalled_turns = ref 0 in
-  let launched = cadence_now () in
-  let launched_at = Time_compat.now () in
-  let tick_after wall =
-    Keeper_keepalive_signal.next_self_wake_tick
-      ~now:wall
-      ~keeper_name:m.name
-      ~base_interval_sec:(base_interval_sec ())
+  let first_due =
+    match registry_entry.lane_start with
+    | At_launch -> cadence_now ()
+    | At_next_tick ticks -> cadence_now () +. Keeper_lane_start.until_first_tick ticks
   in
-  let on_cadence_clock wall = launched +. (wall -. launched_at) in
-  let first_tick = tick_after launched_at in
-  let adaptive_idle =
-    ref
-      (Keeper_keepalive_signal.adaptive_idle_init
-         ~first_due:
-           (match first_self_wake with
-            | Keeper_keepalive_signal.At_launch -> launched
-            | Keeper_keepalive_signal.At_next_tick -> on_cadence_clock first_tick))
-  in
+  let adaptive_idle = ref (Keeper_keepalive_signal.adaptive_idle_init ~first_due) in
   let periodic_due () =
     Keeper_keepalive_signal.adaptive_idle_is_due
       ~base_interval_sec:(base_interval_sec ())
@@ -2423,58 +2410,47 @@ let run_heartbeat_loop
      come up some seconds after the Keepers do, so the first turn waits for the
      ones this Keeper reads. Which those are is known once the server has gone
      through the declarations, so until then every Keeper waits. *)
-  let addons_are_starting () =
-    Keeper_lane_addon_runtime.still_starting ~config:ctx.config ~keeper_name:m.name
-  in
-  (* True when something woke the lane before they were up. *)
-  let rec woken_before_addons_are_up ~until =
-    if Atomic.get stop || not (addons_are_starting ())
-    then false
-    else if cadence_now () >= until
-    then (
-      Log.Keeper.warn
-        ~keeper_name:m.name
-        "%s: the server has not finished starting the Add-ons; this Keeper's turns open without the tools of those still missing"
-        m.name;
-      false)
-    else (
+  let announced_wait = ref false in
+  let rec woken_before_addons_are_up () =
+    if Atomic.get stop then false
+    else
       match
-        Keeper_keepalive_signal.interruptible_sleep
-          ~clock:ctx.clock
-          ~stop
-          ~wakeup
-          Env_config.KeeperKeepalive.sleep_chunk_sec
+        Keeper_lane_addon_runtime.wait_before_turn ~config:ctx.config ~keeper_name:m.name
+          registry_entry.lane_start
       with
-      | Keeper_keepalive_signal.Woken -> true
-      | Keeper_keepalive_signal.Stopped | Keeper_keepalive_signal.Timeout ->
-        woken_before_addons_are_up ~until)
+      | None -> false
+      | Some seconds ->
+        if not !announced_wait then (
+          announced_wait := true;
+          Log.Keeper.info ~keeper_name:m.name
+            "%s: the first turn waits for the Add-ons to start, at most until this Keeper's second tick"
+            m.name);
+        (match
+           Keeper_keepalive_signal.interruptible_sleep ~clock:ctx.clock ~stop ~wakeup
+             (fun () -> seconds)
+         with
+         | Keeper_keepalive_signal.Woken -> true
+         | Keeper_keepalive_signal.Stopped | Keeper_keepalive_signal.Timeout ->
+           woken_before_addons_are_up ())
   in
   (* An approval can be resolved before the start and while the lane waits. A
      wake taken here still owes its cycle, so the answer says whether there was
      one. *)
-  let rec await_addons ~until ~woken =
+  let rec await_addons ~woken =
     hand_over_approvals ();
-    if woken_before_addons_are_up ~until
+    if woken_before_addons_are_up ()
     then (
       (* The wake is consumed, and the cycle it owes comes after the wait. *)
       Keeper_wake_flag.set registry_entry.cycle_before_turn true;
-      await_addons ~until ~woken:true)
+      await_addons ~woken:true)
     else woken
   in
   let start () =
-    match first_self_wake with
-    | Keeper_keepalive_signal.At_launch -> loop ()
-    | Keeper_keepalive_signal.At_next_tick ->
+    match registry_entry.lane_start with
+    | At_launch -> loop ()
+    | At_next_tick _ ->
       let dispatch_snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name:m.name in
-      if addons_are_starting ()
-      then
-        Log.Keeper.info
-          ~keeper_name:m.name
-          "%s: the first turn waits for the Add-ons to start, at most until this Keeper's second tick"
-          m.name;
-      (* The first tick can come before the Add-ons do. The second does not
-         wait for one that never starts. *)
-      if await_addons ~until:(on_cadence_clock (tick_after first_tick)) ~woken:false
+      if await_addons ~woken:false
       then drop_suffix_of_a_changed_order ~dispatch_snapshot
       else (
         (* As after a cycle that settled all its rows: what waits in the queue

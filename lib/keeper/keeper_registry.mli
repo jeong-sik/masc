@@ -59,6 +59,7 @@ val register_offline_if_admitted :
   (registry_entry, registration_error) result
 
 val register_offline_if_admitted_for_lifecycle :
+  ?lane_start:Keeper_lane_start.t ->
   ?intake_token:Keeper_shutdown_intake_fence.intake_token ->
   Keeper_lifecycle_reservation.token ->
   base_path:string ->

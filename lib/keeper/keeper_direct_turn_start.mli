@@ -27,5 +27,7 @@ val admit :
   string ->
   (t, Keeper_request_outcome.t) result
 (** [admit ~ctx ~keeper_turn_id ~operation_id keeper_name] takes up the claimed
-    operation. An operation that stalled with nothing saved starts from its
+    operation. During server start it waits for this Keeper's Add-ons within
+    the same bound as its heartbeat, then reads the current turn resources.
+    An operation that stalled with nothing saved starts from its
     admitted input like any other. [Error] ends the request. *)

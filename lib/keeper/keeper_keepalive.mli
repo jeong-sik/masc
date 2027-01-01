@@ -63,7 +63,6 @@ val wakeup_relevant_keeper_for_board_signal :
     the same Keeper switch on both initial launch and recovery. The heartbeat
     ending releases both sibling workers, including accepted proxy tunnels. *)
 val run_lane :
-  first_self_wake:Keeper_keepalive_signal.first_self_wake ->
   registry_entry:Keeper_registry.registry_entry ->
   'a context -> keeper_meta -> unit
 
@@ -85,7 +84,7 @@ val start_keepalive_outcome_to_string : start_keepalive_outcome -> string
     into [unit]; lifecycle transactions use the result to commit or roll back.
     [intake_token] keeps a create transaction live through registry handoff. *)
 val start_keepalive :
-  ?first_self_wake:Keeper_keepalive_signal.first_self_wake ->
+  ?launch_reason:Keeper_lane_start.reason ->
   ?lifecycle_token:Keeper_lifecycle_reservation.token ->
   ?intake_token:Keeper_shutdown_intake_fence.intake_token ->
   'a context ->

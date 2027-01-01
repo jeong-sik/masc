@@ -401,14 +401,13 @@ val refresh_work_as_heartbeat :
     until [stop] becomes true: the event line requester on the calling fiber
     and the chores clock ({!Keeper_heartbeat_chores_clock}) beside it.
 
-    [first_self_wake] says how the lane begins. With [At_launch] it runs a
+    [registry_entry.lane_start] says how the lane begins. With [At_launch] it runs a
     cycle at once. With [At_next_tick], a server start, it begins as if a cycle
     had just ended: it hands resolved approvals to the requests that wait for
     them, waits for the Add-ons this Keeper reads
     ({!Keeper_lane_addon_runtime.still_starting}) at most until its second
     tick, and rests until its queue or its first self-wake starts a cycle. *)
 val run_heartbeat_loop :
-  first_self_wake:Keeper_keepalive_signal.first_self_wake ->
   registry_entry:Keeper_registry.registry_entry ->
   'a context -> keeper_meta -> bool Atomic.t ->
   wakeup:Keeper_wake_flag.t -> cadence_sleeping:bool Atomic.t -> unit

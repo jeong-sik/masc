@@ -413,8 +413,9 @@ let test_direct_gate_current_history_resume ?(handed_over_by=The_reconciliation)
          (* A lane that was told to stop does what comes before its first
             cycle and no more. *)
          in_a_lane (fun ctx registry_entry ->
+           let lane_start = Masc.Keeper_keepalive_signal.lane_start ~keeper_name Server_start in
            Masc.Keeper_heartbeat_loop.run_heartbeat_loop
-             ~first_self_wake:Masc.Keeper_keepalive_signal.At_next_tick ~registry_entry ctx meta
+             ~registry_entry:{ registry_entry with lane_start } ctx meta
              (Atomic.make true)
              ~wakeup:(Masc.Keeper_wake_flag.create ~base_path ~keeper:keeper_name)
              ~cadence_sleeping:(Atomic.make false)));

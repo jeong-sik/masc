@@ -364,7 +364,7 @@ let fork_egress_proxy
 (* The initial and supervised launch paths must start the same listeners.
    Their lifetime is the lane's switch. Ending its heartbeat also stops
    the accept loop and all its active connections. *)
-let run_lane ~first_self_wake ~(registry_entry : Keeper_registry.registry_entry)
+let run_lane ~(registry_entry : Keeper_registry.registry_entry)
     (ctx : _ context) (meta : keeper_meta) =
   let stop, finish = Eio.Promise.create () in
   Eio_guard.protect ~finally:(fun () -> Eio.Promise.resolve finish ()) @@ fun () ->
@@ -373,7 +373,7 @@ let run_lane ~first_self_wake ~(registry_entry : Keeper_registry.registry_entry)
     ~backend:(Keeper_meta_contract.microvm_backend_for_profile
         ~sandbox_profile:meta.sandbox_profile meta.microvm_backend)
     ~network_mode:meta.network_mode ~stop;
-  run_heartbeat_loop ~first_self_wake ~registry_entry ctx meta registry_entry.fiber_stop
+  run_heartbeat_loop ~registry_entry ctx meta registry_entry.fiber_stop
     ~wakeup:registry_entry.fiber_wakeup ~cadence_sleeping:registry_entry.cadence_sleeping
 ;;
 
@@ -729,7 +729,7 @@ let record_lifecycle_start_denial
 ;;
 
 let rec start_keepalive
-      ?(first_self_wake = Keeper_keepalive_signal.At_launch)
+      ?(launch_reason = Keeper_lane_start.Individual_start)
       ?lifecycle_token
       ?intake_token
       (ctx : _ context)
@@ -740,7 +740,7 @@ let rec start_keepalive
      && Option.is_some (Eio_context.get_root_switch_opt ())
   then
     Eio_context.run_on_owner_domain (fun () ->
-      start_keepalive ~first_self_wake ?lifecycle_token ?intake_token ctx m)
+      start_keepalive ~launch_reason ?lifecycle_token ?intake_token ctx m)
   else
   let account_admission =
     match Runtime_account_access.engine_keeper_admission m.name with
@@ -843,7 +843,10 @@ let rec start_keepalive
              match Keeper_registry.get ~base_path:ctx.config.base_path m.name with
              | Some current -> Error (`Already_registered current)
              | None ->
+               (* Registration can wake a waiting operation before the lane's
+                  heartbeat fiber has even forked. *)
                Keeper_registry.register_offline_if_admitted_for_lifecycle
+                 ~lane_start:(Keeper_keepalive_signal.lane_start ~keeper_name:m.name launch_reason)
                  ~intake_token
                  token
                  ~base_path:ctx.config.base_path
@@ -1197,7 +1200,7 @@ let rec start_keepalive
         publish_keeper_started ~live_meta;
         Eio.Switch.run ~name:("keeper " ^ live_meta.name) @@ fun _ ->
         let ctx = { ctx with sw = lane_sw } in
-        run_lane ~first_self_wake ~registry_entry:reg ctx live_meta)
+        run_lane ~registry_entry:reg ctx live_meta)
              ~cleanup:cleanup_tracking
          with
          | Ok () -> Keepalive_started reg

@@ -480,6 +480,7 @@ let read_registration_queue ~input_base_path ~resolved_path name =
 ;;
 
 let register_with_state_result
+      ?(lane_start = Keeper_lane_start.At_launch)
       ?lifecycle_token
       ?intake_token
       ~respect_shutdown_fence
@@ -547,6 +548,7 @@ let register_with_state_result
     ; meta
     ; phase
     ; conditions
+    ; lane_start
     ; fiber_stop = Atomic.make false
     ; fiber_wakeup = Keeper_wake_flag.create ~base_path ~keeper:name
     ; cadence_sleeping = Atomic.make false
@@ -763,6 +765,7 @@ let register_offline_if_admitted ?intake_token ~base_path name meta =
 ;;
 
 let register_offline_if_admitted_for_lifecycle
+      ?lane_start
       ?intake_token
       token
       ~base_path
@@ -776,6 +779,7 @@ let register_offline_if_admitted_for_lifecycle
   in
   let phase = Keeper_state_machine.derive_phase conditions in
   register_with_state_result
+    ?lane_start
     ~lifecycle_token:token
     ?intake_token
     ~respect_shutdown_fence:true
@@ -867,6 +871,7 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
     ; meta
     ; phase
     ; conditions
+    ; lane_start = Keeper_lane_start.At_launch
     ; fiber_stop = Atomic.make false
     ; fiber_wakeup = Keeper_wake_flag.create ~base_path ~keeper:name
     ; cadence_sleeping = Atomic.make false

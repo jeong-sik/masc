@@ -1488,6 +1488,16 @@ No group IDs or Curator text are included. A Curator conflict does not
 create a World edge or change its conflict count. The Curator, original
 stores and World revision can change independently between observations.
 
+For a reply-bound search or question, the dashboard compares these
+observations and the conflict pointers in the saved tool result with
+the capture returned by the server. It never substitutes a newer
+classification or link. Earlier pages without these fields keep their
+original information. A malformed field or an inconsistent pair cannot
+attest a result. Only returned facts carry a historical version. An ID
+that occurs only in a conflict list grants no access to that fact's
+history or promotion sources. Moving to a peer already on the page
+focuses its recorded words without a new request.
+
 An explicit `keeper_workspace_memory_read` uses one set of reader decisions
 across the chosen store, source observations and Curator classifications.
 Before returning, it checks the consulted permissions again. If it cannot

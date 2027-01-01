@@ -339,6 +339,7 @@ type original_state =
   | Archived_by_molt
   | Not_in_snapshot
   | Unresolved
+[@@deriving enumerate]
 
 (* A page may name several originals from the same store. Hash each
    candidate at most once, and stop at the last requested identity. *)

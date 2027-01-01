@@ -6,7 +6,8 @@ import { parseUniqueJson } from '../../lib/json-unique'
 import { apiGet } from '../../core/transport'
 import { useMemoryDisclosure, type CapturedReply, type MemoryOpenRequest } from './keeper-reply-memory-formation'
 import {
-  decodeWorldFact, distinctFact, recordedQuestion, type CapturedWorldFact, type QuestionPage,
+  consistentLinks, decodeWorldFact, distinctFact, recordedQuestion, ORIGINAL_STATES, SOURCE_GROUPS,
+  type CapturedWorldFact, type PageFact, type QuestionPage,
 } from './keeper-world-page'
 import { WorldFactActions } from './keeper-reply-world-history'
 
@@ -53,7 +54,7 @@ interface WordSearchPage {
   readonly query: string
   readonly allTermsCount: number | null
   readonly allTermsPositions: readonly number[] | undefined
-  readonly facts: readonly (CapturedWorldFact & {
+  readonly facts: readonly (PageFact & {
     readonly position: number
     readonly matchedTerms: readonly string[] | undefined
   })[]
@@ -104,12 +105,15 @@ export function capturedWorldPage(
     if (positions !== undefined && !full && terms === undefined) return null
     if (terms !== undefined && (all === null || full || !Array.isArray(terms)
       || !terms.every((word: unknown) => typeof word === 'string' && word.length !== 0))) return null
-    if (hit.entry_type !== 'world_fact') continue
+    if (hit.entry_type !== 'world_fact') {
+      if ('conflicting_fact_ids' in hit || 'source_states' in hit || 'curator_sources' in hit) return null
+      continue
+    }
     const fact = distinctFact(hit, seen)
     if (fact === null) return null
     facts.push({ ...fact, position, matchedTerms: terms })
   }
-  return facts.length === 0 ? null : {
+  return facts.length === 0 || !consistentLinks(facts) ? null : {
     kind: 'search', query: page.query, facts, allTermsCount: all, allTermsPositions: positions,
   }
 }
@@ -177,6 +181,12 @@ function decodeEvidence(raw: unknown, turnRef: string, replyId: string | undefin
       if (!isRecord(rawFact)) throw mismatch()
       const fact = decodeWorldFact(rawFact)
       if (fact === null || !sameWorldVersion(expected, fact)) throw mismatch()
+      if (source.kind === 'search' || source.kind === 'question') {
+        const row = source.facts[index]
+        if (row === undefined || !sameItems(row.conflictingFactIds, rawFact.conflicting_fact_ids)
+          || row.curatorSources !== rawFact.curator_sources
+          || !sameItems(row.sourceStates, rawFact.source_states)) throw mismatch()
+      }
       if (source.kind === 'search') {
         const hit = source.facts[index]
         if (rawFact.selection_use !== undefined || hit === undefined ||
@@ -196,20 +206,66 @@ function decodeEvidence(raw: unknown, turnRef: string, replyId: string | undefin
   }
 }
 
-function WorldFactText({ fact, endpoint, turnRef, replyId, index, selectionUse }: {
+interface PageTarget {
+  readonly number: number
+  readonly claimId: string
+}
+
+function WorldObservations({ row, targets }: {
+  readonly row: PageFact
+  readonly targets: ReadonlyMap<string, PageTarget>
+}) {
+  const { sourceStates, curatorSources, conflictingFactIds = [] } = row
+  const inside = conflictingFactIds.flatMap(id => targets.get(id) ?? []).sort((a, b) => a.number - b.number)
+  const outside = conflictingFactIds.length - inside.length
+  const originals = sourceStates?.map(state => ORIGINAL_STATES[state]).join(' · ')
+  return html`
+    ${conflictingFactIds.length > 0 && html`
+      <div className="kpt-world-objection">
+        <strong>당시 상반된 기록 ${conflictingFactIds.length.toLocaleString('ko-KR')}건</strong>
+        ${inside.map(target => html`
+          <button key=${target.claimId} className="btn-ghost kpt-formation-trigger" type="button"
+            aria-describedby=${target.claimId} aria-controls=${target.claimId}
+            onClick=${() => document.getElementById(target.claimId)?.focus()}>
+            ${target.number}번 기억으로 이동
+          </button>
+        `)}
+        ${outside > 0 && html`<span>이 결과에 본문이 없는 기록 ${outside.toLocaleString('ko-KR')}건</span>`}
+      </div>
+    `}
+    ${(originals || curatorSources) && html`
+      <p className="kpt-formation-note">
+        ${originals && html`<span>당시 원본 · ${originals}</span>`}
+        ${originals && curatorSources && html`<br />`}
+        ${curatorSources && html`
+          <span className=${curatorSources === 'in_conflict' ? 'kpt-world-disagreement' : undefined}>
+            당시 출처 · ${SOURCE_GROUPS[curatorSources]}
+          </span>
+        `}
+      </p>
+    `}
+  `
+}
+
+function WorldFactText({ fact, endpoint, turnRef, replyId, index, selectionUse, row, targets }: {
   readonly fact: CapturedWorldFact
   readonly endpoint: string
   readonly turnRef: string
   readonly replyId?: string
   readonly index: number
   readonly selectionUse?: SelectionUse
+  readonly row?: PageFact
+  readonly targets?: ReadonlyMap<string, PageTarget>
 }) {
-  const claimId = useId()
+  const ownId = useId()
+  const target = targets?.get(fact.factId)
+  const claimId = target?.claimId ?? ownId
   return html`
     <span className="kpt-input-memory-label tnum">
-      버전 ${fact.revision}${selectionUse === undefined ? '' : ` · ${SELECTION_LABELS[selectionUse]}`}
+      ${target && `기억 ${target.number} · `}버전 ${fact.revision}${selectionUse === undefined ? '' : ` · ${SELECTION_LABELS[selectionUse]}`}
     </span>
-    <p className="kpt-input-excerpt" id=${claimId}>${fact.claim}</p>
+    <p className="kpt-input-excerpt" id=${claimId} tabIndex=${target ? -1 : undefined}>${fact.claim}</p>
+    ${row && targets && html`<${WorldObservations} row=${row} targets=${targets} />`}
     <${WorldFactActions} source=${{ endpoint, turnRef, replyId, index, fact }} claimId=${claimId} />
   `
 }
@@ -233,6 +289,7 @@ function QuestionSummary({ page }: { readonly page: QuestionPage }) {
 }
 
 function WorldCaptureReadout({ keeper, turnRef, replyId, source }: ReplyLocation & { readonly source: WorldSource }) {
+  const listId = useId()
   const [read, setRead] = useState<WorldRead>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const origin = { lookup: 'world_fact', search: 'world_search', question: 'world_question', recall: 'world_recall' }[source.kind]
@@ -278,6 +335,11 @@ function WorldCaptureReadout({ keeper, turnRef, replyId, source }: ReplyLocation
           <${WorldFactText} fact=${evidence.fact} endpoint=${endpoint} turnRef=${turnRef} replyId=${replyId} index=${source.index} />
         </div>
       `
+      const page = source.kind === 'search' || source.kind === 'question' ? source : undefined
+      const targets = new Map<string, PageTarget>()
+      if (page?.facts.some(row => row.conflictingFactIds?.length)) {
+        page.facts.forEach((row, i) => targets.set(row.factId, { number: i + 1, claimId: `${listId}-claim-${i}` }))
+      }
       return html`
         <div className="kpt-input-memory">
           ${source.kind === 'search' && html`
@@ -291,7 +353,7 @@ function WorldCaptureReadout({ keeper, turnRef, replyId, source }: ReplyLocation
               <li key=${fact.factId} className="kpt-world-evidence">
                 ${source.kind === 'search' && html`<div className="kpt-input-memory-label">${matchLabel(source, position)}</div>`}
                 <${WorldFactText} fact=${fact} endpoint=${endpoint} turnRef=${turnRef} replyId=${replyId} index=${source.index}
-                  selectionUse=${fact.selectionUse} />
+                  selectionUse=${fact.selectionUse} row=${page?.facts[position]} targets=${targets} />
               </li>
             `)}
           </ul>`}

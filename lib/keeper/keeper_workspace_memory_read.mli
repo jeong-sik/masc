@@ -35,9 +35,16 @@ val handle
     [left_since_count] means no selection among [read_count] facts. When
     no model answers the call fails, and nothing is searched instead. *)
 
+type page_fact =
+  { fact : World_memory_fact_history.captured
+  ; evidence : Keeper_workspace_memory_evidence.t
+    (** Observations at the time of the tool response. Only [fact]
+        belongs to this page and can authorize its history. *)
+  }
+
 type captured_hit =
   { position : int
-  ; fact : World_memory_fact_history.captured
+  ; row : page_fact
   ; matched_terms : Workspace_memory_terms.evidence
       (** Literal query terms as recorded for this partial World hit. *)
   }
@@ -56,7 +63,7 @@ type captured =
       { question : string
       ; read_count : int
       ; left_since_count : int
-      ; facts : World_memory_fact_history.captured list
+      ; facts : page_fact list
       }
 
 val captured : input:Yojson.Safe.t -> payload:Yojson.Safe.t -> captured option

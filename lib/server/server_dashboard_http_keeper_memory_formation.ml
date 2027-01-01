@@ -542,6 +542,10 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~manifest ~can_read_sou
     [ "fact_id", `String fact.fact_id; "claim", `String fact.claim
     ; "revision", `Int fact.revision; "updated_seq", `Int fact.updated_seq ]
   in
+  let page_version ({fact; _} : World_reader.page_fact) = fact in
+  let page_fields ({fact; evidence} : World_reader.page_fact) =
+    captured_fields fact @ Keeper_workspace_memory_evidence.fields evidence
+  in
   let respond facts capture = match view with
     | Capture -> Ok (capture ())
     | Evidence { fact_id; evidence } ->
@@ -558,9 +562,9 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~manifest ~can_read_sou
          world_capture_json ~schema:"masc.reply-world-fact.v1" ~turn_ref ~index
            [ "fact", `Assoc (captured_fields fact) ])
      | World_search, World_reader.Search_page {query; all_terms_count; all_terms_positions; facts} ->
-       respond (List.map (fun (hit : World_reader.captured_hit) -> hit.fact) facts) (fun () ->
-         let hit ({ position; fact; matched_terms } : World_reader.captured_hit) =
-           `Assoc (("position", `Int position) :: captured_fields fact
+       respond (List.map (fun (hit : World_reader.captured_hit) -> page_version hit.row) facts) (fun () ->
+         let hit ({ position; row; matched_terms } : World_reader.captured_hit) =
+           `Assoc (("position", `Int position) :: page_fields row
                    @ Workspace_memory_terms.fields matched_terms) in
          world_capture_json ~schema:"masc.reply-world-search.v1" ~turn_ref ~index
            ([ "query", `String query
@@ -568,12 +572,12 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~manifest ~can_read_sou
            ; "facts", `List (List.map hit facts) ]
             @ Workspace_memory_terms.position_fields all_terms_positions))
      | World_question, World_reader.Question_page {question; read_count; left_since_count; facts} ->
-       respond facts (fun () ->
+       respond (List.map page_version facts) (fun () ->
          world_capture_json ~schema:"masc.reply-world-question.v1" ~turn_ref ~index
            [ "question", `String question
            ; "read_count", `Int read_count
            ; "left_since_count", `Int left_since_count
-           ; "facts", `List (List.map (fun fact -> `Assoc (captured_fields fact)) facts) ])
+           ; "facts", `List (List.map (fun row -> `Assoc (page_fields row)) facts) ])
      | World_fact, (World_reader.Search_page _ | Question_page _)
      | World_search, (By_id _ | Question_page _)
      | World_question, (By_id _ | Search_page _) -> Error (Not_found World_result))

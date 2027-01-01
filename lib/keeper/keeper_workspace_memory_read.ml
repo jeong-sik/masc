@@ -31,6 +31,8 @@ let search_limit = World_memory_search.default_limit
 (* The Curator has no World Memory briefing. *)
 let no_digest_yet = `Assoc [ "status", `String "pending"; "briefing", `Null ]
 
+module Evidence = Keeper_workspace_memory_evidence
+
 (* A proposal names local facts at promotion time. Check their identities
    only for the requested page, after the World read transaction has closed.
    Share no source text, paths, IDs, counts or per-proposer breakdown. *)
@@ -57,29 +59,16 @@ let source_fields ~reads_keeper ~base_path facts =
       observe, curator)
   in
   let alignment fact =
-    match Option.fold ~none:Sources.Unresolved ~some:(fun t -> Sources.alignment t fact) curator with
-    | One_claim -> "one_claim"
-    | Multiple_claims -> "multiple_claims"
-    | In_conflict -> "in_conflict"
-    | Unresolved -> "unresolved"
+    Option.fold ~none:Sources.Unresolved ~some:(fun t -> Sources.alignment t fact) curator
   in
   let of_proposal (p : World.proposal) =
     match p.source_fact_ids with
     | [] -> [ Workspace_memory_context.Unresolved ]
     | ids -> List.map (fun memory_id -> observe ~keeper_id:p.keeper_id ~memory_id) ids
   in
-  let name = function
-    | Workspace_memory_context.In_snapshot -> "exact_current"
-    | Merged_or_revised -> "merged_or_revised"
-    | Archived_by_molt -> "molted"
-    | Not_in_snapshot -> "not_current"
-    | Unresolved -> "unresolved"
-  in
   fun fact ->
     let states = List.concat_map of_proposal (proposals fact) in
-    [ "source_states", `List (List.map (fun state -> `String (name state)) (List.sort_uniq compare states))
-    ; "curator_sources", `String (alignment fact)
-    ]
+    Evidence.source_fields states (alignment fact)
 ;;
 
 (* Version and direct conflicts of a shared fact at the same read.
@@ -88,7 +77,7 @@ let version_fields ~conflicting_fact_ids (fact : World_memory_types.world_fact) 
   [ "revision", `Int fact.revision
   ; "updated_seq", `Int fact.updated_seq
   ; "lifecycle", `String (World_memory_types.lifecycle_to_string fact.lifecycle)
-  ; "conflicting_fact_ids", `List (List.map (fun id -> `String id) conflicting_fact_ids)
+  ; Evidence.conflict_field conflicting_fact_ids
   ]
 ;;
 
@@ -369,9 +358,14 @@ let handle ~keeper_name ~base_path ~args =
     in
     match confirmed ~keeper_name read with Ok answer | Error answer -> answer
 
+type page_fact =
+  { fact : World_memory_fact_history.captured
+  ; evidence : Evidence.t
+  }
+
 type captured_hit =
   { position : int
-  ; fact : World_memory_fact_history.captured
+  ; row : page_fact
   ; matched_terms : Workspace_memory_terms.evidence
   }
 
@@ -387,7 +381,7 @@ type captured =
       { question : string
       ; read_count : int
       ; left_since_count : int
-      ; facts : World_memory_fact_history.captured list
+      ; facts : page_fact list
       }
 
 let captured ~input ~payload =
@@ -409,9 +403,15 @@ let captured ~input ~payload =
     else None
   in
   let distinct_fact seen row =
-    let* hit = fact ~id:"target_id" ~body:"body" row in
-    if Set_util.StringSet.mem hit.fact_id seen then None
-    else Some (hit, Set_util.StringSet.add hit.fact_id seen)
+    let* fact = fact ~id:"target_id" ~body:"body" row in
+    if Set_util.StringSet.mem fact.fact_id seen then None
+    else
+      let+ evidence = Evidence.recorded ~fact_id:fact.fact_id row in
+      { fact; evidence }, Set_util.StringSet.add fact.fact_id seen
+  in
+  let consistent rows =
+    if Evidence.consistent (List.map (fun { fact; evidence } -> fact.fact_id, evidence) rows)
+    then Some () else None
   in
   let rec picks seen facts = function
     | [] -> Some (List.rev facts)
@@ -439,10 +439,12 @@ let captured ~input ~payload =
         | Some _, true, Omitted -> None
         | None, _, _ | Some _, false, _ | Some _, true, Matched _ -> Some () in
       match kind with
-      | Fts_indexed _ -> page terms complete positions seen facts rest
+      | Fts_indexed _ ->
+        if Evidence.present row then None
+        else page terms complete positions seen facts rest
       | Fts_world_fact ->
-        let* hit, seen = distinct_fact seen row in
-        page terms complete positions seen ({ position; fact = hit; matched_terms } :: facts) rest
+        let* row, seen = distinct_fact seen row in
+        page terms complete positions seen ({ position; row; matched_terms } :: facts) rest
   in
   let* result = fields payload in
   let* memory = nested "workspace_memory" result in
@@ -460,6 +462,7 @@ let captured ~input ~payload =
               && left_since_count >= 0 && read_count >= left_since_count
               && List.length rows <= read_count - left_since_count ->
          let* facts = picks Set_util.StringSet.empty [] rows in
+         let* () = consistent facts in
          Some (Question_page {question; read_count; left_since_count; facts})
        | _ -> None)
     | Some (Look_up (Detail id)) ->
@@ -490,6 +493,7 @@ let captured ~input ~payload =
            page terms all_terms_count all_terms_positions
              Set_util.StringSet.empty [] (List.mapi (fun i row -> i, row) rows)
          in
+         let* () = consistent (List.map (fun hit -> hit.row) facts) in
          Some (Search_page {query; all_terms_count; all_terms_positions; facts})
        | _ -> None)
     | None | Some (Look_up (Inventory | Index | Conflicts | Briefing)) -> None

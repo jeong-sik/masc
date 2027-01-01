@@ -317,7 +317,7 @@ let test_coverage_does_not_override_rank () =
   in
   check bool "the partial first row remains linked to its own evidence" true
     (match Reader.captured ~input ~payload with
-     | Some (Search_page { facts = { matched_terms = Matched ["결항"]; fact; _ } :: _; _ }) ->
+     | Some (Search_page { facts = { matched_terms = Matched ["결항"]; row = { fact; _ }; _ } :: _; _ }) ->
        fact.fact_id = notice
      | Some _ | None -> false);
   List.iter (fun positions ->

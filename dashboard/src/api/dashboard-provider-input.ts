@@ -103,8 +103,12 @@ function memoryDigestToken(value: unknown): value is string {
 
 const WORLD_FACT_ID = /^wf-[0-9a-f]{24}$/
 
+export function isCapturedWorldFactId(value: unknown): value is string {
+  return typeof value === 'string' && WORLD_FACT_ID.test(value)
+}
+
 export function decodeCapturedWorldFactVersion(raw: unknown): CapturedWorldFactVersion | null {
-  if (!isRecord(raw) || typeof raw.fact_id !== 'string' || !WORLD_FACT_ID.test(raw.fact_id)) return null
+  if (!isRecord(raw) || !isCapturedWorldFactId(raw.fact_id)) return null
   const revision = asCount(raw.revision)
   const updatedSeq = asCount(raw.updated_seq)
   return revision === null || revision === 0 || updatedSeq === null || updatedSeq === 0

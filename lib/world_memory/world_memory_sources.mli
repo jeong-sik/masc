@@ -15,6 +15,7 @@ val shared_claim : t -> shared_claims
     belong to one claim. Missing classifications are not abstentions. *)
 
 type alignment = One_claim | Multiple_claims | In_conflict | Unresolved
+[@@deriving enumerate]
 
 val alignment : t -> world_fact -> alignment
 (** Use an index of the reader's visible ledger. [One_claim] requires the

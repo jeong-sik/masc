@@ -665,14 +665,20 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
 async function checkWorldTerms({ page, origin, base, capture, size }) {
   const turn_ref = 'trace-one#7'
   const query = '관측 강설'
+  const south = 'wf-' + '1'.repeat(24)
+  const north = 'wf-' + '2'.repeat(24)
+  const offPage = 'wf-' + '3'.repeat(24)
   const facts = [
-    { fact_id: 'wf-' + '1'.repeat(24), claim: '바람은 해가 뜨기 전에 관측합니다.', revision: 2,
+    { fact_id: south, claim: '겨울 관측 기록은 남쪽 능선에서만 받습니다.', revision: 2,
+      conflicting_fact_ids: [north, offPage], source_states: ['merged_or_revised'], curator_sources: 'in_conflict',
       updated_seq: 31, position: 0, matched_terms: ['관측'] },
-    { fact_id: 'wf-' + '2'.repeat(24), claim: '강설 관측 기록은 북쪽 능선에서 받습니다.', revision: 1,
+    { fact_id: north, claim: '겨울 강설 관측 기록은 북쪽 능선에서만 받습니다.', revision: 1,
+      conflicting_fact_ids: [south], source_states: ['exact_current'], curator_sources: 'one_claim',
       updated_seq: 36, position: 2 },
   ]
   const row = fact => ({
     entry_type: 'world_fact', target_id: fact.fact_id, title: 'workspace:fact', body: fact.claim,
+    conflicting_fact_ids: fact.conflicting_fact_ids, source_states: fact.source_states, curator_sources: fact.curator_sources,
     revision: fact.revision, updated_seq: fact.updated_seq, matched_terms: fact.matched_terms, lifecycle: 'working',
   })
   const result = { ok: true, backend: 'sqlite_wal_mvcc', workspace_memory: {
@@ -682,7 +688,7 @@ async function checkWorldTerms({ page, origin, base, capture, size }) {
       body: '기록지', matched_terms: ['강설'] }, row(facts[1])],
   } }
   const counts = { question: '눈 오는 날에는 어느 능선에서 자료를 받나요?', read_count: 1173, left_since_count: 1 }
-  const picked = facts.map(({ fact_id, claim, revision, updated_seq }) => ({ fact_id, claim, revision, updated_seq })).reverse()
+  const picked = facts.map(({ position, matched_terms, ...fact }) => fact).reverse()
   const answer = { ok: true, backend: 'sqlite_wal_mvcc', workspace_memory: {
     status: 'available', semantic_verification: 'not_performed', ...counts, matches: picked.map(row),
   } }
@@ -784,6 +790,13 @@ async function checkWorldTerms({ page, origin, base, capture, size }) {
       : '제목·본문·분류에서 모든 검색어 일치'
     await rows.nth(index).getByText(coverage, { exact: true }).waitFor()
   }
+  const follow = async (section, next) => {
+    const button = section.getByRole('button', { name: /기억으로 이동/ })
+    await button.click()
+    assert(await next.evaluate(node => node === document.activeElement))
+  }
+  await follow(rows.nth(0), rows.nth(1).getByText(facts[1].claim, { exact: true }))
+  assert(!(await list.innerText()).includes(offPage))
   assert.equal(proofs, 1)
   await list.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
   assert(await list.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
@@ -804,6 +817,9 @@ async function checkWorldTerms({ page, origin, base, capture, size }) {
     await item.getByText(fact.claim, { exact: true }).waitFor()
     await item.getByRole('button', { name: '형성 기록' }).waitFor()
   }
+  const choices = answered.getByRole('listitem')
+  await follow(choices.nth(1), choices.nth(0).getByText(picked[0].claim, { exact: true }))
+  assert.equal(questions, 1)
   await answered.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
   assert(await answered.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
   await capture(page, size + '-keeper-world-question')

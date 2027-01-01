@@ -499,7 +499,7 @@ let test_populated_unified_read_and_no_response_cache () =
   Alcotest.(check bool) "legacy clients still see their exact manifest shape" false
     (List.mem_assoc "prompt_capture_id" (to_assoc mf_json));
   let manifest_at path =
-    let sources = Masc_test_graphql.sources () in
+    let sources = Masc_test_graphql.sources ~reads_keeper:(String.equal keeper) () in
     let sources = { sources with include_input_prompt_link =
         Server_routes_http_pages.accepts_input_prompt_link (Httpun.Request.create `GET path) } in
     let caller = make_worker_caller ~narrowing:Auth.Unnarrowed () in

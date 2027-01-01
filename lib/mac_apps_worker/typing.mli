@@ -26,4 +26,10 @@ module Make (Mac : S) : sig
       something else of the text. One that hides its text has to show as many letters, and
       that is a doubt, too. When it hides as many before, it is emptied first. As for
       {!text}, an interrupted sequence in a hidden field reports no counts. *)
+
+  val password : Mac.element -> (string * (int * int)) option
+  (** What a field that hides its text shows, and what is selected there. [None] when the next
+      letter does not go to those that it has: one that is empty waits for a password, and so
+      can one in which all is selected, as after a wrong one. [None], too, for another field,
+      and when its app does not say so. *)
 end

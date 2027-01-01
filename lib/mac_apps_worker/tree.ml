@@ -215,6 +215,10 @@ module Make (Mac : S) = struct
   (* An app can say of every row that it has the focus, and names one element when it is asked itself. *)
   let focused pid = Value.only Value.element (Mac.read (Mac.app pid) [ "AXFocusedUIElement" ])
 
+  let hides element = match Mac.read element [ "AXSubrole" ] with
+    | Ok [ subrole ] -> text subrole = secret
+    | Ok _ | Error _ -> false
+
   let marks_of ~has_focus node =
     (* A static label describes the place to point at. It is not itself
        the control, and a window need not report AXEnabled. *)

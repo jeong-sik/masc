@@ -170,6 +170,7 @@ module Scene () = struct
 end
 
 let held it = match get it "AXValue" with Text text -> text | _ -> ""
+let for_a_password field = set field "AXSubrole" (Text "AXSecureTextField"); field
 
 (* -- Looking. -- *)
 
@@ -1490,20 +1491,24 @@ let what_a_run_puts_into_the_dock_stays_there () =
 
 (* They work on one display. On the other one the run takes them to another space, or puts its window over theirs. *)
 let each_display_shows_again_what_it_did () =
-  List.iter (fun is_elsewhere ->
+  List.iter (fun (is_elsewhere, fills) ->
       let module S = Scene () in
       S.Mac.edge := { x = 2_000.; y = 2_000. };
       S.Mac.second_display := Some { left = 2_000.; top = 0.; wide = 2_000.; high = 2_000. };
       let (_ : element) = S.Mac.window S.terminal ~number:71 ~title:"logs" { S.frame with left = 2_100. } [] in
       S.Mac.close 70;
-      S.open_mail ();
+      let secret = for_a_password (S.field "" (at 720. 250. 100. 20.)) in
+      let (_ : element) = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ secret ] in
       if is_elsewhere then S.Mac.goes_to_another_space 200;
-      went_well (S.run ~front:true ~window:(Some 200) [ click (there (10., 10.)) ]);
+      let fill number = step "fill" [ on number; "text", `String "s3cret" ] in
+      went_well (S.run ~front:true ~window:(Some 200)
+                   [ if fills then fill (number_of (S.look 200) "secure text field") else click (there (10., 10.)) ]);
       let of_others = List.filter (fun (window : window) -> window.pid <> 7) (S.Mac.windows ~on_screen_only:true) in
       check int "the same window is on top" 1 (List.hd of_others).number;
       check int "the person has their app again" 7 !S.Mac.front;
       check (option int) "and their window" (Some 71) S.terminal.main;
-      check bool "and their cursor" true (!S.Mac.pointer = still)) [ true; false ]
+      check bool "and their cursor" true (!S.Mac.pointer = still))
+    [ true, false; false, false; true, true; false, true ]
 
 let what_only_rests_on_a_thing_needs_the_front () =
   let module S = Scene () in
@@ -4180,6 +4185,149 @@ let a_press_in_front_waits_for_the_space_of_its_app () =
       check bool "and its space" true (List.exists (fun (window : window) -> window.pid = 7) (S.Mac.windows ~on_screen_only:true)))
     [ 1; 2 ]
 
+(* Whatever somebody types after that would go into the field. *)
+let a_field_for_a_password_does_not_keep_the_front () =
+  List.iter (fun goes_on ->
+      let module S = Scene () in
+      S.open_mail ();
+      let secret = for_a_password (S.field "" (at 720. 250. 100. 20.)) in
+      List.iter (add S.window) [ secret; S.button "Log in" (at 720. 280. 60. 24.) ];
+      let told = S.look 1 in
+      let fill = step "fill" [ on (number_of told "secure text field"); "text", `String "s3cret" ] in
+      let more = if goes_on then [ step "open" [ "app", `String "Mail" ]; click (there (10., 10.)) ] else [] in
+      went_well (S.run ~front:true (fill :: more));
+      check string "the field has it" "s3cret" (held secret);
+      check int "the person has their app again" 7 !S.Mac.front;
+      (* The field still has the keyboard of its app. *)
+      went_well (S.run ~front:true [ click [ on (number_of told "button \"Log in\"") ] ]);
+      check int "and after the next run" 7 !S.Mac.front) [ false; true ]
+
+type deed = They_press | They_write | It_shows of string | It_selects_all | It_hangs
+
+(* When they are taken back to their own app, the rest of a password goes to that one. *)
+let whoever_can_be_typing_a_password_stays_there () =
+  let focus secret = click [ secret ] and fill secret = step "fill" [ secret; "text", `String "s3cret" ] in
+  List.iter (fun (what, first, later, in_front) ->
+      List.iter (fun goes_on ->
+          let module S = Scene () in
+          S.open_mail ();
+          let secret = for_a_password (S.field "" (at 720. 250. 100. 20.)) in
+          add S.window secret;
+          let number = on (number_of (S.look 1) "secure text field") in
+          let happens = function
+            | They_press -> S.Mac.by_hand ()
+            | They_write -> S.Mac.writes ()
+            | It_shows text -> set secret "AXValue" (Text text)
+            | It_selects_all -> set secret "AXSelectedTextRange" (Span (0, String.length (held secret)))
+            | It_hangs -> S.Mac.busy := Some (S.notes.pid, infinity) in
+          S.Mac.on_front := (fun pid ->
+              if pid = S.notes.pid then
+                List.iter (fun (seconds, deed) -> S.Mac.after seconds (fun () -> happens deed)) later);
+          let more = if goes_on then [ step "open" [ "app", `String "Mail" ] ] else [] in
+          let ran = S.run ~front:true (first number :: wait 5_000 :: more) in
+          let hangs = List.exists (fun (_, deed) -> deed = It_hangs) later in
+          let fails = if goes_on && in_front = 10 then Some 2 else None in
+          if not hangs then check (option int) (what ^ ": " ^ ran.words) fails (failed_at ran);
+          check int (what ^ ", and the app in front") in_front !S.Mac.front) [ false; true ])
+    [ "filled by the run", fill, [], 7;
+      "they were still writing as it came up", fill, [ 0., They_write ], 7;
+      "they write a second later", fill, [ 1.2, They_write ], 10;
+      "they press something", fill, [ 2., They_press ], 10;
+      "the run leaves it to them", focus, [], 10;
+      "the app has not taken it, and waits for another one", fill, [ 3., It_shows "" ], 10;
+      "and it leaves the wrong one there, to be typed over", fill, [ 3., It_selects_all ], 10;
+      "the app hangs, and nobody knows", fill, [ 3., It_hangs ], 10 ]
+
+(* What they type there comes in as the keys of this worker do. So the next one that it sends hides it. *)
+let whoever_types_a_password_on_another_computer_stays_there () =
+  List.iter (fun goes_on ->
+      let module S = Scene () in
+      S.keep_looking_at_their_hands ();
+      add S.window (for_a_password (S.field "" (at 720. 250. 100. 20.)));
+      let secret = on (number_of (S.look 1) "secure text field") in
+      S.Mac.on_front := (fun pid ->
+          if pid = S.notes.pid then S.Mac.after 1.7 (fun () -> S.Mac.from_afar := [ !S.Mac.time ]));
+      let more = if goes_on then [ press "End" ] else [] in
+      went_well (S.run ~front:true (step "fill" [ secret; "text", `String "s3cret" ] :: wait 3_000 :: more));
+      check int "they are still in it" 10 !S.Mac.front) [ false; true ]
+
+(* macOS can take half a second to tell of a press. *)
+let whoever_goes_to_a_password_at_the_last_moment_stays_there () =
+  List.iter (fun tenths ->
+      let module S = Scene () in
+      add S.window (for_a_password (S.field "" (at 720. 250. 100. 20.)));
+      let secret = on (number_of (S.look 1) "secure text field") in
+      S.Mac.on_press := (fun _ -> S.Mac.after 0.3 S.Mac.by_hand);
+      went_well (S.run ~front:true
+                   [ wait (100 * tenths); step "fill" [ secret; "text", `String "s3cret" ]; click [ secret ] ]);
+      check int "they are still in it" 10 !S.Mac.front) [ 1; 2; 3; 4; 5 ]
+
+type asks = Another_app of { holds : string; by_hand : bool } | The_same_app | Macos | Nobody_and_they_type
+
+(* The worker waits to be sure that they have used nothing, and the apps go on. *)
+let whoever_is_asked_for_another_password_stays_there () =
+  List.iter (fun (who, asks, goes_on) ->
+      for tenths = 1 to 24 do
+        let module S = Scene () in
+        S.open_mail ();
+        let secret = for_a_password (S.field "" (at 720. 250. 100. 20.)) in
+        add S.window secret;
+        let keychain = S.Mac.new_app ~pid:30 "Keychain" in
+        let held = match asks with
+          | Another_app { holds; by_hand = _ } -> holds
+          | The_same_app | Macos | Nobody_and_they_type -> "" in
+        let another = for_a_password (S.field held (at 910. 50. 60. 20.)) in
+        let place = { left = 900.; top = 0.; wide = 100.; high = 90. } in
+        let (_ : element) = S.Mac.window keychain ~number:300 ~title:"Unlock" place [ another ] in
+        S.Mac.put_caret another;
+        let number = on (number_of (S.look 1) "secure text field") in
+        let has_begun = ref false and are_asked = ref false and are_taken_away = ref false in
+        let ask () =
+          are_asked := true;
+          match asks with
+          | Another_app { by_hand; holds = _ } -> if by_hand then S.Mac.by_hand (); S.Mac.bring_up keychain.pid
+          | The_same_app -> set secret "AXValue" (Text "")
+          (* It does not come to the front while the app there hides what is typed. *)
+          | Macos when S.Mac.hides_what_is_typed () ->
+            S.Mac.change 300 (fun window -> { window with layer = 1000 });
+            S.Mac.raise_window ~over_all:true 300
+          | Macos -> S.Mac.bring_up keychain.pid
+          | Nobody_and_they_type -> S.Mac.writes (); S.Mac.write_over secret "x" in
+        S.Mac.on_front := (fun pid ->
+            if pid = S.terminal.pid && !are_asked then are_taken_away := true;
+            if pid = S.notes.pid && not !has_begun then begin
+              has_begun := true;
+              S.Mac.after (1. +. Float.of_int tenths /. 10.) ask
+            end);
+        let more = if goes_on then [ step "open" [ "app", `String "Mail" ] ] else [] in
+        (* What they type in the first second can be meant for their own app. *)
+        let ran = S.run ~front:true (wait 1_000 :: step "fill" [ number; "text", `String "s3cret" ] :: more) in
+        S.Mac.sleep 3.;
+        check bool (Printf.sprintf "%s, %d tenths of a second later: %s" who tenths ran.words) false !are_taken_away
+      done)
+    [ "another app", Another_app { holds = ""; by_hand = false }, false;
+      "another app, which remembers one", Another_app { holds = "remembered"; by_hand = false }, false;
+      "another app, and they go there", Another_app { holds = ""; by_hand = true }, true;
+      "the same app", The_same_app, false; "macOS", Macos, false; "macOS, and the run goes on", Macos, true;
+      "nobody, and they type", Nobody_and_they_type, false ]
+
+(* Some terminals hide what is typed at such a prompt, and tell of their text as ever. *)
+let whoever_types_a_password_in_a_terminal_stays_there () =
+  let module S = Scene () in
+  S.Mac.hides_all := Some S.notes.pid;
+  went_well (S.run ~front:true [ click [ on (number_of (S.look 1) "text area") ] ]);
+  check int "the one that asks is still in front" 10 !S.Mac.front
+
+let no_run_takes_the_front_from_a_password () =
+  let module S = Scene () in
+  let theirs = for_a_password (S.field "" (at 10. 50. 60. 20.)) in
+  add (snd (S.Mac.with_number 70)) theirs;
+  S.Mac.put_caret theirs;
+  let ran = S.run ~front:true [ click (there (10., 10.)) ] in
+  check bool ("the run does not begin: " ^ ran.words) true ran.refused;
+  S.nothing_is_sent ();
+  check int "they go on in it" 7 !S.Mac.front
+
 let a_space_still_sliding_is_not_arrival () =
   let module S = Scene () in
   S.open_mail ();
@@ -4426,17 +4574,23 @@ let the_screen_goes_back_when_the_worker_ends () =
 
 (* masc waits two seconds for the end, and then nothing is put right in the apps any more. *)
 let the_end_waits_for_no_app () =
-  let module S = Scene () in
-  let gate = gate () in
-  S.Mac.on_sleep := (fun () -> if !S.Mac.front = S.notes.pid then gate.stand ());
-  let run = Thread.create (fun () -> S.run ~front:true [ wait 300 ]) () in
-  gate.until_somebody_stands ();
-  S.Mac.unheard := max_int;
-  let began = !S.Mac.time in
-  S.Work.stop S.worker;
-  check (Alcotest.float 0.) "their app may come up later" began !S.Mac.time;
-  gate.go_on ();
-  Thread.join run
+  List.iter (fun fills ->
+      let module S = Scene () in
+      let secret = for_a_password (S.field "" (at 720. 250. 100. 20.)) in
+      add S.window secret;
+      let number = on (number_of (S.look 1) "secure text field") in
+      let gate = gate () in
+      let is_at_work () = !S.Mac.front = S.notes.pid && (not fills || held secret <> "") in
+      S.Mac.on_sleep := (fun () -> if is_at_work () then gate.stand ());
+      let steps = [ (if fills then step "fill" [ number; "text", `String "s3cret" ] else wait 300); wait 300 ] in
+      let run = Thread.create (fun () -> S.run ~front:true steps) () in
+      gate.until_somebody_stands ();
+      S.Mac.unheard := max_int;
+      let began = !S.Mac.time in
+      S.Work.stop S.worker;
+      check (Alcotest.float 0.) "their app may come up later" began !S.Mac.time;
+      gate.go_on ();
+      Thread.join run) [ false; true ]
 
 let a_button_comes_up_before_the_worker_ends () =
   let module S = Scene () in
@@ -4592,6 +4746,29 @@ let a_run_that_begins_beside_one_in_front_knows_who_was_there () =
   Option.iter Thread.join !bob;
   check bool "the other one was there in the meantime" true (Option.is_some !bob);
   check int "the person keeps their app when the one in front is over" 7 !S.Mac.front
+
+(* They correct what a run in the back has put into the field, and that one still goes on. *)
+let no_run_takes_the_front_from_a_password_of_another_one () =
+  let module S = Scene () in
+  S.open_mail ();
+  add S.window (for_a_password (S.field "" (at 720. 250. 100. 20.)));
+  let secret = on (number_of (S.look ~keeper:"ada" 1) "secure text field") and began = !S.Mac.time in
+  S.Mac.after 3. (fun () -> S.Mac.by_hand (); S.Mac.bring_up S.notes.pid);
+  let bob = ref None and is_over = ref false and is_refused = ref false in
+  let begins () =
+    Thread.create (fun () ->
+        let ran = S.run ~keeper:"bob" ~window:(Some 200) ~front:true [ click (there (10., 10.)) ] in
+        is_refused := ran.refused;
+        is_over := true) () in
+  beside S.Mac.on_sleep [] ~mine:(fun () ->
+      if !S.Mac.time -. began > 8. && Option.is_none !bob then begin
+        bob := Some (begins ());
+        ignore (comes_true is_over : bool)
+      end);
+  went_well (S.run ~keeper:"ada" [ step "fill" [ secret; "text", `String "s3cret" ]; wait 9_000 ]);
+  Option.iter Thread.join !bob;
+  check bool "the other run does not begin" true !is_refused;
+  check int "and they go on in it" 10 !S.Mac.front
 
 (* Another run knows that by the time it opens a link. *)
 let whoever_leaves_the_app_of_a_run_in_front_is_left_alone () =
@@ -5305,6 +5482,16 @@ let () =
       case "the screen goes back when the window has closed" the_screen_goes_back_when_the_window_has_closed;
       case "an app that does not come up is asked again" an_app_that_does_not_come_up_is_asked_again;
       case "a press waits for the space of its app" a_press_in_front_waits_for_the_space_of_its_app;
+      case "a field for a password does not keep the front" a_field_for_a_password_does_not_keep_the_front;
+      case "whoever can be typing a password stays there" whoever_can_be_typing_a_password_stays_there;
+      case "whoever types a password on another computer stays there"
+        whoever_types_a_password_on_another_computer_stays_there;
+      case "whoever goes to a password at the last moment stays there"
+        whoever_goes_to_a_password_at_the_last_moment_stays_there;
+      case "whoever is asked for another password stays there" whoever_is_asked_for_another_password_stays_there;
+      case "whoever types a password in a terminal stays there" whoever_types_a_password_in_a_terminal_stays_there;
+      case "no run takes the front from a password" no_run_takes_the_front_from_a_password;
+      case "nor from that of another run" no_run_takes_the_front_from_a_password_of_another_one;
       case "a space still sliding is not arrival" a_space_still_sliding_is_not_arrival;
       case "a window that closes on activation never arrives" a_window_that_closes_on_activation_never_arrives;
       case "a window that stays in another space is not pressed" a_window_that_stays_in_another_space_is_not_pressed_in_front;

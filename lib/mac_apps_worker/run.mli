@@ -21,5 +21,6 @@ module Make (Mac : S) : sig
       wait and take pictures. It stops before the next action. No step
       and no letter begins after [longest] seconds. [Error]: it has done
       nothing. With [front] the app that was in front comes back afterwards, and
-      so does the cursor. *)
+      so does the cursor, unless somebody has gone on by then. Only the cursor
+      does when somebody can be typing a password. *)
 end

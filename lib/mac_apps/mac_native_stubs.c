@@ -11,6 +11,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <dlfcn.h>
 #include <stdbool.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <caml/alloc.h>
@@ -327,24 +328,66 @@ CAMLprim value masc_mac_app_in_front(value unit) {
   return Val_int(pid);
 }
 
+CAMLprim value masc_mac_hides_what_is_typed(value unit) { return Val_bool(IsSecureEventInputEnabled()); }
+
+CAMLprim value masc_mac_go_to_app(value app) {
+  OSStatus (*number_of)(pid_t, ProcessSerialNumber *) = dlsym(RTLD_DEFAULT, "GetProcessForPID");
+  OSStatus (*to_the_front)(const ProcessSerialNumber *, OptionBits) =
+    dlsym(RTLD_DEFAULT, "SetFrontProcessWithOptions");
+  ProcessSerialNumber number = { 0, 0 };
+  pid_t pid = Int_val(app);
+  OSStatus status = unimpErr;
+  caml_enter_blocking_section();
+  if (number_of && to_the_front) {
+    status = number_of(pid, &number);
+    if (status == noErr) status = to_the_front(&number, kSetFrontProcessCausedByUser);
+  }
+  caml_leave_blocking_section();
+  return Val_int(status);
+}
+
 /* The Dock gets this while fingers swipe from one space to the next. CGEventTypes.h has no name for it. */
 enum { swipe_for_the_dock = 30 };
 
 /* Of the hardware alone. What this program sends does not count, because of where it goes in: see deliver. */
 static const CGEventSourceStateID by_hand = kCGEventSourceStateHIDSystemState;
 
-static double seconds_since(size_t count, const CGEventType *ways) {
+static double seconds_since(CGEventSourceStateID counted, size_t count, const CGEventType *ways) {
   CFTimeInterval last = INFINITY;
-  for (size_t way = 0; way < count; way++) last = MIN(last, CGEventSourceSecondsSinceLastEventType(by_hand, ways[way]));
+  for (size_t way = 0; way < count; way++) last = MIN(last, CGEventSourceSecondsSinceLastEventType(counted, ways[way]));
+  return last;
+}
+
+static double uptime(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9; }
+
+/* What programs send into the session counts there a moment later, also that of this one, which was sent then. */
+static const CGEventType of_a_program[] = { kCGEventLeftMouseDown, kCGEventKeyDown };
+static _Atomic double last_sent[] = { -INFINITY, -INFINITY };
+static const double longest_on_its_way = 0.1;
+
+static void note_as_sent(CGEventRef event) {
+  for (size_t way = 0; way < sizeof of_a_program / sizeof *of_a_program; way++)
+    if (CGEventGetType(event) == of_a_program[way]) last_sent[way] = uptime();
+}
+
+/* In this order nothing that this program sends meanwhile passes for something of another one. */
+static double seconds_since_another_program(void) {
+  CFTimeInterval last = INFINITY;
+  for (size_t way = 0; way < sizeof of_a_program / sizeof *of_a_program; way++) {
+    const double now = uptime();
+    const CFTimeInterval ago = seconds_since(kCGEventSourceStateCombinedSessionState, 1, &of_a_program[way]);
+    if (ago + longest_on_its_way < now - last_sent[way]) last = MIN(last, ago);
+  }
   return last;
 }
 
 CAMLprim value masc_mac_last_used(value unit) {
   static const CGEventType of_the_mouse[] = { kCGEventLeftMouseDown, kCGEventLeftMouseUp, swipe_for_the_dock };
   static const CGEventType of_the_keys[] = { kCGEventKeyDown, kCGEventFlagsChanged };
-  const double ago[] = { seconds_since(sizeof of_the_mouse / sizeof *of_the_mouse, of_the_mouse),
-                         seconds_since(sizeof of_the_keys / sizeof *of_the_keys, of_the_keys) };
-  return ml_floats(2, ago);
+  const double ago[] = { seconds_since(by_hand, sizeof of_the_mouse / sizeof *of_the_mouse, of_the_mouse),
+                         seconds_since(by_hand, sizeof of_the_keys / sizeof *of_the_keys, of_the_keys),
+                         seconds_since_another_program() };
+  return ml_floats(3, ago);
 }
 
 CAMLprim value masc_mac_holds_a_shortcut(value unit) {
@@ -1087,8 +1130,11 @@ static bool deliver(CGEventRef event, value aim, bool has_a_place) {
   caml_enter_blocking_section();
   /* What comes in at kCGHIDEventTap macOS counts among the events of the hardware, so masc_mac_last_used would take
    * it for something that somebody at this Mac does. */
-  if (pid == 0) CGEventPost(kCGSessionEventTap, event);
-  else if (may) CGEventPostToPid(pid, event);
+  if (pid == 0) {
+    note_as_sent(event);  /* It can count before CGEventPost is done. */
+    CGEventPost(kCGSessionEventTap, event);
+    note_as_sent(event);
+  } else if (may) CGEventPostToPid(pid, event);
   caml_leave_blocking_section();
   CFRelease(event);
   return may;
@@ -1205,6 +1251,8 @@ ONLY_ON_MACOS(masc_mac_numbered, value a)
 ONLY_ON_MACOS(masc_mac_spaces_of, value a)
 ONLY_ON_MACOS(masc_mac_spaces_shown, value a)
 ONLY_ON_MACOS(masc_mac_app_in_front, value a)
+ONLY_ON_MACOS(masc_mac_hides_what_is_typed, value a)
+ONLY_ON_MACOS(masc_mac_go_to_app, value a)
 ONLY_ON_MACOS(masc_mac_last_used, value a)
 ONLY_ON_MACOS(masc_mac_holds_a_shortcut, value a)
 ONLY_ON_MACOS(masc_mac_brings_up_what_is_pressed, value a)

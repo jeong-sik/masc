@@ -121,9 +121,12 @@ module Make () = struct
   let has_keys = ref american
   let presses : float list ref = ref []  (* when somebody at the Mac pressed something, the last time first *)
   let letters : float list ref = ref []  (* and when they wrote *)
+  let from_afar : float list ref = ref []  (* and when somebody wrote on another computer that shows this one *)
+  let last_key = ref neg_infinity  (* of the worker, which goes the same way *)
   let at_a_shortcut = ref false  (* they hold Command, Option or Control *)
   let is_macos_26 = ref false
   let unheard = ref 0  (* so many times that an app is to come to the front, macOS lets it go by *)
+  let hides_all : int option ref = ref None  (* this app hides all that is typed in it, as a terminal can *)
   let holds_the_front = ref false  (* the app in front, for the next one that opens *)
   let arrives = ref false  (* the press that goes on *)
   let caret_stays = ref false  (* whatever is pressed *)
@@ -298,7 +301,9 @@ module Make () = struct
     let began at = Float.of_int (Float.to_int (at *. 2.)) /. 2. in
     let is_told at = began at +. 0.5 <= !time in
     let ago them = Option.fold (List.find_opt is_told them) ~none:infinity ~some:(fun at -> !time -. began at) in
-    { mouse = ago !presses; keys = ago !letters }
+    let from_afar = ago !from_afar in
+    { mouse = ago !presses; keys = ago !letters;
+      from_afar = (if !time -. from_afar > !last_key then from_afar else infinity) }
 
   let holds_a_shortcut () = !at_a_shortcut
 
@@ -475,10 +480,23 @@ module Make () = struct
     if !follows_apps && works_there && not has_one_here then turn_to_the_other_space ();
     if is_another then !on_front pid
 
+  let asks_for_a_password app =
+    let caret = Option.bind (main_window app) (fun number -> List.assoc_opt number app.carets) in
+    let is_for_it it = get it "AXSubrole" = Text "AXSecureTextField" in
+    app.active && (!hides_all = Some app.pid || Option.fold caret ~none:false ~some:is_for_it)
+
+  (* Also for an app in the back that takes itself for the one in front. *)
+  let hides_what_is_typed () = List.exists asks_for_a_password !apps
+
+  let go_to_app pid = if Option.is_none (app_of pid) then Error Gone else Ok (bring_up pid)
+
   let write it name value =
     if it.gone then Error Gone
     else match app_with it, name, value with
       | Some _, "AXFrontmost", Flag true when !unheard > 0 -> decr unheard; Ok ()
+      (* Nor does any app come up that asks for it itself while the one in front asks for a password. *)
+      | Some app, "AXFrontmost", Flag true
+        when app.pid <> !front && Option.fold (app_of !front) ~none:false ~some:asks_for_a_password -> Ok ()
       | Some app, "AXFrontmost", Flag true ->
         holds_the_front := !front = app.pid;
         bring_up app.pid;
@@ -583,6 +601,7 @@ module Make () = struct
     if pressed then
       if code = Mac_apps_worker.Keys.command then !on_command ()
       else if not (towards = In_front && is_sliding ()) then begin
+        if towards = In_front then last_key := !time;
         send (Key { towards; code; text; held });
         !on_key ~code ~text held
       end;

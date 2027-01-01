@@ -44,8 +44,10 @@ type 'element value =
 
 type screen = Awake | Asleep | Locked
 
-type hands = { mouse : float; keys : float }
-(** So many seconds ago somebody at this Mac last did something with them. *)
+type hands = { mouse : float; keys : float; from_afar : float }
+(** So many seconds ago somebody at this Mac last did something with them, and a press or a
+    key last came from another program. One that shows this Mac on another computer sends so
+    what somebody does there. *)
 
 type button = Left | Right | Middle
 type motion = Down of button | Up of button | Move | Drag of button
@@ -109,11 +111,22 @@ module type S = sig
   val app_in_front : unit -> int option
   (** Its pid. It need not have a window. *)
 
+  val hides_what_is_typed : unit -> bool
+  (** Whether a field for a password has the keyboard of an app, also of one in the back
+      that takes itself for the one in front. A terminal can hide all that is typed in
+      it, too. While the app in front does so, macOS lets it go by when another one asks
+      for the front itself, as ["AXFrontmost"] has it do. *)
+
+  val go_to_app : int -> (unit, trouble) result
+  (** Brings the app with this pid to the front as if somebody had chosen it. *)
+
   val last_used : unit -> hands
   (** Of the mouse its left button counts, and a swipe to another space, and of the keys
       each one. macOS tells of it at the end of the half second that it was in, and gives
       the time at which that began. What {!mouse}, {!wheel} and {!key} send does not
-      count. *)
+      count. macOS keeps only the last press and the last key of all that programs send, so
+      one of this program hides what has come [from_afar] before it. What is done at this
+      Mac can count there, too. *)
 
   val holds_a_shortcut : unit -> bool
   (** Whether somebody at this Mac holds Command, Option or Control down. macOS tells

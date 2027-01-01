@@ -14,7 +14,7 @@ type deed =
 val create : unit -> t
 
 val glance : float
-(** So many seconds between two looks at the keys for shortcuts. *)
+(** So many seconds between two looks at the keys. *)
 
 val half_second : float
 (** macOS tells of a press or a key at the end of the half second that it was in, and
@@ -22,7 +22,8 @@ val half_second : float
 
 module Make (Mac : S) : sig
   val look : t -> Clock.t -> unit
-  (** Whether a key for a shortcut is held now. macOS says so only while it is. *)
+  (** Whether a key for a shortcut is held now. macOS says so only while it is, and what
+      has come from afar only until this program sends something. *)
 
   val last_shortcut : t -> Clock.t -> float
   (** When a key for one was held, the last time so far. *)
@@ -38,4 +39,9 @@ module Make (Mac : S) : sig
 
   val have_pressed_since : Clock.t -> float -> bool
   (** So far as macOS has told. *)
+
+  val are_far_away : t -> Clock.t -> since:float -> bool
+  (** Whether somebody has pressed or typed something on another computer that shows this
+      Mac. It can be any other program, too, so this is only to leave them alone. What
+      macOS has not told so far is missing, as in {!have_pressed_since}. *)
 end

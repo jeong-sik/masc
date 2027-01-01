@@ -69,7 +69,8 @@ module Make (Mac : S) : sig
 
   val call_to_the_front : int -> (unit, trouble) result
   (** The app with this pid. It comes a moment later, in the space that shows if it
-      has a window there. *)
+      has a window there. macOS lets this go by while a field for a password has the
+      keyboard in the app in front. *)
 
   val bring_to_front : ?itself:Mac.element -> t -> (unit, string) result
   (** The app, and the space that the window is in. [itself] is the window, for one

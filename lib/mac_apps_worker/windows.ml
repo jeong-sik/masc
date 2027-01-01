@@ -5,9 +5,10 @@ let highest_layer = 19
 
 (* An app keeps windows that nobody can see, some of one point. *)
 let smallest = 40.
+let is_big_enough (window : window) = window.frame.wide >= smallest && window.frame.high >= smallest
 
 let is_for_somebody (window : window) =
-  window.layer >= 0 && window.layer <= highest_layer && window.frame.wide >= smallest && window.frame.high >= smallest
+  window.layer >= 0 && window.layer <= highest_layer && is_big_enough window
 
 let worth_naming window = is_for_somebody window && (window.on_screen || window.title <> "")
 

@@ -96,6 +96,9 @@ module Make (Mac : S) : sig
   val focused : int -> Mac.element option
   (** What takes the keys in the app with this pid. *)
 
+  val hides : Mac.element -> bool
+  (** Whether it is a field that hides its text, so far as its app says so. *)
+
   val row_of : Mac.element -> string
   (** The name of the row that it is in, and empty when it is in none. *)
 

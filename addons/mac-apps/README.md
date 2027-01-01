@@ -167,6 +167,17 @@ gone on to another app by then, or to another window of theirs, stays there, and
 needs the front fails. macOS goes to a space only for a window in it. So a desktop on which
 none is open does not come back, and the space of the run goes on showing.
 
+While a field for a password has the keyboard in the app in front, macOS lets no other one
+come there that asks for it itself. When a run with `front` leaves the keyboard in such a
+field, the worker has macOS go back to the app that was there before, as if somebody had
+chosen it. It does so only when nobody can be typing a password: the run has brought the app
+up, the field holds something that is not all selected, neither macOS nor another app asks for
+a password over it, and nobody has used the mouse or the keyboard meanwhile, be it from
+another computer that shows this Mac. In any other case a password could go to the next app.
+So this one stays in front, also when the run is over or somebody stops it, and a step that
+needs the front for another app fails. It fails, too, while somebody is in a terminal with
+Secure Keyboard Entry on.
+
 An app can come to the front by itself, as with an alert, or when a link opens in the
 browser. Then it goes back behind the one that was there. An app that somebody at the Mac
 has gone to stays. macOS does not say which of the two it was, so the worker goes by

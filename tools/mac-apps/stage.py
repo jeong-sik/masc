@@ -24,6 +24,8 @@ PACKAGE = HERE.parent.parent / "addons" / "mac-apps"
 
 ALERTS = "UserNotificationCenter"
 """The app that asks for macOS itself."""
+ASKS_FOR_PASSWORDS, OVER_ALL = "SecurityAgent", 1000
+"""The one that does so for a password, and the layer of its window."""
 
 Row: TypeAlias = Mapping[str, object]
 
@@ -390,13 +392,24 @@ COMMAND_HELD, OPTION_HELD, CONTROL_HELD, OF_AN_ARROW = 0x100000, 0x80000, 0x4000
 """Of CGEventFlags. An arrow key has the last two by itself."""
 _FROM_A_HAND, _HARDWARE, _LEFT_DOWN, _LEFT_UP, _KEY_DOWN = 0, 1, 1, 2, 10
 _HAND = _graphics.CGEventSourceCreate(_HARDWARE)
+_INTO_THE_SESSION, _OF_ITS_OWN = 1, -1
+_FAR_AWAY = _graphics.CGEventSourceCreate(_OF_ITS_OWN)
+
+
+def _type(key: int, source: int, where: int) -> None:
+    for pressed in (True, False):
+        _graphics.CGEventPost(where, _graphics.CGEventCreateKeyboardEvent(source, key, pressed))
+        time.sleep(0.01)
 
 
 def type_by_hand(key: int) -> None:
     """As if somebody at the Mac pressed it: macOS decides which app it goes to, and counts it as a key of the hardware."""
-    for pressed in (True, False):
-        _graphics.CGEventPost(_FROM_A_HAND, _graphics.CGEventCreateKeyboardEvent(_HAND, key, pressed))
-        time.sleep(0.01)
+    _type(key, _HAND, _FROM_A_HAND)
+
+
+def type_from_afar(key: int) -> None:
+    """As Screen Sharing sends what somebody types on another computer. To macOS it is no key of the hardware."""
+    _type(key, _FAR_AWAY, _INTO_THE_SESSION)
 
 
 def _press_while(holder: int, held: int, key: int, flags: int) -> None:
@@ -437,14 +450,16 @@ class Shown(NamedTuple):
         return 0 <= spot.x - self.left < self.wide and 0 <= spot.y - self.top < self.high
 
 
-def on_the_screen() -> list[Shown]:
-    """The windows of documents, from the front to the back."""
+def on_the_screen(layer: int = 0) -> list[Shown]:
+    """The windows of this layer, from the front to the back. Those of documents are in the first one."""
     ask = """ObjC.import('CoreGraphics');
-        const all = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID);
-        const documents = ObjC.deepUnwrap(ObjC.castRefToObject(all)).filter(it => it.kCGWindowLayer === 0);
-        JSON.stringify(documents.map(({kCGWindowOwnerName: app, kCGWindowBounds: {X, Y, Width, Height}}) =>
-            [app, X, Y, Width, Height]))"""
-    command = ["osascript", "-l", "JavaScript", "-e", ask]
+        function run([layer]) {
+            const all = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID);
+            const asked = ObjC.deepUnwrap(ObjC.castRefToObject(all)).filter(it => it.kCGWindowLayer === Number(layer));
+            return JSON.stringify(asked.map(({kCGWindowOwnerName: app, kCGWindowBounds: {X, Y, Width, Height}}) =>
+                [app, X, Y, Width, Height]));
+        }"""
+    command = ["osascript", "-l", "JavaScript", "-e", ask, str(layer)]
     told = subprocess.run(command, capture_output=True, text=True, check=True, timeout=30).stdout
     return [Shown(*window) for window in json.loads(told)]
 

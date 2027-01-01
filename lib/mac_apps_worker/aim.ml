@@ -116,7 +116,12 @@ module Make (Mac : S) = struct
         | Ok _ when Ending.is_over run.ending -> Some (Error "the worker has ended")
         | Ok _ -> None in
     let is_there =
-      if not (comes most_requests) then Error "macOS did not bring the app to the front"
+      if not (comes most_requests) then
+        Error ("macOS did not bring the app to the front"
+               ^ if Mac.hides_what_is_typed () then
+                 ". It brings none there while the one in front waits for a password, or is a terminal with Secure \
+                  Keyboard Entry on"
+               else "")
       else
         match Clock.find run.clock ~every:moment ~most:longest_slide arrived with
         | Some result -> result

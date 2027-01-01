@@ -7,6 +7,9 @@ val has_closed : int -> string
 val closed : int -> string
 (** Why nothing more can be done in the window with this number. *)
 
+val is_big_enough : window -> bool
+(** For somebody to read something in it. Most items of the menu bar are not. *)
+
 type mine = {
   own : window list;
       (** The one in front of the others is first, and those that are not on the screen are last. *)

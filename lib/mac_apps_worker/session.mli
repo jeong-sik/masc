@@ -22,7 +22,8 @@ module Make (Mac : S) : sig
   (** Waits until no other run has the screen, if it works in front. When it is
       over, each display shows its space again, and the window that somebody was in
       is in front, with the cursor where it was. Whoever has taken the screen back
-      by then keeps it as it is. *)
+      by then keeps it as it is. An app in which they can be typing a password stays in
+      front. *)
 
   val behind_others : t -> (unit -> 'a) -> 'a
   (** What is done here can bring an app to the front, as when it shows an alert or

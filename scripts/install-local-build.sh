@@ -85,8 +85,8 @@
 # masc just installed does it here. A Skill edited since its installation is
 # kept, and a failure is a warning, not a failed install.
 #
-# A radio station that scripts/install-radio.py published into the workspace
-# goes with masc as well, with the options, webhooks and cables it has. A
+# The newly built Add-on worker upgrades a station published with
+# scripts/install-radio, keeping its options and following its roster. A
 # station that cannot follow, for one because the checkout is not merged, stays
 # as it is with a warning. Stations with another name are not looked for. A
 # running server starts the new station at once, which pauses its programme for
@@ -1519,9 +1519,9 @@ fi
 
 # A running server starts the published station at once, so the station is
 # replaced now and starts again with the server's own restart.
-if [ -f "$repo/scripts/install-radio.py" ] && [ -f "$workspace_root/.masc/config/lane-addons/radio.toml" ]; then
+if [ -f "$workspace_root/.masc/config/lane-addons/radio.toml" ]; then
   step "radio station"
-  python3 "$repo/scripts/install-radio.py" upgrade --base-path "$workspace_root" \
+  "$build_dir/masc_addon_worker.exe" radio-install --checkout "$repo" upgrade --base-path "$workspace_root" \
     --patchbay-worker "$build_dir/masc_addon_worker.exe" \
     --decide "$build_dir/masc_radio_decide.exe" --recording "$build_dir/masc_radio_recording.exe" ||
     warn "the radio station of $workspace_root was not replaced by the one of this build; the lines above say why"

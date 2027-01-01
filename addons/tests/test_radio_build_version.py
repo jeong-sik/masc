@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -135,6 +136,14 @@ class PublishedRecordTests(unittest.TestCase):
         plan = self.install("--dry-run")
         package = Path(self.install("--publish", plan["publish_id"])["manifest_path"]).parent
         return package, json.loads((package / RECORD).read_text())
+
+    def installed_state(self) -> tuple[tuple[bytes, int], ...]:
+        return tuple((path.read_bytes(), path.stat().st_ino) for path in (self.declaration, self.patch))
+
+    def assert_source_conflict(self, refusal: str, reported: str, expected: str):
+        self.assertNotEqual(reported, expected)
+        self.assertIn(f"was built from radio source {reported}", refusal)
+        self.assertIn(expected, refusal)
 
     def test_a_package_records_the_source_that_a_masc_from_the_same_commit_names(self):
         first = self.git("rev-parse", "HEAD")
@@ -334,10 +343,10 @@ class PublishedRecordTests(unittest.TestCase):
                     self.assertEqual(new_record["changed_at"], step_ts)
                     new_stamp = self.stamp()
                     self.assertEqual(new_stamp, f"{new_record['source']}@{step_ts}")
-                    self.assertIn(
-                        f"was built from radio source {before_record['source']}, not {new_record['source']}",
-                        self.upgrade("--decide", decide, "--recording", recording, refused=True),
-                    )
+                    installed = self.installed_state()
+                    refusal = self.upgrade("--decide", decide, "--recording", recording, refused=True)
+                    self.assert_source_conflict(refusal, before_record["source"], new_record["source"])
+                    self.assertEqual(self.installed_state(), installed)
 
                     decide = self.program(f"masc-radio-decide-{step_ts}", clock_model.names_line())
                     recording = self.program(f"masc-radio-recording-{step_ts}", recording_decider.names_line())
@@ -441,7 +450,7 @@ class PublishedRecordTests(unittest.TestCase):
         for index, build_input in enumerate(("scripts/embed-setup.py", "bin/dune"), start=2):
             with self.subTest(build_input=build_input):
                 prior_package, prior_record = live_package, record
-                before_decl = (self.declaration.read_bytes(), self.declaration.stat().st_ino)
+                installed = self.installed_state()
                 step_ts += 1
                 self.env = {**self.env, "GIT_COMMITTER_DATE": f"@{step_ts} +0000"}
                 changed = self.commit(build_input, f"Update {build_input}")
@@ -463,7 +472,6 @@ class PublishedRecordTests(unittest.TestCase):
 
                 fresh_decide = self.program(f"masc-radio-decide-v{index}", clock_model.names_line())
                 fresh_recording = self.program(f"masc-radio-recording-v{index}", recording_decider.names_line())
-                mismatch = f"was built from radio source {prior_record['source']}, not {new_source}"
 
                 for label, decide_bin, recording_bin in (
                     ("old decide", old_decide, fresh_recording),
@@ -472,10 +480,11 @@ class PublishedRecordTests(unittest.TestCase):
                     with self.subTest(stale=label):
                         for mode in (["--dry-run"], []):
                             refused = self.refusal("--decide", decide_bin, "--recording", recording_bin, *mode)
-                            self.assertIn(mismatch, refused)
+                            self.assert_source_conflict(refused, prior_record["source"], new_source)
+                            self.assertEqual(self.installed_state(), installed)
                         upgrade_err = self.upgrade("--decide", decide_bin, "--recording", recording_bin, refused=True)
-                        self.assertIn(mismatch, upgrade_err)
-                        self.assertEqual((self.declaration.read_bytes(), self.declaration.stat().st_ino), before_decl)
+                        self.assert_source_conflict(upgrade_err, prior_record["source"], new_source)
+                        self.assertEqual(self.installed_state(), installed)
                         current_pkg = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
                         self.assertEqual(current_pkg, prior_package)
                         self.assertEqual(readings(current_pkg, {MASC_SOURCE: new_stamp})["radio_version"], "older")
@@ -550,7 +559,7 @@ class PublishedRecordTests(unittest.TestCase):
 
         # Simulate publishing from a clean checkout with a decider binary compiled
         # while a decider file was dirty: its generated stamp is None so --source-id
-        # exits 1, and install-radio.py refuses to publish or upgrade with it.
+        # exits 1, and the publisher refuses to publish or upgrade with it.
         initial_decide = self.program("masc-radio-decide-clean", clock_model.names_line())
         initial_recording = self.program("masc-radio-recording-clean", recording_decider.names_line())
         initial = self.install("--decide", initial_decide, "--recording", initial_recording)
@@ -582,6 +591,35 @@ class PublishedRecordTests(unittest.TestCase):
         self.assertEqual(live_package, initial_package)
         self.assertEqual(readings(live_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
 
+    def test_publication_checks_the_entry_point_and_uses_the_committed_source_helper(self):
+        self.install()
+        installed = self.installed_state()
+        self.commit("addons/radio/worker.py", "Prepare a station upgrade")
+        self.git("fetch", "-q", "origin")
+        marker = self.base / "uncommitted helper ran"
+        for rel in ("scripts/install-radio", "scripts/lib/radio-source-id.sh"):
+            with self.subTest(path=rel):
+                path = self.repo / rel
+                original = path.read_bytes()
+                try:
+                    if rel == "scripts/lib/radio-source-id.sh":
+                        probe = f"#!/bin/sh\nprintf x > {shlex.quote(str(marker))}\n"
+                        path.write_bytes(probe.encode() + original)
+                    else:
+                        path.write_bytes(original + b"\n# local entry point edit\n")
+                    preview = self.install("--dry-run")
+                    self.assertTrue(preview["changed"])
+                    self.assertIn(rel, self.refusal("--publish", preview["publish_id"]))
+                    self.assertEqual(self.installed_state(), installed)
+                    self.assertIn(rel, self.upgrade(refused=True))
+                    self.assertEqual(self.installed_state(), installed)
+                    self.assertFalse(marker.exists())
+                finally:
+                    path.write_bytes(original)
+        self.assertIn("Published", self.upgrade())
+        package = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
+        self.assertEqual(json.loads((package / RECORD).read_text())["source"], self.name())
+
     def test_staged_file_or_head_mismatch_fails_closed_and_keeps_live_installation_and_patch(self):
         self.git("fetch", "-q", "origin")
         decide = self.program("masc-radio-decide-clean", clock_model.names_line())
@@ -590,14 +628,12 @@ class PublishedRecordTests(unittest.TestCase):
         initial_package = Path(initial["manifest_path"]).parent
         # Customize the live patch so we verify it is preserved untouched on every refusal.
         self.patch.write_text(self.patch.read_text(encoding="utf-8") + "\n# operator custom cable\n", encoding="utf-8")
-        before_decl = (self.declaration.read_bytes(), self.declaration.stat().st_ino)
-        before_patch = (self.patch.read_bytes(), self.patch.stat().st_ino)
+        installed = self.installed_state()
         clean_stamp = self.stamp()
         self.assertEqual(readings(initial_package, {MASC_SOURCE: clean_stamp})["radio_version"], "same")
 
         def assert_live_preserved() -> None:
-            self.assertEqual((self.declaration.read_bytes(), self.declaration.stat().st_ino), before_decl)
-            self.assertEqual((self.patch.read_bytes(), self.patch.stat().st_ino), before_patch)
+            self.assertEqual(self.installed_state(), installed)
             live_pkg = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
             self.assertEqual(live_pkg, initial_package)
 
@@ -623,21 +659,30 @@ class PublishedRecordTests(unittest.TestCase):
                 finally:
                     target.write_bytes(original_bytes)
 
-        # If HEAD moves between staging/source.json computation and _release_source,
-        # publication must fail closed rather than mixing commit A's source.json
-        # with commit B's staged files or verification.
+        # The checkout is clean. Only the copy inside the package changes
+        # during its greeting, after the publisher collected the files.
+        original_worker = (self.repo / "addons/radio/worker.py").read_bytes()
+        editing = Path(self.program("edit-staged-worker", clock_model.names_line()))
+        with editing.open("a", encoding="utf-8") as stream:
+            stream.write("printf '\\n# changed during staging\\n' >> ./worker.py\n")
+        flags = ("--decide", str(editing), "--recording", recording)
+        preview = self.install(*flags, "--dry-run")
+        self.assertIn("addons/radio/worker.py", self.refusal(*flags, "--publish", preview["publish_id"]))
+        self.assertIn("addons/radio/worker.py", self.upgrade(*flags, refused=True))
+        self.assertEqual((self.repo / "addons/radio/worker.py").read_bytes(), original_worker)
+        assert_live_preserved()
+
+        # A checkout move must not mix one commit's record with the
+        # program, package or release decision of a second commit.
         first_head = self.git("rev-parse", "HEAD")
         second_head = self.commit("addons/radio/worker.py", "Advance main during staging")
         self.git("switch", "-q", "--detach", first_head)
         moving_decide = Path(self.program("masc-radio-decide-move", clock_model.names_line()))
-        # Move HEAD onto main (second_head == origin/main) during the decider
-        # greeting (after source_head was pinned at first_head, before
-        # _publication_lock / _release_source).
+        # Move HEAD onto main during the decider greeting, after the
+        # publisher pinned first_head and before it admits the package.
         with moving_decide.open("a", encoding="utf-8") as stream:
             stream.write(f"git -C {shlex.quote(str(self.repo))} switch -q main\n")
-        # Preview on clean first_head without triggering the move yet, then publish
-        # using the moving decider so source_head == first_head while _release_source
-        # observes HEAD == main (second_head).
+        # Preview on first_head, then let the program move to second_head.
         clean_decide = self.program("masc-radio-decide-first", clock_model.names_line())
         plan = self.install("--dry-run", "--web-port", "19424", "--decide", clean_decide, "--recording", recording)
         moved_err = self.refusal(
@@ -667,13 +712,14 @@ class PublishedRecordTests(unittest.TestCase):
         for number in range(2):
             self.commit("elsewhere.txt", f"Change something else {number}")
         # Four commits reach the one before the change. Two end after it.
-        full, name = self.repo, self.name()
+        full, command, name = self.repo, self.command, self.name()
+        _, *options = command
         for depth, commit in ((4, changed), (2, None)):
             with self.subTest(depth):
                 self.repo = self.base / f"depth-{depth}"
                 subprocess.run(["git", "clone", "-q", "--depth", str(depth), (self.base / "remote.git").as_uri(),
                                 str(self.repo)], check=True, env=self.env)
-                self.command[2] = str(self.repo / "scripts/install-radio.py")
+                self.command = [str(self.repo / "scripts/install-radio"), *options]
                 self.assertEqual(self.git("rev-parse", "--is-shallow-repository"), "true")
                 package, record = self.published()
                 self.assertEqual((record["source"], record["commit"]), (name, commit))
@@ -681,7 +727,7 @@ class PublishedRecordTests(unittest.TestCase):
                 stamp = self.stamp()
                 self.assertEqual(stamp, f"{name}@{record['changed_at'] if commit else 'unknown'}")
                 self.assertEqual(readings(package, {MASC_SOURCE: stamp})["radio_version"], "same")
-        self.repo = full
+        self.repo, self.command = full, command
 
     def test_no_checkout_names_no_source(self):
         script = str(self.repo / "scripts/lib/radio-source-id.sh")
@@ -691,6 +737,27 @@ class PublishedRecordTests(unittest.TestCase):
         asked = subprocess.run(["sh", script, "."], cwd=self.workspace, env=env, capture_output=True, text=True)
         self.assertNotEqual(asked.returncode, 0)
         self.assertEqual(asked.stdout, "")
+
+        # A full copy without Git metadata cannot publish a preview. Call
+        # the worker directly to separate its checkout check from the shell.
+        unpacked = self.base / "station sources"
+        shutil.copytree(self.repo, unpacked, ignore=shutil.ignore_patterns(".git"))
+        _, *options = self.command
+        for checkout in ([], ["--checkout", str(unpacked)]):
+            with self.subTest(checkout=checkout):
+                result = subprocess.run(
+                    [self.installer, "radio-install", *checkout, *options, "--dry-run"],
+                    cwd=self.workspace, env=env, capture_output=True, text=True,
+                )
+                if checkout:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(str(unpacked), result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("--checkout", result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertFalse(self.declaration.exists())
+                self.assertFalse(self.patch.exists())
 
 
 if __name__ == "__main__":

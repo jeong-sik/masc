@@ -101,11 +101,17 @@ type tool_hook = Validate_input | Validate_output
 type worker_service = Mcp_tools | Browser_service of Browser_lane.Backend.t
 
 type request_schema_policy = Package_schema_only | Consumer_request_schema
+type exact_route = Lane_or_patch | Patch_only
+(** An exact output normally takes its installation's lane and can ask
+    the Patchbay when the lane has no table. [Patch_only] requires that
+    absence. A conflicting lane never gets the input or supplies an answer. *)
+
 type exact_output = {
   name : string;
   description : string option;
   schema : Yojson.Safe.t;
   request_schema : request_schema_policy;
+  route : exact_route;
 }
 (** A named exact output the package asks the host to run: [[world.exact_outputs.<name>]]
     in the manifest, with the JSON Schema read from the package file it names.

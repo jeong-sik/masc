@@ -57,6 +57,7 @@ directory = "skills"
 
 # Presenter review can use a walk on out.exact:script_verdict.
 [world.exact_outputs.script_verdict]
+route = "patch"
 description = "진행자 원고 검수를 script_verdict로 선택하면 이 출력에 연결된 walk가 원고와 인용 자료를 받아 해당 판본을 심사합니다."
 schema = "schemas/script-verdict.json"
 

@@ -161,7 +161,7 @@ let exact_outputs ~tracked_files ~directory world =
       else Error ("world.exact_outputs." ^ name ^ " requires a name of a-z, 0-9 and _ starting with a letter") in
     match value with
     | Otoml.TomlTable fields | Otoml.TomlInlineTable fields
-      when List.for_all (fun (key,_) -> List.mem key ["description";"schema";"request_schema"]) fields
+      when List.for_all (fun (key,_) -> List.mem key ["description";"schema";"request_schema";"route"]) fields
         && List.length fields=List.length (List.sort_uniq String.compare (List.map fst fields)) ->
         let* path = match List.assoc_opt "schema" fields with
           | Some (Otoml.TomlString path) -> Ok path
@@ -189,12 +189,20 @@ let exact_outputs ~tracked_files ~directory world =
               | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _
               | Otoml.TomlArray _ | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _) ->
               Error ("world.exact_outputs." ^ name ^ ".request_schema requires a boolean") in
-        let* schema = read_schema name path in Ok { name; description; schema; request_schema }
+        let* route = match List.assoc_opt "route" fields with
+          | None | Some (Otoml.TomlString "lane_or_patch") -> Ok Lane_or_patch
+          | Some (Otoml.TomlString "patch") -> Ok Patch_only
+          | Some (Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+              | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
+              | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _
+              | Otoml.TomlArray _ | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _) ->
+              Error ("world.exact_outputs." ^ name ^ ".route must be patch or lane_or_patch") in
+        let* schema = read_schema name path in Ok { name; description; schema; request_schema; route }
     | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
               | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
     | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTable _
     | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ ->
-        Error ("world.exact_outputs." ^ name ^ " accepts a schema path, an optional description and an optional request_schema boolean") in
+        Error ("world.exact_outputs." ^ name ^ " accepts schema, description, route and request_schema") in
   match List.assoc_opt "exact_outputs" world with
   | None -> Ok []
   | Some (Otoml.TomlTable fields | Otoml.TomlInlineTable fields) ->

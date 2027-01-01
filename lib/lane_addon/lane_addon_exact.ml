@@ -1165,6 +1165,9 @@ let run_with ~ended ~without_table ~store ~declaration_id
           | (Call_final (Invalid_output _ | Input_refused _ | Output_limit_reached _) | Outcome_unknown | Not_allowed _ | Request_id_reused)
             as final -> final in
         match previous.final, recovered with
+        | Some (Call_final (Answered { answered_by = Slot _; _ })), _
+          when declared.route = Lane_addon_types.Patch_only ->
+            ended_as (deny ("exact output " ^ request.output ^ " requires an answer from a patch walk"))
         | Some final, (None | Some _) -> Ok (ended (Final (deliver final)))
         | None, Some attempt -> Ok (ended attempt)
         | None, None ->
@@ -1208,6 +1211,11 @@ let run_with ~ended ~without_table ~store ~declaration_id
               Eio.Fiber.check () in
           match runner ~before_dispatch ~after_failed_call ~lane_key ~schema
                   ~size_refused:(size_refused_slots ~schema proofs) request with
+          | (Ok _ | Error (Lane_off | No_admitted_slots | Every_slot_held _))
+            when declared.route = Lane_addon_types.Patch_only ->
+            (* Resolution reads the live registry. Do not enter the returned
+               call or ring around an operator's existing lane, even if off. *)
+            ended_as (deny ("exact output " ^ request.output ^ " requires a patch but " ^ lane_key ^ " has a table"))
           | Error unavailable ->
             let defer reason =
               let* () = save {previous with attempts = previous.attempts @ [Deferred reason]} in

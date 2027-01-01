@@ -94,6 +94,13 @@ it('a key pressed while another is held joins it, and the first one never goes u
   expect(runs(frames).map(one => one[0])).toEqual(['right', 'right+space', 'right', ''])
 })
 
+it.each([10, 80, 300])('a run that ends in a jump jumps in its direction, answers after %i ms', (answerMs) => {
+  const { frames } = play([
+    [0, 'down', 'right'], [500, 'down', 'space'], [540, 'up', 'right'], [640, 'up', 'space'],
+  ], answerMs)
+  expect(runs(frames).map(one => one[0])).toEqual(['right', 'right+space', 'space', ''])
+})
+
 it('keys held together for long enough to mean it go out together', () => {
   const { frames } = play([[0, 'down', 'up'], [60, 'down', 'right'], [260, 'up', 'up'], [320, 'up', 'right']], 300)
   expect(runs(frames).map(one => one[0])).toEqual(['up', 'up+right', 'right', ''])

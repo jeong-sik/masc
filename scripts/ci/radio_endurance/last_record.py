@@ -17,13 +17,15 @@ class LastRecord(shows.ShowSongTests):
         end = _kst_ts(23,59) + 60
         room = 181.397
         take = 46.02
-        self.now = end - room - self.train["seconds"]
+        self.now = end - room - self.train["seconds"] - 6
         a = self.store.upsert_track(track_id="EFGHIJKLMNO", source=TrackSource.YOUTUBE,
                                     artist="노을", title="물결", seconds=146)
         b = self.store.upsert_track(track_id="FGHIJKLMNOP", source=TrackSource.YOUTUBE,
                                     artist="노을", title="빈터", seconds=120)
-        await self.call("host-a","radio_play",channel="main",track_id=self.train["id"])
-        current = self.store.current_segment()
+        await self.air.speak(actor="host-a", channel="main", text="저녁 막차입니다. {song}.",
+                             track_id=self.train["id"], consent=True)
+        current = await self.boundary()
+        self.assertEqual(current["ends_at"], end - room)
         self.now += 12
         page = await self.call("host-a","radio_search",channel="main",source="catalog",
                                query="물결",compare_with="빈터")

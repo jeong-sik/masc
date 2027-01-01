@@ -707,7 +707,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.candidate_sha }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -720,9 +720,10 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE"
           mkdir "$RUNNER_TEMP/proof" "$RUNNER_TEMP/parent"
-          git rev-parse HEAD HEAD^ | tee "$RUNNER_TEMP/proof/versions.txt"
+          git rev-parse HEAD HEAD~2 | tee "$RUNNER_TEMP/proof/versions.txt"
           git -C driver rev-parse HEAD | tee -a "$RUNNER_TEMP/proof/versions.txt"
-          git archive HEAD^ addons | tar -x -C "$RUNNER_TEMP/parent"
+          test "$(git rev-parse HEAD~2)" = c362742879813b0abcffd3391291708a1c66ab43
+          git archive HEAD~2 addons | tar -x -C "$RUNNER_TEMP/parent"
           python3 -m venv "$RUNNER_TEMP/radio"
           "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
           compare_presenter() {

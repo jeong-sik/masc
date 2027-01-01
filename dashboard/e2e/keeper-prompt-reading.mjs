@@ -509,6 +509,27 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   const id = 'sha256:' + 'a'.repeat(64)
   const samples = captures.filter(({ index }) => [4, 3, 1].includes(index.absolute_turn))
   const memoryRequests = []
+  const historyRequests = []
+  const writeRef = samples.find(item => item.index.absolute_turn === 1).index.turn_ref
+  await page.route(url => url.origin === origin && url.pathname === base + 'memory-replacement', route => {
+    const query = new URL(route.request().url()).searchParams
+    const turn_ref = query.get('turn_ref')
+    const execution_id = query.get('execution_id')
+    historyRequests.push([route.request().method(), turn_ref, execution_id])
+    return route.fulfill({ json: {
+      keeper, turn_ref, execution_id, cursor: null, outcome: 'committed', before: id,
+      after: 'sha256:' + createHash('sha256').update('다음 주부터 관측 장소가 바뀝니다.').digest('hex'),
+      revision: 6, disposition: 'inserted', invalidated: 1, summary_retained: true,
+      journal: { status: 'direct', matched_seq: 11, through_seq: 15, through_revision: 9,
+        moves: [{ seq: 12, relation: 'merge', target: 'sha256:' + 'c'.repeat(64) }], removed_at: 14 },
+      subsequent: { coverage: 'complete', next: null, source_found: true, source_outcome: 'completed',
+        turns: [
+          { turn_ref: 'trace-two#1', runtime: 'Claude Code', outcome: 'cancelled', assembly: { status: 'missing' } },
+          { turn_ref: 'trace-three#1', runtime: 'Codex', outcome: 'completed',
+            assembly: { status: 'observed', before: false, after: false, later: [12] } },
+        ] },
+    } })
+  })
   const questionText = '해 뜨기 전 관측은 어디에서 시작하나요?'
   const sampleTime = turn => samples.find(s => s.index.absolute_turn === turn).index.captured_at
   const latest = sampleTime(3)
@@ -591,6 +612,19 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   await activities.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
   assert(await activities.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
   await capture(page, size + '-keeper-memory-tools')
+  assert.deepEqual(historyRequests, [])
+  await activities.getByRole('button', { name: '교체 이후 보기' }).click()
+  const history = activities.getByRole('region', { name: '교체 이력' })
+  await history.getByRole('list', { name: '교체 이후 시작된 턴' }).waitFor()
+  assert.deepEqual(historyRequests, [['GET', writeRef, 'edit']])
+  assert.deepEqual(memoryRequests, [writeRef])
+  await history.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture(page, size + '-keeper-memory-replacement')
+  await history.locator('summary').filter({ hasText: '변경 순서' }).click()
+  assert(await history.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+  assert(await reader.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+  await activities.getByRole('button', { name: '교체 이력 접기' }).click()
+  assert.equal(await history.count(), 0)
   await reader.getByRole('button', { name: '기억 도구 기록 접기' }).click()
   await reader.getByRole('button', { name: '기억 조립본 보기' }).click()
   const prepared = reader.locator('.km-scene pre')

@@ -4,7 +4,9 @@ import { parseUniqueJson } from '../../lib/json-unique'
 import type { RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
 import { ok } from '../../lib/result'
 import { isNonBlank, isRecord } from '../../lib/type-guards'
-import { recordedReplacementTarget } from './keeper-memory-actions-api'
+import { sessionEpoch } from '../../core/auth'
+import { permissionRevision } from '../../core/transport'
+import { ReplacementHistory } from './keeper-memory-replacement'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { readKeeperTurnToolCalls } from './keeper-tool-calls-read'
 import { recordedQuestion } from './keeper-world-page'
@@ -21,7 +23,7 @@ interface Activity {
   request?: string
   detail?: string
   target?: string
-  replaced?: string
+  checkWrite?: boolean
   premises?: readonly string[]
 }
 
@@ -72,15 +74,13 @@ function activity(entry: KeeperToolCallEntry): Activity | null {
       return { label: '기억 철회', target: isNonBlank(input.memory_id) ? input.memory_id : undefined }
     case 'keeper_memory_write': {
       if (input === null) {
-        const replaced = recordedReplacementTarget(completeOutput(entry))
-        return replaced
-          ? { label: '기억 교체', replaced, detail: '입력 전체는 없지만 저장 기록으로 교체를 확인했습니다.' }
-          : { label: '기억 작성·교체', detail: '입력 전체가 없어 교체 여부와 대상, 근거를 확인할 수 없습니다.' }
+        return { label: '기억 작성·교체', detail: '입력 전체가 없어 요청만으로 교체 여부와 대상을 알 수 없습니다.',
+          checkWrite: entry.truncated_to == null && typeof entry.output === 'string' }
       }
       const target = isNonBlank(input.supersedes) ? input.supersedes : undefined
       const premises = Array.isArray(input.premise_ids) && input.premise_ids.every(isNonBlank)
         ? input.premise_ids : undefined
-      return { label: target ? '기억 교체' : '기억 작성', target, premises }
+      return { label: target ? '기억 교체 요청' : '기억 작성', target, premises, checkWrite: !!target }
     }
     default: return null
   }
@@ -119,9 +119,11 @@ interface Props {
   keeper: string
   turnRef: string
   memoryId?: string
+  following?: boolean
 }
 
-function Actions({ keeper, turnRef, memoryId }: Props) {
+function Actions({ keeper, turnRef, memoryId, following }: Props) {
+  const subject = following ? '교체 직후 기억의 ID' : '선택한 기억의 ID'
   const read = useKeeperRead(useCallback(async (signal: AbortSignal) => {
     const response = await readKeeperTurnToolCalls(keeper, turnRef, signal)
     return response.ok ? ok(project(response.value, keeper, turnRef)) : response
@@ -141,16 +143,20 @@ function Actions({ keeper, turnRef, memoryId }: Props) {
           </div>
           ${row.request && html`<p>${row.request}</p>`}
           ${row.detail && html`<p className="kp-roster-sub">${row.detail}</p>`}
-          ${memoryId && row.target === memoryId && html`<p>선택한 기억의 ID를 대상으로 지정했습니다.</p>`}
-          ${memoryId && row.replaced === memoryId && html`<p>저장 기록에서 선택한 기억의 교체를 확인했습니다.</p>`}
-          ${memoryId && row.premises?.includes(memoryId) && html`<p>선택한 기억의 ID를 근거로 지정했습니다.</p>`}
+          ${memoryId && row.target === memoryId && html`<p>${subject}를 대상으로 지정했습니다.</p>`}
+          ${memoryId && row.premises?.includes(memoryId) && html`<p>${subject}를 근거로 지정했습니다.</p>`}
+          ${!following && row.checkWrite && (row.outcome === 'succeeded' || row.outcome === 'failed') && html`
+            <${ReplacementHistory} keeper=${keeper} turnRef=${turnRef} executionId=${row.id} memoryId=${memoryId}
+              named=${!!row.target} tools=${(ref: string, id: string) => html`
+                <${MemoryTurnTools} keeper=${keeper} turnRef=${ref} memoryId=${id} following=${true} />`} />
+          `}
         </li>`)}
       </ul>
     `}
   </div>`
 }
 
-export function MemoryTurnTools(props: Props) {
+function ToolLog(props: Props) {
   const [open, setOpen] = useState(false)
   return html`
     <button type="button" className="btn-ghost" aria-expanded=${open} onClick=${() => setOpen(!open)}>
@@ -158,4 +164,9 @@ export function MemoryTurnTools(props: Props) {
     </button>
     ${open && html`<${Actions} ...${props} />`}
   `
+}
+
+export function MemoryTurnTools(props: Props) {
+  const key = JSON.stringify([sessionEpoch.value, permissionRevision.value, props.keeper, props.turnRef, props.memoryId])
+  return html`<${ToolLog} key=${key} ...${props} />`
 }

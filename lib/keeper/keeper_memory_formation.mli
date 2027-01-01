@@ -43,6 +43,17 @@ type t = { coverage : coverage; events : event list }
 val proof_coverage : t -> Keeper_memory_formation_proof.coverage
 val proof_event : event -> Keeper_memory_formation_proof.event
 
+val fold_commits
+  :  keepers_dir:string
+  -> keeper_id:string
+  -> init:'a
+  -> f:('a -> Librarian_formation_row.commit -> live:Librarian_log.commit option -> same_bytes:bool -> 'a)
+  -> ('a, unavailable) result
+(** Read the chain selected by the live journal, oldest first. Check the
+    live inventory against the snapshot. Reject a missing start, a second
+    start or broken sequence, digest or revision.
+    A compacted row carries only its ordinary projection. *)
+
 val resolve_many
   :  keepers_dir:string
   -> turns_dir:string

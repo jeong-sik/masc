@@ -186,6 +186,8 @@ let handle_keeper_get_subroutes state req request reqd =
     Memory_reads.handle_facts_get state req reqd name
   | Some Route.(Keeper (Memory_journal, name)) ->
     Memory_reads.handle_journal_get state req reqd name
+  | Some Route.(Keeper (Memory_replacement, name)) ->
+    Server_dashboard_http_keeper_memory_replacement.handle_get state req reqd name
   | Some Route.(Keeper (Memory_os_internals, name)) ->
     Memory_reads.handle_memory_os_internals_get state req reqd name
   | Some Route.(Keeper (Operator_note, name)) -> (

@@ -216,18 +216,18 @@ let follow_facts ~requested ~cause ~slot (commit : Row.commit) facts =
   { facts with by_id }
 ;;
 
-let continues previous (commit : Row.commit) ~same_bytes =
+let continues ~seq ~after ~revision (commit : Row.commit) ~same_bytes =
   let revision_continues =
     match commit.action with
     | Adopt -> true
     | Direct | Read _ | Make_room _ | Synthesize _ | Skip | Checkpoint ->
-      Int.equal commit.revision (if same_bytes then previous.revision else previous.revision + 1)
+      Int.equal commit.revision (if same_bytes then revision else revision + 1)
   in
   Option.fold
     ~none:(Int.equal commit.seq 1)
     ~some:(fun seq -> Int.equal commit.seq (seq + 1))
-    previous.seq
-  && equal_digest previous.after commit.basis
+    seq
+  && equal_digest after commit.basis
   && revision_continues
 ;;
 
@@ -235,7 +235,8 @@ let advance ~requested scan (commit : Row.commit) =
   let same_bytes = equal_digest commit.basis commit.after in
   let continuous =
     match scan.chain with
-    | Some previous when continues previous commit ~same_bytes -> Some previous
+    | Some ({ seq; after; revision; _ } as previous)
+      when continues ~seq ~after ~revision commit ~same_bytes -> Some previous
     | Some _ | None -> None
   in
   let gap = Option.is_some scan.chain && Option.is_none continuous in
@@ -368,18 +369,8 @@ let resolve_units path formations =
   else without_links ()
 ;;
 
-let read_anchor ~keepers_dir ~keeper_id ~requested ~snapshot_sha256 ~snapshot_revision =
+let read_journal ~keepers_dir ~keeper_id =
   let path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
-  let init = { chain = None; gap = false; anchor = Unseen } in
-  let f = scan_row ~requested ~snapshot_sha256 ~snapshot_revision in
-  let verify_scan = function
-    (* Even a later complete row can have adopted the same observed bytes.
-       Without decoding it, the scan cannot establish a unique generation. *)
-    | { gap = true; _ } -> Error Journal_unreadable
-    | { anchor = Unseen; _ } -> Error Snapshot_not_retained
-    | { anchor = Repeated; _ } -> Error Snapshot_ambiguous
-    | { anchor = Found (coverage, facts); _ } -> Ok (coverage, facts)
-  in
   (* Copy only complete rows under the file lock. JSON decoding and replay run
      on the verified copy after releasing the lock used by the writer. *)
   match Fs_compat.fold_private_jsonl_locked_result path ~init:[] ~f:(fun rows row -> row :: rows) with
@@ -404,9 +395,66 @@ let read_anchor ~keepers_dir ~keeper_id ~requested ~snapshot_sha256 ~snapshot_re
          | None -> Ok []
          | Some digest -> Result.map_error (fun _ -> Journal_unreadable) (Archive.read ~log_path:path digest))
     in
-    let scan = List.fold_left f init archived in
-    List.fold_left (fun scan line -> f scan (Row.of_log line)) scan live |> verify_scan
+    Ok (archived, live)
   | Private_file_failed _ | Private_file_failed_with_cleanup_failure _ -> Error Journal_unreadable
+;;
+
+let fold_commits ~keepers_dir ~keeper_id ~init ~f =
+  let open Result.Syntax in
+  let* archived, live = read_journal ~keepers_dir ~keeper_id in
+  let* current, digest =
+    match Keeper_memory_os_current.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id with
+    | Ok (Some image) -> Ok image
+    | Ok None -> Error Snapshot_not_retained
+    | Error _ -> Error Journal_unreadable
+  in
+  let module Evidence = Librarian_history_effects in
+  let* projected =
+    match Evidence.project ~current (List.rev_map Evidence.entry live) with
+    | Some rows -> Ok rows
+    | None -> Error Fact_version_unproved
+  in
+  let step ~live cursor row =
+    let* previous, state = cursor in
+    match previous, row with
+    | None, Row.Started { snapshot; revision } ->
+      Ok (Some (None, snapshot, revision), state)
+    | Some (seq, after, revision), Row.Committed commit ->
+      let same_bytes = equal_digest commit.basis commit.after in
+      if continues ~seq ~after ~revision commit ~same_bytes
+      then Ok (Some (Some commit.seq, commit.after, commit.revision), f state commit ~live ~same_bytes)
+      else Error Journal_unreadable
+    | Some _, Started _ | None, Committed _ -> Error Journal_unreadable
+  in
+  let first = List.fold_left (step ~live:None) (Ok (None, init)) archived in
+  let rec finish cursor logs rows =
+    match logs, rows with
+    | [], [] -> cursor
+    | line :: logs, row :: rows ->
+      let live = match line with Librarian_log.Started _ -> None | Committed c -> Some c in
+      finish (step ~live cursor row) logs rows
+    | [], _ :: _ | _ :: _, [] -> Error Journal_unreadable
+  in
+  let* previous, result = finish first live projected in
+  match previous with
+  | Some (_, after, revision)
+    when Int.equal current.revision revision && equal_digest after (digest ()) -> Ok result
+  | None | Some _ -> Error Snapshot_not_retained
+;;
+
+let read_anchor ~keepers_dir ~keeper_id ~requested ~snapshot_sha256 ~snapshot_revision =
+  let open Result.Syntax in
+  let* archived, live = read_journal ~keepers_dir ~keeper_id in
+  let init = { chain = None; gap = false; anchor = Unseen } in
+  let f = scan_row ~requested ~snapshot_sha256 ~snapshot_revision in
+  let scan = List.fold_left f init archived in
+  (* Even a later complete row can have adopted the same observed bytes.
+     Without decoding it, the scan cannot establish a unique generation. *)
+  match List.fold_left (fun scan line -> f scan (Row.of_log line)) scan live with
+  | { gap = true; _ } -> Error Journal_unreadable
+  | { anchor = Unseen; _ } -> Error Snapshot_not_retained
+  | { anchor = Repeated; _ } -> Error Snapshot_ambiguous
+  | { anchor = Found (coverage, facts); _ } -> Ok (coverage, facts)
 ;;
 
 let at_anchor (coverage, facts) (memory_id, fact_version) =

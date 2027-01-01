@@ -4,73 +4,9 @@ module Os_current = Keeper_memory_os_current
 module Os_types = Keeper_memory_os_types
 module Source_current = Keeper_memory_source_current
 
-(* The keys of a receipt. Those of a [write] receipt that say what the write
-   did are in [answer], and [answer_of_output] keeps exactly these: a receipt
-   and the repeat guard cannot drift apart without the compiler seeing it. *)
-module Receipt_key = struct
-  let ok = "ok"
-  let error_kind = "error_kind"
-  let effect_disposition = "effect_disposition"
-  let detail = "detail"
-  let outcome = "outcome"
-  let store = "store"
-  let memory_id = "memory_id"
-  let identity_disposition = "identity_disposition"
-  let basis = "basis"
-  let superseded_memory_id = "superseded_memory_id"
-  let supersedes = "supersedes"
-  let unwritable = "unwritable"
-  let source_path = "source_path"
-  let source_sha256 = "source_sha256"
-  let missing_premise_ids = "missing_premise_ids"
-  let removed_memory_ids = "removed_memory_ids"
-  let support_invalidations = "support_invalidations"
-
-  (* These say when a write landed and how much of it there was, or tell the
-     model about it. They are not what the write did. *)
-  let revision = "revision"
-  let recorded_at = "recorded_at"
-  let rows_written = "rows_written"
-  let working_state_retained = "working_state_retained"
-  let what_committed = "what_committed"
-  let rechecked_replacement = "rechecked_replacement"
-
-  (* [revision] and [recorded_at] move on every write, including a
-     re-observation that changed nothing, so the repeat guard reads the answer
-     without them (2026-10-05: twelve claims rewritten 1,861 times, each
-     receipt different only there). A key this list does not name stays out
-     of the answer: a new stamp then cannot hide a loop, and a new field that
-     does carry a change costs at most one resume. *)
-  let answer =
-    [ ok
-    ; error_kind
-    ; effect_disposition
-    ; detail
-    ; outcome
-    ; store
-    ; memory_id
-    ; identity_disposition
-    ; basis
-    ; superseded_memory_id
-    ; supersedes
-    ; unwritable
-    ; source_path
-    ; source_sha256
-    ; missing_premise_ids
-    ; removed_memory_ids
-    ; support_invalidations
-    ]
-  ;;
-end
-
-let answer_of_output output_text =
-  let names_answer (key, _) = List.exists (String.equal key) Receipt_key.answer in
-  match Yojson.Safe.from_string output_text with
-  | `Assoc fields when List.mem_assoc Receipt_key.ok fields ->
-    Some (`Assoc (List.filter names_answer fields))
-  | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-  | exception Yojson.Json_error _ -> None
-;;
+module Receipt = Keeper_memory_write_receipt
+module Receipt_key = Receipt.Key
+let answer_of_output = Keeper_memory_write_receipt.answer_of_output
 
 let memory_ids ids = `List (List.map (fun id -> `String id) ids)
 
@@ -300,7 +236,7 @@ let identity_disposition ~memory_id (effects : Librarian_effects.t) =
    again keeps the basis it had, which the commit does not carry. *)
 let identity_receipt = function
   | Inserted fact ->
-    [ Receipt_key.identity_disposition, `String "inserted"
+    [ Receipt_key.identity_disposition, `String (Receipt.disposition_name Receipt.Inserted)
     ; ( Receipt_key.what_committed
       , `String
           "One current fact was inserted. Its memory_id identifies the exact claim bytes; \
@@ -308,7 +244,7 @@ let identity_receipt = function
     ; Receipt_key.basis, memory_write_basis_receipt fact.basis
     ]
   | Reobserved ->
-    [ Receipt_key.identity_disposition, `String "reobserved"
+    [ Receipt_key.identity_disposition, `String (Receipt.disposition_name Receipt.Reobserved)
     ; ( Receipt_key.what_committed
       , `String
           "The existing current fact was seen again: only its last_seen moved. No duplicate \
@@ -356,7 +292,7 @@ let write_committed
               have drifted by whole hours (2026-09-01: a 02:42Z event
               recorded as "03:42Z"). *)
          ; Receipt_key.recorded_at, Keeper_memory_time.json commit.at
-         ; Receipt_key.outcome, `String "persisted_current_snapshot"
+         ; Receipt_key.outcome, `String Receipt.persisted
          ; Receipt_key.store, `String Keeper_memory_os_fact_version.store_wire_name
          ; Receipt_key.memory_id, `String memory_id
          ; id_history ~keepers_dir ~meta ~memory_id
@@ -441,14 +377,14 @@ let write_ordinary
     write_committed ~keepers_dir:binding.keepers_dir ~meta ~memory_id ~supersedes commit
   | Ok Already_held ->
     unchanged
-      ~outcome:"already_held"
+      ~outcome:Receipt.already_held
       ~what_committed:
         "Nothing was written. This claim is already a current fact with another \
          category or basis, and that fact is as it was. To state it this way, \
          retract its memory_id and write the claim again."
   | Ok Already_done ->
     unchanged
-      ~outcome:"already_superseded"
+      ~outcome:Receipt.already_superseded
       ~what_committed:
         "Nothing was written. The claim is current and the fact supersedes names \
          is not."

@@ -318,6 +318,27 @@ let test_a_reader_fills_while_the_store_is_locked () =
 
 (* --- 2. an append moves the fact -------------------------------------- *)
 
+let test_folded_rows_follow_the_store () =
+  let store = D.open_store (temp_location "djkf_fold") in
+  let project rows json = Yojson.Safe.Util.(json |> member "row" |> to_int) :: rows in
+  let fact = D.fold_parsed_rows ~name:"test_reverse_numbers" ~init:[] ~f:project in
+  D.append store (row 1);
+  D.append store (row 2);
+  let read () =
+    match D.read_fact store fact with
+    | Fact_cell.Held rows -> true, rows
+    | Fact_cell.Read_and_kept rows -> false, rows
+    | Fact_cell.Read_not_kept _ -> fail "the lease-holder did not retain the projection"
+    | Fact_cell.Read_failed error -> fail (D.read_error_to_string error)
+  in
+  let answer = pair bool (list int) in
+  check answer "initial projection follows the file order" (false, [2; 1]) (read ());
+  D.append store (row 1);
+  check answer "the next append extends without rescanning" (true, [1; 2; 1]) (read ());
+  D.directories_removed ();
+  check answer "invalidation rebuilds the same answer" (false, [1; 2; 1]) (read ())
+;;
+
 let test_an_append_moves_the_fact () =
   let store = D.open_store (temp_location "djkf_append") in
   D.append store (row 1);
@@ -1736,6 +1757,7 @@ let () =
             `Quick
             test_the_selection_is_told_the_stores_directory
         ; test_case "what a row makes of it" `Quick test_what_a_row_makes_of_the_selection
+        ; test_case "all retained rows on read, append and invalidation" `Quick test_folded_rows_follow_the_store
         ] )
     ; ( "a window of the newest rows"
       , [ test_case "the window is the newest rows" `Quick test_the_window_is_the_newest_rows

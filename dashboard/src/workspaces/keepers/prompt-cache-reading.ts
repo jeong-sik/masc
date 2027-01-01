@@ -75,6 +75,8 @@ export function describeCachePoint(p: CachePoint): string {
 
 export type RecordLink = 'standalone' | 'exact' | 'turn' | 'earlier' | 'unlinked' | 'ambiguous' | 'missing'
 
+export const TURN_RECORD_ORIGIN = '이전 형식의 요청 기록입니다. 턴 번호만 일치하며 준비본 ID는 없습니다.'
+
 // A retry can reuse the turn, clock and block digests. Only the handoff
 // receipt selects a request. A legacy timestamp can rule a row out but
 // never promote it from turn-level history to an exact match.
@@ -82,12 +84,19 @@ export function selectPromptRecord<T extends { readonly record: TurnRecordEntry 
   entry: PromptCaptureIndexEntry | null | undefined, rows: readonly T[],
 ): { row: T | null; link: RecordLink } {
   if (!rows.length) return { row: null, link: 'missing' }
-  if (!entry) return { row: rows[rows.length - 1]!, link: 'standalone' }
+  const checked = (row: T, link: 'exact' | 'standalone'): { row: T | null; link: RecordLink } => {
+    switch (row.record.prompt_capture_issue) {
+      case 'duplicate': return { row: null, link: 'ambiguous' }
+      case 'unverified': return { row: null, link: 'unlinked' }
+      case undefined: return { row, link }
+    }
+  }
+  if (!entry) return checked(rows[rows.length - 1]!, 'standalone')
   const candidates = rows.filter(({ record }) => record.turn_ref === entry.turn_ref)
   const exact = entry.capture_id === undefined ? [] : candidates.filter(
     ({ record }) => record.prompt_capture_id === entry.capture_id,
   )
-  if (exact.length === 1) return { row: exact[0]!, link: 'exact' }
+  if (exact.length === 1) return checked(exact[0]!, 'exact')
   if (exact.length > 1) return { row: null, link: 'ambiguous' }
   if (candidates.some(({ record }) => record.prompt_capture_id !== undefined)) {
     return { row: null, link: 'unlinked' }
@@ -108,9 +117,7 @@ export function preparationUsage(
     ? '같은 준비본의 턴 기록을 하나로 특정할 수 없어 개별 요청 수치를 제외했습니다.'
     : link === 'unlinked'
       ? '이 준비본에 해당하는 턴 기록을 확인할 수 없어 개별 요청 수치를 제외했습니다.'
-      : link === 'turn' && cache.record && cache.main
-        ? '이전 형식의 요청 기록입니다. 턴 번호만 일치하며 준비본 ID는 없습니다.'
-        : null
+      : null
   if (!explanation) return cache
   const note = [explanation, cache.note].filter(Boolean).join(' ')
   if (!cache.main && !cache.record && (link === 'unlinked' || link === 'ambiguous')) {

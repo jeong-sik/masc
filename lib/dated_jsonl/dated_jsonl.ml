@@ -2504,6 +2504,27 @@ let newest_selected ~name ~select : 'a option fact =
         Fact_cell_laws.selected_step held decoded)
   }
 
+let fold_parsed_rows ~name ~init ~f =
+  let read t =
+    let value = ref init and newest = ref None in
+    let visit ~path row =
+      newest := Some (place_of_day_file_path path);
+      match row with
+      | Parsed json -> value := f !value json
+      | Malformed_json _ -> ()
+    in
+    iter_all_entries_with_path_result t visit
+    |> Result.map (fun () ->
+      { value = !value; newest = !newest; examined_malformed = false })
+  in
+  let step value written =
+    match Lazy.force written.row with
+    | Parsed json -> Some (f value json)
+    | Malformed_json _ -> None
+  in
+  { id = Type.Id.make (); name; read; step }
+;;
+
 (* The newest row that is JSON: every row that is JSON is selected. *)
 let newest_parsed_row : Yojson.Safe.t option fact =
   newest_selected ~name:"newest_parsed_row" ~select:(fun ~base_dir:_ -> function

@@ -64,6 +64,11 @@ describe('keeper turn record response', () => {
     expect(read({ prompt_capture_id: null })?.prompt_capture_id).toBeNull()
     const id = 'a'.repeat(64)
     expect(read({ prompt_capture_id: id })?.prompt_capture_id).toBe(id)
+    for (const issue of ['duplicate', 'unverified']) {
+      expect(read({ prompt_capture_id: id, prompt_capture_issue: issue })?.prompt_capture_issue).toBe(issue)
+      expect(read({ prompt_capture_issue: issue })).toBeUndefined()
+    }
+    expect(read({ prompt_capture_id: id, prompt_capture_issue: false })).toBeUndefined()
     for (const value of ['', id.toUpperCase(), id.slice(1), 0, false, {}, [id]]) {
       expect(read({ prompt_capture_id: value })).toBeUndefined()
     }

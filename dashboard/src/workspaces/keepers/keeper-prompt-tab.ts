@@ -60,7 +60,7 @@ import {
 import { formatSharePercent } from '../../lib/format-metrics'
 import { TurnCachePanel } from './turn-cache-panel'
 import {
-  captureReading, describeCachePoint, preparationUsage, selectPromptRecord, type RecordLink,
+  captureReading, describeCachePoint, preparationUsage, selectPromptRecord, TURN_RECORD_ORIGIN, type RecordLink,
 } from './prompt-cache-reading'
 import {
   keeperTurnRecordsCacheKey,
@@ -240,9 +240,10 @@ function buildTimeline(
   const ordered = [...byRef.entries()]
     .map(([turnRef, { indexEntry, rows }]) => {
       const { row: turnRow, link: recordLink } = selectPromptRecord(indexEntry, rows)
-      const traceId = indexEntry?.trace_id ?? turnRow!.record.trace_id
-      const absoluteTurn = indexEntry?.absolute_turn ?? turnRow!.record.absolute_turn
-      const ts = indexEntry?.captured_at ?? turnRow!.record.ts
+      const identity = indexEntry ?? turnRow?.record ?? rows[rows.length - 1]!.record
+      const traceId = identity.trace_id
+      const absoluteTurn = identity.absolute_turn
+      const ts = indexEntry?.captured_at ?? (turnRow ?? rows[rows.length - 1]!).record.ts
       return { turnRef, traceId, absoluteTurn, ts, indexEntry, turnRow, recordLink }
     })
     .sort((a, b) => (a.ts !== b.ts ? a.ts - b.ts : a.absoluteTurn - b.absoluteTurn))
@@ -494,6 +495,9 @@ function TurnTimeline({
                   </data>
                 `}
                 ${latency !== undefined && html`<span>${Math.round(latency)}ms</span>`}
+                ${record && t.recordLink === 'turn' && html`
+                  <span className="kpt-badge" data-tone="unchanged" title=${TURN_RECORD_ORIGIN}>턴 기준</span>
+                `}
                 ${known && t.indexEntry === null && html`<span className="kpt-badge" data-tone="unchanged">목록에 캡처 없음</span>`}
               </div>
               <div className="kpt-turn-meta">
@@ -577,6 +581,7 @@ function TurnContextStrip({ turn, keeper, comparison }: {
               : html`<span>${USAGE_SCOPE_LABELS[record.usage_scope]} · 점유율 미상</span>`}
             <span>출력 ${record.output_tokens?.toLocaleString('en-US') ?? '미상'} tok</span>
             ${record.request_latency_ms !== undefined && html`<span>지연 ${Math.round(record.request_latency_ms)}ms</span>`}
+            ${turn.recordLink === 'turn' && html`<span data-testid="keeper-record-origin">${TURN_RECORD_ORIGIN}</span>`}
             ${record.selected_model && html`<span className="mono">${record.selected_model}</span>`}
           </div>
         </div>

@@ -44,7 +44,7 @@ import type { TurnRecordEntry, TurnRecordsResponse } from '../../api/dashboard-t
 import type { Result } from '../../lib/result'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { TurnCachePanel } from './turn-cache-panel'
-import { captureReading, preparationUsage, selectPromptRecord } from './prompt-cache-reading'
+import { captureReading, preparationUsage, selectPromptRecord, TURN_RECORD_ORIGIN } from './prompt-cache-reading'
 import { turnContextWindow } from '../../lib/turn-context-window'
 import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
 import { clearKeeperHistoryAction, resetKeeperAction } from './keeper-lifecycle-api'
@@ -940,6 +940,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                           <h3>입력 토큰 · #${selectedTurnRecord.absolute_turn}</h3>
                           <span className="kp-roster-sub">출력 ${selectedTurnRecord.output_tokens?.toLocaleString('en-US') ?? '미상'} tok</span>
                         </div>
+                        ${selection.link === 'turn' && html`<div className="kp-roster-sub">${TURN_RECORD_ORIGIN}</div>`}
                         <${TurnCachePanel} turnRef=${selectedTurnRecord.turn_ref} cache=${selectedUsage} />
                       </div>
                     `

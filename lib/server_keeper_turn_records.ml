@@ -16,6 +16,49 @@ let read ~store ~limit =
       List.rev reversed, skipped)
     (Dated_jsonl.read_recent_result store limit)
 
+(* A receipt covers the Keeper, complete turn identity and the prepared
+   artifacts. One receipt cannot identify two closing requests, including
+   when a page boundary separates the two claims. Keep no record bodies. *)
+module Receipts = Map.Make (Agent_core_sha256)
+
+type occurrence = Once | Repeated
+
+let receipts =
+  let claim index = function
+    | "prompt_capture_id", raw ->
+      (match Prompt_capture_link.of_json raw with
+       | Ok (Prompt_receipt id) ->
+         Receipts.update id (function
+           | None -> Some Once
+           | Some (Once | Repeated) -> Some Repeated) index
+       | Ok (Legacy_prompt_link | No_prompt_receipt) | Error _ -> index)
+    | _, _ -> index
+  in
+  Dated_jsonl.fold_parsed_rows ~name:"turn_prompt_receipts" ~init:Receipts.empty
+    ~f:(fun index -> function
+      | `Assoc fields -> List.fold_left claim index fields
+      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> index)
+;;
+
+let client_encoder ~store ~include_prompt_link =
+  let claims = lazy (Dated_jsonl.read_fact store receipts) in
+  fun (record : Turn_record.t) ->
+    let json = Turn_record.to_client_json ~include_prompt_link record in
+    let issue reason =
+      `Assoc (("prompt_capture_issue", `String reason) :: Yojson.Safe.Util.to_assoc json)
+    in
+    match include_prompt_link, record.prompt_link with
+    | true, Prompt_receipt id ->
+      (match Lazy.force claims with
+       | Fact_cell.Held index | Read_and_kept index | Read_not_kept index ->
+         (match Receipts.find_opt id index with
+          | Some Once -> json
+          | Some Repeated -> issue "duplicate"
+          | None -> issue "unverified")
+       | Read_failed _ -> issue "unverified")
+    | false, _ | true, (Legacy_prompt_link | No_prompt_receipt) -> json
+;;
+
 type exact_error =
   | Store_read_failed of Dated_jsonl.read_error
   | Invalid_target_record of string

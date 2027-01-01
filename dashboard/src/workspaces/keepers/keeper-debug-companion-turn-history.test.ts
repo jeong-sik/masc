@@ -233,6 +233,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     let staleBody = false
     let staleProvider = false
     let recordId: string | undefined
+    let issue: 'duplicate' | 'unverified' | undefined
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
       const captured = windowFailed ? 11 : 9
@@ -251,7 +252,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
         lookups.push(tr.turnRef)
         return tr.turnRef === 'trace-cmp#9'
           ? jsonResponse(turnRecordRelayData('albini', tr.turnRef, {
-              ...row(9, 35).record,
+              ...row(9, 35).record, prompt_capture_issue: issue,
               prompt_capture_id: url.searchParams.get('keeperInputPreparation') === 'promptCaptureId'
                 ? recordId : undefined,
             }))
@@ -336,6 +337,11 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
     await waitFor(() => expect(view.getByTestId('keeper-cache-panel')
       .querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('35'))
+    fireEvent.click(view.getByRole('tab', { name: '실행 추적' }))
+    issue = 'duplicate'
+    fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
+    await view.findByText(/하나로 특정할 수 없어/)
+    expect(view.getByTestId('keeper-cache-panel').querySelector('[role="meter"]')).toBeNull()
     view.unmount()
   })
 

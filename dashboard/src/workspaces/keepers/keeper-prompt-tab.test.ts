@@ -449,6 +449,21 @@ describe('Keeper → Prompt Time-Machine', () => {
     if (!linked) expect(textOf('keeper-cache-panel')).toContain('개별 요청 수치를 제외')
   })
 
+  it('identifies latency as turn-level history even without a cache ratio', async () => {
+    const turns = measuredTurns()
+    Object.assign(turns.entries[0]!.record, {
+      request_latency_ms: 935, cache_read_input_tokens: undefined, cache_creation_input_tokens: undefined,
+    })
+    serve({ turnRecords: () => jsonResponse(turns) })
+    mount()
+    await waitFor(() => expect(textOf('keeper-record-origin')).toContain('턴 번호만 일치'))
+    const chip = container.querySelector('[data-turn-ref="trace-one#7"]')
+    expect(chip?.textContent).toContain('935ms')
+    expect(chip?.textContent).toContain('턴 기준')
+    expect(chip?.querySelector('[data-testid="keeper-prompt-turn-cache-hit"]')).toBeNull()
+    expect(container.querySelector('[role="meter"]')).toBeNull()
+  })
+
   it('does not revive a completed request from another preparation while the new one is pending', async () => {
     const capture_id = 'a'.repeat(64)
     const page = indexTwoTurns()

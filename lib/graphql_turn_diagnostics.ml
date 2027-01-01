@@ -528,7 +528,7 @@ let make_fields (type ctx)
                     { tr_skipped_rows = skipped_rows
                     ; tr_record_json =
                         Yojson.Safe.to_string
-                          (Turn_record.to_client_json
+                          (Server_keeper_turn_records.client_encoder ~store
                              ~include_prompt_link:s.td_include_input_prompt_link record)
                     })
         ; Schema.field "turnTranscript"

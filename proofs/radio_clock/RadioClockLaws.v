@@ -854,6 +854,199 @@ Theorem the_first_deadline_owns_a_tie :
   forall prior why, earlier prior why (Some (lim_at prior)) = prior.
 Proof. intros. unfold earlier. rewrite Nat.ltb_irrefl. reflexivity. Qed.
 
+(** ---- Where a presenter's song ends ----
+
+    The end is fixed when the song starts, so [decide] still cuts nothing
+    (L5). [hard] is the end of the day or the programme. [cut] is the same
+    limit with the next booked minute. *)
+
+(** The minute ends a song only when it leaves the song [least]. Otherwise
+    its clip has gone first or waits, and the song airs whole. That also
+    covers an introduction that runs past the minute. *)
+Definition song_limit (start least : nat) (hard cut : limit) : limit :=
+  match lim_reason cut with
+  | Timed_minute => if lim_at cut <? start + least then hard else cut
+  | Day_end | Slot_end | Answer_window => hard
+  end.
+
+Definition song_end (start length least : nat) (hard cut : limit) : nat :=
+  Nat.min (start + length) (lim_at (song_limit start least hard cut)).
+
+(** Nothing airs between an introduction and its song, so the two are weighed
+    together before the introduction. When the booked minute would leave the
+    song less than [least], its clip airs first and the song follows whole. *)
+Definition clip_goes_first (now intro length least : nat) (cut : limit) : bool :=
+  match lim_reason cut with
+  | Timed_minute =>
+      (lim_at cut <? now + intro + length) && (lim_at cut <? now + intro + least)
+  | Day_end | Slot_end | Answer_window => false
+  end.
+
+(** The instant after which the next booked minute is looked up. A clip that
+    went first has served a minute that is still ahead. *)
+Definition booked_after (now served : nat) : nat := Nat.max now served.
+
+Lemma booked_limit :
+  forall day closing minute,
+    deadline day closing (Some minute) None =
+    if minute <? lim_at (deadline day closing None None)
+    then {| lim_at := minute; lim_reason := Timed_minute |}
+    else deadline day closing None None.
+Proof. reflexivity. Qed.
+
+(** L13. A song with room for [least] never passes the booked minute. *)
+Theorem a_song_ends_by_the_booked_minute :
+  forall day closing minute start length least,
+    start + least <= minute ->
+    song_end start length least (deadline day closing None None)
+      (deadline day closing (Some minute) None) <= minute.
+Proof.
+  intros day closing minute start length least E.
+  unfold song_end. eapply Nat.le_trans; [apply Nat.le_min_r|].
+  unfold song_limit. rewrite booked_limit.
+  destruct (Nat.ltb_spec minute (lim_at (deadline day closing None None)))
+    as [Lt|Ge]; cbn [lim_at lim_reason].
+  - destruct (Nat.ltb_spec minute (start + least)); cbn [lim_at]; lia.
+  - destruct (lim_reason (deadline day closing None None));
+      try destruct (_ <? _); assumption.
+Qed.
+
+(** L14. No song passes the end of its programme or the day. *)
+Theorem a_song_ends_with_its_programme :
+  forall day closing timed start length least,
+    song_end start length least (deadline day closing None None)
+      (deadline day closing timed None) <= lim_at (deadline day closing None None).
+Proof.
+  intros day closing timed start length least.
+  unfold song_end. eapply Nat.le_trans; [apply Nat.le_min_r|].
+  unfold song_limit. destruct timed as [minute|].
+  - rewrite booked_limit.
+    destruct (Nat.ltb_spec minute (lim_at (deadline day closing None None)))
+      as [Lt|Ge]; cbn [lim_at lim_reason].
+    + destruct (minute <? start + least); cbn [lim_at]; lia.
+    + destruct (lim_reason (deadline day closing None None));
+        try destruct (_ <? _); apply Nat.le_refl.
+  - destruct (lim_reason (deadline day closing None None));
+      try destruct (_ <? _); apply Nat.le_refl.
+Qed.
+
+(** L15. A song that fits plays to its own end. *)
+Theorem a_song_that_fits_is_whole :
+  forall day closing timed start length least,
+    start + length <= lim_at (deadline day closing timed None) ->
+    song_end start length least (deadline day closing None None)
+      (deadline day closing timed None) = start + length.
+Proof.
+  intros day closing timed start length least E.
+  unfold song_end. apply Nat.min_l. revert E.
+  unfold song_limit. destruct timed as [minute|].
+  - rewrite booked_limit.
+    destruct (Nat.ltb_spec minute (lim_at (deadline day closing None None)))
+      as [Lt|Ge]; cbn [lim_at lim_reason]; intros E.
+    + destruct (minute <? start + least); cbn [lim_at]; lia.
+    + destruct (lim_reason (deadline day closing None None));
+        try destruct (_ <? _); assumption.
+  - intros E. destruct (lim_reason (deadline day closing None None));
+      try destruct (_ <? _); assumption.
+Qed.
+
+(** L16. A song that ends before its own end and its programme's has played
+    for [least]. *)
+Theorem a_song_cut_by_a_clip_had_its_least :
+  forall day closing timed start length least,
+    let hard := deadline day closing None None in
+    let ending := song_end start length least hard (deadline day closing timed None) in
+    ending < Nat.min (start + length) (lim_at hard) -> start + least <= ending.
+Proof.
+  intros day closing timed start length least. cbv zeta.
+  unfold song_end, song_limit. destruct timed as [minute|].
+  - rewrite booked_limit.
+    destruct (Nat.ltb_spec minute (lim_at (deadline day closing None None)))
+      as [Lt|Ge]; cbn [lim_at lim_reason].
+    + destruct (Nat.ltb_spec minute (start + least)); cbn [lim_at]; lia.
+    + destruct (lim_reason (deadline day closing None None));
+        try destruct (_ <? _); lia.
+  - destruct (lim_reason (deadline day closing None None));
+      try destruct (_ <? _); lia.
+Qed.
+
+(** L17. A clip goes early by less than the introduction and [least]. *)
+Theorem a_clip_goes_first_only_just_before :
+  forall now intro length least cut,
+    clip_goes_first now intro length least cut = true ->
+    lim_reason cut = Timed_minute /\ lim_at cut < now + intro + least.
+Proof.
+  intros now intro length least cut F. unfold clip_goes_first in F.
+  destruct (lim_reason cut); try discriminate F.
+  apply Bool.andb_true_iff in F. rewrite !Nat.ltb_lt in F.
+  split; [reflexivity|exact (proj2 F)].
+Qed.
+
+(** L18. A minute whose clip went first neither ends nor delays the song
+    that follows it. [next] is the timetable's lookup. *)
+Theorem a_served_minute_does_not_return :
+  forall next : nat -> option nat,
+    (forall after minute, next after = Some minute -> after < minute) ->
+    forall now served minute, next (booked_after now served) = Some minute ->
+      now < minute /\ served < minute.
+Proof.
+  intros next H now served minute E. apply H in E. unfold booked_after in E. lia.
+Qed.
+
+(** L19. Once its clip has gone first, [decide] no longer finds the minute
+    due, so L12 covers the early clip as well. *)
+Theorem a_clip_that_went_first_is_served :
+  forall minute paid,
+    due_of minute (Some {| oc_slot := minute; oc_paid := paid |}) = MD_none.
+Proof.
+  intros. unfold due_of. cbn [oc_slot]. rewrite Nat.leb_refl. reflexivity.
+Qed.
+
+(** B9. Weighed without its introduction, the song seems to have room for
+    [least]. It has not, and the clip waits for the whole song. *)
+Theorem bug_song_weighed_alone :
+  exists now intro length least day minute,
+    let hard := deadline day None None None in
+    let cut := deadline day None (Some minute) None in
+    clip_goes_first now 0 length least cut = false /\
+    clip_goes_first now intro length least cut = true /\
+    minute + 100 < song_end (now + intro) length least hard cut.
+Proof.
+  exists 100, 20, 200, 60, 4000, 170. cbv zeta.
+  split; [reflexivity|split; [reflexivity|]]. apply Nat.ltb_lt. reflexivity.
+Qed.
+
+(** B10. Looking the next minute up from [now] finds the minute just served,
+    and the same song waits for its clip again. *)
+Theorem bug_served_minute_returns :
+  exists (next : nat -> option nat) now served,
+    (forall after minute, next after = Some minute -> after < minute) /\
+    next now = Some served /\
+    clip_goes_first now 20 200 60 (deadline 4000 None (next now) None) = true /\
+    clip_goes_first now 20 200 60
+      (deadline 4000 None (next (booked_after now served)) None) = false.
+Proof.
+  exists (fun after => if after <? 1800 then Some 1800
+                       else if after <? 3600 then Some 3600 else None), 1740, 1800.
+  repeat split; try reflexivity.
+  intros after minute E. cbv beta in E.
+  destruct (Nat.ltb_spec after 1800); [injection E as <-; assumption|].
+  destruct (Nat.ltb_spec after 3600); [injection E as <-; assumption|discriminate E].
+Qed.
+
+(** B11. Ending every song at the next booked minute gives a song whose
+    introduction runs past the minute an end before its start. *)
+Theorem bug_song_ends_before_it_starts :
+  exists start length least day minute,
+    let hard := deadline day None None None in
+    let cut := deadline day None (Some minute) None in
+    Nat.min (start + length) (lim_at cut) < start /\
+    song_end start length least hard cut = start + length.
+Proof.
+  exists 1810, 240, 60, 4000, 1800. cbv zeta.
+  split; [apply Nat.ltb_lt; reflexivity|reflexivity].
+Qed.
+
 (** A private question is still in the queue while the station waits
     for its recording. It cannot air, nor can a promised song replace it. *)
 Record line := {

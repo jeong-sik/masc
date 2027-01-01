@@ -1831,6 +1831,12 @@ let test_workflow_rejects_ambiguous_files () =
     ; schedule_file () ^ "\n[[schedules]]\nid = 'daily'\nkeeper = 'beta'\ndelivery = 'queue'\n"
     ; "version = 1\n[patches]\n'../outside' = 'payload'\n"
     ; "version = 1\n[[subscriptions]]\nkeeper_name = 'alpha'\nwake = 'true'\n"
+    ; schedule_file () ^ "recurrence = {kind = 'one_shot'}\n"
+    ; schedule_file () ^ "recurrence = {kind = 'interval', interval_sec = 10, extra = true}\n"
+    ; schedule_file () ^ "recurrence = {kind = 'daily', hour = 51, minute = 2, timezone = 'UTC'}\n"
+    ; schedule_file () ^ "recurrence = {kind = 'interval', interval_sec = '10'}\n"
+    ; schedule_file () ^ "[[addon_schedules]]\nid = 'daily'\ninstallation_id = 'quiz'\nrecurrence = {kind = 'interval', interval_sec = 30}\n"
+    ; "version = 1\n[[addon_schedules]]\nid='one'\ninstallation_id='quiz'\naction='other'\n"
     ; "version = 2\n[groups]\nfoo='x'\n"
     ; "version = 1\n[[unknown]]\nvalue = 1\n"
     ]
@@ -1868,6 +1874,97 @@ let with_workflow_wake f =
              | Some d -> d)
         in
         f place config request read_current)))
+;;
+
+let test_workflow_retime_wake () =
+  with_workflow_wake (fun _place config before read_current ->
+    let file = workflow_file
+        (schedule_file ~delivery:"queue" () ^
+         "recurrence = {kind = 'interval', interval_sec = 7200}\n") in
+    let first = workflow_preview config file in
+    let old = read_current () in
+    Alcotest.(check bool) "a preview holds the timing" true
+      (old.due_at = before.due_at && old.schedule_instance_id = before.schedule_instance_id);
+    let started = Unix.gettimeofday () in
+    let result = workflow_apply config file first in
+    let ended = Unix.gettimeofday () in
+    Alcotest.(check (list string)) "one edited wake" ["written"] (List.map outcome_word result);
+    let after = read_current () in
+    Alcotest.(check bool) "one new interval after the save" true
+      (after.due_at >= started +. 7200. && after.due_at <= ended +. 7200.
+       && after.recurrence = Schedule_domain.Interval { interval_sec = 7200 });
+    Alcotest.(check bool) "no routing or payload change" true (before.payload = after.payload);
+    let unchanged = workflow_apply config file (workflow_preview config file) in
+    Alcotest.(check (list string)) "reapplying leaves the next run where it is" ["unchanged"]
+      (List.map outcome_word unchanged);
+    Alcotest.(check bool) "instance still current" true
+      ((read_current ()).schedule_instance_id = after.schedule_instance_id);
+    let handoff = workflow_file (schedule_file () ^
+       "recurrence = {kind = 'cron', expression = '30 8 * * 1', timezone = 'UTC'}\n" ^
+       daily_cable "now") in
+    let scheduled = workflow_apply config handoff (workflow_preview config handoff) in
+    Alcotest.(check (list string)) "one edit installs both changes" ["written";"written"]
+      (List.map outcome_word scheduled);
+    let changed = read_current () in
+    Alcotest.(check bool) "the recurring wake has the new rule and delivery" true
+      (changed.recurrence = Schedule_domain.Cron { expression = "30 8 * * 1"; timezone = "UTC" }
+       && Payload.route_of_payload (Schedule_domain.payload_to_yojson changed.payload)
+          = Ok Payload.Patchbay_route))
+;;
+
+let test_workflow_retime_action () =
+  with_workflow_wake (fun _place config keeper read_current ->
+    let payload = `Assoc [
+      "kind", `String Schedule_supported_kinds.lane_act;
+      "body", `Assoc ["installation_id", `String "quiz";
+                     "action", `Assoc ["kind", `String "compose"; "questions", `Int 5]]] in
+    let now = Unix.gettimeofday () in
+    let create id recurrence =
+      Schedule_service.create config ~now ~runner_tick_sec:1. ~schedule_id:id
+        ~requested_by:operator ~scheduled_by:operator ~due_at:(now +. 3600.) ~payload
+        ~source:Schedule_domain.Operator_request ~recurrence ()
+      |> Result.map_error Schedule_service.service_error_to_string |> ok "create a direct action"
+    in
+    let original = create "quiz-morning" (Schedule_domain.Interval { interval_sec = 3600 }) in
+    ignore (create "quiz-once" Schedule_domain.One_shot);
+    let backup =
+      Workflow.export ~config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn [Item.Schedules]
+      |> ok "export schedules"
+    in
+    let exported = workflow_file backup.toml in
+    Alcotest.(check bool) "only the action's clock, only for recurring actions" true
+      (exported.actions = [{ schedule_id = "quiz-morning"; installation_id = "quiz";
+                             rule = original.recurrence }]);
+    let draft ?(target = "quiz") id hour = workflow_file (Printf.sprintf
+      "version = 1\n[[addon_schedules]]\nid = %S\ninstallation_id = %S\n\
+       recurrence = { kind = 'daily', hour = %d, minute = 30, timezone = 'UTC' }\n"
+      id target hour) in
+    List.iter (fun file ->
+      Alcotest.(check string) "only the original direct action can be retimed" "refused"
+        (standing_word (find_row (workflow_preview config file) Item.Schedules)))
+      [ draft ~target:"other" "quiz-morning" 9; draft "quiz-once" 9; draft "daily" 9 ];
+    let file = draft "quiz-morning" 9 in
+    let first = workflow_preview config file in
+    let later = draft "quiz-morning" 11 in
+    let other = workflow_preview config later in
+    let saved = workflow_apply config file first in
+    Alcotest.(check (list string)) "retime the direct action" ["written"] (List.map outcome_word saved);
+    Alcotest.(check (list string)) "the earlier comparison is stale" ["conflict"]
+      (List.map outcome_word (workflow_apply config later other));
+    let state = Schedule_store.read_state_result config
+        |> Result.map_error Schedule_store.read_error_to_string |> ok "read after save" in
+    let changed =
+      match Schedule_store.find_schedule state ~schedule_id:"quiz-morning" with
+      | Some request -> request
+      | None -> Alcotest.fail "the action is missing after the edit"
+    in
+    Alcotest.(check bool) "unchanged action and actors" true
+      (changed.payload = original.payload && changed.requested_by = original.requested_by
+       && changed.scheduled_by = original.scheduled_by && changed.requested_at = original.requested_at);
+    Alcotest.(check bool) "the stored local clock" true
+      (changed.recurrence = Schedule_domain.Daily { hour = 9; minute = 30; second = 0; timezone = "UTC" });
+    Alcotest.(check bool) "the Keeper schedule was not touched" true
+      (keeper.schedule_instance_id = (read_current ()).schedule_instance_id))
 ;;
 
 let test_workflow_draft () =
@@ -2061,7 +2158,8 @@ let test_workflow_change_delivery () =
     let exported = workflow_file original.toml in
     Alcotest.(check bool) "only the recurring wake with its queue priority" true
       (exported.schedules =
-        [{ id = "daily"; keeper = "alpha"; delivery = Workflow_file.Queue (Some Keeper_wake_normal) }]);
+        [{ id = "daily"; keeper = "alpha"; delivery = Workflow_file.Queue (Some Keeper_wake_normal)
+         ; recurrence = Some before.recurrence }]);
     List.iter (fun text ->
       match (find_row (rows text) Item.Schedules).standing with
       | Plan.Refused _ -> ()
@@ -2125,6 +2223,8 @@ let () =
     [ ( "workflow TOML"
       , [ Alcotest.test_case "documents and a subscription" `Quick test_workflow_documents
         ; Alcotest.test_case "reject ambiguous inputs" `Quick test_workflow_rejects_ambiguous_files
+        ; Alcotest.test_case "retime a Keeper without touching the message" `Quick test_workflow_retime_wake
+        ; Alcotest.test_case "retime only the existing direct action" `Quick test_workflow_retime_action
         ; Alcotest.test_case "generate an editable draft without writing" `Quick test_workflow_draft
         ; Alcotest.test_case "a route uses the reviewed cable" `Quick test_workflow_rechecks_saved_cable
         ; Alcotest.test_case "a Switch and a direct tick" `Quick test_workflow_checks_the_whole_patch

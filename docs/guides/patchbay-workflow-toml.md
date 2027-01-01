@@ -1,6 +1,6 @@
 # 워크플로 TOML로 여러 설정을 함께 바꾸기
 
-관리자는 **설정 → 워크플로 TOML**에서 서버에 저장된 패치, 반복 예약의 전달 방식,
+관리자는 **설정 → 워크플로 TOML**에서 서버에 저장된 패치, 반복 예약의 주기와 전달 방식,
 Lane 구독, Lane Add-on 선언, 그룹, Keeper 선언을 함께 검토할 수 있습니다.
 배선 랙의 **TOML**에서 링크를 열어도 됩니다. 랙에서 아직 저장하지 않은 편집은 그 탭에 남습니다.
 
@@ -52,8 +52,38 @@ delivery = "patchbay"
   `delivery = "queue"`에 `urgency`가 있으면 원래 값(`immediate`, `normal`, `low`)도 복원합니다.
   대기열에서 긴급도를 생략하면 기존 값을 유지합니다. `delivery = "patchbay"`는 선이 시점을
   정하므로 긴급도 필드를 지워야 합니다. 새 패치 자체는 남습니다. 더 쓰지 않는 패치는 랙에서 끌 수 있습니다.
-- 예약을 새로 만들거나 실행 시각, 작성자, 메시지, 답장 주소를 바꾸지 않습니다.
-  일회성 예약, 도구 호출 대기용 영수증, Add-on 동작 예약은 이 화면에서 옮기지 않습니다.
+- 배선 초안은 기존 예약의 시각, 작성자, 메시지, 답장 주소를 유지합니다.
+  일회성 예약과 도구 호출 대기용 영수증은 편집 대상에서 제외합니다.
+
+## 반복 시각을 바꾸기
+
+배선은 그대로 두고 시각만 바꾸려면 **현재 설정 불러오기**에서 반복 예약을 고르고
+해당 `recurrence`만 수정합니다. 첫 실행 시각을 다시 계산하는 경우는 주기가 실제로 달라질 때입니다.
+Keeper의 주기를 생략하거나 원래 주기를 다시 적용해도 다음 실행은 밀리지 않습니다.
+
+```toml
+version = 1
+
+[[schedules]]
+id = "daily-report"
+keeper = "reports"
+delivery = "queue"
+recurrence = { kind = "cron", expression = "30 8 * * 1-5", timezone = "Asia/Seoul" }
+
+[[addon_schedules]]
+id = "morning-quiz"
+installation_id = "quiz"
+recurrence = { kind = "daily", hour = 8, minute = 30, timezone = "Asia/Seoul" }
+```
+
+위 규칙은 각각 평일 오전 8시 30분과 매일 오전 8시 30분을 가리킵니다.
+한 시간 간격으로 돌리려면 `recurrence = { kind = "interval", interval_sec = 3600 }`을 씁니다.
+간격을 변경하면 저장 시점부터 한 주기 뒤가 첫 실행입니다. 달력 규칙은 다음 시각을 미리
+보여 주며, 그 시각이 지나면 다시 비교해야 합니다. 만료 시각과 기존 실행기 한도를 지킵니다.
+
+`[[addon_schedules]]`는 이미 등록된 Add-on 동작의 실행 주기만 바꿉니다.
+설치 ID를 바꾸거나 동작 인수를 새로 지정할 수 없습니다. 직접 실행하는 예약에는 Keeper나 배선이
+필요하지 않습니다. 같은 예약 ID를 두 번 쓸 수 없습니다.
 
 ## 어떤 항목을 저장하는가
 
@@ -62,7 +92,8 @@ delivery = "patchbay"
 | `[patches]` | 패치 ID별 패치 문서 전체. 배선, 조건, 심의와 실행 순서도 함께 들어갑니다. |
 | `[groups]`, `[keepers]`, `[lane_addons]` | 확장자를 뺀 파일 이름별 선언 전체 |
 | `[[subscriptions]]` | `keeper_name`, `run_id`, `installation_id`, `output_id`로 식별하는 구독 하나와 `wake` 여부 |
-| `[[schedules]]` | 기존 반복 Keeper 예약 하나의 전달 방식과 대기열 긴급도 |
+| `[[schedules]]` | 기존 반복 Keeper 예약 하나의 전달 방식, 대기열 긴급도와 선택적 실행 주기 |
+| `[[addon_schedules]]` | 기존 Add-on 직접 실행 예약의 주기 |
 
 각 선언은 원래 TOML을 문자열 값으로 담습니다. 원문에서 필드를 뺄 경우 해당 문서의 그 설정이
 사라질 수 있습니다. 파일에 없는 **문서**와 선택하지 않은 항목은 그대로 둡니다.

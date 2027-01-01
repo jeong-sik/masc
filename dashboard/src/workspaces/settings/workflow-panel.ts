@@ -46,7 +46,7 @@ function download(text: string) {
   URL.revokeObjectURL(url)
 }
 
-const itemLabel = (item: WorkflowItem) => item === 'schedules' ? '반복 예약 전달 방식' : SETTINGS_ITEM_LABEL[item]
+const itemLabel = (item: WorkflowItem) => item === 'schedules' ? '반복 예약의 전달 방식과 실행 주기' : SETTINGS_ITEM_LABEL[item]
 
 export function WorkflowPanel() {
   const [items, setItems] = useState<ReadonlySet<WorkflowItem>>(new Set<WorkflowItem>(['patches', 'schedules']))
@@ -221,7 +221,13 @@ export function WorkflowPanel() {
           <summary>반복 예약을 배선으로 옮기는 방법</summary>
           <p>위에서 ‘반복 예약으로 배선 만들기’를 누르면 새 패치가 포함된 초안을 만들 수 있습니다. 직접 편집하려면 delivery를 "patchbay"로 바꾸고 urgency를 지운 다음, 활성 패치에
             이 예약에서 같은 Keeper의 받은함으로 가는 선을 하나 연결합니다. 원래 대화에 답하는 예약은 now 또는 at_tick이 필요합니다.</p>
-          <p>돌아가려면 먼저 현재 설정을 내려받아 두세요. 예약 내용과 실행 시각은 유지합니다. 전환하면 대기열의 개별 긴급도는 해제되고 선의 전달 시점이 적용됩니다.</p>
+          <p>돌아가려면 먼저 현재 설정을 내려받아 두세요. 배선 초안은 예약 내용과 실행 시각을 유지합니다. 전환하면 대기열의 개별 긴급도는 해제되고 선의 전달 시점이 적용됩니다.</p>
+        </details>
+        <details>
+          <summary>반복 실행 시각과 간격 바꾸기</summary>
+          <p>‘현재 설정 불러오기’에서 반복 예약을 선택하세요. Keeper 예약은 [[schedules]], Add-on을 직접 실행하는 예약은 [[addon_schedules]]에서 recurrence 한 줄을 바꿉니다. 아래는 매일 오전 8시 30분 예시입니다.</p>
+          <pre className="wf-route-change">recurrence = { kind = "daily", hour = 8, minute = 30, timezone = "Asia/Seoul" }</pre>
+          <p>저장하면 새 시각부터 실행됩니다. interval은 저장 후 지정한 초가 지나면 처음 실행됩니다. 원래 실행할 작업과 담당자는 그대로입니다.</p>
         </details>
         ${source.name && html`<p className="wf-sub">${source.name}${changed && ' · 편집 중'}</p>`}
         ${source.notes.map((note, i) => html`<p key=${i} className="wf-alert">${note}</p>`)}
@@ -237,7 +243,7 @@ export function WorkflowPanel() {
         ${step.kind === 'edit' && html`<p>비교하면 항목별 차이와 저장할 수 없는 이유를 확인할 수 있습니다.</p>`}
         ${'rows' in step && html`
           ${step.kind === 'review' && available.length > 0 && html`
-            <p>저장할 항목을 고르세요. 대기열 복귀 → 설정 문서 → 패치베이 전환 순으로 저장합니다. 켜진 패치는 즉시 동작합니다. 실패한 항목은 따로 표시합니다.</p>
+            <p>저장할 항목을 고르세요. 대기열 예약 → 설정 문서 → 패치베이 예약 → Add-on 예약 순으로 저장합니다. 켜진 패치는 즉시 동작합니다. 실패한 항목은 따로 표시합니다.</p>
             <label><input type="checkbox" checked=${chosen.length === available.length}
               onChange=${() => setSelected(new Set(chosen.length === available.length ? [] : available.map(settingKey)))}
               data-testid="workflow-all" /> 저장 가능한 항목 모두 선택</label>

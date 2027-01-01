@@ -758,14 +758,24 @@ class PresenterCalls(ScriptDeskCase):
         self.assertEqual(reminder["return_binding"], "return-host-a")
         self.assertEqual(json.loads(reminder["payload_json"])["reason"], "station_fill")
         clip = self.store.current_segment("main")
-        receipt = event_id("radio", "return-host-a", reminder["id"])
+        # One poll can dispatch other channels too. A receipt names its
+        # actual reservation, independently of completion order.
+        sent = []
+
+        async def receive(data):
+            message = json.loads(data)
+            sent.append(message)
+            receipt = event_id(message["installation"], message["binding"], message["delivery_id"])
+            return json.dumps({"outcome": "arrived", "event_id": receipt}).encode(), b""
+
         send = AsyncMock(returncode=0)
-        send.communicate.return_value = (json.dumps({"outcome": "arrived", "event_id": receipt}).encode(), b"")
+        send.communicate.side_effect = receive
         with patch("patchbay_signal.asyncio.create_subprocess_exec", return_value=send) as request:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
-        self.assertEqual(request.call_args.args, ("masc-addon-worker", "radio-signal"))
-        message = json.loads(send.communicate.call_args.args[0])
-        self.assertEqual((message["binding"], message["delivery_id"]), ("return-host-a", reminder["id"]))
+        for launch in request.await_args_list:
+            self.assertEqual(launch.args, ("masc-addon-worker", "radio-signal"))
+        message, = [one for one in sent if one["delivery_id"] == reminder["id"]]
+        self.assertEqual((message["installation"], message["binding"]), ("radio", "return-host-a"))
         self.assertEqual(message["kind"], SignalKind.BREAK_REMINDER)
         self.assertEqual(message["payload"], json.loads(reminder["payload_json"]))
         self.assertFalse(self.store.signal_pending(reminder["id"]))
@@ -1246,6 +1256,7 @@ frequency = "FM 98.7"
         send.communicate.return_value = (json.dumps({"outcome": "arrived", "event_id": receipt}).encode(), b"")
         with patch("patchbay_signal.asyncio.create_subprocess_exec", return_value=send):
             await deliver_signal(self.air, self.root, 8935, "radio", result)
+        send.communicate.assert_awaited_once()
         message = json.loads(send.communicate.call_args.args[0])
         self.assertEqual((message["binding"], message["delivery_id"]), ("return-host-a", result["id"]))
         self.assertEqual(message["kind"], SignalKind.BREAK_REMINDER)

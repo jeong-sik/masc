@@ -146,7 +146,9 @@ async function checkTimeWindows({ page, list, size, capture, press }) {
   const [later, earlier] = await windows.evaluateAll(lines => lines.map(line => Object.fromEntries(
     Array.from(line.querySelectorAll('.ct-window-count[title]'), cell => [cell.title, cell.getBoundingClientRect().right]))))
   assert(later.Slack && earlier.Slack, 'Both stretches hold Slack records')
-  if (size === 'desktop') assert.equal(later.Slack, earlier.Slack, 'A service moved to another column between two lines')
+  if (size === 'desktop') for (const service of Object.keys(later)) {
+    if (earlier[service]) assert.equal(later[service], earlier[service], service + ' moved to another column between two lines')
+  }
   for (const line of await windows.all()) {
     assert(await line.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'A folded stretch runs off its line')
     assert((await line.boundingBox()).height >= 44, 'A folded stretch is too small to tap')

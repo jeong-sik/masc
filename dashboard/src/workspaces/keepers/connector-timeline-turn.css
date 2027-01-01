@@ -44,7 +44,7 @@
 .ct-window, .ct-window-head {
   display: grid;
   grid-template-columns:
-    max(var(--ct-leading), 8.5rem) repeat(var(--ct-window-columns), minmax(3.5rem, 5.5rem)) minmax(6rem, 1fr) 10rem;
+    max(var(--ct-leading), 8.5rem) repeat(var(--ct-window-columns), minmax(3.5rem, 4.75rem)) minmax(6rem, 1fr) 10rem;
   align-items: center;
   gap: var(--sp-1) var(--sp-2);
 }
@@ -79,13 +79,15 @@
 :is(.ct-window, .ct-window-head, .ct-window-did) svg { flex: none; }
 :is(.ct-window-count, .ct-window-did li > span > span) > svg { width: 16px; height: 16px; }
 .ct-window-keepers { display: flex; align-items: center; min-width: 0; padding-inline-start: var(--sp-4); }
-.ct-window-keepers > :not(:first-child, :last-child) { margin-inline-start: calc(-1 * var(--sp-1)); }
-.ct-window-keepers > span:last-child { min-width: 0; margin-inline-start: var(--sp-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ct-muted); font-size: var(--fs-13); }
+.ct-window-keepers > * { flex: none; }
+.ct-window-keepers > * + :not(.ct-window-rest, .ct-window-names, .ct-window-unnamed) { margin-inline-start: calc(-1 * var(--sp-1)); }
+.ct-window-keepers > :is(.ct-window-rest, .ct-window-names, .ct-window-unnamed) { margin-inline-start: var(--sp-1); color: var(--ct-muted); font-size: var(--fs-13); }
+.ct-window-keepers > .ct-window-names { flex: 0 1 auto; min-width: 0; margin-inline-start: var(--sp-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :is(.ct-window, .ct-window-did) :is(.kb-sigil, .kb-portrait, .ct-window-shared) { width: 22px; height: 22px; flex: none; }
 /* The portraits overlap, and a ring of the ground keeps each one apart. */
 .ct-window-keepers :is(.kb-sigil, .kb-portrait, .ct-window-shared) { width: 26px; height: 26px; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg-1); }
 /* The names already count the Keepers without a portrait. */
-.ct-window-keepers > .ct-window-rest { display: none; margin-inline-start: var(--sp-1); color: var(--ct-muted); font-size: var(--fs-12); }
+.ct-window-keepers > .ct-window-rest { display: none; }
 .ct-window-shared { display: inline-grid; place-items: center; border-radius: 50%; background: var(--bg-3); color: var(--ct-muted); }
 .ct-window-state { justify-content: flex-end; color: var(--ct-muted); font-size: var(--fs-12); }
 .ct-window-state [data-state] { font-weight: 600; }
@@ -114,6 +116,11 @@
   padding-inline-start: var(--sp-3);
   border-inline-start: 2px solid var(--line-quiet);
 }
+/* Beside the columns there is room for portraits before there is for names. */
+@container connector-feed (max-width: 70rem) {
+  .ct-window-keepers > :is(.ct-window-names, .ct-window-unnamed) { display: none; }
+  .ct-window-keepers > .ct-window-rest { display: inline; }
+}
 /* Without room for columns, each count has its mark beside it on a second row. */
 @container connector-feed (max-width: 60rem) {
   .ct-window-head { display: none; }
@@ -122,8 +129,6 @@
   .ct-window-count[data-empty="true"] { display: none; }
   .ct-window .ct-window-count > :is(svg, .identity-mark, .ct-window-others) { display: inline-flex; }
   .ct-window-keepers { grid-row: 2; justify-self: end; padding: 0; }
-  .ct-window-keepers > span:last-child { display: none; }
-  .ct-window-keepers > .ct-window-rest { display: inline; }
 }
 @container connector-feed (max-width: 46rem) {
   .ct-window-did { margin-inline-start: 0; column-gap: var(--sp-2); }

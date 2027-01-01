@@ -99,10 +99,12 @@ export function WindowRow({ span, columns, names, open, toggle }: {
           <${ServiceMark} id=${providerId} label=${service} /><//>`)}
         ${columns.others && html`<${WindowCount} service="그 외" count=${others}><span className="ct-window-others" aria-hidden="true">그 외</span><//>`}
       </span>
-      <span className="ct-window-keepers">
+      <span className="ct-window-keepers" title=${keepers.map(({ keeper }) => nameOf(keeper)).join(', ')}>
         ${keepers.slice(0, shownPortraits).map(({ keeper }) => html`<${Fragment} key=${keeper ?? ''}>${portrait(keeper)}<//>`)}
-        ${keepers.length > shownPortraits && html`<span className="ct-window-rest">+${keepers.length - shownPortraits}</span>`}
-        <span>${keepers.slice(0, shownNames).map(({ keeper }) => nameOf(keeper)).join(', ')}${unnamed > 0 && ' 외 ' + unnamed}</span>
+        ${keepers.length > shownPortraits && html`<span className="ct-window-rest">
+          <span aria-hidden="true">+${keepers.length - shownPortraits}</span><span className="sr-only">Keeper ${keepers.length - shownPortraits}명 더</span></span>`}
+        <span className="ct-window-names">${keepers.slice(0, shownNames).map(({ keeper }) => nameOf(keeper)).join(', ')}</span>
+        ${unnamed > 0 && html`<span className="ct-window-unnamed">외 ${unnamed}</span>`}
       </span>
       <span className="ct-window-state">
         ${failed > 0 && html`<span data-state="failed">실패 ${failed.toLocaleString()}</span>`}

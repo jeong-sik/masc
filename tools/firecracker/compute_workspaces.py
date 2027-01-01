@@ -235,10 +235,10 @@ class Workspaces:
             left = limit - silence.so_far()
         try:
             yield left
-            self.heard(name)
         finally:
             with self.changed:
                 silence.leave()
+        self.heard(name)
 
     def heard(self, name: str):
         with self.changed:

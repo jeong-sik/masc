@@ -1370,7 +1370,7 @@ class WorkspaceRecoveryTest(unittest.TestCase):
     def test_preserve_busy_owner_and_reserve_only_actual_previous_guests_until_flushed(self):
         state = Path(self.enterContext(TemporaryDirectory()))
         backend = WorkspaceFixture(str(state / "vm"))
-        old = mock.Mock(wraps=backend, store=state, workspace="previous")
+        old = mock.Mock(wraps=backend, store=state, workspace="previous", silence_sec=backend.silence_sec)
         running = {"owner_alive": True, "id": "removed", "generation": "a", "status": {"state": "running"},
                    "configuration": {"resources": {"cpus": 1, "memoryInBytes": 384 * 1024 * 1024}}}
         stopped = {**running, "id": "stopped", "owner_alive": False, "generation": "b",

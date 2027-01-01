@@ -1583,6 +1583,21 @@ body {
   cursor: default;
 }
 
+#replay-link {
+  display: block;
+  width: min(100%, 52ch);
+  padding: 9px 12px;
+  background: var(--sunken);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 16px;
+  box-sizing: border-box;
+}
+
+#replay-share[hidden],
+#replay-link[hidden],
+#replay-result:empty,
 #replay-status:empty {
   display: none;
 }

@@ -2992,6 +2992,48 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(last["next_before_id"])
         self.assertEqual((await self.client.get("/scripts?before_id=b")).status, 400)
 
+    async def test_replay_marks_three_consecutive_turns_of_the_same_discussion(self):
+        from models import SegmentStatus
+        programme = "d" * 64
+        address = f"/replays/{programme}?ch=main"
+
+        def say(actor, at, *, guest=False, topic="private-thread"):
+            turn = self.store.enqueue_segment(
+                channel="main", kind=SegmentKind.VOICE, speaker=actor, speaker_name="Same display name",
+                thread_id=topic, is_panel=guest, programme_key=programme, text="Hello",
+                duration=5, audio_file="voice.mp3", now=at)
+            self.store.start_segment(turn["id"], at)
+            self.store.finish_segment(turn["id"], SegmentStatus.FINISHED, at + 5)
+            return turn["id"]
+
+        async def read():
+            response = await self.client.get(address)
+            self.assertEqual(response.status, 200)
+            data = await response.json()
+            for secret in ("private-thread", "host-internal", "guest-internal", "thread_id", "start_seq"):
+                self.assertNotIn(secret, json.dumps(data))
+            return data["items"]
+
+        first = self.now - 100
+        host = say("host-internal", first)
+        guest = say("guest-internal", first + 5, guest=True)
+        again = say("host-internal", first + 10)
+        say("guest-internal", first + 15, guest=True, topic="other")
+        say("host-internal", first + 20)
+        say("guest-internal", first + 25, guest=True)
+        say("substitute", first + 30)
+        original = await read()
+        self.assertEqual([row["id"] for row in original if row["starts_exchange"]], [host])
+        # Removing a voice must not splice together a new exchange.
+        self.store.db.execute("UPDATE segments SET text=NULL WHERE id=?", (again,))
+        after = await read()
+        self.assertFalse(any(row["starts_exchange"] for row in after))
+        self.store.db.execute("UPDATE segments SET thread_id='private-thread' WHERE thread_id='other'")
+        self.store.db.execute("UPDATE segments SET text=NULL WHERE id=?", (guest,))
+        remaining = await read()
+        self.assertNotIn(guest, [row["id"] for row in remaining])
+        self.assertFalse(any(row["starts_exchange"] for row in remaining))
+
     async def test_a_past_programme_plays_only_finished_public_speech(self):
         from models import NewsroomKind, NewsroomStatus, SegmentStatus, ShiftStatus
         slot = int(self.now) - 2 * 3600

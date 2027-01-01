@@ -9,6 +9,46 @@ module Server = Radio_web.Server
 
 let ok = Radio_desk_fixture.ok
 
+let exchange ~state db =
+  let programme = Cases.id 40 in
+  let change sql = Radio_card_cases.change db sql [] in
+  List.iter (fun n ->
+    Cases.line db programme n;
+    let speaker = if n = 7 then "substitute" else if n mod 2 = 0 then "guest-internal" else Cases.host in
+    let thread = if n = 4 then "other" else "private-thread" in
+    Radio_card_cases.change db
+      "UPDATE segments SET thread_id=?,speaker=?,is_panel=?,speaker_name='Same display name' WHERE id=?"
+      [ Db.text thread; Db.text speaker; Db.number (1 - n mod 2); Db.text (Cases.id n) ])
+    [ 1; 2; 3; 4; 5; 6; 7 ];
+  let config () = Cases.station and now () = 300. in
+  let path = [ "replays"; programme ] in
+  Eio_main.run (fun env -> Eio.Switch.run (fun connection ->
+    ok (Archive.with_archive ~state ~config ~now ~mono:env#mono_clock ~warn:(fun why -> Alcotest.fail why) ~notes:None
+        (fun archive ->
+          let exchanges () =
+            match Archive.page archive path with
+            | Server.Shown read ->
+              let reply = read { Server.path; query = (fun _ -> None); client = "listener"; range = None; connection } in
+              Alcotest.(check int) "available" 200 reply.status;
+              (match reply.body with
+               | Reply.Whole bytes ->
+                 let rows = Yojson.Safe.from_string bytes |> Json.member "items" |> Json.to_list in
+                 List.filter_map (fun row ->
+                   List.iter (fun key ->
+                     Alcotest.(check bool) "private identifiers stay private" false
+                       (List.mem_assoc key (Json.to_assoc row))) ["thread_id"; "speaker_id"; "start_seq"];
+                   if Json.member "starts_exchange" row |> Json.to_bool
+                   then Some (Json.member "id" row |> Json.to_string) else None) rows
+               | Pieces _ | Stream _ -> Alcotest.fail "expected JSON")
+            | Nothing | Followed _ | Changed _ -> Alcotest.fail "expected a replay" in
+          Alcotest.(check (list string)) "same host and thread" [Cases.id 1] (exchanges ());
+          change "UPDATE segments SET text=NULL WHERE start_seq=3";
+          Alcotest.(check (list string)) "withdrawn turn" [] (exchanges ());
+          change "UPDATE segments SET thread_id='private-thread' WHERE start_seq=4";
+          change "UPDATE segments SET text=NULL WHERE start_seq=2";
+          Alcotest.(check (list string)) "missing intervening starts" [] (exchanges ());
+          Ok ()))))
+
 let withdraw ~state ~change_file db = Radio_card_cases.with_notes state (fun shelf ->
   let programme = Cases.id 4 and song = Cases.id 2 in
   let change = Radio_card_cases.change db in

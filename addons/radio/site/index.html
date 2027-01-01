@@ -12,6 +12,43 @@
 </head>
 <body>
   <main class="shell">
+    <section id="replay-invite" class="replay" aria-labelledby="replay-invite-title" hidden>
+      <div class="replay-head">
+        <strong id="replay-invite-title">A moment from a past broadcast</strong>
+      </div>
+      <p id="replay-invite-note" class="muted">Hear the host, the guest and the host’s response. Available for up to seven days after broadcast.</p>
+      <div class="replay-controls">
+        <button type="button" class="btn-primary" id="replay-listen">Play this exchange</button>
+        <button type="button" class="btn-secondary" id="replay-dismiss">Dismiss</button>
+      </div>
+      <p role="status" id="replay-result"></p>
+    </section>
+
+    <section id="replay-manual" class="replay" aria-labelledby="replay-copy-label" hidden>
+      <label id="replay-copy-label" for="replay-link">Copy the selected link.</label>
+      <div class="replay-controls">
+        <input id="replay-link" type="text" readonly hidden autocomplete="off">
+        <button type="button" id="replay-done" class="btn-secondary">Done</button>
+      </div>
+    </section>
+
+    <section id="replay" class="replay" aria-labelledby="replay-title" hidden>
+      <div class="replay-head">
+        <span class="kind-badge" id="replay-badge">PAST BROADCAST</span>
+        <strong id="replay-title"></strong>
+      </div>
+      <div class="replay-controls">
+        <button type="button" id="replay-back" class="btn-secondary">Previous line</button>
+        <button type="button" id="replay-pause" class="btn-primary">Pause</button>
+        <button type="button" id="replay-next" class="btn-secondary">Next line</button>
+        <button type="button" id="replay-share" class="btn-secondary" hidden>Copy link to this exchange</button>
+        <button type="button" id="replay-close" class="btn-secondary">Back to live</button>
+      </div>
+      <p id="replay-status" role="status"></p>
+      <ol id="replay-lines" class="rows replay-lines"></ol>
+      <audio id="replay-audio" preload="none" hidden></audio>
+    </section>
+
     <div class="hero" id="hero">
       <canvas id="nacre-scene" class="nacre-scene" aria-hidden="true"></canvas>
       <div class="hero-in">
@@ -163,22 +200,6 @@
         <div class="progress-times"><span id="time-elapsed">0:00</span><span id="time-total">0:00</span></div>
       </div>
     </div>
-
-    <section id="replay" class="replay" aria-labelledby="replay-title" hidden>
-      <div class="replay-head">
-        <span class="kind-badge" id="replay-badge">PAST BROADCAST</span>
-        <strong id="replay-title"></strong>
-      </div>
-      <div class="replay-controls">
-        <button type="button" id="replay-back" class="btn-secondary">Previous line</button>
-        <button type="button" id="replay-pause" class="btn-primary">Pause</button>
-        <button type="button" id="replay-next" class="btn-secondary">Next line</button>
-        <button type="button" id="replay-close" class="btn-secondary">Back to live</button>
-      </div>
-      <p id="replay-status" role="status"></p>
-      <ol id="replay-lines" class="rows replay-lines"></ol>
-      <audio id="replay-audio" preload="none" hidden></audio>
-    </section>
 
     <div class="band">
       <section class="show-head">

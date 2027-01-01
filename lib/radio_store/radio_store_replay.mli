@@ -5,6 +5,8 @@ type t
 val open_ : state:string -> (t, string) result
 val close : t -> unit
 
+type discussion
+
 type take = private {
   segment : string;
   channel : string;
@@ -15,6 +17,7 @@ type take = private {
   seconds : float;
   speaker : string option;
   panel : bool;
+  discussion : discussion option;
   words : string;
   file : string;
 }
@@ -34,6 +37,11 @@ type marker = private {
 }
 
 type item = (take, marker) Radio_aircheck_laws.replay_item
+
+val starts_exchange : item list -> bool
+(** The first three public turns form a host, guest, host exchange in
+    one discussion, with no intervening starts in the station log.
+    Neither the internal thread nor the participants' IDs go to the page. *)
 
 val programmes : t -> now:float -> channel:string -> (episode list, string) result
 (** Newest first by broadcast order. Only a matching programme

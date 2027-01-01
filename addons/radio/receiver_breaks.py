@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import stat
@@ -18,6 +19,10 @@ from station_breaks import MAX_MP3_BYTES, StationClip, load_breaks_document
 
 LOG = logging.getLogger("radio.receiver")
 RESERVE_CACHE_MAX = 16
+# A receiver can take over while the producer is restarting. Carry just the
+# current public clock across exec, never a library, song or future programme.
+HANDOVER_SECONDS = 120
+HANDOVER_BYTES = 16384
 VOLATILE_CHANNEL_FIELDS = frozenset({
     "playing_id", "playing_kind", "playing_title", "state",
     "show_title", "show_hours", "next_show", "credit",
@@ -180,6 +185,90 @@ class Continuity:
         self.playing: dict[str, Playing] = {}
         self.last_play = {}
         self.tracks = {}
+        self.handover_until: float | None = None
+        self.handover_default: str | None = None
+
+    def handover(self, now: float, recipient: str) -> str | None:
+        """Last active windows after the old receiver drained all its requests."""
+        if not self.live or self.handover_until is not None or not self.channels:
+            LOG.info("No confirmed live station schedule to hand over")
+            return None
+        try:
+            station = (self.station["name"], self.station["timezone"], self.station.get("language", "ko"))
+            if not all(isinstance(v, str) for v in station):
+                raise ValueError
+            channels = []
+            for cid, ch in self.channels.items():
+                fields = (cid, ch["name"], ch.get("frequency", ""), ch["schedule_mode"])
+                if not all(isinstance(v, str) for v in fields):
+                    raise ValueError
+                active = self.window(cid, now)
+                if not active or ch.get("on_schedule") is False:
+                    continue
+                span = [active["start"], active["end"]] if ch["schedule_mode"] == "scheduled" else []
+                channels.append([*fields, span])
+            if not channels:
+                LOG.info("No active channel to hand over")
+                return None
+            payload = json.dumps([recipient, now, *station, self.channel_id(None), channels], allow_nan=False)
+            if len(payload) > HANDOVER_BYTES:
+                LOG.warning("Current station schedule exceeds %d bytes, skipping handover data", HANDOVER_BYTES)
+                return None
+            LOG.info("Passing active hours for %d channels to the next receiver", len(channels))
+            return payload
+        except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
+            LOG.warning("Cannot pass invalid station hours to the next receiver")
+            return None
+
+    @classmethod
+    def resume(cls, payload: str | None, now: float, recipient: str) -> Continuity | None:
+        """Build an isolated, short-lived schedule for the first outage only."""
+        if not payload:
+            return None
+        try:
+            if len(payload) > HANDOVER_BYTES:
+                raise ValueError
+            target, at, name, zone, language, default, channels = json.loads(payload)
+            if target != recipient or not 0 <= now - at < HANDOVER_SECONDS:
+                LOG.warning("Discarding station hours for a different receiver or time")
+                return None
+            if not default or not all(isinstance(v, str) for v in (name, zone, language, default)):
+                raise ValueError
+            carry = cls()
+            carry.handover_until = at + HANDOVER_SECONDS
+            carry.handover_default = default
+            carry.tz = ZoneInfo(zone)
+            carry.label = "방송 연결 중" if language == "ko" else "Station break"
+            carry.station = {"name": name, "timezone": zone, "mode": "live", "language": language}
+            for cid, title, frequency, mode, span in channels:
+                if (not cid or cid in carry.channels or mode not in ("scheduled", "continuous")
+                        or not all(isinstance(v, str) for v in (cid, title, frequency)) or not isinstance(span, list)):
+                    raise ValueError
+                carry.channels[cid] = {"id": cid, "name": title, "frequency": frequency, "schedule_mode": mode}
+                if mode == "scheduled":
+                    start, end = span
+                    if not (math.isfinite(start) and math.isfinite(end) and start <= at < end):
+                        raise ValueError
+                    carry.schedule[cid] = [{"start": start, "end": end, "title": carry.label}]
+                elif span:
+                    raise ValueError
+            if not carry.channels:
+                raise ValueError
+            LOG.info("Received active hours for %d channels", len(carry.channels))
+            return carry
+        except (KeyError, TypeError, ValueError, OverflowError, RecursionError, OSError):
+            LOG.warning("Discarding invalid receiver handover data")
+            return None
+
+    def during_restart(self, carry: Continuity | None, now: float) -> Continuity:
+        # Even a signoff or an on-air sample that arrives before the first
+        # schedule permanently supersedes the old receiver's observations.
+        if (carry is None or carry.handover_until is None or max(self.mode_at, self.roster_at, self.revoked_at) >= 0
+                or not 0 < carry.handover_until - now <= HANDOVER_SECONDS):
+            return self
+        if carry.reserve is not self.reserve:
+            carry.replace(self.reserve)
+        return carry
 
     def replace(self, reserve):
         self.reserve = reserve
@@ -315,7 +404,8 @@ class Continuity:
 
     def _spoken_only(self):
         # The detached receiver cannot verify the station's live play log.
-        return bool(self.station.get("one_play_per_day") or self.station.get("song_cooldown_hours"))
+        return (self.handover_until is not None
+                or bool(self.station.get("one_play_per_day") or self.station.get("song_cooldown_hours")))
 
     def observe_station(self, data, seq, *, requested_at=None, received_at=None):
         # Never retain a queued script, a credential or a request as backup content.
@@ -533,12 +623,14 @@ class Continuity:
         return None
 
     def channel_id(self, raw):
-        return raw or next(iter(self.channels), None)
+        return raw or self.handover_default or next(iter(self.channels), None)
 
     def station_view(self, cid, now):
         channels = []
         for key, ch in self.channels.items():
             window = self.window(key, now)
+            if self.handover_until is not None and not window:
+                continue
             state = ("live" if window else "off_schedule") if self.live else "off"
             channels.append({
                 **ch, "state": state, "on_schedule": bool(window), "show_title": self.label if window else None,
@@ -593,7 +685,10 @@ class Continuity:
                 item = {**track, "elapsed": now - track["started_at"], "remaining": track["ends_at"] - now}
             else:
                 self.tracks.pop(cid, None)
-                bridge = self._next(cid, now, window["end"], unavailable)
+                end = window["end"]
+                if self.handover_until is not None:
+                    end = min(end, self.handover_until)
+                bridge = self._next(cid, now, end, unavailable)
                 if bridge:
                     item = bridge.view(now, self.station["name"], self.label)
         else:

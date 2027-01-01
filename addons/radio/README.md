@@ -4593,6 +4593,20 @@ streams reconnect. It keeps running as it is when the package is not in that
 directory or does not load, and the receiver log says so. Without the
 station it waits, because the next receiver learns the schedule from it.
 
+During an in-place upgrade, if the producer also restarts before the next
+receiver can reach it, the listening socket carries over alongside a small
+copy of the public channel names and active hours. Only the current
+programme can continue, for at most two minutes. Future shows, songs,
+voices, listener requests and queued scripts do not transfer. Until the
+producer answers, the new receiver uses only its own independently checked
+spoken station IDs. Until those are ready it can report a live schedule
+with no recording. The next producer observation, including a signoff,
+supersedes the carried hours. A channel without a confirmed active window
+keeps returning HTTP 503 on both endpoints, including after the carried
+window ends. This leaves the listener reconnecting until the next show is
+known. Only the named successor package can accept the hours. The receiver
+logs whether it passed or accepted them. A cold start still needs the producer.
+
 Your supervisor starts the release named in its command. Publishing removes
 older packages. Before enabling `--packages`, copy the startup release once
 to a new directory outside the publish tree. Keep that copy as `PACKAGE` in

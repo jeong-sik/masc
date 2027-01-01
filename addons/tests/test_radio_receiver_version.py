@@ -26,7 +26,7 @@ RADIO = Path(__file__).resolve().parents[1] / "radio"
 NOW = 1797210000.0
 
 if TYPE_CHECKING or importlib.util.find_spec("aiohttp") is not None:
-    from aiohttp import ClientSession, ServerDisconnectedError, TCPConnector
+    from aiohttp import ClientSession, ServerDisconnectedError, TCPConnector, web
     from aiohttp.test_utils import TestClient, TestServer, unused_port
     from air import AirEngine
     from models import LiveConfig
@@ -640,6 +640,58 @@ class HandOverTests(StationCase):
                 self.assertEqual(await reconnected.content.readline(), b"event: hello\n")
             self.assertIsNone(receiver.returncode)
         self.assertEqual(seen, ["unseen", "different", "same"])
+
+    async def test_producer_disconnects_as_the_new_receiver_inherits_the_port(self):
+        first = self.package("a")
+        newer = self.package("c", web="\n# receiver upgrade\n")
+        booted = asyncio.Event()
+        connections = set()
+        interrupted = True
+        now = time.time()
+
+        async def station(request):
+            # Only the receiver's own schedule poll reports its version.
+            if code := request.headers.get(CODE_HEADER):
+                connections.add(code)
+            if len(connections) > 1:
+                booted.set()
+                if interrupted:
+                    request.transport.close()
+                    return web.Response()
+            return web.json_response({
+                "station": {"name": "Test", "timezone": "Asia/Seoul", "mode": "live" if interrupted else "off"},
+                "selected_channel": "main",
+                "channels": [{"id": "main", "name": "Main", "schedule_mode": "scheduled"}],
+                "schedule": [{"start": now - 60, "end": now + 600, "title": "Earlier show"}],
+            }, headers=package_headers(newer))
+
+        app = web.Application()
+        app.router.add_get("/station", station)
+        async with TestServer(app) as producer:
+            port = unused_port()
+            receiver = await asyncio.create_subprocess_exec(
+                sys.executable, "-B", str(first / "public_receiver.py"), "--origin", "https://radio.example",
+                "--public-port", str(producer.port), "--listen-port", str(port), "--data-dir", str(self.home),
+                "--packages", str(self.packages), stdout=asyncio.subprocess.DEVNULL,
+            )
+            self.addAsyncCleanup(receiver.wait)
+            self.addCleanup(receiver.terminate)
+            await asyncio.wait_for(booted.wait(), 90)
+            endpoint = f"http://127.0.0.1:{port}/station"
+            async with ClientSession(headers={"Host": "radio.example"}) as listener:
+                async with listener.get(endpoint) as response:
+                    self.assertEqual((response.status, response.headers["X-Radio-Receiver"]), (200, "continuity"))
+                    data = await response.json()
+                    self.assertEqual(data["schedule"][0]["end"], now + 600)
+                    self.assertTrue(data["channels"][0]["on_schedule"])
+                interrupted = False
+                async with listener.get(endpoint) as response:
+                    self.assertEqual(response.headers["X-Radio-Receiver"], "origin")
+                    self.assertEqual((await response.json())["station"]["mode"], "off")
+                interrupted = True
+                async with listener.get(endpoint) as response:
+                    self.assertEqual(response.headers["X-Radio-Receiver"], "continuity")
+                    self.assertEqual((await response.json())["station"]["mode"], "off")
 
 
 

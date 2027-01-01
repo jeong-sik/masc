@@ -8,7 +8,7 @@ type t =
   | Unanswered  (** The app is still busy with it. *)
   | Unheard_by_its_page  (** The text is in the field, and the page was not told of it. *)
   | Caret_unsaid
-  | Insertion_unsaid  (** The app accepted text but did not confirm a change to the selection or character count. *)
+  | Insertion_unsaid  (** The input went out but its insertion could not be confirmed. *)
   | Value_unsaid  (** No readable value after a fill. *)
   | Value_hidden  (** A masked value cannot confirm the text. *)
   | Hidden_empty  (** The masked field reports an empty value after a nonempty fill. *)

@@ -219,6 +219,16 @@ module Make (Mac : S) = struct
         | Press key -> press key
         | Break { behind } -> break ~behind (fun () -> press Keys.line_break))
 
+  (* Tapping the keys does not mean that the page received them. Observe
+     the selection before the first stroke and compare the entire result.
+     The counts above only pace line breaks in an input method. *)
+  let expected_insertion field text =
+    match Mac.read field [ "AXValue"; "AXSelectedText"; "AXSelectedTextRange" ] with
+    | Ok [ value; selected; range ] ->
+      Option.bind (Value.text value) (fun before ->
+          Page_insertion.expect ~before ~selected:(Value.text selected) ~range:(Value.span range) ~text)
+    | Ok _ | Error _ -> None
+
   let text run text =
     let* unsaid, pressed = find_the_caret run in
     let* { window; field; doubt } = keyboard_for_a_text ?pressed run in
@@ -249,13 +259,22 @@ module Make (Mac : S) = struct
                   ^ "click the field right before you type, or press Enter or Tab between the parts")
        | Some strokes ->
          let break = Option.fold field ~none:at_once ~some:(breaks_in run) in
-         let stay = Option.fold in_a_page ~none:0 ~some:letters_that_stay in
+         let hidden = Option.fold at ~none:false ~some:(fun (item : Mac.element Tree.item) -> item.hides) in
+         let expected = if hidden then None else Option.bind in_a_page (fun field -> expected_insertion field text) in
          let+ () = type_all run window strokes ~break in
-         (* A page at rest takes its time for the keys, and the Keeper reads next what they have come to. *)
-         Option.iter (fun field ->
-             gets_there run field ~most:longest_for_a_line_to_show ~left:(List.length strokes) (fun () ->
-                 letters_that_stay field = stay + how_many text)) in_a_page;
-         { Aim.said = typed ^ ", key by key"; doubt = (if Option.is_some doubt then doubt else unsaid); outcome })
+         let previous = if Option.is_some doubt then doubt else unsaid in
+         let result = match in_a_page, expected with
+           | None, _ -> Ok previous
+           | Some _, None -> Error (if hidden then Doubt.Value_hidden else Doubt.Insertion_unsaid)
+           | Some field, Some expected ->
+             let confirmed () = Option.fold (held field) ~none:false ~some:(Page_insertion.confirmed expected) in
+             let most =
+               if Pages_of.may_rest run.pages window then longest_for_a_text_to_show else longest_for_a_line_to_show in
+             gets_there run field ~most ~left:(List.length strokes) confirmed;
+             if confirmed () then Ok previous else Error Doubt.Insertion_unsaid in
+         match result with
+         | Ok doubt -> { Aim.said = typed ^ ", key by key"; doubt; outcome }
+         | Error why -> { Aim.said = "sent keys" ^ into; doubt = Some why; outcome })
 
   let key run (key : Keys.t) ~called ~times =
     let* unsaid, (_ : Mac.element option) = find_the_caret run in

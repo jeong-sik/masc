@@ -2449,6 +2449,51 @@ let safari_in_another_space_gets_every_line () =
   P.Mac.sleep 1.;
   check string "the lines stand as they were typed" "Rye\n귀리" !P.heard
 
+(* An Electron page stayed on its old 35-letter draft after Select All
+   and 35 new letters. Neither that nor a partial edit may be submitted. *)
+let a_page_that_misses_keys_cannot_send_the_old_draft () =
+  List.iter (fun ignore_keys ->
+      let module P = Page () in
+      let before = "Rye\n귀리\n\nOat\nRye\n귀리\n\nOat\nRye\n귀리\n\nOat" in
+      let after = "Oat\n\n귀리\nRye\nOat\n\n귀리\nRye\nOat\n\n귀리\nRye" in
+      P.has ~rich:true before;
+      P.cover 7;
+      let told = P.look () and letters = ref [] in
+      let send = click [ on (number_of told "button \"Send\"") ] in
+      let takes = !P.Mac.on_key in
+      P.Mac.on_key := (fun ~code ~text held ->
+          if text <> "" then letters := text :: !letters;
+          if not ignore_keys then takes ~code ~text held);
+      P.writes := (function "R" -> "X" | letter -> letter);
+      let ran = P.run [ click [ P.draft_in told ]; press "Meta+a"; write after; wait 100; send ] in
+      stops_at 4 ran;
+      let input = List.nth (rows "completed" ran) 2 in
+      check bool "the page did not confirm the text" true
+        (member "kind" (member "doubt" input) = `String "insertion_unsaid");
+      check string "the original keys went out exactly once"
+        (String.concat "" (String.split_on_char '\n' after)) (String.concat "" (List.rev !letters));
+      check string "what the page heard"
+        (if ignore_keys then before else String.map (function 'R' -> 'X' | c -> c) after) !P.heard;
+      check (list string) "no message left the page" [] !P.sent)
+    [ true; false ]
+
+let a_page_confirms_the_selection_and_its_surroundings () =
+  let module I = Mac_apps_worker.Page_insertion in
+  let before = "한🌱Rye 끝" in
+  let predict from length =
+    I.expect ~before ~selected:(Some "Rye") ~range:(Some (from, length)) ~text:"귀리" in
+  let expected = Option.get (predict 3 3) in
+  check bool "the rest stays where it was" true (I.confirmed expected "한🌱귀리 끝");
+  check bool "lost suffix" false (I.confirmed expected "한🌱귀리");
+  check bool "unchanged" false (I.confirmed expected before);
+  check bool "an offset inside a surrogate is not rounded up" true (Option.is_none (predict 2 3));
+  check bool "the selected value contradicts the range" true (Option.is_none (predict 3 2));
+  check bool "no position to put the input" true
+    (Option.is_none (I.expect ~before ~selected:None ~range:None ~text:"귀리"));
+  let selected = I.expect ~before:"A\nB\n" ~selected:(Some "A\nB") ~range:(Some (0, 2)) ~text:"C\nD" in
+  check bool "a whole rich text can exclude line breaks from its length" true
+    (I.confirmed (Option.get selected) "C\nD\n")
+
 let what_is_typed_is_told_when_the_page_has_it () =
   let module P = Page () in
   P.has ~rich:true "";
@@ -2456,6 +2501,8 @@ let what_is_typed_is_told_when_the_page_has_it () =
   P.Mac.on_key := (fun ~code ~text held -> P.Mac.after 0.8 (fun () -> takes ~code ~text held));
   let ran = P.run [ click [ P.draft_in (P.look ()) ]; write "Rye" ] in
   went_well ran;
+  no_doubt ran;
+  check string "the input was not repeated" "Rye" !P.heard;
   check bool "the answer has it" true (has (line_of ran "text area \"Draft\"") "= \"Rye")
 
 let a_page_may_change_a_line () =
@@ -4189,6 +4236,8 @@ let () =
       case "lines go to the field that was pressed when nobody says where the caret is"
         lines_go_to_the_field_that_was_pressed_when_nobody_says_where_the_caret_is;
       case "Safari in another space gets every line" safari_in_another_space_gets_every_line;
+      case "a page that misses keys cannot send the old draft" a_page_that_misses_keys_cannot_send_the_old_draft;
+      case "a page confirms the selection and its surroundings" a_page_confirms_the_selection_and_its_surroundings;
       case "what is typed is told when the page has it" what_is_typed_is_told_when_the_page_has_it;
       case "a page may change a line" a_page_may_change_a_line;
       case "a field that shows nothing is waited for once" a_field_that_shows_nothing_is_waited_for_once;

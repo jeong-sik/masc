@@ -77,7 +77,7 @@ let stage ~staging ~options ~root ~previous ~declaration ~patch ~replacing =
 
 let check ~options ~package ~digest =
   let info = Unix.lstat package in
-  if info.st_kind <> Unix.S_DIR || info.st_uid <> Unix.geteuid () || info.st_perm land 0o022 <> 0
+  if not (Retention.managed_directory ~owner_uid:(Unix.geteuid ()) info)
   then Error ("Existing package directory has unsafe permissions: " ^ package)
   else
     let* programs = Programs.check ~package ~options in

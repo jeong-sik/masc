@@ -233,6 +233,12 @@ let test_receivers files =
   removed next files.releases [];
   removed next fallback []
 
+let test_owner files =
+  let stat = Unix.lstat files.releases in
+  let eligible = Retention.managed_directory in
+  Alcotest.(check bool) "installation owner" true (eligible ~owner_uid:stat.st_uid stat);
+  Alcotest.(check bool) "foreign owner" false (eligible ~owner_uid:(stat.st_uid + 1) stat)
+
 let () =
   let case description test = Alcotest.test_case description `Quick (workspace test) in
   Alcotest.run "radio retention" [
@@ -241,6 +247,7 @@ let () =
       case "declared, active, linked and recent versions survive" test_protected;
       case "mtime before name, including ties" test_order;
       case "linked roots and writable directories are excluded" test_unsafe;
+      case "one owner protects reuse and cleanup" test_owner;
       case "bad declaration or retention count blocks all cleanup" test_rejected;
       case "only an unreferenced adopted archive is retired" test_archive;
       case "station and workspace receivers keep their live targets" test_receivers;

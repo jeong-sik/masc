@@ -1,5 +1,9 @@
 (** Reclaim old, unreferenced radio packages under the publication lock. *)
 
+val managed_directory : owner_uid:int -> Unix.stats -> bool
+(** Only an actual directory controlled by this owner can be reused as a
+    published package or removed when its retention period ends. *)
+
 val release_name_for_path : target:string -> releases:string -> string option
 (** Find the first child of [releases] containing [target] if the child is
     a lower-case SHA-256 name. Accept the package's own path and the public

@@ -51,10 +51,12 @@ let existing path =
   | stat -> Some stat
   | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> None
 
+let managed_directory ~owner_uid (stat : Unix.stats) =
+  stat.st_kind = Unix.S_DIR && stat.st_uid = owner_uid && stat.st_perm land 0o022 = 0
+
 let directory path : Cleanup.directory option =
   match existing path with
-  | Some stat when stat.st_kind = Unix.S_DIR && stat.st_uid = Unix.geteuid ()
-                   && stat.st_perm land 0o022 = 0 ->
+  | Some stat when managed_directory ~owner_uid:(Unix.geteuid ()) stat ->
     Some { path; device = stat.st_dev; inode = stat.st_ino;
            owner_uid = stat.st_uid; permissions = stat.st_perm }
   | None | Some _ -> None

@@ -285,6 +285,7 @@
 ;; by the server instead of reimplementing either contract in shell.
 (library
  (name deployment_lock)
+ (package masc)
  (modules deployment_lock)
  (foreign_stubs
   (language c)

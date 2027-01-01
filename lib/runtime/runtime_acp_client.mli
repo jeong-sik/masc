@@ -180,7 +180,10 @@ val start
     [kept_home], the folder a session that is not kept is saved in, and [remove_with_host],
     folders the caller made for this host alone. Once the host's fiber has reaped the child (or never spawned
     it), they are removed, the result goes to [on_host_event] as
-    [Host_ended], and only then can {!Runtime_acp_connection.close_awaiting_reap} return it. A host
+    [Host_ended], and only then can {!Runtime_acp_connection.close_awaiting_reap} return it.
+    In a temporary client home, owned read-only package directories are
+    removed by descriptor. The operator's linked settings, kept homes and
+    caller-supplied working folders never receive that permission change. A host
     whose child is never reaped keeps them. A start that fails before it
     forks that fiber sends no event; the folders it made itself go with
     [sw], and [remove_with_host] stays the caller's. [on_host_event] runs on

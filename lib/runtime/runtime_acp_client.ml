@@ -201,10 +201,10 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
       if keeps_session
       then Ok (env, None, None, None)
       else
-        let* home = Runtime_acp_host_folders.create_isolated_workspace ~sw ~prefix:"client-home" () in
+        let* home = Runtime_acp_host_folders.create_temporary_home ~sw ~prefix:"client-home" in
         match
           Eio_guard.run_in_systhread ~label:"acp-client-home" @@ fun () ->
-          Runtime_acp_home.prepare_private ~env ~home client
+          Runtime_acp_home.prepare_private ~env ~home:(Runtime_acp_host_folders.home_path home) client
         with
         | Ok env -> Ok (env, None, None, Some home)
         | Error detail ->
@@ -215,7 +215,8 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
     let* env, grok_agent_profile, host_saved_media_root, made_home =
       match config.Runtime_acp_protocol.driver with
       | Runtime_acp_driver.Grok_build ->
-        let* isolated_home = Runtime_acp_host_folders.create_isolated_workspace ~sw ~prefix:"grok-home" () in
+        let* home = Runtime_acp_host_folders.create_temporary_home ~sw ~prefix:"grok-home" in
+        let isolated_home = Runtime_acp_host_folders.home_path home in
         (match
            ( Runtime_grok_home.prepare
                ~home:isolated_home
@@ -232,7 +233,7 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
              , Option.map
                  (fun grok_home -> Filename.concat grok_home Runtime_acp_host_command.grok_sessions_dir)
                  (List.assoc_opt Runtime_acp_host_command.grok_home_env entries)
-             , Some isolated_home )
+             , Some home )
          | Error detail, (Ok _ | Error _) | Ok _, Error detail ->
            cleanup_gemini_dir ();
            Error (Runtime_acp_error.Invalid_config detail))
@@ -244,8 +245,8 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
           | Some home -> Ok (home, None)
           | None ->
             Result.map
-              (fun home -> home, Some home)
-              (Runtime_acp_host_folders.create_isolated_workspace ~sw ~prefix:"muse-home" ())
+              (fun home -> Runtime_acp_host_folders.home_path home, Some home)
+              (Runtime_acp_host_folders.create_temporary_home ~sw ~prefix:"muse-home")
         in
         (* A made HOME would have muse unpack its own skills and plugins again.
            With the links it reads the skills an earlier host left in a shared
@@ -256,7 +257,7 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
         let share () =
           match made_home, native_posture with
           | None, (None | Some _) | Some _, Some Runtime_native_tools.Native_full -> Ok ()
-          | Some home, (None | Some (Runtime_native_tools.Native_none | Native_read)) ->
+          | Some _, (None | Some (Runtime_native_tools.Native_none | Native_read)) ->
             (match Env_config_core.masc_config_dir_opt () with
              | Some config_dir -> Runtime_muse_home.share_unpacked ~home ~config_dir
              | None -> Error "no user config directory is known (no absolute XDG_CONFIG_HOME and no HOME)")
@@ -372,7 +373,6 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
     (* What goes with this host is removed once its child is reaped, before
        the host is told ended, so a caller that waits for the reap also
        learns what stayed. *)
-    let host_folders = Option.to_list made_home @ remove_with_host in
     let reaped_promise, resolve_reaped = Eio.Promise.create () in
     (* The reap is resolved even when [on_host_event] raises, so no close
        waits out [reap_wait_seconds] for a host that ended. A removal that
@@ -383,7 +383,7 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
         Eio.Cancel.protect (fun () ->
           Atomic.set gemini_dir_cleaned true;
           Runtime_acp_host_folders.with_gemini_dir_leftovers gemini_dir (fun leftovers ->
-            Runtime_acp_host_folders.remove_host_folders (leftovers @ host_folders)))
+            Runtime_acp_host_folders.remove_host_folders ?home:made_home (leftovers @ remove_with_host)))
       in
       Fun.protect
         ~finally:(fun () -> ignore (Eio.Promise.try_resolve resolve_reaped removed : bool))

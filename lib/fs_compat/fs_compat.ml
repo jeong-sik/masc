@@ -40,3 +40,9 @@ include Fs_compat_owned_private_file
 
 
 module Systhread_host = Fs_compat_internal.Systhread_host
+
+let remove_temporary_tree ~parent ~(target : cleanup_directory) =
+  Fs_compat_base_io.test_exec_home_guard ~op:"remove_temporary_tree" target.path;
+  Systhread_host.run ~label:"remove-temporary-tree" (fun () ->
+    Fs_compat_internal.Owned_tree_cleanup.remove_temporary ~parent ~target)
+;;

@@ -517,6 +517,16 @@ val remove_owned_tree : cleanup_directory list -> (unit, string) result
     still requires all retained parent identities. Partial/uncertain deletion
     remains an error. Blocking; caller supplies the ownership transaction. *)
 
+val remove_temporary_tree
+  :  parent:cleanup_directory
+  -> target:cleanup_directory
+  -> (unit, string) result
+(** Retire a temporary directory after its sole writer has stopped. Both it
+    and its direct parent are private [0700] directories observed at creation.
+    Only owned subdirectories may regain owner write permission, by descriptor.
+    No links are followed or files chmodded. Runs on a system thread in Eio.
+    No durability guarantee. *)
+
 (** Load entire file as string. *)
 val load_file : string -> string
 

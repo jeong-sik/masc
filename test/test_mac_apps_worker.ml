@@ -2193,6 +2193,7 @@ module Page () = struct
   let bar : element list ref = ref []  (* comes first in the page, and lies over the rest *)
   let values = ref 0  (* so many were put into the draft as a whole *)
   let writes : (string -> string) ref = ref Fun.id  (* what the keyboard makes of a letter *)
+  let reported_range = ref (fun from length -> Some (from, length))
 
   let has_now it them = set it "AXChildren" (elements []); List.iter (add it) them
 
@@ -2203,6 +2204,9 @@ module Page () = struct
     let chosen_text = String.sub !text from length in
     let breaks = List.length (String.split_on_char '\n' chosen_text) - 1 in
     let told, length = if !is_rich then !text ^ "\n", length - breaks else !text, length in
+    let range = match !reported_range from length with
+      | Some (at, amount) -> Span (at, amount)
+      | None -> Nothing in
     let parts = if !is_rich && !text <> "" then [ label !text place ] else [] in
     let note = if !has_arrived then [ label "Delivered" (at 1_100. 600. 100. 20.) ] else [] in
     let has_the_caret = !has_the_caret and is_ready = !is_ready and scrolled = !scrolled in
@@ -2210,7 +2214,7 @@ module Page () = struct
       scrolled_as_told := scrolled;
       List.iter (fun (name, value) -> set draft name value)
         [ "AXValue", Text told; "AXNumberOfCharacters", Number (Float.of_int (String.length told));
-          "AXSelectedTextRange", Span (from, length); "AXSelectedText", Text chosen_text ];
+          "AXSelectedTextRange", range; "AXSelectedText", Text chosen_text ];
       set send "AXEnabled" (Flag is_ready);
       has_now draft parts;
       has_now page (!bar @ draft :: send :: note @ !others);
@@ -2478,21 +2482,37 @@ let a_page_that_misses_keys_cannot_send_the_old_draft () =
     [ true; false ]
 
 let a_page_confirms_the_selection_and_its_surroundings () =
-  let module I = Mac_apps_worker.Page_insertion in
-  let before = "한🌱Rye 끝" in
-  let predict from length =
-    I.expect ~before ~selected:(Some "Rye") ~range:(Some (from, length)) ~text:"귀리" in
-  let expected = Option.get (predict 3 3) in
-  check bool "the rest stays where it was" true (I.confirmed expected "한🌱귀리 끝");
-  check bool "lost suffix" false (I.confirmed expected "한🌱귀리");
-  check bool "unchanged" false (I.confirmed expected before);
-  check bool "an offset inside a surrogate is not rounded up" true (Option.is_none (predict 2 3));
-  check bool "the selected value contradicts the range" true (Option.is_none (predict 3 2));
-  check bool "no position to put the input" true
-    (Option.is_none (I.expect ~before ~selected:None ~range:None ~text:"귀리"));
-  let selected = I.expect ~before:"A\nB\n" ~selected:(Some "A\nB") ~range:(Some (0, 2)) ~text:"C\nD" in
-  check bool "a whole rich text can exclude line breaks from its length" true
-    (I.confirmed (Option.get selected) "C\nD\n")
+  let check_range ~reported ~drops_suffix ~can_send =
+    let module P = Page () in
+    P.has ~rich:false "한🌱Rye 끝";
+    P.has_the_caret := true;
+    (* The test page edits byte offsets. What the app tells the worker is
+       an independent accessibility reading in UTF-16 code units. *)
+    P.choose (String.length "한🌱") 3;
+    P.reported_range := (fun _ _ -> reported);
+    P.telling () ();
+    let takes = !P.Mac.on_key in
+    P.Mac.on_key := (fun ~code ~text held ->
+        takes ~code ~text held;
+        if drops_suffix && text = "리" then P.changes (fun () ->
+            P.text := "한🌱귀리"; P.choose (String.length !P.text) 0; P.hears !P.text));
+    let send = click [ on (number_of (P.look ()) "button \"Send\"") ] in
+    let ran = P.run [ write "귀리"; send ] in
+    if can_send then begin
+      went_well ran;
+      no_doubt ran;
+      check (list string) "the surrounding text stayed intact" [ "한🌱귀리 끝" ] !P.sent
+    end else begin
+      stops_at 1 ran;
+      check (list string) "no unverified edit was submitted" [] !P.sent
+    end
+  in
+  check_range ~reported:(Some (3, 3)) ~drops_suffix:false ~can_send:true;
+  check_range ~reported:(Some (3, 3)) ~drops_suffix:true ~can_send:false;
+  (* An offset inside the emoji, a length that contradicts the selected
+     text and a missing range cannot establish where the keys went. *)
+  List.iter (fun reported -> check_range ~reported ~drops_suffix:false ~can_send:false)
+    [ Some (2, 3); Some (3, 2); None ]
 
 let what_is_typed_is_told_when_the_page_has_it () =
   let module P = Page () in

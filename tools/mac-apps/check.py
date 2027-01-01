@@ -762,10 +762,12 @@ def what_a_run_brings_up_goes_below_the_window_of_somebody_there(s: Stage) -> No
 
 
 def whoever_comes_back_to_an_app_has_their_window_on_top(s: Stage) -> None:
-    """A run brings up another one over it before they go, or while they are away. Or the app is busy with that one."""
+    """A run brings up another one before they go, and can go on in it. Or it does so while they are away, or the app is
+    busy with that one."""
     look = s.look()
     second, wait = click(look.number('button "Second…"')), step("waitForTimeout", milliseconds=1500)
-    details = s.run(click(look.number('button "Edge…"')), second, step("waitForWindow", title="Details"))
+    go_on = step("waitForWindow", title="Details")
+    details = s.run(click(look.number('button "Edge…"')), second, go_on)
     s.went_well(details)
     pointed = pointer()
 
@@ -776,14 +778,16 @@ def whoever_comes_back_to_an_app_has_their_window_on_top(s: Stage) -> None:
         s.cover.forget()
 
     try:
-        for is_up, come_back_in_the_run in itertools.product((True, False), repeat=2):
-            when = (f"when it has come {'before they went' if is_up else 'while they were away'}, and they come back "
-                    f"{'in' if come_back_in_the_run else 'after'} the run")
+        ways = (("before they went", [second, *[wait] * 6]),
+                ("before they went, and the run has gone on in it", [second, go_on, *[wait] * 6]),
+                ("while they were away", [wait, wait, second, *[wait] * 3]))
+        for (comes, steps), come_back_in_the_run in itertools.product(ways, (True, False)):
+            when = f"when it has come {comes}, and they come back {'in' if come_back_in_the_run else 'after'} the run"
             they_work_in_edge()
-            steps = [second, *[wait] * 5] if is_up else [wait, wait, second, *[wait] * 3]
             call = s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
+            if steps[0] is second:
+                s.expect(is_on_top(s, "Details", 5), f"it is there {when}", windows(s))
             time.sleep(1.5)
-            s.expect(is_on_top(s, "Details" if is_up else "Edge", 0.5), f"they go {when}", windows(s))
             switch_by_hand()
             s.expect(wait_for(s.cover.is_in_front, 2), f"to another app {when}", s.cover.rows())
             time.sleep(3)
@@ -1246,7 +1250,18 @@ def whoever_is_in_the_app_of_a_run_that_is_called_off_types_on(s: Stage) -> None
             call_it_off()
             they_are_in(s, theirs, f"after a run that has pressed {button}")
             look = s.look()
-        s.expect(s.target.names("pressed") == ["Save"], "the runs have worked there", s.target.rows("pressed"))
+        they_go_to(s, "Edge")
+        steps = [click(look.number('button "Save"')), step("waitForTimeout", milliseconds=20_000)]
+        s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
+        time.sleep(2)
+        switch_by_hand()
+        s.expect(wait_for(s.cover.is_in_front, 2), "they go to another app during a run", s.cover.rows())
+        time.sleep(1)
+        call_it_off()
+        switch_by_hand()
+        time.sleep(SOON)
+        they_are_in(s, "Edge", "as they come back when the run has been called off")
+        s.expect(s.target.names("pressed") == ["Save"] * 2, "the runs have worked there", s.target.rows("pressed"))
     finally:
         put_up_cover(s.cover)
         put_pointer(pointed)

@@ -138,14 +138,15 @@ module Make () = struct
     writes ();
     after 0.15 (fun () -> at_a_shortcut := false; what ())
 
-  let sleep seconds =
-    !on_sleep ();
+  let pass seconds =
     let until = !time +. seconds in
     let rec go () =
       match List.stable_sort (fun (one, _) (other, _) -> Float.compare one other) !later with
       | (when_, what) :: more when when_ <= until -> later := more; time := Float.max !time when_; what (); go ()
       | _ -> time := Float.max !time until in
     go ()
+
+  let sleep seconds = !on_sleep (); pass seconds
 
   let clock = { Mac_apps_worker.Clock.now = (fun () -> !time); sleep }
 
@@ -362,7 +363,9 @@ module Make () = struct
 
   let read it names =
     let silence = is_busy_for it in
-    time := !time +. !reading_takes +. Float.min silence longest_answer;
+    (* The others go on as long as this one says nothing. *)
+    if silence > 0. then pass (Float.min silence longest_answer);
+    time := !time +. !reading_takes;
     if it.gone then Error Gone
     else if silence > longest_answer then Error No_answer
     else match !enabled_error with

@@ -60,7 +60,7 @@ module Make (Mac : S) = struct
   let look_at_their_hands worker = Session_of.look_at_their_hands worker.shared worker.turns
 
   let stop worker =
-    let give_the_keyboards_back = Session_of.keyboards_to_give_back worker.turns in
+    let give_the_keyboards_back = Session_of.keyboards_to_give_back worker.shared worker.turns in
     Ending.now worker.shared.ending;
     Active_of.leave_all worker.shared.active;
     (* This asks their apps, and masc waits no longer than for one that is busy. *)

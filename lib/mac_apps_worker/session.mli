@@ -79,10 +79,11 @@ module Make (Mac : S) : sig
   val has_started : t -> int -> unit
   (** The app with this pid, which macOS starts for the run, or gives a file to. *)
 
-  val keyboards_to_give_back : turns -> unit -> unit
+  val keyboards_to_give_back : Looks.shared -> turns -> unit -> unit
   (** Of whoever is in the app of a run now, or has been there in its turn: theirs is on
-      top of what has come of the run. To be asked for before {!Ending.now}, which cuts
-      the runs short, and called after it. *)
+      top of what has come of the run. Another app that a run has told that it is in front
+      goes on in the window on top when somebody comes back to it. To be asked for before
+      {!Ending.now}, which cuts the runs short, and called after it. *)
 
   val in_time : t -> (unit, string) result
   (** An error when its [longest] seconds are over. Those that it waits for its turns

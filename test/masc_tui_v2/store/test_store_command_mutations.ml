@@ -273,6 +273,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                req =
                  Cmd.Post_verification_verdict
                    {
+                     expected_workspace = { base_path = "/repo"; masc_root = "/repo/.masc" };
                      verification_id = "ver-100";
                      verdict = Wire_verification.Verdict_approve;
                      _;
@@ -307,6 +308,12 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       nav = { m_work.nav with inspector = Some (Nav.Verification_inspector "ver-100") };
     }
   in
+  let unnamed = { m_vdive with server_identity = { m_vdive.server_identity with workspace = None } } in
+  let _, approval = step unnamed (char_key "a") in
+  let rejected, _ = step unnamed (char_key "x") in
+  Alcotest.(check bool) "neither key can decide an unnamed workspace" true
+    (not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) approval)
+     && Option.is_none rejected.inline_modal);
   let _, cmds_vapp = step m_vdive (char_key "a") in
   Alcotest.(check bool) "Verification_inspector [a] emits Verdict_approve" true
     (has_cmd
@@ -316,6 +323,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                req =
                  Cmd.Post_verification_verdict
                    {
+                     expected_workspace = { base_path = "/repo"; masc_root = "/repo/.masc" };
                      verification_id = "ver-100";
                      verdict = Wire_verification.Verdict_approve;
                      _;
@@ -328,8 +336,23 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   let m_vrej, _ = step m_vdive (char_key "x") in
   Alcotest.(check bool) "Verification_inspector [x] opens Verification_reject modal" true
     (Option.equal Nav.equal_overlay m_vrej.nav.overlay
-       (Some (Nav.Inline_action (Nav.Verification_reject "ver-100"))));
+       (Some (Nav.Inline_action (Nav.Verification_reject
+          { task_id = "task-100"; verification_id = "ver-100";
+            workspace_base_path = "/repo"; workspace_masc_root = "/repo/.masc" }))));
   let m_vrej_typed, _ = step m_vrej (char_key "b") in
+  let refuse_move (m : Model.t) =
+    let after, cmds = step m (key Keymap.Input.Enter) in
+    Alcotest.(check bool) "changed target keeps the reason, never submits" true
+      (not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) cmds)
+       && Option.is_some after.inline_modal)
+  in
+  List.iter (fun workspace ->
+    refuse_move { m_vrej_typed with server_identity =
+      { m_vrej_typed.server_identity with workspace } })
+    [None; Some {ws_id with base_path = "/other"}; Some {ws_id with masc_root = "/new/.masc"}];
+  refuse_move { m_vrej_typed with work =
+    Work_store.apply_verifications ~coverage:awaiting_coverage ~observed_at:t0
+      [{ ver1 with task_id = "task-b" }] m_vrej_typed.work };
   let m_vrej_done, cmds_vrej = step m_vrej_typed (key Keymap.Input.Enter) in
   Alcotest.(check bool) "Verification_reject submit emits Verdict_reject" true
     (has_cmd
@@ -339,6 +362,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                req =
                  Cmd.Post_verification_verdict
                    {
+                     expected_workspace = { base_path = "/repo"; masc_root = "/repo/.masc" };
                      verification_id = "ver-100";
                      verdict = Wire_verification.Verdict_reject _;
                      _;

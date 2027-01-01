@@ -2408,20 +2408,72 @@ let test_task_cancel_roundtrip () =
         `Assoc [ "ok", `Bool true; "task_id", `String task_id; "goal_id", `String "g" ] in
       Alcotest.(check bool) "link requires both identities" true
         (Result.is_ok (Wire_tasks.decode_task_link_goal ~task_id ~goal_id:"g" linked)
-         && Result.is_error (Wire_tasks.decode_task_link_goal ~task_id ~goal_id:"another" linked));
-      let verification_id = "vrf-1" in
-      let verdict =
-        `Assoc [ "ok", `Bool true; "task_id", `String task_id; "verification_id", `String verification_id;
-                 "verdict", `String "approve"; "noop", `Bool false ] in
+         && Result.is_error (Wire_tasks.decode_task_link_goal ~task_id ~goal_id:"another" linked)))
+
+let test_verification_verdict_roundtrip () =
+  with_workspace (fun config expected_workspace ->
+      (match
+         Workspace.add_task_with_result config ~title:"Approve from the terminal"
+           ~priority:1 ~description:""
+       with
+       | Ok _ -> ()
+       | Error error -> Alcotest.fail (Workspace.add_task_error_to_string error));
+      let task_id = "task-001" and agent_name = "tui-producer" in
+      ignore (Workspace.bind_session config ~agent_name ~capabilities:[] () : string);
+      let moved = function
+        | Ok _ -> ()
+        | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
+      in
+      moved (Workspace.claim_task_r config ~agent_name ~task_id ());
+      moved (Workspace.transition_task_r config ~agent_name ~task_id
+        ~action:Masc_domain.Submit_for_verification ~notes:"evidence"
+        ~prepare_verification_request:(Masc.Verification_protocol.prepare_submit_request ~config)
+        ());
+      let status () =
+        match Workspace.get_tasks_raw config with
+        | [task] -> task.Masc_domain.task_status
+        | _ -> Alcotest.fail "expected the submitted Task"
+      in
+      let waiting () =
+        match status () with
+        | Masc_domain.AwaitingVerification row -> row.verification_id
+        | _ -> Alcotest.fail "the Task no longer awaits a decision"
+      in
+      let verification_id = waiting () in
+      let decide expected_workspace =
+        let body =
+          Wire_verification.encode_verification_verdict ~expected_workspace ~task_id
+            ~verification_id ~verdict:Wire_verification.Verdict_approve ~notes:None
+        in
+        Server_routes_http_routes_verification.For_testing.commit_operator_verdict_json
+          ~config ~operator_id:"operator-test" body
+      in
+      let code, _ = decide { expected_workspace with base_path = "/elsewhere" } in
+      Alcotest.(check bool) "other workspace refused" true (code = `Conflict);
+      Alcotest.(check string) "same submission awaits review" verification_id (waiting ());
+      let code, verdict = decide expected_workspace in
+      Alcotest.(check bool) "approved" true (code = `OK);
+      Alcotest.(check bool) "the actual Task completed" true
+        (match status () with Masc_domain.Done _ -> true | _ -> false);
+      let verdict_fields = List.remove_assoc "workspace" (Yojson.Safe.Util.to_assoc verdict) in
+      let matched = "workspace", Wire_common.encode_expected_workspace expected_workspace in
       let check ~verification_id decision receipt =
-        Result.is_ok (Wire_verification.decode_verification_verdict ~task_id
+        Result.is_ok (Wire_verification.decode_verification_verdict ~expected_workspace ~task_id
           ~verification_id ~verdict:decision receipt)
       in
-      Alcotest.(check bool) "the decision is about one submission" true
+      let mismatched workspace =
+        `Assoc (("workspace", Wire_common.encode_expected_workspace workspace) :: verdict_fields)
+      in
+      Alcotest.(check bool) "the decision is about one workspace and submission" true
         (check ~verification_id Verdict_approve verdict
          && not (check ~verification_id:"vrf-2" Verdict_approve verdict)
-         && not (check ~verification_id (Verdict_reject { reason = "missing proof" }) verdict)
-         && not (check ~verification_id Verdict_approve first)))
+         && not (check ~verification_id (Verdict_reject { reason = "missing proof" }) verdict));
+      List.iter (fun wrong ->
+        Alcotest.(check bool) "unconfirmed workspace" false
+          (check ~verification_id Verdict_approve wrong))
+        [ `Assoc verdict_fields; `Assoc (matched :: matched :: verdict_fields);
+          mismatched {expected_workspace with base_path = "/elsewhere"};
+          mismatched {expected_workspace with masc_root = "/elsewhere/.masc"} ])
 
 (* The server receives the request at 09:00 on Friday in Seoul. A daily
    rule for that time must next run on Saturday, a weekday rule on Monday. *)
@@ -4293,8 +4345,10 @@ let () =
           Alcotest.test_case
             "prompt list -> savePromptOverride, deletePromptOverride" `Quick
             test_prompt_write_roundtrip;
-          Alcotest.test_case "operator Task receipt distinguishes cancellation, a retry, a link and a verdict"
+          Alcotest.test_case "operator Task receipt distinguishes cancellation, a retry and a link"
             `Quick test_task_cancel_roundtrip;
+          Alcotest.test_case "operator verdict matches the submitted Task and workspace"
+            `Quick test_verification_verdict_roundtrip;
           Alcotest.test_case "verification evidence query -> decode_verification_evidence"
             `Quick test_verification_evidence_roundtrip;
           Alcotest.test_case "schedule create body -> masc_schedule_create"

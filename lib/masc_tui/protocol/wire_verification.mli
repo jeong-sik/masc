@@ -98,6 +98,7 @@ val decode_verification_snapshot :
     view joins the backlog and reports a count of unresolved tasks. *)
 
 val encode_verification_verdict :
+  expected_workspace:Wire_common.expected_workspace ->
   task_id:string ->
   verification_id:string ->
   verdict:operator_verdict ->
@@ -106,9 +107,10 @@ val encode_verification_verdict :
 (** Encode strict allowlist request body for [POST /api/v1/verification/verdict]. *)
 
 val decode_verification_verdict :
+  expected_workspace:Wire_common.expected_workspace ->
   task_id:string -> verification_id:string -> verdict:operator_verdict ->
   Yojson.Safe.t -> (unit, string) result
-(** The accepted verdict must belong to the submission the operator read. *)
+(** The accepted verdict must belong to the workspace and submission the operator reviewed. *)
 
 (** {1 Harness health and verification evidence} *)
 

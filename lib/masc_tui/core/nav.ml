@@ -122,10 +122,17 @@ type goal_measure_target = {
   workspace_masc_root : string;
 }
 
+type verification_target = {
+  task_id : string;
+  verification_id : string;
+  workspace_base_path : string;
+  workspace_masc_root : string;
+}
+
 type inline_action_kind =
   | Btw_query
   | Gate_reject of string
-  | Verification_reject of string
+  | Verification_reject of verification_target
   | Harness_overrule of string
   | Task_cancel of string
   | Goal_drop of string
@@ -673,8 +680,12 @@ let equal_inline_action_kind a b =
     | Task_create_form, Task_create_form
     | Addon_attach_form, Addon_attach_form ->
         true
+    | Verification_reject x, Verification_reject y ->
+        String.equal x.task_id y.task_id
+        && String.equal x.verification_id y.verification_id
+        && String.equal x.workspace_base_path y.workspace_base_path
+        && String.equal x.workspace_masc_root y.workspace_masc_root
     | Gate_reject x, Gate_reject y
-    | Verification_reject x, Verification_reject y
     | Harness_overrule x, Harness_overrule y
     | Task_cancel x, Task_cancel y
     | Goal_drop x, Goal_drop y

@@ -252,20 +252,27 @@ let verdict_name = function
   | Verdict_approve -> "approve"
   | Verdict_reject _ -> "reject"
 
-let decode_verification_verdict ~task_id ~verification_id ~verdict json =
+let decode_verification_verdict ~(expected_workspace : expected_workspace)
+    ~task_id ~verification_id ~verdict json =
+  let* () = validate_response_json json in
+  let* workspace = required_member json "workspace" in
+  let* base = required_string_field workspace "base_path" in
+  let* root = required_string_field workspace "masc_root" in
   let* ok = required_bool_field json "ok" in
   let* noop = required_bool_field json "noop" in
   let* task = required_string_field json "task_id" in
   let* submission = required_string_field json "verification_id" in
   let* decision = required_string_field json "verdict" in
   if ok && not (noop || has_field json "error" || has_field json "error_code")
-     && String.equal task (String.trim task_id)
-     && String.equal submission (String.trim verification_id)
+     && String.equal base expected_workspace.base_path
+     && String.equal root expected_workspace.masc_root
+     && String.equal task task_id
+     && String.equal submission verification_id
      && String.equal decision (verdict_name verdict)
   then Ok ()
   else Error "Verdict not confirmed for this submission. Check the Task before retrying."
 
-let encode_verification_verdict ~task_id ~verification_id ~verdict ~notes =
+let encode_verification_verdict ~expected_workspace ~task_id ~verification_id ~verdict ~notes =
   let verdict_fields =
     ("verdict", `String (verdict_name verdict)) ::
     (match verdict with
@@ -277,6 +284,7 @@ let encode_verification_verdict ~task_id ~verification_id ~verdict ~notes =
   in
   `Assoc
     ([
+       ("expected_workspace", encode_expected_workspace expected_workspace);
        ("task_id", `String task_id);
        ("verification_id", `String verification_id);
      ]

@@ -271,6 +271,7 @@ type post_request =
       proof : Wire_goal_confirmation.proof;
     }
   | Post_verification_verdict of {
+      expected_workspace : Wire_common.expected_workspace;
       task_id : string;
       verification_id : string;
       verdict : Wire_verification.operator_verdict;
@@ -1129,9 +1130,9 @@ let post_request_body = function
       Wire_gate.encode_gate_resolution ~id ~approved ~reason
   | Post_goal_transition { request; _ } -> Wire_goal_transition.encode request
   | Post_goal_confirmation { proof; _ } -> Wire_goal_confirmation.confirm_body proof
-  | Post_verification_verdict { task_id; verification_id; verdict; notes } ->
-      Wire_verification.encode_verification_verdict ~task_id ~verification_id ~verdict
-        ~notes
+  | Post_verification_verdict { expected_workspace; task_id; verification_id; verdict; notes } ->
+      Wire_verification.encode_verification_verdict ~expected_workspace
+        ~task_id ~verification_id ~verdict ~notes
   | Post_memory_act { act; _ } -> Wire_world_memory.encode_memory_act_request act
   | Post_models submission -> Wire_models_write.body submission
   | Post_model_account_key { account; key; revision; attempt = _ } ->

@@ -79,7 +79,7 @@ let inline_action_title ~lang ~knowledge ~board_draft (kind : Nav.inline_action_
   | Nav.Gate_reject id ->
       Say.resolve lang
         (Say.make ~ko:("게이트 거절 · " ^ id) ~en:("Gate Reject · " ^ id))
-  | Nav.Verification_reject id ->
+  | Nav.Verification_reject { verification_id = id; _ } ->
       Say.resolve lang
         (Say.make ~ko:("검증 반려 · " ^ id) ~en:("Verification Reject · " ^ id))
   | Nav.Harness_overrule id ->

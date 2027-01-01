@@ -4,7 +4,7 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 val check_verification_verdict_precondition :
-  Model.t -> Wire_verification.verification_request -> (unit, Say.t) result
+  Model.t -> Wire_verification.verification_request -> (Wire_common.expected_workspace, Say.t) result
 
 val approve_verification_request :
   now:Clock.Mono.t ->

@@ -2,7 +2,7 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 let check_verification_verdict_precondition (m : Model.t)
-    (v : Wire_verification.verification_request) : (unit, Say.t) result =
+    (v : Wire_verification.verification_request) : (Wire_common.expected_workspace, Say.t) result =
   let open Result.Syntax in
   let* () =
     match Rbac.decide m.auth_session Rbac.Admin_only with
@@ -48,7 +48,11 @@ let check_verification_verdict_precondition (m : Model.t)
         | Wire_verification.Review_commit_failed ->
             Ok ())
   in
-  review_check
+  let* () = review_check in
+  Model.expected_workspace_of m
+  |> Option.to_result ~none:(Say.make
+       ~ko:"서버의 작업공간을 확인한 뒤 검증을 판정하세요"
+       ~en:"Load the server workspace before deciding a verification")
 
 let post_keeper_operator_note ~keeper ~text ~modal_submission_id (m : Model.t) =
   let keeper_context = Keeper_context_store.start_operator_note_write ~keeper m.keeper_context in
@@ -64,7 +68,7 @@ let approve_verification_request ~now (m : Model.t)
   | Rbac.Allowed -> (
       match check_verification_verdict_precondition m v with
       | Error msg -> (Model.with_toast ~now ~level:Model.Toast_info msg m, [])
-      | Ok () ->
+      | Ok expected_workspace ->
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make
                  ~ko:("검증 승인 전송: " ^ v.task_title)
@@ -77,6 +81,7 @@ let approve_verification_request ~now (m : Model.t)
                   req =
                     Cmd.Post_verification_verdict
                       {
+                        expected_workspace;
                         task_id = v.task_id;
                         verification_id = v.request_id;
                         verdict = Wire_verification.Verdict_approve;
@@ -93,7 +98,12 @@ let reject_verification_request ~now (m : Model.t)
   | Rbac.Allowed -> (
       match check_verification_verdict_precondition m v with
       | Error msg -> (Model.with_toast ~now ~level:Model.Toast_info msg m, [])
-      | Ok () -> Nav_forms.open_inline_modal m (Nav.Verification_reject v.request_id))
+      | Ok workspace ->
+          Nav_forms.open_inline_modal m
+            (Nav.Verification_reject
+               { task_id = v.task_id; verification_id = v.request_id;
+                 workspace_base_path = workspace.base_path;
+                 workspace_masc_root = workspace.masc_root }))
 
 (* Use the same target when the form opens and when the operator submits.
    A new observation belongs to a criterion, independently of its phase. *)

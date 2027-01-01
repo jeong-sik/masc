@@ -161,7 +161,10 @@ let published ~base_path ~public_base ~id = Systhread_host.run ~label:"keeper-ar
       | Ok snapshot ->
         Published_artifact.share_fields ~public_base ~shared:snapshot.shared artifact.id
       | Error error -> [ "share_unreadable", `String (Artifacts.share_error_message error) ] in
+    (* Keep the revision guard beside the id, before the potentially paged
+       source and history. Both refer to the document returned by this read. *)
     let data = `Assoc ([
+      "publish_fields", `Assoc ["id", `String artifact.id; "expected_revision", `Int revision.revision];
       "artifact", Published_artifact.summary_to_json ~id:artifact.id revision;
       "content", `String content;
       "revisions", `List (List.map Published_artifact.revision_to_json artifact.revisions)]

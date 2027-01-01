@@ -16,5 +16,7 @@ val find : base_path:string -> public_base:string option -> query -> Keeper_tool
 
 val published :
   base_path:string -> public_base:string option -> id:string -> Keeper_tool_execution.t
-(** Adds [public_url], and the share state: [shared] with [share_url] while
-    shared, or [share_unreadable]. *)
+(** [publish_fields] pairs the document id with the revision read here.
+    A subsequent standalone publication using these fields must still pass
+    the store's revision check. Also reports [public_url] when available
+    and either [shared] with [share_url] while shared, or [share_unreadable]. *)

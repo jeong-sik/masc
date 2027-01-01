@@ -4,15 +4,17 @@ let member = Yojson.Safe.Util.member
 let with_base f =
   let path = Filename.temp_file "keeper_draft_bundle" "" in Sys.remove path; Unix.mkdir path 0o700;
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree path) (fun () -> f (Unix.realpath path))
-let run_tool_raw (tool : Agent_core.Tool.t) input =
+let invoke (tool : Agent_core.Tool.t) input =
   let invocation = Agent_core.Tool_contract.Invocation.create ~tool_use_id:(Random_id.uuid_v7 ()) ~turn:0
       ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1; execution_mode = Agent_core.Tool_contract.Serial }
       ~completion:(Agent_core.Tool.completion tool) in
-  match tool.handler (Agent_core.Tool.Execution_env.create ~invocation ()) input with
+  tool.handler (Agent_core.Tool.Execution_env.create ~invocation ()) input
+let run_tool_raw tool input =
+  match invoke tool input with
   | Ok output -> output.Agent_core.Llm_provider.Types.content
   | Error error -> Alcotest.fail error.Agent_core.Llm_provider.Types.message
 let run_tool tool input = Yojson.Safe.from_string (run_tool_raw tool input)
-let test_discovery_bundle () = with_base (fun base_path ->
+let with_bundle f = with_base (fun base_path ->
   Masc_test_deps.with_workspace base_path (fun () ->
     Config_dir_resolver.reset ();
     Fun.protect ~finally:Config_dir_resolver.reset (fun () ->
@@ -25,9 +27,15 @@ let test_discovery_bundle () = with_base (fun base_path ->
           ~config:(Workspace.default_config base_path) ~meta
           ~publication_recovery:{ provider = Keeper_publication_recovery_availability.non_runtime_provider; keeper_name = meta.name }
           ~ctx_snapshot:(Keeper_context_runtime.create ~eio:true ~system_prompt:"artifact discovery fixture") ~turn_ctx_cell:ctx () in
-      Fun.protect ~finally:bundle.cleanup (fun () ->
-        let tool = match List.find_opt (fun (tool : Agent_core.Tool.t) -> tool.schema.name = "keeper_artifact_draft") bundle.tools with
-          | Some tool -> tool | None -> Alcotest.fail "Keeper bundle does not offer the draft tool" in
+      let named name =
+        match List.find_opt (fun (tool : Agent_core.Tool.t) -> tool.schema.name = name) bundle.tools with
+        | Some tool -> tool
+        | None -> Alcotest.failf "Keeper bundle does not offer %s" name in
+      Fun.protect ~finally:bundle.cleanup (fun () -> f ~base_path named))))
+
+let test_discovery_bundle () =
+  with_bundle (fun ~base_path named ->
+        let tool = named "keeper_artifact_draft" in
         let request = Published_artifact.request_of_json (`Assoc ["title", `String "shared report"; "summary", `String "fixture";
           "format", `String "markdown"; "content", `String "other author's exact source"]) |> require in
         let artifact, _ = Published_artifact_store.publish ~base_path ~author:"first-author" request
@@ -62,8 +70,7 @@ let test_discovery_bundle () = with_base (fun base_path ->
           Tool_output.artifact_manifest_mime reference.mime;
         Alcotest.(check bool) "manifest exceeds the inline limit" true
           (reference.bytes > Common.max_tool_result_wire_bytes);
-        let reader = match List.find_opt (fun (tool : Agent_core.Tool.t) -> tool.schema.name = "keeper_artifact_read") bundle.tools with
-          | Some tool -> tool | None -> Alcotest.fail "Keeper bundle does not offer the artifact reader" in
+        let reader = named "keeper_artifact_read" in
         let bytes = Buffer.create reference.bytes in
         let rec collect offset pages =
           let wire = run_tool_raw reader (`Assoc ["sha256", `String (Agent_core_sha256.to_hex reference.sha256);
@@ -104,10 +111,64 @@ let test_discovery_bundle () = with_base (fun base_path ->
           (member "id" latest |> Yojson.Safe.Util.to_string);
         Alcotest.(check int) "restored latest revision" 2
           (member "revision" latest |> Yojson.Safe.Util.to_int);
+        let fields = member "publish_fields" data in
+        Alcotest.(check string) "paged source keeps the publication id" artifact.id
+          (member "id" fields |> Yojson.Safe.Util.to_string);
+        Alcotest.(check int) "paged source protects the revision actually read" 2
+          (member "expected_revision" fields |> Yojson.Safe.Util.to_int);
         Alcotest.(check string) "restored exact published bytes" source
-          (member "content" data |> Yojson.Safe.Util.to_string)))))
+          (member "content" data |> Yojson.Safe.Util.to_string))
+
+let test_revision_links () =
+  with_bundle (fun ~base_path named ->
+    let publish = named "keeper_artifact_publish" and draft = named "keeper_artifact_draft" in
+    let run tool args = run_tool tool args |> member "structured_content" in
+    let report fields =
+      `Assoc (["title", `String "Progress"; "summary", `String "Report";
+               "format", `String "markdown"; "content", `String "# Progress\n"] @ fields) in
+    let first = run publish (report ["task_id", `String "task-1"; "goal_id", `String "goal-1"]) in
+    let id = member "artifact" first |> member "id" |> Yojson.Safe.Util.to_string in
+    let read () = run draft (member "read_latest" first) in
+    let revise source links =
+      report (Yojson.Safe.Util.to_assoc (member "publish_fields" source) @ links) in
+    let expect_refused args =
+      match invoke publish args with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail "invalid revision was accepted" in
+    let original = read () in
+    expect_refused (report ["artifact_id", `String id; "expected_revision", `Int 1]);
+    expect_refused (revise original ["task_id", `Bool false]);
+    expect_refused (revise original ["task_id", `String " "]);
+    ignore (run publish (revise original ["task_id", `Null]));
+    expect_refused (revise original ["goal_id", `Null]);
+    ignore (run publish (revise (read ()) ["task_id", `String "task-2"; "goal_id", `Null]));
+    let opened = run draft (`Assoc ["action", `String "open"; "artifact_id", `String id;
+                                   "revision", `Int 3]) in
+    let publish_draft fields =
+      run draft (`Assoc (["action", `String "publish"; "target", member "target" opened;
+                         "draft_revision", member "rev" opened] @ fields)) in
+    ignore (publish_draft ["goal_id", `String "goal-2"]);
+    ignore (publish_draft ["task_id", `Null]);
+    let recovered = publish_draft ["task_id", `Null; "recover_publication", `Int 5] in
+    Alcotest.(check bool) "recovery leaves the same publication" true
+      (member "already_current" recovered |> Yojson.Safe.Util.to_bool);
+    ignore (publish_draft ["goal_id", `Null]);
+    let artifact, _, _ = Published_artifact_store.read ~base_path ~id ~revision:None
+      |> Result.map_error Published_artifact_store.error_message |> require in
+    let history = List.rev_map (fun (r : Published_artifact.revision) ->
+      r.revision, r.task_id, r.goal_id) artifact.revisions in
+    Alcotest.(check (list (triple int (option string) (option string))))
+      "only explicit changes affect the new revision, including metadata-only drafts"
+      [ 1, Some "task-1", Some "goal-1"
+      ; 2, None, Some "goal-1"
+      ; 3, Some "task-2", None
+      ; 4, Some "task-2", Some "goal-2"
+      ; 5, None, Some "goal-2"
+      ; 6, None, None ] history)
+
 let () = Eio_main.run (fun env ->
   Process_eio.init ~cwd_default:(Eio.Stdenv.fs env) ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
   Fun.protect ~finally:Process_eio.reset_for_testing (fun () ->
     Alcotest.run "Keeper draft bundle"
-      ["runtime", ["workspace discovery through model bundle", `Quick, test_discovery_bundle]]))
+      ["runtime", ["workspace discovery through model bundle", `Quick, test_discovery_bundle;
+                   "read and revise Task and Goal links", `Quick, test_revision_links]]))

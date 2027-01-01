@@ -370,9 +370,26 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
        | Ok saved -> current := saved);
       Option.iter (fun callback -> callback result) on_verdict in
     try
-      let result = AR.review_rendered ~execution_owner ~generator_runtime:(V.generator_runtime original) ~system_prompt:(V.system_instructions original) ~on_execution ~on_verdict:retain_result
-        ?on_tool_result ?sw ~prompt:(V.system_prompt_text original)
-        ~lookup ~provider_rest ~base_path:(Authority.task_review_base_path authority) req in
+      (* A restored verdict never reaches this dispatch. A rejection is a
+         completed review. A pending report still has an unknown outcome. *)
+      let result =
+        Otel_spans.with_span ~name:"verifier.run"
+          ~attrs:[ "masc.verification.attempt", `Int attempt ] @@ fun _ ->
+        let result =
+          AR.review_rendered ~execution_owner ~generator_runtime:(V.generator_runtime original)
+            ~system_prompt:(V.system_instructions original) ~on_execution ~on_verdict:retain_result
+            ?on_tool_result ?sw ~prompt:(V.system_prompt_text original)
+            ~lookup ~provider_rest ~base_path:(Authority.task_review_base_path authority) req
+        in
+        (match result.AR.verdict with
+         | Some verdict ->
+           Otel_spans.add_attrs
+             ~attrs:[ "masc.verification.verdict", `String (AR.verdict_constructor_name verdict) ] ()
+         | None when !report_remains ->
+           Otel_spans.add_attrs ~attrs:[ "masc.verification.pending", `Bool true ] ()
+         | None -> Otel_spans.mark_error ~error_type:(AR.gate_to_string result.gate));
+        result
+      in
       (match result.AR.verdict with
        | None when !report_remains -> observe_pending !current
        | None | Some _ -> Ok result)

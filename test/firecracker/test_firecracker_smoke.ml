@@ -366,7 +366,16 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
     sweep ~base_path;
     expect "an attached read booted a guest" (Result.is_error (attach ()));
     check_inventory ~base_path ~running:None;
-    let first = start runtime in
+    let fresh = ref None in
+    let first =
+      Otel_spans.with_test_event_emitter ~enabled:true ~emit_event:(fun ~name:_ ~attrs:_ -> ())
+        ~emit_attrs:(fun ~attrs ->
+          match List.assoc_opt "masc.firecracker.fresh" attrs with
+          | Some (`Bool value) -> fresh := Some value
+          | Some _ | None -> ())
+        (fun () -> start runtime)
+    in
+    expect "guest telemetry missed the cold boot after cleanup" (!fresh = Some true);
     check_inventory ~base_path ~running:(Some first);
     report "example Keeper TOML, fleet presence, size and vsock";
     let preserved, _ = command first ["cat"; "server-restart"] in

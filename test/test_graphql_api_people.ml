@@ -272,6 +272,9 @@ let test_player_is_refused_workspace_reads () =
       , "{ keeperToolCallsByExecutionIds(keeper: \"alpha\", executionIds: [\"e1\"]) { tool } }" )
     ; ( "keeperTurnRecords"
       , "{ keeperTurnRecords(keeper: \"alpha\") { skippedRows } }" )
+    ; ( "causalWaterfall"
+      , "{ causalWaterfall(keeper: \"alpha\", turnRef: \"trace#1\") { scopeNotice } }" )
+    ; ("reliabilityScorecard", "{ reliabilityScorecard { status } }")
     ; ( "keeperTurnDiagnostics"
       , "{ keeperTurnDiagnostics(keeper: \"alpha\", turnRef: \"trace#1\") { keeper } }" )
     ; ( "keeperFailedTurns"

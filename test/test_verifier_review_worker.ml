@@ -195,6 +195,12 @@ let test_frozen_prompt_media_and_lookup () = with_workspace (fun config store ->
       ~provider_id:"fixture-provider" ~model_id:"fixture-model" ~tool_use_id:"verdict-call"
       ~provider_turn:2 ~source_tool_use_ordinal:0) in
     let calls = ref 0 in
+    let verdicts = ref [] in
+    Otel_spans.with_test_event_emitter ~enabled:true ~emit_event:(fun ~name:_ ~attrs:_ -> ())
+      ~emit_attrs:(fun ~attrs ->
+        match List.assoc_opt "masc.verification.verdict" attrs with
+        | Some (`String verdict) -> verdicts := verdict :: !verdicts
+        | Some _ | None -> ()) @@ fun () ->
     with_reviewer (fun ~base_path ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt
         ?system_prompt ?goal_blocks ~report_tool_schema:_ ~lookup ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
       incr calls;
@@ -220,7 +226,9 @@ let test_frozen_prompt_media_and_lookup () = with_workspace (fun config store ->
           | Ok result -> Alcotest.(check bool) "retained result preserves exact winning response" true
               (result.evaluator_execution=Some identity)
           | Error _ -> Alcotest.fail "retained winner did not restore");
-         Alcotest.(check int) "restore does not replay provider" 1 !calls
+         Alcotest.(check int) "restore does not replay provider" 1 !calls;
+         Alcotest.(check (list string)) "only the actual review reports a verdict"
+           [AR.verdict_constructor_name (AR.Approve "checked")] !verdicts
        | Ok _ | Error _ -> Alcotest.fail "retained review did not return the structured verdict")))
 
 let test_refusals_dispatch_nothing () = with_workspace (fun config store ->

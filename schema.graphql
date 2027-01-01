@@ -602,6 +602,55 @@ input CastBoardVoteInput {
   targetId: ID!
 }
 
+type CausalWaterfallEdge {
+  parentId: ID!
+  childId: ID!
+  kind: CausalWaterfallEdgeKind!
+}
+
+enum CausalWaterfallEdgeKind {
+  DELEGATION
+  DELEGATE_COMPLETION
+  PATCHBAY_DELIVERY
+  PATCHBAY_WAKE
+  VERIFICATION_SUBMISSION
+  VERIFICATION_FOLLOWUP
+}
+
+enum CausalWaterfallGap {
+  MISSING
+  UNREADABLE
+}
+
+type CausalWaterfallNode {
+  id: ID!
+  depth: Int!
+  keeper: String!
+  kind: CausalWaterfallNodeKind!
+  turnRef: String
+  recordedAt: Float
+  requestLatencyMs: Int
+  patchId: String
+  cableId: String
+  verificationId: String
+  gap: CausalWaterfallGap
+}
+
+enum CausalWaterfallNodeKind {
+  TURN
+  PATCHBAY_PASSAGE
+  VERIFICATION
+  GAP
+}
+
+type CausalWaterfallResult {
+  rootId: ID!
+  scopeNotice: String!
+  truncated: Boolean!
+  nodes: [CausalWaterfallNode!]!
+  edges: [CausalWaterfallEdge!]!
+}
+
 type CheckHarnessUpload {
   sha256: String!
 }
@@ -7223,6 +7272,8 @@ type Query {
   goals: GoalsResult!
   keeperGroups: KeeperGroupsResult!
   graphqlHiveStatus: GraphqlHiveStatus!
+  causalWaterfall(keeper: String!, maxDepth: Int, maxNodes: Int, turnRef: String!): CausalWaterfallResult!
+  reliabilityScorecard: ReliabilityScorecard!
   verificationRocq: VerificationRocqSnapshot!
   verificationEvidence(taskId: String!, verificationId: String!): VerificationEvidence!
   verificationSummary: VerificationSummaryResult!
@@ -7355,6 +7406,48 @@ type Query {
   webPushSubscriptions: [WebPushSubscription!]!
   globalSearch(limitPerBucket: Int, query: String!, scopes: [GlobalSearchScope!]): GlobalSearchResult!
   keeperTurnDiagnostics(keeper: String!, turnRef: String!): KeeperTurnDiagnostics!
+}
+
+type ReliabilityCohort {
+  suiteId: String!
+  harness: String!
+  arm: String!
+  profileKind: String!
+  settingsId: String!
+  k: Int!
+  passAt1: Float
+  passAtK: Float
+  passHatK: Float
+  episodes: Int!
+  scoredEpisodes: Int!
+  unscoredEpisodes: Int!
+  passed: Int!
+  runPassRate: Float
+}
+
+type ReliabilityScorecard {
+  status: ReliabilityScorecardStatus!
+  campaignId: String
+  generatedAt: String
+  officialExternal: ReliabilityTier
+  internalSmoke: ReliabilityTier
+}
+
+enum ReliabilityScorecardStatus {
+  AVAILABLE
+  UNAVAILABLE
+}
+
+type ReliabilityTier {
+  suitesCount: Int!
+  safetyMeasured: Int!
+  safetyViolations: Int!
+  cohorts: [ReliabilityCohort!]!
+  episodes: Int!
+  scoredEpisodes: Int!
+  unscoredEpisodes: Int!
+  passed: Int!
+  runPassRate: Float
 }
 
 input ReopenBoardPostInput {

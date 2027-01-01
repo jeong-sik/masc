@@ -929,6 +929,9 @@ let handle_keeper_msg ?continuation_channel ~submitter ctx message : tool_result
 ;;
 
 let handle_keeper_delegate ?invocation_ref ?judged_keeper ~submitter ctx args =
+  (* The delegation ends at queue acceptance. The recipient's turn has
+     its own lifetime and trace. *)
+  Otel_spans.with_span ~name:"keeper.delegation" @@ fun _ ->
   let args =
     match judged_keeper with
     | Some k -> Keeper_tool_access.with_judged_keeper_arg ~argument:"target" ~keeper_name:k args
@@ -985,13 +988,16 @@ let handle_keeper_delegate ?invocation_ref ?judged_keeper ~submitter ctx args =
     Ok (acceptance, receipt_fields, blobs)
   with
   | Ok (acceptance, receipt_fields, blobs) ->
+    Otel_spans.add_attrs ~attrs:[ "masc.delegation.existing", `Bool acceptance.existing ] ();
     (* The message names each artifact by sha256 alone, which the blob GC does
        not count as a reference. This call's ledger row keeps the blobs alive
        for as long as the ledger keeps the row (the operator retention
        window), not until the receiver materializes them. *)
     tool_result_of_operation_acceptance ~extra:receipt_fields acceptance
     |> Tool_result.with_retained_artifacts blobs
-  | Error error -> tool_result_of_handler_error error
+  | Error error ->
+    Otel_spans.mark_error ~error_type:"delegation_failed";
+    tool_result_of_handler_error error
 ;;
 
 (* Raw-args boundary for masc_keeper_msg, mirroring [handle_keeper_delegate]'s

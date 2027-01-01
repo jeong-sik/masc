@@ -192,6 +192,9 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ keeperToolCallsByExecutionIds(keeper: \"alpha\", executionIds: [\"e1\"]) { tool } }" )
     ; ( "keeperTurnRecords"
       , "{ keeperTurnRecords(keeper: \"alpha\") { skippedRows } }" )
+    ; ( "causalWaterfall"
+      , "{ causalWaterfall(keeper: \"alpha\", turnRef: \"trace#1\") { scopeNotice } }" )
+    ; ("reliabilityScorecard", "{ reliabilityScorecard { status } }")
     ; ( "keeperTurnDiagnostics"
       , "{ keeperTurnDiagnostics(keeper: \"alpha\", turnRef: \"trace#1\") { keeper } }" )
     ; ( "keeperFailedTurns"
@@ -287,6 +290,8 @@ let test_permission_set_narrowing_denies_reads () =
     ; "goals"
     ; "keeperGroups"
     ; "verificationRocq"
+    ; "causalWaterfall"
+    ; "reliabilityScorecard"
     ; "verificationRequests"
     ; "runtimeObservables"
     ; "dashboardShell"
@@ -945,6 +950,23 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     ignore (expect_json_payload "impure planning second" imp2);
     Alcotest.(check int) "impure planning never hits response cache"
       (hits_p0 + 1) (Graphql_response_cache.For_testing.response_cache_hit_count ());
+    (* A cacheable sibling supplies a backing stamp. A fragment or alias
+       must not let this Keeper-specific result use it across readers. *)
+    let mixed_query =
+      {|query Mixed { planning { __typename } ...Timeline }
+        fragment Timeline on Query {
+          history: causalWaterfall(keeper:"alpha", turnRef:"trace#1") { rootId }
+        }|}
+    in
+    let mixed reads_keeper =
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
+        ~reads_keeper ~query:mixed_query ()
+    in
+    let allowed = mixed (String.equal "alpha") in
+    ignore (expect_json_payload "waterfall with planning" allowed);
+    Alcotest.(check bool) "authorized turn read succeeds" false allowed.has_errors;
+    Alcotest.(check bool) "changed Keeper scope is enforced on the next read" true
+      (mixed (fun _ -> false)).has_errors;
     (* Corrupt goals.json -> GoalStoreUnavailable must never be cached. *)
     write_raw (Goal_store.goals_path config) "{not valid json";
     Graphql_planning.invalidate_planning_cache ~base_path ();
@@ -1109,6 +1131,13 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
     (check_forbidden "admin denied on unshared Keeper keeperTurnDiagnostics"
        ~reads_keeper:deny_all_keepers ~caller:operator
        "{ keeperTurnDiagnostics(keeper: \"unshared-keeper\", turnRef: \"trace#1\") { keeper } }");
+  ignore
+    (check_forbidden "waterfall denies before parsing the reference"
+       ~reads_keeper:deny_all_keepers ~caller:operator
+       {|{ causalWaterfall(keeper:"unshared-keeper", turnRef:"invalid") { rootId } }|});
+  check_failed_no_extensions "readable waterfall rejects a noncanonical reference"
+    ~reads_keeper:(fun _ -> true) ~caller:operator
+    {|{ causalWaterfall(keeper:"alpha", turnRef:"trace#01") { rootId } }|};
   (* 3. Input validation and ordinary store errors omit extensions. Only a
      typed Keeper roster read failure has a separate code. *)
   check_failed_no_extensions "input validation invalid Keeper roster offset"

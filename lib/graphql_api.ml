@@ -1053,6 +1053,8 @@ let execution =
         ; Graphql_mounted_fields.dashboard_shell_field
         ; Graphql_mounted_fields.host_disk_field
         ; Graphql_keeper_memory_health.health_field
+        ; Graphql_causal_waterfall.field
+        ; Graphql_reliability_scorecard.field
         ; goals_query_field
         ; tasks_query_field
         ; planning_query_field
@@ -1125,6 +1127,8 @@ let execution =
     ; goals_query_field
     ; keeper_groups_query_field
     ; graphql_hive_status_query_field
+    ; Graphql_causal_waterfall.field
+    ; Graphql_reliability_scorecard.field
     ; verification_rocq_query_field
     ; verification_evidence_query_field
     ; Schema.io_field "verificationSummary"

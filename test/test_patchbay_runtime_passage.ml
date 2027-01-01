@@ -147,10 +147,18 @@ let test_a_delivery_is_a_line_of_the_passage_record () =
     ; carry_cable ~id:"c-nobody" ~from:"domain:tasks.out.task_submitted"
         ~to_:"keeper:nobody.in.inbox"
     ];
-  with_installed_runtime ~config (fun () ->
+  let deliveries = ref [] in
+  Otel_spans.with_test_event_emitter ~enabled:true ~emit_event:(fun ~name:_ ~attrs:_ -> ())
+    ~emit_attrs:(fun ~attrs ->
+      match List.assoc_opt "masc.patchbay.outcome" attrs with
+      | Some (`String outcome) -> deliveries := outcome :: !deliveries
+      | Some _ | None -> ())
+    (fun () -> with_installed_runtime ~config (fun () ->
       publish_committed_move
         config
-        (submitted_move ~agent_name:"worker-1" ~task_id:"task-7" ()) ());
+        (submitted_move ~agent_name:"worker-1" ~task_id:"task-7" ()) ()));
+  Alcotest.(check (list string)) "delivery outcomes agree with queue and passage records"
+    ["delivered"; "withheld"] (List.sort String.compare !deliveries);
   let row_id, event_id =
     match queued_row_ids ~config "watcher" with
     | [ row ] -> row

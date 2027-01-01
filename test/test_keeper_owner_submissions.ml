@@ -126,13 +126,25 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
                (Keeper_tool_surface_ops.handle_keeper_delegate
                   ~submitter:(Keeper_tool_surface_ops.Named_caller "agent-operation-caller") ctx unreadable)
              = Some Tool_result.Runtime_failure));
-       let result =
-         Keeper_tool_surface_ops.handle_keeper_delegate
-           ~invocation_ref
-           ~submitter:(Keeper_tool_surface_ops.Named_caller "agent-operation-caller")
-           ctx
-           args
+       let submit ~existing =
+         let observed = ref None in
+         let result =
+           Otel_spans.with_test_event_emitter ~enabled:true ~emit_event:(fun ~name:_ ~attrs:_ -> ())
+             ~emit_attrs:(fun ~attrs ->
+               match List.assoc_opt "masc.delegation.existing" attrs with
+               | Some (`Bool value) -> observed := Some value
+               | Some _ | None -> ())
+             (fun () ->
+               Keeper_tool_surface_ops.handle_keeper_delegate
+                 ~invocation_ref
+                 ~submitter:(Keeper_tool_surface_ops.Named_caller "agent-operation-caller")
+                 ctx args)
+         in
+         check (option bool) "delegation telemetry distinguishes retry from new work"
+           (Some existing) !observed;
+         result
        in
+       let result = submit ~existing:false in
        check bool "agent submit returns acceptance" true (Tool_result.is_success result);
        (* The queued message names the artifact by sha256 alone, which the blob
           GC does not count; the delegate's own ledger row has to keep it. *)
@@ -151,13 +163,7 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
          Yojson.Safe.Util.(data |> member "state" |> to_string);
        check bool "first agent operation is new" false
          Yojson.Safe.Util.(data |> member "existing" |> to_bool);
-       let repeated =
-         Keeper_tool_surface_ops.handle_keeper_delegate
-           ~invocation_ref
-           ~submitter:(Keeper_tool_surface_ops.Named_caller "agent-operation-caller")
-           ctx
-           args
-       in
+       let repeated = submit ~existing:true in
        check bool "agent retry is accepted" true (Tool_result.is_success repeated);
        let repeated_data = Tool_result.data repeated in
        check string "agent retry reuses operation id" operation_id_raw

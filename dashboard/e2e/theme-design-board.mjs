@@ -257,14 +257,15 @@ async function checkCode({ page, size, capture, studio, files, kept, pack }) {
     assert.equal((await shown.allTextContents()).map(line => line.trimEnd()).join('\n') + '\n', sources[path])
   }
   const fits = async what => assert(await dialog.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1), what + ' must fit into the window')
-  const names = { 'web': '웹', 'react': 'React', 'swiftui': 'iOS', 'compose': 'Android', 'react-native': 'React Native', 'flutter': 'Flutter' }
+  const names = { 'web': '웹', 'react': 'React', 'swiftui': 'iOS', 'compose': 'Android', 'react-native': 'React Native', 'flutter': 'Flutter', 'other': '그 밖의 앱' }
   const stand = new Set()
   for (const { kit, needs, opens, writes, takes } of begin) {
     await kits.getByRole('radio', { name: names[kit], exact: true }).click()
     assert.equal(await select.inputValue(), opens)
     await reads(opens)
     const steps = dialog.getByRole('list').getByRole('listitem')
-    assert.equal(await steps.count(), 1 + writes.length)
+    // The last one has no lines of its own, and words to ask somebody with who writes them.
+    assert.equal(await steps.count(), 1 + (writes.length || 1))
     for (const [index, { at, code }] of writes.entries()) {
       const step = steps.nth(index + 1)
       assert.equal(await step.locator('pre').textContent(), code)
@@ -277,8 +278,8 @@ async function checkCode({ page, size, capture, studio, files, kept, pack }) {
     await fits(names[kit])
     await dialog.evaluate(panel => panel.scrollTo(0, 0))
     stand.add((await kits.boundingBox()).y)
-    // The rest look like these: one with nothing but its lines, and the longest.
-    if (kit === 'web' || kit === 'compose') await capture(page, size + '-design-code-' + kit)
+    // The rest look like these: one with nothing but its lines, the longest, and the one with words.
+    if (kit === 'web' || kit === 'compose' || kit === 'other') await capture(page, size + '-design-code-' + kit)
   }
   assert.equal(stand.size, 1, 'the next kind of code must be where the last one was pressed')
   for (const path of ['components/Page.tsx', 'components/Page.css']) {

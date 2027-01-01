@@ -323,7 +323,8 @@
       { "kit": "flutter", "needs": [{ "name": "Flutter", "from": "3.47" }], "opens": "lib/src/slow_bread_screen.dart", "writes": [
         { "at": "shell", "language": "sh", "code": "flutter pub add \"slow_bread_design@{path: slow-bread}\"" },
         { "at": "page", "language": "dart", "code": "import 'package:slow_bread_design/slow_bread_design.dart';\n\nconst SlowBreadScreen()" }
-      ], "takes": ["DESIGN.md", "lib/slow_bread_design.dart", "lib/src/day_row.dart", "lib/src/design_views.dart", "lib/src/design_words.dart", "lib/src/drawings.dart", "lib/src/slow_bread_screen.dart", "lib/src/theme.dart", "page.html", "pictures/loaf.webp", "pubspec.yaml", "screen.json"] }
+      ], "takes": ["DESIGN.md", "lib/slow_bread_design.dart", "lib/src/day_row.dart", "lib/src/design_views.dart", "lib/src/design_words.dart", "lib/src/drawings.dart", "lib/src/slow_bread_screen.dart", "lib/src/theme.dart", "page.html", "pictures/loaf.webp", "pubspec.yaml", "screen.json"] },
+      { "kit": "other", "needs": [], "opens": "screen.d.ts", "writes": [], "takes": ["DESIGN.md", "drawings/390.webp", "page.html", "pictures/loaf.webp", "screen.d.ts", "screen.json"] }
     ]
   }
 }

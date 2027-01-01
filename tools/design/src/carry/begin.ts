@@ -8,6 +8,9 @@ import { type Begins, type Lines, pageIn, reactFor, SINCE, screenIn, type Start,
 /** All the files together. Somebody can have those for one kind of code alone, so whatever these lack is said to be in this. */
 export const WHOLE = 'whole release'
 
+/** What it has for an app that we write no code for. There are no lines to copy. */
+export const OTHER = '### In an app with any other toolkit'
+
 /** Lines of code. The fence is longer than any inside. */
 function fenced({ at, language, code }: Lines): string[] {
   const fence = '`'.repeat(Math.max(2, ...[...code.matchAll(/`+/g)].map(m => m[0].length)) + 1)
@@ -31,8 +34,8 @@ function inReact({ name, foundation, components, called, apps, files }: Begins, 
 }
 
 /** The page in an app: it scrolls by itself, and what is to happen where somebody taps is still to be written. */
-function inApps({ name, files, isTyped }: Begins, parts: readonly Component[], { called, widgets }: NonNullable<Begins['apps']>, lines: Fenced): string[] {
-  const firstIn = (names: ReadonlyMap<string, string>) => parts.map(one => names.get(one.name)).find(one => one !== undefined), isDrawn = files.has('react-native/drawings.ts'), part = firstIn(called), widget = firstIn(widgets)
+function inApps({ name, files, takes, isTyped }: Begins, parts: readonly Component[], { called, widgets }: NonNullable<Begins['apps']>, lines: Fenced): string[] {
+  const firstIn = (names: ReadonlyMap<string, string>) => parts.map(one => names.get(one.name)).find(one => one !== undefined), isDrawn = files.has('react-native/drawings.ts'), part = firstIn(called), widget = firstIn(widgets), drawing = [...takes.get('other') ?? []].find(file => file.startsWith('drawings/'))
   const own = (what: string, folder: string, ending: string, its = part, file = its) => (its ? `Each part of the design is ${what} of its own, such as \`${its}\` in \`${folder}/${file}.${ending}\`, and the page shows them in use. ` : '')
   const waits = (what: string, takes: string) => `Every \`${what}\`${part ? ` and every part that takes an \`${takes}\`` : ''} still waits for what it does.`
   return [
@@ -54,6 +57,10 @@ function inApps({ name, files, isTyped }: Begins, parts: readonly Component[], {
     `Put this folder into the app, which needs Flutter ${SINCE.Flutter} or later, and add it to the packages of the app. It brings its fonts and pictures.`,
     ...lines('flutter'),
     `${own('a widget', 'lib/src', 'dart', widget, widget && snaked(widget))}${waits('Press', 'onPressed')}`,
+    OTHER,
+    `\`screen.json\` has the page as it is on a phone: rows, columns, words, pictures and fields, each with its size and its look. \`screen.d.ts\` says what every word in it means, so read that first. ${part ? 'Each part of the design is a \`Component\` there, with what it takes. Build those before the \`body\`, which shows them in use. ' : ''}${drawing ? `\`${drawing}\` shows how it has to look, and \`page.html\` does at any width.` : '\`page.html\` shows how it has to look.'}`,
+    'Besides the fields, only this can be pressed: what \`means\` calls a button or a link, and the first thing in whatever \`folds\`, which opens and closes the rest. What a button does is still to be written, and a link has where it leads.',
+    `The ${WHOLE} has the same page in SwiftUI, Jetpack Compose, React Native and Flutter, to see how one of them does something.`,
   ]
 }
 

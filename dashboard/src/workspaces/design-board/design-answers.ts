@@ -344,7 +344,7 @@ export type ReleasedFile = typeof ReleasedFileShape.Type
 const since = { name: Schema.NonEmptyString, from: Schema.NonEmptyString }
 /** How to begin with one kind of the code. */
 const StartShape = Schema.Struct({
-  kit: Schema.Literal('web', 'react', 'swiftui', 'compose', 'react-native', 'flutter'),
+  kit: Schema.Literal('web', 'react', 'swiftui', 'compose', 'react-native', 'flutter', 'other'),
   /** What has to be there, each from that version on. Either of the two is enough where there is an `or`. */
   needs: Schema.Array(Schema.Struct({ ...since, or: Schema.optional(Schema.Struct(since)) })),
   /** The file to read first. */

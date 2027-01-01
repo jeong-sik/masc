@@ -14,7 +14,7 @@ import { axesOf, type Font, type FontFile, glyphOf, isFile, openFont } from '../
 import { naming, weightName, WEIGHTS } from './code.ts'
 import { outlined, typesDrawn } from './outline.ts'
 import { type Own, ownFont } from './own-font.ts'
-import { type Node, nodesOf, type Run, type Screen, turned, type Type, withEach } from './screen.ts'
+import { type Face, type Node, nodesOf, type Run, type Screen, turned, type Type, withEach } from './screen.ts'
 import { type Choice, isChoice, isLettered } from './seen.ts'
 import { spaceOf } from './spaces.ts'
 
@@ -31,8 +31,9 @@ export interface Typeface {
   /** Its weight and what else is its own among the files of the family, as a name. */
   readonly style: string
   readonly font: FontFile
-  /** How high it has a line by itself, for letters of one px. */
-  readonly tall: number
+  /** How far it goes above and below the line that its letters stand on, for letters of one px. */
+  readonly above: number
+  readonly below: number
 }
 const setKey = ({ families: [first = ''], weight, italic, stretch }: Type): string => [first.toLowerCase(), weight, italic, stretch].join('|')
 /** One for every way that a family is set. */
@@ -40,7 +41,7 @@ export const faceKey = (type: Type): string => `${setKey(type)}|${type.drawnFor 
 
 interface Room { readonly above: number; readonly below: number }
 /** The room over and under the baseline that a font asks for, in em. None for one that does not say it. */
-export function roomOf({ bytes, tables }: Font): Room | undefined {
+function roomOf({ bytes, tables }: Font): Room | undefined {
   const hhea = tables.get('hhea'), head = tables.get('head')
   if (hhea === undefined || head === undefined) return undefined
   const em = bytes.readUInt16BE(head + 18)
@@ -200,7 +201,7 @@ export async function dressed(screen: Screen, fonts: Finder, names: Names): Prom
     try {
       const own = await heldIn(family, goes.font, type), first = leaders.get(setKey(type)) ?? family, lead = leadOf(first, await seenIn(first, type) ?? own, isKorean) ?? { ...goes.room, space: undefined }
       const made = madeOf(family, called.get(family) ?? family.family, own, own !== goes.font, type, lead), { above, below } = roomOf(made.font) ?? goes.room
-      return { ...made, family: family.family, licence: goes.licence, weight: type.weight, tall: above + below }
+      return { ...made, family: family.family, licence: goes.licence, weight: type.weight, above, below }
     } catch (problem) { return `No file for phones could be made of it: ${problem instanceof Error ? problem.message : String(problem)}.` }
   }
   // Letters drawn for one size serve all of them best at the one that most are in.
@@ -211,5 +212,7 @@ export async function dressed(screen: Screen, fonts: Finder, names: Names): Prom
   const stroked = (node: Node): Node => { const all = withEach(node, stroked); return all.is === 'drawing' ? { ...all, svg: outlined(all.svg, (type, letter) => { const one = drawnBy(stackOf(type), letter); return one && faces.get(faceKey(cut(only(type, one.name))))?.font }) } : all }
   const done = turned(said, stroked)
   for (const node of nodesOf(done)) if (node.is === 'drawing' && node.svg.includes('<text')) { const what = `${node.mark ?? 'a drawing'}: words in a drawing`; lost.set(what, { in: 'screen.json', what, outcome: 'approximated', say: 'No font of the design has some of their letters, so they are left to the font of the system.' }) }
-  return { screen: done, faces, lost: [...lost.values()] }
+  const thousandth = (n: number) => Math.round(n * 1000) / 1000
+  const listed = came.flatMap(({ key, type: { families: [family = ''], weight, stretch, italic, drawnFor } }): Face[] => { const face = faces.get(key); return face ? [{ file: face.file, family, weight, stretch, italic, ...(drawnFor === undefined ? {} : { drawnFor }), above: thousandth(face.above), below: thousandth(face.below) }] : [] })
+  return { screen: { ...done, fonts: listed }, faces, lost: [...lost.values()] }
 }

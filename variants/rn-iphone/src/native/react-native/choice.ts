@@ -17,7 +17,8 @@ export function Choice({ chosen, offers, onChange, children, ...given }: Omit<Pr
   return (
     <>
       <Pressable role="combobox" aria-expanded={isOpen} aria-valuetext={given['aria-label'] === undefined ? undefined : chosen} {...given} onPress={() => setOpen(true)}>{children}</Pressable>
-      <Modal visible={isOpen} transparent animationType="fade" onRequestClose={close}>
+      {/* An iPhone that lies on its side would turn the screen upright for one that does not say all of these. */}
+      <Modal visible={isOpen} transparent animationType="fade" supportedOrientations={['portrait', 'portrait-upside-down', 'landscape']} onRequestClose={close}>
         <Pressable accessible={false} onPress={close} style={styles.around}>
           <ScrollView style={styles.list}>
             {offers.map((offer, i) => (

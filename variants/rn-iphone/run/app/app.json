@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "pages",
+    "slug": "pages",
+    "version": "1.0.0",
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
+    "android": {
+      "package": "design.check.rn"
+    },
+    "ios": {
+      "supportsTablet": true
+    }
+  }
+}

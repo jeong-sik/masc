@@ -6,11 +6,13 @@ import { strict as assert } from 'node:assert'
 import { parse } from 'smol-toml'
 let input = ''
 for await (const chunk of process.stdin) input += chunk
-const { origin, workspace, output, phase, sourceSha, controls, invalidSources } = JSON.parse(input)
+const { origin, workspace, run, output, phase, sourceSha, controls, invalidSources, cable } = JSON.parse(input)
 const url = new URL(origin)
 assert.equal(url.hostname, '127.0.0.1')
 assert.equal(url.protocol, 'http:')
 assert.ok(['preset', 'refusals'].includes(phase))
+assert.ok(Number.isSafeInteger(run) && run > 0)
+assert.ok(cable.id && cable.to && Object.keys(controls).length && Object.keys(invalidSources).length)
 // Playwright owns Chromium's process group, including when it is detached from Node.
 const browser = await chromium.launch({ headless: true, handleSIGTERM: true, handleSIGINT: true })
 const context = await browser.newContext({ viewport: { width: 1600, height: 1050 } })
@@ -18,7 +20,13 @@ const context = await browser.newContext({ viewport: { width: 1600, height: 1050
 await context.route('**/*', route => new URL(route.request().url()).origin === origin
   ? route.continue() : route.abort('blockedbyclient'))
 const page = await context.newPage()
-const receipt = { phase, sourceSha, passed: false, checks: [], httpReadbacks: [], screenshots: {}, menus: {} }
+const receipt = { run, phase, sourceSha, passed: false, checks: [], httpReadbacks: [], screenshots: {}, menus: {} }
+const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+function writeReadback(name, value) {
+  const bytes = Buffer.from(JSON.stringify(value, null, 2))
+  writeFileSync(`${output}/${name}-readback.json`, bytes)
+  receipt.readbackSha256 = digest(bytes)
+}
 const presetId = 'preset-it-studio'
 let stage = 'local-login'
 let check = 'local-login-status'
@@ -33,7 +41,7 @@ async function capture(name, fullPage = false) {
   const interaction = check
   check = `${name}-screenshot`
   const bytes = await page.screenshot({ path: `${output}/${name}.png`, fullPage })
-  receipt.screenshots[name] = createHash('sha256').update(bytes).digest('hex')
+  receipt.screenshots[name] = digest(bytes)
   check = interaction
 }
 const query = `query A12Readback { patchbay {
@@ -629,7 +637,7 @@ try {
     verify('reopened-stored-view', () => assert.equal(openedMode, 'view'))
     await capture('reopened', true)
     check = 'write-preset-readback'
-    writeFileSync(`${output}/preset-readback.json`, JSON.stringify({ saved, reopened }, null, 2))
+    writeReadback('preset', { saved, reopened })
     Object.assign(receipt, { savedId: stored.id, enabled: stored.enabled,
       cableCount: stored.cables.length, reopened: true })
     await checkHandbook(reopened, readback)
@@ -680,7 +688,7 @@ try {
     for (const [id, fromJack] of Object.entries(controls)) {
       const control = result.patches.find(patch => patch.id === id)
       verify(`${id}-accepted`, () => assert.deepEqual(control?.cables, [{
-        id: 'probe', fromJack, toJack: 'keeper:fixture.in.inbox',
+        id: cable.id, fromJack, toJack: cable.to,
       }]))
       verify(`${id}-disabled`, () => assert.equal(control.enabled, false))
     }
@@ -698,19 +706,28 @@ try {
     // installation actually saved, even when a rewire preserves the count.
     stage = 'restarted-patch'
     check = 'read-saved-preset'
-    const { saved } = JSON.parse(readFileSync(`${output}/preset-readback.json`, 'utf8'))
+    const first = JSON.parse(readFileSync(`${output}/preset-result.json`, 'utf8'))
+    const bytes = readFileSync(`${output}/preset-readback.json`)
+    verify('original-readback', () => {
+      assert.equal(first.run, run)
+      assert.equal(first.phase, 'preset')
+      assert.equal(first.sourceSha, sourceSha)
+      assert.equal(first.passed, true)
+      assert.equal(first.readbackSha256, digest(bytes))
+    })
+    const { saved } = JSON.parse(bytes.toString('utf8'))
     const original = saved.patches.find(patch => patch.id === presetId)
     const restarted = result.patches.find(patch => patch.id === original.id)
     verify('restarted-cables-match-saved', () => assert.deepEqual(restarted?.cables, original.cables))
     verify('restarted-patch-disabled', () => assert.equal(restarted?.enabled, false))
     check = 'write-refusal-readback'
-    writeFileSync(`${output}/refusal-readback.json`, JSON.stringify(result, null, 2))
+    writeReadback('refusal', result)
     Object.assign(receipt, { refusals: result.refusedPatches })
   }
   receipt.passed = true
 } catch (error) {
   receipt.failure = { stage, check, kind: 'browser_check_failed' }
-  // The Python owner redirects this stream into private/, never CI/artifacts.
+  // The probe redirects this stream into private/, never CI/artifacts.
   console.error(error)
   process.exitCode = 1
 } finally {

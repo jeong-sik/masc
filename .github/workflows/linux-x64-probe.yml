@@ -441,11 +441,19 @@ jobs:
         env:
           SOURCE_SHA: ${{ github.sha }}
         run: |
-          python3 scripts/patchbay-installed-acceptance.py \
+          proof="$RUNNER_TEMP/patchbay-installed-acceptance"
+          # An interrupted or disk-full probe can only leave a negative checkpoint.
+          publish_interruption() {
+            if [[ ! -e "$proof/evidence" && -f "$proof/progress/acceptance.json" ]]; then
+              mv "$proof/progress" "$proof/evidence"
+            fi
+          }
+          trap publish_interruption EXIT
+          node scripts/patchbay-installed-acceptance.mts \
             --binary "$PROBE_OUT/main_eio.exe" \
             --dashboard assets/dashboard --source-sha "$SOURCE_SHA" \
             --browser-cache "$RUNNER_TEMP/probe-playwright-browsers" \
-            --output "$RUNNER_TEMP/patchbay-installed-acceptance"
+            --output "$proof"
 
       - name: Upload A12 public evidence only
         if: always() && inputs.capture_patchbay_http

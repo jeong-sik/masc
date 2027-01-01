@@ -234,6 +234,7 @@ let test_observation_covers_the_whole_read () =
       | Published (ticket, line) -> ticket, line
       | Unchecked _ -> fail "the writer should be waiting for the next event"
     in
+    Writers.await_publication f.writers id;
     (match sample () with
      | Unchecked Not_started -> ()
      | _ -> fail "an observation must not start a writer");
@@ -259,6 +260,42 @@ let test_observation_covers_the_whole_read () =
     let second, after = published () in
     check bool "same line" true (before = after);
     check bool "new interval despite the same bytes" false (Writer.same_interval first second))
+;;
+
+let test_publication_wait_during_retirement () =
+  with_clock_switch (fun ~clock sw ->
+    Eio.Time.with_timeout_exn clock 10. @@ fun () ->
+    let id = "keeper-a" in
+    let inspect = ref (fun () -> ()) in
+    let f = fixture ~sw ~before_lookup:(fun () -> !inspect ()) [id] in
+    check string "first commit" "written as commit 1" (write f id port);
+    let wait () = Writers.await_publication f.writers id in
+    wait ();
+    (* Stop inside the retire event, after the old interval ended. Its
+       writer will never publish another one. *)
+    let inside, entered = Eio.Promise.create () in
+    let release, finish = Eio.Promise.create () in
+    f.registered := [];
+    inspect := (fun () ->
+      match Writers.observe f.writers id with
+      | Unchecked Busy ->
+        inspect := ignore;
+        Eio.Promise.resolve entered ();
+        Eio.Promise.await release
+      | _ -> ());
+    let retired = Eio.Fiber.fork_promise ~sw (fun () -> Writers.retire f.writers id) in
+    Eio.Promise.await inside;
+    let waiting, started = Eio.Promise.create () in
+    let reader = Eio.Fiber.fork_promise ~sw (fun () ->
+      Eio.Promise.resolve started ();
+      wait ()) in
+    Eio.Promise.await waiting;
+    check bool "reader waits for publication or retirement" true
+      (Option.is_none (Eio.Promise.peek reader));
+    Eio.Promise.resolve finish ();
+    check bool "retired" true (Eio.Promise.await_exn retired = Writer.Retired_now);
+    Eio.Promise.await_exn reader;
+    check (list string) "no successor created by a dependent read" [] (statuses f))
 ;;
 
 let test_unregistered_keeper_has_no_writer () =
@@ -950,6 +987,7 @@ let () =
   run "librarian_writers"
     [ ( "a registered Keeper"
       , [ test_case "the first answer is booting" `Quick test_first_answer_is_booting
+        ; test_case "publication wait ends on retirement" `Quick test_publication_wait_during_retirement
         ; test_case "a read crossing an event cannot be certified" `Quick
             test_observation_covers_the_whole_read
         ; test_case "has one writer" `Quick test_one_writer_per_keeper

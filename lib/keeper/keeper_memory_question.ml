@@ -330,6 +330,7 @@ let run ~(config : Workspace.config) ~keeper_name ~(binding : Keeper_memory_writ
       ~query ~question ~sent =
   let base_path = config.base_path in
   let* () = authorized ~base_path ~keeper_name in
+  Option.iter (fun table -> Librarian_writers.await_publication table keeper_name) binding.table;
   let read_current () =
     let* read =
       Observation.read ~config ~keepers_dir:binding.keepers_dir ~keeper_id:keeper_name

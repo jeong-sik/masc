@@ -27,7 +27,8 @@ val ask
   -> query:string
   -> question:string
   -> (Keeper_memory_observation.t * answer, refusal) result
-(** Read a single writer-confirmed projection. Check the same workspace,
+(** Let an ongoing publication settle before the first read. Never wait for
+    a writer while holding a model seat. Check the same workspace,
     owner, model order and writer image before each outbound request
     (including token measurements) and before accepting an answer.
     Unavailable ranking or a failed model never stands for abstention. *)

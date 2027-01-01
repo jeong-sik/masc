@@ -378,6 +378,11 @@ let observe t keeper : Writer.observation =
     | Some writer -> Writer.observe writer
 ;;
 
+let await_publication t keeper =
+  if not (is_closed t) then
+    Option.iter Writer.await_publication (By_keeper.find_opt keeper (Atomic.get t.writers))
+;;
+
 let statuses t =
   List.map
     (fun (keeper, writer) -> keeper, Writer.status writer)

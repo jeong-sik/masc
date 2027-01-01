@@ -530,6 +530,10 @@ in `judgment.conflict_sides` align with the returned claims. They identify
 the two accounts as grouped by the model. A further question starts a new
 judgment.
 
+The writer can acknowledge a write before it finishes announcing it.
+Before opening the file a question can wait for a busy writer to finish
+or retire. This starts no writer and acquires no model seat. The wait
+itself never certifies a read. A change during a read still invalidates it.
 Each dispatch requires a confirmed writer image, the operator's grant
 and the same published order. The tool checks them again before returning.
 If no model seat is immediately available, the question returns a busy

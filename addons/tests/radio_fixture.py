@@ -21,6 +21,16 @@ for p in (TESTS_DIR, ADDONS, RADIO_DIR):
 from voice import SpeechTiming, VoiceSynthesizer
 
 
+def publisher(case):
+    """Give one test the publication suite's private Git remote and workspace."""
+    from test_radio_publication import PublishTests
+
+    fixture = PublishTests()
+    case.addCleanup(fixture.doCleanups)
+    fixture.setUp()
+    return fixture
+
+
 def publication_companion(folder: Path) -> str:
     """Exercise the planner of this build. Mutating a test copy must never touch PATH."""
     program = shutil.which("masc-addon-worker")

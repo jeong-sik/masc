@@ -23,8 +23,7 @@ from zoneinfo import ZoneInfo
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ADDONS_DIR = REPO_ROOT / "addons"
 RADIO_DIR = ADDONS_DIR / "radio"
-INSTALL_SCRIPT = REPO_ROOT / "scripts" / "install-radio.py"
-for p in (str(RADIO_DIR), str(ADDONS_DIR)):
+for p in (str(RADIO_DIR), str(ADDONS_DIR), str(ADDONS_DIR / "tests")):
     if p not in sys.path:
         sys.path.insert(0, p)
 
@@ -45,6 +44,7 @@ from models import (
     TrackSource,
 )
 from search import TrackSearcher
+from radio_fixture import publisher
 from store import MAX_SIGNAL_ATTEMPTS, RadioStore
 from signal_delivery import SIGNAL_POLL_SECONDS, pump_signals_once, signal_loop
 from worker import HostLogFormatter, RadioWorker
@@ -4894,22 +4894,11 @@ panelists = ["guest-d"]
                 self.assertEqual(self.store.pending_signals_count(), 0)
 
     async def test_installer_wires_newsroom_desk_and_standby_outputs(self):
-        from radio_fixture import publication_companion
-
-        ws = self.root / "ws"
-        (ws / ".masc").mkdir(parents=True, mode=0o700)
-        proc = subprocess.run(
-            [
-                sys.executable, str(INSTALL_SCRIPT),
-                "--patchbay-worker", publication_companion(self.root),
-                "--base-path", str(ws),
-                "--masc-port", "8935",
-                "--data-dir", str(self.data_dir),
-                "--dry-run",
-            ],
-            capture_output=True, text=True, check=True,
-        )
-        self.assertTrue({"desk-news-cal", "desk-news-ed", "mic-relief-e"} <= set(json.loads(proc.stdout)["webhooks"]))
+        station = publisher(self)
+        preview = station.install("--data-dir", str(self.data_dir), "--dry-run")
+        self.assertTrue({"desk-news-cal", "desk-news-ed", "mic-relief-e"} <= set(preview["webhooks"]))
+        self.assertFalse(station.declaration.exists())
+        self.assertFalse(station.patch.exists())
 
 
 @unittest.skipUnless(HAS_AIOHTTP, "aiohttp not installed")

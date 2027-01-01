@@ -58,6 +58,7 @@ from models import (
 from search import TrackSearcher, Videos
 from spotify_bridge import Soloist, SpotifySync
 from store import RadioStore
+from radio_fixture import publisher
 from radio_page import PLAYER_SCRIPTS
 from voice import VoiceSynthesizer
 from radio_tools import TOOL_SPECS
@@ -1680,68 +1681,53 @@ vm.runInNewContext(APP_JS, sandbox);
         self.assertEqual(proc_app.returncode, 0, msg=f"Node app.js test failed:\n{proc_app.stdout}\n{proc_app.stderr}")
 
     def test_installer_broadcast_flags_and_radio_ctl_subcommands(self):
-        installer = _load_script("install-radio.py")
+        station = publisher(self)
         ctl = _load_script("radio-ctl.py")
-
-        ws = self.root / "ws"
-        ws.mkdir(mode=0o700)
-        (ws / ".masc").mkdir(mode=0o700)
+        ws = station.base
+        preview = ("--data-dir", str(self.data_dir), "--dry-run")
 
         apple_jwt = self.data_dir / "apple.jwt"
         apple_jwt.write_text("eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJURVNUIn0.c2lnbmF0dXJlMTIzNA", encoding="utf-8")
         os.chmod(apple_jwt, 0o600)
 
-        gen_hook = self.root / "img-hook.py"
-        gen_hook.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+        gen_hook = self.root / "img-hook"
+        gen_hook.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         os.chmod(gen_hook, 0o700)
 
         soloist_dir = self.root / "soloist-dir"
         soloist_dir.mkdir(mode=0o700)
         # Missing bin/soloist fails closed during install
-        bad_soloist_args = installer.build_parser().parse_args([
-            "--base-path", str(ws), "--masc-port", "8935",
-            "--data-dir", str(self.data_dir), "--spotify-soloist", str(soloist_dir), "--dry-run",
-        ])
-        with self.assertRaises(ValueError):
-            installer.install_radio(bad_soloist_args)
+        station.refusal(*preview, "--spotify-soloist", str(soloist_dir))
 
         (soloist_dir / "bin").mkdir(mode=0o700)
         solo_cli = soloist_dir / "bin" / "soloist"
-        solo_cli.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+        solo_cli.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         os.chmod(solo_cli, 0o700)
 
         sp_creds = self.data_dir / "spotify.toml"
-        sp_creds.write_text('[spotify]\nclient_id = "cid"\nclient_secret = "csec"\n', encoding="utf-8")
+        secret = "fixture-spotify-client-secret"
+        sp_creds.write_text(f'[spotify]\nclient_id = "cid"\nclient_secret = "{secret}"\n', encoding="utf-8")
         os.chmod(sp_creds, 0o600)
 
         bad_sp_creds = self.data_dir / "bad-spotify.toml"
         bad_sp_creds.write_text('[spotify]\nclient_id = "only-id"\n', encoding="utf-8")
         os.chmod(bad_sp_creds, 0o600)
-        bad_sp_args = installer.build_parser().parse_args([
-            "--base-path", str(ws), "--masc-port", "8935",
-            "--data-dir", str(self.data_dir), "--spotify-toml", str(bad_sp_creds), "--dry-run",
-        ])
-        with self.assertRaises(ValueError):
-            installer.install_radio(bad_sp_args)
+        rejection = station.refusal(*preview, "--spotify-toml", str(bad_sp_creds))
+        self.assertNotIn("only-id", rejection)
 
         # Preflight auto-discovered <data-dir>/spotify.toml fails closed on loose permissions
         os.chmod(sp_creds, 0o644)
-        auto_sp_args = installer.build_parser().parse_args([
-            "--base-path", str(ws), "--masc-port", "8935",
-            "--data-dir", str(self.data_dir), "--dry-run",
-        ])
         try:
-            with self.assertRaises(ValueError):
-                installer.install_radio(auto_sp_args)
+            self.assertNotIn(secret, station.refusal(*preview))
         finally:
             os.chmod(sp_creds, 0o600)
         # Valid auto-discovered <data-dir>/spotify.toml passes dry-run without needing --spotify-toml
-        auto_res = installer.install_radio(auto_sp_args)
+        auto_res = station.install(*preview)
         self.assertEqual(auto_res["installation"], "radio")
+        self.assertFalse(station.declaration.exists())
+        self.assertFalse(station.patch.exists())
 
-        args = installer.build_parser().parse_args([
-            "--base-path", str(ws),
-            "--masc-port", "8935",
+        res = station.install(
             "--data-dir", str(self.data_dir),
             "--media-dir", str(self.media_dir),
             "--runtime-tts",
@@ -1751,17 +1737,19 @@ vm.runInNewContext(APP_JS, sandbox);
             "--image-gen", str(gen_hook),
             "--web-port", "19424",
             "--origin", "https://radio.example.org",
-        ])
-        with patch.object(installer, "_release_source", return_value="test-main"):
-            res = installer.install_radio(args)
+        )
         self.assertIn("requests", res["webhooks"])
         manifest = tomllib.loads(Path(res["manifest_path"]).read_text(encoding="utf-8"))
         cmd = manifest["command"]
-        for expected in (
-            "--media-dir", "--runtime-tts", "--apple-music-token-file",
-            "--spotify-toml", "--spotify-soloist", "--image-gen",
+        self.assertIn("--runtime-tts", cmd)
+        for flag, path in (
+            ("--media-dir", self.media_dir), ("--apple-music-token-file", apple_jwt),
+            ("--spotify-toml", sp_creds), ("--spotify-soloist", soloist_dir), ("--image-gen", gen_hook),
         ):
-            self.assertIn(expected, cmd)
+            self.assertEqual(cmd[cmd.index(flag) + 1], str(path.resolve()))
+        for private in (apple_jwt.read_text(), secret):
+            self.assertNotIn(private, json.dumps(cmd))
+            self.assertNotIn(private, json.dumps(res))
         patch_doc = tomllib.loads(Path(res["patch_path"]).read_text(encoding="utf-8"))
         cable_ids = {c["id"] for c in patch_doc["cables"]}
         self.assertIn("requests-host-a", cable_ids)
@@ -2079,12 +2067,13 @@ vm.runInNewContext(APP_JS, sandbox);
             hardlink.unlink(missing_ok=True)
         self.assertIsNotNone(self.hub.vault.file_path(assets[0]["asset_id"]))
 
-        # 2. Generator hook rejects group/world-writable binary AND parent dir (both vault & install-radio.py)
-        installer = _load_script("install-radio.py")
+        # 2. The vault and publisher both refuse writable hooks and parents.
+        station = publisher(self)
         hook_dir = self.root / "hooks"
         hook_dir.mkdir(mode=0o700)
-        hook_bin = hook_dir / "gen.py"
-        hook_bin.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+        hook_bin = hook_dir / "generate"
+        hook_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        preview = ("--data-dir", str(self.data_dir), "--image-gen", str(hook_bin), "--dry-run")
         os.chmod(hook_bin, 0o775)
         self.hub.vault.image_gen = hook_bin
         bad_bin = await self._keeper("host-a", "radio_generate", {
@@ -2092,8 +2081,7 @@ vm.runInNewContext(APP_JS, sandbox);
         })
         self.assertTrue(bad_bin.get("isError"))
         self.assertEqual(bad_bin["structuredContent"]["code"], "generator_invalid")
-        with self.assertRaises(ValueError):
-            installer._validate_regular_no_symlink(hook_bin, "image-gen", executable=True)
+        station.refusal(*preview)
 
         os.chmod(hook_bin, 0o700)
         os.chmod(hook_dir, 0o775)
@@ -2103,11 +2091,12 @@ vm.runInNewContext(APP_JS, sandbox);
             })
             self.assertTrue(bad_dir.get("isError"))
             self.assertEqual(bad_dir["structuredContent"]["code"], "generator_invalid")
-            with self.assertRaises(ValueError):
-                installer._validate_regular_no_symlink(hook_bin, "image-gen", executable=True)
+            station.refusal(*preview)
         finally:
             os.chmod(hook_dir, 0o700)
             self.hub.vault.image_gen = None
+        self.assertEqual(station.install(*preview)["installation"], "radio")
+        self.assertFalse(station.declaration.exists())
 
         # 3. StageDirector: avatar_asset dropped, deterministic rowid tie-break, active_asset_ids scoped to winner
         bad_avatar = await self._keeper("host-a", "radio_cue", {
@@ -2611,9 +2600,12 @@ main().then(() => console.log("APP_STAGE_OK")).catch((e) => { console.error(e); 
         (bad_solo / "cache").symlink_to(self.root / "missing-target")
         with self.assertRaises(Refusal):
             Soloist(bad_solo)
-        installer = _load_script("install-radio.py")
-        with self.assertRaises(ValueError):
-            installer._validate_soloist_dir(bad_solo)
+        station = publisher(self)
+        preview = ("--data-dir", str(self.data_dir), "--spotify-soloist", str(bad_solo), "--dry-run")
+        station.refusal(*preview)
+        (bad_solo / "cache").unlink()
+        self.assertEqual(station.install(*preview)["installation"], "radio")
+        self.assertFalse(station.declaration.exists())
 
         # 5. P3: discover_public respects allow_live_network=False (makes zero outbound calls)
         with patch.object(self.search, "_verify_apple_lookup_sync", side_effect=AssertionError("must not call network")), \

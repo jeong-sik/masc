@@ -8,9 +8,8 @@ import sqlite3
 import tomllib
 from unittest.mock import AsyncMock, patch
 
-from radio_fixture import _kst_ts, publication_companion
+from radio_fixture import _kst_ts, publisher
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, ScriptDeskCase
-from test_radio_web import _load_script
 from models import (AskState, FillSource, SegmentKind, SignalKind, TrackSource)
 from signal_delivery import pump_signals_once
 
@@ -817,31 +816,23 @@ class ApprovedRecording(ScriptDeskCase):
         self.assertEqual((await self.call("host-a", "radio_scripts"))["count"], 1)
 
     async def test_installation_and_signed_webhook_send_only_script_reference(self):
-        installer = _load_script("install-radio.py")
-        ws = self.root / "workspace"
-        (ws / ".masc").mkdir(parents=True, mode=0o700)
-        args = installer.build_parser().parse_args([
-            "--base-path", str(ws), "--masc-port", "8935", "--data-dir", str(self.root),
-            "--patchbay-worker", publication_companion(self.root),
-            "--review-to", "group:evening-desk.in.dispatch_one",
-        ])
-        with patch.object(installer, "_release_source", return_value="test-main"):
-            res = installer.install_radio(args)
+        station = publisher(self)
+        args = ("--data-dir", str(self.root), "--review-to", "group:evening-desk.in.dispatch_one")
+        res = station.install(*args)
         installed = Path(res["manifest_path"])
         self.assertTrue((installed.parent / "script_desk.py").is_file())
         manifest = tomllib.loads(installed.read_text())
         self.assertIn("radio_script_review", manifest["world"]["tools"]["export"])
         self.assertIn("script_review", manifest["world"]["outputs"])
-        cables = tomllib.loads(res["patch_toml"])["cables"]
+        patch_path = Path(res["patch_path"])
+        cables = tomllib.loads(patch_path.read_text(encoding="utf-8"))["cables"]
         endpoints = {c["from"]: c["to"] for c in cables}
         self.assertEqual(endpoints["addon:radio/radio.out.script_review"], "group:evening-desk.in.dispatch_one")
         self.assertEqual(endpoints["addon:radio/radio.out.script-host-a"], "keeper:host-a.in.inbox")
 
-        patch_path = Path(res["patch_path"])
         rewired = patch_path.read_text().replace("group:evening-desk.in.dispatch_one", "keeper:another.in.inbox")
         patch_path.write_text(rewired, encoding="utf-8")
-        with patch.object(installer, "_release_source", return_value="test-main"):
-            again = installer.install_radio(args)
+        again = station.install(*args)
         self.assertTrue(again["patch_preserved"])
         self.assertEqual(patch_path.read_text(), rewired)
         self.assertEqual(again["digest"], res["digest"])
@@ -851,9 +842,10 @@ class ApprovedRecording(ScriptDeskCase):
         sender.communicate.return_value = (b'{"outcome":"unknown"}', b"")
         with (patch("patchbay_signal.asyncio.create_subprocess_exec", return_value=sender),
               patch("signal_delivery.time.time", return_value=self.now)):
-            await pump_signals_once(self.store, ws / ".masc", 8935, "radio", now=self.now)
+            await pump_signals_once(self.store, station.workspace, 8935, "radio", now=self.now)
         sender.communicate.assert_awaited_once()
         request = json.loads(sender.communicate.call_args.args[0])
+        self.assertEqual(request["workspace"], str(station.workspace))
         self.assertEqual((request["binding"], request["kind"]), ("script_review", SignalKind.SCRIPT_REVIEW))
         self.assertEqual(request["payload"], {"channel": "main", **ref})
         self.assertEqual(len(self.store.due_signals(self.now + 30)), 1)

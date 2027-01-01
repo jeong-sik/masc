@@ -1,12 +1,13 @@
 // What a release has for apps: the page as its elements came out on a phone, in
 // a form that any program can read, and that page as code for each toolkit.
-import { type Hex, toHex } from '../colour.ts'
+import type { Hex } from '../colour.ts'
 import type { LayoutBox } from '../eyes/layout.ts'
 import type { Frame } from '../eyes/look.ts'
 import type { Family } from '../faces.ts'
 import type { Finder } from '../fonts.ts'
 import type { Loss } from '../loss.ts'
 import { typeFor } from '../native/code.ts'
+import { colourNames } from '../native/colour-names.ts'
 import { composeFiles } from '../native/compose/files.ts'
 import { GRADLE, gradleFile } from '../native/compose/package.ts'
 import { flutterFiles } from '../native/flutter/files.ts'
@@ -44,18 +45,6 @@ export function phoneAmong(frames: readonly Frame[]): Frame | undefined {
 export async function laidOn(frame: Frame, layout: (frame: Frame) => Promise<LayoutBox>): Promise<Pick<Phone, 'frame' | 'layout' | 'others'>> {
   const [here, ...others] = await Promise.all([frame.width, ...OTHER_WIDTHS].map(width => layout({ ...frame, width })))
   return { frame, layout: here!, others }
-}
-
-const COLOUR = /#[\da-f]{6}(?:[\da-f]{2})?\b/g, STEP = 1
-const bytesOf = (hex: string): readonly number[] => [...Buffer.from(hex.slice(1).padEnd(8, 'f'), 'hex')]
-/** What the foundation calls the colours of a screen. A browser can round one of them the other way. */
-function namedIn(screen: Screen, values: Values): ReadonlyMap<Hex, string> {
-  const decided = [...values].flatMap(([name, { light }]) => (light.kind === 'colour' ? [{ name, bytes: bytesOf(toHex(light.colour)) }] : []))
-  const offOf = (one: readonly number[], other: readonly number[]) => Math.max(...one.map((byte, i) => Math.abs(byte - other[i]!)))
-  return new Map([...new Set(JSON.stringify(screen).match(COLOUR))].flatMap(hex => {
-    const bytes = bytesOf(hex), near = decided.map(({ name, bytes: its }) => ({ name, off: offOf(bytes, its) })).filter(({ off }) => off <= STEP).toSorted((a, b) => a.off - b.off)[0]
-    return near ? [[hex as Hex, near.name] as const] : []
-  }))
 }
 
 /** The names stand behind those words, on as many lines as they take. */
@@ -116,7 +105,7 @@ export async function nativeOf({ name, phone: { frame, layout, others, fonts }, 
   }
   const readAs = (boxes: LayoutBox, uses: ReadonlyMap<string, string>) => screenOf(boxes, { frame, pictureAt, others, uses }), { screen: read, lost } = source?.parts.length ? inParts(source, layout, name, readAs) : readAs(layout, new Map())
   const { screen, faces, lost: unset } = await dressed(read, fonts, namesFor(name))
-  const given = { name, screen, faces, named: values ? namedIn(screen, values) : new Map<Hex, string>(), svgs, tells }, swift = swiftFiles(given), native = reactNativeFiles(given), compose = composeFiles(given), dart = forFlutter(screen, name), flutter = flutterFiles({ ...given, screen: dart })
+  const given = { name, screen, faces, named: values ? colourNames(values, screen.frame.dark) : new Map<Hex, string>(), svgs, tells }, swift = swiftFiles(given), native = reactNativeFiles(given), compose = composeFiles(given), dart = forFlutter(screen, name), flutter = flutterFiles({ ...given, screen: dart })
   const put = (all: Made['files'], folder = ''): readonly string[] => [...all].map(([file, data]) => { files.set(`${folder}${file}`, data); return `${folder}${file}` })
   files.set(SCREEN_JSON, `${JSON.stringify(screen, null, 1)}\n`).set(GRADLE, gradleFile({ design: name, code: COMPOSE, files: compose.files, asks: asksOf(compose) })).set(PUBSPEC, pubspecFile(name, flutter))
   const takes = new Map<Kit, ReadonlySet<string>>([

@@ -2469,6 +2469,38 @@ describe('Proposal A+ Shell components', () => {
     expect(JSON.parse(String(posts()[0]?.[1]?.body))).toMatchObject({ name: 'two', approval_id: 'same' })
   })
 
+  it('keeps a changed approval locked until a new read confirms the revision the operator saw', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    const row = { approvalId: 'verify', keeperName: 'alpha', toolCallId: 'call', askedAt: 10 }
+    const waits = (askedAt: number) => hitlJson({ data: keeperToolApprovalsData([{ ...row, askedAt }]) })
+    await refreshPendingHitl(async () => waits(10), { sources: ['approvals'] })
+    await act(async () => { render(h(FastApprovalStrip, {}), { container }) })
+    const locked = () => (container.querySelector('.btn-primary') as HTMLButtonElement).disabled
+    const reread = () => fireEvent.click(within(container).getByRole('button', { name: '대상 새로고침' }))
+    expect(locked()).toBe(false)
+    await act(async () => { await refreshPendingHitl(async () => waits(20), { sources: ['approvals'] }) })
+    expect(locked()).toBe(true)
+
+    let finish!: (reply: Response) => void
+    const held = new Promise<Response>(resolve => { finish = resolve })
+    const read = vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(() => held)
+      .mockImplementationOnce(async () => waits(30))
+      .mockImplementationOnce(async () => waits(30))
+    reread()
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1))
+    expect(locked()).toBe(true)
+    await act(async () => { finish(hitlJson({ data: { keeperToolApprovals: null } })) })
+    await waitFor(() => expect(hitlSourceStatus.value.approvals.kind).toBe('failed'))
+    expect(locked()).toBe(true)
+    reread()
+    await waitFor(() => expect(pendingApprovals.value[0]?.askedAt).toBe(30))
+    expect(locked()).toBe(true)
+    reread()
+    await waitFor(() => expect(locked()).toBe(false))
+    expect(read.mock.calls.map(([url]) => isKeeperToolApprovalsRead(String(url)))).toEqual([true, true, true])
+  })
+
   it('FastApprovalStrip locks on CAS revision drift for the same approvalId and surfaces an error toast on failed approval', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     const fetchEmpty: typeof fetch = async (input) => hitlJson(EMPTY_HITL[new URL(String(input), location.href).pathname] ?? {})

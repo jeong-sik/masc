@@ -17,7 +17,6 @@ import { html } from '../lib/html'
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
-  useEffect,
   useState,
 } from 'react'
 import { KeeperBadge } from '../components/keeper-badge'
@@ -46,7 +45,7 @@ import {
   pendingGateApprovals,
   pendingGoalConfirmations,
   pushShellToast,
-  readPendingHitlNow,
+  recheckToolApprovals,
   submitFastToolApproval,
   visibleInboxAsk,
   type PendingApprovalItem,
@@ -62,9 +61,7 @@ function firstToAnswer<T extends { readonly viewerCanAnswer: boolean }>(rows: re
 export function FastApprovalStrip(): ReactElement | null {
   const epoch = sessionEpoch.value
   const mobile = isMobileViewport.value
-  const [capturedEpoch, setCapturedEpoch] = useState<number>(() => sessionEpoch.peek())
-  const [capturedApprovalId, setCapturedApprovalId] = useState<string | null>(null)
-  const [capturedRevision, setCapturedRevision] = useState<string | null>(null)
+  const [captured, setCaptured] = useState<{ call: string; epoch: number; revision: string } | null>(null)
 
   const headApproval = firstToAnswer(pendingApprovals.value)
   const displayed = visibleInboxAsk.value
@@ -87,22 +84,27 @@ export function FastApprovalStrip(): ReactElement | null {
     else void askStrip.show(headAsk)
   }
 
-  useEffect(() => {
-    if (headApproval && headApproval.approvalId !== capturedApprovalId) {
-      setCapturedApprovalId(headApproval.approvalId)
-      setCapturedRevision(headApproval.revision)
-      setCapturedEpoch(sessionEpoch.peek())
-    } else if (!headApproval && capturedApprovalId !== null) {
-      setCapturedApprovalId(null)
-      setCapturedRevision(null)
-    }
-  }, [headApproval?.approvalId, headApproval?.revision, capturedApprovalId])
+  const call = headApproval && JSON.stringify([
+    headApproval.workspaceId, headApproval.keeper, headApproval.toolCallId, headApproval.approvalId,
+  ])
+  if ((captured?.call ?? null) !== call) {
+    setCaptured(headApproval && call !== null ? { call, epoch, revision: headApproval.revision } : null)
+  }
+  const capturedEpoch = captured?.epoch ?? epoch
+  const lockedRevision = captured?.revision ?? null
 
-  const lockedRevision = headApproval
-    ? (capturedApprovalId === headApproval.approvalId && capturedRevision !== null
-        ? capturedRevision
-        : headApproval.revision)
-    : null
+  const refresh = async (approval: PendingApprovalItem) => {
+    if (sessionEpoch.peek() !== epoch || !captured) return
+    const list = await recheckToolApprovals()
+    if (sessionEpoch.peek() !== epoch) return
+    const current = list && firstToAnswer(list)
+    if (!current || current.workspaceId !== approval.workspaceId
+      || toolDecisionTarget(current) !== toolDecisionTarget(approval)) {
+      pushShellToast('승인 대상을 다시 확인하지 못했습니다. 대기 목록을 확인하세요.', 'warning')
+      return
+    }
+    setCaptured(before => before === captured ? { ...captured, epoch, revision: current.revision } : before)
+  }
 
   const submitDecision = (approval: PendingApprovalItem, decision: 'approve' | 'deny') => {
     void submitFastToolApproval(approval, decision).then(res => {
@@ -111,9 +113,11 @@ export function FastApprovalStrip(): ReactElement | null {
   }
 
   // The next request takes the place of an answered one at once, and the first one comes under a resting hand.
-  const settled = useSettled(headApproval
-    ? JSON.stringify([epoch, headApproval.workspaceId, toolDecisionTarget(headApproval), headApproval.viewerCanAnswer])
-    : '')
+  const shown = headApproval ? JSON.stringify([
+    epoch, headApproval.workspaceId, toolDecisionTarget(headApproval), headApproval.viewerCanAnswer,
+    capturedEpoch, lockedRevision,
+  ]) : ''
+  const settled = useSettled(shown)
   const decide = (approval: PendingApprovalItem, decision: 'approve' | 'deny') => {
     if (settled()) submitDecision(approval, decision)
     else pushShellToast('요청이 방금 바뀌어 누른 것을 받지 않았습니다. 확인하고 다시 누르세요.', 'warning')
@@ -210,6 +214,7 @@ export function FastApprovalStrip(): ReactElement | null {
     const busy = phase === 'sending'
     return html`
       <${TargetLockedAction}
+        key=${shown}
         className="ap-fast-tla"
         target=${{
           workspaceId: approval.workspaceId,
@@ -219,11 +224,7 @@ export function FastApprovalStrip(): ReactElement | null {
         }}
         currentRevision=${approval.revision}
         lockedEpoch=${capturedEpoch}
-        onRefresh=${() => {
-          setCapturedRevision(approval.revision)
-          setCapturedEpoch(sessionEpoch.peek())
-          void readPendingHitlNow()
-        }}
+        onRefresh=${() => void refresh(approval)}
       >
         ${(lockState: TargetLockState) => html`
           <div className="ap-fast-row">

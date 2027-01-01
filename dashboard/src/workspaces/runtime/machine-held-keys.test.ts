@@ -106,6 +106,13 @@ it.each([10, 80, 300])('a quick turn goes through the diagonal, answers after %i
   expect(runs(frames).map(one => one[0])).toEqual(['right', 'right+up', 'up', ''])
 })
 
+it.each(['f1', 'esc'])('a control key and a space still overlap while a call is in flight (%s)', key => {
+  const { frames } = play([
+    [0, 'down', key], [100, 'down', 'space'], [120, 'up', key], [200, 'up', 'space'],
+  ], 300)
+  expect(runs(frames).map(one => one[0])).toEqual([key, key + '+space', 'space', ''])
+})
+
 it('keys held together for long enough to mean it go out together', () => {
   const { frames } = play([[0, 'down', 'up'], [60, 'down', 'right'], [260, 'up', 'up'], [320, 'up', 'right']], 300)
   expect(runs(frames).map(one => one[0])).toEqual(['up', 'up+right', 'right', ''])

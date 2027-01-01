@@ -508,6 +508,29 @@ it('holds an MSX key button while the pointer is down, and taps it once from the
   expect(moves.slice(sent)).toEqual([{ keys: ['right'], hold_frames: 5, frames: 15 }])
 })
 
+it.each(['keyboard', 'button'])('sends the short overlap of an MSX %s key and a button as a chord', async hand => {
+  const { view, canvas, answers, pass, moves, isUp } = await liveMsx()
+  const enter = view.getByRole('button', { name: 'Enter' })
+  const space = view.getByRole('button', { name: 'Space' })
+  answers.hold()
+  if (hand === 'keyboard') fireEvent.keyDown(canvas, { key: 'Enter', code: 'Enter' })
+  else fireEvent.pointerDown(enter, { button: 0 })
+  await pass(100)
+  fireEvent.pointerDown(space, { button: 0 })
+  await pass(20)
+  if (hand === 'keyboard') fireEvent.keyUp(canvas, { key: 'Enter', code: 'Enter' })
+  else fireEvent.pointerUp(enter, { button: 0 })
+  await pass(80)
+  fireEvent.pointerUp(space, { button: 0 })
+  answers.release()
+  await pass(500)
+  expect(moves.filter(move => move.keys.length === 2)).toEqual([
+    { keys: ['return', 'space'], hold_frames: 5, frames: 5 },
+  ])
+  expect(moves.at(-1)?.keys).toEqual(['space'])
+  expect(isUp()).toBe(true)
+})
+
 const keyUpUnseen: ReadonlyArray<readonly [when: string, happen: (canvas: HTMLElement) => void]> = [
   ['the window loses the keyboard', () => { fireEvent.blur(window) }],
   ['the focus leaves the screen', (canvas) => { fireEvent.blur(canvas) }],

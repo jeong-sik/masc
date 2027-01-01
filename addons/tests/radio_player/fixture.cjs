@@ -227,7 +227,7 @@ const spotify = id => track(id, { spotify_id: id.repeat(22) });
 const apple = id => track(id, { apple_song: id });
 
 function videoReceiver(options = {}) {
-  const loads = [], seeks = [], stops = [], created = [], destroyed = [];
+  const loads = [], seeks = [], stops = [], created = [], destroyed = [], volumes = [];
   let at = 0, loaded = 0, events, reportedVideo, state = -1;
   function signal(data) {
     state = data;
@@ -249,6 +249,7 @@ function videoReceiver(options = {}) {
         isMuted() { return this.muted === true; }
         mute() { this.muted = true; }
         unMute() { this.muted = false; }
+        setVolume(level) { volumes.push(level); }
         loadVideoById({ startSeconds }) { loads.push(startSeconds); }
         stopVideo() { stops.push(at); }
         getCurrentTime() { return at; }
@@ -264,7 +265,7 @@ function videoReceiver(options = {}) {
     },
   }, options);
   return {
-    ...receiverState, loads, seeks, stops, created, destroyed,
+    ...receiverState, loads, seeks, stops, created, destroyed, volumes,
     ready() { events.onReady(); },
     playing(seconds) { at = seconds; signal(1); },
     buffer() { signal(3); },

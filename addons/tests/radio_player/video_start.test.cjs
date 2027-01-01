@@ -127,6 +127,78 @@ for (const [name, next] of [["a pause", pauseAt], ["a presenter", now => nextLin
   });
 }
 
+// A song of `seconds` that began at 1000. The next programme begins at 1135.
+function beforeTheNextProgramme(seconds) {
+  const waits = [];
+  const r = videoReceiver({ timers: {
+    setTimeout: (fn, ms) => waits.push({ fn, ms }), clearTimeout(id) { if (waits[id - 1]) waits[id - 1].fn = null; },
+  } });
+  const at = now => ({
+    state: "live", channel: { id: "main" }, now, up_next: [],
+    playing: {
+      id: "last-song", kind: "track", started_at: 1000, ends_at: 1135, duration: 135,
+      elapsed: now - 1000, remaining: 1135 - now,
+      track: { id: "L".repeat(11), video: "L".repeat(11), source: "youtube", seconds },
+    },
+  });
+  // Runs the page's own timers up to `now`, as a browser would.
+  let clock = 1100;
+  const until = now => {
+    while (clock < now) {
+      clock += 0.1;
+      r.advance(0.1);
+      r.position(clock - 1000);
+      for (const wait of waits.filter(w => w.fn)) {
+        if ((wait.ms -= 100) > 0) continue;
+        const { fn } = wait;
+        wait.fn = null;
+        fn();
+      }
+    }
+  };
+  return { ...r, at, until };
+}
+
+test("a song that the next programme cuts short goes quiet first and then gives way on time", async () => {
+  const r = beforeTheNextProgramme(146);
+  r.radio.setVolume(80);
+  r.radio.sync(r.at(1100));
+  await flush();
+  r.playing(100);
+  r.until(1128);
+  assert.equal(r.volumes.at(-1), 80, "the song keeps its level until the last seconds");
+  r.volumes.length = 0;
+  r.until(1132);
+  const halfway = r.volumes.at(-1);
+  assert.ok(halfway > 30 && halfway < 50, `half of the level is left, not ${halfway}`);
+  // The listener's own volume still counts, and a poll does not start the fade over.
+  r.radio.setVolume(40);
+  assert.ok(r.volumes.at(-1) > 15 && r.volumes.at(-1) < 25);
+  r.radio.sync(r.at(1132));
+  r.until(1134.9);
+  assert.ok(r.volumes.at(-1) <= 2);
+  assert.deepEqual(r.volumes, [...r.volumes].sort((a, b) => b - a), "the song never gets louder again");
+  // It loaded three seconds late. The next item does not wait for those.
+  r.position(132);
+  const next = { ...r.at(1135.1), playing: {
+    id: "first-song", kind: "track", started_at: 1135, ends_at: 1335, duration: 200, elapsed: 0.1, remaining: 199.9,
+    track: { id: "F".repeat(11), video: "F".repeat(11), source: "youtube", seconds: 200 },
+  } };
+  assert.notEqual(r.radio.sync(next), "deferred");
+  await flush();
+  assert.equal(r.volumes.at(-1), 40, "the next song plays at the listener's level");
+});
+
+test("a song that ends by itself before the next programme keeps its own ending", async () => {
+  const r = beforeTheNextProgramme(135);
+  r.radio.setVolume(80);
+  r.radio.sync(r.at(1100));
+  await flush();
+  r.playing(100);
+  r.until(1134.9);
+  assert.ok(r.volumes.every(level => level === 80), String(r.volumes));
+});
+
 test("a line shorter than the song's ending is not lost to it", async t => {
   const r = await lateSong(t, 13, 13);
   assert.equal(r.radio.sync(pauseAt(292)), "deferred");

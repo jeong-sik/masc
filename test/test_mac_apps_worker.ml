@@ -2194,6 +2194,7 @@ module Page () = struct
   let values = ref 0  (* so many were put into the draft as a whole *)
   let writes : (string -> string) ref = ref Fun.id  (* what the keyboard makes of a letter *)
   let reported_range = ref (fun from length -> Some (from, length))
+  let empty_paragraph_only = ref false
 
   let has_now it them = set it "AXChildren" (elements []); List.iter (add it) them
 
@@ -2203,7 +2204,10 @@ module Page () = struct
     let from, length = !chosen in
     let chosen_text = String.sub !text from length in
     let breaks = List.length (String.split_on_char '\n' chosen_text) - 1 in
-    let told, length = if !is_rich then !text ^ "\n", length - breaks else !text, length in
+    let told, length =
+      if !is_rich then
+        (if !empty_paragraph_only && !text <> "" then !text else !text ^ "\n"), length - breaks
+      else !text, length in
     let range = match !reported_range from length with
       | Some (at, amount) -> Span (at, amount)
       | None -> Nothing in
@@ -2480,6 +2484,37 @@ let a_page_that_misses_keys_cannot_send_the_old_draft () =
         (if ignore_keys then before else String.map (function 'R' -> 'X' | c -> c) after) !P.heard;
       check (list string) "no message left the page" [] !P.sent)
     [ true; false ]
+
+(* After a rich editor was cleared, Electron, Safari and Chrome showed a
+   lone newline. Typing replaced it with the new text, with no trailing
+   newline. A plain text area with the same initial value must keep it. *)
+let a_cleared_paragraph_is_not_a_line_of_a_plain_draft () =
+  let try_it ~rich ~before ~drop ~may_send =
+    let module P = Page () in
+    P.empty_paragraph_only := true;
+    P.has_the_caret := true;
+    P.has ~rich before;
+    let takes = !P.Mac.on_key in
+    P.Mac.on_key := (fun ~code ~text held ->
+        if drop && text = "R" then (P.text := ""; P.choose 0 0);
+        takes ~code ~text held);
+    let send = click [ on (number_of (P.look ()) "button \"Send\"") ] in
+    let ran = P.run [ write "Rye\n귀리"; send ] in
+    let result = "Rye\n귀리" ^ (if drop then "" else before) in
+    check string "one insertion reached the page" result !P.heard;
+    if may_send then begin
+      went_well ran;
+      no_doubt ran;
+      check (list string) "confirmed the whole draft" [ result ] !P.sent
+    end else begin
+      stops_at 1 ran;
+      check (list string) "the missing line stopped submission" [] !P.sent
+    end
+  in
+  try_it ~rich:true ~before:"" ~drop:false ~may_send:true;
+  try_it ~rich:false ~before:"\n" ~drop:false ~may_send:true;
+  try_it ~rich:false ~before:"\n" ~drop:true ~may_send:false;
+  try_it ~rich:true ~before:"\n\n" ~drop:true ~may_send:false
 
 let a_page_confirms_the_selection_and_its_surroundings () =
   let check_range ~reported ~drops_suffix ~can_send =
@@ -4258,6 +4293,7 @@ let () =
       case "Safari in another space gets every line" safari_in_another_space_gets_every_line;
       case "a page that misses keys cannot send the old draft" a_page_that_misses_keys_cannot_send_the_old_draft;
       case "a page confirms the selection and its surroundings" a_page_confirms_the_selection_and_its_surroundings;
+      case "a cleared rich paragraph and a plain newline" a_cleared_paragraph_is_not_a_line_of_a_plain_draft;
       case "what is typed is told when the page has it" what_is_typed_is_told_when_the_page_has_it;
       case "a page may change a line" a_page_may_change_a_line;
       case "a field that shows nothing is waited for once" a_field_that_shows_nothing_is_waited_for_once;

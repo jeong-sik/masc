@@ -1,4 +1,4 @@
-type t = { before : string; expected : string }
+type t = { before : string; expected : string; empty_paragraph : string option }
 
 (* NSString offsets are in UTF-16, while the worker holds UTF-8.
    Never round to the next scalar when the range splits one. *)
@@ -25,7 +25,7 @@ let expect ~before ~selected ~range ~text =
   let empty = before = "" && Option.value selected ~default:"" = ""
               && Option.value range ~default:(0, 0) = (0, 0) in
   if (whole && from_start) || empty then
-    Some { before; expected = text }
+    Some { before; expected = text; empty_paragraph = None }
   else
     let* from, length = range in
     let* first = advance before 0 from in
@@ -35,8 +35,19 @@ let expect ~before ~selected ~range ~text =
     else
       let prefix = String.sub before 0 first in
       let suffix = String.sub before last (String.length before - last) in
-      Some { before; expected = prefix ^ text ^ suffix }
+      (* After clearing a rich editor its only remaining paragraph can
+         be reported as a newline. Keep the ordinary prediction as well:
+         in a plain text area that newline is part of the user's draft. *)
+      let empty_paragraph =
+        if before = "\n" && length = 0 then Some text else None in
+      Some { before; expected = prefix ^ text ^ suffix; empty_paragraph }
 
-let confirmed { before; expected } now =
-  not (Words.same_text before now)
-  && (Words.same_text expected now || Words.same_text (expected ^ "\n") now)
+type comparison = Match | Needs_rich_text | Different
+
+let compare_value { before; expected; empty_paragraph } now =
+  if Words.same_text before now then Different
+  else if Words.same_text expected now then Match
+  else if Option.fold empty_paragraph ~none:(Words.same_text (expected ^ "\n") now)
+            ~some:(fun text -> Words.same_text text now || Words.same_text (text ^ "\n") now)
+  then Needs_rich_text
+  else Different

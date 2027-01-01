@@ -219,6 +219,11 @@ module Make (Mac : S) = struct
         | Press key -> press key
         | Break { behind } -> break ~behind (fun () -> press Keys.line_break))
 
+  (* What stands in a rich text are elements of their own. An empty one looks like a plain field. *)
+  let is_rich element = match Mac.read element [ "AXChildren" ] with
+    | Ok [ parts ] -> not (List.is_empty (Value.elements parts))
+    | Ok _ | Error _ -> false
+
   (* Tapping the keys does not mean that the page received them. Observe
      the selection before the first stroke and compare the entire result.
      The counts above only pace line breaks in an input method. *)
@@ -267,7 +272,12 @@ module Make (Mac : S) = struct
            | None, _ -> Ok previous
            | Some _, None -> Error (if hidden then Doubt.Value_hidden else Doubt.Insertion_unsaid)
            | Some field, Some expected ->
-             let confirmed () = Option.fold (held field) ~none:false ~some:(Page_insertion.confirmed expected) in
+             let confirmed () =
+               Option.fold (held field) ~none:false ~some:(fun now ->
+                   match Page_insertion.compare_value expected now with
+                   | Match -> true
+                   | Needs_rich_text -> is_a_text_area && is_rich field
+                   | Different -> false) in
              let most =
                if Pages_of.may_rest run.pages window then longest_for_a_text_to_show else longest_for_a_line_to_show in
              gets_there run field ~most ~left:(List.length strokes) confirmed;
@@ -376,11 +386,6 @@ module Make (Mac : S) = struct
               Broke_off (why ^ ". Some of the text can be there: look at what it holds")
             | Ok () | Error _ -> Took None))
     | Some _ | None -> Did_not_take
-
-  (* What stands in a rich text are elements of their own. An empty one looks like a plain field. *)
-  let is_rich element = match Mac.read element [ "AXChildren" ] with
-    | Ok [ parts ] -> not (List.is_empty (Value.elements parts))
-    | Ok _ | Error _ -> false
 
   (* Chromium puts a value into a rich text without a word to its page, which goes on as if nothing were there or
      breaks. It tells the page of every key, and in a plain field of the value, too. *)

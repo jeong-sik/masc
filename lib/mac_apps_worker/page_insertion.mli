@@ -8,5 +8,9 @@ val expect :
     or a range inside a surrogate pair gives no prediction. Some rich
     fields omit paragraph breaks from the length of a full selection. *)
 
-val confirmed : t -> string -> bool
-(** The value must have changed and now show the expected contents. *)
+type comparison = Match | Needs_rich_text | Different
+
+val compare_value : t -> string -> comparison
+(** A page can expose a paragraph terminator when its rich editor is
+    empty. Only a field confirmed as rich after typing can account for
+    that terminator disappearing, or for a new one appearing. *)

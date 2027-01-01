@@ -25,7 +25,8 @@ let publish_cleanup m ~id ~writer ~attempt publication =
   | Ok () ->
       Hashtbl.remove m.Lane_addon_instance.recovering id;
       Lane_addon_instance_record.notify_retained m ~instance_id:id publication.Lane_addon_instance.fields;
-      if Lane_addon_instance.is_detached publication.Lane_addon_instance.terminal_state then m.Lane_addon_instance.configuration_nudge ()
+      if Lane_addon_instance.is_detached publication.Lane_addon_instance.terminal_state then m.Lane_addon_instance.configuration_nudge ();
+      Ok publication.Lane_addon_instance.terminal_state
   | Error message ->
       (* Keep the owner even after rename/unlink. The next maintenance beat
          retries only publication: successful resource release is not replayed. *)
@@ -35,7 +36,8 @@ let publish_cleanup m ~id ~writer ~attempt publication =
        | `Retry -> ()
        | `Initial installation_id ->
            log_retained ~installation_id ~id Log.Error ~event:"cleanup" ~outcome:"persistence_failed"
-             "the recovered cleanup result could not be saved")
+             "the recovered cleanup result could not be saved");
+      Error message
 let fork_recovery ~sw m ~id ~on_failure work =
   (* Cancellation can occur while scheduling, before the child starts. Keep
      the same retry obligation as a cancellation inside its work. *)
@@ -43,20 +45,33 @@ let fork_recovery ~sw m ~id ~on_failure work =
   | Eio.Cancel.Cancelled _ as exn ->
       Hashtbl.replace m.Lane_addon_instance.recovering id (on_failure (Printexc.to_string exn)); raise exn
   | exn -> Hashtbl.replace m.Lane_addon_instance.recovering id (on_failure (Printexc.to_string exn)); raise exn
-(* [wait] runs the work in the caller's fiber, so the caller can read how the
-   cleanup ended. *)
-let run_recovery ~sw ~wait m ~id ~on_failure work =
-  if wait then
-    (try work () with exn ->
-       Hashtbl.replace m.Lane_addon_instance.recovering id (on_failure (Printexc.to_string exn)); raise exn)
-  else fork_recovery ~sw m ~id ~on_failure work
-
 (* What a retained record's cleanup came to by the time the call returned. *)
 type detach_outcome =
   | Already_detached
   | In_progress  (* another cleanup of this record is still running *)
   | Started      (* forked; its result is published later *)
   | Finished of Lifecycle.state
+
+(* A caller waiting to remove a declaration needs the acknowledgement of the
+   write as well as the release. Background failures stay in [recovering]. *)
+let run_recovery ~sw ~wait m ~id ~on_failure work =
+  if wait then
+    try
+      match work () with
+      | Ok state -> Ok (Finished state)
+      | Error detail -> Error ("cleanup result was not saved; the declaration was kept: " ^ detail)
+    with exn ->
+      (* An exception after release must not turn a pending write back into a
+         request to stop the same resource again. *)
+      (match Hashtbl.find_opt m.Lane_addon_instance.recovering id with
+       | Some (Lane_addon_instance.Cleaning _ | Lane_addon_instance.Publishing_cleanup _) ->
+           Hashtbl.replace m.Lane_addon_instance.recovering id (on_failure (Printexc.to_string exn))
+       | None | Some (Lane_addon_instance.Cleanup_commit_failed _ | Lane_addon_instance.Cleanup_request_failed _
+                    | Lane_addon_instance.Cleanup_unconfirmed _) -> ());
+      raise exn
+  else (
+    fork_recovery ~sw m ~id ~on_failure (fun () -> ignore (work () : (Lifecycle.state, string) result));
+    Ok Started)
 
 let historical_detach ~sw ?(wait = false) m (binding : Lane_addon_retained_binding.retained_binding) =
   let fields = binding.Lane_addon_retained_binding.binding_fields in
@@ -65,14 +80,12 @@ let historical_detach ~sw ?(wait = false) m (binding : Lane_addon_retained_bindi
   let writer = Option.value ~default:default_cleanup_writer (Eio.Fiber.get cleanup_writer_key) in
   match Hashtbl.find_opt m.Lane_addon_instance.recovering id with
   | Some (Lane_addon_instance.Cleaning _ | Lane_addon_instance.Publishing_cleanup _) ->
-      Ok (Lane_addon_retained_binding.replace_state fields (Lifecycle.Detaching (Lane_addon_retained_binding.failed_in fields)), In_progress)
+      Ok In_progress
   | Some (Lane_addon_instance.Cleanup_commit_failed (publication,_)) ->
       Hashtbl.replace m.Lane_addon_instance.recovering id (Lane_addon_instance.Publishing_cleanup publication);
       run_recovery ~sw ~wait m ~id ~on_failure:(fun detail -> Lane_addon_instance.Cleanup_commit_failed (publication,detail))
-        (fun () -> publish_cleanup m ~id ~writer ~attempt:`Retry publication);
-      Ok (Lane_addon_retained_binding.replace_state fields (Lifecycle.Detaching (Lane_addon_retained_binding.failed_in fields)),
-          if wait then Finished publication.Lane_addon_instance.terminal_state else Started)
-  | None when Lane_addon_instance.is_detached previous -> Ok (`Assoc fields, Already_detached)
+        (fun () -> publish_cleanup m ~id ~writer ~attempt:`Retry publication)
+  | None when Lane_addon_instance.is_detached previous -> Ok Already_detached
   | None | Some (Lane_addon_instance.Cleanup_request_failed _ | Lane_addon_instance.Cleanup_unconfirmed _) ->
     let* authority,resource = Lane_addon_retained_binding.retained_execution fields in
     let* package = match List.assoc_opt "package" fields with
@@ -108,7 +121,6 @@ let historical_detach ~sw ?(wait = false) m (binding : Lane_addon_retained_bindi
       | Ok () -> Lane_addon_instance_record.notify_retained m ~instance_id:id fields; Ok ()
       | Error message -> Hashtbl.replace m.Lane_addon_instance.recovering id (Lane_addon_instance.Cleanup_request_failed (fields,message)); Error message in
     let backend = Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store ~base_path:m.Lane_addon_instance.base_path () in
-    let finished = ref None in
     run_recovery ~sw ~wait m ~id ~on_failure:(fun detail -> Lane_addon_instance.Cleanup_unconfirmed (fields,detail)) (fun () ->
       let result = match authority with
         | None -> Lane_addon_instance_run.check_release ~instance_id:id ~authority ~resource Lifecycle.Never_created
@@ -120,7 +132,6 @@ let historical_detach ~sw ?(wait = false) m (binding : Lane_addon_retained_bindi
             |> fun result -> let* release = result in Lane_addon_instance_run.check_release ~instance_id:id ~authority ~resource release in
       let state = match result with
         | Ok release -> Lifecycle.Detached release | Error failure -> Lane_addon_retained_binding.failed_after fields failure in
-      finished := Some state;
       let terminal =
         if Lane_addon_instance.leaves_no_record ~seq:binding.Lane_addon_retained_binding.committed ~resource state
         then None else Some (Lane_addon_retained_binding.replace_state fields state) in
@@ -146,9 +157,7 @@ let historical_detach ~sw ?(wait = false) m (binding : Lane_addon_retained_bindi
            raise exn
        | exn ->
            Hashtbl.replace m.Lane_addon_instance.recovering id (Lane_addon_instance.Cleanup_commit_failed (publication,Printexc.to_string exn));
-           raise exn));
-    Ok (detaching, if not wait then Started else
-          match !finished with Some state -> Finished state | None -> In_progress)
+           raise exn))
 (* The operator takes over the resources of a native instance whose cleanup
    could not be confirmed. The host
    still confirms what it can observe, in [native_retain]. What it cannot
@@ -222,7 +231,7 @@ let retain_unconfirmed m args =
         (* The release already holds. As in [historical_detach], a raising log
            call is a publication failure: the next maintenance beat retries
            only the publication. *)
-        (try
+        let published = try
            let level, outcome, message = match release with
              | Lifecycle.Native_retained _ ->
                  Log.Warn, "retained", "the operator kept the remaining resources"
@@ -235,10 +244,11 @@ let retain_unconfirmed m args =
          | Eio.Cancel.Cancelled _ as exn ->
              Hashtbl.replace m.Lane_addon_instance.recovering id (Lane_addon_instance.Cleanup_commit_failed (publication,"retain publication cancelled"));
              raise exn
-         | exn -> Hashtbl.replace m.Lane_addon_instance.recovering id (Lane_addon_instance.Cleanup_commit_failed (publication,Printexc.to_string exn)));
-        match Hashtbl.find_opt m.Lane_addon_instance.recovering id with
-        | None -> Ok terminal
-        | Some (Lane_addon_instance.Cleanup_commit_failed (_,detail)) ->
-            Error (Lane_addon_operation.Runtime_failed ("retained, but the record was not saved; the next maintenance pass saves it: " ^ detail))
-        | Some (Lane_addon_instance.Cleaning _ | Lane_addon_instance.Cleanup_request_failed _ | Lane_addon_instance.Cleanup_unconfirmed _ | Lane_addon_instance.Publishing_cleanup _) ->
-            Error (Lane_addon_operation.Runtime_failed "retained, but the record's publication did not finish"))
+         | exn ->
+             let detail = Printexc.to_string exn in
+             Hashtbl.replace m.Lane_addon_instance.recovering id (Lane_addon_instance.Cleanup_commit_failed (publication,detail));
+             Error detail in
+        match published with
+        | Ok _ -> Ok terminal
+        | Error detail ->
+            Error (Lane_addon_operation.Runtime_failed ("retained, but the record was not saved; the next maintenance pass saves it: " ^ detail)))

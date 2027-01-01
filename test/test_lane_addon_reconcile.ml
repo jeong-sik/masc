@@ -2729,7 +2729,7 @@ let test_detach_keeps_the_declaration_when_cleanup_fails () =
     check bool "once the container is confirmed gone the declaration is removed" false (Sys.file_exists path);
     check bool "the container is released" false (Fake.holds state.home (Agent_core_sha256.hex id)))
 
-let test_detach_of_a_retained_record_keeps_the_declaration_when_cleanup_fails () =
+let test_detach_of_a_retained_record_keeps_the_declaration_when_cleanup_fails ~lose_write () =
   with_fixture (fun env _ config directory packages state ->
     let clock = Eio.Stdenv.clock env in
     let manifest = package packages "ready" in
@@ -2756,7 +2756,34 @@ let test_detach_of_a_retained_record_keeps_the_declaration_when_cleanup_fails ()
     check bool "the declaration is still there" true (Sys.file_exists path);
     check bool "the container is still there" true (Fake.holds state.home (Agent_core_sha256.hex id));
     state.cleanup_available := true;
-    ignore (dispatch config Lane_addon_operation.Detach ["instance_id", `String id]);
+    let before = recovery_requests state in
+    let request = ["instance_id", `String id] in
+    if lose_write then begin
+      let attempts = Atomic.make 0 in
+      let writer ~store ~instance_id = function
+        | None -> Error "unexpected removal of a started worker"
+        | Some terminal ->
+            let* () = Store.save_binding store ~instance_id terminal in
+            Atomic.incr attempts;
+            Error "terminal write acknowledgement lost" in
+      let bytes = In_channel.with_open_bin path In_channel.input_all in
+      Runtime.For_testing.with_cleanup_writer writer (fun () ->
+        for attempt = 1 to 2 do
+          let result = Runtime.dispatch ~config ~operation:Lane_addon_operation.Detach (`Assoc request) in
+          check bool "an uncertain publication refuses Detach" true (Result.is_error result);
+          check int "the result was written again" attempt (Atomic.get attempts);
+          check string "the declaration survives" bytes (In_channel.with_open_bin path In_channel.input_all);
+          check bool "the engine released its container" false (Fake.holds state.home (Agent_core_sha256.hex id));
+          check int "no repeated release on an uncertain write" (before + 1) (recovery_requests state)
+        done)
+    end;
+    let reply = dispatch config Lane_addon_operation.Detach request in
+    let saved = (unwrap (Store.read_bindings store)).readable |> List.find (fun item -> text "instance_id" item = id) in
+    check int "one release including the final publication" (before + 1) (recovery_requests state);
+    check string "the answer names the released instance" id (text "instance_id" reply);
+    check string "the answer is terminal" "detached" (phase reply);
+    check bool "its lifecycle matches storage" true (Yojson.Safe.equal (lifecycle saved) (lifecycle reply));
+    check string "only the confirmed reply reports removal" "removed" (reply |> member "declaration" |> text "outcome");
     check bool "after the confirmed release the declaration is removed" false (Sys.file_exists path);
     check bool "the container is released" false (Fake.holds state.home (Agent_core_sha256.hex id)))
 
@@ -3172,5 +3199,7 @@ let () = run "Lane Add-on TOML reconciliation" [
   test_case "Detach keeps the declaration when cleanup fails" `Quick
     test_detach_keeps_the_declaration_when_cleanup_fails;
   test_case "Detach of a retained record keeps the declaration when cleanup fails" `Quick
-    test_detach_of_a_retained_record_keeps_the_declaration_when_cleanup_fails;
+    (test_detach_of_a_retained_record_keeps_the_declaration_when_cleanup_fails ~lose_write:false);
+  test_case "Detach waits for a retained release to be saved and retries only the write" `Quick
+    (test_detach_of_a_retained_record_keeps_the_declaration_when_cleanup_fails ~lose_write:true);
 ]]

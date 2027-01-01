@@ -1210,6 +1210,10 @@ class WorkspaceTest(unittest.TestCase):
         self.backend.can_start.set()
         first = self.request("alpha")
         self.borrow(first)
+        # The server hands the channel over before it stops counting the wait.
+        # A clock that [still_clock] moves ahead meanwhile would add to it.
+        silence = self.jobs.workspaces.allocations["alpha"].silence
+        until(lambda: silence.waiting == 0)
         return first
 
     def test_clients_that_leave_early_do_not_keep_a_silent_guest(self):

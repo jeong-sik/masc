@@ -26,6 +26,8 @@ export interface LaneAddonModelAttempt {
 export interface LaneAddonInstanceRow {
   readonly package?: {
     readonly id?: string
+    /** The package's accepted installation settings, when returned with a full snapshot. */
+    readonly binding_schema?: unknown
     readonly action_tool?: string | null
     /** The tools the package offers to Keepers. Null when the record holds no list of names (`lane-addons-relay.ts`). */
     readonly exported_tools?: readonly string[] | null

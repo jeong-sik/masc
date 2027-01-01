@@ -404,6 +404,29 @@ let test_records_are_refused_by_their_own_form () =
 
 (* ── root-table keys ─────────────────────────────────────────────────── *)
 
+let test_binding_setting () =
+  let key = "repository_file_versions" in
+  let setting value = Edit.Set_binding_string { key; value } in
+  let source = head ^ "[binding]\nlanguage = 'ko'\nsources = []\n"
+    ^ "[[binding.records]]\nsource_id = 'docs'\nkind = 'repository'\npaths = ['docs/']\n" in
+  let check_setting text value =
+    let updated = edited "set binding string" text (setting value) in
+    check bool "only this setting changed" true
+      (outside_binding key updated = outside_binding key text);
+    check bool "one string in binding" true
+      (Option.bind (member "binding" (read updated)) (member key) = Some (`String value));
+    updated in
+  let chosen = check_setting source "last_read" in
+  let restored = check_setting chosen "all" in
+  ignore (check_setting restored "one \"value\"\n[another table]");
+  let conflict = head ^ "[binding]\nrepository_file_versions = ['all']\n" in
+  check bool "does not replace another type" true
+    (Edit.edit conflict (setting "all") = Error (Edit.Uneditable_form Edit.Binding_setting_is_not_a_string));
+  List.iter (fun key ->
+      check bool "only a package setting can be edited" true
+        (Result.is_error (Edit.edit source (Edit.Set_binding_string { key; value = "x" }))))
+    [""; "sources"; "records"; "other.key"; "records[0]"; "timezone\n[another]"]
+
 let test_set_enabled () =
   let commented = "# header comment\n" ^ head ^ "\n[binding]\nenabled = true\nsources = []\n" in
   check string "absent enabled set to true leaves bytes alone" commented
@@ -640,6 +663,10 @@ let test_set_operator_authority () =
 
 let test_request () =
   let parse text = Edit.request_of_json (Yojson.Safe.from_string text) in
+  check bool "a binding setting is read" true
+    (parse {|{"source_text":"t","change":{"kind":"set_binding_string","key":"repository_file_versions","value":"last_read"}}|}
+     = Ok { Edit.source_text = "t"; change =
+              Edit.Set_binding_string { key = "repository_file_versions"; value = "last_read" } });
   check bool "an addition is read with its fields in order and in their kinds" true
     (parse {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"kind":"lane_output","n":3,"r":1.5,"on":true}}}|}
      = Ok { Edit.source_text = "t"; change = Edit.Add_source { source_id = "a"; fields =
@@ -712,6 +739,9 @@ let test_request () =
       "set_enabled with extra key", {|{"source_text":"t","change":{"kind":"set_enabled","enabled":true,"source_id":"a"}}|};
       "set_run_id with empty string", {|{"source_text":"t","change":{"kind":"set_run_id","run_id":""}}|};
       "set_run_id with blank string", {|{"source_text":"t","change":{"kind":"set_run_id","run_id":" \t\n "}}|};
+      "binding setting with a path", {|{"source_text":"t","change":{"kind":"set_binding_string","key":"x.y","value":"v"}}|};
+      "binding setting names grants", {|{"source_text":"t","change":{"kind":"set_binding_string","key":"records","value":"v"}}|};
+      "binding setting is not text", {|{"source_text":"t","change":{"kind":"set_binding_string","key":"x","value":true}}|};
       "set_run_id with non-string", {|{"source_text":"t","change":{"kind":"set_run_id","run_id":123}}|};
       "set_run_id missing run_id", {|{"source_text":"t","change":{"kind":"set_run_id"}}|};
       "set_run_id with extra key", {|{"source_text":"t","change":{"kind":"set_run_id","run_id":"next","fields":{}}}|};
@@ -730,6 +760,7 @@ let () = run "lane_addon_binding_edit" [ "edit", [
   test_case "a record replacement is the whole grant" `Quick test_a_record_replacement_is_the_whole_grant;
   test_case "records are refused by their own form" `Quick test_records_are_refused_by_their_own_form;
   test_case "set_enabled edits root enabled" `Quick test_set_enabled;
+  test_case "a binding setting keeps the grant and its neighbours" `Quick test_binding_setting;
   test_case "set_run_id edits root run_id" `Quick test_set_run_id;
   test_case "webhooks are added, replaced and removed" `Quick test_webhooks_are_added_replaced_and_removed;
   test_case "edited delivery rules keep distinct order keys" `Quick test_edited_order_keys_keep_distinct_events;

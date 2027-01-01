@@ -10,6 +10,7 @@ import { isRecord } from '../../lib/type-guards'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import { configurationOf } from './addon-rack'
 import { StudyTotals } from './study-feedback'
+import { fileVersionLabel, installationVersions, offersFileVersions } from './study-file-versions'
 import { studyJobs } from './study-model-orders'
 import { starterPlan, studyAction, StudyPlanFields, type StudyPlan } from './study-plan'
 import { openFeedback } from './study-session'
@@ -205,6 +206,8 @@ function StudyRound({ study, instance, unavailable, send, refresh, plan, onPlan 
   }
 
   const latest = results.latestSession
+  const recentFiles = latest && results.rounds.get(latest.id)?.fileVersions
+  const nextFiles = read && offersFileVersions(instance.package) ? installationVersions(instance.binding) : null
   const requested = attempt?.answer.kind === 'started' ? attempt.answer.session : null
   const disabled = !!unavailable || busy || pending
   return html`
@@ -222,7 +225,8 @@ function StudyRound({ study, instance, unavailable, send, refresh, plan, onPlan 
           <//>
         `}
       <${StudyTotals} data=${results} />
-      ${latest && html`<p role="status">${sessionNote(latest)}</p>`}
+      ${latest && html`<p role="status">${sessionNote(latest)}${recentFiles && html`<br />이 회차의 저장소 파일 · ${fileVersionLabel(recentFiles)}`}</p>`}
+      ${nextFiles && html`<p className="study-file-scope">새 회차의 저장소 파일 · ${fileVersionLabel(nextFiles)}</p>`}
       ${unavailable && html`<p role="status">${unavailable}</p>`}
       <${StudyPlanFields} plan=${plan} disabled=${busy || pending}
         onChange=${(next: StudyPlan) => { onPlan(next); setProblem(null) }} />

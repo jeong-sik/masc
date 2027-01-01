@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { StudyGuide } from './study-guide'
 import { html } from '../../lib/html'
+import { fileVersionLabel } from './study-file-versions'
 import { AnswerList, AnswerNote, attemptKey, regrading, verdicts } from './study-answers'
 import type { Feedback, Fraction, GradeWaits, StudyResults } from './study-results'
 import './study.css'
@@ -205,6 +206,7 @@ export function StudyFeedback({ data, askId, onLeave, onHistory, history = 'read
       <${StudyGuide} pose=${round.pending > 0 || rechecks > 0 ? 'waiting' : allCorrect ? 'done' : 'review'} />
       <h3>이번 회차 정답 ${ratio(round.score)}</h3>
       <span>채점 대기 ${round.pending}${rechecks > 0 && ` · 재채점 대기 ${rechecks}`} · 건너뜀 ${round.skipped} · 무효 ${round.voided}</span>
+      ${round.fileVersions && html`<p className="study-round-issued">이번 회차의 저장소 파일 · ${fileVersionLabel(round.fileVersions)}</p>`}
       ${issued && html`<p className="study-round-issued" role="note" aria-label="출제 내역">
         요청한 ${issued.requested}문항 중 ${issued.posed}문항을 출제했습니다.${issued.rejected ? ` 후보 ${issued.rejected}개를 제외했습니다.` : ''}
       </p>`}

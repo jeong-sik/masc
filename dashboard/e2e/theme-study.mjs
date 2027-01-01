@@ -82,6 +82,7 @@ function feedback(stage, at) {
   return [
     row(address.sessions_lane, {
       session_id, opened_at: at, score, counts: { awaiting_judgment: graded ? 0 : 1, skipped: 0, void: 0 }, failure: null,
+      repository_file_versions: 'last_read',
       questions_requested: 5, posed: 2, rejected_drafts: [{ index: 1, reason: 'fixture citation' }],
     }),
     row(address.questions_lane, miss),
@@ -426,6 +427,7 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     await panel.locator('[data-verdict=awaiting_judgment]').waitFor()
     await panel.locator('.study-round .study-guide[data-pose=waiting]').waitFor()
     const issued = panel.getByRole('note', { name: '출제 내역' })
+    await panel.getByText('이번 회차의 저장소 파일 · 마지막으로 읽은 버전만', { exact: true }).waitFor()
     await issued.waitFor()
     assert.deepEqual((await issued.innerText()).match(/\d+/g), ['5', '2', '1'])
     await capture(page, size + '-study-waiting')

@@ -30,10 +30,12 @@ import {
   isRecordChange,
   recordRowsOf,
   requestEditedText,
+  type BindingStringChange,
   type InputCandidate,
   type InputChange,
 } from './addon-inputs'
 import { AddonInputsSection, AddonRecordsSection } from './addon-inputs-section'
+import { installationVersions, StudyFileChoice } from './study-file-versions'
 import { changedWebhookNotice, fetchLaneAddonWebhooks, matchesWebhookSource, type WebhookDeclarationInventory, type WebhookEditorChange } from './addon-webhooks'
 import { AddonWebhooksPanel } from './addon-webhooks-panel'
 import type { RackVisibility, RunMove } from './addon-rack'
@@ -75,6 +77,7 @@ export interface AddonDeclarationCardProps {
   /** True when the selected installation runs the carried `webhook` package. */
   readonly isWebhookPackage?: boolean
   readonly studyRecords?: boolean
+  readonly studyFileVersions?: boolean
   readonly settingsLink?: boolean
   readonly guided?: boolean
   /** The declaration's `enabled` as the server last applied it. A saved file is applied on the server's next pass. */
@@ -451,7 +454,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   }, [showWebhooks, effectiveInstallationId, seenRevision, props.lateSaves, webhookReloadSeq])
 
   const editDeclarationStructured = async (
-    change: WebhookEditorChange,
+    change: WebhookEditorChange | BindingStringChange,
     expectedSourceRevision: string,
   ): Promise<boolean> => {
     let saved = false
@@ -459,7 +462,13 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       const document = await fetchDocument('edit')
       if (document === null) return
       follow(document)
-      if (!webhookInventory || expectedSourceRevision !== webhookInventory.sourceRevision
+      if (change.kind === 'set_binding_string') {
+        if (!props.studyFileVersions || document.sourceRevision !== expectedSourceRevision
+          || props.listedRevision !== expectedSourceRevision || installationVersions(document.binding) === null) {
+          setNotice({ tone: 'err', text: '설치 파일이 바뀌어 저장하지 않았습니다. 목록을 새로 읽고 파일 버전을 다시 선택해 주세요.' })
+          return
+        }
+      } else if (!webhookInventory || expectedSourceRevision !== webhookInventory.sourceRevision
         || !matchesWebhookSource(document, webhookInventory)) {
         setWebhookReloadSeq((n) => n + 1)
         setNotice({ tone: 'err', text: changedWebhookNotice(change) })
@@ -492,6 +501,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const records = recordRows !== null && !hideBindingRecords && html`
     <${AddonRecordsSection} rows=${recordRows} locked=${inputsLocked} onChange=${changeInput} study=${props.studyRecords} />
   `
+  const savedVersions = props.studyFileVersions && !hideBindingRecords ? installationVersions(fileBinding) : null
 
   return html`
     <section ref=${card} className="wka-card rack-declaration" aria-label=${heading} data-testid="addon-declaration">
@@ -550,6 +560,12 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
         </div>
       `}
       ${props.studyRecords && records}
+      ${seen && savedVersions !== null && html`
+        <${StudyFileChoice} key=${seen.document.sourceRevision} revision=${seen.document.sourceRevision}
+          saved=${savedVersions} active=${installationVersions(props.inputs.workerBinding)}
+          locked=${inputsLocked !== null || seen.document.sourceRevision !== props.listedRevision}
+          onSave=${editDeclarationStructured} />
+      `}
       <${WiringOptions} guided=${guided}>
       <div className="rack-declaration-run" data-testid="addon-declaration-run">
         <span>현재 그룹 <span className="mono">${runNow ?? '기록 없음'}</span></span>

@@ -1,4 +1,5 @@
-(** One [binding.sources], [binding.records], or [webhooks] entry, or a
+(** One [binding.sources], [binding.records], or [webhooks] entry, a
+    package string setting in [binding], or a
     root-table key ([enabled], [run_id], [operator_authority]), changed inside
     a Lane Add-on declaration's TOML text
     (docs/guides/lane-declaration-editor.md). A binding entry is named by its
@@ -29,6 +30,9 @@ type change =
   | Remove_record of { source_id : string }
       (** Taking out the last grant leaves [records = []] on one line, as taking
           out the last source leaves [sources = []] on one line. *)
+  | Set_binding_string of { key : string; value : string }
+      (** Set a single bare key in [binding]. Refuse [sources], [records],
+          paths and replacement of a value that is not a string. *)
   | Set_enabled of { enabled : bool }
       (** Set root-table [enabled]. When the key is absent (default [true] in
           {!Lane_addon_config}), setting [true] returns the text byte for byte
@@ -64,6 +68,7 @@ type uneditable =
   | Binding_set_by_a_top_level_key
       (** A dotted key or an inline table before the first header. *)
   | Binding_is_not_a_table
+  | Binding_setting_is_not_a_string
   | Sources_is_an_inline_array_with_entries
   | Sources_is_not_an_array
   | Entry_without_a_one_line_source_id
@@ -101,6 +106,7 @@ val request_of_json : Yojson.Safe.t -> (request, refusal) result
 (** [{"source_text", "change": ...}] where [change] is
     [{"kind", "source_id", "fields"}] for binding additions/replacements,
     [{"kind", "source_id"}] for binding removals,
+    [{"kind": "set_binding_string", "key", "value"}] for a string setting,
     [{"kind", "webhook_id", "fields"}] for webhook additions/replacements,
     [{"kind", "webhook_id"}] for webhook removals,
     [{"kind": "set_enabled", "enabled"}] for [Set_enabled],

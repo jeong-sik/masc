@@ -11,6 +11,12 @@ import { readRules } from './rules.ts'
 
 export type { Area } from './boxes.ts'
 export type Style = Readonly<Record<string, string>>
+type PictureSize = Pick<Area, 'w' | 'h'>
+
+/** Computed CSS reports one URL per file, including inside an image-set. */
+export function backgroundUrls(images: string): string[] {
+  return [...images.matchAll(/url\("((?:[^"\\]|\\.)*)"\)/g)].map(([, said = '']) => said.replace(/\\(.)/g, '$1'))
+}
 
 /** Words that follow each other in one element, as somebody reads them. A break that the author made is a line feed. */
 export interface Words {
@@ -46,8 +52,8 @@ export interface LayoutBox {
   readonly drawing?: string
   /** The address of a picture of it, where a filter changes it. */
   readonly still?: string
-  /** How large the pictures in its ground are as files, in the order of its styles. */
-  readonly files?: readonly Pick<Area, 'w' | 'h'>[]
+  /** Sizes in CSS URL order. A null entry marks an undecodable image. */
+  readonly files?: readonly (PictureSize | null)[]
   /** The title of a part that opens and closes, where it looks another way with the part the other way. */
   readonly changes?: true
   readonly kids: readonly (LayoutBox | Words)[]
@@ -98,7 +104,12 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     }
     return known
   }
-  const inHex = (value: string) => value.replace(/\b(?:rgba?|hsla?|(?:ok)?lab|(?:ok)?lch|color)\([^()]*\)/g, hex)
+  // The browser quotes URL payloads. Converting rgb() inside an inline
+  // SVG would put a fragment marker into its data URL and truncate it.
+  const inHex = (value: string) => value.replace(
+    /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\b(?:rgba?|hsla?|(?:ok)?lab|(?:ok)?lch|color)\([^()]*\)/g,
+    part => part[0] === '"' || part[0] === "'" ? part : hex(part),
+  )
 
   // What is changed here to read it changes at once.
   const still = new CSSStyleSheet()
@@ -138,9 +149,15 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     return style['outline-style'] === undefined ? style : { ...style, ...Object.fromEntries(['outline-width', 'outline-color', 'outline-offset'].map(p => [p, inHex(s.getPropertyValue(p))])) }
   }
   /** By their addresses. How large they are is known once the whole page was read. */
-  const pictures = new Map<string, { w: number; h: number }>()
+  const pictures = new Map<string, { files: (PictureSize | null)[]; index: number }[]>()
   const behind = (style: Style): Pick<LayoutBox, 'files'> => {
-    const files = [...(style['background-image'] ?? '').matchAll(/url\("((?:[^"\\]|\\.)*)"\)/g)].map(([, said = '']) => { const address = said.replace(/\\(.)/g, '$1'), one = pictures.get(address) ?? { w: 0, h: 0 }; pictures.set(address, one); return one })
+    const files: (PictureSize | null)[] = []
+    for (const address of backgroundUrls(style['background-image'] ?? '')) {
+      const places = pictures.get(address) ?? []
+      places.push({ files, index: files.length })
+      files.push(null)
+      pictures.set(address, places)
+    }
     return files.length ? { files } : {}
   }
   const asks = (e: Element): Style => {
@@ -382,8 +399,13 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
   const root = document.documentElement, page = boxOf(document.body)
   for (const { e, before } of turned) if (before === null) e.removeAttribute('style'); else e.setAttribute('style', before)
   document.adoptedStyleSheets.pop()
-  await Promise.all([...pictures].map(async ([address, size]) => { const file = new Image(); file.src = address; await file.decode().catch(() => undefined); Object.assign(size, { w: file.naturalWidth, h: file.naturalHeight }) }))
+  await Promise.all([...pictures].map(async ([address, places]) => {
+    const file = new Image()
+    file.src = address
+    const size = await file.decode().then(() => ({ w: file.naturalWidth, h: file.naturalHeight }), () => null)
+    for (const { files, index } of places) files[index] = size
+  }))
   await Promise.all(drawings.map(async box => Object.assign(box, await filteredOf(box))))
   return { tag: 'html', at: { x: 0, y: 0, w: innerWidth, h: root.scrollHeight }, style: wears(getComputedStyle(root)), asked: {}, attributes: { lang: root.lang }, kids: page }
 }
-readLayout.uses = [readRules, openNumbers, pointOf, stateOf, offersOf, lineOf, seenOf, hintOf, barIn, filteredOf]
+readLayout.uses = [backgroundUrls, readRules, openNumbers, pointOf, stateOf, offersOf, lineOf, seenOf, hintOf, barIn, filteredOf]

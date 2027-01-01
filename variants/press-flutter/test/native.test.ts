@@ -20,7 +20,7 @@ import type { Family } from '../src/faces.ts'
 import { withCustomFound } from '../src/fonts.ts'
 import type { Loss } from '../src/loss.ts'
 import { drawnFrom } from '../src/native/drawn.ts'
-import { gradientOf } from '../src/native/grounds.ts'
+import { gradientOf, groundOf } from '../src/native/grounds.ts'
 import { ownFont } from '../src/native/own-font.ts'
 import { ungridded } from '../src/native/plain.ts'
 import { isStack, type Node, nodesIn, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
@@ -496,6 +496,27 @@ const GROUNDS = `<style>
   .in { margin: 0; list-style-position: inside }
 </style><main>${'band cloth paper dots marks light strip wide under'.replace(/\w+/g, '<i class="$&"></i>')}<progress class="own" max="50" value="31"></progress><progress class="own"></progress><progress max="50" value="31"></progress><progress style="color-scheme: dark" value=".4"></progress><i class="ring"></i>${['disc', 'circle; padding-left: 20px', 'disclosure-closed', 'decimal', 'decimal; padding-left: 20px'].map(kind => `<li style="list-style-type: ${kind}">a</li>`).join('')}${['square', 'disclosure-open', 'upper-alpha'].map(kind => `<li class="in" style="list-style-type: ${kind}">a</li>`).join('')}</main>`
 
+test('automatic sizes need a measurement, and nested URLs do not shift the file of another layer', () => {
+  const room = { w: 100, h: 80 }
+  const read = (images: string, size: string, files: NonNullable<LayoutBox['files']>) => {
+    const misses: string[] = []
+    const style = { 'background-image': images, 'background-size': size, 'background-color': '#abc123' }
+    const { ground } = groundOf({ style, files }, room, [0, 0, 0, 0], url => url, what => misses.push(what))
+    return { misses, ground }
+  }
+  const lost = read('url("grain")', '16px auto', [{ w: 0, h: 0 }])
+  assert.deepEqual(lost.ground, [{ is: 'colour', colour: '#abc123' }])
+  assert.equal(lost.misses.length, 1)
+  const explicit = read('url("grain")', '100% 100%', [])
+  assert.deepEqual(explicit.misses, [])
+  assert.deepEqual(explicit.ground[0], { is: 'picture', picture: 'grain', fit: 'fill' })
+  const mixed = read('image-set(url("one") 1x, url("two") 2x), url("three")', 'auto', [null, { w: 8, h: 8 }, { w: 13, h: 7 }])
+  const tile = mixed.ground[0]
+  assert.ok(tile?.is === 'tiles')
+  assert.deepEqual(tile.of, { is: 'picture', picture: 'three', fit: 'fill' })
+  assert.deepEqual(tile.file, { w: 13, h: 7 })
+})
+
 test('what lies behind things and beside them is laid on every phone as the page has it there', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390'), job = jobOf(GROUNDS)
   t.after(() => eyes.close())
@@ -512,6 +533,30 @@ test('what lies behind things and beside them is laid on every phone as the page
     const away = Array.from({ length: THINGS }, (_, i) => { const from = (TOP + i * EVERY) * row, to = from + HIGH * row; return was.data.subarray(from, to).reduce((n, one, at) => n + (Math.abs(one - is.data[from + at]!) > SEEN ? 1 : 0), 0) / (to - from) })
     assert.ok(away.every(share => share < 0.01), `on ${width}, of each of them so much has another colour: ${away.map(share => share.toFixed(3)).join(', ')}`)
   }
+  // Draw a damaged image between two good ones. A native screen keeps
+  // both measured tiles, reports the missing layer and keeps its colour.
+  const dot = (w: number) => 'data:image/svg+xml;base64,' + Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="3"><rect width="2" height="2"/></svg>`,
+  ).toString('base64')
+  const first = dot(7), last = dot(11), broken = 'data:image/png;base64,AAAA'
+  const inline = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8' fill='rgb(1,2,3)'/></svg>"
+  const read = await hand.layout(jobOf(`<style>
+    html { background-image: linear-gradient(red,blue) }
+    body { background: url("${inline}") center / cover no-repeat, url("${first}"), url("${broken}"), url("${last}") rgb(171,193,35) }
+    </style><p>네 겹</p>`), frame)
+  const body = read.kids[0]
+  assert.ok(body && !isWords(body))
+  assert.deepEqual(body.files, [{ w: 8, h: 8 }, { w: 7, h: 3 }, null, { w: 11, h: 3 }])
+  const shown = screenOf(read, { frame, pictureAt: url => {
+    if (decodeURIComponent(url).includes("fill='rgb(1,2,3)'")) return 'original.svg'
+    return url === first ? 'front.svg' : url === last ? 'back.svg' : 'broken.png'
+  } })
+  assert.deepEqual(shown.screen.body.look.ground[0], { is: 'picture', picture: 'original.svg', fit: 'cover' })
+  const tiles = shown.screen.body.look.ground.filter(paint => paint.is === 'tiles')
+  assert.deepEqual(tiles.map(tile => [tile.of.is === 'picture' && tile.of.picture, tile.file?.w]), [['front.svg', 7], ['back.svg', 11]])
+  assert.equal(shown.screen.ground, '#abc123')
+  assert.ok(shown.lost.some(loss => loss.outcome === 'dropped' && loss.what.endsWith('background image 3')))
+  assert.ok(shown.lost.some(loss => loss.outcome === 'dropped' && loss.what.endsWith('background image of the document')))
 })
 
 /** A font of a few tables, each by its bytes. */

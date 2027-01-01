@@ -321,6 +321,9 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
 
   const [first] = root.kids, body = first && !isWords(first) ? first : root, top = nodeOf(body, FLOW), WHITE: Hex = '#ffffff'
   // The canvas takes the colour of html, or else of body.
+  if (body !== root && root.style['background-image'] && root.style['background-image'] !== 'none') {
+    missAt(root)('the background image of the document', 'The screen has a solid colour behind its body.')
+  }
   const ground = colourOf(root.style['background-color']) ?? colourOf(body.style['background-color']) ?? WHITE
   const look = { ...top.look, ground: top.look.ground.filter(paint => paint.is !== 'colour' || paint.colour !== ground) }
   // What stays on the screen behind the page shows through it, down to its end.

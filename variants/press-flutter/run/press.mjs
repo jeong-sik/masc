@@ -105,10 +105,10 @@ for (const turn of told.turns) {
   } catch (error) { say(`${turn.at}: stopped: ${error.message.slice(0, 300)}`) }
 }
 await shoot(`${kind}.ends`)
-// A phone that is turned on its side and back shows what it showed. What had the keyboard is somebody else's business.
+// A phone that is turned on its side and back shows what it showed, from the top of the page on. What had the keyboard is somebody else's business.
 const turned = async on => { await adb('shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0'); await adb('shell', 'settings', 'put', 'system', 'user_rotation', `${on}`); await sleep(5000) }
 const last = told.turns.at(-1)
-await turned(1); await shoot(`${kind}.turned`); await turned(0)
+await turned(1); await shoot(`${kind}.turned`); await turned(0); await swiped(600, 1500)
 const again = differs({ ...shownBy(await seen()), writes: last.writes }, last)
 await shoot(`${kind}.again`)
 say(`turned and back: ${again.length ? `OTHER: ${again.join('; ')}` : 'as on the page'}`)

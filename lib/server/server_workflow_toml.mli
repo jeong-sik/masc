@@ -22,6 +22,7 @@ type t =
   { documents : Settings_bundle.t
   ; schedules : schedule list
   ; actions : action list
+  ; outputs : Server_workflow_model_rules.t list
   }
 (** [documents] contains named TOML documents and subscriptions. [schedules]
     names existing recurring wakes to route without copying messages, reply
@@ -33,6 +34,7 @@ val make
   :  (Settings_item.t * (string * string) list) list
   -> schedule list
   -> action list
+  -> Server_workflow_model_rules.t list
   -> (t, string) result
 (** The parsed file and a generated draft share the same checks on names
     and duplicates. Document names include the extension. *)

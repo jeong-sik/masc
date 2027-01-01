@@ -12,6 +12,10 @@ val event_id : Lane_addon_exact_rings.asked -> string
 (** The same for the same declaration, request and ring number, so a ring that is
     sent again finds the walks it started and runs none twice. *)
 
+val envelope : Lane_addon_exact_rings.asked -> Patchbay_signal.trigger_envelope
+(** The exact request seen by the engine. Constructing it for a settings
+    preview neither starts a walk nor publishes an event. *)
+
 val port : Lane_addon_exact_rings.port
 (** [ring] routes the event in a fiber of the server switch, through one reading of
     the enabled patches. The walks it names are those whose host holds a receipt

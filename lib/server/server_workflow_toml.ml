@@ -26,6 +26,7 @@ type t =
   { documents : Bundle.t
   ; schedules : schedule list
   ; actions : action list
+  ; outputs : Server_workflow_model_rules.t list
   }
 
 let delivery_name = function Queue _ -> "queue" | Patchbay -> "patchbay"
@@ -165,14 +166,14 @@ let named_section fields item =
     item, documents
 ;;
 
-let make sections schedules actions =
+let make sections schedules actions outputs =
   let* () = unique_schedules schedules actions in
-  if sections = [] && schedules = [] && actions = [] then Error "the workflow contains no settings"
+  if sections = [] && schedules = [] && actions = [] && outputs = [] then Error "the workflow contains no settings"
   else
     let origin = { Bundle.masc_version = (Build_identity.current ()).Build_identity.release_version
                  ; base_path = ""; config_root = "" } in
     let+ documents = Bundle.make ~origin ~left_out:[] sections |> Result.map_error Bundle.error_to_string in
-    { documents; schedules; actions }
+    { documents; schedules; actions; outputs }
 ;;
 
 let parse source =
@@ -185,7 +186,7 @@ let parse source =
     | Error err -> Error (Toml_table_redefinition.unreadable_to_string err)
   in
   let* fields = table ~where:"workflow" doc in
-  let allowed = [ "version"; "subscriptions"; "schedules"; "addon_schedules" ] @ List.map Item.to_string named in
+  let allowed = [ "version"; "subscriptions"; "schedules"; "addon_schedules"; "runtime"; "patchbay_outputs" ] @ List.map Item.to_string named in
   let* () =
     match List.find_opt (fun (k, _) -> not (List.mem k allowed)) fields with
     | Some (key, _) -> Error ("unknown workflow field: " ^ key)
@@ -197,7 +198,8 @@ let parse source =
   let* subscriptions = rows fields "subscriptions" subscription in
   let* sections = Masc_result_list.map (named_section fields) named in
   let sections = List.filter (fun (_, docs) -> docs <> []) ((Item.Lane_subscriptions, subscriptions) :: sections) in
-  make sections schedules actions
+  let* outputs = Server_workflow_model_rules.of_fields fields in
+  make sections schedules actions outputs
 ;;
 
 let read_patch (doc : Bundle.document) =
@@ -221,10 +223,12 @@ let source_value s =
   else "'''\n" ^ s ^ "'''"
 ;;
 
-let render { documents; schedules; actions } =
+let render { documents; schedules; actions; outputs } =
   let out = Buffer.create 512 in
   let emit fmt = Printf.bprintf out fmt in
   emit "version = 1\n";
+  let* output_text = Server_workflow_model_rules.render outputs in
+  if outputs <> [] then emit "\n%s\n" output_text;
   let render_document item (doc : Bundle.document) =
     let name = Bundle.Document_name.to_string doc.name in
     if item = Item.Lane_subscriptions then (

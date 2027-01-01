@@ -163,12 +163,39 @@ describe('a row action in the Add-ons tab', () => {
       : receipt(req, 'confirmed'))
     const first = await send()
     const requestId = posts[0]!.request_id
-    expect(first).toEqual({ kind: 'unconfirmed', requestId })
+    expect(first).toEqual({ kind: 'unconfirmed', requestId, reason: `HTTP ${status} · cannot publish receipt` })
+    expect(JSON.stringify(sessionStorage)).not.toContain('cannot publish receipt')
     bumpSessionEpoch()
     const next = await actionBook(instance)!.send(instance, { kind: 'increment' }, () => true)
     expect(next).toMatchObject({ kind: 'accepted', requestId, recovered: true })
     expect(lookups).toEqual([requestId])
     expect(posts).toHaveLength(1)
+  })
+
+  it('shows the original 400 alongside the scoped absence without repeating the input', async () => {
+    const { posts, lookups, instance, send } = host((method, req) => method === 'POST'
+      ? Response.json({ error: 'missing lane field' }, { status: 400 })
+      : Response.json(absent(req), { status: 404 }))
+    await send()
+    render(html`<${ActionReceipts} instance=${instance} inspect=${vi.fn()} />`)
+    expect(screen.getByText(/HTTP 400 · missing lane field/)).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: '결과 조회' }))
+    await screen.findByText(/HTTP 404 · unknown action request/)
+    expect(screen.getByText(/HTTP 400 · missing lane field/)).toBeDefined()
+    expect(lookups).toEqual([posts[0]!.request_id])
+    expect(posts).toHaveLength(1)
+  })
+
+  it('retains the host ID for a refusal before the worker decoded the action', async () => {
+    const { posts, instance, send } = host((_, req) => Response.json({
+      ...req, incarnation: req.expected_incarnation, state: 'failed_before_effect',
+      result: { request_id: null, reason: 'missing action context' },
+    }))
+    expect(await send()).toMatchObject({ kind: 'accepted', requestId: posts[0]!.request_id })
+    render(html`<${ActionReceipts} instance=${instance} inspect=${vi.fn()} />`)
+    expect(screen.getByText('missing action context')).toBeDefined()
+    expect(screen.queryByRole('button', { name: '추적 종료' })).toBeNull()
+    expect(JSON.stringify(sessionStorage)).not.toContain(posts[0]!.request_id)
   })
 
   it('keeps an explicit pre-dispatch denial editable without looking up a missing request', async () => {
@@ -217,6 +244,9 @@ describe('a row action in the Add-ons tab', () => {
       req => Response.json(confirmed(req), { status: 202 }),
       req => Response.json({ ...confirmed(req), ok: false }),
       req => Response.json({ ...confirmed(req), result: { request_id: 'another' } }),
+      req => Response.json({ ...confirmed(req), result: { request_id: null, reason: 'wrong stage' } }),
+      req => Response.json({ ...confirmed(req), state: 'failed_before_effect', result: { reason: 'invalid', request_id: 'other' } }),
+      req => Response.json({ ...confirmed(req), state: 'failed_before_effect', result: { reason: 'invalid', request_id: null, ok: true } }),
       req => Response.json({ ...confirmed(req), state: 'failed_before_effect', result: { success: true } }),
       req => Response.json({ ...confirmed(req), state: 'failed_before_effect', result: 'failed' }),
       req => Response.json({ ...confirmed(req), state: 'running' }),

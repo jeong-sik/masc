@@ -4,7 +4,7 @@ import { decodeStudyLanes } from '../../api/addon-asks'
 import { readLaneAddonAsks } from './addon-asks-read'
 import { fetchLaneAddonActionStatusRelay } from './lane-addons-relay'
 import { sameJson } from '../../lib/json-equality'
-import { actionReply, refusalResult } from './lane-action-response'
+import { actionReply, refusalResult, workerInputRefusal } from './lane-action-response'
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { ShellPart } from '../../shell/shell-part'
@@ -70,12 +70,13 @@ export function readStudyReceipt(raw: unknown, request: Request): Answer {
   if (!plan || !actionReply(raw) || raw.instance_id !== request.instance || raw.incarnation !== request.incarnation
     || !request.id.trim() || raw.request_id !== request.id || !sameJson(raw.action, request.action)) return unknown
   const result = isRecord(raw.result) ? raw.result : null
-  if (raw.result != null && (!result || ('request_id' in result && result.request_id !== request.id))) return unknown
+  const inputRefused = result !== null && workerInputRefusal(raw.state, result)
+  if (raw.result != null && (!result || ('request_id' in result && result.request_id !== request.id && !inputRefused))) return unknown
   switch (raw.state) {
     case 'queued': case 'running': return result == null ? { kind: 'pending' } : unknown
     case 'outcome_unknown': return { kind: 'outcome_unknown' }
     case 'failed_before_effect':
-      if (result && !refusalResult(result, { request_id: request.id })) return unknown
+      if (result && !inputRefused && !refusalResult(result, { request_id: request.id })) return unknown
       return { kind: 'failed', detail: typeof result?.reason === 'string' && result.reason.trim() ? result.reason
         : typeof raw.detail === 'string' && raw.detail.trim() ? raw.detail : '출제 요청을 시작하지 못했습니다.' }
     case 'confirmed': {
@@ -158,7 +159,7 @@ function StudyRound({ study, instance, unavailable, send, refresh, plan, onPlan 
   const busy = sending !== null
   const lock = useRef(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const [attempt, setAttempt] = useState<{ request: Request; answer: Answer } | null>(null)
+  const [attempt, setAttempt] = useState<{ request: Request; answer: Answer; admissionIssue?: string } | null>(null)
   const [check, setCheck] = useState(0)
   const [unresolved, setUnresolved] = useState<readonly string[]>([])
   const { results, target } = study
@@ -182,7 +183,7 @@ function StudyRound({ study, instance, unavailable, send, refresh, plan, onPlan 
     ).then((result) => {
       if (!isEpochCurrent(epoch) || controller.signal.aborted) return
       const answer = result.ok ? readStudyReceipt(result.value, request) : { kind: 'unknown' } as const
-      setAttempt((prev) => prev?.request === request ? { request, answer } : prev)
+      setAttempt((prev) => prev?.request === request ? { ...prev, answer } : prev)
     })
     return () => controller.abort()
   }, [needsRead, request, check, instance.observation_seq])
@@ -207,7 +208,7 @@ function StudyRound({ study, instance, unavailable, send, refresh, plan, onPlan 
       if (result.kind === 'refused') { setProblem(result.reason); return }
       const request = { instance: instance.instance_id, incarnation: instance.incarnation, id: result.requestId, action: action.value }
       const answer = result.kind === 'accepted' ? readStudyReceipt(result.receipt, request) : { kind: 'unknown' } as const
-      setAttempt({ request, answer })
+      setAttempt({ request, answer, ...(result.kind === 'unconfirmed' && result.reason && { admissionIssue: result.reason }) })
     } finally {
       lock.current = false
       setSending(null)
@@ -249,6 +250,7 @@ function StudyRound({ study, instance, unavailable, send, refresh, plan, onPlan 
       ${problem && html`<p role="alert" className="study-error">${problem}</p>`}
       ${attempt && (!requested || latest?.id !== requested) && html`<div className="study-line" role="status">
         ${message(attempt.answer)}
+        ${uncertain && attempt.admissionIssue && html`<span>접수 응답 · ${attempt.admissionIssue}</span>`}
         ${pending && html`
           <code>${attempt.request.id}</code>
           ${needsRead && html`<button type="button" className="btn-ghost" onClick=${() => setCheck(n => n + 1)}>요청 확인</button>`}

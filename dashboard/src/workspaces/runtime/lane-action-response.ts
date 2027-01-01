@@ -7,6 +7,13 @@ export function actionReply(raw: unknown): raw is Record<string, unknown> {
     && (!('ok' in raw) || raw.ok === true) && (!('success' in raw) || raw.success === true)
 }
 
+// The host still has the original ID when a worker could not decode
+// the action. Quiz and TRPG send just a reason and a null inner ID then.
+export function workerInputRefusal(state: unknown, result: Record<string, unknown>): boolean {
+  return state === 'failed_before_effect' && result.request_id === null
+    && typeof result.reason === 'string' && !!result.reason.trim() && Object.keys(result).length === 2
+}
+
 export function actionResponse(raw: unknown, status: number): unknown {
   if (status !== 200 || !actionReply(raw)) throw new Error('동작 요청의 응답을 확인할 수 없습니다.')
   return raw

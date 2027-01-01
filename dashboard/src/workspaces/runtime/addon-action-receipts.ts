@@ -7,7 +7,7 @@ import { isNonBlank, isRecord } from '../../lib/type-guards'
 import { randomUuid } from '../../lib/uuid'
 import { configurationOf } from './addon-rack'
 import { sameAction } from './addon-workshop-contract'
-import { actionResponse, admissionDenied } from './lane-action-response'
+import { actionResponse, admissionDenied, workerInputRefusal } from './lane-action-response'
 import type { LaneAddonInstanceRow } from './types'
 
 const path = '/api/v1/lane-addons/actions'
@@ -22,7 +22,7 @@ type Receipt = Input & { state: State; action: Input }
 export type ActionResult =
   | { readonly kind: 'accepted'; readonly requestId: string; readonly receipt: unknown; readonly recovered?: boolean }
   | { readonly kind: 'refused'; readonly reason: string }
-  | { readonly kind: 'unconfirmed'; readonly requestId: string }
+  | { readonly kind: 'unconfirmed'; readonly requestId: string; readonly reason?: string }
   | { readonly kind: 'dropped' }
 
 export async function postAction(address: Address, action: Input): Promise<ActionResult> {
@@ -31,7 +31,9 @@ export async function postAction(address: Address, action: Input): Promise<Actio
   if (admissionDenied(result.error)) {
     return { kind: 'refused', reason: result.error.message }
   }
-  return { kind: 'unconfirmed', requestId: address.request_id }
+  const { status, message } = result.error
+  return { kind: 'unconfirmed', requestId: address.request_id,
+    ...(status !== null && { reason: `HTTP ${status} · ${message}` }) }
 }
 
 /** The status route checks the binding *after* the receipt lookup. A generic
@@ -52,6 +54,7 @@ interface Ticket {
   receipt?: Receipt
   busy: boolean
   state?: State
+  admissionIssue?: string
   issue?: string
 }
 const finished = (t: Ticket) => t.state === 'confirmed' || t.state === 'failed_before_effect'
@@ -110,7 +113,8 @@ async function readReceipt(ticket: Ticket, value: unknown): Promise<Receipt | un
   if (ticket.action && !sameAction(value.action, ticket.action)) return
   if (!ticket.action && (!ticket.fingerprint || await fingerprint(request_id, value.action) !== ticket.fingerprint)) return
   const { state, action, result } = value
-  if (result != null && (!isRecord(result) || ('request_id' in result && result.request_id !== request_id))) return
+  if (result != null && (!isRecord(result) || ('request_id' in result && result.request_id !== request_id
+    && !workerInputRefusal(state, result)))) return
   if (ticket.state === 'outcome_unknown' && state !== 'confirmed' && state !== 'outcome_unknown') return
   switch (state) {
     // The package defines its own result. Confirmation establishes execution
@@ -171,7 +175,8 @@ function makeBook(key: string) {
       put({ ...ticket, busy: false, issue: reason ?? '요청과 일치하는 영수증을 확인하지 못했습니다.' })
       return { kind: 'unconfirmed', requestId }
     }
-    put({ ...ticket, action: receipt.action, receipt, state: receipt.state, busy: false, issue: undefined })
+    put({ ...ticket, action: receipt.action, receipt, state: receipt.state, busy: false, issue: undefined,
+      admissionIssue: receipt.state === 'outcome_unknown' ? ticket.admissionIssue : undefined })
     return { kind: 'accepted', requestId, receipt }
   }
   async function submit(ticket: Ticket, action: Input, retry: boolean): Promise<ActionResult> {
@@ -180,6 +185,13 @@ function makeBook(key: string) {
     if (result.kind === 'refused') {
       // Refusal of a second POST cannot settle the first attempt.
       put({ ...ticket, busy: false, issue: result.reason }, !retry)
+      return result
+    }
+    if (result.kind === 'unconfirmed' && result.reason) {
+      // A lookup can explain absence without explaining the original error.
+      // Keep the server's words in this view only, never in sessionStorage.
+      put({ ...ticket, busy: false, admissionIssue: ticket.admissionIssue ?? result.reason,
+        issue: ticket.admissionIssue && ticket.admissionIssue !== result.reason ? result.reason : undefined })
       return result
     }
     return result.kind === 'accepted'
@@ -268,7 +280,10 @@ export function ActionReceipts({ instance, inspect }: {
     <h3 className="ap-card-title">작업 요청 기록</h3>
     ${book.entries.value.map(ticket => html`<div className="la-toolbar" key=${ticket.address.request_id}>
       <span role="status">${ticket.busy ? '확인 중…' : ticket.issue || !ticket.state ? '결과 미확인' : labels[ticket.state]}</span>
+      ${ticket.admissionIssue && html`<span>접수 응답 · ${ticket.admissionIssue}</span>`}
       ${ticket.issue && html`<span>${ticket.issue}</span>`}
+      ${ticket.state === 'failed_before_effect' && isRecord(ticket.receipt?.result)
+        && isNonBlank(ticket.receipt.result.reason) && html`<span>${ticket.receipt.result.reason}</span>`}
       ${!belongsTo(ticket, instance) && html`<span>교체 전 워커</span>`}
       ${inProgress(ticket) && !belongsTo(ticket, instance) && html`<span>이전 요청은 결과 조회로 확인하세요.</span>`}
       <code style=${{ overflowWrap: 'anywhere' }}>${ticket.address.request_id}</code>

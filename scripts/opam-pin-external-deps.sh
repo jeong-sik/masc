@@ -282,7 +282,13 @@ readonly WS_DIRECT_SHA="d812d6fec4153efc11235661e0d4b4d0d789c45b"
 # are as they were: a checkpoint goes both ways between the two pins.
 # The top-level lib source digest moves
 # e18b8cd859430587707671170d1075cf -> 7d84bcf10c6e9bff7f3f6a0e4c1d7ada.
-readonly OCAML_MSX_SHA="6763b4776b6911a235f692838ed44968912496af"
+# 878c671 = ocaml-msx main, #198-#199 squash-merged on 6763b47 (#197). Msx.frame_rgb
+# draws each line from the VRAM it was shown with, so what a program writes below
+# the picture for the next one is not in it. Save states are as they were: a
+# checkpoint goes both ways between the two pins.
+# The top-level lib source digest moves
+# 7d84bcf10c6e9bff7f3f6a0e4c1d7ada -> 96f477a30055eaa323db6d555015b384.
+readonly OCAML_MSX_SHA="878c67188515e6656b5873866ebccd13593d01de"
 # DOS emulator core (8086 + BIOS/DOS interrupt surface + CGA/EGA/VGA video).
 # Path-pinned locally for core development; SHA-pinned here for CI.
 # d887e45 = ocaml-dos #11: keys have names, so lib/dos_lane can take "up" and

@@ -22,6 +22,8 @@ import type {
 import { accessLost, type ApiError } from '../../core/transport'
 import type { RunSample } from '../../patchbay/run-comparison'
 import { PinNotice } from './patchbay-comparison'
+import { PickPassage } from './patchbay-study-reference'
+import { referenceOf } from '../../patchbay/study-reference'
 import { retainEarlier, withEarlier } from '../../patchbay/cable-passages'
 import type { PassageEvidence } from '../../patchbay/passage-evidence'
 import { useFollowedReads } from '../../core/followed-reads'
@@ -430,6 +432,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
               // The record says the row was added. While the queue still holds it the line says so, in the
               // tone of work under way: a running turn may be reading it.
               const queued = line.inQueue === true
+              const reference = event !== null && line.event ? referenceOf(props, line) : null
               const id = `${listId}-${index}`
               return html`
                 <li
@@ -476,6 +479,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
                         </details>
                       ` : html`<span>배선 판본 미기록</span>`}
                       ${line.event.verificationId && html`<code>제출 ${line.event.verificationId}</code>`}
+                      ${reference && html`<${PickPassage} item=${reference} />`}
                       ${!recipient && line.keeperName && line.outcome.kind === 'delivered' && html`
                         <${PassageTurnDetail} history=${line.event.history} queued=${queued} receivedAt=${line.at} />
                       `}

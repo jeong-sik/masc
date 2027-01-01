@@ -205,11 +205,19 @@ let test_a_cable_that_wakes_leaves_the_tick_to_the_scheduler () =
            Alcotest.failf "the lead's queue was not read: %s" detail);
       Alcotest.(check int) "and no line before the scheduler queued it" 0
         (List.length (passage_lines ~config));
+      let planned =
+        match (Patchbay_routing.read_patches ~config_root ()).enabled with
+        | [ doc ] -> Patchbay_toml.revision doc |> Agent_core_sha256.to_hex
+        | _ -> Alcotest.fail "expected the scheduled patch"
+      in
+      tick_patch ~config_root ~wake:"carry";
       settle (Patchbay_passage.Delivered { row_id = Some "morning-1" });
       match passage_lines ~config with
       | [ (line : Patchbay_passage.t) ] -> (
           Alcotest.(check string) "the scheduler's row is the cable's line"
             "c-tick" line.cable_id;
+          Alcotest.(check (option string)) "the pending tick kept the pre-edit revision"
+            (Some planned) (Option.map Agent_core_sha256.to_hex line.patch_revision);
           match line.outcome with
           | Patchbay_passage.Delivered { row_id = Some row_id } ->
               Alcotest.(check string) "and names the row" "morning-1" row_id

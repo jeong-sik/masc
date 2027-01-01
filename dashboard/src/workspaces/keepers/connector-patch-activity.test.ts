@@ -25,7 +25,7 @@ it('keeps the observed queue and delivery failure when another queue cannot be r
     if (graphqlOperation(input, init) !== 'ConnectorPatchActivityQuery') throw new Error('Unexpected request')
     return Response.json({ data: { patchbay: {
       refusedPatches: [], passageRecord: { readError: null, unreadQueues: ['ash'], oldestAt: 100, unreadableLineCount: 2 },
-      patches: [{ id: 'news', name: '소식', cables: [{
+      patches: [{ id: 'news', name: '소식', revision: 'c'.repeat(64), cables: [{
         id: 'sent', fromJack, toJack, lastFiredAt: null, passage: {
           waiting: { rowCount: 7, oldestAt: 120 },
           undelivered: [
@@ -44,9 +44,9 @@ it('keeps the observed queue and delivery failure when another queue cannot be r
     issue: expect.stringContaining('ash'),
     rows: [
       { patchId: 'news', from: fromJack, to: toJack, outcome: 'pending', ts: 120, status: '대기열에 남은 사건 7건',
-        retainedFrom: 100, unreadableLines: 2 },
+        savedRevision: 'c'.repeat(64), retainedFrom: 100, unreadableLines: 2 },
       { patchId: 'news', from: fromJack, to: toJack, outcome: 'attention', ts: 150, status: '그룹 구성원을 읽지 못함 · 2건',
-        retainedFrom: 100, unreadableLines: 2 },
+        savedRevision: 'c'.repeat(64), retainedFrom: 100, unreadableLines: 2 },
     ],
   } })
   expect(fetch).toHaveBeenCalledTimes(1)

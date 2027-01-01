@@ -355,8 +355,14 @@ when = %S
   | Error detail -> fail ("the patch was not saved: " ^ detail)
 ;;
 
+let saved_revision keeper id =
+  Fs_compat.load_file (Filename.concat (patches_dir keeper) (id ^ ".toml"))
+  |> Patchbay_toml.parse_stored ~id |> require Patchbay_toml.parse_error_to_string
+  |> Patchbay_toml.revision |> Agent_core_sha256.to_hex
+;;
+
 (* The lines of the passage record under one cable of [patch]. *)
-let passages ?(cable_id = "message-to-turn") keeper patch_id =
+let passages ?revisions ?(cable_id = "message-to-turn") keeper patch_id =
   let ({ newest; total } : Patchbay_passage_store.cable_lines) =
     Patchbay_passage_store.cable_lines
       ~masc_root:(Workspace.masc_dir keeper.config)
@@ -364,6 +370,11 @@ let passages ?(cable_id = "message-to-turn") keeper patch_id =
     |> require Fun.id
   in
   check int "every line is read" total (List.length newest);
+  Option.iter (fun expected ->
+    check (list (option string)) "the configuration at each connector decision"
+      (List.map Option.some expected)
+      (List.rev_map (fun (line : Patchbay_passage.t) ->
+         Option.map Agent_core_sha256.to_hex line.patch_revision) newest)) revisions;
   List.rev_map
     (fun (line : Patchbay_passage.t) ->
       let receiver =
@@ -520,11 +531,12 @@ let only_an_enabled_patch_of_the_keeper_is_a_path () =
     check string "another Keeper's patch" "off is off" (arrives keeper);
     save_patch keeper ~name:"guests" ();
     check string "its own, turned on" "into the turn" (arrives keeper);
+    let original = saved_revision keeper "guests" in
+    save_patch keeper ~name:"guests" ~enabled:false ();
     check (list string) "one line, on its own cable"
       [ "connector_message message-1 -> channel turn of luna message-1" ]
-      (passages keeper "guests");
+      (passages ~revisions:[original] keeper "guests");
     check (list string) "none on the others" [] (passages keeper "another" @ passages keeper "off");
-    save_patch keeper ~name:"guests" ~enabled:false ();
     check string "turned off again" "guests is off" (arrives keeper))
 ;;
 
@@ -744,6 +756,7 @@ let a_guest_s_answer_goes_by_its_cable () =
     check outcome "a patch that is off" held_and_told (asked keeper);
     save_patch keeper ~name:"guests" ();
     check outcome "straight to the guest" ("goes", []) (asked keeper);
+    let first = saved_revision keeper "guests" in
     List.iter
       (fun (who, chat_writer) ->
         check outcome who ("not asked", []) (asked ~chat_writer keeper))
@@ -760,7 +773,8 @@ let a_guest_s_answer_goes_by_its_cable () =
       [ "connector_answer answer-1 -> channel reply of luna answer-1"
       ; "connector_answer answer-1 -> channel reply of luna operator_patch_required"
       ]
-      (answers_of keeper "guests"))
+      (passages ~cable_id:"answer-to-reply"
+         ~revisions:[ first; saved_revision keeper "guests" ] keeper "guests"))
 ;;
 
 let a_reviewed_answer_goes_only_when_it_passes () =

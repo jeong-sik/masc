@@ -4,6 +4,7 @@ import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../../
 import { patchbayCoursePath, patchbayStudyPath } from '../../../../routes/paths'
 import { currentRoute, navigate, resetRouterForTests } from '../../../../routes/router'
 import { makeSignedInSession } from '../../../../test-support/auth-session'
+import { chosenPassage, referenceOf } from '../../../../patchbay/study-reference'
 import { routed } from '../../../../test-support/routed-screen'
 import { PatchbayCourse } from '../index'
 import * as store from './workspace'
@@ -121,6 +122,21 @@ it('keeps known harm across rework, withdrawal and unassessed changes until expl
   expect(quality()).toContain('1 / 1')
   observe('corrected', 'assessed', '10')
   expect(quality()).toContain('0 / 1')
+  observe('first', 'approved')
+  expect(quality()).toContain('1 / 1')
+  observe('first', 'accepted', '9')
+  expect(quality()).toContain('0 / 1')
+})
+
+it('keeps small nonzero differences visible in user-selected units', () => {
+  const { page, press, register, observe, submit } = mount()
+  press('과거 기록 비교')
+  submit('비교 계획')
+  register('a', 'baseline')
+  observe('a', 'assessed', '0.0001')
+  register('b', 'candidate')
+  observe('b', 'assessed', '0.00014')
+  expect(page.getByText(/0.00004 분 높습니다/)).toBeTruthy()
 })
 
 it('expires clean assessments on rework, retraction and change of revision, including after reimport', async () => {
@@ -274,4 +290,107 @@ it('uses the chosen metric and separates a completed simulation from real adopti
   expect(file().entries.every(item => item.origin === 'practice')).toBe(true)
   press('운영 · 0')
   expect(report.queryByText(/2.5 %p/)).toBeNull()
+})
+
+function captured() {
+  const ref = referenceOf({
+    patchId: 'dispatch', cableId: 'announce', fromJack: 'domain:tasks.out.task_submitted', toJack: 'keeper:k.in.inbox',
+  }, {
+    at: 1712345678, subjectKey: 'private-subject', channelId: 'private-channel', keeperName: 'k', inQueue: null,
+    event: { ref: 'd'.repeat(64), verificationId: 'private-review', history: null }, patchRevision: null,
+    outcome: { kind: 'undelivered', reason: 'receiver_refused', detail: 'private-detail' },
+  })
+  if (!ref) throw new Error('expected a linkable line')
+  return ref
+}
+
+it('links an explicitly selected receipt once, keeping measurements, assignment and source separate', async () => {
+  const { page, submit, register, observe, file, press, upload } = mount()
+  press('과거 기록 비교')
+  submit('비교 계획')
+  register('one', 'baseline', 'practice')
+  observe('first', 'assessed', '15', '0')
+  const before = file()
+  const line = captured()
+  act(() => { chosenPassage.value = line })
+  expect(file()).toEqual(before)
+  press('이 업무에 신호 연결')
+  expect(chosenPassage.value).toBeNull()
+  expect(page.getByText('15 분')).toBeTruthy()
+  const recorded = file()
+  expect(recorded.format).toBe('masc.patchbay.study.v2')
+  expect(page.getByText(/내보내기 형식 · v2/)).toBeTruthy()
+  expect(recorded.entries).toEqual([{ ...before.entries[0], passages: [line] }])
+  expect(JSON.stringify(recorded)).not.toContain('private-')
+  const toggle = page.getByRole('button', { name: '비교 닫기' })
+  toggle.focus()
+  fireEvent.click(toggle)
+  expect(page.getByRole('button', { name: '계속 작성' })).toBe(toggle)
+  expect(document.activeElement).toBe(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  fireEvent.click(toggle)
+  expect(page.queryByRole('button', { name: '이 탭의 비교 기록 지우기' })).toBeNull()
+  expect(file()).toEqual(recorded)
+  register('second', 'candidate')
+  act(() => { chosenPassage.value = line })
+  press('이 업무에 신호 연결')
+  expect(page.getByRole('alert').textContent).toContain('이미 연결')
+  expect(file().entries[1]?.passages).toBeUndefined()
+  press('비교 근거 선택 해제')
+  press('비교 닫기')
+  press('이 탭의 비교 기록 지우기')
+  const row = recorded.entries[0]!
+  for (const invalid of [
+    { ...recorded, format: before.format },
+    { ...recorded, entries: [{ ...row, passages: [{ ...line, event: 'bad' }] }] },
+    { ...recorded, entries: [{ ...row, passages: [{ ...line, subjectKey: 'private-subject' }] }] },
+    { ...recorded, entries: [row, { ...row, id: 'two' }] },
+  ]) {
+    await act(async () => { upload(async () => JSON.stringify(invalid)) })
+    expect(store.current('55')).toBeUndefined()
+    expect(page.getByRole('alert')).toBeTruthy()
+  }
+  upload(async () => JSON.stringify(recorded))
+  await page.findByRole('form', { name: '업무 등록' })
+  expect(file()).toEqual(recorded)
+  const links = within(page.getByRole('region', { name: '업무의 신호 근거' }))
+  fireEvent.click(links.getByText(/전달 안 됨 · /))
+  fireEvent.click(links.getByText('경로와 식별값'))
+  expect(links.getByText('미기록')).toBeTruthy()
+  press('업무에서 신호 연결 해제')
+  expect(file()).toEqual(before)
+  expect(page.getByText('내보내기 형식 · v1')).toBeTruthy()
+  press('비교 닫기')
+  press('이 탭의 비교 기록 지우기')
+  upload(async () => JSON.stringify({ ...recorded, entries: [{ ...row, passages: [] }] }))
+  await page.findByRole('form', { name: '업무 등록' })
+  expect(file()).toEqual(before)
+  act(() => { chosenPassage.value = line })
+  act(() => { bumpSessionEpoch() })
+  expect(chosenPassage.value).toBeNull()
+  expect(page.queryByRole('region', { name: '연결할 신호' })).toBeNull()
+})
+
+it('does not discard a link in another origin when the visible case is unlinked', () => {
+  const { page, press, submit, register, file } = mount()
+  press('과거 기록 비교')
+  submit('비교 계획')
+  const one = captured()
+  const other = { ...one, keeper: 'another-receiver' }
+  register('same', 'baseline', 'live')
+  act(() => { chosenPassage.value = one })
+  press('이 업무에 신호 연결')
+  register('same', 'candidate', 'practice')
+  act(() => { chosenPassage.value = other })
+  press('이 업무에 신호 연결')
+  fireEvent.click(page.getByText(/전달 안 됨 · /))
+  press('업무에서 신호 연결 해제')
+  const partial = file()
+  expect(partial.format).toBe('masc.patchbay.study.v2')
+  expect(partial.entries[0]?.passages).toEqual([one])
+  expect(partial.entries[1]).not.toHaveProperty('passages')
+  press('운영 · 1')
+  fireEvent.click(page.getByText(/전달 안 됨 · /))
+  press('업무에서 신호 연결 해제')
+  expect(file().format).toBe('masc.patchbay.study.v1')
 })

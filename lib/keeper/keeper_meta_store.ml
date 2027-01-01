@@ -422,11 +422,22 @@ type retained_keepers =
 (* A pre-upgrade workspace may still contain a directory called [alpha.json].
    It is a refused name, never metadata for [alpha]. A non-directory keeps
    its existing metadata-owner interpretation without following any links. *)
-let inventory_keeper_names ?(after_listing = fun () -> ()) ~definition_paths dir =
+let inventory_keeper_names ?(after_listing = fun () -> ()) ?reads_keeper ~definition_paths dir =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   with_retained_root_entries dir @@ fun entries ->
   after_listing ();
+  (* A metadata basename cannot itself be a valid Keeper directory name.
+     Check the possible owner before even an lstat failure can affect a reader. *)
+  let in_scope entry =
+    match reads_keeper with
+    | None -> true
+    | Some reads ->
+      let owner =
+        Option.value (Keeper_runtime_root_entry.metadata_keeper_name entry) ~default:entry
+      in
+      validate_name owner && reads owner
+  in
   let keep (names, refused) name =
     match Keeper_id.Keeper_name.of_string name with
     | Ok name -> Keeper_id.Keeper_name.to_string name :: names, refused
@@ -443,6 +454,7 @@ let inventory_keeper_names ?(after_listing = fun () -> ()) ~definition_paths dir
          let* acc = result in
          if String.equal entry "." || String.equal entry ".."
             || Common.is_keepers_root_store_dirname entry
+            || not (in_scope entry)
          then Ok acc
          else
            match Unix.lstat (Filename.concat dir entry) with
@@ -470,8 +482,8 @@ let inventory_keeper_names ?(after_listing = fun () -> ()) ~definition_paths dir
   Ok { names = List.sort_uniq String.compare names; refused = List.sort_uniq by_name refused }
 ;;
 
-let retained_keepers_read_only_result config =
-  inventory_keeper_names ~definition_paths:[] (Workspace.keepers_runtime_dir config)
+let retained_keepers_read_only_result ?reads_keeper config =
+  inventory_keeper_names ?reads_keeper ~definition_paths:[] (Workspace.keepers_runtime_dir config)
 ;;
 
 let refused_keeper_names_read_only_result ~base_path ~definition_paths =

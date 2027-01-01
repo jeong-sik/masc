@@ -328,13 +328,27 @@ let execute_effect ~(config : Workspace.config) ~now ~revision_for ?happened_at 
    that way out too. *)
 let execute_effects ~config ~now ~revision_for ?happened_at ?outcome ~rejection ?origin_turn_ref ~exits
     ~members_unread ~announce effects =
+  let deliver effect_ =
+    Otel_spans.with_span ~name:"patchbay.delivery" @@ fun _ ->
+    let answer =
+      execute_effect ~config ~now ~revision_for ?happened_at ?outcome ~rejection ?origin_turn_ref ~exits
+        ~members_unread effect_
+    in
+    let outcome =
+      match answer with
+      | Patchbay_keeper_delivery.Delivery_delivered _ -> "delivered"
+      | Delivery_already_held _ -> "already_held"
+      | Delivery_not_delivered _ -> "withheld"
+      | Delivery_refused _ ->
+          Otel_spans.mark_error ~error_type:"delivery_refused";
+          "refused"
+    in
+    Otel_spans.add_attrs ~attrs:[ "masc.patchbay.outcome", `String outcome ] ();
+    answer
+  in
   match
     List.fold_left
-      (fun answered effect_ ->
-        ( effect_,
-          execute_effect ~config ~now ~revision_for ?happened_at ?outcome ~rejection ?origin_turn_ref ~exits
-            ~members_unread effect_ )
-        :: answered)
+      (fun answered effect_ -> (effect_, deliver effect_) :: answered)
       [] effects
   with
   | answered ->

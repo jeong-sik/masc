@@ -212,7 +212,17 @@ let ending ~timeout_sec last_save =
 
 type launch = Reconcile | Replace of t * last_save
 
+(* Trace the two launcher mutations, including replacement and orphan
+   cleanup. Neither the launch plan nor the launcher's output is public. *)
+let with_guest_span ~name f =
+  Otel_spans.with_span ~name @@ fun _ ->
+  let result = f () in
+  if Result.is_error result then Otel_spans.mark_error ~error_type:"guest_lifecycle_failed";
+  result
+;;
+
 let ensure ~timeout_sec ~base_path ~plan ~launch =
+  with_guest_span ~name:"firecracker.ensure" @@ fun () ->
   let open Result.Syntax in
   let last_save, replaced = match launch with
     | Reconcile -> Ask_to_save, []
@@ -231,12 +241,15 @@ let ensure ~timeout_sec ~base_path ~plan ~launch =
        (match launch with
         | Replace (previous, _) when not fresh || previous.generation = guest.generation ->
           invalid "replacement generation"
-        | Replace _ | Reconcile -> Ok (guest, fresh))
+        | Replace _ | Reconcile ->
+          Otel_spans.add_attrs ~attrs:[ "masc.firecracker.fresh", `Bool fresh ] ();
+          Ok (guest, fresh))
      | Some _ | None -> invalid "launch outcome")
   | [] | _ :: _ :: _ -> invalid "launch row count"
 ;;
 
 let delete ~timeout_sec ~base_path ~last_save guest =
+  with_guest_span ~name:"firecracker.delete" @@ fun () ->
   let open Result.Syntax in
   let ending_sec, save = ending ~timeout_sec last_save in
   let* _ = invoke ~timeout_sec:ending_sec ~stdin_content:""

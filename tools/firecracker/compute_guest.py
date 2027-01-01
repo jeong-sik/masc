@@ -35,9 +35,6 @@ _CALLER_POLL_SECONDS = 0.25
 # A connection made before the agent listens can stay silent for good. The
 # next one waits twice as long, for an agent that is only slow.
 _FIRST_HELLO_SECONDS = 1
-# The shim ends a command that ignores its time limit 2 seconds later, and then
-# still has to say so.
-_STOP_SECONDS = 4
 
 
 class Cancelled(Exception):
@@ -252,9 +249,10 @@ def with_guest(vsock: str, identity: str, cancellation: Cancellation,
 
 
 def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
-                 cancellation: Cancellation, timeout: int, stdin: bytes = b"",
+                 cancellation: Cancellation, timeout: int, silence: float, stdin: bytes = b"",
                  starting: bool = True, within: float | None,
                  heard: Callable[[], None] = lambda: None) -> Run:
+    """The guest ends the command at [timeout], and has [silence] to say that it ended."""
     data = json.dumps({
         "v": 3, "mode": "guest_local", "argv": [encode(arg.encode()) for arg in argv],
         "env": [], "cwd": encode(cwd.encode()), "remote_root": encode(b"/masc-work"),
@@ -263,8 +261,7 @@ def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
 
     def request(conn: socket.socket, stream: BinaryIO) -> Run:
         heard()
-        # The guest ends the command at [timeout]. Leave it as long to say so.
-        patience = 2 * timeout + _STOP_SECONDS
+        patience = timeout + silence
         conn.settimeout(patience)
         conn.sendall(b"R" + struct.pack(">Q", len(data) + len(stdin)) + data + stdin)
         # A caller can also leave while a command that prints nothing runs.
@@ -320,7 +317,8 @@ class Firecracker:
         self.state = state
         self.shim = shim
         self.identity = identity
-        # How long a guest that has answered before may leave a call without an answer.
+        # How long a guest may take to come up or to answer. What a command in
+        # it may take is the profile's to say.
         self.silence_sec = silence_sec
         # Jobs whose guest has not said hello yet, or did not when last asked.
         self.unheard: set[str] = set()
@@ -335,8 +333,8 @@ class Firecracker:
         self.shim_config.write_text("remote_root=/masc-work\n", encoding="utf-8")
 
     def boot(self, job: str, profile: Profile, caller: Cancellation) -> dict:
-        # Nobody waits on a connection for a job, so its own limit ends the boot.
-        guest = self.start_guest("compute-" + job, profile, caller, within=profile.timeout_sec)
+        # Nobody waits on a connection for a job, so nothing else ends the boot.
+        guest = self.start_guest("compute-" + job, profile, caller, within=self.silence_sec)
         self.unheard.add(job)
         return guest
 
@@ -400,8 +398,8 @@ class Firecracker:
             try:
                 return run_on_guest(
                     guest["vsock"], self.identity, "/masc-work/compute-" + job, argv,
-                    cancellation=cancellation, timeout=profile.timeout_sec, stdin=stdin,
-                    within=profile.timeout_sec, heard=lambda: self.unheard.discard(job),
+                    cancellation=cancellation, timeout=profile.timeout_sec, silence=self.silence_sec,
+                    stdin=stdin, within=self.silence_sec, heard=lambda: self.unheard.discard(job),
                 )
             except GuestHandshakeTimeout:
                 self.unheard.add(job)
@@ -456,7 +454,8 @@ class Firecracker:
         # Use a program on the read-only root, never one from the work disk.
         result = run_on_guest(guest["vsock"], self.identity, "/masc-work",
                               ["/usr/bin/sync", "-f", "/masc-work"], cancellation=caller,
-                              timeout=self.silence_sec, starting=within is None, within=within)
+                              timeout=self.silence_sec, silence=self.silence_sec,
+                              starting=within is None, within=within)
         if result.trailer["timed_out"]:
             raise WorkspaceSyncFailed("guest syncfs timed out on /masc-work")
         if not result.ok:

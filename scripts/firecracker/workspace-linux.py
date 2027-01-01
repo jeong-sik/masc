@@ -3,6 +3,7 @@
 from io import BytesIO
 from hashlib import md5, sha256
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -179,6 +180,7 @@ shim_source = "{source}"
 max_cpus = {cpus}
 max_memory_mib = {guests_mib}
 max_queued = 4
+answer_timeout_sec = {math.ceil(answer_seconds)}
 [profiles.offline]
 image = "{reference}"
 cpus = {guest_cpus}
@@ -224,8 +226,8 @@ def protected(path):
 
 
 def replacement(before, previous, source, image, *, worker=False):
-    # Only the guest binary and the image it runs in may change, even on
-    # later upgrades.
+    # Only the guest binary, the image it runs in and how long a guest may
+    # take to answer may change, even on later upgrades.
     cfg = tomllib.loads(before.decode())
     first, second = ROOT / "shim-a", ROOT / "shim-b"
     old_path = cfg["shim_path"]
@@ -246,6 +248,12 @@ def replacement(before, previous, source, image, *, worker=False):
         if matches != 1:
             raise ValueError("unexpected managed service layout")
         table[field] = value
+    if worker:
+        # It comes with the service that reads it. Older ones refuse it.
+        cfg["answer_timeout_sec"] = math.ceil(answer_seconds)
+        text = re.sub(r"^answer_timeout_sec = \d+\n", "", text, flags=re.M)
+        text = re.sub(r"^(shim_source = .*\n)", rf"\1answer_timeout_sec = {cfg['answer_timeout_sec']}\n",
+                      text, flags=re.M)
     if tomllib.loads(text) != cfg:
         raise ValueError("refusing unrelated service changes")
     return target, text.encode()

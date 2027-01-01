@@ -306,6 +306,7 @@ shim_source = {literal(source)}
 max_cpus = 2
 max_memory_mib = 1024
 max_queued = 8
+answer_timeout_sec = 20
 [profiles.linux]
 image = {literal(ref)}
 cpus = 1

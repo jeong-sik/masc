@@ -1564,6 +1564,7 @@ class GuestRelayTest(unittest.TestCase):
 
             def __init__(self):
                 self.unheard = set()
+                self.silence_sec = 1
 
             def start_guest(self, name, profile, caller, *, within=None):
                 return {"id": name, "generation": name, "vsock": str(state / f"vm-{len(saves)}")}
@@ -1571,16 +1572,16 @@ class GuestRelayTest(unittest.TestCase):
             def release_guest(self, name, guest, *, save):
                 saves[name] = save
 
-        profiles = {"short": Profile("sample:1", 1, 512, "64m", 1), "long": PROFILE}
-        jobs = Jobs(state, Booted(), profiles, 2, 1024, 16)
+        backend = Booted()
+        jobs = Jobs(state, backend, {"small": PROFILE}, 2, 1024, 16)
         self.addCleanup(jobs.close)
 
-        def submit(profile):
+        def submit():
             listener = self.enterContext(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
             listener.bind(str(state / f"vm-{len(saves)}"))
             listener.listen()
             listener.settimeout(4)
-            request = {"request_id": str(len(saves)), "profile": profile, "argv": ["run"]}
+            request = {"request_id": str(len(saves)), "profile": "small", "argv": ["run"]}
             return listener, jobs.submit("alpha", request)["job_id"]
 
         def finished(job):
@@ -1589,16 +1590,17 @@ class GuestRelayTest(unittest.TestCase):
             self.assertTrue(view["work_retained"])
             return view["outcome"], saves["compute-" + job]
 
-        _, job = submit("short")
+        _, job = submit()
         self.assertEqual(finished(job), ("outcome_unknown", False))
 
-        listener, job = submit("long")
+        backend.silence_sec = 30
+        listener, job = submit()
         silent, _ = listener.accept()
         with silent:
             jobs.cancel("alpha", job)
             self.assertEqual(finished(job), ("cancelled", False))
 
-        listener, job = submit("long")
+        listener, job = submit()
         answering, _ = listener.accept()
         with answering, answering.makefile("rb") as incoming:
             self.receive_request(answering, incoming)
@@ -1606,7 +1608,7 @@ class GuestRelayTest(unittest.TestCase):
 
     def test_a_vm_that_falls_silent_is_asked_for_one_result_file_only(self):
         backend = compute_guest.Firecracker.__new__(compute_guest.Firecracker)
-        vars(backend).update(identity=self.identity, unheard=set())
+        vars(backend).update(identity=self.identity, unheard=set(), silence_sec=30)
         done = compute_guest.Run(b"", b"", {"exit": 0, "timed_out": False}, False, False)
         with mock.patch.object(compute_guest, "run_on_guest",
                                side_effect=[done, GuestHandshakeTimeout("no hello")]) as asked:
@@ -1631,15 +1633,16 @@ class GuestRelayTest(unittest.TestCase):
                     with self.assertRaises(TimeoutError):
                         saving.result(timeout=5)
 
-    def test_a_job_whose_vm_does_not_come_up_fails_at_its_own_limit(self):
+    def test_a_job_whose_vm_does_not_come_up_does_not_wait_for_the_jobs_own_limit(self):
         backend = compute_guest.Firecracker.__new__(compute_guest.Firecracker)
         unused = Path("/unused")
         vars(backend).update(
             workspace="fixture", shim=unused, shim_config=unused, empty_identity=unused, internet=None,
+            silence_sec=1,
             launcher=[sys.executable, "-c", "import time; time.sleep(60)"])
         started = time.monotonic()
         with self.assertRaises(Refusal):
-            backend.boot("job", Profile("sample:1", 1, 512, "64m", 1), Cancellation())
+            backend.boot("job", Profile("sample:1", 1, 512, "64m", 600), Cancellation())
         self.assertLess(time.monotonic() - started, 30)
 
     def test_a_vm_that_ended_while_starting_is_reported_at_once(self):
@@ -1685,7 +1688,7 @@ class GuestRelayTest(unittest.TestCase):
             future = pool.submit(relay)
             with self.assertRaises(GuestTransportError):
                 run_on_guest(address, self.identity, "/masc-work/fixture", ["cat"],
-                             cancellation=Cancellation(), timeout=1, stdin=b"file", within=30)
+                             cancellation=Cancellation(), timeout=1, silence=30, stdin=b"file", within=30)
             future.result(timeout=4)
         self.assertEqual(len(received), 1)
         self.assertEqual(received[0][-4:], b"file")
@@ -1707,7 +1710,7 @@ class GuestRelayTest(unittest.TestCase):
             listener.listen()
             listener.settimeout(4)
             command = pool.submit(run_on_guest, address, self.identity, "/masc-work", ["sync"],
-                                  cancellation=Waited(), timeout=600, within=None)
+                                  cancellation=Waited(), timeout=600, silence=600, within=None)
             connection, _ = listener.accept()
             with connection, connection.makefile("rb") as incoming:
                 self.receive_request(connection, incoming)
@@ -1735,7 +1738,7 @@ class GuestRelayTest(unittest.TestCase):
 
             relay_result = pool.submit(relay)
             command = pool.submit(run_on_guest, address, self.identity, "/masc-work/fixture", ["cat"],
-                                  cancellation=cancellation, timeout=2, within=30)
+                                  cancellation=cancellation, timeout=2, silence=30, within=30)
             self.assertTrue(started.wait(2))
             cancellation.cancel()
             with self.assertRaises(Cancelled):

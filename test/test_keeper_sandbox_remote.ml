@@ -1886,8 +1886,9 @@ esac
   let state = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"second" manual in
   let fleet assigned_keepers = Keeper_sandbox_remote.openssh_probe ~base_path ~assigned_keepers manual in
   (* Shorter than a guest may take to boot. The wait for a slot still ends
-     while a guest that is up could start the command and finish. *)
-  check_endpoint_limit ~clock ~frame_path ~holding ~state ~deadline_sec:10.3;
+     while a guest that is up could finish a command. *)
+  check_endpoint_limit ~clock ~frame_path ~holding ~state
+    ~deadline_sec:(Keeper_sandbox_remote.dispatch_overhead_sec state +. 0.3);
   (match fleet [ "second" ] with
    | Probe_not_asked -> ()
    | _ -> fail "a blocked Keeper borrowed an unrelated probe");

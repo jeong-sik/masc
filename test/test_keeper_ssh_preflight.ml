@@ -746,6 +746,8 @@ let test_a_probe_that_ran_out_of_time_got_no_answer () =
   let ssh_bin, _ = make_stub ~dir:base_path ~mode:"silent" in
   let state = make_state ~base_path ~ssh_bin in
   Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
+  Masc_test_deps.with_saved_value Env_config_sandbox.Runtime.answer_timeout_sec_env "1"
+  @@ fun () ->
   match Keeper_sandbox_remote.check_preflight state with
   | Error (Keeper_sandbox_remote.Preflight_unanswered _) -> ()
   | Error

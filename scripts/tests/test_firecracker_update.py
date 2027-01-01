@@ -310,6 +310,19 @@ idle_sec = 30
         self.assertEqual(package.read_bytes(), b"operator")
         self.probe.assert_not_called()
 
+    def test_a_new_service_learns_how_long_a_guest_may_take_to_answer(self):
+        package = self.root / "worker.pyz"
+        package.write_bytes(b"service 0")
+        self.probe.return_value = b"ready\n" + json.dumps({
+            "source_identity": NEW, "capabilities": ["masc-workspace-ticket-v1"]}).encode()
+        for number, (seconds, whole, previous) in enumerate([(45.5, 46, OLD), (300.0, 300, NEW)], start=1):
+            self.contents.update(previous=previous.encode(), **{
+                "worker.pyz": f"service {number}".encode(),
+                "previous_worker": sha256(package.read_bytes()).hexdigest().encode()})
+            with patch.dict(self.update.__globals__, answer_seconds=seconds):
+                self.update(self.bundle, worker=True)
+            self.assertEqual(tomllib.loads(self.config.read_text())["answer_timeout_sec"], whole)
+
     def image(self):
         return tomllib.loads(self.config.read_text())["profiles"]["offline"]["image"]
 

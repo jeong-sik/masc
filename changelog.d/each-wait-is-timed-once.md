@@ -1,0 +1,18 @@
+### Fixed
+
+- How long a Firecracker VM may take to answer no longer depends on how long a
+  job may run. A job with a limit of 1 second gave its VM 1 second to boot and
+  to answer, and one with 600 seconds kept a hanging VM for 20 minutes.
+- A check that reads one file on an SSH server had its connect timeout and
+  `answer_timeout_sec` as its own limit, and `answer_timeout_sec` again for the
+  answer. It now has `answer_timeout_sec`.
+- A GitHub MCP request over SSH no longer sets aside its connect timeout and
+  5 seconds of its deadline for the login and the start. They take what they
+  take, and the request gets the rest.
+
+### Changed
+
+- The worker's `compute.toml` needs `answer_timeout_sec`, in whole seconds: how
+  long a VM may take to come up or to answer. Setup and **워커 서비스와 게스트
+  업데이트** write it from `[sandbox] answer_timeout_sec`. Add it by hand to a
+  file you keep yourself. A profile's `timeout_sec` only limits a job.

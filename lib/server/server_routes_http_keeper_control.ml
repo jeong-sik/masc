@@ -21,35 +21,24 @@ let handle_keeper_tool_approval ~actor state request reqd =
     let config = Mcp_server.workspace_config state in
     let base_path = config.base_path in
     let parsed =
-      Result.bind (Server_json_object_body.fields body_str) (fun fields ->
-          let json = `Assoc fields in
+      Result.bind (Server_json_object_body.workspace_fields ~config body_str) (fun (fields, workspace) ->
           let open Result.Syntax in
-          let* stripped_json =
-            match Workspace.validate_expected_workspace ~config json with
-            | Ok payload -> Ok payload
-            | Error error -> Error (Workspace.expected_workspace_error_message error)
-          in
-          let fields =
-            match stripped_json with
-            | `Assoc f -> f
-            | _ -> fields
-          in
           let field name =
             match List.assoc_opt name fields with
-            | Some (`String value) -> Ok (String.trim value)
+            | Some (`String value) when String.trim value <> "" -> Ok (String.trim value)
             | Some _ | None ->
               Error (Printf.sprintf "%s (string) is required" name)
           in
           let* keeper_name = field "name" in
           let* tool_call_id = field "tool_call_id" in
           let* approval_id =
-            match List.filter (fun (key, _) -> String.equal key "approval_id") fields with
-            | [ (_, `String value) ] when String.trim value <> "" -> Ok value
-            | _ -> Error "approval_id (nonempty string) is required exactly once"
+            match List.assoc_opt "approval_id" fields with
+            | Some (`String value) when String.trim value <> "" -> Ok value
+            | Some _ | None -> Error "approval_id (nonempty string) is required exactly once"
           in
           let* decision_raw = field "decision" in
           (match Keeper_tool_approval_registry.decision_of_string decision_raw with
-           | Some decision -> Ok (keeper_name, tool_call_id, approval_id, decision)
+           | Some decision -> Ok (keeper_name, tool_call_id, approval_id, decision, workspace)
            | None ->
              Error
                (Printf.sprintf "decision must be approve or deny, got %S"
@@ -59,7 +48,7 @@ let handle_keeper_tool_approval ~actor state request reqd =
     | Error msg ->
       respond_json_value_with_cors ~status:`Bad_request request reqd
         (Server_keeper_chat_request.keeper_chat_stream_error_json msg)
-    | Ok (keeper_name, tool_call_id, approval_id, decision) ->
+    | Ok (keeper_name, tool_call_id, approval_id, decision, workspace) ->
       Server_auth_gate_wrappers.with_keeper_access
         reqd
         ~scope:Server_auth_context.Private_mutate
@@ -117,14 +106,18 @@ let handle_keeper_tool_approval ~actor state request reqd =
           keeper_name tool_call_id approval_id
           (Keeper_tool_approval_registry.decision_to_string decision)
           actor settled remembered;
+        let scope = match workspace with Some value -> ["workspace", value] | None -> [] in
         respond_json_value_with_cors ~status:`OK request reqd
           (`Assoc
-             [ ("settled", `Bool settled)
+             ([ ("keeper", `String keeper_name)
+             ; ("tool_call_id", `String tool_call_id)
+             ; ("approval_id", `String approval_id)
+             ; ("settled", `Bool settled)
              ; ("remembered", `Bool remembered)
              ; ( "decision"
                , `String (Keeper_tool_approval_registry.decision_to_string decision) )
              ; ("actor", `String actor)
-             ]))))
+             ] @ scope)))))
 ;;
 
 (* The per-keeper approval stance. GET lists the overrides — a keeper absent

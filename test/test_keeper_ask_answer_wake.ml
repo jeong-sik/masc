@@ -260,14 +260,21 @@ let test_the_row_is_not_a_board_post () =
    report success when only the first half happened. An operator who reads 200
    stops thinking about it while the Keeper waits forever. *)
 let test_a_recorded_answer_is_a_success () =
+  let ask = ask_with [question ~id:"q1" ~header:"Route"
+    ~choices:[choice ~id:"c1" ~label:"ship"; choice ~id:"c2" ~label:"wait"]] in
+  let answers = answers_for ask ["q1", Keeper_ask.Chose {choice_ids = ["c2"]}] in
   let status, body =
-    Server_routes_http_keeper_asks.ask_answer_response ~ask_id:"ask-1"
-      ~actor:"test-operator" ~answer_count:1 ~open_remaining:0
+    Server_routes_http_keeper_asks.ask_answer_response ~keeper_name:"alpha" ~ask_id:"ask-1"
+      ~actor:"test-operator" ~workspace:None ~answers ~open_remaining:0
   in
   check bool "success" true (status = `OK);
   (match body with
    | `Assoc fields ->
      check bool "recorded" true (List.assoc_opt "recorded" fields = Some (`Bool true));
+     check bool "includes only the question IDs" true
+       (List.assoc_opt "answered_question_ids" fields = Some (`List [`String "q1"]));
+     check bool "no answer content" false (List.mem_assoc "answers" fields);
+     check bool "no workspace disclosure for an unscoped caller" false (List.mem_assoc "workspace" fields);
      check bool "no separate delivery claim" false (List.mem_assoc "delivered" fields);
      check bool "nothing to explain" false (List.mem_assoc "error" fields)
    | _ -> fail "the body is not an object")

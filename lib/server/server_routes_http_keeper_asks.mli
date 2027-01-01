@@ -4,11 +4,11 @@
     exposed so other surfaces and tests build the same bodies. *)
 
 (** The route's answer once an answer is recorded. Its pointer was committed
-    with it, so the Keeper reads it on its next intake. *)
+    with it, so the Keeper reads it on its next intake. Count and question
+    identities are projected from the answers the store accepted. *)
 val ask_answer_response :
-  ask_id:string ->
-  actor:string ->
-  answer_count:int ->
+  keeper_name:string -> ask_id:string -> actor:string ->
+  workspace:Yojson.Safe.t option -> answers:Keeper_ask.answer list ->
   open_remaining:int ->
   Http.Status.t * Yojson.Safe.t
 

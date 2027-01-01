@@ -1382,13 +1382,18 @@ let call_of_the_owner ?(user_id = "UCOLLEAGUE") ?channel_id ?thread_ts ?(mention
 
 let observed base = Keeper_external_attention.load_events ~base_path:base ~keeper_name:"luna"
 
-let owner_call_passages base =
+let owner_call_passages ?revisions base =
   let ({ newest; total = _ } : Patchbay_passage_store.cable_lines) =
     Patchbay_passage_store.cable_lines
       ~masc_root:(Workspace.masc_dir (Workspace.default_config base))
       ~now:(Unix.gettimeofday ()) ~patch_id:"calls" ~cable_id:"owner-called" ~limit:10
     |> expect_value
   in
+  Option.iter (fun expected ->
+    check (list (option string)) "owner mentions retain the selected configuration"
+      (List.map Option.some expected)
+      (List.rev_map (fun (line : Patchbay_passage.t) ->
+         Option.map Agent_core_sha256.to_hex line.patch_revision) newest)) revisions;
   List.rev_map
     (fun (line : Patchbay_passage.t) ->
        Patchbay_signal.trigger_fact_to_string line.envelope.fact ^ " "
@@ -1417,10 +1422,17 @@ let test_a_call_of_the_owner_follows_its_cable () =
   wire_owner_calls base "C999";
   ignored "another channel's cable" (ambient (call_of_the_owner root));
   wire_owner_calls base ~gate:{|gate = "false"|} "C123";
+  let saved () =
+    match Patchbay_toml.parse_stored ~id:"calls" (Fs_compat.load_file (calls_patch base)) with
+    | Ok doc -> Patchbay_toml.revision doc |> Agent_core_sha256.to_hex
+    | Error why -> fail (Patchbay_toml.parse_error_to_string why)
+  in
+  let closed = saved () in
   ignored "a cable whose gate is shut" (ambient (call_of_the_owner root));
   check (list string) "the record says why" [ "owner_mentioned gate_shut" ]
     (owner_call_passages base);
   wire_owner_calls base "C123";
+  let opened = saved () in
   (* An open cable is not sufficient. A post on a displaced socket must
      leave the wake available to the current socket for the same event. *)
   let displaced (app : Server_slack_gateway_app.gateway_app) =
@@ -1478,7 +1490,7 @@ let test_a_call_of_the_owner_follows_its_cable () =
     [ "owner_mentioned gate_shut"; "owner_mentioned delivered"; "owner_mentioned already held"
     ; "owner_mentioned delivered"
     ]
-    (owner_call_passages base);
+    (owner_call_passages ~revisions:[closed; opened; opened; opened] base);
   (* The owner's own post keeps its own road, whatever the cable says. *)
   expect_ingress (ambient (call_of_the_owner ~user_id:"U0OPERATOR" "1710000502.000001"));
   check int "the owner's post leaves no line on the cable" 4

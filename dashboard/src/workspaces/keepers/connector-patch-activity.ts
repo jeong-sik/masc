@@ -18,6 +18,7 @@ const query = graphql`
       patches {
         id
         name
+        revision
         cables {
           id
           fromJack
@@ -46,7 +47,7 @@ type PatchRead =
 
 const connection = { providerId: 'patchbay', providerLabel: 'Patchbay' } as const
 
-function observation(input: Pick<TimelinePatch, 'id' | 'patchId' | 'patchName' | 'cableId' | 'ts' | 'from' | 'to' | 'status' | 'outcome' | 'retainedFrom' | 'unreadableLines'>): TimelinePatch {
+function observation(input: Pick<TimelinePatch, 'id' | 'patchId' | 'patchName' | 'savedRevision' | 'cableId' | 'ts' | 'from' | 'to' | 'status' | 'outcome' | 'retainedFrom' | 'unreadableLines'>): TimelinePatch {
   const { ts, patchId, patchName, cableId, status, from, to } = input
   const operation = PATCH_ACTIVITY[input.outcome]
   // A time the record holds can be zero or beyond the JS Date range. Keep
@@ -76,6 +77,7 @@ function patchActivity(data: Snapshot): Observation {
       // can be reused in a second patch or with different endpoints.
       const route = [patch.id, cable.id, cable.fromJack, cable.toJack]
       const base = { patchId: patch.id, patchName: patch.name, cableId: cable.id, from: cable.fromJack, to: cable.toJack,
+        savedRevision: patch.revision ?? null,
         retainedFrom: data.passageRecord.oldestAt ?? null, unreadableLines: data.passageRecord.unreadableLineCount ?? null }
       if (cable.lastFiredAt != null) {
         rows.push(observation({

@@ -41,6 +41,15 @@
 .ps-history ol { padding-inline-start: var(--sp-5); }
 .ps-history li { margin-block-start: var(--sp-3); }
 .ps-history time { color: var(--pb-ink-soft); font-size: var(--fs-13); }
+.ps-passage {
+  padding: var(--sp-2);
+  border-inline-start: 3px solid var(--pb-blue);
+  background: var(--pb-surface-subtle);
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
+.ps-passage code { white-space: normal; user-select: all; }
+.ps-passage summary { cursor: pointer; }
 @container (min-width: 35rem) {
   .ps-arms { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

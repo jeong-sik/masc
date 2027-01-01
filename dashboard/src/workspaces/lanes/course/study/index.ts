@@ -7,6 +7,7 @@ import { recipes, type Recipe } from '../../recipes/catalog'
 import { Evidence, PlanForm, Register } from './forms'
 import { origins, stages, qualities, type Entry, type Origin, type Study } from './ledger'
 import { number, Report } from './report'
+import { PassageLinks, PendingPassage } from './passages'
 import { current, downloadStudy, keep, readFile } from './workspace'
 import './study.css'
 
@@ -110,6 +111,7 @@ function Records({ study, write, close }: {
                 return html`<option key=${item.id} value=${item.id}>${item.id} · ${plan[item.arm]} · ${last ? stages[last.state] : '등록됨'}</option>`
               })}
             </select></label>
+            <${PassageLinks} key=${JSON.stringify([origin, row.id])} study=${study} row=${row} write=${write} />
             <${Evidence} key=${JSON.stringify([origin, row.id, row.history.length])} study=${study} row=${row} write=${record} />
             <${History} study=${study} row=${row} />
           ` : html`<p className="pc-box">${origins[origin]} 업무가 없습니다. 입력 구분별로 따로 집계합니다.</p>`}
@@ -185,6 +187,7 @@ export function StudyPage({ id }: { id?: string }) {
           <h1 ref=${heading} tabIndex=${-1}>업무 성과 비교</h1>
           <a className="pb-btn" href=${'#' + patchbayCoursePath()}>‹ 강좌 목록</a>
         </header>
+        <${PendingPassage} />
         <label>비교할 업무 조합
           <select value=${chosen?.id ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
             navigate(patchbayStudyPath(e.currentTarget.value))}>

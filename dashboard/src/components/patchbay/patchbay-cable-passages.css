@@ -102,6 +102,17 @@ button.pb-cable-passage-subject {
   max-width: 100%;
 }
 
+.pb-study-reference {
+  display: flex;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.pb-study-reference a {
+  display: inline-flex;
+  align-items: center;
+}
 .pb-passage-revision {
   min-width: 0;
   max-width: 100%;

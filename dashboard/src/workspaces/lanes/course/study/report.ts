@@ -5,8 +5,9 @@ const display = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 10 })
 const small = new Intl.NumberFormat('ko-KR', { maximumSignificantDigits: 8, notation: 'scientific' })
 export const number = (value: number) => (value !== 0 && Math.abs(value) < 1e-6 ? small : display).format(value)
 const decimal = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 4 })
+const fraction = new Intl.NumberFormat('ko-KR', { maximumSignificantDigits: 5 })
 const comparison = (value: number) =>
-  (value !== 0 && Math.abs(value) < 1e-4 ? small : decimal).format(value)
+  (value !== 0 && Math.abs(value) < 1e-6 ? small : Math.abs(value) < 1 ? fraction : decimal).format(value)
 
 type Summary = ReturnType<typeof results>
 

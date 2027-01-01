@@ -13,6 +13,7 @@ export function ConnectorCableHistory({ row }: { readonly row: TimelinePatch }) 
   return html`<div className="ct-content ct-cable-history">
     ${cablePassages ? html`
       <${CablePassageLog} embedded patchId=${row.patchId} cableId=${row.cableId}
+        savedRevision=${row.savedRevision}
         fromJack=${row.from} toJack=${row.to} read=${cablePassages} evidence=${passageEvidence}
         recordOldestAt=${row.retainedFrom} unreadableLines=${row.unreadableLines}
         nowSec=${nowSecondsSignal.value} />

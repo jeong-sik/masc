@@ -472,7 +472,7 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
     const data = value => route.fulfill({ json: { data: value } })
     if (query?.op === 'ConnectorPatchActivityQuery') return data({ patchbay: {
       refusedPatches: [], passageRecord: { readError: null, unreadQueues: [], oldestAt: at - 86400, unreadableLineCount: 2 },
-      patches: [{ id: 'site', name: '전시 안내',
+      patches: [{ id: 'site', name: '전시 안내', revision: 'e'.repeat(64),
         cables: [{ id: 'send', fromJack, toJack, lastFiredAt: at, passage: null }] }],
     } })
     if (query?.op !== 'PatchbayCablePassagesQuery') return route.fallback()
@@ -482,8 +482,8 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
       waiting: null, unreadQueues: [], pinnedKeeperReadable: false,
       newest: ['완료 알림', '신청 확인'].map((subjectKey, i) => ({
         at: at - i * 60, subjectKey, channelId: null, keeperName: 'dawn', outcome: 'DELIVERED',
-        eventRef: 'event-' + i, undelivered: null, refusalDetail: null, inQueue: false,
-        verificationId: null, turnHistory: null,
+        eventRef: (i ? 'f' : 'd').repeat(64), undelivered: null, refusalDetail: null, inQueue: false,
+        patchRevision: i === 0 ? 'e'.repeat(64) : null, verificationId: null, turnHistory: null,
       })),
     } })
   })
@@ -510,6 +510,37 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await capture(page, size + '-connector-cable-history')
   await press(open)
   await log.waitFor({ state: 'detached' })
+  await press(open)
+  await press(log.getByRole('button', { name: '완료 알림' }))
+  await log.getByText('배선 판본 · 최근 읽은 저장본과 같음').waitFor()
+  await press(log.getByRole('button', { name: '성과 비교 근거로 선택' }))
+  await press(log.getByRole('link', { name: '업무 성과 비교에서 연결하기' }))
+  const study = page.getByTestId('patchbay-course')
+  await study.getByRole('region', { name: '연결할 신호' }).waitFor()
+  assert(!page.url().includes('d'.repeat(64)))
+  await study.getByLabel('비교할 업무 조합').selectOption('55')
+  const button = name => study.getByRole('button', { name, exact: true })
+  await press(button('과거 기록 비교'))
+  await press(button('비교 시작'))
+  await study.getByLabel('업무 ID').fill('example-review')
+  await study.getByLabel('입력 구분').selectOption('practice')
+  await study.getByLabel('관찰한 집단').selectOption('candidate')
+  await press(button('업무 등록'))
+  await press(button('이 업무에 신호 연결'))
+  const linked = study.getByRole('region', { name: '업무의 신호 근거' })
+  await linked.getByText(/집계와 업무 상태는 그대로/).waitFor()
+  await press(linked.locator('summary').first())
+  await press(linked.getByText('경로와 식별값'))
+  await linked.getByText('d'.repeat(64)).waitFor()
+  await linked.getByText('e'.repeat(64)).waitFor()
+  assert.equal(await linked.getByText('완료 알림').count(), 0)
+  await study.getByText('측정 0 / 등록 1건').waitFor()
+  await linked.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  assert(await linked.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  await capture(page, size + '-connector-study-evidence')
+  await press(button('비교 닫기'))
+  await press(button('이 탭의 비교 기록 지우기'))
+  await button('비교 시작').waitFor()
 
   // A failed read must preserve the saved service. A deep link would keep
   // its own choice even after a confirmed detach and mask this regression.

@@ -1,5 +1,6 @@
 import { err, ok, type Result } from '../../../../lib/result'
 import { Schema as S } from '../../../../lib/wire-schema'
+import { passageRef, referenceKey, type PassageRef } from '../../../../patchbay/study-reference'
 
 // One row is the unit chosen before looking at outcomes. New evidence (including
 // a retraction or a different head) belongs to that row, never to another arm.
@@ -43,9 +44,12 @@ const entry = S.Struct({
   arm: S.Literal('baseline', 'candidate'),
   registeredAt: timestamp,
   history: S.Array(record),
+  passages: S.optional(S.Array(passageRef)),
 })
+const original = 'masc.patchbay.study.v1'
+const withPassages = 'masc.patchbay.study.v2'
 const ledger = S.Struct({
-  format: S.Literal('masc.patchbay.study.v1'),
+  format: S.Literal(original, withPassages),
   recipe: text,
   plan,
   entries: S.Array(entry),
@@ -79,10 +83,17 @@ export function readStudy(raw: unknown, recipe: string): Result<Study, string> {
   if (study.recipe !== recipe) return err('선택한 업무 조합과 파일의 조합이 다릅니다.')
   if (study.plan.baseline === study.plan.candidate) return err('비교할 두 집단에 서로 다른 이름을 붙이세요.')
   const ids = new Set<string>()
+  const passages = new Set<string>()
   for (const row of study.entries) {
     const key = JSON.stringify([row.origin, row.id])
     if (ids.has(key)) return duplicate(row.origin)
     ids.add(key)
+    if (row.passages !== undefined && study.format === original) return err('신호 근거가 있는 파일은 v2 형식으로 열어 주세요.')
+    for (const line of row.passages ?? []) {
+      const ref = referenceKey(line)
+      if (passages.has(ref)) return err('이 신호는 같은 비교의 업무에 이미 연결됐습니다. 기존 연결을 먼저 확인하세요.')
+      passages.add(ref)
+    }
     let lastAt = row.registeredAt
     for (const fact of row.history) {
       if (Date.parse(fact.at) < Date.parse(lastAt)) return err(`${row.id}의 근거가 이전 기록(${lastAt})보다 이릅니다. 기기 시계와 파일의 기록 순서를 확인하세요.`)
@@ -93,7 +104,7 @@ export function readStudy(raw: unknown, recipe: string): Result<Study, string> {
 }
 
 export function startStudy(recipe: string, settings: Plan) {
-  return readStudy({ format: 'masc.patchbay.study.v1', recipe, plan: settings, entries: [] }, recipe)
+  return readStudy({ format: original, recipe, plan: settings, entries: [] }, recipe)
 }
 
 export function enroll(study: Study, id: string, origin: Origin, observed: Arm | null): Result<Study, string> {
@@ -120,19 +131,37 @@ export function appendFact(study: Study, row: Entry, next: Fact): Result<Study, 
   }, study.recipe)
 }
 
+// A link can explain a case. It must not become the latest disposition,
+// invalidate an existing result, enrol a second case or change assignment.
+export function linkPassage(study: Study, row: Entry, line: PassageRef, action: 'add' | 'remove'): Result<Study, string> {
+  if (!study.entries.includes(row)) return err('업무가 바뀌었습니다. 최신 기록을 다시 열어 주세요.')
+  const current = row.passages ?? []
+  if (action === 'remove' && !current.includes(line)) return err('다시 열어 연결된 신호를 확인하세요.')
+  const passages = action === 'add' ? [...current, line] : current.filter(item => item !== line)
+  return readStudy({
+    ...study, format: withPassages,
+    entries: study.entries.map(item => item === row ? { ...item, passages } : item),
+  }, study.recipe)
+}
+
 // A problem belongs to the whole case until explicitly reassessed. A clean
 // assessment covers only that revision, and a withdrawal ends its validity
 // even if a later action refers to the very same revision again.
 export function assessedQuality(row: Entry) {
   const latest = row.history.at(-1)
   let needsReview = false
+  let clearedElsewhere = false
   for (let i = row.history.length - 1; i >= 0; i--) {
     const fact = row.history[i]!
     if (fact.revision !== latest?.revision || fact.state === 'revoked' || fact.state === 'rework'
       || fact.state === 'unknown') needsReview = true
     if (!('quality' in fact)) continue
-    if (fact.quality === 'harm') return 'harm'
-    if (fact.quality === 'clear') return needsReview ? 'unknown' : 'clear'
+    if (fact.quality === 'harm' && (!clearedElsewhere || fact.revision === latest?.revision)) return 'harm'
+    if (fact.quality === 'clear') {
+      if (fact.revision === latest?.revision) return needsReview ? 'unknown' : 'clear'
+      // A fix in B can settle the case, but it cannot repair A if A is restored.
+      clearedElsewhere = true
+    }
     needsReview = true
   }
   return 'unknown'

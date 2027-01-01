@@ -13,6 +13,9 @@ let assoc_upsert key value = function
   | other -> other
 ;;
 
+let git_grep_process query = [ "python3"; "-I"; "-c"; Keeper_git_grep_source.program; query ]
+let git_grep_argv query = git_grep_process (Yojson.Safe.to_string query)
+
 let shell_quote_for_policy token =
   let safe_char = function
     | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' | '-' | '.' | '/' | ':' | '=' | ',' ->
@@ -41,12 +44,23 @@ let typed_input_command_text
     typed_stage_command_text (Keeper_tool_execute_typed_input.argv_of_process process)
 ;;
 
-(* What an Execute approval is about, in one line: the first line of the
-   command the caller wrote, whole, and the stored result it reads, if any. A
-   multi-line command is named by its first line; fitting the line into a pane
-   is the renderer's decision. *)
-let typed_input_call_summary input =
-  let line = String_util.first_nonblank_line (typed_input_command_text input) in
+(* The first line of the embedded program is identical for all searches.
+   Show its query only for the exact executable, flags and program approved.
+   Policy, audit and execution continue to use the entire command. *)
+let typed_input_call_summary (input : Keeper_tool_execute_typed_input.execute_input) =
+  let first_line () = String_util.first_nonblank_line (typed_input_command_text input) in
+  let line =
+    match input.source with
+    | Command _ -> first_line ()
+    | Argv process ->
+      let argv = Keeper_tool_execute_typed_input.argv_of_process process in
+      (match List.rev argv with
+       | query :: _
+         when List.equal String.equal argv (git_grep_process query)
+              && not (String.contains query '\n' || String.contains query '\r') ->
+         Some ("git_grep (누락된 파일은 origin에서 받음) " ^ query)
+       | _ -> first_line ())
+  in
   match input.stdin_result with
   | None -> line
   | Some sha256 ->

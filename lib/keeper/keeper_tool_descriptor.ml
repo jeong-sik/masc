@@ -434,10 +434,9 @@ let translate_execute = function
   | `Assoc fields as input ->
     (match List.assoc_opt "git_grep" fields with
      | Some query ->
-       let argv =
-         [ "python3"; "-I"; "-c"; Keeper_git_grep_source.program; Yojson.Safe.to_string query ]
-       in
-       `Assoc (("argv", `List (List.map (fun arg -> `String arg) argv)) :: List.remove_assoc "git_grep" fields)
+       let argv = Keeper_tool_execute_input.git_grep_argv query in
+       let args = `List (List.map (fun arg -> `String arg) argv) in
+       `Assoc (("argv", args) :: List.remove_assoc "git_grep" fields)
      | None -> input)
   | input -> input
 ;;

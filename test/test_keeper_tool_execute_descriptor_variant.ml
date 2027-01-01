@@ -138,8 +138,13 @@ let test_commit_search () =
   in
   let args = match Input.of_json prepared with
     | Error error -> Alcotest.fail error
-    | Ok { source = Argv process; intent = Request_effect; background = true;
-           endpoint = Some "builder"; stdin_result = None; _ } ->
+    | Ok ({ source = Argv process; intent = Request_effect; background = true;
+            endpoint = Some "builder"; stdin_result = None; _ } as typed) ->
+      let summary = Masc.Keeper_tool_execute_input.typed_input_call_summary typed in
+      (match summary with
+       | Some line when String.ends_with ~suffix:(pp_json (snd query)) line
+                        && String_util.contains_substring line "origin" -> ()
+       | _ -> Alcotest.fail "approval omitted the query or the fetch source");
       Input.argv_of_process process
     | Ok _ -> Alcotest.fail "the search changed its execution settings"
   in
@@ -172,9 +177,12 @@ with tempfile.TemporaryDirectory() as tmp:
     fetch_head = clone / ".git/FETCH_HEAD"
     fetch_head.write_text("unchanged")
     trace = root / "trace.jsonl"
-    def run():
+    def run(**changes):
         trace.write_text("")
-        result = subprocess.run(sys.argv[1:], cwd=clone, env=dict(env, GIT_TRACE2_EVENT=str(trace)),
+        args = sys.argv[1:]
+        if changes:
+            args[-1] = json.dumps(dict(json.loads(args[-1]), **changes))
+        result = subprocess.run(args, cwd=clone, env=dict(env, GIT_TRACE2_EVENT=str(trace)),
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         calls = [json.loads(line) for line in trace.read_text().splitlines()]
         fetches = [e for e in calls if e["event"] == "cmd_name" and e["name"] == "fetch"]
@@ -199,6 +207,15 @@ with tempfile.TemporaryDirectory() as tmp:
     source.rename(root / "offline")
     warm, fetches = run()
     assert warm.returncode == 0 and warm.stdout == cold.stdout and fetches == 0
+    none, fetches = run(pattern="no such line")
+    assert none.returncode == 1 and not none.stdout and fetches == 0
+    bad, fetches = run(commit="--all")
+    assert bad.returncode > 1 and not bad.stdout and fetches == 0
+    (root / "offline").rename(source)
+    more, fetches = run(paths=["*.css"])
+    assert more.returncode == 0 and fetches == 1, more.stderr
+    assert more.stdout == cold.stdout + head + b":outside.css:1:corridor outside\n"
+    assert absent() == {git(source, "rev-parse", "HEAD:dashboard/other.ts")}
     assert git(clone, "show-ref") == refs and fetch_head.read_text() == "unchanged"
     assert not (clone / "dashboard").exists()
 |python} in

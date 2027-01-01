@@ -2,7 +2,7 @@ include Workspace_memory_inventory
 
 type ordinary_basis =
   { image : Keeper_memory_commit_notifications.snapshot
-  ; successors : string Set_util.StringMap.t
+  ; successors : string Set_util.StringMap.t option
   }
 
 type t =
@@ -262,7 +262,8 @@ let writer_gap ~mismatch ~detail (verdict : Keeper_memory_observation.assessment
     Some (gap reason detail)
 ;;
 
-let inventory_of_files ~had_journal ({ ordinary; file; departures; unreadable; journal; _ } : files) =
+let inventory_of_files ~had_journal ~verified
+    ({ ordinary; file; departures; unreadable; journal; successors } : files) =
   let named =
     Option.map (fun (_, (line : Librarian_log.line)) ->
       let revision =
@@ -280,12 +281,15 @@ let inventory_of_files ~had_journal ({ ordinary; file; departures; unreadable; j
   let same (a : Agent_core.Checkpoint_objects.digest) (b : Agent_core.Checkpoint_objects.digest) =
     String.equal (a :> string) (b :> string)
   in
+  let basis successors =
+    if verified then Option.map (fun image -> { image; successors }) file else None
+  in
   match Laws.inventory_read same file named (interruptions = []) unreadable with
-  | Joined -> ordinary, departures
+  | Joined -> (ordinary, departures), basis (Some successors)
   | Current_only when not had_journal && Option.is_none named && unreadable = 0 ->
     (* A standalone snapshot is a valid source for current facts.
        It cannot authorize retirement of absent claims. *)
-    ordinary, Available { molted = []; absorbed = []; extent = Since_start [] }
+    (ordinary, Available { molted = []; absorbed = []; extent = Since_start [] }), None
   | Current_only ->
     let detail = "Memory history is incomplete. Earlier support remains unresolved." in
     let observed =
@@ -295,11 +299,15 @@ let inventory_of_files ~had_journal ({ ordinary; file; departures; unreadable; j
       | reason :: also -> gap ~also reason detail
       | [] -> gap Unconfirmed detail
     in
-    ordinary, Unavailable missing
+    (* Current_only with a named tail already matched the file's revision
+       and digest. Retain that starting point across unrelated rewrites
+       only when the suffix is covered. Never infer an earlier exit. *)
+    let current = if Option.is_some named && journal.suffix_covered then basis None else None in
+    (ordinary, Unavailable missing), current
   | Split_store ->
     let detail = "Memory and its journal disagree. Recheck after recovery." in
     let mismatch = gap Store_mismatch detail in
-    Unavailable mismatch, Unavailable mismatch
+    (Unavailable mismatch, Unavailable mismatch), None
 ;;
 
 (* The writer is asked on every read: it can stop vouching for files that did
@@ -322,15 +330,7 @@ let read_ordinary ~base_path ~keepers_dir ~keeper_id ~had_journal =
     match writer_gap ~mismatch:Writer_history_mismatch
             ~detail:"The Memory writer could not confirm the scanned journal." verdict with
     | Some gap -> (Unavailable gap, Unavailable gap), None
-    | None ->
-      let ((current, history) as observed) = inventory_of_files ~had_journal row in
-      let known = function Available _ -> true | Unavailable _ | Missing -> false in
-      let basis =
-        if Option.is_none verdict.warning && known current && known history
-        then Option.map (fun image -> { image; successors = row.successors }) row.file
-        else None
-      in
-      observed, basis
+    | None -> inventory_of_files ~had_journal ~verified:(Option.is_none verdict.warning) row
 ;;
 
 type original_state =

@@ -45,14 +45,16 @@ val keepers : t -> keeper list
 
 type ordinary_basis = private
   { image : Keeper_memory_commit_notifications.snapshot
-  ; successors : string Set_util.StringMap.t
+  ; successors : string Set_util.StringMap.t option
   }
-(** One immediate successor per departed id on a chain reaching a current
-    fact. Only the ledger knows which origins supplied a previous claim. *)
+(** [Some] gives the immediate successors on chains reaching current facts.
+    [None] attests only to the current snapshot. A covered journal suffix can
+    coexist with unreadable entries. Its departures remain unavailable. *)
 
 val ordinary_bases : t -> ordinary_basis Set_util.StringMap.t
-(** Snapshot identities vouched for by an open writer, with matching
-    current and history reads. An offline or incomplete read supplies none. *)
+(** Snapshot identities vouched for by an open writer with a matching
+    journal tail and covered suffix. An unchecked writer or a gap in that
+    suffix supplies no identity. *)
 
 val fingerprint : t -> string
 (** Compute the stable identity from the captured inventory, excluding

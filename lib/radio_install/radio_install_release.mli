@@ -13,5 +13,11 @@ val run :
 val summary : t -> string
 val changed : t -> bool
 val publish_id : t -> string
-val unchanged_message : t -> string
+val finish_unchanged :
+  location:Radio_install_options.location -> previous:Radio_install_plan.previous ->
+  t -> (string, string) result
+(** After an unchanged upgrade preview, recheck the declaration under
+    its lock and finish any interrupted public directory exchange.
+    Do not rewrite the pair, provision keys or run retention. *)
+
 val published_message : t -> (string, string) result

@@ -25,7 +25,7 @@ let upgrade ~root ~random (request : Options.upgrade) =
       let run options = Release.run ~root ~random ~options ~previous:(Some previous) in
       let* plan = run options in
       if request.dry_run then Ok (Release.summary plan)
-      else if not (Release.changed plan) then Ok (Release.unchanged_message plan)
+      else if not (Release.changed plan) then Release.finish_unchanged ~location:home ~previous plan
       else
         let* result = run { options with mode = Publish (Release.publish_id plan) } in
         Release.published_message result

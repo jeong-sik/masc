@@ -136,17 +136,39 @@ let prepare ~random ~scratch ~staging ~(options : Options.t) ~digest ~routes ~re
   if Yojson.Safe.equal routes current then Ok ()
   else Error "The presenter review patch changed during preparation. Preview again."
 
+let retire_public home =
+  match (layout home).public with
+  | None -> Ok ()
+  | Some public ->
+    Result.map_error (fun reason ->
+      "Radio published, but branch staging could not be retired. Keep other installers stopped and rerun this publisher. " ^ reason)
+      (Publish.retire_branch_staging ~public)
+
+(* The declaration may already be live when the process stops before
+   exchanging the public directory. Complete only that final operation,
+   while this declaration still names the package the preview checked. *)
+let finish_unchanged ~(location : Options.location) ~(previous : Plan.previous) result =
+  let declaration = declaration location and releases = releases location in
+  Publish.with_publication_lock ~config_dir:location.config_dir ~dry_run:false (fun () ->
+    let* installed = Publish.installed_text declaration in
+    if result.receipt.changed || installed <> Some previous.declaration
+    then Error "The radio installation changed while preparing the upgrade."
+    else
+      let* manifest = Publish.declared_manifest ~declaration ~installed:previous.declaration in
+      if not (String.equal manifest (releases / result.digest / "lane.toml"))
+      then Error "The installed radio no longer names the previewed package."
+      else
+        let* () = Publish.stage_publication ~workspace:location.workspace
+            ~installation:location.installation ~releases ~declaration in
+        let+ () = retire_public location in
+        unchanged_message result)
+
 let retire ~(options : Options.t) ~digest ~upgrade ~dry_run =
   if dry_run then Ok None
   else
     let home = options.location in
     let workspace = home.workspace and installation = home.installation in
-    let* () = match (layout home).public with
-      | None -> Ok ()
-      | Some public ->
-        Result.map_error (fun reason ->
-          "Radio published, but branch staging could not be retired. Keep other installers stopped and rerun this publisher. " ^ reason)
-          (Publish.retire_branch_staging ~public) in
+    let* () = retire_public home in
     (* Only a manual install specifies how many releases to keep. *)
     if upgrade then Ok None
     else Ok (Some (Retention.prune_after_promotion ~workspace ~installation ~releases:(releases home)

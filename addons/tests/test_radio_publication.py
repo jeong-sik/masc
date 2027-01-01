@@ -947,6 +947,40 @@ exec {real} "$@"
         self.assertEqual(prior.read_text(), 'id = "radio"\n')
         self.assertFalse(self.install()["changed"])
 
+    def test_unchanged_upgrade_finishes_only_the_pending_directory_exchange(self):
+        public = self.workspace / "packages/radio"
+        prior = public / "prior/lane.toml"
+        prior.parent.mkdir(parents=True, mode=0o700)
+        prior.write_text('id = "radio"\n')
+        result = self.install()
+        manifest = Path(result["manifest_path"])
+        archive = public.with_name(".radio.previous")
+        key = self.workspace / "secrets/lane-webhooks/radio/cue/signing"
+
+        def snapshot():
+            return [(p.stat().st_ino, p.read_bytes()) for p in
+                    (self.declaration, self.patch, manifest, prior, key)]
+
+        live = snapshot()
+        for marker in (False, True):
+            with self.subTest(marker=marker):
+                # Stop just after activating the declaration or just before
+                # the exchange with the archive's self-link.
+                public.unlink()
+                archive.rename(public)
+                if marker:
+                    archive.symlink_to(archive.name)
+                self.assertFalse(json.loads(self.upgrade("--dry-run"))["changed"])
+                self.assertFalse(public.is_symlink())
+                self.assertEqual(archive.is_symlink(), marker)
+                self.assertIn("already", self.upgrade())
+                self.assertEqual(os.readlink(public), archive.name)
+                self.assertEqual(snapshot(), live)
+                link = public.lstat().st_ino
+                self.assertIn("already", self.upgrade())
+                self.assertEqual(public.lstat().st_ino, link)
+                self.assertEqual(snapshot(), live)
+
     def test_operator_disable_wins_even_with_fresh_preview(self):
         self.install()
         edit = "enabled = false\n" + self.declaration.read_text()

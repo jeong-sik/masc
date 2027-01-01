@@ -42,6 +42,21 @@ val query_term_frequency_ci : term:string -> string -> int
     It counts matching starts including overlaps, using the boundaries
     of {!find_query_term_ci}, without copying each text. *)
 
+module Memory_term : sig
+  (** For memory lookup, an ASCII letter or digit at either end of the
+      query must coincide with the edge of an ASCII alphanumeric run.
+      This rule is independent of the minimum size of an index token. *)
+  val contains_ci : string -> string -> bool
+  val frequency_ci : term:string -> string -> int
+  val aligned_at : string -> token:string -> at:int -> bool
+  (** The spelling already matches. Check just the endpoints. *)
+
+  val needs_boundaries : string -> bool
+  val has_interior_ci : term:string -> string -> bool
+  (** Whether a literal occurrence would count in a trigram index but
+      fail the endpoint rule, even when another occurrence is valid. *)
+end
+
 val contains_all_query_terms_ci : string -> string -> bool
 (** Like [contains_all_tokens_ci], using [contains_query_term_ci] for each
     whitespace-separated term. *)

@@ -157,7 +157,7 @@ let test_index_failure_preserves_matching_without_filler () = with_base (fun bas
   let literal = ["CI deploy requires approval."; "CI deploy happened yesterday."] in
   let all_terms = ["deploy waits for CI approval."; "CI checks gate the deploy."] in
   let database = ledger (literal @ all_terms @
-    ["CI unrelated checks."; "Unrelated orchard observations."]) in
+    ["CI unrelated checks."; "Unrelated orchard observations."; "CI deployment ledger."]) in
   Ledger.save ~base_path database |> require;
   let stored = List.map snd (Ledger.claims database) in
   let expected = List.filter (fun text -> List.mem text (literal @ all_terms)) stored in
@@ -185,11 +185,16 @@ let test_index_failure_preserves_matching_without_filler () = with_base (fun bas
   Alcotest.(check int) "term coverage follows the read scope" (List.length expected)
     (indexed |> member "all_terms_count" |> to_int);
   let longer = View.search ~reads_keeper:reads_all ~base_path ~query:"ci\u{00a0}CI\u{202f}deploy"
-      ~limit:5 |> require in
+      ~limit:10 |> require in
   let partial = longer |> member "matches" |> to_list
       |> List.find (fun row -> row |> member "text" |> to_string = "CI unrelated checks.") in
   Alcotest.(check (list string)) "the Curator reports only the literal term in its claim"
     [ "ci" ] (partial |> member "matched_terms" |> to_list |> List.map to_string);
+  let collision = View.search ~reads_keeper:reads_all ~base_path ~query:"CI deploy" ~limit:10
+    |> require |> member "matches" |> to_list
+    |> List.find (fun hit -> member "text" hit = `String "CI deployment ledger.") in
+  Alcotest.(check (list string)) "the longer word cannot turn a partial hit into a complete one"
+    ["CI"] (collision |> member "matched_terms" |> to_list |> List.map to_string);
   Alcotest.(check (list string)) "the incomplete scan preserves store order without reranking"
     expected (texts result);
   Alcotest.(check int) "partial and unrelated matches do not fill the result" 4

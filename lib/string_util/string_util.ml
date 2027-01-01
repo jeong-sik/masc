@@ -205,8 +205,8 @@ let find_query_term_ci haystack term =
   | None -> None
   | Some bounds -> query_term_from term bounds haystack 0
 
-let query_term_frequency_ci ~term =
-  match query_term_boundaries term with
+let frequency_with boundaries ~term =
+  match boundaries term with
   | None -> Fun.const 0
   | Some bounds ->
     let find = query_term_from term bounds in
@@ -216,6 +216,42 @@ let query_term_frequency_ci ~term =
       | Some at -> count text (hits + 1) (at + 1)
     in
     fun text -> count text 0 0
+
+let query_term_frequency_ci = frequency_with query_term_boundaries
+
+module Memory_term = struct
+  let ends token =
+    let length = String.length token in
+    length > 0 && is_ascii_word token.[0], length > 0 && is_ascii_word token.[length - 1]
+
+  let needs_boundaries token =
+    let left, right = ends token in
+    left || right
+
+  let aligned_at text ~token ~at =
+    let left, right = ends token in
+    boundaries_at text ~at ~after:(at + String.length token) ~left ~right
+
+  let bounds term =
+    if String.for_all is_ascii_space term then None else Some (ends term)
+
+  let frequency_ci = frequency_with bounds
+
+  let contains_ci text term =
+    match bounds term with
+    | None -> false
+    | Some (false, false) -> contains_substring_ci text term
+    | Some edges -> Option.is_some (query_term_from term edges text 0)
+
+  let has_interior_ci ~term =
+    let find = query_term_from term (false, false) in
+    let rec check text pos =
+      match find text pos with
+      | None -> false
+      | Some at -> not (aligned_at text ~token:term ~at) || check text (at + 1)
+    in
+    if needs_boundaries term then fun text -> check text 0 else Fun.const false
+end
 
 let contains_query_term_ci haystack term =
   match query_term_boundaries term with

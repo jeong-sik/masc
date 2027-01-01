@@ -2,7 +2,7 @@ name = "keeper_memory_search"
 domain = "memory"
 description = """
 Search Keeper memory. Nothing is restored. Check dates, scope, basis and original evidence before use.
-BM25 ranks claims together before the limit. An exact case-sensitive file path or basename addresses a file directly. On current pages, selection_evidence.match_reasons describes lexical coverage in result order. query_terms is partial. Short ASCII names require word boundaries.
+BM25 ranks claims together before the limit. An exact case-sensitive file path or basename addresses a file directly. On current pages, selection_evidence.match_reasons describes lexical coverage in result order. query_terms is partial. Adjacent ASCII letters or digits cannot extend a term at its alphanumeric ends. Korean suffixes still match.
 Ordinary current facts have memory_id for supersession. Use only current_memory_snapshot IDs as derivation premises. first_seen and last_seen date memory records and can be inherited. Check the source for event time. Matching file claims are rechecked. source_verification.invalidated_sources reports removals. Page invalidated_sources_artifact with keeper_artifact_read if needed.
 Check ranking_unavailable, incomplete source_verification and memory_log_unreadable_lines before inferring absence. total_candidates counts durable rows submitted for ranking, excluding unverified files and messages. Removed facts pre-dating the commit log are missing."""
 

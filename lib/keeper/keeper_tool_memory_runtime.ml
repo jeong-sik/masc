@@ -387,7 +387,7 @@ let history_read_error_fields history =
 let add_match ~terms ~limit kept (said : Keeper_memory_recall.said) =
   let same (other : Keeper_memory_recall.said) = String.equal other.text said.text in
   if List.length kept >= limit || terms = []
-     || not (List.for_all (String_util.contains_query_term_ci said.text) terms)
+     || not (List.for_all (String_util.Memory_term.contains_ci said.text) terms)
      || List.exists same kept
   then kept
   else kept @ [said]

@@ -1,26 +1,30 @@
 (** What a search asks of a SQLite FTS5 table.
 
     A table with the trigram tokenizer finds a word of three characters or more.
-    It cannot find a shorter one, so the rows are read and each text is judged
-    with {!String_util.contains_query_term_ci}. No SQL [LIKE] does it: that
-    expression grows with the number of words, and takes ["C3"] inside
-    ["AC30"] for a word (RFC curator-ranks-each-short-term-once). *)
+    For memory queries, terms below the trigram minimum and terms
+    whose indexed occurrences cross an ASCII word boundary use verified
+    frequencies and the same scoring formula as indexed terms. *)
 
 val phrase : string -> string
 (** The text as one FTS5 string, whatever characters it holds. *)
 
-type words =
-  { matching : string option
-        (** The FTS5 expression of the words the trigram table finds: a row with
-            any of them matches. *)
-  ; short : string list  (** The words to judge in the text. *)
+type words = private
+  { indexed : string list
+  ; counted : string list  (** Terms counted against the original text. *)
   }
 
 val words : string list -> words option
 (** [None] when there is no word. *)
 
-val short_terms : words -> (string * int) list
-(** The short terms and multiplicities used by both scoring paths, in
+val matching : words -> string option
+(** Bound MATCH expression covering the indexed terms. *)
+
+val for_corpus : words -> collision:(string -> (bool, 'error) result) -> (words, 'error) result
+(** Move only terms with disallowed interior occurrences to the counted
+    set. Probe each distinct spelling before owner exclusions and limits. *)
+
+val counted_terms : words -> (string * int) list
+(** The counted terms and multiplicities used by both scoring paths, in
     their accumulation order. ASCII case variants share one count. *)
 
 val scored_documents : table:string -> select:string -> words -> string * Sqlite3.Data.t list
@@ -44,7 +48,7 @@ val lengths : string array -> lengths
 
 type posting = { ordinal : int; frequency : int }
 
-val add_short_scores :
+val add_counted_scores :
   words -> lengths:lengths -> postings:(string -> posting array) -> float option array -> unit
 (** Extend the FTS5 scores in place. One cell per document, [None] for
     no full-text hit. [postings] supplies one positive frequency per matching
@@ -61,5 +65,5 @@ val observe : 'a scan -> full_text:float option -> columns:string list -> (unit 
     extracts a match while the SQLite statement still points at the row. *)
 
 val scored : 'a scan -> make:('a -> score:float -> 'b) -> 'b list
-(** Finish the scan using the same short-term weights as
-    {!add_short_scores}. Hits are returned in input order. *)
+(** Finish the scan using the same weights as {!add_counted_scores}.
+    Hits are returned in input order. *)

@@ -209,7 +209,7 @@ let collect ~reads_keeper words db =
       let* score = score_of_row stmt in
       let skip = Ok (count + 1) in
       let problem cause =
-        if Option.is_some score || words.short <> [] then invalid_row stmt cause else skip
+        if Option.is_some score || words.counted <> [] then invalid_row stmt cause else skip
       in
       match row_key_opt stmt with
       | None -> problem Unknown_kind
@@ -224,15 +224,7 @@ let collect ~reads_keeper words db =
             Option.iter (Hashtbl.replace scores key) score;
             Ok (count + 1)))
   in
-  (* Only one exact visible copy per key has survived. When this leaves
-     out any row, discard all scores that used that row's statistics. *)
-  let ranking =
-    match words.matching with
-    | Some expression when physical <> Hashtbl.length documents && Hashtbl.length scores > 0 ->
-      `Reindex expression
-    | Some _ | None -> `Scored scores
-  in
-  Ok (documents, ranking)
+  Ok (documents, scores, physical <> Hashtbl.length documents)
 ;;
 
 (* SQL visibility predicates cannot change the corpus of bm25(). Only
@@ -258,19 +250,32 @@ let reader_scores documents expression =
     scores)
 ;;
 
-let rank words terms (documents, ranking) =
+let rank plan terms (documents, raw, excluded) =
+  (* The captured FTS hits are already authorized. Detect collisions
+     only in these rows. Hidden documents cannot choose the scorer. *)
+  let collision term =
+    let interior = String_util.Memory_term.has_interior_ci ~term in
+    Ok (Seq.exists (fun key ->
+      let row, _ = Hashtbl.find documents key in
+      interior row.title || interior row.body || interior row.facets)
+      (Hashtbl.to_seq_keys raw))
+  in
+  let* words = Fts5_query.for_corpus plan ~collision in
   let+ scores =
-    match ranking with
-    | `Reindex expression -> reader_scores documents expression
-    | `Scored scores -> Ok scores
+    match Fts5_query.matching words with
+    | None -> Hashtbl.clear raw; Ok raw
+    | Some expression when (excluded || words.indexed <> plan.indexed)
+                            && Hashtbl.length raw > 0 ->
+      reader_scores documents expression
+    | Some _ -> Ok raw
   in
   let scan = Fts5_query.scan words in
   Hashtbl.iter (fun key (row, subject) ->
     let full_text = Hashtbl.find_opt scores key in
-    if Option.is_some full_text || words.short <> [] then (
+    if Option.is_some full_text || words.counted <> [] then (
       Fts5_query.observe scan ~full_text ~columns:[row.title; row.body; row.facets] (fun () ->
         let text = searchable row in
-        let complete = List.for_all (String_util.contains_query_term_ci text) terms in
+        let complete = List.for_all (String_util.Memory_term.contains_ci text) terms in
         fun ~score -> { row; subject; score; complete })))
     documents;
   Fts5_query.scored scan ~make:(fun finish ~score -> finish ~score)

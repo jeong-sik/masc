@@ -54,9 +54,10 @@ val find
   -> query:string
   -> limit:int
   -> (page, World_memory_db.error) result
-(** Rank one list by BM25. Literal term coverage is evidence only, even
-    when one term occurs inside another word. SQLite FTS5 trigrams and
-    short terms use the same distinct visible indexed documents, including
+(** Rank one list by BM25. Literal term coverage is evidence only.
+    ASCII alphanumeric endpoints obey {!String_util.Memory_term} in
+    every searchable field. SQLite FTS5 trigrams and terms counted on
+    the original text use the same distinct visible indexed documents, including
     non-matches. The best [limit]
     hits among what this reader gets: the shared facts
     ({!World_memory_snapshot.shared_facts}) and the index entries

@@ -2,8 +2,8 @@
 let phrase text = "\"" ^ String.concat "\"\"" (String.split_on_char '"' text) ^ "\""
 
 type words =
-  { matching : string option
-  ; short : string list
+  { indexed : string list
+  ; counted : string list
   }
 
 (* The trigram tokenizer writes no token for a shorter word. *)
@@ -12,15 +12,41 @@ let trigram_length = 3
 let words = function
   | [] -> None
   | _ :: _ as words ->
-    let long, short =
+    let indexed, counted =
       List.partition (fun word -> String_util.utf8_length word >= trigram_length) words
     in
-    let matching =
-      match long with
-      | [] -> None
-      | _ :: _ -> Some (String.concat " OR " (List.map phrase long))
-    in
-    Some { matching; short }
+    Some { indexed; counted }
+;;
+
+let matching words =
+  match words.indexed with
+  | [] -> None
+  | indexed -> Some (String.concat " OR " (List.map phrase indexed))
+;;
+
+(* SQLite records every trigram occurrence. A term with an interior
+   occurrence needs a new document frequency, even if the offending row
+   will never be shown. Do not also keep its uncorrected SQLite score. *)
+let for_corpus words ~collision =
+  let module Terms = Set_util.StringMap in
+  let open Result.Syntax in
+  let rec loop seen indexed counted = function
+    | [] -> Ok { indexed = List.rev indexed; counted }
+    | term :: rest when not (String_util.Memory_term.needs_boundaries term) ->
+      loop seen (term :: indexed) counted rest
+    | term :: rest ->
+      let key = String.lowercase_ascii term in
+      let* verify, seen =
+        match Terms.find_opt key seen with
+        | Some verify -> Ok (verify, seen)
+        | None ->
+          let+ verify = collision key in
+          verify, Terms.add key verify seen
+      in
+      if verify then loop seen indexed (term :: counted) rest
+      else loop seen (term :: indexed) counted rest
+  in
+  loop Terms.empty [] words.counted words.indexed
 ;;
 
 (* Materialize MATCH once (#57194). A LEFT JOIN can still scan its entire
@@ -29,10 +55,10 @@ let words = function
    FTS5 rowids are unique and non-null. Keep the two reads in one statement
    so they see the same documents. *)
 let scored_documents ~table ~select words =
-  match words.matching with
+  match matching words with
   | None -> select ^ ", NULL FROM " ^ table, []
   | Some expression ->
-    let needs_hits = if words.short = [] then "EXISTS (SELECT 1 FROM f) AND " else "" in
+    let needs_hits = if words.counted = [] then "EXISTS (SELECT 1 FROM f) AND " else "" in
     let matched =
       Printf.sprintf
         "WITH f AS MATERIALIZED (SELECT rowid, bm25(%s) AS score FROM %s WHERE %s MATCH ?1) "
@@ -55,11 +81,11 @@ let full_text_score statement column =
   | Sqlite3.Data.(NONE | TEXT _ | BLOB _) -> Error "the full-text score is not a number"
 ;;
 
-(* The short phrases have no postings in SQLite. Count their matches
+(* Phrases without exact postings in SQLite. Count their matches
    ourselves, using the same document sizes, constants and BM25 as the
    indexed phrases. See fts5Bm25GetData and fts5Bm25Function in
    https://github.com/sqlite/sqlite/blob/master/ext/fts5/fts5_aux.c *)
-let short_weight ~documents ~holding ~copies =
+let term_weight ~documents ~holding ~copies =
   let half_count = 0.5 and common_idf = 1e-6 in
   let idf =
     log ((Float.of_int (documents - holding) +. half_count)
@@ -101,26 +127,26 @@ type posting = { ordinal : int; frequency : int }
 
 (* Match each distinct spelling once. The stable order also makes the
    sum identical for the SQLite scan and the Curator's cached postings. *)
-let short_terms words =
+let counted_terms words =
   let module Terms = Set_util.StringMap in
   List.fold_left
     (fun seen term ->
        Terms.update (String.lowercase_ascii term)
          (fun n -> Some (1 + Option.value ~default:0 n)) seen)
-    Terms.empty words.short
+    Terms.empty words.counted
   |> Terms.bindings
 ;;
 
-let add_short_scores words ~lengths ~postings scores =
+let add_counted_scores words ~lengths ~postings scores =
   let documents = Array.length scores in
   List.iter
     (fun (term, copies) ->
        let rows = postings term in
-       let weight = short_weight ~documents ~holding:(Array.length rows) ~copies in
+       let weight = term_weight ~documents ~holding:(Array.length rows) ~copies in
        Array.iter (fun { ordinal; frequency } ->
          let score = contribution ~weight ~factor:lengths.(ordinal) frequency in
          scores.(ordinal) <- Some (Option.value ~default:0. scores.(ordinal) -. score)) rows)
-    (short_terms words)
+    (counted_terms words)
 ;;
 
 (* A scan learns average size and document frequencies only at the end.
@@ -148,9 +174,9 @@ type 'a scan =
 
 let scan words =
   let counter (term, copies) =
-    { count = String_util.query_term_frequency_ci ~term; copies; holding = 0 }
+    { count = String_util.Memory_term.frequency_ci ~term; copies; holding = 0 }
   in
-  let terms = Array.of_list (List.map counter (short_terms words)) in
+  let terms = Array.of_list (List.map counter (counted_terms words)) in
   { terms; documents = 0; total = 0; hits = [] }
 ;;
 
@@ -184,7 +210,7 @@ let observe scan ~full_text ~columns row =
 let scored scan ~make =
   let weights =
     Array.map (fun term ->
-      short_weight ~documents:scan.documents ~holding:term.holding ~copies:term.copies) scan.terms
+      term_weight ~documents:scan.documents ~holding:term.holding ~copies:term.copies) scan.terms
   in
   let average = average ~documents:scan.documents ~total:scan.total in
   List.rev_map

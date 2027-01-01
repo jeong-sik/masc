@@ -37,7 +37,9 @@ type hit =
     Inconsistent text on a visible row fails the read. A public hit omits
     local IDs. Partial matches disclose only literal query words verified
     against this document, including its facets. A fact's conflicting
-    World IDs come from the same visible snapshot, before pagination.
+    World IDs come from the same visible snapshot, including off-page peers.
+    A count-only query consumes no links. Only the ranked page is indexed
+    by endpoint, after the read transaction closes.
     An unknown link between visible facts fails the page only when
     one of those facts is returned. Resource IDs are independent. *)
 

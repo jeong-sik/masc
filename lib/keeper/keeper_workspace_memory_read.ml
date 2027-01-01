@@ -251,7 +251,6 @@ let rows_now ~keeper_name ~base_path (picked : World_memory_types.world_fact lis
   confirmed ~keeper_name (fun ~reads_keeper ->
     let open Result.Syntax in
     let+ facts, edges = shared_snapshot ~reads_keeper ~base_path in
-    let conflicting_ids = World_memory_view.conflicting_ids ~facts edges in
     let now =
       List.fold_left
         (fun found (fact : World_memory_types.world_fact) ->
@@ -263,6 +262,7 @@ let rows_now ~keeper_name ~base_path (picked : World_memory_types.world_fact lis
         (fun (fact : World_memory_types.world_fact) -> Set_util.StringMap.find_opt fact.fact_id now)
         picked
     in
+    let conflicting_ids = World_memory_view.conflicting_ids ~facts ~selected:current edges in
     let fields = source_fields ~reads_keeper ~base_path current in
     List.map
       (fun (fact : World_memory_types.world_fact) ->

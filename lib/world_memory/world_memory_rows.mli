@@ -22,13 +22,21 @@ val edges
 (** Relations between distinct facts, optionally restricted to one endpoint,
     oldest first. A legacy self-link stays on disk but has no peer. *)
 
+type search_links = private
+  { opposing : (string * string) list
+  ; unverified : Set_util.StringSet.t
+  }
+(** Only links between two different, visible facts. A known contradiction
+    contributes one pair. An unknown kind makes both endpoints unverifiable. *)
+
+val no_search_links : search_links
+
 val search_edges
   :  Sqlite3.db
   -> visible:(string -> bool)
-  -> (world_edge list * Set_util.StringSet.t, World_memory_db.error) result
-(** Only links with two visible endpoints. The set names facts with an
-    undecodable link. Search chooses its page after closing the transaction
-    and must refuse to return any of those facts. *)
+  -> (search_links, World_memory_db.error) result
+(** In the corpus transaction, project the information a ranked page may
+    need. The search neither exposes reasons nor uses chronological order. *)
 
 val index : Sqlite3.db -> (index_entry list, World_memory_db.error) result
 

@@ -71,51 +71,72 @@ let fact db ~fact_id =
     fact_of_row
 ;;
 
-let edge_columns = "from_fact_id, to_fact_id, kind, reason, created_seq"
+let edge_key = "from_fact_id, to_fact_id, kind"
+let edge_columns = edge_key ^ ", reason, created_seq"
 
-let edge_of_row stmt =
+let edge_of_row ~from_fact_id ~to_fact_id stmt =
   let text = Sqlite3.column_text stmt in
   let+ kind = text 2 |> known ~what:"edge kind" edge_kind_of_string in
-  { from_fact_id = text 0
-  ; to_fact_id = text 1
+  { from_fact_id
+  ; to_fact_id
   ; kind
   ; reason = text 3
   ; created_seq = Sqlite3.column_int stmt 4
   }
 ;;
 
-let collect_edges ?fact_id db ~visible =
-  let module Ids = Set_util.StringSet in
+(* Old writers admitted self-links. A stored self-link is readable by
+   preflight but can never be another fact, even when its kind is unknown. *)
+let peer_endpoints stmt =
+  let from_fact_id = Sqlite3.column_text stmt 0 and to_fact_id = Sqlite3.column_text stmt 1 in
+  match check_edge_endpoints ~from_fact_id ~to_fact_id with
+  | Ok () -> Some (from_fact_id, to_fact_id)
+  | Error _ -> None
+;;
+
+let edges ?fact_id db =
   let of_the_fact, values =
     match fact_id with
     | None -> "", []
     | Some id -> "WHERE from_fact_id = ?1 OR to_fact_id = ?1", [ Sqlite3.Data.TEXT id ]
   in
-  let+ rows, damaged = Sql.fold db ~operation:"read the edges"
+  let+ rows = Sql.fold db ~operation:"read the edges"
     (Printf.sprintf "SELECT %s FROM world_edges %s ORDER BY created_seq, from_fact_id"
        edge_columns of_the_fact)
-    values ~init:([], Ids.empty) (fun ((rows, damaged) as acc) stmt ->
-      let from_fact_id = Sqlite3.column_text stmt 0 and to_fact_id = Sqlite3.column_text stmt 1 in
-      (* Old writers admitted self-links. Keep them readable by storage
-         checks without counting them as a second fact or rewriting data. *)
-      if not (visible from_fact_id && visible to_fact_id)
-         || Result.is_error (check_edge_endpoints ~from_fact_id ~to_fact_id)
-      then Ok acc
-      else match edge_of_row stmt with
-        | Ok edge -> Ok (edge :: rows, damaged)
-        | Error (Invalid_state _) -> Ok (rows, Ids.add from_fact_id (Ids.add to_fact_id damaged))
-        | Error (Db_unavailable _ as error) -> Error error)
+    values ~init:[] (fun rows stmt ->
+      match peer_endpoints stmt with
+      | None -> Ok rows
+      | Some (from_fact_id, to_fact_id) ->
+        (match edge_of_row ~from_fact_id ~to_fact_id stmt with
+         | Ok edge -> Ok (edge :: rows)
+         | Error (Invalid_state _) -> Error (Invalid_state "unknown World edge kind")
+         | Error (Db_unavailable _ as error) -> Error error))
   in
-  List.rev rows, damaged
+  List.rev rows
 ;;
 
-let edges ?fact_id db =
-  let* rows, damaged = collect_edges ?fact_id db ~visible:(Fun.const true) in
-  if Set_util.StringSet.is_empty damaged then Ok rows
-  else Error (Invalid_state "unknown World edge kind")
-;;
+module Ids = Set_util.StringSet
+type search_links = { opposing : (string * string) list; unverified : Ids.t }
+let no_search_links = { opposing = []; unverified = Ids.empty }
 
-let search_edges db ~visible = collect_edges db ~visible
+let search_edges db ~visible =
+  (* Only the composite primary key is needed. Do not filter on the
+     stored kind in SQL: an unknown value can invalidate a returned fact. *)
+  Sql.fold db ~operation:"read World search links"
+    ("SELECT " ^ edge_key ^ " FROM world_edges")
+    [] ~init:no_search_links (fun links stmt ->
+      let include_pair add =
+        match peer_endpoints stmt with
+        | Some (a, b) when visible a && visible b -> Ok (add a b)
+        | Some _ | None -> Ok links
+      in
+      match edge_kind_of_string (Sqlite3.column_text stmt 2) with
+      | Some (Supersedes | Refines) -> Ok links
+      | Some Contradicts ->
+        include_pair (fun a b -> { links with opposing = (a, b) :: links.opposing })
+      | None ->
+        include_pair (fun a b -> { links with unverified = Ids.add a (Ids.add b links.unverified) }))
+;;
 
 let index db =
   Sql.rows db ~operation:"read the index"
@@ -186,8 +207,9 @@ let check ~base_path =
              edge_columns)
           []
           (fun stmt ->
-             let text = Sqlite3.column_text stmt in
-             Ok (Printf.sprintf "world edge %s -> %s" (text 0) (text 1), verdict (edge_of_row stmt)))
+             let from_fact_id = Sqlite3.column_text stmt 0 and to_fact_id = Sqlite3.column_text stmt 1 in
+             Ok (Printf.sprintf "world edge %s -> %s" from_fact_id to_fact_id,
+                 verdict (edge_of_row ~from_fact_id ~to_fact_id stmt)))
       in
       facts @ edges)
   in

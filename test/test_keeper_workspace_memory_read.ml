@@ -794,10 +794,26 @@ let test_retired_peers () =
   check_conflicts base_path [];
   let peers () = conflicting_ids base_path "Closed" middle in
   check (list string) "supersession and refinement alone are not conflicts" [] (peers ());
+  let monday limit =
+    let module Search = Masc.World_memory_search in
+    let page = Search.find ~base_path ~reads_keeper:(Fun.const true) ~query:"Monday" ~limit |> world in
+    check int "the same two Monday facts match before pagination" 2 page.total_matches;
+    List.map (function
+      | Search.Fact_hit (hit, fact) -> fact.fact_id, hit.conflicting_fact_ids
+      | Search.Resource_hit _ -> fail "unexpected Monday resource") page.hits
+  in
+  let order = monday 2 |> List.map fst in
+  check (list string) "the daily rule is outside the matches"
+    (List.sort String.compare [first; middle]) (List.sort String.compare order);
   link base_path 6. first World.Contradicts middle;
   link base_path 7. middle World.Contradicts last;
   check_conflicts base_path [first, middle; middle, last];
   check (list string) "both active peers are named" (List.sort String.compare [first; last]) (peers ());
+  let links = [first, [middle]; middle, List.sort String.compare [first; last]] in
+  List.iter (fun limit ->
+    let expected = List.take limit order |> List.map (fun id -> id, List.assoc id links) in
+    check (list (pair string (list string))) "each page keeps rank and off-page or nonmatching peers"
+      expected (monday limit)) [1; 2];
   retire base_path 8. first World.Superseded;
   check_conflicts base_path [middle, last];
   check (list string) "a superseded conflict cannot cast doubt on a current hit" [last] (peers ());
@@ -893,6 +909,16 @@ let test_curator_and_corrupt_world () =
   let counted = search (Fun.const true) 0 in
   check bool "a count does not attest the links of unreturned facts" true
     (counted.total_matches = 1 && counted.hits = []);
+  let mixed limit =
+    Masc.World_memory_search.find ~reads_keeper:(Fun.const true) ~base_path ~query:"clinic open" ~limit in
+  let page = mixed 1 |> world in
+  check bool "a damaged match beyond the first page does not hide the clinic" true
+    (page.total_matches = 3 && match page.hits with
+      | [Masc.World_memory_search.Fact_hit (_, fact)] -> String.equal c fact.fact_id
+      | _ -> false);
+  (match mixed 2 with
+   | Error (Masc.World_memory_db.Invalid_state _) -> ()
+   | Ok _ | Error (Db_unavailable _) -> fail "widening to an unverifiable endpoint must fail");
   List.iter (fun args ->
     let result = Reader.handle ~keeper_name ~base_path ~args in
     check bool "a bad link on either returned fact fails without exposing the stored value" true

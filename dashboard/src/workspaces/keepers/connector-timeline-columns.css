@@ -216,7 +216,8 @@
   .ct-display .ct-layout { flex: 0 1 12rem; flex-wrap: nowrap; gap: var(--sp-1); }
   .ct-layout label { flex: 1 1 0; }
   .ct-layout label select { width: 100%; min-width: 0; text-overflow: ellipsis; }
-  .ct-layout label:first-child svg, .ct-layout-name { display: none; }
+  .ct-display .ct-layout label { padding-left: var(--sp-1); }
+  .ct-layout :is(label svg, .ct-layout-name) { display: none; }
 }
 @container connector-feed (max-width: 22rem) {
   .ct-column-info { gap: var(--sp-1); }

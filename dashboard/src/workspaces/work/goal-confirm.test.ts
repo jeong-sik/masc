@@ -4,6 +4,7 @@ import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { mutationOutbox } from '../../core/mutation-outbox'
+import { recordMeasurement } from './goal-measurement-entry'
 import { proofRevision } from './goal-read-evidence'
 import { resourceCache } from '../../core/resource-cache'
 import { READ_ONLY_DECISION_LOCKED } from '../../lib/gate-approval-labels'
@@ -118,6 +119,10 @@ function serve(
     ({ planning: storeReadable() ? { __typename: 'PlanningSnapshot', goals: listed } : unreadableStore })
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === '/api/v1/lane-addons/asks') return Response.json({ asks: [] })
+    if (String(input).endsWith('/mcp')) {
+      const { id } = JSON.parse(String(init?.body))
+      return Response.json({ jsonrpc: '2.0', id, result: {} })
+    }
     const asked = parseGraphqlRequest(input, init)
     const reply = async (data: unknown) => {
       const made = Response.json({ data })
@@ -221,6 +226,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  mutationOutbox.clearAll()
   resourceCache.clearAll()
 })
 
@@ -235,7 +241,7 @@ describe('confirming a proven Goal', () => {
       hold: () => { started.open(); return stalled ? response.opened : null },
     })
     const request = {
-      domain: 'goal' as const, actionKind: 'goal_confirm', targetId: nodeId('g'),
+      domain: 'goal' as const, actionKind: 'goal_confirm', targetId: 'g',
       expectedRevision: proofRevision({ criterionRevision: revision, requestId: 'vr-g', verificationRunId: 'vrun-g' }),
       payload: { decision: 'confirm' },
     }
@@ -273,6 +279,53 @@ describe('confirming a proven Goal', () => {
     }
   })
 
+  const measure = () => recordMeasurement('g', {
+    action: 'measure', criterion_revision: revision, observed_value: '1', evidence: 'note:count',
+  }, { base_path: '/repo', masc_root: '/repo/.masc' })
+  const measurements = () => vi.mocked(globalThis.fetch).mock.calls.filter(([url]) => String(url).endsWith('/mcp'))
+
+  it('blocks Inbox confirmation after a lost measurement until the Goals tab reads that Goal', async () => {
+    const confirmations = serve([goal('g', 'AWAITING_CONFIRMATION', proven('g'))], () =>
+      ({ __typename: 'GoalConfirmationFailed', detail: 'changed' }))
+    const inbox = await openInbox(1)
+    fireEvent.click(inbox.row('Goal g')!)
+    expect(await measure()).toMatchObject({ ok: false, error: { kind: 'decode' } })
+    expect(measurements()).toHaveLength(1)
+    expect(inbox.button().disabled).toBe(false)
+    await act(async () => inbox.press())
+    await waitFor(() => expect(inbox.detail().textContent).toContain('이전 요청 결과'))
+    expect(confirmations).toHaveLength(0)
+    expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(true)
+    await act(async () => { await refreshGoalList('manual') })
+    await waitFor(() => expect(inbox.button().disabled).toBe(false))
+    await act(async () => inbox.press())
+    await waitFor(() => expect(confirmations).toHaveLength(1))
+    expect(confirmations[0]).toMatchObject({ input: { goalId: nodeId('g') } })
+  })
+
+  it('blocks a measurement while the Inbox rechecks a mismatched confirmation', async () => {
+    const response = gate()
+    let reviewing = false
+    const confirmations = serve([goal('g', 'AWAITING_CONFIRMATION', proven('g'))], () => {
+      reviewing = true
+      return { __typename: 'GoalConfirmed', goal: { ...goal('g', 'COMPLETED', confirmed('g')), goalId: 'other' } }
+    }, { hold: op => reviewing && op === 'InboxGoalsQuery' ? response.opened : null })
+    const inbox = await openInbox(1)
+    fireEvent.click(inbox.row('Goal g')!)
+    try {
+      await act(async () => inbox.press())
+      await waitFor(() => expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(true))
+      expect(confirmations).toHaveLength(1)
+      expect(await measure()).toMatchObject({ ok: false, error: { code: 'outbox_reconciling' } })
+      expect(measurements()).toHaveLength(0)
+    } finally {
+      await act(async () => response.open())
+    }
+    await waitFor(() => expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(false))
+    expect(await measure()).toMatchObject({ ok: false, error: { kind: 'decode' } })
+    expect(measurements()).toHaveLength(1)
+  })
+
   it.each(['another goal', 'another proof', 'still pending'])('does not apply a confirmation for %s', async mismatch => {
     const confirmations = serve(
       [goal('g', 'AWAITING_CONFIRMATION', proven('g'))],
@@ -282,7 +335,7 @@ describe('confirming a proven Goal', () => {
     )
     const { section, press } = await openGoalsTab('g')
     await press()
-    await waitFor(() => expect(mutationOutbox.isTargetReconciling('goal', nodeId('g'))).toBe(true))
+    await waitFor(() => expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(true))
     expect(confirmations).toHaveLength(1)
     expect(section().textContent).toContain('Rows of g counted')
     expect(shellToasts.value.some(toast => toast.tone === 'success')).toBe(false)

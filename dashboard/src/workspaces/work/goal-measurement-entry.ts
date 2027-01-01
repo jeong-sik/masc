@@ -4,7 +4,8 @@ import { runOutboxMutation } from '../../core/mutation-outbox'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { err, ok, type Result } from '../../lib/result'
-import { callMcpToolViaCore, type ExpectedWorkspace } from './types'
+import type { ExpectedWorkspace } from './types'
+import { confirmedGoalCall } from './goal-tool-write'
 
 const sources = [
   { kind: 'note', label: '근거 메모' },
@@ -121,9 +122,9 @@ export async function recordMeasurement(goalId: string, input: MeasurementReques
       payload,
     },
     async () => {
-      const result = await callMcpToolViaCore('masc_goal_measure', payload)
+      const result = await confirmedGoalCall('masc_goal_measure', payload)
       if (!result.ok) return result
-      return measured(result.value.parsed, goalId, input)
+      return measured(result.value.data, goalId, input)
         ? ok({ action: 'measure' as const })
         : err(decodeFailed('저장 결과를 확인하지 못했습니다. 다시 보내기 전에 최근 측정을 확인하세요.'))
     },

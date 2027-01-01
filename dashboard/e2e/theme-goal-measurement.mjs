@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { entityPath, ROUTE } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+import { goalToolResult } from '../src/test-support/goal-tool.ts'
 import { quantityGoal, reported, revision } from '../src/test-support/goal-measurement.ts'
 
 export async function checkGoalMeasurement({ page, origin, size, capture }) {
@@ -27,7 +28,7 @@ export async function checkGoalMeasurement({ page, origin, size, capture }) {
         recorded_at: record.recordedAt, window, evidence },
     }
     return route.fulfill({ json: { jsonrpc: '2.0', id,
-      result: { isError: false, content: [{ type: 'text', text: JSON.stringify(receipt) }] } } })
+      result: goalToolResult('masc_goal_measure', receipt) } })
   })
   await page.goto(origin + '/dashboard/#' + entityPath(ROUTE.workGoals, 'g'))
   await page.getByText('측정값 기록', { exact: true }).click()

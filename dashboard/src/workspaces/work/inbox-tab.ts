@@ -1941,6 +1941,7 @@ export function InboxTab(props: WorkspaceViewProps) {
             <${GoalConfirm}
               key=${selectedEntry.key}
               goal=${selectedEntry.goal}
+              goalId=${selectedEntry.goal.goalId}
               canConfirm=${canDecideInboxEntry(selectedEntry, session) && !isOver}
               visible=${detailVisible}
               disabled=${actionDisabled}

@@ -1163,6 +1163,7 @@ export function GoalsTab(props: GoalsTabProps) {
               <${GoalConfirm}
                 key=${selectedGoal.id}
                 goal=${selectedDetailRef}
+                goalId=${selectedGoal.id}
                 canConfirm=${canAdminGoal}
                 visible=${detailVisible}
                 disabled=${actionBusy !== null || goalsDoubted}

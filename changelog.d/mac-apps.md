@@ -29,3 +29,8 @@
   `annotations.audience`. The call still shows it, and the reply does not attach it.
 - An argument that is wrong inside a list is named with its place in the list,
   as in `steps #3 text`, in the refusals of Add-on workers that masc carries.
+
+### Known issues
+
+- When masc is killed during a `mac_run`, the worker process of `mac-apps` can
+  stay behind.

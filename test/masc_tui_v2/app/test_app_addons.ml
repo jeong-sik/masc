@@ -60,6 +60,43 @@ let workers () =
   check retain (outcome "native_released" instance) (Some (Already_released instance)) Toast_info;
   check retain (outcome "native_retained" "other") None Toast_warning
 
+let detach () =
+  let request = Cmd.Post_lane_addon_detach (Nav.Detach_worker instance) in
+  let declaration = "declaration", `Assoc [ "outcome", `String "removed"; "path", `String "one.toml" ] in
+  let native worker =
+    `Assoc [ "kind", `String "native_released"; "installation_id", `String "app"; "instance_id", `String worker ] in
+  let container engine =
+    `Assoc [ "kind", `String "released"; "engine", `Assoc engine; "container_id", `Null ] in
+  let answer ?(incarnation = instance) ?(phase = "detached") ?(state = "detached") release =
+    `Assoc [ "instance_id", `String instance; "incarnation", `String incarnation;
+             "phase", `Assoc [ "kind", `String phase ];
+             "lifecycle", `Assoc [ "kind", `String state; "release", release ]; declaration ] in
+  let exercise ~status cases =
+    Test_app_writes.with_writes ~status @@ fun post ->
+    let m = Model.initial ~auth_session:Rbac.admin_session () in
+    List.iter (fun (body, expected) ->
+        let reply, _, commands = post m request body in
+        (match reply with
+         | Msg.Reply_action_ack { result; _ } ->
+             Alcotest.(check bool) "only confirmed cleanup acknowledges Detach" expected (Result.is_ok result)
+         | _ -> Alcotest.fail "expected a Detach acknowledgement");
+        Alcotest.(check bool) "no automatic second POST" false
+          (List.exists (function Cmd.Http_post _ -> true | _ -> false) commands)) cases in
+  let valid = answer (native instance) in
+  exercise ~status:200
+    [ valid, true;
+      answer (container [ "kind", `String "docker"; "id", `String "docker-id" ]), true;
+      answer (container [ "kind", `String "apple_container"; "app_root", `String "/apps" ]), true;
+      `Assoc [ "instance_id", `String instance; declaration ], false;
+      `Assoc (("ok", `Bool false) :: Yojson.Safe.Util.to_assoc valid), false;
+      answer ~incarnation:"other" (native instance), false;
+      answer ~phase:"detaching" (native instance), false;
+      answer ~state:"failed" (native instance), false;
+      answer (native "other"), false;
+      answer (container [ "kind", `String "docker" ]), false;
+      answer `Null, false ];
+  exercise ~status:202 [ valid, false ]
+
 let evidence () =
   exercise @@ fun check ->
   let preserve ?keeper_name ?(broadcast=false) ?request_id () =
@@ -115,4 +152,5 @@ let evidence () =
 let suites =
   [ "addon_mutation_receipts",
     [ Alcotest.test_case "worker attachment, wake and native release" `Quick workers;
+      Alcotest.test_case "only terminal release evidence acknowledges Detach" `Quick detach;
       Alcotest.test_case "evidence is independent of Keeper and Broadcast delivery" `Quick evidence ] ]

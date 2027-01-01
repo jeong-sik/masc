@@ -12,27 +12,23 @@ type outcome =
   | Recheck_failed
 
 let decode ~instance_id json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* actual = required_nonblank_string body "instance_id" in
-  if not (String.equal actual instance_id) then Error "Detach receipt names a different worker"
-  else
-    let* declaration = required_object_field body "declaration" in
-    let* outcome = required_string_field declaration "outcome" in
-    match outcome with
-    | "not_declared" -> Ok Not_declared
-    | "removed" ->
-        let+ path = required_nonblank_string declaration "path" in
-        Removed path
-    | "absent" -> Ok Absent
-    | "kept" ->
-        let* reason = required_string_field declaration "reason" in
-        (match reason with
-         | "instance_already_detached" -> Ok Already_detached
-         | "applied_by_another_instance" -> Ok Another_instance
-         | "changed_during_cleanup" -> Ok Changed_during_cleanup
-         | "recheck_failed" -> Ok Recheck_failed
-         | _ -> Error "Unknown reason the Add-on declaration was kept")
-    | _ -> Error "Unknown Add-on declaration outcome"
+  let* declaration = Wire_addon_mutation.detach_declaration ~instance_id json in
+  let* outcome = required_string_field declaration "outcome" in
+  match outcome with
+  | "not_declared" -> Ok Not_declared
+  | "removed" ->
+      let+ path = required_nonblank_string declaration "path" in
+      Removed path
+  | "absent" -> Ok Absent
+  | "kept" ->
+      let* reason = required_string_field declaration "reason" in
+      (match reason with
+       | "instance_already_detached" -> Ok Already_detached
+       | "applied_by_another_instance" -> Ok Another_instance
+       | "changed_during_cleanup" -> Ok Changed_during_cleanup
+       | "recheck_failed" -> Ok Recheck_failed
+       | _ -> Error "Unknown reason the Add-on declaration was kept")
+  | _ -> Error "Unknown Add-on declaration outcome"
 
 type file_outcome = Durable | Unconfirmed | Owner_recheck of { durable : bool }
 

@@ -38,6 +38,8 @@ let instance json =
   let* phase = required_object_field json "phase" in
   let* kind = required_nonblank_string phase "kind" in
   let* lifecycle = required_object_field json "lifecycle" in
+  let* () = check phase in
+  let* () = check lifecycle in
   let* () = expect lifecycle "kind" kind in
   Ok (id, kind, lifecycle)
 
@@ -65,18 +67,50 @@ let decode_observe ~instance_id json =
   let* _ = required_bool_field json "observation_pending" in
   Ok (Observation_requested id)
 
-let decode_retain ~instance_id json =
+type release = Never_created | Container_released | Native_released | Native_retained
+
+let cleanup ~instance_id json =
   let* id, kind, lifecycle = instance json in
   let* () = expect json "instance_id" (String.trim instance_id) in
   let* () = require (kind = "detached") "Cleanup not confirmed" in
   let* release = required_object_field lifecycle "release" in
-  let* () = expect release "instance_id" id in
-  let* _ = required_nonblank_string release "installation_id" in
+  let* () = check release in
   let* release_kind = required_string_field release "kind" in
-  match release_kind with
-  | "native_retained" -> Ok (Resources_retained id)
-  | "native_released" -> Ok (Already_released id)
-  | _ -> Error "Unknown native cleanup result"
+  let+ outcome = match release_kind with
+    | "native_retained" | "native_released" ->
+        let* () = expect release "instance_id" id in
+        let+ _ = required_nonblank_string release "installation_id" in
+        if String.equal release_kind "native_retained" then Native_retained else Native_released
+    | "never_created" -> Ok Never_created
+    | "released" ->
+        let* engine = required_object_field release "engine" in
+        let* () = check engine in
+        let* engine_kind = required_string_field engine "kind" in
+        let* _ = match engine_kind with
+          | "docker" -> required_nonblank_string engine "id"
+          | "apple_container" -> required_nonblank_string engine "app_root"
+          | _ -> Error "Unknown Add-on engine" in
+        let* container = required_nullable_string_field release "container_id" in
+        let+ () = require (Option.fold ~none:true ~some:(fun s -> String.trim s <> "") container)
+            "Empty container identity" in
+        Container_released
+    | _ -> Error "Unknown Add-on cleanup result" in
+  id, outcome
+
+let detach_declaration ~instance_id json =
+  let* () = check json in
+  let* _, body = unwrap_v2_or_raw json in
+  let* _ = cleanup ~instance_id body in
+  let* declaration = required_object_field body "declaration" in
+  let+ () = check declaration in
+  declaration
+
+let decode_retain ~instance_id json =
+  let* id, outcome = cleanup ~instance_id json in
+  match outcome with
+  | Native_retained -> Ok (Resources_retained id)
+  | Native_released -> Ok (Already_released id)
+  | Container_released | Never_created -> Error "Expected a native cleanup result"
 
 let published json =
   let* artifact = required_object_field json "keeper_artifact" in

@@ -35,6 +35,9 @@ _CALLER_POLL_SECONDS = 0.25
 # A connection made before the agent listens can stay silent for good. The
 # next one waits twice as long, for an agent that is only slow.
 _FIRST_HELLO_SECONDS = 1
+# The shim ends a command that ignores its time limit 2 seconds later, and then
+# still has to say so.
+_STOP_SECONDS = 4
 
 
 class Cancelled(Exception):
@@ -261,8 +264,11 @@ def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
     def request(conn: socket.socket, stream: BinaryIO) -> Run:
         heard()
         # The guest ends the command at [timeout]. Leave it as long to say so.
-        conn.settimeout(2 * timeout)
+        patience = 2 * timeout + _STOP_SECONDS
+        conn.settimeout(patience)
         conn.sendall(b"R" + struct.pack(">Q", len(data) + len(stdin)) + data + stdin)
+        # A caller can also leave while a command that prints nothing runs.
+        await_bytes(conn, cancellation, time.monotonic() + patience)
         return receive(stream)
 
     return with_guest(vsock, identity, cancellation, request, starting=starting, within=within)

@@ -2206,6 +2206,10 @@ type wire =
       { detail : string
       ; raw_stderr : string
       }
+  | Wire_withheld of  (* the caller's deadline came first, so nothing was written *)
+      { detail : string
+      ; raw_stderr : string
+      }
   | Wire_answered of
       { ended : wire_end
       ; stdout : string
@@ -2260,10 +2264,11 @@ let send_over_ssh (openssh : openssh) lease ~base_path ~trace ~(answer : probe_a
       ~session ~deadline ~(outgoing : outgoing) ~on_request_write
       ~on_stdout_chunk ~on_stderr_chunk =
   let left deadline = Monotonic_deadline.remaining_seconds deadline -. finish_allowance_sec in
+  let patience_sec = answer_sec () in
   let ready_within_sec =
     match deadline with
-    | None -> answer_sec ()
-    | Some deadline -> left deadline |> Float.min (answer_sec ()) |> Float.max 0.
+    | None -> patience_sec
+    | Some deadline -> left deadline |> Float.min patience_sec |> Float.max 0.
   in
   let request () =
     match deadline with
@@ -2287,11 +2292,14 @@ let send_over_ssh (openssh : openssh) lease ~base_path ~trace ~(answer : probe_a
     | Some _, (Some _ | None) | None, _ -> send command on_request_write
   in
   match result with
-  | Not_ready { cause; stderr; connection } ->
-    Wire_not_ready
-      { detail = request_not_ready ?connection ~waited_sec:ready_within_sec cause
-      ; raw_stderr = stderr
-      }
+  | Not_ready { cause; stderr = raw_stderr; connection } ->
+    let detail = request_not_ready ?connection ~waited_sec:ready_within_sec cause in
+    (match cause with
+     | Withdrawn _ -> Wire_withheld { detail; raw_stderr }
+     (* The machine did not get the time it has to answer. *)
+     | Ready_line_late when ready_within_sec < patience_sec -> Wire_withheld { detail; raw_stderr }
+     | Ready_line_late | Other_first_line _ | Ended_before_ready _ | Failed_before_ready _ ->
+       Wire_not_ready { detail; raw_stderr })
   | Exited { status; stdout; stderr; connection } ->
     let ended =
       match connection with
@@ -2622,6 +2630,11 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
                ~on_stdout_chunk:receive_stdout ~on_stderr_chunk:receive_stderr
            in
            let budget = budget_for !payload_sec in
+           let settle_stderr () =
+             deliver_stderr_payload (fun () ->
+               settle_stderr_head stderr_stream;
+               flush_stderr_payload stderr_stream (Stderr.tail stderr_stream))
+           in
            (* No byte of the request was written, so it cannot have run. *)
            let not_sent ?prefix_stderr failure =
              let failure = map_preflight_failure_text (transport_error t) failure in
@@ -2635,10 +2648,14 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
              not_sent failure
            | Wire_not_ready { detail; raw_stderr } ->
              unavailable Connection_not_ready;
-             deliver_stderr_payload (fun () ->
-               settle_stderr_head stderr_stream;
-               flush_stderr_payload stderr_stream (Stderr.tail stderr_stream));
+             settle_stderr ();
              not_sent ~prefix_stderr:raw_stderr (Preflight_unanswered detail)
+           | Wire_withheld { detail; raw_stderr } ->
+             (* As above, the endpoint did nothing wrong. *)
+             unavailable Request_withheld_at_deadline;
+             settle_stderr ();
+             transport_failed ~prefix_stderr:raw_stderr ~failure:Not_sent
+               (transport_error t detail)
            | Wire_answered { ended; stdout; raw_stderr = wire_preview } ->
            deliver_stderr_payload (fun () -> settle_stderr_head stderr_stream);
            (* Process/guest captures are previews, not a control-frame owner.

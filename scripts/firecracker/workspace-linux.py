@@ -320,7 +320,8 @@ def wait_ready(*, deadline=None):
     if deadline is None:
         deadline = time.monotonic() + answer_seconds
     while not (STATE / "pool.sock").is_socket():
-        if service_state()[0] == "failed":
+        # systemd starts it again after a failure, and then neither is its state.
+        if service_state()[0] in ("inactive", "failed"):
             raise ValueError("workspace service stopped")
         if time.monotonic() >= deadline:
             raise TimeoutError("workspace pool did not start")

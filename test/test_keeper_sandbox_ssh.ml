@@ -632,29 +632,32 @@ let test_nothing_is_sent_before_the_machine_is_ready () =
     let recorded = (Keeper_sandbox_remote.report state).last_dispatch in
     !receipt, recorded, status, stdout, stderr, frame_path, seconds
   in
-  let sent_nothing (mode, said) =
+  let sent_nothing ~why ~lane_failed (mode, said) =
     let receipt, recorded, _, stdout, stderr, frame_path, _ = run mode in
     check bool (mode ^ ": not sent") true
-      (receipt
-       = Some
-           (Keeper_sandbox_remote.Execution_unavailable
-              Keeper_sandbox_remote.Connection_not_ready));
-    check bool (mode ^ ": the lane says so too") true
+      (receipt = Some (Keeper_sandbox_remote.Execution_unavailable why));
+    check bool (mode ^ ": whether the lane says so too") lane_failed
       (match recorded with
        | Some (Keeper_sandbox_remote.Dispatch_failed { failure = Not_sent; _ }) -> true
-       | Some (Keeper_sandbox_remote.Dispatch_failed _ | Keeper_sandbox_remote.Payload_finished _)
+       | Some (Keeper_sandbox_remote.Dispatch_failed _ | Keeper_sandbox_remote.Payload_finished _) ->
+         fail (mode ^ ": another end was recorded")
        | None -> false);
     check bool (mode ^ ": the stub got no byte of it") false (Sys.file_exists frame_path);
     check string (mode ^ ": what the machine said is not output") "" stdout;
     check bool (mode ^ ": the failure says why") true (contains said stderr)
   in
-  List.iter sent_nothing
+  List.iter
+    (sent_nothing ~why:Keeper_sandbox_remote.Connection_not_ready ~lane_failed:true)
     [ "session-refused", "Session open refused by peer"; "other-line", "Welcome to build-box" ];
   (* The three that take seconds, side by side: a machine that never says it is
      ready, one that starts a command later than ssh may take to connect, and
      one that has to boot a VM for it. *)
   Eio.Fiber.all
-    [ (fun () -> sent_nothing ("silent", "did not say it was ready"))
+    [ (fun () ->
+        (* The deadline comes long before the time a machine has to answer, so
+           this says nothing about the machine. *)
+        sent_nothing ~why:Keeper_sandbox_remote.Request_withheld_at_deadline
+          ~lane_failed:false ("silent", "did not say it was ready"))
     ; (fun () ->
         let _, _, status, _, _, frame_path, _ = run "slow-start" in
         check status_testable "a slow start still gets its request run" (Unix.WEXITED 0) status;
@@ -681,6 +684,43 @@ let test_nothing_is_sent_before_the_machine_is_ready () =
   check bool "and the lane does not call it unsent" true
     (match recorded with
      | Some (Keeper_sandbox_remote.Dispatch_failed { failure = Transport_failed; _ }) -> true
+     | Some (Keeper_sandbox_remote.Dispatch_failed _ | Keeper_sandbox_remote.Payload_finished _)
+     | None -> false)
+;;
+
+(* The other side of a deadline that came first: here the machine had all the
+   time it has to answer. *)
+let test_a_machine_that_uses_up_its_time_is_what_failed () =
+  with_eio @@ fun ~clock:_ ->
+  let base_path = temp_dir () in
+  let ssh_bin, _ = make_stub ~dir:base_path ~mode:"silent" in
+  let state, _ = make_runner ~base_path ~ssh_bin in
+  (* A busy host may need longer than the second below for the login. *)
+  (match Keeper_sandbox_remote.For_testing.run_probe state with
+   | Ok _ -> ()
+   | Error error -> fail error);
+  let receipt = ref None in
+  let deadline =
+    Monotonic_deadline.after
+      ~seconds:(Keeper_sandbox_remote.dispatch_overhead_sec state +. 60.0)
+  in
+  let runner =
+    Keeper_sandbox_remote.runner ~on_receipt:(fun value -> receipt := Some value) ~deadline
+      ~timeout_sec:2.0 state
+  in
+  let status, _, _ =
+    Masc_test_deps.with_saved_value Env_config_sandbox.Runtime.answer_timeout_sec_env "1"
+      (fun () -> run_request runner ())
+  in
+  check status_testable "the command did not run" (Unix.WEXITED 1) status;
+  check bool "the machine was not ready" true
+    (!receipt
+     = Some
+         (Keeper_sandbox_remote.Execution_unavailable
+            Keeper_sandbox_remote.Connection_not_ready));
+  check bool "and that is recorded against it" true
+    (match (Keeper_sandbox_remote.report state).last_dispatch with
+     | Some (Keeper_sandbox_remote.Dispatch_failed { failure = Not_sent; _ }) -> true
      | Some (Keeper_sandbox_remote.Dispatch_failed _ | Keeper_sandbox_remote.Payload_finished _)
      | None -> false)
 ;;
@@ -1843,6 +1883,8 @@ let () =
           ; test_case "transport failures" `Quick test_transport_failures
           ; test_case "nothing is sent before the machine is ready" `Quick
               test_nothing_is_sent_before_the_machine_is_ready
+          ; test_case "a machine that uses up its time is what failed" `Quick
+              test_a_machine_that_uses_up_its_time_is_what_failed
           ; test_case "nonallowlisted env fails before spawn" `Quick
               test_nonallowlisted_env_fails_before_spawn
           ; test_case "shim error" `Quick test_shim_error

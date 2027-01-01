@@ -1,21 +1,19 @@
-(** The wiki table of contents a Keeper turn carries.
+(** The wiki directory observed once at the start of a Keeper turn.
+    Direct turns, autonomous turns and previews share this observation. *)
 
-    The turn reads it once at its start, from the pages through
-    {!Tool_wiki.read_index_entries}, not from [index.md]. The runtime.toml
-    switch [wiki_contents.enabled] (default on) is read here, so every place
-    that builds a Keeper turn's context — the autonomous turn, the direct
-    turn and the dashboard preview — agrees on whether the wiki is listed. *)
+type page = private Named of string | Unnamed
+
+val page_of_file : string -> page
+(** A wiki file's basename. Only the name the wiki accepts as a topic
+    can enter a request. Any other file only contributes to the count. *)
 
 type t =
-  | Off
-      (** [wiki_contents.enabled] is false, or the caller observed nothing:
-          the wiki is not listed and no paragraph is carried. *)
-  | Listed of Wiki_journal.entry list
-      (** One entry per wiki file in name order; [[]] for no page. *)
-  | Unlisted of string
-      (** Why the wiki directory could not be listed. Log text only; it does
-          not reach the model. *)
+  | Off  (** Disabled or no observation requested. *)
+  | Listed of page list  (** One per regular page file, in name order. *)
+  | Unlisted of string  (** Directory error for the operator log. *)
 
 val observe : base_path:string -> t
-(** [Off] when the switch is off, without touching the wiki directory.
-    Otherwise the listing of [<base_path>/.masc/wiki]. Reads the filesystem. *)
+(** [wiki_contents.enabled] defaults to true. When off, no filesystem
+    access. When on, {!Tool_wiki.list_pages} checks the directory and
+    file types. The turn opens neither page contents nor the saved index.
+    A name records what was listed. Opening it later can still fail. *)

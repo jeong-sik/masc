@@ -42,7 +42,7 @@ module KeeperWikiContents : sig
   val enabled_toml_key : string
 
   val enabled : unit -> bool
-  (** Whether a Keeper turn carries the wiki table of contents. The default
+  (** Whether to list wiki files when preparing a Keeper turn. The default
       is in the runtime.toml this build carries ({!Shipped_runtime_toml}). *)
 end
 

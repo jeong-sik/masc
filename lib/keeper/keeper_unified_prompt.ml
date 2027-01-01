@@ -1967,11 +1967,8 @@ let format_workspace_memory_observation ?access = function
 
 (* The wiki's page names and how this request opens one. A name is what
    [keeper_wiki_read] takes as its topic, so the names go with the route: a
-   request without the reader gets the page count alone. The names change when
-   a page is added or removed, which is when the count changes too. A file put
-   in the directory by hand can have any name, a line break or a comma in it
-   as well, so only a name the wiki itself would give is written out and the
-   rest are counted. *)
+   request without the reader gets the page count alone. The section
+   changes with the names or route, even if the count is unchanged. *)
 let format_wiki_observation ?access = function
   | Keeper_wiki_contents.Off | Keeper_wiki_contents.Listed [] -> None
   | Keeper_wiki_contents.Unlisted _ ->
@@ -1984,10 +1981,9 @@ let format_wiki_observation ?access = function
         | Direct -> Prompt_names.keeper_context_wiki_retrieval_direct
         | Discoverable -> Prompt_names.keeper_context_wiki_retrieval_discoverable
         | Unavailable -> Prompt_names.keeper_context_wiki_retrieval_unavailable in
-    let page_name = function
-      | Wiki_journal.Page { file; _ } | Wiki_journal.Unreadable { file; _ } ->
-        Result.to_option (Wiki_page_name.validate_page_name (Filename.remove_extension file)) in
-    let names = List.filter_map page_name entries in
+    let names =
+      List.filter_map (function Keeper_wiki_contents.Named name -> Some name | Unnamed -> None)
+        entries in
     let unnamed = match List.length entries - List.length names with
       | 0 -> []
       | count ->

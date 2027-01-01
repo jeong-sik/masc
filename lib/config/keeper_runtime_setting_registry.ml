@@ -921,7 +921,7 @@ let all =
       ~value_kind:Boolean
       ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Keeper memory recall" ]
       ~category:Memory
-      "Enable memory recall prompt injection"
+      "Include ordinary memory in the initial request. A resumed session can keep unchanged entries."
   ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMemoryOs.facts_max_bytes ())))
@@ -948,7 +948,7 @@ let all =
       ~value_kind:(Integer Number_unit.Bytes)
       ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Keeper_memory_digest" ]
       ~category:Memory
-      "Most bytes of a Keeper's own facts its turn is given; the rest are found by memory search"
+      "Byte target for the ordinary memory digest. Search can find omitted facts when available."
   ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperWikiContents.enabled ())))
       ~env_name:Env_config_keeper.KeeperWikiContents.enabled_env_key
@@ -956,7 +956,7 @@ let all =
       ~value_kind:Boolean
       ~consumers:[ "Keeper_wiki_contents" ]
       ~category:Turn
-      "Whether each Keeper turn carries the wiki table of contents"
+      "Include the wiki page count and valid names when the Keeper can use the wiki reader. Without it, show only the count."
   ; shipped_file_setting
       ~effective:
         (Reader

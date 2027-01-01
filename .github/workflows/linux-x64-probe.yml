@@ -119,6 +119,7 @@ on:
           - radio-guest-clock
           - radio-desk-waits
           - radio-previous-window
+          - radio-change-installer
           - radio-slot-discussion
           - radio-talk-end
           - radio-catalogue-pair
@@ -1226,6 +1227,39 @@ jobs:
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error
+
+  radio-change-installer:
+    if: inputs.target == 'radio-change-installer' && inputs.candidate_sha == '20d10fd5a10fb7c6ff4821f6f30d2c0c5620f4d9'
+    name: Verify the station installer with its own worker
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - name: Confirm the station revision
+        run: test "$(git rev-parse HEAD)" = "20d10fd5a10fb7c6ff4821f6f30d2c0c5620f4d9"
+      - uses: ./.github/actions/setup-ocaml-toolchain
+      - uses: ./.github/actions/pin-ocaml-deps
+      - uses: ./.github/actions/install-ocaml-deps
+        with:
+          install-flags: --with-test
+      - name: Build the publisher and connect the newsroom and relief presenters
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          opam exec -- dune build bin/masc_addon_worker.exe
+          install -m 755 _build/default/bin/masc_addon_worker.exe "$RUNNER_TEMP/radio/bin/masc-addon-worker"
+          git rev-parse HEAD
+          sha256sum "$RUNNER_TEMP/radio/bin/masc-addon-worker"
+          export PATH="$RUNNER_TEMP/radio/bin:$PATH"
+          python -B -I -m unittest discover -s addons/tests -p test_radio_realtime_ops.py -v -k test_installer_wires_newsroom_desk_and_standby_outputs 2>&1 | tee "$RUNNER_TEMP/result.txt"
+          grep -E '^Ran 1 test ' "$RUNNER_TEMP/result.txt"
+          grep -x 'OK' "$RUNNER_TEMP/result.txt"
 
   radio-slot-discussion:
     if: inputs.target == 'radio-slot-discussion'

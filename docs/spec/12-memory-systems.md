@@ -1374,6 +1374,21 @@ changes to resource summaries and facets. A resource tag outside the World
 facet contract stays searchable but is omitted from the briefing's topic
 list. Edges are read separately.
 
+Each World fact returned by `query` or `question` includes
+`conflicting_fact_ids`. Open these World IDs with `id` to check a direct
+objection even if its wording differs or it fell outside the page.
+The list contains each active, readable peer linked by a `Contradicts`
+edge in either direction once. It includes no peer text or edge reason.
+An empty list says only that the reader has no such recorded link.
+Older responses and indexed resources do not carry this field.
+
+Search reads the links in the transaction that supplies the visible
+documents. A question rechecks links and permissions when the selected
+facts are read back. A peer can have arrived while the model was answering.
+These pointers do not enter the model's numbered list or add to
+`matches`, `read_count`, or `left_since_count`. They do not establish
+which claim is correct. The separate Curator classification still applies.
+
 Active World reads can reuse unfiltered database rows on the same
 SQLite connection while its data version is unchanged. Every projection
 checks permissions again, once per owner within that projection. This

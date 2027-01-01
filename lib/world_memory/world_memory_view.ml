@@ -36,6 +36,21 @@ let contradictions ~facts edges =
   | _ :: _ as edges -> edges_between facts edges
 ;;
 
+let conflicting_ids ~facts edges =
+  let module Map = Set_util.StringMap in
+  let add id peer =
+    Map.update id (fun previous ->
+      Some (Ids.add peer (Option.value previous ~default:Ids.empty)))
+  in
+  let peers =
+    List.fold_left (fun map (edge : world_edge) ->
+      map |> add edge.from_fact_id edge.to_fact_id |> add edge.to_fact_id edge.from_fact_id)
+      Map.empty (contradictions ~facts edges)
+  in
+  fun (fact : world_fact) ->
+    Option.fold ~none:[] ~some:Ids.elements (Map.find_opt fact.fact_id peers)
+;;
+
 let of_snapshot ~reads_keeper (snapshot : World_memory_snapshot.t) change_log =
   let shown = World_memory_snapshot.for_history ~reads_keeper snapshot in
   let visible = shown.current in

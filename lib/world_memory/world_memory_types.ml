@@ -734,6 +734,7 @@ type search_hit =
   ; body : string
   ; score : float
   ; matched_terms : Workspace_memory_terms.evidence
+  ; conflicting_fact_ids : string list
   }
 
 let search_hit_fields (h : search_hit) =

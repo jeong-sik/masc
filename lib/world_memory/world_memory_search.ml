@@ -161,13 +161,16 @@ let searchable (row : document) = row.title ^ " " ^ row.body ^ " " ^ row.facets
 
 (* Materialize query words only for the partial hits on this page.
    Both decisions use the same visible document, after the read closes. *)
-let project query { row; subject; score; complete } =
+let project query ~conflicting_ids { row; subject; score; complete } =
   let matched_terms =
     if complete then Terms.Omitted else Terms.partial query ~text:(searchable row)
   in
+  let conflicting_fact_ids =
+    match subject with Shared_fact fact -> conflicting_ids fact | Resource _ -> []
+  in
   let hit =
     { entry_type = row.kind; target_id = row.id; title = row.title; body = row.body
-    ; score; matched_terms }
+    ; score; matched_terms; conflicting_fact_ids }
   in
   match subject with
   | Shared_fact fact -> Fact_hit (hit, fact)
@@ -177,18 +180,24 @@ let project query { row; subject; score; complete } =
 let visible_subject ~reads_keeper db =
   let module Map = Set_util.StringMap in
   let* facts = World_memory_rows.facts ~include_inactive:false db in
-  let+ entries = World_memory_rows.index db in
+  let* entries = World_memory_rows.index db in
   let { World_memory_snapshot.visible_facts; visible_entries } =
     World_memory_snapshot.visible ~reads_keeper ~facts ~entries
+  in
+  let+ edges = match visible_facts with
+    | [] -> Ok []
+    | _ :: _ -> World_memory_rows.edges db
   in
   let facts = List.fold_left (fun acc (f : world_fact) -> Map.add f.fact_id f acc)
       Map.empty visible_facts
   and entries = List.fold_left (fun acc (e : index_entry) -> Map.add e.entry_id e acc)
       Map.empty visible_entries in
-  fun kind id ->
+  let lookup kind id =
     match kind with
     | Fts_world_fact -> Map.find_opt id facts |> Option.map (fun fact -> Shared_fact fact)
     | Fts_indexed _ -> Map.find_opt id entries |> Option.map (fun entry -> Resource entry)
+  in
+  lookup, World_memory_view.conflicting_ids ~facts:visible_facts edges
 ;;
 
 let score_of_row stmt =
@@ -200,7 +209,7 @@ let score_of_row stmt =
    Short terms need to consider every row. Never include a bad copy in
    the corpus, even if another copy was valid. *)
 let collect ~reads_keeper words db =
-  let* visible = visible_subject ~reads_keeper db in
+  let* visible, conflicting_ids = visible_subject ~reads_keeper db in
   let sql, bindings = statement words in
   let documents = Hashtbl.create default_limit in
   let scores = Hashtbl.create default_limit in
@@ -224,7 +233,7 @@ let collect ~reads_keeper words db =
             Option.iter (Hashtbl.replace scores key) score;
             Ok (count + 1)))
   in
-  Ok (documents, scores, physical <> Hashtbl.length documents)
+  Ok ((documents, scores, physical <> Hashtbl.length documents), conflicting_ids)
 ;;
 
 (* SQL visibility predicates cannot change the corpus of bm25(). Only
@@ -318,7 +327,7 @@ let find ~reads_keeper ~base_path ~query ~limit =
     in
     match documents with
     | None -> Ok empty
-    | Some corpus ->
+    | Some (corpus, conflicting_ids) ->
       (* The file and transaction have been closed. Return to the submitter
          before scheduling the CPU work. A submit nested in the I/O job
          would just run inline at its I/O weight. *)
@@ -327,7 +336,7 @@ let find ~reads_keeper ~base_path ~query ~limit =
         let complete = List.fold_left (fun n row -> if row.complete then n + 1 else n) 0 hits in
         let selected = List.take (Int.max 0 (Int.min max_limit limit)) hits in
         { terms = query
-        ; hits = List.map (project query) selected
+        ; hits = List.map (project query ~conflicting_ids) selected
         ; total_matches = List.length hits
         ; all_terms_count = count complete
         })

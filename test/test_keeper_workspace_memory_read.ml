@@ -66,6 +66,16 @@ let check_conflicts base_path expected =
   check pairs "the index names both shared, active endpoints" expected (List.map endpoints rows)
 ;;
 
+let conflicting_ids base_path query fact_id =
+  let page = read base_path (`Assoc ["query", `String query]) in
+  match items "matches" page with
+  | [hit] ->
+    check string "the search still returns only the requested fact" fact_id (field "target_id" hit);
+    check int "a reference does not inflate the number of matches" 1 Json.(member "total_matches" page |> to_int);
+    List.map Json.to_string (items "conflicting_fact_ids" hit)
+  | _ -> fail "expected one matching fact"
+;;
+
 let test_open_both_sides () =
   with_workspace @@ fun base_path ->
   let mine = publish base_path keeper_name 1. "Shop opens at nine" in
@@ -74,7 +84,13 @@ let test_open_both_sides () =
   link base_path 4. hidden World.Contradicts mine;
   link base_path 5. other World.Contradicts hidden;
   check_conflicts base_path [];
+  check (list string) "even the reader's own private conflict stays private" []
+    (conflicting_ids base_path "nine" mine);
   link base_path 6. mine World.Contradicts other;
+  check (list string) "the outgoing peer has none of the queried words" [other]
+    (conflicting_ids base_path "nine" mine);
+  check (list string) "a canonical fact still names the incoming challenge" [mine]
+    (conflicting_ids base_path "noon" other);
   let counts = read base_path inventory in
   check int "shared facts" 2 Json.(counts |> member "fact_count" |> to_int);
   check int "canonical facts" 1 Json.(counts |> member "canonical_count" |> to_int);
@@ -106,7 +122,10 @@ let test_open_both_sides () =
   open_fact from_id mine mine_sources;
   open_fact to_id other [];
   check bool "even the reader's private fact stays outside shared memory" false
-    Json.(read base_path (detail hidden) |> member "found" |> to_bool)
+    Json.(read base_path (detail hidden) |> member "found" |> to_bool);
+  link base_path 7. other World.Contradicts mine;
+  check (list string) "reciprocal links name a fact once" [other]
+    (conflicting_ids base_path "nine" mine)
 ;;
 
 let test_recover_a_world_id () =
@@ -371,6 +390,8 @@ let test_same_id_new_kind_and_stale_index () =
   check bool "the earlier body and facet are gone" true
     (matches "Obsolete" = [] && matches "sunrise" = []);
   check string "only the new resource kind remains" "mcp_resource" (field "entry_type" (only "timetable"));
+  check bool "an indexed resource never has World fact links" false
+    (List.mem_assoc "conflicting_fact_ids" (Json.to_assoc (only "timetable")));
   check (list string) "matching IDs in separate namespaces still yield two documents"
     ["mcp_resource"; "world_fact"]
     (matches "harbour" |> List.map (field "entry_type") |> List.sort String.compare);
@@ -767,11 +788,15 @@ let test_retired_peers () =
   link base_path 4. first World.Refines middle;
   link base_path 5. middle World.Supersedes last;
   check_conflicts base_path [];
+  let peers () = conflicting_ids base_path "Closed" middle in
+  check (list string) "supersession and refinement alone are not conflicts" [] (peers ());
   link base_path 6. first World.Contradicts middle;
   link base_path 7. middle World.Contradicts last;
   check_conflicts base_path [first, middle; middle, last];
+  check (list string) "both active peers are named" (List.sort String.compare [first; last]) (peers ());
   retire base_path 8. first World.Superseded;
   check_conflicts base_path [middle, last];
+  check (list string) "a superseded conflict cannot cast doubt on a current hit" [last] (peers ());
   let remaining = read base_path (detail middle) |> items "edges" in
   check (list (pair (pair string string) string)) "only links to the active peer remain"
     [ (middle, last), World.edge_kind_to_string World.Supersedes
@@ -779,6 +804,7 @@ let test_retired_peers () =
     (List.map (fun edge -> endpoints edge, field "kind" edge) remaining);
   retire base_path 9. last World.Molted;
   check_conflicts base_path [];
+  check (list string) "no remaining conflicts" [] (peers ());
   List.iter (fun id ->
     check bool "a retired ID no longer opens" false
       Json.(read base_path (detail id) |> member "found" |> to_bool)) [first; last];
@@ -834,7 +860,7 @@ let test_curator_and_corrupt_world () =
     let result = Reader.handle ~keeper_name ~base_path ~args in
     check bool "a corrupt relation fails the read even with a usable Curator ledger" true
       (result.disposition = Tool_result.Failed Tool_result.Dependency_unavailable))
-    [inventory; index; conflicts; detail a]
+    [inventory; index; conflicts; detail a; `Assoc ["query", `String "nine"]]
 ;;
 
 let () =

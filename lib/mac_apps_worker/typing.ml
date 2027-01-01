@@ -119,23 +119,30 @@ module Make (Mac : S) = struct
        | (Some _ | None), _ -> None)
     | Ok _ | Error _ -> None
 
+  let value element = match Mac.read element [ "AXValue" ] with Ok [ value ] -> value | Ok _ | Error _ -> Nothing
+
+  let held element = match value element with
+    | Text now -> Some now
+    | Number now -> Some (Tree.number now)
+    | Nothing | Unread | Flag _ | Element _ | Many _ | Place _ | Extent _ | Span _ -> None
+
   (* Chromium says that it takes one, and does nothing with it. So does WebKit:
      https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilityObject.h#L575 *)
   let takes_a_text element =
     Mac.may_write element "AXSelectedText" && not (Pages_of.is_of_chromium element || Pages_of.is_of_webkit element)
 
-  (* A successful write can be slow to show, or the app can stop telling
-     us where the caret is. Sending the same input as keys can insert it
-     twice. Only an explicit refusal permits another method. *)
-  let insert run element text =
-    let before = caret element in
+  (* Any text that goes in moves the caret, or changes what the field holds. Some apps say that they take one and leave
+     both as they were. *)
+  let insert run element text ~can_go_in_again =
+    let caret_before = caret element and held_before = held element in
     match Mac.write element "AXSelectedText" (Text text) with
+    | Ok () when Option.is_none caret_before && Option.is_none held_before -> Took (Some Doubt.Insertion_unsaid)
     | Ok () ->
-      let moved previous () =
-        Option.fold (caret element) ~none:false ~some:(fun now -> now <> previous) in
-      if Option.fold before ~none:false ~some:(fun previous ->
-          Aim_of.until run ~most:longest_for_a_text_to_show (moved previous))
-      then Took None
+      let has_changed before now = Option.is_some before && Option.is_some now && now <> before in
+      let has_come () = has_changed caret_before (caret element) || has_changed held_before (held element) in
+      let is_as_it_was () = caret element = caret_before && held element = held_before in
+      if Aim_of.until run ~most:longest_for_a_text_to_show has_come then Took None
+      else if can_go_in_again && is_as_it_was () then Did_not_take
       else Took (Some Doubt.Insertion_unsaid)
     | Error No_answer -> Broke_off unsure
     | Error (Gone | Not_offered | Code _) -> Did_not_take
@@ -156,13 +163,6 @@ module Make (Mac : S) = struct
          let field = match caret.goal with In_field field -> Some field | At_place _ -> None in
          let has_it = Option.fold field ~none:false ~some:(Aim_of.has_the_keyboard run) in
          Ok (if Option.is_some now || has_it then None, None else Some Doubt.Caret_unsaid, field))
-
-  let value element = match Mac.read element [ "AXValue" ] with Ok [ value ] -> value | Ok _ | Error _ -> Nothing
-
-  let held element = match value element with
-    | Text now -> Some now
-    | Number now -> Some (Tree.number now)
-    | Nothing | Unread | Flag _ | Element _ | Many _ | Place _ | Extent _ | Span _ -> None
 
   (* Some pages report a paragraph terminator after the last line. An
      extra line break in a native field is a different value. *)
@@ -244,7 +244,13 @@ module Make (Mac : S) = struct
     let into = Option.fold at ~none:"" ~some:(fun (item : Mac.element Tree.item) -> " into " ^ Words.called item.told) in
     let typed = Printf.sprintf "typed %d letters%s" (List.length (letters text)) into in
     let outcome = Option.bind at (Aim_of.landing run) in
-    let as_a_whole field = if takes_a_text field then insert run field text else Did_not_take in
+    (* A field that hides its text can say that there is none. A page can be busy for seconds, or have put the text
+       somewhere else at once. Each of them would get it twice. *)
+    let tells_what_it_has field =
+      not (Option.fold at ~none:false ~some:(fun (item : Mac.element Tree.item) -> item.hides)
+           || Tree_of.is_in_a_page field) in
+    let as_a_whole field =
+      if takes_a_text field then insert run field text ~can_go_in_again:(tells_what_it_has field) else Did_not_take in
     match Option.fold field ~none:Did_not_take ~some:as_a_whole with
     | Took doubt ->
       let said = if doubt = Some Doubt.Insertion_unsaid then "sent text" ^ into else typed in
@@ -358,10 +364,12 @@ module Make (Mac : S) = struct
       && Aim_of.shows run element ~most:longest_for_a_text_to_show is_selected
     | Some _ | None -> false
 
-  (* As if somebody selected all that is there and typed over it, so that the app hears of it. *)
+  (* As if somebody selected all that is there and typed over it, so that the app hears of it. A value that is written
+     next takes the place of all that is there. In a page it can be keys. *)
   let type_over run element text =
     if takes_a_text element && select_all run element then
-      writing run element text (fun () -> insert run element text)
+      writing run element text (fun () ->
+          insert run element text ~can_go_in_again:(not (Tree_of.is_in_a_page element)))
     else Did_not_take
 
   (* The same with keys. *)

@@ -110,6 +110,11 @@ final class Canvas: NSView {
     }
 }
 
+/// It says that it takes a text as a whole, and leaves everything as it is. Keys write in it.
+final class KeysOnly: NSTextView {
+    override func setAccessibilitySelectedText(_ text: String?) { Diary.note("ignored", ["text": text ?? ""]) }
+}
+
 final class Board: NSView {
     override var isFlipped: Bool { true }
 }
@@ -167,6 +172,13 @@ final class Things: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSText
         return scroll
     }
 
+    private func keysOnly(_ frame: NSRect) -> NSTextView {
+        let text = KeysOnly(frame: frame)
+        text.setAccessibilityLabel("Keys only")
+        text.delegate = self
+        return text
+    }
+
     @discardableResult
     private func window(_ title: String, _ content: NSView, at place: NSPoint = NSPoint(x: 60, y: 60)) -> NSWindow {
         let window = Paper(contentRect: NSRect(origin: place, size: content.frame.size),
@@ -217,6 +229,7 @@ final class Things: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSText
         button("Link", NSRect(x: 20, y: 538, width: 80, height: 30), #selector(openAnotherApp))
         button("Alert…", NSRect(x: 115, y: 538, width: 80, height: 30), #selector(ask))
         button("Busy…", NSRect(x: 210, y: 538, width: 80, height: 30), #selector(openAndWork))
+        board.addSubview(keysOnly(NSRect(x: 20, y: 574, width: 280, height: 20)))
         spinner.style = .spinning
         status.frame = NSRect(x: 20, y: 378, width: 290, height: 24)
         let rows = NSScrollView(frame: NSRect(x: 330, y: 20, width: 240, height: 560))
@@ -382,7 +395,7 @@ final class Things: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSText
     }
     func textDidChange(_ change: Notification) {
         let text = change.object as! NSTextView
-        Diary.note("text", ["name": "Notes", "holds": text.string])
+        Diary.note("text", ["name": text.accessibilityLabel()!, "holds": text.string])
     }
 
     // -- Menus.

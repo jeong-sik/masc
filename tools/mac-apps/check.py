@@ -207,12 +207,25 @@ def texts_go_in_as_they_are(s: Stage) -> None:
     name, notes = look.number('text field "Name"'), look.number('text area "Notes"')
     lines = f"{MIXED}\nsecond line"
     s.went_well(s.run(step("fill", element=name, text=MIXED), step("fill", element=notes, text=lines),
-                      step("fill", element=look.number('secure text field "Secret"'), text="s3cret")))
+                      step("fill", element=look.number('secure text field "Secret"'), text="s3cret"),
+                      click(look.number('button "Save"'))))
     s.expect(s.texts() == {"Name": MIXED, "Notes": lines, "Secret": "s3cret"}, "fill replaces what is there", s.texts())
+    s.expect(s.target.names("pressed") == ["Save"], "and the run goes on after a field that hides it", s.target.rows())
     s.went_well(s.run(click(notes), press("Meta+ArrowDown"), write(" 셋"), press("Backspace"), write("3")))
     s.expect(s.texts().get("Notes") == f"{lines} 3", "keys go where the caret is", s.texts())
     s.went_well(s.run(click(name), press("Meta+a"), write("Oat")))
     s.expect(s.texts().get("Name") == "Oat", "Meta+a selects all of it", s.texts())
+
+
+@behind
+def what_ignores_a_text_gets_it_with_keys(s: Stage) -> None:
+    look = s.look()
+    ran = s.run(click(look.number('text area "Keys only"')), write("aB 한"), click(look.number('button "Save"')))
+    s.went_well(ran)
+    s.expect([row["text"] for row in s.target.rows("ignored")] == ["aB 한"], "it says that it takes one", s.target.rows())
+    s.expect(s.texts() == {"Keys only": "aB 한"}, "and has it once", s.texts())
+    s.expect(s.target.names("pressed") == ["Save"], "before the next step", s.target.rows("pressed", "text"))
+    s.fact("it takes so many seconds", round(ran.seconds, 2))
 
 
 @behind
@@ -1479,8 +1492,8 @@ def pages_are_used_from_another_space(s: Stage) -> None:
 SCENARIOS: tuple[Scenario, ...] = (
     a_window_tells_what_is_in_it, elements_are_pressed, what_lies_over_a_button_is_not_pressed_for_it,
     whoever_approves_a_run_reads_what_it_presses,
-    texts_go_in_as_they_are, the_pointer_reaches_a_canvas, keys_reach_what_takes_no_text, a_list_scrolls_and_opens,
-    the_menu_bar_is_chosen_from,
+    texts_go_in_as_they_are, what_ignores_a_text_gets_it_with_keys,
+    the_pointer_reaches_a_canvas, keys_reach_what_takes_no_text, a_list_scrolls_and_opens, the_menu_bar_is_chosen_from,
     what_has_no_target_finds_the_window, pop_up_menus_open, a_combo_box_is_filled_in_and_chosen_from,
     sheets_and_popovers_belong_to_their_window, a_run_goes_on_in_another_window,
     a_closed_window_is_gone_until_it_opens_again, tabs_of_a_window_take_turns, an_app_that_comes_up_by_itself_goes_back,

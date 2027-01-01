@@ -189,6 +189,11 @@ message. While an input method is on, such as the Korean one, Safari hands a lin
 to its page after the letters that follow it, so there the worker waits until each line
 and each break shows.
 
+Some other apps say that they take a text, and leave the field as it was. When neither the
+caret nor the text has changed after three seconds, the worker types there, too. A field
+that hides its text, and one in a page, can have it all the same. There the answer only
+says that nobody knows, and the run goes on.
+
 An app that has just opened something can be busy with it, as a chat with a long history
 is, and answers nobody in that time. A look, and the last one of a run, wait some seconds
 for it before they take the picture. When no answer has come by then, they say so.

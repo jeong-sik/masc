@@ -2489,7 +2489,7 @@ let a_page_that_misses_keys_cannot_send_the_old_draft () =
    lone newline. Typing replaced it with the new text, with no trailing
    newline. A plain text area with the same initial value must keep it. *)
 let a_cleared_paragraph_is_not_a_line_of_a_plain_draft () =
-  let try_it ~rich ~before ~drop ~may_send =
+  let try_it ?children ~rich ~before ~drop ~may_send () =
     let module P = Page () in
     P.empty_paragraph_only := true;
     P.has_the_caret := true;
@@ -2499,6 +2499,7 @@ let a_cleared_paragraph_is_not_a_line_of_a_plain_draft () =
         if drop && text = "R" then (P.text := ""; P.choose 0 0);
         takes ~code ~text held);
     let send = click [ on (number_of (P.look ()) "button \"Send\"") ] in
+    Option.iter (set P.draft "AXChildren") children;
     let ran = P.run [ write "Rye\n귀리"; send ] in
     let result = "Rye\n귀리" ^ (if drop then "" else before) in
     check string "one insertion reached the page" result !P.heard;
@@ -2511,10 +2512,14 @@ let a_cleared_paragraph_is_not_a_line_of_a_plain_draft () =
       check (list string) "the missing line stopped submission" [] !P.sent
     end
   in
-  try_it ~rich:true ~before:"" ~drop:false ~may_send:true;
-  try_it ~rich:false ~before:"\n" ~drop:false ~may_send:true;
-  try_it ~rich:false ~before:"\n" ~drop:true ~may_send:false;
-  try_it ~rich:true ~before:"\n\n" ~drop:true ~may_send:false
+  try_it ~rich:true ~before:"" ~drop:false ~may_send:true ();
+  try_it ~rich:false ~before:"\n" ~drop:false ~may_send:true ();
+  try_it ~rich:false ~before:"\n" ~drop:true ~may_send:false ();
+  try_it ~rich:true ~before:"\n" ~drop:true ~may_send:false ();
+  try_it ~rich:true ~before:"\n\n" ~drop:true ~may_send:false ();
+  List.iter (fun children ->
+      try_it ~children ~rich:true ~before:"" ~drop:false ~may_send:false ())
+    [ Nothing; Unread; Many [| Unread |] ]
 
 let a_page_confirms_the_selection_and_its_surroundings () =
   let check_range ~reported ~drops_suffix ~can_send =

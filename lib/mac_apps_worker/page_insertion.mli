@@ -3,10 +3,13 @@
 type t
 
 val expect :
-  before:string -> selected:string option -> range:(int * int) option -> text:string -> t option
+  before:string -> selected:string option -> range:(int * int) option ->
+  no_children:bool -> text:string -> t option
 (** Accessibility ranges count UTF-16 code units. An unreadable selection
     or a range inside a surrogate pair gives no prediction. Some rich
-    fields omit paragraph breaks from the length of a full selection. *)
+    fields omit paragraph breaks from the length of a full selection.
+    [no_children] requires an explicitly empty list in the same reading
+    as the value and caret. Unavailable children give no such evidence. *)
 
 type comparison = Match | Needs_rich_text | Different
 

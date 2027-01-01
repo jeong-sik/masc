@@ -15,7 +15,7 @@ let advance value index units =
   in
   next index units
 
-let expect ~before ~selected ~range ~text =
+let expect ~before ~selected ~range ~no_children ~text =
   let open Option.Syntax in
   let whole = match selected with
     | Some chosen when chosen <> "" ->
@@ -35,11 +35,12 @@ let expect ~before ~selected ~range ~text =
     else
       let prefix = String.sub before 0 first in
       let suffix = String.sub before last (String.length before - last) in
-      (* After clearing a rich editor its only remaining paragraph can
-         be reported as a newline. Keep the ordinary prediction as well:
-         in a plain text area that newline is part of the user's draft. *)
+      (* A lone newline with the caret at the start can be the last
+         paragraph of a cleared editor. An existing text child (even one
+         line break), or a missing child list, rules out that reading.
+         A plain field still has to keep the newline. *)
       let empty_paragraph =
-        if before = "\n" && length = 0 then Some text else None in
+        if before = "\n" && from = 0 && length = 0 && no_children then Some text else None in
       Some { before; expected = prefix ^ text ^ suffix; empty_paragraph }
 
 type comparison = Match | Needs_rich_text | Different

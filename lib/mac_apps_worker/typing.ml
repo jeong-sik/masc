@@ -228,10 +228,13 @@ module Make (Mac : S) = struct
      the selection before the first stroke and compare the entire result.
      The counts above only pace line breaks in an input method. *)
   let expected_insertion field text =
-    match Mac.read field [ "AXValue"; "AXSelectedText"; "AXSelectedTextRange" ] with
-    | Ok [ value; selected; range ] ->
+    match Mac.read field [ "AXValue"; "AXSelectedText"; "AXSelectedTextRange"; "AXChildren" ] with
+    | Ok [ value; selected; range; children ] ->
+      (* Value.elements also returns [] when the read fails. *)
+      let no_children = children = Many [||] in
       Option.bind (Value.text value) (fun before ->
-          Page_insertion.expect ~before ~selected:(Value.text selected) ~range:(Value.span range) ~text)
+          Page_insertion.expect ~before ~selected:(Value.text selected) ~range:(Value.span range)
+            ~no_children ~text)
     | Ok _ | Error _ -> None
 
   let text run text =

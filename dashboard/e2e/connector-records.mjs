@@ -142,6 +142,10 @@ async function checkTimeWindows({ page, list, size, capture, press }) {
   assert.equal(await windows.count(), 2)
   assert.equal(await list.getByRole('article').count(), 0, 'A folded stretch left a record on the list')
   await capture(page, size + '-connector-windows')
+  // The columns hold their place down the list. A phone has no room for them.
+  const columns = await windows.evaluateAll(lines => lines.map(line =>
+    Array.from(line.querySelectorAll('.ct-window-count'), cell => cell.getBoundingClientRect().right).filter(Boolean)))
+  if (size === 'desktop') assert.deepEqual(columns[0], columns[1], 'A service moved to another column between two lines')
   for (const line of await windows.all()) {
     assert(await line.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'A folded stretch runs off its line')
     assert((await line.boundingBox()).height >= 44, 'A folded stretch is too small to tap')
@@ -149,6 +153,7 @@ async function checkTimeWindows({ page, list, size, capture, press }) {
   await press(windows.first())
   await list.locator('.ct-turn-head').waitFor()
   await list.getByRole('region', { name: '스레드 2건' }).waitFor()
+  await list.getByRole('list', { name: 'Keeper별로 한 일' }).getByText('dawn', { exact: true }).waitFor()
   assert.equal(await list.getByRole('region', { name: /웹훅 수신/ }).count(), 0, 'Opening one stretch opened the other')
   await capture(page, size + '-connector-window-open')
   await choice.selectOption('')

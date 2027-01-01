@@ -99,10 +99,25 @@ function byService(rows: readonly TimelineRow[]) {
   return [...services.values()]
 }
 
-/** How many records each service has in a window, and what each Keeper did
- *  there. Services and a Keeper's operations come most frequent first, and the
- *  Keeper of the newest record comes first. */
-export function windowSummary({ rows }: TimeWindow) {
+// A line has room for a few services; the others share the last column.
+const shownServices = 6
+
+export interface WindowColumns {
+  readonly services: readonly Pick<Operation, 'providerId' | 'service'>[]
+  /** Some records went through a service without a column of its own. */
+  readonly others: boolean
+}
+
+/** The services of every window, most used first. Each folded line counts them
+ *  in this order, so one service stands in one column down the list. */
+export function windowColumns(lines: readonly TimelineLine[]): WindowColumns {
+  const services = tally(lines.flatMap(({ item }) => item.kind === 'window' ? item.rows : []), () => '').sort(mostFirst)
+  return { services: services.slice(0, shownServices), others: services.length > shownServices }
+}
+
+/** What a window holds: the records of each column, and what each Keeper did.
+ *  The Keeper of the newest record comes first. */
+export function windowSummary({ rows }: TimeWindow, { services }: WindowColumns) {
   const keepers = new Map<string | null, TimelineRow[]>()
   for (const row of rows) {
     const keeper = rowKeeper(row)
@@ -110,8 +125,10 @@ export function windowSummary({ rows }: TimeWindow) {
     if (own) own.push(row)
     else keepers.set(keeper, [row])
   }
+  const counts = services.map(({ providerId }) => rows.filter(row => row.connection.providerId === providerId).length)
   return {
-    services: tally(rows, () => '').sort(mostFirst),
+    counts,
+    others: counts.reduce((left, count) => left - count, rows.length),
     keepers: Array.from(keepers, ([keeper, own]) => ({ keeper, did: byService(own) })),
     failed: rows.filter(row => row.outcome === 'failed').length,
     waiting: rows.filter(row => row.outcome === 'waiting').length,

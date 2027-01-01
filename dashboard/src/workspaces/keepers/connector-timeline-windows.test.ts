@@ -48,19 +48,23 @@ describe('Timeline lines folded by the clock', () => {
     choose(view, '15')
     const [quarter, ...others] = windows(view)
     expect(others).toHaveLength(0)
-    // Each service has its records counted, and each Keeper what it did through them.
+    // The line counts the records of each service and names who acted.
     const line = within(quarter!)
     line.getByText('21:00–21:15')
     line.getByText('3줄')
     line.getByText('실패 1')
     expect(line.getByText('Atlassian').parentElement!.textContent).toMatch(/2\s*$/)
     expect(line.getByText('Discord').parentElement!.textContent).toMatch(/2\s*$/)
-    expect(line.getByText('digest').nextElementSibling?.textContent).toMatch(/ 2$/)
-    expect(line.getByText('harbor').nextElementSibling?.textContent).toMatch(/ 2$/)
+    line.getByText(/digest.*harbor/)
     view.getByText('#later')
     expect(view.queryByText('#first')).toBeNull()
 
+    // Opened, it says what each Keeper did before its own lines.
+    expect(view.queryByRole('list', { name: 'Keeper별로 한 일' })).toBeNull()
     fireEvent.click(quarter!)
+    const did = within(view.getByRole('list', { name: 'Keeper별로 한 일' }))
+    expect(did.getByText('digest').closest('li')!.textContent).toMatch(/ 2$/)
+    expect(did.getByText('harbor').closest('li')!.textContent).toMatch(/ 2$/)
     view.getByText('#first')
     view.getByText('#second')
     fireEvent.click(windows(view)[0]!)
@@ -74,6 +78,32 @@ describe('Timeline lines folded by the clock', () => {
     choose(again, '')
     expect(windows(again)).toHaveLength(0)
     again.getByText('#first')
+  })
+
+  it('keeps one service in one column down the list, and sums the services past the last column', () => {
+    const providers = ['github', 'notion', 'linear', 'sentry', 'figma', 'stripe', 'airtable', 'asana']
+    const many: TimelineSource = { ...source, connections: providers.map(providerId =>
+      ({ providerId, providerLabel: providerId.toUpperCase(), state: { kind: 'on' } })) }
+    const used = (providerId: string, ts: number, turn: number) => ({ ...call(ts, turn), tool: providerId + '_search' })
+    const Many = () => html`<${ConnectorTimeline} sources=${[many]} sourcesReady renderResult=${() => null}
+      preferences=${useTimelinePreferences(key)} rows=${connectorCalls(many, [
+        // 21:00 uses every service once and the first one twice more. 20:00 uses the last two only.
+        ...providers.map((id, i) => used(id, clock(21, 50 - i), 40 - i)),
+        used('github', clock(21, 20), 20), used('github', clock(21, 10), 19),
+        ...['stripe', 'asana'].map((id, i) => used(id, clock(20, 30 - i), 10 - i)),
+      ])} />`
+    window.localStorage.setItem(key, JSON.stringify({ compact: false, webhooks: 'all', window: 60, filters: {} }))
+    const view = render(html`<${Many} />`)
+    const counts = (line: HTMLElement) =>
+      Array.from(line.querySelectorAll('.ct-window-count'), cell => cell.querySelector('b')?.textContent ?? '')
+    const [later, earlier] = windows(view)
+    // GitHub leads, Stripe and Asana follow with two each, and two services share the last column.
+    expect(counts(later!)).toEqual(['3', '1', '1', '1', '1', '1', '2'])
+    expect(counts(earlier!).filter(Boolean)).toEqual(['1', '1'])
+    const column = (line: HTMLElement, service: string) =>
+      Array.from(line.querySelectorAll('.ct-window-count')).findIndex(cell => cell.getAttribute('title') === service)
+    expect(column(earlier!, 'STRIPE')).toBe(column(later!, 'STRIPE'))
+    expect(column(earlier!, 'ASANA')).toBe(column(later!, 'ASANA'))
   })
 
   it('reads no result for a call behind a closed stretch and reads it once it is on the list', () => {

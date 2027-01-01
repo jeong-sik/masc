@@ -19,9 +19,9 @@ import {
   approvalRuns, expansionKeys, itemForRow, leadingRow, repeatedCalls, streamItemId, streamItems,
   type StreamGroup, type StreamItem,
 } from './connector-timeline-turns'
-import { lineAnchor, lineFor, timelineLines, type TimelineLine, type TimeWindow } from './connector-timeline-windows'
+import { lineAnchor, lineFor, timelineLines, windowColumns, type TimelineLine, type TimeWindow } from './connector-timeline-windows'
 import { ConversationCard } from './connector-conversation-card'
-import { ActivityGroupRow, TurnRow, WindowRow } from './connector-timeline-turn'
+import { ActivityGroupRow, TurnRow, WindowHead, WindowRow } from './connector-timeline-turn'
 import { SelectionContext, useTimelineSelection } from './connector-timeline-selection'
 import { QuestionBar, TimelineQuestions } from './connector-timeline-questions'
 import { OutputLine, OutputPanel } from './connector-timeline-reader'
@@ -596,6 +596,16 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const remaining = lines.length - items.length
   const lineCount = useMemo(() => lines.reduce((sum, line) => sum + Number(!line.nested), 0), [lines])
   const grouped = lineCount < results.length
+  const columns = useMemo(() => windowColumns(lines), [lines])
+  // Each day names the columns above its first window.
+  const heads = useMemo(() => {
+    const days = new Map<string, TimelineLine>()
+    for (const line of lines) {
+      const { day } = leadingOf(line)
+      if (line.item.kind === 'window' && !days.has(day)) days.set(day, line)
+    }
+    return new Set(days.values())
+  }, [lines])
   // A receipt can arrive, disappear or fold into a thread between keys.
   // Never open the new occupant of an old position.
   const navCount = items.length
@@ -867,10 +877,11 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
                 ${lead.instant ? dateLabel.format(lead.instant) : '시각 미기록'}
                 ${lead.instant && html`<small>${displayZone}</small>`}
               </h2>`}
+              ${heads.has(line) && html`<${WindowHead} columns=${columns} />`}
               <div
                 data-ct-nav-index=${i}
                 data-kbd-cursor=${cursorIndex === i ? 'true' : undefined}>
-                ${item.kind === 'window' ? html`<${WindowRow} span=${item} names=${accounts?.personal} open=${open} toggle=${() => toggleGroup(item)} />`
+                ${item.kind === 'window' ? html`<${WindowRow} span=${item} columns=${columns} names=${accounts?.personal} open=${open} toggle=${() => toggleGroup(item)} />`
                   : browsing ? html`<${OutputLine} item=${item} current=${item === reading} names=${accounts?.personal} onOpen=${() => readItem(item)} />`
                   : renderItem(item, open)}
               </div>

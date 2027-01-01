@@ -257,6 +257,11 @@
   margin-bottom: 0;
 }
 
+/* Quieter text inside quieter text is not made quieter once more. */
+:where(h6, small, blockquote, figcaption, thead th) :where(h6, small, blockquote, figcaption, thead th) {
+  color: inherit;
+}
+
 :where(img, svg) {
   max-width: 100%;
   height: auto;

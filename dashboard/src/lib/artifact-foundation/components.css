@@ -88,6 +88,7 @@
   /* A surface, not an outline. What is drawn on it finds its colour in --bg-1. */
   --bg-1: var(--masc-card);
   background: var(--bg-1);
+  color: var(--fg-1);
   border-radius: var(--radius-xl);
   padding: 20px 22px;
   min-width: 0;

@@ -12,6 +12,9 @@ type mode = Install | Dry_run | Publish of string
 type presenter_review = Invitation | Patch
 type runtime
 
+val review_name : presenter_review -> string
+(** The station output that carries this kind of request. *)
+
 val companion : string
 val clock : string
 val recordings : string

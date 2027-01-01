@@ -57,6 +57,10 @@ let clock = "masc-radio-decide"
 let recordings = "masc-radio-recording"
 let default_retention = 3
 
+let review_name = function
+  | Invitation -> Radio_station.Wiring.review_output
+  | Patch -> Radio_store.Script_verdict.output
+
 let optional check = function None -> Ok None | Some raw -> Result.map Option.some (check raw)
 let argument name = function None -> [] | Some value -> ["--" ^ name; value]
 let switch name enabled = if enabled then ["--" ^ name] else []
@@ -156,9 +160,9 @@ let sources = group [
   path_arg "ffmpeg" "Media processing executable." (Paths.executable ~search:true);
 ]
 
-let dialogue = function
-  | ("runtime" | "eleven_flash_v2_5" | "eleven_v4_turbo" | "supertonic") as model -> Ok model
-  | _ -> Error "Unknown dialogue-model"
+let dialogue model =
+  let+ route = Radio_station.Config.route [] "dialogue-model" (Otoml.TomlString model) in
+  Radio_station.Config.route_name route
 
 let voices = group [
   path_arg "elevenlabs-key-file" "Private ElevenLabs key file." (Paths.secret ~most:4096);
@@ -210,7 +214,8 @@ let worker =
       disable_youtube } in
   let server = required_arg "masc-port" Arg.int "Local MASC server port." in
   let socket = text_arg "station-socket" "Connect to an independently supervised station." in
-  let review = default "presenter-review" Arg.string "script_review" "Use script_review or script_verdict." in
+  let review = default "presenter-review" Arg.string (review_name Invitation)
+      (Printf.sprintf "Use %s or %s." (review_name Invitation) (review_name Patch)) in
   let data = text_arg "data-dir" "External station settings directory." in
   let channel = text_arg "local-channel" "Channel slug played on the local speaker." in
   let youtube = toggle "no-youtube" "Disable live YouTube search." in
@@ -228,14 +233,14 @@ let prepare (settings : worker) ~location ~mode ~keep_releases ~patchbay_worker 
     ~steer ~review_to ~connect_guest ~replace_patch ~installed =
   let* masc_port = port "masc-port" settings.port in
   let* local_channel = optional (slug "local-channel") settings.channel in
-  let* presenter_review = match settings.review with
-    | "script_review" -> Ok Invitation
-    | "script_verdict" -> Ok Patch
-    | _ -> Error "presenter-review must be script_review or script_verdict" in
+  let* presenter_review =
+    if String.equal settings.review (review_name Invitation) then Ok Invitation
+    else if String.equal settings.review (review_name Patch) then Ok Patch
+    else Radio_station.Table.error "presenter-review must be %s or %s" (review_name Invitation) (review_name Patch) in
   let* station_socket = optional Paths.socket settings.socket in
   let* data_dir = optional (Paths.data "data-dir") settings.data in
   let* () = match presenter_review, data_dir with
-    | Patch, None -> Error "script_verdict needs --data-dir with station.toml"
+    | Patch, None -> Error (review_name Patch ^ " needs --data-dir with station.toml")
     | Patch, Some _ | Invitation, _ -> Ok () in
   let* station = Paths.station data_dir in
   let* python = match python with
@@ -369,7 +374,7 @@ let worker_command (options : t) ~template =
       if List.mem_assoc executable options.programs then argument name (Some ("./" ^ executable)) else [] in
     let review = match options.presenter_review with
       | Invitation -> []
-      | Patch -> ["--presenter-review"; "script_verdict"] in
+      | Patch -> ["--presenter-review"; review_name Patch] in
     let planned = python :: launcher
       @ ["--patchbay-worker"; "./" ^ companion]
       @ argument "station-socket" options.station_socket

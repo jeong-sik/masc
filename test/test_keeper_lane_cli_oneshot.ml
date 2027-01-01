@@ -767,11 +767,10 @@ let test_cli_search_choices () =
         let fact = Masc.Workspace_memory_ledger.Ordinary
             { keeper_id = "harbor"; claim_sha256 = Agent_core_sha256.hex id } in
         id, { Masc.Workspace_memory_ledger.fact; claim = id }) in
-      Masc.Workspace_memory_search_plan.response ~selected
+      Masc.Workspace_memory_search_plan.contract ~selected
     in
     let member = Yojson.Safe.Util.member in
-    let wire runtime_id contract =
-      let schema = Argument_shape.schema contract in
+    let wire runtime_id (schema, _) =
       match fst (delivered_schema ~dir runtime_id schema (`Assoc [])) with
       | Some schema -> schema |> member "properties" |> member "searches"
       | None -> fail "expected a client schema"
@@ -787,9 +786,20 @@ let test_cli_search_choices () =
     check bool "Codex receives the row and result bounds" true
       (member "minItems" codex = `Int 2 && member "maxItems" codex = `Int 2
        && member "minimum" (column "per_query" codex) = `Int 1);
-    check bool "the actual reader still rejects a single plan for two facts" true
-      (Result.is_error (Argument_shape.read pair "plan" (`Assoc ["searches", `List [
-         `Assoc ["fact_id", `String "f1"; "per_query", `Int 1; "alternatives", `List []]]])));
+    let schema, read = pair in
+    let row id = `Assoc ["fact_id", `String id; "per_query", `Int 1; "alternatives", `List []] in
+    List.iter (fun runtime_id ->
+      let receive rows =
+        let _, reply = delivered_schema ~dir runtime_id schema (`Assoc ["searches", `List rows]) in
+        read reply
+      in
+      check bool "one plan cannot cover two facts" true
+        (receive [row "f1"] = Error Masc.Workspace_memory_search_plan.Wrong_count);
+      check bool "the same identity cannot cover two facts" true
+        (receive [row "f1"; row "f1"] = Error Masc.Workspace_memory_search_plan.Repeated_subject);
+      check bool "a complete response can reorder the facts" true
+        (Result.is_ok (receive [row "f2"; row "f1"])))
+      [a1; b; c];
     let choices size = member "enum" (column "fact_id" (wire c (plan size))) in
     check int "the complete choice list at the provider boundary" 1_000
       (choices 1_000 |> Yojson.Safe.Util.to_list |> List.length);

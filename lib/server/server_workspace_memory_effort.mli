@@ -14,6 +14,10 @@ val record : t -> operation -> receipt -> t
 val reuse_search : t -> t
 (** Once per validated plan actually used for a fresh retrieval. *)
 
+val reject_search : t -> Workspace_memory_search_plan.violation -> t
+(** Once per JSON search answer refused by the host reader, even if
+    another candidate succeeds. Independent of pass withdrawals. *)
+
 type withdrawal =
   | Read_scope_changed
   | Pass_retired

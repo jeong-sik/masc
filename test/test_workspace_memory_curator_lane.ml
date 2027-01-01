@@ -676,7 +676,11 @@ let test_failed_search_receipts () =
   let response = Atomic.make None and recorded = Atomic.make None in
   let recover = Atomic.make false in
   let last subjects =
-    if Atomic.get recover then search_answer (fun _ -> []) subjects else missing subjects
+    let terms _ =
+      if Atomic.get recover then []
+      else ["harbor"; String.make World_memory_search.max_query_bytes 'x']
+    in
+    search_answer terms subjects
   in
   let check_search coverage = function
     | None -> check_search_problems coverage 0 []
@@ -724,6 +728,17 @@ let test_failed_search_receipts () =
       | [] | _ :: _ :: _ -> fail "expected one classification for the new subject"
     in
     List.iter (fun coverage -> check_search coverage cause) [current; recorded_coverage base_path];
+    let attempts = List.length !facts in
+    let too_long = if Option.is_some cause then attempts else attempts - 1 in
+    let refusals () =
+      work_history base_path |> member "search_rejections" |> Yojson.Safe.Util.to_assoc
+      |> List.map (fun (name, n) -> name, Yojson.Safe.Util.to_int n) |> List.sort Stdlib.compare
+    in
+    let before = refusals () in
+    check (list (pair string int)) "one diagnosis per rejected plan, even after recovery"
+      ["alternative_bytes", too_long; "wrong_count", attempts] before;
+    check (list (pair string int)) "another operator read cannot charge the answers again"
+      before (refusals ());
     check (float 0.) "HTTP 429s charged to this search" limited (received ());
     check (float 0.) "other HTTP refusals charged to this search" other (rejected ());
     Atomic.set recorded cause

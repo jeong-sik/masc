@@ -230,15 +230,34 @@ it('keeps wait outcomes, calls and overlapping withdrawal checks separate across
   expect(numbers(view.getByRole('list', { name: '철회 사유' }))).toEqual([2, 1])
   expect(numbers(view.getByRole('list', { name: '입력 확인 실패' }))).toEqual([2, 1])
   expect(numbers(view.getByRole('list', { name: '저장 이력 확인 실패' }))).toEqual([1, 1])
+  const rejectionList = () => view.queryByRole('list', { name: '검색 응답 거절 사유' })
+  const summary = () => numbers(view.getByRole('group', { name: '검색어 재사용·응답 거절·요청 철회' }))
+  expect(rejectionList()).toBeNull()
+  expect(summary()).toEqual([1, 3])
+  await refresh(report({ ...work, search_rejections: {} }))
+  expect(summary()).toEqual([1, 0, 3])
+  expect(rejectionList()).toBeNull()
+  // Validation can run before the walk completes and publishes its dispatch count.
+  await refresh(report({ ...work, search_rejections: { alternative_words: 5, wrong_count: 1 } }))
+  expect(summary()).toEqual([1, 6, 3])
+  expect(numbers(rejectionList()!)).toEqual([5, 1])
+  for (const invalid of [null, [], { wrong_count: 0 }, { wrong_shape: -1 }, { result_limit: 0.5 },
+    { wrong_shape: Number.MAX_SAFE_INTEGER, wrong_count: 1 }]) {
+    await refresh(report({ ...work, search_rejections: invalid }))
+    expect(summary()).toEqual([1, 3])
+    expect(rejectionList()).toBeNull()
+    expect(numbers(view.getByRole('list', { name: '철회 사유' }))).toEqual([2, 1])
+  }
   await refresh(report({ ...work, search: { ...search, dispatched: 8 }, search_reuses: 2 }))
   expect(numbers(view.getByRole('table'))[0]).toBe(8)
-  expect(numbers(view.getByRole('group', { name: '검색어 재사용과 철회' }))).toEqual([2, 3])
+  expect(summary()).toEqual([2, 3])
   expect(view.getByRole('button', { expanded: true })).toBeTruthy()
   await refresh(report({
     ...work,
     search: { ...search, wait_ms: 60_000 },
     classify: { ...classify, wait_ms: 119_000, id: 'private-keeper' },
     withdrawals: { ...work.withdrawals, 'private-keeper': 4 },
+    search_rejections: { result_limit: 2, 'untrusted-id': 3 },
     input_checks: { ...work.input_checks, 'new-check': 1 },
     future: 'private-keeper',
   }))
@@ -246,7 +265,9 @@ it('keeps wait outcomes, calls and overlapping withdrawal checks separate across
     row.querySelectorAll('td')[1]!.querySelector('data')!)
   expect(waits.map(d => Number(d.value))).toEqual([60_000, 119_000])
   expect(waits[0]!.textContent).not.toEqual(waits[1]!.textContent)
-  expect(numbers(view.getByRole('group', { name: '검색어 재사용과 철회' }))).toEqual([1, 7])
+  expect(summary()).toEqual([1, 5, 7])
+  expect(numbers(rejectionList()!)).toEqual([2])
+  expect(view.container.textContent).not.toContain('untrusted-id')
   expect(numbers(view.getByRole('list', { name: '철회 사유' }))).toEqual([2, 1])
   expect(view.container.textContent).not.toContain('private-keeper')
   expect(view.container.textContent).not.toContain('new-check')
@@ -256,7 +277,7 @@ it('keeps wait outcomes, calls and overlapping withdrawal checks separate across
   ]) {
     await refresh(report({ ...work, ...fields }))
     expect(numbers(view.getByRole('table'))).toEqual([5, 4035.2, 2, 1, 6, 0.6, 0, 1])
-    expect(view.queryByRole('group', { name: '검색어 재사용과 철회' })).toBeNull()
+    expect(view.queryByRole('group', { name: '검색어 재사용·응답 거절·요청 철회' })).toBeNull()
     expect(view.queryByRole('list')).toBeNull()
   }
   for (const fields of [

@@ -229,12 +229,13 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
     search: { dispatched: 9, granted: 3, stopped: 2, wait_ms: 720145.25 },
     classify: { dispatched: 11, granted: 4, stopped: 1, wait_ms: 119000 },
     search_reuses: 1,
+    search_rejections: { wrong_count: 2, result_limit: 1 },
     withdrawals: { input_committed: 2, read_scope_changed: 1 },
     input_checks: { neighbor: 2, continuity: 1 },
     continuity_checks: { read_unverified: 1, notice_without_proof: 1 },
   }
   const workTable = region.getByRole('table', { name: '검색어 생성과 분류의 호출 및 대기' })
-  const workSummary = region.getByRole('group', { name: '검색어 재사용과 철회' })
+  const workSummary = region.getByRole('group', { name: '검색어 재사용·응답 거절·요청 철회' })
   const workValues = () => workTable.locator('tbody tr').evaluateAll(rows =>
     rows.map(row => Array.from(row.querySelectorAll('data'), cell => Number(cell.value))))
   const totals = () => workSummary.locator('data').evaluateAll(items => items.map(item => Number(item.value)))
@@ -276,7 +277,9 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   await checkOutcomes(updated)
   const observedWalk = w => [w.dispatched, w.wait_ms, w.granted, w.stopped]
   assert.deepEqual(await workValues(), [observedWalk(work.search), observedWalk(work.classify)])
-  assert.deepEqual(await totals(), [work.search_reuses, 3])
+  assert.deepEqual(await totals(), [work.search_reuses, 3, 3])
+  const rejections = region.getByRole('list', { name: '검색 응답 거절 사유' })
+  assert.equal(await rejections.count(), 0)
   assert.equal(await retired.count(), 0)
   assert.deepEqual(await values('직전 정리'), [disabled.subjects, disabled.confirmed])
   assert.deepEqual(await values('비교 자료'), [7, 1])
@@ -295,6 +298,8 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   await workToggle.evaluate(node => node.focus({ preventScroll: true }))
   await page.keyboard.press('Enter')
   await retired.waitFor()
+  const rejected = () => rejections.locator('data').evaluateAll(nodes => nodes.map(n => Number(n.value)))
+  assert.deepEqual(await rejected(), [2, 1])
   assert.deepEqual(await retired.locator('data').evaluateAll(nodes => nodes.map(n => Number(n.value))), [2, 1])
   const interrupted = region.getByRole('list', { name: '저장 이력 확인 실패' })
   assert.deepEqual(await interrupted.locator('data').evaluateAll(nodes => nodes.map(n => Number(n.value))), [1, 1])
@@ -302,6 +307,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   await capture(page, size + '-memory-jobs-work')
   await page.keyboard.press('Space')
   await retired.waitFor({ state: 'detached' })
+  assert.equal(await rejections.count(), 0)
   await showIds([slot], true)
 
   // A stage notice asks the status again, without a map or writer read.
@@ -314,6 +320,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   const next = { subjects: 11, confirmed: 0 }
   const after = {
     ...work, classify: { ...work.classify, dispatched: work.classify.dispatched + 1 },
+    search_rejections: { ...work.search_rejections, repeated_subject: 1 },
     withdrawals: { input_committed: 3, read_scope_changed: 1, future_reason: 1 },
     input_checks: { neighbor: 3, conflict: 1, continuity: 2 },
     continuity_checks: { ...work.continuity_checks, read_outside_chain: 1 },
@@ -344,7 +351,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.equal(await continuity.getByRole('listitem').count(), 1)
   assert.deepEqual(await values('이번 정리'), [next.subjects, next.confirmed])
   assert.deepEqual(await workValues(), [observedWalk(work.search), observedWalk(after.classify)])
-  assert.deepEqual(await totals(), [work.search_reuses, 5])
+  assert.deepEqual(await totals(), [work.search_reuses, 4, 5])
   assert.deepEqual(await values('누적 분류'), recorded(updated))
   await checkSummary(32, 3, false)
   assert.deepEqual(await values('직전 정리'), [progress.subjects, progress.confirmed])

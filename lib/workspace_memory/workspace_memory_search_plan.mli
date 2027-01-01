@@ -60,6 +60,22 @@ val response : selected:(string * Workspace_memory_ledger.pending_fact) list -> 
 (** The schema lists only the selected local IDs and sets the exact row
     count. The reader also checks that each fact occurs only once. *)
 
+type violation =
+  | Wrong_count
+  | Wrong_shape
+  | Repeated_subject
+  | Null_character
+  | Alternative_bytes
+  | Alternative_words
+  | Result_limit
+
+val contract
+  :  selected:(string * Workspace_memory_ledger.pending_fact) list
+  -> Yojson.Safe.t * (Yojson.Safe.t -> (t, violation) result)
+(** Schema and reader for one walk. Same validation as [response].
+    Report only the first failed check of a decoded JSON answer. No
+    response text or request-local identity travels with the reason. *)
+
 val decode
   :  selected:(string * Workspace_memory_ledger.pending_fact) list
   -> Yojson.Safe.t

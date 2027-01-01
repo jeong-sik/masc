@@ -1416,8 +1416,8 @@ class ScriptDesk:
                 copy["panel_report"] = checked_reference(report, today, "published_on")
             prior_source = copy.get("script_source")
             if script_source is not None:
-                if reply or "newsroom" in copy or copy.get("ask_guest") or prior_report:
-                    raise ValueError("Only a presenter draft without a guest invitation can take script_source")
+                if reply or "newsroom" in copy or prior_report:
+                    raise ValueError("Only a presenter draft without a panel_report can take script_source")
                 today = datetime.fromtimestamp(now, self.air.config.station.tz()).date()
                 copy["script_source"] = checked_reference(script_source, today, "checked_on")
             if drop_invitation:

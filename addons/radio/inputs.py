@@ -29,9 +29,11 @@ class GuestQuestionFields(Refusal):
 
     def __init__(self, *, report_required: bool):
         report = ("Supply panel_report with publisher, published_on (YYYY-MM-DD), url and fact. "
-                  "Check radio_newsroom leads." if report_required else "Omit panel_report too.")
+                  "Omit script_source. Check radio_newsroom leads." if report_required else "Omit panel_report too.")
         super().__init__("refused", "For this question without a song, omit break_note. " + report)
         self.question_fields = {"break_note": "omit", "panel_report": "required" if report_required else "omit"}
+        if report_required:
+            self.question_fields["script_source"] = "omit"
 
 
 class PermanentRefusal(Refusal):

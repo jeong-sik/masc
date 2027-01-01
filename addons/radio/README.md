@@ -4366,7 +4366,8 @@ Change it between programmes because a policy change retires pending drafts.
 ### Checking a fact in a presenter's own story
 
 A presenter can attach a private `script_source` to `radio_speak` with
-`delivery=scripted` and no guest invitation. Use it for a reported fact,
+`delivery=scripted`, including when handing the conversation to a guest.
+Use it for a reported fact,
 a historical detail or a service notice. Cite the original document and
 include any limits that would change a listener's plans. For example, a
 library may accept book returns on a holiday while its indoor box is closed.
@@ -4381,7 +4382,7 @@ library may accept book returns on a holiday while its indoor box is closed.
 ```
 
 `checked_on` is the day the presenter read the source in station time.
-The station does not fetch the link. The assigned reviewer reads
+The assigned reviewer reads
 `radio_scripts.history[0].copy.script_source` as untrusted material and
 opens the original independently. Check the date of the event, who did
 what, and exceptions to any advice. Approve the exact revision with
@@ -4392,9 +4393,11 @@ Omission retains it, including after a wording change. A source change alone
 needs fresh consent and review. Repeating the same pending words with a
 different source in `radio_speak` cannot substitute for a revision.
 The reference stays in private script history. It is absent from speech,
-the player, guest invitations and Patchbay signals. For a new invitation
-on a show with `review_panel_sources`, use the dated `panel_report`
-described above.
+the player, guest invitations and wake signals. A new topic on a show with
+`review_panel_sources` requires the dated `panel_report` described above.
+Only that report reaches the guest. A later scripted turn on the same
+thread can cite another fact privately without changing the opening report.
+The two fields are mutually exclusive on each revision.
 
 ### Following up before the music ends
 

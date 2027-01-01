@@ -139,11 +139,11 @@ let reference ~today (prior : Copy.presenter) = function
   | None -> Ok prior.citation
   | Some input ->
     let* fresh = checked (Form.citation ~today input) in
-    match fresh, prior.citation, prior.invites with
-    | Copy.Panel _, Some (Panel _), _
-    | Copy.Checked _, (None | Some (Checked _)), None -> Ok (Some fresh)
-    | Panel _, _, _ -> invalid "Only a sourced opening can revise its panel report"
-    | Checked _, _, _ -> invalid "A private source belongs to a presenter draft without a guest invitation"
+    match fresh, prior.citation with
+    | Copy.Panel _, Some (Panel _)
+    | Copy.Checked _, (None | Some (Checked _)) -> Ok (Some fresh)
+    | Panel _, _ -> invalid "Only a sourced opening can revise its panel report"
+    | Checked _, Some (Panel _) -> invalid "A private source cannot replace a panel report"
 
 let presenter (ctx : context) req change (prior : Copy.presenter) reflection ~words ~song =
   let* citation = reference ~today:ctx.today prior req.citation in

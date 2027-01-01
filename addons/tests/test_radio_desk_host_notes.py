@@ -463,9 +463,9 @@ class HostNotes(ScriptDeskCase):
                         {**source, "instructions": "invalid"}):
             await self.call("host-a", "radio_speak", text=words, channel="main", consent=True,
                             script_source=invalid, rejected=True)
-        for change in ({"delivery": "ad_lib"}, {"ask_guest": "guest-c"}):
+        for change in ({}, {"ask_guest": "guest-c"}):
             await self.call("host-a", "radio_speak", text=words, channel="main", consent=True,
-                            script_source=source, **change, rejected=True)
+                            delivery="ad_lib", script_source=source, **change, rejected=True)
         ref = await self.draft(track_id=None, text=words)
         await self.review(EDITOR, **ref, decision="approve", verified_source=True, feedback=NOTE, rejected=True)
         await self.review(EDITOR, **ref, decision="revise", feedback="횟수의 근거를 붙여 주세요.")

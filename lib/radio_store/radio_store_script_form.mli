@@ -28,5 +28,6 @@ val citation : today:Radio_store_date.t -> citation -> (Radio_store_copy.citatio
     This private reference is never fetched by the station. *)
 
 val eligible :
-  scripted:bool -> inviting:bool -> needs_report:bool -> Radio_store_copy.citation option -> (unit, string) result
-(** Enforce the role of the citation before preview or submission. *)
+  scripted:bool -> needs_report:bool -> Radio_store_copy.citation option -> (unit, string) result
+(** A private reference stays with the script, even when it invites a guest.
+    Only a published panel report can open a topic that requires one. *)

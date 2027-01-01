@@ -1671,6 +1671,36 @@ class PanelTurns(ScriptDeskCase):
         self.assertIsNotNone(self.event(ref))
         self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
 
+    async def test_an_invitation_can_be_fact_checked_without_giving_the_guest_a_script(self):
+        self.music_review_show()
+        words = "이 음반에서 두 악기를 맡은 사람이 한 명이에요. 전 그 이름에서 멈췄어요."
+        source = dict(publisher="Archive", checked_on="2026-06-15",
+                      url="https://archive.example/session", fact="Both credits are for the same musician.")
+        ref = await self.draft(track_id=None, text=words, ask_guest="guest-c", script_source=source)
+        first = self.event(ref)
+        await self.review(EDITOR, **ref, decision="approve", feedback=NOTE, rejected=True)
+        await self.review(EDITOR, **ref, decision="revise", feedback="초판 연주자 명단도 확인해 주세요.")
+        original = {**source, "url": "https://archive.example/first-pressing"}
+        revised = await self.call("host-a", "radio_script_revise", **ref, text=words, consent=True,
+                                  script_source=original)
+        ref["revision"] = revised["revision"]
+        approve = dict(decision="approve", feedback="초판에서 같은 이름을 확인했습니다.", verified_source=True)
+        await self.call(EDITOR, "radio_script_review", **ref, **approve, grant=first, rejected=True)
+        view = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertEqual([v["copy"]["script_source"] for v in view["history"]], [original, source])
+        self.assertFalse(self.voice.calls)
+        self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
+        await self.review(EDITOR, **ref, **approve)
+        await self.air.tick()
+        self.assertEqual(self.voice.calls, [("host-a", words)])
+        inbox = await self.call("guest-c", "radio_inbox")
+        question, = inbox["questions"]
+        self.assertEqual(question["host_text"], words)
+        self.assertNotIn("panel_report", question)
+        for surface in (inbox, self.air.public_on_air("main"), list(self.store.due_signals(self.now, limit=50))):
+            for private in (source["url"], original["url"], source["fact"]):
+                self.assertNotIn(private, str(surface))
+
     async def test_panel_report_only_reaches_invited_guest_after_independent_check(self):
         speech = self.current_affairs()
         report = speech["panel_report"]
@@ -1678,6 +1708,14 @@ class PanelTurns(ScriptDeskCase):
                                   **{k: v for k, v in speech.items() if k != "panel_report"},
                                   delivery="ad_lib", rejected=True)
         self.assertEqual(missing["question_fields"]["panel_report"], "required")
+        private = dict(publisher="Minutes", checked_on="2026-06-15", url="https://minutes.example/notes",
+                       fact="Item four remains on the agenda.")
+        for proposal in (speech, {k: v for k, v in speech.items() if k != "panel_report"}):
+            refused = await self.call("host-a", "radio_speak", **proposal, delivery="scripted",
+                                      script_source=private, rejected=True)
+            self.assertEqual(refused["question_fields"]["panel_report"], "required")
+            self.assertEqual(refused["question_fields"]["script_source"], "omit")
+            self.assertNotIn(private["url"], str(refused))
         with_note = await self.call("host-a", "radio_speak", **speech, delivery="scripted",
                                     break_note="We have no track.", rejected=True)
         self.assertEqual(with_note["question_fields"]["break_note"], "omit")
@@ -1708,18 +1746,28 @@ class PanelTurns(ScriptDeskCase):
         extra = await self.call("host-a", "radio_speak", **follow, panel_report=report, rejected=True)
         self.assertEqual(extra["question_fields"]["panel_report"], "omit")
         ref = await self.draft(track_id=None, **follow)
-        await self.review(EDITOR, **ref, decision="approve")
+        await self.review(EDITOR, **ref, decision="revise", feedback="어떤 자료가 남았는지 근거를 첨부하세요.")
+        changed = await self.call("host-a", "radio_script_revise", **ref, text=follow["text"], consent=True,
+                                  script_source=private)
+        ref["revision"] = changed["revision"]
+        await self.review(EDITOR, **ref, decision="approve", feedback=NOTE, rejected=True)
+        await self.review(EDITOR, **ref, decision="approve", verified_source=True, feedback="남은 의제 확인")
         self.now += 7
         await self.air.tick()
         second, = (await self.call("guest-c", "radio_inbox"))["questions"]
         self.assertNotEqual(first["ask_id"], second["ask_id"])
         self.assertEqual(second["panel_report"], first["panel_report"])
+        self.assertNotIn(private["url"], str(second))
+        self.assertNotIn(private["fact"], str(second))
 
     async def test_panel_report_correction_needs_its_own_review(self):
         speech = self.current_affairs()
         ref = await self.draft(track_id=None, **speech)
         grant = self.event(ref)
         await self.review(EDITOR, **ref, decision="revise", feedback="Use the update for the vote.")
+        await self.call("host-a", "radio_script_revise", **ref, text=speech["text"], consent=True, rejected=True,
+                        script_source=dict(publisher="Desk", checked_on="2026-06-15",
+                                           url="https://minutes.example/notes", fact="Unpublished."))
         newer = {**speech["panel_report"], "url": "https://press.example/politics/2"}
         await self.call("host-a", "radio_script_revise", **ref, text=speech["text"], panel_report=newer, consent=True)
         ref["revision"] += 1

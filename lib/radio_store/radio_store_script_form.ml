@@ -80,9 +80,9 @@ let citation ~today (day, source) =
     Error "The source date cannot be after today at the station"
   else Ok source
 
-let eligible ~scripted ~inviting ~needs_report = function
-  | Some (Copy.Checked _) when not scripted || inviting ->
-    Error "A private source requires a scripted presenter line without a guest invitation"
+let eligible ~scripted ~needs_report = function
+  | Some (Copy.Checked _) when not scripted ->
+    Error "A private source requires a scripted presenter line"
   | Some (Copy.Panel _) when not needs_report ->
     Error "Use a panel report only for the opening question of a programme that checks sources"
   | (None | Some (Copy.Checked _)) when needs_report ->

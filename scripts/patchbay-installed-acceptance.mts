@@ -79,21 +79,12 @@ function executableBytes(path: string) {
   }
 }
 
-function cleanExecutable(path: string) {
-  const bytes = executableBytes(path)
-  const id = '(?:[0-9a-f]{40}|[0-9a-f]{64})'
-  const marker = new RegExp(`MASC_SOURCE_IDENTITY=(${id}/(?:clean|modified:${id}));`, 'g')
-  const sources = new Set(Array.from(bytes.toString('latin1').matchAll(marker), match => match[1]))
-  assert.deepEqual(sources, new Set([sha + '/clean']))
-  return bytes
-}
-
 function checkSource() {
   const build = identity(dashboard)
   assert.equal(build.schema, 'masc.dashboard-build.v1')
   assert.equal(build.source_commit, sha)
   if ('source_identity' in build) assert.equal(build.source_identity, sha + '/clean')
-  manifest.binary_sha256 = digest(cleanExecutable(binary))
+  manifest.binary_sha256 = digest(executableBytes(binary))
   manifest.dashboard_identity = build
 }
 
@@ -187,7 +178,7 @@ async function prepareInputs() {
     manifest.inputs[path] = digest(committed)
   }
   symlinkSync(join(repo, 'dashboard/node_modules'), join(inputs, 'dashboard/node_modules'), 'dir')
-  const executable = cleanExecutable(join(dirname(binary), helperName))
+  const executable = executableBytes(join(dirname(binary), helperName))
   writeFileSync(helper, executable, { flag: 'wx', mode: 0o500 })
   manifest.preflight_sha256 = digest(executable)
 }
@@ -296,11 +287,14 @@ async function probe(number: number, fixture: ReturnType<typeof fixtures>) {
     if (process.env[key] !== undefined) env[key] = process.env[key]
   }
   const run = { cwd, env }
-  const actual = await execute(run, binary, ['build-commit'])
-  assert.equal(actual.toString().trim(), sha)
   const helperDigest = digest(executableBytes(helper))
   assert.equal(helperDigest, manifest.preflight_sha256)
-  assert.equal((await execute(run, helper, ['build-commit'])).toString().trim(), sha)
+  assert.equal(digest(executableBytes(binary)), manifest.binary_sha256)
+  for (const file of [helper, binary]) {
+    assert.equal((await execute(run, file, ['build-commit'])).toString().trim(), sha)
+    const identity = await execute(run, helper, ['binary-source-identity', '--', file])
+    assert.equal(identity.toString().trim(), sha + '/clean')
+  }
   entering('install')
   await execute(run, 'bash', ['-c', install, 'patchbay-install', inputs, dashboard, prefix, binary, helper],
     { log: 'install.log' })

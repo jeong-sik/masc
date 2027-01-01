@@ -27,7 +27,7 @@ afterEach(() => {
 })
 
 const workspace = { base_path: '/ws', masc_root: '/ws/.masc' }
-type Issue = 'lost' | 'wrong request' | 'wrong workspace' | 'wrong title' | 'wrong tool' | 'deferred' | 'runtime' | 'conflicting content'
+type Issue = 'unproven' | 'after commit' | 'receipt and refusal' | 'lost' | 'wrong request' | 'wrong workspace' | 'wrong title' | 'wrong tool' | 'deferred' | 'runtime' | 'conflicting content'
 type Receipt = 'not_observed' | 'recorded' | 'ambiguous' | 'wrong workspace' | 'wrong request' | 'inconsistent' | 'unavailable'
 
 async function openDraft({ rejectFirst = false, replyAfter, issue, status, paths }: {
@@ -50,10 +50,10 @@ async function openDraft({ rejectFirst = false, replyAfter, issue, status, paths
         || !isRecord(body.params.arguments)) throw new Error('missing task arguments')
       const { name } = body.params
       const { creation_request_id, expected_workspace, ...args } = body.params.arguments
-      const reply = (data: unknown, failure?: string) => {
+      const reply = (data: unknown, failure?: string, disposition?: string) => {
         const tool = name === 'masc_add_task' && issue === 'wrong tool' ? 'masc_tasks' : name
         const envelope = { kind: 'tool_call', tool, status: failure ? 'error' : 'ok' }
-        const meta = { tool, envelope, failure_class: failure }
+        const meta = { tool, envelope, failure_class: failure, effect_disposition: disposition }
         const text = name === 'masc_add_task' && issue === 'conflicting content' ? '{"ok":false}' : JSON.stringify(data)
         return Response.json({ jsonrpc: '2.0', id: body.id, result: {
           resultType: name === 'masc_add_task' && issue === 'deferred' ? 'input_required' : 'complete',
@@ -82,7 +82,11 @@ async function openDraft({ rejectFirst = false, replyAfter, issue, status, paths
       if (replyAfter !== undefined) await replyAfter
       if (issue === 'lost') throw new TypeError('reply lost')
       if (issue === 'runtime') return reply({ error: 'writer interrupted' }, 'runtime_failure')
-      if (rejectFirst && writes.length === 1) return reply({ error: 'goal closed' }, 'workflow_rejection')
+      if (issue === 'unproven') return reply({ error: 'goal closed' }, 'workflow_rejection')
+      if (issue === 'after commit') return reply({ error: 'delayed' }, 'workflow_rejection', 'proven_post_effect')
+      if (issue === 'receipt and refusal') return reply({ error: 'closed', creation_request_id, task_id: 'task-7' },
+        'workflow_rejection', 'proven_pre_effect')
+      if (rejectFirst && writes.length === 1) return reply({ error: 'goal closed' }, 'workflow_rejection', 'proven_pre_effect')
       return reply({
         ok: true, task_id: 'task-7',
         creation_request_id: issue === 'wrong request' ? 'other' : creation_request_id,
@@ -129,7 +133,7 @@ it.each([
   expect(writes).toEqual([request])
 })
 
-it.each(['lost', 'wrong request', 'wrong workspace', 'wrong title', 'wrong tool', 'deferred', 'runtime', 'conflicting content'] as const)(
+it.each(['unproven', 'after commit', 'receipt and refusal', 'lost', 'wrong request', 'wrong workspace', 'wrong title', 'wrong tool', 'deferred', 'runtime', 'conflicting content'] as const)(
   'checks only the original request when the creation reply is %s', async issue => {
     let state: Receipt = 'not_observed'
     const { view, form, writes, lookups, requestIds } = await openDraft({ issue, status: () => state })

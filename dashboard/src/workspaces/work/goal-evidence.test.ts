@@ -40,13 +40,14 @@ function text(element: Element | null): string {
 
 const workspace = { base_path: '/selected', masc_root: '/selected/.masc' }
 
-function replyFor(data: unknown, refusal: boolean) {
+function replyFor(data: unknown, refusal: boolean, disposition: string | null = 'proven_pre_effect') {
   const tool = 'masc_goal_measure'
   const result = goalToolResult(tool, data)
   return refusal ? {
     ...result, isError: true,
     _meta: { 'com.github.yousleepwhen.masc/call': {
       tool, envelope: { kind: 'tool_call', tool, status: 'error' }, failure_class: 'workflow_rejection',
+      ...(disposition === null ? {} : { effect_disposition: disposition }),
     } },
   } : result
 }
@@ -257,12 +258,23 @@ describe('Goals tab: the latest measurement and its evidence', () => {
     expect(view.getByRole('button', { name: '일시정지' })).toBeTruthy()
   })
 
-  it('releases a typed measurement refusal for an explicit correction', async () => {
+  const invalid = { status: 'error', error_code: 'validation_error', message: 'invalid observation' }
+  const denied = (data: Record<string, unknown>, text: string) => ({
+    ...replyFor(data, true), content: [{ type: 'text', text }],
+    _meta: { 'com.github.yousleepwhen.masc/call': {
+      tool: 'masc_goal_measure', failure_class: 'policy_rejection', effect_disposition: 'proven_pre_effect',
+      envelope: { kind: 'tool_call', tool: 'masc_goal_measure', status: 'error' },
+    } },
+  })
+  it.each([
+    ['typed input', replyFor(invalid, true)],
+    ['read-only session', denied({ effect_disposition: 'proven_pre_effect', auth_error_code: 'permission_denied' }, 'Read only')],
+    ['schema validation', denied({ error: 'wrong type', validation: 'agent_core_tool_middleware',
+      failure_class: 'policy_rejection', reason: 'fields', schema_shape: {} }, 'wrong type')],
+  ] as const)('allows an explicit correction after a pre-write refusal from %s', async (_source, result) => {
     const send = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const { id } = JSON.parse(String(init?.body))
-      return Response.json({ jsonrpc: '2.0', id, result: replyFor({
-        status: 'error', error_code: 'validation_error', message: 'invalid observation',
-      }, true) })
+      return Response.json({ jsonrpc: '2.0', id, result })
     })
     vi.stubGlobal('fetch', send)
     const measure = (value: string) => recordMeasurement('g', {
@@ -279,6 +291,10 @@ describe('Goals tab: the latest measurement and its evidence', () => {
     ['a different goal', replyFor({ ...saved, measurement: { ...saved.measurement, goal_id: 'another' } }, false)],
     ['isError with a saved measurement', { ...replyFor(saved, false), isError: true }],
     ['a refusal claiming to have saved', replyFor(saved, true)],
+    ['an older server without evidence', replyFor(invalid, true, null)],
+    ['a failed step after recording', replyFor(invalid, true, 'proven_post_effect')],
+    ['contradictory evidence', denied({ effect_disposition: 'proven_post_effect' }, 'Read only')],
+    ['a successful result declaring a failure', replyFor({ ...saved, effect_disposition: 'proven_pre_effect' }, false)],
     ['a different tool', goalToolResult('masc_goal_upsert', saved)],
     ['a missing result envelope', { isError: false, content: [{ type: 'text', text: JSON.stringify(saved) }] }],
     ['a conflicting body', { ...replyFor(saved, false), structuredContent: { status: 'error' } }],

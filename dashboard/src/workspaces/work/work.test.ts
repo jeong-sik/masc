@@ -7159,6 +7159,31 @@ describe('workspaces/work', () => {
     } })
   }
 
+  it.each([
+    ['pre-effect refusal', 'proven_pre_effect', true],
+    ['post-effect failure', 'proven_post_effect', false],
+    ['legacy error', undefined, false],
+  ] as const)('only releases the task for a proven refusal on %s', async (_label, evidence, canCorrect) => {
+    const tool = 'masc_transition'
+    const send = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const { id } = JSON.parse(String(init?.body))
+      const call = { tool, envelope: { kind: 'tool_call', tool, status: 'error' },
+        failure_class: 'workflow_rejection', effect_disposition: evidence }
+      const message = 'transition failed'
+      return jsonResponse({ id, jsonrpc: '2.0', result: {
+        isError: true, resultType: 'complete', structuredContent: message,
+        content: [{ type: 'text', text: message }], _meta: { 'com.github.yousleepwhen.masc/call': call },
+      } })
+    })
+    globalThis.fetch = send as typeof fetch
+    const release = () => transitionTask('task-52', 'release', { base_path: '/work', masc_root: '/work/.masc' })
+    expect((await release()).ok).toBe(false)
+    expect(mutationOutbox.isTargetReconciling('task', 'task-52')).toBe(!canCorrect)
+    const next = await release()
+    expect(next).toMatchObject({ ok: false, error: { code: canCorrect ? 'tool_rejected' : 'outbox_reconciling' } })
+    expect(send).toHaveBeenCalledTimes(canCorrect ? 2 : 1)
+  })
+
   it('accepts a transition only for this workspace, task and action and distinguishes a repeated release', async () => {
     const workspace = { base_path: '/work', masc_root: '/work/.masc' }
     const receipt = { task_id: 'task-52', action: 'release', workspace, noop: false }
@@ -7171,7 +7196,8 @@ describe('workspaces/work', () => {
     }) as typeof fetch
     const send = () => transitionTask(receipt.task_id, 'release', workspace)
     for (patch of [{ task_id: 'task-53' }, { action: 'claim' }, { workspace: { ...workspace, base_path: '/other' } },
-      { workspace: { ...workspace, masc_root: '/other/.masc' } }, { noop: 'false' }, { noop: undefined }, { ok: false }]) {
+      { workspace: { ...workspace, masc_root: '/other/.masc' } }, { noop: 'false' }, { noop: undefined },
+      { effect_disposition: 'proven_post_effect' }, { failure_class: 'policy_rejection' }, { ok: false }]) {
       mutationOutbox.clearAll()
       const count = posts.length
       expect((await send()).ok).toBe(false)

@@ -3526,18 +3526,25 @@ python3 scripts/install-radio.py upgrade --base-path /path/to/masc-workspace \
 ```
 
 The upgrade publishes the checkout's radio with the options of the installed
-one. Its webhooks and the patch stay as they are. It leaves the station alone
-and says why when the checkout is not merged into `origin/main`, when the
-installed radio has a commit that the checkout lacks, when an option would
-change, when the station's webhooks would change, or when the station runs as a
-separate service. The MASC install then prints a warning and goes on.
+one. It leaves the station alone and says why when the checkout is not merged
+into `origin/main`, when the installed radio has a commit that the checkout
+lacks, when an option would change, when you edited the station's webhooks, or
+when the station runs as a separate service. The MASC install then prints a
+warning and goes on.
 
-A new or removed presenter, guest or editor in `station.toml` changes the
-webhooks. The warning names them. Publish the station once by hand with its
-options, as described below, and it follows MASC again. That publish writes the
-station's own list, so a webhook you removed comes back and one you added goes.
-The patch keeps its cables. `--steer` connects a new return line; connect any
-other new output in Patchbay.
+The upgrade follows the people of `station.toml`. A presenter, guest or editor
+who was added gets the webhooks of their lines and the cables to their inbox.
+The webhooks and cables that the installer wrote for a person who was removed
+go. Every other cable and note in the patch stays. A station that had no return
+lines gets none.
+
+If you took a webhook out, added one, changed one or moved one yourself, the
+upgrade names the difference and publishes nothing. Publish the station once by
+hand with its options, as described below, and it follows MASC again. That
+publish writes the station's own list, so a webhook you removed comes back and
+one you added goes. The patch keeps its cables. `--steer` connects a new return
+line; connect any other new output in Patchbay. When every presenter and guest
+is new, publish by hand too, because nothing tells whether you used `--steer`.
 
 A running MASC starts the published station at once, which
 pauses the programme for about half a minute, so install between presenter turns.
@@ -4194,8 +4201,7 @@ line and that guest's optional return line. See
 The station's shared cue, as well as any line with no declared guest,
 goes to the ordinary inbox. If an automatic upgrade reports changed
 webhooks, preview the station with its intended options and publish it
-once to enable the guest lines. Check that any custom cables still take
-each invitation to its guest.
+once. Check that any custom cables still take each invitation to its guest.
 
 Before rolling back to a server that cannot read `fork`, finish pending
 invitations and restore the previous declaration without those fields.

@@ -227,76 +227,103 @@ class PublishTests(unittest.TestCase):
         station.chmod(0o600)
         return station
 
-    def test_an_upgrade_names_the_webhooks_of_a_new_guest_until_a_publish_by_hand(self):
+    def cables(self) -> dict[str, tuple[str, str]]:
+        rows = tomllib.loads(self.patch.read_text(encoding="utf-8"))["cables"]
+        return {row["id"]: (row["to"], row["wake"]) for row in rows}
+
+    def test_an_upgrade_follows_the_people_of_the_station(self):
         station = self.multi_channel_station()
         options = ["--data-dir", str(station.parent), "--steer"]
         self.install(*options)
-        live = self.declaration.read_bytes()
-        station.write_text(MULTI_CHANNEL_TOML.replace('["host-b", "guest-c"]', '["host-b", "guest-c", "guest-d"]'),
-                           encoding="utf-8")
+        # The operator moved one cable, drew another and wrote notes.
+        drawn = ('\n# A second reader of the page.\n[[cables]]\nid = "mine"\n'
+                 'from = "addon:radio/radio.out.script-host-b"\nto = "keeper:reader.in.inbox"\n'
+                 'wake = "now"\nwhen = "any"\nexclude_actor = false\n# The end of my notes.\n')
+        moved = self.patch.read_text(encoding="utf-8").replace(
+            'out.mic-host-a"\nto = "keeper:host-a.in', 'out.mic-host-a"\nto = "keeper:desk.in')
+        self.patch.write_text(moved + drawn, encoding="utf-8")
+        before = self.cables()
+        # One presenter leaves, who also was on the panel, and another one comes. A guest comes too.
+        station.write_text(MULTI_CHANNEL_TOML.replace("host-b", "host-d").replace(
+            'panelists = ["host-d", "guest-c"]\n\n[part', 'panelists = ["host-d", "guest-c", "guest-e"]\n\n[part'),
+            encoding="utf-8")
         self.release("A newer worker")
+        said = self.upgrade()
 
-        refusal = self.upgrade(refused=True)
-        self.assertIn("would change: add panel-guest-d, return-guest-d. Publish it once by hand", refusal)
-        self.assertIn("--steer", refusal)
-        self.assertEqual(self.declaration.read_bytes(), live)
-
-        self.install(*options, "--publish", self.install(*options, "--dry-run")["publish_id"])
+        self.assertIn("panel-guest-e", said)
+        # The same as what a publish by hand would leave, so the next one has nothing to do.
+        self.assertFalse(self.install(*options, "--dry-run")["changed"])
+        after = self.cables()
+        self.assertEqual({name: cable for name, cable in before.items() if name not in after}, {
+            name: ("keeper:host-b.in.inbox", wake) for name, wake in (
+                ("mic-host-b", "now"), ("script-host-b", "now"), ("panel-host-b", "now"), ("return-host-b", "steer"),
+                ("requests-host-b", "carry"))})
+        self.assertEqual({name: cable for name, cable in after.items() if name not in before}, {
+            **{name: ("keeper:host-d.in.inbox", wake) for name, wake in (
+                ("mic-host-d", "now"), ("script-host-d", "now"), ("panel-host-d", "now"), ("return-host-d", "steer"),
+                ("requests-host-d", "carry"))},
+            "panel-guest-e": ("keeper:guest-e.in.inbox", "now"),
+            "return-guest-e": ("keeper:guest-e.in.inbox", "steer")})
+        self.assertEqual({name: after[name] for name in before if name in after},
+                         {name: before[name] for name in before if name in after})
+        self.assertIn(drawn, self.patch.read_text(encoding="utf-8"))
         self.release("One more worker")
         self.assertIn("Published", self.upgrade())
+        self.assertEqual(self.cables(), after)
 
-    def test_a_larger_panel_keeps_the_presenters_return_lines_when_republished(self):
+    def test_a_presenter_who_joins_the_panel_is_asked_on_the_return_line_too(self):
         station = self.multi_channel_station()
-        options = ["--data-dir", str(station.parent), "--steer"]
-        initial = self.install(*options)
-        installed = self.declaration.read_bytes(), self.patch.read_bytes()
-        self.release("A new programme")
+        self.install("--data-dir", str(station.parent), "--steer")
 
-        # Three more guests tie the two edit counts. Four favour dropping the return lines.
-        for guests in (["guest-d", "guest-e", "guest-f"], ["guest-d", "guest-e", "guest-f", "guest-g"]):
-            with self.subTest(guests=guests):
-                roster = json.dumps(["host-b", "guest-c", *guests])
-                station.write_text(MULTI_CHANNEL_TOML.replace('["host-b", "guest-c"]', roster), encoding="utf-8")
-                refusal = self.upgrade(refused=True)
-                self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), installed)
-                added = [f"{role}-{guest}" for role in ("panel", "return") for guest in guests]
-                self.assertIn(f"would change: add {', '.join(added)}. Publish", refusal)
-                self.assertIn("with its options and --steer", refusal)
-                self.assertNotIn("remove ", refusal)
-                self.assertNotIn("reorder ", refusal)
+        def returns() -> dict[str, object]:
+            return {hook["id"]: hook.get("fork") for hook in
+                    tomllib.loads(self.declaration.read_text(encoding="utf-8"))["webhooks"]
+                    if hook["id"].startswith("return-")}
 
-        plan = self.install(*options, "--dry-run")
-        self.assertTrue(set(initial["webhooks"]).issubset(plan["webhooks"]))
-        self.install(*options, "--publish", plan["publish_id"])
-        self.release("The next programme")
-        self.assertIn("Published", self.upgrade())
-        live = tomllib.loads(self.declaration.read_text(encoding="utf-8"))
-        self.assertEqual([row["id"] for row in live["webhooks"]], plan["webhooks"])
-        cables = tomllib.loads(self.patch.read_text(encoding="utf-8"))["cables"]
-        self.assertEqual([row["id"] for row in cables if row["wake"] == "steer"],
-                         ["return-host-a", "return-host-b", "return-guest-c", "return-guest-d",
-                          "return-guest-e", "return-guest-f", "return-guest-g"])
+        def guest(name: str) -> dict[str, str]:
+            return {"kind": "radio_panel", "guest": name}
 
-    def test_changing_only_the_panel_order_requires_publishing_that_order(self):
+        self.assertEqual(returns(), {
+            "return-host-a": None, "return-host-b": guest("host-b"), "return-guest-c": guest("guest-c")})
+        for panel, asked in ((["host-a", "host-b", "guest-c"], ("host-a", "host-b", "guest-c")),
+                             (["guest-c"], ("guest-c",))):
+            station.write_text(MULTI_CHANNEL_TOML.replace('["host-b", "guest-c"]', json.dumps(panel)), encoding="utf-8")
+            self.release(f"A panel of {len(panel)}")
+            self.assertIn("Published", self.upgrade())
+            self.assertEqual(returns(), {f"return-{name}": guest(name) if name in asked else None
+                                         for name in ("host-a", "host-b", "guest-c")})
+
+    def test_a_station_without_return_lines_gets_none_when_people_change(self):
         station = self.multi_channel_station()
         options = ["--data-dir", str(station.parent)]
         self.install(*options)
-        before = self.declaration.read_bytes(), self.patch.read_bytes()
-        station.write_text(MULTI_CHANNEL_TOML.replace('["host-b", "guest-c"]', '["guest-c", "host-b"]'),
-                           encoding="utf-8")
-        self.release("Announce the guest first")
-        refusal = self.upgrade(refused=True)
-        self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
-        self.assertIn("would change: reorder panel-guest-c, panel-host-b. Publish", refusal)
-        self.assertNotIn("--steer", refusal)
+        for panel in (["guest-d"], ["guest-d", "host-b"], ["host-b", "guest-d"]):
+            with self.subTest(panel=panel):
+                station.write_text(MULTI_CHANNEL_TOML.replace('["host-b", "guest-c"]', json.dumps(panel))
+                                   .replace("guest-c", "guest-d"), encoding="utf-8")
+                self.release(f"The panel {panel}")
+                self.assertIn("Published", self.upgrade())
+                self.assertFalse(self.install(*options, "--dry-run")["changed"])
+                self.assertEqual({name for name in self.cables() if name.startswith(("panel-", "return-"))},
+                                 {f"panel-{name}" for name in panel})
 
-        plan = self.install(*options, "--dry-run")
-        self.install(*options, "--publish", plan["publish_id"])
-        self.release("The following programme")
-        self.assertIn("Published", self.upgrade())
-        live = tomllib.loads(self.declaration.read_text(encoding="utf-8"))
-        self.assertEqual([row["id"] for row in live["webhooks"]][-2:], ["panel-guest-c", "panel-host-b"])
-        self.assertEqual(self.patch.read_bytes(), before[1])
+    def test_people_do_not_change_over_the_operators_own_webhooks(self):
+        station = self.multi_channel_station()
+        self.install("--data-dir", str(station.parent), "--steer")
+        live, patch = self.declaration.read_text(encoding="utf-8"), self.patch.read_bytes()
+        station.write_text(MULTI_CHANNEL_TOML.replace('["host-b", "guest-c"]', '["host-b", "guest-c", "guest-d"]'),
+                           encoding="utf-8")
+        self.release("A newer worker")
+        header, *blocks = live.split("[[webhooks]]")
+        taken_out, added = blocks[1:], [' \nid = "mine"\n', *blocks]
+        for edited, named in ((taken_out, "add cue, "), (added, "remove mine")):
+            with self.subTest(named=named):
+                text = "[[webhooks]]".join((header, *edited))
+                self.declaration.write_text(text, encoding="utf-8")
+                refusal = self.upgrade(refused=True)
+                self.assertIn(named, refusal)
+                self.assertIn("by hand with its options and --steer", refusal)
+                self.assertEqual((self.declaration.read_text(encoding="utf-8"), self.patch.read_bytes()), (text, patch))
 
     def test_a_new_roster_does_not_guess_the_return_option(self):
         station = self.multi_channel_station()

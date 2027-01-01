@@ -175,14 +175,18 @@ class PresenterClock:
         self.open_asks = list(islice(asks, PANEL_QUESTION_PREVIEW))
         self.more_open_asks = next(asks, None) is not None
 
-    def timing(self, *, recorded_speech: bool = False, first_page: bool = True) -> dict:
+    def timing(self, *, recorded_speech: bool = False, first_page: bool = True, queued_item: dict | None = None) -> dict:
         """Budget the next break against the item actually on air."""
         air, ch, cur = self.air, self.channel, self.playing
         state = self.next_break["state"]
         if (not self.actor or self.actor != self.host or not self.show or not cur or air.config.last_error
-                or self.next_break["request_holds_fill"] or self.open_asks or self.next_break.get("song_reserved")
+                or self.next_break["request_holds_fill"] or self.open_asks
                 or not self.shift or self.shift["channel"] != ch.id or self.pending
                 or (air.stage_active_fn and air.stage_active_fn(ch.id, self.now))):
+            return {}
+        if self.next_break.get("song_reserved"):
+            if state == BreakState.HANDOVER and first_page and self.count == 1 and queued_item:
+                return self._after_introduction(cur, queued_item)
             return {}
         if state == BreakState.AT_MIC and first_page and not self.count and cur["kind"] == SegmentKind.VOICE:
             # Once the line starts, its actual end replaces the estimated
@@ -206,6 +210,25 @@ class PresenterClock:
             if notice := _timed_notice(air, self.station, ch, cut, self.end):
                 timing["timed_notice"] = notice
         return timing
+
+    def _after_introduction(self, line: dict, song: dict) -> dict:
+        """A closing cue can arrive while the host is still introducing the last recording."""
+        air, ch = self.air, self.channel
+        if (not self.booking or self.booking["id"] != self.shift["id"]
+                or self.shift["status"] != ShiftStatus.ON_AIR
+                or line["kind"] != SegmentKind.VOICE or song["kind"] != SegmentKind.TRACK
+                or any(s["speaker"] != self.actor or s["is_fill"] or s["is_panel"] or s["thread_id"]
+                       for s in (line, song))
+                or not line["programme_key"] or song["programme_key"] != line["programme_key"]
+                or air.store.count_open_panel_asks(ch.id) or air.store.panel_pickup_pending(ch.id, line["programme_key"])
+                or air.store.is_relief_segment(line["id"]) or air.scripts.has_pending_song_request(ch.id, song["id"])
+                or not air.scripts.approved_host_pick(line, song)):
+            return {}
+        # The actual song start replaces this one-tick estimate in programme_end.
+        finish = line["ends_at"] + air._air_tick_seconds() + song["duration"]
+        if finish > self.end:
+            return {}
+        return {"after_introduction": {"ends_at": self.end, "seconds_after_track": int(self.end - finish)}}
 
     def _standalone(self, line: dict) -> bool:
         air, ch = self.air, self.channel
@@ -629,7 +652,8 @@ def status_payload(
     if actor and actor == active_host:
         recorded = (channel_break["state"] == BreakState.READY and not offset and not pending_callout
                     and count == len(queued) and (count == 1 or (discussion and count >= 3)))
-        timing = clock.timing(recorded_speech=recorded, first_page=not offset and not pending_callout)
+        timing = clock.timing(recorded_speech=recorded, first_page=not offset and not pending_callout,
+                              queued_item=queued[0] if len(queued) == 1 else None)
         if not recorded:
             channel_break.update(timing)
         elif notice := timing.get("timed_notice"):

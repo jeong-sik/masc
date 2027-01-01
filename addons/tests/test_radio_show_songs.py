@@ -550,6 +550,101 @@ id = "cinema"''')
         self.assertEqual(cards.ahead(self.now + 86400), [])
 
 
+class ClosingIntroduction(desk.ScriptDeskCase):
+    async def introduction(self, *, room=86.346, requested=False):
+        self.next_song_policy()
+        self.track = self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
+                                            artist="하늘", title="먼 바다", seconds=140)
+        end = reserve._kst_ts(23, 59) + 60
+        self.now = end - room - self.track["seconds"] - 6
+        ref = await self.draft(text="바다에서 온 편지입니다. {song}.",
+                               **({"request_id": self.request()} if requested else {}))
+        await self.review(desk.EDITOR, **ref, decision="approve")
+        await self.air.tick()
+        intro = self.store.current_segment()
+        self.assertEqual(intro["kind"], SegmentKind.VOICE)
+        self.assertEqual(self.store.next_queued("main")["track_id"], self.track["id"])
+        return end, intro
+
+    async def test_only_the_host_can_plan_one_last_thought_while_introducing_a_reserved_song(self):
+        end, intro = await self.introduction()
+        self.now = intro["ends_at"] - 1
+        estimate = {"ends_at": end, "seconds_after_track": 86}
+        full = await self.call("host-a", "radio_status", channel="main")
+        cue = full["my_active_shift"]["next_break"]
+        self.assertEqual(cue["after_introduction"], estimate)
+        self.assertEqual((await self.story_break(discussion=True))["after_introduction"], estimate)
+        self.assertTrue(cue["song_reserved"])
+        self.assertNotIn("programme_end", cue)
+        for other in (None, "host-b", "guest-c"):
+            self.assertNotIn("after_introduction", await self.story_break(other, discussion=True))
+        denied = await self.call(desk.EDITOR, "radio_status", channel="main", discussion=True, rejected=True)
+        self.assertEqual(denied["code"], "unauthorized_participant")
+        self.assertNotIn("after_introduction", await self.story_break(queue_offset=1))
+        public = self.air.public_on_air("main")
+        self.assertEqual(public["up_next"][0]["id"], self.store.next_queued("main")["id"])
+        self.assertNotIn("after_introduction", str(public))
+        picks = await self.call("host-a", "radio_search", channel="main", source="catalog", query="아침")
+        self.assertNotIn("after_introduction", picks)
+        self.assertNotIn("handover_margin_seconds", picks["tracks"][0])
+        other = await self.call("host-a", "radio_speak", rejected=True,
+                                **{**self.speech, "track_id": picks["tracks"][0]["id"]})
+        self.assertEqual(other["code"], "next_song_reserved")
+        # A delayed song start consumes more time than the one tick in the estimate.
+        self.now = intro["ends_at"] + .6
+        await self.air.tick()
+        song = self.store.current_segment()
+        self.assertEqual(song["track_id"], self.track["id"])
+        actual = await self.story_break(discussion=True)
+        self.assertNotIn("after_introduction", actual)
+        self.assertEqual(actual["programme_end"], {"ends_at": end, "seconds_after_track": 85})
+        last = await self.draft(text="그 봉투에 남은 소금기가 제일 늦게 마르더라고요.", track_id=None)
+        approved = await self.review(desk.EDITOR, **last, decision="approve")
+        line = await self.next_daily_item()
+        self.assertEqual((line["id"], line["started_at"]), (approved["voice_segment_id"], song["ends_at"]))
+        self.assertLess(line["ends_at"], end)
+        await self.next_daily_item()
+        self.assertEqual(self.store.get_segment(line["id"])["status"], "finished")
+
+    async def test_a_request_takes_priority_even_after_the_estimate(self):
+        await self.introduction()
+        self.assertIn("after_introduction", await self.story_break())
+        self.request()
+        cue = await self.story_break()
+        self.assertTrue(cue["request_holds_fill"])
+        self.assertNotIn("after_introduction", cue)
+
+    async def test_the_estimate_excludes_a_listeners_song(self):
+        await self.introduction(requested=True)
+        self.assertNotIn("after_introduction", await self.story_break())
+
+    async def test_a_song_outside_the_closing_window_gets_no_estimate(self):
+        await self.introduction(room=110)
+        self.assertNotIn("after_introduction", await self.story_break())
+
+    async def test_the_whole_recording_and_the_transition_must_fit(self):
+        await self.introduction(room=.1)
+        self.assertNotIn("after_introduction", await self.story_break())
+
+    async def test_the_only_song_in_the_queue_must_still_belong_to_the_introduction(self):
+        _, intro = await self.introduction()
+        self.assertIn("after_introduction", await self.story_break())
+        self.store.db.execute("DELETE FROM track_intros WHERE intro_segment_id=?", (intro["id"],))
+        self.assertTrue((await self.story_break())["song_reserved"])
+        self.assertNotIn("after_introduction", await self.story_break())
+
+    async def test_the_next_script_or_a_new_queue_retires_the_estimate(self):
+        await self.introduction()
+        with patch.object(self.air, "stage_active_fn", return_value=True):
+            self.assertNotIn("after_introduction", await self.story_break())
+        self.assertIn("after_introduction", await self.story_break())
+        last = await self.draft(text="이름만 남은 편지를 한 통 더 찾았어요.", track_id=None)
+        self.assertNotIn("after_introduction", await self.story_break())
+        await self.review(desk.EDITOR, **last, decision="approve")
+        self.assertEqual(len(self.store.queued_segments()), 2)
+        self.assertNotIn("after_introduction", await self.story_break())
+
+
 class DiscussionTiming(desk.ScriptDeskCase):
     async def song_before_notice(self, room):
         at = reserve._kst_ts(16, 30)

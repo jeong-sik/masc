@@ -398,7 +398,7 @@ describe('connector timeline Gate decisions', () => {
   it('links an open AskUser to its own Inbox question', async () => {
     const askId = 'ask123'
     const view = mountCards({ asks: [{
-      askId, keeperName: 'studio', context: null, taskId: null, goalId: null, askedAt: 400,
+      askId, keeperName: 'studio', viewerCanAnswer: true, context: null, taskId: null, goalId: null, askedAt: 400,
       questions: [{ questionId: 'q1', header: '의견', prompt: '의견을 남겨 주세요.', mode: 'SINGLE',
         freeText: { allowed: true, hint: null }, choices: [] }],
       resolution: { __typename: 'KeeperAskOpen', open: true },

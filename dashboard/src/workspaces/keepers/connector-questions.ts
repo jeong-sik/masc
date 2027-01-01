@@ -15,6 +15,7 @@ const query = graphql`
           id
           askId
           keeperName
+          viewerCanAnswer
           askedAt
           taskId
           goalId

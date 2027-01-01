@@ -92,7 +92,7 @@ const question = {
   choices: [{ choiceId: 'c1', label: '인천', description: '해안 쪽' }, { choiceId: 'c2', label: '서울', description: null }],
 }
 const ask = {
-  askId: 'ask01', keeperName: 'unattached', context: '주말 여행', taskId: null, goalId: null, askedAt: 400,
+  askId: 'ask01', keeperName: 'unattached', viewerCanAnswer: true, context: '주말 여행', taskId: null, goalId: null, askedAt: 400,
   returnsTo: 'SLACK_CONVERSATION' as const,
   questions: [question], resolution: { __typename: 'KeeperAskOpen', open: true },
 }
@@ -490,6 +490,32 @@ describe('Keeper workspace connector timeline', () => {
     }
     expect(controls.queryByRole('button', { name: /과거 질문/ })).toBeNull()
     expect(view.getByRole('button', { name: 'AskUser 다시 확인' })).toBeTruthy()
+  })
+
+  it('keeps a readable question locked while a namesake from another Keeper is writable', async () => {
+    const sent: unknown[] = []
+    network({ extra: (url, init) => {
+      if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') return asksResponse(
+        { ...ask, viewerCanAnswer: false },
+        { ...ask, keeperName: 'studio', context: '내게 온 질문' })
+      if (url.pathname === '/api/v1/keepers/ask-answer') {
+        sent.push(JSON.parse(String(init?.body)))
+        return Response.json(answerReceipt(sent.at(-1)))
+      }
+      return undefined
+    } })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    const denied = within((await view.findByText(/이 Keeper에 답할 권한이 없습니다/)).closest('article')!)
+    expect(denied.getByRole('button', { name: '서울' }).hasAttribute('disabled')).toBe(true)
+    expect(denied.queryByRole('textbox')).toBeNull()
+    expect(denied.queryByRole('button', { name: '답변 보내기' })).toBeNull()
+    const send = view.getByRole('button', { name: '답변 보내기' })
+    const allowed = within(send.closest('article')!)
+    fireEvent.click(allowed.getByRole('button', { name: '서울' }))
+    fireEvent.click(send)
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toMatchObject({ name: 'studio', ask_id: ask.askId })
   })
 
   it('joins resolved and open Asks by the event time and submits the displayed identities exactly once', async () => {

@@ -104,6 +104,8 @@ function Ask({ row, controls, ask }: Props & { ask: TimelineAsk }) {
   }
   return html`<fieldset className="ct-decision-form" disabled=${!controls.fresh(row) || controls.sending !== null}>
     ${body}
+    ${ask.viewerCanAnswer !== true && html`<p className="ct-notice">${ask.viewerCanAnswer === false
+      ? KEEPER_ANSWER_LOCKED : '이 질문에 답할 권한을 확인하지 못했습니다.'}</p>`}
     ${writable && askReturnNote(ask.returnsTo) && html`<p className="ct-notice">${askReturnNote(ask.returnsTo)}</p>`}
     ${writable && html`<div className="ct-submit">
       <span>

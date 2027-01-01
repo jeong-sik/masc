@@ -95,7 +95,7 @@ async function withRecords(page, origin) {
         })) })
       case 'ConnectorQuestionsQuery': {
         const all = query.vars.resolvedWithinMinutes === null
-        const older = { id: 'old-dawn', askId: 'earlier', keeperName: 'dawn', askedAt: at - 95000,
+        const older = { id: 'old-dawn', askId: 'earlier', keeperName: 'dawn', viewerCanAnswer: false, askedAt: at - 95000,
           taskId: null, goalId: null, context: '이전 배포 일정', returnsTo: 'SLACK_CONVERSATION',
           questions: [{ questionId: 'q1', header: '배포 일정', prompt: '언제 배포할까요?', mode: 'SINGLE',
             freeText: { allowed: true, hint: null }, choices: [] }],

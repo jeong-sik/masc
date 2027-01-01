@@ -4579,7 +4579,12 @@
        ../bin/main_eio.exe (source_tree ../scripts/fixtures/release-evidence)
        ../config/runtime.toml)
  (action
-  (run python3 %{dep:test_install_runtime_setup.py} --binary %{dep:../bin/main_eio.exe})))
+  (progn
+   (run opam list --installed --columns=name,version --color=never otoml menhir menhirLib)
+   (bash "test \"$(opam list --installed --short --columns=version --color=never otoml)\" = 2.0.0")
+   (bash "test \"$(opam list --installed --short --columns=version --color=never menhir)\" = 20250912")
+   (run python3 %{dep:test_install_runtime_setup.py} --binary %{dep:../bin/main_eio.exe}
+    -v CompiledLocalVoiceSetup))))
 
 (alias
  (name runtest)

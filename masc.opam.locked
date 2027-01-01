@@ -132,7 +132,7 @@ depends: [
   "ohex" {= "0.2.0"}
   "opentelemetry" {= "0.13"}
   "optint" {= "0.3.0"}
-  "otoml" {= "1.0.5"}
+  "otoml" {= "2.0.0"}
   "parsexp" {= "v0.17.0"}
   "pbrt" {= "3.1.1"}
   "pecu" {= "0.7"}

@@ -153,7 +153,8 @@ let socket path =
         Error (Printf.sprintf "Resolved station-socket path exceeds %d bytes" limit)
       else match existing resolved with
         | None | Some { Unix.st_kind = S_SOCK; _ } -> Ok resolved
-        | Some _ -> Error "station-socket must not replace an existing file or symlink")
+        | Some { Unix.st_kind = (S_REG | S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO); _ } ->
+          Error "station-socket must not replace an existing file or symlink")
 
 (* All of these paths are read by the worker later. Observe the opened
    descriptor and its parent chain without loading an executable or key.
@@ -223,5 +224,5 @@ let spotify ~data_dir explicit =
 let station = function
   | None -> Ok ""
   | Some folder ->
-    let* text = Radio_install_publish.installed_text (folder / "station.toml") in
+    let* text = Radio_install_publish_pair.installed_text (folder / "station.toml") in
     Option.to_result text ~none:"The data directory has no station.toml"

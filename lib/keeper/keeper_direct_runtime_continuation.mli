@@ -9,6 +9,11 @@
 type admission
 val installed : admission -> Keeper_turn_history.installed
 (** The history the turn goes on from, as {!load} stored it. *)
+
+val recovery_input : admission -> Keeper_checkpoint_ref.t option
+(** Only when this admission appended a new recovery instruction. A
+    retry continuing its own active scope has no new input to close. *)
+
 val lane : admission -> Keeper_walk_order.deferred_runtime_lane
 val load : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
   session_dir:string -> session_id:string -> from:(unit -> int) -> (admission option, string) result

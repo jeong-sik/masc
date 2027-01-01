@@ -50,3 +50,13 @@ val install :
   adds:Agent_core.Types.message list ->
   t ->
   (Keeper_turn_history.installed, Keeper_checkpoint_store.checkpoint_installation) result
+
+(** As {!install}, also retaining the exact checkpoint identity returned
+    by the successful write. *)
+val install_with_reference :
+  keeper_name:string ->
+  session_dir:string ->
+  adds:Agent_core.Types.message list ->
+  t ->
+  (Keeper_turn_history.installed * Keeper_checkpoint_ref.t,
+   Keeper_checkpoint_store.checkpoint_installation) result

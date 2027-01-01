@@ -1095,6 +1095,50 @@ let test_the_turn_of_an_operation_that_can_resume =
     (log_text place)
 ;;
 
+type retry_boundary =
+  | Unrecorded_client
+  | More_work
+  | Failed_exit
+  | Replaced_checkpoint
+  | Other_open_input
+
+let test_preserve_retry_input boundary =
+  in_workspace
+  @@ fun place ->
+  let instruction =
+    Agent_core.Types.make_message ~role:User ~origin:Recovery_instruction [ Text "Continue" ] in
+  let messages = match boundary with
+    | Other_open_input -> [message User "Still waiting"; instruction]
+    | Unrecorded_client | More_work | Failed_exit | Replaced_checkpoint -> [instruction] in
+  save place ~boundary:Objects.Turn_continues ~turn_count:1 messages;
+  let snapshot () =
+    match Store.load_agent_core_exact_snapshot ~session_dir:place.session_dir ~session_id with
+    | Ok snapshot -> snapshot
+    | Error _ -> fail "read the admitted history"
+  in
+  let expected = Store.exact_snapshot_reference (snapshot ()) in
+  let file = Store.agent_core_checkpoint_path ~session_dir:place.session_dir ~session_id in
+  let installed = ref None in
+  let result =
+    turn place 2 (fun log ->
+      Turn.note_resumable_operation log;
+      if boundary <> Unrecorded_client then Turn.note_settled_client log;
+      if boundary <> More_work then Turn.note_answered_retry log expected;
+      if boundary = Replaced_checkpoint then
+        save place ~boundary:Objects.Turn_continues ~turn_count:2 messages;
+      installed := Some (Fs_compat.load_file file);
+      if boundary = Failed_exit then Error "client did not finish" else Ok ())
+  in
+  check bool "preserve the original exit" (boundary <> Failed_exit) (Result.is_ok result);
+  check int "the next turn can still take these inputs" (List.length messages) (open_messages place);
+  check bool "the open history was not rewritten" true
+    (!installed = Some (Fs_compat.load_file file));
+  match List.rev (log_lines place) with
+  | Log.Closed { own = []; after; _ } :: _ ->
+    check int "the read position did not advance" 0 after.closed_messages
+  | _ -> fail "an unrelated or unfinished turn cannot own an open instruction"
+;;
+
 (* The save at the turn's end cannot write its bundle: neither a new
    directory of the object store nor a file in one it has. The turn's line
    says its closing save failed, the failure is counted, and the messages
@@ -1399,6 +1443,16 @@ let () =
             test_an_end_leaves_open_what_the_turn_did_not_save
         ; test_case "the turn of an operation that can resume" `Quick
             test_the_turn_of_an_operation_that_can_resume
+        ; test_case "no client ledger entry preserves the retry" `Quick
+            (test_preserve_retry_input Unrecorded_client)
+        ; test_case "a nonterminal client answer preserves the retry" `Quick
+            (test_preserve_retry_input More_work)
+        ; test_case "a failed turn preserves the retry" `Quick
+            (test_preserve_retry_input Failed_exit)
+        ; test_case "a later checkpoint keeps its own open input" `Quick
+            (test_preserve_retry_input Replaced_checkpoint)
+        ; test_case "a retry cannot close a different question beside it" `Quick
+            (test_preserve_retry_input Other_open_input)
         ; test_case "a save at the end that fails" `Quick test_a_save_at_the_end_that_fails
         ; test_case "a turn not in the log closes what it saved" `Quick
             test_a_turn_not_in_the_log_closes_what_it_saved

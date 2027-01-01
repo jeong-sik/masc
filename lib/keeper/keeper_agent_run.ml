@@ -1180,6 +1180,17 @@ let run_turn
            (fun (_ : run_result) -> { Keeper_reply_capture.turn_ref; availability })
            shown_reply
        in
+       (match resume with
+        | Runtime_retry retry ->
+          (match shown_reply with
+           | Some { stop_reason = Runtime_agent.Completed _; terminal_effect_receipt = None; _ } ->
+             Option.iter (Keeper_turn_log_turn.note_answered_retry turn_log)
+               (Keeper_direct_runtime_continuation.recovery_input retry)
+           | None
+           | Some { stop_reason = Runtime_agent.Completed _; terminal_effect_receipt = Some _; _ }
+           | Some { stop_reason = InputRequired _ | Yielded_to_durable_stimulus _ | Rolled_over _; _ } ->
+             ())
+        | Admitted_input | Native_call _ | Checkpoint _ | Gate_decision _ -> ());
        { receipt_result with reply_capture })
 with
 | exn when Keeper_registry_types.is_operator_interrupt exn ->

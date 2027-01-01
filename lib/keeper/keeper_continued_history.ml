@@ -69,8 +69,12 @@ let read ~session_dir ~session_id ~from ~operation_id ~stopped_in ~stopped_at ~s
   { source; checkpoint; scope_was_active }
 ;;
 
-let install ~keeper_name ~session_dir ~adds { source; checkpoint; scope_was_active = _ } =
+let install_with_reference ~keeper_name ~session_dir ~adds { source; checkpoint; scope_was_active = _ } =
   History.install_over_snapshot ~keeper_name ~session_dir
     ~boundary:Agent_core.Checkpoint_objects.Turn_continues source
     { checkpoint with messages = checkpoint.messages @ adds }
+;;
+
+let install ~keeper_name ~session_dir ~adds continued =
+  install_with_reference ~keeper_name ~session_dir ~adds continued |> Result.map fst
 ;;

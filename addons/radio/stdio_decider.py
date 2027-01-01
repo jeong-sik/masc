@@ -60,8 +60,12 @@ class StdioLineProcess(Generic[RefusalT]):
         same_names: Callable[[str], bool],
         not_runnable: RefusalT,
         other_names: RefusalT,
+        arguments: tuple[str, ...] = (),
+        stream_limit: int = 64 * 1024,
     ) -> None:
         self.program = program
+        self._arguments = arguments
+        self._stream_limit = stream_limit
         self._name = name
         self._log = logger
         self.greeting_timeout = greeting_timeout
@@ -158,7 +162,7 @@ class StdioLineProcess(Generic[RefusalT]):
             return
         try:
             process = await asyncio.create_subprocess_exec(
-                self.program,
+                self.program, *self._arguments, limit=self._stream_limit,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
             )

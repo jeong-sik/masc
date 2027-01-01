@@ -796,6 +796,11 @@ class ScriptDesk:
             # reconciliation. Check it without changing the script or queue.
             now = float(self.air.clock())
             if expected == State.CHANGES:
+                request = self._patch_request(current)
+                if request is not None:
+                    latest = self._delivery(current)
+                    if request["settled_at"] is None or not latest or latest["delivery_id"] != signal["id"]:
+                        return None
                 self._pending(current["script_id"], current["revision"], State.CHANGES, now)
             else:
                 pair = self._queued(current["voice_segment_id"])

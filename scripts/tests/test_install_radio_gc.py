@@ -462,15 +462,10 @@ class ReleaseGcTests(unittest.TestCase):
         self.assertIs(radio_ctl.HANDLE_RE, models.HANDLE_RE)
 
         for valid in ("main", "late-night-2", "a" * 64):
-            body = json.loads(patchbay_signal.delivery_body(
-                "d1", "radio_break_due", context={"channel": valid}, script_ref=None,
-            ))
-            self.assertEqual(body["payload"].get("channel"), valid)
+            self.assertEqual(installer.slug(valid, "installation"), valid)
         for invalid in ("bad_slug", "bad-", "a--b", "a" * 65):
-            body = json.loads(patchbay_signal.delivery_body(
-                "d1", "radio_break_due", context={"channel": invalid}, script_ref=None,
-            ))
-            self.assertNotIn("channel", body["payload"], f"accepted invalid channel slug {invalid!r}")
+            with self.assertRaises(ValueError):
+                installer.slug(invalid, "installation")
 
 
 if __name__ == "__main__":

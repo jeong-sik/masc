@@ -17,8 +17,11 @@ class SignalWait(timetable.TimedNotices):
         self.use(timed_minutes=[0,30],panel_buffer_seconds=180, panel_start_seconds=60,
                  panel_idle_seconds=360,panel_followup_seconds=360,panel_review_seconds=900,
                  panel_ask_timeout_seconds=300,buffer_panel_after_song='true',
-                 idle_spot_delay_seconds=15,review_prepared_replies='true',
+                 review_prepared_replies='true',
                  song_cooldown_hours=30)
+        config=self.home/'station.toml'
+        config.write_text(config.read_text().replace('idle_spot_delay_seconds = 10','idle_spot_delay_seconds = 15'))
+        self.config.reload_strict()
         self.air.prepare_panel=True
         self.configure(before_panel=True,min_seconds=135,after_seconds=1)
         self.reel()

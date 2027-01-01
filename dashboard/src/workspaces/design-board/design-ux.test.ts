@@ -24,14 +24,14 @@ import { DesignCases } from './design-cases'
 import { TakeCode } from './design-code'
 import { ImplementationEditor } from './design-implementation'
 import { revisionScrollTop, scaleFor, zoomIn, zoomOut } from './design-lie'
-import type { Line } from './design-line'
+import { openLine, type Line } from './design-line'
 import { frameLabel, frameName, zoomLabel } from './design-look'
-import { DesignReaders } from './design-readers'
+import { admit, DesignReaders } from './design-readers'
 import { messageOf as revisionMessageOf, pinContext, pinLabel, revisionRecipients } from './design-revision'
 import { SourceButton } from './design-sources'
 import { stageHotkeyOf } from './design-stand'
 import { messageOf as startMessageOf } from './design-start'
-import type { Design, Known } from './design-store'
+import { openStore, type Design, type Known } from './design-store'
 import { filterWaiting } from './design-waiting'
 
 const START = 1_798_000_000
@@ -438,12 +438,16 @@ describe('design-board UX interactions', () => {
     expect(messages).toMatchObject([{ name: 'bakery', message: expect.not.stringContaining('flour') }])
   })
 
-  it('keeps the request when the Keeper that gives its opinion cannot be let in', async () => {
+  it.each([
+    { answer: { status: 'failed_before_effect', result: { code: 'unavailable', message: '저장된 기록을 쓰지 못했습니다.' } },
+      notice: '저장된 기록을 쓰지 못했습니다.' },
+    { answer: { status: 'confirmed', result: { readers: ['oven'] } }, notice: '명단이 요청한 변경과 일치하지 않습니다' },
+  ])('keeps the request when the studio reports $notice', async ({ answer: reply, notice }) => {
     const messages: Record<string, unknown>[] = []
     const { installation, studio } = setupBoard([{ ...draftWithReader(), readers: [] }], { onChat: body => messages.push(body) })
     const answer = studio.fetch.bind(studio)
     vi.spyOn(studio, 'fetch').mockImplementation(async (url, init) => String(init?.body).includes('"kind":"reader"')
-      ? Response.json({ status: 'failed_before_effect', result: { code: 'unavailable', message: '저장된 기록을 쓰지 못했습니다.' } })
+      ? Response.json(reply)
       : answer(url, init))
     resetRouterForTests(designDraftLink(installation, 'slow-bread', 2))
     render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${installation} />`)
@@ -456,7 +460,7 @@ describe('design-board UX interactions', () => {
     fireEvent.click(screen.getByRole('button', { name: '수정 요청 보내기' }))
 
     const request = within(screen.getByRole('group', { name: '시안 수정 요청' }))
-    expect((await request.findByRole('alert')).textContent).toContain('저장된 기록을 쓰지 못했습니다.')
+    expect((await request.findByRole('alert')).textContent).toContain(notice)
     expect(messages).toHaveLength(0)
     expect(screen.getByLabelText<HTMLTextAreaElement>('수정할 내용').value).toBe('위치를 옮겨 주세요')
     expect(screen.getByLabelText<HTMLSelectElement>('의견을 줄 Keeper').value).toBe('flour')
@@ -722,6 +726,48 @@ describe('design-board UX interactions', () => {
       resolveRead({ ok: true, value: { kind: 'missing', lines: [] } })
       await Promise.resolve()
     })
+  })
+
+  it('reconciles an unanswered change only against a complete reading of the same design', async () => {
+    const page = { design: 'bread', brief: '', lang: 'ko', frames: ['390'], owner: 'bakery',
+      readers: ['flour'], drafts: [], rounds: [], pins: [], releases: [] }
+    let fault: 'none' | 'wrong' | 'repeat' | 'failed' = 'none'
+    let sent = 0
+    const line = openLine(async ({ kind }) => {
+      if (kind === 'reader') {
+        sent++
+        return ok({ status: 'unconfirmed' })
+      }
+      if (fault === 'failed') return ok({ status: 'unconfirmed' })
+      return ok({ status: 'confirmed', result: fault === 'repeat' ? { ...page, next_offset: 1 }
+        : fault === 'wrong' ? { ...page, design: 'other' } : page })
+    })
+    const store = openStore(line)
+    const change = () => admit({ line, store }, 'bread', 'flour', true)
+    // The cached reader list already matches. None of these refreshes certifies it.
+    await store.readDesign('bread')
+    for (fault of ['failed', 'wrong', 'repeat'] as const) {
+      expect(await change()).not.toBeNull()
+      expect(store.design('bread').peek()).toMatchObject({ kind: 'known', value: { design: 'bread' }, trouble: expect.any(String) })
+    }
+    fault = 'none'
+    expect(await change()).toBeNull()
+    expect(sent).toBe(4)
+  })
+
+  it('does not certify a refused change from a cached list or a removal which kept the reader', async () => {
+    const page = { design: 'bread', brief: '', lang: 'ko', frames: ['390'], owner: 'bakery',
+      readers: ['flour'], drafts: [], rounds: [], pins: [], releases: [] }
+    const line = openLine(async ({ kind, enabled }) => {
+      if (kind === 'design') return ok({ status: 'confirmed', result: page })
+      return ok(enabled ? { status: 'failed_before_effect' } : { status: 'confirmed', result: { readers: page.readers } })
+    })
+    const store = openStore(line)
+    await store.readDesign('bread')
+    for (const enabled of [true, false]) {
+      expect(await admit({ line, store }, 'bread', 'flour', enabled)).not.toBeNull()
+      expect(store.design('bread').peek()).toMatchObject({ kind: 'known', value: { readers: ['flour'] } })
+    }
   })
 
   it('deduplicates same-tick clicks, recovers from throws, and prevents repeated Enter in DesignReaders', async () => {

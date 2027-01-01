@@ -11,7 +11,7 @@ import { ReviewChoice, ReviewControls, ReviewLabel } from './review-controls'
 import { labelForWorldEdgeKind } from '../memory-graph-model'
 import { goalPhaseLabel } from '../../work/types'
 import { choose, namesFor, openPlace, report, type View } from './map'
-import { evidence, findFocus, laterChange, recordCaption, sameSelection, type Selection } from './narration'
+import { evidence, findFocus, laterChange, recordCaption, sameSelection, WHOLE_MEMORY, type Selection } from './narration'
 import { relatedMemory } from './current-memory'
 import { ProposalSources } from './world-proposal'
 import { observedChanges, participants, PLACES, PLACES_IN_ORDER, trail, type District, type MemoryPeer, type RecordView } from './scene'
@@ -204,9 +204,10 @@ type Search = { searchRef: RefObject<HTMLInputElement | null> }
 
 // Filtering only changes this list. It never changes the records an open
 // question is about, and the search text never travels to the guide.
-export function RecordQueue({ district, focus, memory, history, searchRef, results, empty, recovery }: Search & {
+export function RecordQueue({ district, focus, memory, history, searchRef, results, empty, recovery, onAskAll }: Search & {
   empty?: string
   recovery?: ReactNode
+  onAskAll?: () => void
   district: District; focus: RecordView | null; memory: boolean; history: boolean; results: ReadingResults
 }) {
   const { records: rows, state } = district
@@ -279,11 +280,17 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
             searchRef.current?.focus()
           }}>내 표시 전체 보기</button>
         </div>` : term ? html`<div className="wl-empty">
-        <p>검색 조건에 맞는 기록이 없습니다.</p>
-        <button type="button" className="btn-ghost btn-sm" onClick=${() => {
-          filterBy('')
-          searchRef.current?.focus()
-        }}>검색어 지우기</button>
+        <p>이 목록에서 일치하는 문구를 찾지 못했습니다.</p>
+        ${onAskAll && html`<p>다른 표현으로 적힌 내용은 AI에 질문해 보세요. 검색어는 보내지 않습니다.</p>`}
+        <div className="wl-actions">
+          ${onAskAll && html`<button type="button" className="btn-ghost btn-sm" onClick=${onAskAll}>
+            ${history ? '이 기간의 변경' : '현재 기억'} 전체에 질문 쓰기 · ${rows.length}건
+          </button>`}
+          <button type="button" className="btn-ghost btn-sm" onClick=${() => {
+            filterBy('')
+            searchRef.current?.focus()
+          }}>검색어 지우기</button>
+        </div>
       </div>` : html`<p className="wl-empty">${empty ?? (history ? '이 기간에 확인할 수 있는 변경이 없습니다.' : '현재 표시할 기억이 없습니다.')}</p>`)}
       ${found.length > 0 && html`<ol ref=${bindList} className="wl-queue" aria-label="기록 목록">
         ${found.slice(0, count).map(row => html`<li key=${row.key}>
@@ -315,10 +322,10 @@ type Choice = Pick<View, 'scene' | 'select'> & { pick: Selection; results: Readi
 export function CollectionOptions({ scene, pick, results, select, canAsk, disabled }: Choice & {
   canAsk: boolean; disabled?: boolean
 }) {
-  const whole = !!pick.collection && !pick.matches
+  const whole = sameSelection(pick, WHOLE_MEMORY)
   const filtered = canAsk && (!!results.term || results.reviewFilter !== 'ALL')
   const selection: Selection | null = filtered
-    ? { place: 'memory', key: null, collection: true, matches: results.found.map(row => row.key) }
+    ? { ...WHOLE_MEMORY, matches: results.found.map(row => row.key) }
     : null
   const selected = sameSelection(pick, selection)
   const first = openPlace(scene, 'memory')
@@ -329,7 +336,7 @@ export function CollectionOptions({ scene, pick, results, select, canAsk, disabl
       검색 결과 ${results.found.length}건 선택</button>`}
     <button type="button" className="btn-ghost btn-sm" aria-pressed=${whole}
       disabled=${disabled || !scene.memory.records.length}
-      onClick=${() => select(whole ? first : { place: 'memory', key: null, collection: true })}>
+      onClick=${() => select(whole ? first : WHOLE_MEMORY)}>
       기억 전체 선택</button>
   </div>`
 }

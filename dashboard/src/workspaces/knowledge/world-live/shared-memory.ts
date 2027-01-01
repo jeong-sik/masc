@@ -17,7 +17,7 @@ import { lastReadLabel, useMemoryDistrict } from './current-memory'
 import { Guide } from './guide'
 import { CollectionOptions, CollectionSummary, RecordQueue, Replacements, Selected, timestamp, useReadingPosition } from './inspector'
 import { choose } from './map'
-import { findFocus, laterChange, sameSelection, type Selection } from './narration'
+import { findFocus, laterChange, sameSelection, WHOLE_MEMORY, type Selection } from './narration'
 import { draftAfterSelection, memoryRange, type Draft } from './question-target'
 import { useReadingResults, type ReadingPosition } from './reading-results'
 import { unread, type District, type Scene } from './scene'
@@ -176,6 +176,19 @@ function Pages({
   const { found, index, older, newer, nextMatch, outsideReview } = results
   const next = older ?? nextMatch
   const canAsk = canManageWorkspaceContent(authSession.value)
+  const allowCollection = canAsk && !exact && section !== 'conflicts'
+  const collectionReady = district.state === 'ready' && !lastRead && !observerStreamLost.value
+  function focusQuestion() {
+    scroll.ref.current?.querySelector('textarea')?.focus()
+  }
+  function writeAboutAll() {
+    // The empty queue has no row to open on a phone. Use the explicit
+    // collection action, leaving the local filter out of the draft.
+    if (asking && reading && sameSelection(pick, WHOLE_MEMORY)) return focusQuestion()
+    select(WHOLE_MEMORY)
+    requested.current = 'question'
+    ask(true)
+  }
   useLayoutEffect(() => {
     // A numbered link replaces Pages, including the link that had focus.
     if (exact) scroll.ref.current?.focus()
@@ -199,7 +212,7 @@ function Pages({
       paper?.focus({ preventScroll: true })
       back.current.scrollIntoView?.({ block: 'nearest' })
     }
-    if (move === 'question') scroll.ref.current?.querySelector('textarea')?.focus()
+    if (move === 'question') focusQuestion()
   })
   const problem = district.state === 'unavailable' ? '기억을 읽지 못했습니다. 다시 읽기를 눌러 주세요.'
     : district.state !== 'ready' ? '기록을 확인하고 있습니다.'
@@ -211,6 +224,7 @@ function Pages({
     <section className="wl-archive" aria-label="기억 읽기">
       <div className="wl-browser" data-open=${exact || reading} data-single=${exact}>
         ${!exact && html`<${RecordQueue} district=${district} focus=${focus} memory=${true} history=${history}
+          onAskAll=${allowCollection && collectionReady && district.records.length ? writeAboutAll : undefined}
           recovery=${history && html`<a className="wr-recovery" href=${'#' + ROUTE.knowledgeMemory}>현재 기억 보기 →</a>`}
           searchRef=${searchRef} results=${results} empty=${section === 'conflicts' ? '원장에 연결된 충돌이 없습니다.' : undefined} />`}
         <div className="wl-detail">
@@ -264,8 +278,8 @@ function Pages({
                   ask(!asking)
                 }}>${asking ? '질문 접기' : draft?.words && !draft.answered ? '쓰던 질문 열기' : 'AI에 질문'}</button>
               ${asking && html`<div>
-                ${!exact && section !== 'conflicts' && html`<${CollectionOptions} scene=${scene} pick=${pick}
-                  select=${select} results=${results} canAsk=${canAsk} disabled=${district.state !== 'ready' || !!lastRead} />`}
+                ${allowCollection && html`<${CollectionOptions} scene=${scene} pick=${pick}
+                  select=${select} results=${results} canAsk=${canAsk} disabled=${!collectionReady} />`}
                 <${Guide} key=${JSON.stringify([pick.key, pick.compareTo, pick.collection && memoryRange(scene), pick.collection && pick.matches])}
                   scene=${scene} pick=${pick} limits=${limits} lastRead=${lastRead}
                   draft=${draft} compose=${compose} returnTo=${select}

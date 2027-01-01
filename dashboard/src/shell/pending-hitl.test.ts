@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FastApprovalStrip } from './fast-approval-strip'
-import { toolDecisionPhase } from './inbox-decisions'
+import { mutationOutbox } from '../core/mutation-outbox'
+import { toolDecisionPhase, toolDecisionTarget } from './inbox-decisions'
 import {
   historicalIncidents,
   hitlLoading,
@@ -62,6 +63,27 @@ afterEach(() => {
 })
 
 describe('pending approvals in the Shell', () => {
+  it('only reopens the returned tool approval revision and does not repeat a decision', async () => {
+    authSession.value = makeSignedInSession()
+    const send = vi.fn(async () => ({
+      ok: false as const, error: { kind: 'network' as const, status: null, code: 'lost', message: 'lost', retryable: true },
+    }))
+    const submit = (revision: string) => mutationOutbox.submit({
+      domain: 'approval', actionKind: 'tool_approval',
+      targetId: toolDecisionTarget({ ...item, revision }), payload: { decision: 'approve' },
+    }, send)
+    const other = 'ap-1:1700000001'
+    await submit(item.revision)
+    await submit(other)
+    await refreshPendingHitl(async () => Response.json({
+      data: keeperToolApprovalsData([{ keeperName: item.keeper, askedAt: item.askedAt }]),
+    }), { sources: ['approvals'] })
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(await submit(other)).toMatchObject({ outcome: 'blocked_reconciling' })
+    expect(await submit(item.revision)).toMatchObject({ outcome: 'reconciling' })
+    expect(send).toHaveBeenCalledTimes(3)
+  })
+
   it('fails the gate source on a row without its fields, and keeps an approval the server did not confirm', async () => {
     resetAuthStateForTests()
     resetShellStateForTests()

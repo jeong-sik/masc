@@ -40,7 +40,7 @@ import type { DashboardGateQuery } from '../../__generated__/DashboardGateQuery.
 import type { DashboardGateReadModeStatus_mode$data } from '../../__generated__/DashboardGateReadModeStatus_mode.graphql'
 import { GoalConfirm } from './goal-confirm'
 import { useSettledDecision } from './settled-decision'
-import { awaitingGoals, inboxGoalsRead, useAwaitingGoals } from './inbox-goals'
+import { inboxGoalsRead, useAwaitingGoals } from './inbox-goals'
 import { readGoalMeasureText } from './planning-relay'
 import {
   activeWorkspaceId,
@@ -88,6 +88,7 @@ import {
   decodeResolveGateApprovalResponse,
   deleteGateApprovalRule,
   GATE_MODES,
+  gateModeTarget,
   normalizeGateModeValue,
   retryGateAutoJudge,
   setExternalGateMode,
@@ -161,14 +162,14 @@ const noInboxSources: readonly InboxSource[] = []
 const emptyRows: readonly never[] = []
 
 /** A wait without a tool call id names no call an operator could answer, so it is not listed. */
-async function readToolApprovalWaits(signal: AbortSignal, reason: FetchReason): Promise<Result<ToolApprovalWait[], ApiError>> {
-  const res = await readKeeperToolApprovals({ signal, noStore: reason === 'manual' })
+async function readToolApprovalWaits(signal: AbortSignal, noStore: boolean): Promise<Result<ToolApprovalWait[], ApiError>> {
+  const res = await readKeeperToolApprovals({ signal, noStore })
   if (!res.ok) return res
   return ok(inboxToolWaits(res.value))
 }
 
-async function readOpenKeeperAsksRelay(signal: AbortSignal): Promise<Result<KeeperAskItem[], ApiError>> {
-  const res = await readOpenKeeperAsks({ signal })
+async function readOpenKeeperAsksRelay(signal: AbortSignal, noStore: boolean): Promise<Result<KeeperAskItem[], ApiError>> {
+  const res = await readOpenKeeperAsks({ signal, noStore })
   if (!res.ok) return res
   return ok(res.value.filter((ask) => ask.questions.length > 0))
 }
@@ -245,15 +246,6 @@ function mapInboxModeStatus(
       return { mode: null, error: `알 수 없는 Gate 모드 형식입니다: ${String(unnamed)}`, answered: false }
     }
   }
-}
-
-export function reconcileableGateActionKinds(gatePayload: InboxGatePayload): readonly string[] {
-  const kinds: string[] = []
-  if (gatePayload.queueError === null) kinds.push('gate_resolve', 'gate_retry')
-  if (gatePayload.rulesError === null) kinds.push('gate_rule_delete')
-  if (gatePayload.gateModeAnswered) kinds.push('gate_mode')
-  if (gatePayload.externalGateModeAnswered) kinds.push('gate_external_mode')
-  return kinds
 }
 
 export function mapRelayDashboardGateToInbox(
@@ -613,19 +605,6 @@ function inboxEntryPath(entry: InboxEntry): string {
   }
 }
 
-function readInboxSource(
-  source: DirectInboxSource,
-  signal: AbortSignal,
-  reason: FetchReason,
-): Promise<Result<unknown, ApiError>> {
-  switch (source) {
-    case 'tool_approval': return readToolApprovalWaits(signal, reason)
-    case 'keeper_ask': return readOpenKeeperAsksRelay(signal)
-    case 'channel_gate': return readInboxDashboardGate(signal, undefined, reason === 'manual')
-    case 'schedule_failure': return apiGet(scheduleFailuresPath, { signal, decode: decodeScheduleFailures })
-  }
-}
-
 function refreshInboxSource(source: InboxSource, reason: FetchReason): Promise<Observed<unknown>> {
   if (source === 'goal_confirmation') return inboxGoalsRead.refresh(reason)
   // The Add-ons tab and the screens of the Add-ons show the same questions from the same entry.
@@ -634,9 +613,56 @@ function refreshInboxSource(source: InboxSource, reason: FetchReason): Promise<O
   // Filed under the names of its notices too: a notice that comes while the Inbox is closed has the
   // list read again when the Inbox opens.
   const topics = [...read.writeTopics, ...noticeNamesFor(INBOX_SOURCE_READS[source])]
-  return resourceCache.fetch<unknown>(read.key, (signal) => readInboxSource(source, signal, reason), {
-    ttlMs: INBOX_READ_TTL_MS, topics, reason,
-  })
+  // Only reconcile from the very response this loader obtained and the
+  // cache accepted. TTL hits, joined reads and replacement frames cannot
+  // attest to the state of a write that may have followed them.
+  async function refresh<T>(
+    load: (signal: AbortSignal) => Promise<Result<T, ApiError>>,
+    accepted: (rows: T) => void,
+  ): Promise<Observed<T>> {
+    let received: T | undefined
+    const result = await resourceCache.fetch<T>(read.key, async signal => {
+      const answer = await load(signal)
+      if (answer.ok) received = answer.value
+      return answer
+    }, { ttlMs: INBOX_READ_TTL_MS, topics, reason })
+    if (result.kind === 'value' && !result.stale && !result.refreshError
+      && received !== undefined && received === result.data && result === resourceCache.peek(read.key)) {
+      accepted(result.data)
+    }
+    return result
+  }
+  switch (source) {
+    case 'tool_approval': {
+      const check = mutationOutbox.captureRead('approval', ['tool_approval'])
+      return refresh(signal => readToolApprovalWaits(signal, check.pending || reason === 'manual'), rows => {
+        if (check.pending) check.release(['tool_approval'], rows.map(toolDecisionTarget))
+      })
+    }
+    case 'keeper_ask': {
+      const check = mutationOutbox.captureRead('approval', ['ask_answer'])
+      return refresh(signal => readOpenKeeperAsksRelay(signal, check.pending || reason === 'manual'), rows => {
+        if (check.pending) check.release(['ask_answer'], rows.map(row => row.askId))
+      })
+    }
+    case 'channel_gate': {
+      const check = mutationOutbox.captureRead('approval', [
+        'gate_resolve', 'gate_retry', 'gate_rule_delete', 'gate_mode', 'gate_external_mode',
+      ])
+      return refresh(signal => readInboxDashboardGate(signal, undefined, check.pending || reason === 'manual'), gate => {
+        if (!check.pending) return
+        if (gate.queueError === null) check.release(['gate_resolve', 'gate_retry'], gate.pending.map(row => row.id))
+        if (gate.rulesError === null) check.release(['gate_rule_delete'], gate.approvalRules.map(row => row.id))
+        if (gate.gateModeAnswered) check.release(['gate_mode'], [gateModeTarget.gate_mode])
+        if (gate.externalGateModeAnswered) check.release(['gate_external_mode'], [gateModeTarget.gate_external_mode])
+      })
+    }
+    case 'schedule_failure':
+      // This history cannot establish the current schedule or its instance.
+      return resourceCache.fetch(read.key, signal =>
+        apiGet(scheduleFailuresPath, { signal, decode: decodeScheduleFailures }),
+      { ttlMs: INBOX_READ_TTL_MS, topics, reason })
+  }
 }
 
 function isCurrent(observation: Observed<unknown>, problem?: string | null): boolean {
@@ -957,43 +983,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       const result = await refreshInboxSource(source, reason)
       if (!isEpochCurrent(epoch)) return
       if (result.kind === 'failed' && result.error.status === 401) rejected.set(source, epoch)
-      if (result.kind === 'value') {
-        rejected.delete(source)
-        const readStartedAt = !result.stale && !result.refreshError
-          ? resourceCache.readStartedAt(inboxReads[source].key)
-          : null
-        if (readStartedAt !== null) {
-          if (source === 'channel_gate') {
-            const gateKinds = reconcileableGateActionKinds(result.data as InboxGatePayload)
-            if (gateKinds.length > 0) {
-              mutationOutbox.reconcileDomain('approval', 'not_applied', {
-                actionKinds: gateKinds,
-                readStartedAt,
-              })
-            }
-          } else if (source === 'tool_approval') {
-            mutationOutbox.reconcileDomain('approval', 'not_applied', {
-              actionKinds: ['tool_approval'],
-              readStartedAt,
-            })
-          } else if (source === 'keeper_ask') {
-            mutationOutbox.reconcileDomain('approval', 'not_applied', {
-              actionKinds: ['ask_answer'],
-              readStartedAt,
-            })
-          } else if (source === 'goal_confirmation' && awaitingGoals.peek().problem === null) {
-            mutationOutbox.reconcileDomain('goal', 'not_applied', {
-              actionKinds: ['goal_confirm'],
-              readStartedAt,
-            })
-          } else if (source === 'schedule_failure') {
-            mutationOutbox.reconcileDomain('schedule', 'not_applied', {
-              actionKinds: ['schedule_create', 'schedule_edit', 'schedule_cancel', 'schedule_prune'],
-              readStartedAt,
-            })
-          }
-        }
-      }
+      if (result.kind === 'value') rejected.delete(source)
       return result
     }))
   }, [availableSources, epoch])

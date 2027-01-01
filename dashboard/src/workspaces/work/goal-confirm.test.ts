@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { mutationOutbox } from '../../core/mutation-outbox'
+import { proofRevision } from './goal-read-evidence'
 import { resourceCache } from '../../core/resource-cache'
 import { READ_ONLY_DECISION_LOCKED } from '../../lib/gate-approval-labels'
 import { ROUTE } from '../../routes/paths'
@@ -223,6 +225,69 @@ afterEach(() => {
 })
 
 describe('confirming a proven Goal', () => {
+  it.each(['inbox', 'goals'])('only unblocks the proof actually read by %s, even with a stationary clock', async source => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_780_000_000_000)
+    const started = gate()
+    const response = gate()
+    let stalled = true
+    const rows = [goal('g', 'AWAITING_CONFIRMATION', proven('g'))]
+    const sent = serve(rows, () => { throw new Error('unexpected mutation') }, {
+      hold: () => { started.open(); return stalled ? response.opened : null },
+    })
+    const request = {
+      domain: 'goal' as const, actionKind: 'goal_confirm', targetId: nodeId('g'),
+      expectedRevision: proofRevision({ criterionRevision: revision, requestId: 'vr-g', verificationRunId: 'vrun-g' }),
+      payload: { decision: 'confirm' },
+    }
+    const send = vi.fn(async () => ({
+      ok: false as const, error: { kind: 'network' as const, status: null, code: null, message: 'lost', retryable: true },
+    }))
+    const refresh = () => source === 'inbox' ? inboxGoalsRead.refresh('manual') : refreshGoalList('manual')
+    try {
+      await mutationOutbox.submit(request, send)
+      const read = refresh()
+      await started.opened
+      await mutationOutbox.submit({ ...request, confirmRetry: true }, send)
+      stalled = false
+      response.open()
+      await read
+      expect(await mutationOutbox.submit(request, send)).toMatchObject({ outcome: 'blocked_reconciling' })
+      for (const different of [
+        [], [goal('other', 'AWAITING_CONFIRMATION', proven('other'))],
+        [goal('g', 'AWAITING_CONFIRMATION', proven('other'))],
+      ]) {
+        rows.splice(0, rows.length, ...different)
+        await refresh()
+        expect(await mutationOutbox.submit(request, send)).toMatchObject({ outcome: 'blocked_reconciling' })
+      }
+      rows.splice(0, rows.length, goal('g', 'AWAITING_CONFIRMATION', proven('g')))
+      await refresh()
+      expect(send).toHaveBeenCalledTimes(2)
+      expect(sent).toHaveLength(0)
+      expect(await mutationOutbox.submit(request, send)).toMatchObject({ outcome: 'reconciling' })
+      expect(send).toHaveBeenCalledTimes(3)
+    } finally {
+      response.open()
+      mutationOutbox.clearAll()
+      now.mockRestore()
+    }
+  })
+
+  it.each(['another goal', 'another proof', 'still pending'])('does not apply a confirmation for %s', async mismatch => {
+    const confirmations = serve(
+      [goal('g', 'AWAITING_CONFIRMATION', proven('g'))],
+      () => ({ __typename: 'GoalConfirmed', goal: goal(mismatch === 'another goal' ? 'other' : 'g',
+        mismatch === 'still pending' ? 'AWAITING_CONFIRMATION' : 'COMPLETED',
+        confirmed(mismatch === 'another proof' ? 'other' : 'g')) }),
+    )
+    const { section, press } = await openGoalsTab('g')
+    await press()
+    await waitFor(() => expect(mutationOutbox.isTargetReconciling('goal', nodeId('g'))).toBe(true))
+    expect(confirmations).toHaveLength(1)
+    expect(section().textContent).toContain('Rows of g counted')
+    expect(shellToasts.value.some(toast => toast.tone === 'success')).toBe(false)
+  })
+
   it('names the proof on the screen, and shows the Goal completed from the answer', async () => {
     const confirmations = serve(
       [goal('g', 'AWAITING_CONFIRMATION', proven('g'))],

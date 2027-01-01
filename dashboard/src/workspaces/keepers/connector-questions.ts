@@ -44,9 +44,9 @@ export type TimelineAsk = Extract<ConnectorQuestionsQuery$data['keeperAsks'], { 
 
 export const questionHistoryHours = 24
 
-export async function readTimelineAsks(signal: AbortSignal, readers: ReadonlySet<string>, recent: boolean) {
+export async function readTimelineAsks(signal: AbortSignal, readers: ReadonlySet<string>, recent: boolean, noStore = false) {
   const resolvedWithinMinutes = recent ? questionHistoryHours * 60 : null
-  const result = await fetchRelaySnapshot<ConnectorQuestionsQuery>(query, { resolvedWithinMinutes }, { signal })
+  const result = await fetchRelaySnapshot<ConnectorQuestionsQuery>(query, { resolvedWithinMinutes }, { signal, noStore })
   if (!result.ok) throw new Error(result.error.message)
   const data = result.value.keeperAsks
   if (data?.__typename !== 'KeeperAsksList' || !Array.isArray(data.asks) || data.returned !== data.asks.length) {

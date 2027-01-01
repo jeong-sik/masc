@@ -38,6 +38,7 @@ import {
 import * as observerModule from '../../core/observer'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { mutationOutbox } from '../../core/mutation-outbox'
+import { gateModeTarget, setExternalGateMode, setGateMode } from '../../api/dashboard-gate'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { resetShellStateForTests, shellToasts, viewportWidth } from '../../shell/shell-state'
@@ -7164,9 +7165,18 @@ describe('workspaces/work', () => {
     resourceCache.clearAll()
     mutationOutbox.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
+    const posts: string[] = []
     let gateReplyMode: 'transport_error' | 'missing_mode' | 'unavailable_and_invalid' = 'transport_error'
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
+      if (url.includes('/scheduled-automation/failures')) return jsonResponse({
+        schema: 'masc.dashboard.schedule_failures.v1', status: 'ok', schedule_store_known: true,
+        requests: [], truncated: false, next_cursor: null,
+      })
+      if (url.endsWith('/gate/mode') || url.endsWith('/gate/external-mode')) {
+        posts.push(url)
+        return jsonResponse({ error: 'upstream lost' }, 502)
+      }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData([]) })
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData([]) })
       if (isDashboardGateRead(url)) {
@@ -7203,22 +7213,21 @@ describe('workspaces/work', () => {
       return jsonResponse({})
     }) as typeof fetch
 
+    await expect(setGateMode('manual')).rejects.toThrow()
+    await expect(setExternalGateMode('manual')).rejects.toThrow()
+    expect(posts).toHaveLength(2)
     await mutationOutbox.submit(
-      { domain: 'approval', actionKind: 'gate_mode', targetId: 'gate_mode', payload: { mode: 'manual' } },
+      { domain: 'schedule', actionKind: 'schedule_cancel', targetId: 'daily', payload: {} },
       async () => ({ ok: false, error: { kind: 'network', status: null, code: 'offline', message: 'offline', retryable: true } }),
     )
-    await mutationOutbox.submit(
-      { domain: 'approval', actionKind: 'gate_external_mode', targetId: 'gate_external_mode', payload: { mode: 'manual' } },
-      async () => ({ ok: false, error: { kind: 'network', status: null, code: 'offline', message: 'offline', retryable: true } }),
-    )
-    expect(mutationOutbox.isTargetReconciling('approval', 'gate_mode')).toBe(true)
-    expect(mutationOutbox.isTargetReconciling('approval', 'gate_external_mode')).toBe(true)
+    expect(mutationOutbox.isTargetReconciling('approval', gateModeTarget.gate_mode)).toBe(true)
+    expect(mutationOutbox.isTargetReconciling('approval', gateModeTarget.gate_external_mode)).toBe(true)
 
     // 1. Transport 503 on DashboardGateQuery MUST keep both reconciling locks active.
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
-    expect(mutationOutbox.isTargetReconciling('approval', 'gate_mode')).toBe(true)
-    expect(mutationOutbox.isTargetReconciling('approval', 'gate_external_mode')).toBe(true)
+    expect(mutationOutbox.isTargetReconciling('approval', gateModeTarget.gate_mode)).toBe(true)
+    expect(mutationOutbox.isTargetReconciling('approval', gateModeTarget.gate_external_mode)).toBe(true)
 
     // 2. Missing mode fields in DashboardGateQuery MUST NOT unlock either mode lock.
     gateReplyMode = 'missing_mode'
@@ -7227,8 +7236,8 @@ describe('workspaces/work', () => {
     expect(refreshBtn()).toBeTruthy()
     fireEvent.click(refreshBtn())
     await flushUi(10)
-    expect(mutationOutbox.isTargetReconciling('approval', 'gate_mode')).toBe(true)
-    expect(mutationOutbox.isTargetReconciling('approval', 'gate_external_mode')).toBe(true)
+    expect(mutationOutbox.isTargetReconciling('approval', gateModeTarget.gate_mode)).toBe(true)
+    expect(mutationOutbox.isTargetReconciling('approval', gateModeTarget.gate_external_mode)).toBe(true)
 
     // 3. Authoritative DashboardGateModeUnavailable & DashboardGateModeInvalid MUST unlock both locks so recovery writes can proceed.
     gateReplyMode = 'unavailable_and_invalid'
@@ -7236,8 +7245,11 @@ describe('workspaces/work', () => {
     render(null, { container })
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(mutationOutbox.isTargetReconciling('approval', 'gate_mode')).toBe(false)
-      expect(mutationOutbox.isTargetReconciling('approval', 'gate_external_mode')).toBe(false)
+      expect(mutationOutbox.isTargetReconciling('approval', gateModeTarget.gate_mode)).toBe(false)
+      expect(mutationOutbox.isTargetReconciling('approval', gateModeTarget.gate_external_mode)).toBe(false)
     })
+    expect(resourceCache.peek('work:inbox:schedule-failures')).toMatchObject({ kind: 'value', data: [] })
+    expect(mutationOutbox.isTargetReconciling('schedule', 'daily')).toBe(true)
+    expect(posts).toHaveLength(2)
   })
 })

@@ -1649,17 +1649,33 @@ let apply_next_request ~observed_at ~keeper forecast t =
 (* A preparation can be replaced without changing its turn reference.
    The index is bounded, so an exact detail read can stand on its own when
    the turn is outside it. Comparisons always select two indexed turns. *)
-let same_preparation ks (capture : Wire_prompt_capture.prompt_capture) =
+let compatible_detail ks (capture : Wire_prompt_capture.prompt_capture) =
+  let carrier ~present ~bytes text =
+    match text with
+    | None -> not present && Int.equal bytes 0
+    | Some s -> present && Int.equal bytes (String.length s)
+  in
   match indexed_capture ks capture.pc_turn_ref with
   | None -> true
   | Some entry ->
-      Float.equal entry.pie_captured_at_unix capture.pc_captured_at_unix
+      (* Older servers sent an id in the GraphQL index before they sent
+         one in the detail. Keep such a body visibly turn-scoped. *)
+      Option.for_all
+        (fun id -> Option.exists (Agent_core_sha256.equal id) entry.pie_capture_id)
+        capture.pc_capture_id
+      && Float.equal entry.pie_captured_at_unix capture.pc_captured_at_unix
+      && carrier ~present:entry.pie_has_assembled ~bytes:entry.pie_assembled_bytes
+           capture.pc_assembled
+      && carrier ~present:entry.pie_has_system_prompt ~bytes:entry.pie_system_prompt_bytes
+           capture.pc_system_prompt
       && Int.equal (List.compare_lengths entry.pie_blocks capture.pc_blocks) 0
       && List.for_all2
            (fun (b : Wire_prompt_capture.prompt_index_block)
                 (c : Wire_prompt_capture.prompt_captured_block) ->
              Prompt_block_id.equal b.pib_id c.pcb_id && Int.equal b.pib_bytes c.pcb_bytes
-             && Agent_core_sha256.equal b.pib_sha256 c.pcb_sha256)
+             && Agent_core_sha256.equal b.pib_sha256 c.pcb_sha256
+             && (Wire_prompt_capture.equal_prompt_block_destination b.pib_destination Dest_unverified
+                 || Wire_prompt_capture.equal_prompt_block_destination b.pib_destination c.pcb_destination))
            entry.pie_blocks capture.pc_blocks
 
 let same_preparations ks (diff : Wire_prompt_capture.prompt_diff) =
@@ -1667,7 +1683,7 @@ let same_preparations ks (diff : Wire_prompt_capture.prompt_diff) =
     match capture_id, indexed_capture ks turn_ref with
     | Some id, Some entry ->
         Float.equal entry.pie_captured_at_unix at
-        && Option.exists (String.equal id) entry.pie_capture_id
+        && Option.exists (Agent_core_sha256.equal id) entry.pie_capture_id
     | _ -> false
   in
   matches diff.pd_from_turn_ref diff.pd_from_captured_at_unix diff.pd_from_capture_id
@@ -1676,6 +1692,7 @@ let same_preparations ks (diff : Wire_prompt_capture.prompt_diff) =
 let apply_prompt_captures ~observed_at ~keeper index t =
   update_keeper ~keeper
     (fun ks ->
+      let previous = ks in
       let ks = sync_prompt_diff_slot
         { ks with
           prompt_captures =
@@ -1683,8 +1700,15 @@ let apply_prompt_captures ~observed_at ~keeper index t =
           prompt_captures_absent = false;
           prompt_capture_auth_denied = false;
         } in
+      let replaced turn_ref =
+        match indexed_capture previous turn_ref, indexed_capture ks turn_ref with
+        | Some before, Some after ->
+            not (Option.equal Agent_core_sha256.equal before.pie_capture_id after.pie_capture_id)
+        | None, _ | Some _, None -> false
+      in
       let prompt_capture = match Observed.to_option ks.prompt_capture with
-        | Some (_, c) when not (same_preparation ks c) -> Observed.unreported
+        | Some (turn_ref, c) when not (compatible_detail ks c)
+            || (Option.is_none c.pc_capture_id && replaced turn_ref) -> Observed.unreported
         | Some _ | None -> ks.prompt_capture in
       let prompt_diff = match Observed.to_option ks.prompt_diff with
         | Some (_, _, d) when not (same_preparations ks d) -> Observed.unreported
@@ -1703,9 +1727,15 @@ let apply_prompt_capture ~observed_at ~keeper ~turn_ref
     (capture : Wire_prompt_capture.prompt_capture) t =
   update_keeper ~keeper
     (fun ks ->
-      if not (String.equal keeper capture.pc_keeper && String.equal turn_ref capture.pc_turn_ref
-              && Option.equal String.equal (Some turn_ref) (selected_turn_ref ks)
-              && same_preparation ks capture)
+      let loses_identity =
+        match capture.pc_capture_id, prompt_capture_for_selected_turn ks with
+        | None, Some previous -> Option.is_some previous.pc_capture_id
+        | Some _, _ | None, None -> false
+      in
+      if loses_identity
+         || not (String.equal keeper capture.pc_keeper && String.equal turn_ref capture.pc_turn_ref
+                 && Option.equal String.equal (Some turn_ref) (selected_turn_ref ks)
+                 && compatible_detail ks capture)
       then ks
       else
         {

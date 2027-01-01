@@ -671,26 +671,43 @@ let test_prompt_block_placement () =
   } in
   let unpack = function Ok value -> value | Error err -> Alcotest.fail err in
   let meta = ["id", `String "memory_os_recall"; "bytes", `Int bytes; "sha256", `String digest] in
-  let index_entry = `Assoc [
+  let index_fields = [
     "turnRef", `String turn_ref; "traceId", `String trace_id; "absoluteTurn", `Int 2;
     "capturedAt", `Float 2.; "ordinaryMemoryIds", `Null; "totalBlockBytes", `Int bytes;
     "assembledBytes", `Int bytes; "hasAssembled", `Bool true;
     "systemPromptBytes", `Int 0; "hasSystemPrompt", `Bool false;
     "blocks", `List [`Assoc (("destination", `String "UNVERIFIED") :: meta)]] in
-  let index = W.decode_prompt_capture_index
+  let index_of entries = W.decode_prompt_capture_index
       (`Assoc ["data", `Assoc ["keeperPromptCaptures", `Assoc
-        ["keeper", `String keeper; "skippedRows", `Int 0; "entries", `List [index_entry]]]]) |> unpack in
+        ["keeper", `String keeper; "skippedRows", `Int 0; "entries", `List entries]]]) in
+  let index_entry = `Assoc index_fields in
+  let index = index_of [index_entry] |> unpack in
+  let altered key value = `Assoc ((key, value) :: List.remove_assoc key index_fields) in
+  List.iter (fun entries ->
+    Alcotest.(check bool) "reject an ambiguous or inconsistent index" true
+      (Result.is_error (index_of entries)))
+    [ [index_entry; index_entry]; [altered "captureId" (`String "bad-id")];
+      [altered "totalBlockBytes" (`Int (bytes + 1))]; [altered "hasAssembled" (`Bool false)];
+      [altered "systemPromptBytes" (`Int 1)] ];
   let indexed = S.apply_turn_records ~keeper ~observed_at:t0 page S.empty
     |> S.apply_prompt_captures ~keeper ~observed_at:t1 index in
   let placement store = S.block_destination_for_selected (S.get_keeper ~keeper store) in
   Alcotest.(check bool) "no body required for an unverified index entry" true
     (placement indexed block = Some W.Dest_unverified);
   let raw = `Assoc (("destination", `String "unverified") :: ("text", `String text) :: meta) in
-  let decode blocks = W.decode_prompt_capture (`Assoc [
+  let decode ?(ids=[]) blocks = W.decode_prompt_capture (`Assoc (ids @ [
     "schema", `String "masc.prompt-capture.v1"; "keeper", `String keeper;
     "turn_ref", `String turn_ref; "trace_id", `String trace_id; "absolute_turn", `Int 2;
     "captured_at", `Float 2.; "blocks", `List blocks; "assembled", `String text;
-    "assembled_bytes", `Int bytes; "system_prompt", `Null; "system_prompt_partition", `Null]) in
+    "assembled_bytes", `Int bytes; "system_prompt", `Null; "system_prompt_partition", `Null])) in
+  let identity = "capture_id", `String digest in
+  let identified = unpack (decode ~ids:[identity] [raw]) in
+  Alcotest.(check bool) "a detail keeps its capture id" true
+    (Option.exists (Agent_core_sha256.equal (Agent_core_sha256.digest_string text)) identified.pc_capture_id);
+  List.iter (fun ids ->
+    Alcotest.(check bool) "a bad identity is not a legacy body" true
+      (Result.is_error (decode ~ids [raw])))
+    [ [identity; identity]; ["capture_id", `String ""]; ["capture_id", `Null] ];
   Alcotest.(check bool) "refuse ambiguous block identities" true
     (Result.is_error (decode [raw;raw]));
   let capture = unpack (decode [raw]) in
@@ -746,10 +763,11 @@ let test_reissued_capture () =
   let page : Wire_turn_records.turn_records_page =
     { keeper; count = 1; skipped_rows = 0; health = None; stale_reason = None;
       live_turn_in_progress = false; memory_os = None; entries = [{record;diff_vs_prev=None}] } in
+  let identity text = Some (Agent_core_sha256.digest_string ("preparation-" ^ text)) in
   let index_entry ref_ number at text : W.prompt_index_entry =
     let bytes = String.length text in
     { pie_turn_ref = ref_; pie_trace_id = trace_id; pie_absolute_turn = number;
-      pie_captured_at_unix = at; pie_capture_id = Some text;
+      pie_captured_at_unix = at; pie_capture_id = identity text;
       pie_total_block_bytes = bytes;
       pie_assembled_bytes = bytes; pie_has_assembled = true;
       pie_system_prompt_bytes = 0; pie_has_system_prompt = false;
@@ -765,7 +783,7 @@ let test_reissued_capture () =
     let bytes = String.length text in
     S.apply_prompt_capture ~keeper ~turn_ref:to_ref ~observed_at:t2
       { pc_keeper=keeper; pc_turn_ref=to_ref; pc_trace_id=trace_id; pc_absolute_turn=2;
-        pc_captured_at_unix=at; pc_assembled=Some text; pc_assembled_bytes=bytes;
+        pc_captured_at_unix=at; pc_capture_id=identity text; pc_assembled=Some text; pc_assembled_bytes=bytes;
         pc_system_prompt=None; pc_system_prompt_partition=None;
         pc_blocks=[{pcb_id=Dynamic_context; pcb_bytes=bytes; pcb_text=text;
                     pcb_sha256=Agent_core_sha256.digest_string text;
@@ -775,7 +793,7 @@ let test_reissued_capture () =
     S.apply_prompt_diff ~keeper ~from_ref ~to_ref ~observed_at:t2
       { pd_keeper=keeper; pd_from_turn_ref=from_ref; pd_to_turn_ref=to_ref;
         pd_from_captured_at_unix=from_at; pd_to_captured_at_unix=to_at;
-        pd_from_capture_id=Some text; pd_to_capture_id=Some text;
+        pd_from_capture_id=identity text; pd_to_capture_id=identity text;
         pd_summary={pds_from_total_bytes=3; pds_to_total_bytes=3; pds_delta_bytes=0;
                     pds_blocks_added=0; pds_blocks_removed=0; pds_blocks_changed=0; pds_blocks_unchanged=1};
         pd_blocks=[Block_diff_unchanged {id=Dynamic_context;bytes=3;sha256;destination=Dest_extra_context}];
@@ -799,7 +817,44 @@ let test_reissued_capture () =
   let late = changed |> capture 3. "one" |> diff 1.5 3. in
   expect "late detail and comparison cannot bind to the replacement" None false late;
   expect "the matching replacement can still be read and compared" (Some "two") true
-    (late |> capture 3. "two" |> diff ~text:"two" 1.5 3.)
+    (late |> capture 3. "two" |> diff ~text:"two" 1.5 3.);
+  (* Same turn, clock, blocks and carrier sizes. Only the instructions and
+     the server's id distinguish the two issues. *)
+  let current t = S.prompt_capture_for_selected_turn (S.get_keeper ~keeper t) in
+  let seed = match current reissued with
+    | Some c -> c | None -> Alcotest.fail "missing seed capture" in
+  let with_system text =
+    let entry = { (index_entry to_ref 2 3. "one") with
+      pie_capture_id=identity text; pie_has_system_prompt=true;
+      pie_system_prompt_bytes=String.length text } in
+    S.apply_prompt_captures ~keeper ~observed_at:t1
+      { pci_keeper=keeper; pci_skipped_rows=0; pci_entries=[entry] }
+  in
+  let detail text = { seed with pc_capture_id=identity text; pc_system_prompt=Some text;
+      pc_system_prompt_partition=Some (`Assoc []) } in
+  let receive c = S.apply_prompt_capture ~keeper ~turn_ref:to_ref ~observed_at:t2 c in
+  let original = reissued |> with_system "old" |> receive (detail "old") in
+  let next = original |> with_system "new" in
+  expect "replacing just System invalidates the old reading" None false next;
+  expect "reject an earlier same-size System" None false (next |> receive (detail "old"));
+  let exact = detail "new" in
+  let different_destination =
+    { exact with pc_blocks=List.map (fun (b : W.prompt_captured_block) ->
+        { b with pcb_destination=Dest_system_prompt }) exact.pc_blocks } in
+  expect "a conflicting block location invalidates the body" None false
+    (next |> receive different_destination);
+  expect "carrier presence must agree" None false
+    (next |> receive { seed with pc_capture_id=identity "new" });
+  let legacy = { (detail "old") with pc_capture_id=None } in
+  let old = reissued |> with_system "old" |> receive legacy in
+  expect "older servers have no detail id" (Some "one") false old;
+  expect "a changed index invalidates a legacy body" None false (old |> with_system "new");
+  match next |> receive exact |> receive legacy |> receive (detail "old") |> current with
+  | Some c ->
+      Alcotest.(check bool) "late legacy and stale ids cannot displace a linked detail" true
+        (Option.equal Agent_core_sha256.equal c.pc_capture_id (identity "new")
+         && Option.equal String.equal c.pc_system_prompt (Some "new"))
+  | None -> Alcotest.fail "missing matching detail"
 
 (* TUI-4: Stale turn/part errors for keeper_provider_input,
    keeper_provider_input_part, keeper_cache_outcome, and keeper_tool_calls

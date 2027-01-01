@@ -50,6 +50,21 @@ let required_sha256_field json field =
   let* raw = required_nonblank_string json field in
   sha256_of_hex ~field raw
 
+(* The id covers both carriers and the block references. It cannot be
+   reconstructed by hashing the displayed block text. Older detail replies
+   omit it. Do not turn a malformed or repeated id into a legacy reply. *)
+let capture_id_of_string ~field value =
+  match Agent_core_sha256.of_hex value with
+  | Ok id -> Ok (Some id)
+  | Error _ -> Error ("invalid prompt capture id in " ^ field)
+
+let capture_id_field json field =
+  let fields = match json with `Assoc fields -> fields | _ -> [] in
+  match List.filter (fun (key, _) -> String.equal key field) fields with
+  | [] -> Ok None
+  | [_, `String value] -> capture_id_of_string ~field value
+  | _ -> Error ("expected a single prompt capture id in " ^ field)
+
 let required_positive_int_field json field =
   let* n = required_int_field json field in
   if n >= 1 then Ok n
@@ -88,7 +103,7 @@ type prompt_index_entry = {
   pie_trace_id : string;
   pie_absolute_turn : int;
   pie_captured_at_unix : float;
-  pie_capture_id : string option;
+  pie_capture_id : Agent_core_sha256.t option;
   pie_total_block_bytes : int;
   pie_assembled_bytes : int;
   pie_has_assembled : bool;
@@ -144,6 +159,11 @@ let decode_prompt_index_entry (row : Prompt_captures_graphql_t.entry) =
     if Float.is_finite row.captured_at then Ok row.captured_at
     else Error "keeperPromptCaptures entries[].capturedAt must be finite"
   in
+  let* pie_capture_id =
+    match row.capture_id with
+    | None -> Ok None
+    | Some value -> capture_id_of_string ~field:"entries[].captureId" value
+  in
   let* pie_total_block_bytes =
     nonnegative ~what:"keeperPromptCaptures entries[].totalBlockBytes" row.total_block_bytes
   in
@@ -156,13 +176,25 @@ let decode_prompt_index_entry (row : Prompt_captures_graphql_t.entry) =
   in
   let* pie_blocks = decode_list "blocks" decode_prompt_index_block row.blocks in
   let* () = unique_block_ids (fun b -> b.pib_id) pie_blocks in
+  let rec accounts_for remaining = function
+    | [] -> Int.equal remaining 0
+    | b :: rest -> b.pib_bytes <= remaining && accounts_for (remaining - b.pib_bytes) rest
+  in
+  let* () =
+    if not (accounts_for pie_total_block_bytes pie_blocks)
+    then Error "keeperPromptCaptures: totalBlockBytes disagrees with the blocks"
+    else if (not row.has_assembled && pie_assembled_bytes <> 0)
+         || (not row.has_system_prompt && pie_system_prompt_bytes <> 0)
+    then Error "keeperPromptCaptures: absent prompt text cannot have bytes"
+    else Ok ()
+  in
   Ok
     {
       pie_turn_ref;
       pie_trace_id;
       pie_absolute_turn;
       pie_captured_at_unix;
-      pie_capture_id = row.capture_id;
+      pie_capture_id;
       pie_total_block_bytes;
       pie_assembled_bytes;
       pie_has_assembled = row.has_assembled;
@@ -193,7 +225,10 @@ let decode_prompt_capture_index json =
   let* pci_entries =
     decode_list "entries" decode_prompt_index_entry index.entries
   in
-  Ok { pci_keeper; pci_skipped_rows; pci_entries }
+  let turns = List.map (fun entry -> entry.pie_turn_ref) pci_entries in
+  if List.compare_lengths (List.sort_uniq String.compare turns) turns <> 0
+  then Error "keeperPromptCaptures: multiple index entries for the same turn"
+  else Ok { pci_keeper; pci_skipped_rows; pci_entries }
 
 type prompt_captured_block = {
   pcb_id : Prompt_block_id.t;
@@ -209,6 +244,7 @@ type prompt_capture = {
   pc_trace_id : string;
   pc_absolute_turn : int;
   pc_captured_at_unix : float;
+  pc_capture_id : Agent_core_sha256.t option;
   pc_blocks : prompt_captured_block list;
   pc_assembled : string option;
   pc_assembled_bytes : int;
@@ -256,6 +292,7 @@ let decode_prompt_capture json =
       ~trace_id:pc_trace_id ~absolute_turn:pc_absolute_turn
   in
   let* pc_captured_at_unix = required_finite_float body "captured_at" in
+  let* pc_capture_id = capture_id_field body "capture_id" in
   let* raw_blocks = required_list_field body "blocks" in
   let* pc_blocks =
     decode_list "blocks" decode_prompt_captured_block raw_blocks
@@ -292,6 +329,7 @@ let decode_prompt_capture json =
             pc_trace_id;
             pc_absolute_turn;
             pc_captured_at_unix;
+            pc_capture_id;
             pc_blocks;
             pc_assembled;
             pc_assembled_bytes;
@@ -391,8 +429,8 @@ type prompt_diff = {
   pd_to_turn_ref : string;
   pd_from_captured_at_unix : float;
   pd_to_captured_at_unix : float;
-  pd_from_capture_id : string option;
-  pd_to_capture_id : string option;
+  pd_from_capture_id : Agent_core_sha256.t option;
+  pd_to_capture_id : Agent_core_sha256.t option;
   pd_summary : prompt_diff_summary;
   pd_blocks : prompt_block_diff list;
   pd_system_prompt : prompt_carrier_diff;
@@ -608,8 +646,8 @@ let decode_prompt_diff json =
   let* _ = parse_turn_ref_string ~field:"to_turn_ref" pd_to_turn_ref in
   let* pd_from_captured_at_unix = required_finite_float body "from_captured_at" in
   let* pd_to_captured_at_unix = required_finite_float body "to_captured_at" in
-  let* pd_from_capture_id = optional_string_field body "from_capture_id" in
-  let* pd_to_capture_id = optional_string_field body "to_capture_id" in
+  let* pd_from_capture_id = capture_id_field body "from_capture_id" in
+  let* pd_to_capture_id = capture_id_field body "to_capture_id" in
   let* raw_summary = required_object_field body "summary" in
   let* pd_summary = decode_prompt_diff_summary raw_summary in
   let* raw_blocks = required_list_field body "blocks" in

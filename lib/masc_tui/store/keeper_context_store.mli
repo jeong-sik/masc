@@ -446,6 +446,8 @@ val apply_prompt_capture :
   Wire_prompt_capture.prompt_capture ->
   t ->
   t
+(** A detail carrying a preparation id must agree with the selected
+    index entry when one exists. Older details remain turn-scoped. *)
 
 val apply_prompt_diff :
   observed_at:Clock.Mono.t ->

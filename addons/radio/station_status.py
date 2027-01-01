@@ -9,7 +9,7 @@ from hub import BroadcastHub
 from inputs import Refusal, require_int, require_str
 from listener_tally import SECONDS_PER_HOUR, HourRange, hour_start
 from models import (
-    BreakState, ChannelConfig, Delivery, PlaybackMode, SegmentKind, ShiftStatus, StationConfig, keeper_segment,
+    BreakState, ChannelConfig, Delivery, PlaybackMode, SegmentKind, ShiftStatus, SlotFormat, StationConfig, keeper_segment,
 )
 from news_wire import active_sources, sources_for_channel
 from newsroom import editor_pick
@@ -546,6 +546,14 @@ def status_payload(
         },
     }
     if controls_queue or st.is_newsroom(actor):
+        music = status["channel"]["programme_music"]
+        if (not discussion and "signal" in music and programme and active_host and show
+                and show.format == SlotFormat.HOSTED and air.store.mode() == PlaybackMode.LIVE
+                and not air.config.last_error and air.breaks and not air.breaks.suspended and not air.breaks_error):
+            # A station song can also be a signal. Ask the same selector as a private
+            # invitation, without reserving the file or promising the next cut.
+            cue = air._available_signal(ch, st, now, programme, preparing=True)
+            music["panel_signal"] = air.music.signal_info(cue) if cue else None
         if reserve := air.reserve.status(air, ch, now, actor=actor, include_desk=True,
                                          panel_return=panel_return):
             status["channel"]["music_reserve"] = reserve

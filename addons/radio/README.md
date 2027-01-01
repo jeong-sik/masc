@@ -2013,6 +2013,15 @@ on the station break reel. This includes vault files and pinned local files grou
 `[[recordings]]`. Matching artist and title alone does not exclude a separate recording
 from a panel exchange. A dedicated cue can still hand off on the next beat.
 
+Before inviting a guest, the host, operator and newsroom can check
+`radio_status.channel.programme_music.panel_signal` in full status. On a live
+hosted show with a working reel and a signal, this is the first available
+instrumental that clears rotation and the panel's recording exclusions.
+It can differ from `signal`. A null value means no such cue is available.
+The field is absent outside this check. Its title, beat period and full
+duration describe a candidate. A booking, an answer or the end of the
+preparation window can shorten the music or keep it off the air entirely.
+
 ### A credited song after a long announcement break
 
 For a separately approved, station-owned song, add a `[[gap]]` entry to

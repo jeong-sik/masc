@@ -211,12 +211,16 @@ class ProgrammeMusic:
         cue = self.library.get(filename)
         return bool(cue and voice_stamp(self.cache, filename) == cue.stamp)
 
+    @staticmethod
+    def signal_info(cue: Cue) -> dict:
+        return {"title": cue.title, "beat_seconds": cue.timing.beat, "seconds": cue.seconds}
+
     def status(self, channel, show):
         result = {"error": self.error}
         if show and (cue := self.lookup(channel, show=show)):
             result["opening"] = {"title": cue.title, "talk_at": cue.timing.talk_at, "seconds": cue.seconds}
         if cue := self.lookup(channel):
-            result["signal"] = {"title": cue.title, "beat_seconds": cue.timing.beat, "seconds": cue.seconds}
+            result["signal"] = self.signal_info(cue)
         return result
 
     def next_handoff(self, segment: dict | None, now: float) -> float:

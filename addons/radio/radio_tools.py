@@ -197,6 +197,8 @@ TOOL_SPECS = {
         "and my_music_assignments across channels, even after delivery. "
         "pending_request_count includes older mail awaiting a reply. next_break.request_holds_fill means a "
         "request takes priority over station fill. Check radio_scripts to identify a booked song. "
+        "In full status, channel.programme_music.panel_signal previews the instrumental eligible during "
+        "guest preparation. Null means no eligible signal now. The broadcast clock still decides what plays. "
         "channel.music_reserve counts previously reviewed and aired recordings left after rotation, "
         "minimum duration, artist credit and source checks. Check its private curation on reserve_needed or reserve_offer. "
         "As the assigned brief editor, open each my_day_plans[].suggested_call in full status to resume "

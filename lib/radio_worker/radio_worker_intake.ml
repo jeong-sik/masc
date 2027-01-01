@@ -16,16 +16,22 @@ open Result.Syntax
 
 type request = { id : string; revision : int; round : int }
 type submission = First | Again
+type source = Uncited | Cited of string * (Question.page, string) result
+type filing = Filed | No_longer_current | Cannot_prepare of string
+type attempt = Initial | Retry
 
 type reader = {
   sw : Eio.Switch.t;
   report : string -> unit;
   queued : (request, unit) Hashtbl.t;
+  unfiled : (request, source) Hashtbl.t;
   reading : Eio.Mutex.t;
 }
 
 let reader ~sw ~report =
-  { sw; report; queued = Hashtbl.create 8; reading = Eio.Mutex.create () }
+  let unfiled = Hashtbl.create 8 in
+  Eio.Switch.on_release sw (fun () -> Hashtbl.clear unfiled);
+  { sw; report; queued = Hashtbl.create 8; unfiled; reading = Eio.Mutex.create () }
 
 let explain r why =
   Printf.sprintf "Script %s revision %d round %d: %s" r.id r.revision r.round why
@@ -128,31 +134,72 @@ let may_send db ~load ~now (asked : Verdict.asked) =
 
 let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
   let* requests = pending db None in
+  Option.iter (fun desk ->
+    if Hashtbl.length desk.unfiled > 0 then (
+      let pending = Hashtbl.of_seq (Seq.map (fun r -> r, ()) (List.to_seq requests)) in
+      Hashtbl.filter_map_inplace (fun r page -> if Hashtbl.mem pending r then Some page else None) desk.unfiled))
+    reader;
   let initial = lazy (load ()) in
   let file r (original : Script.kept) source =
-      Database.transaction db (fun writer ->
-        let reading = Database.reading writer in
-        let* after = current reading ~load ~now r in
-        match after with
-        | Some (kept, ctx, how, rights) when kept.script = original.script && kept.version = original.version ->
-          let fetched url = match source with
-            | Some (address, page) when String.equal address url -> page
-            | Some _ | None -> Error "The cited address changed" in
-          let desk = { Question.previous = Radio_store.Review_turns.previous reading;
-                       passage = passage reading ctx ~rights:(Some rights); fetched;
-                       fits = Questions.carries ~max_reply_bytes } in
-          let* question = Question.write reading ctx desk kept in
-          let ask = match how with First -> Verdict.ask | Again -> Verdict.ask_again in
-          let* asked = ask writer kept question ~at:ctx.at in
-          if asked.round = r.round then Ok () else Error "The station asked about a different round"
-        | Some _ | None -> Ok ()) in
-  let inspect ~load r = Database.snapshot db (fun reading -> current reading ~load ~now r) in
-  let read r original url =
+    let build reading =
+      let* after = current reading ~load ~now r in
+      match after with
+      | Some (kept, ctx, how, rights) when kept.script = original.script && kept.version = original.version ->
+        let fetched url = match source with
+          | Cited (address, page) when String.equal address url -> page
+          | Cited _ | Uncited -> Error "The cited address changed" in
+        let desk = { Question.previous = Radio_store.Review_turns.previous reading;
+                     passage = passage reading ctx ~rights:(Some rights); fetched;
+                     fits = Questions.carries ~max_reply_bytes } in
+        let+ question = Question.write ~overflow:Question.Leave_to_listing reading ctx desk kept in
+        Some (kept, how, question, ctx.at)
+      | Some _ | None -> Ok None in
+    Database.transaction db (fun writer ->
+      (* No write precedes this match. A missing permission is not a failed insert. *)
+      match build (Database.reading writer) with
+      | Error why -> Ok (Cannot_prepare why)
+      | Ok None -> Ok No_longer_current
+      | Ok (Some (kept, how, question, at)) ->
+        let ask = match how with First -> Verdict.ask | Again -> Verdict.ask_again in
+        let* asked = ask writer kept question ~at in
+        if asked.round = r.round then Ok Filed else Error "The station asked about a different round") in
+  let inspect ~load r =
+    Database.snapshot db (fun reading ->
+      let* candidate = current reading ~load ~now r in
+      match candidate with
+      | None -> Ok None
+      | Some (kept, ctx, _, rights) ->
+        let copy = kept.version.copy in
+        match Copy.source copy, Copy.excerpt copy with
+        | Some _, Some id ->
+          (* Check before scheduling and again when the reader takes
+             its turn. Filing still checks the grant after the HTTP read. *)
+          let+ _ = passage reading ctx ~rights:(Some rights) kept id in
+          candidate
+        | None, _ | Some _, None -> Ok candidate) in
+  let read url =
     let page = match fetch url with
       | result -> result
       | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn) -> raise exn
       | exception _ -> Error "The station could not read this source" in
-    file r original (Some (url, page)) in
+    Cited (url, page) in
+  let forget r = Option.iter (fun desk -> Hashtbl.remove desk.unfiled r) reader in
+  let store r original attempt source =
+    match file r original source with
+    | Ok (Filed | No_longer_current) -> forget r; Ok Questions.Ready
+    | Ok (Cannot_prepare why) -> forget r; Error why
+    | Error why ->
+      match reader with
+      | None -> Error why
+      | Some desk ->
+        (* Keep the read, never the draft or an earlier grant. Even a
+           question without a URL needs a first maintenance pass. *)
+        Hashtbl.replace desk.unfiled r source;
+        let issue = explain r why in
+        desk.report issue;
+        match attempt with
+        | Initial -> Ok Questions.Preparing
+        | Retry -> Ok (Questions.Retrying_write issue) in
   let schedule desk r =
     (* Keep the former single network reader. It owns neither the host pipe
        nor a transaction. A script can change while it waits for its turn. *)
@@ -164,37 +211,43 @@ let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
           let run () =
             let* before = inspect ~load r in
             match before with
-            | None -> Ok ()
+            | None -> Ok Questions.Ready
             | Some (original, _, _, _) ->
               match Copy.source original.version.copy with
-              | None -> Ok ()
-              | Some url -> read r original url in
+              | None -> Ok Questions.Ready
+              | Some url -> store r original Initial (read url) in
           Result.iter_error (fun why -> desk.report (explain r why)) (run ())));
       `Stop_daemon);
-    Ok () in
+    Ok Questions.Preparing in
   let one r =
     match reader with
-    | Some desk when Hashtbl.mem desk.queued r -> Ok ()
+    | Some desk when Hashtbl.mem desk.queued r -> Ok Questions.Preparing
     | Some _ | None ->
       let* before = inspect ~load:(fun () -> Lazy.force initial) r in
       match before with
-      | None -> Ok ()
+      | None -> forget r; Ok Questions.Ready
       | Some (original, _, _, _) ->
-        match Copy.source original.version.copy, reader with
-        | None, _ -> file r original None
-        | Some _, Some desk -> schedule desk r
-        | Some url, None -> read r original url in
-  let prepare_one prior r =
+        let retained = Option.bind reader (fun desk -> Hashtbl.find_opt desk.unfiled r) in
+        match Copy.source original.version.copy, retained with
+        | None, Some Uncited -> store r original Retry Uncited
+        | None, (None | Some (Cited _)) -> store r original Initial Uncited
+        | Some url, Some (Cited (address, _) as source) when String.equal address url ->
+          store r original Retry source
+        | Some url, (None | Some (Uncited | Cited _)) ->
+          match reader with
+          | Some desk -> forget r; schedule desk r
+          | None -> store r original Initial (read url) in
+  let prepare_one ((progress, other) as prior) r =
     match one r with
-    | Ok () -> prior
-    | Error why ->
-      (match prior with
-       | Error _ -> prior
-       | Ok () -> Error (explain r why)) in
-  let result = List.fold_left prepare_one (Ok ()) requests in
-  match reader with
-  | Some desk when Hashtbl.length desk.queued <> 0 ->
-    (* An error on one script must not strand another script's reader. *)
-    Result.iter_error desk.report result;
-    Ok Questions.Preparing
-  | Some _ | None -> Result.map (fun () -> Questions.Ready) result
+    | Ok Questions.Ready -> prior
+    | Ok Preparing -> Questions.Preparing, other
+    | Ok (Retrying_write _ as retry) ->
+      (* A new write or read must first ask the host for maintenance. *)
+      (match progress with Questions.Preparing -> prior | Ready | Retrying_write _ -> retry, other)
+    | Error why -> progress, Some (explain r why) in
+  match List.fold_left prepare_one (Questions.Ready, None) requests with
+  | Questions.Ready, Some why -> Error why
+  | Questions.Ready, None -> Ok Questions.Ready
+  | ((Questions.Preparing | Retrying_write _) as progress), other ->
+    Option.iter (fun desk -> Option.iter desk.report other) reader;
+    Ok progress

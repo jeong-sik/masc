@@ -34,10 +34,20 @@ val prepare :
     the stored timetable and assignments.
 
     [fetch] reads the cited page on behalf of the station outside any
-    transaction. Given a [reader], the host never waits on the network.
+    transaction. A script citing an excerpt needs permission for that
+    excerpt before queuing a read and when the reader takes its turn.
+    Filing the question checks the permission again after the read.
+    Given a [reader], the host never waits on the network.
     While a read is queued or active, [Preparing] asks the host for a
-    fresh listing on its next maintenance pass. Without a reader the
-    caller waits.
+    fresh listing on its next maintenance pass. A failed first write
+    without a source also requests that pass. A failure to assemble the
+    question, such as a missing excerpt, does not start a write retry.
+    The reader reports each failed write and keeps only the request key
+    and any fetched source or read failure. A later listing checks the
+    live assignment, address and permissions again before retrying the
+    write. [Retrying_write] names a failed retry. The reader discards
+    the result once filed or no longer requested, and on shutdown.
+    Without a reader the caller waits.
     A read error is the station's reason for having no source text.
     A station that cannot confirm permission supplies [Excerpt.none].
 

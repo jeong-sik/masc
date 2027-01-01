@@ -4,7 +4,7 @@
     answer need not hold all the questions. *)
 
 type tool = List_requests | Take_result
-type preparation = Ready | Preparing
+type preparation = Ready | Preparing | Retrying_write of string
 
 val tool : string -> tool option
 
@@ -20,14 +20,15 @@ val answer :
 (** [List_requests]: the next page, in the order of the request ids.
     Only the first page of a valid listing calls [prepare]. [Preparing]
     asks the host for a later pass even when this page has no questions.
-    Every listing
-    checks [may_send] before disclosing a stored question. An unavailable
-    permission withholds that question without rewriting it. Report a
-    preparation error when there are no kept questions to return. A broken
-    source must not prevent delivery or settlement of other questions.
-    An earlier
-    package may have allowed larger answers than this one. A question that no
-    page can carry any more ends as refused for its size, and its author is told.
+    [Retrying_write] keeps that request active while other questions can
+    go out. When none can, the host sees the error and retains the previous
+    request for another pass.
+
+    Every listing checks [may_send] before disclosing a stored question.
+    An unavailable permission withholds that question without rewriting it.
+    A broken source must not prevent delivery or settlement of other
+    questions. A question that fits no page ends as refused for its size,
+    and its author is told.
 
     [Take_result]: accepted once the answer is on disk, also when the script went
     on without it. Not accepted when the station never asked. After an error the

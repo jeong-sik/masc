@@ -7,7 +7,7 @@ module Verdict = Radio_store.Script_verdict
 open Result.Syntax
 
 type tool = List_requests | Take_result
-type preparation = Ready | Preparing
+type preparation = Ready | Preparing | Retrying_write of string
 
 let tool = function
   | "lane_host_requests" -> Some List_requests
@@ -15,13 +15,13 @@ let tool = function
   | _ -> None
 
 (* The host reads the structured answer only. Its text does not repeat it. *)
-let page state requests =
-  let fields = match state with Ready -> [] | Preparing -> ["preparing", `Bool true] in
+let page ~preparing requests =
+  let fields = if preparing then ["preparing", `Bool true] else [] in
   Reply.text ~structured:(`Assoc (("requests", `List requests) :: fields)) ~is_error:false "Questions to the patch"
 let accepted known = Reply.text ~structured:(`Assoc [ "accepted", `Bool known ]) ~is_error:false "Answer of the patch"
 
-let empty_page = Reply.bytes (page Ready [])
-let preparing_page = Reply.bytes (page Preparing [])
+let empty_page = Reply.bytes (page ~preparing:false [])
+let preparing_page = Reply.bytes (page ~preparing:true [])
 let size request = String.length (Yojson.Safe.to_string request)
 let fits ~max_reply_bytes size = empty_page + size <= max_reply_bytes
 let carries ~max_reply_bytes request = fits ~max_reply_bytes (size request)
@@ -58,18 +58,18 @@ let list_requests db ~prepare ~may_send ~now ~max_reply_bytes fields =
   let* () = match too_large with
     | [] -> Ok ()
     | _ :: _ -> Result.map ignore (settle db ~now (List.map (fun one -> one.id, refused_for_its_size) too_large)) in
-  let+ state = match prepared, listed with
-    | Ok Preparing, _ -> Ok Preparing
-    | Ok Ready, [] -> Result.map (fun () -> Ready) checked
-    | Error why, [] -> Error why
-    | (Ok Ready | Error _), _ :: _ -> Ok Ready in
+  let+ preparing = match prepared, listed with
+    | Ok Preparing, _ | Ok (Retrying_write _), _ :: _ -> Ok true
+    | Ok Ready, [] -> Result.map (fun () -> false) checked
+    | (Error why | Ok (Retrying_write why)), [] -> Error why
+    | (Ok Ready | Error _), _ :: _ -> Ok false in
   (* The extra field only consumes room on this page. Never settle a
      question as oversized if it fits once the reader has finished. *)
-  let overhead = match state with Ready -> empty_page | Preparing -> preparing_page in
+  let overhead = if preparing then preparing_page else empty_page in
   let ids =
     Laws.page (fun one other -> String.compare one other < 0) max_reply_bytes overhead after
       (List.map (fun one -> one.id, one.size) listed) in
-  page state (List.filter_map (fun one -> if List.mem one.id ids then Some one.request else None) listed)
+  page ~preparing (List.filter_map (fun one -> if List.mem one.id ids then Some one.request else None) listed)
 
 let take_result db ~now fields =
   let* () = Fields.only [ "request_id"; "result" ] fields in

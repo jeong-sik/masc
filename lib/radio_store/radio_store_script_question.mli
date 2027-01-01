@@ -19,7 +19,10 @@ type desk = {
   (** Whether one answer of the worker can carry this request. *)
 }
 
+type overflow = Reject | Leave_to_listing
+
 val write :
+  ?overflow:overflow ->
   Radio_store_database.t -> Radio_store_clock.context -> desk -> Radio_store_script.kept ->
   (Radio_store_script_verdict.question, string) result
 (** Reads in the caller's transaction, which may just have filed the script.
@@ -27,4 +30,8 @@ val write :
     A source that does not fit is left out whole and counts as not fetched:
     nobody should confirm a text of which they saw the beginning. Of what was
     said since the programme before this one began, the last lines that fit go
-    along. [Error] when the script does not fit even without them. *)
+    along. If the draft alone does not fit, [Reject] (the default)
+    returns an error before admission. [Leave_to_listing] is for a
+    revision the station has already accepted. It keeps the smallest
+    complete question so the listing can check its actual request id and
+    record an input refusal for the author if it still cannot fit. *)

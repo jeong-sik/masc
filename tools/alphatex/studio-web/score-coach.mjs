@@ -1,6 +1,6 @@
 import { makeOption } from './gp-option.mjs'
 import { noteTarget, projectKeepers } from './score-chat.mjs'
-import { questionDrafts, sectionConversation } from './score-conversation.mjs'
+import { inComparison, questionDrafts, sectionConversation } from './score-conversation.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
 
 const prompts = [
@@ -43,6 +43,7 @@ export function scoreCoach(host, bridge) {
   const available = !!(bridge.access?.list && bridge.arrangements?.question && bridge.revision)
   const conversation = sectionConversation(bridge, draw)
   const draftFor = questionDrafts()
+  let takes, take
   let target, project, revision, selectionKey, dirty, busy, read, rosterError, saveError, parent, destroyed = false
   const canOpen = () => !!(available && target && !host.hidden && !destroyed && !busy && bridge.active())
   const enabled = () => !!(canOpen() && ui.keeper.value && !dirty && !read && !conversation.listening())
@@ -50,7 +51,8 @@ export function scoreCoach(host, bridge) {
   function hint(pending) {
     if (!available) return '이 작업실에는 Keeper 연결이 없습니다.'
     if (!target) return '악보에서 질문할 마디를 선택하세요.'
-    if (dirty) return saveError || '곡을 저장한 뒤 질문을 보낼 수 있습니다. 저장해도 질문은 자동으로 보내지 않습니다.'
+    if (dirty) return saveError || (inComparison(target, takes) ? take + '안만 곡에 저장됩니다. ' : '') +
+      '곡을 저장한 뒤 질문을 보낼 수 있습니다. 저장해도 질문은 자동으로 보내지 않습니다.'
     if (read) return '초대한 Keeper를 확인하고 있습니다.'
     if (rosterError) return rosterError
     if (!ui.keeper.options.length) return '‘Keeper와 작업’에서 이 곡에 초대한 뒤 명단을 새로고침하세요.'
@@ -142,9 +144,9 @@ export function scoreCoach(host, bridge) {
   }
 
   function choose() {
-    const draft = draftFor(target, ui.keeper.value, ui.input.value, selectionKey, project)
+    const draft = draftFor(target, ui.keeper.value, ui.input.value, selectionKey, project, takes)
     if (ui.input.value !== draft) ui.input.value = draft
-    conversation.select(target, ui.keeper.value, selectionKey, { project_id: project, revision })
+    conversation.select(target, ui.keeper.value, selectionKey, { project_id: project, revision }, takes)
     draw()
   }
 
@@ -255,10 +257,11 @@ export function scoreCoach(host, bridge) {
   host.ontoggle = () => { if (host.open) void refresh() }
 
   return {
-    update({ song, track, range, selection, dirty: edited, busy: working, visible = true }) {
+    update({ song, track, range, selection, takes: versions, dirty: edited, busy: working, visible = true }) {
       const next = noteTarget(song, track, range)
       const switched = project !== song?.id
-      const moved = switched || selection?.key !== selectionKey || next?.part_id !== target?.part_id ||
+      const moved = switched || versions !== takes || versions?.active() !== take ||
+        selection?.key !== selectionKey || next?.part_id !== target?.part_id ||
         next?.start_tick !== target?.start_tick || next?.end_tick !== target?.end_tick
       const newVersion = switched || revision !== song?.revision
       if (moved || newVersion || !edited) saveError = ''
@@ -277,6 +280,8 @@ export function scoreCoach(host, bridge) {
       project = song?.id
       revision = song?.revision
       target = next
+      takes = versions
+      take = takes?.active()
       if (form.hidden !== !target) form.hidden = ui.prompts.hidden = !target
       selectionKey = selection?.key
       dirty = edited
@@ -284,7 +289,7 @@ export function scoreCoach(host, bridge) {
       if (dirty || busy || host.hidden) conversation.disconnect()
       const label = target ? track.name + ' · ' + (selection?.label ??
         (range.firstBar === range.lastBar ? range.firstBar : range.firstBar + '–' + range.lastBar) + '마디') : ''
-      writeLabel(ui.scope, label)
+      writeLabel(ui.scope, inComparison(target, takes) ? label + ' · ' + take + '안' : label)
       if (changed) choose()
       if ((wasHidden || newVersion) && !host.hidden && host.open) void refresh()
     },

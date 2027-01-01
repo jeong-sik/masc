@@ -1221,6 +1221,93 @@ const writeQuestion = (input, text) => {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
+it('returns from a different bar to paste into B, then asks about the saved version of that bar', async () => {
+  const question = vi.fn(async () => '답변')
+  const { host, field, bar, saved } = await studio([lead([note('first', 480, 67), note('later', 1920, 64)])], {
+    keeperAccess: { list: async () => ({ items: ['lead-coach'], next_offset: null }) },
+    arrangements: { question },
+  })
+  const coach = questionTools(host), input = coach('input')
+  const close = () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  const ask = async () => {
+    type(field, 'k')
+    await vi.waitFor(() => expect(coach('keeper').value).toBe('lead-coach'))
+    expect(document.activeElement).toBe(input)
+    return input.value
+  }
+  const original = () => field('paper').querySelector('[data-note-id=later]')
+  bar(2)
+  await ask()
+  writeQuestion(input, '원래 운지')
+  close()
+  type(field, 'b')
+  expect(document.activeElement).toBe(field('paper'))
+  expect(host.querySelector('[data-take=B]').getAttribute('aria-pressed')).toBe('true')
+  expect(field('undo').disabled).toBe(true)
+  expect(field('save').disabled).toBe(true)
+  expect(await ask()).toBe('')
+  writeQuestion(input, '쉬고 나오는 음')
+  close()
+  type(field, 'ArrowLeft', 'Meta+c', 'b', 'Meta+v')
+  expect(original()).toBeNull()
+  expect(field('paper').querySelector('[data-note-id=first]')).toBeTruthy()
+  type(field, 'a')
+  expect(original()).toBeTruthy()
+  expect(await ask()).toBe('원래 운지')
+  close()
+  type(field, 'b')
+  expect(original()).toBeNull()
+  expect(await ask()).toBe('쉬고 나오는 음')
+  expect(coach('send').disabled).toBe(true)
+  close()
+  host.querySelector('[data-t=end]').click()
+  expect(await ask()).toBe('쉬고 나오는 음')
+  expect((await saved()).notes.Lead).toEqual([[480, 67, 480], [2400, 67, 480]])
+  await vi.waitFor(() => expect(coach('send').disabled).toBe(false))
+  expect(question).not.toHaveBeenCalled()
+  coach('send').click()
+  expect(question.mock.calls[0][0]).toMatchObject({ keeper: 'lead-coach', text: '쉬고 나오는 음',
+    target: { project_id: 'duo', revision: 'r2', part_id: 'lead', start_tick: 1920, end_tick: 3840 } })
+})
+
+it('asks from selected frets about all of their bars and keeps that selection on return', async () => {
+  const question = vi.fn(async () => '답변')
+  const { host, field, bar, edit } = await studio([lead([note('one', 1440, 67), note('two', 1920, 64)])], {
+    keeperAccess: { list: async () => ({ items: ['lead-coach'], next_offset: null }) },
+    arrangements: { question },
+  })
+  bar(1)
+  type(field, 'Meta+a')
+  expect(edit('ask').hidden).toBe(false)
+  rightClick(host.querySelector('[data-part=tab][data-note-id=two] rect'))
+  entry(host, 'Keeper에게 묻기…').click()
+  const coach = questionTools(host)
+  writeQuestion(coach('input'), '두 프렛')
+  await vi.waitFor(() => expect(coach('send').disabled).toBe(false))
+  coach('send').click()
+  expect(question.mock.calls[0][0].target).toMatchObject({ start_tick: 0, end_tick: 3840, part_id: 'lead' })
+  coach('back').click()
+  expect(document.activeElement).toBe(field('paper'))
+  expect(field('paper').querySelectorAll('[data-part=tab].is-picked')).toHaveLength(2)
+})
+
+it('keeps a rejected fret or an unwritten bar out of a comparison and commits the last valid fret to A', async () => {
+  const { field, bar, host, saved } = await studio([lead([])])
+  bar(2)
+  field('snap').value = '4'
+  field('snap').dispatchEvent(new Event('change'))
+  type(field, 'Control+ArrowRight', 'b')
+  expect(field('takes').hidden).toBe(true)
+  type(field, 'ArrowLeft', '9', '9', 'b')
+  expect(field('takes').hidden).toBe(true)
+  expect(field('undo').disabled).toBe(true)
+  type(field, '1', '2', 'b', '9', '9', 'a')
+  expect(host.querySelector('[data-take=B]').getAttribute('aria-pressed')).toBe('true')
+  type(field, 'a')
+  expect(host.querySelector('[data-take=A]').getAttribute('aria-pressed')).toBe('true')
+  expect((await saved()).notes.Lead).toEqual([[1920, 76, 480]])
+})
+
 it('opens the picked bars from the menu, parks the draft with Escape and sends only to the selected recipient', async () => {
   const question = vi.fn(async () => '답변')
   const { host, field, bar, edit } = await studio([lead([])], {

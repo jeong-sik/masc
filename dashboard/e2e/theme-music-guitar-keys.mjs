@@ -144,4 +144,85 @@ export async function checkGuitarKeys(page, app, directory) {
   }
   assert(await el('save').isDisabled())
   assert.equal(await paper.locator('.ms-sheet-length .ms-sheet-entry-name').count(), 0)
+
+  // Keep the saved fret in A. Ask from the selected note itself, edit B,
+  // and leave a different draft there without sending either one.
+  const version = name => app.locator('[data-take=' + name + ']')
+  const fret = () => paper.locator('[data-bar="1"] [data-part=tab]').last().getAttribute('aria-label')
+  const original = await fret()
+  const a = '처음 운지는 어때?', b = '14프렛까지 갈 때 손을 덜 옮기려면?'
+  await app.locator('[data-edit=ask]').click()
+  await question.fill(a)
+  await keys('Escape', 'b')
+  assert.equal(await version('B').getAttribute('aria-pressed'), 'true')
+  assert(await paper.evaluate(node => document.activeElement === node))
+  await keys('1', '4', 'Enter', 'm')
+  const changed = await fret()
+  assert.notEqual(changed, original)
+  await keys('k')
+  assert.equal(await question.inputValue(), '')
+  assert.match(await coach('scope').textContent(), /1마디 · B안/)
+  await question.fill(b)
+  await keys('Escape', 'a')
+  assert.equal(await fret(), original)
+  await keys('k')
+  assert.equal(await question.inputValue(), a)
+  await keys('Escape')
+  await version('B').click()
+  assert(await paper.evaluate(node => document.activeElement === node))
+  assert.equal(await fret(), changed)
+
+  // Alternate without waiting for playback to stop. Inspect the fret on
+  // every switch. Timings are observations from this runner, not limits.
+  const sample = await paper.evaluateHandle(node => {
+    const events = new AbortController(), { signal } = events
+    const costs = []
+    let start
+    window.addEventListener('keydown', event => {
+      if (event.target === node && event.isTrusted) start = performance.now()
+    }, { capture: true, signal })
+    window.addEventListener('keydown', event => {
+      if (event.target === node && event.isTrusted) costs.push(performance.now() - start)
+    }, { signal })
+    return () => { events.abort(); return costs }
+  })
+  try {
+    for (let round = 0; round < 6; round++) {
+      await keys('a')
+      assert.equal(await fret(), original)
+      await keys('b')
+      assert.equal(await fret(), changed)
+    }
+  } finally {
+    console.info('MUSIC_GUITAR_TAKES', JSON.stringify(await sample.evaluate(stop => stop())))
+    await sample.dispose()
+  }
+
+  // Borrow the second bar and press B to go back to the first. Undo
+  // restores the local change, including its unsent question.
+  await keys('ArrowRight', 'ControlOrMeta+c', 'b', 'ControlOrMeta+v')
+  assert.equal(await fret(), original)
+  await keys('ControlOrMeta+z')
+  assert.equal(await fret(), changed)
+  await el('stop').click()
+  await paper.press('k')
+  assert.equal(await question.inputValue(), b)
+  await app.screenshot({ path: join(directory, 'desktop-music-guitar-take-question.png'), animations: 'disabled' })
+  const savedB = page.waitForRequest(r => r.url().endsWith('/api/v1/music/command') && r.postDataJSON().op === 'save')
+  const receiptB = page.waitForResponse(response => response.url().endsWith('/api/v1/music/command') &&
+    response.request().postDataJSON().op === 'record-diagnostic')
+  await keys('ControlOrMeta+s')
+  const written = (await savedB).postDataJSON().parts[0].notes
+  assert.deepEqual(written.filter(n => n.tick % 3840 === 480).map(n => [n.tick, n.pitch]), [[480, 73], [4320, 71]])
+  assert((await receiptB).ok())
+  await el('coach').locator('[data-coach=send]:enabled').waitFor()
+  assert.equal((await sent()).length, 1)
+  await keys('ControlOrMeta+Enter')
+  await coach('log').locator('li p + p').waitFor()
+  const latest = await sent()
+  assert.equal(latest.length, 2)
+  assert.equal(latest[1].message, b)
+  assert.deepEqual(latest[1].surface_context.fields.music_read_notes, {
+    project_id: 'new-guitar', revision: 'e'.repeat(64), part_id: 'guitar', start_tick: 0, end_tick: 3840,
+  })
 }

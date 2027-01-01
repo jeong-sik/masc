@@ -38,8 +38,12 @@ export function scoreWorkspace(ui, bridge, actions) {
     revision: (id, signal) => bridge.command({ op: 'revision', id }, signal),
   })
   const surface = scoreSurface(ui.paper, actions, ui.properties)
+  function finishEntry() {
+    return current?.view !== 'score' || !surface.dragging() && surface.finishNumber()
+  }
   function ask() {
-    if (current?.view === 'score' && (surface.dragging() || !surface.finishNumber())) return
+    if (!finishEntry()) return
+    actions.questionRange()
     if (!coach.open()) actions.message('곡에 있는 마디를 고른 뒤 질문을 작성하세요.')
   }
   const tools = scoreTools(ui.scoreTools, actions), editBar = scoreEditBar(ui.editTools, { ...actions, ask })
@@ -129,6 +133,6 @@ export function scoreWorkspace(ui, bridge, actions) {
     sounding = selectionBar(current.song, tick, current.horizon)
     if (sounding) harmony({ ...sounding, firstBar: sounding.bar, lastBar: sounding.bar }, tick, true)
   }
-  return { draw, position, ask, seen: surface.seen, show: surface.show, stringOf: surface.stringOf, keepTyped: surface.keepTyped, openScales: scales.open, stopScales: scales.stop, openMeter: editBar.openMeter,
+  return { draw, position, ask, finishEntry, seen: surface.seen, show: surface.show, stringOf: surface.stringOf, keepTyped: surface.keepTyped, openScales: scales.open, stopScales: scales.stop, openMeter: editBar.openMeter,
     destroy() { releaseBelow(); scales.close(); compose.destroy(); coach.destroy(); surface.destroy() } }
 }

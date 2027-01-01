@@ -150,7 +150,8 @@ async function studioSession(parent, { prefix, url, serveScore, directory, keepe
         }
         const saved = projects.get(command.id)
         if (command.op === 'save' && saved?.id === 'new-guitar' && saved.revision === command.revision) {
-          const next = { ...saved, parts: command.parts, sheet: command.sheet, revision: 'd'.repeat(64) }
+          const next = { ...saved, parts: command.parts, sheet: command.sheet,
+            revision: (saved.revision === revision ? 'd' : 'e').repeat(64) }
           projects.set(next.id, next)
           return reply(next)
         }

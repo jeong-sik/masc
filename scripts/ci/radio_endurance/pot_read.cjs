@@ -6,7 +6,7 @@ async function run(){
  const sum=crypto.createHash('sha256').update(template).digest('hex');
  const rows=[44.82,39.72,40.98,59.36,37.5,36.7,35.240249].map((seconds,i)=>{
   const data=execFileSync("ffmpeg",["-nostdin","-v","error","-f","lavfi","-i","sine=f="+(590+i*219)+":r=48000:d="+seconds,"-c:a","libmp3lame","-b:a","96k","-f","mp3","pipe:1"],{maxBuffer:4194304});
-  return {seq:11+i,src:"data:audio/mpeg;base64,"+data.toString("base64"),time:"20:1"+i+":12",role:"진행 · 구양봉",title:["첫 번째 말","두 번째 진행 멘트","다시 돌아와서","두 번째 이야기 시작","답을 기다리다","여섯 번째 멘트의 마지막 단어","끝말이 남은 자리"][i],skip:i===6?null:"다음 멘트까지 8분 45초 · 소개와 곡 두 쌍 생략",length:seconds,lines:["이 문단은 방송이 아닌 브라우저 시험용입니다. ".repeat(5),"재생과 일시 정지, 앞뒤 이동을 확인합니다. ".repeat(3)],bytes:data.length,note:"한 곳에서 들은 이야기를 다음 대화에서 어떻게 받는지 살펴봅니다. ".repeat(2),links:[["정보","https://example.org/a"],["데이터","https://example.org/b"]]};
+  return {seq:11+i,src:"data:audio/mpeg;base64,"+data.toString("base64"),time:["21:18:54","21:22:57","21:28:23","21:34:10","21:37:36","21:39:08","21:41:20"][i],role:"진행 · 구양봉",title:["원수를 기다리는 자리","먼저 데운 잔","형님, 두 글자","수련장 밖에서","그릇이 닿는 소리","누구의 귀로 들을까","말끝을 놓친 손님"][i],skip:i===6?null:"다음 멘트까지 8분 45초 · 소개와 곡 두 쌍 생략",length:seconds,lines:["지금은 재생 시험 중입니다. 문이 열리고 첫 손님이 들어옵니다. 두 번째 손님이 오기 전, 누가 먼저 말을 건넬까요?","앞뒤로 움직여도 이 장면의 제목과 방송 시각, 남은 시간이 함께 표시되는지 확인합니다."],bytes:data.length,note:"화면 점검에 쓴 예문입니다. 이 시험에서는 실제 녹음과 길이가 같은 신호음을 들려줍니다.",links:[["정보","https://example.org/a"],["데이터","https://example.org/b"]]};
  });
  const file=path.join(out,"..","episode-fixture.html");
  fs.writeFileSync(file,template.replace("__ITEMS__",JSON.stringify(rows)));

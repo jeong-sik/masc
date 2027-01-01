@@ -35,6 +35,49 @@ class PreparationTests(NewsDeskCase):
         self.assertFalse(reply.get("isError"), reply)
         return reply["structuredContent"]["channel"]
 
+    async def test_missing_show_opens_its_own_brief_without_scheduling_or_editing(self):
+        # Both channels have a show at the same time. The display label even
+        # matches the other channel's ID.
+        self.station.write_text(self.schedule.replace(
+            'frequency = "FM 91.9"', 'frequency = "lounge"\nbrief_editor = "news-cal"'))
+        self.cfg.reload_strict()
+        self.air.wired_outputs = {"desk-news-cal"}
+        status = await self.call("news-cal", "radio_status", {})
+        pending, = status["structuredContent"]["my_day_plans"]
+        plan_call = dict(pending["suggested_call"])
+        tool = plan_call.pop("tool")
+        label = status["structuredContent"]["channel"]["frequency"]
+        wrong = await self.call("news-cal", tool, {**plan_call, "channel": label})
+        self.assertEqual(wrong["structuredContent"]["code"], "unauthorized_host")
+        plan = await self.call("news-cal", tool, plan_call)
+        row, = plan["structuredContent"]["shows"]
+        self.assertNotEqual(plan_call["slot_start"], row["slot_start"])
+        for wrong_start in (row["slot_start"], plan["structuredContent"]["slot_end"]):
+            wrong = await self.call("news-cal", tool, {**plan_call, "slot_start": wrong_start})
+            self.assertEqual(wrong["structuredContent"]["code"], "no_programme")
+
+        read = dict(row["suggested_call"])
+        desk = read.pop("tool")
+        refused = await self.call("host-b", desk, read)
+        self.assertEqual(refused["structuredContent"]["code"], "unauthorized_host")
+        opened = await self.call("news-cal", desk, read)
+        brief = opened["structuredContent"]
+        self.assertEqual((brief["channel"], brief["slot_start"], brief["programme"]),
+                         ("main", row["slot_start"], row["programme"]))
+        self.assertIsNone(brief["preparation"])
+        self.assertFalse(self.voice.calls)
+        self.assertFalse(self.store.next_queued("main"))
+
+        saved = await self.call("news-cal", args={
+            "action": "prepare", "channel": brief["channel"], "slot_start": brief["slot_start"],
+            "edition": row["edition"], "brief_revision": brief["brief_revision"], "body": self.copy,
+        })
+        self.assertFalse(saved["isError"], saved)
+        fresh = await self.call("news-cal", tool, {"action": "day_plan", "channel": "main"})
+        filled, = fresh["structuredContent"]["shows"]
+        self.assertEqual(filled["status"], "prepared")
+        self.assertNotIn("suggested_call", filled)
+
     def assign_music(self, name="news-cal"):
         self.station.write_text(self.schedule.replace('title = "Evening Talk"',
                                                      f'title = "Evening Talk"\nmusic_editor = "{name}"'))

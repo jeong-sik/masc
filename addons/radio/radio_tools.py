@@ -457,8 +457,9 @@ TOOL_SPECS = {
         "radio_status.channel.music_reserve.curation, track_id from radio_search and body (one private line "
         "on why it fits). No booking or speech. Check recent airplay, automatic sources and min_seconds first. "
         "Newsroom members can read calendar with channel and month (YYYY-MM) for dated station material. "
-        "On a day_plan notice the assigned editor reads day_plan with channel and the notice's slot_start. "
-        "For a missing show read brief with its own slot_start. Pass that row's edition, the show's "
+        "day_plan opens only the station's next production day. Use the channel and day start from the "
+        "notice or my_day_plans[].suggested_call. For a missing show follow that row's suggested_call "
+        "to read brief. Pass that row's edition, the show's "
         "brief_revision, channel, slot_start and body to prepare. This can only fill an empty slot. "
         "Keep body to one complete line within 1200 characters including URLs. Give a sourced angle, "
         "a detail worth hearing and what needs a fresh check on air day. Read back preparation.body. "
@@ -496,7 +497,10 @@ TOOL_SPECS = {
         closed({
             "action": {"type": "string", "enum": list(NEWSROOM_ACTIONS)},
             "track_id": STR,
-            "slot_start": {"type": "integer", "minimum": 0},
+            "slot_start": {"type": "integer", "minimum": 0, "description": (
+                "Unix seconds. For day_plan this checks the expected day start. Omit for a fresh plan. "
+                "For brief and prepare use the individual show's slot_start."
+            )},
             "brief_revision": {**STR, "maxLength": 64},
             "years_ago": {"type": "integer", "minimum": 1},
             "music_sources": MUSIC_SOURCES,
@@ -507,7 +511,10 @@ TOOL_SPECS = {
             "month": {**STR, "maxLength": 7},
             "edition": {**STR, "maxLength": 64},
             "offset": {"type": "integer", "minimum": 0},
-            "channel": STR,
+            "channel": {**STR, "description": (
+                "Copy the channel ID from the assignment or radio_status().channel.id. "
+                "The frequency is a display label."
+            )},
             "kind": {"type": "string", "enum": ["bulletin", "spot", "pitch", "schedule_note"]},
             "status": {"type": "string", "enum": [s.value for s in NewsroomStatus] + ["all"]},
             "source_url": {**STR, "description": "For lookup only. Exact URL from the wire lead on this channel."},

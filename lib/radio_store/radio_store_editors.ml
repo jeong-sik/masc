@@ -123,13 +123,19 @@ let check db (ctx : Clock.context) (notice : Signal.kept) ~outputs ~current ~hea
       | Panel_unavailable | Reserve_needed | Calendar_review | Another_reason -> Ok false in
     if asked then Recipients.Deliver else Recipients.Retire
 
+let suggested_call action channel start =
+  "suggested_call", `Assoc [ "tool", `String "radio_newsroom"; "action", `String action;
+                              "channel", `String channel; "slot_start", `Int start ]
+
 let describe db day (show : Shows.t) =
   let slot = show.slot and p = show.programme.sh_about in
   let+ entry = Commissions.entry db day slot in
   let status = match entry with
     | Prepared -> [ "status", `String "prepared" ]
     | Withdrawn -> [ "status", `String "withdrawn" ]
-    | Missing edition -> [ "status", `String "missing"; "edition", `String edition ] in
+    | Missing edition ->
+      [ "status", `String "missing"; "edition", `String edition;
+        suggested_call "brief" slot.channel slot.start ] in
   `Assoc ([ "slot_start", `Int slot.start; "slot_end", `Int slot.past;
             "programme", `String p.title; "host", `String show.host;
             "topic", `String p.topic; "aim", `String p.aim; "concept", `String p.concept;
@@ -153,7 +159,10 @@ let day_plan db (station : Config.t) ~channel ~actor ~current ~at ~heartbeat ~st
     let* next = Command.failed (next_day db station ch ~editor ~at ~heartbeat) in
     match next with
     | None -> unavailable ()
-    | Some day when Option.fold ~none:false ~some:(fun first -> first <> day.first) start -> unavailable ()
+    | Some day when Option.fold ~none:false ~some:(fun first -> first <> day.first) start ->
+      Command.refused "no_programme"
+        "day_plan covers only the next production day. Use the day notice's start or omit slot_start \
+         for a fresh plan. Use brief with the show's own start."
     | Some day ->
       let* date = Command.failed (Date.at station.zone day.first) in
       let* schedule = Command.failed (shows db station ch day) in
@@ -161,10 +170,6 @@ let day_plan db (station : Config.t) ~channel ~actor ~current ~at ~heartbeat ~st
       `Assoc [ "channel", `String ch.id; "date", `String (Date.to_string date); "timezone", `String station.timezone;
                "slot_start", `Int day.first; "slot_end", `Int day.past;
                "shows", `List rows; "untrusted_content", `Bool true ]
-
-let suggested_call action channel start =
-  "suggested_call", `Assoc [ "tool", `String "radio_newsroom"; "action", `String action;
-                              "channel", `String channel; "slot_start", `Int start ]
 
 let pending db station (ch : Config.channel) ~outputs ~at ~heartbeat ~reader =
   if not (Option.equal String.equal ch.brief_editor (Some reader)) then Ok None

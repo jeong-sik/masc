@@ -1,6 +1,30 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 
+// Capture only dispatch through the focused editor, in the browser’s clock.
+// Each round checks the actual selection or written fret at both ends.
+async function measureSwitches(paper, label, switchBackAndForth) {
+  const sample = await paper.evaluateHandle(node => {
+    const events = new AbortController(), { signal } = events
+    const costs = []
+    let start
+    window.addEventListener('keydown', event => {
+      if (event.target === node && event.isTrusted) start = performance.now()
+    }, { capture: true, signal })
+    window.addEventListener('keydown', event => {
+      if (event.target === node && event.isTrusted) costs.push(performance.now() - start)
+    }, { signal })
+    return () => { events.abort(); return costs }
+  })
+  try {
+    for (let n = 0; n < 6; n++) await switchBackAndForth()
+  } finally {
+    const costs = await sample.evaluate(stop => stop())
+    await sample.dispose()
+    console.info(label, JSON.stringify(costs))
+  }
+}
+
 // Compose and open a question without leaving the keyboard. The button
 // must then reopen the same passage without replacing the draft.
 export async function checkGuitarKeys(page, app, directory) {
@@ -29,9 +53,33 @@ export async function checkGuitarKeys(page, app, directory) {
   await keys('Shift+ArrowLeft', 'm', 'ControlOrMeta+c', 'ArrowRight')
   assert.equal(await picked.count(), 0)
   assert.equal(await el('seek').getAttribute('max'), '3840')
+  // A jump works before there is anything to undo at the destination.
+  // The narrow toolbar must leave the return control reachable.
+  const jump = app.locator('[data-edit=jumpCopy]')
+  const chosen = () => paper.locator('[data-bar].is-selected').evaluateAll(bars => bars.map(n => n.dataset.bar))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await jump.waitFor()
+  assert(await jump.evaluate(button => {
+    const r = button.getBoundingClientRect()
+    return button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+  }))
+  await jump.click()
+  assert(await paper.evaluate(node => node === document.activeElement))
+  assert.deepEqual(await chosen(), ['1'])
+  await keys('j')
+  assert.deepEqual(await chosen(), ['2'])
+  assert.equal(await el('seek').getAttribute('max'), '3840')
+  await page.setViewportSize(desktop)
   await keys('ControlOrMeta+v')
   assert.equal(await el('seek').getAttribute('max'), '7680')
   assert.equal(await paper.locator('.ms-sheet-cell').count(), 0)
+  await app.screenshot({ path: join(directory, 'desktop-music-guitar-return.png'), animations: 'disabled' })
+  await measureSwitches(paper, 'MUSIC_GUITAR_JUMPS', async () => {
+    await keys('j')
+    assert.deepEqual(await chosen(), ['1'])
+    await keys('j')
+    assert.deepEqual(await chosen(), ['2'])
+  })
   await keys('ControlOrMeta+z')
   assert.equal(await el('seek').getAttribute('max'), '3840')
   await keys('ControlOrMeta+Shift+z', 'Shift+ArrowLeft')
@@ -187,31 +235,12 @@ export async function checkGuitarKeys(page, app, directory) {
   assert(await paper.evaluate(node => document.activeElement === node))
   assert.equal(await fret(), changed)
 
-  // Alternate without waiting for playback to stop. Inspect the fret on
-  // every switch. Timings are observations from this runner, not limits.
-  const sample = await paper.evaluateHandle(node => {
-    const events = new AbortController(), { signal } = events
-    const costs = []
-    let start
-    window.addEventListener('keydown', event => {
-      if (event.target === node && event.isTrusted) start = performance.now()
-    }, { capture: true, signal })
-    window.addEventListener('keydown', event => {
-      if (event.target === node && event.isTrusted) costs.push(performance.now() - start)
-    }, { signal })
-    return () => { events.abort(); return costs }
+  await measureSwitches(paper, 'MUSIC_GUITAR_TAKES', async () => {
+    await keys('a')
+    assert.equal(await fret(), original)
+    await keys('b')
+    assert.equal(await fret(), changed)
   })
-  try {
-    for (let round = 0; round < 6; round++) {
-      await keys('a')
-      assert.equal(await fret(), original)
-      await keys('b')
-      assert.equal(await fret(), changed)
-    }
-  } finally {
-    console.info('MUSIC_GUITAR_TAKES', JSON.stringify(await sample.evaluate(stop => stop())))
-    await sample.dispose()
-  }
 
   // Borrow the second bar and press B to go back to the first. Undo
   // restores the local change, including its unsent question.
@@ -252,5 +281,24 @@ export async function checkGuitarKeys(page, app, directory) {
   assert.equal(await coach('archived').locator('li p').first().textContent(), latest[1].message)
   assert.equal(await coach('archived').locator('button').count(), 0)
   assert(await coach('send').isDisabled())
+  await page.waitForFunction(() => {
+    const input = document.querySelector('[data-el=coach][open] [data-coach=input]')
+    if (!input) return false
+    const box = input.getBoundingClientRect()
+    return document.elementFromPoint(box.left + box.width / 2, box.bottom - 5) === input
+  })
   await app.screenshot({ path: join(directory, 'desktop-music-guitar-take-history.png'), animations: 'disabled' })
+
+  // Visiting the borrowed bar while A is active must open the borrowed
+  // bar's question. Coming back recovers A's draft without sending it.
+  await keys('Escape', 'j', 'k')
+  assert.deepEqual(await chosen(), ['2'])
+  assert.match(await coach('scope').textContent(), /2마디/)
+  assert.equal(await question.inputValue(), '')
+  await keys('Escape', 'j', 'k')
+  assert.deepEqual(await chosen(), ['1'])
+  assert.match(await coach('scope').textContent(), /1마디 · A안/)
+  assert.equal(await question.inputValue(), a)
+  assert.equal(await coach('keeper').inputValue(), 'music-sensei')
+  assert.equal((await sent()).length, latest.length)
 }

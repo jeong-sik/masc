@@ -85,7 +85,9 @@ export function scoreCoach(host, bridge) {
     parent = row
     ui.quote.hidden = !row
     ui.excerpt.textContent = row ? [row.request.text, row.reply].join('\n') : ''
-    ui.excerpt.scrollTop = 0
+    // Switching takes also swaps the quoted answer. Setting scrollTop on
+    // a closed panel forces layout in the editor's keydown handler.
+    if (row && host.open && !host.hidden) ui.excerpt.scrollTop = 0
   }
 
   function drawHistory(rows) {
@@ -280,9 +282,16 @@ export function scoreCoach(host, bridge) {
   ui.stop.onclick = () => { conversation.disconnect(); draw() }
   ui.keeper.onchange = () => { preferred = ui.keeper.value; choose() }
   ui.refresh.onclick = () => void refresh()
+  ui.history.ontoggle = () => {
+    if (host.open && ui.history.open) host.scrollIntoView?.({ block: 'nearest' })
+  }
   host.ontoggle = () => {
-    if (host.open) void refresh()
-    else ui.history.open = false
+    if (!host.open) {
+      ui.history.open = false
+      return
+    }
+    if (parent && !host.hidden) ui.excerpt.scrollTop = 0
+    void refresh()
   }
 
   return {
@@ -334,6 +343,7 @@ export function scoreCoach(host, bridge) {
       host.removeEventListener('keydown', leave)
       read?.abort()
       conversation.disconnect()
+      ui.history.ontoggle = null
       host.ontoggle = null
     },
   }

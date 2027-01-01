@@ -19,6 +19,7 @@ export function scoreEditBar(host, actions) {
     <output data-edit="scope" aria-label="고른 자리"></output>
     <button data-edit="toBars" aria-keyshortcuts="M" title="고른 음이 있는 마디 전체를 선택합니다 (M)">마디 선택 M</button>
     <button type="button" data-edit="ask" aria-keyshortcuts="K" title="고른 마디에 관해 질문 쓰기 (K)" hidden>Keeper에게 묻기 K</button>
+    <button type="button" data-edit="jumpCopy" aria-keyshortcuts="J" hidden></button>
     <span data-edit="hint">음을 누르면 길이와 높이를, 빈 곳이나 마디 번호를 누르면 마디를 여기서 바꿉니다.</span>
     <span data-edit="original">원본 연주는 그대로 두고 사본에서 고칩니다.</span>
     <button data-tool="convert" title="모든 트랙의 MIDI 연주를 새 곡으로 열고 원본을 남깁니다">편집용 MIDI 사본 만들기</button>
@@ -131,6 +132,7 @@ export function scoreEditBar(host, actions) {
   on('remove', () => actions.bars({ kind: 'delete' }))
   on('compare', actions.compare)
   on('toBars', actions.editBar)
+  on('jumpCopy', actions.jumpCopy)
   // Let the question keep focus, including after a pointer click.
   ui.ask.onclick = () => { close(); actions.ask() }
   on('convert', actions.convert)
@@ -269,6 +271,18 @@ export function scoreEditBar(host, actions) {
     const { range, picked, writable, canStructure, busy, copied } = next
     if (host.inert !== busy) host.inert = busy
     const notes = picked.size > 0, bars = !notes && !!range
+    updateControl(ui.jumpCopy, { hidden: !next.jump })
+    if (next.jump) {
+      const { bars: { firstBar, lastBar }, ids, track } = next.jump
+      const label = ids.length ? '음 ' + ids.length + '개' : (firstBar === lastBar ? firstBar : firstBar + '–' + lastBar) + '마디'
+      writeLabel(ui.jumpCopy, '↩ ' + label + ' J')
+      const title = next.tracks.find(t => t.id === track)?.name
+      const hint = (title ? title + ' · ' : '') + label + '로 이동 (J). 다시 누르면 돌아옵니다.'
+      if (ui.jumpCopy.title !== hint) {
+        ui.jumpCopy.title = hint
+        ui.jumpCopy.setAttribute('aria-label', hint)
+      }
+    }
     writeLabel(ui.scope, notes ? '음 ' + picked.size + '개' : bars
       ? (range.firstBar === range.lastBar ? range.firstBar : range.firstBar + '–' + range.lastBar) + '마디' : '')
     updateControl(ui.scope, { hidden: !notes && !bars })

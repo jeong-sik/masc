@@ -18,6 +18,7 @@ import { joining } from './note-joins.mjs'
 import { editOverlaps, phraseOf, placed, portAt, quantized, shifted, stepOccupancy, stepPortProblem, tieTarget } from './note-edits.mjs'
 import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn } from './song-merge.mjs'
 import { barClip, clearing, clipLength, landing, laneNotes } from './bar-clip.mjs'
+import { clipboardPlaces, resolvePlace } from './clipboard-places.mjs'
 import { barTakes, isSameIn, takeKeys, takeNames } from './bar-takes.mjs'
 import { takeButtons } from './take-buttons.mjs'
 import { toolChoice } from './tool-choice.mjs'
@@ -272,6 +273,7 @@ export function mountStudio(host, bridge) {
   // Only beat copies can travel between projects opened by this Studio.
   // Closing the workspace releases its clipboard without a storage write.
   const gpClipboard = {}
+  const places = clipboardPlaces()
   const span = () => Number(ui.zoom.value)
   let first = 0,
     high = 78,
@@ -663,6 +665,7 @@ export function mountStudio(host, bridge) {
       ? barsOf(bars) + '마디' : 'A–B')
   }
   function resetLoop() {
+    places.clear()
     takes = null
     loop = null
     practice.reset()
@@ -962,6 +965,7 @@ export function mountStudio(host, bridge) {
     cut: () => editFromRoll(cutSelection),
     paste: () => editFromRoll(() => pasteNotes()),
     pasteBetween: () => editFromRoll(() => pasteBars(true)),
+    jumpCopy,
     compare: () => editFromRoll(compareBars),
     repeat: duplicateSelection,
     resize(ids, by) {
@@ -1193,6 +1197,7 @@ export function mountStudio(host, bridge) {
       profile: ui.profile.value, scale: Number(ui.paperZoom.value),
       isPart: draft.parts.includes(track()), lastPart: song.kind === 'phrase' && draft.parts.length === 1 }
     const nothing = !picked.length && !range, locked = busy || !state.writable
+    if (view !== 'source') state.jump = places.next(selectedTrack, range, picked)
     updateControl(ui.copyNotes, { disabled: busy || nothing })
     updateControl(ui.cutNotes, { disabled: locked || nothing })
     updateControl(ui.pasteNotes, { disabled: locked || !clipboard })
@@ -1361,6 +1366,7 @@ export function mountStudio(host, bridge) {
       takeStep(state, step)
       switched = isBack ? null : { from, to: state }
     }
+    if (!ui.notice.classList.contains('is-error')) message(notices())
     if (there && mode === 'idle') play()
   }
   // The versions change with a save as the steps to undo do.
@@ -1829,10 +1835,59 @@ export function mountStudio(host, bridge) {
     catch (error) { picked = previous; throw error }
   }
   const clip = notes => phraseOf(notes, song.ppq, at => beatAt(timing, at), stringsFor(draft.sheet, track()), joinsFor(draft.sheet, track()))
+  // Remember only the address. The selection can be restored even if
+  // the clipboard is copied again or the notes have changed pitch.
+  function copyPlace(whole = false) {
+    const extent = picked.length && pickedSpan()
+    const bars = extent ? selectionSpan(timing, extent.start, extent.last, horizon())
+      : range ?? selectionSpan(timing, tick, tick, horizon())
+    if (!bars) return null
+    // A bar with no explicit TAB position keeps the instrument's default
+    // string. A virtual bar also needs a cursor to keep it on the page.
+    const cursor = !whole ? entry : entry?.string || bars.startTick >= maxTick ? barCursor(bars.startTick) : null
+    return { track: selectedTrack, bars, ids: [...picked], cursor, reversed: rangeFocus < rangeAnchor,
+      unwritten: bars.startTick >= maxTick }
+  }
+  function jumpCopy() {
+    if (busy || !track() || view === 'source' || !notation.finishEntry() || !commitPending()) return
+    const to = places.next(selectedTrack, range, picked)
+    if (!to) return
+    const lane = all().find(t => t.id === to.track)
+    const beyond = to.unwritten && to.bars.startTick === maxTick && canAppendBar()
+    const until = beyond ? maxTick + 1 : maxTick
+    const place = resolvePlace(to, lane, timing, until)
+    if (!place) return message('이동할 음표나 마디가 바뀌었습니다. 복사한 내용은 그대로입니다.')
+    const { range: bars, note } = place
+    const { startTick, endTick } = bars
+    const cursor = !note && to.cursor && to.cursor.tick >= startTick && to.cursor.tick < Math.min(endTick, until)
+      ? to.cursor : null
+    if (cursor?.string && !playable(instrumentFor(draft.sheet ?? emptySheet, lane), cursor.string, cursor.pitch))
+      return message('이동할 줄의 튜닝이 달라졌습니다. 복사한 내용은 그대로입니다.')
+    const at = note?.tick ?? cursor?.tick ?? startTick
+    places.remember(copyPlace())
+    const changed = selectedTrack !== to.track
+    if (changed) selectTrack(to.track, at)
+    else if (!beyond && view === 'score') notation.show(at)
+    picked = [...to.ids]
+    entry = cursor
+    markRange(to.track, to.reversed ? endTick - 1 : startTick, to.reversed ? startTick : endTick - 1)
+    if (view === 'roll') show(at, note?.pitch ?? cursor?.pitch ?? high)
+    if (!beyond && mode === 'idle') {
+      pausedTick = null
+      updateTime(at)
+    }
+    if (changed) {
+      render()
+      if (view === 'score' && mode !== 'idle') notation.show(at)
+      panel.followChoice()
+    } else drawRoll()
+    focusEditor()
+  }
   function copyNotes() {
     const notes = pickedNotes()
     if (busy || !notes.length) return
     clipboard = { kind: 'notes', phrase: clip(notes) }
+    places.copy(copyPlace())
     drawRoll()
   }
   const barsOf = ({ firstBar, lastBar }) => firstBar === lastBar ? firstBar : firstBar + '–' + lastBar
@@ -1846,6 +1901,7 @@ export function mountStudio(host, bridge) {
     const tracks = everyTrack ? all().filter(t => writableTrack(t)) : [track()]
     if (!tracks.length) return sourceOnly()
     clipboard = { kind: 'bars', every: everyTrack, ...barClip(song.ppq, range, tracks, t => stringsFor(draft.sheet, t), t => joinsFor(draft.sheet, t)) }
+    places.copy(copyPlace(true))
     message(notices(barsOf(range) + '마디를 복사했습니다. 붙이면 고른 마디부터 덮어씁니다.'))
     drawRoll()
   }
@@ -1853,6 +1909,7 @@ export function mountStudio(host, bridge) {
     if (busy || !track()) return
     if (picked.length) {
       copyNotes()
+      places.clear()
       removeNotes()
       // Cutting once more must not take the rest of the bar along.
       if (!picked.length) clearSelection()
@@ -1964,6 +2021,7 @@ export function mountStudio(host, bridge) {
     // the same string. A structural insert still resets its coordinates.
     const cursor = !insert && entry?.bar && entry.tick === startTick && entry.string ? entry : null
     replaceBars(next, { startTick, endTick }, cursor)
+    if (!insert) places.remember(copyPlace(true))
     if (lanes.some(({ notes }) => notes.length)) lesson.did('paste')
   }
   const keepsStrings = (sheet, t, instrument) => !song.id.startsWith('native-') && t.channel !== 9 &&
@@ -1997,7 +2055,10 @@ export function mountStudio(host, bridge) {
     if (clipboard.kind === 'bars') return pasteBars()
     if (!track()) return message('붙여 넣을 파트가 없습니다. 파트를 먼저 추가하세요.')
     const { start, ticks } = beatAt(timing, tick)
-    if (putPhrase(clipboard.phrase, entry?.tick ?? (tick - start < ticks / 2 ? start : start + ticks))) lesson.did('paste')
+    if (putPhrase(clipboard.phrase, entry?.tick ?? (tick - start < ticks / 2 ? start : start + ticks))) {
+      places.remember(copyPlace())
+      lesson.did('paste')
+    }
   }
   function repeatNotes() {
     const notes = pickedNotes()
@@ -2160,13 +2221,16 @@ export function mountStudio(host, bridge) {
       if (propertiesScrolled) ui.properties.scrollLeft = 0
     } else if (!showDetails && ui.noteName.parentNode === details) details.before(ui.noteName)
     updateControl(details, { hidden: !showDetails, disabled: busy })
+    const canJump = whole && places.next(selectedTrack, range, picked)
+    const ask = arrangements?.question && bridge.keeperAccess?.list && range?.endTick <= songEnd ? ' · K 질문' : ''
     writeLabel(ui.entryHint, view !== 'score' || n || !writable() ? ''
       : ui.profile.value === 'numbered' ? '1~7로 음을 고르고 Enter나 화살표로 넣으세요.'
         : !frets ? '넣을 자리를 누르고 Enter를 누르세요.'
           : entry && !entry.bar ? '프렛 번호 → · Shift+←→ 음 선택 · M 마디 선택'
-            : takes ? 'A·B·C 바꿔 듣기 · K 질문 · ←→ 마디 이동'
-              : range && range.endTick <= songEnd ? '←→ 마디 이동 · Shift+←→ 선택 · B 사본 만들기'
-                : '숫자로 프렛 입력 · ←→ 마디 이동 · Shift+←→ 마디 선택')
+            : takes ? barsOf(takes.range) + '마디 ' + takes.active() + '안 · A/B/C 전환' + ask + (canJump ? ' · J 오가기' : '')
+              : canJump ? 'J 복사한 곳과 오가기 · ←→ 마디 이동' + ask
+                : range && range.endTick <= songEnd ? '←→ 마디 이동 · Shift+←→ 선택 · B 사본 만들기'
+                  : '숫자로 프렛 입력 · ←→ 마디 이동 · Shift+←→ 마디 선택')
   }
   function drawScore(updateCursor = true) {
     if (inspecting || view !== 'source' || !score || !song) return
@@ -2538,6 +2602,7 @@ export function mountStudio(host, bridge) {
     sourceViewport.clear()
     takes = switched = null
     if (s.kind === 'audio') {
+      places.clear()
       waveEditor.open(s.audio)
       return
     }
@@ -3600,6 +3665,12 @@ export function mountStudio(host, bridge) {
     if (editor && alone && keyName(e) === 'i') {
       e.preventDefault()
       if (free) inspectNote()
+      return
+    }
+    if (song.kind !== 'audio' && alone && keyName(e) === 'j' && view !== 'source' &&
+        (editor || lane) && places.next(selectedTrack, range, picked)) {
+      e.preventDefault()
+      if (free) editFromRoll(jumpCopy)
       return
     }
     if (song.kind !== 'audio' && alone && keyName(e) === 'k' && arrangements?.question && bridge.keeperAccess?.list &&

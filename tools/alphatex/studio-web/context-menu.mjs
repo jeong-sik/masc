@@ -22,6 +22,7 @@ const clipboard = [
   entry('복사', '[data-el=copyNotes]', command + 'C'),
   entry('잘라내기', '[data-el=cutNotes]', command + 'X'),
   entry('붙여넣기', '[data-el=pasteNotes]', command + 'V'),
+  entry('복사한 곳과 오가기', '[data-edit=jumpCopy]', 'J'),
 ]
 const notes = [
   clipboard,

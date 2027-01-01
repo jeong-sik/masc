@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest'
 import { HeldKeys, type KeyMove } from './machine-held-keys'
 
-type Edge = readonly [at: number, edge: 'down' | 'up', key: string]
+// The keys of an [in turn] are spelled with a space between them.
+type Edge = readonly [at: number, edge: 'down' | 'up' | 'in turn', key: string]
 
 // The keys the game finds down in each frame it runs.
 function framesOf(move: KeyMove): string[] {
@@ -24,7 +25,8 @@ function play(edges: readonly Edge[], answerMs: number) {
   for (let at = 0; at <= end || !keys.idle; at += 1) {
     for (const [, edge, key] of left.filter(one => one[0] === at)) {
       if (edge === 'down') keys.down('keyboard', key, key, at)
-      else keys.up('keyboard', key, at)
+      else if (edge === 'up') keys.up('keyboard', key, at)
+      else keys.inTurn(key.split(' '), at)
     }
     left = left.filter(one => one[0] > at)
     if (at === end) lastUp = frames.length
@@ -203,6 +205,20 @@ it.each([10, 80, 300])('keys that go down and up in one moment are one press, an
   // Turning a stick lets one direction go in the moment it takes the other.
   const turn: Edge[] = [[0, 'down', 'left'], [300, 'up', 'left'], [300, 'down', 'right'], [600, 'up', 'right']]
   expect(runs(play(turn, answerMs).frames).map(([keys]) => keys).filter(keys => keys !== '')).toEqual(['left', 'right'])
+})
+
+it.each([10, 80, 300])('keys in turn are a press each, and what is held stays down, answers after %i ms', (answerMs) => {
+  const keysOf = (edges: readonly Edge[]) => {
+    const seen = runs(play(edges, answerMs).frames)
+    for (const [, frames] of seen) expect(frames).toBeGreaterThanOrEqual(5)
+    return seen.map(([keys]) => keys)
+  }
+  expect(keysOf([[0, 'in turn', '0 return']])).toEqual(['0', '', 'return', ''])
+  expect(keysOf([[0, 'in turn', 'down down']])).toEqual(['down', '', 'down', ''])
+  expect(keysOf([[0, 'down', 'right'], [500, 'in turn', 'a a'], [1000, 'up', 'right']]))
+    .toEqual(['right', 'right+a', 'right', 'right+a', 'right', ''])
+  // The held key goes up in the same moment.
+  expect(keysOf([[0, 'down', 'right'], [500, 'in turn', 'a'], [500, 'up', 'right']])).toEqual(['right', 'right+a', ''])
 })
 
 it('lets go of the keys of one hand only', () => {

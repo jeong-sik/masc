@@ -13,8 +13,14 @@ const padButtons = [
 
 export type PadButton = typeof padButtons[number]
 
-/** The keys each button stands for. A button that is not here does nothing. */
-export type PadLayout = Readonly<Partial<Record<PadButton, readonly string[]>>>
+/** What a button does: [hold] keeps its keys down together for as long as it
+    is down, [type] presses them one after another when it goes down. */
+export type PadPress = { readonly kind: 'hold' | 'type'; readonly keys: readonly string[] }
+
+export const hold = (...keys: string[]): PadPress => ({ kind: 'hold', keys })
+
+/** What each button does. A button that is not here does nothing. */
+export type PadLayout = Readonly<Partial<Record<PadButton, PadPress>>>
 
 // W3C Gamepad, "Remapping": where the standard mapping has each button.
 const standardMapping: ReadonlyArray<readonly [index: number, button: PadButton]> = [
@@ -48,15 +54,17 @@ export function buttonsDown(pads: ReadonlyArray<Pad | null>): ReadonlySet<PadBut
 const isKeyList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.length > 0 && value.every(key => typeof key === 'string')
 
-/** The layout `GET /api/v1/play/pad` answers; null when it cannot be read. */
+/** The layout `GET /api/v1/play/pad` answers; null when it cannot be read. The
+    keys of one button are pressed in order, as `POST /api/v1/play/pad` does:
+    「0」 and then Enter. */
 export function decodePadLayout(value: unknown): PadLayout | null {
   if (!isRecord(value) || !Array.isArray(value.buttons)) return null
-  const layout: Partial<Record<PadButton, readonly string[]>> = {}
+  const layout: Partial<Record<PadButton, PadPress>> = {}
   for (const entry of value.buttons as unknown[]) {
     if (!isRecord(entry) || !isKeyList(entry.keys)) return null
     const button = padButtons.find(name => name === entry.button)
     if (button === undefined) return null
-    layout[button] = entry.keys
+    layout[button] = entry.keys.length === 1 ? hold(...entry.keys) : { kind: 'type', keys: entry.keys }
   }
   return layout
 }

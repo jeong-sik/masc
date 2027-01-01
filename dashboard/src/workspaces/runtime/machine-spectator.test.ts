@@ -631,16 +631,65 @@ it('plays the machine whose screen has the focus with a gamepad', async () => {
 
 it('plays a DOS program with the gamepad layout it has', async () => {
   const { press } = connectGamepad()
-  const layout = { saves_name: 'game', source: 'workspace', buttons: [{ button: 'BTN_SOUTH', keys: ['space', 'up'], label: '뛰기' }] }
+  const layout = { saves_name: 'game', source: 'workspace', buttons: [
+    { button: 'BTN_SOUTH', keys: ['0', 'return'], label: '끝' }, { button: 'BTN_EAST', keys: ['space'], label: '뛰기' },
+  ] }
   const { canvas, moves, pass, isUp } = await liveHeld(machineStreamSources[0], () => Response.json(layout))
   act(() => { canvas.focus() })
   await pass(50)
-  press(true, 0, 1)
-  await pass(200)
-  press(false, 0, 1)
+  // Two keys on one button are typed once, however long it is down.
+  press(true, 0)
+  await pass(300)
+  press(false, 0)
   await pass(50)
-  expect(new Set(moves.map(move => move.keys.join('+')))).toEqual(new Set(['space+up']))
+  expect(moves).toEqual([expect.objectContaining({ keys: ['0', 'return'], sequence: true })])
+  press(true, 1)
+  await pass(300)
+  press(false, 1)
+  await pass(50)
+  expect(new Set(moves.slice(1).map(move => move.keys.join('+')))).toEqual(new Set(['space']))
+  expect(moves.slice(1).reduce((sum, move) => sum + move.hold_frames, 0)).toBeGreaterThanOrEqual(15)
   expect(isUp()).toBe(true)
+})
+
+it('does not play a machine with a gamepad while another window has the focus', async () => {
+  const { press } = connectGamepad()
+  const { canvas, moves, pass } = await liveMsx()
+  act(() => { canvas.focus() })
+  const away = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+  onTestFinished(() => { away.mockRestore() })
+  press(true, 0)
+  await pass(200)
+  // Coming back with the button still down is not a press either.
+  away.mockReturnValue(true)
+  await pass(200)
+  expect(document.activeElement).toBe(canvas)
+  expect(moves).toEqual([])
+  press(false, 0)
+  await pass(50)
+  press(true, 0)
+  await pass(50)
+  expect(moves[0]?.keys).toEqual(['space', 'trigger_a'])
+})
+
+it('says why a gamepad layout cannot be read, and reads it again', async () => {
+  const { press } = connectGamepad()
+  let layout = () => Response.json({ error: '배치 3번째 줄: 모르는 키' }, { status: 500 })
+  const { view, canvas, moves, pass } = await liveHeld(machineStreamSources[0], () => layout())
+  act(() => { canvas.focus() })
+  await pass(3000)
+  press(true, 0)
+  await pass(50)
+  expect(view.container.textContent).toContain('배치 3번째 줄: 모르는 키')
+  expect(moves).toEqual([])
+  layout = () => Response.json({ buttons: [{ button: 'BTN_SOUTH', keys: ['space'] }] })
+  press(false, 0)
+  act(() => { canvas.blur() })
+  act(() => { canvas.focus() })
+  await pass(50)
+  press(true, 0)
+  await pass(50)
+  expect(moves[0]?.keys).toEqual(['space'])
 })
 
 it('holds a key for a DOS program that watches the keys, and types for one that waits for characters', async () => {

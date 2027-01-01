@@ -6,7 +6,7 @@
 // order. Which of the two is decided here and nowhere else: another machine is
 // another entry in [machines].
 
-import type { PadLayout } from './machine-gamepad'
+import { hold, type PadLayout } from './machine-gamepad'
 import { HeldKeys, type Hand, type KeyMove, type KeyTurn } from './machine-held-keys'
 import { isRecord } from '../../lib/type-guards'
 
@@ -17,6 +17,8 @@ export type TypedMove = { readonly keys: readonly string[] }
 interface Keys {
   /** [id] names the physical key or button, which a later [up] gives again. */
   down(hand: Hand, id: string, key: string, at: number): void
+  /** Each of [keys] down and up again, one after another. */
+  inTurn(keys: readonly string[], at: number): void
   /** Whether the key going up leaves something to send. */
   up(hand: Hand, id: string, at: number): boolean
   /** Every key [hand] holds goes up; without a hand, every key. Answers as [up]. */
@@ -42,6 +44,10 @@ export class TypedKeys implements Keys {
 
   down(_hand: Hand, _id: string, key: string): void {
     this.typed.push(key)
+  }
+
+  inTurn(keys: readonly string[]): void {
+    this.typed.push(...keys)
   }
 
   up(): boolean {
@@ -86,7 +92,7 @@ const shift: Modifier = { name: 'Shift', label: 'Shift', key: 'shift' }
 const ctrl: Modifier = { name: 'Control', label: 'Ctrl', key: 'ctrl' }
 
 const directions = {
-  BTN_DPAD_UP: ['up'], BTN_DPAD_DOWN: ['down'], BTN_DPAD_LEFT: ['left'], BTN_DPAD_RIGHT: ['right'],
+  BTN_DPAD_UP: hold('up'), BTN_DPAD_DOWN: hold('down'), BTN_DPAD_LEFT: hold('left'), BTN_DPAD_RIGHT: hold('right'),
 } satisfies PadLayout
 
 const machines = {
@@ -95,8 +101,8 @@ const machines = {
   dos: {
     watchesKeys: false, modifiers: [shift, ctrl, { name: 'Alt', label: 'Alt', key: 'alt' }],
     pad: {
-      ...directions, BTN_SOUTH: ['space'], BTN_EAST: ['alt'], BTN_WEST: ['ctrl'], BTN_NORTH: ['up'],
-      BTN_TL: ['shift'], BTN_TR: ['shift'], BTN_START: ['return'], BTN_SELECT: ['esc'],
+      ...directions, BTN_SOUTH: hold('space'), BTN_EAST: hold('alt'), BTN_WEST: hold('ctrl'), BTN_NORTH: hold('up'),
+      BTN_TL: hold('shift'), BTN_TR: hold('shift'), BTN_START: hold('return'), BTN_SELECT: hold('esc'),
     },
   },
   // An MSX program reads the key matrix, or the joystick in port 1. The arrows
@@ -104,15 +110,16 @@ const machines = {
   msx: {
     watchesKeys: true, modifiers: [shift, ctrl, { name: 'Alt', label: 'GRAPH', key: 'graph' }],
     pad: {
-      ...directions, BTN_SOUTH: ['space', 'trigger_a'], BTN_EAST: ['trigger_b'], BTN_WEST: ['graph'],
-      BTN_TL: ['shift'], BTN_TR: ['ctrl'], BTN_START: ['return'], BTN_SELECT: ['esc'],
+      ...directions, BTN_SOUTH: hold('space', 'trigger_a'), BTN_EAST: hold('trigger_b'), BTN_WEST: hold('graph'),
+      BTN_TL: hold('shift'), BTN_TR: hold('ctrl'), BTN_START: hold('return'), BTN_SELECT: hold('esc'),
     },
   },
 } satisfies Record<string, Machine>
 
 // A program that waits for characters is a menu to walk or a question to answer.
 const menuPad: PadLayout = {
-  ...directions, BTN_SOUTH: ['return'], BTN_EAST: ['esc'], BTN_NORTH: ['y'], BTN_WEST: ['n'], BTN_START: ['space'],
+  ...directions, BTN_SOUTH: hold('return'), BTN_EAST: hold('esc'), BTN_NORTH: hold('y'), BTN_WEST: hold('n'),
+  BTN_START: hold('space'),
 }
 
 const noModifiers: readonly Modifier[] = []
@@ -147,6 +154,11 @@ export class MachineKeyboard implements Keys {
   down(hand: Hand, id: string, key: string, at: number): void {
     if (this.watches) this.held.down(hand, id, key, at)
     else this.typed.down(hand, id, key)
+  }
+
+  inTurn(keys: readonly string[], at: number): void {
+    if (this.watches) this.held.inTurn(keys, at)
+    else this.typed.inTurn(keys)
   }
 
   up(hand: Hand, id: string, at: number): boolean {

@@ -85,6 +85,24 @@ export class HeldKeys {
     this.change(at)
   }
 
+  /** Each of [keys] down and up again, one after another. What is held stays
+      down through them, and alone between them, so the same key twice is two
+      presses. */
+  inTurn(keys: readonly string[], at: number): void {
+    const still = [...new Set([...this.held.values()].map(one => one.key))]
+    const last = this.stretches.at(-1)
+    if (last !== undefined && last.to === null) last.to = at
+    const step = (down: readonly string[]): Stretch => ({
+      keys: down, typing: false, after: still, from: at, to: at, released: still.length === 0, sent: false, paid: at,
+    })
+    for (const key of keys) {
+      this.stretches.push(step([...new Set([...still, key])]))
+      if (still.length > 0) this.stretches.push(step(still))
+    }
+    const held = this.stretches.at(-1)
+    if (still.length > 0 && held !== undefined) held.to = null
+  }
+
   /** Whether the key was down. */
   up(hand: Hand, id: string, at: number): boolean {
     const wasDown = this.held.delete(hand + ' ' + id)

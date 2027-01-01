@@ -23,7 +23,7 @@ it('reads the layout of a program, and none from an answer that is not one', () 
   const answer = (buttons: unknown) => ({ saves_name: 'samguk3', source: 'builtin', buttons })
   expect(decodePadLayout(answer([
     { button: 'BTN_SOUTH', keys: ['return'], label: '결정' }, { button: 'BTN_TL', keys: ['1', 'return'], label: '1' },
-  ]))).toEqual({ BTN_SOUTH: ['return'], BTN_TL: ['1', 'return'] })
+  ]))).toEqual({ BTN_SOUTH: { kind: 'hold', keys: ['return'] }, BTN_TL: { kind: 'type', keys: ['1', 'return'] } })
   for (const buttons of [undefined, [{ button: 'BTN_THUMB', keys: ['a'] }], [{ button: 'BTN_TL', keys: [] }], ['BTN_TL']]) {
     expect(decodePadLayout(answer(buttons))).toBeNull()
   }

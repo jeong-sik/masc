@@ -15,7 +15,7 @@ import {
   decodeActionFeed, decodeMachineSound, decodeSeat, isSeatChange, readWav, screenFit, seatLine, SHOWN_ACTIONS,
   wavChannel, type ActionFeed, type MachineSound, type Seat, type WavClip,
 } from './machine-spectator-facts'
-import { buttonsDown, decodePadLayout, type PadButton, type PadLayout } from './machine-gamepad'
+import { buttonsDown, decodePadLayout, type PadButton, type PadLayout, type PadPress } from './machine-gamepad'
 import type { Hand, KeyMove } from './machine-held-keys'
 import { controllerReleased, holdReleaseResult, pressResult, newKeyboard, type Modifier, type TypedMove } from './machine-keyboard'
 import { isRecord } from '../../lib/type-guards'
@@ -104,13 +104,16 @@ async function readClip(source: MachineStreamSource, mark: Mark, signal: AbortSi
 // workspace. Most have none.
 type ProgramPad =
   | { readonly kind: 'layout'; readonly layout: PadLayout }
-  | { readonly kind: 'none' | 'unreadable' }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unreadable'; readonly why: string }
 
 async function readProgramPad(): Promise<ProgramPad> {
   const result = await apiGet<unknown>('/api/v1/play/pad')
-  if (!result.ok) return { kind: result.error.kind === 'not_found' ? 'none' : 'unreadable' }
+  if (!result.ok) {
+    return result.error.kind === 'not_found' ? { kind: 'none' } : { kind: 'unreadable', why: result.error.message }
+  }
   const layout = decodePadLayout(result.value)
-  return layout === null ? { kind: 'unreadable' } : { kind: 'layout', layout }
+  return layout === null ? { kind: 'unreadable', why: '모르는 모양의 응답' } : { kind: 'layout', layout }
 }
 
 type SoundSwitch = 'off' | 'on' | 'stalled'
@@ -517,22 +520,22 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       if (programPad.current?.program === asked) programPad.current = { program: asked, pad }
     })
   }
-  const keysOfButton = (button: PadButton): readonly string[] => {
-    if (source.id !== 'dos') return keyboard.pad[button] ?? []
+  const pressOfButton = (button: PadButton): PadPress | undefined => {
+    if (source.id !== 'dos') return keyboard.pad[button]
     const pad = programPad.current?.pad ?? null
     switch (pad?.kind) {
       case 'layout':
-        return pad.layout[button] ?? []
+        return pad.layout[button]
       case 'none':
-        return keyboard.pad[button] ?? []
+        return keyboard.pad[button]
       case 'unreadable':
         // Asked for again before the next press.
         programPad.current = null
-        reportInput('게임패드 배치를 읽지 못해 보내지 않았습니다. 다시 눌러 보세요.')
-        return []
+        reportInput('게임패드 배치를 읽지 못해 보내지 않았습니다: ' + pad.why)
+        return undefined
       case undefined:
         reportInput('게임패드 배치를 읽는 중이라 보내지 않았습니다.')
-        return []
+        return undefined
     }
   }
   const keyButton = (label: string, key: string) => html`
@@ -693,13 +696,15 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
 
   // A gamepad is read, not heard: its buttons are looked at once a drawn
   // frame while one is connected. Like the keyboard it plays the screen that
-  // has the focus, so two machines side by side do not both take it.
+  // has the focus, so two machines side by side do not both take it. A window
+  // somebody has left keeps its focused element, and a browser may still read
+  // the gamepad for it, so the window is asked for as well.
   useEffect(() => {
     const view = canvas.current?.ownerDocument.defaultView
     if (!view || typeof navigator.getGamepads !== 'function') return
     let look: number | null = null
     let down: ReadonlySet<PadButton> = new Set()
-    // The keys each button put down, which its layout may not name any more
+    // The keys each button holds down, which its layout may not name any more
     // when it goes up.
     const pressed = new Map<PadButton, readonly string[]>()
     const read = () => {
@@ -713,15 +718,20 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
         pressed.delete(button)
         for (const key of keys) changed = keyboard.up('gamepad', button + ' ' + key, at) || changed
       }
-      if (canvas.current !== null && canvas.current.ownerDocument.activeElement === canvas.current) {
+      const page = canvas.current?.ownerDocument
+      if (page?.hasFocus() && page.activeElement === canvas.current) {
         followProgramPad()
         for (const button of now) {
           if (down.has(button)) continue
-          const keys = keysOfButton(button)
-          if (keys.length === 0 || !takes(keys.join(' '))) continue
-          pressed.set(button, keys)
-          for (const key of keys) keyboard.down('gamepad', button + ' ' + key, key, at)
+          const press = pressOfButton(button)
+          if (press === undefined || !takes(press.keys.join(' '))) continue
           changed = true
+          if (press.kind === 'type') {
+            keyboard.inTurn(press.keys, at)
+            continue
+          }
+          pressed.set(button, press.keys)
+          for (const key of press.keys) keyboard.down('gamepad', button + ' ' + key, key, at)
         }
       }
       down = now
@@ -958,6 +968,10 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
             if (!event.repeat) keyDown('keyboard', event.code || event.key, key)
           }}
           onKeyUp=${(event: ReactKeyboardEvent) => keyUp('keyboard', event.code || event.key)}
+          onFocus=${() => {
+            // Somebody may have changed the layout since the screen was last clicked.
+            programPad.current = null
+          }}
           onBlur=${() => {
             letGo('keyboard')
             letGo('gamepad')

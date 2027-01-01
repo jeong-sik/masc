@@ -52,6 +52,11 @@ val request_payload : request_artifact -> string
 (** [Yojson.Safe.to_string] of {!request_json}, encoded on every call. *)
 val request_output_token_receipt : request_artifact -> Types.output_token_receipt
 
+val request_message_rows : request_artifact -> Request_wire_observer.chat_rows option
+(** Positions from the same pass that wrote the message rows. A history
+    with consolidated controls or image follow-ups has no simple mapping. *)
+
+
 (** Classify a documented Glm error code into a semantic class.
     Returns [None] for undocumented codes so callers can preserve the HTTP
     status or surface a provider-reported error instead of inventing

@@ -6,9 +6,15 @@
 
 open Types
 
-type request_artifact = Yojson.Safe.t Request_artifact_internal.t
+type payload =
+  { json : Yojson.Safe.t
+  ; rows : Request_wire_observer.chat_rows option
+  }
 
-let request_json = Request_artifact_internal.payload
+type request_artifact = payload Request_artifact_internal.t
+
+let request_json artifact = (Request_artifact_internal.payload artifact).json
+let request_message_rows artifact = (Request_artifact_internal.payload artifact).rows
 let request_payload artifact = Yojson.Safe.to_string (request_json artifact)
 let request_output_token_receipt = Request_artifact_internal.output_token_receipt
 
@@ -314,13 +320,21 @@ let history_of_messages ~stream ~tools_present config (caps : Capabilities.capab
   with
   | Error error -> refuse (Reasoning_history_projection.error_to_string error)
   | Ok (history : Backend_openai_serialize.history) ->
-    { history with
-      standing =
-        Chat_message.with_system_prompt
-          control_lowering
-          (system_prompt config caps)
-          history.standing
-    }
+    let standing, placement =
+      Chat_message.place_system_prompt control_lowering (system_prompt config caps)
+        history.standing
+    in
+    let rows =
+      match history.sources, placement with
+      | None, _ | Some _, Chat_message.Combined -> None
+      | Some source_by_row, (Chat_message.Separate | No_prompt) ->
+        Some
+          { Request_wire_observer.history_length = List.length messages
+          ; system_prefix = (placement = Chat_message.Separate)
+          ; source_by_row
+          }
+    in
+    { history with standing }, rows
 ;;
 
 (* ── Prompt cache ──────────────────────────────────────── *)
@@ -577,15 +591,15 @@ let build_request_artifact
       ~envelope:(Provider_http_codec.output_token_envelope Provider_http_codec.openai_chat)
       config
   in
-  let messages, cache_fields =
+  let history, rows =
     history_of_messages
       ~stream
       ~tools_present:(not (List.is_empty tools))
       config
       caps
       messages
-    |> cached_messages config caps
   in
+  let messages, cache_fields = cached_messages config caps history in
   (* Each step below may refuse the request, so they run in this order rather
      than inside the list. *)
   let sampling = sampling_fields dialect config caps in
@@ -610,7 +624,7 @@ let build_request_artifact
       ; output_budget_fields caps output_token_receipt
       ]
   in
-  Request_artifact_internal.create ~payload:(`Assoc body) ~output_token_receipt
+  Request_artifact_internal.create ~payload:{ json = `Assoc body; rows } ~output_token_receipt
 ;;
 
 let build_request_assoc ?stream ~config ~messages ?tools () =

@@ -335,7 +335,7 @@ describe('the debug companion', () => {
           wire: {
             phase: 'Pre_dispatch_serialization', capture_id: 'capture', provider: exactManifest ? 'anthropic' : 'ollama',
             model: exactManifest ? 'claude-fixture' : 'unbound-old-model',
-            http_codec: 'chat', stream: false, body_bytes: requestBodyBytes, body_sha256: requestBodySha256,
+            http_codec: 'anthropic-messages', stream: false, body_bytes: requestBodyBytes, body_sha256: requestBodySha256,
           },
           parts: [part, automaticContextPart, otherUserPart],
           ...(replyEvidence && turnRef === 'trace#0'

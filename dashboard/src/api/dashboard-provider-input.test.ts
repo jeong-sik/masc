@@ -94,7 +94,8 @@ describe('keeper provider input', () => {
   it('accepts serialized row evidence only from an exact captured reply', () => {
     const [system, message, tool] = payload().parts
     const parts = [system, message, { ...message, index: 2, role: 'tool' }, { ...tool, index: 3 }]
-    const manifest = payload({ parts, reply_request: { node_id: 'request-3' } })
+    const manifest = payload({ parts, wire: { ...payload().wire, http_codec: 'anthropic-messages' },
+      reply_request: { node_id: 'request-3' } })
     const exact = (input: ReturnType<typeof payload>) => decodeKeeperReplyEvidence({
       schema: 'masc.keeper-reply-evidence.v1',
       keeper: manifest.keeper,
@@ -109,7 +110,25 @@ describe('keeper provider input', () => {
     expect(exact(withRows([[0], [1]]))).toMatchObject({ snapshot: { wireMessageRows: [[0], [1]] } })
     expect(exact(withRows([]))).toMatchObject({ snapshot: { wireMessageRows: [] } })
     expect(decodeProviderInputSnapshot(withRows([[0, 1]]))).toBeNull()
-    const malformed = [null, {}, [0], [[]], [[0, 0]], [[0], [0]], [[1], [0]], [[-1]], [[1.5]], [[2]]]
+    const layout = { history_length: 2, system_prefix: true, source_by_row: [0, 1, 1] }
+    for (const http_codec of ['openai-chat', 'glm-chat']) {
+      const chat = (data: unknown) => exact({
+        ...withRows(data), wire: { ...manifest.wire, http_codec },
+      })
+      expect(chat({ chat: layout })).toMatchObject({ snapshot: { wireMessageRows: [[], [0], [1], [1]] } })
+      expect(chat({ chat: { ...layout, system_prefix: false, source_by_row: [1, 1] } }))
+        .toMatchObject({ snapshot: { wireMessageRows: [[1], [1]] } })
+      for (const invalid of [
+        [[0], [1]], { chat: { ...layout, history_length: 3 } }, { other: layout }, { chat: layout, extra: true },
+        { chat: { ...layout, extra: true } }, { chat: { ...layout, system_prefix: 1 } },
+        ...[[0, 0], [1, 0], [2], [-1], [0.5], ['1']].map(source_by_row => ({ chat: { ...layout, source_by_row } })),
+      ]) {
+        const decoded = chat(invalid)
+        expect(decoded?.status).toBe('captured')
+        expect(decoded?.status === 'captured' && decoded.snapshot).not.toHaveProperty('wireMessageRows')
+      }
+    }
+    const malformed = [{ chat: layout }, null, {}, [0], [[]], [[0, 0]], [[0], [0]], [[1], [0]], [[-1]], [[1.5]], [[2]]]
     for (const input of [manifest, ...malformed.map(withRows)]) {
       const decoded = exact(input)
       expect(decoded?.status).toBe('captured')

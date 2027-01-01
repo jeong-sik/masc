@@ -244,6 +244,28 @@ attribution. Merged rows can carry multiple occurrences. Where ancestry
 is unavailable the evidence describes the captured request only. A Fleet
 stamp on a verified Outside context preserves its ordinary digest.
 
+On the exact private reply endpoint the optional Accept type
+`application/vnd.masc.reply-wire-message-rows+json` selects
+`wire_message_rows`. The server checks the reply capture, serialized body
+digest, codec and history. Indices start at zero in the input message list.
+The archive also numbers prompt and schema parts, so a part number need not
+equal a message number.
+
+- Anthropic Messages keeps its array of source groups. Several sources
+  can form one serialized message.
+- OpenAI Chat Completions and GLM Chat report a `chat` object. Its
+  `history_length` counts the original input messages. A true
+  `system_prefix` adds a separate System message before `source_by_row`.
+  Each entry in that list names the source of the next serialized row.
+  Only a Tool occurrence may repeat, for consecutive results. The serializer
+  records the indices in its rendering pass, including gaps after omissions.
+- The reader leaves positions unknown for unsupported codecs, synthesized
+  image follow-ups, consolidated control policies and missing or invalid
+  records. It never infers them by matching text. Only a valid map can
+  establish that a message was omitted. A position proves ancestry before
+  dispatch. It cannot prove that every block survived, the provider received
+  the request or the model followed the evidence.
+
 For ordinary formation the reader uses the live search argument decoder.
 The returned scope, normalized query, page and count must agree with that
 call. Only `current` or `all` can return an ordinary current claim. Its

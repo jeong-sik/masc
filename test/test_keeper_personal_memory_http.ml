@@ -1647,7 +1647,8 @@ let test_reply_memory_formation () =
   let duplicate_payload = `Assoc (("query", `String "a second query") :: Yojson.Safe.Util.to_assoc payload) in
   let duplicate_message = plain duplicate_payload in
   let wire_with rows =
-    { wire with message_rows = Some { input_message_count = 2; source_indices_by_wire_row = rows } }
+    { wire with http_codec = "anthropic-messages"; message_rows = Some (Llm_provider.Request_wire_observer.Grouped
+        { input_message_count = 2; source_indices_by_wire_row = rows }) }
   in
   let capture ?input ?wire turn result =
     ignore (store_capture ?input ?wire turn ~result ~name:memory_tool_name ~reply_request_node_id:exact_reply)
@@ -2099,8 +2100,9 @@ let test_world_fact_reply_evidence () =
   let failed = Message.Tool_failed { failure_kind = Message.Reported_tool_error; error_class = None } in
   store 10 calls (make_result ~outcome:failed ~json:payload execution.raw_output);
   store 11 calls (make_result ~result_id:"another-tool-call" ~json:payload execution.raw_output);
-  store 12 ~wire:{wire with message_rows = Some
-      {input_message_count = 2; source_indices_by_wire_row = [[0]]}} calls result;
+  store 12 ~wire:{wire with http_codec = "anthropic-messages"; message_rows = Some
+      (Llm_provider.Request_wire_observer.Grouped
+        {input_message_count = 2; source_indices_by_wire_row = [[0]]})} calls result;
   (* A real mixed page, including a resource and a fact. The revision
      changes after this request. Its historical evidence must stay put. *)
   let entry : World_memory_index.input =
@@ -2585,20 +2587,24 @@ let test_exact_reply_request_evidence () =
   let config = Workspace.default_config base_path in
   let trace_id = "exact-chat-reply" in
   let turn = Ids.Turn_ref.make ~trace_id ~absolute_turn:7 in
-  let capture ?wire_rows ~absolute_turn node =
+  let module Wire = Llm_provider.Request_wire_observer in
+  let grouped source_indices_by_wire_row =
+    Wire.Grouped { input_message_count = 2; source_indices_by_wire_row }
+  in
+  let capture ?message_rows ~absolute_turn node =
     let messages =
       [ Agent_core.Types.text_message User "Repeated original prompt"
       ; Agent_core.Types.text_message User "Repeated original prompt" ]
     in
-    let wire : Llm_provider.Request_wire_observer.observation =
+    let http_codec =
+      match message_rows with
+      | Some (Wire.Chat _) -> "glm-chat"
+      | Some (Wire.Grouped _) | None -> "anthropic-messages"
+    in
+    let wire : Wire.observation =
       { phase = Pre_dispatch_serialization; capture_id = None
-      ; provider = "fixture-provider"; model = "fixture-model"; http_codec = "anthropic"
-      ; stream = false; body_bytes = 100; body_sha256 = String.make 64 'a'
-      ; message_rows = Option.map
-          (fun source_indices_by_wire_row ->
-             { Llm_provider.Request_wire_observer.input_message_count = List.length messages
-             ; source_indices_by_wire_row })
-          wire_rows } in
+      ; provider = "fixture-provider"; model = "fixture-model"; http_codec
+      ; stream = false; body_bytes = 100; body_sha256 = String.make 64 'a'; message_rows } in
     match Keeper_provider_input_snapshot.write_best_effort ~config ~keeper:keeper_name
             ~trace_id ~absolute_turn ~runtime_profile:"local" ~wire
             ~reply_request_node_id:(Some node) ~automatic_memory_digest:None
@@ -2606,8 +2612,12 @@ let test_exact_reply_request_evidence () =
     | Some id -> id
     | None -> fail "bound capture fixture was not saved"
   in
-  let older = capture ~wire_rows:[ [ 1 ] ] ~absolute_turn:7 "older-request" in
-  let latest = capture ~wire_rows:[ [ 0; 1 ] ] ~absolute_turn:7 "later-request" in
+  let older = capture ~message_rows:(grouped [[1]]) ~absolute_turn:7 "older-request" in
+  let latest = capture ~message_rows:(grouped [[0;1]]) ~absolute_turn:7 "later-request" in
+  let chat =
+    capture ~message_rows:(Wire.Chat { history_length = 2; system_prefix = true; source_by_row = [0;1] })
+      ~absolute_turn:7 "chat-request"
+  in
   let another_turn = capture ~absolute_turn:8 "different-turn-request" in
   let delivery_key name =
     Keeper_chat_delivery_identity.Operation
@@ -2623,6 +2633,7 @@ let test_exact_reply_request_evidence () =
   in
   let first = append ~reply_capture:(Keeper_reply_capture.Captured older) "first-answer" in
   let second = append ~reply_capture:(Keeper_reply_capture.Captured latest) "second-answer" in
+  let third = append ~reply_capture:(Keeper_reply_capture.Captured chat) "chat-answer" in
   let unobserved = append ~reply_capture:Keeper_reply_capture.Unobserved "unobserved-answer" in
   let failed = append ~reply_capture:Keeper_reply_capture.Storage_failed "failed-capture" in
   let wrong_turn = append ~reply_capture:(Keeper_reply_capture.Captured another_turn) "wrong-turn" in
@@ -2680,7 +2691,8 @@ let test_exact_reply_request_evidence () =
   let row_headers = accept "application/vnd.masc.reply-wire-message-rows+json, application/json" in
   check bool "default and previous opt-in keep their existing shape" true
     (List.for_all (fun headers ->
-       member "wire_message_rows" (read ~headers first "captured") = `Null)
+       member "wire_message_rows" (read ~headers first "captured") = `Null
+       && member "wire_message_rows" (read ~headers third "captured") = `Null)
        [ admin; origin_only ]);
   List.iter (fun (id, rows) ->
     let manifest = read ~headers:row_headers id "captured" in
@@ -2689,7 +2701,9 @@ let test_exact_reply_request_evidence () =
     check string "new opt-in includes message origins" "conversation"
       (manifest |> member "parts" |> index 1 |> member "origin" |> to_string))
     [ first, `List [ `List [ `Int 1 ] ]
-    ; second, `List [ `List [ `Int 0; `Int 1 ] ] ];
+    ; second, `List [ `List [ `Int 0; `Int 1 ] ]
+    ; third, `Assoc [ "chat", `Assoc
+        [ "history_length", `Int 2; "system_prefix", `Bool true; "source_by_row", `List [ `Int 0; `Int 1 ] ] ] ];
   List.iter (fun (id, status) ->
     check bool "no unrelated manifest is substituted" true (Yojson.Safe.equal (read id status) `Null))
     [ unobserved, "unobserved"; failed, "storage_failed"; legacy, "legacy"

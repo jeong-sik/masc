@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
-import type { WireMessageRow } from './keeper-provider-input-parts'
+import { recordedWireMessages, type WireMessageRow } from './keeper-provider-input-parts'
 import { KeeperReplyWireOrder } from './keeper-reply-wire-order'
 
 afterEach(cleanup)
@@ -58,6 +58,36 @@ function expandDetails(container: HTMLElement) {
   details.open = true
   fireEvent(details, new Event('toggle'))
 }
+
+it('links both Chat results to the same tool input and preserves the following memory position', async () => {
+  const parts: ProviderInputPart[] = [
+    { kind: 'system_prompt', index: 0, bytes: 64, sha256: 'e'.repeat(64) },
+    makeMessagePart(1),
+    { ...makeMessagePart(2), role: 'tool' },
+    { ...makeMessagePart(3), role: 'user', origin: 'outside_context' },
+  ]
+  const snapshot = {
+    ...makeSnapshot(parts),
+    wireMessageRows: [[], [1], [1], [2]],
+    automaticMemoryDigest: { partIndex: 3, facts: [{ memoryId: 'one', factVersion: 'version' }], snapshotRevision: 2 },
+  }
+  const mapping = recordedWireMessages(snapshot)!
+  expect(mapping.omitted).toBe(1)
+  expect(mapping.byPart.has(1)).toBe(false)
+  expect(mapping.byPart.get(2)).toMatchObject({ number: 2, split: [3] })
+  expect(mapping.byPart.get(3)?.number).toBe(4)
+  const visit = vi.fn()
+  const view = render(html`<${KeeperReplyWireOrder} rows=${mapping.rows} snapshot=${snapshot}
+    omitted=${mapping.omitted} onOpenInput=${visit} onOpenRow=${vi.fn()} />`)
+  expandDetails(view.container)
+  const prefix = await view.findByRole('listitem', { name: '요청 메시지 01' })
+  expect(within(prefix).queryByRole('button')).toBeNull()
+  for (const row of ['02', '03', '04']) {
+    const scope = view.getByRole('listitem', { name: '요청 메시지 ' + row })
+    fireEvent.click(within(scope).getByRole('button'))
+  }
+  expect(visit.mock.calls).toEqual([[2], [2], [3]])
+})
 
 describe('KeeperReplyWireOrder pagination clamping', () => {
   it('clamps activePage when rows shrink while viewing a later page', () => {

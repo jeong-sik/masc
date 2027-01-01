@@ -211,9 +211,10 @@ val read_reply_manifest :
 val read_reply_message_rows :
   config:Workspace.config ->
   manifest ->
-  Llm_provider.Request_wire_observer.message_rows option
-(** The serialized positions for a bound reply's exact archive. Missing or
-    invalid supplemental evidence leaves the archive itself readable. *)
+  Llm_provider.Request_wire_observer.message_layout option
+(** The serialized positions for a bound reply's exact archive. One
+    message may have contributed to several Chat tool rows or joined a
+    grouped row. Absent or invalid evidence leaves the archive readable. *)
 
 val message_part_index : manifest -> int -> int
 (** Map a zero-based message ordinal to its part, accounting for the optional
@@ -253,7 +254,7 @@ val part_schema : string
 val manifest_to_json
   :  ?include_reply_evidence:bool
   -> ?include_message_origin:bool
-  -> ?wire_message_rows:Llm_provider.Request_wire_observer.message_rows
+  -> ?wire_message_rows:Llm_provider.Request_wire_observer.message_layout
   -> manifest
   -> Yojson.Safe.t
 (** The existing manifest shape is the default. The opt-in wire rows are

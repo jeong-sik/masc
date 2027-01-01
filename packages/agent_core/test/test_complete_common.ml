@@ -40,14 +40,21 @@ let rules =
              && Agent_core_sha256.equal
                   serialized.body_sha256
                   (Agent_core_sha256.digest_string serialized.body)
-             && (serialization_observation ~capture_id:None ~config ~stream serialized)
-                = Request_wire_observer.observation
-                    ~capture_id:None
-                    ~provider:(Provider_config.string_of_provider_kind config.kind)
-                    ~model:config.model_id
-                    ~http_codec:(Provider_http_codec.fingerprint_tag serialized.http_codec)
-                    ~stream
-                    ~body:serialized.body)
+             && (let expected =
+                   Request_wire_observer.observation
+                     ~capture_id:None
+                     ~provider:(Provider_config.string_of_provider_kind config.kind)
+                     ~model:config.model_id
+                     ~http_codec:(Provider_http_codec.fingerprint_tag serialized.http_codec)
+                     ~stream
+                     ~body:serialized.body
+                 in
+                 let layout =
+                   Request_wire_observer.Chat
+                     { history_length = 1; system_prefix = false; source_by_row = [ 0 ] }
+                 in
+                 serialization_observation ~capture_id:None ~config ~stream serialized
+                 = { expected with message_rows = Some layout }))
         [ false; true ])
   ; (* [==] holds for the digest that the request carries. It does not hold for an
        equal one, taken by hashing the body again (#51560). *)

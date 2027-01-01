@@ -31,6 +31,32 @@ type message_rows =
   }
 [@@deriving yojson, show]
 
+(** Chat Completions and GLM send a separate leading System row when
+    [system_prefix] holds. Each subsequent row has one source occurrence
+    in the input history of [history_length] messages. A Tool occurrence
+    can contribute consecutive rows. An absent index has no row.
+    These coordinates do not assert equality of individual blocks. *)
+type chat_rows =
+  { history_length : int
+  ; system_prefix : bool
+  ; source_by_row : int list
+  }
+[@@deriving yojson, show]
+
+(** Grouped positions retain the original Messages JSON record. Chat
+    positions use an object with a single [chat] field holding [chat_rows]. *)
+type message_layout =
+  | Grouped of message_rows
+  | Chat of chat_rows
+[@@deriving yojson, show]
+
+(** Check the layout against the exact input roles. Repeated occurrences
+    are valid only for a split Tool message in a Chat request. *)
+val matches_history : message_layout -> http_codec:string -> roles:Types.role list -> bool
+
+val references : message_layout -> int -> bool
+(** Whether the given zero-based input message contributed to any row. *)
+
 type observation =
   { phase : phase
   ; capture_id : string option
@@ -40,7 +66,7 @@ type observation =
   ; stream : bool
   ; body_bytes : int
   ; body_sha256 : string
-  ; message_rows : message_rows option [@default None] [@opaque]
+  ; message_rows : message_layout option [@default None] [@opaque]
   }
 [@@deriving yojson, show]
 

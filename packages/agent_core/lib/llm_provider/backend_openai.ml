@@ -31,6 +31,10 @@ let request_json (Openai_request_artifact artifact) =
   Backend_openai_request.request_json artifact
 ;;
 
+let request_message_rows (Openai_request_artifact artifact) =
+  Backend_openai_request.request_message_rows artifact
+;;
+
 let request_payload (Openai_request_artifact artifact) =
   Backend_openai_request.request_payload artifact
 ;;

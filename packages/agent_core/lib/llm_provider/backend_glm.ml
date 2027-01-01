@@ -13,9 +13,15 @@
 
 open Types
 
-type request_artifact = Yojson.Safe.t Request_artifact_internal.t
+type payload =
+  { json : Yojson.Safe.t
+  ; rows : Request_wire_observer.chat_rows option
+  }
 
-let request_json = Request_artifact_internal.payload
+type request_artifact = payload Request_artifact_internal.t
+
+let request_json artifact = (Request_artifact_internal.payload artifact).json
+let request_message_rows artifact = (Request_artifact_internal.payload artifact).rows
 let request_payload artifact = Yojson.Safe.to_string (request_json artifact)
 let request_output_token_receipt = Request_artifact_internal.output_token_receipt
 
@@ -117,8 +123,9 @@ let build_request_artifact
     | (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) as other ->
       other
   in
+  (* Only top-level options changed. Both codecs share the same message rows. *)
   Request_artifact_internal.create
-    ~payload
+    ~payload:{ json = payload; rows = Backend_openai_request.request_message_rows base_artifact }
     ~output_token_receipt:
       (Backend_openai_request.request_output_token_receipt base_artifact)
 ;;

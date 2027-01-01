@@ -120,8 +120,10 @@ export function KeeperReplyWireOrder({ rows, snapshot, omitted, target, selected
                   <span className="kp-wire-ordinal tnum" aria-hidden="true">${String(row.number).padStart(2, '0')}</span>
                   <div className="kp-wire-order-source">
                     ${row.parts.length > 1 && html`<p>보관 입력 ${row.parts.length.toLocaleString('ko-KR')}개가 합쳐짐</p>`}
-                    <${WireArchiveInputs} row=${row} snapshot=${snapshot} target=${target?.rowNumber === row.number ? target : undefined}
-                      selectedIndex=${selectedIndex} onOpenInput=${onOpenInput} />
+                    ${row.parts.length === 0 ? html`<p>대화 앞에 따로 넣은 시스템 메시지</p>` : html`
+                      <${WireArchiveInputs} row=${row} snapshot=${snapshot} target=${target?.rowNumber === row.number ? target : undefined}
+                        selectedIndex=${selectedIndex} onOpenInput=${onOpenInput} />
+                    `}
                   </div>
                 </li>
               `)}

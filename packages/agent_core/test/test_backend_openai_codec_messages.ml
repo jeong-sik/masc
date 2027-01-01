@@ -968,11 +968,12 @@ let test_tool_image_degrades_without_declared_capability () =
       ~model_capabilities_override:image_caps
       ()
   in
-  let image_body =
-    Backend_openai_request.build_request ~config:openai_image_config
-      ~messages ()
-    |> Yojson.Safe.from_string
+  let image_request =
+    Backend_openai_request.build_request_artifact ~config:openai_image_config ~messages ()
   in
+  let image_body = Backend_openai_request.request_json image_request in
+  check_bool "a generated media followup has no single-source row proof" true
+    (Option.is_none (Backend_openai_request.request_message_rows image_request));
   check_bool "capable wire still carries image_url" true
     (List.exists has_image_part
        (image_body |> member "messages" |> to_list));

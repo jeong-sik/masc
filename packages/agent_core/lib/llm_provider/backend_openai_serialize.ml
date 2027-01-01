@@ -641,6 +641,7 @@ let project_history ?(tools_present = false) config messages =
 type history =
   { standing : Chat_message.t list
   ; turn_local : Chat_message.t list
+  ; sources : int list option
   }
 
 let dialect_messages_of_history
@@ -653,25 +654,51 @@ let dialect_messages_of_history
       messages
   =
   let render messages =
-    Tool_result_projection.with_image_followups messages
-    |> List.concat_map
-         (chat_messages_of_message
+    let messages, expansion = Tool_result_projection.project_image_followups messages in
+    let rows =
+      List.map
+        (chat_messages_of_message
             ~control_lowering
             ~assistant:
               (dialect_assistant_message
                  ~content_inline_reasoning
                  ~assistant_tool_content_format
                  dialect))
+        messages
+    in
+    rows, expansion
   in
   typed_history_projection ~control_lowering ~replay_capability dialect messages
   |> Result.map (fun (projection : Reasoning_history_projection.t) ->
     Reasoning_history_projection.observe ~component:"backend_openai" ~stream projection;
-    match
-      Prompt_cache_boundary.split ~prior_outside:Allow_history projection.messages
-    with
-    | None -> { standing = render projection.messages; turn_local = [] }
-    | Some (standing, turn_local) ->
-      { standing = render standing; turn_local = render turn_local })
+    let (standing, head), (turn_local, tail) =
+      match Prompt_cache_boundary.split ~prior_outside:Allow_history projection.messages with
+      | None -> render projection.messages, ([], Tool_result_projection.Original_slots)
+      | Some (standing, turn_local) -> render standing, render turn_local
+    in
+    (* The cache split keeps the projected order. Keep one group per input
+       to the row renderer, including empty groups and split Tool results.
+       Image follow-ups only insert groups. A synthesized initial System
+       projection instead names only the first of its contributing sources.
+       Neither transformation has single-source coordinates. *)
+    let sources =
+      match control_lowering, head, tail with
+      | (Initial_system_native_tools | Initial_system_tool_response_media), _, _
+      | _, Added_media, _ | _, _, Added_media -> None
+      | (Preserve_positions | Omit_historical_system_context | Turn_scoped_system_context),
+        Original_slots, Original_slots ->
+        let groups = standing @ turn_local in
+        let rec collect acc origins rendered =
+          match origins, rendered with
+          | [], [] -> Some (List.rev acc)
+          | index :: rest, rows :: more ->
+            let acc = List.fold_left (fun acc _ -> index :: acc) acc rows in
+            collect acc rest more
+          | [], _ :: _ | _ :: _, [] -> None
+        in
+        collect [] projection.source_indices groups
+    in
+    { standing = List.concat standing; turn_local = List.concat turn_local; sources })
 ;;
 
 let ollama_unsupported_media_error ~block source =

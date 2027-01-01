@@ -16,6 +16,11 @@ val request_json : request_artifact -> Yojson.Safe.t
 val request_payload : request_artifact -> string
 (** [Yojson.Safe.to_string] of {!request_json}, encoded on every call. *)
 val request_output_token_receipt : request_artifact -> Types.output_token_receipt
+
+val request_message_rows : request_artifact -> Request_wire_observer.chat_rows option
+(** Positions from the same pass that wrote the message rows. A history
+    with consolidated controls or image follow-ups has no simple mapping. *)
+
 val warn_capability_drop : model_id:string -> field:string -> unit
 val effective_tool_choice : Provider_config.t -> Yojson.Safe.t option
 val effective_tools : Provider_config.t -> Yojson.Safe.t list -> Yojson.Safe.t list

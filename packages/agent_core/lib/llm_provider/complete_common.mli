@@ -150,7 +150,7 @@ type serialized_http_request = private
   ; body_sha256 : Agent_core_sha256.t
     (** SHA-256 of [body], taken once when the record is built. *)
   ; output_token_receipt : Types.output_token_receipt
-  ; message_rows : Request_wire_observer.message_rows option
+  ; message_rows : Request_wire_observer.message_layout option
   }
 
 (** The body of a request that does not stream, with no digest and no artifact:
@@ -192,8 +192,9 @@ val serialize_http_request
   -> (serialized_http_request, Http_error.http_error) result
 
 (** The pre-dispatch observation of [serialized]: its byte count and the
-    digest the record already carries. Equal to
-    {!Request_wire_observer.observation} over the same body. *)
+    digest the record already carries, plus optional message positions.
+    A body-only {!Request_wire_observer.observation} has the same
+    identity but cannot recover the input occurrences. *)
 val serialization_observation
   :  capture_id:string option
   -> config:Provider_config.t

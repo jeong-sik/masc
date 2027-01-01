@@ -275,11 +275,19 @@ export interface EndedCredentials {
 
 export function endMemberCredentials(userId: string): Promise<Result<EndedCredentials, ApiError>> {
   return apiMutate<EndedCredentials>('POST', `/api/v1/auth/members/${encodeURIComponent(userId)}/end-credentials`, undefined, {
-    decode: (raw) => ({ sessions: decodeCount(raw, 'ended_sessions'), pats: decodeCount(raw, 'ended_pats') }),
+    decode(raw, status) {
+      if (status !== 200 || !isRecord(raw) || raw.user_id !== userId || Object.keys(raw).length !== 3) {
+        throw new Error('이 구성원의 로그인과 토큰 종료 결과를 확인할 수 없습니다.')
+      }
+      return { sessions: decodeCount(raw, 'ended_sessions'), pats: decodeCount(raw, 'ended_pats') }
+    },
   })
 }
 
 /** What {@link endMemberCredentials} had ended when it failed. */
-export function credentialsEndedBefore(error: ApiError): EndedCredentials {
-  return { sessions: countBesideError(error, 'ended_sessions'), pats: countBesideError(error, 'ended_pats') }
+export function credentialsEndedBefore(error: ApiError): EndedCredentials | null {
+  if (!isRecord(error.body)) return null
+  const sessions = asCount(error.body.ended_sessions)
+  const pats = asCount(error.body.ended_pats)
+  return sessions === null || pats === null ? null : { sessions, pats }
 }

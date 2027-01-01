@@ -425,18 +425,38 @@ export function listMembers(fetchImpl?: typeof fetch, signal?: AbortSignal): Pro
   return apiGet<MembersList>('/api/v1/auth/members', { fetchImpl, signal, decode: decodeMembersList })
 }
 
+// These routes return only the affected user and the committed change.
+function memberReceipt<const T extends Readonly<Record<string, string>>>(expected: T) {
+  const fields = Object.entries(expected)
+  const matches = (raw: unknown): raw is T => isRecord(raw)
+    && Object.keys(raw).length === fields.length && fields.every(([name, value]) => raw[name] === value)
+  return (raw: unknown, status: number): T => {
+    if (status !== 200 || !matches(raw)) throw new Error('구성원 변경 결과를 확인할 수 없습니다.')
+    return raw
+  }
+}
+
+function memberNoContent(raw: unknown, status: number): null {
+  if (status !== 204 || raw !== null) throw new Error('구성원 변경 결과를 확인할 수 없습니다.')
+  return null
+}
+
 export function disableMember(
   userId: string,
   fetchImpl?: typeof fetch,
 ): Promise<Result<{ readonly user_id: string; readonly status: string }, ApiError>> {
-  return apiMutate('POST', `/api/v1/auth/members/${encodeURIComponent(userId)}/disable`, undefined, { fetchImpl })
+  return apiMutate('POST', `/api/v1/auth/members/${encodeURIComponent(userId)}/disable`, undefined, {
+    fetchImpl, decode: memberReceipt({ user_id: userId, status: 'disabled' }),
+  })
 }
 
 export function enableMember(
   userId: string,
   fetchImpl?: typeof fetch,
 ): Promise<Result<{ readonly user_id: string; readonly status: string }, ApiError>> {
-  return apiMutate('POST', `/api/v1/auth/members/${encodeURIComponent(userId)}/enable`, undefined, { fetchImpl })
+  return apiMutate('POST', `/api/v1/auth/members/${encodeURIComponent(userId)}/enable`, undefined, {
+    fetchImpl, decode: memberReceipt({ user_id: userId, status: 'active' }),
+  })
 }
 
 /** `POST /api/v1/auth/members/:id/grant-admin`: an Admin gives a Member the
@@ -445,7 +465,9 @@ export function grantAdminMember(
   userId: string,
   fetchImpl?: typeof fetch,
 ): Promise<Result<{ readonly user_id: string; readonly role: string }, ApiError>> {
-  return apiMutate('POST', `/api/v1/auth/members/${encodeURIComponent(userId)}/grant-admin`, undefined, { fetchImpl })
+  return apiMutate('POST', `/api/v1/auth/members/${encodeURIComponent(userId)}/grant-admin`, undefined, {
+    fetchImpl, decode: memberReceipt({ user_id: userId, role: 'admin' }),
+  })
 }
 
 export function revokeAdminMember(
@@ -460,12 +482,14 @@ export function revokeAdminMember(
     'POST',
     `/api/v1/auth/members/${encodeURIComponent(userId)}/revoke-admin`,
     { cause },
-    { fetchImpl },
+    { fetchImpl, decode: memberReceipt({ user_id: userId, role: 'member', cause }) },
   )
 }
 
 export function deleteMember(userId: string, fetchImpl?: typeof fetch): Promise<Result<null, ApiError>> {
-  return apiMutate<null>('DELETE', `/api/v1/auth/members/${encodeURIComponent(userId)}`, undefined, { fetchImpl })
+  return apiMutate<null>('DELETE', `/api/v1/auth/members/${encodeURIComponent(userId)}`, undefined, {
+    fetchImpl, decode: memberNoContent,
+  })
 }
 
 // ── The set somebody comes in with (Invites & Allowlist) ────────────────
@@ -952,7 +976,7 @@ export async function attachMemberPermissionSet(
     'POST',
     `/api/v1/auth/members/${encodeURIComponent(userId)}/permission-set`,
     { permission_set_id: permissionSetId },
-    { fetchImpl },
+    { fetchImpl, decode: memberNoContent },
   )
   if (res.ok) bumpPermissionRevision()
   return res
@@ -966,7 +990,7 @@ export async function detachMemberPermissionSet(
     'DELETE',
     `/api/v1/auth/members/${encodeURIComponent(userId)}/permission-set`,
     undefined,
-    { fetchImpl },
+    { fetchImpl, decode: memberNoContent },
   )
   if (res.ok) bumpPermissionRevision()
   return res

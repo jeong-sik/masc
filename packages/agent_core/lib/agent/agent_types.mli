@@ -200,6 +200,11 @@ type options =
         @since 0.231.15 *)
   ; count_dispatch : Llm_provider.Count_tokens_sync.dispatch option
     (** Tracks native input measurement calls independently of generation. *)
+  ; refusal_if_busy : unit -> Error.t option
+    (** Asked immediately before taking the permit for a generation. [None]
+        keeps the normal queue. [Some error] requests an immediate seat and
+        returns [error] locally if the endpoint or account has none free.
+        Counting tokens is a separate request. *)
   ; permit_wait : Llm_provider.Provider_admission.permit_wait Atomic.t option
     (** The caller's cell a bounded wait for a provider admission permit
         writes as it begins and ends, on every route ({!Pipeline.stage_route}

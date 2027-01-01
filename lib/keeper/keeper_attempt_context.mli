@@ -161,6 +161,9 @@ type try_provider_ctx =
   ; continues : Keeper_turn_log_store.continuation
         (** {!Keeper_turn_reads.continues}. *)
   ; agent_core_checkpoint : Agent_core.Checkpoint.t option
+  ; refusal_if_busy : unit -> Agent_core.Error.t option
+    (** The first generation may pass a full provider to another untried
+        candidate. Shared across retries of this candidate. *)
   ; native_dispatch : Keeper_attempt_dispatch.Native.t
   ; provider_returned_at : float option ref
         (** Only the winning attempt or watchdog supplies the observation time. *)

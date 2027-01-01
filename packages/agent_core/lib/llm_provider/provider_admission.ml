@@ -299,66 +299,6 @@ let run_with_pool pool ~acquire ~on_granted f =
        acquire endpoint (fun () -> acquire pool.primary run))
 ;;
 
-let with_admission ~(config : Provider_config.t) f =
-  match config.max_concurrent_requests with
-  | None -> f ()
-  | Some max ->
-    let on_queue, finish_granted, _finish_expired = make_wait_tracker config in
-    let acquire scheduler work =
-      Slot_scheduler.with_permit ?on_queue ~admission_class:config.admission_class scheduler work
-    in
-    run_with_pool (pool_for config ~max) ~acquire ~on_granted:finish_granted f
-;;
-
-type permit_wait = Slot_scheduler.permit_wait =
-  | Before_any_wait
-  | Waiting_for_permit
-  | Wait_settled_at of float
-
-let with_admission_until ?wait ~clock ~deadline_at ~(config : Provider_config.t) f =
-  match config.max_concurrent_requests with
-  | None -> Ok (f ())
-  | Some max ->
-    let on_queue, finish_granted, finish_expired = make_wait_tracker ~clock config in
-    let acquire scheduler work =
-      match
-        Slot_scheduler.with_permit_until ?wait ?on_queue ~clock ~deadline_at
-          ~admission_class:config.admission_class scheduler work
-      with
-      | Ok result -> result
-      | Error `Permit_wait_expired -> Error `Permit_wait_expired
-    in
-    let result =
-      run_with_pool (pool_for config ~max) ~acquire ~on_granted:finish_granted (fun () ->
-        Ok (f ()))
-    in
-    (match result with
-     | Ok value -> Ok value
-     | Error `Permit_wait_expired ->
-       finish_expired ();
-       Error `Permit_wait_expired)
-;;
-
-type deadline_expiry =
-  | Permit_wait_expired
-  | Permit_granted_as_deadline_passed
-  | Work_expired
-
-let with_admission_and_work_until ?wait ~clock ~deadline_at ~config f =
-  match
-    with_admission_until ?wait ~clock ~deadline_at ~config (fun () ->
-      let remaining = deadline_at -. Eio.Time.now clock in
-      if Float.compare remaining 0.0 <= 0
-      then Error Permit_granted_as_deadline_passed
-      else (
-        match Under_deadline.run clock remaining f with
-        | Ok value -> Ok value
-        | Error `Timeout -> Error Work_expired))
-  with
-  | Ok result -> result
-  | Error `Permit_wait_expired -> Error Permit_wait_expired
-;;
-
 type seat =
   | Unadmitted
   | Held of { pool : pool; returned : bool Atomic.t }
@@ -378,6 +318,92 @@ let release_seat = function
 
 let pool_of (config : Provider_config.t) =
   Option.map (fun max -> pool_for config ~max) config.max_concurrent_requests
+;;
+
+let seat_is_of_endpoint seat (config : Provider_config.t) =
+  match seat, pool_of config with
+  | Unadmitted, None -> true
+  | Held { pool; _ }, Some target ->
+    pool.primary == target.primary && Option.equal ( == ) pool.endpoint target.endpoint
+  | Unadmitted, Some _ | Held _, None -> false
+;;
+
+type offer = seat option Atomic.t
+
+let claim offer ~config f =
+  match Atomic.exchange offer None with
+  | None -> invalid_arg "Provider_admission: this permit was already returned or claimed"
+  | Some seat ->
+    Fun.protect ~finally:(fun () -> release_seat seat) (fun () ->
+      if not (seat_is_of_endpoint seat config)
+      then invalid_arg "Provider_admission: the permit belongs to another endpoint or account";
+      f ())
+;;
+
+let with_admission ?offer ~(config : Provider_config.t) f =
+  match offer with
+  | Some permit -> claim permit ~config f
+  | None ->
+    match config.max_concurrent_requests with
+    | None -> f ()
+    | Some max ->
+      let on_queue, finish_granted, _finish_expired = make_wait_tracker config in
+      let acquire scheduler work =
+        Slot_scheduler.with_permit ?on_queue ~admission_class:config.admission_class scheduler work
+      in
+      run_with_pool (pool_for config ~max) ~acquire ~on_granted:finish_granted f
+;;
+
+type permit_wait = Slot_scheduler.permit_wait =
+  | Before_any_wait
+  | Waiting_for_permit
+  | Wait_settled_at of float
+
+let with_admission_until ?offer ?wait ~clock ~deadline_at ~(config : Provider_config.t) f =
+  match offer with
+  | Some permit -> Ok (claim permit ~config f)
+  | None ->
+    match config.max_concurrent_requests with
+    | None -> Ok (f ())
+    | Some max ->
+      let on_queue, finish_granted, finish_expired = make_wait_tracker ~clock config in
+      let acquire scheduler work =
+        match
+          Slot_scheduler.with_permit_until ?wait ?on_queue ~clock ~deadline_at
+            ~admission_class:config.admission_class scheduler work
+        with
+        | Ok result -> result
+        | Error `Permit_wait_expired -> Error `Permit_wait_expired
+      in
+      let result =
+        run_with_pool (pool_for config ~max) ~acquire ~on_granted:finish_granted (fun () ->
+          Ok (f ()))
+      in
+      (match result with
+       | Ok value -> Ok value
+       | Error `Permit_wait_expired ->
+         finish_expired ();
+         Error `Permit_wait_expired)
+;;
+
+type deadline_expiry =
+  | Permit_wait_expired
+  | Permit_granted_as_deadline_passed
+  | Work_expired
+
+let with_admission_and_work_until ?offer ?wait ~clock ~deadline_at ~config f =
+  match
+    with_admission_until ?offer ?wait ~clock ~deadline_at ~config (fun () ->
+      let remaining = deadline_at -. Eio.Time.now clock in
+      if Float.compare remaining 0.0 <= 0
+      then Error Permit_granted_as_deadline_passed
+      else (
+        match Under_deadline.run clock remaining f with
+        | Ok value -> Ok value
+        | Error `Timeout -> Error Work_expired))
+  with
+  | Ok result -> result
+  | Error `Permit_wait_expired -> Error Permit_wait_expired
 ;;
 
 type seat_source =
@@ -667,6 +693,16 @@ let ask_now (owner, source) =
     ask { primary = scheduler; endpoint = None } admission_class None
 ;;
 
+let if_available ~config f =
+  match ask_now ((), Endpoint_seats config) with
+  | Error _ -> Error `Busy
+  | Ok ((), seat) ->
+    let offer = Atomic.make (Some seat) in
+    Fun.protect
+      ~finally:(fun () -> Option.iter release_seat (Atomic.exchange offer None))
+      (fun () -> Ok (f offer))
+;;
+
 (* Resolve and try one endpoint at a time. Only the all-full case needs
    a wait set. A refusal is an explicit stopping point, distinct from the
    end of the sources. No resolver runs while a seat is held. *)
@@ -692,14 +728,6 @@ let take_first_seat first rest =
   match take_first_seat_until first (Seq.map Result.ok rest) with
   | Ok taken -> taken
   | Error (_ : no_refusal) -> .
-;;
-
-let seat_is_of_endpoint seat (config : Provider_config.t) =
-  match seat, pool_of config with
-  | Unadmitted, None -> true
-  | Held { pool; _ }, Some target ->
-    pool.primary == target.primary && Option.equal ( == ) pool.endpoint target.endpoint
-  | Unadmitted, Some _ | Held _, None -> false
 ;;
 
 let snapshot_for ~(config : Provider_config.t) =

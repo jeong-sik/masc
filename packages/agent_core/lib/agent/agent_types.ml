@@ -70,6 +70,7 @@ type options =
   ; call_timeout_s : float option
   ; admission_timeout_s : float option
   ; count_dispatch : Llm_provider.Count_tokens_sync.dispatch option
+  ; refusal_if_busy : unit -> Error.t option
   ; permit_wait : Llm_provider.Provider_admission.permit_wait Atomic.t option
   ; hooks : Hooks.hooks
   ; tracer : Tracing.t
@@ -135,6 +136,7 @@ let default_options =
   ; call_timeout_s = None
   ; admission_timeout_s = None
   ; count_dispatch = None
+  ; refusal_if_busy = Fun.const None
   ; permit_wait = None
   ; hooks = Hooks.empty
   ; tracer = Tracing.null

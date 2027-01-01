@@ -1440,6 +1440,77 @@ let queued config =
   | None -> 0
 ;;
 
+let test_offer_holds_both_limits_and_is_returned_on_every_exit () =
+  Eio_main.run @@ fun _ ->
+  let module A = Provider_admission in
+  let physical = seat_config "http://first-offer.test:1" in
+  let config = { physical with admission_account = Some (account "first-offer") } in
+  let sibling = { config with api_key = Secret.of_string "other" } in
+  let granted f =
+    match A.if_available ~config f with
+    | Ok value -> value
+    | Error `Busy -> fail "the previous permit was not returned"
+  in
+  let blocked target =
+    match A.if_available ~config:target (fun _ -> fail "a full permit was given twice") with
+    | Ok () -> fail "the account was full"
+    | Error `Busy -> check int "nothing enqueued" 0 (queued target)
+  in
+  A.with_admission ~config:physical (fun () ->
+    blocked config;
+    check int "the unavailable endpoint gave back the account" 0 (active config));
+  let invalid f =
+    match f () with
+    | () -> fail "an invalid permit was accepted"
+    | exception Invalid_argument _ -> ()
+  in
+  let unused = granted Fun.id in
+  invalid (fun () -> A.with_admission ~config ~offer:unused (fun () -> ()));
+  granted (fun offer ->
+    invalid (fun () -> A.with_admission ~config:sibling ~offer (fun () -> ())));
+  let exception Interrupted in
+  (match granted (fun offer -> A.with_admission ~config ~offer (fun () ->
+           blocked physical;
+           blocked sibling;
+           raise Interrupted)) with
+   | () -> fail "the failure disappeared"
+   | exception Interrupted -> ());
+  granted (fun offer ->
+    A.with_admission ~config ~offer (fun () -> blocked config);
+    check (pair int int) "released before the offer scope ends" (0, 0) (active physical, active config);
+    invalid (fun () -> A.with_admission ~config ~offer (fun () -> ())))
+;;
+
+let test_a_stream_uses_the_offered_permit_until_transport_returns () =
+  Eio_main.run @@ fun env ->
+  let config = seat_config "http://offer-stream.test:1" in
+  let prepared = Complete.prepare_request ~config ~messages:[ Types.user_msg "answer" ] () in
+  let serialized =
+    match Complete.admit_request_body ~stream:true prepared with
+    | Ok request -> request
+    | Error _ -> fail "the sample stream request failed validation"
+  in
+  let started = ref false in
+  let transport = Llm_transport.custom
+      { complete_sync = (fun _ -> fail "a stream was sent as an ordinary request")
+      ; complete_stream = (fun ?on_telemetry:_ ~on_event:_ _ ->
+          started := true;
+          check (pair int int) "one permit for the stream" (1, 0) (active config, queued config);
+          Error (Http_error.NetworkError { message = "declined"; kind = Http_error.Unknown }))
+      }
+  in
+  match Provider_admission.if_available ~config (fun offer ->
+          Complete.complete_stream_serialized ~net:env#net ~clock:env#clock
+            ~admission_timeout_s:call_deadline_s ~transport ~offer serialized ~on_event:ignore ()) with
+  | Error `Busy -> fail "an empty endpoint was busy"
+  | Ok outcome ->
+    check bool "dispatched without queueing for the permit again" true !started;
+    (match outcome.result with
+     | Error (Http_error.NetworkError _) -> ()
+     | _ -> fail "the transport result was replaced");
+    check (pair int int) "nothing held after the transport error" (0, 0) (active config, queued config)
+;;
+
 let test_a_seat_is_taken_at_the_first_endpoint_free_now () =
   Eio_main.run
   @@ fun _env ->
@@ -1695,6 +1766,10 @@ let () =
             `Quick
             test_no_declaration_runs_directly
         ; test_case "bounded concurrency" `Quick test_bounded_concurrency
+        ; test_case "a one-use offer holds the account and endpoint until return" `Quick
+            test_offer_holds_both_limits_and_is_returned_on_every_exit
+        ; test_case "a stream uses its offer once, including on transport failure" `Quick
+            test_a_stream_uses_the_offered_permit_until_transport_returns
         ; test_case "one account shares the same permit across endpoint and key rotation" `Quick
             test_account_shares_ordinary_and_exact_capacity
         ; test_case "an older physical holder does not reserve the shared account" `Quick

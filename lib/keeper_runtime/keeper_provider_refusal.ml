@@ -21,7 +21,7 @@ let to_string = function
     Printf.sprintf "Client '%s' could not start before sending the turn." provider
   | Account_busy { provider; account_id } ->
     Printf.sprintf
-      "Account '%s' on provider '%s' is currently busy with another keeper call."
+      "Account '%s' on provider '%s' has no free request slot."
       account_id
       provider
 ;;

@@ -180,6 +180,10 @@ let context turn (candidate : candidate) progress ~provider_config ~retry (input
   let runtime = candidate.runtime in
   let surface = candidate.surface in
   let thinking = Runtime_thinking_seed.of_model runtime.model in
+  (* Only the opening request can move on without waiting. Once it has
+     started, a tool result, a narrower request or an in-run retry belongs
+     to this attempt. The last callable candidate keeps its queue place. *)
+  let first = Atomic.make candidate.has_remaining_candidates in
   { turn = turn.request
   ; runtime
   ; request_runtime_id = candidate.request_runtime_id
@@ -229,6 +233,10 @@ let context turn (candidate : candidate) progress ~provider_config ~retry (input
   ; model_retry_failover = model_retry_failover turn retry
   ; on_model_retry_attempt = (fun () -> Keeper_model_retry.started retry)
   ; native_retired_history_cut = None
+  ; refusal_if_busy =
+      (fun () ->
+         if Atomic.exchange first false then Some (Keeper_turn_account.busy_account runtime)
+         else None)
   ; native_dispatch = progress.native_dispatch
   ; provider_returned_at = progress.returned_at
   ; on_request_evidence = candidate.on_request_evidence

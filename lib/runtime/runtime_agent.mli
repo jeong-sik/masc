@@ -104,6 +104,7 @@ type config = Runtime_agent_context.config = {
   call_timeout_s : float option;
   admission_timeout_s : float option;
   count_dispatch : Llm_provider.Count_tokens_sync.dispatch option;
+  refusal_if_busy : unit -> Agent_core.Error.t option;
   permit_wait : Llm_provider.Provider_admission.permit_wait Atomic.t option;
   max_tokens : int option;
   temperature : float option;

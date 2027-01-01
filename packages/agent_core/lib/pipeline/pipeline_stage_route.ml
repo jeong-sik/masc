@@ -591,7 +591,7 @@ type 'clock payload =
   | Serialized of Complete.serialized_request
   | Admitted of Complete.admitted_request * 'clock spent
 
-let complete ~clock agent (strategy : Pipeline_common.api_strategy) payload =
+let complete ?offer ~clock agent (strategy : Pipeline_common.api_strategy) payload =
   let net = agent.net in
   let { transport; body_timeout_s; permit_wait; _ } = agent.options in
   let request_wire_observer = agent.pre_dispatch_serialization_observer in
@@ -599,17 +599,17 @@ let complete ~clock agent (strategy : Pipeline_common.api_strategy) payload =
   | Sync, Serialized serialized ->
     Complete.complete_serialized ~net ?clock ?transport serialized
       ?body_timeout_s ?call_timeout_s:agent.options.call_timeout_s
-      ?permit_wait ?request_wire_observer ()
+      ?offer ?permit_wait ?request_wire_observer ()
   | Sync, Admitted (admitted, spent) ->
     Complete.complete_admitted ~net ?clock ?transport admitted
-      ?body_timeout_s ~call_window:spent.window ?permit_wait ?request_wire_observer ()
+      ?body_timeout_s ~call_window:spent.window ?offer ?permit_wait ?request_wire_observer ()
   | Stream { on_event; on_telemetry }, Serialized serialized ->
     Complete.complete_stream_serialized ~net ?clock
-      ?admission_timeout_s:agent.options.admission_timeout_s ?permit_wait
+      ?admission_timeout_s:agent.options.admission_timeout_s ?offer ?permit_wait
       ?transport serialized ~on_event ?on_telemetry ?request_wire_observer ()
   | Stream { on_event; on_telemetry }, Admitted (admitted, spent) ->
     Complete.complete_stream_admitted ~net ?clock ~admission_window:spent.window
-      ?permit_wait ?transport admitted ~on_event ?on_telemetry ?request_wire_observer ()
+      ?offer ?permit_wait ?transport admitted ~on_event ?on_telemetry ?request_wire_observer ()
 ;;
 
 let dispatch
@@ -706,9 +706,18 @@ let dispatch
           in
           let sent payload =
             let strategy, generating, flush = observe_stream strategy in
-            let mapped =
-              complete ~clock agent strategy payload
+            let run ?offer () =
+              complete ?offer ~clock agent strategy payload
               |> Outcome.map_result (Result.map_error (Failure.of_http_error ~binding ~provider))
+            in
+            let mapped =
+              match agent.options.refusal_if_busy () with
+              | None -> run ()
+              | Some refusal ->
+                (match Llm_provider.Provider_admission.if_available ~config:provider_config
+                         (fun offer -> run ~offer ()) with
+                 | Ok response -> response
+                 | Error `Busy -> before_completion agent serialized (Error (Failure.of_core_error refusal)))
             in
             match mapped.result with
             | Error refusal

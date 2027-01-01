@@ -87,6 +87,7 @@ type config = {
           request's and the stream's. The keeper passes its no-progress
           threshold. *)
   count_dispatch : Llm_provider.Count_tokens_sync.dispatch option;
+  refusal_if_busy : unit -> Agent_core.Error.t option;
   permit_wait : Llm_provider.Provider_admission.permit_wait Atomic.t option;
       (** The cell a bounded wait for the provider's admission permit writes
           as it begins and ends, handed to AGENT_CORE

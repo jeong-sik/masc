@@ -83,6 +83,7 @@ let with_stdio prepared ~on_dispatch ~on_receipt ~on_stderr_chunk
                  argv (fun ~input ~output ->
                    Option.iter (fun within_sec ->
                      await_ready clock ~within_sec input;
+                     launch.admit_ready ();
                      Eio.Promise.resolve resolve_ready ()) ready_within_sec;
                    on_request_write ();
                    Eio.Flow.copy_string launch.frame output;

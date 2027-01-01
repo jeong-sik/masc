@@ -63,6 +63,13 @@ class Caller(Cancellation):
             raise Cancelled()
 
 
+@dataclass
+class Pending:
+    profile: str
+    callers: set[Caller] = field(default_factory=set)
+    since: float = field(default_factory=time.monotonic)
+
+
 class SchedulerChanges(Condition):
     """One wakeup for job threads and clients waiting on a socket hangup."""
 
@@ -224,7 +231,7 @@ class Workspaces:
         self.changed = changed
         self.history = history
         self.allocations: dict[str, Allocation] = {}
-        self.waiting: dict[Caller, tuple[str, str]] = {}
+        self.waiting: dict[str, Pending] = {}
         self.stopping = False
         self.recoveries: set[Thread] = set()
 
@@ -369,26 +376,29 @@ class Workspaces:
 
     def pending_profiles(self, before: str | None) -> Iterator[str]:
         """In arrival order, one cold start per owner, up to the caller's turn."""
-        seen = set()
-        for owner, profile in self.waiting.values():
+        for owner, pending in self.waiting.items():
             if owner == before:
                 break
-            if owner not in seen and owner not in self.allocations:
-                seen.add(owner)
-                yield profile
+            yield pending.profile
 
     @contextmanager
-    def _admission(self, caller: Caller):
+    def _admission(self, owner: str, caller: Caller):
         with self.changed:
             try:
                 yield
             finally:
-                if self.waiting.pop(caller, None) is not None:
-                    self.changed.notify_all()
+                pending = self.waiting.get(owner)
+                if pending is not None and caller in pending.callers:
+                    pending.callers.remove(caller)
+                    if not pending.callers:
+                        del self.waiting[owner]
+                        logging.info("Workspace %s left the capacity queue after %.3fs without starting",
+                                     owner, time.monotonic() - pending.since)
+                        self.changed.notify_all()
 
     def _take(self, owner: str, spec: Workspace, budget: Budget, caller: Caller,
               terminal_generation: str | None) -> tuple[Allocation, Profile | None]:
-        with self._admission(caller):
+        with self._admission(owner, caller):
             while not self.stopping:
                 # Its client can leave while it waits. Do not boot for nobody.
                 caller.check()
@@ -412,29 +422,33 @@ class Workspaces:
                         entry.idle = None
                         self.changed.notify_all()
                         return entry, None
-                    if entry.phase == Phase.STARTING:
-                        self.waiting.pop(caller, None)
-                        with entry.awaited_by(caller):
-                            self.changed.wait_connected(caller)
-                        continue
-                need = None
-                if entry is None:
-                    profile = replace(budget.profiles[spec.profile], work_size=spec.work_size)
-                    cpus, memory = budget.workspace_headroom(before=owner)
-                    if profile.cpus <= cpus and profile.memory_mib <= memory:
-                        entry = Allocation(profile.cpus, profile.memory_mib)
-                        self.allocations[owner] = entry
-                        self.changed.notify_all()
-                        return entry, profile
-                    need = profile.cpus - cpus, profile.memory_mib - memory
-                # Wait for capacity or for the previous generation of this
-                # disk to finish releasing. No input or durable job is stored.
-                if caller not in self.waiting:
+                    # Waiting for our own boot or disk to settle does not
+                    # compete with owners that need another VM.
+                    with entry.awaited_by(caller):
+                        self.changed.wait_connected(caller)
+                    continue
+                profile = replace(budget.profiles[spec.profile], work_size=spec.work_size)
+                cpus, memory = budget.workspace_headroom(before=owner)
+                if profile.cpus <= cpus and profile.memory_mib <= memory:
+                    pending = self.waiting.pop(owner, None)
+                    if pending is not None:
+                        logging.info("Workspace %s got capacity after %.3fs in queue",
+                                     owner, time.monotonic() - pending.since)
+                    entry = Allocation(profile.cpus, profile.memory_mib)
+                    self.allocations[owner] = entry
+                    self.changed.notify_all()
+                    return entry, profile
+                # One place per Keeper until the last client leaves or
+                # someone starts the shared VM. No command input is stored.
+                pending = self.waiting.get(owner)
+                if pending is None:
                     if len(self.waiting) >= budget.max_queued:
                         raise Refusal("workspace request queue is full")
-                    self.waiting[caller] = owner, spec.profile
-                if need is not None:
-                    self.make_room(*need)
+                    pending = self.waiting[owner] = Pending(spec.profile)
+                    logging.info("Workspace %s waiting for capacity (%d Keepers queued, limit %d)",
+                                 owner, len(self.waiting), budget.max_queued)
+                pending.callers.add(caller)
+                self.make_room(profile.cpus - cpus, profile.memory_mib - memory)
                 self.changed.wait_connected(caller)
             raise Refusal("workspace service is stopping")
 

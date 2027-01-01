@@ -179,6 +179,7 @@ type probe_completion =
 
 type shared_state =
   { semaphore : Eio.Semaphore.t
+  ; workspace_channels : Eio.Semaphore.t option
   ; workspace_trace : Keeper_workspace_trace.t
   ; probe_lock : Cross_context_mutex.t
     (* A probe must finish before the next probe for this endpoint begins.
@@ -256,18 +257,19 @@ let shared_state identity =
     match Hashtbl.find_opt shared_states identity with
     | Some state -> state
     | None ->
-      let semaphore =
+      let semaphore, workspace_channels =
         match transport with
         | Openssh ({ workspace_keeper = Some _; _ } as o) ->
-          (* The VM and the SSH master belong to one Keeper. The configured
-             concurrent request limit still belongs to the whole endpoint. *)
+          (* Bound channels on this Keeper's own master, including channels
+             waiting for a VM. Commands also share the endpoint limit. *)
           let pool = openssh_identity ~base_path { o with workspace_keeper = None } in
-          (find_or_create pool).semaphore
+          (find_or_create pool).semaphore, Some (Eio.Semaphore.make max_concurrent_sessions)
         | Openssh { workspace_keeper = None; _ } | Microvm _ | Docker_exec _ ->
-          Eio.Semaphore.make max_concurrent_sessions
+          Eio.Semaphore.make max_concurrent_sessions, None
       in
       let state =
         { semaphore
+        ; workspace_channels
         ; workspace_trace = Keeper_workspace_trace.create ()
         ; probe_lock = Cross_context_mutex.create ()
         ; probe_completion = Atomic.make None
@@ -873,6 +875,21 @@ let connection_ended ended =
   "the connection ended: " ^ Keeper_ssh_connection.ended_to_string ended
 ;;
 
+let pool_wait_hint detail =
+  detail ^ ". Check the Firecracker worker's capacity queue and guest startup log"
+;;
+
+let opening_detail transport no_lease =
+  let detail = Keeper_ssh_connection.no_lease_to_string no_lease in
+  match transport, no_lease with
+  | Openssh { workspace_keeper = Some _; _ }, No_connection { cause = No_answer; _ } ->
+    pool_wait_hint detail
+  | (Microvm _ | Docker_exec _ | Openssh { workspace_keeper = None; _ }), _
+  | Openssh _, (Files_unreadable _ | No_connection
+        { cause = (Host_failure _ | Not_a_shim _ | Ssh_exited _ | Let_go _ | Cut_off); _ }) ->
+    detail
+;;
+
 let request_not_ready ?connection ~waited_sec (cause : Keeper_ssh_connection.unready) =
   let why =
     match cause with
@@ -1135,6 +1152,19 @@ let hand_over session =
   fun () -> Eio.Semaphore.release session.counted_by
 ;;
 
+(* Never keep the pool's command slot while opening the Keeper's master or
+   waiting for a guest. If all command slots are already in use, wait here
+   before waking another VM. Once ready, admission must be taken for real. *)
+let take_channel ~sw shared =
+  match shared.workspace_channels with
+  | None -> take_session ~sw shared.semaphore, None
+  | Some channels ->
+    let channel = take_session ~sw channels in
+    Eio.Semaphore.acquire shared.semaphore;
+    Eio.Semaphore.release shared.semaphore;
+    channel, Some shared.semaphore
+;;
+
 let unreachable_text t detail =
   Printf.sprintf "%s: endpoint %s: %s" (code t "endpoint_unreachable") t.name detail
 ;;
@@ -1181,7 +1211,7 @@ let probe_of_exit t (completion : Process_eio.completion) ~stdout ~stderr =
 let probe_failure_of_opening t (no_lease : Keeper_ssh_connection.no_lease) =
   let text suffix =
     Printf.sprintf "%s: endpoint %s: %s" (code t suffix) t.name
-      (Keeper_ssh_connection.no_lease_to_string no_lease)
+      (opening_detail t.transport no_lease)
   in
   match no_lease with
   | No_connection { cause = Not_a_shim _; said = _ } -> Preflight_refused (text "probe_invalid")
@@ -2033,6 +2063,7 @@ module Stdio_request = struct
     ; frame : string
     ; budget_sec : float
     ; acceptance_frame : bool
+    ; admit_ready : unit -> unit
     }
 
   type runtime = Process_runtime | Guest_runtime
@@ -2055,9 +2086,8 @@ module Stdio_request = struct
 
   let with_lease prepared use =
     Eio.Switch.run (fun sw ->
-      Eio.Semaphore.acquire prepared.endpoint.shared.semaphore;
-      Eio.Switch.on_release sw (fun () ->
-        Eio.Semaphore.release prepared.endpoint.shared.semaphore);
+      let _channel, pool = take_channel ~sw prepared.endpoint.shared in
+      let admit_ready () = Option.iter (fun slots -> ignore (take_session ~sw slots : session)) pool in
       match probe_answer prepared.endpoint with
       | Error refusal -> Error refusal
       | Ok answer ->
@@ -2088,7 +2118,7 @@ module Stdio_request = struct
               | Process process -> Process { process with env = Array.copy process.env }
               | Guest guest -> Guest guest
             in
-            Ok (use { carrier; frame; budget_sec = prepared.budget_sec; acceptance_frame }))
+            Ok (use { carrier; frame; budget_sec = prepared.budget_sec; acceptance_frame; admit_ready }))
 
   type completion =
     { dispatch : dispatch_record
@@ -2249,9 +2279,10 @@ let send_to_agent t agent ~outgoing:{ frame; budget; within = _ } ~on_request_wr
     Wire_answered { ended = Wire_broken reason; stdout; raw_stderr = stderr }
 ;;
 
-(* [session] is the slot of this request. *)
+(* [session] holds the channel. Only a ready pool channel needs a second
+   slot, shared by the commands of all Keepers. *)
 let send_over_ssh (openssh : openssh) lease ~base_path ~trace ~(answer : probe_answer option)
-      ~session ~deadline ~(outgoing : outgoing) ~on_request_write
+      ~session ~admit_ready ~deadline ~(outgoing : outgoing) ~on_request_write
       ~on_stdout_chunk ~on_stderr_chunk =
   let left deadline = Monotonic_deadline.remaining_seconds deadline -. finish_allowance_sec in
   let patience_sec = answer_sec () in
@@ -2260,15 +2291,29 @@ let send_over_ssh (openssh : openssh) lease ~base_path ~trace ~(answer : probe_a
     | None -> patience_sec
     | Some deadline -> left deadline |> Float.min patience_sec |> Float.max 0.
   in
-  let request () =
-    match deadline with
-    | None -> Ok { Keeper_ssh_connection.text = outgoing.frame; timeout_sec = outgoing.budget }
-    | Some deadline -> outgoing.within (left deadline)
-  in
   let send command on_request_write =
+    (* The server can end the channel while its caller waits for the pool.
+       Keep every slot on the caller's switch until ownership passes to
+       this ssh. Both callbacks run on its owning domain. *)
+    let held = ref (Some [hand_over session]) in
+    let on_ended () =
+      let releases = !held in
+      held := None;
+      Option.iter (List.iter (fun release -> release ())) releases
+    in
+    let request () =
+      let* payload = admit_ready () in
+      match !held with
+      | None -> Error "the SSH channel ended before command admission"
+      | Some releases ->
+        Option.iter (fun slot -> held := Some (hand_over slot :: releases)) payload;
+        match deadline with
+        | None -> Ok { Keeper_ssh_connection.text = outgoing.frame; timeout_sec = outgoing.budget }
+        | Some deadline -> outgoing.within (left deadline)
+    in
     Keeper_ssh_connection.run lease ~command
       ~ready_line ~ready_within_sec ~request ~on_request_write
-      ~on_stdout_chunk ~on_stderr_chunk ~on_ended:(hand_over session)
+      ~on_stdout_chunk ~on_stderr_chunk ~on_ended
   in
   let command = ssh_command openssh Run_shim in
   let result =
@@ -2287,8 +2332,14 @@ let send_over_ssh (openssh : openssh) lease ~base_path ~trace ~(answer : probe_a
     (match cause with
      | Withdrawn _ -> Wire_withheld { detail; raw_stderr }
      (* The machine did not get the time it has to answer. *)
-     | Ready_line_late when ready_within_sec < patience_sec -> Wire_withheld { detail; raw_stderr }
-     | Ready_line_late | Other_first_line _ | Ended_before_ready _ | Failed_before_ready _ ->
+     | Ready_line_late ->
+       let detail = match openssh.workspace_keeper with
+         | None -> detail
+         | Some _ -> pool_wait_hint detail
+       in
+       if ready_within_sec < patience_sec then Wire_withheld { detail; raw_stderr }
+       else Wire_not_ready { detail; raw_stderr }
+     | Other_first_line _ | Ended_before_ready _ | Failed_before_ready _ ->
        Wire_not_ready { detail; raw_stderr })
   | Exited { status; stdout; stderr; connection } ->
     let ended =
@@ -2476,12 +2527,21 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
         | Ssh_client { openssh; _ } ->
           (* The slot comes first: a connection borrowed before it could be
              due for replacement by the time the slot is free. *)
-          let session = take_session ~sw t.shared.semaphore in
+          let session, pool = take_channel ~sw t.shared in
+          let admit_ready () =
+            match pool with
+            | None -> Ok None
+            | Some slots ->
+              match start_within deadline ~overhead:finish_allowance_sec ~timeout_sec
+                      (fun () -> take_session ~sw slots) with
+              | Start (slot, _) -> Ok (Some slot)
+              | Withheld detail -> Error detail
+          in
           unavailable Connection_not_ready;
           let* lease =
             Result.bind (ssh_connection t openssh) (fun connection ->
               Keeper_ssh_connection.borrow ~sw connection
-              |> Result.map_error Keeper_ssh_connection.no_lease_to_string)
+              |> Result.map_error (opening_detail t.transport))
             |> Result.map_error (fun detail ->
               ( Connection_not_ready
               , Preflight_unanswered
@@ -2504,7 +2564,7 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
                  Ok (v, Some answer))
           in
           Ok (v, answer, send_over_ssh openssh lease ~base_path:t.base_path
-                           ~trace:t.shared.workspace_trace ~answer ~session ~deadline)
+                           ~trace:t.shared.workspace_trace ~answer ~session ~admit_ready ~deadline)
       in
       match start_within deadline ~overhead:(dispatch_overhead_sec t) ~timeout_sec take with
       | Withheld detail ->

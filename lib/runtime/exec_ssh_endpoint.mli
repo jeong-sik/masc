@@ -84,8 +84,9 @@ type t =
   ; connect_timeout_sec : int
     (** Maps to ssh [ConnectTimeout]. Default {!default_connect_timeout_sec}. *)
   ; max_concurrent_sessions : int
-    (** Concurrent SSH requests admitted for this endpoint across Keepers.
-        Firecracker guests share the limit across separate connections. Default
+    (** Concurrent SSH commands admitted for this endpoint across Keepers.
+        Each Firecracker connection also limits its channels to this number.
+        A channel waiting for a VM holds no shared command slot. Default
         {!default_max_concurrent_sessions}. *)
   ; env_allowlist : string list
     (** Request env names allowed to cross the wire. Default [[]]. *)

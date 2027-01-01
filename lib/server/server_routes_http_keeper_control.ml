@@ -23,13 +23,8 @@ let handle_keeper_tool_approval ~actor state request reqd =
     let parsed =
       Result.bind (Server_json_object_body.workspace_fields ~config body_str) (fun (fields, workspace) ->
           let open Result.Syntax in
-          let field name =
-            match List.assoc_opt name fields with
-            | Some (`String value) when String.trim value <> "" -> Ok (String.trim value)
-            | Some _ | None ->
-              Error (Printf.sprintf "%s (string) is required" name)
-          in
-          let* keeper_name = field "name" in
+          let field = Server_json_object_body.nonblank_field fields in
+          let* keeper_name = Server_json_object_body.decision_keeper fields in
           let* tool_call_id = field "tool_call_id" in
           let* approval_id =
             match List.assoc_opt "approval_id" fields with
@@ -37,7 +32,7 @@ let handle_keeper_tool_approval ~actor state request reqd =
             | Some _ | None -> Error "approval_id (nonempty string) is required exactly once"
           in
           let* decision_raw = field "decision" in
-          (match Keeper_tool_approval_registry.decision_of_string decision_raw with
+          (match Keeper_tool_approval_registry.decision_of_string (String.trim decision_raw) with
            | Some decision -> Ok (keeper_name, tool_call_id, approval_id, decision, workspace)
            | None ->
              Error

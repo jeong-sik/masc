@@ -4,6 +4,17 @@ let fields body =
   | _ -> Error "JSON object body required"
   | exception Yojson.Json_error detail -> Error ("invalid json: " ^ detail)
 
+let nonblank_field (fields : (string * Yojson.Safe.t) list) key =
+  match List.assoc_opt key fields with
+  | Some (`String value) when String.trim value <> "" -> Ok value
+  | Some _ | None -> Error (Printf.sprintf "%s (string) is required" key)
+
+let decision_keeper fields =
+  let open Result.Syntax in
+  let* keeper = nonblank_field fields "name" in
+  if String.equal keeper (String.trim keeper) then Ok keeper
+  else Error "unexpected whitespace around Keeper name"
+
 let rec unique_json_fields (json : Yojson.Safe.t) =
   match json with
   | `Assoc fields ->

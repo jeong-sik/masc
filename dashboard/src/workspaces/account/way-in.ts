@@ -39,7 +39,7 @@ export function EntryForm({ role, value, onChange, onSubmit, busy, submit, child
   readonly onChange: (permissionSetId: string | null) => void
   readonly onSubmit: (event: SyntheticEvent) => void
   readonly busy: boolean
-  readonly submit: ReactNode
+  readonly submit: (disabled: boolean) => ReactNode
   readonly children: ReactNode
 }): ReactElement {
   const [list, setList] = useState<Result<PermissionSetList, ApiError> | null>(null)
@@ -60,8 +60,13 @@ export function EntryForm({ role, value, onChange, onSubmit, busy, submit, child
   const selected = role === 'member' && value !== null
   const set = selected ? sets.find(item => item.id === value) : undefined
   const preview = selected ? set?.worldAccess : catalog?.worldAccess[role]
+  const blocked = busy || (selected && !set)
+  const submitEntry = (event: SyntheticEvent) => {
+    if (blocked) event.preventDefault()
+    else onSubmit(event)
+  }
   return html`
-    <form className="ap-entry-form" onSubmit=${onSubmit}>
+    <form className="ap-entry-form" onSubmit=${submitEntry}>
       <div className="ap-form-row">
         ${children}
         ${role === 'member' && html`
@@ -102,7 +107,7 @@ export function EntryForm({ role, value, onChange, onSubmit, busy, submit, child
           <a href=${'#' + ROUTE.accountPermissionSets} target="_blank" rel="noopener noreferrer">권한 묶음 관리 (새 탭)</a>
         </div>`}
       </section>
-      ${submit}
+      ${submit(blocked)}
     </form>
   `
 }

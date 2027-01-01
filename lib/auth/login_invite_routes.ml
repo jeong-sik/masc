@@ -7,7 +7,7 @@ module S = Authz_state
 let path = "/api/v1/auth/invites"
 
 let shape =
-  {|The body is {"role": "member"}, {"role": "admin"}, {"role": "player"}, or {"role": "member", "permission_set_id": "..."}.|}
+  {|Give role, optionally permission_set_id for a member, then optionally request_id (canonical UUIDv7).|}
 ;;
 
 let only_a_member_is_narrowed =
@@ -16,14 +16,12 @@ let only_a_member_is_narrowed =
 
 let refused status text = R.json status [ "error", `String text ]
 
-let gives_of_body body =
-  match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error (_ : string) -> Error shape
-  | `Assoc [ ("role", `String label) ] ->
+let gives_of_fields = function
+  | [ ("role", `String label) ] ->
     (match E.role_of_label label with
      | Some role -> Ok (Authz_invite.Role role)
      | None -> Error shape)
-  | `Assoc [ ("role", `String label); ("permission_set_id", `String id) ] ->
+  | [ ("role", `String label); ("permission_set_id", `String id) ] ->
     (match E.role_of_label label with
      | Some E.Member ->
        (match Authz_types.Permission_set_id.of_string id with
@@ -35,31 +33,51 @@ let gives_of_body body =
   | _ -> Error shape
 ;;
 
-let invite_status = function
-  | Authz_invite_state.Author_is_not_an_admin (_ : Authz_types.Principal.t) -> R.Forbidden_403
-  | Authz_invite_state.Not_issued (_ : Authz_types.Invite_id.t) -> R.Not_found_404
+(* The optional last member gives the client a public address to check
+   after a lost answer. No attempt id is ever used as an invitation token. *)
+let gives_of_body body =
+  let open Result.Syntax in
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error (_ : string) -> Error shape
+  | `Assoc fields ->
+    (match List.rev fields with
+     | ("request_id", `String raw) :: rest ->
+       (match Random_id.parse_uuid_v7 raw, Authz_types.Invite_id.of_string raw with
+        | Ok canonical, Ok id when String.equal raw canonical ->
+          let+ gives = gives_of_fields (List.rev rest) in
+          Some id, gives
+        | (Ok _ | Error _), (Ok _ | Error _) -> Error shape)
+     | _ ->
+       let+ gives = gives_of_fields fields in
+       None, gives)
+  | _ -> Error shape
+;;
+
+type refusal = Status of R.status | Already_issued of Authz_types.Invite_id.t
+
+let invite_refusal = function
+  | Authz_invite_state.Author_is_not_an_admin (_ : Authz_types.Principal.t) -> Status R.Forbidden_403
+  | Authz_invite_state.Not_issued (_ : Authz_types.Invite_id.t) -> Status R.Not_found_404
   | Authz_invite_state.Already_revoked (_ : Authz_types.Invite_id.t)
-  | Authz_invite_state.Already_consumed (_ : Authz_types.Invite_id.t) -> R.Conflict_409
-  (* The id and the token are drawn fresh, and the author is the human
-     principal of the session: no local operator, and one that may write an
-     invite record. *)
-  | Authz_invite_state.Already_issued (_ : Authz_types.Invite_id.t)
+  | Authz_invite_state.Already_consumed (_ : Authz_types.Invite_id.t) -> Status R.Conflict_409
+  | Authz_invite_state.Already_issued id -> Already_issued id
+  (* The token is drawn fresh, and the author is a human principal. *)
   | Authz_invite_state.Token_digest_taken (_ : Authz_types.Invite_id.t)
   | Authz_invite_state.Local_operator_invites_only_admins
-  | Authz_invite_state.Not_an_invite_author (_ : Authz_records.Author.t) -> R.Internal_error_500
+  | Authz_invite_state.Not_an_invite_author (_ : Authz_records.Author.t) -> Status R.Internal_error_500
 ;;
 
 (* What the state says of an invite record that an Admin's session wrote.
    Only the invitation itself, the permission set it names, the author, and the
    mode can refuse it; the other refusals are of other kinds of record, or of a
    record that closes a reduction, which this one does not. *)
-let state_status = function
-  | S.Invite refusal -> invite_status refusal
-  | S.Permission_set refusal -> Login_permission_set_routes.permission_set_status refusal
+let state_refusal = function
+  | S.Invite refusal -> invite_refusal refusal
+  | S.Permission_set refusal -> Status (Login_permission_set_routes.permission_set_status refusal)
   | S.Author_inactive (_ : Authz_types.User_id.t) | S.Revocation_pending (_ : Authz_records.Subject.t) ->
-    R.Forbidden_403
+    Status R.Forbidden_403
   | S.Before_bootstrap (_ : Authz_record.Kind.t) | S.Accounts_off (_ : Authz_record.Kind.t) ->
-    R.Service_unavailable_503
+    Status R.Service_unavailable_503
   | S.Invite_unreadable (_ : E.error)
   | S.Mode_event_unreadable _
   | S.Mode _
@@ -107,17 +125,28 @@ let state_status = function
   | S.Purge_unreadable _
   | S.Permission_set_unreadable _
   | S.Permission_set_attachment_unreadable _
-  | S.Purge _ -> R.Internal_error_500
+  | S.Purge _ -> Status R.Internal_error_500
 ;;
 
-let error_status error =
+let write_refusal error =
   match Authz_write.cause error with
-  | Authz_write.State_refused refusal -> state_status refusal
-  | Authz_write.Not_built -> R.Internal_error_500
-  | Authz_write.Zone_unavailable -> R.Service_unavailable_503
+  | Authz_write.State_refused refusal -> state_refusal refusal
+  | Authz_write.Not_built -> Status R.Internal_error_500
+  | Authz_write.Zone_unavailable -> Status R.Service_unavailable_503
 ;;
 
-let failed error = refused (error_status error) (Authz_write.error_to_string error)
+let failed ?request_id error =
+  let fallback status = refused status (Authz_write.error_to_string error) in
+  match write_refusal error with
+  | Already_issued id when Option.exists (Authz_types.Invite_id.equal id) request_id ->
+    R.json R.Conflict_409
+      [ "error", `String "This invitation request was recorded already. Check the invitation list."
+      ; "code", `String "invite_already_issued"
+      ; "invite_id", `String (Authz_types.Invite_id.to_string id)
+      ]
+  | Already_issued _ -> fallback R.Internal_error_500
+  | Status status -> fallback status
+;;
 
 let issue (t : R.t) request ~body =
   match R.acting t request with
@@ -125,16 +154,17 @@ let issue (t : R.t) request ~body =
   | Ok ((_ : Authz_browser_session.Cookie.t), { Authz_browser_session.user_id = admin; _ }) ->
     (match gives_of_body body with
      | Error text -> refused R.Bad_request_400 text
-     | Ok gives ->
+     | Ok (request_id, gives) ->
        (match
           Authz_invite.issue
+            ?request_id
             t.R.zone
             ~admin
             ~draw:t.R.draw
             ~now_ms:(fun () -> R.ms_of (t.R.now ()))
             gives
         with
-        | Error error -> failed error
+        | Error error -> failed ?request_id error
         | Ok { Authz_invite.invite_id; token; expires_at_ms; role } ->
           R.json
             R.Ok_200

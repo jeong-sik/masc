@@ -43,12 +43,15 @@ val lifetime_ms : int
 
 (** [issue zone ~admin ~draw ~now_ms gives] writes an invitation that gives
     [gives] as the human principal [admin]. It expires {!lifetime_ms} after
-    [now_ms ()].
+    [now_ms ()]. When supplied, [request_id] is the invitation id. The
+    writer zone accepts it at most once, including after revocation. A
+    duplicate never returns the original token or issues another invitation.
     [draw ()] gives 32 random bytes as lowercase hex ({!Random_id.hex} in the
-    server): one draw is the id, drawn again while the snapshot names it, at
-    most {!Authz_write.attempts} times, and one is the token. *)
+    server). The token is always drawn here. Without a request id, the
+    invitation id is drawn here too, up to {!Authz_write.attempts} times. *)
 val issue
-  :  Authz_zone.t
+  :  ?request_id:Authz_types.Invite_id.t
+  -> Authz_zone.t
   -> admin:Authz_types.User_id.t
   -> draw:(unit -> string)
   -> now_ms:(unit -> int)

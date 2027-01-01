@@ -19,6 +19,7 @@ import {
 } from '../../test-support/auth-session'
 import { routed } from '../../test-support/routed-screen'
 import { answer, answering } from './credentials.test-fixture'
+import * as identifiers from '../../lib/uuid'
 import { AllowlistTab } from './allowlist-tab'
 import { AccountWorkspace } from './index'
 import { PersonalKeyForm } from './personal-key-form'
@@ -606,6 +607,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
     const decisions = () => Array.from(container.querySelectorAll('[data-testid="world-access"] dd'),
       item => item.getAttribute('data-decision'))
+    const REQUEST_ID = '0198a4b0-0000-7000-8000-000000000001'
     const SET = { permission_set_id: 'ps-1', name: '읽기만' }
     const INVITE = {
       invite_id: 'inv-1',
@@ -624,15 +626,20 @@ describe('Unified /account wire parsers & workspace surface', () => {
     }
 
     const open = async (subroute: string, permissions: () => Response = () => answer(catalog())) => {
+      vi.spyOn(identifiers, 'tryUuidV7').mockReturnValue(REQUEST_ID)
+      const saved: unknown[] = []
       const sent = answering({
         'GET /api/v1/auth/permission-sets': permissions,
-        'GET /api/v1/auth/invites': () => answer({ invites: [INVITE] }),
-        'POST /api/v1/auth/invites': () =>
-          answer({ invite_id: 'inv-1', role: 'member', expires_at_ms: 1_800_000_000_000, link: '/accounts/invite#token-of-inv-1' }),
+        'GET /api/v1/auth/invites': () => answer({ invites: [INVITE, ...saved] }),
+        'POST /api/v1/auth/invites': (): Response => {
+          const { role, request_id } = JSON.parse(sent.at(-1)!.body!)
+          saved.push({ ...INVITE, role, invite_id: request_id, permission_set: role === 'member' ? SET : null })
+          return answer({ invite_id: request_id, role, expires_at_ms: INVITE.expires_at_ms, link: '/accounts/invite#token-of-inv-1' })
+        },
         'GET /api/v1/auth/allowlist': () => answer({ registrations: [ENTRY] }),
         'POST /api/v1/auth/allowlist': () => answer({ registration_id: 'reg-1', previously_deleted: false }),
       })
-      authSession.value = makeSignedInSession({ role: 'admin' })
+      authSession.value = makeSignedInSession({ accountId: 'u-admin-1', role: 'admin' })
       await act(async () => {
         render(routed(AccountWorkspace, { subroute, onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
       })
@@ -651,8 +658,8 @@ describe('Unified /account wire parsers & workspace surface', () => {
       expect(decisions()).toEqual(['outside_permission_set', 'outside_role'])
       expect(posted()).toEqual([])
       await submit()
-      await waitFor(() => expect(posted()).toEqual(['{"role":"member","permission_set_id":"ps-1"}']))
-      expect(container.querySelector('[data-invite-id="inv-1"] [data-entry-permission-set="ps-1"]')).not.toBeNull()
+      await waitFor(() => expect(posted()).toEqual([JSON.stringify({ role: 'member', permission_set_id: 'ps-1', request_id: REQUEST_ID })]))
+      expect(container.querySelector(`[data-invite-id="${REQUEST_ID}"] [data-entry-permission-set="ps-1"]`)).not.toBeNull()
     })
 
     // The server refuses an Admin invitation that names a set.
@@ -665,7 +672,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       expect(decisions()).toEqual(['outside_permission_set', 'outside_role'])
       await choose('role', 'admin')
       await submit()
-      await waitFor(() => expect(posted()).toEqual(['{"role":"admin"}']))
+      await waitFor(() => expect(posted()).toEqual([JSON.stringify({ role: 'admin', request_id: REQUEST_ID })]))
     })
 
     it('sends the set with an allowlist entry, and shows it on the row', async () => {
@@ -692,15 +699,18 @@ describe('Unified /account wire parsers & workspace surface', () => {
       }
       await refresh({ error: 'unavailable' }, 503)
       expect(decisions()).toEqual([])
+      await submit()
       await refresh({ ...catalog(), permission_sets: [] })
       expect(decisions()).toEqual([])
+      await submit()
+      expect(posted()).toEqual([])
       await refresh(catalog({ ...blocked, read_memory: 'future_decision' }))
       expect(decisions()).toEqual(['unrecognised', 'outside_role'])
       await refresh(wirePermissionSets(wirePermissionSet('ps-1')))
       expect(decisions()).toEqual([])
       expect(posted()).toEqual([])
       await submit()
-      await waitFor(() => expect(posted()).toEqual(['{"role":"member","permission_set_id":"ps-1"}']))
+      await waitFor(() => expect(posted()).toEqual([JSON.stringify({ role: 'member', permission_set_id: 'ps-1', request_id: REQUEST_ID })]))
     })
   })
 
@@ -1143,7 +1153,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         return await new Promise<Response>((resolve) => {
           pendingDeletes.set(id, () => {
             entries = entries.filter((entry) => entry.registration_id !== id)
-            resolve(jsonResp({ ok: true }))
+            resolve(new Response(null, { status: 204 }))
           })
         })
       }
@@ -1248,7 +1258,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         return await new Promise<Response>((resolve) => {
           pendingRevokes.set(id, () => {
             invites = invites.filter((inv) => inv.invite_id !== id)
-            resolve(jsonResp({ ok: true }))
+            resolve(new Response(null, { status: 204 }))
           })
         })
       }

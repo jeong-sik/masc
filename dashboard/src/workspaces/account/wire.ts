@@ -17,6 +17,7 @@ import type { Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { asCount } from '../../lib/json-coerce'
 import { isAuthzId } from './authz-id'
+import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 
 export function nonEmptyString(v: unknown): string | null {
   return typeof v === 'string' && v.length > 0 ? v : null
@@ -248,6 +249,7 @@ export function readAccountList<T>(
 ): Promise<Result<T, ApiError>> {
   return apiReadOnce<T>({ method: 'GET', path, cache: 'no-store' }, {
     ...options,
+    timeoutMs: DEFAULT_GET_TIMEOUT_MS,
     decode(raw, status) {
       if (status !== 200 || !isRecord(raw) || 'error' in raw) throw new Error('계정 목록을 확인하지 못했습니다.')
       return read(raw)
@@ -530,7 +532,7 @@ function decodeEntryPermissionSet(raw: unknown): EntryPermissionSet | null {
   if (!isRecord(raw)) throw new Error('Invalid entry permission_set')
   const id = nonEmptyString(raw.permission_set_id)
   const name = raw.name === null ? null : nonEmptyString(raw.name)
-  if (!id || (raw.name !== null && name === null)) throw new Error('Invalid entry permission_set')
+  if (!isAuthzId(id) || (raw.name !== null && name === null)) throw new Error('Invalid entry permission_set')
   return { id, name }
 }
 
@@ -575,13 +577,12 @@ export interface IssuedInvite {
 
 export function decodeInvitesList(raw: unknown): readonly InviteRecord[] {
   if (!isRecord(raw) || !Array.isArray(raw.invites)) throw new Error('Invalid invites payload')
-  const out: InviteRecord[] = []
-  for (const row of raw.invites) {
-    if (!isRecord(row) || !isRecord(row.issuer)) throw new Error('Invalid invite row')
+  return decodeRows(raw.invites, 'invite', (row): InviteRecord => {
+    if (!isRecord(row.issuer)) throw new Error('Invalid invite row')
     const id = nonEmptyString(row.invite_id)
     const role = decodeMemberRole(row.role)
     const expiresAtMs = safeTimestampMs(row.expires_at_ms)
-    if (!id || expiresAtMs === null) throw new Error('Invalid invite metadata')
+    if (!isAuthzId(id) || expiresAtMs === null) throw new Error('Invalid invite metadata')
 
     let issuer: InviteIssuer
     if (row.issuer.kind === 'local_operator') {
@@ -611,9 +612,8 @@ export function decodeInvitesList(raw: unknown): readonly InviteRecord[] {
         status = { kind: 'unrecognised' }
     }
 
-    out.push({ id, role, permissionSet: decodeEntryPermissionSet(row.permission_set), issuer, expiresAtMs, status })
-  }
-  return out
+    return { id, role, permissionSet: decodeEntryPermissionSet(row.permission_set), issuer, expiresAtMs, status }
+  })
 }
 
 export function decodeIssuedInvite(raw: unknown): IssuedInvite {
@@ -621,24 +621,35 @@ export function decodeIssuedInvite(raw: unknown): IssuedInvite {
   const id = nonEmptyString(raw.invite_id)
   const expiresAtMs = safeTimestampMs(raw.expires_at_ms)
   const link = nonEmptyString(raw.link)
-  if (!id || expiresAtMs === null || !link) throw new Error('Issued invite incomplete')
-  // The link is shown once, so a role this dashboard does not know must not hide it.
+  // Login_invite_routes gives us a local path and an opaque token in
+  // the fragment. Do not resolve an arbitrary URL against this origin.
+  if (Object.keys(raw).length !== 4 || !isAuthzId(id) || expiresAtMs === null || !link
+    || !/^\/accounts\/invite#[A-Za-z0-9_-]+$/.test(link)) throw new Error('Issued invite incomplete')
   return { id, role: decodeMemberRole(raw.role), expiresAtMs, link }
 }
 
 export function listInvites(fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<Result<readonly InviteRecord[], ApiError>> {
-  return apiGet<readonly InviteRecord[]>('/api/v1/auth/invites', { fetchImpl, signal, decode: decodeInvitesList })
+  return readAccountList('/api/v1/auth/invites', decodeInvitesList, { fetchImpl, signal })
 }
 
-export function issueInvite(gift: InviteGift, fetchImpl?: typeof fetch): Promise<Result<IssuedInvite, ApiError>> {
+export function issueInvite(gift: InviteGift, requestId: string, fetchImpl?: typeof fetch): Promise<Result<IssuedInvite, ApiError>> {
   const body = gift.role === 'member' && gift.permissionSetId !== null
     ? { role: gift.role, permission_set_id: gift.permissionSetId }
     : { role: gift.role }
-  return apiMutate<IssuedInvite>('POST', '/api/v1/auth/invites', body, { fetchImpl, decode: decodeIssuedInvite })
+  return apiMutate<IssuedInvite>('POST', '/api/v1/auth/invites', { ...body, request_id: requestId }, {
+    fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS,
+    decode(raw, status) {
+      const issued = decodeIssuedInvite(raw)
+      if (status !== 200 || issued.role !== gift.role || issued.id !== requestId) throw new Error('요청한 역할의 초대를 확인하지 못했습니다.')
+      return issued
+    },
+  })
 }
 
 export function revokeInvite(id: string, fetchImpl?: typeof fetch): Promise<Result<null, ApiError>> {
-  return apiMutate<null>('DELETE', `/api/v1/auth/invites/${encodeURIComponent(id)}`, undefined, { fetchImpl })
+  return apiMutate<null>('DELETE', `/api/v1/auth/invites/${encodeURIComponent(id)}`, undefined, {
+    fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS, decode: decodeNoContent,
+  })
 }
 
 // ── Allowlist (Admin-only) ──────────────────────────────────────────────
@@ -667,12 +678,10 @@ export function decodeAllowlist(raw: unknown): readonly AllowlistEntry[] {
   if (!isRecord(raw) || !Array.isArray(raw.registrations)) {
     throw new Error('Invalid allowlist payload')
   }
-  const out: AllowlistEntry[] = []
-  for (const row of raw.registrations) {
-    if (!isRecord(row)) throw new Error('Invalid allowlist row')
+  return decodeRows(raw.registrations, 'allowlist', (row): AllowlistEntry => {
     const id = nonEmptyString(row.registration_id)
     const registrar = nonEmptyString(row.registrar)
-    if (!id || !registrar) throw new Error('Allowlist row missing fields')
+    if (!isAuthzId(id) || !isAuthzId(registrar)) throw new Error('Allowlist row missing fields')
 
     let status: AllowlistStatus
     switch (row.status) {
@@ -691,28 +700,27 @@ export function decodeAllowlist(raw: unknown): readonly AllowlistEntry[] {
         status = { kind: 'unrecognised' }
     }
 
-    out.push({
+    return {
       id,
       identity: decodeExternalIdentity(row.identity),
       permissionSet: decodeEntryPermissionSet(row.permission_set),
       registrar,
       status,
-    })
-  }
-  return out
+    }
+  })
 }
 
 export function decodeRegisteredAllowlist(raw: unknown): RegisteredAllowlist {
   if (!isRecord(raw)) throw new Error('Invalid allowlist registration response')
   const id = nonEmptyString(raw.registration_id)
-  if (!id || typeof raw.previously_deleted !== 'boolean') {
+  if (!isAuthzId(id) || Object.keys(raw).length !== 2 || typeof raw.previously_deleted !== 'boolean') {
     throw new Error('Allowlist registration missing fields')
   }
   return { id, previouslyDeleted: raw.previously_deleted }
 }
 
 export function listAllowlist(fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<Result<readonly AllowlistEntry[], ApiError>> {
-  return apiGet<readonly AllowlistEntry[]>('/api/v1/auth/allowlist', { fetchImpl, signal, decode: decodeAllowlist })
+  return readAccountList('/api/v1/auth/allowlist', decodeAllowlist, { fetchImpl, signal })
 }
 
 /** The server reads the members of the identity and then, when the person comes in narrowed, `permission_set_id`. */
@@ -733,12 +741,20 @@ export function registerAllowlist(
     'POST',
     '/api/v1/auth/allowlist',
     permissionSetId === null ? body : { ...body, permission_set_id: permissionSetId },
-    { fetchImpl, decode: decodeRegisteredAllowlist },
+    {
+      fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS,
+      decode(raw, status) {
+        if (status !== 200) throw new Error('허용 목록 등록 결과를 확인하지 못했습니다.')
+        return decodeRegisteredAllowlist(raw)
+      },
+    },
   )
 }
 
 export function removeAllowlist(id: string, fetchImpl?: typeof fetch): Promise<Result<null, ApiError>> {
-  return apiMutate<null>('DELETE', `/api/v1/auth/allowlist/${encodeURIComponent(id)}`, undefined, { fetchImpl })
+  return apiMutate<null>('DELETE', `/api/v1/auth/allowlist/${encodeURIComponent(id)}`, undefined, {
+    fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS, decode: decodeNoContent,
+  })
 }
 
 // ── Permission Sets & Member Attachments (Admin-only, RFC #57350 L2/L6) ─

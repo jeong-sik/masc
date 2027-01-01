@@ -20,18 +20,22 @@ module Paths = Workspace_utils_paths_backend
 module Bootstrap = Workspace_bootstrap
 module Setup = Workspace_utils_backend_setup
 
-let with_store f =
+let with_store_env f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs env#fs;
   Time_compat.set_clock (Eio.Stdenv.clock env);
   Fun.protect ~finally:(fun () -> Time_compat.clear_clock (); Fs_compat.clear_fs ())
-    (fun () -> Setup.with_scratch_config ~fs:env#fs f)
+    (fun () -> Setup.with_scratch_config ~fs:env#fs (f env))
 
-let with_workspace f =
-  with_store (fun config ->
+let with_store f = with_store_env (fun _ -> f)
+
+let with_workspace_env f =
+  with_store_env (fun env config ->
     let messages = Paths.messages_dir config in
     Unix.mkdir messages 0o700;
-    f config messages)
+    f env config messages)
+
+let with_workspace f = with_workspace_env (fun _ -> f)
 
 let file_a_message dir seq =
   let name =
@@ -342,51 +346,79 @@ let test_boot_does_not_rewrite_an_invalid_counter () =
       (Yojson.Safe.to_string damaged)
       (Yojson.Safe.to_string (Workspace_utils_ops.read_json config path)))
 
-(* The repair reads the counter and writes it back. A message numbered by
-   [next_seq] in between would be written over by the older read and the
-   counter would step back, so the repair waits for the state lock. Here the
-   lock is held by another fiber: the counter must not move until it is
-   released. *)
-let test_boot_waits_for_the_state_lock () =
-  with_workspace (fun config messages ->
-    List.iter (file_a_message messages) [ 2604 ];
-    let path = write_state_with config 84 in
-    let release, released = Eio.Promise.create () in
-    Eio.Fiber.both
-      (fun () ->
-        Workspace_utils_ops.with_file_lock config path (fun () ->
-          Eio.Promise.await release))
-      (fun () ->
-        Eio.Fiber.both
-          (fun () -> Bootstrap.reconcile_message_seq config path)
-          (fun () ->
-            Eio.Fiber.yield ();
-            check int "held while another fiber has the lock" 84
-              (recorded_seq config path);
-            Eio.Promise.resolve released ()));
-    check int "raised once the lock is free" 2604 (recorded_seq config path))
+let hang_guard_seconds = 60.0
 
-(* Only the store is read before the lock. A message numbered while the
-   repair waits raises the counter past the store, and the repair must read
-   the counter after the wait and keep that number, not write back what the
-   counter held before it waited. *)
-let test_boot_keeps_a_number_issued_while_it_waited () =
-  with_workspace (fun config messages ->
-    List.iter (file_a_message messages) [ 2604 ];
+(* A fiber can yield on its way to acquiring the lease. Starting it first
+   says nothing about who owns the state when recovery starts. Signal from
+   inside the critical section, then wait for the repair to stand at this
+   exact lease. The timeout only bounds a broken test. *)
+let with_repair_waiting ~while_locked ~after =
+  with_workspace_env (fun env config messages ->
+    file_a_message messages 2604;
     let path = write_state_with config 84 in
-    let release, released = Eio.Promise.create () in
+    let clock = Eio.Stdenv.clock env in
+    Eio.Switch.run @@ fun sw ->
+    Eio_context.with_test_env
+      ~net:(Eio.Stdenv.net env) ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw
+    @@ fun () ->
+    Eio.Time.with_timeout_exn clock hang_guard_seconds @@ fun () ->
+    let held, acquired = Eio.Promise.create () in
+    let finished, returned = Eio.Promise.create () in
+    let holder () =
+      match Workspace_utils_ops.with_named_file_lock_r config path (fun ~lock_name ->
+        Eio.Promise.resolve acquired ();
+        while Workspace_lease_line.For_testing.standing ~name:lock_name = 0 do
+          if Eio.Promise.is_resolved finished then fail "repair bypassed the state lock";
+          Eio.Fiber.yield ()
+        done;
+        check int "held while recovery waits at the state lock" 84 (recorded_seq config path);
+        while_locked config)
+      with
+      | Ok () -> ()
+      | Error reason -> fail (Masc_domain.masc_error_to_string reason)
+    in
+    let repair () =
+      Eio.Promise.await held;
+      Bootstrap.reconcile_message_seq config path;
+      Eio.Promise.resolve returned ()
+    in
+    Eio.Fiber.both holder repair;
+    check int "counter after the holder releases the state" after (recorded_seq config path))
+
+let test_boot_waits_for_the_state_lock () =
+  with_repair_waiting ~while_locked:(fun _ -> ()) ~after:2604
+
+(* Recovery has read the store but must still read the counter under the
+   lease, after the holder issued a number beyond the store. *)
+let test_boot_keeps_a_number_issued_while_it_waited () =
+  with_repair_waiting
+    ~while_locked:(fun config -> ignore (write_state_with config 2605 : string))
+    ~after:2605
+
+(* Before the Eio context is installed the second fiber has no local line
+   to stand in. Check contention against the filesystem lease itself, then
+   let the holder advance the state and the repair run to completion. *)
+let test_early_boot_keeps_a_concurrent_number () =
+  with_workspace_env (fun env config messages ->
+    file_a_message messages 2604;
+    let path = write_state_with config 84 in
+    let held, acquired = Eio.Promise.create () in
+    let contended, checked = Eio.Promise.create () in
+    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) hang_guard_seconds @@ fun () ->
     Eio.Fiber.both
       (fun () ->
         Workspace_utils_ops.with_file_lock config path (fun () ->
-          Eio.Promise.await release;
+          Eio.Promise.resolve acquired ();
+          Eio.Promise.await contended;
           ignore (write_state_with config 2605 : string)))
       (fun () ->
-        Eio.Fiber.both
-          (fun () -> Bootstrap.reconcile_message_seq config path)
-          (fun () ->
-            Eio.Fiber.yield ();
-            Eio.Promise.resolve released ()));
-    check int "the number issued under the lock stays" 2605
+        Eio.Promise.await held;
+        (match Workspace_utils_ops.try_with_file_lock config path Fun.id with
+         | Workspace_utils_ops.Lock_acquired () -> fail "both fibers acquired the same state lease"
+         | Lock_unavailable detail -> fail detail
+         | Lock_contended -> Eio.Promise.resolve checked ());
+        Bootstrap.reconcile_message_seq config path);
+    check int "counter issued by the first holder survives early boot" 2605
       (recorded_seq config path))
 
 let () =
@@ -438,5 +470,7 @@ let () =
             test_boot_waits_for_the_state_lock
         ; test_case "boot keeps a number issued while it waited" `Quick
             test_boot_keeps_a_number_issued_while_it_waited
+        ; test_case "early boot keeps the state lease holder's number" `Quick
+            test_early_boot_keeps_a_concurrent_number
         ] )
     ]

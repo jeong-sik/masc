@@ -177,7 +177,8 @@ export function CuratorConflicts() {
       </div>
       <p className="kn-row-meta">Keeper들의 기억을 정리한 분류와 지금 읽을 수 있는 원문입니다.
         볼 권한이 없는 기억을 포함한 분류는 목록에서 제외합니다.
-        같은 분류에 속하는 주장도 서로 일치할 수 있습니다. 이 자료는 세계 해설에 보내지 않습니다.</p>
+        같은 분류에 속하는 주장도 서로 일치할 수 있습니다.
+        세계 해설에는 현재 기억과 해당 출처의 분류가 포함됩니다. 이 목록의 원문과 분류 설명은 보내지 않습니다.</p>
       ${read.loading ? html`<p role="status">분류를 읽고 있습니다.</p>` : html`
         ${reading?.kind === 'failed' && html`<p className="kn-notice kn-notice--err" role="alert">${reading.detail}</p>`}
         ${reading?.kind === 'changed' && html`<p role="status">분류나 원문이 바뀌었을 수 있습니다. 분류를 다시 읽어 주세요.</p>`}

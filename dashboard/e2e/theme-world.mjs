@@ -854,7 +854,13 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   assert.equal(questions[5].compare_to, undefined)
   assert(await world.evaluate(el => el.scrollWidth <= el.clientWidth))
   await world.locator('.wl-report').scrollIntoViewIfNeeded()
-  await world.getByRole('list', { name: '해설의 근거' }).getByText(/출처 간 이견/).waitFor()
+  const sourceWarning = world.getByRole('list', { name: '해설의 근거' }).getByText(/출처 간 이견/)
+  await sourceWarning.waitFor()
+  assert(await sourceWarning.evaluate(note => {
+    const edition = note.closest('li').querySelector('small')
+    return edition && note.getBoundingClientRect().top >= edition.getBoundingClientRect().bottom
+      && getComputedStyle(note).fontWeight !== getComputedStyle(edition).fontWeight
+  }), 'the disagreement starts below the proposing Keeper and has its own emphasis')
   await capture(page, size + '-world-current')
   assert.deepEqual(proposalReads, [])
   await hit('제안 출처 대조')
@@ -939,7 +945,10 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   await hit('원래 기록으로')
   assert.equal(await words.inputValue(), '이 규정과 어긋나는 기록이 있어?')
   const preview = world.locator('.wl-guide form details')
+  await world.getByText(/모델은 현재 기억과 출처 분류를 함께 읽습니다/).waitFor()
+  await world.getByText(/질문과 자료가 외부 모델에 전송/).waitFor()
   await preview.locator('summary').click()
+  await preview.getByText(/개인 기억 원문과 분류 설명은 보내지 않습니다/).waitFor()
   await preview.getByRole('list', { name: '해설 서버에 보낼 기록 목록' }).waitFor()
   assert.equal(await preview.getByRole('listitem').count(), 2)
   assert.equal(questions.length, 7)

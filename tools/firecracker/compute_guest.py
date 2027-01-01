@@ -250,7 +250,8 @@ def with_guest(vsock: str, identity: str, cancellation: Cancellation,
 
 def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
                  cancellation: Cancellation, timeout: int, stdin: bytes = b"",
-                 starting: bool = True, within: float | None) -> Run:
+                 starting: bool = True, within: float | None,
+                 heard: Callable[[], None] = lambda: None) -> Run:
     data = json.dumps({
         "v": 3, "mode": "guest_local", "argv": [encode(arg.encode()) for arg in argv],
         "env": [], "cwd": encode(cwd.encode()), "remote_root": encode(b"/masc-work"),
@@ -258,6 +259,7 @@ def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
     }, separators=(",", ":")).encode()
 
     def request(conn: socket.socket, stream: BinaryIO) -> Run:
+        heard()
         # The guest ends the command at [timeout]. Leave it as long to say so.
         conn.settimeout(2 * timeout)
         conn.sendall(b"R" + struct.pack(">Q", len(data) + len(stdin)) + data + stdin)
@@ -314,6 +316,8 @@ class Firecracker:
         self.identity = identity
         # How long a guest that has answered before may leave a call without an answer.
         self.silence_sec = silence_sec
+        # Jobs whose guest has not said hello yet, or did not when last asked.
+        self.unheard: set[str] = set()
         self.internet = internet
         self.store = open_store()
         check_host()
@@ -326,7 +330,9 @@ class Firecracker:
 
     def boot(self, job: str, profile: Profile, caller: Cancellation) -> dict:
         # Nobody waits on a connection for a job, so its own limit ends the boot.
-        return self.start_guest("compute-" + job, profile, caller, within=profile.timeout_sec)
+        guest = self.start_guest("compute-" + job, profile, caller, within=profile.timeout_sec)
+        self.unheard.add(job)
+        return guest
 
     def _ensure(self, plan: dict, caller: Cancellation, within: float | None) -> str:
         # The launcher manages signal masks while spawning Firecracker.
@@ -385,11 +391,15 @@ class Firecracker:
     def execute(self, job: str, guest: dict, profile: Profile, request: dict,
                 cancellation: Cancellation) -> tuple[dict, dict[str, bytes]]:
         def call(argv: list[str], stdin: bytes = b"") -> Run:
-            return run_on_guest(
-                guest["vsock"], self.identity, "/masc-work/compute-" + job, argv,
-                cancellation=cancellation, timeout=profile.timeout_sec, stdin=stdin,
-                within=profile.timeout_sec,
-            )
+            try:
+                return run_on_guest(
+                    guest["vsock"], self.identity, "/masc-work/compute-" + job, argv,
+                    cancellation=cancellation, timeout=profile.timeout_sec, stdin=stdin,
+                    within=profile.timeout_sec, heard=lambda: self.unheard.discard(job),
+                )
+            except GuestHandshakeTimeout:
+                self.unheard.add(job)
+                raise
 
         for file in request["inputs"]:
             path = guest_path(file["path"])
@@ -403,6 +413,10 @@ class Firecracker:
         cancelled = False
         for path in request["outputs"]:
             path = guest_path(path)
+            if job in self.unheard:
+                # Do not wait as long again for every other file.
+                failures.append(path)
+                continue
             try:
                 output = call(["/bin/sh", "-c", _EXPORT, "collect", path, str(MAX_FILE_BYTES + 1)])
             except (Cancelled, GuestTransportError):
@@ -421,20 +435,22 @@ class Firecracker:
 
     def release(self, job: str, guest: dict | None, *, preserve_work: bool):
         name = "compute-" + job
-        # A guest that never came up has nothing to save, and neither has a disk
-        # that goes away with it.
-        self.release_guest(name, guest, save=preserve_work and guest is not None)
+        # A guest that ran nothing has nothing to save, and neither has a disk
+        # that goes away with it. One just found silent would only take as long
+        # again. The disk itself stays with [preserve_work] either way.
+        self.release_guest(name, guest,
+                           save=preserve_work and guest is not None and job not in self.unheard)
         if not preserve_work:
             delete_volume(self.store, Volume(self.workspace, name))
+        self.unheard.discard(job)
 
-    def sync_guest(self, guest: dict, *, starting: Cancellation | None):
+    def sync_guest(self, guest: dict, *, caller: Cancellation, within: float | None):
         # The agent saves at the end of a command. A program that the command
         # left running can have written since.
         # Use a program on the read-only root, never one from the work disk.
         result = run_on_guest(guest["vsock"], self.identity, "/masc-work",
-                              ["/usr/bin/sync", "-f", "/masc-work"], cancellation=starting or Cancellation(),
-                              timeout=self.silence_sec, starting=starting is not None,
-                              within=None if starting is not None else self.silence_sec)
+                              ["/usr/bin/sync", "-f", "/masc-work"], cancellation=caller,
+                              timeout=self.silence_sec, starting=within is None, within=within)
         if result.trailer["timed_out"]:
             raise WorkspaceSyncFailed("guest syncfs timed out on /masc-work")
         if not result.ok:

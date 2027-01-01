@@ -108,7 +108,8 @@ let check connection ~host_socket ~expected ~connect_budget_sec ~budget_sec =
        Check_unavailable
          (Printf.sprintf "the check's budget is not finite and positive (connect %g, whole %g)"
             connect_budget_sec budget_sec)
-     | Keeper_guest_socket.Timed_out _ -> Agent_silent "the probe ran out of time"
+     (* It said hello, so it may still save its work disk. *)
+     | Keeper_guest_socket.Timed_out _ -> Agent_unusable "the probe ran out of time"
      | Keeper_guest_socket.Broken { reason; _ } -> Agent_unusable reason)
 ;;
 

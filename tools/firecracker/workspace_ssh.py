@@ -27,7 +27,8 @@ from typing import BinaryIO, cast
 
 from boot_plan import Refusal, keeper_segment, mapping, positive, text, volume_bytes
 from compute_guest import (
-    Cancellation, Cancelled, Firecracker, GuestTransportError, GuestUnavailable, GuestUnsaved, Profile, chunk, encode, read_trailer, with_guest,
+    Cancellation, Cancelled, Firecracker, GuestHandshakeTimeout, GuestTransportError, GuestUnavailable, GuestUnsaved,
+    Profile, chunk, encode, read_trailer, with_guest,
 )
 from compute_jobs import Jobs, fields
 from compute_workspaces import Backend, PriorGuest, Workspace
@@ -175,8 +176,9 @@ class Request(socketserver.StreamRequestHandler):
         caller = Caller(self.connection)
         with workspaces.lease(owner, spec, server.jobs, server.backend, caller,
                               terminal_generation=generation) as guest:
-            with_guest(guest["vsock"], server.backend.identity, caller, self.grant,
-                       starting=False, within=server.backend.silence_sec)
+            with workspaces.asking(owner, server.backend.silence_sec) as left:
+                with_guest(guest["vsock"], server.backend.identity, caller, self.grant,
+                           starting=False, within=left)
             delay = time.monotonic() - started
             logging.info("Workspace %s generation %s channel ready in %.3fs", owner, guest["generation"], delay)
             # Operator time holds capacity but it is neither a Keeper
@@ -189,6 +191,9 @@ class Request(socketserver.StreamRequestHandler):
                     self.rfile.read(1)
                 finally:
                     self.detach()
+                    # It served this channel. It has all of its time again,
+                    # also to save, whatever others waited for meanwhile.
+                    workspaces.heard(owner)
 
     def handle(self):
         server = cast(Server, self.server)
@@ -215,12 +220,12 @@ class Request(socketserver.StreamRequestHandler):
             started = time.monotonic()
             try:
                 self.serve_channel(server, owner, spec, started, command, ticket)
-            except GuestUnavailable:
+            except (GuestUnavailable, GuestHandshakeTimeout):
                 if isinstance(command, Terminal):
                     raise
                 # Only the pre-handoff handshake can take this path. The
                 # forced command has no descriptor and has sent no input.
-                logging.warning("Workspace %s was unreachable before handoff, requesting a fresh guest", owner)
+                logging.warning("Workspace %s did not answer before handoff, requesting a fresh guest", owner)
                 self.serve_channel(server, owner, spec, started, command, ticket)
         except Cancelled:
             logging.warning("Workspace request ended before its guest answered")

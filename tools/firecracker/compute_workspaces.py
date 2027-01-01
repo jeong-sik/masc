@@ -13,8 +13,7 @@ import time
 from typing import Protocol
 
 from boot_plan import Refusal
-from compute_guest import (Cancellation, Cancelled, GuestHandshakeTimeout, GuestTransportError, Profile,
-                           WorkspaceSyncFailed)
+from compute_guest import Cancellation, Cancelled, GuestTransportError, Profile, WorkspaceSyncFailed
 from workspace_history import History
 
 
@@ -30,8 +29,8 @@ class Backend(Protocol):
     silence_sec: int
 
     def start_guest(self, name: str, profile: Profile, caller: Cancellation, /) -> dict: ...
-    def sync_guest(self, guest: dict, *, starting: Cancellation | None) -> None:
-        """[starting] ends the wait for a guest's first answer. None for one that has answered."""
+    def sync_guest(self, guest: dict, *, caller: Cancellation, within: float | None) -> None:
+        """The guest has [within] to say hello. None for one that starts: until its VM ends."""
         ...
 
     def release_guest(self, name: str, guest: dict | None, /, *, save: bool) -> None:
@@ -73,9 +72,9 @@ class Writeback(Enum):
     UNCONFIRMED = auto()
 
 
-def flush_workspace(backend: Backend, name: str, guest: dict) -> Writeback:
+def flush_workspace(backend: Backend, name: str, guest: dict, within: float) -> Writeback:
     try:
-        backend.sync_guest(guest, starting=None)
+        backend.sync_guest(guest, caller=Cancellation(), within=within)
     except (GuestTransportError, WorkspaceSyncFailed, OSError) as error:
         # Another syncfs on a new descriptor can succeed after an I/O
         # error without recovering the lost data. Never clear this result.
@@ -83,6 +82,32 @@ def flush_workspace(backend: Backend, name: str, guest: dict) -> Writeback:
                         name, guest["generation"], error)
         return Writeback.UNCONFIRMED
     return Writeback.CONFIRMED
+
+
+@dataclass
+class Silence:
+    """How long requests have waited for the guest's hello since it last answered.
+
+    Each can leave before it comes, and the next one goes on from there. Time
+    in which nobody waits does not count."""
+
+    waited: float = 0
+    waiting: int = 0
+    since: float = 0
+
+    def so_far(self) -> float:
+        return self.waited + (time.monotonic() - self.since if self.waiting else 0)
+
+    def enter(self):
+        self.waited, self.since = self.so_far(), time.monotonic()
+        self.waiting += 1
+
+    def leave(self):
+        self.waited, self.since = self.so_far(), time.monotonic()
+        self.waiting -= 1
+
+    def end(self):
+        self.waited, self.since = 0, time.monotonic()
 
 
 @dataclass
@@ -99,8 +124,7 @@ class Allocation:
     tickets: set[str] = field(default_factory=set)
     last_ticket: str | None = None
     terminal: bool = False
-    # The last one to ask the guest got no answer. Do not wait for one again.
-    silent: bool = False
+    silence: Silence = field(default_factory=Silence)
     # Everyone who waits for the guest while it is STARTING.
     callers: list[Cancellation] = field(default_factory=list)
 
@@ -200,6 +224,25 @@ class Workspaces:
                 for entry in self.allocations.values()
                 if entry.phase == Phase.READY and entry.guest is not None
             }
+
+    @contextmanager
+    def asking(self, name: str, limit: float) -> Iterator[float]:
+        """Yield what is left of [limit] for the guest to say hello. Leaving without
+        an exception means that it did. A lease pins the allocation until return."""
+        with self.changed:
+            silence = self.allocations[name].silence
+            silence.enter()
+            left = limit - silence.so_far()
+        try:
+            yield left
+            self.heard(name)
+        finally:
+            with self.changed:
+                silence.leave()
+
+    def heard(self, name: str):
+        with self.changed:
+            self.allocations[name].silence.end()
 
     @contextmanager
     def granted(self, name: str, *, delay: float, probe: bool, ticket: str | None) -> Iterator[None]:
@@ -304,12 +347,14 @@ class Workspaces:
     def _release(self, name: str, entry: Allocation, backend: Backend, *, flush: bool):
         # Sync already has its own deadline. Only repeat
         # the generation-pinned teardown if its result was unconfirmed.
+        left = backend.silence_sec - entry.silence.so_far()
         if entry.guest is None or not flush:
             writeback = Writeback.NOT_REQUIRED
-        elif entry.silent:
+        elif left <= 0:
+            # Requests have already waited that long for an answer.
             writeback = Writeback.UNCONFIRMED
         else:
-            writeback = flush_workspace(backend, name, entry.guest)
+            writeback = flush_workspace(backend, name, entry.guest, left)
         while True:
             try:
                 # Asking a guest that did not manage to sync only takes as long again.
@@ -369,7 +414,7 @@ class Workspaces:
                     guest = backend.start_guest(name, boot, waiting)
                     entry.guest = guest
                     # Refuse an image without syncfs before the first write.
-                    backend.sync_guest(guest, starting=waiting)
+                    backend.sync_guest(guest, caller=waiting, within=None)
                 with self.changed:
                     entry.phase = Phase.READY
                     entry.busy_since = time.monotonic()
@@ -379,13 +424,11 @@ class Workspaces:
             if entry.guest is None:
                 raise Refusal("workspace launch did not return a guest")
             yield entry.guest
-        except GuestTransportError as error:
+        except GuestTransportError:
             # Retire a broken generation only after any other borrowers leave.
             # A later SSH channel can boot again. Never replay this request.
             with self.changed:
                 if entry.phase == Phase.READY:
-                    # Another borrower can still hear from it before it leaves.
-                    entry.silent = isinstance(error, GuestHandshakeTimeout) and entry.users == 1
                     self._release_ready(entry)
             raise
         finally:

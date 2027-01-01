@@ -12,11 +12,14 @@
 - Stopping a Firecracker VM gives it as long to save its work disk as any
   sandbox has to answer. It gave up after 10 seconds and stopped the VM anyway.
   A VM that was just found silent is ended at once, without being asked.
+- A warm workspace VM that stopped answering is replaced also when every
+  request gives up on it early. What they waited counts together, and the one
+  that reaches the worker's limit runs in the new VM.
 - A GitHub MCP request with a long deadline waits for a VM that has to boot
   first. The command then gets the time that the boot left.
-- A microVM that MASC boots itself has as long as any other sandbox to come up
-  and to say hello. The limits were 30 and 10 seconds, and a guest that missed
-  the second was replaced.
+- An Apple container or a Firecracker VM that MASC boots itself has as long as
+  any other sandbox to come up and to say hello. The limits were 30 and 10
+  seconds, and a guest that missed the second was replaced.
 
 ### Changed
 

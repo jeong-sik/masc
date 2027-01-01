@@ -575,6 +575,23 @@ let test_a_socket_with_no_agent_is_replaced () =
     check bool "the reason says no hello came" true (contains ~needle:"no hello" reason)
   | other -> fail (describe_check other)
 
+(* Only a guest that says nothing is ended without being asked to save. *)
+let test_an_agent_that_said_hello_is_not_silent () =
+  let { socket = agent_socket; _ } = the_agent () in
+  with_temp_dir
+  @@ fun dir ->
+  let host_socket = Filename.concat dir "proxy.sock" in
+  with_eio
+  @@ fun ~sw ~net ~clock:_ ->
+  let connections =
+    proxy ~sw ~net ~connection:Keeper_guest_socket.Published_socket ~agent_socket
+      ~mode:Drop_answers host_socket
+  in
+  (match Agent.check_agent ~host_socket ~expected ~connect_budget_sec:2.0 ~budget_sec:2.0 with
+   | Agent.Agent_unusable _ -> ()
+   | other -> fail (describe_check other));
+  check int "one connection was enough" 1 (connections ())
+
 (* Neither case says anything about the guest, so neither replaces it. *)
 let test_a_check_that_could_not_ask_replaces_nothing () =
   let { socket; _ } = the_agent () in
@@ -644,6 +661,8 @@ let () =
             test_an_agent_whose_hello_is_refused_is_replaced
         ; test_case "a socket with no agent is replaced" `Quick
             test_a_socket_with_no_agent_is_replaced
+        ; test_case "an agent that said hello is not silent" `Quick
+            test_an_agent_that_said_hello_is_not_silent
         ; test_case "a check that could not ask replaces nothing" `Quick
             test_a_check_that_could_not_ask_replaces_nothing
         ] )

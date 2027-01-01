@@ -198,7 +198,11 @@ def save_work_disk(vsock: Path, within: float | None) -> None:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
         def wait_no_longer() -> None:
             if until is not None:
-                peer.settimeout(max(0, until - monotonic()))
+                left = until - monotonic()
+                if left <= 0:
+                    # A timeout of 0 would not wait at all, and read nothing.
+                    raise TimeoutError("the guest agent did not answer in time")
+                peer.settimeout(left)
 
         wait_no_longer()
         peer.connect(str(vsock))

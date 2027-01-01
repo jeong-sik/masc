@@ -66,9 +66,11 @@ async function measureFields(editor, phase, width) {
     for (const input of root.querySelectorAll('input[type=text], input[type=number], select')) {
       const box = input.getBoundingClientRect()
       const label = input.labels[0]
-      const caption = [...label.childNodes].find(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim())
+      // The caption may be plain text or wrapped in an element. Stop
+      // before the control so its options cannot stand in for a caption.
       const range = document.createRange()
-      range.selectNodeContents(caption)
+      range.selectNodeContents(label)
+      if (label.contains(input)) range.setEndBefore(input)
       const intrinsicWidth = probe => {
         probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;width:max-content;max-width:none'
         label.append(probe)
@@ -77,7 +79,7 @@ async function measureFields(editor, phase, width) {
         return width
       }
       const text = document.createElement('span')
-      text.textContent = caption.textContent.trim()
+      text.textContent = range.toString().trim()
       const field = { type: input.type, left: box.left, right: box.right, width: box.width,
         caption: range.getBoundingClientRect().width, textWidth: intrinsicWidth(text) }
       if (input instanceof HTMLSelectElement) {
@@ -98,7 +100,7 @@ async function measureFields(editor, phase, width) {
     assert.equal(layout.pageOverflow, 0)
     for (const field of layout.fields) {
       assert.ok(field.width > 0 && field.left >= layout.left && field.right <= layout.right)
-      assert.ok(field.caption >= field.textWidth)
+      assert.ok(field.textWidth > 0 && field.caption >= field.textWidth)
       if (field.choiceWidth !== undefined) assert.ok(field.width >= field.choiceWidth)
     }
   })

@@ -47,18 +47,45 @@ LIST_TEXTS = """(() => {
 })()"""
 
 # Only the letters: borders and marks in the color of the text stay. Without
-# numbers, those of every text.
+# numbers, those of every text. An outline is as much of a letter as what fills it:
+# white letters in a black outline can be read on white.
 COLOR_LETTERS = """((numbers, color) => {
+  const canvas = new OffscreenCanvas(1, 1).getContext('2d'), known = new Map([['none', true]])
+  // What no reader is meant to see. A canvas keeps its own color when the paint is no
+  // color, such as a gradient of an SVG.
+  const isNothing = paint => {
+    if (!known.has(paint)) {
+      canvas.clearRect(0, 0, 1, 1)
+      canvas.fillStyle = 'black'
+      canvas.fillStyle = paint
+      canvas.fillRect(0, 0, 1, 1)
+      known.set(paint, canvas.getImageData(0, 0, 1, 1).data[3] === 0)
+    }
+    return known.get(paint)
+  }
+  const paintsOf = (box, background) => {
+    const style = getComputedStyle(box), drawing = box instanceof SVGGraphicsElement
+    const [fill, outline, width] = drawing ? [style.fill, style.stroke, style.strokeWidth]
+      : [style.webkitTextFillColor, style.webkitTextStrokeColor, style.webkitTextStrokeWidth]
+    return [
+      background !== null || !isNothing(fill) ? 'fill' : '',
+      parseFloat(width) > 0 && !isNothing(outline) ? 'outline' : '',
+    ].join(' ').trim()
+  }
   const wanted = numbers && new Set(numbers)
-  globalThis.textsOfThePage.forEach(({ box, background }, number) => {
-    if (wanted && !wanted.has(number)) return
-    box.setAttribute('data-masc-letters', '')
+  // Every style is read before the first one changes.
+  const marks = globalThis.textsOfThePage.flatMap(({ box, background }, number) =>
+    wanted && !wanted.has(number) ? [] : [{ box, background, paints: paintsOf(box, background) }])
+  for (const { box, background, paints } of marks) {
+    if (paints) box.setAttribute('data-masc-letters', paints)
     background?.setAttribute('data-masc-shown-through', '')
-  })
+  }
   const sheet = new CSSStyleSheet()
   sheet.replaceSync(`*, *::before, *::after { transition: none !important }
-    [data-masc-letters] { -webkit-text-fill-color: ${color} !important; -webkit-text-stroke-color: transparent !important }
-    svg [data-masc-letters] { fill: ${color} !important; stroke: transparent !important }
+    [data-masc-letters~=fill] { -webkit-text-fill-color: ${color} !important }
+    [data-masc-letters~=outline] { -webkit-text-stroke-color: ${color} !important }
+    svg [data-masc-letters~=fill] { fill: ${color} !important }
+    svg [data-masc-letters~=outline] { stroke: ${color} !important }
     [data-masc-shown-through] { background: none !important }`)
   globalThis.otherLetters = sheet
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
@@ -69,17 +96,20 @@ RESTORE_LETTERS = """(() => {
     for (const box of document.querySelectorAll(`[${name}]`)) box.removeAttribute(name)
 })()"""
 
+# Hands a picture of the screen to the page. The browser closes its pipe on a command
+# of 100 MB, which a few pictures of a large screen could make together.
+KEEP_PICTURE = """(async (name, data) => {
+  const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))], { type: 'image/png' }))
+  const canvas = new OffscreenCanvas(image.width, image.height).getContext('2d')
+  canvas.drawImage(image, 0, 0)
+  globalThis.screenWithLetters = { ...globalThis.screenWithLetters, [name]: canvas.getImageData(0, 0, image.width, image.height) }
+})(%s, %s)"""
+
 # Of each text, the letter that stands out least: what is behind a text can change
-# from one letter to the next.
-READ_LETTERS = """(async (drawn, bare, black, white, numbers) => {
-  const points = async data => {
-    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))], { type: 'image/png' }))
-    const canvas = new OffscreenCanvas(image.width, image.height).getContext('2d')
-    canvas.drawImage(image, 0, 0)
-    return canvas.getImageData(0, 0, image.width, image.height)
-  }
-  const { data: on, width, height } = await points(drawn)
-  const [off, dark, lit] = (await Promise.all([bare, black, white].map(points))).map(({ data }) => data)
+# from one letter to the next. A letter under a veil that leaves the others of its
+# text clear is not read, since a thin one looks the same.
+READ_LETTERS = """(numbers => {
+  const { asDrawn: { data: on, width, height }, transparent: { data: off }, black: { data: dark }, white: { data: lit } } = globalThis.screenWithLetters
   // WCAG 2.2, relative luminance.
   const linear = Float64Array.from({ length: 256 }, (_, value) => {
     const part = value / 255
@@ -97,17 +127,8 @@ READ_LETTERS = """(async (drawn, bare, black, white, numbers) => {
         for (let x = Math.max(0, Math.ceil(box.left * scale)); x < right; x++) use((y * width + x) * 4)
     }
   }
-  const canvas = new OffscreenCanvas(1, 1).getContext('2d')
-  // What no reader is meant to see: a canvas takes no color from "none".
-  const isNothing = paint => {
-    canvas.clearRect(0, 0, 1, 1)
-    canvas.fillStyle = 'transparent'
-    canvas.fillStyle = paint
-    canvas.fillRect(0, 0, 1, 1)
-    return canvas.getImageData(0, 0, 1, 1).data[3] === 0
-  }
   const wanted = numbers && new Set(numbers), segmenter = new Intl.Segmenter()
-  return globalThis.textsOfThePage.flatMap(({ text, box, background }, number) => {
+  return globalThis.textsOfThePage.flatMap(({ text, box }, number) => {
     // A folded box still has a place for what it holds.
     if (wanted && !wanted.has(number) || !box.checkVisibility()) return []
     const range = document.createRange()
@@ -116,8 +137,6 @@ READ_LETTERS = """(async (drawn, bare, black, white, numbers) => {
     let most = 0
     through(lines, i => { most = Math.max(most, lit[i] - dark[i]) })
     if (most === 0) return []
-    const drawing = box instanceof SVGGraphicsElement, style = getComputedStyle(box)
-    if (background === null && isNothing(drawing ? style.fill : style.webkitTextFillColor)) return []
     let least = null
     for (const { index, segment } of segmenter.segment(text.data)) {
       if (!segment.trim()) continue
@@ -135,21 +154,25 @@ READ_LETTERS = """(async (drawn, bare, black, white, numbers) => {
       if (best > 0 && (least === null || best < least.contrast)) least = { contrast: best, at, index }
     }
     if (least === null) return []
-    const size = parseFloat(style.fontSize) * (drawing ? box.getScreenCTM().a : 1)
+    const style = getComputedStyle(box)
+    const size = parseFloat(style.fontSize) * (box instanceof SVGGraphicsElement ? box.getScreenCTM().a : 1)
     const central = lines.every(({ top, right, bottom, left }) =>
       top >= innerHeight / 4 && bottom <= innerHeight * 3 / 4 && left >= 0 && right <= innerWidth)
     return [[number, text.data.trim(), size, Number(style.fontWeight), central, least.contrast, color(on, least.at), color(off, least.at), least.index]]
   })
-})(%s, %s, %s, %s, %s)"""
+})(%s)"""
 
 TO_THE_MIDDLE = """((number, index) => {
   const { text, box } = globalThis.textsOfThePage[number]
   box.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
-  // The box of a long text is taller than the screen.
-  const range = document.createRange()
+  // The box of a long text is taller than the screen, or than a box that it scrolls in.
+  const range = document.createRange(), page = document.scrollingElement
   range.setStart(text, index)
-  const { top, bottom } = range.getBoundingClientRect()
-  scrollBy({ top: (top + bottom - innerHeight) / 2, behavior: 'instant' })
+  for (let at = box; at !== null; at = at.parentElement) {
+    if (at !== page && !['auto', 'scroll'].includes(getComputedStyle(at).overflowY)) continue
+    const letter = range.getBoundingClientRect(), frame = at === page ? { top: 0, bottom: innerHeight } : at.getBoundingClientRect()
+    at.scrollBy({ top: (letter.top + letter.bottom - frame.top - frame.bottom) / 2, behavior: 'instant' })
+  }
 })(%d, %d)"""
 
 
@@ -199,28 +222,23 @@ def needed(size: float, weight: float) -> float:
     return CONTRAST_OF_LARGE if size >= LARGE_PX or (size >= LARGE_BOLD_PX and weight >= BOLD) else CONTRAST
 
 
-def picture(browser: PageBrowser) -> str:
-    """The screen as a string of a program."""
-    return json.dumps(base64.b64encode(browser.screen_picture()).decode("ascii"))
-
-
-def picture_with(browser: PageBrowser, numbers: str, color: str) -> str:
-    """The screen with the letters of these texts in that color."""
-    browser.run(COLOR_LETTERS % (numbers, json.dumps(color)))
-    drawn = picture(browser)
-    browser.run(RESTORE_LETTERS)
-    browser.end_entrances()
-    return drawn
+def keep_picture(browser: PageBrowser, name: str) -> None:
+    data = base64.b64encode(browser.screen_picture()).decode("ascii")
+    browser.run(KEEP_PICTURE % (json.dumps(name), json.dumps(data)))
 
 
 def read_letters(browser: PageBrowser, only: set[int] | None = None) -> dict[int, Letters]:
     """The texts on the screen, by their number in the page."""
     numbers = json.dumps(None if only is None else sorted(only))
     browser.end_entrances()
-    drawn = picture(browser)
-    others = (picture_with(browser, numbers, color) for color in ("transparent", "black", "white"))
+    keep_picture(browser, "asDrawn")
+    for color in ("transparent", "black", "white"):
+        browser.run(COLOR_LETTERS % (numbers, json.dumps(color)))
+        keep_picture(browser, color)
+        browser.run(RESTORE_LETTERS)
+        browser.end_entrances()
     found: dict[int, Letters] = {}
-    match browser.run(READ_LETTERS % (drawn, *others, numbers)):
+    match browser.run(READ_LETTERS % numbers):
         case [*texts]:
             for read in texts:
                 match read:

@@ -369,6 +369,9 @@ section { position: relative; box-sizing: border-box; height: 100vh } section:fi
 <p class="same" style="background: #ffffff">바탕과 색이 같은 글</p>
 <p style="background: linear-gradient(90deg, #ffffff 60px, #222222 60px); color: #222222">앞만 보이고 뒤는 묻힌 글</p>
 <p style="background: linear-gradient(90deg, #ffffff 60px, #222222 60px); color: #222222; opacity: .8">비치는 글도 뒤가 묻힌다</p>
+<div style="height: 70px; overflow-y: auto"><p style="width: 60px; background: linear-gradient(#222222 30px, #ffffff 30px); color: #222222">첫 줄만 묻힌 긴 글이 안에서 따로 움직이는 상자에 있다. 가운데로 옮기면 첫 줄은 상자 밖으로 나간다.</p></div>
+<p style="background: #ffffff; color: #ffffff; -webkit-text-stroke: 4px #000000; paint-order: stroke">테두리로 읽는 글</p>
+<p style="background: #ffffff; color: transparent; -webkit-text-stroke: 2px #fafafa; font-size: 24px">테두리만 있는 글</p>
 <div style="background: #ffffff"><p style="background: linear-gradient(#949494, #949494) text; color: transparent">바탕이 비치는 글</p></div>
 <div style="position: relative"><p>덮인 글</p><i style="position: absolute; inset: 0; background: #ffffff"></i></div>
 <p style="color: transparent">보이지 않게 둔 글</p>
@@ -376,7 +379,11 @@ section { position: relative; box-sizing: border-box; height: 100vh } section:fi
 <p style="position: absolute; bottom: 0">아래 막대에 가린 글</p>
 <p aria-hidden="true" style="color: var(--paper); background: var(--paper)">장식</p></section>
 <section><p>위 막대에 가린 글</p>
-<svg viewBox="0 0 200 50" width="200" height="50"><rect width="200" height="50" fill="#333333"/><text x="10" y="30" font-size="16" fill="#777777">그림 속 글</text></svg></section>
+<svg viewBox="0 0 200 50" width="200" height="50"><rect width="200" height="50" fill="#333333"/><text x="10" y="30" font-size="16" fill="#777777">그림 속 글</text></svg>
+<svg viewBox="0 0 200 50" width="200" height="50"><linearGradient id="same"><stop stop-color="#333333"/></linearGradient>
+<rect width="200" height="50" fill="#333333"/><g fill="url(#same)"><text x="10" y="30" font-size="16">무늬로 칠한 글</text></g></svg>
+<svg viewBox="0 0 200 50" width="200" height="50" fill="none" stroke="#767676"><rect width="200" height="50" fill="#ffffff" stroke="none"/>
+<text x="10" y="30" font-size="13" fill="#767676">테두리와 색이 같은 글</text></svg></section>
 <section class="dark-only"><p style="background: #777777; color: #888888">어두운 화면에만 있는 글</p></section><footer></footer></body></html>|};
   look ~base_path ~save ~name:"wide" ~screens:[ "phone" ]
     {|<!doctype html><html lang="ko" data-masc-foundation="off"><head><meta charset="utf-8">

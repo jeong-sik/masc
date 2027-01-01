@@ -711,6 +711,13 @@ and a positive `per_query` depth for each subject. This adds a model call
 only when there are other sources to search. The two steps can use the same
 model. Changing either prompt resets the pass.
 
+The reply is one object containing only `searches`. Each subject must
+occur once in that array with its `fact_id`, `per_query` and `alternatives`.
+An empty array of alternatives selects the original. The host reader is
+the same for HTTP and CLI, including clients whose native schema cannot
+express all the bounds. The reader checks the envelope and all row
+shapes before resolving identities and aggregate allowances.
+
 One subject's alternative expressions together must fit the existing World
 search query bounds in bytes and words. The original and all alternatives
 share a single World search result allowance. The host checks the aggregate
@@ -1093,6 +1100,12 @@ reads both histories in one snapshot without updating either one.
   caller before a grant. `wait_ms` sums monotonic elapsed milliseconds
   over those two outcomes. Immediate choices and open waits contribute
   nothing. The current stage is reported separately.
+- `search_rejections` counts the first failed host check per JSON search
+  answer, including an answer followed by a successful candidate. The
+  reader reports immediately, so the corresponding dispatch may only
+  appear when the walk ends. An empty object records no such rejection.
+  Older servers can omit this field. These counts exclude classification,
+  transport failures and replies that never reached the reader.
 - `search_reuses` counts expansions taken from a withdrawn pass after
   another input and authority check. Splitting a batch within a pass
   does not enter this count. A reused plan can still lead to a refusal.
@@ -1101,6 +1114,20 @@ reads both histories in one snapshot without updating either one.
   pass, using the same labels as the last pass. Several checks may fail
   together. One broken chain can stop a request without establishing
   that an individual source changed.
+
+The keys in `search_rejections` do not include IDs, text or reader
+messages. They do not enter a model prompt or change candidate selection.
+The existing `invalid_plan` in coverage still describes subjects that
+needed the original-only fallback.
+
+| Counter | First failed check |
+| --- | --- |
+| `wrong_count` | The only field is the searches array, with too few or too many rows. |
+| `wrong_shape` | Any other envelope or row error, including an unknown ID, invalid depth, blank term or oversized array. |
+| `repeated_subject` | A selected fact occurs twice, including under different local IDs. |
+| `null_character` | An alternative contains a NUL character. |
+| `alternative_bytes`, `alternative_words` | One subject's combined alternatives exceed the corresponding bound before deduplication. |
+| `result_limit` | Depth times the number of distinct searches, including the original, exceeds the subject's result budget. |
 
 `drained` and `nothing_pending` describe the work found in the readable
 inventory. Either can accompany a partial read. The maintenance tick

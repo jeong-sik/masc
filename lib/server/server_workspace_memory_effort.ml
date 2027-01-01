@@ -23,6 +23,7 @@ type t =
   { search : walk
   ; classify : walk
   ; search_reuses : int
+  ; search_rejections : int Counts.t
   ; withdrawals : int Counts.t
   ; input_checks : int Counts.t
   ; continuity_checks : int Counts.t
@@ -31,6 +32,7 @@ type t =
 let empty =
   let walk = { dispatched = 0; granted = 0; stopped = 0; wait_ms = 0. } in
   { search = walk; classify = walk; search_reuses = 0
+  ; search_rejections = Counts.empty
   ; withdrawals = Counts.empty; input_checks = Counts.empty; continuity_checks = Counts.empty }
 ;;
 
@@ -82,11 +84,25 @@ let describe = function
     "input_committed", checks, breaks
 ;;
 
+let incr counts code =
+  Counts.update code (function None -> Some 1 | Some n -> Some (n + 1)) counts
+;;
+
+let reject_search t (reason : Workspace_memory_search_plan.violation) =
+  let code = match reason with
+    | Wrong_count -> "wrong_count"
+    | Wrong_shape -> "wrong_shape"
+    | Repeated_subject -> "repeated_subject"
+    | Null_character -> "null_character"
+    | Alternative_bytes -> "alternative_bytes"
+    | Alternative_words -> "alternative_words"
+    | Result_limit -> "result_limit"
+  in
+  { t with search_rejections = incr t.search_rejections code }
+;;
+
 let withdraw t why =
   let reason, checks, breaks = describe why in
-  let incr counts code =
-    Counts.update code (function None -> Some 1 | Some n -> Some (n + 1)) counts
-  in
   { t with withdrawals = incr t.withdrawals reason
          ; input_checks = List.fold_left incr t.input_checks checks
          ; continuity_checks = List.fold_left incr t.continuity_checks breaks }
@@ -116,6 +132,7 @@ let to_json ~since t =
          ; "search", walk t.search
          ; "classify", walk t.classify
          ; "search_reuses", `Int t.search_reuses
+         ; "search_rejections", counts t.search_rejections
          ; "withdrawals", counts t.withdrawals
          ; "input_checks", counts t.input_checks
          ; "continuity_checks", counts t.continuity_checks ]

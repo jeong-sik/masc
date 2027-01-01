@@ -206,28 +206,35 @@ let heard one =
 type answer = Searches of Search.t | Assignments of Ledger.plan
 type ask_error = Interrupted of callback_error | Lane_unavailable of string
 
-let ask_step ~base_path ~check ~changed ~observe ~record ~slots (batch : Request.batch) step =
-  let contract shape wrap =
-    let decode json = Argument_shape.read shape "workspace curator" json |> Result.map wrap in
-    Argument_shape.schema shape, decode
-  in
-  let operation, rendered_prompt, (schema, decode) =
+let ask_step ~base_path ~check ~changed ~observe ~record ~reject_search ~slots
+    (batch : Request.batch) step =
+  let operation, rendered_prompt, schema, validate =
     match step with
     | Request.Plan_search prompt ->
-      let selected = Request.selected_ids batch in
-      Memory_lane_usage.Plan_search, prompt, contract (Search.response ~selected) (fun plans -> Searches plans)
+      let schema, read = Search.contract ~selected:(Request.selected_ids batch) in
+      let validate json =
+        match read json with
+        | Ok plans -> Ok (Searches plans)
+        | Error why ->
+          reject_search why;
+          Error Search.Invalid_plan
+      in
+      Memory_lane_usage.Plan_search, prompt, schema, validate
     | Classify ->
-      Memory_lane_usage.Classify, batch.rendered_prompt,
-      contract (Decision.response ~batch) (fun plan -> Assignments plan)
+      let shape = Decision.response ~batch in
+      let validate json =
+        match Argument_shape.read shape "workspace curator" json with
+        | Ok plan -> Ok (Assignments plan)
+        | Error _ -> Error Search.Invalid_plan
+      in
+      Memory_lane_usage.Classify, batch.rendered_prompt, Argument_shape.schema shape, validate
   in
   let ready () = Result.map_error (fun reason -> Interrupted reason) (check ()) in
   let* () = ready () in
   observe Choosing_slot;
   let reply =
     Memory_lane_usage.observe ~on_dispatch:(fun () -> record Effort.Dispatched) operation (fun () ->
-      walk_slots ~base_path ~check ~changed ~observe ~record ~schema ~rendered_prompt
-        ~validate:(fun json -> decode json |> Result.map_error (fun _ -> Search.Invalid_plan))
-        slots)
+      walk_slots ~base_path ~check ~changed ~observe ~record ~schema ~rendered_prompt ~validate slots)
   in
   Eio.Fiber.check ();
   let* () = ready () in
@@ -679,7 +686,10 @@ let run_step ~base_path ~owner ~check ~render ~ledger ~candidates batch step =
     in
     let operation = match visit with Choosing_queries -> Effort.Search | Classifying _ -> Effort.Classify in
     let record receipt = record_work owner (fun t -> Effort.record t operation receipt) in
-    let response = ask_step ~base_path ~check ~changed:owner.changed ~observe ~record ~slots batch step in
+    let reject_search why = record_work owner (fun t -> Effort.reject_search t why) in
+    let response =
+      ask_step ~base_path ~check ~changed:owner.changed ~observe ~record ~reject_search ~slots batch step
+    in
     (* Search failures say nothing about classification capacity. Never
        take this path for a cancellation or a lost read authority. *)
     let originals first rest =

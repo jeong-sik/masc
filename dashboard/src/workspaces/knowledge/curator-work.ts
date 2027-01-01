@@ -31,6 +31,16 @@ export const continuityWords = new Map<string, string>([
   ['predecessor_mismatch', '수집 후 받은 쓰기 알림의 이전 버전이 마지막으로 확인한 버전과 달랐습니다.'],
 ])
 
+const searchRejectionWords = new Map<string, string>([
+  ['wrong_count', '검색 계획 수가 요청한 기억 수와 다릅니다.'],
+  ['wrong_shape', '응답 형식이나 개별 항목의 값이 요청 조건과 다릅니다.'],
+  ['repeated_subject', '같은 기억의 검색 계획이 두 번 이상 들어왔습니다.'],
+  ['null_character', '대체 검색어에 널 문자가 있습니다.'],
+  ['alternative_bytes', '한 기억의 대체 검색어를 합친 크기가 바이트 한도를 넘었습니다.'],
+  ['alternative_words', '한 기억의 대체 검색어를 합친 단어 수가 한도를 넘었습니다.'],
+  ['result_limit', '원문과 대체 검색어로 요청한 결과 수의 합이 한도를 넘었습니다.'],
+])
+
 const counter = Schema.declare(isCount)
 const WalkSchema = Schema.Struct({
   dispatched: counter,
@@ -56,12 +66,19 @@ const counts = Schema.declare((raw): raw is Counts => isRecord(raw)
   && Object.entries(raw).every(([key, n]) => key.length > 0 && isCount(n) && n > 0))
 const RetirementSchema = Schema.Struct({
   search_reuses: counter,
+  search_rejections: Schema.optional(Schema.Unknown),
   withdrawals: counts,
   input_checks: counts,
   continuity_checks: counts,
 })
 type Retirement = Schema.Schema.Type<typeof RetirementSchema>
 const total = (rows: Counts) => Object.values(rows).reduce((sum, n) => sum + n, 0)
+
+// A reader can reject a JSON answer while the walk is still running.
+// Its dispatch will enter the totals only at the end of that walk.
+const decodeRejections = Schema.decodeUnknownResult(
+  counts.pipe(Schema.filter<Counts>(rows => Number.isSafeInteger(total(rows)))),
+)
 
 // Each failed check occurs at most once per affected pass. A pass may
 // have multiple failures, so their sum can exceed the number of passes.
@@ -132,9 +149,12 @@ export function workHistory(raw: unknown, since: string, id: string, expanded: b
 }
 
 function retirements(work: Retirement, id: string, expanded: boolean, toggle: () => void) {
+  const rejected = work.search_rejections === undefined ? null : decodeRejections(work.search_rejections)
   return html`
-    <div className="kn-curator-counts" role="group" aria-label="검색어 재사용과 철회">
+    <div className="kn-curator-counts" role="group" aria-label="검색어 재사용·응답 거절·요청 철회">
       <span>검색어 재사용 ${count(work.search_reuses)}회</span>
+      ${rejected?.ok && html`<span>검색 응답 거절 ${count(total(rejected.value))}회</span>`}
+      ${rejected && !rejected.ok && html`<span>검색 응답 거절 횟수를 확인할 수 없습니다.</span>`}
       <button type="button" className="btn-ghost kn-btn-compact kn-curator-toggle"
         aria-expanded=${expanded} aria-controls=${expanded ? id : undefined} onClick=${toggle}>
         <span aria-hidden="true">${expanded ? '▾' : '▸'}</span>
@@ -144,6 +164,10 @@ function retirements(work: Retirement, id: string, expanded: boolean, toggle: ()
     ${expanded && html`<div id=${id} className="kn-curator-work-detail">
       <p>호출은 모델에 요청을 보내거나 클라이언트를 실행한 횟수입니다. 실패한 호출도 실행이 끝나면 포함됩니다.</p>
       <p>여러 계정에 동시에 대기해도 한 번으로 셉니다. 자리를 받거나 중단된 대기만 합산합니다.</p>
+      ${rejected?.ok && total(rejected.value) > 0 && html`
+        ${reasons('검색 응답 거절 사유', rejected.value, searchRejectionWords)}
+        <p>검색 계획을 담은 JSON 응답마다 처음 실패한 조건을 한 번 셉니다. 호출이 끝나기 전에 거절이 먼저 표시될 수 있습니다. 다음 모델이 성공해도 앞선 거절은 남습니다.</p>
+      `}
       ${reasons('철회 사유', work.withdrawals, withdrawalWords)}
       ${work.withdrawals.input_committed && html`<p>한 번의 철회에서 여러 검사가 실패할 수 있습니다.</p>`}
       ${reasons('입력 확인 실패', work.input_checks, inputCheckWords)}

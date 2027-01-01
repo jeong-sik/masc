@@ -247,6 +247,8 @@ let test_curator_status_follows_the_current_reader () =
       let work = member "work_history" observed in
       Alcotest.(check bool) "an inventory failure withdrew no model request" true
         (member "withdrawals" work = `Assoc []);
+      Alcotest.(check bool) "the inventory failed before any search answer"
+        (member "search_rejections" work = `Assoc []);
       Alcotest.(check int) "the owner attempted no classification" 0
         (work |> member "classify" |> member "dispatched" |> Yojson.Safe.Util.to_int);
       let outcome = observed |> member "last_pass" |> member "outcome" in

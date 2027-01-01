@@ -57,6 +57,13 @@ let lookup id depth terms =
 
 let decode selected entries = Search.decode ~selected (`Assoc [ "searches", `List entries ])
 
+let refused selected entries expected =
+  let _, read = Search.contract ~selected in
+  let answer = `Assoc ["searches", `List entries] in
+  match read answer with
+  | Error why -> why = expected && Result.is_error (Search.decode ~selected answer)
+  | Ok _ -> false
+
 let searches selected entries =
   match decode selected entries with
   | Ok plan -> Request.Planned plan
@@ -190,13 +197,16 @@ let test_query_identity_at_the_result_limit () =
      Alcotest.(check bool) "the translation still reaches the classifier" true
        (row.neighbors = [peer; translation])
    | _ -> Alcotest.fail "expected one selected subject");
-  let refused depth expressions = Result.is_error (decode selected [lookup "new" depth expressions]) in
+  let refused depth expressions = refused selected [lookup "new" depth expressions] in
   Alcotest.(check bool) "different term counts still need separate results" true
-    (refused depth [repeated; "mooring"]);
+    (refused depth [repeated; "mooring"] Search.Result_limit);
   Alcotest.(check bool) "a repeated long phrase is not folded either" true
-    (refused Limits.max_limit [subject.claim ^ " PIER"]);
+    (refused Limits.max_limit [subject.claim ^ " PIER"] Search.Result_limit);
   Alcotest.(check bool) "duplicate input still consumes the word allowance" true
-    (refused 1 (List.init (Limits.max_words + 1) (fun _ -> "pier")))
+    (refused 1 (List.init Limits.max_words (fun _ -> "pier pier"))
+       Search.Alternative_words);
+  Alcotest.(check bool) "the schema enforces the maximum array length first" true
+    (refused 1 (List.init (Limits.max_words + 1) (fun _ -> "pier")) Search.Wrong_shape)
 
 let test_curator_query_spaces () =
   let module Limits = Masc.World_memory_search in
@@ -226,13 +236,13 @@ let test_curator_query_spaces () =
   let accepted expression = Result.is_ok (decode selected [lookup "new" 1 [expression]]) in
   let words n = String.concat "\u{3000}" (List.init n (fun _ -> "a")) in
   Alcotest.(check bool) "the last word is within the allowance" true (accepted (words Limits.max_words));
-  Alcotest.(check bool) "a wide separator cannot hide an extra word" false
-    (accepted (words (Limits.max_words + 1)));
+  Alcotest.(check bool) "a wide separator cannot hide an extra word" true
+    (refused selected [lookup "new" 1 [words (Limits.max_words + 1)]] Search.Alternative_words);
   let suffix = "\u{3000}c" in
   let bytes n = String.make (n - String.length suffix) 'b' ^ suffix in
   Alcotest.(check bool) "original UTF-8 bytes at the boundary fit" true (accepted (bytes Limits.max_query_bytes));
-  Alcotest.(check bool) "a separator costs all its original bytes" false
-    (accepted (bytes (Limits.max_query_bytes + 1)))
+  Alcotest.(check bool) "a separator costs all its original bytes" true
+    (refused selected [lookup "new" 1 [bytes (Limits.max_query_bytes + 1)]] Search.Alternative_bytes)
 
 let test_searches_reach_sources_by_identity () =
   let dock = pending "port" "야간 계류 허용" and signal = pending "port" "등대 수리" in
@@ -246,13 +256,20 @@ let test_searches_reach_sources_by_identity () =
   Alcotest.(check bool) "an empty selection has exactly the empty plan" true
     (match decode [] [] with Ok plan -> Ledger.Fact_map.is_empty plan | Error _ -> false);
   Alcotest.(check bool) "no subject can be invented for the empty selection" true
-    (Result.is_error (decode [] [lookup "new" 1 []]));
+    (refused [] [lookup "new" 1 []] Search.Wrong_count);
   Alcotest.(check bool) "two labels cannot overwrite one fact's search" true
-    (Result.is_error (decode ["new", dock; "other", dock]
-      [lookup "new" 1 []; lookup "other" 2 ["beacon"]]));
+    (refused ["new", dock; "other", dock]
+      [lookup "new" 1 []; lookup "other" 2 ["beacon"]] Search.Repeated_subject);
   Alcotest.(check bool) "a repeated local ID cannot cover two facts" true
-    (Result.is_error (decode ["new", dock; "new", signal]
-      [lookup "new" 1 []; lookup "new" 2 ["beacon"]]));
+    (refused ["new", dock; "new", signal]
+      [lookup "new" 1 []; lookup "new" 2 ["beacon"]] Search.Repeated_subject);
+  let first = lookup "new" 1 ["harbor\000tide"] in
+  Alcotest.(check bool) "read the row count before validating either row" true
+    (refused selected [first] Search.Wrong_count);
+  Alcotest.(check bool) "unlisted subjects cannot enter the plan" true
+    (refused selected [first; lookup "third" 1 []] Search.Wrong_shape);
+  Alcotest.(check bool) "a failed text check precedes the second row's duplicate" true
+    (refused selected [first; lookup "new" 1 []] Search.Null_character);
   let run ?(pending = [dock; signal]) ?(frame = max_int) search =
     get (Request.prepare ~search ~render ~ledger:Ledger.empty ~current:inventory ~pending
            ~previous_claims:Ledger.Fact_map.empty ~size:Request.Fill_frame ~frame

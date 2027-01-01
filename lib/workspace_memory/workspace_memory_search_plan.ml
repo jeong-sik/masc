@@ -82,20 +82,40 @@ let originals ~because:(first, rest) selected =
     Ledger.Fact_map.add f.fact query plans) Ledger.Fact_map.empty selected
 ;;
 
+type violation =
+  | Wrong_count
+  | Wrong_shape
+  | Repeated_subject
+  | Null_character
+  | Alternative_bytes
+  | Alternative_words
+  | Result_limit
+
+let explain = function
+  | Wrong_count -> "wrong number of search subjects"
+  | Wrong_shape -> "invalid search response"
+  | Repeated_subject -> "repeated search subject"
+  | Null_character -> "invalid search terms"
+  | Alternative_bytes -> "searches exceed a subject's query allowance"
+  | Alternative_words -> "too many words in a subject's searches"
+  | Result_limit -> "searches exceed a subject's total result allowance"
+;;
+
 (* Charge the raw alternatives against the input limits before coalescing
    equivalent searches for the result allowance. *)
 let alternatives items =
   let rec collect bytes left acc = function
     | [] -> Ok (List.rev acc)
-    | text :: rest when String.length text <= bytes && left > 0 ->
+    | text :: _ when String.length text > bytes -> Error Alternative_bytes
+    | _ :: _ when left <= 0 -> Error Alternative_words
+    | text :: rest ->
       if String.contains text '\000'
-      then Error "invalid search terms"
+      then Error Null_character
       else
         let terms = String_util.query_tokens (for_index text) in
         let count = List.length terms in
-        if count > left then Error "too many words in a subject's searches"
+        if count > left then Error Alternative_words
         else collect (bytes - String.length text) (left - count) (String.concat " " terms :: acc) rest
-    | _ :: _ -> Error "searches exceed a subject's query allowance"
   in
   collect Limits.max_query_bytes Limits.max_words [] items
 ;;
@@ -118,14 +138,14 @@ let resolve rows =
     | [] -> Ok plan
     | ((subject : Ledger.pending_fact), per_query, terms) :: rest ->
       let* () =
-        if Ledger.Fact_map.mem subject.fact plan then Error "repeated search subject" else Ok ()
+        if Ledger.Fact_map.mem subject.fact plan then Error Repeated_subject else Ok ()
       in
       let* terms = alternatives terms in
       let original = for_index subject.claim in
       let alternatives = distinct ~original terms in
       (* The original shares the result allowance with all the probes. *)
       if per_query > Limits.max_limit / (1 + List.length alternatives)
-      then Error "searches exceed a subject's total result allowance"
+      then Error Result_limit
       else
         let query = { original; per_query; alternatives; problems = Problems.empty } in
         collect (Ledger.Fact_map.add subject.fact query plan) rest
@@ -133,10 +153,12 @@ let resolve rows =
   collect Ledger.Fact_map.empty rows
 ;;
 
-let response ~selected =
+let key = "searches"
+
+let proposals ~selected =
   let open Shape in
   match selected with
-  | [] -> closed (let+ () = need "searches" nothing_in_it in Ledger.Fact_map.empty)
+  | [] -> closed (let+ () = need key nothing_in_it in Ok Ledger.Fact_map.empty)
   | _ :: _ ->
     let size = List.length selected in
     let row = closed (
@@ -145,8 +167,28 @@ let response ~selected =
       and+ terms = need "alternatives" (many ~most:Limits.max_words text) in
       subject, per_query, terms)
     in
-    closed (need "searches" (many ~least:size ~most:size row))
-    |> checked resolve
+    closed (let+ rows = need key (many ~least:size ~most:size row) in resolve rows)
+;;
+
+let response ~selected =
+  proposals ~selected |> Shape.checked (Result.map_error explain)
+;;
+
+let contract ~selected =
+  let shape = proposals ~selected in
+  let read json =
+    match Shape.read shape "workspace curator search" json with
+    | Ok result -> result
+    | Error _ ->
+      (* The closed reader checks the list length before any row.
+         Only distinguish that failure for an otherwise exact envelope.
+         Never interpret the error text or read a row again. *)
+      match json with
+      | `Assoc [name, `List rows]
+        when String.equal name key && List.compare_lengths rows selected <> 0 -> Error Wrong_count
+      | _ -> Error Wrong_shape
+  in
+  Shape.schema shape, read
 ;;
 
 let decode ~selected = Shape.read (response ~selected) "workspace curator search"

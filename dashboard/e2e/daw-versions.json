@@ -1,0 +1,70 @@
+{
+  "base": "d8dcc22cd231d456f411ffadaeaeea3108bcfa9a",
+  "head": "dca41cc9111e3a8dc0bd1b262c5c118b8f9ec665",
+  "files": {
+    "studio-web/piano-roll.mjs": {
+      "base": "bb8b82eb59cbcf275527b963cb1642df49f67124",
+      "change": "0ac71f05302c1af6b7cd86cd080a3d92e7b0e0a9",
+      "table": [
+        [
+          921,
+          4,
+          "      if (start.change && state === before) redraw()"
+        ],
+        [
+          872,
+          4,
+          "    if (ended?.change) {",
+          "      if (restore) redraw()"
+        ],
+        [
+          408,
+          2,
+          "      if (gridChanged || item.index !== index || !sameLane(item.track.notes, t.notes)) changed.push(item)"
+        ],
+        [
+          294,
+          1,
+          "    paintLaneNotes(result, track.notes, scale, low, high)"
+        ],
+        [
+          281,
+          5,
+          "    for (const n of track.notes) {",
+          "      low = Math.min(low, n.pitch)",
+          "      high = Math.max(high, n.pitch)",
+          "      start = Math.min(start, n.tick)",
+          "      end = Math.max(end, n.tick + n.duration)"
+        ],
+        [
+          272,
+          5
+        ],
+        [
+          197,
+          5,
+          "  const spans = notes.length * minWidth > width ? new Map() : null",
+          "  for (const n of notes) {",
+          "    const y = Math.round(height - 7 - (high === low ? 0.5 : (n.pitch - low) / (high - low)) * (height - 15))",
+          "    const x = n.tick * scale",
+          "    const size = Math.max(minWidth, n.duration * scale - 0.6)"
+        ],
+        [
+          185,
+          8,
+          "function paintLaneNotes({ ctx, width, height }, notes, scale, low, high) {"
+        ],
+        [
+          167,
+          16,
+          "// Only the position and shape of the marks appear in the track overview.",
+          "function sameLane(a, b) {",
+          "  return a === b || (a.length === b.length && a.every((n, i) => {",
+          "    const other = b[i]",
+          "    return n === other || (n.tick === other.tick && n.duration === other.duration && n.pitch === other.pitch)",
+          "  }))"
+        ]
+      ]
+    }
+  }
+}

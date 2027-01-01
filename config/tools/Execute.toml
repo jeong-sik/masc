@@ -83,7 +83,6 @@ description = "Search a commit in the sandbox checkout."
 [[params]]
 name = "git_grep"
 type = "object"
-additional_properties = false
 description = "Search text files at one Git commit. Requires Git and Python 3. Leaves the checkout and refs unchanged. Exit 1 means no match."
 
 [[params.params]]

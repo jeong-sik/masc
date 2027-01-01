@@ -1,5 +1,6 @@
-import { formatDurationCompound } from '../../lib/format-time'
+import { formatDurationCompound, SECONDS_PER_MINUTE } from '../../lib/format-time'
 import { html } from '../../lib/html'
+import { isCount, isRecord } from '../../lib/type-guards'
 import { Schema } from '../../lib/wire-schema'
 
 export const count = (n: number) => html`<data value=${n}>${n.toLocaleString('ko-KR')}</data>`
@@ -30,7 +31,7 @@ export const continuityWords = new Map<string, string>([
   ['predecessor_mismatch', '수집 후 받은 쓰기 알림의 이전 버전이 마지막으로 확인한 버전과 달랐습니다.'],
 ])
 
-const counter = Schema.NonNegativeInt.pipe(Schema.filter<number>(Number.isSafeInteger))
+const counter = Schema.declare(isCount)
 const WalkSchema = Schema.Struct({
   dispatched: counter,
   granted: counter,
@@ -42,21 +43,24 @@ const completed = WalkSchema.pipe(Schema.filter<Walk>(w =>
   w.granted > 0 || w.stopped > 0 || w.wait_ms === 0,
 ))
 
-const counts = (words: ReadonlyMap<string, string>) => Schema.Record({
-  key: Schema.NonEmptyString.pipe(Schema.filter<string>(key => words.has(key))),
-  value: counter.pipe(Schema.positive()),
-})
-const WorkSchema = Schema.Struct({
+const decodeWalks = Schema.decodeUnknownResult(Schema.Struct({
   since: Schema.String,
   search: completed,
   classify: completed,
-  search_reuses: counter,
-  withdrawals: counts(withdrawalWords),
-  input_checks: counts(inputCheckWords),
-  continuity_checks: counts(continuityWords),
-})
+}))
+
+// A newer server can report another reason. Validate each count and
+// keep the keys out of the labels, including when one is unknown.
 type Counts = Readonly<Record<string, number>>
-type Work = Schema.Schema.Type<typeof WorkSchema>
+const counts = Schema.declare((raw): raw is Counts => isRecord(raw)
+  && Object.entries(raw).every(([key, n]) => key.length > 0 && isCount(n) && n > 0))
+const RetirementSchema = Schema.Struct({
+  search_reuses: counter,
+  withdrawals: counts,
+  input_checks: counts,
+  continuity_checks: counts,
+})
+type Retirement = Schema.Schema.Type<typeof RetirementSchema>
 const total = (rows: Counts) => Object.values(rows).reduce((sum, n) => sum + n, 0)
 
 // Each failed check occurs at most once per affected pass. A pass may
@@ -65,60 +69,76 @@ function covers(rows: Counts, passes: number) {
   return total(rows) >= passes && Object.values(rows).every(n => n <= passes)
 }
 
-const decodeWork = Schema.decodeUnknownResult(WorkSchema.pipe(Schema.filter<Work>(w => {
+const decodeRetirements = Schema.decodeUnknownResult(RetirementSchema.pipe(Schema.filter<Retirement>(w => {
   const changed = w.withdrawals.input_committed ?? 0
   return Number.isSafeInteger(total(w.withdrawals))
     && w.search_reuses <= changed
     && covers(w.input_checks, changed)
     && covers(w.continuity_checks, w.input_checks.continuity ?? 0)
-})), { onExcessProperty: 'error' })
+})))
+
+function totalWait(ms: number) {
+  if (ms > 0 && ms < 1000) return '1초 미만'
+  const seconds = Math.round(ms / 1000)
+  const duration = formatDurationCompound(seconds)
+  const rest = seconds % SECONDS_PER_MINUTE
+  return seconds >= SECONDS_PER_MINUTE && rest > 0 ? `${duration} ${rest}초` : duration
+}
 
 function walkRow(label: string, walk: Walk) {
   const { dispatched, wait_ms, granted, stopped } = walk
-  const elapsed = wait_ms > 0 && wait_ms < 1000 ? '1초 미만' : formatDurationCompound(wait_ms / 1000)
   return html`<tr>
     <th scope="row">${label}</th>
     <td>${count(dispatched)}</td>
-    <td><data value=${wait_ms}>${elapsed}</data></td>
+    <td><data value=${wait_ms}>${totalWait(wait_ms)}</data></td>
     <td>${count(granted)}</td>
     <td>${count(stopped)}</td>
   </tr>`
 }
 
 function reasons(label: string, rows: Counts, words: ReadonlyMap<string, string>) {
-  if (Object.keys(rows).length === 0) return null
+  const entries = Object.entries(rows)
+  if (entries.length === 0) return null
+  const named = entries.filter(([key]) => words.has(key))
   return html`<div className="kn-curator-checks">
     <strong>${label}</strong>
     <ul className="kn-curator-outcomes" aria-label=${label}>
-      ${Object.entries(rows).map(([key, n]) => html`<li key=${key}>
+      ${named.map(([key, n]) => html`<li key=${key}>
         <span>${words.get(key)}</span><strong>${count(n)}회</strong>
       </li>`)}
+      ${named.length < entries.length && html`<li>이 버전에서 설명할 수 없는 사유가 있습니다.</li>`}
     </ul>
   </div>`
 }
 
 export function workHistory(raw: unknown, since: string, id: string, expanded: boolean, toggle: () => void) {
   if (raw === undefined) return null
-  const decoded = decodeWork(raw)
-  if (!decoded.ok || decoded.value.since !== since) {
-    return html`<div><dt>누적 실행</dt><dd>같은 기간의 실행 기록을 확인할 수 없습니다.</dd></div>`
+  const walks = decodeWalks(raw)
+  if (!walks.ok) return html`<div><dt>누적 실행</dt><dd>호출과 대기 수치를 확인할 수 없습니다.</dd></div>`
+  if (walks.value.since !== since) {
+    return html`<div><dt>누적 실행</dt><dd>실행 기록과 분류 기록의 시작 시각이 다릅니다.</dd></div>`
   }
-  const work = decoded.value
-  const withdrawn = total(work.withdrawals)
+  const retired = decodeRetirements(raw)
   return html`<div className="kn-curator-work"><dt>누적 실행</dt><dd>
     <table aria-label="검색어 생성과 분류의 호출 및 대기">
       <thead><tr>
-        <th scope="col">작업</th><th scope="col">호출</th><th scope="col">대기 시간</th>
+        <th scope="col">작업</th><th scope="col">호출</th><th scope="col">대기 합계</th>
         <th scope="col">대기 후 배정</th><th scope="col">대기 중단</th>
       </tr></thead>
-      <tbody>${walkRow('검색어 생성', work.search)}${walkRow('분류', work.classify)}</tbody>
+      <tbody>${walkRow('검색어 생성', walks.value.search)}${walkRow('분류', walks.value.classify)}</tbody>
     </table>
+    ${retired.ok ? retirements(retired.value, id, expanded, toggle) : '재사용과 철회 횟수를 확인할 수 없습니다.'}
+  </dd></div>`
+}
+
+function retirements(work: Retirement, id: string, expanded: boolean, toggle: () => void) {
+  return html`
     <div className="kn-curator-counts" role="group" aria-label="검색어 재사용과 철회">
       <span>검색어 재사용 ${count(work.search_reuses)}회</span>
       <button type="button" className="btn-ghost kn-btn-compact kn-curator-toggle"
         aria-expanded=${expanded} aria-controls=${expanded ? id : undefined} onClick=${toggle}>
         <span aria-hidden="true">${expanded ? '▾' : '▸'}</span>
-        <span>철회 ${count(withdrawn)}회 · 집계 상세</span>
+        <span>철회 ${count(total(work.withdrawals))}회 · 집계 상세</span>
       </button>
     </div>
     ${expanded && html`<div id=${id} className="kn-curator-work-detail">
@@ -129,5 +149,5 @@ export function workHistory(raw: unknown, since: string, id: string, expanded: b
       ${reasons('입력 확인 실패', work.input_checks, inputCheckWords)}
       ${reasons('저장 이력 확인 실패', work.continuity_checks, continuityWords)}
     </div>`}
-  </dd></div>`
+  `
 }

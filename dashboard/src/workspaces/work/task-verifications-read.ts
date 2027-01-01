@@ -7,10 +7,9 @@ import type { TaskVerificationsReadQuery } from '../../__generated__/TaskVerific
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { ok, type Result } from '../../lib/result'
-import { mapRelayReviewObservation, type ReviewObservation } from '../../lib/review-observation'
 import { readVerificationCoverage, type VerificationCoverage } from '../../lib/verification-coverage'
-import { type VerificationLines, type VerificationRequestItem } from './types'
-import { asNonEmptyString } from '../../lib/json-coerce'
+import type { VerificationRequestItem } from './types'
+import { mapVerificationRequestRow } from './verification-request'
 
 export interface TaskVerificationReport {
   readonly rows: readonly VerificationRequestItem[]
@@ -56,32 +55,7 @@ export type RelayTaskVerificationRow =
 export type RelayTaskVerificationReview =
   RelayTaskVerificationRow['review']
 
-function verificationLines(lines: readonly string[], error: string | null | undefined): VerificationLines {
-  return error == null ? { kind: 'reported', lines } : { kind: 'unavailable', reason: asNonEmptyString(error) }
-}
-
-export function mapVerificationReview(review: RelayTaskVerificationReview): ReviewObservation {
-  return mapRelayReviewObservation(review)
-}
-
-function mapVerificationRequestRow(row: RelayTaskVerificationRow): VerificationRequestItem | null {
-  const requestId = asNonEmptyString(row.requestId)
-  const taskId = asNonEmptyString(row.taskId)
-  if (!requestId || !taskId) return null
-  return {
-    requestId,
-    taskId,
-    taskTitle: row.taskTitle,
-    submittedBy: row.submittedBy,
-    createdAt: row.createdAt,
-    completionContract: { kind: 'reported', lines: row.completionContract },
-    requiredArtifacts: verificationLines(row.requiredArtifacts, row.requiredArtifactsError),
-    submittedEvidence: verificationLines(row.submittedEvidence, row.submittedEvidenceError),
-    // Each list above says its own error, so the one for both has nothing to add.
-    evidenceProjectionError: null,
-    review: mapVerificationReview(row.review),
-  }
-}
+export { mapRelayReviewObservation as mapVerificationReview } from '../../lib/review-observation'
 
 export function mapTaskVerificationsResponse(
   { verificationRequests: vr }: TaskVerificationsReadQuery['response'],

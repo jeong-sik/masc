@@ -36,12 +36,11 @@ import type { StoreReadReceipt } from '../../core/relay-store-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
-import { mapRelayReviewObservation } from '../../lib/review-observation'
-import { readVerificationCoverage } from '../../lib/verification-coverage'
+import { readAwaitingPage } from '../../lib/verification-coverage'
+import { mapVerificationRequestRow } from './verification-request'
 import { inboxGoalsRead } from './inbox-goals'
 import { preloadWorkspaceMaterials } from './workspace-materials-preload'
-import { type VerificationLines, type VerificationRequestItem, type WorkspaceViewProps } from './types'
-import { asNonEmptyString, asString } from '../../lib/json-coerce'
+import { type VerificationRequestItem, type WorkspaceViewProps } from './types'
 import { decodeFailed } from '../../core/transport'
 
 export const goalListKey = 'work:goals:list'
@@ -214,6 +213,7 @@ export function refreshGoalList(reason: FetchReason): Promise<Observed<GoalsQuer
 const goalsTabReadsVerificationRequestsQuery = graphql`
   query GoalsTabReadsVerificationRequestsQuery {
     verificationRequests(view: AWAITING, limit: 50, offset: 0) {
+      total
       truncated
       backlogError
       backlogRecovery
@@ -228,6 +228,7 @@ const goalsTabReadsVerificationRequestsQuery = graphql`
         completionContract
         requiredArtifacts
         submittedEvidence
+        requiredArtifactsError
         submittedEvidenceError
         evidenceProjectionError
         review {
@@ -244,54 +245,15 @@ function mapVerificationListResponse(
   data: GoalsTabReadsVerificationRequestsQuery['response'],
 ): Result<VerificationListRead, ApiError> {
   const vr = data?.verificationRequests
-  if (!vr) {
-    return err(decodeFailed('검증 목록 응답 형식이 잘못되었습니다.'))
-  }
-  if (vr.backlogError !== undefined && vr.backlogError !== null) {
-    return err(decodeFailed(asNonEmptyString(vr.backlogError) ?? 'Task 대기열을 읽지 못했습니다.', 'verification_backlog_error'))
-  }
-  if (!Array.isArray(vr.requests as unknown)) {
-    return err(decodeFailed('응답에서 검증 목록을 확인할 수 없습니다.'))
-  }
-  const items: VerificationRequestItem[] = []
+  const page = readAwaitingPage(vr)
+  if (!page.ok) return err(decodeFailed(page.error.message, page.error.code))
+  const rows: VerificationRequestItem[] = []
   for (const row of vr.requests) {
-    const requestId = asNonEmptyString(row.requestId)
-    const taskId = asNonEmptyString(row.taskId)
-    if (!requestId || !taskId) continue
-    const aggregateError = asNonEmptyString(row.evidenceProjectionError)
-    const submittedError = asNonEmptyString(row.submittedEvidenceError)
-    const requiredArtifactsFailed =
-      row.requiredArtifacts.length === 0
-      && aggregateError !== null
-      && aggregateError !== submittedError
-    const requiredArtifacts: VerificationLines = requiredArtifactsFailed
-      ? { kind: 'unavailable', reason: null }
-      : { kind: 'reported', lines: row.requiredArtifacts }
-    const submittedEvidence: VerificationLines = submittedError !== null
-      ? { kind: 'unavailable', reason: submittedError }
-      : { kind: 'reported', lines: row.submittedEvidence }
-    items.push({
-      requestId,
-      taskId,
-      taskTitle: asString(row.taskTitle, taskId),
-      submittedBy: asString(row.submittedBy, 'unknown'),
-      createdAt: typeof row.createdAt === 'string' ? row.createdAt : null,
-      completionContract: { kind: 'reported', lines: row.completionContract },
-      requiredArtifacts,
-      submittedEvidence,
-      evidenceProjectionError: aggregateError !== null && aggregateError !== submittedError ? aggregateError : null,
-      review: mapRelayReviewObservation(row.review),
-    })
+    const request = mapVerificationRequestRow(row)
+    if (!request) return err(decodeFailed('검증 요청을 읽지 못했습니다.', 'invalid_verification_request'))
+    rows.push(request)
   }
-  const coverage = readVerificationCoverage(vr)
-  return ok({
-    rows: items,
-    incomplete: coverage.truncated
-      || (coverage.unresolvedTotal ?? 0) > 0
-      || (coverage.unreadableTotal ?? 0) > 0
-      || items.length < vr.requests.length,
-    recovery: coverage.backlogRecovery,
-  })
+  return ok({ rows, incomplete: page.value.incomplete, recovery: page.value.recovery })
 }
 
 export function refreshVerificationList(reason: FetchReason): Promise<unknown> {

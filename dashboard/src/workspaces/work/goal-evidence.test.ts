@@ -67,6 +67,7 @@ async function openGoal(
       return Response.json({
         data: {
           verificationRequests: {
+            total: 0,
             truncated: false,
             backlogError: null,
             backlogRecovery: null,

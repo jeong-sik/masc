@@ -58,10 +58,7 @@ import {
   DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS,
 } from '../config/constants'
 import { mapRelayReviewObservation, type ReviewObservation } from '../lib/review-observation'
-import {
-  formatVerificationCoverageDetails,
-  readVerificationCoverage,
-} from '../lib/verification-coverage'
+import { readAwaitingPage } from '../lib/verification-coverage'
 import { KEEPER_ANSWER_LOCKED } from '../lib/gate-approval-labels'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
 import type { AskProgress } from '../workspaces/work/ask-answer'
@@ -72,6 +69,7 @@ import { asFiniteNumber, asNonEmptyString } from '../lib/json-coerce'
 const shellVerificationRequestsQuery = graphql`
   query ShellVerificationRequestsQuery {
     verificationRequests(view: AWAITING) {
+      total
       truncated
       backlogError
       backlogRecovery
@@ -1504,26 +1502,21 @@ function fetchSingleHitlSource(
       if (verifRes.ok) {
         acceptHitlAnswer('verification')
         const vr = verifRes.value?.verificationRequests
-        if (!vr || !Array.isArray(vr.requests as unknown)) {
-          const message = '응답에 검증 목록이 없습니다'
+        const page = readAwaitingPage(vr)
+        if (!page.ok) {
+          const { code, message } = page.error
           setHitlSourceState('verification', { kind: 'failed', message })
-          recordHitlIncidentOnce('verification', 'Verification queue response invalid', message)
+          const title = code === 'verification_backlog_error' ? 'Verification backlog read error' : 'Verification queue response invalid'
+          recordHitlIncidentOnce('verification', title, message)
           return
         }
-        const coverage = readVerificationCoverage(vr)
-        const details = formatVerificationCoverageDetails(coverage)
-        if (coverage.backlogError) {
-          const message = [coverage.backlogError, ...details].join(' · ')
-          setHitlSourceState('verification', { kind: 'failed', message })
-          recordHitlIncidentOnce('verification', 'Verification backlog read error', message)
-          return
-        }
+        const { details, recovery } = page.value
         pendingVerifications.value = mapShellPendingVerifications(vr.requests, workspaceId)
-        if (coverage.backlogRecovery) {
-          const message = [coverage.backlogRecovery, ...details].join(' · ')
+        if (recovery) {
+          const message = [recovery, ...details].join(' · ')
           setHitlSourceState('verification', { kind: 'recovered', message })
           recordHitlIncidentOnce('verification', 'Verification backlog recovered', message)
-        } else if (details.length > 0) {
+        } else if (page.value.incomplete) {
           const message = details.join(' · ')
           setHitlSourceState('verification', { kind: 'partial', message })
           recordHitlIncidentOnce('verification', 'Verification backlog partially observed', message)

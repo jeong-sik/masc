@@ -108,6 +108,7 @@ import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 const AUTH_METHODS = { google: true, github: true, local_operator: false } as const
 
 const EMPTY_VERIFICATION_REQUESTS = {
+  total: 0,
   truncated: false,
   backlogError: null,
   backlogRecovery: null,
@@ -877,6 +878,7 @@ describe('Proposal A+ Shell components', () => {
             },
             verificationRequests: {
               ...EMPTY_VERIFICATION_REQUESTS,
+              total: 1,
               requests: [{
                 requestId: 'vr-1',
                 taskId: 't-1',
@@ -1357,6 +1359,7 @@ describe('Proposal A+ Shell components', () => {
       new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
 
     let verifPayload: Record<string, unknown> = {
+      total: 0,
       truncated: false,
       requests: [],
       backlogError: null,
@@ -1407,6 +1410,7 @@ describe('Proposal A+ Shell components', () => {
       requestId, taskId: `t-${requestId}`, taskTitle: requestId, createdAt, submittedBy: 'sangsu', review: { state, detail: 'why', actor: '' },
     })
     verifPayload = {
+      total: 3,
       truncated: false,
       requests: [
         waiting('untimed', 'yesterday', 'UNOBSERVED'),
@@ -1429,6 +1433,7 @@ describe('Proposal A+ Shell components', () => {
 
     // 2. Readable awaiting item + awaiting_unresolved_total > 0 -> keep readable item while flagging partial failure
     verifPayload = {
+      total: 1,
       truncated: false,
       requests: [{
         requestId: 'vr-live',
@@ -1455,7 +1460,21 @@ describe('Proposal A+ Shell components', () => {
     expect(container.textContent).toContain('Review patch')
     expect(container.textContent).toContain('대기 기록 누락 1건')
 
+    // A bad snapshot cannot clear the last queue or displace its one visible request.
+    const duplicate = waiting('dup', '2026-11-25T00:00:00Z', 'RUNNING')
+    for (const change of [
+      { awaitingUnresolvedTotal: null }, { unreadableTotal: 1.5 }, { truncated: null },
+      { total: 1 }, { total: 2, requests: [duplicate, duplicate] },
+      { total: 1, requests: [{ ...duplicate, taskId: '' }] },
+    ]) {
+      verifPayload = { ...EMPTY_VERIFICATION_REQUESTS, ...change }
+      await act(async () => { await refreshPendingHitl(verifFetch as unknown as typeof fetch) })
+      expect(effectiveHitlSourceStatus.value.verification).toMatchObject({ kind: 'failed' })
+      expect(pendingVerifications.value.map(row => row.requestId)).toEqual(['vr-live'])
+    }
+
     verifPayload = {
+      total: 0,
       truncated: false,
       requests: [],
       backlogError: 'backlog locked',
@@ -1473,6 +1492,7 @@ describe('Proposal A+ Shell components', () => {
     expect(container.textContent).toContain('Review patch')
 
     verifPayload = {
+      total: 0,
       truncated: false,
       requests: [],
       backlogError: null,
@@ -1489,6 +1509,7 @@ describe('Proposal A+ Shell components', () => {
     expect(container.textContent).not.toContain('Review patch')
 
     verifPayload = {
+      total: 12,
       requests: Array.from({ length: 11 }, (_, i) => ({
         requestId: `vr-${i}`,
         taskId: `task-${i}`,
@@ -1511,6 +1532,7 @@ describe('Proposal A+ Shell components', () => {
 
     // 3. Zero unreadable & zero unresolved -> clears back to ok
     verifPayload = {
+      total: 0,
       truncated: false,
       requests: [],
       backlogError: null,

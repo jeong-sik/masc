@@ -183,6 +183,7 @@ async function renderGoals(goals: readonly Fixture[], goalId: string, answers: R
         return Response.json({
           data: {
             verificationRequests: {
+              total: 0,
               truncated: false,
               backlogError: null,
               backlogRecovery: null,

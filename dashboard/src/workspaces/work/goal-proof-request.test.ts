@@ -106,6 +106,7 @@ async function open(completion: typeof previous | typeof idle = idle, lookup?: (
     if (operation === 'GoalsTabGoalsQuery') return readGoals()
     if (operation === 'GoalsTabReadsVerificationRequestsQuery') {
       return Response.json({ data: { verificationRequests: {
+        total: 0,
         truncated: false, backlogError: null, backlogRecovery: null,
         awaitingUnresolvedTotal: 0, unreadableTotal: 0, requests: [],
       } } })

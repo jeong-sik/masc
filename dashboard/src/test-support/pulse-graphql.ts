@@ -119,6 +119,7 @@ export function quietPulseResponse(input: RequestInfo | URL, init?: RequestInit)
     case 'ShellVerificationRequestsQuery':
       return data<ShellVerificationRequestsQuery$data>({
         verificationRequests: {
+          total: 0,
           truncated: false, backlogError: null, backlogRecovery: null,
           awaitingUnresolvedTotal: 0, unreadableTotal: 0, requests: [],
         },

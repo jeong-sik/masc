@@ -343,6 +343,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
           return jsonResponse({
             data: {
               verificationRequests: {
+                total: 0,
                 truncated: false,
                 backlogError: null,
                 backlogRecovery: null,

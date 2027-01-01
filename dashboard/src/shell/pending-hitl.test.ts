@@ -90,6 +90,7 @@ describe('pending approvals in the Shell', () => {
           data: {
             planning: { __typename: 'PlanningSnapshot', goals: [] },
             verificationRequests: {
+              total: 0,
               truncated: false,
               backlogError: null,
               backlogRecovery: null,

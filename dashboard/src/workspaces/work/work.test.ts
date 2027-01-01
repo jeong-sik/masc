@@ -244,9 +244,9 @@ function gqlVerificationRequest(overrides: Record<string, unknown> = {}) {
   return {
     requestId: 'vr-1',
     taskId: 'task-1',
-    taskTitle: null,
-    createdAt: null,
-    submittedBy: null,
+    taskTitle: 'Verification task',
+    createdAt: '2026-11-25T00:00:00Z',
+    submittedBy: 'worker',
     completionContract: [],
     requiredArtifacts: [],
     submittedEvidence: [],
@@ -278,8 +278,8 @@ function gqlVerificationRequests(
         truncated: opts.truncated ?? false,
         backlogError: opts.backlogError ?? null,
         backlogRecovery: opts.backlogRecovery ?? null,
-        awaitingUnresolvedTotal: opts.awaitingUnresolvedTotal ?? null,
-        unreadableTotal: opts.unreadableTotal ?? null,
+        awaitingUnresolvedTotal: opts.awaitingUnresolvedTotal === undefined ? 0 : opts.awaitingUnresolvedTotal,
+        unreadableTotal: opts.unreadableTotal === undefined ? 0 : opts.unreadableTotal,
         requests,
       },
     },
@@ -1416,6 +1416,18 @@ describe('workspaces/work', () => {
     expect(panel.textContent).toContain('검토 중')
     expect(panel.querySelector('button.wk-btn-ok')?.hasAttribute('disabled')).toBe(false)
 
+    // ALL can omit the unresolved count. AWAITING without that join, or a
+    // contradictory first page, cannot replace a readable request with none.
+    for (const changed of [
+      { awaitingUnresolvedTotal: null }, { unreadableTotal: null }, { unreadableTotal: -1 },
+      { total: 2 }, { total: 0, truncated: true }, { requests: [request, request] },
+    ]) {
+      await readAgain(gqlVerificationRequests(changed))
+      expect(panel.querySelector('[role="alert"]')).not.toBeNull()
+      expect(panel.textContent).toContain(request.requestId)
+      expect(panel.querySelector('button.wk-btn-ok')?.hasAttribute('disabled')).toBe(true)
+      expect(panel.textContent).not.toContain(empty)
+    }
     await readAgain(gqlVerificationRequests({ requests: [], backlogError: 'Primary backlog unavailable' }))
     expect(panel.querySelector('[role="alert"]')?.textContent).toContain('Primary backlog unavailable')
     expect(panel.textContent).toContain(request.requestId)
@@ -1429,7 +1441,9 @@ describe('workspaces/work', () => {
 
     // The button beside the failure reads this list again, and no other.
     const goalReadsBefore = goalReads
-    verification = Promise.resolve(gqlVerificationRequests({ requests: [], truncated: true }))
+    verification = Promise.resolve(gqlVerificationRequests({
+      requests: [gqlVerificationRequest({ taskId: 'other-task' })], total: 2, truncated: true,
+    }))
     panel.querySelector<HTMLButtonElement>('button.refresh-btn')!.click()
     await flushUi()
     expect(goalReads).toBe(goalReadsBefore)
@@ -1439,6 +1453,23 @@ describe('workspaces/work', () => {
 
     await readAgain(gqlVerificationRequests({ requests: [], truncated: false }))
     expect(panel.textContent).toContain(empty)
+
+    // The aggregate message cannot tell which list is unreadable, even
+    // when the other list is readable and empty.
+    await readAgain(gqlVerificationRequests({ requests: [{
+      ...request, requiredArtifacts: [], requiredArtifactsError: 'Required file index unavailable',
+      submittedEvidence: [], submittedEvidenceError: null, evidenceProjectionError: 'Required file index unavailable',
+    }] }))
+    expect(panel.textContent).toContain('Required file index unavailable')
+    expect(panel.textContent).not.toContain('필수 산출물 없음')
+    expect(panel.textContent).toContain('제출된 근거 없음')
+    await readAgain(gqlVerificationRequests({ requests: [{
+      ...request, requiredArtifactsError: 'Required file index unavailable', submittedEvidenceError: 'Evidence unavailable',
+      evidenceProjectionError: 'Required file index unavailable; Evidence unavailable',
+    }] }))
+    expect(panel.textContent).toContain('Required file index unavailable')
+    expect(panel.textContent).toContain('Evidence unavailable')
+    expect(panel.textContent).not.toContain('제출된 근거 없음')
 
     // A review that stopped is named as the rest of the dashboard names it,
     // with the server's reason under it.

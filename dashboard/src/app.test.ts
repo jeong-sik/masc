@@ -164,6 +164,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
           data: {
             planning: { __typename: 'PlanningSnapshot', goals: [] },
             verificationRequests: {
+              total: 0,
               truncated: false,
               backlogError: null,
               backlogRecovery: null,
@@ -237,6 +238,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
             data: {
               planning: { __typename: 'PlanningSnapshot', goals: [] },
               verificationRequests: {
+                total: 0,
                 truncated: false,
                 backlogError: null,
                 backlogRecovery: null,
@@ -368,6 +370,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
           data: {
             planning: { __typename: 'PlanningSnapshot', goals: [] },
             verificationRequests: {
+              total: 0,
               truncated: false,
               backlogError: null,
               backlogRecovery: null,
@@ -490,6 +493,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
           data: {
             planning: { __typename: 'PlanningSnapshot', goals: [] },
             verificationRequests: {
+              total: 0,
               truncated: false,
               backlogError: null,
               backlogRecovery: null,
@@ -964,6 +968,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
           data: {
             planning: { __typename: 'PlanningSnapshot', goals: [] },
             verificationRequests: {
+              total: 0,
               truncated: false,
               backlogError: null,
               backlogRecovery: null,

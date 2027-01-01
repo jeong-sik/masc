@@ -136,6 +136,7 @@ function serve(
       case 'GoalsTabReadsVerificationRequestsQuery':
         return reply({
           verificationRequests: {
+            total: 0,
             truncated: false, backlogError: null, backlogRecovery: null,
             awaitingUnresolvedTotal: 0, unreadableTotal: 0, requests: [],
           },

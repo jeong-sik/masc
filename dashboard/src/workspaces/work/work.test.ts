@@ -5424,7 +5424,7 @@ describe('workspaces/work', () => {
   })
 
   /** The list reads hold `task-1` only; every other id goes to the inspection read. */
-  const deleteWorkspace = { base_path: '/ws/masc', masc_root: '/ws/masc/.masc' }
+  const taskWorkspace = { base_path: '/ws/masc', masc_root: '/ws/masc/.masc' }
   function taskLinkFetch(inspection: () => Response, other?: (url: string) => Response | undefined) {
     return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws/masc')
@@ -5667,7 +5667,7 @@ describe('workspaces/work', () => {
         }
         return jsonResponse({
           ok: true, task_id: receipt === 'another task' && posts === 1 ? 'other' : 'task-past',
-          task_deleted: true, workspace: deleteWorkspace, status: posts === 1 ? 'deleted' : 'already_absent', errors: [],
+          task_deleted: true, workspace: taskWorkspace, status: posts === 1 ? 'deleted' : 'already_absent', errors: [],
         })
       },
     )
@@ -5748,7 +5748,7 @@ describe('workspaces/work', () => {
     await vi.waitFor(() => expect(finish).toBeDefined())
     view.unmount()
     await act(async () => {
-      finish!(workspacePathsReply(deleteWorkspace.base_path))
+      finish!(workspacePathsReply(taskWorkspace.base_path))
       await flushUi(6)
     })
     expect(sent).toEqual([])
@@ -5776,7 +5776,7 @@ describe('workspaces/work', () => {
           ? { status: 'cleanup_failed', errors: ['goal links unreadable'], cleanup: recorded }
           : { status: 'already_absent', errors: [], cleanup: 'VERIFIED' }
         return jsonResponse({
-          ok: answer.errors.length === 0, task_id: taskId, task_deleted: true, workspace: deleteWorkspace, status: answer.status, errors: answer.errors,
+          ok: answer.errors.length === 0, task_id: taskId, task_deleted: true, workspace: taskWorkspace, status: answer.status, errors: answer.errors,
         })
       },
     ) as typeof fetch
@@ -5842,7 +5842,7 @@ describe('workspaces/work', () => {
     expect(container.querySelector('.md-detail h2')!.textContent).toBe('First task')
 
     answerDeletion(jsonResponse({
-      ok: false, task_id: 'task-1', task_deleted: true, workspace: deleteWorkspace, status: 'cleanup_failed', errors: ['goal links unreadable'],
+      ok: false, task_id: 'task-1', task_deleted: true, workspace: taskWorkspace, status: 'cleanup_failed', errors: ['goal links unreadable'],
     }))
     await flushUi(8)
     expect(onNavigate).toHaveBeenCalledWith('/work/tasks/task-1')
@@ -6559,13 +6559,13 @@ describe('workspaces/work', () => {
       if (url === '/api/v1/verification/verdict' && init?.method === 'POST') {
         const sent = JSON.parse(String(init.body))
         sends.push(sent)
-        return jsonResponse(sends.length <= 2 ? { ok: true } : { ...sent, ok: true, noop: false })
+        return jsonResponse(sends.length <= 2 ? { ok: true } : { ...sent, ok: true, noop: false, workspace: sent.expected_workspace })
       }
       return jsonResponse({})
     }) as typeof fetch
     await refreshVerificationList('manual')
-    const send = () => submitVerdict('check:a', 'b', 'approve', '')
-    const sendOther = () => submitVerdict('check', 'a:b', 'reject', 'explain')
+    const send = () => submitVerdict('check:a', 'b', 'approve', '', taskWorkspace)
+    const sendOther = () => submitVerdict('check', 'a:b', 'reject', 'explain', taskWorkspace)
     expect((await send()).ok).toBe(false)
     expect((await sendOther()).ok).toBe(false)
     expect(sends).toHaveLength(2)
@@ -6601,6 +6601,34 @@ describe('workspaces/work', () => {
     expect(sends).toHaveLength(4)
   })
 
+  it('does not send a verdict after leaving the reviewed Task during the workspace read', async () => {
+    const taskId = 'task-left'
+    const requestId = 'submitted'
+    let finish: ((answer: Response) => void) | undefined
+    const verdicts: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isWorkspacePathsRead(input, init)) return new Promise<Response>(resolve => { finish = resolve })
+      if (isTasksGql(url)) return gqlTasks([gqlTask({
+        id: taskId, title: 'Review before leaving', status: 'awaiting_verification', verificationId: requestId,
+      })])
+      if (isTaskVerificationsRead(url, init)) return gqlVerificationRequests({
+        requests: [gqlVerificationRequest({ taskId, requestId })],
+      })
+      if (url === '/api/v1/verification/verdict') verdicts.push(String(init?.body))
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId=${taskId}
+      onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    fireEvent.click(await within(container).findByRole('button', { name: '검증 승인' }))
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    render(null, { container })
+    finish!(workspacePathsReply(taskWorkspace.base_path))
+    await flushUi()
+    expect(verdicts).toEqual([])
+  })
+
   it('Tasks keeps an undecided verdict blocked when only its history or another current submission is visible', async () => {
     const taskId = 'task-82'
     const requestId = 'vr-82'
@@ -6623,7 +6651,7 @@ describe('workspaces/work', () => {
       if (url === '/api/v1/verification/verdict' && init?.method === 'POST') {
         posts += 1
         return jsonResponse(posts === 1 ? { ok: true }
-          : { ok: true, task_id: taskId, verification_id: requestId, verdict: 'approve', noop: false })
+          : { ok: true, task_id: taskId, verification_id: requestId, verdict: 'approve', noop: false, workspace: taskWorkspace })
       }
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
@@ -6640,7 +6668,7 @@ describe('workspaces/work', () => {
     })
     expect(approve().disabled).toBe(true)
     fireEvent.click(approve())
-    expect(await submitVerdict(taskId, requestId, 'reject', 'other decision'))
+    expect(await submitVerdict(taskId, requestId, 'reject', 'other decision', taskWorkspace))
       .toMatchObject({ ok: false, error: { code: 'outbox_reconciling' } })
     current = requestId
     fireEvent.click(recheck())
@@ -6665,6 +6693,7 @@ describe('workspaces/work', () => {
       const operation = graphqlOperation(input, init)
       if (operation) operations.push(operation)
       calls.push({ method, url, body })
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply(taskWorkspace.base_path)
       if (isTasksGql(url)) {
         return gqlTasks([
           gqlTask({
@@ -6730,7 +6759,7 @@ describe('workspaces/work', () => {
         })
       }
       if (url === '/api/v1/verification/verdict' && method === 'POST') {
-        return jsonResponse({ ok: true, task_id: 'task-goalless-1', verification_id: 'vr-100', verdict: 'approve', noop: false })
+        return jsonResponse({ ok: true, task_id: 'task-goalless-1', verification_id: 'vr-100', verdict: 'approve', noop: false, workspace: taskWorkspace })
       }
       if (operation === 'TaskVerificationRunsQuery') {
         return gqlTaskVerificationRun('task-goalless-1', 'vr-100', 'verifier-bot')
@@ -6868,7 +6897,7 @@ describe('workspaces/work', () => {
     expect(calls).toContainEqual({
       method: 'POST',
       url: '/api/v1/verification/verdict',
-      body: { task_id: 'task-goalless-1', verification_id: 'vr-100', verdict: 'approve' },
+      body: { task_id: 'task-goalless-1', verification_id: 'vr-100', verdict: 'approve', expected_workspace: taskWorkspace },
     })
 
     // Inbox gate mode, saved rule delete, and Auto-Judge retry
@@ -7016,7 +7045,7 @@ describe('workspaces/work', () => {
     resolveDelete = null
     await act(async () => {
       finishDelete(jsonResponse({
-        ok: true, task_id: 'task-past', task_deleted: true, workspace: deleteWorkspace, status: 'deleted', errors: [],
+        ok: true, task_id: 'task-past', task_deleted: true, workspace: taskWorkspace, status: 'deleted', errors: [],
       }))
     })
     await vi.waitFor(() => {
@@ -7189,6 +7218,7 @@ describe('workspaces/work', () => {
     const verdictPayloads: Record<string, unknown>[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply(taskWorkspace.base_path)
       if (url === '/api/v1/verification/verdict' && init?.method === 'POST') {
         verdictPayloads.push(JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>)
         return new Promise<Response>((resolve) => { verdictResolvers.push(resolve) })
@@ -7221,7 +7251,7 @@ describe('workspaces/work', () => {
     })
     await vi.waitFor(() => expect(verdictResolvers).toHaveLength(1))
     expect(verdictPayloads).toHaveLength(1)
-    expect(verdictPayloads[0]).toMatchObject({ task_id: 'task-a', verification_id: 'vr-a', verdict: 'approve' })
+    expect(verdictPayloads[0]).toMatchObject({ task_id: 'task-a', verification_id: 'vr-a', verdict: 'approve', expected_workspace: taskWorkspace })
 
     // 2. Switch Goal A -> Goal B while verdict A is pending, then fail A -> Goal B shows no inline banner, while Goal A failure toast surfaces
     const goalBRow = [...container.querySelectorAll<HTMLButtonElement>('.md-master .wk-row-btn')]
@@ -7247,7 +7277,7 @@ describe('workspaces/work', () => {
     fireEvent.click(rejectButton()!)
     await vi.waitFor(() => expect(verdictResolvers).toHaveLength(2))
     await act(async () => {
-      verdictResolvers[1]!(jsonResponse({ ok: true, task_id: 'task-b', verification_id: 'vr-b', verdict: 'reject', noop: false }))
+      verdictResolvers[1]!(jsonResponse({ ok: true, task_id: 'task-b', verification_id: 'vr-b', verdict: 'reject', noop: false, workspace: taskWorkspace }))
       await Promise.resolve()
     })
     await vi.waitFor(() => {
@@ -7262,7 +7292,7 @@ describe('workspaces/work', () => {
     await vi.waitFor(() => expect(verdictResolvers).toHaveLength(3))
     render(null, { container })
     await act(async () => {
-      verdictResolvers[2]!(jsonResponse({ ok: true, task_id: 'task-b', verification_id: 'vr-b', verdict: 'approve', noop: false }))
+      verdictResolvers[2]!(jsonResponse({ ok: true, task_id: 'task-b', verification_id: 'vr-b', verdict: 'approve', noop: false, workspace: taskWorkspace }))
       await Promise.resolve()
     })
     await flushUi()

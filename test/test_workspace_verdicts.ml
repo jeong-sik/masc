@@ -237,39 +237,48 @@ let test_operator_verdict_boundary_is_reachable () =
            |> member "access"
            |> to_string)
      | Error message -> Alcotest.fail message);
-    let parsed =
-      Server_routes_http_routes_verification.For_testing
-      .parse_operator_verdict_json
-        (`Assoc
+    let base_path = Unix.realpath config.Workspace.base_path in
+    let masc_root = Unix.realpath (Workspace.masc_dir config) in
+    let scope base root =
+      "expected_workspace", `Assoc ["base_path", `String base; "masc_root", `String root]
+    in
+    let workspace = scope base_path masc_root in
+    let commit fields =
+      Server_routes_http_routes_verification.For_testing.commit_operator_verdict_json
+        ~config ~operator_id:"operator-test"
+        (`Assoc (fields @
           [ "task_id", `String "task-001"
-          ; "verification_id", `String (verification_id_for_task config "task-001")
+          ; "verification_id", `String verification_id
           ; "verdict", `String "approve"
           ; "notes", `String "evidence checked"
-          ])
+          ]))
     in
-    let request =
-      match parsed with
-      | Ok request -> request
-      | Error message -> Alcotest.fail message
-    in
-    let committed =
-      Server_routes_http_routes_verification.For_testing.commit_operator_verdict
-        ~config
-        ~operator_id:"operator-test"
-        request
-    in
-    (match committed with
-     | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
-     | Ok receipt ->
-         let open Yojson.Safe.Util in
-         Alcotest.(check string) "the submitted Task" request.task_id
-           (receipt |> member "task_id" |> to_string);
-         Alcotest.(check string) "the accepted submission" request.verification_id
-           (receipt |> member "verification_id" |> to_string);
-         Alcotest.(check string) "the committed verdict" "approve"
-           (receipt |> member "verdict" |> to_string);
-         Alcotest.(check bool) "the decision changed the Task" false
-           (receipt |> member "noop" |> to_bool));
+    List.iter (fun (fields, expected) ->
+      let status, _ = commit fields in
+      Alcotest.(check bool) "refusal status" true (status = expected);
+      Alcotest.(check string) "refusal preserves the pending submission"
+        verification_id (verification_id_for_task config "task-001"))
+      [ [scope (base_path ^ "-other") masc_root], `Conflict
+      ; [scope base_path (masc_root ^ "-other")], `Conflict
+      ; [scope "." masc_root], `Bad_request
+      ; [workspace; workspace], `Bad_request
+      ; [workspace; "operator_id", `String "other"], `Bad_request
+      ; [workspace; "verdict", `String "reject"], `Bad_request ];
+    let status, receipt = commit [workspace] in
+    Alcotest.(check bool) "committed" true (status = `OK);
+    let open Yojson.Safe.Util in
+    Alcotest.(check string) "the submitted Task" "task-001"
+      (receipt |> member "task_id" |> to_string);
+    Alcotest.(check string) "the accepted submission" verification_id
+      (receipt |> member "verification_id" |> to_string);
+    Alcotest.(check string) "the matched workspace" base_path
+      (receipt |> member "workspace" |> member "base_path" |> to_string);
+    Alcotest.(check string) "the matched state directory" masc_root
+      (receipt |> member "workspace" |> member "masc_root" |> to_string);
+    Alcotest.(check string) "the committed verdict" "approve"
+      (receipt |> member "verdict" |> to_string);
+    Alcotest.(check bool) "the decision changed the Task" false
+      (receipt |> member "noop" |> to_bool);
     match find_task config "task-001" with
     | Some { task_status = Masc_domain.Done _; _ } -> ()
     | _ -> Alcotest.fail "operator boundary did not complete the task")

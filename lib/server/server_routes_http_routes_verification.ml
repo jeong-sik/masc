@@ -99,7 +99,7 @@ let transition_receipt ~task_id fields (outcome : Workspace.transition_outcome) 
      ] @ fields)
 ;;
 
-let commit_operator_verdict ~config ~operator_id request =
+let commit_operator_verdict ?workspace ~config ~operator_id request =
   let authority = Masc_domain.Human_operator { operator_id } in
   (* The shared verdict commit writes the repair obligation atomically and
      wakes the same delivery consumer used by system judgments and boot. It
@@ -114,13 +114,33 @@ let commit_operator_verdict ~config ~operator_id request =
       | Masc_domain.Verdict_approved -> "approve"
       | Masc_domain.Verdict_rejected _ -> "reject"
     in
-    transition_receipt ~task_id:request.task_id
-      [ "verification_id", `String request.verification_id; "verdict", `String verdict ]
-      outcome)
+    let fields = [ "verification_id", `String request.verification_id; "verdict", `String verdict ] in
+    let fields = match workspace with
+      | None -> fields
+      | Some matched -> ("workspace", matched) :: fields
+    in
+    transition_receipt ~task_id:request.task_id fields outcome)
 ;;
 
 let error_json message =
   `Assoc [ "ok", `Bool false; "error", `String message ]
+;;
+
+let commit_operator_verdict_json ~config ~operator_id json : Httpun.Status.t * Yojson.Safe.t =
+  match Workspace.validate_expected_workspace ~config json with
+  | Error error -> Server_refusal.expected_workspace_error error
+  | Ok args ->
+    (match parse_operator_verdict_json args with
+     | Error message -> `Bad_request, error_json message
+     | Ok request ->
+       (* Only echo the canonical paths the receiving workspace matched.
+          Clients that supplied no workspace keep the original response. *)
+       let workspace = List.assoc_opt "expected_workspace" (Yojson.Safe.Util.to_assoc json) in
+       match commit_operator_verdict ?workspace ~config ~operator_id request with
+       | Ok receipt -> `OK, receipt
+       | Error error ->
+         Server_auth.http_status_of_auth_error error,
+         error_json (Masc_domain.masc_error_to_string error))
 ;;
 
 (* Task cancellation is an operator lifecycle action, alongside the verdict
@@ -355,40 +375,21 @@ let add_routes router =
                respond_json_value_with_cors request reqd receipt))
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/verification/verdict" (fun state operator_id request reqd ->
             Http.Request.read_body_async reqd (fun body ->
-              let parsed =
-                try
-                  Yojson.Safe.from_string body
-                  |> parse_operator_verdict_json
-                with Yojson.Json_error message ->
-                  Error ("invalid JSON: " ^ message)
+              let status, response =
+                match Yojson.Safe.from_string body with
+                | json -> commit_operator_verdict_json
+                    ~config:(Mcp_server.workspace_config state) ~operator_id json
+                | exception Yojson.Json_error message ->
+                  `Bad_request, error_json ("invalid JSON: " ^ message)
               in
-              match parsed with
-              | Error message ->
-                respond_json_value_with_cors
-                  ~status:`Bad_request
-                  request
-                  reqd
-                  (error_json message)
-              | Ok verdict_request ->
-                let config = Mcp_server.workspace_config state in
-                (match
-                   commit_operator_verdict
-                     ~config
-                     ~operator_id
-                     verdict_request
-                 with
-                 | Error error ->
-                   respond_json_value_with_cors
-                     ~status:(Server_auth.http_status_of_auth_error error)
-                     request
-                     reqd
-                     (error_json (Masc_domain.masc_error_to_string error))
-                 | Ok receipt ->
-                   respond_json_value_with_cors request reqd receipt)))
+              respond_json_value_with_cors ~status request reqd response))
+
 
 module For_testing = struct
   let commit_operator_cancel_json = commit_operator_cancel_json
   let parse_operator_verdict_json = parse_operator_verdict_json
   let operator_evidence_json = operator_evidence_json
-  let commit_operator_verdict = commit_operator_verdict
+  let commit_operator_verdict_json = commit_operator_verdict_json
+  let commit_operator_verdict ~config ~operator_id request =
+    commit_operator_verdict ~config ~operator_id request
 end

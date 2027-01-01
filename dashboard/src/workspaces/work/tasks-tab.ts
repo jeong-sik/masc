@@ -878,7 +878,12 @@ export function TasksTab(props: TasksTabProps) {
     try {
       const outcome = await recheckTaskChange(task, current, () =>
         window.confirm(`${task.id} 요청을 보냈던 작업공간과 현재 경로가 다릅니다. 이전 요청의 결과는 확인할 수 없습니다. 이 화면에서 추적을 끝낼까요? 이미 보낸 요청은 취소되지 않습니다.`))
-      if (!current()) return
+      if (!current()) {
+        if (isEpochCurrent(epoch) && workspaceId === activeWorkspaceId.peek() && pendingTaskChange(task.id)) {
+          pushShellToast(`${task.id} 선택이나 상태가 바뀌어 이전 요청이 보류 중입니다. 현재 상태를 다시 확인하세요.`, 'warning')
+        }
+        return
+      }
       if (outcome === 'checked') {
         pushShellToast(`${task.id} 현재 상태를 확인했습니다. 새 요청은 보내지 않았습니다.`, 'info')
       } else if (outcome === 'stopped') {

@@ -7249,6 +7249,29 @@ describe('workspaces/work', () => {
     expect(mutationOutbox.isTargetReconciling('task', 'task-a')).toBe(status === 502)
     expect(mutationOutbox.isTargetReconciling('task', 'task-b')).toBe(false)
     expect(container.querySelector('.md-detail .wk-notice[role="alert"]')).toBeNull()
+    if (status === 502) {
+      const inspections: Array<(response: Response) => void> = []
+      const previous = globalThis.fetch
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        isTaskInspectionGql(String(input)) ? new Promise<Response>(resolve => inspections.push(resolve))
+          : previous(input, init)) as typeof fetch
+      const row = (id: string) => container.querySelector<HTMLButtonElement>(`button.wk-row-btn[title="${id}"]`)!
+      fireEvent.click(row('task-a'))
+      const recheck = () => within(container).getByRole<HTMLButtonElement>('button', { name: 'Task 상태 다시 확인' })
+      await vi.waitFor(() => expect(recheck().disabled).toBe(false))
+      fireEvent.click(recheck())
+      await vi.waitFor(() => expect(inspections).toHaveLength(1))
+      fireEvent.click(row('task-b'))
+      await vi.waitFor(() => expect(row('task-b').dataset.selected).toBe('true'))
+      const prior = shellToasts.value.map(t => t.id)
+      await act(async () => { inspections[0]!(taskInspectionResponse('task-a', 'backlog', {
+        task: gqlTask({ id: 'task-a', title: 'First' }),
+      })) })
+      await vi.waitFor(() => expect(shellToasts.value.some(t =>
+        !prior.includes(t.id) && t.message.includes('task-a') && t.tone === 'warning')).toBe(true))
+      expect(mutationOutbox.isTargetReconciling('task', 'task-a')).toBe(true)
+      expect(answers).toHaveLength(1)
+    }
   })
 
   it.each(['cancel', 'link-goal', 'claim'])('rechecks applied %s on the primary after a lost reply and list refresh', async action => {
@@ -7309,6 +7332,7 @@ describe('workspaces/work', () => {
           posts.push('cleanup')
           return jsonResponse({ ok: true, task_id: id, task_deleted: true, workspace: taskWorkspace, status: 'already_absent', errors: [] })
         }
+        return undefined
       }) as typeof fetch
     expect((await cancelTask(id, 'explanation', taskWorkspace)).ok).toBe(false)
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId=${id}
@@ -7337,7 +7361,7 @@ describe('workspaces/work', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
     const fetchMock = taskLinkFetch(() => taskInspectionResponse(id, 'backlog', { task: row }), url => {
       if (url.endsWith('/cancel')) throw new TypeError('lost reply')
-      if (isTasksGql(url)) return gqlTasks([row])
+      return isTasksGql(url) ? gqlTasks([row]) : undefined
     })
     globalThis.fetch = fetchMock as typeof fetch
     expect((await cancelTask(id, '', { ...taskWorkspace, masc_root: '/previous/.masc' })).ok).toBe(false)

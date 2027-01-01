@@ -109,8 +109,10 @@ let sources body =
 ;;
 
 let plan lines = `Assoc [ "alternative_lines", `String lines ]
-let verdict word numbers =
-  `Assoc [ "verdict", `String word; "sources", `List (List.map (fun i -> `Int i) numbers) ]
+let verdict ?opposing word numbers =
+  let refs ids = `List (List.map (fun i -> `Int i) ids) in
+  let other = match opposing with None -> [] | Some ids -> ["opposing_sources", refs ids] in
+  `Assoc (["verdict", `String word; "sources", refs numbers] @ other)
 ;;
 let raw (out : Keeper_tool_execution.t) = Yojson.Safe.from_string out.raw_output
 let success out =
@@ -190,8 +192,9 @@ let ask = question "permit" "Is the permit valid today?"
 
 let strict_answers () =
   with_reader @@ fun ~fx:_ ~remember ~serve ~search ~events ->
-  remember "The permit is valid today.";
-  remember "The permit is invalid today.";
+  let issued = "The permit is valid today." and revoked = "The permit is invalid today." in
+  let duplicate_view = "The office confirms today's permit is valid." in
+  List.iter (fun claim -> remember claim) [issued; revoked; duplicate_view];
   let answer = ref (verdict "insufficient" []) in
   let expansion = ref (plan "") in
   let server = serve (fun _ body ->
@@ -208,14 +211,18 @@ let strict_answers () =
   List.iter (fun bad ->
     answer := bad;
     refused Tool_result.Dependency_unavailable "memory_question_judgment_failed" (search ask))
-    [ verdict "supported" [3]; verdict "refuted" []; verdict "conflicting" [1]
-    ; verdict "conflicting" [1;1]; verdict "insufficient" [2]; verdict "other" []
+    [ verdict "supported" [4]; verdict "refuted" []; verdict "conflicting" [1;2]
+    ; verdict ~opposing:[1] "conflicting" [1;2]; verdict "supported" [1;1]
+    ; verdict ~opposing:[2] "supported" [1]; verdict ~opposing:[] "conflicting" [1;2]
+    ; verdict "insufficient" [2]; verdict "other" []
     ; `Assoc ["verdict", `String "supported"; "sources", `List [`Int 1]; "text", `String "invented"] ];
   expansion := plan "one\n\ntwo";
   refused Tool_result.Dependency_unavailable "memory_question_expansion_failed" (search ask);
   check bool "no events for invalid or absent evidence" true (List.is_empty (events ()));
   expansion := plan "";
-  answer := verdict "conflicting" [2;1];
+  let rows = sources (List.nth (F.request_bodies server) 1) in
+  let number text = List.assoc text rows in
+  answer := verdict ~opposing:[number revoked] "conflicting" [number issued; number duplicate_view];
   let limited n = search (question ~extra:["limit", `Int n] "permit" "Is the permit valid today?") in
   let sent = F.post_count server in
   refused Tool_result.Policy_rejection "invalid_memory_search_arguments" (limited 1);
@@ -223,13 +230,17 @@ let strict_answers () =
   let conflict = limited 2 |> success in
   check string "minimum page preserves the conflict" "conflicting"
     (string_field "verdict" (json_field "judgment" conflict));
-  let rows = F.request_bodies server |> List.rev |> List.hd |> sources in
-  let name n = List.find (fun (_, i) -> i = n) rows |> fst in
-  check (list string) "both sides in reader order" [name 2; name 1] (match_texts conflict);
-  answer := verdict "refuted" [1];
+  check (list string) "both sides survive the cut" [issued; revoked] (match_texts conflict);
+  check bool "another citation was omitted" true (json_field "truncated" conflict = `Bool true);
+  let full = limited 3 |> success in
+  check (list string) "a third citation stays with its own side" [issued; revoked; duplicate_view]
+    (match_texts full);
+  check (list string) "source grouping reaches the caller" ["a"; "b"; "a"]
+    (Json.(member "judgment" full |> member "conflict_sides" |> to_list |> List.map to_string));
+  answer := verdict "refuted" [number revoked];
   let refuted = search ask |> success in
   check string "counterevidence" "refuted" (string_field "verdict" (json_field "judgment" refuted));
-  check (list string) "no substituted source" [name 1] (match_texts refuted)
+  check (list string) "no substituted source" [revoked] (match_texts refuted)
 ;;
 
 let changed ~during_plan =
@@ -248,13 +259,96 @@ let changed ~during_plan =
   check bool "no stale receipt" true (List.is_empty (events ()))
 ;;
 
+let original_page () =
+  with_reader @@ fun ~fx:_ ~remember ~serve ~search ~events:_ ->
+  for i = 1 to Request.max_results + 1 do
+    remember (Printf.sprintf "Permit number %d" i)
+  done;
+  let original =
+    search (`Assoc ["query", `String "permit"; "limit", `Int Request.max_results])
+    |> success |> match_texts
+  in
+  let last = List.hd (List.rev original) in
+  let _server = serve (fun i body ->
+    match i with
+    | 0 -> plan ""
+    | 1 ->
+      let offered = sources body in
+      check (list string) "the entire original page participates"
+        (List.sort String.compare original) (List.map fst offered |> List.sort String.compare);
+      verdict "supported" [List.assoc last offered]
+    | _ -> fail "unexpected dispatch") in
+  let answer = search ask |> success in
+  let judged = json_field "judgment" answer in
+  check (list string) "reader can advance the last match" [last] (match_texts answer);
+  check bool "original rank survives reranking" true
+    (json_field "query_ranks" judged = `List [`Int Request.max_results]);
+  check bool "unconsidered matches remain" true (json_field "more_hits" judged = `Bool true)
+;;
+
+let unconfirmed_snapshot () =
+  with_reader @@ fun ~fx ~remember ~serve ~search ~events ->
+  remember "The permit is valid today.";
+  let server = serve (fun _ _ -> fail "no request expected") in
+  let keepers_dir = (Keeper_memory_writers.binding ~base_path:fx.base_path).keepers_dir in
+  let path = Current.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper in
+  replace_current_facts ~keepers_dir ~keeper_id:keeper [fact "A stray permit"];
+  let mismatch = search ask in
+  refused Tool_result.Dependency_unavailable "memory_question_writer_unconfirmed" mismatch;
+  check string "writer and disk disagree" "snapshot_mismatch"
+    (string_field "state" (json_field "memory_writer" (raw mismatch)));
+  Fs_compat.save_file path "{";
+  let broken = search ask in
+  refused Tool_result.Dependency_unavailable "memory_question_snapshot_invalid" broken;
+  check bool "refused before model effects" true
+    (broken.failure_effect_disposition = Tool_result.Proven_pre_effect);
+  check int "no provider for unverifiable data" 0 (F.post_count server);
+  check bool "no spurious retrieval" true (List.is_empty (events ()))
+;;
+
+let order_withdrawn () =
+  with_reader @@ fun ~fx:_ ~remember ~serve ~search ~events ->
+  remember "The permit is valid today.";
+  let server = serve (fun _ _ ->
+    (match Registry.unpublish () with
+     | Ok () -> ()
+     | Error error -> fail (Registry.publication_error_to_string error));
+    plan "") in
+  let response = search ask in
+  refused Tool_result.Dependency_unavailable "memory_question_order_unavailable" response;
+  check bool "planning was sent" true
+    (response.failure_effect_disposition = Tool_result.Effect_outcome_unknown);
+  check int "no evidence dispatched using an old order" 1 (F.post_count server);
+  check bool "no old answer" true (List.is_empty (events ()))
+;;
+
+let cancellation () =
+  with_reader @@ fun ~fx:_ ~remember ~serve ~search ~events ->
+  remember "The permit is valid today.";
+  let asked, send = Eio.Promise.create () in
+  let _server = serve (fun i _ ->
+    match i with
+    | 0 -> plan ""
+    | 1 -> Eio.Promise.resolve send (); Eio.Fiber.await_cancel ()
+    | _ -> fail "unexpected dispatch") in
+  let finished = ref None in
+  Eio.Fiber.first
+    (fun () -> finished := Some (search ask))
+    (fun () -> Eio.Promise.await asked);
+  check bool "the caller cancellation propagates" true (Option.is_none !finished);
+  check bool "no receipt for an interrupted judgment" true (List.is_empty (events ()))
+;;
+
 let boundaries () =
   with_reader @@ fun ~fx ~remember ~serve ~search ~events:_ ->
   remember "The permit is valid today.";
   let server = serve (fun _ _ -> fail "no request expected") in
   let person = "private-owner" in
   Rbac.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:person ~engine_name:person;
-  refused Tool_result.Policy_rejection "memory_question_access_denied" (search ~name:person ask);
+  let denied = search ~name:person ask in
+  refused Tool_result.Policy_rejection "memory_question_access_denied" denied;
+  check bool "access refusal proves no dispatch" true
+    (denied.failure_effect_disposition = Tool_result.Proven_pre_effect);
   List.iter (fun args ->
     refused Tool_result.Policy_rejection "invalid_memory_search_arguments" (search args))
     [ question " " "Why?"; question "valid" "　"
@@ -276,6 +370,10 @@ let suites =
   [ "question",
     [ test_case "alternative-only evidence keeps the original version and scope" `Quick alternate_only
     ; test_case "numbered evidence, conflicts and abstention" `Quick strict_answers
+    ; test_case "original ranking and unseen candidates" `Quick original_page
+    ; test_case "unverified and corrupt snapshots keep their own causes" `Quick unconfirmed_snapshot
+    ; test_case "withdrawn order receives no evidence" `Quick order_withdrawn
+    ; test_case "cancellation while judging evidence" `Quick cancellation
     ; test_case "loss of authorization withholds the candidates" `Quick (fun () -> changed ~during_plan:true)
     ; test_case "writer change withholds the judgment" `Quick (fun () -> changed ~during_plan:false)
     ; test_case "invalid scope, private owner and held parent seat" `Quick boundaries

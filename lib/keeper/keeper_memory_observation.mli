@@ -18,13 +18,15 @@ val assess_journal : watch -> Librarian_archive.journal -> assessment
 val assess_snapshot
   :  watch -> (int * Agent_core.Checkpoint_objects.digest) option -> assessment
 
+type read_error = Unreadable of string | Undecodable of string
+
 (** Capture the writer before opening the file and retain the exact
     bytes used by the ordinary projection. *)
 val read
   :  config:Workspace.config
   -> keepers_dir:string
   -> keeper_id:string
-  -> (t, string) result
+  -> (t, read_error) result
 
 val snapshot : t -> snapshot option
 

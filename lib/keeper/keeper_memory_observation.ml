@@ -32,11 +32,13 @@ let assess_journal watch journal =
   Laws.decide same (sees journal) watch.before (watch.sample ())
 ;;
 
+type read_error = Keeper_memory_snapshot_read.error = Unreadable of string | Undecodable of string
+
 let read ~(config : Workspace.config) ~keepers_dir ~keeper_id =
   let watch = watch ~base_path:config.base_path ~keeper_id in
   let result =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Current.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id)
+      Keeper_memory_snapshot_read.ordinary_with_digest ~keepers_dir ~keeper_id)
   in
   let snapshot =
     (* Retain the bytes, not a callback that would reopen the file. *)

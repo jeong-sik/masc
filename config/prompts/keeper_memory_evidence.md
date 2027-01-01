@@ -21,10 +21,12 @@ Return only one JSON object with verdict and sources. Use these verdicts.
   proposition being checked. Cite the most direct answer first.
 - refuted means the evidence directly rules out the proposition or an
   assumption of the question. Cite the counterevidence first.
-- conflicting means incompatible answers remain. Cite one source from
-  each side first, then any other essential evidence.
+- conflicting means incompatible answers remain. Put the citations for
+  one answer in sources and those for the other in opposing_sources.
+  Each side must have its own evidence. Use both arrays only for this verdict.
 - insufficient means the evidence cannot answer the question. Cite nothing.
 
-sources is a JSON array of distinct integer numbers from memories in
-decreasing order of usefulness. Include only evidence needed for the verdict.
-Never infer a negative answer from missing evidence. Give no other fields.
+Each array holds integer numbers from memories in decreasing order of
+usefulness. Never repeat a number, even across arrays. Include only evidence
+needed for the verdict. Never infer a negative answer from missing evidence.
+Give no other fields.

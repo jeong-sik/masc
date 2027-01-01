@@ -80,11 +80,8 @@ let read_personal_inventory ~keepers_dir ~keeper_id =
 ;;
 
 let read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id =
-  read_with_content ~keepers_dir ~keeper_id
-  |> Result.map
-       (Option.map (fun (snapshot, content) ->
-          Reader.ordinary_projection snapshot,
-          fun () -> Agent_core.Checkpoint_objects.digest_of_bytes content))
+  Reader.ordinary_with_digest ~keepers_dir ~keeper_id
+  |> Result.map_error (function Reader.Unreadable detail | Undecodable detail -> detail)
 ;;
 
 let read_with_snapshot_sha256 ~keepers_dir ~keeper_id =

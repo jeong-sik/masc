@@ -235,7 +235,8 @@ let search_durable_facts
 
 let read_observed ~config ~keepers_dir ~keeper_id =
   Observation.read ~config ~keepers_dir ~keeper_id
-  |> Result.map_error (fun detail -> Snapshot_read_failed detail)
+  |> Result.map_error (function
+       | Observation.Unreadable detail | Undecodable detail -> Snapshot_read_failed detail)
 ;;
 
 let search_current ~config ~keepers_dir ~(meta : keeper_meta) ~query =
@@ -672,7 +673,8 @@ let keeper_memory_search_with_outcome
       let writer = Observation.finish ?journal read in
       let open Result.Syntax in
       let* () = match intent, writer.warning with
-        | Question _, Some _ -> Error (Question_refused Question.Snapshot_changed)
+        | Question _, Some notice ->
+          Error (Question_refused (Question.writer_failure ~keeper_name:meta.name notice))
         | Question _, None | Lookup, _ -> Ok ()
       in
       let read_errors =
@@ -949,11 +951,8 @@ let keeper_memory_search_with_outcome
           Tool_result.Dependency_unavailable, "keeper_memory_search could not read the durable memory store"
         | Question_refused reason ->
           record_search_outcome Question_unavailable;
-          let class_ = match reason with
-            | Question.Access_denied -> Tool_result.Policy_rejection
-            | Snapshot_changed | Order_unavailable | Order_busy | Instructions_unavailable
-            | Expansion_failed | Ranking_failed | Judgment_failed -> Tool_result.Dependency_unavailable in
-          class_, "The question was not answered. Omit question to search locally by query."
+          Question.failure_class reason,
+          "The question was not answered. Omit question to search locally by query."
       in
       let effects, source_fields, artifacts = match error with
         | Cursor_stale verification ->
@@ -962,7 +961,7 @@ let keeper_memory_search_with_outcome
             | [] -> Tool_result.Effect_outcome_unknown
             | _ :: _ -> Tool_result.Proven_post_effect in
           disposition, fields, artifacts
-        | Question_refused _ -> Tool_result.Effect_outcome_unknown, [], []
+        | Question_refused reason -> Question.effect reason, Question.refusal_fields reason, []
         | Cursor_invalid | Cursor_scope_unsupported
         | Snapshot_read_failed _ | Source_revalidate_failed _ | Memory_log_read_failed _ ->
           Tool_result.Proven_pre_effect, [], [] in

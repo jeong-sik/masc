@@ -10,44 +10,126 @@ module Usage = Memory_lane_usage
 module Walk = Exact_lane_walk
 open Result.Syntax
 
-type refusal =
-  | Access_denied
-  | Snapshot_changed
-  | Order_unavailable
-  | Order_busy
-  | Instructions_unavailable
-  | Expansion_failed
-  | Ranking_failed
-  | Judgment_failed
+module Miss = Memory_reader_failure
+module Laws = Librarian_observation_laws
 
-let refusal_kind = function
-  | Access_denied -> "memory_question_access_denied"
-  | Snapshot_changed -> "memory_question_snapshot_unconfirmed"
-  | Order_unavailable -> "memory_question_order_unavailable"
-  | Order_busy -> "memory_question_order_busy"
-  | Instructions_unavailable -> "memory_question_instructions_unavailable"
-  | Expansion_failed -> "memory_question_expansion_failed"
-  | Ranking_failed -> "memory_question_ranking_failed"
-  | Judgment_failed -> "memory_question_judgment_failed"
+type stage = Expand | Judge
+
+let stage_settings = function
+  | Expand -> Prompt_names.keeper_memory_expand, Usage.Expand_question
+  | Judge -> Prompt_names.keeper_memory_evidence, Usage.Weigh_evidence
 ;;
 
-let refusal_text = function
-  | Access_denied -> "The Keeper cannot use a host account for this question."
-  | Snapshot_changed -> "The writer cannot confirm the same Memory snapshot."
-  | Order_unavailable -> "The Keeper's model order is unavailable or changed."
-  | Order_busy -> "No model seat was free for a question inside this turn."
-  | Instructions_unavailable -> "Memory question instructions are unavailable."
-  | Expansion_failed -> "No model returned a usable search plan."
-  | Ranking_failed -> "The memory index could not rank the searches."
-  | Judgment_failed -> "No model returned a valid evidence judgment."
+type unavailable =
+  | Missing_order of Runtime_order_slots.unavailable
+  | No_slots
+  | No_network
+  | Order_changed
+
+type exhaustion = Resting | Too_large | No_answer
+
+type problem =
+  | Access_denied
+  | Snapshot_failed of Observation.read_error
+  | Writer_unconfirmed of Librarian_store.stop Laws.notice
+  | Snapshot_changed
+  | Order_unavailable of unavailable
+  | Order_busy
+  | Instructions_unavailable of stage * string
+  | Ranking_failed of Index.error
+  | Stopped of stage * string
+  | Exhausted of stage * exhaustion * Miss.t
+
+type refusal = { problem : problem; may_have_sent : bool }
+
+let description = function
+  | Access_denied ->
+    "memory_question_access_denied", "The Keeper cannot use a host account for this question."
+  | Snapshot_failed (Observation.Unreadable _) ->
+    "snapshot_read_failed", "Cannot read the Memory file. Check the store and file access."
+  | Snapshot_failed (Observation.Undecodable _) ->
+    "memory_question_snapshot_invalid", "The stored snapshot cannot be decoded. Recover the store."
+  | Writer_unconfirmed _ ->
+    "memory_question_writer_unconfirmed", "Check memory_writer for the cause and recovery step."
+  | Snapshot_changed ->
+    "memory_question_snapshot_unconfirmed", "The memory changed while the question was open."
+  | Order_unavailable _ ->
+    "memory_question_order_unavailable", "The Keeper's model order is unavailable or changed."
+  | Order_busy ->
+    "memory_question_order_busy", "No model seat was free for a question inside this turn."
+  | Instructions_unavailable _ ->
+    "memory_question_instructions_unavailable", "Memory question instructions are unavailable."
+  | Ranking_failed _ ->
+    "memory_question_ranking_failed", "The memory index could not rank the searches."
+  | Exhausted (_, Resting, _) ->
+    "memory_question_models_resting", "All available accounts are resting."
+  | Exhausted (_, Too_large, _) ->
+    "memory_question_too_large", "No model accepted the input size. Narrow the question."
+  | Stopped _ ->
+    "memory_question_dispatch_stopped", "The model request stopped before it could answer."
+  | Exhausted (Expand, No_answer, _) ->
+    "memory_question_expansion_failed", "No model returned a usable search plan."
+  | Exhausted (Judge, No_answer, _) ->
+    "memory_question_judgment_failed", "No model returned a valid evidence judgment."
+;;
+
+let refusal_kind r = fst (description r.problem)
+let refusal_text r = snd (description r.problem)
+
+let failure_class r = match r.problem with
+  | Access_denied -> Tool_result.Policy_rejection
+  | Snapshot_failed _ | Snapshot_changed | Writer_unconfirmed _ | Ranking_failed _
+  | Order_unavailable _ | Order_busy | Instructions_unavailable _ | Stopped _ | Exhausted _ ->
+    Tool_result.Dependency_unavailable
+;;
+
+let effect r =
+  if r.may_have_sent then Tool_result.Effect_outcome_unknown else Tool_result.Proven_pre_effect
+;;
+
+let writer_fields notice = Observation.fields (Laws.warn notice)
+
+let refusal_fields r = match r.problem with
+  | Writer_unconfirmed notice -> writer_fields notice
+  | Instructions_unavailable (stage, _) | Stopped (stage, _) | Exhausted (stage, _, _) ->
+    [ "stage", `String (fst (stage_settings stage)) ]
+  | Access_denied | Snapshot_failed _ | Snapshot_changed | Ranking_failed _
+  | Order_unavailable _ | Order_busy -> []
+;;
+
+(* The decoder and provider can quote the input. Only bounded classifications
+   and the names of our own slots and stages are safe to log for those failures. *)
+let report ~keeper_name ~may_have_sent problem =
+  let detail = match problem with
+    | Order_unavailable (Missing_order why) -> Runtime_order_slots.unavailable_to_string why
+    | Order_unavailable No_slots -> "no admitted slots"
+    | Order_unavailable No_network -> "no Eio network or clock"
+    | Order_unavailable Order_changed -> "model publication changed or stale"
+    | Instructions_unavailable (stage, error) -> fst (stage_settings stage) ^ " " ^ error
+    | Ranking_failed error -> Index.error_to_string error
+    | Stopped (stage, slot) -> fst (stage_settings stage) ^ " stopped at " ^ slot
+    | Exhausted (stage, _, visits) ->
+      fst (stage_settings stage) ^ " " ^ Miss.describe ~invalid:"invalid answer" visits
+    | Writer_unconfirmed notice -> Yojson.Safe.to_string (`Assoc (writer_fields notice))
+    | Access_denied | Snapshot_failed _ | Snapshot_changed | Order_busy -> snd (description problem)
+  in
+  let refusal = { problem; may_have_sent } in
+  Log.Keeper.warn ~keeper_name "memory question %s %s" (refusal_kind refusal)
+    (Observability_redact.redact_text detail);
+  refusal
+;;
+
+let writer_failure ~keeper_name notice =
+  report ~keeper_name ~may_have_sent:true (Writer_unconfirmed notice)
 ;;
 
 type candidate = { fact : Fact.fact; query_rank : int option }
+type citations = candidate * candidate list
 
 type judgment =
-  | Supported of candidate * candidate list
-  | Refuted of candidate * candidate list
-  | Conflicting of candidate * candidate * candidate list
+  | Supported of citations
+  | Refuted of citations
+  | Conflicting of citations * citations
   | Insufficient
   | No_candidates
 
@@ -58,27 +140,36 @@ type answer =
   ; more_hits : bool
   }
 
+let rec alternate left right =
+  match left with
+  | [] -> right
+  | head :: rest -> head :: alternate right rest
+;;
+
 let page ~limit answer =
-  let verdict, evidence = match answer.judgment with
-    | Supported (x, xs) -> "supported", x :: xs
-    | Refuted (x, xs) -> "refuted", x :: xs
-    | Conflicting (x, y, xs) -> "conflicting", x :: y :: xs
-    | Insufficient -> "insufficient", []
-    | No_candidates -> "no_candidates", []
+  let verdict, evidence, sides = match answer.judgment with
+    | Supported (x, xs) -> "supported", x :: xs, []
+    | Refuted (x, xs) -> "refuted", x :: xs, []
+    | Conflicting (first, second) ->
+      let side tag (x, xs) = List.map (fun row -> row, `String tag) (x :: xs) in
+      let evidence, sides = alternate (side "a" first) (side "b" second) |> List.split in
+      "conflicting", evidence, [ "conflict_sides", `List (List.take limit sides) ]
+    | Insufficient -> "insufficient", [], []
+    | No_candidates -> "no_candidates", [], []
   in
   let shown = List.take limit evidence in
   let rank hit = match hit.query_rank with Some i -> `Int i | None -> `Null in
   List.map (fun hit -> hit.fact) shown,
   [ "truncated", `Bool (List.compare_lengths shown evidence < 0)
   ; "judgment", `Assoc
-      [ "store", `String Keeper_memory_os_fact_version.store_wire_name
+      ([ "store", `String Keeper_memory_os_fact_version.store_wire_name
       ; "verdict", `String verdict
       ; "search_count", `Int answer.searches
       ; "considered_count", `Int answer.considered
       ; "more_hits", `Bool answer.more_hits
       ; "selected_count", `Int (List.length evidence)
       ; "query_ranks", `List (List.map rank shown)
-      ]
+      ] @ sides)
   ]
   @ (match answer.judgment with
      | Insufficient | No_candidates ->
@@ -94,7 +185,7 @@ let page ~limit answer =
 let candidates ~queries facts =
   let* rankings =
     Index.rank_many ~queries (List.map (fun (f : Fact.fact) -> f.claim) facts)
-    |> Result.map_error (fun _ -> Ranking_failed)
+    |> Result.map_error (fun error -> Ranking_failed error)
   in
   let depth = Keeper_memory_search_request.max_results in
   let more = List.exists (fun hits -> List.compare_length_with hits depth > 0) rankings in
@@ -127,18 +218,23 @@ let evidence_shape rows =
   in
   closed
     (let+ verdict = need "verdict" verdict
-     and+ numbers = need "sources" sources in
-     verdict, numbers)
-  |> checked (fun (verdict, numbers) ->
+     and+ first = need "sources" sources
+     and+ second = may "opposing_sources" sources in
+     verdict, first, second)
+  |> checked (fun (verdict, first, second) ->
+    let opposing = match second with None -> [] | Some rows -> rows in
+    let numbers = first @ opposing in
+    let cited = List.map (fun n -> rows.(n - 1)) in
     if List.compare_lengths (List.sort_uniq Int.compare numbers) numbers <> 0
     then Error "repeats a source"
     else
-      match verdict, List.map (fun n -> rows.(n - 1)) numbers with
-      | `Supported, x :: xs -> Ok (Supported (x, xs))
-      | `Refuted, x :: xs -> Ok (Refuted (x, xs))
-      | `Conflicting, x :: y :: xs -> Ok (Conflicting (x, y, xs))
-      | `Insufficient, [] -> Ok Insufficient
-      | (`Supported | `Refuted), [] | `Conflicting, ([] | [_]) | `Insufficient, _ :: _ ->
+      match verdict, cited first, cited opposing with
+      | `Supported, x :: xs, [] -> Ok (Supported (x, xs))
+      | `Refuted, x :: xs, [] -> Ok (Refuted (x, xs))
+      | `Conflicting, x :: xs, y :: ys -> Ok (Conflicting ((x, xs), (y, ys)))
+      | `Insufficient, [], [] -> Ok Insufficient
+      | (`Supported | `Refuted), [], [] | (`Supported | `Refuted | `Insufficient), _, _ :: _
+      | `Conflicting, [], _ | `Conflicting, _ :: _, [] | `Insufficient, _ :: _, [] ->
         Error "gives inconsistent evidence for the verdict")
 ;;
 
@@ -157,14 +253,15 @@ let numbered rows =
 (* A CLI running the parent turn may be holding the last seat of its
    account. Try the steps with free seats and decline instead of queuing
    behind the very turn waiting for this tool. *)
-let call ~net ~clock ~base_path ~slots ~check ~operation ~failure ~prompt ~shape input =
+let call ~net ~clock ~base_path ~slots ~check ~stage ~shape input =
+  let prompt, operation = stage_settings stage in
   let* system =
     Prompt_registry.render_prompt_template prompt []
-    |> Result.map_error (fun _ -> Instructions_unavailable)
+    |> Result.map_error (fun detail -> Instructions_unavailable (stage, detail))
   in
   let message = Yojson.Safe.to_string (`Assoc input) in
   let decode json =
-    Shape.read shape "answer" json |> Result.map_error (fun _ -> failure)
+    Shape.read shape "answer" json |> Result.map_error (fun _ -> Miss.Invalid)
   in
   let validate_http success =
     match decode (Exact.flow_success_output success).output with
@@ -190,8 +287,15 @@ let call ~net ~clock ~base_path ~slots ~check ~operation ~failure ~prompt ~shape
   match Usage.observe operation walk with
   | Walk.Answered { value = Slots.Http_answered { success; _ }; _ } -> Ok success.accepted
   | Walk.Answered { value = Slots.Cli_answered { accepted; _ }; _ } -> Ok accepted
-  | Walk.Exhausted _ -> Error failure
-  | Walk.Stopped { stop; _ } ->
+  | Walk.Exhausted { passed; standing } ->
+    let visits = Miss.collect passed in
+    let reason = match standing with
+      | Walk.Every_slot_resting -> Resting
+      | Walk.Not_every_slot_resting -> if Miss.input_too_large visits then Too_large else No_answer
+    in
+    Error (Exhausted (stage, reason, visits))
+  | Walk.Stopped { slot; stop; _ } ->
+    let failure = Stopped (stage, Slots.id slot) in
     (match stop with
      | Slots.Wait_ended reason | Slots.Record_failed reason -> Error reason
      | Slots.Http_unstartable _
@@ -213,16 +317,23 @@ let authorized ~base_path ~keeper_name =
   | (Ok _ | Error _), _ -> Error Access_denied
 ;;
 
-let ask ~(config : Workspace.config) ~keeper_name ~(binding : Keeper_memory_writers.binding)
-      ~query ~question =
+let verified (writer : Observation.assessment) =
+  match writer.warning with
+  | None -> Ok ()
+  | Some notice -> Error (Writer_unconfirmed notice)
+;;
+
+let run ~(config : Workspace.config) ~keeper_name ~(binding : Keeper_memory_writers.binding)
+      ~query ~question ~before_send =
   let base_path = config.base_path in
   let* () = authorized ~base_path ~keeper_name in
   let read_current () =
     let* read =
       Observation.read ~config ~keepers_dir:binding.keepers_dir ~keeper_id:keeper_name
-      |> Result.map_error (fun _ -> Snapshot_changed)
+      |> Result.map_error (fun e -> Snapshot_failed e)
     in
-    if Option.is_none (Observation.finish read).warning then Ok read else Error Snapshot_changed
+    let+ () = verified (Observation.finish read) in
+    read
   in
   let* read = read_current () in
   let image = Observation.identity read in
@@ -232,10 +343,9 @@ let ask ~(config : Workspace.config) ~keeper_name ~(binding : Keeper_memory_writ
     Eio.Fiber.check ();
     let* () = authorized ~base_path ~keeper_name in
     let watch = Observation.watch ~base_path ~keeper_id:keeper_name in
-    if Option.is_some (Observation.assess_snapshot watch image).warning
-       || not (Keeper_memory_writers.current ~base_path binding)
-    then Error Snapshot_changed
-    else Ok ()
+    if Keeper_memory_writers.current ~base_path binding
+    then verified (Observation.assess_snapshot watch image)
+    else Error Snapshot_changed
   in
   let* () = confirm () in
   match Observation.snapshot read with
@@ -244,32 +354,38 @@ let ask ~(config : Workspace.config) ~keeper_name ~(binding : Keeper_memory_writ
   | Some ({ facts; _ }, _) ->
     let revision = Runtime.catalogue_revision () in
     let order = Keeper_meta_contract.runtime_route_of_keeper_name keeper_name in
-    let* registry = Registry.await_current () |> Result.map_error (fun _ -> Order_unavailable) in
+    let missing why = Order_unavailable (Missing_order why) in
+    let registry_error why = missing (Runtime_order_slots.Registry_unavailable why) in
+    let* registry = Registry.await_current () |> Result.map_error registry_error in
     let* resolved =
       match order with
-      | None -> Error Order_unavailable
-      | Some _ ->
-        Runtime_order_slots.resolve ~order |> Result.map_error (fun _ -> Order_unavailable)
+      | None -> Error (missing Runtime_order_slots.No_default_order)
+      | Some _ -> Runtime_order_slots.resolve ~order |> Result.map_error missing
     in
     let* slots, net, clock =
       match Slots.of_resolved_lane resolved, Eio_context.get_net_opt (), Eio_context.get_clock_opt () with
       | (_ :: _ as slots), Some net, Some clock -> Ok (slots, net, clock)
-      | [], _, _ | _ :: _, None, _ | _ :: _, Some _, None -> Error Order_unavailable
+      | [], _, _ -> Error (Order_unavailable No_slots)
+      | _ :: _, None, _ | _ :: _, Some _, None -> Error (Order_unavailable No_network)
     in
     let check () =
       let* () = confirm () in
       match Registry.current () with
       | Ok active when active == registry && Runtime.catalogue_revision () = revision
                        && Option.is_none (Runtime.exact_output_registry_stale ()) -> Ok ()
-      | Ok _ | Error _ -> Error Order_unavailable
+      | Ok _ -> Error (Order_unavailable Order_changed)
+      | Error why -> Error (registry_error why)
     in
-    let ask ~operation ~failure ~prompt ~shape input =
-      call ~net ~clock ~base_path ~slots ~check ~operation ~failure ~prompt ~shape input
+    let dispatch () =
+      let+ () = check () in
+      before_send ()
+    in
+    let ask ~stage ~shape input =
+      call ~net ~clock ~base_path ~slots ~check:dispatch ~stage ~shape input
     in
     let original = Workspace_memory_terms.for_index query in
     let* alternatives =
-      ask ~operation:Usage.Expand_question ~failure:Expansion_failed
-        ~prompt:Prompt_names.keeper_memory_expand
+      ask ~stage:Expand
         ~shape:(Shape.closed (Shape.need "alternative_lines"
           (Workspace_memory_search_plan.alternate_queries ~original)))
         [ "query", `String query; "question", `String question
@@ -282,8 +398,7 @@ let ask ~(config : Workspace.config) ~keeper_name ~(binding : Keeper_memory_writ
     let* judgment =
       if considered = 0 then Ok No_candidates
       else
-        ask ~operation:Usage.Weigh_evidence ~failure:Judgment_failed
-          ~prompt:Prompt_names.keeper_memory_evidence ~shape:(evidence_shape rows)
+        ask ~stage:Judge ~shape:(evidence_shape rows)
           [ "question", `String question; "memories", numbered rows ]
     in
     let* fresh = read_current () in
@@ -291,4 +406,13 @@ let ask ~(config : Workspace.config) ~keeper_name ~(binding : Keeper_memory_writ
     else
       let+ () = check () in
       fresh, { judgment; searches = List.length queries; considered; more_hits }
+;;
+
+let ask ~config ~keeper_name ~binding ~query ~question =
+  (* A measurement can itself send data. Only a failure before every
+     successful dispatch preflight proves that no request could leave. *)
+  let may_have_sent = ref false in
+  run ~config ~keeper_name ~binding ~query ~question
+    ~before_send:(fun () -> may_have_sent := true)
+  |> Result.map_error (fun problem -> report ~keeper_name ~may_have_sent:!may_have_sent problem)
 ;;

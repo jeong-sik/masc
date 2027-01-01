@@ -131,3 +131,8 @@ let read ~keepers_dir ~keeper_id ~project =
     in
     Error (Unreadable detail)
 ;;
+
+let ordinary_with_digest ~keepers_dir ~keeper_id =
+  read ~keepers_dir ~keeper_id ~project:(fun snapshot content ->
+    ordinary_projection snapshot, fun () -> Agent_core.Checkpoint_objects.digest_of_bytes content)
+;;

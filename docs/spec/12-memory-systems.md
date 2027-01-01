@@ -522,14 +522,22 @@ signals that some search had hits beyond its candidate page. `query_ranks`
 aligns with `matches`. A null rank means the evidence came from outside the
 original candidate page. `selected_count` precedes the caller's `limit`.
 Questions require a limit of 2 through 10 so both sides of one conflict
-fit in a single response. A further question starts a new judgment.
+fit in a single response. For a conflict the model must submit two
+nonempty, disjoint lists, `sources` and `opposing_sources`. The host
+alternates their citations before applying the limit. The labels
+in `judgment.conflict_sides` align with the returned claims. They identify
+the two accounts as grouped by the model. A further question starts a new
+judgment.
 
 Each dispatch requires a confirmed writer image, the operator's grant
 and the same published order. The tool checks them again before returning.
-If the parent turn holds the only available model seat, the question
-returns a busy error. A refused or malformed answer can advance to the
-next available model. On failure the question returns a typed error
-without a verdict or matches.
+If no model seat is immediately available, the question returns a busy
+error. A refused or malformed answer can advance to the next available
+model. A failed question returns a typed error without a verdict or
+matches. An unreadable snapshot, invalid data and a changed image have
+separate causes. When the writer cannot confirm a read, `memory_writer`
+retains its status and recovery guidance. Operator logs identify rejected
+slots and stages without quoting answers, questions or memories.
 
 At each end of a query term an ASCII letter or digit must coincide with the
 end of an ASCII alphanumeric run. Thus `task-1` finds `task-1을` and excludes

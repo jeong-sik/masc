@@ -2,18 +2,20 @@
     Keeper's own order supplies the Exact slots. Neither stage uses tools.
     Only the second sees memories, as request-local numbered candidates. *)
 
-type refusal =
-  | Access_denied
-  | Snapshot_changed
-  | Order_unavailable
-  | Order_busy
-  | Instructions_unavailable
-  | Expansion_failed
-  | Ranking_failed
-  | Judgment_failed
+type refusal
 
 val refusal_kind : refusal -> string
 val refusal_text : refusal -> string
+val failure_class : refusal -> Tool_result.tool_failure_class
+val refusal_fields : refusal -> (string * Yojson.Safe.t) list
+val effect : refusal -> Tool_result.failure_effect_disposition
+
+val writer_failure
+  :  keeper_name:string
+  -> Librarian_store.stop Librarian_observation_laws.notice
+  -> refusal
+(** A final check in the publishing tool lost the writer after [ask].
+    Keep its typed reason, even if the model had already answered. *)
 
 type answer
 
@@ -33,5 +35,6 @@ val page
   :  limit:int
   -> answer
   -> Keeper_memory_os_types.fact list * (string * Yojson.Safe.t) list
-(** Limit only the returned evidence. Include the judgment's scope and
-    coverage even when its evidence would occupy more than one page. *)
+(** Limit only the returned evidence. [limit] is the validated question
+    limit, at least two. Interleave conflicting accounts so each retains
+    a cited claim and report the side of every returned claim. *)

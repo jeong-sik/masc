@@ -188,6 +188,9 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
             ; "matches", `List (List.map hit_json hits)
             ] @ Workspace_memory_terms.search_fields ~query terms))
      | Error e -> world_error e)
+  | Detail id when not (World_memory_types.is_world_fact_id id) ->
+    Keeper_tool_execution.refused
+      "Use a full World fact ID. Search by words with query and copy target_id from a world_fact hit."
   | Detail id ->
     let reads_fact = World_memory_snapshot.shared ~reads_keeper in
     (match

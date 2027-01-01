@@ -7,7 +7,10 @@ val handle
     {!Keeper_access.check} lets it read of the Keepers the memory came from.
     The reader is captured once and confirmed before returning the result.
     Unreadable facts are left out before counting, searching and listing.
-    Their ids answer like missing ids. [view=conflicts] lists the same
+    Their complete ids answer like missing ids. World detail requests require
+    a full {!World_memory_types.is_world_fact_id} identifier. A malformed id
+    fails without looking for a matching prefix. Curator entries use the
+    ledger's own ids. [view=conflicts] lists the same
     visible pairs or groups as [view=index], without claims or resources.
     Search hits identify the visible World revision and write sequence.
     Search and detail reads report the distinct states of a World fact's
@@ -24,9 +27,9 @@ val handle
     the facts they picked, word for word. Only facts this Keeper may read go
     to a model. The rights and the facts are read again after the answer:
     [left_since_count] tells how many picked facts are gone by then, and a
-    revised fact is shown as it now stands. [read_count] is how many facts the
-    model read, so empty [matches] speak for those. When no model answers the
-    call fails, and nothing is searched instead. *)
+    revised fact is shown as it now stands. Empty [matches] with zero
+    [left_since_count] means no selection among [read_count] facts. When
+    no model answers the call fails, and nothing is searched instead. *)
 
 type captured_hit =
   { position : int

@@ -1112,6 +1112,13 @@ Before returning, it checks the consulted permissions again. If it cannot
 confirm them, the read fails without returning the page or its counts.
 This does not freeze the source stores or confer authority to act.
 
+To open a World fact, copy the complete `target_id` of a `world_fact`
+hit into `id`. If only a shortened ID is available, use `query` with words
+from the claim to recover the full ID. The World reader rejects malformed
+IDs without matching prefixes. A full ID that is missing, retired or outside
+the reader's scope returns `found=false`. The Curator ledger accepts its own
+entry IDs.
+
 A World search hit names its `target_id`. A fact hit also includes
 `revision` and `updated_seq`.
 The rank orders results within the search engine. The response omits
@@ -1192,7 +1199,9 @@ The rights and the facts are read again after the answer. A picked fact that
 ended or left this Keeper's reach meanwhile is left out and counted in
 `left_since_count`. A revised one is shown as it now stands. All picked
 facts are returned, with `read_count` telling how many the model read. An
-empty `matches` with `left_since_count=0` says that none of those helps. When
+empty `matches` with `left_since_count=0` means that nothing was picked.
+With a positive `left_since_count` and no matches, every picked fact left
+the readable set before the answer. Neither outcome proves irrelevance. When
 the lane is off or no model answers, the call fails and says so. Nothing is
 searched in its place. The question needs a World database.
 

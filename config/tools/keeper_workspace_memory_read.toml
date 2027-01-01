@@ -2,16 +2,16 @@ name = "keeper_workspace_memory_read"
 domain = "memory"
 description = """
 Read shared memory. One selector or none for inventory.
-question: a separate model reads every shared memory you may read (read_count) and gives all that help, also in other words. It takes seconds to a minute and a long input each time; query is fast and calls no model when the words are known. Empty matches: none helps. left_since_count: picked, then gone before this answer.
+question: a model reads all accessible shared facts (read_count) for relevance. Long input, possibly minutes of waiting. Use query for known words without a model. left_since_count counts picks no longer available. Only empty matches with left_since_count=0 mean no picks.
 query: up to five of total_matches. First all_terms_count cover all words across title, body and facets. On partial hits matched_terms lists literal matches. [] means index only. Narrow truncated queries. Check ranking_unavailable.
-Open world_fact by target_id. Recheck scope, revision and updated_seq. source_states tracks original IDs only (exact_current, merged_or_revised, molted, not_current, unresolved). curator_sources=in_conflict warns of disputed sources even without a World edge. Verify current evidence before acting."""
+Open world_fact by its full target_id. Recheck scope, revision and updated_seq. source_states tracks original IDs only (exact_current, merged_or_revised, molted, not_current, unresolved). curator_sources=in_conflict warns of disputed sources even without a World edge. Verify current evidence before acting."""
 
 defer_loading = true
 
 [[params]]
 name = "id"
 type = "string"
-description = "World fact ID or Curator entry ID. Open from_fact_id and to_fact_id separately for a World conflict."
+description = "Copy the complete World fact ID or Curator entry ID. For a World conflict open from_fact_id and to_fact_id separately."
 
 [[params]]
 name = "question"

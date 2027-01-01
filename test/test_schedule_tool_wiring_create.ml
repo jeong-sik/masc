@@ -777,6 +777,30 @@ let test_tool_response_carries_structured_recurrence () =
 (* Jazz-developer created a wake at 03:37:42Z due at 03:36:00Z. It was stored
    as scheduled, the next refresh marked it due, and it fired at 03:37:54Z --
    a delay measurement that measured nothing, and nothing said so. *)
+let test_published_create_with_missing_acknowledgement () =
+  with_config @@ fun config ->
+  let schedule_id = "published-without-ack" in
+  let admit_keeper_wake_creation _ ~keeper_name:_ create =
+    match create () with
+    | Error _ as error -> error
+    | Ok _ -> Error (Schedule_service.Store_error
+        (Schedule_store.Persistence_failed "confirmation unavailable"))
+  in
+  let ctx = { (schedule_ctx config) with admit_keeper_wake_creation } in
+  let result = Tool_schedule.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+      ctx ~name:(schedule_tool_name Tool_schemas_schedule.Create_request)
+      ~args:(create_args ~schedule_id ()) in
+  check bool "the caller may not assume non-execution" true
+    (match result with
+     | Some (Tool_result.Failed { effect_disposition = Tool_result.Effect_outcome_unknown; _ }) -> true
+     | _ -> false);
+  match Schedule_store.read_state_result config with
+  | Ok { schedules = [request]; _ } ->
+    check string "the lost acknowledgement followed a real write" schedule_id
+      request.Schedule_domain.schedule_id
+  | Ok _ | Error _ -> fail "expected exactly one durable schedule"
+;;
+
 let test_create_refuses_a_due_time_behind_the_clock () =
   with_config
   @@ fun config ->
@@ -791,6 +815,10 @@ let test_create_refuses_a_due_time_behind_the_clock () =
   in
   check_refusal "a past due time"
     Schedule_contract_values.Refusal_due_already_past refused;
+  check bool "service refused before storage" true
+    (match refused with
+     | Tool_result.Failed { effect_disposition = Tool_result.Proven_pre_effect; _ } -> true
+     | _ -> false);
   let open Yojson.Safe.Util in
   check string "the refusal echoes the due time it read" "2026-09-15T03:36:00Z"
     (Tool_result.data refused |> member "due_at_iso" |> to_string);
@@ -1277,6 +1305,8 @@ let suites =
           test_reconcile_duplicate
       ; test_case "tool response carries structured recurrence" `Quick
             test_tool_response_carries_structured_recurrence
+      ; test_case "lost confirmation after schedule publication" `Quick
+            test_published_create_with_missing_acknowledgement
       ; test_case "create refuses a due time behind the clock" `Quick
             test_create_refuses_a_due_time_behind_the_clock
       ; test_case "the current second is not past" `Quick

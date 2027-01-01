@@ -346,7 +346,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         official_metric="milestone_kpi_by_topology",
         runner_hint="scripts/bench/adapters/multi_keeper_orchestrator.py --suite multiagentbench-marble",
         evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
-        notes="Local collab_smoke_manifest fixture defaults to internal_smoke; upstream MARBLE dataset runs set metadata.evidence_tier=official_external.",
+        notes="Local fixtures use internal_smoke. Upstream MARBLE runs declare the external tier in the manifest.",
     ),
     BenchmarkEntry(
         id="theagentcompany",
@@ -481,7 +481,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         official_metric="task_completion_and_schema_score",
         runner_hint="scripts/bench/adapters/mcp_benchmark_driver.py --suite mcp-bench",
         evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
-        notes="Local mcp_smoke_manifest fixture defaults to internal_smoke; upstream MCP-Bench runs set metadata.evidence_tier=official_external.",
+        notes="Local fixtures use internal_smoke. Upstream MCP-Bench runs declare the external tier in the manifest.",
     ),
     BenchmarkEntry(
         id="mcpmark",

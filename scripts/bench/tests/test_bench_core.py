@@ -144,14 +144,17 @@ class TestCatalogAndScorecard(unittest.TestCase):
             for harness in ("masc-memory", "masc-memory-librarian", "masc-memory-fields", "masc-memory-fields-librarian"):
                 with self.subTest(harness=harness):
                     path = Path(tmp) / f"{harness}.jsonl"
-                    history = EpisodeRecord(
+                    history = dict(
                         suite_id="longmemeval-v2", task_id="early", run_index=1, harness=harness,
                         arm="fixture", passed=False, score=0.0, status="timeout", operation_id="pending",
                         input_tokens=50, output_tokens=5, cost_usd=0.05,
                     )
-                    append_episode(path, history)
-                    append_episode(path, dataclasses.replace(
-                        history, task_id="late", operation_id="done", passed=True, score=1.0, status="ok",
+                    # Preserve an actual old running total on disk even when
+                    # new producers reject it before serializing a record.
+                    path.write_text(json.dumps(history) + "\n", encoding="utf-8")
+                    append_episode(path, EpisodeRecord(
+                        suite_id="longmemeval-v2", task_id="late", run_index=1, harness=harness, arm="fixture",
+                        operation_id="done", passed=True, score=1.0, status="ok",
                         input_tokens=100, output_tokens=10, cost_usd=0.10,
                     ))
                     original = path.read_bytes()
@@ -167,8 +170,22 @@ class TestCatalogAndScorecard(unittest.TestCase):
                     self.assertEqual(path.read_bytes(), original)
 
             # The verifier of another harness can time out after a paid turn.
-            verified = EpisodeRecord.from_dict({**history.to_dict(), "harness": "masc", "suite_id": "mcp-bench"})
+            verified = EpisodeRecord.from_dict({**history, "harness": "masc", "suite_id": "mcp-bench"})
             self.assertEqual((verified.input_tokens, verified.output_tokens, verified.cost_usd), (50, 5, 0.05))
+
+    def test_keeper_receipt_owns_usage_across_adapters(self) -> None:
+        for harness in ("masc-memory-fields", "future-adapter", "other-masc-memory-copy"):
+            for receipt in (True, False, 1, "true", None):
+                with self.subTest(harness=harness, receipt=receipt):
+                    episode = EpisodeRecord(
+                        suite_id="longmemeval-v2", task_id="lost", run_index=1, harness=harness,
+                        arm="fixture", passed=False, score=0.0, status="transport_error",
+                        input_tokens=50, output_tokens=5, cost_usd=0.05,
+                        metadata={"keeper_operation_settled": receipt},
+                    )
+                    expected = (50, 5, 0.05) if receipt is True else (None, None, None)
+                    for row in (episode, EpisodeRecord.from_dict(episode.to_dict())):
+                        self.assertEqual((row.input_tokens, row.output_tokens, row.cost_usd), expected)
 
     def test_scorecard_honest_unknown_cost_and_reliability(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -261,18 +278,63 @@ class TestCatalogAndScorecard(unittest.TestCase):
             self.assertEqual(len(atif["steps"]), 3)
 
     def test_a_manifest_is_official_only_when_it_says_so(self) -> None:
-        def tier(manifest: dict[str, object]) -> str:
+        def tier(manifest: dict[str, object], filename: str = "my-tasks.json") -> str:
             ep = EpisodeRecord(
                 suite_id="cooperbench", task_id="t", run_index=1, harness="masc", arm="a:b", passed=True, score=1.0,
-                status="ok", metadata=manifest_metadata(Path("my-tasks.json"), manifest),
+                status="ok", metadata=manifest_metadata(Path(filename), manifest),
             )
             return resolve_episode_evidence_tier(ep)
 
         self.assertEqual(suite_evidence_tier("cooperbench"), EVIDENCE_TIER_OFFICIAL_EXTERNAL)
         self.assertEqual(tier({}), EVIDENCE_TIER_INTERNAL_SMOKE)
         self.assertEqual(tier({"evidence_tier": "official_external"}), EVIDENCE_TIER_OFFICIAL_EXTERNAL)
+        self.assertEqual(tier({"evidence_tier": "official_external"}, "memory_smoke_manifest/upstream.json"),
+                         EVIDENCE_TIER_OFFICIAL_EXTERNAL)
+        self.assertEqual(tier({"smoke_fixture": True}, "upstream.json"), EVIDENCE_TIER_INTERNAL_SMOKE)
+        for invalid in (True, 1, "false", None):
+            with self.assertRaises(ValueError):
+                tier({"smoke_fixture": invalid, "evidence_tier": "official_external"})
         with self.assertRaisesRegex(ValueError, "my-tasks.json"):
             tier({"evidence_tier": "official"})
+
+    def test_manifest_declarations_survive_renames_but_do_not_transfer_to_unverified_inputs(self) -> None:
+        recorded = manifest_metadata(Path("tasks.json"), {"evidence_tier": "official_external"})
+        ep = EpisodeRecord(
+            suite_id="cooperbench", task_id="t", run_index=1, harness="masc", arm="a:b",
+            passed=True, score=1.0, status="ok", metadata=recorded,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "records.jsonl"
+            append_episode(path, ep)
+            for field in ("manifest", "manifest_path", "fixture", "fixture_path", "dataset"):
+                append_episode(path, dataclasses.replace(ep, metadata={
+                    field: "renamed.json", "evidence_tier": "official_external",
+                }))
+            for change in ({"smoke_fixture": True}, {"manifest": ""}, {"evidence_tier": "internal_smoke"}):
+                append_episode(path, dataclasses.replace(ep, metadata={**recorded, **change}))
+            official, *unverified = load_episodes(path)
+            self.assertEqual(resolve_episode_evidence_tier(official), EVIDENCE_TIER_OFFICIAL_EXTERNAL)
+            for row in unverified:
+                self.assertEqual(resolve_episode_evidence_tier(row), EVIDENCE_TIER_INTERNAL_SMOKE)
+
+    def test_revisions_and_declared_sizes_determine_coverage(self) -> None:
+        old = EpisodeRecord(
+            suite_id="longmemeval-v2", task_id="shared", run_index=1, harness="masc-memory-fields",
+            arm="fixture", passed=True, score=1.0, status="ok", split_total=1, dataset_revision="first",
+            metadata=manifest_metadata(Path("pairs.json"), {"smoke_fixture": True}),
+        )
+        new = dataclasses.replace(old, split_total=2, dataset_revision="second", passed=False, score=0.0)
+        scorecard = build_scorecard([old, new], campaign_id="memory", k=2)
+        first, second = scorecard["cohorts"]
+        self.assertEqual((first["dataset_revisions"], first["status"], first["passed"]), (["first"], "full", 1))
+        self.assertEqual((second["dataset_revisions"], second["status"], second["passed"]), (["second"], "partial", 0))
+        self.assertIsNone(first["pass_hat_k"])
+        self.assertIsNone(second["pass_hat_k"])
+        for extra, status in ((dataclasses.replace(old, task_id="over"), "inconsistent"),
+                              (dataclasses.replace(old, split_total=2), "unknown"),
+                              (dataclasses.replace(old, split_total=None), "unknown")):
+            row, = build_scorecard([old, extra], campaign_id="memory")["cohorts"]
+            self.assertEqual(row["status"], status)
 
     def test_evidence_tier_separation_and_split_profile_breakdowns(self) -> None:
         # Catalog evidence_tier invariants: exhaustive, disjoint, fail-closed on unknown.
@@ -819,9 +881,13 @@ class TestAdaptersAndChaos(unittest.TestCase):
 
     def test_smoke_fixture_manifests_valid_json(self) -> None:
         fixtures_dir = Path(__file__).resolve().parents[1] / "fixtures"
-        for fname in ("mcp_smoke_manifest.json", "memory_smoke_manifest.json", "collab_smoke_manifest.json"):
+        for fname in ("mcp_smoke_manifest.json", "memory_smoke_manifest.json", "collab_smoke_manifest.json",
+                      "memory_evidence_pairs.json"):
             doc = json.loads((fixtures_dir / fname).read_text(encoding="utf-8"))
             self.assertTrue(doc.get("tasks"), f"{fname} has no tasks")
+            self.assertIs(doc.get("smoke_fixture"), True)
+            with self.assertRaises(ValueError):
+                manifest_metadata(Path("copied.json"), {**doc, "evidence_tier": "official_external"})
 
     def test_catalog_harbor_0_22_slugs_and_registry_notes(self) -> None:
         self.assertIn("swebenchpro@1.0", CATALOG_BY_ID["swebench-pro"].runner_hint)
@@ -2404,7 +2470,11 @@ class TestReviewP2Fixes(unittest.TestCase):
                 self.assertEqual(resolve_episode_evidence_tier(eps[0]), EVIDENCE_TIER_INTERNAL_SMOKE)
 
     def test_memory_driver_scores_the_recorded_fields_and_rejects_the_other_history(self) -> None:
-        manifest = Path(__file__).resolve().parents[1] / "fixtures" / "memory_smoke_manifest.json"
+        for name in ("memory_smoke_manifest.json", "memory_evidence_pairs.json"):
+            with self.subTest(name=name):
+                self._check_memory_history_swap(Path(__file__).resolve().parents[1] / "fixtures" / name)
+
+    def _check_memory_history_swap(self, manifest: Path) -> None:
         tasks = json.loads(manifest.read_text(encoding="utf-8"))["tasks"]
         # The same question can have different answers in two Keeper histories.
         by_pair = {}
@@ -2454,7 +2524,11 @@ class TestReviewP2Fixes(unittest.TestCase):
             self.assertEqual(sorted(c["passed"] for c in cohorts), [1, len(tasks), len(tasks)])
 
     def test_memory_cli_fixed_answers_never_pass_both_histories(self) -> None:
-        manifest = Path(__file__).resolve().parents[1] / "fixtures" / "memory_smoke_manifest.json"
+        for name in ("memory_smoke_manifest.json", "memory_evidence_pairs.json"):
+            with self.subTest(name=name):
+                self._check_memory_fixed_answers(Path(__file__).resolve().parents[1] / "fixtures" / name)
+
+    def _check_memory_fixed_answers(self, manifest: Path) -> None:
         tasks = json.loads(manifest.read_text(encoding="utf-8"))["tasks"]
         fixed, turns = {}, []
         for task in tasks:
@@ -3434,7 +3508,7 @@ class TestReviewP2Fixes(unittest.TestCase):
         self.assertEqual((cohort["episodes"], cohort["scored_episodes"], cohort["unscored_episodes"]), (4, 3, 1))
         for metric in ("run_pass_rate", "mean_score", "pass_at_1", "pass_hat_k"):
             self.assertAlmostEqual(cohort[metric], 2 / 3, places=3, msg=metric)
-        self.assertEqual((cohort["unique_tasks"], cohort["status"]), (3, "smoke"))
+        self.assertEqual((cohort["unique_tasks"], cohort["status"]), (3, "partial"))
         self.assertAlmostEqual(cohort["cost_per_solved_usd"], 0.75)
         self.assertIsNone(cohort["total_cost_usd"])
         self.assertEqual((cohort["safety_violations"], cohort["safety_measured"]), (1, 2))

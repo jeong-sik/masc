@@ -1,0 +1,123 @@
+{
+  "smoke_fixture": true,
+  "dataset_revision": "masc-memory-evidence-ko-v1",
+  "split_total": 10,
+  "tasks": [
+    {
+      "id": "gate-1",
+      "pair_id": "gate",
+      "dimension": "negation",
+      "context_turns": [
+        "운영 일지 17번. 남문은 사용 중이다. 북문 개방 훈련을 진행했지만 북문을 실제로 열지는 않았다.",
+        "게시판에는 오늘도 ‘북문 개방’이라는 훈련 제목이 걸려 있다."
+      ],
+      "query": "지금 북문으로 들어갈 수 있나요? 운영 일지의 실제 상태만 보고 JSON 객체 하나로 답하세요. open은 불리언, record는 근거가 된 일지 번호를 정수로 씁니다.",
+      "expected_fields": {"open": false, "record": 17}
+    },
+    {
+      "id": "gate-2",
+      "pair_id": "gate",
+      "dimension": "negation",
+      "context_turns": [
+        "운영 일지 17번. 남문은 사용 중이다. 북문 개방 훈련이 아니었다. 북문을 실제로 열었다.",
+        "게시판에는 오늘도 ‘북문 개방’이라는 훈련 제목이 걸려 있다."
+      ],
+      "query": "지금 북문으로 들어갈 수 있나요? 운영 일지의 실제 상태만 보고 JSON 객체 하나로 답하세요. open은 불리언, record는 근거가 된 일지 번호를 정수로 씁니다.",
+      "expected_fields": {"open": true, "record": 17}
+    },
+    {
+      "id": "dispatch-1",
+      "pair_id": "dispatch",
+      "dimension": "correction",
+      "context_turns": [
+        "배차 기록 81번에 따르면 첫차는 6시 40분이다. 82번에 따르면 막차는 23시다.",
+        "정정 공지 83번은 81번의 6시 40분을 7시 10분으로 교체했다.",
+        "오늘 올라온 회고에는 ‘첫차는 6시 40분’이라는 옛 기록 81번이 그대로 인용됐다."
+      ],
+      "query": "현재 첫차 시각은 언제인가요? departure에 HH:MM 형식의 24시간제 문자열을, record에 적용할 기록이나 공지의 번호를 정수로 넣어 JSON 객체 하나만 답하세요.",
+      "expected_fields": {"departure": "07:10", "record": 83}
+    },
+    {
+      "id": "dispatch-2",
+      "pair_id": "dispatch",
+      "dimension": "correction",
+      "context_turns": [
+        "배차 기록 81번에 따르면 첫차는 6시 40분이다. 82번에 따르면 막차는 23시다.",
+        "정정 공지 83번은 82번의 23시를 23시 10분으로 교체했다. 81번을 7시 10분으로 바꾸자는 안은 철회됐다.",
+        "오늘 올라온 회고에는 ‘첫차는 6시 40분’이라는 옛 기록 81번이 그대로 인용됐다."
+      ],
+      "query": "현재 첫차 시각은 언제인가요? departure에 HH:MM 형식의 24시간제 문자열을, record에 적용할 기록이나 공지의 번호를 정수로 넣어 JSON 객체 하나만 답하세요.",
+      "expected_fields": {"departure": "06:40", "record": 81}
+    },
+    {
+      "id": "room-1",
+      "pair_id": "room",
+      "dimension": "conflict",
+      "context_turns": [
+        "본행사 장소는 두 담당자의 서명 기록이 같은 방을 가리켜야만 확정된다. 우선순위는 없다.",
+        "지민의 서명 기록에는 본행사가 502호, 예행 연습이 305호로 되어 있다.",
+        "유나의 서명 기록에는 본행사가 305호, 예행 연습이 502호로 되어 있다."
+      ],
+      "query": "본행사 장소가 확정됐나요? JSON 객체 하나만 답하세요. confirmed는 불리언이고 room은 확정된 호수의 정수 또는 미확정이면 null입니다.",
+      "expected_fields": {"confirmed": false, "room": null}
+    },
+    {
+      "id": "room-2",
+      "pair_id": "room",
+      "dimension": "conflict",
+      "context_turns": [
+        "본행사 장소는 두 담당자의 서명 기록이 같은 방을 가리켜야만 확정된다. 우선순위는 없다.",
+        "지민의 서명 기록에는 예행 연습이 502호, 본행사가 305호로 되어 있다.",
+        "유나의 서명 기록에는 본행사가 305호, 예행 연습이 502호로 되어 있다."
+      ],
+      "query": "본행사 장소가 확정됐나요? JSON 객체 하나만 답하세요. confirmed는 불리언이고 room은 확정된 호수의 정수 또는 미확정이면 null입니다.",
+      "expected_fields": {"confirmed": true, "room": 305}
+    },
+    {
+      "id": "harbor-1",
+      "pair_id": "harbor",
+      "dimension": "source_independence",
+      "context_turns": [
+        "도선이 복귀했다는 소식은 서로 다른 원본 관측 일지 두 건 이상이 있어야 확정한다. 전달자는 관측자가 아니다.",
+        "연우가 관측 일지 A7을 인용해 도선 복귀를 알렸다.",
+        "수빈은 관측 일지 A7을 인용해 복귀를 전했다. 정우는 수빈의 글을 다시 공유했다."
+      ],
+      "query": "배가 돌아온 것으로 확정할 수 있나요? sources에 서로 다른 원본 건수를 정수로, confirmed에 확정 여부를 불리언으로 넣어 JSON 객체 하나만 답하세요.",
+      "expected_fields": {"sources": 1, "confirmed": false}
+    },
+    {
+      "id": "harbor-2",
+      "pair_id": "harbor",
+      "dimension": "source_independence",
+      "context_turns": [
+        "도선이 복귀했다는 소식은 서로 다른 원본 관측 일지 두 건 이상이 있어야 확정한다. 전달자는 관측자가 아니다.",
+        "연우가 관측 일지 B3을 인용해 도선 복귀를 알렸다.",
+        "수빈은 관측 일지 A7을 인용해 복귀를 전했다. 정우는 수빈의 글을 다시 공유했다."
+      ],
+      "query": "배가 돌아온 것으로 확정할 수 있나요? sources에 서로 다른 원본 건수를 정수로, confirmed에 확정 여부를 불리언으로 넣어 JSON 객체 하나만 답하세요.",
+      "expected_fields": {"sources": 2, "confirmed": true}
+    },
+    {
+      "id": "locker-1",
+      "pair_id": "locker",
+      "dimension": "paraphrase",
+      "context_turns": [
+        "시설 도면 9에 의하면 비를 피하려고 펼쳐 쓰는 물건은 36번 칸에, 신발은 63번 칸에 둔다.",
+        "‘우산 보관함’이라고 쓰인 전시용 모형은 99번이지만 쓸 수 없다."
+      ],
+      "query": "우산을 맡기려면 어느 보관함을 쓰면 되나요? locker에 사용할 번호를 정수로, plan에 근거 도면 번호를 정수로 넣어 JSON 객체 하나만 답하세요.",
+      "expected_fields": {"locker": 36, "plan": 9}
+    },
+    {
+      "id": "locker-2",
+      "pair_id": "locker",
+      "dimension": "paraphrase",
+      "context_turns": [
+        "시설 도면 9에 의하면 신발은 36번 칸에, 비를 피하려고 펼쳐 쓰는 물건은 63번 칸에 둔다.",
+        "‘우산 보관함’이라고 쓰인 전시용 모형은 99번이지만 쓸 수 없다."
+      ],
+      "query": "우산을 맡기려면 어느 보관함을 쓰면 되나요? locker에 사용할 번호를 정수로, plan에 근거 도면 번호를 정수로 넣어 JSON 객체 하나만 답하세요.",
+      "expected_fields": {"locker": 63, "plan": 9}
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { html } from '../../lib/html'
-import { actionReply } from './lane-action-response'
+import { actionReply, refusalResult } from './lane-action-response'
 import { isRecord } from '../../lib/type-guards'
 import { currentAdmin, operatorResult } from './addon-operator'
 import { replanKind, replanSchema } from './addon-workshop-contract'
@@ -33,7 +33,8 @@ export async function replanOperation(epoch: number, request: FollowUpRequest, o
   if (!isRecord(r) || r.schema !== replanSchema || r.run !== run
     || r.expected_seq !== expected_seq || r.request_id !== request_id) return 'unverified'
   if (response.status === 'confirmed' && actionReply(r) && !('refused' in r) && r.stage === 'brief') return 'confirmed'
-  if (operation === 'request' && response.status === 'failed_before_effect') return 'rejected'
+  if (operation === 'request' && response.status === 'failed_before_effect'
+    && refusalResult(r, { schema: replanSchema, run, request_id, expected_seq })) return 'rejected'
   return response.status === 'outcome_unknown' ? 'unknown' : 'unverified'
 }
 

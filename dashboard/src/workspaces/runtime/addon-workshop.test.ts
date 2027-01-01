@@ -556,6 +556,21 @@ it('does not reuse an old confirmation for a changed submission scope', async ()
   await waitFor(() => expect(posts[0]?.action.confirm).toBe('external_review_only'))
 })
 
+it('keeps looking up the original question when a refusal includes success or an opened run', async () => {
+  submit = async request => json(envelope(request, 'failed_before_effect', { success: true, refused: 'scope_changed' }))
+  lookup = async request => json(laneAddonActionStatusRelayData(envelope(request, 'failed_before_effect', { run: 'one' })))
+  const page = render(form())
+  review(page.container)
+  consent(page.container)
+  await waitFor(() => expect(reads.length).toBeGreaterThan(0))
+  page.unmount()
+  const back = render(form())
+  await waitFor(() => expect(reads.length).toBeGreaterThan(1))
+  expect(reads.every(query => query.get('request_id') === posts[0]!.request_id)).toBe(true)
+  expect(back.queryByRole('button', { name: '다시 확인하기' })).toBeNull()
+  expect(posts).toHaveLength(1)
+})
+
 it('recovers the rejected question without discarding a new draft or confusing request IDs', async () => {
   submit = async () => json({}, 503)
   lookup = async () => json(laneAddonActionStatusRelayUnavailable('not found'))

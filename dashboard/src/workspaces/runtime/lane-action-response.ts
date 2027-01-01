@@ -19,6 +19,15 @@ export function admissionDenied(error: ApiError): boolean {
     || error.status === 413
 }
 
+// A refusal lets a user submit a new billable request. Only the original
+// identity fields and a refusal reason belong to a pre-effect result.
+export function refusalResult(result: Record<string, unknown>, identity: Record<string, unknown>): boolean {
+  return Object.entries(result).every(([key, value]) => {
+    if (key === 'refused' || key === 'code' || key === 'reason') return typeof value === 'string' && !!value.trim()
+    return Object.prototype.hasOwnProperty.call(identity, key) && identity[key] === value
+  })
+}
+
 interface Requested {
   readonly instance_id: string
   readonly expected_incarnation: string
@@ -34,7 +43,14 @@ export function matchesWorkshopReply(raw: unknown, request: Requested): raw is R
   switch (raw.state) {
     case 'queued': case 'running': return result == null
     case 'confirmed': return actionReply(result) && !('refused' in result)
-    case 'failed_before_effect': case 'outcome_unknown': return true
+    case 'failed_before_effect': {
+      if (result == null) return true
+      const action = request.action
+      const follow = isRecord(action) && typeof action.run === 'string'
+        ? { run: action.run, expected_seq: action.expected_seq, operation: action.operation } : {}
+      return isRecord(result) && refusalResult(result, { request_id: request.request_id, ...follow })
+    }
+    case 'outcome_unknown': return true
     default: return false
   }
 }

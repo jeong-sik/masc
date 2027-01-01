@@ -371,7 +371,7 @@ it('keeps draft text but asks again before revising a newer observation', async 
     { kind: followKind, run: 'r1', operation: 'revise', expected_seq: 18, note: '두 번째 그림을 확대해 주세요', confirm: scope })
 })
 
-it.each(['offline', 'runtime failure', 'accepted', 'other request', 'other revision', 'other operation', 'negative'])(
+it.each(['offline', 'runtime failure', 'accepted', 'other request', 'other revision', 'other operation', 'negative', 'conflicting refusal'])(
   'requires fresh consent and only reads after an uncertain revision response (%s)', async problem => {
     post.mockImplementationOnce(async (_url, req) => {
       if (problem === 'offline') return Response.json({}, { status: 503 })
@@ -382,8 +382,10 @@ it.each(['offline', 'runtime failure', 'accepted', 'other request', 'other revis
         ...(problem === 'other revision' && { expected_seq: 18 }),
         ...(problem === 'other operation' && { operation: 'stop' }),
         ...(problem === 'negative' && { success: false }),
+        ...(problem === 'conflicting refusal' && { success: true, operation: 'revise', expected_seq: 17 }),
       }
-      return Response.json({ ...body, incarnation: instance.incarnation, state: 'confirmed', result },
+      const state = problem === 'conflicting refusal' ? 'failed_before_effect' : 'confirmed'
+      return Response.json({ ...body, incarnation: instance.incarnation, state, result },
         { status: problem === 'accepted' ? 202 : 200 })
     })
     const view = render(mount([run]))

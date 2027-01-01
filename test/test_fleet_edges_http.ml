@@ -32,16 +32,29 @@ let with_routes run =
 
 let status raw = int_of_string (List.nth (String.split_on_char ' ' raw) 1)
 
-let header name raw =
+let optional_header name raw =
   let find line =
     match String.index_opt line ':' with
     | Some i when String.equal (String.lowercase_ascii (String.sub line 0 i)) name ->
       Some (String.trim (String.sub line (i + 1) (String.length line - i - 1)))
     | Some _ | None -> None
   in
-  match List.find_map find (String.split_on_char '\n' raw) with
+  List.find_map find (String.split_on_char '\n' raw)
+
+let header name raw =
+  match optional_header name raw with
   | Some value -> value
   | None -> fail ("missing header " ^ name)
+
+let with_expiry ~at read =
+  let before = Time_compat.now () in
+  let raw = read () in
+  let after = Time_compat.now () in
+  let ms = int_of_string (header "x-masc-revalidate-after-ms" raw) in
+  let delay = float_of_int ms /. 1000. in
+  check bool "expiry follows the first contributing dependency" true
+    (ms > 0 && before +. delay <= at +. 0.002 && after +. delay >= at -. 0.001);
+  raw
 
 let body_text raw =
   check int "read succeeds" 200 (status raw);
@@ -139,7 +152,8 @@ let aggregate () =
   with_routes @@ fun ~fx ~config ~get ->
   let read query = get (Fixture.admin_headers fx) query |> body in
   let ago seconds = Time_compat.now () -. seconds in
-  let origin = turn config ~at:(ago 240.) "alpha" 1 in
+  let origin_at = ago 240. in
+  let origin = turn config ~at:origin_at "alpha" 1 in
   delegate config ~at:(ago 220.) "alpha" "beta" 2;
   delegate config ~at:(ago 210.) "alpha" "beta" 3;
   delegate config ~at:(ago 200.) "alpha" "alpha" 4;
@@ -173,7 +187,14 @@ let aggregate () =
     ; ("alpha", "beta"), ("delegation", 2) ] (edges json);
   check bool "complete" false (Json.member "truncated" json |> Json.to_bool);
   check (list string) "all sources readable" [] (strings "degraded_sources" json);
-  let top = read "?window_s=1&max_edges=0" in
+  let selected headers =
+    with_expiry ~at:(origin_at +. 300.) (fun () -> get headers "?window_s=1&max_edges=0")
+  in
+  let admin = Fixture.admin_headers fx in
+  let first = selected admin in
+  let top = body first in
+  let cached = selected (("if-none-match", header "etag" first) :: admin) in
+  check int "unchanged body still carries the time remaining" 304 (status cached);
   check int "minimum window" 300 (Json.member "window_s" top |> Json.to_int);
   check edge_list "limit after aggregation" [ ("alpha", "beta"), ("patchbay", 2) ] (edges top);
   check (float 0.001) "latest event"
@@ -188,6 +209,17 @@ let aggregate () =
   List.iter (fun query ->
     check int "invalid or duplicate bounds" 400 (get (Fixture.admin_headers fx) query |> status))
     ["?window_s="; "?max_edges=1.5"; "?window_s=20&window_s=21"; "?max_edges=1&max_edges=1"]
+
+let grouped_expiry () =
+  with_routes @@ fun ~fx ~config ~get ->
+  let at = Time_compat.now () -. 120. in
+  delegate config ~at:(at -. 60.) "gamma" "beta" 1;
+  delegate config ~at "alpha" "beta" 2;
+  delegate config ~at:(at +. 60.) "alpha" "beta" 3;
+  let raw = with_expiry ~at:(at +. 3600.)
+      (fun () -> get (Fixture.admin_headers fx) "?max_edges=1") in
+  check edge_list "older omitted group does not set the deadline"
+    [("alpha", "beta"), ("delegation", 2)] (edges (body raw))
 
 let capped () =
   with_routes @@ fun ~fx ~config ~get ->
@@ -292,6 +324,7 @@ let isolation () =
   check edge_list "own Person Keeper is visible in either direction"
     [ (mine, "gamma"), ("verification", 2); ("alpha", mine), ("delegation", 1) ]
     (edges (body before));
+  let visible_expiry = at +. 3600. in
   let at = at +. 20. in
   let origin = turn config ~at person 10 in
   delegate config ~at person "kp-peer" 15;
@@ -313,7 +346,8 @@ let isolation () =
     (FC.Mod_tool "read") "alpha" "hidden-ref";
   Dated_jsonl.append_at (Keeper_types_support.keeper_turn_record_store config person)
     ~ts:at (`String "unreadable private row");
-  let after = read () in
+  delegate config ~at:(at -. 300.) person mine 282;
+  let after = with_expiry ~at:visible_expiry read in
   check bool "private activity changes no node, weight, time, count, truncation or degradation"
     true (Yojson.Safe.equal (body before) (body after));
   check string "private activity changes no validator" (header "etag" before) (header "etag" after);
@@ -376,6 +410,8 @@ let cache () =
   check bool "another account cannot reuse the validator" false
     (String.equal tag (header "etag" other));
   List.iter (fun response ->
+    check (option string) "no deadline for an empty graph" None
+      (optional_header "x-masc-revalidate-after-ms" response);
     check string "private revalidation" "private, no-cache" (header "cache-control" response);
     check string "credential variance" "Cookie, Authorization" (header "vary" response))
     [first; again; other];
@@ -402,6 +438,7 @@ let () =
     "GET /api/v1/keepers/fleet-edges",
     [ test_case "bounded directed activity" `Quick aggregate
     ; test_case "tool chain after an opaque Patchbay wake" `Quick tool_chain
+    ; test_case "grouped weights and omitted records" `Quick grouped_expiry
     ; test_case "at and beyond the 200-edge cap" `Quick capped
     ; test_case "ambiguous Turn_ref" `Quick ambiguous
     ; test_case "only a namesake turn survives the time window" `Quick outside_window

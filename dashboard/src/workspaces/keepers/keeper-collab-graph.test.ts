@@ -258,6 +258,31 @@ describe('Keeper collaboration graph', () => {
     },
   )
 
+  it('rechecks grouped weights at their first expiry and shares the refresh between live slots', async () => {
+    vi.useFakeTimers()
+    const timed = (weight: number, ms: number) => Response.json(snapshot(weight), {
+      headers: { 'x-masc-revalidate-after-ms': String(ms) },
+    })
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(timed(3, 2000))
+      .mockResolvedValueOnce(timed(2, 90_000))
+      .mockResolvedValueOnce(timed(1, 300_000))
+    vi.stubGlobal('fetch', fetch)
+    const view = render(html`<div>${pane()}${pane()}</div>`)
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    await advance(0)
+    await advance(1999)
+    expect(view.getAllByRole('img', { name: /위임 3회/ })).toHaveLength(2)
+    expect(fetch).toHaveBeenCalledOnce()
+    await advance(1)
+    expect(view.getAllByRole('img', { name: /위임 2회/ })).toHaveLength(2)
+    await advance(89_999)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await advance(1)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(view.getAllByRole('img', { name: /위임 1회/ })).toHaveLength(2)
+  })
+
   it('expires a live edge inside the cache TTL without a new Observer frame', async () => {
     vi.useFakeTimers()
     const data = snapshot(1)

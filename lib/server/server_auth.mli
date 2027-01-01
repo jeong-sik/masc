@@ -174,6 +174,9 @@ val public_read_cors_origin_opt :
 (** Origin to echo back on public-read CORS responses after comparison with the
     admitted authority; [None] when the request is not eligible. *)
 
+val revalidate_after_ms_header : string
+(** Relative time until a visible time-window dependency expires. *)
+
 val cors_headers : string -> (string * string) list
 (** Build a CORS header set for [origin]. *)
 

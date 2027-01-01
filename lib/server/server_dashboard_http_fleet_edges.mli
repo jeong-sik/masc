@@ -3,6 +3,11 @@
     [window_s] defaults to one hour and is clamped to 300..86400 seconds.
     [max_edges] defaults to 200 and is clamped to 1..200.
 
+    For nonempty answers [x-masc-revalidate-after-ms] on 200 and 304
+    gives the remaining milliseconds until the first contribution to a
+    returned weight expires, including any required sender turn. This is
+    independent of event-driven updates. It does not vary the validator.
+
     One pass per store. Up to 128 readable stores contribute up to 256
     visible links each. Tool deliveries require both the originating Keeper
     and a matching turn in that Keeper's store. A verification follow-up

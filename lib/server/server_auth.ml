@@ -303,9 +303,12 @@ let cors_allow_headers_value =
     ; "x-masc-expected-workspace"
     ; Sse_wire.instance_header ]
 
+let revalidate_after_ms_header = "x-masc-revalidate-after-ms"
+
 let cors_expose_headers_value =
   String.concat ", "
     [ "Mcp-Session-Id, Mcp-Protocol-Version, X-RateLimit-Limit, X-RateLimit-Remaining"
+    ; revalidate_after_ms_header
     ; fst Workspace.read_precondition_admission_header
     ; Server_mcp_transport_http_headers.observer_idle_timeout_header
     ; String.concat ", " Sse_wire.observer_replay_header_names ]

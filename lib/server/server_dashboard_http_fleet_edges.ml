@@ -3,7 +3,7 @@ module Readers = Server_keeper_event_readers
 module Response = Http_server_eio.Response
 module Days = Dated_jsonl_kept_days
 module Names = Set.Make (String)
-module Senders = Set.Make (struct
+module Sender_turns = Map.Make (struct
   type t = string * string
   let compare = Stdlib.compare
 end)
@@ -125,14 +125,24 @@ let passage_source (envelope : Patchbay_signal.trigger_envelope) origin_turn_ref
   | Mod_tasks | Mod_group _ | Mod_goal _ | Mod_panel _ | Mod_board _ | Mod_schedule _
   | Mod_addon _ | Mod_utility _ | Mod_walk _ -> None
 
-let add edges (key, at) =
+(* A delivery requiring a matching sender turn stops counting as soon
+   as either record leaves the window. Keep only the two extrema needed
+   for ordering and expiry, even for large groups. *)
+type aggregate = { weight : int; latest : float; oldest : float }
+
+let add_with_source edges ~depends_on (key, at) =
+  let oldest = Float.min at depends_on in
   Edges.update key (function
-    | None -> Some (1, at)
-    | Some (weight, latest) -> Some (weight + 1, Float.max latest at)) edges
+    | None -> Some { weight = 1; latest = at; oldest }
+    | Some previous ->
+      Some { weight = previous.weight + 1; latest = Float.max previous.latest at
+           ; oldest = Float.min previous.oldest oldest }) edges
+
+let add edges ((_, at) as link) = add_with_source edges ~depends_on:at link
 
 let answer { window_s; max_edges } ~truncated ~degraded_sources edges =
-  let newest (left, (_, a)) (right, (_, b)) =
-    let by_time = Float.compare b a in
+  let newest (left, a) (right, b) =
+    let by_time = Float.compare b.latest a.latest in
     if by_time = 0 then Stdlib.compare left right else by_time
   in
   let selected = Edges.bindings edges |> List.sort newest |> List.take max_edges in
@@ -140,11 +150,19 @@ let answer { window_s; max_edges } ~truncated ~degraded_sources edges =
     List.fold_left (fun names ((source, target, _), _) ->
       Names.add source (Names.add target names)) Names.empty selected
   in
-  let edge ((source, target, kind), (weight, last_at)) =
+  let expiry =
+    match selected with
+    | [] -> None
+    | (_, first) :: rest ->
+      let oldest = List.fold_left (fun at (_, group) -> Float.min at group.oldest)
+          first.oldest rest in
+      Some (oldest +. float_of_int window_s)
+  in
+  let edge ((source, target, kind), { weight; latest = last_at; oldest = _ }) =
     `Assoc [ "source", `String source; "target", `String target
            ; "kind", `String (kind_name kind); "weight", `Int weight; "last_at", `Float last_at ]
   in
-  nodes,
+  nodes, expiry,
   `Assoc [ "window_s", `Int window_s; "max_edges", `Int max_edges
          ; "scope_notice", `String "현재 권한 범위 내 협업만 표시"
          ; "truncated", `Bool (truncated || Edges.cardinal edges > max_edges)
@@ -164,7 +182,7 @@ let submissions = Verification.listing ~project:(fun request ->
 
 let read_turns ~(config : Workspace.config) ~range ~in_window ~visible ~cited names =
   let cut = ref (List.length names > max_stores) and bad = ref false in
-  let confirmed = ref Senders.empty in
+  let confirmed = ref Sender_turns.empty in
   let requests = Hashtbl.create turns_per_page in
   let submission id =
     match Hashtbl.find_opt requests id with
@@ -197,7 +215,11 @@ let read_turns ~(config : Workspace.config) ~range ~in_window ~visible ~cited na
       if not (in_window turn.ts) then None
       else (
         let key = name, Ids.Turn_ref.to_string turn.turn_ref in
-        if Senders.mem key cited then confirmed := Senders.add key !confirmed;
+        if Sender_turns.mem key cited then (
+          (* Any remaining match suffices if the same turn appears twice. *)
+          confirmed := Sender_turns.update key (function
+            | None -> Some turn.ts
+            | Some at -> Some (Float.max at turn.ts)) !confirmed);
         match source turn with
         | Some (sender, kind) when visible (sender, name, kind) ->
           Some ((sender, name, kind), turn.ts)
@@ -265,15 +287,17 @@ let read ~config ~now ~names query =
   let passages, truncated, bad_passages = read_passages ~range ~in_window ~reads_keeper ~visible store in
   let cited = List.fold_left (fun set -> function
     | Explicit, _ -> set
-    | Tool_turn key, _ -> Senders.add key set) Senders.empty passages
+    | Tool_turn key, _ -> Sender_turns.add key () set) Sender_turns.empty passages
   in
   let edges, confirmed, cut, bad_turns =
     read_turns ~config ~range ~in_window ~visible ~cited names
   in
   let add_passage edges = function
     | Explicit, link -> add edges link
-    | Tool_turn key, link when Senders.mem key confirmed -> add edges link
-    | Tool_turn _, _ -> edges
+    | Tool_turn key, link ->
+      match Sender_turns.find_opt key confirmed with
+      | Some depends_on -> add_with_source edges ~depends_on link
+      | None -> edges
   in
   let degraded_sources =
     (if bad_turns then ["turn_records"] else [])
@@ -294,7 +318,7 @@ let handle_get state request reqd =
       let config = Mcp_server.workspace_config state in
       let names = readable_names context in
       let now = Time_compat.now () in
-      let nodes, json =
+      let nodes, expiry, json =
         match names with
         | [] | [_] -> answer bounds ~truncated:false ~degraded_sources:[] Edges.empty
         | _ :: _ :: _ ->
@@ -306,5 +330,16 @@ let handle_get state request reqd =
       in
       (* Read_auth binds Response.with_caller_cache_scope including the authz
          ledger head. Keep that binding on the request fiber for 200 and 304. *)
-      if Readers.still_admitted access then Response.json_value ~request json reqd
-      else refuse ()
+      if not (Readers.still_admitted access) then refuse ()
+      else
+        let extra_headers =
+          match expiry with
+          | None -> []
+          | Some at ->
+            (* [in_window] includes the lower bound. Re-read just past it. *)
+            let seconds = Float.min (float_of_int bounds.window_s)
+                (Float.max 0. (at -. Time_compat.now ())) in
+            let ms = 1 + int_of_float (seconds *. 1000.) in
+            [Server_auth.revalidate_after_ms_header, string_of_int ms]
+        in
+        Response.json_value ~request ~extra_headers json reqd

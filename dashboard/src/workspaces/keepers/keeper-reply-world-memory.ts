@@ -19,7 +19,7 @@ type SelectionUse = keyof typeof SELECTION_LABELS
 type RecordedWorldFact = CapturedWorldFact & { readonly selectionUse: SelectionUse | undefined }
 
 const WORLD_MEMORY_LABEL = '답변 당시 공유 기억'
-const WORLD_RECALL_LABEL = '답변에 자동 포함된 공유 기억'
+const WORLD_RECALL_LABEL = '보관 입력의 자동 공유 기억'
 const WORLD_SEARCH_LABEL = '공유 기억 검색 결과 대조'
 const WORLD_QUESTION_LABEL = '공유 기억 질문 결과 대조'
 
@@ -200,14 +200,14 @@ function QuestionSummary({ page }: { readonly page: QuestionPage }) {
   const note = page.readCount === 0 ? '이때 읽을 수 있는 공유 기억이 없었습니다.'
     : picked === 0 ? '모델이 이 질문에 맞는 기억을 고르지 않았습니다.'
     : page.facts.length === 0 ? '고른 기억을 다시 확인할 때 모두 읽을 수 없게 됐습니다.'
-    : '다시 확인한 뒤 입력에 실린 판본입니다. 답변에 쓰였는지는 알 수 없습니다.'
+    : '다시 확인한 뒤 도구가 반환한 판본입니다. 답변에 쓰였는지는 알 수 없습니다.'
   return html`
     <p className="kpt-input-excerpt">${page.question}</p>
     <dl className="kpt-input-memory-dates" aria-label="공유 기억 질문 처리 내역">
       <div><dt>읽은 기억</dt><dd>${page.readCount.toLocaleString('ko-KR')}건</dd></div>
       <div><dt>모델이 선택</dt><dd>${picked.toLocaleString('ko-KR')}건</dd></div>
       <div><dt>재확인 중 제외</dt><dd>${page.leftSinceCount.toLocaleString('ko-KR')}건</dd></div>
-      <div><dt>입력에 포함</dt><dd>${page.facts.length.toLocaleString('ko-KR')}건</dd></div>
+      <div><dt>반환</dt><dd>${page.facts.length.toLocaleString('ko-KR')}건</dd></div>
     </dl>
     <p className="kpt-formation-note">${note}</p>
   `
@@ -262,12 +262,12 @@ function WorldCaptureReadout({ keeper, turnRef, replyId, source }: ReplyLocation
       return html`
         <div className="kpt-input-memory">
           ${source.kind === 'search' && html`
-            <p className="kpt-formation-note">“${source.query}” 검색에서 입력에 실린 공유 기억입니다. 판단에 사용했는지는 알 수 없습니다.</p>
+            <p className="kpt-formation-note">“${source.query}” 검색 결과로 보관된 공유 기억입니다. 판단에 사용했는지는 알 수 없습니다.</p>
           `}
           ${source.kind === 'question' && html`<${QuestionSummary} page=${source} />`}
           ${evidence.facts.length > 0 && html`<ul className="kpt-input-memory-matches" role="list"
             aria-label=${source.kind === 'search' ? '검색으로 받은 공유 기억'
-              : source.kind === 'question' ? '질문으로 받은 공유 기억' : '자동으로 포함된 공유 기억'}>
+              : source.kind === 'question' ? '질문으로 받은 공유 기억' : '자동으로 불러온 공유 기억'}>
             ${evidence.facts.map((fact, position) => html`
               <li key=${fact.factId} className="kpt-world-evidence">
                 ${source.kind === 'search' && html`<div className="kpt-input-memory-label">${matchLabel(source, position)}</div>`}

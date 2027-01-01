@@ -430,6 +430,8 @@
 .kp-wire-order-source p { margin: var(--sp-1) 0 0; color: var(--fg-2); font-size: var(--fs-12); }
 .kp-wire-inputs { display: flex; flex-wrap: wrap; gap: 0 var(--sp-2); }
 .kp-wire-inputs button { padding-inline: 0; text-align: start; }
+.kp-wire-inputs button[aria-current="true"] { font-weight: 700; text-decoration-thickness: 2px; }
+.kp-wire-inputs button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 .kp-wire-jump, .kp-wire-order-pages, .kp-wire-input-pages {
   display: flex;

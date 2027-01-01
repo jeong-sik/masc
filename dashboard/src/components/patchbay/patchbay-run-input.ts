@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { html } from '../../lib/html'
 import type { ReadRunContext, RunContext, TurnComposition } from '../../patchbay/run-context'
 import { BLOCK_NAMES, MEMORY_BLOCK_IDS } from '../../workspaces/keepers/keeper-prompt-blocks'
-import { Comparison, type ComparisonInput } from './patchbay-comparison'
+import { CAPTURED_MEMORY_NAMES, Comparison, type ComparisonInput } from './patchbay-comparison'
 import { Swarm } from './patchbay-swarm'
 import './patchbay-run-input.css'
 
@@ -20,31 +20,31 @@ function MemorySources({ view }: { readonly view: RunContext }) {
   const memory = captured?.memory
   const world = captured?.world
   const facts = [
-    ...(memory?.facts.map(item => ({ source: '개인 기억', id: item.memoryId, version: item.factVersion,
+    ...(memory?.facts.map(item => ({ source: CAPTURED_MEMORY_NAMES.memory, id: item.memoryId, version: item.factVersion,
       part: memory.partIndex })) ?? []),
-    ...(world?.facts.map(item => ({ source: '공유 지식', id: item.factId, version: 'r' + item.revision + ' · ' + item.updatedSeq,
+    ...(world?.facts.map(item => ({ source: CAPTURED_MEMORY_NAMES.world, id: item.factId, version: 'r' + item.revision + ' · ' + item.updatedSeq,
       part: world.partIndex })) ?? []),
   ]
   return html`
-    <section aria-label="요청에 포함된 메모리 근거">
-      <header><strong>요청에 포함된 기억</strong>
+    <section aria-label="보관 입력의 기억">
+      <header><strong>보관 입력에서 확인한 기억</strong>
         ${captured && html`<span>${captured.replyRequest ? '응답에 연결된 요청' : '전송 전 요청'} · ${count(captured.bodyBytes)} B · ${captured.partCount}개 부분</span>`}
       </header>
       ${memory || world ? html`
-        <p>개인 기억 ${memory ? memory.facts.length + '건 · 개정 ' + memory.snapshotRevision : '미확인'} ·
-          공유 지식 ${world ? world.facts.length + '건' : '미확인'}</p>
+        <p>${CAPTURED_MEMORY_NAMES.memory} ${memory ? memory.facts.length + '건 · 개정 ' + memory.snapshotRevision : '미확인'} ·
+          ${CAPTURED_MEMORY_NAMES.world} ${world ? world.facts.length + '건' : '미확인'}</p>
         ${facts.length > 0 && html`
           <details>
             <summary>근거 ID와 버전 ${facts.length}건</summary>
             <table aria-label="기억 출처와 버전"><thead><tr><th>출처</th><th>근거 ID</th><th>버전</th></tr></thead>
               <tbody>${facts.map(({ source, id, version, part }, i) => html`
-                <tr key=${i}><th scope="row">${source} · 요청 ${part + 1}번째 부분</th><td><code>${id}</code></td><td><code>${version}</code></td></tr>
+                <tr key=${i}><th scope="row">${source} · 보관 입력 ${part + 1}</th><td><code>${id}</code></td><td><code>${version}</code></td></tr>
               `)}</tbody>
             </table>
           </details>
         `}
-        <p>요청에 포함된 근거만 확인됩니다. 답변에 얼마나 영향을 미쳤는지는 알 수 없습니다.</p>
-      ` : html`<p role="note">${captured ? '이 요청에서 기억의 ID와 버전은 확인되지 않습니다.' : '요청 명세를 확인할 수 없습니다.'}
+        <p>보관한 순서로 표시합니다. 제공자 요청의 메시지 위치와 답변에 미친 영향은 여기서 확인할 수 없습니다.</p>
+      ` : html`<p role="note">${captured ? '보관 입력에서 기억의 ID와 버전은 확인되지 않습니다.' : '요청 명세를 확인할 수 없습니다.'}
         기억 블록의 크기만으로 개별 기억의 전달 여부를 판단할 수 없습니다.</p>`}
     </section>
   `

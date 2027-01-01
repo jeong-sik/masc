@@ -249,8 +249,19 @@ The native provider path can attach `automatic_memory_digest` to a
 reply-bound request. A stored `automatic_world_recall` records the World
 facts captured with that particular reply. Its claims and versions remain
 historical evidence. Compare the actual request, message index and ordered
-identities for that turn before counting delivery. Missing evidence leaves delivery unknown. Neither a
-capture nor a retrieval proves that the model relied on it.
+identities for that turn before counting delivery. Missing evidence leaves
+delivery unknown. Neither a capture nor a retrieval proves that the model
+relied on it.
+
+The reply reader distinguishes the order of archived inputs from positions
+in the provider request. An exact reply with a valid row map can link a
+memory carrier to its serialized message. A row may combine inputs or
+transform individual blocks. If the map omits the carrier, only its archived
+input can be opened. Without a usable map, the reader can still open the
+captured versions and their history, with the request position marked
+unknown. Patchbay reads the turn manifest and displays archive positions
+only. An ordinary automatic digest belongs to the Keeper's ordinary store,
+separate from personal memory.
 
 The private reply reader binds each inline tool result to one successful
 call in the same captured exchange. The outer and inner call IDs must

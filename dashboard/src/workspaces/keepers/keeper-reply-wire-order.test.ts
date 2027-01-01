@@ -143,6 +143,27 @@ describe('KeeperReplyWireOrder pagination clamping', () => {
     expect(renderedRows[5]?.getAttribute('data-keeper-wire-row')).toBe('6')
   })
 
+  it('focuses the exact input across both pages and keeps number-only jumps on the row', () => {
+    const parts = Array.from({ length: 15 }, (_, i) => makeMessagePart(i))
+    const rows = [...makeRows(6), { number: 7, parts: parts.slice(6) }]
+    const open = vi.fn()
+    const show = (index?: number) => html`
+      <${KeeperReplyWireOrder} rows=${rows} snapshot=${makeSnapshot(parts)} omitted=${0}
+        target=${{ rowNumber: 7, index }} selectedIndex=${index} onOpenInput=${open} onOpenRow=${vi.fn()} />
+    `
+    const view = render(show(14))
+    const row = view.getByRole('listitem', { name: '요청 메시지 07' })
+    expect(document.activeElement).toBe(within(row).getByRole('button', { name: /입력 15/ }))
+    expect(open).not.toHaveBeenCalled()
+    view.rerender(show())
+    expect(document.activeElement).toBe(row)
+    view.rerender(show(6))
+    const first = within(row).getByRole('button', { name: /입력 07/ })
+    expect(document.activeElement).toBe(first)
+    fireEvent.click(first)
+    expect(open).toHaveBeenCalledExactlyOnceWith(6)
+  })
+
   it('clamps WireArchiveInputs offset when a merged row loses archived parts', () => {
     const parts14 = Array.from({ length: 14 }, (_, i) => makeMessagePart(i))
     const row14: WireMessageRow = { number: 1, parts: parts14 }

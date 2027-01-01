@@ -140,13 +140,13 @@ export function TurnCachePanel(source: TurnCacheSource) {
             ? html`<span>쓰기 ${tokens(main.cacheCreate)}</span><span>미캐시 입력 ${tokens(main.uncachedInput)}</span>`
             : html`<span>읽기 외 ${tokens(main.inputTokens - main.cacheRead)} tok</span><span>쓰기 미보고</span>`}
         </div>
-        ${(first || last) && html`
-          <div className="kpt-client-reading">
-            ${first && html`<${RequestReading} point=${first} edge="first" />`}
-            ${last && html`<${RequestReading} point=${last} edge="last" />`}
-          </div>
-        `}
       ` : record && !note && html`<span className="kpt-note-muted">${unknownReason(record)}</span>`}
+      ${(first || last) && html`
+        <div className="kpt-client-reading">
+          ${first && html`<${RequestReading} point=${first} edge="first" />`}
+          ${last && html`<${RequestReading} point=${last} edge="last" />`}
+        </div>
+      `}
       ${start && html`
         <div className="kpt-ctx-sub" data-codex-start=${start}>
           <strong>Codex 새 세션 사유</strong>

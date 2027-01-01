@@ -449,6 +449,97 @@ describe('Keeper → Prompt Time-Machine', () => {
     if (!linked) expect(textOf('keeper-cache-panel')).toContain('개별 요청 수치를 제외')
   })
 
+  it.each([
+    { label: 'read count', detail: { ...resolvedTurn, cache_read_input_tokens: 543_210 }, exact: true },
+    { label: 'zero vs positive writes', detail: { ...resolvedTurn, cache_creation_input_tokens: 1 }, exact: false },
+    { label: 'input count', detail: { ...resolvedTurn, input_tokens: 700_000 }, exact: false },
+    { label: 'runtime', detail: { ...resolvedTurn, runtime_id: 'runtime-b' }, exact: true },
+    { label: 'scope', detail: { ...resolvedTurn, scope: 'client_turn' }, exact: true },
+    { label: 'boundary', detail: { ...resolvedTurn, turn_boundary: 'unverified' }, exact: false },
+    { label: 'first request', detail: { ...resolvedTurn, first_request: {
+      ...resolvedTurn.first_request, cache_read_input_tokens: 18_177,
+    } }, exact: true },
+    { label: 'explicit rejection', detail: { state: 'unresolved', reason: 'counter_regressed' }, exact: false },
+  ])('withholds contradictory $label from the card and panel without losing the body', async ({ detail, exact }) => {
+    const page = settledIndex()
+    const turns = settledRecords()
+    const capture_id = 'a'.repeat(64)
+    let resolveBody!: (value: Response) => void
+    const body = new Promise<Response>(resolve => { resolveBody = resolve })
+    serve({
+      index: () => jsonResponse({ ...page, entries: page.entries.map(row => row.absolute_turn === 7
+        ? { ...row, capture_id, client_cache: { ...resolvedTurn, capture_link: 'exact' } } : row) }),
+      capture7: () => body,
+      turnRecords: () => jsonResponse({ ...turns, entries: turns.entries.map(entry => ({
+        ...entry, record: { ...entry.record, prompt_capture_id: exact && entry.record.absolute_turn === 7 ? capture_id : undefined },
+      })) }),
+    })
+    mount()
+    await waitFor(() => expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('547559'))
+    resolveBody(jsonResponse(capture7({
+      capture_id, client_cache: detail.state === 'measured' ? { ...detail, capture_link: 'exact' } : detail,
+    })))
+    const panel = () => container.querySelector('[data-testid="keeper-cache-panel"]')
+    await waitFor(() => expect(panel()?.getAttribute('data-cache-range')).toBe('conflict'))
+    expect(panel()?.querySelector('[role="meter"]')).toBeNull()
+    expect(panel()?.querySelector('[data-request="first"]')).toBeNull()
+    expect(panel()?.querySelector('[role="note"]')).not.toBeNull()
+    expect(container.querySelector('[data-turn-ref="trace-one#7"] [data-testid="keeper-prompt-turn-cache-hit"]')).toBeNull()
+    expect(container.querySelector('[data-testid="keeper-prompt-block"]')).not.toBeNull()
+    const last = panel()?.querySelector<HTMLDataElement>('[data-request="last"] data')
+    if (exact) expect(Number(last?.value)).toBeCloseTo(100 * 136353 / 139421, 6)
+    else expect(last).toBeNull()
+  })
+
+  it.each([
+    { label: 'contradictory decisions', before: 'held', after: 'whole', conflict: false, expected: undefined },
+    { label: 'same decisions in a different order', before: 'held', after: 'held', conflict: false, expected: 'held' },
+    { label: 'only detail has a receipt', before: undefined, after: 'partial', conflict: false, expected: 'partial' },
+    { label: 'only index has a receipt', before: 'whole', after: undefined, conflict: false, expected: 'whole' },
+    { label: 'same decisions with different sums', before: 'held', after: 'held', conflict: true, expected: 'held' },
+  ])('checks block delivery independently of the aggregate for $label', async ({ before, after, conflict, expected }) => {
+    const page = indexTwoTurns()
+    const capture_id = '1'.repeat(64)
+    const reading = (action: string | undefined, reverse: boolean) => {
+      const blocks = [{ id: 'dynamic_context', action: 'whole' }, { id: 'memory_os_recall', action }]
+      return {
+        ...resolvedTurn, capture_link: 'exact', position: 'resumed',
+        cache_read_input_tokens: reverse && conflict ? 543_210 : resolvedTurn.cache_read_input_tokens,
+        codex_resume: action && { system_refresh: 'none', blocks: reverse ? blocks.reverse() : blocks },
+      }
+    }
+    serve({
+      index: () => jsonResponse({ ...page, entries: page.entries.map(row => row.absolute_turn === 7
+        ? { ...row, capture_id, client_cache: reading(before, false) } : row) }),
+      capture7: () => jsonResponse(capture7({ capture_id, client_cache: reading(after, true) })),
+      turnRecords: () => jsonResponse(settledRecords()),
+    })
+    mount()
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-block"]')).not.toBeNull())
+    const panel = container.querySelector('[data-testid="keeper-cache-panel"]')
+    expect(panel?.getAttribute('data-cache-range')).toBe(conflict ? 'conflict' : 'aggregate')
+    const meter = panel?.querySelector('[role="meter"]')
+    if (conflict) expect(meter).toBeNull()
+    else expect(meter?.getAttribute('aria-valuenow')).toBe('547559')
+    const receipt = panel?.querySelector<HTMLElement>('[data-block="memory_os_recall"]')
+    expect(receipt?.dataset.action).toBe(expected)
+    if (!expected) expect(panel?.querySelector('[role="note"]')).not.toBeNull()
+  })
+
+  it('distinguishes a missing optional count from a contradictory measurement', async () => {
+    const reading = { ...resolvedTurn, cache_creation_input_tokens: undefined }
+    serve({
+      index: () => jsonResponse(settledIndex()),
+      capture7: () => jsonResponse(capture7({ client_cache: reading })),
+      turnRecords: () => jsonResponse(settledRecords()),
+    })
+    mount()
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-block"]')).not.toBeNull())
+    const meter = container.querySelector('[data-testid="keeper-cache-panel"] [role="meter"]')
+    expect(meter?.getAttribute('aria-valuenow')).toBe('547559')
+    expect(meter?.getAttribute('aria-valuemax')).toBe('668816')
+  })
+
   it('identifies latency as turn-level history even without a cache ratio', async () => {
     const turns = measuredTurns()
     Object.assign(turns.entries[0]!.record, {

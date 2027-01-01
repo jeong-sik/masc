@@ -480,6 +480,9 @@ function TurnTimeline({
                 ${cache.range === 'unmatched' && html`
                   <span className="kpt-badge" data-tone="unchanged" title=${cache.note}>Cache 준비본 미확인</span>
                 `}
+                ${cache.range === 'conflict' && html`
+                  <span className="kpt-badge" data-tone="unchanged" title=${cache.note}>Cache 집계 불일치</span>
+                `}
                 ${cache.range === 'session' && html`
                   <span className="kpt-badge" data-tone="unchanged" title=${cache.note}>Cache 턴 범위 미확인</span>
                 `}

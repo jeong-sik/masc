@@ -231,6 +231,11 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     let windowFailed = false
     let preparedAgain = false
     let staleBody = false
+    let conflictingReading = false
+    const cache = (read: number) => conflictingReading ? {
+      state: 'measured', scope: 'client_turn', capture_link: 'exact', runtime_id: 'runtime-a',
+      input_tokens: 100, cache_read_input_tokens: read, cache_creation_input_tokens: 0,
+    } : undefined
     let staleProvider = false
     let recordId: string | undefined
     let issue: 'duplicate' | 'unverified' | undefined
@@ -261,10 +266,12 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       if (url.pathname.endsWith('/prompt-captures')) {
         const page = makeIndex([captured])
         if (preparedAgain && !windowFailed) page.entries[0]!.captured_at = recent.record.ts + 1
-        return jsonResponse({ ...page, entries: page.entries.map(entry => ({ ...entry, capture_id: SHA_A })) })
+        return jsonResponse({ ...page, entries: page.entries.map(entry => ({
+          ...entry, capture_id: SHA_A, client_cache: cache(100),
+        })) })
       }
       if (url.pathname.endsWith('/prompt-capture')) {
-        return jsonResponse({ ...makeCapture(captured, `turn-${captured}-ctx`), capture_id: staleBody ? SHA_B : SHA_A })
+        return jsonResponse({ ...makeCapture(captured, `turn-${captured}-ctx`), capture_id: staleBody ? SHA_B : SHA_A, client_cache: cache(80) })
       }
       if (url.pathname.endsWith('/turn-records')) {
         if (windowFailed) return jsonResponse({ error: { message: 'unavailable' } }, 503)
@@ -323,6 +330,16 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     await waitFor(() => expect(lookups).toContain('trace-cmp#11'))
     expect(view.queryByTestId('keeper-cache-panel')).toBeNull()
     expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#9', 'trace-cmp#9', 'trace-cmp#9', 'trace-cmp#11'])
+
+    // No individual record is available. Neither of the two measurements
+    // can speak for the other, but the verified prompt is still readable.
+    fireEvent.click(view.getByRole('tab', { name: '실행 추적' }))
+    conflictingReading = true
+    fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
+    await waitFor(() => expect(view.getByTestId('keeper-cache-panel').dataset.cacheRange).toBe('conflict'))
+    expect(view.getByTestId('keeper-cache-panel').querySelector('[role="meter"]')).toBeNull()
+    expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #11')
+    conflictingReading = false
 
     // Same turn, same time and same counters. Only the handoff receipt differs.
     fireEvent.click(view.getByRole('tab', { name: '실행 추적' }))

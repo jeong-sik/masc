@@ -944,7 +944,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                         <${TurnCachePanel} turnRef=${selectedTurnRecord.turn_ref} cache=${selectedUsage} />
                       </div>
                     `
-                  : effectiveTurnRef !== null && (selectedUsage.main || selection.link === 'unlinked' || selection.link === 'ambiguous')
+                  : effectiveTurnRef !== null && (selectedUsage.main || selectedUsage.range === 'conflict'
+                    || selection.link === 'unlinked' || selection.link === 'ambiguous')
                   ? html`<${TurnCachePanel} turnRef=${effectiveTurnRef} cache=${selectedUsage} />`
                   : selection.link === 'earlier'
                   ? html`<div className="kp-empty" role="status">다시 준비한 프롬프트의 턴 기록을 기다리고 있습니다.</div>`

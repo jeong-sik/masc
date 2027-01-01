@@ -56,6 +56,11 @@ let request input =
       hosts = Presenters.roster station; standby_hosts = station.standby_hosts;
       panelists = Presenters.guests station; newsroom = station.newsroom;
     } in
+    (* The operator can omit the station patch entirely. Even then the
+       declaration must not grant a fork to an invalid Keeper name. *)
+    let* () = Masc_result_list.iter (fun name ->
+      let+ _ = FC.validate_keeper_name name in ())
+        (roster.hosts @ roster.standby_hosts @ roster.panelists @ roster.newsroom) in
     Ok (doc, action, installation, policy, roster, channels)
 
 let parse_patch id text =

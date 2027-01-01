@@ -1423,7 +1423,7 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
             # The plan was built from these exact bytes before taking the lock.
             if (_installed_text(decl_path) != declaration or _installed_text(patch_path) != installed
                     or _station_source(station_toml_path) != station):
-                raise ValueError("Station configuration changed while planning. Preview again.")
+                raise ValueError("Station configuration changed while planning. Preview again for the current --publish ID.")
             routes = (_review_routes(companion, config_dir, installation, replacing=replacing)
                       if review == PresenterReview.PATCH else [])
             # The next install must be able to read every file it inspects.

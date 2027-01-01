@@ -1419,6 +1419,10 @@ command = ["keep-subtable-cmd"]
             venv_py = venv_bin / "python"
             venv_py.symlink_to(Path(sys.executable).resolve())
 
+            # A grant may never silently use a case-folded Keeper identity.
+            with self.assertRaises(ValueError):
+                self.installer.install_radio(self._base_args(root, data_dir, python=str(venv_py), dry_run=True))
+            cfg.write_text(dotted_toml.replace('"Guest.Upper"', '"guest.lower"'), encoding="utf-8")
             # Dry run creates NO packages, secrets, or config files
             dry = self.installer.install_radio(self._base_args(root, data_dir, python=str(venv_py), dry_run=True))
             self.assertFalse((root / ".masc" / "packages").exists())
@@ -1430,9 +1434,9 @@ command = ["keep-subtable-cmd"]
             manifest = tomllib.loads(Path(res["manifest_path"]).read_text(encoding="utf-8"))
             declaration = tomllib.loads(Path(res["declaration_path"]).read_text(encoding="utf-8"))
             patch_doc = tomllib.loads(Path(res["patch_path"]).read_text(encoding="utf-8"))
-            guest_line, = (cable for cable in patch_doc["cables"] if cable["to"] == "keeper:Guest.Upper.in.inbox")
+            guest_line, = (cable for cable in patch_doc["cables"] if cable["to"] == "keeper:guest.lower.in.inbox")
             bound, = (item for item in declaration["webhooks"] if item["output_id"] == guest_line["id"])
-            self.assertEqual(bound["fork"], {"kind": "radio_panel", "guest": "Guest.Upper"})
+            self.assertEqual(bound["fork"], {"kind": "radio_panel", "guest": "guest.lower"})
             self.assertEqual(manifest["command"][0], str(venv_bin.resolve() / "python"))
             for wh in res["webhooks"]:
                 self.assertNotIn(".", wh)

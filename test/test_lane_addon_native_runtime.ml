@@ -185,6 +185,13 @@ sources = [%s]
   if outcome = `Unapplied then (
     (* A pass reads this declaration, cannot apply it and leaves the worker. *)
     configure ~enabled:true ~reads_itself:true next; reconcile ();
+    let reading = Option.get (Lane_addon_instance.manager config).configuration_status in
+    check bool "the declaration was read" true
+      (List.exists (fun (d : Lane_addon_config.declaration) -> d.id = "studio")
+         reading.snapshot.declarations);
+    check bool "the pass refused to apply it" true
+      (List.exists (fun (i : Lane_addon_config.issue) ->
+         i.id = Some "studio" && i.kind = Lane_addon_config.Reconciliation_notice) reading.issues);
     check bool "the old instance still finishes its call" false (Eio.Promise.is_resolved running);
     check bool "a declaration that was not applied takes in no signal" true
       (signal "not-applied" = `Refused);
@@ -979,7 +986,7 @@ let () =
     test_case "a package refresh finishes the sent call and refuses the queued write" `Quick
       (replace_during_export `Finish);
     test_case "returning to the original package during cleanup keeps the reply" `Quick
-      (replace_during_export `Roll_back);
+      (replace_during_export ~port:"air" `Roll_back);
     test_case "a silent worker loses its slot at the first refresh deadline" `Quick
       (replace_during_export `Timeout);
     test_case "a package refresh finishes the sent call of a worker with webhooks" `Quick

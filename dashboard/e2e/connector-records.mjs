@@ -130,6 +130,32 @@ async function checkTargetColumns(page) {
   return { targets, checks }
 }
 
+// Every record here is from 16:42 to 16:46, so five minutes make two stretches.
+// Folding keeps no record on the list, and opening one puts its lines back.
+async function checkTimeWindows({ page, list, size, capture, press }) {
+  const choice = page.getByRole('combobox', { name: '시간 묶음' })
+  const needsFilters = !await choice.isVisible()
+  if (needsFilters) await press(page.getByRole('button', { name: '필터 펼치기' }))
+  await choice.selectOption('5')
+  const windows = list.locator('.ct-window')
+  await windows.nth(1).waitFor()
+  assert.equal(await windows.count(), 2)
+  assert.equal(await list.getByRole('article').count(), 0, 'A folded stretch left a record on the list')
+  await capture(page, size + '-connector-windows')
+  for (const line of await windows.all()) {
+    assert(await line.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'A folded stretch runs off its line')
+    assert((await line.boundingBox()).height >= 44, 'A folded stretch is too small to tap')
+  }
+  await press(windows.first())
+  await list.locator('.ct-turn-head').waitFor()
+  await list.getByRole('region', { name: '스레드 2건' }).waitFor()
+  assert.equal(await list.getByRole('region', { name: /웹훅 수신/ }).count(), 0, 'Opening one stretch opened the other')
+  await capture(page, size + '-connector-window-open')
+  await choice.selectOption('')
+  await windows.first().waitFor({ state: 'detached' })
+  if (needsFilters) await press(page.getByRole('button', { name: '필터 접기' }))
+}
+
 export async function checkConnectorRecords({ page, origin, size, capture, choose }) {
   const { github, acceptMention } = await withRecords(page, origin)
   await page.goto(origin + '/dashboard/#' + connectorTimelinePath({ kind: 'records' }))
@@ -151,6 +177,8 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await capture(page, size + '-connector-records')
 
   const press = target => size === 'phone' ? target.tap() : target.click()
+  await checkTimeWindows({ page, list, size, capture, press })
+  await hook.waitFor()
   const mention = page.locator('.ct-mention-checks')
   await press(mention.locator('summary'))
   const settings = mention.getByRole('link', { name: 'Slack 봇 설정' })
@@ -256,7 +284,10 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await press(coverage.locator('summary'))
   const earlier = coverage.getByRole('button', { name: '과거 질문 1건 더 보기' })
   await press(earlier)
-  await list.locator('article[data-outcome="withdrawn"]').waitFor()
+  const withdrawn = list.locator('article[data-outcome="withdrawn"]')
+  await withdrawn.getByText('일정 변경', { exact: true }).waitFor()
+  await withdrawn.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture(page, size + '-connector-withdrawn')
   await press(coverage.getByRole('button', { name: '질문 이력 24시간으로' }))
   await earlier.waitFor()
   const refusals = coverage.getByRole('button', { name: '거절만 보기' })

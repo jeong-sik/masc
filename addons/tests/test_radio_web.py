@@ -423,9 +423,9 @@ class InstallerAndCliTests(unittest.TestCase):
                 ("addon:radio/radio.out.return-guest-c", "keeper:guest-c.in.inbox", "steer"),
             ])
             # The same planned return can intentionally wake its recipient differently.
-            planned = self.installer._ReturnCable("new", "addon:radio/radio.out.return-guest-d",
-                                                  "keeper:guest-d.in.inbox", "now")
-            more = self.installer._add_return_cables(manual, [planned])
+            planned = self.installer._Cable("new", "addon:radio/radio.out.return-guest-d",
+                                            "keeper:guest-d.in.inbox", "now")
+            more = self.installer._add_cables(manual, [planned])
             self.assertEqual(tomllib.loads(more)["cables"][-1]["wake"], "now")
             repeat = install(steer=True, dry_run=True)
             self.assertTrue(repeat["patch_preserved"])

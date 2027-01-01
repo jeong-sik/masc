@@ -1672,9 +1672,12 @@ let test_only_the_registry_can_confirm_a_missing_run () =
       Unix.mkdir old 0o700;
       refuses_missing (fun () -> Unix.rmdir old);
       register id `Null;
+      (* Reuse defeats the first removal even when the registry evicts
+         the replacement too. Let the registry retire its durable
+         directory lease with the second removal. *)
       refuses_missing ~after_missing:(first (fun _ ->
         register id (`String "new use of the same id");
-        Fs_compat.remove_tree old)) evict;
+        evict ())) evict;
       (* Freeze a writer between publishing the new input and appending
          its registration. Even if the only observation is the previous
          eviction, the second lookup must find this directory again. *)
@@ -1708,7 +1711,6 @@ let test_only_the_registry_can_confirm_a_missing_run () =
       refuses_missing ~after_missing evict;
       Alcotest.(check bool) "the registration finished after the second miss" true
         (Sys.file_exists old && Option.is_some (Runs.get registry ~run_id:id));
-      register id `Null;
       let replace_root _ =
         Unix.rename root (root ^ "-moved");
         Unix.mkdir root 0o700

@@ -30,6 +30,17 @@ type identity = Keeper of string | Installation
 type direction = Inbound of { output_id : string }
   | Outbound of { action_id : string; destination : string }
 type fork = Radio_panel of { guest : string }
+
+let supports_fork ~identity ~protocol =
+  match identity with
+  | Keeper _ -> false
+  | Installation ->
+    match protocol with
+    | Masc_v1 -> true
+    | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1
+    | Linear_v1 | Hmac_sha256_v1 | Vercel_v1 | Bearer_v1
+    | Cloudevents_v1 | Cloudevents_hmac_v1 -> false
+
 type t = { id : string; identity : identity; direction : direction; secret_name : string; protocol : protocol; timestamp_tolerance_seconds : int option;
   fork : fork option;
   deliver_when : Lane_webhook_condition.t; turn_context : Lane_webhook_turn_context.t option;
@@ -98,11 +109,10 @@ let parse_one json =
   let* fork = match List.assoc_opt "fork" f with
     | None -> Ok None
     | Some raw ->
-      match direction,identity,protocol with
-      | Inbound _, Installation, Masc_v1 -> Result.map Option.some (fork_of_json raw)
-      | Outbound _, _, _ | Inbound _, Keeper _, _
-      | Inbound _, Installation, (Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1
-          | Linear_v1 | Hmac_sha256_v1 | Vercel_v1 | Bearer_v1 | Cloudevents_v1 | Cloudevents_hmac_v1) ->
+      match direction with
+      | Inbound _ when supports_fork ~identity ~protocol ->
+          Result.map Option.some (fork_of_json raw)
+      | Inbound _ | Outbound _ ->
           Error "webhook fork requires an installation-owned inbound masc_v1 connection" in
   let tolerance = List.assoc_opt "timestamp_tolerance_seconds" f in
   let* timestamp_tolerance_seconds = match protocol,direction with

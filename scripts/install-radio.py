@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -956,6 +957,12 @@ def _add_return_cables(installed: str, generated: str) -> str:
     return installed + "".join(additions)
 
 
+class _PrivateLine(NamedTuple):
+    keeper: str
+    wake: str
+    receives_questions: bool
+
+
 def _render_outputs_and_cables(
     installation: str, station: StationConfig, review_to: tuple[str, ...] = (), *, steer: bool = False,
 ) -> tuple[str, str, str, list[str]]:
@@ -965,26 +972,20 @@ def _render_outputs_and_cables(
     output_blocks: list[str] = []
     webhook_blocks: list[str] = []
     cable_blocks: list[str] = []
-    bindings: list[str] = ["cue", "requests", "script_review"]
-    panel_guests: dict[str, str] = {}
+    # Port allocation happens once. Both the cable and the operator's
+    # invitation declaration use this plan, including on a return line.
+    lines: dict[str, _PrivateLine | None] = {"cue": None, "requests": None, "script_review": None}
 
     def cable(cable_id: str, output: str, target: str, wake: str = "now"):
         source = f"addon:{installation}/{installation}.out.{output}"
         cable_blocks.append(_cable_text(cable_id, source, target, wake))
 
-    def output(b: str) -> None:
-        bindings.append(b)
-        output_blocks.append(f'\n[world.outputs.{_toml_key(b)}]\nlanes = [{_quote(f"radio/{b}")}]\n')
-
     def route(prefix: str, name: str, wake: str = "now", *, receives_questions: bool = False) -> None:
         b = binding_id(prefix, name)
-        if receives_questions:
-            if panel_guests.setdefault(b, name) != name:
-                raise ValueError(f"Two guests would share the private output {b}")
-        if b in bindings:
-            return
-        output(b)
-        cable(b, b, f"keeper:{name}.in.inbox", wake)
+        line = _PrivateLine(name, wake, receives_questions)
+        if b in lines and lines[b] != line:
+            raise ValueError(f"Conflicting recipients or delivery roles for output {b}")
+        lines[b] = line
 
     for index, target in enumerate(dict.fromkeys(review_to), 1):
         cable(f"review-route-{index}", "script_review", plain(target))
@@ -1004,6 +1005,12 @@ def _render_outputs_and_cables(
         for name in [*hosts, *standby_hosts, *panelists]:
             route("return", name, "steer", receives_questions=name in guests)
 
+    for b, line in lines.items():
+        if line is None:
+            continue
+        output_blocks.append(f'\n[world.outputs.{_toml_key(b)}]\nlanes = [{_quote(f"radio/{b}")}]\n')
+        cable(b, b, f"keeper:{line.keeper}.in.inbox", line.wake)
+
     for h in hosts:
         req_cid = binding_id("requests", h)
         cable_blocks.append(
@@ -1013,10 +1020,9 @@ def _render_outputs_and_cables(
             'wake = "carry"\nwhen = "any"\nexclude_actor = false\n'
         )
 
-    for b in bindings:
-        guest = panel_guests.get(b)
-        fork = (f'fork = {{ kind = "radio_panel", guest = {_quote(guest)} }}\n'
-                if guest is not None else "")
+    for b, line in lines.items():
+        fork = (f'fork = {{ kind = "radio_panel", guest = {_quote(line.keeper)} }}\n'
+                if line is not None and line.receives_questions else "")
         webhook_blocks.append(
             f'\n[[webhooks]]\nid = {_quote(b)}\n'
             'direction = "inbound"\nprotocol = "masc_v1"\n'
@@ -1038,7 +1044,7 @@ def _render_outputs_and_cables(
         "operator_authority = true\n"
         + "".join(cable_blocks)
     )
-    return "".join(output_blocks), "".join(webhook_blocks), patch_toml, bindings
+    return "".join(output_blocks), "".join(webhook_blocks), patch_toml, list(lines)
 
 
 def _render_manifest(

@@ -351,6 +351,15 @@ class InstallerAndCliTests(unittest.TestCase):
             station.chmod(0o600)
             normal = self.installer.install_radio(self._base_args(root, home))
             self.assertFalse(any(b.startswith("return-") for b in normal["webhooks"]))
+            declaration_path = Path(normal["declaration_path"])
+            before = declaration_path.read_bytes()
+            allocate = self.installer.binding_id
+            aliases = {("return", "host-a"): "same-line", ("return", "guest-c"): "same-line"}
+            def assign(role, keeper):
+                return aliases.get((role, keeper), allocate(role, keeper))
+            with patch.object(self.installer, "binding_id", assign), self.assertRaises(ValueError):
+                self.installer.install_radio(self._base_args(root, home, steer=True, dry_run=True))
+            self.assertEqual(declaration_path.read_bytes(), before)
             plan = self.installer.install_radio(self._base_args(root, home, steer=True, dry_run=True))
             active = self.installer.install_radio(self._base_args(root, home, steer=True, publish=plan["publish_id"]))
             self.assertEqual(active["declaration_path"], normal["declaration_path"])

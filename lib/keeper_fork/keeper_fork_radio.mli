@@ -1,19 +1,19 @@
 (** Protocol for one invited guest at one station. The host obtains the
     event under the current Keeper principal before calling this module.
     A question and an eventual acknowledgement come from the worker. *)
-type question
-val question : string -> question option
-(** Decode a panel question notice at the station boundary. This notice
-    can be shared. It grants no permission to read or answer a question. *)
+type notice
+val notice :
+  keeper:string -> installation:string -> output:string -> event:string ->
+  body:string -> notice option
+(** Decode an authenticated notice belonging to the actual recipient.
+    Even a shared cue can contain a panel question notice. *)
 
 type wire
-val wire :
-  keeper:string -> guest:string -> installation:string -> output:string ->
-  event:string -> question -> wire option
-(** [keeper] owns the receipt and [guest] comes from its private line.
-    [None] when they differ. The output is an opaque return address. *)
+val wire : guest:string -> notice -> wire option
+(** Only the declared guest can prepare a reply. The output is an opaque
+    return address. [None] when the actual recipient differs. *)
 
-val inbox : wire -> Yojson.Safe.t
+val inbox : notice -> Yojson.Safe.t
 
 val inbox_unavailable : Yojson.Safe.t option -> bool
 (** Only for a failed read. Recognize the worker's structured error,
@@ -47,10 +47,11 @@ val prepare :
     revalidate live authority after the supervisor persists intent. *)
 
 val closure_evidence :
-  wire -> Keeper_fork_store.row -> Yojson.Safe.t -> string option
-(** A read can establish that the old invitation no longer admits a reply,
-    including a handoff to the script desk. It cannot establish who sent
-    a particular answer or overwrite the original outcome. *)
+  notice -> Keeper_fork_store.row -> Yojson.Safe.t -> string option
+(** For a held destination only. A read can establish that the old
+    invitation no longer admits a reply, including a handoff to the script
+    desk. It cannot establish who sent a particular answer or overwrite
+    the original outcome. *)
 
 type disposition = In_review | Recorded | Declined
 

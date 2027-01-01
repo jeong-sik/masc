@@ -277,6 +277,10 @@ closed. The journal and the queue have separate commit points.
 
 An uncertain station call holds only that conversation until an
 authoritative read proves it can no longer accept the original action.
+If a line changes after dispatch, a Keeper with the original delivery
+grant and current inbox access can still check closure. This check uses
+the original station, output, event and question. It cannot authorize
+another answer.
 Closing the destination releases the hold and preserves uncertainty. A
 missing reply, transport error or elapsed time supplies no such evidence.
 A call already sent cannot be recalled.

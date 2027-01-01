@@ -46,21 +46,23 @@ type request = Turn_only | Native of offer option
 
 type observation =
   | Prior_turn of Op.t * string
+  | No_prior_turn of Id.t * S.row option
   | Unreadable of string
   | Observed of
       { operation_id : Id.t; digest : string; turn : Op.t option; fork : S.row option
       ; offer : offer option; busy : bool; pending : bool }
 
-let observe_both ~base_path ~keeper ~busy ~offer ~operation_id ~digest ~turn store =
+let observe_both ~base_path ~keeper ~busy ~request ~operation_id ~digest ~turn store =
   let installed = Option.map R.store (Keeper_fork_installation.find ~base_path) in
   let directory = Common.masc_dir_from_base_path ~base_path in
   let operation = Id.to_string operation_id in
   let conflict = Keeper_chat_operation_store.Idempotency_conflict operation_id in
-  match S.dialogue_record installed ~directory ~keeper ~operation with
-  | Error Input_conflict -> Error conflict
+  match S.dialogue_record installed ~directory ~keeper ~operation, request with
+  | Error Input_conflict, _ -> Error conflict
   | Error ((Unavailable _ | Corrupt _ | Stale_revision | Receipt_mismatch
-            | Invalid _ | Invalid_transition) as error) -> Ok (Unreadable (S.describe error))
-  | Ok fork ->
+            | Invalid _ | Invalid_transition) as error), _ -> Ok (Unreadable (S.describe error))
+  | Ok fork, Turn_only -> Ok (No_prior_turn (operation_id,fork))
+  | Ok fork, Native offer ->
     let+ pending = match offer,turn,fork with
       | Some o,None,None ->
         if String.equal keeper o.snapshot.keeper && String.equal digest o.dialogue.digest
@@ -80,8 +82,7 @@ let observe ~base_path ~keeper ~busy ~request ~operation_id ~source ~input store
        authority, even if the supervisor is down. *)
     Ok (Prior_turn (op,digest))
   | Turn_only,None | Native _,_ ->
-    let offer = match request with Turn_only -> None | Native offer -> offer in
-    observe_both ~base_path ~keeper ~busy ~offer ~operation_id ~digest ~turn store
+    observe_both ~base_path ~keeper ~busy ~request ~operation_id ~digest ~turn store
 ;;
 
 let decide_both ~operation_id ~digest ~(turn:Op.t option) ~(fork:S.row option) ~offer ~busy ~pending =
@@ -109,6 +110,11 @@ let decide = function
   | Prior_turn (op,digest) ->
     if String.equal op.admission_digest digest then Ok (Existing op)
     else Error (Keeper_chat_operation_store.Idempotency_conflict op.operation_id)
+  | No_prior_turn (_,None) -> Ok Queue
+  | No_prior_turn (id,Some _) ->
+    (* Only the connector can hand a failed fork back to ordinary chat.
+       A copy of its input is not the return of that message. *)
+    Error (Keeper_chat_operation_store.Idempotency_conflict id)
   | Unreadable detail -> Ok (Journal_fault detail)
   | Observed {operation_id; digest; turn; fork; offer; busy; pending} ->
     decide_both ~operation_id ~digest ~turn ~fork ~offer ~busy ~pending

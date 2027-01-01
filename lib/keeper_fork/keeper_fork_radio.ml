@@ -2,9 +2,11 @@ module Runner = Keeper_fork_runner
 module Fork = Keeper_fork
 module Store = Keeper_fork_store
 
-type wire =
+type notice =
   { keeper : string; event : string; installation : string; output : string
   ; channel : string option }
+
+type wire = Private of notice
 
 type snapshot =
   { invitation : Fork.invitation
@@ -60,9 +62,7 @@ let matches pairs expected =
   check (List.for_all ok expected) "radio delivery does not match this invitation"
 ;;
 
-type question = Question of string option
-
-let question body =
+let notice ~keeper ~installation ~output ~event ~body =
   let parse () =
     let* body = json body in
     let* delivery = fields body in
@@ -71,14 +71,13 @@ let question body =
     let* () = matches payload ["kind", "radio_panel_ask"] in
     let+ channel = if List.mem_assoc "channel" payload
       then Result.map Option.some (text payload "channel") else Ok None in
-    Question channel
+    {keeper; installation; output; event; channel}
   in
   Result.to_option (parse ())
 ;;
 
-let wire ~keeper ~guest ~installation ~output ~event (Question channel) =
-  if String.equal keeper guest then Some {keeper; installation; output; event; channel}
-  else None
+let wire ~guest notice =
+  if String.equal notice.keeper guest then Some (Private notice) else None
 ;;
 
 let inbox w = `Assoc ["webhook_event_id", `String w.event]
@@ -99,7 +98,7 @@ let address w delivery =
   Ok (channel_id, ask, thread)
 ;;
 
-let snapshot w content =
+let snapshot (Private w) content =
   let* delivery = fields content in
   let* channel_id, ask, thread = address w delivery in
   let* () = matches delivery ["state", "open"] in
@@ -203,17 +202,17 @@ let checked w sealed payload =
   | Some (Revoked | Unreadable | Authorized) -> Error "cannot confirm an open panel invitation"
 ;;
 
-let revalidate w row payload =
+let revalidate (Private w as line) row payload =
   let* sealed = original w row in
-  Result.map ignore (checked w sealed payload)
+  Result.map ignore (checked line sealed payload)
 ;;
 
-let prepare w row ~read ~compute ~send =
+let prepare (Private w as line) row ~read ~compute ~send =
   let reject result = Result.map_error (fun why -> Runner.Rejected why) result in
   let plan () =
     let* sealed = reject (original w row) in
     let* current = reject (read ()) in
-    let* now = reject (checked w sealed current) in
+    let* now = reject (checked line sealed current) in
     let* draft = compute () in
     let+ choice = reject (decision draft.Fork.text) in
     Runner.Authorized_effect (draft, issue w now choice send)
@@ -223,6 +222,7 @@ let prepare w row ~read ~compute ~send =
 
 let closure_evidence w row payload =
   let closed () =
+    let* () = check (Store.held row) "no uncertain station call to observe" in
     let* p = original w row in
     let* delivery = fields payload in
     let* () = matches delivery (identity w p) in

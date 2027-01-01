@@ -11,17 +11,20 @@ module Surface = Keeper_capability_surface
 open Result.Syntax
 let check condition message = if condition then Ok () else Error message
 
-type delivery = { wire : Radio.wire; origin : Source.origin; event : string }
+type delivery = { notice : Radio.notice; origin : Source.origin; event : string }
 
-let private_line ~config ~keeper ~event (origin : Source.origin) question =
-  let installation = origin.installation_id and output = origin.output_id in
-  let+ role = Binding.retained_fork ~config ~installation_id:installation ~binding_id:origin.binding_id
-      ~authority_revision:origin.authority_revision ~output_id:output in
+let private_line ~config {origin;notice;_} =
+  let+ role = Binding.retained_fork ~config ~installation_id:origin.installation_id
+      ~binding_id:origin.binding_id ~authority_revision:origin.authority_revision
+      ~output_id:origin.output_id |> Result.map_error Binding.error_to_string in
   match role with
   | None -> None
-  | Some (Radio_panel {guest}) ->
-    Option.map (fun wire -> {wire;origin;event})
-      (Radio.wire ~keeper ~guest ~installation ~output ~event question)
+  | Some (Radio_panel {guest}) -> Radio.wire ~guest notice
+;;
+
+let require_line ~config d =
+  let* line = private_line ~config d in
+  Option.to_result ~none:"the station no longer invites this guest" line
 ;;
 
 let delivery ~config ~keeper ~event =
@@ -29,13 +32,11 @@ let delivery ~config ~keeper ~event =
     Source.owned_body ~config ~access:(Lane_addon_sources.Keeper keeper) ~event_id:event)
     |> Result.map_error Source.body_unread_to_string in
   match found with
-  | Some ({source=Sender (Named _);
-           origin=({identity=Installation;protocol=Masc_v1;_} as origin);_}, body) ->
-    (match Radio.question body with
-     | None -> Ok None
-     | Some question ->
-       private_line ~config ~keeper ~event origin question
-       |> Result.map_error Binding.error_to_string)
+  | Some ({source=Sender (Named _);origin;_}, body)
+    when Lane_webhook_config.supports_fork ~identity:origin.identity ~protocol:origin.protocol ->
+    let notice = Radio.notice ~keeper ~installation:origin.installation_id
+        ~output:origin.output_id ~event ~body in
+    Ok (Option.map (fun notice -> {notice;origin;event}) notice)
   | Some ({source=(Sender (Named _ | Unnamed) | Test_signal);_}, _) | None -> Ok None
 ;;
 
@@ -189,13 +190,18 @@ let inbox ~(config : Workspace.config) ~keeper ~owner ~tools (reader : Export.t)
   in
   let recheck () = verify () |> Result.map_error (fun why -> Lane_addon_call_context.Rejected why) in
   let* payload = call ~config ~keeper ~tools ~recheck ~route:(route d) ~read:true
-      reader (Radio.inbox d.wire) in
+      reader (Radio.inbox d.notice) in
   (* The read can outlive its authority. Check again before sealing the
      private question or handing it to a model. *)
   let* original = delivery ~config ~keeper ~event:d.event
       |> Result.map_error (fun _ -> Unready) in
   let* () = check (Option.exists (fun current -> current.origin = d.origin) original)
       "delivery changed during the read" |> Result.map_error (fun why -> Refused why) in
+  let* () = match owner with
+    | None -> Ok ()
+    | Some _ ->
+      require_line ~config d |> Result.map (fun _ -> ())
+      |> Result.map_error (fun why -> Refused why) in
   let* () = if List.exists (fun candidate -> candidate == reader)
       (exports ~config ~keeper d).exports then Ok () else Error Unready in
   let+ () = verify () |> Result.map_error (fun why -> Refused why) in
@@ -214,8 +220,13 @@ let invitation ~(config : Workspace.config) ~keeper ~event =
   let base_path = config.base_path in
   if not (Access.can_fork ~keeper && busy ~base_path ~keeper) then Ok None
   else
-    let* found = delivery ~config ~keeper ~event in
-    match found with
+    let* owned = delivery ~config ~keeper ~event in
+    let* addressed = match owned with
+      | None -> Ok None
+      | Some d ->
+        let+ line = private_line ~config d in
+        Option.map (fun _ -> d) line in
+    match addressed with
     | Some d ->
       (* A Keeper that cannot branch now (tools off, no fork route, a
          changing lifecycle) answers in its own queue, as a channel reply
@@ -233,23 +244,33 @@ let invitation ~(config : Workspace.config) ~keeper ~event =
     | None -> Ok None
 ;;
 
+type active = {
+  delivery : delivery;
+  line : Radio.wire;
+  host : Access.t;
+  tools : Surface.t;
+  reader : Export.t;
+  writer : Export.t;
+}
+
 let live ?reject_replaced ~(config : Workspace.config) (row : Store.row) =
   let* d = restore ~config row in
+  let* line = require_line ~config d in
   let* host = Access.recheck ~base_path:config.base_path row.input in
   let+ current = panel_tools ?reject_replaced ~config host d in
-  Option.map (fun (tools,reader,writer) -> d,host,tools,reader,writer) current
+  Option.map (fun (tools,reader,writer) -> {delivery=d;line;host;tools;reader;writer}) current
 ;;
 
 let capture ~config (row : Store.row) =
   match live ~reject_replaced:true ~config row with
   | Error why -> Runner.Refusal why
   | Ok None -> Runner.Not_available
-  | Ok (Some (d,host,tools,reader,_)) ->
+  | Ok (Some {delivery=d;line;host;tools;reader;_}) ->
     match inbox ~config ~keeper:row.input.keeper ~owner:(Some (host,row)) ~tools reader d with
     | Error Unready -> Runner.Not_available
     | Error (Refused why | Unknown why) -> Runner.Refusal why
     | Ok payload ->
-      match Radio.snapshot d.wire payload with
+      match Radio.snapshot line payload with
       | Error why -> Runner.Refusal why
       | Ok snap -> Runner.Question (snap.invitation,snap.context)
 ;;
@@ -259,14 +280,14 @@ let prepare ~(config : Workspace.config) (row : Store.row) ~compute =
   match live ~reject_replaced:true ~config row with
   | Error why -> Runner.Prepared (fun _ -> Runner.Failed (Rejected why))
   | Ok None -> Runner.Wait_for_station
-  | Ok (Some (d,original,tools,reader,writer)) ->
+  | Ok (Some {delivery=d;line;host=original;tools;reader;writer}) ->
     let send intent arguments =
       (* The worker itself checks the question revision inside its commit
          transaction, including after asynchronous voice synthesis. *)
       match live ~config intent with
       | Error why -> Error (Radio.Before_effect why)
       | Ok None -> Error (Radio.Before_effect "station unavailable before dispatch")
-      | Ok (Some (current, _, _, _, candidate)) ->
+      | Ok (Some {delivery=current;writer=candidate;_}) ->
         (* A replacement can serve new questions. It cannot receive an
            answer generated against another owner's private snapshot. *)
         let* () = check (candidate == writer && route current = route d)
@@ -294,19 +315,23 @@ let prepare ~(config : Workspace.config) (row : Store.row) ~compute =
             |> Result.map_error (function
               | Unready -> Runner.Station_unavailable
               | Refused why | Unknown why -> Runner.Rejected why) in
-          let* () = Radio.revalidate d.wire running fresh
+          let* () = Radio.revalidate line running fresh
             |> Result.map_error (fun why -> Runner.Rejected why) in
           (* inbox has already rechecked delivery, reader and host. *)
           if List.exists ((==) writer) (exports ~config ~keeper d).exports
           then Ok ()
           else Error (Runner.Rejected "station writer changed before model dispatch") in
-        Radio.prepare d.wire running ~read:(fun () -> Ok payload)
+        Radio.prepare line running ~read:(fun () -> Ok payload)
           ~compute:(fun () -> compute ~running ~authorize) ~send)
 ;;
 
 let observe ~(config : Workspace.config) (row : Store.row) =
   let keeper = row.input.keeper in
   let read () =
+    (* An earlier send can outlive its signing key. The current reader
+       must still own this exact receipt. Reading closure neither grants
+       a private line nor reissues the effect. *)
+    let* () = check (Store.held row) "no unresolved station call" in
     let* d = restore ~config row in
     let* meta, profile = Access.current_profile ~base_path:config.base_path ~keeper in
     let exports = (exports ~config ~keeper d).exports in
@@ -314,7 +339,7 @@ let observe ~(config : Workspace.config) (row : Store.row) =
     let* reader = admitted tools d "radio_inbox" in
     let+ payload = inbox ~config ~keeper ~owner:None ~tools reader d
         |> Result.map_error (fun _ -> "no current evidence of closure") in
-    Radio.closure_evidence d.wire row payload
+    Radio.closure_evidence d.notice row payload
   in
   match read () with
   | Error _ -> None

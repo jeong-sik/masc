@@ -125,6 +125,32 @@ let ingress () =
     (uncertain.status=Accepted && field "delivery_state" uncertain="delivery_unconfirmed")
 ;;
 
+let hand_back_owner () =
+  with_runtime ~port:1 @@ fun ~sw:_ lab _ ->
+  let base_path = lab.base_path in
+  let address = address (D.Discord {parent=None;binding=Exact}) "30" in
+  let send () = submit lab ~address ~content:message |> request in
+  let seed = require (Id.of_string "another-turn") in
+  ignore (ordinary_request ~base_path ~source:(`Assoc []) ~message seed
+          |> Result.map_error Owner.command_error_to_string |> require);
+  Eio.Switch.run (fun sw ->
+    parked ~sw lab;
+    check "the connector got a fork" (source (send ()) = "keeper_fork"));
+  let row = require_db (S.claim ~uid:(Keeper_id.Uid.to_string lab.uid) lab.database
+      ~keeper ~trace ~now:(Unix.gettimeofday ())) |> Option.get in
+  let original = match row.input.source with
+    | Dialogue d -> d.source
+    | Thought _ | Panel _ | Panel_delivery _ -> Alcotest.fail "expected a dialogue" in
+  ignore (require_db (S.change lab.database ~now:(Unix.gettimeofday ()) row
+                        (Refused "needs an ordinary turn")));
+  let operation_id = require (Id.of_string (D.operation address)) in
+  let copy () = ordinary_request ~base_path ~source:original ~message operation_id in
+  conflict operation_id (copy ());
+  check "the native hand-back owns the turn" (source (send ()) = "keeper_chat_operation");
+  let replay = copy () |> Result.map_error Owner.command_error_to_string |> require in
+  check "once handed back there is a single ordinary receipt" replay.existing
+;;
+
 let ordinary_identity () =
   with_runtime ~port:1 @@ fun ~sw:_ lab _ ->
   let base_path = lab.base_path in
@@ -178,5 +204,6 @@ let () =
   Alcotest.run "channel admission" ["gate",[
     Alcotest.test_case "routing and durable acknowledgements" `Quick ingress;
     Alcotest.test_case "ordinary identity across journal failure" `Quick ordinary_identity;
+    Alcotest.test_case "only a connector can hand its fork back" `Quick hand_back_owner;
     Alcotest.test_case "a turn without a channel forks" `Quick a_turn_without_a_channel_forks]]
 ;;

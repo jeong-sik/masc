@@ -350,15 +350,21 @@ let station ~base_path ~open_db ~child:_ =
   let installation = "radio" and event = field "event" and output = field "output" in
   let lose_ack = J.member "lose_ack" setup |> J.to_bool in
   let guest = match Masc.Lane_webhook_config.parse (`List [J.member "binding" setup]) with
-    | Ok [{fork=Some (Radio_panel {guest}); direction=Inbound {output_id};_}]
-      when String.equal output_id output -> guest
-    | Ok _ -> Alcotest.fail "no guest for this output"
+    | Ok [binding] ->
+      (match binding.direction, binding.fork with
+       | Inbound {output_id}, Some (Radio_panel {guest}) ->
+         check "station sent its declared output" (String.equal output_id output);
+         guest
+       | Inbound _, None | Outbound _, _ -> Alcotest.fail "no guest for this output")
+    | Ok ([] | _ :: _ :: _) -> Alcotest.fail "expected one station binding"
     | Error why -> Alcotest.fail why in
-  let wire = match Option.bind (Radio.question (field "body"))
-      (Radio.wire ~keeper ~guest ~installation ~event ~output) with
+  let notice = match Radio.notice ~keeper ~installation ~event ~output ~body:(field "body") with
+    | Some notice -> notice
+    | None -> Alcotest.fail "the station sent an invalid panel notice" in
+  let wire = match Radio.wire ~guest notice with
     | Some wire -> wire
     | None -> Alcotest.fail "the station sent an invalid panel envelope" in
-  let inbox () = call "radio_inbox" (Radio.inbox wire) in
+  let inbox () = call "radio_inbox" (Radio.inbox notice) in
   let input = { (request "panel") with parent=event; subject="radio_panel_ask"; context=event;
                 source=Panel_delivery {installation;event;output} } in
   let id = F.id input and db = open_db () in
@@ -402,7 +408,7 @@ let station ~base_path ~open_db ~child:_ =
       prepare=(fun ~owner:_ -> prepare); panel; capture; deliver;
       observe=(fun row ->
         check "only a lost station reply needs evidence" (lose_ack && S.held row);
-        Radio.closure_evidence wire row (inbox ()));
+        Radio.closure_evidence notice row (inbox ()));
       error=(fun ~keeper:_ detail -> ignore (P.try_resolve report detail : bool)) } in
   let read_panel db (entry:State.pending_selection) =
     let result = Option.get (Q.fork_completion entry.source) in

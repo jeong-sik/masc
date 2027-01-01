@@ -140,7 +140,34 @@ export async function probe(page, app, directory, size, dense) {
       const quiet='.ms-collaboration > :not(.ms-score-coach){display:none!important}'
       const score='.music-studio [data-el=paper]{contain:strict!important}'
       const lite='.ms-document > :not(.ms-collaboration){contain:size layout style!important}'
-      const test={base:'',grid,notice,gridNotice:grid+notice,pane,block,quiet,score,lite,all:grid+notice+pane+score,baseAgain:''}
+      const containers='.ms-document,.ms-document * {container-type:normal!important}'
+      const noEffects='.ms-document,.ms-document *,.ms-document *::before,.ms-document *::after {transition:none!important; animation:none!important}'
+      const test={base:'',containers,noEffects,grid,gridNoEffects:grid+noEffects}
+      const events=[]
+      cdp.on('Tracing.dataCollected',({value})=>events.push(...value))
+      const completed=new Promise(r=>cdp.once('Tracing.tracingComplete',r))
+      await page.keyboard.press('Control+c')
+      await settle()
+      await cdp.send("Tracing.start",{categories:'devtools.timeline,blink,disabled-by-default-devtools.timeline,disabled-by-default-devtools.timeline.invalidationTracking,disabled-by-default-devtools.timeline.css-selector-stats,disabled-by-default-blink.debug',transferMode:'ReportEvents'})
+      await page.keyboard.press('k')
+      await settle()
+      await cdp.send('Tracing.end')
+      await completed
+      await page.keyboard.press('Escape')
+      const slices=events.filter(e=>e.cat?.includes('devtools')||e.cat?.includes('blink')).sort((a,b)=>(b.dur??0)-(a.dur??0))
+      const byNode={}
+      for (const evt of slices.filter(e=>e.name.match(/InvalidationTracking/))){
+        const d=evt.args.data??{}
+        const key=[evt.name,d.reason,d.invalidationSet,d.changedAttribute,d.selectorPart,d.nodeName?.split(/[ .#]/)[0]].filter(Boolean).join(' ').slice(0,135)
+        byNode[key]=(byNode[key]??0)+1
+      }
+      console.log('BARS_STYLE '+JSON.stringify(slices.filter(e=>e.name==='UpdateLayoutTree'||e.name==='RecalculateStyles').slice(0,10).map(e=>[e.name,e.dur,e.args?.elementCount,e.args?.endData?.elementCount,Object.keys(e.args)])))
+      console.log('BARS_REASONS '+JSON.stringify(Object.entries(byNode).sort((a,b)=>b[1]-a[1]).slice(0,20)))
+      console.log('BARS_SLOW '+JSON.stringify(slices.slice(0,28).map(e=>[e.name,e.dur])))
+      for(const e of slices.filter(e=>e.name.toLowerCase().includes('selectorstat')).slice(0,3)){
+        const rows=e.args?.selector_stats?.selector_timings??e.args?.selector_timings
+        console.log('BARS_SELECT '+JSON.stringify(Array.isArray(rows)?rows.sort((a,b)=>b.elapsed-a.elapsed).slice(0,9):e.args).slice(0,1920))
+      }
       console.log('BARS_TREE',await app.locator('.ms-collaboration').evaluate(n=>[...n.children].map(c=>[c.dataset.el,c.childElementCount,c.querySelectorAll('*').length])))
       for(const [name,content] of Object.entries(test)){
         const style=await page.addStyleTag({content:content||"/* current style */"})
@@ -157,6 +184,7 @@ export async function probe(page, app, directory, size, dense) {
         console.log('BARS_COST '+JSON.stringify([name,group]))
         await style.evaluate(node=>node.remove())
       }
+      console.log('BARS_SHEETS '+JSON.stringify(await page.evaluate(()=>Array.from(document.styleSheets,s=>[s.href?.split('/').at(-1)?.slice(0,40),s.ownerNode?.tagName,s.ownerNode?.textContent?.length]).slice(-25))))
       await cdp.detach()
       await settle()
     }

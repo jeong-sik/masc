@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<2a0989ae49e5cbb0219a9584d72f22ab>>
+ * @generated SignedSource<<c00a975f0d825d2e5d60c04464926889>>
  * @lightSyntaxTransform
  */
 
@@ -13,11 +13,11 @@ export type GoalResumablePhase = "AWAITING_CONFIRMATION" | "EXECUTING" | "VERIFY
 import { FragmentRefs } from "relay-runtime";
 export type PulseGoalRow_goal$data = {
   readonly goalId: string;
-  readonly linkedKeeperNames: ReadonlyArray<string>;
   readonly linkedTaskSummary: {
     readonly __typename: "GoalLinkedTasksCounted";
     readonly awaitingVerification: number;
     readonly done: number;
+    readonly keeperNames: ReadonlyArray<string> | null | undefined;
     readonly total: number;
   } | {
     readonly __typename: "GoalLinkedTasksUncounted";
@@ -46,6 +46,6 @@ const node: ReaderInlineDataFragment = {
   "name": "PulseGoalRow_goal"
 };
 
-(node as any).hash = "379bd548eacb05eb397bb831cfb23006";
+(node as any).hash = "cf92964c9b351e1980c3de7772678934";
 
 export default node;

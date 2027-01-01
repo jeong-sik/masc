@@ -4,6 +4,7 @@ import { useEffect, useState, type ChangeEvent } from 'react'
 import { readInlineData } from 'relay-runtime'
 import goalRow, { type PulseGoalRow_goal$key } from '../../__generated__/PulseGoalRow_goal.graphql'
 import goalList, { type PulseGoalsQuery } from '../../__generated__/PulseGoalsQuery.graphql'
+import { linkedTasks } from '../../api/goal-linked-tasks'
 import { INBOX_READ_TTL_MS } from '../../config/constants'
 import { noticeNamesFor } from '../../core/observer-notice'
 import { answerRoot, createStoreRead, useStoreRead } from '../../core/relay-store-read'
@@ -164,7 +165,10 @@ function NewDesign({ kind, request, owners }: { kind: NewKind; request: Signal<S
 
   const goal = choices.find(row => row.goalId === state.goalId)
   const missing = state.goalId !== '' && !goal
-  const linked = new Set(goal?.linkedKeeperNames)
+  const tasks = goal && linkedTasks(goal.linkedTaskSummary)
+  const names = !unavailable && tasks?.kind === 'counted' ? tasks.keeper_names : null
+  const linked = new Set(names)
+  const unknown = goal !== undefined && names === null
   const drawn = new Set(owners)
   const everyone = people.slice().sort((a, b) => Number(drawn.has(b.name)) - Number(drawn.has(a.name))
     || a.name.localeCompare(b.name, 'ko'))
@@ -209,7 +213,7 @@ function NewDesign({ kind, request, owners }: { kind: NewKind; request: Signal<S
             <option value="">Keeper 선택</option>
             ${options('Goal에 연결된 작업 담당', everyone.filter(k => linked.has(k.name)))}
             ${options('이 보드에서 시안을 만든 Keeper', everyone.filter(k => !linked.has(k.name) && drawn.has(k.name)))}
-            ${options('다른 Keeper', everyone.filter(k => !linked.has(k.name) && !drawn.has(k.name)))}
+            ${options(unknown ? '선택 가능한 Keeper' : '다른 Keeper', everyone.filter(k => !linked.has(k.name) && !drawn.has(k.name)))}
           </select>
         </label>
       </div>
@@ -239,6 +243,10 @@ function NewDesign({ kind, request, owners }: { kind: NewKind; request: Signal<S
       ${loading && html`<p role="status">Goal을 읽고 있습니다.</p>`}
       ${!loading && (unavailable || missing) && html`
         <p><span role="alert">Goal을 확인하지 못했습니다. Goal 없이 요청할 수 있습니다.</span>
+          <button type="button" onClick=${() => { void goalsRead.refresh('manual') }}>Goal 다시 읽기</button>
+        </p>`}
+      ${!loading && !unavailable && unknown && html`
+        <p><span role="status">이 Goal의 작업에 참여한 Keeper를 확인하지 못했습니다. 받는 Keeper를 직접 고를 수 있습니다.</span>
           <button type="button" onClick=${() => { void goalsRead.refresh('manual') }}>Goal 다시 읽기</button>
         </p>`}
       ${goal && html`<a href=${`#${entityPath(ROUTE.workGoals, goal.goalId)}`}>Goal 보기 · ${goal.title}</a>`}

@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<3e02e076bf508310526c19a617baf186>>
- * @relayHash a7150d558e7dab339cad2cb14019be86
+ * @generated SignedSource<<598ef818aa0a463367a3cea4ac00a40d>>
+ * @relayHash d951aea2ce6815d8beb5a8504b966839
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID d9fae77986ba824145bff038390fc34ecea082b0043b01bc7f798f2f7eef5911
+// @relayRequestID 1b106bfa640879b0f6d630580a0d80e025af970b05209e46c6ed3752abbbd795
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -153,6 +153,13 @@ v7 = {
           "kind": "ScalarField",
           "name": "awaitingVerification",
           "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "keeperNames",
+          "storageKey": null
         }
       ],
       "type": "GoalLinkedTasksCounted",
@@ -175,13 +182,6 @@ v8 = {
   "storageKey": null
 },
 v9 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "linkedKeeperNames",
-  "storageKey": null
-},
-v10 = {
   "kind": "InlineFragment",
   "selections": [
     (v3/*:: as any*/),
@@ -196,7 +196,7 @@ v10 = {
   "type": "ApprovalQueueUnavailable",
   "abstractKey": null
 },
-v11 = {
+v10 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -256,7 +256,7 @@ v11 = {
   "type": "GoalStoreUnavailable",
   "abstractKey": null
 },
-v12 = {
+v11 = {
   "kind": "InlineFragment",
   "selections": (v6/*:: as any*/),
   "type": "GoalTaskLinksUnavailable",
@@ -299,8 +299,7 @@ return {
                       (v4/*:: as any*/),
                       (v5/*:: as any*/),
                       (v7/*:: as any*/),
-                      (v8/*:: as any*/),
-                      (v9/*:: as any*/)
+                      (v8/*:: as any*/)
                     ],
                     "args": null,
                     "argumentDefinitions": []
@@ -312,9 +311,9 @@ return {
             "type": "GoalsSnapshot",
             "abstractKey": null
           },
+          (v9/*:: as any*/),
           (v10/*:: as any*/),
-          (v11/*:: as any*/),
-          (v12/*:: as any*/)
+          (v11/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -355,7 +354,6 @@ return {
                   (v5/*:: as any*/),
                   (v7/*:: as any*/),
                   (v8/*:: as any*/),
-                  (v9/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -370,21 +368,21 @@ return {
             "type": "GoalsSnapshot",
             "abstractKey": null
           },
+          (v9/*:: as any*/),
           (v10/*:: as any*/),
-          (v11/*:: as any*/),
-          (v12/*:: as any*/)
+          (v11/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "a7150d558e7dab339cad2cb14019be86",
-    "id": "d9fae77986ba824145bff038390fc34ecea082b0043b01bc7f798f2f7eef5911",
+    "cacheID": "d951aea2ce6815d8beb5a8504b966839",
+    "id": "1b106bfa640879b0f6d630580a0d80e025af970b05209e46c6ed3752abbbd795",
     "metadata": {},
     "name": "PulseGoalsQuery",
     "operationKind": "query",
-    "text": "query PulseGoalsQuery {\n  goals {\n    __typename\n    ... on GoalsSnapshot {\n      pendingApprovalsTotal\n      goals {\n        ...PulseGoalRow_goal\n        id\n      }\n    }\n    ... on ApprovalQueueUnavailable {\n      title\n      operatorDetail\n    }\n    ... on GoalStoreUnavailable {\n      reason\n      field\n      file\n      mirror {\n        status\n        goalCount\n      }\n      resetStep\n    }\n    ... on GoalTaskLinksUnavailable {\n      detail\n    }\n  }\n}\n\nfragment PulseGoalRow_goal on Goal {\n  goalId\n  title\n  phase {\n    kind\n    resumePhase\n  }\n  updatedAt\n  linkedTaskSummary {\n    __typename\n    ... on GoalLinkedTasksCounted {\n      total\n      done\n      awaitingVerification\n    }\n    ... on GoalLinkedTasksUncounted {\n      detail\n    }\n  }\n  pendingApprovalCount\n  linkedKeeperNames\n}\n"
+    "text": "query PulseGoalsQuery {\n  goals {\n    __typename\n    ... on GoalsSnapshot {\n      pendingApprovalsTotal\n      goals {\n        ...PulseGoalRow_goal\n        id\n      }\n    }\n    ... on ApprovalQueueUnavailable {\n      title\n      operatorDetail\n    }\n    ... on GoalStoreUnavailable {\n      reason\n      field\n      file\n      mirror {\n        status\n        goalCount\n      }\n      resetStep\n    }\n    ... on GoalTaskLinksUnavailable {\n      detail\n    }\n  }\n}\n\nfragment PulseGoalRow_goal on Goal {\n  goalId\n  title\n  phase {\n    kind\n    resumePhase\n  }\n  updatedAt\n  linkedTaskSummary {\n    __typename\n    ... on GoalLinkedTasksCounted {\n      total\n      done\n      awaitingVerification\n      keeperNames\n    }\n    ... on GoalLinkedTasksUncounted {\n      detail\n    }\n  }\n  pendingApprovalCount\n}\n"
   }
 };
 })();

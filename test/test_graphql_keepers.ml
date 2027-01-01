@@ -1588,7 +1588,9 @@ let test_holder_edges_answer_a_reader_and_fail_as_the_roster_does () =
   in
   let linked_query =
     {|{ tasks { __typename }
-        goals { ... on GoalsSnapshot { goals { id linkedKeeperNames linkedKeepers { name } } } } }|}
+        goals { ... on GoalsSnapshot { goals { id linkedKeeperNames linkedKeepers { name }
+          linkedTaskSummary { __typename ... on GoalLinkedTasksCounted { keeperNames } }
+        } } } }|}
   in
   let check_no_linked_keepers label code names json =
     let open Yojson.Safe.Util in
@@ -1600,7 +1602,12 @@ let test_holder_edges_answer_a_reader_and_fail_as_the_roster_does () =
       (goal |> member "id" |> to_string);
     Alcotest.(check (list string)) (label ^ ": names from the goal projection") names
       (goal |> member "linkedKeeperNames" |> to_list |> List.map to_string);
-    Alcotest.(check bool) (label ^ ": only the edge is null") true
+    let summary = member "linkedTaskSummary" goal in
+    Alcotest.(check string) (label ^ ": the Tasks are still counted") "GoalLinkedTasksCounted"
+      (member "__typename" summary |> to_string);
+    Alcotest.(check bool) (label ^ ": the summary does not claim there are no Keepers") true
+      (List.assoc_opt "keeperNames" (to_assoc summary) = Some `Null);
+    Alcotest.(check bool) (label ^ ": the edge is null") true
       (member "linkedKeepers" goal = `Null);
     Alcotest.(check string) (label ^ ": independent tasks query stays") "TasksSnapshot"
       (json |> member "data" |> member "tasks" |> member "__typename" |> to_string)

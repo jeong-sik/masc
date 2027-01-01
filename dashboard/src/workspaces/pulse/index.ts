@@ -1222,8 +1222,11 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                             ${g.task_counts.kind === 'counted'
                               ? html`<span className="pulse-pill">${g.task_counts.done}/${g.task_counts.total}</span>`
                               : html`<span className="pulse-pill" data-tone="warn" title=${g.task_counts.detail}>Task 집계 실패</span>`}
+                            ${g.task_counts.kind === 'counted' && g.task_counts.keeper_names === null && html`
+                              <span className="pulse-pill" data-tone="warn" title="이 Goal의 작업에 참여한 Keeper를 확인하지 못했습니다.">참여 Keeper 미확인</span>
+                            `}
                             ${g.pending_approval_count > 0 && html`
-                              <span className="pulse-pill" data-tone="warn" title=${g.sub_goal_count > 0 ? `하위 Goal ${g.sub_goal_count}개 포함` : '이 Goal의 승인 대기'}>
+                              <span className="pulse-pill" data-tone="warn" title="이 Goal의 승인 대기">
                                 승인 ${g.pending_approval_count}
                               </span>
                             `}

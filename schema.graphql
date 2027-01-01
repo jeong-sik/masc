@@ -2161,6 +2161,7 @@ type GoalLinkedTasksCounted {
   done: Int!
   awaitingVerification: Int!
   archived: Int!
+  keeperNames: [String!]
 }
 
 type GoalLinkedTasksUncounted {

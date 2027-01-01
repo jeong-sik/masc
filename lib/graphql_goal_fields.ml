@@ -520,6 +520,11 @@ let goal_verification_result_typ :
     (Graphql_request_context.ctx, [ `GoalVerificationResult ]) Schema.abstract_typ =
   Schema.union "GoalVerificationResult"
 
+type counted_tasks = {
+  counts : Graphql_goal_ledgers.goal_linked_task_summary_view;
+  keeper_names : string list option;
+}
+
 let goal_linked_tasks_counted_typ =
   Schema.obj "GoalLinkedTasksCounted"
     ~doc:
@@ -529,20 +534,24 @@ let goal_linked_tasks_counted_typ =
       [ Schema.field "total"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
-          ~resolve:(fun _ (s : Graphql_goal_ledgers.goal_linked_task_summary_view) -> s.Graphql_goal_ledgers.total)
+          ~resolve:(fun _ row -> row.counts.Graphql_goal_ledgers.total)
       ; Schema.field "done"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
-          ~resolve:(fun _ (s : Graphql_goal_ledgers.goal_linked_task_summary_view) -> s.Graphql_goal_ledgers.done_count)
+          ~resolve:(fun _ row -> row.counts.Graphql_goal_ledgers.done_count)
       ; Schema.field "awaitingVerification"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
-          ~resolve:(fun _ (s : Graphql_goal_ledgers.goal_linked_task_summary_view) ->
-            s.Graphql_goal_ledgers.awaiting_verification)
+          ~resolve:(fun _ row -> row.counts.Graphql_goal_ledgers.awaiting_verification)
       ; Schema.field "archived"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
-          ~resolve:(fun _ (s : Graphql_goal_ledgers.goal_linked_task_summary_view) -> s.Graphql_goal_ledgers.archived)
+          ~resolve:(fun _ row -> row.counts.Graphql_goal_ledgers.archived)
+      ; Schema.field "keeperNames"
+          ~doc:"Keepers who perform or performed these Tasks. Null when their names could not be read."
+          ~typ:(Schema.list (Schema.non_null Schema.string))
+          ~args:Arg.[]
+          ~resolve:(fun _ row -> row.keeper_names)
       ]
 
 let goal_linked_tasks_uncounted_typ =
@@ -562,7 +571,8 @@ let goal_linked_task_summary_typ :
   Schema.union "GoalLinkedTaskSummary"
 
 let linked_tasks_as_counted =
-  Schema.add_type goal_linked_task_summary_typ goal_linked_tasks_counted_typ
+  let counted = Schema.add_type goal_linked_task_summary_typ goal_linked_tasks_counted_typ in
+  fun ~keeper_names counts -> counted { counts; keeper_names }
 
 let linked_tasks_as_uncounted =
   Schema.add_type goal_linked_task_summary_typ goal_linked_tasks_uncounted_typ

@@ -978,9 +978,8 @@ describe('PulseWorkspace DOM Integration', () => {
                 title: 'Ship Proposal A+',
                 phase: { kind: 'VERIFYING' },
                 updatedAt: '2026-12-07T00:00:00Z',
-                linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 5, done: 4, awaitingVerification: 1 },
+                linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 5, done: 4, awaitingVerification: 1, keeperNames: null },
                 pendingApprovalCount: 0,
-                linkedKeeperNames: [],
               }],
             },
           },
@@ -1001,6 +1000,9 @@ describe('PulseWorkspace DOM Integration', () => {
     await waitFor(() => {
       expect(container.querySelectorAll('[data-kpi-id]').length).toBe(3)
       expect(container.textContent).toContain('Ship Proposal A+')
+      const goal = container.querySelector('.pulse-goal-row')
+      expect(goal?.textContent).toContain('4/5')
+      expect(goal?.textContent).toContain('참여 Keeper 미확인')
       expect(getAllByRole('button', { name: '이동' }).length).toBeGreaterThan(0)
     })
     fireEvent.click(getAllByRole('button', { name: '이동' })[0]!)
@@ -1114,7 +1116,6 @@ describe('PulseWorkspace DOM Integration', () => {
                 updatedAt: '2026-12-07T00:00:00Z',
                 linkedTaskSummary: { __typename: 'GoalLinkedTasksUncounted', detail: 'row unread' },
                 pendingApprovalCount: 0,
-                linkedKeeperNames: [],
               }],
             },
           },

@@ -602,7 +602,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     if (op === 'PulseGoalsQuery') return route.fulfill({ json: { data: { goals: {
       __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0, goals: [{
         id: btoa('Goal:' + goalId), goalId, title: '동네 리그 일정 공유', phase: { kind: 'EXECUTING', resumePhase: null },
-        linkedKeeperNames: ['mist', owner], linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 2, done: 0, awaitingVerification: 0 },
+        linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 2, done: 0, awaitingVerification: 0, keeperNames: ['mist', owner] },
         pendingApprovalCount: 0, updatedAt: '2026-12-27T09:00:00Z',
       }],
     } } } })

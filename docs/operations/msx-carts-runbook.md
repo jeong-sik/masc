@@ -93,10 +93,10 @@ teams; nothing in the install ships or fetches it.
   with the database's name for the mapper in `database_type`.
 
 The file is read on every cartridge load, so a new one counts from the next
-load. One that is there and is no software database refuses the load by name;
-the load never falls back to a guess for it. Remove or replace the file. A disk
-has no mapper and loads either way. A checkpoint keeps the mapper its cartridge
-had.
+load. One that is there and is no software database, or ends before
+`</softwaredb>` because a copy stopped halfway, refuses the load by name; the
+load never falls back to a guess for it. Remove or replace the file. A disk has
+no mapper and loads either way. A checkpoint keeps the mapper its cartridge had.
 
 ## What the machine accepts
 

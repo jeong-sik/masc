@@ -645,8 +645,8 @@ let test_load_plugs_the_fmpac_only_from_a_usable_bios () =
 
 (* The mapper of a cartridge comes from the operator's softwaredb.xml when that
    lists the image and names a mapper the core has, else from the core's guess,
-   and the load says which. A file that is no database refuses a cartridge by its
-   name and leaves the machine alone; a disk has no mapper to look up. *)
+   and the load says which. A file that is no database, or is cut short, refuses a
+   cartridge by its name and leaves the machine alone; a disk has no mapper to look up. *)
 let test_load_picks_the_mapper_from_the_software_database () =
   with_workspace @@ fun base_path ->
   let carts = carts_dir base_path in
@@ -688,15 +688,21 @@ let test_load_picks_the_mapper_from_the_software_database () =
     (guessed {|"not_emulated"|} @ [ "database_type", {|"Halnote"|} ])
     (picked (load "hero"));
   let running = incarnation () in
-  write_database "not a database";
-  let r = load "hero" in
-  check (option string) "a file that is no database fails the read"
-    (Some (Tool_result.tool_failure_class_to_string Tool_result.Runtime_failure))
-    (Option.map Tool_result.tool_failure_class_to_string (Tool_result.failure_class r));
-  check bool "before anything changed" true (took_no_effect r);
-  check bool "naming the file" true
-    (String_util.contains_substring (Tool_result.message r) "softwaredb.xml");
-  check string "the running machine is left alone" running (incarnation ());
+  List.iter (fun (label, database) ->
+    write_database database;
+    let r = load "hero" in
+    check (option string) (label ^ " fails the read")
+      (Some (Tool_result.tool_failure_class_to_string Tool_result.Runtime_failure))
+      (Option.map Tool_result.tool_failure_class_to_string (Tool_result.failure_class r));
+    check bool (label ^ ": before anything changed") true (took_no_effect r);
+    check bool (label ^ ": naming the file") true
+      (String_util.contains_substring (Tool_result.message r) "softwaredb.xml");
+    check string (label ^ ": the running machine is left alone") running (incarnation ()))
+    [ "a file that is no database", "not a database"
+      (* the cut is behind another game, so this one would pass for unlisted *)
+    ; ( "a database cut short"
+      , Printf.sprintf {|<softwaredb><software title="Another"><rom sha1="%s" type="R-Type"/>|}
+          (Sha1.hex "another") ) ];
   let r = load "war.dsk" in
   check bool "a disk loads without it" true (is_completed r);
   check bool "and has no mapper" true

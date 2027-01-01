@@ -168,6 +168,8 @@ let swModule: typeof import('./service-worker')
 
 beforeAll(async () => {
   vi.stubGlobal('self', scope)
+  // dashboard-bundle-preload.test.ts runs the actual inline program emitted by Vite.
+  vi.stubGlobal('__MASC_SW_RECONNECT_SCRIPT__', '')
   vi.stubGlobal('__MASC_SW_BUILD_ASSETS__', emitted.map(file => 'assets/' + file))
   swModule = await import('./service-worker')
 })
@@ -525,10 +527,7 @@ describe('the dashboard service worker', () => {
       expect(html).not.toMatch(/\bnonce\s*=/i)
       expect(html).not.toMatch(/https?:\/\//i)
       expect(html).not.toContain('//')
-      expect(html).toContain('/health/ready')
       expect(html).toContain('masc-offline-reload')
-      expect(html).toContain('AbortController')
-      expect(html).toContain('MIN_AUTO_RELOAD_MS')
       expect(mem.storage.open).not.toHaveBeenCalled()
       expect(mem.buckets.size).toBe(0)
     })

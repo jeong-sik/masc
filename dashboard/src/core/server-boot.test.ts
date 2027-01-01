@@ -33,6 +33,8 @@ describe('core/server-boot decoding', () => {
   })
 
   it('does not turn an answer that contradicts itself into a boot state', () => {
+    expect(decodeReadiness(200, { ready: true, phase: 'ready', step: 'initializing' }).kind).toBe('unreachable')
+    expect(decodeReadiness(200, { ready: true, phase: 'degraded', step: null }).kind).toBe('unreachable')
     expect(decodeReadiness(200, { ready: true, phase: 'blocking' }).kind).toBe('unreachable')
     expect(decodeReadiness(200, { ready: false, phase: 'blocking' }).kind).toBe('unreachable')
     expect(decodeReadiness(503, { ready: true, phase: 'ready' }).kind).toBe('unreachable')

@@ -3666,10 +3666,11 @@ nor another tool call is needed. `radio_scripts`
 shows the requested round, question ID, times and outcome under `judgment`.
 If even the shortest complete question exceeds the reply limit, the round
 ends as `input_refused` so the author can revise it. If saving a question
-fails after reading a source, the running worker keeps that read in memory
-for this script, revision, round and URL. The next pass retries the write
-after checking the programme and permissions again. A restart before the
-write succeeds can require another read.
+fails, the worker reports the failure and requests maintenance even when
+the script has no URL. It keeps any source read in memory for this script,
+revision, round and URL. The next pass retries the write after checking the
+programme and permissions again. A missing permission does not start a
+write retry. A restart before the write succeeds can require another read.
 
 For a prepared question, the author and operator can inspect
 `judgment.sources_not_fetched` for this round's original URLs and failure

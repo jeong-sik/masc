@@ -428,18 +428,21 @@ let busy_reader state =
           Alcotest.(check int) "one read despite another page" 1 !seen;
           ended "settled while waiting" (Some "approve") (ending db "first-1-1")))))
 
-let retry_filing ~cancel state =
+let retry_filing ~copy ~reads ~cancel state =
   Eio_main.run (fun env ->
     Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
       opened state (fun db ->
         let change sql =
           ok (Database.transaction db (fun writer -> Result.map ignore (Database.change writer sql []))) in
-        file db "waiting" cited;
+        file db "waiting" copy;
         change {|CREATE TEMP TRIGGER refuse_question BEFORE INSERT ON radio_script_verdicts
                  WHEN NEW.script_id = 'waiting'
                  BEGIN SELECT RAISE(ABORT, 'cannot file the question'); END|};
         let failed, notify = Eio.Promise.create () in
-        let report _ = Eio.Promise.resolve notify () in
+        let issues = ref [] in
+        let report why =
+          issues := why :: !issues;
+          if not (Eio.Promise.is_resolved failed) then Eio.Promise.resolve notify () in
         let seen = ref 0 in
         let fetch url = incr seen; fetch url in
         Eio.Switch.run (fun sw ->
@@ -449,8 +452,8 @@ let retry_filing ~cancel state =
           let may_send = Intake.may_send db ~load ~now in
           let listing () = Questions.answer ~prepare ~may_send db ~now ~max_reply_bytes:roomy List_requests (`Assoc []) in
           let first = read (listing ()) in
-          Alcotest.(check bool) "the first listing scheduled the read" true
-            (Json.member "preparing" first = `Bool true);
+          Alcotest.(check bool) "the first listing asks for maintenance" true
+            (Json.member "preparing" first = `Bool true && Json.member "requests" first = `List []);
           Eio.Promise.await failed;
           Alcotest.(check (option bool)) "the host learns that the write still fails"
             (Some true) (listing ()).is_error;
@@ -462,6 +465,8 @@ let retry_filing ~cancel state =
             (Json.member "requests" other |> Json.to_list |> List.map id_of);
           Alcotest.(check bool) "the other question did not clear the retry" true
             (Json.member "preparing" other = `Bool true);
+          Alcotest.(check int) "initial failure and both retries were reported, even beside a question"
+            3 (List.length !issues);
           Alcotest.(check bool) "the other judgment reached disk" true (accepted db "other-1-1" (approval ()));
           if cancel then withdraw db "waiting";
           change "DROP TRIGGER refuse_question";
@@ -470,11 +475,32 @@ let retry_filing ~cancel state =
           Alcotest.(check (list string)) "only a current request survives the retry"
             (if cancel then [] else ["waiting-1-1"])
             (Json.member "requests" finished |> Json.to_list |> List.map id_of);
-          Alcotest.(check int) "a failed insert never repeats the HTTP read" 1 !seen;
-          if not cancel then
+          Alcotest.(check int) "a failed insert never adds an HTTP read" reads !seen;
+          if not cancel && Option.is_some (Copy.source copy) then
             let article = Json.member "sources" (question db "waiting-1-1") |> Json.to_list |> List.hd in
             let text = Json.(member "text" article |> to_string) in
             Alcotest.(check string) "the saved question contains the fetched article" "Weekdays only, at eight" text))))
+
+let missing_permission state =
+  Eio_main.run (fun _ ->
+    opened state (fun db ->
+      Eio.Switch.run (fun sw ->
+        file db "missing" (ok (Copy.of_string {|{"text":"From the interview","excerpt_id":"gone"}|}));
+        file ~channel:"other" db "elsewhere" plain;
+        let reader = Intake.reader ~sw ~report:(fun why -> Alcotest.fail why) in
+        let load () = Ok (station, Radio_store.Excerpt.none) in
+        let prepare () = Intake.prepare ~reader db ~load ~now ~max_reply_bytes:roomy ~fetch in
+        let may_send = Intake.may_send db ~load ~now in
+        let listing () = Questions.answer ~prepare ~may_send db ~now ~max_reply_bytes:roomy List_requests (`Assoc []) in
+        let first = read (listing ()) in
+        Alcotest.(check (list string)) "only the authorized script can be read" ["elsewhere-1-1"]
+          (Json.member "requests" first |> Json.to_list |> List.map id_of);
+        Alcotest.(check bool) "a missing excerpt cannot start a write retry" true
+          (Json.member "preparing" first = `Null);
+        Alcotest.(check bool) "settle the other question" true (accepted db "elsewhere-1-1" (approval ()));
+        Alcotest.(check (option bool)) "the permission failure remains visible" (Some true) (listing ()).is_error;
+        Alcotest.(check bool) "no unauthorized question is stored" true
+          (Option.is_none (ok (Verdict.find db "missing-1-1"))))))
 
 let host_preparation state =
   opened state (fun db ->
@@ -518,6 +544,11 @@ let () =
         Alcotest.test_case "the request belongs to a presenter without an editor" `Quick (in_a_folder other_desks);
         Alcotest.test_case "the show's excerpt and its current rights" `Quick (in_a_folder excerpt);
         Alcotest.test_case "the host keeps working during a source read" `Quick (in_a_folder busy_reader);
-        Alcotest.test_case "retry the insert without fetching again" `Quick (in_a_folder (retry_filing ~cancel:false));
-        Alcotest.test_case "withdraw while an insert is pending" `Quick (in_a_folder (retry_filing ~cancel:true));
+        Alcotest.test_case "retry the insert without fetching again" `Quick
+          (in_a_folder (retry_filing ~copy:cited ~reads:1 ~cancel:false));
+        Alcotest.test_case "withdraw while an insert is pending" `Quick
+          (in_a_folder (retry_filing ~copy:cited ~reads:1 ~cancel:true));
+        Alcotest.test_case "a failed first insert needs maintenance even without a URL" `Quick
+          (in_a_folder (retry_filing ~copy:plain ~reads:0 ~cancel:false));
+        Alcotest.test_case "missing permission does not start a write retry" `Quick (in_a_folder missing_permission);
         Alcotest.test_case "only the first valid page prepares questions" `Quick (in_a_folder host_preparation) ] ]

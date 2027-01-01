@@ -16,6 +16,7 @@
 import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
+import { isAuthzId } from './authz-id'
 import { matchesEveryWord } from '../../lib/match-words'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import {
@@ -149,9 +150,9 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     providerId: string, providerAccountId: string | undefined, choice: CheckChoice, loginOwner?: AbortSignal,
   ) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
-    const acctId = (providerAccountId ?? '').trim()
+    const acctId = providerAccountId ?? ''
     const account = phraseOf(providerId, acctId)
-    if (!acctId) {
+    if (!isAuthzId(acctId)) {
       setBanner(resolveCopy({ ko: `${account}을 찾지 못해 검증하지 않았습니다.`, en: `${account} was not found, so it was not checked.` }))
       return
     }
@@ -168,28 +169,23 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
         request,
         {
           timeoutMs: checkDeadlineMs,
-          decode: (raw) => {
-            const checked = readChecked(raw, request)
+          decode: (raw, status) => {
+            const checked = status === 200 ? readChecked(raw, request) : null
             if (checked === null) throw new Error(resolveCopy({ ko: '서버의 검증 결과를 읽지 못했습니다.', en: 'The result of the check could not be read.' }))
             return checked
           },
         },
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      if (latestNotice.current !== notice || loginOwner?.aborted) {
-        // The account still needs a fresh observation. The banner and
-        // completion notification belong to the current check or login.
-        void loadProviderAccounts('manual')
-        return
-      }
+      if (!isEpochCurrent(startEpoch)) return
+      // Verification can create a runtime even when its reply never reaches
+      // this tab. A newer action owns the notice, but still needs the read.
+      if (res.ok || (res.error.status !== 401 && res.error.status !== 403)) void loadProviderAccounts('manual')
+      if (!mountedRef.current || latestNotice.current !== notice || loginOwner?.aborted) return
       if (!res.ok) {
         if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
         const msg = resolveCopy({ ko: `${account}을 ${model} 모델로 검증하지 못했습니다: ${res.error.message}`, en: `${account} could not be checked with ${model}: ${res.error.message}` })
         setBanner(msg)
         pushShellToast(msg, 'error')
-        if (res.error.kind === 'decode' || res.error.kind === 'timeout' || res.error.kind === 'network') {
-          void loadProviderAccounts('manual')
-        }
         return
       }
       const checked = res.value
@@ -203,7 +199,6 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
         const msg = resolveCopy({ ko: `${account}이 ${model} 모델 검증을 통과하지 못했습니다: ${detail}`, en: `${account} did not pass the check with ${model}: ${detail}` })
         setBanner(msg)
         pushShellToast(msg, 'error')
-        void loadProviderAccounts('manual')
         return
       }
       setBanner(null)
@@ -211,7 +206,6 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
         ? checked.observedModel
         : `${checked.selectedModel} → ${checked.observedModel}`
       pushShellToast(resolveCopy({ ko: `${account}에서 ${identity} 모델이 답하고 도구를 쓰는 것을 확인했습니다.`, en: `${identity} answers and uses tools on ${account}.` }), 'success')
-      void loadProviderAccounts('manual')
     } finally {
       endBusyRef(acctId, startEpoch)
     }
@@ -307,6 +301,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     const account = phraseOf(integrationId, id)
     const startEpoch = currentSessionEpoch()
     setBanner(null)
+    const notice = latestNotice.current
     try {
       const res = await apiMutate<boolean>('DELETE', `${addPath}/${encodeURIComponent(id)}`, undefined, {
         // DELETE has only the removed account ID. A registration or
@@ -318,12 +313,12 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
       // Even an interrupted deletion can change the account or its files.
       // Refresh without repeating the write, including after the tab closes.
       if (res.ok || (res.error.status !== 401 && res.error.status !== 403)) void loadProviderAccounts('manual')
-      if (!mountedRef.current) return
+      if (!mountedRef.current || latestNotice.current !== notice) return
       if (res.ok && res.value) {
         pushShellToast(resolveCopy({ ko: `${account}을 제거했습니다.`, en: `${account} is removed.` }), 'success')
         return
       }
-      if (!res.ok && res.error.status !== null && res.error.status >= 400 && res.error.status < 500) {
+      if (!res.ok && res.error.status !== null && res.error.status >= 400 && res.error.status < 500 && res.error.status !== 408) {
         setBanner(resolveCopy({ ko: `${account}을 제거하지 못했습니다: ${res.error.message}`, en: `${account} could not be removed: ${res.error.message}` }))
         return
       }

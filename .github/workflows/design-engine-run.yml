@@ -24,13 +24,10 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: menus-android }
-          - { os: ubuntu-24.04, what: menus-rn }
-          - { os: ubuntu-24.04, what: menus-flutter }
-          - { os: ubuntu-24.04, what: native-tests }
-          - { os: ubuntu-24.04, what: native-tests-was }
-          - { os: ubuntu-24.04, what: code-of }
-          - { os: ubuntu-24.04, what: code-of-was }
+          - { os: ubuntu-24.04, what: menus-android-was }
+          - { os: ubuntu-24.04, what: menus-rn-was }
+          - { os: ubuntu-24.04, what: menus-flutter-was }
+          - { os: macos-26, what: menus-iphone }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

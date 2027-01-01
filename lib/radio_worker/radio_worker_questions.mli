@@ -12,9 +12,14 @@ val carries : max_reply_bytes:int -> Yojson.Safe.t -> bool
     {!Radio_store.Script_question}. The host gets to see what this admits. *)
 
 val answer :
+  ?prepare:(unit -> (unit, string) result) ->
   Radio_store.Database.t -> now:(unit -> float) -> max_reply_bytes:int -> tool -> Yojson.Safe.t ->
   Mcp_protocol.Mcp_types.tool_result
-(** [List_requests]: the next page, in the order of the request ids. An earlier
+(** [List_requests]: the next page, in the order of the request ids.
+    Only the first page of a valid listing calls [prepare]. Report a
+    preparation error when there are no kept questions to return. A broken
+    source must not prevent delivery or settlement of other questions.
+    An earlier
     package may have allowed larger answers than this one. A question that no
     page can carry any more ends as refused for its size, and its author is told.
 

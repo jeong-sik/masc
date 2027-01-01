@@ -518,6 +518,16 @@ CREATE TABLE IF NOT EXISTS radio_script_versions (
     reviewed_at REAL,
     PRIMARY KEY(script_id, revision)
 );
+-- An explicit handoff to the patch, committed with this version. Until
+-- the station can fetch the sources there is no question to send yet.
+CREATE TABLE IF NOT EXISTS radio_script_patch_requests (
+    script_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    round INTEGER NOT NULL CHECK (round > 0),
+    requested_at REAL NOT NULL,
+    PRIMARY KEY(script_id, revision, round),
+    FOREIGN KEY(script_id, revision) REFERENCES radio_script_versions(script_id, revision)
+);
 CREATE TABLE IF NOT EXISTS radio_script_verdicts (
     request_id TEXT PRIMARY KEY,
     script_id TEXT NOT NULL REFERENCES radio_scripts(script_id),

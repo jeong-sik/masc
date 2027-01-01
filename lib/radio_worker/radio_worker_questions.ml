@@ -41,14 +41,16 @@ let settle db ~now results =
 (* As the host itself says it of a request that it cannot take. *)
 let refused_for_its_size = `Assoc [ "status", `String "input_refused"; "kind", `String "request_body_refused" ]
 
-let list_requests db ~now ~max_reply_bytes fields =
+let list_requests db ~prepare ~now ~max_reply_bytes fields =
   let* () = Fields.only [ "after" ] fields in
   let* after = Fields.may Fields.as_text "after" fields in
+  let prepared = match after with None -> prepare () | Some _ -> Ok () in
   let* waiting = waiting db in
   let listed, too_large = List.partition (fun one -> fits ~max_reply_bytes one.size) waiting in
-  let+ () = match too_large with
+  let* () = match too_large with
     | [] -> Ok ()
     | _ :: _ -> Result.map ignore (settle db ~now (List.map (fun one -> one.id, refused_for_its_size) too_large)) in
+  let+ () = match listed with [] -> prepared | _ :: _ -> Ok () in
   let ids =
     Laws.page (fun one other -> String.compare one other < 0) max_reply_bytes empty_page after
       (List.map (fun one -> one.id, one.size) listed) in
@@ -61,9 +63,9 @@ let take_result db ~now fields =
   let+ settled = settle db ~now [ id, result ] in
   accepted (List.exists Option.is_some settled)
 
-let answer db ~now ~max_reply_bytes tool arguments =
+let answer ?(prepare = fun () -> Ok ()) db ~now ~max_reply_bytes tool arguments =
   let answered () = match tool with
-    | List_requests -> Fields.as_object (list_requests db ~now ~max_reply_bytes) "lane_host_requests" arguments
+    | List_requests -> Fields.as_object (list_requests db ~prepare ~now ~max_reply_bytes) "lane_host_requests" arguments
     | Take_result -> Fields.as_object (take_result db ~now) "lane_host_result" arguments in
   match answered () with
   | Ok reply -> reply

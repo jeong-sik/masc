@@ -365,6 +365,69 @@ class DailyTests(NewsDeskCase):
         await self.refresh()
         self.assertEqual(self.csv("spoken")[1][8:], ["", "", "", "", ""])
 
+    def solo_station(self):
+        self.enable()
+        self.station.write_text(self.schedule.replace('host = "host-a"\npanelists = ["guest-c", "guest-d"]',
+                                                     'host = "host-a"'))
+        self.cfg.reload_strict()
+
+    async def story_plan(self, slot, count):
+        brief = (await self.call(args={"action": "brief", **slot}))["structuredContent"]
+        result = await self.call(args={"action": "prepare", **slot, "body": "늦게 도착한 편지를 다룹니다.",
+                                       "brief_revision": brief["brief_revision"], "story_after_songs": count})
+        self.assertFalse(result["isError"], result)
+        return result["structuredContent"]["brief_revision"]
+
+    async def approve_line(self, words, **kwargs):
+        draft = await self.air.speak(actor="host-a", channel="main", consent=True, delivery=Delivery.SCRIPTED,
+                                     text=words, **kwargs)
+        desk, script = self.air.scripts, draft["script_id"]
+        grant = desk._get(script)["review_event_id"]
+        await desk.review("news-ed", script, 1, Verdict.APPROVE, None, None, grant, lambda: None)
+        await self.air.tick()
+        return desk._get(script)["voice_segment_id"]
+
+    async def test_solo_plan_changes_without_rewriting_completed_speech(self):
+        self.solo_station()
+        revision = await self.story_plan(self.slot, 3)
+        await self.story_plan({**self.slot, "slot_start": self.slot["slot_start"] + 86400}, 2)
+        await self.approve_line("봉투에 보내지 않았다고 적었어요.")
+        await self.refresh()
+        # Lounge has a panel. The main host is still speaking.
+        row, = self.csv("solo")[1:]
+        self.assertEqual(row, ["main", "18:00:00", "20:00:00", "Evening Talk", "Host Alpha", "3", "0", "0", ""])
+        tomorrow = (self.output / "tomorrow.html").read_text()
+        self.assertIn("2곡", tomorrow)
+        self.assertNotIn("원고 0편", tomorrow)
+        self.clock.advance(8)
+        await self.air.tick()
+        await self.refresh()
+        self.assertEqual(self.csv("solo")[1][5:], ["3", "1", "8.0", "18:10:00"])
+        self.assertNotIn("story_after_songs", str(self.air.public_on_air("main")))
+        changed = await self.call(args={"action": "withdraw_brief", **self.slot, "brief_revision": revision})
+        self.assertFalse(changed["isError"], changed)
+        await self.refresh()
+        self.assertEqual(self.csv("solo")[1][5:], ["", "1", "8.0", "18:10:00"])
+        self.assertNotIn("이야기 차례", (self.output / "index.html").read_text())
+        self.station.write_text(self.station.read_text().replace("Evening Talk", "Replacement"))
+        self.cfg.reload_strict()
+        await self.refresh()
+        self.assertEqual(self.csv("solo")[1][6:], ["0", "0", ""])
+
+    async def test_solo_counts_ignore_an_interruption_and_a_completed_song_intro(self):
+        self.solo_station()
+        interrupted = await self.approve_line("돌아온 봉투에 글자가 남아 있네요.")
+        self.clock.advance(3)
+        self.store.finish_segment(interrupted, SegmentStatus.SKIPPED, self.clock())
+        self.assertIsNone(self.store.current_segment())
+        track = self.recording("abcdefghijk", "여울")
+        await self.approve_line("여울의 같은 제목입니다.", track_id=track)
+        self.clock.advance(8)
+        await self.air.tick()
+        await self.refresh()
+        self.assertEqual(self.csv("spoken")[1][5], "여울의 같은 제목입니다.")
+        self.assertEqual(self.csv("solo")[1][5:], ["", "0", "0", ""])
+
     async def test_clock_correction_keeps_completed_dialogue_and_credited_intro(self):
         self.enable()
         thread = "c" * 64

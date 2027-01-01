@@ -18,7 +18,8 @@ import tempfile
 from zoneinfo import ZoneInfo
 
 from daily_page import Publication, SongStarts, render, render_preview
-from models import SegmentStatus, StationConfig, directory, identity, programme_window, read_private_file
+from models import (SegmentStatus, StationConfig, directory, identity, programme_identity, programme_window,
+                    read_private_file)
 from news_wire import FEEDS, active_sources
 from programme_briefs import brief_key, latest_brief, occurrence
 from store import latest_by_feed
@@ -127,6 +128,7 @@ async def capture(air, now: float, *, tomorrow=False) -> Edition:
                 "concept": show.concept, "topic": show.topic, "audience": show.audience, "aim": show.aim,
                 "direction": show.direction, "sound": show.sound, "lens": show.lens,
                 "key": slot.key if slot else None,
+                "air_key": air._programme_key(ch, left) if slot and not show.panelists else None,
                 "language": station.language, "scheduled": ch.active_host(left, tz),
                 "programme": show.to_keeper(left, right, station.credits),
             })
@@ -182,6 +184,19 @@ _AIR = """
                      AND json_extract(r.copy_json, '$.request_id') IS NULL
                      AND json_type(r.copy_json, '$.panel_reply') IS NULL
                      AND json_type(r.copy_json, '$.newsroom') IS NULL THEN r.revision END AS presenter_revision,
+           -- Keep the original recording intent. Removing or skipping a linked
+           -- song later cannot turn its introduction into a standalone line.
+           CASE WHEN r.revision IS NOT NULL AND d.track_segment_id IS NULL AND s.station_fill=0 AND s.standby_fill=0
+                     AND s.thread_id IS NULL AND json_extract(r.copy_json, '$.track_id') IS NULL
+                     AND json_extract(r.copy_json, '$.ask_guest') IS NULL
+                     AND json_extract(r.copy_json, '$.thread_id') IS NULL
+                     AND json_extract(r.copy_json, '$.panel_report') IS NULL
+                     AND json_extract(r.copy_json, '$.excerpt_id') IS NULL
+                     AND json_extract(r.copy_json, '$.text')=s.text
+                     AND NOT EXISTS (SELECT 1 FROM track_intros ti WHERE ti.intro_segment_id=s.id)
+                     AND NOT EXISTS (SELECT 1 FROM newsroom_host_reads nr WHERE nr.segment_id=s.id)
+                THEN s.programme_key END AS solo_key,
+           d.author AS script_author, s.duration AS audio_seconds,
            r.submitted_at, s.created_at AS queued_at,
            notice.created_at AS review_notified_at, notice.delivered_at AS review_delivered_at,
            CASE WHEN s.is_panel=0 AND json_extract(r.copy_json, '$.request_id') IS NULL
@@ -322,7 +337,11 @@ def _assignment(db, row, at):
     host = shift["host"]
     booking = shift["programme_booking_id"] if host != row["scheduled"] else None
     key = brief_key(row["channel"], row["programme"], row["language"], host, booking)
-    return {**row, "host": host, "key": key}
+    # A scheduled host can also have a confirmed booking. Playout keeps
+    # that identity even when the working copy follows the roster.
+    air_key = programme_identity(row["channel"], row["title"], row["start"], row["end"],
+                                 host, shift["programme_booking_id"])
+    return {**row, "host": host, "key": key, "air_key": air_key}
 
 
 def _choices(db, start, end):

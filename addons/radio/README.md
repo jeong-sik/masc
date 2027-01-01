@@ -899,6 +899,16 @@ infers when someone read a draft. If the final invitation has no matching
 receipt, only the queue wait is shown. Inconsistent clock order, guest
 answers, listener requests and newsroom copy have no presenter timings.
 
+The private **방송별 준비** and the following day's preview show a solo
+presenter's current story prompt setting. The dated ZIP's `solo.csv` pairs
+that plan with completed presenter scripts without a linked song across
+the whole booking, their combined recording length and the first start.
+It excludes listener requests, guest exchanges, excerpts, newsroom copy,
+station fillers and interrupted lines. A blank plan means the prompt is
+off. Blank counts mean the show is still ahead or its booking is unknown.
+Changing a brief never changes the recorded count. These totals cannot
+show whether a prompt was delivered or motivated a particular story.
+
 In **실제 대담**, read both sides of an exchange and how the presenter picked
 it up. When the very next start on the same channel is the original host
 continuing the same programme and thread, the desk appends that completed

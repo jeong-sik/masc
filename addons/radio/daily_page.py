@@ -211,6 +211,16 @@ class SongStarts:
         return direct, sorted(others, key=lambda item: item["started_at"])
 
 
+def _standalone_lines(air):
+    """Group completed, approved lines by the booking heard on air."""
+    groups = {}
+    for item in air:
+        if item.get("solo_key") and item["words"] and item["presenter_revision"] is not None:
+            key = item["channel"], item["solo_key"], item["script_author"]
+            groups.setdefault(key, []).append(item)
+    return groups
+
+
 class Book:
     def __init__(self, edition):
         self.edition = edition
@@ -271,9 +281,40 @@ class Book:
         return paragraph(intro, "선택한 ID로 시작한 횟수입니다. 다른 서비스의 ISRC 일치는 보고서 작성 시점의 "
                          "카탈로그를 대조한 참고 정보로만 표시합니다.") + "".join(detail)
 
+    def solo(self, row, lines, export, preview):
+        if row["panel"] or not row["key"] or row["format"] != "hosted":
+            return ""
+        count = row["note"].get("story_after_songs")
+        body = ""
+        if count:
+            picks = f"연이어 소개한 {count}곡" if count > 1 else "소개한 1곡"
+            body = paragraph("제작 메모 · 이야기 차례",
+                             f"진행자가 {picks}이 실제로 시작하면 이야기를 청합니다. "
+                             "신청곡과 교대가 우선입니다.")
+        if preview:
+            return body
+        start = row.get("from", row["start"])
+        total = seconds = first = None
+        if start <= self.edition.at and row.get("air_key"):
+            key = row["channel"], row["air_key"], row["host"]
+            heard = [item for item in lines.get(key, ()) if start <= item["started_at"] < row["end"]]
+            total = len(heard)
+            seconds = round(sum(item["audio_seconds"] for item in heard), 3)
+            if heard:
+                first = self.when(min(heard, key=lambda item: item["start_seq"])["started_at"])
+            body += paragraph("회차 전체 · 곡을 붙이지 않은 진행 원고",
+                              f"검수를 거쳐 끝까지 방송한 원고 {total}편 · {seconds}초"
+                              + (f" · 첫 방송 {first}" if first else "")
+                              + ". 이야기 요청 여부와 관계없이 셉니다.")
+        finish = "24:00:00" if row["end"] == self.edition.end else self.when(row["end"])
+        export.append((row["channel"], self.when(start), finish, row["title"],
+                       self.credit(row["host"]), count, total, seconds, first))
+        return body
+
     def schedule(self, air=(), *, preview=False):
         current, upcoming, past, rows, missing = [], [], [], [], []
         starts, selections, related = SongStarts(air), [], []
+        lines, solo = _standalone_lines(air), []
         at = self.edition.at
         for row in sorted(self.edition.programmes, key=lambda r: (r.get("from", r["start"]), r["channel"])):
             note = row["note"]
@@ -302,6 +343,7 @@ class Book:
                 body += working_copy(f'제작 메모 {row["version"]}판 · {author} · {prepared}', note["body"])
             elif row["key"]:
                 body += paragraph("준비 현황", "이 회차에 유효한 메모가 아직 없습니다.")
+            body += self.solo(row, lines, solo, preview)
             body += self.choices(row, starts, selections, related)
             if row.get("choices"):
                 status += f' · 선곡 후보 {len(row["choices"])}개'
@@ -335,6 +377,9 @@ class Book:
             self.tabs["missing"] = ("메모 없는 회차", "메모가 없거나 제작진이 철회한 진행 회차입니다.", missing)
             return
         # Put today's active and upcoming shows first. The CSV stays in airtime order.
+        self.sheets["solo.csv"] = sheet(
+            ("채널", "집계 시작", "종료", "프로그램", "진행", "현재 메모 연속 소개 곡 수",
+             "곡 없는 원고 완주 수", "완주 원고 초", "첫 완주 원고 시작"), solo)
         self.sheets["choices.csv"] = sheet(
             ("채널", "편성 시작", "프로그램", "후보 순서", "녹음 ID", "가수", "곡", "선곡자", "목록 변경", "선곡 이유",
              "변경 후 회차 내 시작 횟수", "첫 시작"), selections)

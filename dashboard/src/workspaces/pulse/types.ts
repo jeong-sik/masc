@@ -89,6 +89,7 @@ export interface PulseShellSnapshot {
 }
 
 export interface PulseKeeperCostRow {
+  readonly tokens_samples: import('../../lib/keeper-cost-samples').KeeperCostSamples
   readonly keeper_name: string
   /** Some or all of the Keeper's turn records could not be read, so the sums
    *  leave them out. */

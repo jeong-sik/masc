@@ -218,6 +218,9 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(formatCompactCount(400_000)).toEqual({ short: '400k', exact: '400,000' })
     expect(formatCompactCount(0)).toEqual({ short: '0', exact: '0' })
 
+    for (const bad of [NaN, Infinity, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(formatCompactCount(bad)).toEqual({ short: '미확인', exact: '미확인' })
+    }
     const zeroCtx = observeKeeperContextPct(makeKeeper({ context_ratio: 0 }))
     expect(formatObserved(zeroCtx, (v) => `${v}%`)).toBe('0%')
 
@@ -248,7 +251,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
       keepers: observedValue([makeKeeper(), makeKeeper({ name: 'e-masc-the-leader', health: 'failing' })]),
       activities: observedValue(new Map()),
       costs: observedValue([
-        { keeper_name: 'code-reviewer-sister', records_missing: false, total_cost_usd: null, cost_reported_samples: 0, cost_unreported_samples: 5, total_tokens: 63_200_000, sample_count: 5 },
+        { keeper_name: 'code-reviewer-sister', records_missing: false, total_cost_usd: null, cost_reported_samples: 0, cost_unreported_samples: 5, total_tokens: 63_200_000, tokens_samples: { reported: 5, unreported: 0, unread: 0 }, sample_count: 5 },
       ]),
     })
 
@@ -505,7 +508,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
       groups: [],
     })
     const rows = [
-      { keeper_name: 'k1', records_missing: false, total_cost_usd: 14.25, cost_reported_samples: 10, cost_unreported_samples: 0, total_tokens: 400_000, sample_count: 10 },
+      { keeper_name: 'k1', records_missing: false, total_cost_usd: 14.25, cost_reported_samples: 10, cost_unreported_samples: 0, total_tokens: 400_000, tokens_samples: { reported: 10, unreported: 0, unread: 0 }, sample_count: 10 },
     ]
     const refreshError = {
       kind: 'server' as const,
@@ -524,9 +527,28 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(fresh.turns.secondary).toContain('tokens')
     expect(fresh.turns.secondary).not.toContain('갱신 실패')
 
+    const zero = { ...rows[0]!, total_tokens: 0 }
+    const measured = build(observedValue([zero]))
+    expect(measured.turns.secondary).toBe('0 tokens')
+    const partial = build(observedValue([
+      { ...zero, tokens_samples: { reported: 7, unreported: 2, unread: 1 } },
+      { ...zero, keeper_name: 'k2', total_tokens: null, tokens_samples: { reported: 0, unreported: 10, unread: 0 } },
+    ]))
+    expect(partial.turns.secondary).toContain('0 tokens')
+    expect(partial.turns.secondary).toContain('부분 합계 7건')
+    expect(partial.turns.exactTooltip).toContain('미보고 12건')
+    expect(partial.turns.exactTooltip).toContain('읽기 불가 1건')
+    const noSamples = build(observedValue([]))
+    expect(noSamples.turns.secondary).toBe('토큰 표본 없음')
+    const broken = build(observedValue([
+      { ...zero, total_tokens: null, tokens_samples: { reported: 0, unreported: 0, unread: 10 } },
+    ]))
+    expect(broken.turns.secondary).toContain('읽기 불가 10건')
+    expect(broken.turns.secondary).not.toContain('0 tokens')
+
     const unread = build(observedValue([
       ...rows,
-      { ...rows[0]!, keeper_name: 'k2', records_missing: true, total_tokens: null, sample_count: 0 },
+      { ...rows[0]!, keeper_name: 'k2', records_missing: true, total_tokens: null, tokens_samples: { reported: 0, unreported: 0, unread: 0 }, sample_count: 0 },
     ]))
     expect(unread.turns.secondary).toBe(`${fresh.turns.secondary} (못 읽은 기록이 있는 Keeper 1개)`)
 
@@ -541,7 +563,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
     // Rows that carry no token count came from the retained answer too.
     const retainedNoTokens = build({
       kind: 'value',
-      data: rows.map((row) => ({ ...row, total_tokens: null })),
+      data: rows.map(row => ({ ...row, total_tokens: null, tokens_samples: { reported: 0, unreported: 10, unread: 0 } })),
       stale: true,
       updatedAt: 0,
       refreshError,
@@ -819,13 +841,15 @@ describe('PulseWorkspace DOM Integration', () => {
         return json({
           data: {
             keeperCosts: {
+              windowMinutes: 1440,
               keepers: [{
                 keeperName: 'code-reviewer-sister',
                 recordsRead: 'COMPLETE',
                 totalCostUsd: null,
                 totalTokens: 400_000,
                 sampleCount: 8,
-                costSamples: { reported: 0, unreported: 8 },
+                tokensSamples: { reported: 8, unreported: 0, unread: 0 },
+                costSamples: { reported: 0, unreported: 8, unread: 0 },
               }],
             },
           },
@@ -1215,6 +1239,35 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(keeperReads.map(freshAsked)).toEqual([true, true, true])
   })
 
+  it('refuses a short, duplicated or inconsistent daily token window before showing the aggregate', async () => {
+    const row = {
+      keeperName: 'keeper', recordsRead: 'COMPLETE', sampleCount: 2,
+      totalTokens: 0, tokensSamples: { reported: 1, unreported: 0, unread: 1 },
+      totalCostUsd: null, costSamples: { reported: 0, unreported: 2, unread: 0 },
+    }
+    let answer: unknown
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (graphqlOperation(String(input), init) === 'PulseDataKeeperCostsQuery') {
+        return Response.json({ data: { keeperCosts: answer } })
+      }
+      return quietPulseResponse(input, init)
+    }))
+    for (answer of [
+      { windowMinutes: 60, keepers: [row] },
+      { windowMinutes: 1440, keepers: [row, row] },
+      ...[
+        { keeperName: '' }, { sampleCount: 3 }, { recordsRead: 'FAILED' }, { totalTokens: null },
+        { tokensSamples: { reported: 0, unreported: 1, unread: 1 } },
+        { tokensSamples: { reported: 1, unreported: -1, unread: 2 } },
+        { totalCostUsd: 0 },
+      ].map(change => ({ windowMinutes: 1440, keepers: [{ ...row, ...change }] })),
+    ]) {
+      resourceCache.clearAll()
+      await loadPulseBundle('manual')
+      expect(readPulseBundle().costs).toMatchObject({ kind: 'failed', error: { code: 'invalid_keeper_costs' } })
+    }
+  })
+
   it('keeps the last Keeper costs in the Pulse bundle through a retryable refresh failure; a failed first read stays failed', async () => {
     let costsDown = false
     vi.stubGlobal(
@@ -1232,13 +1285,15 @@ describe('PulseWorkspace DOM Integration', () => {
             JSON.stringify({
               data: {
                 keeperCosts: {
+                  windowMinutes: 1440,
                   keepers: [{
                     keeperName: 'k1',
                     recordsRead: 'COMPLETE',
                     totalCostUsd: 3.5,
                     totalTokens: 1000,
                     sampleCount: 4,
-                    costSamples: { reported: 4, unreported: 0 },
+                    tokensSamples: { reported: 2, unreported: 1, unread: 1 },
+                    costSamples: { reported: 4, unreported: 0, unread: 0 },
                   }],
                 },
               },
@@ -1266,6 +1321,7 @@ describe('PulseWorkspace DOM Integration', () => {
     if (retained.kind === 'value') {
       expect(retained.data).toHaveLength(1)
       expect(retained.data[0]!.total_cost_usd).toBe(3.5)
+      expect(retained.data[0]!.tokens_samples).toEqual({ reported: 2, unreported: 1, unread: 1 })
     }
   })
 

@@ -69,7 +69,7 @@ export function quietPulseResponse(input: RequestInfo | URL, init?: RequestInit)
     case 'PulseDataBoardPostsQuery':
       return data<PulseDataBoardPostsQuery$data>({ boardPosts: { edges: [], unreadableSources: [] } })
     case 'PulseDataKeeperCostsQuery':
-      return data<PulseDataKeeperCostsQuery$data>({ keeperCosts: { keepers: [] } })
+      return data<PulseDataKeeperCostsQuery$data>({ keeperCosts: { windowMinutes: 1440, keepers: [] } })
     case 'RuntimeMetricsReadQuery':
       return data<RuntimeMetricsReadQuery$data>({
         runtimeMetrics: {

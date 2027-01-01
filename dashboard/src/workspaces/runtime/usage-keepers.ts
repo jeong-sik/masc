@@ -3,6 +3,7 @@
  * The server answers no longer window than a day.
  */
 
+import { KEEPER_COST_WINDOW_MINUTES, sampleNote, validKeeperCostWindow } from '../../lib/keeper-cost-samples'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { html } from '../../lib/html'
 import {
@@ -47,6 +48,7 @@ import {
 const usageKeepersCostsQuery = graphql`
   query UsageKeepersCostsQuery($windowMinutes: Int!) {
     keeperCosts(windowMinutes: $windowMinutes) {
+      windowMinutes
       keepers {
         keeperName
         recordsRead
@@ -71,14 +73,12 @@ const usageKeepersCostsQuery = graphql`
 `
 
 const KEEPER_COSTS_KEY = 'runtime:keeper-costs:24h'
-/** `Query.keeperCosts` refuses a longer window. */
-const KEEPER_COSTS_WINDOW_MINUTES = 1440
 
 function keeperCostsOf(
   data: UsageKeepersCostsQuery$data['keeperCosts'] | null | undefined,
 ): Result<KeeperCostsPayload, ApiError> {
-  if (!data || !Array.isArray(data.keepers)) {
-    return err(decodeFailed('Query.keeperCosts: "keepers"는 배열이어야 합니다.', 'invalid_keeper_costs'))
+  if (!data || !validKeeperCostWindow(data)) {
+    return err(decodeFailed('Keeper별 24시간 집계와 보고 건수를 확인할 수 없습니다.', 'invalid_keeper_costs'))
   }
   return ok({
     keepers: data.keepers.map((k) => ({
@@ -101,7 +101,7 @@ export function loadKeeperCosts(reason: FetchReason): Promise<Observed<KeeperCos
     async (signal) => {
       const res = await fetchRelayQuery<UsageKeepersCostsQuery>(
         usageKeepersCostsQuery,
-        { windowMinutes: KEEPER_COSTS_WINDOW_MINUTES },
+        { windowMinutes: KEEPER_COST_WINDOW_MINUTES },
         { signal },
       )
       return res.ok ? keeperCostsOf(res.value.keeperCosts) : res
@@ -126,6 +126,7 @@ interface KeeperUsageRow {
   readonly keeper: string
   /** The sums leave out records that could not be read. */
   readonly partlyRead: boolean
+  readonly coverage: readonly string[]
   readonly tokens: Observed<number>
   readonly spendUsd: Observed<number>
   readonly cacheHitPct: Observed<number>
@@ -142,12 +143,24 @@ function restedAllDay(row: KeeperCostRow): boolean {
 
 function usageRowOf(row: KeeperCostRow): KeeperUsageRow {
   const unread = row.records_read === 'FAILED' ? observedFailed<number>(RECORDS_UNREAD) : null
+  function amount(metric: string, samples: KeeperCostRow['tokens_samples'], total: number | null) {
+    if (unread) return unread
+    if (total !== null) return observedValue(total)
+    if (samples.unread > 0) {
+      const note = sampleNote(samples)
+      return observedFailed<number>({ ...RECORDS_UNREAD, code: 'keeper_metric_unread', message: `${metric} ${note}` })
+    }
+    return observedUnreported<number>()
+  }
+  const tokenNote = sampleNote(row.tokens_samples)
+  const costNote = sampleNote(row.cost_samples)
   const reported = (value: number | null) => value === null ? observedUnreported<number>() : observedValue(value)
   return {
     keeper: row.keeper_name,
     partlyRead: row.records_read === 'PARTIAL',
-    tokens: unread ?? reported(row.tokens_samples.reported > 0 ? row.total_tokens : null),
-    spendUsd: unread ?? reported(row.cost_samples.reported > 0 ? row.total_cost_usd : null),
+    tokens: amount('토큰', row.tokens_samples, row.total_tokens),
+    spendUsd: amount('비용', row.cost_samples, row.total_cost_usd),
+    coverage: [tokenNote && '토큰 ' + tokenNote, costNote && '비용 ' + costNote].filter(Boolean),
     cacheHitPct: unread ?? reported(
       row.cache_hit_pct !== null && row.cache_hit_pct >= 0 && row.cache_hit_pct <= 100
         ? row.cache_hit_pct : null,
@@ -165,7 +178,8 @@ const COLUMNS: readonly DataTableColumn<KeeperUsageRow>[] = [
     sortable: true,
     sortValue: (r) => r.keeper,
     cell: (r) => html`<${KeeperBadge} id=${r.keeper} />${r.partlyRead
-      && html` <span className="ap-muted">일부 기록 못 읽음</span>`}`,
+      && html` <span className="ap-muted">일부 기록 못 읽음</span>`}
+      ${r.coverage.map(detail => html`<div key=${detail} className="ap-muted">${detail}</div>`)}`,
   },
   {
     id: 'tokens',

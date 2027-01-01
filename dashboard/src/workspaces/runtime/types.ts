@@ -1,3 +1,4 @@
+import type { KeeperCostSamples } from '../../lib/keeper-cost-samples'
 import type { UsageKeepersCostsQuery$data } from '../../__generated__/UsageKeepersCostsQuery.graphql'
 import { classifyHttpError } from '../../core/transport'
 import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
@@ -483,14 +484,6 @@ export interface ModelsMetricsPayload {
 
 export type KeeperCostRecordsRead =
   UsageKeepersCostsQuery$data['keeperCosts']['keepers'][number]['recordsRead']
-
-/** The records of one kind: how many said the value, how many said there is
- *  none, and how many could not be read. */
-export interface KeeperCostSamples {
-  readonly reported: number
-  readonly unreported: number
-  readonly unread: number
-}
 
 export interface KeeperCostRow {
   readonly keeper_name: string

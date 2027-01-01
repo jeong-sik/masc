@@ -33,7 +33,7 @@ export async function checkRuntimeCache({ page, origin, size, capture }) {
           attributedReadings: readings.length, unattributedEntries: 0, runtimes,
         } } } })
       case 'UsageKeepersCostsQuery':
-        return route.fulfill({ json: { data: { keeperCosts: { keepers } } } })
+        return route.fulfill({ json: { data: { keeperCosts: { windowMinutes: 1440, keepers } } } })
       default:
         return route.fallback()
     }

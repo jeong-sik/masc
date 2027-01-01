@@ -403,6 +403,31 @@ let test_selected_do_not_consume_search_depth () =
   ignore (run ~ledger:Ledger.empty ~for_second:[] first (sourced "pilot" "east.md" first.claim)
             (sourced "pilot" "west.md" first.claim))
 
+let test_neighbour_experiment () =
+  let pairs = [
+    "deploy blocked", "nightly deploys stalled";
+    "deploys blocked", "nightly deploy stalled";
+    "deploy blocked", "nightly deploy stalled";
+    "tickets blocked", "ticket office";
+    "sailed yesterday", "sails into port";
+    "task-7 approved", "task-70";
+    "operator", "operation";
+    "university", "universe";
+    "mice", "mouse";
+    "출입 허용", "방문객 출입을 제한한다."
+  ] in
+  let extra = List.init 20 (fun i -> pending "log" (Printf.sprintf "운송 자료 %04d" i)) in
+  List.iteri (fun i (term,other) ->
+    let source = pending "writer" term and peer = pending "expert" other in
+    let pending = [source] in
+    let batch = get (Request.prepare ~search:(originals 1 pending) ~render
+        ~ledger:Ledger.empty ~current:(source::peer::extra) ~pending
+        ~previous_claims:Ledger.Fact_map.empty ~size:Request.Fill_frame
+        ~frame:max_int ~measure:(fun _ -> Ok 0)) in
+    let row = List.hd batch.rows in
+    Printf.eprintf "NEIGHBOR_TRIAL,%d,%b\n%!" i (List.mem peer row.neighbors))
+    pairs
+
 (* The planner asks for just one source. A frequent short word used to
    outrank even the exact equipment identifier in this six-row corpus. *)
 let test_a_common_word_does_not_take_the_one_neighbor () =
@@ -832,6 +857,7 @@ let () =
   Alcotest.run "Workspace memory request"
     [ "request shape", [Alcotest.test_case "each fact and entry is listed once" `Quick
                          test_each_fact_and_entry_is_listed_once
+                       ; Alcotest.test_case "probe excluded sources" `Quick test_neighbour_experiment
                        ; Alcotest.test_case "no change is silent" `Quick
                          test_no_change_does_not_render_or_search
                        ; Alcotest.test_case "alternate wording finds sources across a frame cut" `Quick

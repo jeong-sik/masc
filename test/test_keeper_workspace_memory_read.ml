@@ -304,6 +304,55 @@ let test_rank_resources_before_pagination () =
     true (restricted = (before, count))
 ;;
 
+let test_rank_experiment () =
+  with_workspace @@ fun base_path ->
+  let module Index = Masc.World_memory_index in
+  let module Search = Masc.World_memory_search in
+  let cases = [
+    "operator", "operator", "An operator must schedule the night watch and verify the route.", ["operation"; "operate"; "operating"; "operative"; "one operation"; "cooperator"];
+    "news", "news", "The station publishes regional news at six each morning.", ["new"; "new map"; "new plan"; "new case"; "new wire"; "newspaper"];
+    "general", "general", "The general is responsible for the northern corridor.", ["generate"; "generation"; "generator"; "generic"; "generating"; "generalist"];
+    "organization", "organization", "The organization keeps the personal records of visitors.", ["organ"; "organs"; "one organ"; "the organ"; "an organ"; "reorganization"];
+    "present", "deploy", "The staff deploy instruments at high tide during the first watch.", ["deploys"; "deployed"; "deploying"; "redeploy"; "predeployment"];
+    "verb", "sailed", "She usually sails into the harbour in a small boat.", ["presailed"; "unsailed"];
+    "plural", "tickets", "The ticket office opens at four.", ["ticketsales"; "etickets"];
+    "irregular", "mice", "A mouse was seen near the desk.", ["micebox"];
+    "false_friend", "university", "Staff at the college now reside here.", ["universe"];
+    "part", "task-7", "They marked task-7을 done.", ["task-70"; "task-777"; "subtask-7"];
+    "unseen", "손잡이", "비상계단의 손잡이를 고쳤다.", ["기둥 수리"];
+  ] in
+  let entry id summary : Index.input =
+    { entry_id = id; kind = Wiki_page; title = "항만 안내"
+    ; uri = "masc://keepers/reader/notes/" ^ id
+    ; summary; facets = []; sha256 = None }
+  in
+  let id i j = Printf.sprintf "row-%03d-%02d" i j in
+  let sources = List.mapi (fun i (_,_,target,others) ->
+      List.mapi (fun j s -> entry (id i j) s) (target::others)) cases |> List.concat in
+  let lookup query =
+    Search.find ~reads_keeper:(Fun.const true) ~base_path ~query ~limit:Search.default_limit |> world
+  in
+  List.iter (fun size ->
+    let more = List.init (size - List.length sources) (fun i ->
+      entry (Printf.sprintf "row-%05d" i)
+        (Printf.sprintf "운송 문서 %04d. Ledger %d describes the service rota for last week." i (i mod 97))) in
+    ignore (Index.sync ~base_path ~now:(Float.of_int size) ~actor:keeper_name ~unread:[] (sources @ more) |> world);
+    ignore (lookup "Ledger");
+    for pass = 1 to 3 do
+      let order = if pass mod 2 = 1 then cases else List.rev cases in
+      List.iter (fun (key,query,_,_) ->
+        let start = Unix.gettimeofday () in
+        let result = lookup query in
+        let elapsed = (Unix.gettimeofday () -. start) *. 1000. in
+        let hits = result.hits |> List.map (function
+          | Search.Resource_hit hit -> hit.target_id
+          | Search.Fact_hit _ -> fail "unexpected fact") in
+        Printf.eprintf "WORLD_TRIAL,%d,%d,%s,%d,%.3f,%s\n%!"
+          size pass key result.total_matches elapsed (String.concat "|" hits))
+        order
+    done) [64;2000]
+;;
+
 let test_same_id_new_kind_and_stale_index () =
   with_workspace @@ fun base_path ->
   let module Index = Masc.World_memory_index in
@@ -802,6 +851,7 @@ let () =
       ; test_case "a reply keeps the words searched at the time" `Quick test_recorded_search_words
       ; test_case "trigram frequency excludes private resources before pagination" `Quick
           test_rank_resources_before_pagination
+      ; test_case "probe declared world records" `Quick test_rank_experiment
       ; test_case "a new resource kind replaces its index row and stale text cannot borrow a revision"
           `Quick test_same_id_new_kind_and_stale_index
       ; test_case "reader decisions still hold at the end of a search" `Quick

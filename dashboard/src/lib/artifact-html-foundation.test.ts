@@ -687,7 +687,8 @@ describe('parseMascChartTable & zero-JS SVG chart synthesis', () => {
         for (const svg of chart(kind, many(count), ['건수'])) {
           const spans = Array.from(svg.querySelectorAll('text > title'), (title) => {
             const text = title.parentElement!
-            const half = estimateTextWidthPx(text.firstChild!.textContent!, 11) / 2
+            const lines = Array.from(text.childNodes).filter((node) => node !== title)
+            const half = Math.max(...lines.map((line) => estimateTextWidthPx(line.textContent!, 11))) / 2
             const x = Number(text.getAttribute('x'))
             return [x - half, x + half] as const
           })

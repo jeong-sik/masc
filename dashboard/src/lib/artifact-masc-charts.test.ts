@@ -170,13 +170,14 @@ describe('names under a narrow chart', () => {
       const whole = String(name)
       const el = Array.from(svg.querySelectorAll('text')).find((text) => text.querySelector('title')?.textContent === whole)
       if (!el) return []
-      const lines = Array.from(el.querySelectorAll('tspan'))
+      const lines = Array.from(el.childNodes).filter((node) => node.nodeName !== 'title')
       const texts = lines.map((line) => line.textContent!)
       // A break takes the place of a space, and a name on two lines has lost no letter.
       const said = spaceless(texts.join('')) === spaceless(whole) ? whole : texts.join('')
       const half = Math.max(...texts.map((text) => estimateTextWidthPx(text, Number(el.getAttribute('font-size'))))) / 2
-      const middle = Number(lines[0]!.getAttribute('x'))
-      const baselines = lines.map((line) => Number(line.getAttribute('y')))
+      const middle = Number(el.getAttribute('x'))
+      const second = el.querySelector('tspan')
+      const baselines = [Number(el.getAttribute('y')), ...(second ? [Number(el.getAttribute('y')) + Number(second.getAttribute('dy'))] : [])]
       return [{ whole, said, texts, baselines, start: middle - half, end: middle + half }]
     })
   }
@@ -291,6 +292,13 @@ describe('names beside their colour', () => {
     for (const el of shown) {
       expect(Number(el.getAttribute('x')) + estimateTextWidthPx(said(el), 11)).toBeLessThanOrEqual(320)
     }
+  })
+
+  it('keep the beginnings when only two of them begin alike and all end alike', () => {
+    const towns = ['서울 강남구 역삼동', '서울 강남구 역삼1동', '부산 해운대구 우동', '대구 수성구 범어동', '인천 연수구 송도동'].map((town) => `${town} 국공립 어린이집`)
+    const svg = draw('heatmap', [['어린이집', '9시', '12시'], ...towns.map((town, i): Row => [town, 3 + i, 5 + i])], 'narrow')!
+    const shown = towns.map((town) => said(Array.from(svg.querySelectorAll('text')).find((text) => text.querySelector('title')?.textContent === town)!))
+    expect(shown.map((text) => text.slice(0, 2))).toEqual(['서울', '서울', '부산', '대구', '인천'])
   })
 
   it.each(['preview', 'narrow'] as const)('end before the number of a %s ring', (width) => {

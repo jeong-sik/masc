@@ -465,19 +465,21 @@ function readsAsAnother(name: string, text: string, names: readonly string[], cu
 }
 
 /**
- * Names that all stand in the drawing, each as far as its room goes. Where a beginning no
- * longer tells which name it is, they keep their ends.
+ * Names that all stand in the drawing, each as far as its room goes. They keep their ends
+ * where fewer of them read as another one than with their beginnings.
  */
 function cutNames(
   names: readonly string[],
   fontSize: number,
   roomOf: (index: number) => number,
 ): readonly string[] {
-  const keep = (cut: NameCut) => names.map((name, index) => cut.fit(name, fontSize, roomOf(index)))
+  const keep = (cut: NameCut) => {
+    const texts = names.map((name, index) => cut.fit(name, fontSize, roomOf(index)))
+    return { texts, alike: texts.filter((text, index) => readsAsAnother(names[index]!, text, names, cut)).length }
+  }
   const beginnings = keep(KEEP_BEGINNING)
-  return beginnings.some((text, index) => readsAsAnother(names[index]!, text, names, KEEP_BEGINNING))
-    ? keep(KEEP_END)
-    : beginnings
+  const ends = keep(KEEP_END)
+  return ends.alike < beginnings.alike ? ends.texts : beginnings.texts
 }
 
 /** The name on two lines that both fit: cut at a space, or else between two letters of a script that breaks anywhere. */
@@ -733,7 +735,8 @@ interface PlacedName {
 
 /**
  * Which categories get a name in the drawing, how much of it, and where. No name leaves
- * the drawing or touches the next one. A name too long for one line stands on two. When a cut name no longer tells which one it is,
+ * the drawing or touches the next one. A name too long for one line stands on two, but no
+ * other name gives way for that. When a cut name no longer tells which one it is,
  * fewer stand there with more room each. Where that would leave one name for the whole
  * chart, the names keep their ends instead.
  */
@@ -756,7 +759,8 @@ function placeCutNames(
         if (!showsCategoryLabel(index, names.length, stride)) return []
         const center = centerOf(index)
         const text = cut.fit(name, CATEGORY_NAME_SIZE, roomAt(center))
-        const lines = (text === name ? null : onTwoLines(name, CATEGORY_NAME_SIZE, roomAt(center))) ?? [text]
+        const mayBreak = text !== name && stride === leastStride
+        const lines = (mayBreak ? onTwoLines(name, CATEGORY_NAME_SIZE, roomAt(center)) : null) ?? [text]
         const length = Math.max(...lines.map((line) => estimateTextWidthPx(line, CATEGORY_NAME_SIZE)))
         const start = Math.max(0, Math.min(width - length, center - length / 2))
         return [{ name, lines, start, end: start + length }]
@@ -788,15 +792,20 @@ function appendCategoryNames(
 ): void {
   for (const { name, lines, start, end } of placeCategoryNames(categories)) {
     const x = ((start + end) / 2).toFixed(1)
-    const labelEl = createSvgEl(doc, 'text', {
-      'text-anchor': 'middle',
-      fill: 'var(--fg-2)',
-      'font-size': CATEGORY_NAME_SIZE,
-    })
-    lines.forEach((line, index) => {
-      const y = (firstLineAt(lines.length) + index * CATEGORY_LINE_STEP).toFixed(1)
-      labelEl.appendChild(createSvgEl(doc, 'tspan', { x, y }, line))
-    })
+    const [first, ...rest] = lines
+    const labelEl = createSvgEl(
+      doc,
+      'text',
+      {
+        x,
+        y: firstLineAt(lines.length).toFixed(1),
+        'text-anchor': 'middle',
+        fill: 'var(--fg-2)',
+        'font-size': CATEGORY_NAME_SIZE,
+      },
+      first,
+    )
+    for (const line of rest) labelEl.appendChild(createSvgEl(doc, 'tspan', { x, dy: CATEGORY_LINE_STEP }, line))
     appendTitle(doc, labelEl, name)
     svg.appendChild(labelEl)
   }

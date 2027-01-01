@@ -26,8 +26,11 @@ val create :
   t
 (** [turn_budget] is the token ceiling that the turn's prompt was shaped to. It
     is the smallest over the lane's candidates, so it can be below the window
-    of the model that answered. [temperature] is what the turn asks for when
-    the runtime does not say. *)
+    of the model that answered. [temperature] is the Keeper fallback when
+    the runtime does not say. The record includes sampling preferences only
+    for an observed Agent Core request with the recorded runtime. An
+    official client chooses its own settings. The preferences do not prove
+    what a provider applied. *)
 
 val leave_one : t -> (unit -> 'a) -> 'a
 (** Runs the turn's dispatch and all that follows it. An exception that leaves

@@ -65,6 +65,15 @@ participating Keepers through Patchbay cables.
   Keep private notes out of provider queries. Check any new requests and the
   current queue before submitting a paired introduction for review.
 
+  When a single or paired `radio_search` finishes, the current presenter can
+  see the same `timed_notice` that `radio_status` reports in `channel.next_break`.
+  Each entry in `tracks` and, for paired searches, `comparison.tracks` then has
+  `notice_margin_seconds`. Subtract the recording's length from the whole
+  seconds available after the current song to get this margin. A negative
+  value is the shortfall even before the introduction. Zero leaves no room
+  for an introduction. If the notice is already due, the available time is
+  zero. The estimate leaves the search order and reservations unchanged.
+
   Keeper search results, suggested songs and requested tracks include `auto_sources`.
   For a script with music, the detail view in `radio_scripts` shows the current list beside
   `track_id`, outside the saved revision. It lists distinct catalog sources Automatic
@@ -2285,14 +2294,6 @@ campaign. Without station minutes it looks up the next individual booking.
 It considers a repeat limit that expires inside the window and still shows
 the original minute. It makes no reservation. A pending script, queue, live question
 or listener hold can suppress the preview. Playout checks again at the cut.
-
-At the end of a single or paired `radio_search`, the current presenter
-can see the same `timed_notice` and a signed `notice_margin_seconds` on
-each result. This is the whole seconds available after the current track
-minus the candidate recording's length. A negative value is the shortfall
-even before the introduction. Zero leaves no room for an introduction.
-If the window is already due the available time is zero. The hint does
-not change result order or create a reservation.
 
 With a song on air, a recorded panel answer and the presenter's spoken
 response can already be waiting. The presenter can read

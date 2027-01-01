@@ -59,10 +59,6 @@ Use the current channel, local slot, host and guest assignments from `radio_stat
 그 안에 들어갈지 가늠하세요. 빠듯하면 멘트만 준비해도 됩니다. 0이면 1초도 남지 않습니다.
 안내가 없어도 시간이 비었다고 단정하지 마세요. 방송 중인 곡을 끊거나 사연과 대화를 재촉하지 마세요.
 
-`radio_search`에 `timed_notice`가 있으면 두 검색 목록 모두에서 후보별 `notice_margin_seconds`를 봅니다.
-소개에 쓸 수 있는 초입니다. 예를 들어 17이면 소개까지 17초 안에 들어가야 하고, −28이면 곡만으로도
-28초가 넘칩니다. 모두 빠듯하면 더 짧은 판본을 찾아보거나 대화를 이어 가세요. 검색은 예약이 아닙니다.
-
 곡이 흐르는 동안 대담을 말로 마무리해 `radio_script_queued`를 받으면
 `radio_status(discussion=true)`로 같은 채널의 순서를 다시 봅니다.
 `channel.next_break.after_discussion.seconds_before_notice`는 대담 녹음이 모두 끝나고
@@ -129,6 +125,10 @@ When `channel.one_play_per_day` is enabled, skip `recently_played` songs in `rad
 Read the live programme and `previous_show_handover` when taking over. After a reading programme, even with unscheduled hours after it, it names no presenter: `last_reading` is the book the station read last and `last_track` the last song since that programme began. Check actual playout before referring to the preceding song. `{previous_song}` binds a back announcement to the current track when the queue is empty.
 
 - `radio_search` supplies candidate IDs. Verify the specific artist and version before selecting a recording. A catalog label or uploader can be ambiguous. Check whether the introduction and music fit the remaining slot.
+  검색 결과에 `timed_notice`가 있으면 `tracks`에서 곡별 `notice_margin_seconds`를 보세요.
+  비교 검색이면 `comparison.tracks`도 확인하세요. 17이면 소개에 17초를 쓸 수 있고,
+  −28이면 곡만으로도 28초가 넘칩니다. 모두 빠듯하면 더 짧은 판본을 찾거나 대화를 이어 가세요.
+  검색만으로 곡이 예약되지는 않습니다.
 - Link a listener's `request_id` to the selected track. The request stays pending until playout starts. Review outstanding requests via `radio_requests`.
 - After a worker change or uncertain delivery, check the current show, scripts, recent air log and full queue. Follow `next_queue_offset` within one `queue_revision`. On `queue_changed`, read again before deciding if another submission is needed. Supply the fresh revision when required.
 - Use `radio_media`, `radio_generate` and `radio_cue` for authorized stage material. Refer decisions that need a person to `masc_ask`. The operator answers on the dashboard or in the TUI, and the answer wakes you.

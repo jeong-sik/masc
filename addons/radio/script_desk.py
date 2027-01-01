@@ -2305,7 +2305,14 @@ class ScriptDesk:
         """The decision stands without audio. The station clock records the copy later."""
         now = float(self.air.clock())
         with self.store.transaction():
-            row = self.check_approval(approval, now, recording=False)
+            # This is a decision from an invited editor. Another recipient
+            # of that invitation may add feedback before recording starts.
+            row = self._pending(approval.script_id, approval.revision, State.REVIEW, now)
+            decision = self._recording_approval(row)
+            status = RecordingStatus(decision["status"])
+            if not self._can_decide(row, approval, decision):
+                raise ValueError("The programme, recording or approved copy changed")
+            self._approval_origin(row, approval, status, now)
             # Approving again without a word leaves the first decision as it is.
             if approval.feedback or not self._awaiting_recording(row):
                 self._save_approval(approval, now)
@@ -2434,23 +2441,32 @@ class ScriptDesk:
         track_id = copy["track_id"]
         return _recording(self.store.get_track(track_id)) if track_id else None
 
-    def check_approval(self, approval: Approval, now: float, *, admitted_voice: str | None = None,
-                       recording: bool = True) -> dict:
+    def _can_decide(self, row: dict, approval: Approval, decision: Row) -> bool:
+        return (decision["status"] in (RecordingStatus.NOT_APPROVED, RecordingStatus.INVITATION)
+                and row["decision"] in (None, Verdict.APPROVE) and decision["round"] is None
+                and bool(approval.event_id) and approval.event_id == row["review_event_id"]
+                and approval.patch_request is None and self._independent(
+                    approval.reviewer, row["author"], json.loads(row["copy_json"]).get("newsroom")))
+
+    def check_approval(self, approval: Approval, now: float, *, admitted_voice: str | None = None) -> dict:
         row = self._pending(approval.script_id, approval.revision, State.REVIEW, now,
-                            admitted_voice=admitted_voice, recording=recording)
+                            admitted_voice=admitted_voice, recording=True)
         decision = self._recording_approval(row)
         status = RecordingStatus(decision["status"])
         if status == RecordingStatus.NOT_APPROVED:
             # The first invited review may record and save the decision together.
-            granted = (row["decision"] is None and decision["round"] is None
-                       and approval.event_id is not None and approval.event_id == row["review_event_id"]
-                       and approval.patch_request is None and approval.reviewer != row["author"])
+            granted = self._can_decide(row, approval, decision)
         else:
             granted = (status in (RecordingStatus.INVITATION, RecordingStatus.PATCH)
                        and approval.event_id == decision["review_event_id"]
                        and approval.patch_request == decision["request_id"]
                        and approval.reviewer == decision["reviewer"])
-        if self.store.mode() != PlaybackMode.LIVE or not granted:
+        if not granted:
+            raise ValueError("The programme, recording or approved copy changed")
+        return self._approval_origin(row, approval, status, now)
+
+    def _approval_origin(self, row: dict, approval: Approval, status: RecordingStatus, now: float) -> dict:
+        if self.store.mode() != PlaybackMode.LIVE:
             raise ValueError("The programme, recording or approved copy changed")
         copy = json.loads(row["copy_json"])
         # The station can enable review while the presenter is recording.

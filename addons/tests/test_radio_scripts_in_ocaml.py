@@ -373,6 +373,35 @@ class ScriptsInOcaml(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name).resolve()
 
+    def test_another_invited_editor_can_decide_but_cannot_reuse_the_old_attempt(self) -> None:
+        station = Station(self.folder / "editors")
+        self.addCleanup(station.store.close)
+        name = identity("script", 1)
+        event = Work.event(name, 1)
+        copy = {"text": "한 번 더", "track_id": None, "listen_for": None, "ask_guest": None,
+                "question": None, "thread_id": None, "request_id": None, "recording": None}
+        at = float(panel.DAWN)
+        requests = [
+            ["script", name, "main", "host", "evening", {}, copy, at],
+            ["to the editor", name, INSTALLATION, None, at + 1],
+            ["verdict", name, 1, ["accepts", "첫 검토", False], "ed", event, at + 2],
+            ["verdict", name, 1, ["accepts", None, False], "eve", event, at + 3],
+            ["verdict", name, 1, ["accepts", "다시 확인", False], "eve", event, at + 4],
+        ]
+        first = Approval(name, 1, "ed", event, None)
+        for index, (request, native) in enumerate(zip(
+                requests, records.ask(self.folder / "native-editors", requests), strict=True)):
+            result = station.answer(request)
+            self.assertIn("ok", result, (request, result))
+            self.assertEqual(comparable(request, native), comparable(request, result))
+            if index == 3:
+                self.assertEqual(station.desk.check_approval(first, at + 3)["reviewer"], "ed")
+        with self.assertRaises(ValueError):
+            station.desk.check_approval(first, at + 5)
+        latest = Approval(name, 1, "eve", event, None)
+        self.assertEqual(station.desk.check_approval(latest, at + 5)["feedback"], "다시 확인")
+        self.assertEqual(rows(self.folder / "native-editors/radio.sqlite3"), rows(self.folder / "editors/radio.sqlite3"))
+
     def test_the_same_work_leaves_the_same_scripts(self) -> None:
         rng = random.Random(63_200)
         done: dict[str, int] = {}

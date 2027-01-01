@@ -33,6 +33,25 @@ describe('macRun', () => {
     expect(warned.map((step) => step.number)).toEqual([4])
   })
 
+  it('keeps an unconfirmed input and locates the action withheld after it', () => {
+    const reasons = [
+      ['value_hidden', '가려서'], ['hidden_empty', '빈 값'], ['value_unsaid', '읽지 못했습니다'],
+      ['insertion_unsaid', '글이 들어갔는지'],
+    ] as const
+    for (const [reason, message] of reasons) {
+      const kind = reason === 'insertion_unsaid' ? 'keyboard.type' : 'fill'
+      const input = { window: 12, steps: [{ kind, element: 3, text: 'A' }, { kind: 'keyboard.press', key: 'Enter' }] }
+      const run = read(input, answerOf([], {
+        completed: [{ index: 0, kind, doubt: { kind: reason } }],
+        pictures: [],
+        failure: { index: 1, kind: 'keyboard.press', message: 'Check the previous input' },
+      }))
+      expect(standings(run)).toEqual(['done', 'stopped'])
+      expect(run.stop?.at).toBe(2)
+      expect(run.steps[0]?.notes).toEqual([{ tone: 'warn', text: expect.stringContaining(message) }])
+    }
+  })
+
   it('says of a picture that is not there whether something is missing', () => {
     const why = 'macOS took no picture'
     const run = read(undefined, answerOf([pictureBlock('b')], {

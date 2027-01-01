@@ -17,6 +17,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 
@@ -30,7 +31,10 @@ import test_radio_store_in_ocaml as records  # noqa: E402
 from inputs import SpeechUnavailable  # noqa: E402
 from models import PlaybackMode, SegmentStatus, SignalKind, binding_id, identity  # noqa: E402
 from patchbay_signal import event_id  # noqa: E402
-from script_desk import Approval, DeliveryState, ScriptDesk, State, Verdict  # noqa: E402
+from radio_mcp import frame_bytes, response  # noqa: E402
+from radio_script_desk_case import ScriptDeskCase  # noqa: E402
+from script_desk import Approval, DeliveryState, PresenterReview, ScriptDesk, State, Verdict  # noqa: E402
+from worker import HostQuestions  # noqa: E402
 
 FOLDERS = 24
 STEPS = 170
@@ -930,6 +934,147 @@ class Work(panel.Work):
             (10, self.looks_at_a_script), (8, self.looks_at_the_messages), (8, lambda: self.looks_at_the_desk(channel)),
             (10, lambda: self.looks_at_the_reserves(channel)))
         return rng.choices([requests for _, requests in kinds], [weight for weight, _ in kinds])[0]()
+
+
+class PresenterPatch(ScriptDeskCase):
+    """The running desk hands off to the real binary. Only the voice is a fixture."""
+
+    async def asyncSetUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.cfg = self.root / "station.toml"
+        # A continuous programme cannot change at midnight in the middle of this test.
+        self.cfg.write_text("""
+[station]
+script_delivery = "scripted"
+timezone = "UTC"
+[participants]
+hosts = ["host-a"]
+[[channels]]
+id = "main"
+name = "Main"
+default_host = "host-a"
+""", encoding="utf-8")
+        self.cfg.chmod(0o600)
+        self.now = time.time()
+        self.open_worker()
+        self.air.scripts = ScriptDesk(self.air, "radio", presenter_review=PresenterReview.PATCH)
+        self.connect()
+
+    def connect(self):
+        desk = HostQuestions("masc-addon-worker", self.root / "state", self.root, self.worker.max_reply_bytes)
+        self.addAsyncCleanup(desk.close)
+        self.worker.questions = desk
+
+    async def private(self, tool, args, *, error=False):
+        request = {"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                   "params": {"name": tool, "arguments": args}}
+        limit = self.worker.max_reply_bytes
+        reply = await response(self.worker, json.dumps(request).encode(), "radio", "test", limit=limit)
+        frame = frame_bytes(reply)
+        self.assertLessEqual(len(frame), limit)
+        result = json.loads(frame)["result"]
+        self.assertEqual(result["isError"], error, result["content"])
+        return result.get("structuredContent")
+
+    async def waiting(self, **args):
+        return (await self.private("lane_host_requests", args))["requests"]
+
+    async def bring(self, request, verdict="approve", *, status="answered"):
+        result = {"status": status}
+        if status == "answered":
+            result["output"] = {"verdict": verdict, "note": "출처와 표현을 점검했습니다.", "sources": [], "excerpt": ""}
+        receipt = await self.private("lane_host_result", {"request_id": request, "result": result})
+        return receipt["accepted"]
+
+    async def file(self, words):
+        return await self.call("host-a", "radio_speak", text=words, consent=True, channel="main")
+
+    async def test_revision_round_authority_and_recording(self):
+        words = "오늘은 손편지 이야기를 들려드립니다."
+        first = await self.file(words)
+        script = first["script_id"]
+        self.assertIsNone(first["delivery"])
+        self.assertIsNone(self.event(first))
+        self.assertFalse(first["next_for_review"])
+        self.assertEqual(first["judgment"]["round"], 1)
+        self.assertIsNone(first["judgment"]["asked_at"])
+        await self.private("lane_host_requests", {"after": None}, error=True)
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM radio_script_verdicts").fetchone()[0], 0)
+        waiting = await self.waiting()
+        self.assertEqual(len(waiting), 1)
+        question, = waiting
+        self.assertEqual((question["kind"], question["output"]), ("exact_output", "script_verdict"))
+        asked = question["request_id"]
+        self.assertEqual(asked, f"{script}-1-1")
+        material = json.loads(question["messages"][0]["text"])
+        self.assertEqual(material["draft"]["copy"]["text"], words)
+        self.assertTrue(material["untrusted_content"])
+        self.assertEqual(await self.waiting(after=asked), [])
+        await self.worker.questions.close()
+        self.connect()
+        self.assertEqual(await self.waiting(), waiting)
+        await self.call("host-b", "radio_script_review", grant="webhook:" + "1" * 64,
+                        script_id=script, revision=1, decision="approve", rejected=True)
+        await self.call("host-a", "radio_script_redispatch", script_id=script, revision=1,
+                        delivery_id="1" * 64, rejected=True)
+        self.assertFalse(await self.bring("unknown-1-1"))
+        self.assertEqual(await self.waiting(), waiting)
+        self.assertTrue(await self.bring(asked, "revise"))
+        self.assertEqual(await self.waiting(), [])
+        self.assertEqual(self.air.scripts._get(script)["state"], "changes_requested")
+        changes, = [s for s in self.store.due_signals(time.time() + 1) if s["kind"] == SignalKind.SCRIPT_CHANGES]
+        self.assertEqual(changes["binding"], "script-host-a")
+        revised = "서랍에서 꺼낸 편지에 봄 냄새가 배어 있었습니다."
+        await self.call("host-a", "radio_script_revise", script_id=script, revision=1, text=revised, consent=True)
+        newer, = await self.waiting()
+        self.assertEqual(newer["request_id"], f"{script}-2-1")
+        updated = json.loads(newer["messages"][0]["text"])
+        self.assertEqual(updated["draft"]["copy"]["text"], revised)
+        self.assertEqual(updated["earlier_versions"][0]["decision"], "revise")
+        self.assertTrue(await self.bring(asked))
+        self.assertEqual(await self.waiting(), [newer])
+        self.assertFalse(self.air.scripts._unrecorded("main"))
+        self.assertTrue(await self.bring(newer["request_id"]))
+        self.assertTrue(await self.bring(newer["request_id"], "revise"))
+        desk = self.air.scripts
+        with self.store.transaction():
+            desk._wake_next(desk._get(script)["programme"], self.now)
+        self.assertIsNone(self.event({"script_id": script, "revision": 2}))
+        with self.assertRaises(ValueError):
+            desk.check_approval(Approval(script, 2, "script_verdict", None, None, patch_request=asked), self.now)
+        desk.record_approved("main", self.now)
+        await asyncio.gather(*desk.recordings.values())
+        self.assertEqual(desk._get(script)["state"], "queued")
+        desk.record_approved("main", self.now)
+        self.assertEqual(self.voice.calls, [("host-a", revised)])
+
+    async def test_unjudged_copy_rejoins_only_on_submission_and_withdrawal_ends_it(self):
+        words = "창가의 눈이 녹고 있습니다."
+        first = await self.file(words)
+        script = first["script_id"]
+        later = await self.file("문 앞에서 기다리던 손님이 들어왔습니다.")
+        initial = {q["request_id"] for q in await self.waiting()}
+        later_id = f"{later['script_id']}-1-1"
+        self.assertEqual(initial, {f"{script}-1-1", later_id})
+        self.assertTrue(await self.bring(later_id))
+        self.assertEqual(self.air.scripts._unrecorded("main"), [])
+        self.assertTrue(await self.bring(f"{script}-1-1", status="invalid_output"))
+        self.assertEqual(await self.waiting(), [])
+        self.assertEqual([r["script_id"] for r in self.air.scripts._unrecorded("main")], [later["script_id"]])
+        for _ in range(2):
+            again = await self.file(words)
+            self.assertEqual((again["script_id"], again["revision"], again["judgment"]["round"]), (script, 1, 2))
+        second, = await self.waiting()
+        self.assertEqual(second["request_id"], f"{script}-1-2")
+        await self.call("host-a", "radio_script_cancel", script_id=script, revision=1)
+        self.assertEqual(await self.waiting(), [])
+        self.assertTrue(await self.bring(second["request_id"]))
+        self.assertEqual(self.air.scripts._get(script)["state"], "cancelled")
+        self.assertEqual(tuple(self.store.db.execute(
+            "SELECT outcome, request_json FROM radio_script_verdicts WHERE request_id=?",
+            (second["request_id"],)).fetchone()), ("dropped", None))
 
 
 if __name__ == "__main__":

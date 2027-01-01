@@ -41,11 +41,20 @@ class Backend(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class Headroom:
+    cpus: int
+    memory_mib: int
+    # At least one earlier owner fits in capacity already returned, even
+    # if its thread has not yet got the scheduler lock to claim it.
+    waiter_can_start: bool
+
+
 class Budget(Protocol):
     profiles: dict[str, Profile]
     max_queued: int
 
-    def workspace_headroom(self, *, before: str | None = None) -> tuple[int, int]: ...
+    def workspace_headroom(self, *, before: str | None = None) -> Headroom: ...
 
 
 class Caller(Cancellation):
@@ -428,8 +437,8 @@ class Workspaces:
                         self.changed.wait_connected(caller)
                     continue
                 profile = replace(budget.profiles[spec.profile], work_size=spec.work_size)
-                cpus, memory = budget.workspace_headroom(before=owner)
-                if profile.cpus <= cpus and profile.memory_mib <= memory:
+                room = budget.workspace_headroom(before=owner)
+                if profile.cpus <= room.cpus and profile.memory_mib <= room.memory_mib:
                     pending = self.waiting.pop(owner, None)
                     if pending is not None:
                         logging.info("Workspace %s got capacity after %.3fs in queue",
@@ -443,12 +452,19 @@ class Workspaces:
                 pending = self.waiting.get(owner)
                 if pending is None:
                     if len(self.waiting) >= budget.max_queued:
+                        # A disk return wakes its own clients and the
+                        # queue together. Let the owner that fits leave
+                        # the queue first, regardless of wakeup order.
+                        # No extra entry and no reservation on its behalf.
+                        if room.waiter_can_start:
+                            self.changed.wait_connected(caller)
+                            continue
                         raise Refusal("workspace request queue is full")
                     pending = self.waiting[owner] = Pending(spec.profile)
                     logging.info("Workspace %s waiting for capacity (%d Keepers queued, limit %d)",
                                  owner, len(self.waiting), budget.max_queued)
                 pending.callers.add(caller)
-                self.make_room(profile.cpus - cpus, profile.memory_mib - memory)
+                self.make_room(profile.cpus - room.cpus, profile.memory_mib - room.memory_mib)
                 self.changed.wait_connected(caller)
             raise Refusal("workspace service is stopping")
 

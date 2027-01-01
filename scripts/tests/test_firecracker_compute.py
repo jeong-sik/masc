@@ -865,6 +865,47 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(self.backend.generations.count(("alpha", "2g")), 2)
         self.assertEqual(self.jobs.workspaces.allocations["alpha"].users, len(reopened))
 
+    def test_returned_disk_cannot_lose_the_next_queue_place_to_wakeup_order(self):
+        first, _ = self.fill()
+        config = self.jobs.settings()
+        self.jobs.save_settings(config["revision"], {**config["settings"], "max_queued": 1})
+        gate = self.backend.release_gates["alpha"] = Event()
+        self.addCleanup(gate.set)
+        # Force alpha's returning client to get the lock before gamma,
+        # which can use that returned slot but is still in the queue.
+        changes = self.jobs.changed
+        wait = changes.wait_connected
+        pool = self.jobs.workspaces
+        alpha_first = Event()
+
+        def wake_returnee_first(caller):
+            ahead = pool.waiting.get("gamma")
+            queued = ahead is not None and caller in ahead.callers
+            if not queued and "alpha" not in pool.allocations and ahead is not None:
+                alpha_first.set()
+                changes.notify_all()
+            wait(caller)
+            if queued and "alpha" not in pool.allocations:
+                changes.wait_for(alpha_first.is_set, timeout=4)
+
+        self.enterContext(mock.patch.object(changes, "wait_connected", wake_returnee_first))
+        earlier = self.request("gamma")
+        until(lambda: self.waiting() == 1)
+        first.close()
+        until(lambda: "alpha" in self.backend.attempts)
+        reopened = self.request("alpha")
+        until(lambda: len(pool.allocations["alpha"].callers) == 1)
+        gate.set()
+        self.assertTrue(alpha_first.wait(timeout=3))
+        self.borrow(earlier)
+        until(lambda: self.waiting() == 1)
+        self.assertEqual(self.capacity(), (0, 0))
+        earlier.close()
+        self.borrow(reopened)
+        self.assertEqual(self.waiting(), 0)
+        self.assertEqual([name for name, _ in self.backend.generations],
+                         ["alpha", "beta", "gamma", "alpha"])
+
     def test_smaller_request_can_use_spare_capacity_and_settings_changes_wake_the_queue(self):
         self.guest()
         self.backend.can_start.set()

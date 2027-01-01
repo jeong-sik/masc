@@ -78,12 +78,19 @@ let with_stdio prepared ~on_dispatch ~on_receipt ~on_stderr_chunk
            let ready, resolve_ready = Eio.Promise.create () in
            if Option.is_none ready_within_sec then Eio.Promise.resolve resolve_ready ();
            let run () =
-             match Process_eio.with_stdio ~context ~env
+             let phase_ref = ref Eio_process_capture.Spawning in
+             match Process_eio.with_stdio ~context ~env ~phase_ref
                  ~on_stderr_chunk:(Stderr.stream_chunk stderr) ~on_stdout_tail
                  argv (fun ~input ~output ->
                    Option.iter (fun within_sec ->
                      await_ready clock ~within_sec input;
-                     launch.admit_ready ();
+                     Option.iter (fun wait ->
+                       match Eio_process_capture.before_exit !phase_ref wait with
+                       | Some () -> ()
+                       | None ->
+                         raise (Not_ready (Remote.request_not_ready ~waited_sec:within_sec
+                           Keeper_ssh_connection.Ended_before_input)))
+                       launch.admit_ready;
                      Eio.Promise.resolve resolve_ready ()) ready_within_sec;
                    on_request_write ();
                    Eio.Flow.copy_string launch.frame output;

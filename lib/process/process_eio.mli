@@ -414,6 +414,7 @@ val stdio_context_clock : stdio_context -> float Eio.Time.clock_ty Eio.Resource.
 
 val with_stdio :
   ?context:stdio_context ->
+  ?phase_ref:Eio_process_capture.phase ref ->
   ?env:string array ->
   ?cwd:string ->
   on_stderr_chunk:(string -> unit) ->
@@ -425,7 +426,8 @@ val with_stdio :
 (** Own a foreground process group while the callback uses its stdout [input]
     and stdin [output]. The callback borrows both flows and must finish any
     fibers using them before returning. Stderr is drained concurrently and
-    delivered unchanged to [on_stderr_chunk].
+    delivered unchanged to [on_stderr_chunk]. While the callback is active,
+    [phase_ref] can be used to abandon a pre-write wait when the child exits.
 
     After a normal callback return, close stdin, deliver stdout bytes still in
     the pipe to [on_stdout_tail], drain stderr to EOF, and await the actual

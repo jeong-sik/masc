@@ -1912,6 +1912,93 @@ esac
   command "warm"
 ;;
 
+(* Both channels pass the initial capacity check. The second one has
+   already sent a frame when the first gets its ready line. *)
+let test_wait_after_ready ending () =
+  let module Remote = Keeper_sandbox_remote in
+  with_endpoint_clock @@ fun clock ->
+  Eio.Switch.run @@ fun sw ->
+  Ssh_stand_in.as_server ~sw @@ fun () ->
+  let base_path = temp_dir () in
+  let endpoint =
+    { build_box with remote_root = "/masc-work"
+    ; channel = Firecracker_pool { default_for_new_keepers = true; internet = false } }
+  in
+  let openssh, _ = openssh_stub ~dir:base_path ~mode:"exit3" endpoint in
+  let hold, frame = make_stub ~dir:base_path ~mode:"hold-until-eof" in
+  let state keeper_name = Remote.of_openssh ~base_path ~keeper_name openssh in
+  let first = state "first" and other = state "other" in
+  let file = Filename.concat base_path in
+  let gate = file "ready-gate" in
+  Unix.mkfifo gate 0o600;
+  let signal = Unix.openfile gate [Unix.O_RDWR; Unix.O_NONBLOCK; Unix.O_CLOEXEC] 0 in
+  Eio.Switch.on_release sw (fun () -> Unix.close signal);
+  let script = file "machine-bin/masc-workspace" in
+  save script (Printf.sprintf {|#!/bin/sh
+dir=%s
+case "$2" in
+  open) masc-exec-shim --probe && exec cat ;;
+  probe) echo ready && exec masc-exec-shim --probe ;;
+  run)
+    case "$1" in
+      other) echo ready && exec %s ;;
+      first)
+        if [ ! -e "$dir/first" ]; then
+          : > "$dir/first"
+          read -r start < "$dir/ready-gate" || exit 1
+          echo ready
+          : > "$dir/announced"
+          %s
+        fi
+        echo ready && exec masc-exec-shim ;;
+      *) exit 1 ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+|} (shell_quote base_path) (shell_quote hold)
+      (match ending with
+       | `Deadline -> {|exec cat > "$dir/unsent"|}
+       | `Exit -> "exit 255"));
+  Unix.chmod script 0o700;
+  let until_file path =
+    while not (Sys.file_exists path) do Eio.Time.sleep clock 0.01 done
+  in
+  let receipts = ref [] in
+  let on_receipt receipt = receipts := receipt :: !receipts in
+  Eio.Time.with_timeout_exn clock 12.0 @@ fun () ->
+  let pending = Eio.Fiber.fork_promise ~sw (fun () ->
+    let deadline = match ending with
+      | `Deadline -> Some (Monotonic_deadline.after ~seconds:(Remote.dispatch_overhead_sec first +. 3.0))
+      | `Exit -> None
+    in
+    run_request (Remote.runner ?deadline ~on_receipt ~timeout_sec:30.0 first) ~env:[||] ())
+  in
+  until_file (file "first");
+  let holder, set_holder = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    try Eio.Cancel.sub (fun context ->
+      Eio.Promise.resolve set_holder context;
+      ignore (run_request (Remote.runner ~timeout_sec:60.0 other) ~env:[||] ()))
+    with Eio.Cancel.Cancelled _ -> ());
+  let holder = Eio.Promise.await holder in
+  until_file (frame ^ ".pid");
+  write_all signal "ready\n";
+  until_file (file "announced");
+  ignore (Eio.Promise.await_exn pending);
+  let expected = match ending with
+    | `Deadline -> Remote.Request_withheld_at_deadline
+    | `Exit -> Remote.Connection_not_ready
+  in
+  check bool "the request was never sent while the other still held the slot" true
+    (!receipts = [Remote.Execution_unavailable expected]);
+  Eio.Cancel.cancel holder Exit;
+  let status, _, stderr = run_request (Remote.runner ~timeout_sec:2.0 first) ~env:[||] () in
+  check status_testable ("both slots returned: " ^ stderr) (Unix.WEXITED 3) status;
+  match ending with
+  | `Deadline -> check int "no input byte reached the expired command" 0 (Unix.stat (file "unsent")).st_size
+  | `Exit -> ()
+;;
+
 let test_pool_limits_and_probes () =
   with_endpoint_clock @@ fun clock ->
   Eio.Switch.run @@ fun sw ->
@@ -2499,6 +2586,10 @@ let () =
               test_a_full_endpoint_withholds_a_request_at_its_deadline
           ; test_case "a waiting VM leaves the pool command slot to a running VM" `Quick
               test_pool_wait_does_not_occupy_the_command_slot
+          ; test_case "a deadline after ready returns both pool slots without sending" `Quick
+              (test_wait_after_ready `Deadline)
+          ; test_case "an SSH exit after ready ends the pool wait without sending" `Quick
+              (test_wait_after_ready `Exit)
           ; test_case "pool sessions share admission and report only assigned probes" `Quick
               test_pool_limits_and_probes
           ; test_case "transport + probe argv" `Quick test_transport_and_probe_argv

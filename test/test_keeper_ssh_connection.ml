@@ -220,6 +220,7 @@ let unready_text = function
   | Ssh.Ended_before_ready None -> "ended"
   | Ssh.Ended_before_ready (Some status) -> status_text status
   | Ssh.Failed_before_ready detail -> "failed: " ^ detail
+  | Ssh.Ended_before_input -> "ended before input"
   | Ssh.Withdrawn reason -> "withdrawn: " ^ reason
 
 let connection_text = function

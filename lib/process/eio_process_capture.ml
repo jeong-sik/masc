@@ -47,10 +47,28 @@ let is_downstream_pipe_closed =
 type phase =
   | Spawning
   | Launching of unit Eio.Promise.t
-  | Running of { all_exited : unit -> bool }
+  | Running of { all_exited : unit -> bool; await_exit : unit -> unit }
 
 let running procs =
-  Running { all_exited = (fun () -> List.for_all Posix_spawn_process_mgr.has_exited procs) }
+  Running
+    { all_exited = (fun () -> List.for_all Posix_spawn_process_mgr.has_exited procs)
+    ; await_exit = (fun () -> List.iter (fun proc -> ignore (Eio.Process.await proc)) procs)
+    }
+;;
+
+let before_exit phase wait =
+  match phase with
+  | Spawning | Launching _ -> invalid_arg "before_exit needs a started process"
+  | Running { all_exited; await_exit } ->
+    if all_exited () then None else
+    (* A child may have exited before the reaper got to report it. Check
+       again after admission, including simultaneous wakes. *)
+    match Eio.Fiber.first
+            (fun () -> Some (wait ()))
+            (fun () -> await_exit (); None)
+    with
+    | Some value when not (all_exited ()) -> Some value
+    | Some _ | None -> None
 ;;
 
 let timeout_origin = function

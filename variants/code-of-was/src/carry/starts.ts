@@ -8,8 +8,7 @@ import { packageFor } from '../native/compose/code.ts'
 import { packageFor as pubFor, snaked } from '../native/flutter/code.ts'
 import { moduleFor } from '../native/swift/package.ts'
 import { attributeOf, isElement, nodesOf, partOf, written } from '../tree.ts'
-import { isNewIn } from './components/attributes.ts'
-import { attributesOf, type Component, type Components, PAGE, partAt, withNeeds } from './components/part.ts'
+import { type Component, type Components, PAGE, partAt, withNeeds } from './components/part.ts'
 
 /** Where somebody writes the lines, or runs them. */
 export type Where =
@@ -66,26 +65,15 @@ export interface Begins {
   readonly address: (picture: string) => string | undefined
 }
 
-/** The first version of each that the code runs with. That of React goes by what is in a design. */
-export const SINCE = { 'Xcode': '26', 'iOS': '18', 'Android Gradle plugin': '9.3.1', 'Android': '7', 'React Native': '0.87', 'Expo SDK': '58', 'Flutter': '3.47' } as const
+/** The first version of each that the code runs with. */
+export const SINCE = { 'React': '19', 'Xcode': '26', 'iOS': '18', 'Android Gradle plugin': '9.3.1', 'Android': '7', 'React Native': '0.87', 'Expo SDK': '58', 'Flutter': '3.47' } as const
 const since = (name: keyof typeof SINCE): Version => ({ name, from: SINCE[name] })
-/**
- * The first version of React that the components run with. From 17 on, JSX is read without an import of React. What came to its types later
- * needs the version that has all of that: an older one can leave it out, and what is `inert` in a drawing would take a press.
- */
-export const reactFor = (components: Components): string => ([...components.values()].some(({ tree }) => [...nodesOf(tree)].some(node => isElement(node) && isNewIn(node.tagName, attributesOf(node).map(({ name }) => name)))) ? '19' : '17')
 
 /** The page without another name beside it, unless a part is called that too. */
 export const pageIn = (called: Begins['called']): string => called.get(PAGE) ?? PAGE
 export const screenIn = (name: string): string => `${typeFor(name)}Screen`
 /** Only an element with this wears the foundation, and not what stands around it. */
 export const wearing = (foundation: string): string => `data-wear="${foundation}"`
-
-/** What parts wear in a page of somebody else, in the order to load it in. One has a sheet that keeps to it, where there can be one. */
-export const stylesOf = (files: Begins['files'], parts: readonly Component[]): readonly string[] => [
-  ...['ground.css', 'foundation.css', 'fonts.css'].filter(file => files.has(file)),
-  ...parts.flatMap(({ name, css }) => { const file = `components/${name}`, scoped = `${file}.scoped.css`; return css ? [files.has(scoped) ? scoped : `${file}.css`] : [] }),
-]
 
 /** A longer one says less than sheet.html does. */
 const LONGEST_EXAMPLE = 400
@@ -108,21 +96,29 @@ function exampleIn({ components, address }: Begins): { readonly markup: string; 
 /** Each kind of code that the files have, in the order in which the guide tells of them. */
 export const startsOf = (given: Begins): readonly Start[] => stepsOf(given).map(steps => ({ ...steps, takes: [...given.takes.get(steps.kit) ?? []].toSorted() }))
 function stepsOf(given: Begins): readonly Steps[] {
-  const { name, foundation, components, called, apps, isTyped, files } = given, page = pageIn(called), parts = [...components.values()].filter(c => c.name !== PAGE), isPage = components.has(PAGE), react: Version = { name: 'React', from: reactFor(components) }
+  const { name, foundation, components, called, apps, isTyped, files } = given, page = pageIn(called), parts = [...components.values()].filter(c => c.name !== PAGE), isPage = components.has(PAGE)
   const lines = (at: Where, language: Lines['language'], all: readonly string[]): readonly Lines[] => (all.length ? [{ at, language, code: all.join('\n') }] : [])
-  const loads = (file: string) => `<link rel="stylesheet" href="${name}/${file}">`, runs = (part: Component) => `<script src="${name}/components/${part.name}.js" defer></script>`, imports = (file: string) => `import './${name}/${file}'`, styles = (needs: readonly Component[]) => stylesOf(files, needs)
+  const loads = (file: string) => `<link rel="stylesheet" href="${name}/${file}">`, runs = (part: Component) => `<script src="${name}/components/${part.name}.js" defer></script>`, imports = (file: string) => `import './${name}/${file}'`
+  /** A part that stands alone in a site has a sheet that keeps to it, where there can be one. */
+  const styles = (needs: readonly Component[], isAlone: boolean) => [
+    ...['ground.css', 'foundation.css', 'fonts.css'].filter(file => files.has(file)),
+    ...needs.flatMap(c => { const file = `components/${c.name === PAGE ? page : c.name}`, scoped = `${file}.scoped.css`; return c.css ? [isAlone && files.has(scoped) ? scoped : `${file}.css`] : [] }),
+  ]
   if (!isPage) {
     const elements = parts.filter(c => c.element), [first] = parts
     return [
-      { kit: 'web', needs: [], opens: 'specimen.html', writes: lines('page', 'html', [...styles(elements).map(loads), ...elements.map(runs)]) },
-      { kit: 'react', needs: [react], opens: first ? `components/${called.get(first.name) ?? first.name}.tsx` : 'foundation.css', writes: lines('start', 'tsx', styles(parts).map(imports)) },
+      { kit: 'web', needs: [], opens: 'specimen.html', writes: lines('page', 'html', [...styles(elements, true).map(loads), ...elements.map(runs)]) },
+      { kit: 'react', needs: [since('React')], opens: first ? `components/${called.get(first.name) ?? first.name}.tsx` : 'foundation.css', writes: lines('start', 'tsx', styles(parts, true).map(imports)) },
     ]
   }
   const example = exampleIn(given), screen = screenIn(name)
-  const own = example && [...styles(example.needs).map(loads), ...example.needs.map(runs), '', ...(foundation ? [`<div ${wearing(foundation)}>`, example.markup, '</div>'] : [example.markup])]
+  const own = example && [...styles(example.needs, true).map(loads), ...example.needs.map(runs), '', ...(foundation ? [`<div ${wearing(foundation)}>`, example.markup, '</div>'] : [example.markup])]
   return [
     { kit: 'web', needs: [], opens: 'sheet.html', writes: [...lines('address', 'text', [`${name}/sheet.html`]), ...lines('part', 'html', own ?? [])] },
-    { kit: 'react', needs: [react], opens: `components/${page}.tsx`, writes: lines('page', 'tsx', [imports(`components/${page}.css`), `import { ${page} } from './${name}/components/${page}'`, '', `<${page} />`]) },
+    { kit: 'react', needs: [since('React')], opens: `components/${page}.tsx`, writes: [
+      ...lines('start', 'tsx', styles(withNeeds([PAGE], components), false).map(imports)),
+      ...lines('page', 'tsx', [`import { ${page} } from './${name}/components/${page}'`, '', `<${page} />`]),
+    ] },
     ...(apps ? [
       { kit: 'swiftui', needs: [since('Xcode'), since('iOS')], opens: `swift/${screen}.swift`, writes: lines('page', 'swift', [`import ${moduleFor(name)}`, '', `${screen}()`]) },
       { kit: 'compose', needs: [since('Android Gradle plugin'), since('Android')], opens: `compose/${screen}.kt`, writes: [

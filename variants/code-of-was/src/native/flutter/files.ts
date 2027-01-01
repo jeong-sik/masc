@@ -25,8 +25,8 @@ const LIB = 'lib/', INSIDE = `${LIB}src/`
 const HOMES: Readonly<Record<string, readonly string[]>> = {
   'design_fields.dart': ['Choice', 'Field', 'Slide'],
   'design_line.dart': ['Flexed', 'Line'],
-  'design_looks.dart': ['Dashes', 'Edges', 'Falls', 'Glow', 'InnerShade', 'Layers', 'Slope', 'Tiles'],
-  'design_views.dart': ['Closer', 'Folds', 'Opened', 'Opens', 'Part', 'Parts', 'Pinned', 'Press', 'Screen', 'Tick', 'Turned', 'percent', 'share'],
+  'design_looks.dart': ['Dashes', 'Falls', 'Glow', 'InnerShade', 'Layers', 'Slope', 'Tiles'],
+  'design_views.dart': ['Closer', 'Folds', 'Part', 'Parts', 'Pinned', 'Press', 'Screen', 'Tick', 'Turned', 'percent', 'share'],
   'design_words.dart': ['Face', 'Run', 'Words', 'plain'],
   'drawings.dart': ['Drawings'],
   'pictures.dart': ['Pictures'],

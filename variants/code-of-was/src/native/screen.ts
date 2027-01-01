@@ -141,8 +141,8 @@ export interface Placed {
   /** What stands on it, and what stands behind what it holds, out of the row or the column. */
   readonly over: readonly Free[]
   readonly under: readonly Free[]
-  /** Whoever touches it touches what lies behind it. So it is with `all` that it holds too, or only with it `itself`. */
-  readonly through?: 'all' | 'itself'
+  /** Whoever touches it touches what lies behind it. So it is with all that it holds. */
+  readonly through?: true
   /** The part of the design that stands here. */
   readonly use?: Use
 }
@@ -157,10 +157,9 @@ export type Gift =
   | { readonly is: 'nodes'; readonly nodes: readonly Node[] }
   /** Only in another component: what that one is given for a tap. */
   | { readonly is: 'action'; readonly does: string }
-/** Something that stands at the edges of what it lies on. `held` stays on the screen while the page moves. What `opens` is only there while what it lies on is open, and then it lies over all that comes after that. */
-export interface Free { readonly from: { readonly top?: Inset; readonly right?: Inset; readonly bottom?: Inset; readonly left?: Inset }; readonly held: boolean; readonly opens?: true; readonly node: Node }
-/** So far in px, or in parts of that side of what it lies on `and` so many px more. */
-export type Inset = { readonly px: number } | { readonly part: number; readonly and?: number }
+/** Something that stands at the edges of what it lies on. `held` stays on the screen while the page moves. */
+export interface Free { readonly from: { readonly top?: Inset; readonly right?: Inset; readonly bottom?: Inset; readonly left?: Inset }; readonly held: boolean; readonly node: Node }
+export type Inset = { readonly px: number } | { readonly part: number }
 
 export type Track = Size
 /** How high a row is. One that hugs is as high as what stands in it. Those that fill share the height of the grid, and where that hugs they are as high for their shares as the one that needs most. None but a fixed one is lower than `least`. */
@@ -173,7 +172,7 @@ export type Stack = Placed & {
   readonly wraps?: number
   /** It is as wide as what holds it, and what it holds goes on to the side, where somebody drags it in. */
   readonly scrolls: boolean
-  /** Its first thing opens and closes the others, and what `opens` of those that stand on it. All of them lie as they do once it is open. */
+  /** Its first thing opens and closes the others, which lie as they do once they are open. */
   readonly folds?: 'open' | 'closed'
   readonly kids: readonly Node[]
 }

@@ -17,13 +17,10 @@ import { reactFiles } from './components/react.ts'
 import { fontsOf, handedOn } from './fonts.ts'
 import { GUIDE, guide } from './guide.ts'
 import { nativeOf, type Phone, SWIFT } from './native.ts'
-import { pageCss } from './page.ts'
 import { handed, picturesOf, SVG } from './pictures.ts'
-import { inPixels } from './pixels.ts'
 import { scopedCss } from './scope.ts'
 import { SHEET, sheetFile } from './sheet.ts'
-import { remIn } from './standing.ts'
-import { type Kit, pageIn, startsOf } from './starts.ts'
+import { type Kit, startsOf } from './starts.ts'
 import { FOUNDATION_CSS, foundationCss, GROUND_CSS, groundCss } from './styles.ts'
 import { TAILWIND, tailwind } from './tailwind.ts'
 import { inPath, type Parcel } from './tar.ts'
@@ -81,35 +78,34 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
     lost.push(...left)
   }
 
-  const worn = await fontsOf(page, drawn, foundation?.values, fonts), styles: string[] = [], decided = foundation && { ...foundation, ...foundationCss(foundation, worn.rules('')) }
+  const worn = await fontsOf(page, drawn, foundation?.values, fonts), styles: string[] = []
   for (const [file, data] of worn.files) add(file, data, 'web', 'react')
-  if (foundation && decided) {
-    const format = tokens(foundation), theme = tailwind(foundation)
+  if (foundation) {
+    const css = foundationCss(foundation, worn.rules), format = tokens(foundation), theme = tailwind(foundation)
     styles.push(GROUND_CSS, FOUNDATION_CSS)
-    for (const [file, data] of [[FOUNDATION_CSS, decided.css], [GROUND_CSS, groundCss(foundation)], [TAILWIND, theme.css]] as const) add(file, data, 'web', 'react')
+    for (const [file, data] of [[FOUNDATION_CSS, css.css], [GROUND_CSS, groundCss(foundation)], [TAILWIND, theme.css]] as const) add(file, data, 'web', 'react')
     add('foundation.txt', write(foundation.read))
     add(TOKENS, format.light)
     if (format.dark) add(DARK_TOKENS, format.dark)
-    lost.push(...decided.lost, ...format.lost, ...theme.lost, ...foundation.read.unmeasurable.map(({ text, why }): Loss => ({ in: GUIDE, what: text, outcome: 'dropped', say: `No drawing was held to it: ${why}. It stands in foundation.txt as it was written.` })))
-  } else if (worn.levelled.size) {
+    lost.push(...css.lost, ...format.lost, ...theme.lost, ...foundation.read.unmeasurable.map(({ text, why }): Loss => ({ in: GUIDE, what: text, outcome: 'dropped', say: `No drawing was held to it: ${why}. It stands in foundation.txt as it was written.` })))
+  } else if (worn.rules.length) {
     styles.push('fonts.css')
-    add('fonts.css', `${worn.rules('').join('\n')}\n`, 'web', 'react')
+    add('fonts.css', `${worn.rules.join('\n')}\n`, 'web', 'react')
   }
 
-  const { components, lost: undone } = componentsOf(parts, release.sheet, { design: name, lang }), rem = remIn(components), react = reactFiles(components, design, pictures, rem)
+  const { components, lost: undone } = componentsOf(parts, release.sheet), react = reactFiles(components, design, pictures)
   // What is left out of them is told for their components.
   for (const part of parts) add(`parts/${part.name}.html`, stillText(part.html, partOf, asksIn(components)).text)
   for (const component of components.values()) {
-    const { name: part, css } = component, root = scopeRootOf(component, components)
+    const { name: part, css } = component
     if (component.element) add(`components/${part}.js`, elementFile(component, components, design, pictures), 'web')
-    if (!css || part === PAGE) continue
-    add(`components/${part}.css`, `${withPictures(css, from('../pictures/'))}\n`, 'web', ...(root ? [] : ['react' as const]))
-    if (root) add(`components/${part}.scoped.css`, scopedCss(withPictures(rem === undefined ? css : inPixels(css, rem), from('../pictures/')), root), 'web', 'react')
+    if (!css) continue
+    // Beside a part that is called page, the page has another name in React, and its styles go with it.
+    const said = withPictures(css, from('../pictures/')), root = scopeRootOf(component, components)
+    add(`components/${part === PAGE ? react.called.get(part) ?? part : part}.css`, `${said}\n`, 'web', 'react')
+    if (root) add(`components/${part}.scoped.css`, scopedCss(said, root), 'web', 'react')
   }
   for (const { file, text } of react.files) add(`components/${file}`, text, 'react')
-  // Beside a part that is called page, the page has another name in React, and its styles go with it.
-  const file = `components/${pageIn(react.called)}.css`, whole = pageCss(components, { design: name, file, faces: worn.rules('../'), foundation: decided, address: from('../pictures/') })
-  if (whole) { add(file, whole.css, 'react'); lost.push(...whole.lost) }
 
   const inUse = parts.flatMap(p => (used.includes(p.name) ? components.get(p.name) ?? [] : []))
   const opens = sheetFile({
@@ -139,6 +135,6 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   add(GUIDE, guide({ ...begins, version, decided: foundation, starts, fonts: worn.levelled, lost }))
   const parcels = [...files].map(([file, data]) => ({ name: file, data: typeof data === 'string' ? Buffer.from(data) : data })).sort((a, b) => (a.name < b.name ? -1 : 1))
   const hashes = Object.fromEntries(parcels.map(({ name: file, data }) => [file, { sha256: createHash('sha256').update(data).digest('hex'), bytes: data.length }]))
-  const all = [...parcels, { name: list, data: Buffer.from(`${JSON.stringify({ name, version, story, begin: starts, files: hashes, lost }, null, 2)}\n`) }]
-  return { files: all.map(({ name: file, data }) => ({ name: `${name}/${file}`, data })), lost }
+  const whole = [...parcels, { name: list, data: Buffer.from(`${JSON.stringify({ name, version, story, begin: starts, files: hashes, lost }, null, 2)}\n`) }]
+  return { files: whole.map(({ name: file, data }) => ({ name: `${name}/${file}`, data })), lost }
 }

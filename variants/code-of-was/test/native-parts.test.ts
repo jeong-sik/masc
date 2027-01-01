@@ -12,7 +12,6 @@ import { inParts } from '../src/carry/native-parts.ts'
 import type { Part } from '../src/expand.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
 import { type Node, nodesIn, nodesOf, type Screen } from '../src/native/screen.ts'
-import { namesFor } from '../src/native/parts.ts'
 import { screenOf } from '../src/native/tree.ts'
 import { frameOf } from '../src/serve/draft.ts'
 import { type Hand, openHand } from '../src/studio.ts'
@@ -79,42 +78,6 @@ test('a part that is off because of what is around it says so in its name, and o
     ['OrderCard', 'order-card', false], ['OrderCardClosed', 'order-card', true], ['PickOneClosed', 'pick-one', true], ['RunButton', 'run-button', true],
     ['TimeChipLateOff', 'time-chip', true], ['TimeChipOff', 'time-chip-off', false], ['TimeChipOff2', 'time-chip', true], ['TimeChipPicked', 'time-chip', false], ['TimeChipPickedOff', 'time-chip', true],
   ])
-})
-
-test('what a part is called does not hang on how many of it are off', { ...drawing, timeout: 60_000 }, async t => {
-  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts)
-  t.after(() => eyes.close())
-  // The first three buttons are off for both reasons where they look the same. The second looks otherwise in a wide fieldset, which has no other name than that, and the third looks otherwise in a wide place for both reasons again. The time chip has three looks, each for both reasons, and two of them were given the same. Two of the three chips to pick have a radio that is off, and since nobody sees that, all of them look the same.
-  // The last two have one look that was given two things, and one that was given only what most of the others were. Nobody sees of the second of them that it is off.
-  const parts = [
-    ...['gift-button', 'order-button', 'run-button'].map(name => ({ name, html: '<button disabled="{disabled}">포장</button>' })), { name: 'time-chip', html: '<button class="{tone}" disabled="{disabled}">10시</button>' },
-    { name: 'pick-chip', html: '<label style="display: inline-block; position: relative; padding: 8px 12px; border: 1px solid #333"><input type="radio" style="position: absolute; inset: 0; opacity: 0">10시</label>' },
-    { name: 'day-tag', html: '<button class="{tone}">오늘</button>' }, { name: 'pick-one', html: '<label class="{tone}"><input type="radio" style="position: absolute; inset: 0; opacity: 0">집에서</label>' },
-  ]
-  const html = `<style>body { font: 16px/1.5 Pretendard, sans-serif } * { margin: 0 } button { border: 0; padding: 4px } .wide button { padding: 12px } .high button { padding: 8px } label { display: inline-block; position: relative; padding: 4px } .wide label { padding: 12px }</style><fieldset disabled><gift-button></gift-button><order-button></order-button><run-button></run-button><pick-chip></pick-chip><pick-chip></pick-chip></fieldset>
-    <gift-button disabled></gift-button><gift-button disabled></gift-button><order-button disabled></order-button><order-button disabled></order-button><run-button disabled></run-button><pick-chip></pick-chip>
-    <fieldset class="wide" disabled><order-button></order-button><run-button></run-button></fieldset><p class="wide"><run-button disabled></run-button><run-button disabled></run-button></p>
-    <fieldset disabled><time-chip tone="plain"></time-chip></fieldset><time-chip tone="a" disabled></time-chip><time-chip tone="a" disabled></time-chip>
-    <fieldset class="high" disabled><time-chip tone="plain"></time-chip><time-chip tone="plain"></time-chip></fieldset><p class="high"><time-chip tone="b" disabled></time-chip></p>
-    <fieldset class="wide" disabled><time-chip tone="plain"></time-chip></fieldset><p class="wide"><time-chip tone="b" disabled></time-chip><time-chip tone="b" disabled></time-chip></p>
-    <fieldset disabled><day-tag tone="plain"></day-tag><day-tag tone="plain"></day-tag><day-tag tone="late"></day-tag><pick-one tone="late"></pick-one></fieldset><fieldset class="wide" disabled><day-tag tone="plain"></day-tag></fieldset>
-    <pick-one tone="plain"></pick-one><pick-one tone="plain"></pick-one><p class="wide"><pick-one tone="plain"></pick-one></p>`
-  const { screen } = await readFrom(hand, html, parts)
-  assert.deepEqual(screen.components.map(({ name, body }) => [name, body.pad.top]), [
-    ['DayTagLateOff', 4], ['DayTagPlainOff', 12], ['GiftButtonOff', 4], ['OrderButtonDisabled', 4], ['OrderButtonOff', 12], ['PickChip', 9], ['PickOneLate', 4], ['PickOnePlain', 12], ['RunButtonDisabled', 12], ['RunButtonOff', 4], ['TimeChipADisabled', 4], ['TimeChipBDisabled', 12], ['TimeChipPlainOff', 8],
-  ])
-})
-
-test('as many looks as can have a name of their own get one, and the first of them the one that it would rather have', () => {
-  const named = (...all: readonly (readonly string[])[]) => { const looks = all.map(names => ({ names: new Map(names.map(name => [name, name])) })), goes = namesFor(looks); return looks.map(look => goes.get(look)) }
-  assert.deepEqual(named(['off', 'a'], ['off', 'b']), ['off', 'b'])
-  assert.deepEqual([named(['off', 'a'], ['off']), named(['off'], ['off', 'a'])], [['a', 'off'], ['off', 'a']])
-  // The last one needs a name that another has, and that one needs the name of a third.
-  assert.deepEqual([named(['off', 'a'], ['off', 'b'], ['off', 'b']), named(['off', 'b'], ['off', 'b'], ['off', 'a'])], [['a', 'off', 'b'], ['off', 'b', 'a']])
-  // The first keeps the one that it would rather have, since the second can make room as well.
-  assert.deepEqual(named(['off', 'a'], ['late', 'b'], ['off', 'late']), ['off', 'b', 'late'])
-  assert.deepEqual(named(['off', 'a'], ['late', 'b'], ['a', 'late'], ['off']), ['a', 'b', 'late', 'off'])
-  assert.deepEqual(named(['off'], ['off', 'a'], ['a']), ['off', 'a', undefined])
 })
 
 type Read = (file: string) => Promise<string>

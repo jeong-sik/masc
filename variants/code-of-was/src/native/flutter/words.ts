@@ -62,7 +62,6 @@ export function wording({ ink, face, says, own, choices, once, keep }: Names, mi
   const words: Writer['words'] = (node, isHeading) => {
     const { runs, align, straight, balanced, mostRows, byWord, rows, width } = node, main = runs.reduce((a, b) => (b.text.length > a.text.length ? b : a)), [first] = runs, all = runs.map(run => run.text).join('')
     if (runs.some(run => run.to !== undefined)) missAt(node)('a link among other words', 'It looks like one, and leads nowhere yet.')
-    if (runs.some(run => run.ground !== undefined)) missAt(node)('a colour behind a few words', 'It is as high as the whole line.', 'approximated')
     const isPlain = runs.length === 1 && !first!.raised && first!.ground === undefined, isShort = straight && rows === 1 && width.is === 'hug', isGiven = runs.some(run => run.made !== undefined)
     return made(isPlain ? 'Words' : 'Words.of', {
       size: px(main.type.size), line: px(leadOf(runs)), ...apart(main.type, PLAIN), align: !isShort && ALIGNED[align], rows: mostRows !== undefined && String(mostRows), straight: straight && mostRows === undefined && 'true',

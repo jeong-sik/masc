@@ -3,7 +3,6 @@ import { test } from 'node:test'
 import { elementFile } from '../src/carry/components/element.ts'
 import { componentsOf, PAGE, scopeRootOf } from '../src/carry/components/part.ts'
 import { reactFiles } from '../src/carry/components/react.ts'
-import { reactFor } from '../src/carry/starts.ts'
 import { drawnOf, isText, partOf, written } from '../src/tree.ts'
 import { type Drawn, run } from './reacted.ts'
 
@@ -62,15 +61,8 @@ test('a part hands on what it was given, and the inner one keeps its own words w
 
 test('the page is a component too, in which a brace is a letter and a slot an element', () => {
   const { react } = made({ 'day-row': '<li title="{day}">{day} <slot>closed</slot></li>' }, { sheet: '<ul>\n <day-row day="Thu">{day}</day-row>\n <day-row day="Fri"></day-row>\n</ul><p title="{a=b}">{day} <slot name="hours">10 to 6</slot></p>' })
-  const [list, line] = run(react, PAGE, {}).inside as readonly Drawn[]
+  const [list, line] = run(react, PAGE, {}) as unknown as readonly Drawn[]
   assert.deepEqual([wordsIn(list), wordsIn(line), line!.props['title']], ['Thu {day}Fri closed', '{day} 10 to 6', '{a=b}'])
-})
-
-test('one element stands for html and body in React, with what the two have and whose page it is', () => {
-  const sheet = '<html class="a" lang="en" title="x" style="color: red"><body class="b" title="y" style="margin: 0" data-page-of="other"><p>1</p></body></html>'
-  const standing = (html: string) => run(new Map(reactFiles(componentsOf([], html, { design: 'loaf', lang: 'ko' }).components, 'loaf', new Map()).files.map(f => [f.file, f.text])), PAGE, {}).props
-  assert.deepEqual(standing(sheet), { lang: 'en', className: 'a b', title: 'y', style: { color: 'red', margin: '0' }, 'data-page-of': 'loaf' })
-  assert.deepEqual(standing('<p>1</p>'), { lang: 'ko', 'data-page-of': 'loaf' })
 })
 
 test('no part takes a name that a file for React has for something else', () => {
@@ -199,12 +191,6 @@ test('an element finds its pictures beside its own file, where that is a module 
 test('a part that a search in the page would open is told, since React only knows it hidden', () => {
   const { lost } = made({ 'day-more': '<div hidden="{how}">more</div>', 'day-list': '<day-more how="until-found"></day-more><day-more how="yes"></day-more><p hidden></p>' })
   assert.deepEqual(lost.map(l => [l.in, l.outcome]), [['components/DayList.tsx', 'approximated']])
-})
-
-test('a design runs with an older React unless something on its page or in a part came to React later', () => {
-  const needed = (sheet: string, inside = '') => reactFor(componentsOf([{ name: 'day-row', html: `<p>${inside}</p>` }], sheet).components)
-  assert.deepEqual(['<button disabled enterkeyhint="next">1</button>', '<img loading="lazy" alt="">', '<table><tr><td align="center">1</td></tr></table>', '<svg slot="a"></svg>'].map(sheet => needed(sheet)), ['17', '17', '17', '19'])
-  assert.deepEqual(['<section inert>1</section>', '<i popover>1</i>', '<img fetchpriority="{how}">', '<center>1</center>', '<svg><set to="1"/></svg>', '<table border="1"></table>'].map(inside => needed('<day-row></day-row>', inside)), Array(6).fill('19'))
 })
 
 test('scopeRootOf scopes only when every top-level branch is a plain element without conflicting data-part', () => {

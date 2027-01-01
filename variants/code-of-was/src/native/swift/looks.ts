@@ -18,15 +18,6 @@ function shapeOf({ look: { corners }, at, width, height }: Shown): string {
   return `RoundedRectangle(cornerRadius: ${number(a)}, style: .circular)`
 }
 
-/** Rounder than any box is large. */
-const ROUND = 999
-/** The same corners by their numbers. */
-function radiiOf({ look: { corners }, at }: Shown): string {
-  const [a, b, c, d] = corners
-  if (a === b && b === c && c === d) return `.all(${at && a >= Math.min(at.w, at.h) / 2 - 0.5 ? ROUND : number(a)})`
-  return call('RectangleCornerRadii', [a > 0 && `topLeading: ${number(a)}`, d > 0 && `bottomLeading: ${number(d)}`, c > 0 && `bottomTrailing: ${number(c)}`, b > 0 && `topTrailing: ${number(b)}`])
-}
-
 export const farOf = (size: Size): string => (size.is === 'fixed' ? `.points(${number(size.px)})` : `.part(${size.is === 'part' ? fine(size.of) : 1})`)
 const paintOf = (paint: Paint, ink: Ink, pictureOf: (name: string) => string): Code => {
   const stops = 'stops' in paint ? `[${paint.stops.map(s => `(${ink(s.colour)}, ${thousandth(s.at)})`).join(', ')}]` : ''
@@ -52,7 +43,7 @@ const paintOf = (paint: Paint, ink: Ink, pictureOf: (name: string) => string): C
 const shadeOf = ({ x, y, blur, colour }: Shade, ink: Ink): string => call('', [`color: ${ink(colour)}`, `radius: ${number(blur / 2)}`, x !== 0 && `x: ${number(x)}`, y !== 0 && `y: ${number(y)}`])
 
 const strokeOf = ({ width, colour, dashed }: Edge, ink: Ink): string => (dashed ? `strokeBorder(${ink(colour)}, style: StrokeStyle(lineWidth: ${number(width)}, dash: [${number(width * 3)}]))` : `strokeBorder(${ink(colour)}, lineWidth: ${number(width)})`)
-const SIDES = { top: ['top', 'height'], right: ['trailing', 'width'], bottom: ['bottom', 'height'], left: ['leading', 'width'] } as const
+const SIDES = { top: ['.top', 'height'], right: ['.trailing', 'width'], bottom: ['.bottom', 'height'], left: ['.leading', 'width'] } as const
 
 export interface Worn {
   /** Behind what it holds. */
@@ -61,21 +52,17 @@ export interface Worn {
   readonly above: Code
   readonly whole: Code
 }
-/** Something can stand over the edges of one that is `covered`, so they lie under what it holds and not on top. */
-export function wornBy(node: Shown, covered: boolean, ink: Ink, pictureOf: (name: string) => string, miss: Miss): Worn {
+export function wornBy(node: Shown, ink: Ink, pictureOf: (name: string) => string, miss: Miss): Worn {
   const { ground, edges, shades, opacity, cuts, turn } = node.look, shape = shapeOf(node), isPlain = shape === 'Rectangle()', [first] = ground, inner = shades.filter(s => s.inside), outer = shades.filter(s => !s.inside)
   // What is cut to a shape already needs no ground in that shape. With one, SwiftUI rounds the ends of what has a colour inside of it as well.
-  const isWhole = isPlain || cuts, behind: string[] = [], lines: string[] = [], whole: string[] = [], on = covered ? '.background' : '.overlay'
+  const isWhole = isPlain || cuts, behind: string[] = [], above: string[] = [], whole: string[] = []
   if (inner.length && first?.is !== 'colour') miss('a shadow inside it', 'SwiftUI draws one only on a colour, and here is none or something else.')
   if (inner.length && first?.is === 'colour') behind.push(`.background(${ink(first.colour)}${inner.map(s => `.shadow(.inner${shadeOf(s, ink)})`).join('')}, in: ${shape})`)
   else if (ground.length === 1 && first?.is === 'colour') behind.push(isWhole ? `.background(${ink(first.colour)})` : `.background(${ink(first.colour)}, in: ${shape})`)
   else if (ground.length) behind.push(...block('.background', [...(ground.length > 1 ? block('ZStack', ground.toReversed().flatMap(one => paintOf(one, ink, pictureOf))) : paintOf(first!, ink, pictureOf)), ...(isWhole ? [] : [`${'  '.repeat(ground.length > 1 ? 0 : 1)}.clipShape(${shape})`])]))
   const sides = Object.entries(edges) as readonly (readonly [keyof typeof SIDES, Edge])[], same = sides.length === 4 && sides.every(([, e]) => e.width === sides[0]![1].width && e.colour === sides[0]![1].colour && e.dashed === sides[0]![1].dashed)
-  if (same) lines.push(`${on} { ${shape}.${strokeOf(sides[0]![1], ink)} }`)
-  // A straight line would stand out of a round corner.
-  const bent = same || isPlain ? [] : sides.filter(([, edge]) => !edge.dashed)
-  if (bent.length) lines.push(`${on} { ${call('Edges', [...bent.map(([side, { colour, width }]) => `${SIDES[side][0]}: (${ink(colour)}, ${number(width)})`), `corners: ${radiiOf(node)}`])} }`)
-  if (!same) for (const [side, edge] of sides) if (isPlain || edge.dashed) lines.push(`${on}(alignment: .${SIDES[side][0]}) { ${edge.dashed ? `Dashes(${SIDES[side][1] === 'height' ? '.horizontal' : '.vertical'}, ${ink(edge.colour)}, width: ${number(edge.width)})` : `${ink(edge.colour)}.frame(${SIDES[side][1]}: ${number(edge.width)})`} }`)
+  if (same) above.push(`.overlay { ${shape}.${strokeOf(sides[0]![1], ink)} }`)
+  else for (const [side, edge] of sides) above.push(`.overlay(alignment: ${SIDES[side][0]}) { ${edge.dashed ? `Dashes(${SIDES[side][1] === 'height' ? '.horizontal' : '.vertical'}, ${ink(edge.colour)}, width: ${number(edge.width)})` : `${ink(edge.colour)}.frame(${SIDES[side][1]}: ${number(edge.width)})`} }`)
   if (cuts) whole.push(isPlain ? '.clipped()' : `.clipShape(${shape})`)
   // It falls from the shape and not from the letters.
   for (const shade of outer) whole.push(`.background { ${shape}.fill(${first?.is === 'colour' ? ink(first.colour) : ink(shade.colour)}).shadow${shadeOf(shade, ink)}${shade.spread ? `.padding(${number(-shade.spread)})` : ''} }`)
@@ -86,5 +73,5 @@ export function wornBy(node: Shown, covered: boolean, ink: Ink, pictureOf: (name
     if (turn.degrees) whole.push(`.rotationEffect(.degrees(${number(turn.degrees)})${about})`)
     if (turn.x || turn.y) whole.push(`.offset(${[turn.x ? `x: ${number(turn.x)}` : '', turn.y ? `y: ${number(turn.y)}` : ''].filter(Boolean).join(', ')})`)
   }
-  return { behind: covered ? [...lines, ...behind] : behind, above: covered ? [] : lines, whole }
+  return { behind, above, whole }
 }

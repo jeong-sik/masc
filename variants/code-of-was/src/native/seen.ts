@@ -30,21 +30,6 @@ export const hasLine = (node: Node): boolean => node.is === 'words' || node.is =
 
 /** Whether it shows where it ends by itself, whatever it holds. */
 export const isOutlined = (node: Node): boolean => !isBare(node.look) || node.over.length > 0 || node.under.length > 0 || isPressed(node)
-/**
- * Whether something that it holds can stand over its own edges, however deep in there that is. A page draws those under all that a box holds.
- * What goes into a slot can be anything, and what is cut off at the edges ends there.
- */
-export const isCovered = (node: Node): boolean => !node.look.cuts && (node.is === 'slot' || node.over.length > 0 || kidsOf(node).some(kid => Object.values(kid.apart).some(by => by < 0) || isCovered(kid)))
-/** Whether something opens on it, over what is around it. */
-export const isOpening = ({ over }: Node): boolean => over.some(one => one.opens)
-const holdsOpening = (node: Node): boolean => nodesIn(node).some(isOpening)
-/** How high it is drawn over those that come after it, since something in it opens there. Of some that do, each can lie over the next, down to 0 for the last of all. */
-export function liftOf(kids: readonly Node[], i: number): number | undefined {
-  const one = kids[i]
-  if (!one || !holdsOpening(one)) return undefined
-  const lift = kids.slice(i, -1).filter(holdsOpening).length
-  return lift || kids.slice(0, i).some(holdsOpening) ? lift : undefined
-}
 /** Whether anybody sees how high it is, where that is more than what it holds takes. */
 export function isHighSeen(node: Node): boolean {
   if (isOutlined(node)) return true

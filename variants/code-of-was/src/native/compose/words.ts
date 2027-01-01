@@ -35,7 +35,6 @@ export function wording({ ink, face, once, chosen, takes }: Names, missAt: (node
   const words = (node: Words): Draw => {
     const { runs, align, straight, balanced, mostRows, byWord, rows, width } = node, main = runs.reduce((a, b) => (b.text.length > a.text.length ? b : a)), [first] = runs, isMade = runs.some(run => run.made !== undefined), all = runs.map(run => run.text).join('')
     if (runs.some(run => run.to !== undefined)) missAt(node)('a link among other words', 'It looks like one, and leads nowhere yet.')
-    if (runs.some(run => run.ground !== undefined)) missAt(node)('a colour behind a few words', 'It is as high as the whole line.', 'approximated')
     if (runs.some(run => run.type.lined?.ink)) missAt(node)('a line in a colour of its own', 'It has the colour of its words.', 'approximated')
     const isPlain = runs.length === 1 && !first!.raised && first!.ground === undefined, text: Given = isPlain ? says(all, first!.made) : { head: 'buildAnnotatedString', held: runs.map(run => appended(run, main)) }
     const isShort = straight && rows === 1 && width.is === 'hug'

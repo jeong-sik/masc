@@ -7,10 +7,10 @@ import { alongEnd, endOf, pushedBy } from '../ends.ts'
 import { ungridded } from '../plain.ts'
 import { isHeaped, unshared } from '../rows.ts'
 import { type Component, type Drawing, type End, type Field, type Free, type Grid, HUGS, isBare, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Sides, type Slot, type Stack, type Use, type Words } from '../screen.ts'
-import { isChoice, isEmpty, isFill, isHighSeen, isOpening, isPressed } from '../seen.ts'
+import { isChoice, isEmpty, isFill, isHighSeen, isPressed } from '../seen.ts'
 import type { Miss } from '../styles.ts'
 import { alignedAt, apartBy, type Box, boxed, sideAt, without } from './boxes.ts'
-import { type Dart, linesIn, listed, live, made, nameFor, px, quoted, several, spread, widgetFor, written } from './code.ts'
+import { type Dart, linesIn, listed, live, made, px, quoted, several, spread, widgetFor, written } from './code.ts'
 import { callingsOf, callOf, type Drawn, isShown, type Kept, nameIn, sayingBy, type Takes, TOLD } from './component.ts'
 import { areaOf, freely } from './free.ts'
 import { ALONG, flexed, isWrap, lineSit, needsLine, sitsIn, usualIn } from './lines.ts'
@@ -59,9 +59,8 @@ interface Around { readonly names: Names; readonly choices: Choices; /** The wid
 interface Writing { readonly rootOf: (node: Node, place: Place) => Dart; readonly freeOf: (one: Free) => Dart; readonly slots: ReadonlyMap<string, Place>; readonly parts: readonly Part[]; readonly kept: readonly Kept[] }
 
 function writing({ names: { face, drawing, paints, tells }, choices, wide: frame, componentAt, missAt, own, taken = [] }: Around): Writing {
-  const parts: Part[] = [], kept: Kept[] = [], once = naming(), oncePart = naming(), slots = new Map<string, Place>(), isKeeping = own !== undefined && nodesIn(own.body).some(isOpening), mine = (name: string) => (isKeeping ? `widget.${name}` : name)
-  const takes: Takes = { takes: own?.takes ?? [], callings: new Map([...callingsOf(own?.takes ?? [])].map(([name, one]) => [name, { its: mine(one.its), ...(one.change ? { change: mine(one.change) } : {}) }])) }, says = sayingBy(takes), nameOf = (name: string) => nameIn(takes, name), narrow = NARROWEST / frame, freeOf = freely((node, place) => viewOf(node, place), nameOf)
-  const { words, field, choice, keptBy } = wording({ ink: paints.ink, face, says, own: takes, choices, once, keep: one => kept.push(one) }, missAt)
+  const parts: Part[] = [], kept: Kept[] = [], oncePart = naming(), slots = new Map<string, Place>(), takes: Takes = { takes: own?.takes ?? [], callings: callingsOf(own?.takes ?? []) }, says = sayingBy(takes), nameOf = (name: string) => nameIn(takes, name), narrow = NARROWEST / frame, freeOf = freely((node, place) => viewOf(node, place), nameOf)
+  const { words, field, choice, keptBy } = wording({ ink: paints.ink, face, says, own: takes, choices, once: naming(), keep: one => kept.push(one) }, missAt)
   for (const name of taken) oncePart(name)
 
   // -- Rows and columns --
@@ -120,14 +119,9 @@ function writing({ names: { face, drawing, paints, tells }, choices, wide: frame
       children: several(kids.flatMap(kid => [...(hasEnd && kid.pushes.top ? [REST] : []), viewOf(kid, place), ...(hasEnd && kid.pushes.bottom ? [REST] : [])])),
     })
   }
-  /** `opened` is what keeps whether somebody has opened it, where something opens over what is around it. */
-  const foldsOf = (stack: Stack, inside: Inside, opened?: string): Held => {
-    const { kids: [title, ...rest], folds, gap, across } = stack, { wide, room } = inside, place: Place = { in: 'column', across: 'start', wide: wide === 'nothing' ? wide : 'at most', high: 'nothing', ...(room ? { room } : {}) }, spacing = gap !== 0 && px(gap)
-    const isOpen = live(`${opened}.isShowing`), button = (child: Dart) => made('Opens', { isOpen, onTap: live(`() => setState(${opened}.toggle)`), child }), nothing = made('SizedBox.shrink', {})
-    if (opened !== undefined && title && !rest.length) { const { view = nothing, ...more } = boxOf(stack, title, inside); return { ...more, view: button(view) } }
-    const head = title ? viewOf(title, { ...place, in: 'box' }) : nothing, held = rest.map(kid => viewOf({ ...kid, self: kid.self ?? across }, place))
-    if (opened === undefined) return { view: made('Folds', { title: head, isOpen: folds === 'open' && 'true', spacing, children: several(held) }) }
-    return { view: made('Column', { mainAxisSize: 'MainAxisSize.min', crossAxisAlignment: 'CrossAxisAlignment.start', spacing, children: listed([button(head), ...held.map(child => made('Visibility', { visible: isOpen, child }))]) }) }
+  const foldsOf = ({ kids: [title, ...rest], folds, gap, across }: Stack, { wide, room }: Inside): Dart => {
+    const place: Place = { in: 'column', across: 'start', wide: wide === 'nothing' ? wide : 'at most', high: 'nothing', ...(room ? { room } : {}) }
+    return made('Folds', { title: title ? viewOf(title, { ...place, in: 'box' }) : made('SizedBox.shrink', {}), isOpen: folds === 'open' && 'true', spacing: gap !== 0 && px(gap), children: several(rest.map(kid => viewOf({ ...kid, self: kid.self ?? across }, place))) })
   }
 
   // -- One thing in a box --
@@ -147,9 +141,9 @@ function writing({ names: { face, drawing, paints, tells }, choices, wide: frame
     if (!isAside && !isBelow) return { view: viewOf(kid, { in: 'box', across: 'start', wide, high, ...more }) }
     return standing(stack, x, y, viewOf(kid, { in: 'box', across: 'start', wide: looser(wide), high: looser(high), ...more }), inside)
   }
-  const stackOf = (stack: Stack, inside: Inside, opened?: string): Held => {
+  const stackOf = (stack: Stack, inside: Inside): Held => {
     const [only, second] = stack.kids
-    if (stack.folds) return foldsOf(stack, inside, opened)
+    if (stack.folds) return { view: foldsOf(stack, inside) }
     if (!only) return {}
     // What a component is given can be several things.
     if (!second && !stack.scrolls && stack.wraps === undefined && !hasSlot(stack)) return boxOf(stack, only, inside)
@@ -164,7 +158,7 @@ function writing({ names: { face, drawing, paints, tells }, choices, wide: frame
 
   // -- What something is, and how large --
   /** What a test calls the element with that mark. That of a component comes after the place that it stands at. */
-  const toldAt = (mark: string): Dart => (!own ? quoted(mark) : live(mark ? `'${isKeeping ? `\${${mine(TOLD)}}` : `$${TOLD}`}/${mark}'` : mine(TOLD)))
+  const toldAt = (mark: string): Dart => (!own ? quoted(mark) : live(mark ? `'$${TOLD}/${mark}'` : TOLD))
   /** What a size asks for that a box cannot say of itself. */
   const sizedBy = ({ limits, ratio, part, out }: Sized, view: Dart): Dart => {
     const shaped = ratio === undefined ? view : made('AspectRatio', { aspectRatio: thousandth(ratio), child: view }), held = ratio !== undefined && limits ? made('ConstrainedBox', { constraints: limits, child: shaped }) : shaped
@@ -193,11 +187,9 @@ function writing({ names: { face, drawing, paints, tells }, choices, wide: frame
     const free = without(pad, worn.kept), rest = isEmpty(node) && height.is === 'fixed' && width.is !== 'hug' ? NOWHERE : free, isHug = isHugging(node, sized.wide), isTall = isReached(node, sized.high)
     const inside: Inside = { wide: isHug ? 'exactly' : sized.wide, high: isTall ? 'exactly' : sized.high, ...roomIn(node, narrow), least: leastIn(node, place, narrow) }
     let box: Box = { width: sized.width, height: sized.height, limits: sized.ratio === undefined ? sized.limits : undefined, padding: isApart(rest) ? insets(rest) : undefined, cuts: worn.corners || look.cuts ? (isPicture || isScrolled) && !worn.corners ? false : look.cuts : false, corners: worn.corners, behind: worn.behind, above: worn.above }
-    const opened = isOpening(node) && isStack(node) ? `_${once(nameFor(node.called ?? '') ?? 'popup')}` : undefined
-    if (opened && isStack(node)) kept.push({ line: `final ${opened} = OverlayPortalController()${node.folds === 'open' ? '..show()' : ''};` })
     const inner = ((): Held => {
       switch (node.is) {
-        case 'row': case 'column': return stackOf(node, inside, opened)
+        case 'row': case 'column': return stackOf(node, inside)
         case 'grid': return {}
         case 'words': return wordsIn(node, inside)
         case 'field': {
@@ -228,15 +220,13 @@ function writing({ names: { face, drawing, paints, tells }, choices, wide: frame
     if (view && isHug) view = made('IntrinsicWidth', { child: view })
     if (view && isTall) view = made('IntrinsicHeight', { child: view })
     if (view && isScrolled) { view = made('SingleChildScrollView', { scrollDirection: 'Axis.horizontal', padding: box.padding, child: view }); box = { ...box, padding: undefined } }
-    const opens = above.filter(one => one.opens), rests = above.filter(one => !one.opens), isHeaped = rests.length > 0 || below.length > 0 || worn.things.length > 0
-    if (isHeaped || opened) {
+    if (above.length || below.length || worn.things.length) {
       // What stands on it, or behind what it holds, changes nothing of how large it is.
       const held = view === undefined && !box.padding ? (box.width && box.height ? [] : [made('SizedBox.shrink', {})]) : [boxed({ padding: box.padding, at: inner.at, child: view })], isGiven = inside.wide === 'exactly' || inside.high === 'exactly' || least.width !== undefined || least.height !== undefined
-      view = !isHeaped ? held[0] : made('Stack', { clipBehavior: 'Clip.none', fit: isGiven && view !== undefined && 'StackFit.passthrough', children: listed([...worn.things, ...below.map(one => freeOf(one, worn.kept)), ...held, ...rests.map(one => freeOf(one, worn.kept))]) })
-      if (opened) view = made('Opened', { controller: live(opened), over: listed(opens.map(one => freeOf(one, worn.kept))), child: view })
+      view = made('Stack', { clipBehavior: 'Clip.none', fit: isGiven && view !== undefined && 'StackFit.passthrough', children: listed([...worn.things, ...below.map(one => freeOf(one, worn.kept)), ...held, ...above.map(one => freeOf(one, worn.kept))]) })
       box = { ...box, padding: undefined }
     } else box = { ...box, at: inner.at }
-    const worded = boxed({ ...box, child: view }), told = list ? list.around(worded) : meant(node, worded), whole = node.through === 'all' ? made('IgnorePointer', { child: told }) : told, { opacity, turn } = look, faint = opacity === 1 ? whole : made('Opacity', { opacity: thousandth(opacity), child: whole })
+    const worded = boxed({ ...box, child: view }), told = list ? list.around(worded) : meant(node, worded), whole = node.through ? made('IgnorePointer', { child: told }) : told, { opacity, turn } = look, faint = opacity === 1 ? whole : made('Opacity', { opacity: thousandth(opacity), child: whole })
     const at = turn && (['x', 'y'] as const).map(name => (turn.about[name] === 0.5 ? 'center' : turn.about[name] === 0 ? 'start' : turn.about[name] === 1 ? 'end' : undefined)) as (End | undefined)[] | undefined
     const about = turn && at && !(at[0] === 'center' && at[1] === 'center') && (at[0] && at[1] ? `Alignment.${{ start: 'top', center: 'center', end: 'bottom' }[at[1]]}${{ start: 'Left', center: 'Center', end: 'Right' }[at[0]]}` : made('Alignment', {}, [thousandth(turn.about.x * 2 - 1), thousandth(turn.about.y * 2 - 1)]))
     const turned = turn ? made('Turned', { degrees: turn.degrees !== 0 && number(turn.degrees), scale: turn.scale !== 1 && thousandth(turn.scale), x: turn.x !== 0 && px(turn.x), y: turn.y !== 0 && px(turn.y), about, child: faint }) : faint
@@ -246,7 +236,7 @@ function writing({ names: { face, drawing, paints, tells }, choices, wide: frame
   }
   /** What a box holds that neither says nor shows anything, and holds that alone. */
   const aloneIn = (node: Node, place: Place): Node | undefined => {
-    if (!isStack(node) || node.kids.length !== 1 || hasSlot(node) || node.folds || node.scrolls || node.wraps !== undefined || !['column', 'row', 'box'].includes(place.in) || !isBare(node.look) || isApart(node.pad) || Object.keys(node.means).length > 0 || node.through === 'all' || (tells && node.mark !== undefined)) return undefined
+    if (!isStack(node) || node.kids.length !== 1 || hasSlot(node) || node.folds || node.scrolls || node.wraps !== undefined || !['column', 'row', 'box'].includes(place.in) || !isBare(node.look) || isApart(node.pad) || Object.keys(node.means).length > 0 || node.through || (tells && node.mark !== undefined)) return undefined
     const { width, height, limits, ratio, part, out } = sizesOf(node, place)
     if (width || height || limits || ratio || part || out) return undefined
     const kid = node.kids[0]!, isRow = node.is === 'row', x = isRow ? alongEnd(node.along) : endOf(kid.self ?? node.across), y = isRow ? endOf(kid.self ?? node.across) : alongEnd(node.along)
@@ -280,7 +270,7 @@ function writing({ names: { face, drawing, paints, tells }, choices, wide: frame
     if (alone) return viewOf(alone, place, isSoft)
     const from = kept.length, body = rootOf(node, its)
     // What keeps which one of a group is on is where all of them are.
-    if (own || linesIn(body) <= LONG || choices.isTorn(whole) || choices.isOpened(whole)) return around(apartBy(node.apart, body))
+    if (own || linesIn(body) <= LONG || choices.isTorn(whole)) return around(apartBy(node.apart, body))
     const name = oncePart(`_${widgetFor(node.called ?? '') ?? 'Section'}`)
     parts.push({ name, body, kept: kept.splice(from) })
     return around(apartBy(node.apart, made(name, {})))

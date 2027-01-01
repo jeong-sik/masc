@@ -215,6 +215,6 @@ test('a word stands right beside a part, and apart from it only where somebody w
   const { components } = componentsOf(parts, sheet), { scripts, held } = await disk(t, components), react = new Map(reactFiles(components, 'try', new Map()).files.map(f => [f.file, f.text]))
   const [drawn, elements] = [await held(drawnOf(sheet, parts)), await held(sheetOf(sheet, parts, components, [...scripts.keys()]))]
   // No comment is drawn, and all the white space in one place is one space. An element of React also says which part it is of.
-  const seen = [drawn.found.markup, elements.found.markup, markupOf(run(react, PAGE, {}).inside)].map(markup => markup.replace(/<!--.*?-->| data-part="[^"]*"/g, '').replace(/\s+/g, ' ').trim())
+  const seen = [drawn.found.markup, elements.found.markup, markupOf(run(react, PAGE, {}))].map(markup => markup.replace(/<!--.*?-->| data-part="[^"]*"/g, '').replace(/\s+/g, ' ').trim())
   assert.deepEqual(seen, [wanted, wanted, wanted])
 })

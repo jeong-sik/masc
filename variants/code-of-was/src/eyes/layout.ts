@@ -326,12 +326,7 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     return begin && last ? [{ text, rows, at: areaOf(range.getBoundingClientRect()), tall: hundredth(last.height), ...(rows > 1 ? { from: areaOf(begin).x, to: hundredth(last.right + scrollX) } : {}) }] : []
   }
   // Nobody can ask how large these were asked to be, so it is read from the rules that reach them.
-  /** The sides that a declaration speaks of, in the order of its values. */
-  const STANDS: Readonly<Record<string, readonly string[]>> = {
-    top: ['top'], right: ['right'], bottom: ['bottom'], left: ['left'], width: ['width'], height: ['height'], 'inline-size': ['width'], 'block-size': ['height'],
-    inset: ['top', 'right', 'bottom', 'left'], 'inset-block': ['top', 'bottom'], 'inset-block-start': ['top'], 'inset-block-end': ['bottom'], 'inset-inline': ['left', 'right'], 'inset-inline-start': ['left'], 'inset-inline-end': ['right'],
-  }
-  const apart = (list: string) => list.match(/(?:[^,(]|\((?:[^()]|\([^()]*\))*\))+/g) ?? []
+  const STANDS = ['top', 'right', 'bottom', 'left', 'width', 'height'], apart = (list: string) => list.match(/(?:[^,(]|\((?:[^()]|\([^()]*\))*\))+/g) ?? []
   const rules = readRules(MARK, value => value).rules.filter(({ on }) => on), besides = rules.flatMap(({ selector, sets }) => apart(selector).flatMap(one => {
     const [, of = '', side] = /^\s*(.*?)::?(before|after|(?:-webkit-input-)?placeholder|-webkit-progress-(?:bar|value))\s*$/s.exec(one) ?? []
     return side ? [{ of: of && !/[\s>+~]$/.test(of) ? of : `${of}*`, side: `::${side}`, sets }] : []
@@ -339,9 +334,9 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
   const reaches = (e: Element, selector: string) => { try { return e.matches(selector) } catch { return false } }
   const asksBeside = (e: Element, side: string, s: CSSStyleDeclaration): Style => {
     const said = new Map<string, string>()
-    for (const { of, side: its, sets } of besides) if (its === side && reaches(e, of)) for (const [name, value] of Object.entries(sets)) {
-      const each = value.replace(/\s*!important$/, '').match(/(?:[^\s(]|\((?:[^()]|\([^()]*\))*\))+/g) ?? []
-      STANDS[name]?.forEach((p, i) => said.set(p, each[i] ?? each[i - 2] ?? each[0] ?? value))
+    for (const { of, side: its, sets } of besides) if (its === side && reaches(e, of)) for (const p of STANDS) {
+      const is = sets[p] ?? (/^(top|right|bottom|left)$/.test(p) ? sets['inset'] : undefined)
+      if (is !== undefined) said.set(p, is)
     }
     return Object.fromEntries([...said].flatMap(([p, is]) => (is === 'auto' ? [] : [[p, s.getPropertyValue(p)]])))
   }

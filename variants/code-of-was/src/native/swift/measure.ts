@@ -43,8 +43,6 @@ export function measuring(width: number): Measures {
   const isLoose = (node: Node, way: Way, across: Across): boolean => {
     const { width, least, most, ratio, self } = node, isAtStart = way === 'grid' || (way === 'column' && begins(self ?? across))
     if (!isAtStart || !isFill(width) || least.width !== undefined || most.width !== undefined || ratio !== undefined || isOutlined(node) || sticksOut(node, way)) return false
-    // It would end where a part of it does, and the next one that asks would get a part of that.
-    if (kidsOf(node).some(kid => kid.width.is === 'part')) return false
     // What is spread over a row makes that as wide as it can get.
     return node.is === 'words' ? node.align === 'start' : node.is === 'column' ? begins(node.across) : node.is === 'row' ? (node.along === 'start' || (node.along === 'between' && node.kids.length > 1)) && !node.scrolls : false
   }

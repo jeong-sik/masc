@@ -33,15 +33,15 @@ const rankOf = (taken: Taken): number => (propOf(taken) === 'children' ? 3 : tak
 const LATE = 2
 const inOrder = (all: readonly Taken[]): readonly Taken[] => all.toSorted((a, b) => rankOf(a) - rankOf(b))
 
-/** The code of a component, what it keeps itself, and the kind of style that its outer view takes. */
-export interface Drawn { readonly component: Component; readonly states: Code; readonly code: Code; readonly wears: 'ViewStyle' | 'TextStyle' | 'ImageStyle' }
+/** The code of a component, and the kind of style that its outer view takes. */
+export interface Drawn { readonly component: Component; readonly code: Code; readonly wears: 'ViewStyle' | 'TextStyle' | 'ImageStyle' }
 const WIDE = 100
 /** All the ways that a part looks. Those that take the same say so once. */
 export function functionsOf(all: readonly Drawn[], tells: boolean): Code {
   const known = new Map<string, string>()
   return all.flatMap((one, i) => [...(i ? [''] : []), ...functionOf(one, tells, known)])
 }
-function functionOf({ component: { name, part, about, takes }, states, code, wears }: Drawn, tells: boolean, known: Map<string, string>): Code {
+function functionOf({ component: { name, part, about, takes }, code, wears }: Drawn, tells: boolean, known: Map<string, string>): Code {
   const all = inOrder(takes), of = (some: readonly Taken[]) => some.flatMap(one => propsOf(one, takes))
   const props: readonly Prop[] = [...of(all.filter(one => rankOf(one) < LATE)), { name: 'style', type: `StyleProp<${wears}>`, isFree: true }, ...(tells ? [{ name: 'testID', type: 'string' }] : []), ...of(all.filter(one => rankOf(one) >= LATE))]
   const taken = props.map(one => (one.otherwise === undefined ? one.name : `${one.name} = ${one.otherwise}`))
@@ -50,7 +50,7 @@ function functionOf({ component: { name, part, about, takes }, states, code, wea
   return [
     ...(isNew ? [`export interface ${type} {`, ...indented(typed), '}'] : []),
     ...remark(about, part),
-    ...(head.length <= WIDE ? [head] : [`export function ${name}({`, ...indented(taken.map(one => `${one},`)), `}: ${type}) {`]), ...indented([...states, ...returned(code)]), '}',
+    ...(head.length <= WIDE ? [head] : [`export function ${name}({`, ...indented(taken.map(one => `${one},`)), `}: ${type}) {`]), ...indented(returned(code)), '}',
   ]
 }
 

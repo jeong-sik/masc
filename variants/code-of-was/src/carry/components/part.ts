@@ -8,14 +8,10 @@ import type { Part } from '../../expand.ts'
 import type { Loss } from '../../loss.ts'
 import { type Asked, still, type Stilled } from '../../still.ts'
 import { ended } from '../../syntax.ts'
-import { attributeOf, drawnOf, element, isComment, isElement, isPlain, isStyles, isText, nodesOf, pageOf, partOf, written } from '../../tree.ts'
+import { attributeOf, drawnOf, isComment, isElement, isPlain, isStyles, isText, nodesOf, pageOf, partOf, written } from '../../tree.ts'
 
 /** `{name}` or `{name=otherwise}`, which the attribute of that name fills. */
 export interface Hole { readonly name: string; readonly otherwise: string | undefined }
-
-export type Attributes = readonly { readonly name: string; readonly value: string }[]
-/** What stands on html and on body, for which a site has one element. */
-export type Wore = Readonly<Record<'html' | 'body', Attributes>>
 
 export interface Component {
   readonly name: string
@@ -34,8 +30,6 @@ export interface Component {
   readonly needs: ReadonlySet<string>
   /** Whether a page can take it as an element. */
   readonly element: boolean
-  /** Of the page alone. */
-  readonly wore?: Wore
 }
 export type Components = ReadonlyMap<string, Component>
 
@@ -66,7 +60,7 @@ export function piecesOf(text: string, { holes }: Pick<Component, 'holes'>): rea
 }
 
 /** Its attributes as they are written. The parser takes xlink:href apart. */
-export const attributesOf = (element: Tree.Element): Attributes => element.attrs.map(({ prefix, name, value }) => ({ name: prefix ? `${prefix}:${name}` : name, value }))
+export const attributesOf = (element: Tree.Element) => element.attrs.map(({ prefix, name, value }) => ({ name: prefix ? `${prefix}:${name}` : name, value }))
 export const textIn = (element: Tree.Element): string => element.childNodes.map(c => (isText(c) ? c.value : '')).join('')
 export const isWords = (node: Tree.Node): node is Tree.TextNode => isText(node) && !isStyles(node)
 
@@ -103,29 +97,8 @@ const FROM_A_SITE = 'https://site.invalid/'
 /** What the page of a design is called among its components. No part has a capital in its name. */
 export const PAGE = 'Page'
 
-/** The attribute that says of which design an element is the page. */
-export const PAGE_OF = 'data-page-of'
-/** Whose page it is, and its language where it does not say that itself. */
-interface Whose { readonly design: string; readonly lang: string }
-/** What html and body can both have, and what stands between the two then. Of anything else that of body counts. */
-const JOINED: ReadonlyMap<string, string> = new Map([['class', ' '], ['style', '; ']])
-function woreOf(body: Tree.Element, whose: Whose | undefined): Wore {
-  const root = body.parentNode, html = root && isElement(root) ? attributesOf(root) : []
-  return { html: [...(whose && !html.some(({ name }) => name === 'lang') ? [{ name: 'lang', value: whose.lang }] : []), ...html], body: attributesOf(body) }
-}
-/** One element that stands for html and body in a site, with what stands on the two. */
-function standingFor(body: Tree.Element, wore: Wore, whose: Whose | undefined): Tree.Element {
-  const all = new Map(wore.html.map(({ name, value }) => [name, value]))
-  for (const { name, value } of wore.body) { const before = all.get(name), between = JOINED.get(name); all.set(name, before !== undefined && between !== undefined ? `${before}${between}${value}` : value) }
-  if (whose) all.set(PAGE_OF, whose.design)
-  const stands = element('div', Object.fromEntries(all))
-  stands.childNodes = body.childNodes
-  for (const node of stands.childNodes) node.parentNode = stands
-  return stands
-}
-
 /** The components of a design by their names, those of the parts first and the page last, where there is one. */
-export function componentsOf(parts: readonly Part[], sheet: string | undefined, whose?: Whose): { readonly components: Components; readonly lost: readonly Loss[] } {
+export function componentsOf(parts: readonly Part[], sheet: string | undefined): { readonly components: Components; readonly lost: readonly Loss[] } {
   const lost: Loss[] = [], trees = new Map(parts.map(({ name, html }) => { const tree = partOf(html); tree.childNodes = drawnOf(tree); return [name, tree] as const }))
   const isPart = (element: Tree.Element): boolean => isPlain(element) && trees.has(element.tagName)
   const partsIn = (tree: Tree.DocumentFragment) => new Set([...nodesOf(tree)].flatMap(n => (isElement(n) && isPart(n) ? [n.tagName] : [])))
@@ -192,11 +165,11 @@ export function componentsOf(parts: readonly Part[], sheet: string | undefined, 
   // Nothing is given to the page, so a brace in it is a letter and a slot is an element like any other. What is taken out of it is told for sheet.html.
   const page = pageOf(sheet), tree = partOf('')
   still(page, asksIn(components))
-  const css = styled(page), body = bodyOf(page), head = body.parentNode?.childNodes.find(n => n.nodeName === 'head'), wore = woreOf(body, whose), stands = standingFor(body, wore, whose)
-  tree.childNodes = [stands]
-  stands.parentNode = tree
-  for (const what of new Set(head && isElement(head) ? head.childNodes.filter(isElement).map(e => `${e.tagName} of head`) : [])) lost.push({ in: `components/${PAGE}`, what, outcome: 'dropped', say: 'A component stands inside the body of a site, so this is for the site to say.' })
-  components.set(PAGE, { name: PAGE, about: [], tree, css, holes: new Map(), addresses: new Set(), slots: new Set(), needs: partsIn(tree), element: false, wore })
+  const css = styled(page), body = bodyOf(page), root = body.parentNode, head = root?.childNodes.find(n => n.nodeName === 'head')
+  tree.childNodes = body.childNodes
+  const around = [...(head && isElement(head) ? head.childNodes.filter(isElement).map(e => `${e.tagName} of head`) : []), ...[body, root].flatMap(e => (e && isElement(e) ? e.attrs.map(a => `${a.name} of ${e.tagName}`) : []))]
+  for (const what of new Set(around)) lost.push({ in: `components/${PAGE}`, what, outcome: 'dropped', say: 'A component stands inside the body of a site, so this is for the site to say.' })
+  components.set(PAGE, { name: PAGE, about: [], tree, css, holes: new Map(), addresses: new Set(), slots: new Set(), needs: partsIn(tree), element: false })
   return { components, lost }
 }
 

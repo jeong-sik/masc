@@ -85,16 +85,19 @@ it('keeps the verdict filter while a delayed grade settles and never changes sto
   const data = readStudyRows(rows, address)
   const answer = data.answers[0]
   if (!answer) throw new Error('no graded answer')
-  const pending = { ...answer, verdict: 'awaiting_judgment' as const }
-  const panel = (item: typeof answer) => html`<${StudyFeedback}
-    data=${{ ...data, answers: [item, ...data.answers.slice(1)] }} askId=${null} onLeave=${vi.fn()} />`
+  const pending = { ...answer, verdict: 'awaiting_judgment' as const, grading: { kind: 'waiting' as const, requestId: 'new' } }
+  const panel = (item: typeof answer, others = data.answers.slice(1)) => html`<${StudyFeedback}
+    data=${{ ...data, answers: [item, ...others] }} askId=${null} onLeave=${vi.fn()} />`
   const view = render(panel(pending))
   const score = () => view.getByText('누적 정답').nextElementSibling?.textContent
   const before = score()
   fireEvent.click(view.getByRole('button', { name: '채점 대기' }))
-  expect(view.container.querySelectorAll('details[data-verdict]')).toHaveLength(1)
+  expect(view.container.querySelectorAll('details[data-verdict]')).toHaveLength(2)
   view.rerender(panel(answer))
   expect(view.getByRole('button', { name: '채점 대기', pressed: true })).toBeTruthy()
+  const dispute = view.container.querySelector('details[data-verdict="correct"]')
+  expect(dispute?.textContent).toContain('재채점 대기')
+  view.rerender(panel(answer, data.answers.slice(1).map(entry => ({ ...entry, grading: null }))))
   expect(view.container.querySelector('details[data-verdict]')).toBeNull()
   expect(score()).toBe(before)
   fireEvent.click(view.getByRole('button', { name: '모두' }))

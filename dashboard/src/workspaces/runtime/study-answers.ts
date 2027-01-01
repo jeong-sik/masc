@@ -54,13 +54,18 @@ function sourceLink({ kind, pin }: Citation): string | null {
   }
 }
 
+// A new request after a dispute leaves the last published verdict in force.
+export function regrading({ verdict, grading }: Feedback) {
+  return verdict !== 'awaiting_judgment' && grading !== null && grading.kind !== 'failed'
+}
+
 function GradeStatus({ entry, waits, onLeave }: { entry: Feedback; waits: GradeWaits | null; onLeave: () => void }) {
   const grade = entry.grading
   if (!grade) return null
-  if (grade.kind === 'problem') return html`<p role="status">${grade.message}</p>`
-  if (entry.verdict !== 'awaiting_judgment') return null
+  if (grade.kind !== 'waiting') return html`<p role="status">${grade.message}</p>`
   const wait = grade.requestId && waits?.get(grade.requestId)
-  if (!wait) return html`<p role="status">답안을 저장했습니다. 채점 결과를 기다리고 있습니다.</p>`
+  if (!wait) return html`<p role="status">${regrading(entry)
+    ? '새 판정이 나올 때까지 이전 판정을 유지합니다.' : '답안을 저장했습니다. 채점 결과를 기다리고 있습니다.'}</p>`
   return html`
     <div className="study-grade-wait" role="status" aria-label="채점 대기 사유">
       <b>${wait.label}</b>
@@ -158,6 +163,7 @@ function AnswerRow({ entry, open, onLeave, practice, showNote, waits }: {
       }}>
       <summary>
         <span className="study-verdict">${verdicts[entry.verdict]}</span> ${entry.topic}
+        ${regrading(entry) && html`<span> · 재채점 대기</span>`}
         <strong>${entry.prompt}</strong>
       </summary>
       ${expanded && html`
@@ -190,7 +196,7 @@ export function AnswerList({ answers, review, history, onLeave, practice, waits 
   const visible = useMemo(() => answers.filter(entry => {
     switch (filter) {
       case 'review': if (!available.has(attemptKey(entry))) return false; break
-      case 'waiting': if (entry.verdict !== 'awaiting_judgment') return false; break
+      case 'waiting': if (entry.verdict !== 'awaiting_judgment' && !regrading(entry)) return false; break
       case 'all': break
     }
     return foundIn(entry, needle)

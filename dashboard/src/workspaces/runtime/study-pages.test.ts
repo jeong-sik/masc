@@ -8,6 +8,7 @@ import { html } from '../../lib/html'
 import { expectWireRecord } from '../../lib/wire-decode'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { StudyDialog } from './study-dialog'
+import { StudyFeedback } from './study-feedback'
 import { studyInstallation } from './study-control'
 import { InstallationRowActions } from './study-row-actions'
 import type { LaneAddonInstanceRow } from './types'
@@ -163,6 +164,21 @@ it('attributes a refusal to its written answer only while the queue is current, 
   await waitFor(() => expect(view.container.querySelector('[data-verdict="void"]')).toBeTruthy())
   expect(status()).toBeNull()
   expect(request.mock.calls.map(([url]) => String(url))).toEqual([path, path, path, path])
+})
+
+it('keeps the recorded grade while its dispute waits and restricts the job link to administrators', async () => {
+  const waiting = [{ ...refused, request_id: 's02-ask-grade-q1-1' }]
+  const instance = { ...serving, host_requests: { waiting_complete: true, waiting } }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(json({ instances: [instance], rows })))
+  const read = await loadStudy({ ...target, askId: 's02-ask' }, 'manual')
+  if (read.kind !== 'value') throw new Error('lost the recorded verdict')
+  const view = render(html`<${StudyFeedback} data=${read.data.results} waits=${read.data.waits} askId="s02-ask" onLeave=${vi.fn()} />`)
+  const status = () => view.getByRole('status', { name: '채점 대기 사유' })
+  expect(status().closest('details')?.getAttribute('data-verdict')).toBe('correct')
+  expect(within(status()).getByRole('link').getAttribute('href')).toBe('#/models?job=quiz%2Fgrade')
+  act(() => { authSession.value = makeSignedInSession({ role: 'worker' }) })
+  await waitFor(() => expect(within(status()).queryByRole('link')).toBeNull())
+  expect(view.getByRole('status', { name: '이번 회차' }).textContent).toContain('1 / 1')
 })
 
 it('keeps the wait from the page revision that actually supplied the answer', async () => {

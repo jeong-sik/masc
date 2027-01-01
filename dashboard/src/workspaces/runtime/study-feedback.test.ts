@@ -58,8 +58,9 @@ it('reads the package score, recovery and open topics only from the named worker
 it('waits for a published round and keeps partial results distinct from a perfect round', () => {
   updateUserPrefs({ theme: 'cult' })
   const data = readStudyRows(rows, address)
-  const panel = (ask: string, rounds = data.rounds) =>
-    html`<${StudyFeedback} data=${{ ...data, rounds }} askId=${ask} onLeave=${vi.fn()} />`
+  const settled = data.answers.map(entry => entry.askId === 's02-ask' ? { ...entry, grading: null } : entry)
+  const panel = (ask: string, rounds = data.rounds, answers: typeof data.answers = settled) =>
+    html`<${StudyFeedback} data=${{ ...data, rounds, answers }} askId=${ask} onLeave=${vi.fn()} />`
   const awaiting = new Map(data.rounds)
   awaiting.delete('s02')
   const view = render(panel('s02-ask', awaiting))
@@ -82,8 +83,14 @@ it('waits for a published round and keeps partial results distinct from a perfec
   expect(pose()).toBe('review')
   view.rerender(withCounts({ score: { n: 0, d: 0 } }))
   expect(pose()).toBe('review')
+  // The recorded s02 verdict is correct, with a second dispute still open.
+  view.rerender(panel('s02-ask', data.rounds, data.answers))
+  expect(pose()).toBe('waiting')
+  expect(result().textContent).toContain('재채점 대기 1')
+  expect(result().textContent).toContain('1 / 1')
   view.rerender(panel('s02-ask'))
   expect(pose()).toBe('done')
+  expect(result().textContent).not.toContain('재채점 대기')
   expect(result().textContent).toContain('1 / 1')
 })
 

@@ -24,7 +24,7 @@ export interface Fraction { readonly n: number; readonly d: number }
 export type Verdict = 'correct' | 'incorrect' | 'skipped' | 'void' | 'awaiting_judgment'
 export interface Citation { readonly kind: string; readonly pin: string; readonly quote: string; readonly source: string }
 type Grading = { readonly requestId: string | null } & (
-  { readonly kind: 'waiting' } | { readonly kind: 'problem'; readonly message: string })
+  { readonly kind: 'waiting' } | { readonly kind: 'held' | 'failed'; readonly message: string })
 export type GradeWaits = ReadonlyMap<string, HostWait | null>
 export interface Feedback {
   readonly item: string
@@ -103,16 +103,16 @@ function gradingOf(raw: unknown): Grading | null {
   if (raw === null) return null
   const grade = record(raw)
   const requestId = isNonBlank(grade.request_id) ? grade.request_id : null
-  const problem = (message: string): Grading => ({ kind: 'problem', message, requestId })
+  const held = (message: string): Grading => ({ kind: 'held', message, requestId })
   switch (text(grade, 'state')) {
-    case 'failed': return problem(`채점 실패 · ${text(grade, 'kind')}`)
+    case 'failed': return { kind: 'failed', requestId, message: `채점 실패 · ${text(grade, 'kind')}` }
     case 'waiting': {
       if (grade.delivery === undefined) return { kind: 'waiting', requestId }
       const status = text(child(grade, 'delivery'), 'state')
       switch (status) {
-        case 'grants_changed': return problem('자료 권한이 달라져 채점 요청을 보류했습니다.')
-        case 'body_unavailable': return problem('저장한 답안을 읽지 못해 채점을 보류했습니다.')
-        case 'exceeds_frame': return problem('답안이 전송 한도를 넘어 채점을 보류했습니다.')
+        case 'grants_changed': return held('자료 권한이 달라져 채점 요청을 보류했습니다.')
+        case 'body_unavailable': return held('저장한 답안을 읽지 못해 채점을 보류했습니다.')
+        case 'exceeds_frame': return held('답안이 전송 한도를 넘어 채점을 보류했습니다.')
         default: throw new Error(`알 수 없는 채점 전송 상태입니다 (${status}).`)
       }
     }
@@ -279,8 +279,8 @@ function gradeWaits(instance: Fields, results: StudyResults): GradeWaits {
     || !isRecord(instance.configuration) || !isNonBlank(instance.configuration.revision)) return new Map()
   const ids = results.answers.flatMap(({ grading }) => grading?.requestId ? [grading.requestId] : [])
   const waits = modelWaits(instance, ids)
-  for (const { grading, verdict } of results.answers) {
-    if (grading?.requestId && (verdict !== 'awaiting_judgment' || grading.kind !== 'waiting')) waits.delete(grading.requestId)
+  for (const { grading } of results.answers) {
+    if (grading?.requestId && grading.kind !== 'waiting') waits.delete(grading.requestId)
   }
   return waits
 }

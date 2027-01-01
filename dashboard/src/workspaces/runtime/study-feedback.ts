@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { StudyGuide } from './study-guide'
 import { html } from '../../lib/html'
-import { AnswerList, AnswerNote, attemptKey, verdicts } from './study-answers'
+import { AnswerList, AnswerNote, attemptKey, regrading, verdicts } from './study-answers'
 import type { Feedback, Fraction, GradeWaits, StudyResults } from './study-results'
 import './study.css'
 
@@ -183,6 +183,7 @@ export function StudyFeedback({ data, askId, onLeave, onHistory, history = 'read
   const answers = view.kind === 'round' ? data.answers.filter((item) => item.askId === askId) : data.answers
   const first = answers[0]
   const round = view.kind === 'round' && first ? data.rounds.get(first.sessionId) : undefined
+  const rechecks = round ? answers.filter(regrading).length : 0
   const shortfall = round?.shortfall
   const issued = shortfall && answers.length === shortfall.posed
     && answers.every(a => a.sessionId === first?.sessionId)
@@ -201,9 +202,9 @@ export function StudyFeedback({ data, askId, onLeave, onHistory, history = 'read
       }}>${label}</button>`
   return html`
     ${round && html`<section className="study-round" aria-label="이번 회차" role="status">
-      <${StudyGuide} pose=${round.pending > 0 ? 'waiting' : allCorrect ? 'done' : 'review'} />
+      <${StudyGuide} pose=${round.pending > 0 || rechecks > 0 ? 'waiting' : allCorrect ? 'done' : 'review'} />
       <h3>이번 회차 정답 ${ratio(round.score)}</h3>
-      <span>채점 대기 ${round.pending} · 건너뜀 ${round.skipped} · 무효 ${round.voided}</span>
+      <span>채점 대기 ${round.pending}${rechecks > 0 && ` · 재채점 대기 ${rechecks}`} · 건너뜀 ${round.skipped} · 무효 ${round.voided}</span>
       ${issued && html`<p className="study-round-issued" role="note" aria-label="출제 내역">
         요청한 ${issued.requested}문항 중 ${issued.posed}문항을 출제했습니다.${issued.rejected ? ` 후보 ${issued.rejected}개를 제외했습니다.` : ''}
       </p>`}

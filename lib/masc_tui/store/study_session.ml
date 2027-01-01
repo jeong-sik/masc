@@ -137,12 +137,20 @@ let scroll_by ~max_scroll delta t =
 let selection t =
   match current t with Some p -> Some p.card.item_id | None -> t.item
 
+(* A transient hold or its new deadline cannot change the graded lesson
+   under the reader. A new verdict, explanation or citation still can. *)
+let same_lesson (before : Wire_study.card) (after : Wire_study.card) =
+  match before.grading_problem, after.grading_problem with
+  | Some (Grade_wait _), Some (Grade_wait _) ->
+      { before with grading_problem = after.grading_problem } = after
+  | _ -> before = after
+
 let show (report : Wire_study.report) t =
   let previous = current t in
   let item = match previous with Some p -> Some p.card.item_id | None -> t.item in
   let keep acc (card : Wire_study.card) =
     match By_id.find_opt card.item_id t.remembered with
-    | Some prior when prior = card -> By_id.add card.item_id card acc
+    | Some prior when same_lesson prior card -> By_id.add card.item_id card acc
     | None | Some _ -> acc
   in
   let remembered =
@@ -153,7 +161,7 @@ let show (report : Wire_study.report) t =
   (* Follow a reordering. A revised lesson needs a fresh reveal, even
      when the same question remains selected. *)
   match previous, current fresh with
-  | Some before, Some after when before.card = after.card -> fresh
+  | Some before, Some after when same_lesson before.card after.card -> fresh
   | (Some _ | None), Some after -> select (Some after.card.item_id) fresh
   | (Some _ | None), None -> select None fresh
 

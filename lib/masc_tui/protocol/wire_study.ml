@@ -22,7 +22,7 @@ type verdict = Correct | Incorrect | Skipped | Awaiting_judgment | Void
 type expectation = Choices of string list | Rubric of string list | Withheld
 type grading_problem =
   | Grade_failed of string | Grants_changed | Body_unavailable | Exceeds_frame
-  | Host_wait of Wire_study_wait.reason
+  | Grade_wait of Wire_study_wait.reason option
 
 type study_note = { topic : string; summary : string }
 
@@ -120,7 +120,7 @@ let grading_problem waits fields =
       | "waiting" ->
           let* delivery = optional_object_field status "delivery" in
           (match delivery with
-           | None -> Ok (Option.map (fun reason -> Host_wait reason) (Wire_study_wait.find waits status))
+           | None -> Ok (Some (Grade_wait (Wire_study_wait.find waits status)))
            | Some d ->
                let* problem = required_nonblank_string d "state" in
                match problem with
@@ -154,7 +154,6 @@ let card ~waits ~field ~row fields =
   let* item_id = required_nonblank_string fields "item_id" in
   let* topic = required_nonblank_string fields "topic" in
   let* verdict = decode_enum ~field verdict fields in
-  let waits = if verdict = Awaiting_judgment then waits else Wire_study_wait.empty in
   let* grading_problem = grading_problem waits fields in
   let* question = required_object_field fields "question" in
   (* An observation carries the author's question. Only the open Ask has

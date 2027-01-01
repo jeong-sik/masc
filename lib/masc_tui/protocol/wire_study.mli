@@ -26,7 +26,8 @@ type expectation =
 
 type grading_problem =
   | Grade_failed of string | Grants_changed | Body_unavailable | Exceeds_frame
-  | Host_wait of Wire_study_wait.reason
+  | Grade_wait of Wire_study_wait.reason option
+      (** An objection can be pending while the previous verdict still counts. *)
 
 type study_note = { topic : string; summary : string }
 

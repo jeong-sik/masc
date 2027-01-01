@@ -46,6 +46,9 @@ let grade lang = function
 let grade_wait lang (reason : Wire_study_wait.reason) =
   let say = say lang in
   let waiting message = [Status Theme.Status_attention, message] in
+  let held message = function
+    | None -> waiting message
+    | Some at -> waiting message @ [Caption, say "재시도 가능   " "Retry possible at   " ^ at] in
   match reason with
   | Provider_unavailable { limited; authentication; denied } ->
       let codes =
@@ -59,17 +62,31 @@ let grade_wait lang (reason : Wire_study_wait.reason) =
       waiting label @ [Caption, say
         "예약된 재시도는 없어요. 모델 연결이 바뀌거나 다른 작업이 끝나면 다시 확인합니다. r은 상태만 갱신해요."
         "No retry is scheduled. The host checks again on a connection change or another job finishing. r only reloads the status."]
-  | Held_until at -> waiting (say "재시도 가능   " "Retry possible at   " ^ at)
+  | Model_held at -> held (say "호출 가능한 채점 모델을 기다립니다." "Waiting for a grading model.") at
+  | Patch_held at -> held (say "패치가 사용하는 모델을 기다립니다." "Waiting for the patch's model.") at
   | Not_connected -> waiting (say "연결된 채점 모델이나 패치가 없어요." "No grading model or patch is connected.")
   | Disabled -> waiting (say "채점 모델 연결이 꺼져 있어요." "The grading connection is off.")
   | No_slots -> waiting (say "사용할 수 있는 채점 모델이 없어요." "No grading model is available.")
+  | Registry_unavailable -> waiting (say "모델 연결 목록을 확인하세요." "Check the model connection list.")
   | Authentication_refused -> waiting (say "채점 모델 계정의 인증을 확인하세요." "Check the grading account credentials.")
   | Configuration_refused -> waiting (say "채점 모델 설정을 확인하세요." "Check the grading model settings.")
   | In_progress -> [Caption, say "기존 채점 요청을 처리하고 있어요." "The grading request is in progress."]
   | Awaiting_patch -> [Caption, say "패치의 채점 결과를 기다립니다." "Waiting for the patch to grade the answer."]
+  | Patch_unanswered -> waiting (say "패치에 다시 요청할 때까지 기다립니다." "Waiting to ask the patch again.")
+  | Patch_unreadable -> waiting (say "패치 실행 기록을 확인하세요." "Check the patch run history.")
+  | Patch_refused -> waiting (say "패치 실행 설정을 확인하세요." "Check the patch run settings.")
+  | Patch_unheard cause ->
+      waiting (match cause with
+        | No_server_fiber | Server_stopping -> say "서버가 준비되기를 기다립니다." "Waiting for the server."
+        | Patches_unread -> say "패치 파일을 확인하세요." "Check the patch files."
+        | No_walk_took -> say "패치의 Gate와 필터를 확인하세요." "Check the patch gate and filters."
+        | Walk_refused -> say "패치 실행을 시작하지 못했어요." "The patch could not start."
+        | Pass_raised | Unknown_cause -> say "채점 요청이 패치에 전달되지 않았어요." "The request did not reach the patch.")
 
 let solution lang ~current (card : Wire_study.card) =
-  let host_wait reason = if current then grade_wait lang reason else [] in
+  let host_wait reason = match current, reason with
+    | true, Some reason -> grade_wait lang reason
+    | false, _ | true, None -> [] in
   let say = say lang in
   let response = match card.response with
     | Some choices -> String.concat " · " choices
@@ -98,7 +115,12 @@ let solution lang ~current (card : Wire_study.card) =
   in
   let trouble = match card.grading_problem with
     | None -> []
-    | Some (Host_wait reason) -> host_wait reason
+    | Some (Grade_wait reason) ->
+        let regrading = match card.verdict with
+          | Awaiting_judgment -> []
+          | Correct | Incorrect | Skipped | Void ->
+              [Caption, say "재채점 대기 · 이전 판정이 유지됩니다." "Regrading pending. The earlier verdict still stands."] in
+        regrading @ host_wait reason
     | Some Grants_changed ->
         [Status Theme.Status_critical, say "출처 권한이 바뀌어 채점 요청을 보내지 않았어요."
              "Source permissions changed. The grading request was withheld."]

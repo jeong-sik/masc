@@ -473,6 +473,7 @@
   background: var(--bg-2);
   border-inline-start: 3px solid var(--warn-fg);
 }
+.study-grade-wait b { text-wrap: balance; word-break: keep-all; }
 .study-grade-wait a { color: var(--info-fg); justify-self: start; padding-block: var(--sp-2); }
 .study-original {
   padding-inline: var(--sp-3);

@@ -328,6 +328,31 @@ let test_answers_and_review () =
     (Option.is_none closed.nav.overlay && Nav.equal_workspace closed.nav.workspace Nav.Knowledge
      && study_reads later = [])
 
+let test_wait_refresh () =
+  let module Sheet = Study_session in
+  let target : Wire_study.target =
+    { declaration_id = "learning"; ask_id = "round"; title = "Course"; study = presentation } in
+  let reply session (request : Wire_study.request) entry =
+    let report = { (report []) with round = [entry] } in
+    fst (Sheet.receive ~generation:request.generation (Ok (Wire_study.Results report)) session) in
+  let publish session entry =
+    match Sheet.refresh session with
+    | next, Some request -> reply next request entry
+    | _, None -> Alcotest.fail "expected a fresh study lookup" in
+  let waiting reason =
+    { (card "pending" Awaiting_judgment) with grading_problem = Some (Grade_wait reason) } in
+  let sheet, first = Sheet.open_sheet (Snapshot target) Sheet.empty in
+  let started = reply sheet first (waiting None) |> Sheet.scroll_by ~max_scroll:30 12 in
+  let held time = waiting (Some (Model_held (Some time))) in
+  let one = publish started (held "2027-01-01T01:00:00Z") in
+  let changed = held "2027-01-01T01:05:00Z" in
+  let two = publish one changed in
+  Alcotest.(check bool) "a new wait reaches the card without moving the reader" true
+    (one.scroll = started.scroll && two.scroll = started.scroll && started.scroll > 0
+     && Option.map (fun (p : Sheet.position) -> p.card) (Sheet.current two) = Some changed);
+  let settled = publish two (card "pending" Correct) in
+  Alcotest.(check int) "a new judgment opens at the beginning" 0 settled.scroll
+
 let test_history_and_failures () =
   let left, _ = key (submitted ()) Keymap.Input.Escape in
   let settled, reads = receipt left in
@@ -424,4 +449,5 @@ let () =
                  Alcotest.test_case "practice follows current lessons in one sheet"
                    `Quick Test_study_practice.test_practice_refresh;
                  Alcotest.test_case "changes during empty and failed lookups" `Quick test_change_during_lookup;
+                 Alcotest.test_case "updating a grade wait preserves the reader's position" `Quick test_wait_refresh;
                  Alcotest.test_case "history, late replies, retries and access" `Quick test_history_and_failures] ]

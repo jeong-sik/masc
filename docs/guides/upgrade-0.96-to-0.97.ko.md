@@ -86,20 +86,26 @@ Apple Container 문서 변환, 엑셀 편집, 맥 앱, VM 인터넷처럼 새로
 | 쓴 것 | 되돌리기 전에 할 일 |
 | --- | --- |
 | 엑셀 편집 | `runtime.toml`에서 `dashboard.office_editor_url`, `dashboard.office_editor_masc_url`, `dashboard.office_editor_secret_file`을 지웁니다. |
-| Apple Container 문서 변환 | `[sandbox] document_renderer_runtime`을 지웁니다. |
+| 문서 변환 | `[sandbox]`에 `document_renderer_runtime`이 있으면 그 줄을 지웁니다. v0.97.0에서 새로 만든 작업 공간에는 처음부터 들어 있습니다. |
 | Firecracker 작업자 메모리 | `sandbox.firecracker_worker_memory`를 지웁니다. |
 | VM 인터넷 스위치 | 스위치를 끕니다. 줄만 지우면 VM의 인터넷이 열린 채 남습니다. 닫는 명령은 [Firecracker 안내서](FIRECRACKER.md#vm-인터넷-켜고-끄기)에 있습니다. |
 | 스킬 목록 `deferred` | `runtime.toml`의 `[skills]`에 `available-list = "deferred"`가 있으면 그 줄을 지웁니다. 남아 있으면 v0.96.0은 켜지지만 **Keeper에게 스킬이 하나도 보이지 않습니다.** |
-| 웹훅의 `turn_context` | 웹훅 연결 설정에서 `turn_context`를 지웁니다. |
+| 웹훅의 `turn_context` | 웹훅 연결 설정에서 `turn_context`를 지웁니다. 남아 있으면 v0.96.0은 켜지지만 그 Add-on의 웹훅과 도구가 모두 동작하지 않습니다. |
 | 공유 기억 질문 | `[runtime.exact_output_lanes.workspace_memory_reader]` 표를 지웁니다. |
 | 맥 앱 | Keeper 설정의 `[keeper.tools]`에서 `mac_apps`를 지웁니다. `.masc/config/lane-addons/mac-apps.toml`도 지웁니다. |
 | walk의 브라우저 | 패치에서 `browser_look`, `sites`, `runtime`을, `runtime.toml`에서 `patch_walks.browser_max_concurrent`를 뺍니다. |
-| walk의 답 | 대기열에 있는 답을 Keeper가 모두 받게 합니다. |
+| walk의 답 | 대기열에 있는 답을 Keeper가 모두 받게 합니다. 그 뒤 **그 Keeper가 walk의 답이 아닌 일을 하나 더 끝내게 합니다.** 짧은 대화 한 번이면 됩니다. 마지막으로 끝낸 일이 walk의 답이면 그 내용이 기록에 남아 v0.96.0이 켜지지 않습니다. |
 | 측정값이나 Add-on 질문을 잇는 케이블 | 패치에서 `out.measured` 케이블을 뺍니다. TRPG가 아닌 Add-on의 `out.exact:` 케이블도 뺍니다. |
 | 저장소 | `repositories.toml`에서 `default_branch`가 없는 줄에 기본 브랜치를 적습니다. |
 | TRPG | [앞 판으로 되돌리기](trpg-table.md#앞-판으로-되돌리기)를 따릅니다. |
 
-그다음 서버를 멈추고 v0.96.0을 설치해 켭니다. 읽지 못하는 기록이 있으면 서버가 켜지지 않고, 어떤 기록인지 한 줄씩 알려 줍니다. **줄마다 맨 앞의 이름을 먼저 봅니다.**
+그다음 서버를 멈추고 v0.96.0을 설치해 켭니다. 읽지 못하는 Keeper 기록이 있으면 서버가 켜지지 않습니다. 켜기 전에 v0.96.0의 명령으로 먼저 확인하고, **줄마다 맨 앞의 이름을 봅니다.**
+
+```sh
+masc-deployment-preflight-helper validate-stores --base-path <작업 공간>
+```
+
+`masc restart`가 실패했을 때 화면에 나오는 것은 로그의 마지막 20줄입니다. 앞줄이 잘릴 수 있으니 로그 파일 전체나 위 명령의 결과를 봅니다.
 
 - **`official_client_session`만 있으면** 아래 명령으로 켭니다. Claude Code·Codex·ACP의 세션 연결 파일을 옆으로 옮기고, 해당 Keeper는 새 대화로 이어 갑니다. 지난 대화 기록과 기억은 그대로입니다.
 
@@ -107,7 +113,7 @@ Apple Container 문서 변환, 엑셀 편집, 맥 앱, VM 인터넷처럼 새로
   masc restart --accept-store-quarantine --base-path <작업 공간>
   ```
 
-- **다른 이름이 하나라도 있으면 이 명령을 쓰지 않습니다.** 이 명령은 읽지 못한 기록을 모두 옮깁니다. `event_queue`는 Keeper가 아직 받지 않은 일, `memory_current`는 기억, `keeper_meta`는 Keeper 자체의 기록입니다. `event_queue`는 새 버전으로 다시 켜서 대기 중인 walk의 답을 받게 한 뒤 되돌립니다. 나머지는 파일을 복사해 두고 까닭부터 찾습니다.
+- **다른 이름이 하나라도 있으면 이 명령을 쓰지 않습니다.** 이 명령은 읽지 못한 기록을 모두 옮깁니다. `event_queue`는 Keeper가 아직 받지 않은 일, `memory_current`는 기억, `keeper_meta`는 Keeper 자체의 기록입니다. `event_queue`가 나오면 새 버전으로 다시 켜서, 위 표의 「walk의 답」대로 한 뒤 되돌립니다. 나머지는 파일을 복사해 두고 까닭부터 찾습니다.
 
 되돌린 뒤에는 다음을 읽지 못합니다.
 

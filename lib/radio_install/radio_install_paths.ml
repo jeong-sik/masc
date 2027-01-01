@@ -40,6 +40,11 @@ let expand_user path =
 let same_file (a : Unix.stats) (b : Unix.stats) =
   a.st_dev = b.st_dev && a.st_ino = b.st_ino
 
+let same_version a b =
+  same_file a b && a.st_kind = b.st_kind && a.st_perm = b.st_perm &&
+  a.st_uid = b.st_uid && a.st_size = b.st_size &&
+  a.st_mtime = b.st_mtime && a.st_ctime = b.st_ctime
+
 let owned (info : Unix.stats) mask =
   info.st_uid = Unix.geteuid () && info.st_perm land mask = 0
 

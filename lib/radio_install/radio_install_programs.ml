@@ -37,10 +37,7 @@ let protect key work =
   | exception Unix.Unix_error (error, operation, path) ->
     Error (Printf.sprintf "%s: %s %s: %s" key operation path (Unix.error_message error))
 
-let same (a : Unix.stats) (b : Unix.stats) =
-  a.st_dev = b.st_dev && a.st_ino = b.st_ino && a.st_kind = b.st_kind &&
-  a.st_perm = b.st_perm && a.st_uid = b.st_uid && a.st_size = b.st_size &&
-  a.st_mtime = b.st_mtime && a.st_ctime = b.st_ctime
+let same = Paths.same_version
 
 (* The source may be a stable executable symlink. Copy the file it opens
    in bounded chunks, require its original extent, and give the copy
@@ -69,6 +66,8 @@ let executable ~package program =
   Paths.generator key (Filename.concat package key)
 
 type checked = { package : string; files : (program * Unix.stats) list }
+
+let names checked = List.map (fun (program, _) -> name program) checked.files
 
 let check ~package ~options =
   let* expected = programs options in

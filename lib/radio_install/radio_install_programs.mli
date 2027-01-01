@@ -8,6 +8,9 @@ val worker : package:string -> string
 
 type checked
 
+val names : checked -> string list
+(** Strictly the files copied and checked as programs in this package. *)
+
 val stage :
   source:string -> staging:string -> options:Radio_install_options.t ->
   (checked, string) result

@@ -1,5 +1,9 @@
 (** The station's host paths. These checks create nothing and run no process. *)
 
+val same_version : Unix.stats -> Unix.stats -> bool
+(** Compare identity, mode, owner, extent and modification metadata.
+    Reading a file may change its access time. *)
+
 val base : string -> (string, string) result
 val workspace : base_path:string -> (string, string) result
 val config_dir : workspace:string -> string option -> (string, string) result

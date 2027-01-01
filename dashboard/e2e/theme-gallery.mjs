@@ -545,6 +545,7 @@ try {
   const walked = journeys.filter(name =>
     values.constitution ? name === 'constitution' : (chosen.size === 0 || chosen.has(name)) && !leftOut.includes(name),
   )
+  assert(walked.length > 0, 'Nothing is left to walk in: ' + values.journeys)
   const runtime = {
     browser: engine.name(), channel, version: browser.version(), platform: process.platform, arch: process.arch,
     built: Boolean(values.built), headed: Boolean(values.headed), journeys: walked,

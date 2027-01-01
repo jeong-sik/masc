@@ -56,6 +56,17 @@ let parse_frame ?on_start ?(observe_usage = one_frame) event_type data_str =
              (* A rejected inclusive sum cannot fit a flat MessageStart.
                 Its independent output and cache observations still can. *)
              Some counts
+           | Some _, _, _
+             when Option.is_none counts.cache_creation_input_tokens
+                  || Option.is_none counts.cache_read_input_tokens ->
+             (* Undo only the flat start's cache placeholders. Otherwise
+                a later rejection can retain a zero never reported. *)
+             Some { Types.empty_delta_usage with
+               cache_snapshot = true
+             ; cache_creation_input_tokens = counts.cache_creation_input_tokens
+             ; cache_read_input_tokens = counts.cache_read_input_tokens
+             ; cache_write_lifetime = counts.cache_write_lifetime
+             ; cache_write_breakdown = counts.cache_write_breakdown }
            | _, None, None -> None
            | _, Some _, _ | _, None, Some _ ->
              Some { Types.empty_delta_usage with

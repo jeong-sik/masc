@@ -756,6 +756,9 @@ let delta_usage_to_json (usage : Agent_core.Types.delta_usage) =
     @ (if usage.input_snapshot then [ "input_snapshot", `Bool true ] else [])
     @ (if usage.output_snapshot then [ "output_snapshot", `Bool true ] else [])
     @ (if usage.cache_read_snapshot then [ "cache_read_snapshot", `Bool true ] else [])
+    @ (match usage.cache_write_updates with
+       | [] -> []
+       | fields -> [ "cache_write_updates", Agent_core.Types.cache_write_updates_to_yojson fields ])
     @ (if usage.cache_snapshot then [ "cache_snapshot", `Bool true ] else [])
     @ json_opt "cache_write_lifetime"
         (Option.map (fun ttl -> `String (Agent_core.Types.cache_write_lifetime_to_string ttl))

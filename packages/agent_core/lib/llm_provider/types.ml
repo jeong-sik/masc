@@ -928,6 +928,9 @@ type cache_default_ttl =
 type cache_write_field = Write_total | Default_bucket | One_hour_bucket | Twelve_hour_bucket
 [@@deriving show, yojson]
 
+type cache_write_updates = cache_write_field list
+[@@deriving show, yojson]
+
 type cache_write_breakdown =
   { provider_default_input_tokens : int
   ; one_hour_input_tokens : int
@@ -973,6 +976,7 @@ type delta_usage =
   ; input_snapshot : bool [@default false]
   ; output_snapshot : bool [@default false]
   ; cache_read_snapshot : bool [@default false]
+  ; cache_write_updates : cache_write_updates [@default []]
   ; cache_snapshot : bool [@default false]
     (** Replace the entire cache observation, including explicit withdrawals.
         Older events update only the fields they carry. *)
@@ -1005,6 +1009,7 @@ let empty_delta_usage : delta_usage =
   ; input_snapshot = false
   ; output_snapshot = false
   ; cache_read_snapshot = false
+  ; cache_write_updates = []
   ; cache_snapshot = false
   ; cost_usd = None
   ; reasoning_tokens = None

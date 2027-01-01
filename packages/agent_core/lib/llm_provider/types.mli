@@ -688,6 +688,9 @@ type cache_default_ttl =
 type cache_write_field = Write_total | Default_bucket | One_hour_bucket | Twelve_hour_bucket
 [@@deriving show, yojson]
 
+type cache_write_updates = cache_write_field list
+[@@deriving show, yojson]
+
 type cache_write_breakdown =
   { provider_default_input_tokens : int
   ; one_hour_input_tokens : int
@@ -754,6 +757,12 @@ type delta_usage =
   ; cache_read_snapshot : bool [@default false]
     (** A sparse packet can replace or withdraw a cache read without
         changing the independently reported write and its allocation. *)
+  ; cache_write_updates : cache_write_updates [@default []]
+    (** The write counters supplied by a sparse packet, including explicit
+        zeroes and invalidations. Lifetime buckets and the total are
+        independent. An empty list retains the lifetime group semantics
+        used by Messages and earlier events. A rejected total there
+        withholds attribution but does not erase the last raw report. *)
   ; cache_snapshot : bool [@default false]
     (** Replace the entire cache observation, including explicit withdrawals.
         Older events update only the fields they carry. *)

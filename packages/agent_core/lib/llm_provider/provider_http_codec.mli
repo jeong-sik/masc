@@ -144,6 +144,14 @@ module Token_usage : sig
   val responses_delta : Yojson.Safe.t -> Types.delta_usage option
   (** Sparse counters for a single Responses envelope. *)
 
+  val overlay_cache_writes :
+    previous:Types.delta_usage -> Types.delta_usage -> Types.delta_usage
+  (** Replace only the write counters named by a sparse event. Resolve
+      lifetime allocations and rejected fields as for an HTTP response.
+      Full snapshots replace the entire allocation. For unmasked events
+      a rejection can retain the prior reported count as diagnostic
+      evidence. It cannot authorize attribution while rejected. *)
+
   val chat_metadata_only : Yojson.Safe.t -> bool
   (** A single empty choices array with absent, null or empty usage.
       Duplicate keys do not qualify, even if the first value is empty. *)

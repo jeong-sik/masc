@@ -341,6 +341,14 @@ module Cache_usage = struct
         }
   ;;
 
+  let write_updates ~creation ~default ~hour ~extended =
+    let add key field rest =
+      match field with Absent -> rest | Invalid | Reported _ -> key :: rest
+    in
+    [] |> add Types.Twelve_hour_bucket extended |> add Types.One_hour_bucket hour
+       |> add Types.Default_bucket default |> add Types.Write_total creation
+  ;;
+
   let openai_allocation fields =
     allocation ~creation:fields.creation ~default:fields.short ~hour:Absent ~extended:fields.long
   ;;
@@ -751,6 +759,7 @@ module Token_usage = struct
       ; cache_write_breakdown = (if creation then writes.cache_write_breakdown else None)
       ; reasoning_tokens = None
       ; cache_read_snapshot = false
+      ; cache_write_updates = []
       ; cache_snapshot = false
       ; gateway_spend = None
       ; cost_usd = None
@@ -786,6 +795,62 @@ module Token_usage = struct
     | Gemini_generate_content | Ollama_chat -> None, None
   ;;
 
+  (* The integer allocation alone cannot distinguish an omitted lifetime
+     from an explicit zero. Carry the fields named on the wire and overlay
+     each independently before applying the ordinary allocation rules. *)
+  let overlay_cache_writes ~(previous : Types.delta_usage) (delta : Types.delta_usage) =
+    if delta.cache_snapshot then delta
+    else if delta.cache_write_updates = [] && delta.cache_creation_input_tokens = None
+            && delta.cache_write_breakdown = None then
+      { delta with
+        cache_creation_input_tokens = previous.cache_creation_input_tokens
+      ; cache_write_breakdown = previous.cache_write_breakdown
+      ; cache_write_updates = previous.cache_write_updates }
+    else
+      let rejected (d : Types.delta_usage) key =
+        Option.exists (fun (b : Types.cache_write_breakdown) -> List.mem key b.rejected_fields)
+          d.cache_write_breakdown
+      in
+      let supplied (d : Types.delta_usage) key =
+        match d.cache_write_updates with
+        | _ :: _ as fields -> List.mem key fields
+        | [] ->
+          (* Old events carried a complete allocation when supplied, but
+             still reported or rejected the flat total independently. *)
+          (match key with
+           | Types.Write_total -> Option.is_some d.cache_creation_input_tokens || rejected d key
+           | Default_bucket | One_hour_bucket | Twelve_hour_bucket ->
+             Option.is_some d.cache_write_breakdown)
+      in
+      let field key get =
+        let source = if supplied delta key then delta else previous in
+        if rejected source key then Invalid
+        else if not (supplied source key) then Absent
+        else
+          match get source with
+          | Some n when n >= 0 -> Reported n
+          | Some _ | None -> Invalid
+      in
+      let bucket key get = field key (fun d -> Option.map get d.cache_write_breakdown) in
+      let creation = field Types.Write_total (fun d -> d.cache_creation_input_tokens) in
+      let default = bucket Types.Default_bucket (fun b -> b.provider_default_input_tokens) in
+      let hour = bucket Types.One_hour_bucket (fun b -> b.one_hour_input_tokens) in
+      let extended = bucket Types.Twelve_hour_bucket (fun b -> b.twelve_hour_input_tokens) in
+      (* Messages and older events report a lifetime group. As in
+         [Cache_usage.resolve], a rejected group preserves the last
+         reported total for diagnostics. The rejection remains binding.
+         A named sparse update can explicitly withdraw the count. *)
+      let reported =
+        match creation, delta.cache_write_updates with
+        | Invalid, [] -> previous.cache_creation_input_tokens
+        | Invalid, _ :: _ | (Absent | Reported _), _ -> value creation
+      in
+      { delta with
+        cache_creation_input_tokens = reported
+      ; cache_write_updates = Cache_usage.write_updates ~creation ~default ~hour ~extended
+      ; cache_write_breakdown = Cache_usage.allocation ~creation ~default ~hour ~extended }
+  ;;
+
   let with_usage codec observed (delta : Types.delta_usage) =
     let delta =
       match codec with
@@ -797,7 +862,10 @@ module Token_usage = struct
         ; input_tokens = value observed.input
         ; output_snapshot = observed.output <> Absent
         ; output_tokens = value observed.output
-        ; reasoning_tokens = value observed.reasoning }
+        ; reasoning_tokens = value observed.reasoning
+        ; cache_write_updates =
+            Cache_usage.write_updates ~creation:observed.cache.creation
+              ~default:observed.cache.short ~hour:Absent ~extended:observed.cache.long }
       | Anthropic_messages | Ollama_chat | Gemini_generate_content -> delta
     in
     let cache = cache_counts codec observed in

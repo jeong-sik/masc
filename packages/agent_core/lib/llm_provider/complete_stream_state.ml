@@ -83,6 +83,7 @@ let overlay_delta_usage (current : Types.delta_usage option) (delta : Types.delt
     then None
     else Some delta
   | Some previous ->
+    let delta = Provider_http_codec.Token_usage.overlay_cache_writes ~previous delta in
     let latest reported previous =
       match reported with
       | Some _ -> reported
@@ -104,10 +105,8 @@ let overlay_delta_usage (current : Types.delta_usage option) (delta : Types.delt
       ; output_snapshot = delta.output_snapshot || previous.output_snapshot
       ; cache_read_snapshot = delta.cache_read_snapshot || previous.cache_read_snapshot
       ; cache_snapshot = delta.cache_snapshot || previous.cache_snapshot
-      ; cache_creation_input_tokens =
-          latest_cache
-            delta.cache_creation_input_tokens
-            previous.cache_creation_input_tokens
+      ; cache_write_updates = delta.cache_write_updates
+      ; cache_creation_input_tokens = delta.cache_creation_input_tokens
       ; cache_read_input_tokens =
           (if delta.cache_read_snapshot then delta.cache_read_input_tokens
            else latest_cache delta.cache_read_input_tokens previous.cache_read_input_tokens)
@@ -115,8 +114,7 @@ let overlay_delta_usage (current : Types.delta_usage option) (delta : Types.delt
       ; reasoning_tokens = latest delta.reasoning_tokens previous.reasoning_tokens
       ; cache_write_lifetime =
           latest_cache delta.cache_write_lifetime previous.cache_write_lifetime
-      ; cache_write_breakdown =
-          latest_cache delta.cache_write_breakdown previous.cache_write_breakdown
+      ; cache_write_breakdown = delta.cache_write_breakdown
       ; gateway_spend = latest delta.gateway_spend previous.gateway_spend
       }
 ;;

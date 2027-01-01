@@ -9,6 +9,10 @@ const isIn = (files: readonly string[], name: string): boolean => files.some(fil
 const namedIn = (section: string, all: readonly string[]): readonly string[] =>
   section.split(/(?<=[.:])\s/).filter(sentence => !sentence.includes(WHOLE)).flatMap(sentence => [...sentence.matchAll(/`([^`\n]+)`/g)].map(([, name]) => name!)).filter(name => isIn(all, name))
 
+/** The names on the way to each place in a tree that says one of these words. */
+export const waysTo = (words: ReadonlySet<string>, what: unknown, way: readonly string[] = []): readonly (readonly string[])[] =>
+  typeof what === 'string' ? (words.has(what) ? [way] : []) : Object.entries(what ?? {}).flatMap(([name, held]) => waysTo(words, held, Array.isArray(what) ? way : [...way, name]))
+
 /** Those that build with the parts by what the guide says of each. An app has its own names for them. */
 const SITES: ReadonlySet<Start['kit']> = new Set(['web', 'react'])
 /** What the guide tells somebody to open, to copy or to run who has not got it, for each kind of code. */

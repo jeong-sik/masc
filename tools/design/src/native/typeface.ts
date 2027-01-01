@@ -181,7 +181,8 @@ export async function dressed(screen: Screen, fonts: Finder, names: Names): Prom
   /** The family that leads the words of a file. Where those of several do, it is the one of most letters. */
   const leaders = new Map([...Map.groupBy(asked.flatMap(({ text, type }) => drawing(text, type).map(({ name }) => ({ key: setKey(only(type, name)), first: stackOf(type)[0]!.family }))), one => one.key)].map(([key, all]) => [key, mostOf(all.map(one => one.first))] as const))
   const spoken = turned(screen, spelled)
-  const wornBy = (all: Screen): readonly Type[] => nodesOf(all).flatMap(node => (node.is === 'words' ? node.runs.map(run => run.type) : isLettered(node) ? [node.type, ...node.also ?? []] : node.is === 'drawing' ? typesDrawn(node.svg).flatMap(({ text, type }) => [...new Set([...text].flatMap(letter => drawnBy(stackOf(type), letter)?.name ?? []))].map(name => only(type, name))) : []))
+  const writtenIn = (node: Node): readonly Type[] => (node.is === 'words' ? node.runs.map(run => run.type) : isLettered(node) ? [node.type, ...node.also ?? []] : [])
+  const wornBy = (all: Screen): readonly Type[] => nodesOf(all).flatMap(node => (node.is === 'drawing' ? typesDrawn(node.svg).flatMap(({ text, type }) => [...new Set([...text].flatMap(letter => drawnBy(stackOf(type), letter)?.name ?? []))].map(name => only(type, name))) : writtenIn(node)))
   const inRange = (type: Type): number | undefined => { const range = fonts.familyOf(type.families[0] ?? '')?.axes.opsz; return range && Math.min(Math.max(type.size, range[0]), range[1]) }
   const cuts = new Map([...Map.groupBy(wornBy(spoken), faceKey)].map(([key, all]) => [key, cutsOf(all.flatMap(type => inRange(type) ?? []))] as const))
   const cut = (type: Type): Type => { const size = inRange(type), at = size === undefined ? 0 : cuts.get(faceKey(type))?.findIndex(sizes => sizes.includes(size)) ?? 0; return at > 0 ? { ...type, drawnFor: Math.round(mostOf(cuts.get(faceKey(type))![at]!)!) } : type }
@@ -213,6 +214,8 @@ export async function dressed(screen: Screen, fonts: Finder, names: Names): Prom
   const done = turned(said, stroked)
   for (const node of nodesOf(done)) if (node.is === 'drawing' && node.svg.includes('<text')) { const what = `${node.mark ?? 'a drawing'}: words in a drawing`; lost.set(what, { in: 'screen.json', what, outcome: 'approximated', say: 'No font of the design has some of their letters, so they are left to the font of the system.' }) }
   const thousandth = (n: number) => Math.round(n * 1000) / 1000
-  const listed = came.flatMap(({ key, type: { families: [family = ''], weight, stretch, italic, drawnFor } }): Face[] => { const face = faces.get(key); return face ? [{ file: face.file, family, weight, stretch, italic, ...(drawnFor === undefined ? {} : { drawnFor }), above: thousandth(face.above), below: thousandth(face.below) }] : [] })
-  return { screen: { ...done, fonts: listed }, faces, lost: [...lost.values()] }
+  // The words of a drawing are strokes now, so nobody asks for a font that only those had.
+  const written = new Set(nodesOf(done).flatMap(writtenIn).map(faceKey)), needed = new Map([...faces].filter(([key]) => written.has(key)))
+  const listed = came.flatMap(({ key, type: { families: [family = ''], weight, stretch, italic, drawnFor } }): Face[] => { const face = needed.get(key); return face ? [{ file: face.file, family, weight, stretch, italic, ...(drawnFor === undefined ? {} : { drawnFor }), above: thousandth(face.above), below: thousandth(face.below) }] : [] })
+  return { screen: { ...done, fonts: listed }, faces: needed, lost: [...lost.values()] }
 }

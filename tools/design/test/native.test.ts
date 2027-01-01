@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { build } from 'esbuild'
 import ts from 'typescript'
+import { OTHER } from '../src/carry/begin.ts'
 import { nativeOf } from '../src/carry/native.ts'
 import type { Kit, Start } from '../src/carry/starts.ts'
 import { compose } from '../src/compose.ts'
@@ -34,7 +35,7 @@ import { isWords } from '../src/native/words.ts'
 import { type Font, openFont } from '../src/sfnt.ts'
 import { frameOf } from '../src/serve/draft.ts'
 import { openHand } from '../src/studio.ts'
-import { missedIn } from './guided.ts'
+import { missedIn, waysTo } from './guided.ts'
 import { areas, AT, awayFrom, laidAgain } from './native/relaid.ts'
 import { browser, drawing, noFonts, start } from './program.ts'
 
@@ -654,13 +655,18 @@ test('words in the second font of a list stand in lines of the first one, with i
 test('each font of the code for apps is a file that a phone opens, under a name that it may have, and with its licence', async () => {
   const kind = { above: 800, below: 200, space: 300, koreanSpace: 300 }, uploaded = (family: string, letters: string, postscript: string) => ({ family, type: 'font/ttf', weight: '400', data: fontWith({ ...kind, letters, postscript }).bytes } as const)
   // One came in the form for web pages, one calls itself what is a path out of the folder, two call themselves the same, and one says no name.
-  const own = [{ family: 'Woven', type: 'font/woff2', weight: '400', data: toWoff2(fontWith({ ...kind, letters: 'a' }).bytes) } as const, uploaded('Crumb', 'a', '../../Crumb'), uploaded('Crust', 'b', 'Loaf-Regular'), uploaded('Loaf', 'c', 'Loaf-Regular'), { ...uploaded('Rind', 'd', ''), data: Buffer.from(fontWith({ ...kind, letters: 'd' }).bytes.toString('latin1').replace('name', 'none'), 'latin1') }]
+  const own = [{ family: 'Woven', type: 'font/woff2', weight: '400', data: toWoff2(fontWith({ ...kind, letters: 'a' }).bytes) } as const, uploaded('Seed', 'e', 'Seed-Regular'), uploaded('Crumb', 'a', '../../Crumb'), uploaded('Crust', 'b', 'Loaf-Regular'), uploaded('Loaf', 'c', 'Loaf-Regular'), { ...uploaded('Rind', 'd', ''), data: Buffer.from(fontWith({ ...kind, letters: 'd' }).bytes.toString('latin1').replace('name', 'none'), 'latin1') }]
   const reserved = Buffer.from("Copyright 2021, with Reserved Font Names 'Suit',\n'Pretendard'.\n\nThis Font Software is licensed."), fonts = withCustomFound({ find: async () => fontWith({ ...kind, letters: '빵' }), licence: async ({ family }) => (family === 'Pretendard' ? reserved : undefined) }, own)
-  const { files, asks, lost } = await nativeOf({ name: 'slow-bread', phone: { frame: frameOf('390'), layout: pageOf([['Woven, Crumb', 'a'], ['Crust', 'b'], ['Loaf', 'c'], ['Rind', 'd'], ['Pretendard Variable', '빵'], ['Gowun Batang, Pretendard', '빵']]), others: [], fonts }, values: undefined, pictures: new Map(), svgs: new Map() })
-  assert.deepEqual(drawnIn(JSON.parse(files.get('screen.json') as string) as Screen), [['a', 'Crumb'], ['b', 'Crust'], ['c', 'Loaf'], ['d', 'Rind'], ['빵', 'Pretendard'], ['빵', 'Pretendard']])
+  const page = pageOf([['Woven, Crumb', 'a'], ['Crust', 'b'], ['Loaf', 'c'], ['Rind', 'd'], ['Pretendard Variable', '빵'], ['Gowun Batang, Pretendard', '빵']]), [body] = page.kids as readonly LayoutBox[]
+  const seal: LayoutBox = { tag: 'svg', at: { x: 0, y: 144, w: 24, h: 24 }, style: {}, asked: {}, attributes: {}, drawing: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><text x="0" y="16" font-family="Seed" font-size="16">e</text></svg>', kids: [] }
+  const { files, takes, asks, lost } = await nativeOf({ name: 'slow-bread', phone: { frame: frameOf('390'), layout: { ...page, kids: [{ ...body!, kids: [...body!.kids, seal] }] }, others: [], fonts }, values: undefined, pictures: new Map(), svgs: new Map() }), screen = JSON.parse(files.get('screen.json') as string) as Screen
+  assert.deepEqual(drawnIn(screen), [['a', 'Crumb'], ['b', 'Crust'], ['c', 'Loaf'], ['d', 'Rind'], ['빵', 'Pretendard'], ['빵', 'Pretendard']])
   const made = [...files].filter(([file]) => file.startsWith('fonts/') && !file.endsWith('.txt')), called = made.map(([, data]) => namesIn(openFont(data as Buffer)))
   assert.deepEqual([made.length, asks.filter(file => !files.has(file)), made.filter(([file]) => !/^fonts\/[\w-][\w.-]*\.ttf$/.test(file))], [5, [], []])
   assert.deepEqual(called.map(names => names.get(POSTSCRIPT)).filter(name => !name), [])
+  // Whoever builds by the tree has every file that it names, and nobody gets the font of a drawing, which needs none.
+  const there = made.map(([file]) => file).toSorted()
+  assert.deepEqual([screen.fonts.map(({ file }) => `fonts/${file}`).toSorted(), there.filter(file => !takes.get('other')!.has(file)), called.filter(names => names.get(POSTSCRIPT) === 'Seed-Regular')], [there, [], []])
   // Its letters were made level with the others, so it is another font than the one of that name.
   assert.deepEqual([called.filter(names => /pretendard/i.test([...names.values()].join(' '))), files.get('fonts/pretendard.licence.txt')], [[], reserved])
   assert.deepEqual(['crumb', 'crust', 'loaf', 'rind'].filter(family => !files.has(`fonts/${family}.licence.txt`)), [])
@@ -726,6 +732,9 @@ test('the code for apps comes with every file that it asks for, and none of it r
   const app = startOf('react-native').writes.at(-1)!.code
   assert.deepEqual(begin.map(({ kit, opens, takes }) => [kit, takes.includes(opens), takes.filter(file => !files.has(file))]), ['web', 'react', 'swiftui', 'compose', 'react-native', 'flutter', 'other'].map(kit => [kit, true, []]))
   assert.deepEqual(missedIn(await read('DESIGN.md'), begin, [...files]), [])
+  // A row leads somewhere, and so do some words in a sentence. Whoever builds the page by the guide hears by what name the tree has each.
+  const leading = waysTo(new Set(['#', '#more']), JSON.parse(await read('screen.json'))), toOthers = (await read('DESIGN.md')).split(/^(?=##+ )/m).find(section => section.startsWith(`${OTHER}\n`))!
+  assert.deepEqual([[...new Set(leading.map(way => way.at(-1)))].toSorted(), leading.filter(way => !way.slice(-2).some(name => toOthers.includes(`\`${name}\``)))], [['link', 'to'], []])
   // Whoever reads screen.json by what screen.d.ts says finds all of that there, and nothing that it does not tell of.
   const reader = join(folder, 'reader.ts')
   await writeFile(reader, `import type { Screen } from './slow-bread/screen'\nexport const it: Screen = ${await read('screen.json')}`)

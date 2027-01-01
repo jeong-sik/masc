@@ -59,7 +59,7 @@ function inApps({ name, files, takes, isTyped }: Begins, parts: readonly Compone
     `${own('a widget', 'lib/src', 'dart', widget, widget && snaked(widget))}${waits('Press', 'onPressed')}`,
     OTHER,
     `\`screen.json\` has the page as it is on a phone: rows, columns, words, pictures and fields, each with its size and its look. \`screen.d.ts\` says what every word in it means, so read that first. ${part ? 'Each part of the design is a \`Component\` there, with what it takes. Build those before the \`body\`, which shows them in use. ' : ''}${drawing ? `\`${drawing}\` shows how it has to look, and \`page.html\` does at any width.` : '\`page.html\` shows how it has to look.'}`,
-    'Besides the fields, only this can be pressed: what \`means\` calls a button or a link, and the first thing in whatever \`folds\`, which opens and closes the rest. What a button does is still to be written, and a link has where it leads.',
+    'Besides the fields, only this can be pressed: what \`means\` calls a button or a link, every run of words that has a \`to\`, which is a link too, and the first thing in whatever \`folds\`, which opens and closes the rest. What a button does is still to be written, and a link has where it leads.',
     `The ${WHOLE} has the same page in SwiftUI, Jetpack Compose, React Native and Flutter, to see how one of them does something.`,
   ]
 }

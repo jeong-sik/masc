@@ -563,7 +563,7 @@ Qt나 UIKit처럼 위에 없는 도구로 앱을 만들 때 고릅니다. 완성
 | --- | --- |
 | `screen.json` | 휴대폰 화면이 행과 열로 어떻게 놓이는지와 크기, 색, 글꼴. 시안의 부품도 하나씩 들어 있습니다 |
 | `screen.d.ts` | `screen.json`에 나오는 말의 뜻 |
-| `drawings/390.webp` | 다 만들었을 때의 모습. 숫자는 시안을 그린 폭입니다 |
+| `drawings/390.webp` | 다 만들었을 때의 모습. 숫자는 시안을 그린 폭입니다. 휴대폰 폭으로 그리지 않은 시안이면 이 파일이 없고, 모습은 `page.html`에서 봅니다 |
 | `fonts/`, `pictures/` | 글꼴과 그림 |
 
 AI에게 맡길 때는 나온 부탁을 **복사**해 보냅니다. 직접 만들 때는 `DESIGN.md`의 「In an app with any other toolkit」을 먼저 읽습니다.

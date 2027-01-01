@@ -78,10 +78,8 @@ let effects rack ~stored (rule : Rules.t) =
     let+ text, seen = Walks.handoff rack rule.lane ~run_id in
     Some text, seen
   | Model _ ->
-    if mentions stored rule.lane then Ok (None, `Null)
-    else
-      let+ d = Walks.declaration rack rule.lane in
-      None, `String d.revision
+    let+ revision = Walks.model_revision rack rule.lane ~assigned:(mentions stored rule.lane) in
+    None, (match revision with Some id -> `String id | None -> `Null)
 ;;
 
 let refusals rows = String.concat "\n" (List.map Runtime_models_wire.refusal_text rows)

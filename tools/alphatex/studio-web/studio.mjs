@@ -787,6 +787,9 @@ export function mountStudio(host, bridge) {
     const next = selectionBar(timing, target, Math.max(maxTick, target + 1))
     if (!next) return
     if (target >= maxTick) return focusBar(next.startTick)
+    // Reveal an existing system before changing the selection colours
+    // and controls. The score will follow a changed layout on resize.
+    if (view === 'score') notation.show(next.startTick)
     if (byBar) {
       markRange(id, next.startTick, next.startTick)
       return focusBar(next.startTick)
@@ -1064,10 +1067,9 @@ export function mountStudio(host, bridge) {
       if (busy || !track() || sourceOnly()) return false
       try {
         const prior = draft
-        addNote({ tick: note.tick, pitch: note.pitch, duration: step(), velocity: insertionPoint().velocity }, false, note.string)
-        if (prior === draft) return false
-        placeEntry(note.tick + step(), note.pitch, lead()?.velocity ?? 96, note.string, true, note.string ? note.tick : undefined)
-        return true
+        addNote({ tick: note.tick, pitch: note.pitch, duration: step(), velocity: insertionPoint().velocity },
+          { fromScore: true, string: note.string })
+        return prior !== draft
       } catch (error) { fail(error); return false }
     },
     move(ids, by) {
@@ -1093,7 +1095,7 @@ export function mountStudio(host, bridge) {
     },
     go(direction) {
       rangeKey(selectedTrack, direction, false, true)
-      if (view === 'score') ui.paper.focus({ preventScroll: true })
+      if (view === 'score' && document.activeElement !== ui.paper) ui.paper.focus({ preventScroll: true })
     },
     loop: repeatSelection,
     pick() {
@@ -1431,16 +1433,19 @@ export function mountStudio(host, bridge) {
   }
   // After a note was written the cursor stands behind it. What the keys do next is about that
   // note, also when another one is already waiting at the cursor.
-  function placeEntry(at, pitch, velocity, string, isBehind = false, writtenTick) {
+  function placeEntry(at, pitch, velocity, string, isBehind = false) {
     if (!addressable(at)) return
     picked = []
-    entry = { tick: at, pitch, velocity, isBehind, writtenTick, ...(string !== undefined && { string }) }
+    entry = { tick: at, pitch, velocity, isBehind, ...(string !== undefined && { string }) }
+    followEntry()
+    drawRoll()
+  }
+  function followEntry() {
+    show(entry.tick, entry.pitch)
     // A fret at the bar line can advance the caret into the next measure.
     // Copy and extend still address the measure that was just written.
-    const focus = writtenTick ?? at
-    if (!range || focus < range.startTick || focus >= range.endTick) markRange(selectedTrack, focus, focus)
-    show(at, pitch)
-    drawRoll()
+    const focus = entry.writtenTick ?? entry.tick
+    if (!range || focus < range.startTick || focus >= range.endTick) return markRange(selectedTrack, focus, focus)
   }
   function enterRest() {
     if (busy || !track() || !writable()) return
@@ -1509,7 +1514,7 @@ export function mountStudio(host, bridge) {
     placeEntry(tick + duration, last.pitch, last.velocity, last.string, true)
     return true
   }
-  function addNote(n, advance = false, string) {
+  function addNote(n, { advance = false, fromScore = false, string } = {}) {
     if (busy || sourceOnly() || !addressable(n.tick)) return
     const t = track()
     const selectedNote = lead()
@@ -1536,12 +1541,20 @@ export function mountStudio(host, bridge) {
     }
     message(notices())
     const added = newNote(t, n)
-    const notes = [...t.notes, added], previous = picked
+    const notes = [...t.notes, added], previous = { picked, entry }
     const finger = string && !song.id.startsWith('native-') ? { id: added.id, string } : null
-    picked = [added.id]
+    // A score keystroke leaves the next cell active. Rendering the note
+    // as a temporary selection first would open and close its inspector.
+    const after = n.tick + n.duration
+    const stepOn = fromScore && addressable(after)
+    picked = stepOn ? [] : [added.id]
+    if (stepOn) entry = { tick: after, pitch: n.pitch, velocity: n.velocity, isBehind: true,
+      ...(string !== undefined && { string, writtenTick: n.tick }) }
     try { setNotes(notes, { positions: finger ? [finger] : [] }) }
-    catch (error) { picked = previous; throw error }
-    if (advance) placeEntry(n.tick + n.duration, n.pitch, n.velocity, string, true)
+    catch (error) { picked = previous.picked; entry = previous.entry; throw error }
+    if (stepOn) {
+      if (followEntry()) drawNotation()
+    } else if (advance) placeEntry(after, n.pitch, n.velocity, string, true)
     else entry = null
     previewNote(n)
   }
@@ -1874,14 +1887,14 @@ export function mountStudio(host, bridge) {
     return next
   }
   // One step that changes whole bars, which stay selected.
-  function replaceBars(changed, { startTick, endTick }) {
+  function replaceBars(changed, { startTick, endTick }, cursor = null) {
     // Bars without a note after them, or without any, are still part of the song.
     const sheet = changed.sheet ?? emptySheet, isShort = writtenEnd(scoreSong(song, changed), changed) < endTick
     const next = keptNotation(isShort && !song.id.startsWith('native-') ? { ...changed, sheet: { ...sheet, endTick } } : changed)
     if (song.midi) checkedDraft(song, next)
     notePlayer.stop()
     picked = []
-    entry = null
+    entry = cursor
     rangeAnchor = startTick
     rangeFocus = endTick - 1
     commit(next)
@@ -1916,7 +1929,10 @@ export function mountStudio(host, bridge) {
       resetLoop()
     }
     message(notices(compared && comparedNoMore))
-    replaceBars(next, { startTick, endTick })
+    // Pasting on the way to the next TAB measure leaves the player on
+    // the same string. A structural insert still resets its coordinates.
+    const cursor = !insert && entry?.bar && entry.tick === startTick && entry.string ? entry : null
+    replaceBars(next, { startTick, endTick }, cursor)
     if (lanes.some(({ notes }) => notes.length)) lesson.did('paste')
   }
   const keepsStrings = (sheet, t, instrument) => !song.id.startsWith('native-') && t.channel !== 9 &&
@@ -2022,6 +2038,10 @@ export function mountStudio(host, bridge) {
   ui.properties.oninput = event => {
     if (event.target !== ui.timeUnit) inputProperties(event.target)
   }
+  // Setting scrollLeft, even to its current value, can force layout of
+  // the entire score. Only reset a row the musician actually scrolled.
+  let propertiesScrolled = false
+  ui.properties.onscroll = () => { propertiesScrolled = ui.properties.scrollLeft !== 0 }
   ui.timeUnit.onchange = () => {
     if (!drawnValues || !noteClock.switchUnit(drawnValues, mixed)) {
       ui.timeUnit.value = noteClock.unit()
@@ -2097,13 +2117,16 @@ export function mountStudio(host, bridge) {
     const instrument = frets && instrumentFor(draft.sheet, track())
     const string = frets && (n ? notation.stringOf(n.id) : entry?.string)
     const fret = string ? fretAt(instrument, string, at.pitch) : null
-    writeLabel(ui.noteName, picked.length > 1 ? picked.length + '개 음' : !n && !entry ? '고른 음 없음'
-      : (fret === null ? '' : string + '번 줄 ' + fret + '프렛 · ') + pitchName(at.pitch))
+    const whole = view === 'score' && !n && range && (!entry || entry.bar)
+    writeLabel(ui.noteName, picked.length > 1 ? picked.length + '개 음'
+      : whole ? barsOf(range) + '마디' + (string ? ' · ' + string + '번 줄' : '')
+        : !n && !entry ? '고른 음 없음'
+          : (fret === null ? '' : string + '번 줄 ' + fret + '프렛 · ') + pitchName(at.pitch))
     // The score label opens the fields even with the toolbar button put away.
     const details = ui.noteDetails
     if (showDetails && ui.noteName.parentNode !== details) {
       details.prepend(ui.noteName)
-      ui.properties.scrollLeft = 0
+      if (propertiesScrolled) ui.properties.scrollLeft = 0
     } else if (!showDetails && ui.noteName.parentNode === details) details.before(ui.noteName)
     updateControl(details, { hidden: !showDetails, disabled: busy })
     writeLabel(ui.entryHint, view !== 'score' || n || !writable() ? ''
@@ -2179,7 +2202,11 @@ export function mountStudio(host, bridge) {
     return true
   }
   function selectRange(id, start, end) {
-    if (markRange(id, start, end)) drawNotation()
+    if (!markRange(id, start, end)) return
+    drawNotation()
+    // A lane drag changes the span without moving the playhead or
+    // redrawing the note fields. Keep the label under the score in step.
+    if (view === 'score' && !picked.length) labelEntry(null, insertionPoint(), false)
   }
   // What is under the pointer is picked as by a click, unless it is picked already.
   // The song goes on where it is, and nothing is heard.
@@ -3395,7 +3422,7 @@ export function mountStudio(host, bridge) {
     roll.viewport(first, high, span())
   }
   ui.zoom.onchange = () => zoomRoll(0)
-  listen(ui.insert, () => addNote(values(), true, view === 'score' ? entry?.string : undefined))
+  listen(ui.insert, () => addNote(values(), { advance: true, string: view === 'score' ? entry?.string : undefined }))
   listen(ui.rest, enterRest)
   listen(ui.setLength, () => resizeNotes(() => step()))
   listen(ui.quantize, quantizeNotes)

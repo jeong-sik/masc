@@ -486,6 +486,32 @@ it('deletes the bar in which a fret was being typed, not the one that the cursor
   expect((await saved()).notes).toEqual({ Lead: [[0, 67, 480]] })
 })
 
+it('shows the same span in both score controls throughout a lane drag on either track', async () => {
+  const { host, field, edit } = await studio([lead([note('a', 0, 64)]), second([])])
+  press(host, 'a')
+  const labels = () => [edit('scope').textContent, field('noteName').textContent]
+  for (const [i, lane] of [...field('tracks').querySelectorAll('canvas[data-range]')].entries()) {
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 35))
+    Object.defineProperty(lane, 'setPointerCapture', { value() {} })
+    const drag = (type, clientX) => lane.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, button: 0, clientX, clientY: 15, pointerId: 1,
+    }))
+    const [from, to] = i ? [150, 50] : [50, 150]
+    drag('pointerdown', from)
+    const initial = i ? '2마디' : '1마디'
+    expect(labels()).toEqual([initial, initial])
+    const position = field('seek').value
+    drag('pointermove', to)
+    expect(labels()).toEqual(['1–2마디', '1–2마디'])
+    drag('pointermove', from + 12)
+    expect(labels()).toEqual([initial, initial])
+    drag('pointerup', to)
+    expect(labels()).toEqual(['1–2마디', '1–2마디'])
+    expect(field('seek').value).toBe(position)
+    expect(field('trackChoice').value).toBe(i ? 'second' : 'lead')
+  }
+})
+
 it('pastes into the bar and the track under a right click while the song stays where it is', async () => {
   const move = vi.fn()
   const { host, field, bar, saved } = await studio([lead([note('a', 0, 64)]), second([])], {
@@ -1116,6 +1142,42 @@ it('keeps a chosen low string across bar navigation, including the unwritten bar
   const { notes, sheet } = await saved()
   expect(notes.Lead).toEqual([[0, 55, 480], [1920, 62, 480], [3840, 67, 480]])
   expect(sheet.staves[0].positions.map(p => p.string)).toEqual([3, 3, 3])
+})
+
+it('does not paint the last fret over a pasted bar and continues on the same string', async () => {
+  const { field, bar, saved } = await studio([lead([])])
+  bar(1)
+  field('snap').value = '4'
+  field('snap').dispatchEvent(new Event('change'))
+  type(field, 'ArrowDown', 'ArrowDown', '0', 'ArrowRight', '5', 'm')
+  const caret = () => field('paper').querySelector('.ms-sheet-cell')
+  expect(caret()).toBeNull()
+  type(field, 'Control+c', 'ArrowRight', 'Control+v')
+  expect(caret()).toBeNull()
+  type(field, 'ArrowRight')
+  expect(caret()).toBeTruthy()
+  type(field, '2', 'Enter')
+  const { sheet, notes } = await saved()
+  expect(notes.Lead).toEqual([[0, 55, 480], [480, 60, 480], [1920, 55, 480], [2400, 60, 480], [3840, 57, 480]])
+  expect(sheet.staves[0].positions.map(p => p.string)).toEqual([3, 3, 3, 3, 3])
+})
+
+it('keeps the cell and the saved fingering after a rejected step, and reveals properties on the next selection', async () => {
+  const { field, bar, saved } = await studio([lead([note('here', 0, 64)])])
+  bar(1)
+  const strip = field('properties')
+  strip.scrollLeft = 80
+  strip.dispatchEvent(new Event('scroll'))
+  type(field, '0', 'ArrowRight')
+  expect(field('undo').disabled).toBe(true)
+  type(field, 'ArrowDown', '0', 'ArrowRight')
+  expect(field('noteDetails').hidden).toBe(true)
+  type(field, 'Shift+ArrowDown')
+  expect(field('noteDetails').hidden).toBe(false)
+  expect(strip.scrollLeft).toBe(0)
+  const { sheet, notes } = await saved()
+  expect(notes.Lead.map(([tick, pitch]) => [tick, pitch])).toEqual([[0, 64], [0, 59]])
+  expect(sheet.staves[0].positions).toContainEqual(expect.objectContaining({ string: 2 }))
 })
 
 it('copies the just-finished bar, pastes after the song and reverses that paste in a single step', async () => {

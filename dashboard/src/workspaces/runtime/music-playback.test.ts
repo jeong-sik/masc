@@ -729,6 +729,18 @@ it('extends a loop in either direction through a page and a meter change, then s
   expect(paper.querySelector('[data-note-id=n0]')).toBeTruthy()
   extend('ArrowRight')
   expectLoop(bar13, bar15)
+  // Carry the last 3/4 bar beyond the page without creating a 4/4 gap.
+  jump(14)
+  const command = (key: string) => paper.dispatchEvent(new KeyboardEvent('keydown', {
+    key, metaKey: true, bubbles: true, cancelable: true,
+  }))
+  command('c')
+  command('ArrowRight')
+  expect(Number(field('seek').max)).toBe(bar15)
+  command('v')
+  expectLoop(bar15, bar15 + 3 * ppq)
+  field('undo').click()
+  expect(Number(field('seek').max)).toBe(bar15)
 })
 
 it('transposes the bar selected with a timeline arrow after notes in a different bar were picked', async () => {

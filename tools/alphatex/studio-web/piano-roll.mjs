@@ -241,6 +241,7 @@ export function arrangementView(root, ruler, palette, actions) {
     head = overlay('ms-arr-head'),
     range = overlay('ms-arr-loop')
   const rulerCanvas = document.createElement('canvas')
+  let rulerSize
   ruler.append(rulerCanvas, range, head)
   // One line crosses all lanes. Its containing block uses the width inside
   // the vertical scrollbar and grows with the rows, even while scrolled.
@@ -261,7 +262,10 @@ export function arrangementView(root, ruler, palette, actions) {
   }
   function paintRuler(marks) {
     if (!state) return
-    const result = paint(rulerCanvas)
+    // The grid can change on every bar paste while the ruler keeps its
+    // width. The same resize observer that sizes lanes owns this metric.
+    if (!rulerSize?.width || !rulerSize.height) rulerSize = rulerCanvas.getBoundingClientRect()
+    const result = paint(rulerCanvas, rulerSize)
     if (!result) return
     const { ctx, width, height } = result
     ctx.font = canvasFont
@@ -482,6 +486,7 @@ export function arrangementView(root, ruler, palette, actions) {
     changed.forEach((row, i) => paintLane(row, sizes[i], marks))
   }
   function repaint() {
+    rulerSize = undefined
     for (const row of rows.values()) row.size = undefined
     paintRows([...rows.values()], true)
   }

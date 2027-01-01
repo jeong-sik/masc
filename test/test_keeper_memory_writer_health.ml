@@ -428,6 +428,22 @@ let test_pausing_keeps_the_last_read_and_reports_request_gaps () =
     ()
 ;;
 
+(* The same writer can have W2 and no pending work. A reader may see
+   this distinction only for a Keeper they are allowed to read. *)
+let dashboard_writers ~config ~reads_keeper =
+  let query =
+    "{ worldMemory { writers { warnCount keepers { keeper state level alarms unread } } } }"
+  in
+  let response =
+    Masc_test_graphql.handle_query ~config ~caller:(Deps.operator_caller ()) ~reads_keeper
+      ~allow_mutations:false ~query ()
+  in
+  let json = Yojson.Safe.from_string response.body in
+  if response.status <> `OK || Yojson.Safe.Util.member "errors" json <> `Null
+  then failf "writer query failed: %s" response.body;
+  json |> member "data" |> member "worldMemory" |> member "writers"
+;;
+
 let test_worker_reads_the_current_writer_and_request () =
   let module Start = Masc.Keeper_request_start in
   Eio_main.run (fun env ->
@@ -454,12 +470,31 @@ let test_worker_reads_the_current_writer_and_request () =
       let row = refresh () in
       check bool "the read end is current" true (member "unread" row = `Bool false);
       check bool "the request omits an unread message" true (List.mem "W2" (alarms row));
+      let dashboard () = dashboard_writers ~config ~reads_keeper:(String.equal keeper) in
+      let only_row visible =
+        match member "keepers" visible with
+        | `List [ entry ] when String.equal keeper (text "keeper" entry) -> entry
+        | _ -> fail "expected the Keeper's own writer"
+      in
+      let visible = dashboard () in
+      let shown = only_row visible in
+      check bool "one warning, even without pending work" true (member "warnCount" visible = `Int 1);
+      check string "the writer is idle" "IDLE" (text "state" shown);
+      check string "the row has the observed level" "WARN" (text "level" shown);
+      check (list string) "same request warning as health" (alarms row) (alarms shown);
+      check bool "no backlog" true (member "unread" shown = `Bool false);
+      let hidden = dashboard_writers ~config ~reads_keeper:(Fun.const false) in
+      check bool "no hidden rows" true (member "keepers" hidden = `List []);
+      check bool "no hidden warnings" true (member "warnCount" hidden = `Int 0);
       record 1;
       close_a_turn_with_an_item config;
       let row = refresh () in
       check bool "a new item is unread" true (member "unread" row = `Bool true);
       check bool "the latest request covers the gap" false (List.mem "W2" (alarms row));
       check string "both views use the new request" "not_behind" (text "kind" (member "request" row));
+      let shown = only_row (dashboard ()) in
+      check bool "new work arrived" true (member "unread" shown = `Bool true);
+      check (list string) "no stale W2" (alarms row) (alarms shown);
       check bool "the same observation as on the calling fiber" true
         (Yojson.Safe.equal (row_of config) row);
       Unix.truncate (turns_path config) unit.line;

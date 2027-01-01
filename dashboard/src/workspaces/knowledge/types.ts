@@ -8,6 +8,7 @@
 
 import type { ArtifactFormat } from '../../api/artifact-format'
 import type { MemoryRecoveryAct } from '../../lib/memory-recovery'
+import type { WriterAlarm, WriterLevel } from './memory-writer-alerts'
 
 export type { WorkspaceViewProps } from '../types'
 
@@ -92,6 +93,10 @@ export type MemoryWriterState = 'booting' | 'retired' | 'idle' | 'asking' | 'res
 export interface LibrarianWriterRow {
   readonly keeper: string
   readonly state: MemoryWriterState
+  readonly level: WriterLevel
+  readonly alarms: readonly WriterAlarm[]
+  /** null while the writer has no open store. */
+  readonly unread: boolean | null
   readonly stopReason: string | null
   /** What the server would do now if asked. */
   readonly availableActs: readonly MemoryRecoveryAct[]

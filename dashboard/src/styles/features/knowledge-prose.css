@@ -12,6 +12,22 @@
   gap: var(--sp-3);
 }
 
+.kn-writer-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  white-space: normal;
+}
+
+.kn-writer-alarm {
+  margin: var(--sp-1) 0 0;
+  max-inline-size: 48ch;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+
 .kn-karma-summary {
   cursor: pointer;
   text-decoration: underline dotted;

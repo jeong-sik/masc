@@ -1,20 +1,22 @@
-(** Where each Keeper's latest request started
+(** Where each Keeper's last observed request range started
     (RFC librarian-call-only-proposes §11.3).
 
     The request builder writes a start when it composes a request from the
-    Keeper's history, and the next request overwrites it. It lives in this
-    process only: nothing is written to disk or to the turn record, so after
-    a restart a Keeper has no start until its next request.
+    Keeper's history. The next recorded start overwrites it. An official
+    client resuming without transmitting a range leaves it in place. It lives
+    in this process only: nothing is written to disk or to the turn record, so
+    after a restart a Keeper has no start until one is recorded.
 
     A start is compared with the Memory writer's read end ({!standing}). A
     request that starts past the read end leaves out messages that are in
     neither Memory nor the request. That is warning W2 (§12.2).
 
-    Both counts are messages of the Keeper's checkpoint history, the count
-    {!Keeper_turn_log.mark} keeps. A [Reset] in the turn log starts that
-    count again, so counts taken on two sides of one cannot be compared. The
-    rows of official-client turns follow that history ({!Keeper_turn_rows})
-    and no mark counts them, so they are compared by turn number. *)
+    The read end counts closed checkpoint messages ({!Keeper_turn_log.mark}).
+    A request position can also span open messages and the rows of
+    official-client turns ({!Keeper_turn_rows}). No mark counts those rows,
+    so they are compared by turn number. The difference of the two positions
+    is not a count of pending work. Counts on opposite sides of a [Reset]
+    in the turn log cannot be compared. *)
 
 (** Where the Keeper's turn log ended when the request went out. *)
 type log_end =

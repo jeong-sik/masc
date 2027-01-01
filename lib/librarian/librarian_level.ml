@@ -15,6 +15,8 @@ type alarm = Laws.alarm =
   | W2
   | W3
 
+let all_alarms = Laws.order
+
 type writer =
   | Booting
   | Running of

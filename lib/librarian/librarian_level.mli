@@ -38,6 +38,9 @@ type alarm =
       message between the two is in neither Memory nor the request. *)
   | W3 (** The last committed read was of an item alone, without Memory. *)
 
+(** All alarm codes, in the order used by {!alarms}. *)
+val all_alarms : alarm list
+
 (** What the level is read from. *)
 type writer =
   | Booting (** What is unread cannot be told: the boot has not read the tail. *)

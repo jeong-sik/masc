@@ -62,7 +62,7 @@ describe('what the Memory tab says of the shared memory', () => {
     resetRouterForTests(MEMORY_JOB_PATH)
     answer = () => worldMemoryGraphqlBody({
       writers: { errorCount: 0, warnCount: 0, keepers: [
-        { keeper: 'beta', state: 'RESTING', stopReason: null, availableActs: ['RESUME'], snapshotFile: null },
+        { keeper: 'beta', state: 'RESTING', level: 'OK', alarms: [], unread: false, stopReason: null, availableActs: ['RESUME'], snapshotFile: null },
       ] },
     })
     const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
@@ -72,6 +72,34 @@ describe('what the Memory tab says of the shared memory', () => {
     await navigateMemory(ROUTE.knowledgeMemory)
     expect((await view.findByRole('link', { name: '정리 작업' })).getAttribute('href')).toBe('#' + MEMORY_JOB_PATH)
     expect(view.queryByRole('region', { name: '기억 정리' })).toBeNull()
+  })
+
+  it('keeps request gaps and unprocessed records separate and removes resolved warnings on refresh', async () => {
+    resetRouterForTests(MEMORY_JOB_PATH)
+    const calm = { state: 'IDLE', level: 'OK', alarms: [], unread: false, stopReason: null, availableActs: [], snapshotFile: null } as const
+    answer = () => worldMemoryGraphqlBody({
+      writers: { errorCount: 1, warnCount: 1, keepers: [
+        { ...calm, keeper: 'waiting', unread: true },
+        { ...calm, keeper: 'gap', level: 'WARN', alarms: ['W2', 'W3'] },
+        { ...calm, keeper: 'failure', level: 'ERROR', alarms: ['E3', 'W2'], unread: true, state: 'ASKING' },
+      ] },
+    })
+    const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const job = within(await view.findByRole('region', { name: '기억 정리' }))
+    const [failure, gap, waiting] = job.getAllByRole('row').slice(1)
+    expect(failure!.textContent).toMatch(/failure.*오류.*읽을 기록 있음.*E3.*W2/s)
+    expect(gap!.textContent).toMatch(/gap.*경고.*읽을 기록 없음.*W2.*빈 구간.*W3/s)
+    expect(waiting!.textContent).toMatch(/waiting.*읽을 기록 있음/s)
+    expect(waiting!.textContent).not.toMatch(/W2|빈 구간/)
+    expect(within(gap!).queryByRole('button')).toBeNull()
+    expect(job.getByText('경고 1')).toBeTruthy()
+    answer = () => worldMemoryGraphqlBody({
+      writers: { errorCount: 0, warnCount: 0, keepers: [{ ...calm, keeper: 'gap' }] },
+    })
+    await reconnectMemoryTab()
+    await waitFor(() => expect(job.queryAllByText('W2')).toHaveLength(0))
+    expect(job.getByRole('row', { name: /gap/ })).toBeTruthy()
+    expect(job.queryByText('경고 1')).toBeNull()
   })
 
   it('leads from the shared memory to the memory job when it fails for a Keeper, and only then', async () => {
@@ -91,7 +119,7 @@ describe('what the Memory tab says of the shared memory', () => {
       claims: [{ claimId: 'wf-1', claim: 'First' }, { claimId: 'wf-2', claim: 'Second' }],
       edges: [{ fromFactId: 'wf-2', toFactId: 'wf-1', kind: 'REFINES' }],
       writers: { errorCount: 1, warnCount: 2, keepers: [
-        { keeper: 'beta', state: 'IDLE', stopReason: null, availableActs: [], snapshotFile: { kind: 'ABSENT', sha: null, bytes: null } },
+        { keeper: 'beta', state: 'IDLE', level: 'WARN', alarms: ['W2'], unread: false, stopReason: null, availableActs: [], snapshotFile: { kind: 'ABSENT', sha: null, bytes: null } },
       ] },
     })
     expect(total(view, 'Claims')).toBe('2')

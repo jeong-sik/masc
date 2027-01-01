@@ -59,8 +59,11 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
     return route.fulfill({ json: worldMemoryGraphqlBody({
       claims: [{ claimId: 'pier', claim: '서쪽 부두를 수리하고 있습니다.', supportingKeepers: ['dawn'] }],
       writers: query.vars.includeWriters ? {
-        errorCount: 1, warnCount: 0,
-        keepers: [{ keeper: 'dawn', state: 'STOPPED', stopReason: null, availableActs: ['RESUME'], snapshotFile: null }],
+        errorCount: 1, warnCount: 1,
+        keepers: [
+          { keeper: 'dawn', state: 'STOPPED', level: 'ERROR', alarms: ['E1'], unread: null, stopReason: null, availableActs: ['RESUME'], snapshotFile: null },
+          { keeper: 'dusk', state: 'IDLE', level: 'WARN', alarms: ['W2'], unread: false, stopReason: null, availableActs: [], snapshotFile: null },
+        ],
       } : null,
     }) })
   })
@@ -149,6 +152,14 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
     await refresh.evaluate(node => node.focus({ preventScroll: true }))
   }
   await writers.locator('tbody button').waitFor()
+  const gap = writers.locator('tbody tr').filter({ hasText: 'dusk' })
+  await gap.getByText('읽을 기록 없음').waitFor()
+  assert(await gap.getByText(/빈 구간/).isVisible())
+  assert.equal(await gap.getByRole('button').count(), 0)
+  assert(await gap.locator('.kn-writer-alarm').evaluate(el => el.scrollWidth <= el.clientWidth))
+  await gap.scrollIntoViewIfNeeded()
+  await capture(page, size + '-memory-writer-gap')
+  await refresh.scrollIntoViewIfNeeded()
   assert(await model(region, 'workspace_memory_curator').isVisible())
   assert(await model(writers, 'librarian_memory').isVisible())
   await region.locator(`time[datetime="${ended}"]`).waitFor()

@@ -268,6 +268,32 @@ let test_interrupted_handover status ~state ~file:_ =
       Alcotest.(check bool) "no signed-off words" true (List.assoc_opt "closing_words" history = Some `Null)
     | [] | _ :: _ :: _ -> Alcotest.fail "expected the incoming presenter's cue")
 
+let test_station_handover kind ~state ~file:_ =
+  let module Signal = Radio_store.Signal in
+  using state (fun db ->
+    ignore (ok (Database.transaction db (fun writing ->
+      Database.change writing
+        "INSERT INTO segments(id, channel, kind, status, speaker, text, title, audio_file, duration, created_at, started_at, ends_at) \
+         VALUES ('old', 'main', 'voice', 'finished', 'rin', 'Old words', NULL, 'old', 10, 86000, 86000, 86010), \
+                ('old_song', 'main', 'track', 'finished', 'rin', NULL, 'Old song', NULL, 10, 86100, 86100, 86110), \
+                ('first', 'main', ?, 'finished', 'station', 'ID', 'New slot', 'clip', 10, 86400, 86400, 86410)"
+        [ Db.text kind ])) : int);
+    let at = 90000. in
+    Alcotest.(check bool) "publish the opening" true
+      (publish_handover db ~outputs:[ Signal.cue ] ~returns:(fun _ -> None) ~at);
+    match ok (Radio_store.Signals.due db ~busy:[] ~early:false ~most:3 ~now:at) with
+    | [ notice ] when String.equal kind "track" ->
+      let history = previous_show notice in
+      Alcotest.(check (option string)) "the track at midnight" (Some "New slot")
+        (Signal.text_in history "last_track");
+      List.iter (fun field ->
+        Alcotest.(check bool) field true (List.assoc_opt field history = Some `Null))
+        [ "previous_host"; "previous_host_name"; "closing_words" ]
+    | [ notice ] ->
+      Alcotest.(check bool) "an ID cannot bring back either" true
+        (List.assoc_opt "previous_show_handover" notice.payload = Some `Null)
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected the incoming presenter's cue")
+
 let test_late_handover ~state ~file:_ =
   let module Signal = Radio_store.Signal in
   let module Signals = Radio_store.Signals in
@@ -1043,6 +1069,8 @@ let () =
                     station "the end of a programme waits for no desk" Radio_newsroom_cases.programme;
                     station "a warning follows the committed deferral" Radio_newsroom_cases.publication ];
       "handover", [ case "a shortened line keeps its speaker" (test_interrupted_handover "finished");
+                    case "a station song alone after midnight" (test_station_handover "track");
+                    case "a station ID alone after midnight" (test_station_handover "voice");
                     case "a skipped line keeps its speaker" (test_interrupted_handover "skipped");
                     case "a failed line keeps its speaker" (test_interrupted_handover "failed");
                     case "open and close once after a late first tick" test_late_handover;

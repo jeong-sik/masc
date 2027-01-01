@@ -140,13 +140,15 @@ class AirShiftsMixin:
     def show_handover(self, ch: ChannelConfig, st: StationConfig, slot_start: float) -> dict | None:
         """What the programme before `slot_start` hands to the one starting then.
 
-        After a reading slot, with any empty hours after it, that is the slot's
-        last book and song: the presenter before the reading signed off hours earlier.
+        Include any empty hours after the preceding slot. A station-only
+        break cannot bring back a presenter from an earlier programme.
         """
         prior = ch.previous_show(slot_start, st.tz())
-        if prior is not None and prior[0].format is SlotFormat.READING:
+        if prior is None:
+            return None if ch.shows else self.store.previous_show_handover(ch.id, slot_start)
+        if prior[0].format is SlotFormat.READING:
             return self.store.reading_handover(ch.id, prior[1], slot_start)
-        return self.store.previous_show_handover(ch.id, slot_start)
+        return self.store.previous_show_handover(ch.id, slot_start, since=prior[1])
 
     def active_shift(self, host: str | None, now: float) -> dict | None:
         row = self.store.active_shift_for_host(host, now) if host else None

@@ -383,7 +383,12 @@ participating Keepers through Patchbay cables.
   This field is null until both voices finish on air. It stays null after
   interruption or withdrawal of the opening. Later answers cannot replace it.
   A started clip gives no guarantee of playback on a listener's device.
-  In `channel.active_shift.previous_show_handover`, `closing_words` carries the
+  The start cue and `channel.active_shift.previous_show_handover` look back
+  to the beginning of the preceding scheduled slot, including any empty hours
+  after it. If only music played, the new host gets the song without an older
+  speaker. Station IDs alone leave no handover. Continuous channels keep their
+  history across clock hours.
+  The field `closing_words` carries the
   final 240 characters of the last presenter's line if it finished in full by
   the cut. A partial, skipped, failed or still playing line keeps its speaker
   and yields null for the words. A queued line with no start cannot replace

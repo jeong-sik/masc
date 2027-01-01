@@ -55,6 +55,43 @@ class Shifts(BroadcastCase):
         tail = "마지막 인사입니다. 🌙" * 22
         self.assertEqual(await self._main_handover(59.42, "도입입니다. " * 16 + tail), tail[-240:])
 
+    async def _after_station_break(self, kind):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace("  start_hour = 0", """  start_hour = 0
+  end_hour = 22
+  host = "host-a"
+  title = "Day"
+
+  [[channels.shows]]
+  start_hour = 22"""))
+        self.config.reload_strict()
+        self.now = _kst_ts(23, 59) + 60
+        previous = _kst_ts(22, 0)
+        for at, source, speaker, title in (
+            (previous - 180, SegmentKind.VOICE, "host-a", "An earlier closing"),
+            (previous - 120, SegmentKind.TRACK, "host-a", "An earlier song"),
+            (previous, kind, "station", "New slot"),
+        ):
+            clip = self.store.enqueue_segment(channel="main", kind=source, speaker=speaker, title=title,
+                                              audio_file="audio.mp3", text=title, duration=10, now=at)
+            self.store.start_segment(clip["id"], at)
+            self.store.finish_segment(clip["id"], now=at + 10)
+        await self.air.tick()
+        opening, = (s for s in self.store.due_signals(self.now)
+                    if s["kind"] == SignalKind.SHIFT_START and s["binding"] == "mic-host-a")
+        cue = json.loads(opening["payload_json"])["previous_show_handover"]
+        view = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+        status = view["structuredContent"]["channel"]["active_shift"]["previous_show_handover"]
+        self.assertEqual(status, {**cue, "panel_recap": None} if cue else None)
+        return cue
+
+    async def test_station_id_alone_cannot_repeat_a_presenter_or_song_from_two_shows_back(self):
+        self.assertIsNone(await self._after_station_break(SegmentKind.VOICE))
+
+    async def test_station_song_at_the_previous_start_crosses_midnight_without_an_older_presenter(self):
+        self.assertEqual(await self._after_station_break(SegmentKind.TRACK), {
+            "previous_host": None, "previous_host_name": None, "closing_words": None, "last_track": "New slot",
+        })
+
     async def test_status_previews_the_next_occurrence_without_booking_it(self):
         self.now = _kst_ts(15, 59)
         self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(

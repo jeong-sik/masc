@@ -1597,6 +1597,7 @@ final class MidiTransport {
 @main enum MidiCommandLine {
 static func main() {
 _ = signal(SIGPIPE, SIG_IGN)
+if reportRuntimeIfRequested("music-midi") { return }
 do {
     var args = Array(CommandLine.arguments.dropFirst())
     if args == ["destinations"] {

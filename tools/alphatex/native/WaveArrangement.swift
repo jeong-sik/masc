@@ -936,6 +936,7 @@ struct Options {
 @main enum ArrangementCommandLine {
 static func main() {
 _ = signal(SIGPIPE, SIG_IGN)
+if reportRuntimeIfRequested("music-arrangement") { return }
 do {
     let extraction = Array(CommandLine.arguments.dropFirst())
     if extraction.first == "extract-ump-region" {

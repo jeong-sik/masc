@@ -6,6 +6,24 @@ import Foundation
 import AVFoundation
 #endif
 
+// CoreAudio reports presentation latency. ALSA exposes the negotiated PCM
+// geometry here, which cannot establish a latency for either device.
+enum MonitorTiming {
+    case presentation(input: Double, output: Double)
+    case buffers(inputPeriodFrames: Int, outputBufferFrames: Int, outputSampleRate: Double)
+
+    var fields: [String: Any] {
+        switch self {
+        case let .presentation(input, output):
+            return ["latency": ["kind": "device-reported", "source": "coreaudio",
+                                "inputSeconds": input, "outputSeconds": output]]
+        case let .buffers(period, buffer, rate):
+            return ["buffers": ["kind": "alsa", "inputPeriodFrames": period,
+                                "outputBufferFrames": buffer, "outputSampleRate": rate]]
+        }
+    }
+}
+
 struct RecordedSource {
     let source: MidiSource
     let name: String
@@ -105,13 +123,6 @@ final class Capture {
         }
     }
 
-    var monitoring: [String: Any] {
-        guard let output = route.output else { return ["state": "off"] }
-        return ["state": "active", "input": route.input.json, "output": output.json,
-                "sampleRate": route.format?.sampleRate ?? 0, "channels": route.format?.channelCount ?? 0,
-                "latency": ["kind": "device-reported", "inputSeconds": route.latency.input, "outputSeconds": route.latency.output]]
-    }
-
     func checkMidiSources() throws {
         for recorded in sources { try recorded.source.check() }
     }
@@ -152,6 +163,9 @@ final class Capture {
             blocks = try handle("audio-blocks.jsonl")
         }
         let captureFormat = try route.open()
+        guard captureFormat.sampleRate.isFinite, captureFormat.sampleRate > 0, captureFormat.channelCount > 0 else {
+            throw AudioFailure("selected input has no usable format")
+        }
         if let directory {
             audio = try recordingFile(directory.appendingPathComponent("audio.wav"), format: captureFormat)
             // AVAudioNode.h documents tap buffers in the 100..400 ms range.
@@ -202,9 +216,15 @@ final class Capture {
         try route.check()
         state.lock(); let startFailure = firstFailure; state.unlock()
         if let startFailure { throw AudioFailure(startFailure) }
-        if route.output != nil {
-            monitoringSnapshot = monitoring
-            publish(["kind": "monitoring", "monitoring": monitoringSnapshot])
+        if let output = route.output {
+            var info = try route.monitorTiming().fields
+            info["state"] = "active"
+            info["input"] = route.input.json
+            info["output"] = output.json
+            info["sampleRate"] = captureFormat.sampleRate
+            info["channels"] = captureFormat.channelCount
+            monitoringSnapshot = info
+            publish(["kind": "monitoring", "monitoring": info])
         }
     }
 
@@ -327,10 +347,15 @@ final class Capture {
                 var manifest: [String: Any] = ["schemaVersion": 1, "state": failure == nil ? "recorded" : "failed",
                     "failure": failure as Any? ?? NSNull(), "clock": hostClock.json.merging(["requestedStart": String(requestedHost),
                         "firstAudioHostTime": firstAudioHost.map(String.init) as Any? ?? NSNull()]) { _, new in new },
-                    "sampleRate": route.format?.sampleRate ?? 0, "channels": route.format?.channelCount ?? 0,
                     "audioFrames": String(frames), "midiPacketCount": String(midiPackets),
                     "audio": "audio.wav", "audioBlocks": "audio-blocks.jsonl", "midi": "midi.ump.jsonl",
                     "input": route.input.json, "midiSources": sources.map(\.json), "monitoring": monitoringSnapshot]
+                // Opening can fail after creating the directory. A failed
+                // manifest records the cause without inventing an input format.
+                if let format = route.format {
+                    manifest["sampleRate"] = format.sampleRate
+                    manifest["channels"] = format.channelCount
+                }
                 try encoded(manifest).write(to: directory.appendingPathComponent("session.json"), options: [.atomic])
                 do { try emit(["kind": "stopped", "directory": directory.path, "session": manifest]) }
                 catch {

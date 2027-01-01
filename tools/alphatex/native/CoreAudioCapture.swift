@@ -68,7 +68,13 @@ final class CaptureRoute {
     private var tapInstalled = false
     private var aggregate: AudioObjectID = 0
     private var routeDevice: AudioObjectID { aggregate == 0 ? input.object : aggregate }
-    var latency: (input: Double, output: Double) { (engine.inputNode.presentationLatency, engine.outputNode.presentationLatency) }
+    func monitorTiming() throws -> MonitorTiming {
+        let input = engine.inputNode.presentationLatency, output = engine.outputNode.presentationLatency
+        guard input.isFinite, input >= 0, output.isFinite, output >= 0 else {
+            throw AudioFailure("invalid presentation latency on the selected monitoring route")
+        }
+        return .presentation(input: input, output: output)
+    }
     init(input: AudioDevice, output: AudioDevice?) { self.input = input; self.output = output }
 
     // Selects the devices and returns the format of the recorded blocks.

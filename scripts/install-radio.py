@@ -44,9 +44,9 @@ for p in (str(RADIO_PKG_DIR), str(ADDONS_DIR), str(SCRIPTS_LIB_DIR)):
 
 import build_version
 import clock_model
-from models import (MAX_CONFIG_BYTES, StationConfig, binding_id, directory, load_spotify_toml, plain,
+from models import (MAX_CONFIG_BYTES, PresenterReview, StationConfig, binding_id, directory, load_spotify_toml, plain,
                     read_private_file, slug, workspace_root)
-from patchbay_signal import signing_key
+from patchbay_signal import compatible, signing_key
 import recording_decider
 from stable_executable import (
     normalize_homebrew_cellar as _normalize_homebrew_cellar,
@@ -114,6 +114,7 @@ def _validate_port(value: int | None, name: str) -> int | None:
 DEFAULT_KEEP_RELEASES = 3
 HASH_DIR_RE = re.compile(r"[0-9a-f]{64}")
 PROGRAM_GREETING_SECONDS = 10
+PATCHBAY_WORKER = "masc-addon-worker"
 # The programs that judge for the station. Each first names its keys, and the package knows which it needs.
 PROGRAMS: dict[str, Callable[[str], bool]] = {
     "masc-radio-decide": clock_model.same_names,
@@ -879,7 +880,7 @@ def _keep_clock_owner(declaration: Path, station_socket: Path | None, *, embedde
 
 def _publish_pair(declaration: Path, patch: Path, next_declaration: str, next_patch: str | None,
                   *, dry_run: bool, publish: str | None, prepare,
-                  upgrade_from: str | None = None) -> tuple[str, bool]:
+                  upgrade_from: str | None = None, review_routes=()) -> tuple[str, bool]:
     # The preview binds both the current and proposed pair, including the
     # immutable manifest path. A stale plan must never overwrite a newer one.
     old_declaration, old_patch = _installed_text(declaration), _installed_text(patch)
@@ -890,7 +891,7 @@ def _publish_pair(declaration: Path, patch: Path, next_declaration: str, next_pa
             raise ValueError("The radio installation changed while preparing the upgrade.")
         if tomllib.loads(upgrade_from).get("webhooks", []) != tomllib.loads(next_declaration).get("webhooks", []):
             raise ValueError("The upgrade would change the station's webhooks.")
-    plan = json.dumps([str(declaration), old_declaration, old_patch, next_declaration, next_patch])
+    plan = json.dumps([str(declaration), old_declaration, old_patch, next_declaration, next_patch, review_routes])
     publish_id = hashlib.sha256(plan.encode()).hexdigest()
     changed = (old_declaration, old_patch) != (next_declaration, next_patch)
     if dry_run:
@@ -1081,13 +1082,18 @@ def _render_manifest(
     decide: str | None = None,
     recording: str | None = None,
     prepare_panel: bool = False,
+    presenter_review: PresenterReview = PresenterReview.INVITATION,
 ) -> str:
     parsed = tomllib.loads(source)
     cmd = list(parsed["command"])
     cmd[0] = python_bin
+    # The published package owns the sender even after the next MASC upgrade.
+    cmd.extend(["--patchbay-worker", f"./{PATCHBAY_WORKER}"])
     if station_socket is not None:
         cmd.extend(["--station-socket", str(station_socket)])
     cmd.extend(["--base-path", str(base_path), "--masc-port", str(masc_port), "--installation", installation])
+    if presenter_review == PresenterReview.PATCH:
+        cmd.extend(["--presenter-review", presenter_review.value])
     if data_dir is not None:
         cmd.extend(["--data-dir", str(data_dir)])
     if music_dir is not None:
@@ -1362,6 +1368,45 @@ def _carry_program(name: str, source: str, package: Path, *, expected_source: st
         )
 
 
+def _carry_patchbay(source: str, staging: Path) -> Path:
+    """Pin the MASC companion in the same digest as this station's command."""
+    path = _stable_executable_path(source, PATCHBAY_WORKER, allow_which=True)
+    copy = staging / PATCHBAY_WORKER
+    shutil.copyfile(path, copy)
+    copy.chmod(0o700)
+    try:
+        check = subprocess.run([copy, "radio-patchbay", "--protocol"], cwd=staging,
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=PROGRAM_GREETING_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"Cannot check the radio protocol of {path}") from exc
+    if check.returncode or not compatible(check.stdout.decode("utf-8", "replace")):
+        raise ValueError(f"Use a {PATCHBAY_WORKER} with the radio Patchbay protocol: {path}")
+    return copy
+
+
+def _review_routes(program: Path, config: Path, installation: str, *, replacing: bool) -> list[dict]:
+    """Use the rack's own parser and graph search. A route is not a delivery receipt."""
+    command = [program, "radio-patchbay", "--routes", "--config-root", config, "--installation", installation]
+    if replacing:
+        command.append("--replace-station-patch")
+    try:
+        check = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=PROGRAM_GREETING_SECONDS)
+        if check.returncode:
+            raise ValueError(f"Cannot verify presenter review: {check.stderr.decode('utf-8', 'replace').strip()}")
+        routes = json.loads(check.stdout)
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+        raise ValueError("Cannot read the installed presenter review routes") from exc
+    if not isinstance(routes, list) or any(
+        not isinstance(route, dict) or set(route) != {"patch", "walk", "keeper", "digest"}
+        or not all(isinstance(value, str) and value for value in route.values())
+        or not HASH_DIR_RE.fullmatch(route["digest"]) for route in routes
+    ):
+        raise ValueError("Invalid presenter review route report")
+    if not routes:
+        raise ValueError(f"No enabled patch leads addon:{installation}/{installation}.out.exact:script_verdict to a walk")
+    return routes
+
+
 def install_radio(args, *, upgrade_from: str | None = None) -> dict:
     upgrade = upgrade_from is not None
     installation = slug(args.installation, "installation")
@@ -1408,6 +1453,9 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
     voice_python = _stable_executable_path(args.voice_python, "voice-python") if args.voice_python else None
     voice_model_dir = _validate_data_dir(args.voice_model_dir) if args.voice_model_dir else None
     data_dir = _validate_data_dir(args.data_dir) if args.data_dir else None
+    review = args.presenter_review
+    if review == PresenterReview.PATCH and (data_dir is None or not (data_dir / "station.toml").is_file()):
+        raise ValueError("script_verdict needs --data-dir with station.toml")
     music_dir = _validate_data_dir(args.music_dir) if args.music_dir else None
     media_dir_raw = getattr(args, "media_dir", None)
     media_dir = _validate_data_dir(media_dir_raw) if media_dir_raw else None
@@ -1472,6 +1520,7 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
         ffmpeg=ffmpeg_bin,
         decide="./masc-radio-decide" if "masc-radio-decide" in programs else None,
         recording="./masc-radio-recording" if "masc-radio-recording" in programs else None,
+        presenter_review=review,
         elevenlabs_key_file=key_file,
         dialogue_model=getattr(args, "dialogue_model", None),
         dialogue_chime=bool(getattr(args, "dialogue_chime", False)),
@@ -1523,6 +1572,7 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
         # or stamp HEAD's source.json onto a binary built from another radio source.
         for name, source in programs.items():
             _carry_program(name, source, staging, expected_source=expected_source)
+        companion = _carry_patchbay(args.patchbay_worker, staging)
 
         (staging / "lane.toml").write_text(manifest_text, encoding="utf-8")
         os.chmod(staging / "lane.toml", 0o600)
@@ -1568,6 +1618,10 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
                 signing_key(workspace, installation, binding, create=True)
             if StationConfig.load(station_toml_path).revision != station.revision:
                 raise ValueError("The station roster changed during preparation. Preview again.")
+            if review == PresenterReview.PATCH and routes != _review_routes(
+                target / PATCHBAY_WORKER, config_dir, installation, replacing=replacing,
+            ):
+                raise ValueError("The presenter review patch changed during preparation. Preview again.")
 
         with _publication_lock(config_dir, dry_run=args.dry_run):
             _keep_clock_owner(decl_path, station_socket, embedded_clock=args.embedded_clock)
@@ -1578,6 +1632,9 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
             # Resolve the operator's current routing under the publication lock.
             installed = _installed_text(patch_path)
             preserve_patch = upgrade or (installed is not None and not getattr(args, "replace_patch", False))
+            replacing = not preserve_patch
+            routes = (_review_routes(companion, config_dir, installation, replacing=replacing)
+                      if review == PresenterReview.PATCH else [])
             if upgrade:
                 # The cables are the operator's, down to a station that has none.
                 patch_toml = installed
@@ -1596,6 +1653,7 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
             publish_id, changed = _publish_pair(
                 decl_path, patch_path, declaration_toml, patch_toml,
                 dry_run=args.dry_run, publish=args.publish, prepare=prepare, upgrade_from=upgrade_from,
+                review_routes=routes,
             )
             gc_summary = None
             if not args.dry_run:
@@ -1628,6 +1686,8 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
         "declaration_path": str(decl_path),
         "patch_path": str(patch_path),
         "patch_preserved": preserve_patch,
+        "presenter_review": review.value,
+        "presenter_routes": routes,
         "channels": [ch.id for ch in station.channels],
         "webhooks": bindings,
         "manifest_toml": manifest_text,
@@ -1737,6 +1797,7 @@ def upgrade_radio(args) -> str:
         # The link accepts a controller of the station's own package only.
         raise ValueError("Its station runs as a separate service, which MASC cannot move to a new package with it.")
     # The package names its own copies of the programs.
+    options.patchbay_worker = args.patchbay_worker
     for name in ("decide", "recording"):
         if getattr(options, name) is not None:
             if getattr(args, name) is None:
@@ -1768,11 +1829,15 @@ def build_upgrade_parser() -> argparse.ArgumentParser:
     parser.add_argument("--installation", default="radio", help="Lane Add-on installation slug")
     parser.add_argument("--decide", type=str, help="masc-radio-decide built from this checkout")
     parser.add_argument("--recording", type=str, help="masc-radio-recording built from this checkout")
+    parser.add_argument("--patchbay-worker", default=PATCHBAY_WORKER, help="MASC companion for signals and host requests")
     return parser
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--patchbay-worker", default=PATCHBAY_WORKER, help="Path to the MASC companion to package")
+    parser.add_argument("--presenter-review", type=PresenterReview, choices=list(PresenterReview),
+                        default=PresenterReview.INVITATION, help="Submit presenter copy by invitation or exact patch request")
     parser.add_argument("--base-path", type=Path, required=True, help="MASC workspace base path")
     parser.add_argument("--masc-port", type=int, required=True, help="Local MASC server port")
     parser.add_argument("--installation", default="radio", help="Lane Add-on installation slug")

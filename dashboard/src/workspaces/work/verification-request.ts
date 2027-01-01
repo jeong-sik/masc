@@ -1,9 +1,13 @@
 import type { TaskVerificationsReadQuery } from '../../__generated__/TaskVerificationsReadQuery.graphql'
 import { asNonEmptyString } from '../../lib/json-coerce'
-import { mapRelayReviewObservation } from '../../lib/review-observation'
+import { mapRelayReviewObservation, type ReviewObservation } from '../../lib/review-observation'
 import type { VerificationLines, VerificationRequestItem } from './types'
 
 type Request = TaskVerificationsReadQuery['response']['verificationRequests']['requests'][number]
+
+export function mapVerificationReview(review: Request['review']): ReviewObservation {
+  return mapRelayReviewObservation(review)
+}
 
 function verificationLines(lines: readonly string[], error: string | null | undefined): VerificationLines {
   if (error !== null) return { kind: 'unavailable', reason: asNonEmptyString(error) }
@@ -30,6 +34,6 @@ export function mapVerificationRequestRow(row: Request): VerificationRequestItem
     submittedEvidence: verificationLines(row.submittedEvidence, row.submittedEvidenceError),
     evidenceProjectionError: row.requiredArtifactsError == null && row.submittedEvidenceError == null
       ? asNonEmptyString(row.evidenceProjectionError) : null,
-    review: mapRelayReviewObservation(row.review),
+    review: mapVerificationReview(row.review),
   }
 }

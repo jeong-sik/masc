@@ -55,7 +55,7 @@ export type RelayTaskVerificationRow =
 export type RelayTaskVerificationReview =
   RelayTaskVerificationRow['review']
 
-export { mapRelayReviewObservation as mapVerificationReview } from '../../lib/review-observation'
+export { mapVerificationReview } from './verification-request'
 
 export function mapTaskVerificationsResponse(
   { verificationRequests: vr }: TaskVerificationsReadQuery['response'],

@@ -2163,6 +2163,12 @@ panel preparation window when it requires a reviewed answer. This exception
 does not apply to requests with a recording ID. The existing deadlines still
 apply. A question withdrawn before playout leaves the message pending.
 
+The desk checks a reviewed line's recorded duration again when the microphone
+opens. A closing remark may end exactly at the programme boundary. If the
+previous song or a late clock tick leaves too little time, the station withdraws
+the unplayed line and leaves an attached listener comment pending. A guest
+invitation or song introduction also needs time for its handoff.
+
 `channel.next_break.script_ready` reports whether a playable host line fits
 before handover. A pending draft can coexist with an uncovered microphone.
 During music with a ready line, `next_cue_at` is the earlier of track end

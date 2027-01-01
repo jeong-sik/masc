@@ -28,13 +28,12 @@ let of_reading ~now ~(before : Lane_addon_inventory.held) ~(held : Lane_addon_in
   let owned = List.filter_map (fun (binding : Lane_addon_retained_binding.retained_binding) ->
     Option.map (fun owner -> owner, binding) binding.binding_owner) in
   let past = owned past in
-  let unfinished = List.filter (fun ((_, binding) : record) ->
-    not (Lane_addon_retained_binding.record_is_detached binding.binding_fields)) past in
   superseded,
   { removal = Lane_addon_superseded_removal.superseded_removal ~held ~folders ~reading superseded;
     faults = reading.faults;
-    runtimes = List.filter_map runtime_of_record unfinished |> List.sort_uniq Stdlib.compare;
-    unfinished;
+    runtimes = List.filter_map runtime_of_record past |> List.sort_uniq Stdlib.compare;
+    unfinished = List.filter (fun ((_, binding) : record) ->
+      not (Lane_addon_retained_binding.record_is_detached binding.binding_fields)) past;
     past = List.fold_left (fun by_id (((owner : Lane_addon_retained_binding.configuration_owner), _) as record) ->
       String_map.add_to_list owner.id record by_id) String_map.empty (List.rev past);
     ran = owned ran;

@@ -12,9 +12,7 @@ type t = {
   removal : Lane_addon_superseded_removal.superseded_removal;
   faults : Lane_addon_retained_binding.retained_fault list;
   runtimes : Lane_addon_types.runtime list;
-      (** The container runtimes the [unfinished] records ran on, each once. A
-          detached record asks nothing more of its engine: its release was
-          confirmed. *)
+      (** The container runtimes the past records ran on, each once. *)
   unfinished : record list;
       (** The past records that are not detached, in the order of the reading. *)
   past : record list Map.Make (String).t;
@@ -29,6 +27,10 @@ type t = {
 }
 
 val none : t
+
+val runtime_of_record : record -> Lane_addon_types.runtime option
+(** The container runtime the record's worker ran on. [None] is a native
+    worker, or a package whose runtime cannot be read. *)
 
 val read :
   Lane_addon_instance.manager -> folders:Lane_addon_store.instance_folder list ->

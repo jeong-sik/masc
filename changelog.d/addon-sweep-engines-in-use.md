@@ -1,4 +1,4 @@
 ### Fixed
 
-- 예전에 Docker로 돌린 Lane Add-on 기록만 남아 있으면 masc가 더는 Docker를 찾지 않아요.
-  Docker를 끈 컴퓨터에서 「Orphan container sweep did not run」 경고가 나오지 않습니다.
+- Docker로 돌리던 Lane Add-on을 모두 정리한 뒤 Docker를 끄면 「Orphan container sweep did not run」 경고가 나오지 않아요.
+  Docker를 쓰는 선언, 정리가 안 끝난 기록, 지우지 못한 컨테이너가 있으면 지금처럼 알려 줍니다.

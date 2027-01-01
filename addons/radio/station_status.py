@@ -50,6 +50,29 @@ def _timed_notice(air: AirEngine, st: StationConfig, ch: ChannelConfig, cut: flo
     return None
 
 
+def _after_discussion(air: AirEngine, ch: ChannelConfig, host: str, now: float, end: int,
+                      queued: list[dict], notice: dict) -> dict | None:
+    """Room after a recorded answer and its presenter's spoken return, before the next booking."""
+    invitation, reply, comment = queued[-3:]
+    thread = reply["thread_id"]
+    if (not thread or comment["speaker"] != host or comment["is_panel"] or not reply["is_panel"]
+            or comment["thread_id"] != thread or comment["kind"] != SegmentKind.VOICE
+            or not air.store.standalone_voice(comment["id"]) or not air._voice_ready(comment, observe=True)):
+        return None
+    ask = air.store.question_for_segment(invitation["id"])
+    if (not ask or ask["host"] != host or ask["guest"] != reply["speaker"] or ask["thread_id"] != thread
+            or ask["reply_segment_id"] != reply["id"] or ask["callout_guest"]
+            or not air.thread_current(thread, ch, now) or air.store.count_open_panel_asks(ch.id)):
+        return None
+    start = air.prepared_answer_end(ch, ask, now, end)
+    if start is None or not air.scripts.can_queue(comment["id"], now, start_at=start):
+        return None
+    finish = start + comment["duration"] + air._air_tick_seconds()
+    if finish >= end:
+        return None
+    return {"notice_at": notice["opens_at"], "seconds_before_notice": max(0, int(notice["opens_at"] - finish))}
+
+
 def _followup_call(ch: ChannelConfig, ask: dict, revision: str, *, prepared: bool) -> dict:
     """Leave the spoken invitation and consent to the presenter."""
     return {
@@ -489,13 +512,19 @@ def status_payload(
                                          panel_return=panel_return):
             status["channel"]["music_reserve"] = reserve
     if actor and actor == active_host:
-        if (show and cur and cur["kind"] == SegmentKind.TRACK and not air.config.last_error
-                and channel_break["state"] == BreakState.UNCOVERED and not channel_break["request_holds_fill"]
-                and not count and not open_asks and not channel_break.get("song_reserved")
+        unbooked = not count and channel_break["state"] == BreakState.UNCOVERED
+        recorded = (discussion and channel_break["state"] == BreakState.READY and not offset
+                    and count == len(queued) and count >= 3 and not pending_callout)
+        if ((unbooked or recorded) and show and cur and cur["kind"] == SegmentKind.TRACK
+                and not air.config.last_error and not channel_break["request_holds_fill"]
+                and not open_asks and not channel_break.get("song_reserved")
                 and my_active_shift and my_active_shift["channel"] == ch.id and not my_active_shift["pending_script"]
                 and not (air.stage_active_fn and air.stage_active_fn(ch.id, now))
                 and (notice := _timed_notice(air, st, ch, cur["ends_at"], slot_end))):
-            channel_break["timed_notice"] = notice
+            if unbooked:
+                channel_break["timed_notice"] = notice
+            elif room := _after_discussion(air, ch, actor, now, slot_end, queued, notice):
+                channel_break["after_discussion"] = room
         notes = air.scripts.presenter_notes(ch, actor, now, for_author=True)
         status["channel"].update(notes)
         if (recent := notes.get("recent_host_lines")) and air.story_due(ch, actor, now, recent=recent):

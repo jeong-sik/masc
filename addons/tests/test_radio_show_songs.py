@@ -10,6 +10,7 @@ TESTS_DIR = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS_DIR), str(TESTS_DIR.parent / "radio"), str(TESTS_DIR.parent)]
 
 from models import SegmentKind, TrackSource  # noqa: E402
+import radio_script_desk_case as desk  # noqa: E402
 from script_desk import Verdict  # noqa: E402
 from search import TrackSearcher  # noqa: E402
 from song_cards import SongCards  # noqa: E402
@@ -427,6 +428,88 @@ id = "cinema"''')
         await self.choose(self.new)
         self.assertEqual(cards.ahead(self.now), [Song(self.new["id"], ISRC)])
         self.assertEqual(cards.ahead(self.now + 86400), [])
+
+
+class DiscussionTiming(desk.ScriptDeskCase):
+    async def conversation_before_notice(self, room):
+        at = reserve._kst_ts(16, 30)
+        self.now = at - room - self.track["seconds"] - 6
+        clip = StationClip("Campaign", "Interview", "spot-1630.mp3", 15, None,
+                           Rotation("campaign", minute=30, start=at, end=at + 480, channels=("main",)))
+        other = StationClip("Theme", "Intro", "station-theme.mp3", 37, 6,
+                            Rotation("original", channels=("cinema",)), "a" * 64)
+        for item in (clip, other):
+            (self.store.audio_dir / item.filename).write_bytes(b"ID3" + bytes(512))
+        self.air.breaks = StationBreaks(self.store.audio_dir, [clip, other])
+        self.cfg.write_text(desk.STATION.replace(
+            "[station]", "[station]\ntimed_minutes = [0, 30]\none_song_ahead = true\nreview_prepared_replies = true"))
+        self.cfg_live.reload_strict()
+        self.air.prepare_panel = True
+        self.air.wired_outputs.add("mic-host-a")
+        intro = await self.draft(text="같이 들어요. {song}.")
+        await self.review(desk.EDITOR, **intro, decision="approve", feedback="곡을 소개합니다.")
+        await self.air.tick()
+        song = await self.next_daily_item()
+        self.assertEqual((song["track_id"], song["ends_at"]), (self.track["id"], at - room))
+        start = await self.draft(track_id=None, text="저는 저녁만 되면 북소리가 들려요.", ask_guest="guest-c")
+        await self.review(desk.EDITOR, **start, decision="approve", feedback="패널에게 차례가 갑니다.")
+        invitation, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        answer = await self.answer_draft(invitation, text="윗집에서 들으면 발소리 같아요.")
+        reply = await self.review(desk.EDITOR, **answer, decision="approve", feedback="소리의 위치가 분명합니다.")
+        self.assertNotIn("after_discussion", await self.next_discussion())
+        closing = await self.draft(track_id=None, text="저는 한 층 아래서 기다려 볼게요.",
+                                   thread_id=invitation["thread_id"], no_reply=True)
+        self.assertNotIn("after_discussion", await self.next_discussion())
+        comment = await self.review(desk.EDITOR, **closing, decision="approve", feedback="자기 생각으로 끝납니다.")
+        return at, invitation, reply["voice_segment_id"], comment["voice_segment_id"]
+
+    async def next_discussion(self, actor="host-a", **page):
+        view = await self.call(actor, "radio_status", channel="main", discussion=True, **page)
+        return view["channel"]["next_break"]
+
+    async def test_presenter_can_budget_an_extra_line_after_the_recorded_conversation(self):
+        at, _, reply, comment = await self.conversation_before_notice(124.5)
+        status = await self.next_discussion()
+        self.assertTrue(status["script_ready"])
+        self.assertNotIn("timed_notice", status)
+        # Three six-second voices and a .2 s allowance at each cut.
+        self.assertEqual(status["after_discussion"], {"notice_at": at, "seconds_before_notice": 105})
+        for caller in (None, "guest-c", "host-b"):
+            self.assertNotIn("after_discussion", await self.next_discussion(caller))
+        # A script review grant does not add the reviewer to this station's roster.
+        denied = await self.call(desk.EDITOR, "radio_status", channel="main", discussion=True, rejected=True)
+        self.assertEqual(denied["code"], "unauthorized_participant")
+        self.assertNotIn("after_discussion", await self.next_discussion(queue_offset=1))
+        lead = await self.draft(track_id=None, text="한 층 내려가니 북소리 대신 문 닫는 소리가 남았어요.")
+        self.assertNotIn("after_discussion", await self.next_discussion())
+        extra = await self.review(desk.EDITOR, **lead, decision="approve", feedback="새 장면으로 넘어갑니다.")
+        self.assertNotIn("after_discussion", await self.next_discussion())
+        played = [await self.next_daily_item() for _ in range(4)]
+        self.assertEqual([s["speaker"] for s in played], ["host-a", "guest-c", "host-a", "host-a"])
+        self.assertEqual([s["id"] for s in played[1:]], [reply, comment, extra["voice_segment_id"]])
+        self.assertLess(played[-1]["ends_at"], at)
+
+    async def test_notice_reached_during_the_exchange_gives_zero_and_withdrawal_cancels_the_hint(self):
+        at, invitation, _, _ = await self.conversation_before_notice(15)
+        self.assertEqual((await self.next_discussion())["after_discussion"],
+                         {"notice_at": at, "seconds_before_notice": 0})
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=invitation["ask_id"])
+        self.assertNotIn("after_discussion", await self.next_discussion())
+
+    async def test_after_discussion_rechecks_the_recording_and_the_listener_hold(self):
+        _, _, _, comment = await self.conversation_before_notice(124.5)
+        self.assertIn("after_discussion", await self.next_discussion())
+        path = self.store.audio_dir / self.store.get_segment(comment)["audio_file"]
+        audio = path.read_bytes()
+        path.unlink()
+        self.assertNotIn("after_discussion", await self.next_discussion())
+        path.write_bytes(audio)
+        self.assertIn("after_discussion", await self.next_discussion())
+        self.store.add_listener_request(channel="main", listener_name="Lee", query_text="신청", now=self.now)
+        host = await self.next_discussion()
+        self.assertTrue(host["request_holds_fill"])
+        self.assertNotIn("after_discussion", host)
+        self.assertEqual(self.store.count_pending_requests("main"), 1)
 
 
 if __name__ == "__main__":

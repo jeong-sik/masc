@@ -817,9 +817,14 @@ class AirPlayoutMixin(StationTiming):
         raise Refusal("queue_changed", "Check the answer and available guests in radio_status again.")
 
     def prepared_followup_ready(self, ch: ChannelConfig, ask: dict, now: float) -> bool:
+        """Leave at least the playout minimum for a new question and a tick to hand off."""
+        _, _, end = ch.current_show(now, self.config.station.tz())
+        cut = self.prepared_answer_end(ch, ask, now, end)
+        return cut is not None and cut + 1.0 + self._air_tick_seconds() < end
+
+    def prepared_answer_end(self, ch: ChannelConfig, ask: dict, now: float, end: int) -> float | None:
         """Check the recorded path to this answer without advancing the station clock."""
         key = self._programme_key(ch, now)
-        _, _, end = ch.current_show(now, self.config.station.tz())
         cut = self.music.next_handoff(self._scheduled_segment(ch, now), now)
         question_seen = False
         with self.store.playout_queue(ch.id) as queue:
@@ -829,20 +834,18 @@ class AirPlayoutMixin(StationTiming):
                 if (line["thread_id"] != ask["thread_id"] or not self._voice_ready(line)
                         or not self.scripts.can_queue(line["id"], now, start_at=cut)
                         or not self._answer_ready(line, ch, key, now, cut, end)):
-                    return False
+                    return None
                 tick_s = self._air_tick_seconds()
                 done = cut + line["duration"] + tick_s
                 if done >= end:
-                    return False
+                    return None
                 if line["is_panel"] and self._scheduled_conflict(line["speaker"], ch.id, int(cut), math.ceil(done)):
-                    return False
+                    return None
                 if line["id"] == ask["reply_segment_id"]:
-                    # Leave at least the playout minimum for the next question
-                    # and an air tick to hand off. Its real duration is checked later.
-                    return question_seen and done + 1.0 + tick_s < end
+                    return done if question_seen else None
                 question_seen = line["id"] == ask["ask_segment_id"]
                 cut = done
-        return False
+        return None
 
     def _answer_ready(self, question: dict, ch: ChannelConfig, key: str | None, now: float,
                       at: float, end: int, *, observe: bool = False) -> bool:

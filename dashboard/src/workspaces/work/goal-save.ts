@@ -4,13 +4,13 @@ import { sameJson } from '../../lib/json-equality'
 import { err, ok } from '../../lib/result'
 import { isNonBlank, isRecord } from '../../lib/type-guards'
 import { expectedGoal, type EditableGoal } from './goal-editor-fields'
-import { confirmedToolCall } from './tool-receipt'
+import { confirmedGoalCall } from './goal-tool-write'
 import type { ExpectedWorkspace } from './types'
 
-type Fields = Pick<EditableGoal, 'title' | 'measure' | 'procedure' | 'priority'> & { due_date: string | null }
+export type GoalFields = Pick<EditableGoal, 'title' | 'measure' | 'procedure' | 'priority'> & { due_date: string | null }
 type Save =
-  | { id: string; create: Fields }
-  | { goal: EditableGoal; changes: Partial<Fields> }
+  | { id: string; create: GoalFields }
+  | { goal: EditableGoal; changes: Partial<GoalFields> }
 
 export type GoalEventStatus = 'recorded' | 'deferred' | 'unknown'
 
@@ -31,11 +31,17 @@ function eventStatus(rows: unknown, action: 'created' | 'updated'): GoalEventSta
   return delayed ? 'deferred' : 'recorded'
 }
 
+export function sameSavedFields(saved: Record<string, unknown>, expected: GoalFields): boolean {
+  return saved.title === expected.title && saved.procedure === expected.procedure
+    && sameJson(saved.measure, expected.measure) && saved.priority === expected.priority
+    && saved.due_date === expected.due_date && isNonBlank(saved.criterion_revision)
+}
+
 export function saveGoal(input: Save, workspace: ExpectedWorkspace) {
   const prior = 'goal' in input ? input.goal : null
   const id = 'goal' in input ? input.goal.id : input.id
   const action = prior ? 'updated' : 'created'
-  const expected: Fields = 'create' in input ? input.create : {
+  const expected: GoalFields = 'create' in input ? input.create : {
     title: input.goal.title, procedure: input.goal.procedure, measure: input.goal.measure,
     priority: input.goal.priority, due_date: input.goal.dueDate, ...input.changes,
   }
@@ -50,17 +56,14 @@ export function saveGoal(input: Save, workspace: ExpectedWorkspace) {
     domain: 'goal', actionKind: prior ? 'goal_update' : 'goal_create', targetId: id,
     expectedRevision: prior?.criterionRevision ?? null, payload,
   }, async () => {
-    const result = await confirmedToolCall('masc_goal_upsert', payload)
+    const result = await confirmedGoalCall('masc_goal_upsert', payload)
     if (!result.ok) return result
     const receipt = result.value.data
     const saved = isRecord(receipt) ? receipt.goal : null
     if (!isRecord(receipt) || receipt.status !== 'ok' || receipt.goal_id !== id || receipt.action !== action
       || 'error' in receipt || 'error_code' in receipt || ('ok' in receipt && receipt.ok !== true)
       || ('success' in receipt && receipt.success !== true)
-      || !isRecord(saved) || saved.id !== id || saved.title !== expected.title
-      || saved.procedure !== expected.procedure || !sameJson(saved.measure, expected.measure)
-      || saved.priority !== expected.priority || saved.due_date !== expected.due_date
-      || !isNonBlank(saved.criterion_revision)
+      || !isRecord(saved) || saved.id !== id || !sameSavedFields(saved, expected)
       || (prior && (saved.criterion_revision !== prior.criterionRevision) !== criterionChanged)) {
       return err(decodeFailed('저장 결과를 확인할 수 없습니다. 목표 목록에서 변경 내용을 확인해 주세요.'))
     }

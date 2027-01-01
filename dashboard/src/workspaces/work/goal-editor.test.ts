@@ -7,6 +7,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { html } from '../../lib/html'
 import { err, ok } from '../../lib/result'
 import { callMcpToolResult, readWorkspacePrecondition } from './types'
+import { newGoalTarget, pendingGoalCreation } from './goal-creation'
 import { GoalEditor } from './goal-editor'
 import type { EditableGoal, GoalEditorTarget } from './goal-editor-fields'
 
@@ -42,6 +43,46 @@ function receipt(
   return ok({ rawText: JSON.stringify(parsed), parsed, result: goalToolResult(tool, parsed) })
 }
 
+function recoveryRecords() {
+  return Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i))
+    .filter((key): key is string => key !== null && key.startsWith('masc.goal.creation:'))
+}
+
+const submitted = {
+  title: 'Box inventory', procedure: 'Count all boxes', measure: { kind: 'done_when', condition: 'All recorded' },
+  priority: 2, due_date: null,
+}
+
+function lookup(id: string, goals: readonly Record<string, unknown>[], found = true, workspace = paths) {
+  const tool = 'masc_goal_list'
+  const parsed = found ? { status: 'ok', count: goals.length, goals }
+    : { status: 'error', error_code: 'not_found', message: 'goal not found' }
+  const rawText = JSON.stringify(parsed)
+  const result = {
+    isError: !found, structuredContent: parsed, content: [{ type: 'text', text: rawText }],
+    _meta: { 'com.github.yousleepwhen.masc/call': {
+      tool, envelope: { kind: 'tool_call', tool, status: found ? 'ok' : 'error' },
+      ...(!found ? { failure_class: 'policy_rejection' } : {}),
+      metadata: { goal_lookup: { goal_id: id, workspace, found } },
+    } },
+  }
+  return found ? ok({ rawText, parsed, result })
+    : err({ kind: 'validation' as const, status: 200, code: 'tool_rejected', message: 'not found',
+      retryable: false, body: result })
+}
+
+function rejectedEdit() {
+  const tool = 'masc_goal_upsert'
+  const parsed = { status: 'error', error_code: 'conflict', message: 'changed' }
+  return err({ kind: 'validation' as const, status: 200, code: 'tool_rejected', message: 'changed',
+    retryable: false, body: {
+      isError: true, content: [{ type: 'text', text: JSON.stringify(parsed) }], structuredContent: parsed,
+      _meta: { 'com.github.yousleepwhen.masc/call': {
+        tool, failure_class: 'workflow_rejection', envelope: { kind: 'tool_call', tool, status: 'error' },
+      } },
+    } })
+}
+
 function openEditor(target: GoalEditorTarget) {
   let current = target.kind === 'edit' ? target.goal : null
   vi.mocked(callMcpToolResult).mockImplementation(async (_name, args) => {
@@ -55,10 +96,11 @@ function openEditor(target: GoalEditorTarget) {
   })
   const saved = vi.fn()
   const close = vi.fn()
+  const openStored = vi.fn()
   const refresh = vi.fn()
   const formFor = (latest: EditableGoal | null) => html`
     <${GoalEditor} target=${target} latest=${latest} epoch=${currentSessionEpoch()}
-      onClose=${close} onSaved=${saved} onRefresh=${refresh} />
+      onClose=${close} onSaved=${saved} onOpenStored=${openStored} onRefresh=${refresh} />
   `
   const view = render(formFor(target.kind === 'edit' ? target.goal : null))
   const receive = (latest: EditableGoal | null) => {
@@ -70,7 +112,7 @@ function openEditor(target: GoalEditorTarget) {
   const input = (label: string | RegExp, value: string) => {
     fireEvent.input(view.getByLabelText(label), { target: { value } })
   }
-  return { ...view, saved, close, refresh, input, receive, submit: () => fireEvent.submit(form) }
+  return { ...view, saved, close, openStored, refresh, input, receive, submit: () => fireEvent.submit(form) }
 }
 
 describe('Goal editor', () => {
@@ -82,9 +124,131 @@ describe('Goal editor', () => {
 
   afterEach(() => {
     cleanup()
+    bumpSessionEpoch()
+    for (const key of recoveryRecords()) sessionStorage.removeItem(key)
     mutationOutbox.clearAll()
     vi.resetAllMocks()
     resetAuthStateForTests()
+  })
+
+  async function loseCreation() {
+    const target = newGoalTarget()
+    if (target.kind !== 'create') throw new Error('expected a creation')
+    const editor = openEditor(target)
+    vi.mocked(callMcpToolResult).mockResolvedValueOnce(err({
+      kind: 'network', status: null, code: null, message: 'lost', retryable: true,
+    }))
+    editor.input('제목', submitted.title)
+    editor.input('측정 방법', submitted.procedure)
+    editor.input('완료 조건', submitted.measure.condition)
+    editor.submit()
+    await waitFor(() => expect(editor.refresh).toHaveBeenCalledOnce())
+    expect(editor.saved).not.toHaveBeenCalled()
+    expect(mutationOutbox.isTargetReconciling('goal', target.id)).toBe(true)
+    const [record] = recoveryRecords()
+    expect(record && sessionStorage.getItem(record)).toBe(target.id)
+    return { editor, id: target.id }
+  }
+
+  const recheck = (editor: ReturnType<typeof openEditor>) =>
+    fireEvent.click(editor.getByRole('button', { name: '저장 여부 확인' }))
+
+  it('keeps the draft on close and retries the same ID only after an authoritative absence', async () => {
+    const { editor, id } = await loseCreation()
+    fireEvent.click(editor.getByRole('button', { name: '닫기' }))
+    expect(editor.close).toHaveBeenCalledOnce()
+    editor.unmount()
+    const next = openEditor(newGoalTarget())
+    expect(next.getByDisplayValue(submitted.title)).toBeTruthy()
+    expect(next.getByDisplayValue(submitted.measure.condition)).toBeTruthy()
+    const save = next.getByRole('button', { name: '목표 저장' }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    next.submit()
+    expect(callMcpToolResult).toHaveBeenCalledTimes(1)
+    vi.mocked(callMcpToolResult).mockResolvedValueOnce(lookup(id, [], false))
+    recheck(next)
+    await waitFor(() => expect(save.disabled).toBe(false))
+    expect(callMcpToolResult).toHaveBeenLastCalledWith('masc_goal_list', { goal_id: id, expected_workspace: paths })
+    expect(mutationOutbox.isTargetReconciling('goal', id)).toBe(false)
+    expect(callMcpToolResult).toHaveBeenCalledTimes(2)
+    vi.mocked(callMcpToolResult).mockResolvedValueOnce(receipt('created', id, submitted))
+    next.submit()
+    await waitFor(() => expect(next.saved).toHaveBeenCalledWith(id, submitted.title, 'recorded'))
+    expect(callMcpToolResult).toHaveBeenLastCalledWith('masc_goal_upsert', {
+      ...submitted, id, if_absent: true, expected_workspace: paths,
+    })
+    expect(pendingGoalCreation()).toBeNull()
+  })
+
+  it('keeps checking the original ID after partial, unrelated and unavailable answers', async () => {
+    const { editor, id } = await loseCreation()
+    const row = { ...submitted, id, criterion_revision: 'r1' }
+    const calls = vi.mocked(callMcpToolResult)
+    for (const answer of [
+      lookup(id, []), lookup(id, [row, row]), lookup('another', [], false),
+      lookup(id, [], false, { ...paths, masc_root: '/other/.masc' }),
+      lookup(id, [{ ...row, id: 'other' }]),
+      err({ kind: 'network' as const, status: null, code: null, message: 'lost', retryable: true }),
+    ]) {
+      calls.mockResolvedValueOnce(answer)
+      await act(async () => { recheck(editor) })
+      expect(pendingGoalCreation()?.phase).toBe('waiting')
+      expect(mutationOutbox.isTargetReconciling('goal', id)).toBe(true)
+      editor.submit()
+      expect(editor.saved).not.toHaveBeenCalled()
+    }
+    calls.mockResolvedValueOnce(lookup(id, [row]))
+    recheck(editor)
+    await waitFor(() => expect(editor.saved).toHaveBeenCalledWith(id, submitted.title, 'unknown'))
+    expect(pendingGoalCreation()).toBeNull()
+    expect(calls.mock.calls.filter(([name]) => name === 'masc_goal_upsert')).toHaveLength(1)
+  })
+
+  it('offers a different saved Goal for inspection without crediting the draft or overwriting it', async () => {
+    const { editor, id } = await loseCreation()
+    vi.mocked(callMcpToolResult).mockResolvedValueOnce(lookup(id, [
+      { ...submitted, id, criterion_revision: 'r1', procedure: 'Count other boxes' },
+    ]))
+    recheck(editor)
+    const open = await editor.findByRole('button', { name: '저장된 목표 열기' })
+    expect(editor.getByDisplayValue(submitted.procedure)).toBeTruthy()
+    editor.submit()
+    fireEvent.click(open)
+    expect(editor.saved).not.toHaveBeenCalled()
+    expect(editor.openStored).toHaveBeenCalledWith(id)
+    expect(callMcpToolResult).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not release a lost create on a late read from a closed screen', async () => {
+    const { editor, id } = await loseCreation()
+    let finish!: () => void
+    const held = new Promise<void>(resolve => { finish = resolve })
+    const calls = vi.mocked(callMcpToolResult)
+    calls.mockImplementationOnce(async () => { await held; return lookup(id, [], false) })
+    recheck(editor)
+    await waitFor(() => expect(calls).toHaveBeenCalledTimes(2))
+    editor.unmount()
+    const next = openEditor(newGoalTarget())
+    await act(async () => { finish() })
+    expect(pendingGoalCreation()?.phase).toBe('waiting')
+    expect(mutationOutbox.isTargetReconciling('goal', id)).toBe(true)
+    vi.mocked(readWorkspacePrecondition).mockResolvedValueOnce(ok({ ...paths, base_path: '/another' }))
+    await act(async () => { recheck(next) })
+    expect(calls).toHaveBeenCalledTimes(2)
+    expect(next.getByDisplayValue(submitted.title)).toBeTruthy()
+    expect(next.getByRole('button', { name: '목표 저장' })).toHaveProperty('disabled', true)
+  })
+
+  it('retires the draft on an epoch change and isolates the tab marker by account', async () => {
+    const { editor, id } = await loseCreation()
+    editor.unmount()
+    bumpSessionEpoch()
+    expect(pendingGoalCreation()).toMatchObject({ id, draft: null, phase: 'waiting' })
+    authSession.value = makeSignedInSession({ role: 'admin', accountId: 'other' })
+    expect(pendingGoalCreation()).toBeNull()
+    const fresh = openEditor(newGoalTarget())
+    expect(fresh.queryByDisplayValue(submitted.title)).toBeNull()
+    expect(fresh.queryByRole('button', { name: '저장 여부 확인' })).toBeNull()
   })
 
   it('creates one dated Goal with an explicit zero but refuses a blank number', async () => {
@@ -187,7 +351,7 @@ describe('Goal editor', () => {
 
   it('keeps the changed condition on refusal and checks the identity on a later receipt', async () => {
     vi.mocked(callMcpToolResult)
-      .mockResolvedValueOnce(err({ kind: 'validation', status: 200, code: 'tool_rejected', message: 'changed', retryable: false }))
+      .mockResolvedValueOnce(rejectedEdit())
       .mockResolvedValueOnce(receipt('updated', 'other'))
     const editor = openEditor({ kind: 'edit', goal })
     fireEvent.change(editor.getByLabelText('성공 조건 유형'), { target: { value: 'count' } })

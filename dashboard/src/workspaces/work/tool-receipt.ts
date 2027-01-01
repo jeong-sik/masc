@@ -24,7 +24,10 @@ export async function confirmedToolCall(
   if (!reply.ok) return reply
   const { result, parsed } = reply.value
   const call = callDetails(result, name, 'ok')
-  if (!call || 'failure_class' in call || 'error' in result || !('structuredContent' in result)
+  if (!call || 'failure_class' in call || 'error' in call || 'error_code' in call
+    || 'error' in result || 'error_code' in result || 'failure_class' in result
+    || !Array.isArray(result.content) || result.content.length !== 1
+    || !isRecord(result.content[0]) || result.content[0].type !== 'text' || !('structuredContent' in result)
     || !sameJson(parsed, result.structuredContent)) return err(decodeFailed('도구 호출 결과를 확인할 수 없습니다.'))
   return ok({ data: result.structuredContent, metadata: call.metadata })
 }

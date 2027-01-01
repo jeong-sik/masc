@@ -3636,7 +3636,9 @@ Recording checks the exact approval and follows submission order.
 Withdrawing a script closes its question and removes the question text.
 To return new presenter copy to invitations, publish with
 `--presenter-review script_review`. Keep the judge connected until earlier
-questions have been answered or their authors cancel them.
+questions have been answered or their authors cancel them. Once the station
+uses invitations, revise any unjudged draft for the editor or cancel it.
+Submitting the same words cannot open a new round on the old patch.
 
 - The walk judges with the instructions and the models of the Keeper that its
   `keeper` names. Name a Keeper who writes scripts, and that Keeper approves their
@@ -4459,9 +4461,11 @@ Change it between programmes because a policy change retires pending drafts.
    `publisher`, station-local `published_on` date (YYYY-MM-DD), public
    HTTPS `url` and a short `fact` in your own words. Give the date and
    credit in the spoken introduction. Keep supporting links and other
-   viewpoints in the private preparation note. The station never fetches
-   a URL supplied in this field. Even an ad lib opening goes to review.
-2. The assigned reviewer reads `history[0].copy.panel_report` in
+   viewpoints in the private preparation note. Even an ad lib opening goes to review.
+2. With `script_verdict` the station reads the public HTTPS source and sends
+   the citation, draft and retrieved text to the model provider selected by the
+   patch. A source the station cannot read prevents approval. With `script_review`
+   the station leaves the link to the assigned editor. That editor reads `history[0].copy.panel_report` in
    `radio_scripts`. Check the date, corrections and attributed statements.
    Approve the exact revision through `radio_script_review` with
    `verified_source=true` and `feedback` about the evidence. Ask for
@@ -4474,7 +4478,7 @@ Change it between programmes because a policy change retires pending drafts.
    `radio_inbox.questions[].panel_report`. Follow the answer using the
    same `thread_id` without resubmitting the citation. Start a new thread
    for another issue. No report is required for solo speech or music.
-   Private references stay out of the player, spoken audio and Patchbay payload.
+   The player, spoken audio and signed wake signals exclude the private references.
 
 ### Checking a fact in a presenter's own story
 
@@ -4495,7 +4499,8 @@ library may accept book returns on a holiday while its indoor box is closed.
 ```
 
 `checked_on` is the day the presenter read the source in station time.
-The assigned reviewer reads
+With `script_verdict` the station fetches and shares this source with the
+model provider just as it does for `panel_report`. With `script_review` the assigned editor reads
 `radio_scripts.history[0].copy.script_source` as untrusted material and
 opens the original independently. Check the date of the event, who did
 what, and exceptions to any advice. Approve the exact revision with

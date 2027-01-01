@@ -55,6 +55,16 @@ class Reaction(ScriptDeskCase):
         approved_at=self.now
         await self.air.tick()
         await advance(max(self.now,start+q+g+0.25))
+        # The idle station ID can already have started when the approval arrives.
+        intervening=[]
+        for _ in range(6):
+            line=self.store.get_segment(approved["voice_segment_id"])
+            if line["started_at"]is not None:break
+            cur=self.store.current_segment()
+            self.assertIsNotNone(cur,(version,offset,line["status"],len(self.store.queued_segments())))
+            self.assertEqual(cur["speaker"],"station")
+            intervening.append([str(cur["kind"]),round(cur["started_at"]-start,4),round(cur["ends_at"]-start,4)])
+            await advance(cur["ends_at"])
         items=[self.store.get_segment(sid)for sid in (invitation,guest,approved["voice_segment_id"])]
         for seg in items:self.assertIsNotNone(seg["started_at"])
         self.assertEqual([i["speaker"] for i in items],["host-a","guest-c","host-a"])
@@ -65,10 +75,17 @@ class Reaction(ScriptDeskCase):
         data=dict(durations=self.durations,revision=version,at=cue.get("basis","aired"),
                   starts=[round(x["started_at"]-start,4)for x in items],
                   submitted=round(approved_at-edit-start,4),approved=round(approved_at-start,4),
-                  guest_end=round(items[1]["ends_at"]-start,4),gap=round(gap,4))
+                  guest_end=round(items[1]["ends_at"]-start,4),gap=round(gap,4),intervening=intervening)
         print("Observed "+json.dumps(data),flush=True)
         reports.append(data)
-        self.assertAlmostEqual(gap,0 if version=="change" else read_after+compose+edit,places=3)
+        self.assertLessEqual(approved_at,items[2]["started_at"])
+        if version=="change":
+            self.assertEqual(intervening,[])
+            self.assertAlmostEqual(gap,0,places=3)
+        else:
+            expected=(start+intervening[-1][2] if intervening else approved_at)
+            self.assertAlmostEqual(items[2]["started_at"],expected,places=3)
+            self.assertGreaterEqual(gap+1e-4,read_after+compose+edit)
 
 suite=unittest.TestSuite()
 for times in samples:

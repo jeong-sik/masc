@@ -397,12 +397,17 @@ class RadioRoutes(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         routes = json.loads(result.stdout)
         self.assertIsInstance(routes, list)
+        judges = []
         for route in routes:
-            self.assertEqual(set(route), {"patch", "walk", "keeper", "digest"})
+            self.assertEqual(set(route), {"patch", "inputs", "walks", "digest"})
+            self.assertTrue(route["inputs"])
+            for walk in route["walks"]:
+                self.assertEqual(set(walk), {"walk", "keeper"})
+                judges.append({"patch": route["patch"], "digest": route["digest"], **walk})
             digest = bytes.fromhex(route["digest"])
             self.assertEqual(len(digest), 32)
             self.assertEqual(digest.hex(), route["digest"])
-        return routes
+        return judges
 
     def test_only_the_connected_walk_gets_the_script_and_the_publication_binds_its_instructions(self) -> None:
         patch = self.patches / "evening.toml"
@@ -538,17 +543,37 @@ default_host = "host-a"
         settings.chmod(0o600)
         self.flags = ["--data-dir", str(station), "--no-youtube", "--presenter-review", "script_verdict"]
 
+    def test_an_additional_recipient_without_a_walk_invalidates_publication(self):
+        extra = self.patch.with_name("additional.toml")
+        inbox = "keeper:reader.in.inbox"
+        extra.write_text(judge_patch((JACK, inbox)))
+        self.install(*self.flags, "--dry-run", refused=True)
+        extra.unlink()
+        self.judge.write_text(judge_patch((JACK, JUDGE)))
+        old = self.install(*self.flags, "--dry-run")
+        extra.write_text(judge_patch((JACK, inbox)))
+        self.install(*self.flags, "--publish", old["publish_id"], refused=True)
+        self.assertFalse(self.declaration.exists())
+        next_plan = self.install(*self.flags, "--dry-run")
+        recipients = {r["patch"]: r for r in next_plan["presenter_routes"]}
+        self.assertEqual(recipients["additional"]["inputs"], [inbox])
+        self.assertEqual(recipients["additional"]["walks"], [])
+        self.assertNotEqual(next_plan["publish_id"], old["publish_id"])
+        extra.write_text(judge_patch((JACK, "keeper:someone-else.in.inbox")))
+        self.install(*self.flags, "--publish", next_plan["publish_id"], refused=True)
+        self.assertFalse(self.declaration.exists())
+
     def test_publish_id_covers_the_walk_and_the_worker_uses_the_selected_output(self):
         self.install(*self.flags, "--dry-run", refused=True)
         self.judge.write_text(judge_patch((JACK, JUDGE)))
         old = self.install(*self.flags, "--dry-run")
-        self.assertEqual([r["keeper"] for r in old["presenter_routes"]], ["reader"])
+        self.assertEqual(old["presenter_routes"][0]["walks"], [{"walk": "listen", "keeper": "reader"}])
         self.judge.write_text(judge_patch((JACK, "walk:backup.in.run")))
         self.install(*self.flags, "--publish", old["publish_id"], refused=True)
         self.assertFalse(self.declaration.exists())
         preview = self.install(*self.flags, "--dry-run")
         self.assertNotEqual(preview["publish_id"], old["publish_id"])
-        self.assertEqual([r["keeper"] for r in preview["presenter_routes"]], ["second-reader"])
+        self.assertEqual(preview["presenter_routes"][0]["walks"], [{"walk": "backup", "keeper": "second-reader"}])
         receipt = self.install(*self.flags, "--publish", preview["publish_id"])
         self.assertEqual(receipt["presenter_routes"], preview["presenter_routes"])
         installed = Path(receipt["manifest_path"])

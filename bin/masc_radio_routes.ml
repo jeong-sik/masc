@@ -55,20 +55,28 @@ let unread (row : Patch.refused_patch) =
 
 let routes ~source (patch : Patch.patch_doc) =
   let asks owner ~output_id = FC.equal_module_addr owner source && String.equal output_id output in
-  let heard =
-    Patchbay_loop.walks_asked
-      { patch_id = patch.id; utilities = patch.utilities; cables = patch.cables } ~asks in
-  match heard with
-  | [] -> []
+  (* The host rings every cable. A walk is eligible to answer, while
+     other destinations may hear the same script without a verdict. *)
+  let inputs = List.filter_map (fun (cable : Patchbay_signal.cable) ->
+      match FC.exact_output_of_port cable.from_jack.port with
+      | Some output_id when asks cable.from_jack.owner ~output_id ->
+        Some (`String (FC.in_jack_to_string cable.to_jack))
+      | Some _ | None -> None) patch.cables in
+  match inputs with
+  | [] -> None
   | _ :: _ ->
+    let heard =
+      Patchbay_loop.walks_asked
+        { patch_id = patch.id; utilities = patch.utilities; cables = patch.cables } ~asks in
     let digest = Digestif.SHA256.(to_hex (digest_string (Patch.to_toml_string patch))) in
     let route id =
       List.find_map (fun (walk : Patchbay_walks.walk) ->
         if FC.equal_slug id walk.id then
-          Some (`Assoc [ "patch", `String patch.id; "walk", `String (FC.slug_to_string id);
-                         "keeper", `String walk.keeper; "digest", `String digest ])
+          Some (`Assoc [ "walk", `String (FC.slug_to_string id); "keeper", `String walk.keeper ])
         else None) patch.walks in
-    List.sort FC.compare_slug heard |> List.filter_map route
+    let walks = List.sort_uniq FC.compare_slug heard |> List.filter_map route in
+    Some (`Assoc [ "patch", `String patch.id; "digest", `String digest;
+                   "inputs", `List inputs; "walks", `List walks ])
 
 let inspect ~config_root ~installation ~replace =
   let* installation =
@@ -82,8 +90,8 @@ let inspect ~config_root ~installation ~replace =
     let listeners (patch : Patch.patch_doc) =
       if patch.enabled && not (replace && String.equal installation patch.id)
       then routes ~source patch
-      else [] in
-    Ok (`List (List.concat_map listeners scan.active_patches))
+      else None in
+    Ok (`List (List.filter_map listeners scan.active_patches))
 
 let run config_root installation replace =
   match inspect ~config_root ~installation ~replace with
@@ -96,7 +104,7 @@ let command =
   let installation = required_arg "installation" "Station id and run id." in
   let replace = Arg.(value & flag & info [ "replace-station-patch" ]
                        ~doc:"Omit the station patch that publication will replace.") in
-  Cmd.v (Cmd.info "radio-patchbay-routes" ~doc:"List the walks a radio script can reach.")
+  Cmd.v (Cmd.info "radio-patchbay-routes" ~doc:"List the patches wired to radio scripts and the walks that can answer.")
     Term.(const run $ root $ installation $ replace)
 
 let main arguments =

@@ -1396,13 +1396,19 @@ def _review_routes(program: Path, config: Path, installation: str, *, replacing:
         routes = json.loads(check.stdout)
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
         raise ValueError("Cannot read the installed presenter review routes") from exc
-    if not isinstance(routes, list) or any(
-        not isinstance(route, dict) or set(route) != {"patch", "walk", "keeper", "digest"}
-        or not all(isinstance(value, str) and value for value in route.values())
-        or not HASH_DIR_RE.fullmatch(route["digest"]) for route in routes
-    ):
+    def listener(value) -> bool:
+        return (isinstance(value, dict) and set(value) == {"patch", "digest", "inputs", "walks"}
+                and isinstance(value["patch"], str) and bool(value["patch"])
+                and isinstance(value["digest"], str) and HASH_DIR_RE.fullmatch(value["digest"]) is not None
+                and isinstance(value["inputs"], list) and bool(value["inputs"])
+                and all(isinstance(jack, str) and jack for jack in value["inputs"])
+                and isinstance(value["walks"], list)
+                and all(isinstance(walk, dict) and set(walk) == {"walk", "keeper"}
+                        and all(isinstance(name, str) and name for name in walk.values()) for walk in value["walks"]))
+
+    if not isinstance(routes, list) or not all(listener(route) for route in routes):
         raise ValueError("Invalid presenter review route report")
-    if not routes:
+    if not any(route["walks"] for route in routes):
         raise ValueError(f"No enabled patch leads addon:{installation}/{installation}.out.exact:script_verdict to a walk")
     return routes
 

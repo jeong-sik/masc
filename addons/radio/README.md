@@ -3611,11 +3611,13 @@ connects one.
 2. Use the same installation options as before. Include `--data-dir` with
    `station.toml` and add `--presenter-review script_verdict` to the preview.
    Without this option new copy goes to the invitation desk.
-3. Inspect `presenter_routes` in the preview. The station checks enabled
-   patches through the same parser and walk search as MASC. A gate can still
-   close when a question arrives. Confirm the actual delivery in Patchbay.
-   A change to a listed patch invalidates the preview. Publish its ID with
-   the same options between programmes.
+3. Inspect `presenter_routes` in the preview. Check the direct `inputs` of
+   every enabled patch wired to this jack, including those with no answering
+   `walks`. A panel can receive the same material and use another model.
+   The station uses MASC's parser and walk search. A gate can still close
+   when a question arrives. Confirm actual delivery in Patchbay. Adding,
+   removing or rewiring a listener invalidates the preview. Publish its ID
+   with the same options between programmes.
 
 ```bash
 masc-addon-worker radio-patchbay --routes --config-root "$BASE/.masc/config" --installation radio
@@ -3633,7 +3635,9 @@ After a restart the host can list the original question again. If the host
 cannot obtain a judgment, the author can change the words or submit the same
 words for another round. A late answer cannot approve that new round.
 Recording checks the exact approval and follows submission order.
-Withdrawing a script closes its question and removes the question text.
+Withdrawing a script closes the station's question and clears its stored
+request body there. It cannot recall a request already in flight or erase
+the host's retained request, receipts or a provider's copy.
 To return new presenter copy to invitations, publish with
 `--presenter-review script_review`. Keep the judge connected until earlier
 questions have been answered or their authors cancel them. Once the station

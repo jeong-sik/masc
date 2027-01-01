@@ -386,9 +386,9 @@ let test_rank_experiment () =
     for pass = 1 to 3 do
       let order = if pass mod 2 = 1 then cases else List.rev cases in
       List.iter (fun (key,query,_,_) ->
-        let start = Unix.gettimeofday () in
+        let start = Sys.time () in
         let result = lookup query in
-        let elapsed = (Unix.gettimeofday () -. start) *. 1000. in
+        let elapsed = (Sys.time () -. start) *. 1000. in
         let hits = result.hits |> List.map (function
           | Search.Resource_hit hit -> hit.target_id
           | Search.Fact_hit _ -> fail "unexpected fact") in

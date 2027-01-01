@@ -31,6 +31,49 @@ test("an earlier programme cut removes the song, the host and the previous show'
   assert.notEqual(direct(cut, t).plate, direct(onAir, t).plate);
 });
 
+test("listener and studio keep just the programme between items until the scheduled change", async () => {
+  const { programmeClock } = await studio;
+  const { direct } = await scenes;
+  for (const times of [{ until: 40.25 }, { until: 40, programme_end: 40.25 }]) {
+    const read = programmeClock({ ...track, ...times }, "main", 500, t);
+    const atCut = 15500;
+    assert.equal(read.cut, atCut);
+    assert.equal(read.crossed(atCut - 1, atCut), true);
+    const pause = read.at(atCut);
+    assert.equal(pause.state, "waiting");
+    assert.notEqual(direct(pause, t).plate, "vinyl");
+    assert.equal(pause.labels.programme, track.programme);
+    assert.notEqual(pause.labels.title, track.title);
+    assert.equal(pause.labels.byline, "");
+    assert.equal(pause.labels.tag, "");
+    assert.equal(pause.labels.progress, null);
+    // A reduced-motion screen still has a whole second until the next paint.
+    assert.equal(read.crossed(atCut, atCut + 249), false);
+    assert.equal(read.crossed(atCut, atCut + 250), true);
+    assert.equal(read.at(atCut + 250).labels.programme, "");
+    assert.equal(read.crossed(atCut + 250, atCut + 251), false);
+  }
+});
+
+test("a stalled picture drops the programme and a fresh cue uses its own clock", async () => {
+  const { programmeClock, connectionMs } = await studio;
+  const song = { ...track, until: 600 };
+  const read = programmeClock(song, "main", 0, t);
+  assert.equal(read.at(read.cut + connectionMs - 1).labels.programme, track.programme);
+  assert.equal(read.at(read.cut + connectionMs).labels.programme, "");
+  for (const changed of [{ until: null }, { continuity: true }, { until: 40 },
+                         { until: 39, programme_end: 600 }, { now: 41 }]) {
+    const other = programmeClock({ ...song, ...changed }, "main", 0, t);
+    assert.equal(other.at(Math.max(0, other.cut)).labels.programme, "");
+  }
+  const voice = { ...song, kind: "voice", title: "Mail", now: 41, start: 40, end: 60, byline: "New host" };
+  const back = programmeClock(voice, "main", 16000, t).at(16000);
+  assert.equal(back.labels.programme, track.programme);
+  assert.equal(back.labels.title, voice.title);
+  assert.equal(back.labels.byline, voice.byline);
+  assert.equal(back.labels.progress, 1 / 20);
+});
+
 test("the relay picture follows the break, expires on its own clock and returns to the live track", async () => {
   const { programmeClock } = await studio;
   const { direct } = await scenes;

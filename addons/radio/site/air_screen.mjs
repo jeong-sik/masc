@@ -24,7 +24,7 @@ export function airScreen(canvas, channel, t, visible, failed) {
   function draw(now) {
     if (!clock || document.hidden) return;
     try {
-      const cut = last < clock.cut && now >= clock.cut;
+      const cut = clock.crossed(last, now);
       if (cut || now >= due) {
         const frame = clock.at(now);
         if (!paintChoice(context, frame, selection, reduced.matches, t)) throw new RangeError("Unknown cue");

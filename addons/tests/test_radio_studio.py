@@ -517,6 +517,10 @@ class LocalStudio(receiver.StationCase):
         self.assertEqual(picture["title"], current["title"])
         self.assertEqual(picture["kind"], SegmentKind.TRACK)
         self.assertEqual(picture["until"], self.at + 45)
+        station = self.config.station
+        _, _, slot_end = station.channel("main").current_show(self.at, station.tz())
+        self.assertEqual(picture["programme_end"], slot_end)
+        self.assertGreater(slot_end, picture["until"])
         for key in ("next", "next_show", "segment", "text", "audio_url", "viewers", "occupied"):
             self.assertNotIn(key, picture)
         other = await (await self.local.get("/studio/program/now?ch=cinema")).json()
@@ -529,8 +533,13 @@ class LocalStudio(receiver.StationCase):
         first = await publisher.receive_json()
         self.assertEqual(first["viewers"], 0)
         self.assertEqual(first["programme"]["segment"], current["id"])
+        self.assertEqual(first["programme"]["programme_end"], slot_end)
+        self.assertEqual(first["programme"]["until"], self.at + 45)
         self.at += 45
-        self.assertIsNone((await (await self.local.get(PICTURE)).json())["title"])
+        after = await (await self.local.get(PICTURE)).json()
+        self.assertIsNone(after["title"])
+        self.assertEqual(after["programme"], picture["programme"])
+        self.assertEqual(after["programme_end"], slot_end)
         self.assertEqual([s["id"] for s in self.store.queued_segments("main")], [upcoming["id"]])
 
     async def test_video_reads_leave_a_missing_audio_copy_for_playout_to_restore(self) -> None:

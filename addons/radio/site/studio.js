@@ -48,7 +48,7 @@ import { outputMonitor } from "./monitor.mjs";
   }
 
   function updatePreview(now, data = null, liveLabel = null) {
-    const crossedCut = clock && lastPreview < clock.cut && now >= clock.cut;
+    const crossedCut = clock && clock.crossed(lastPreview, now);
     lastPreview = now;
     const frame = clock?.at(now);
     if (frame && (data || crossedCut)) showLineup(frame, now < clock.cut ? data : null);
@@ -98,7 +98,7 @@ import { outputMonitor } from "./monitor.mjs";
   }
 
   function animate(now) {
-    if (clock && ((lastPreview < clock.cut && now >= clock.cut)
+    if (clock && (clock.crossed(lastPreview, now)
         || (!samePicture() && now - lastPreview >= (motion.matches ? 1000 : previewPeriod)))) updatePreview(now);
     requestAnimationFrame(animate);
   }

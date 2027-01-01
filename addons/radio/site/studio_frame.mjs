@@ -67,12 +67,24 @@ export function programmeClock(p, channel, requestedAt, t) {
   // caption slightly early, but a delayed response cannot extend its life.
   const end = Math.min(p.until ?? Infinity, p.end ?? Infinity);
   const cut = requestedAt + (end - p.now) * 1000;
+  // The listener supplies the programme end in until. The studio uses
+  // until for the next read, which can be the end of the current item.
+  // Keep only the scheduled title while waiting for the next observation.
+  const slotEnd = p.programme_end ?? p.until;
+  const between = live && !p.continuity && p.programme && p.end === end
+    && Number.isFinite(slotEnd) && end < slotEnd && p.now < end;
+  const titleCut = between
+    ? Math.min(cut + connectionMs, requestedAt + (slotEnd - p.now) * 1000)
+    : cut;
+  function crossed(previous, now) {
+    return (previous < cut && now >= cut) || (previous < titleCut && now >= titleCut);
+  }
   function at(now) {
     const moment = p.now + Math.max(0, now - requestedAt) / 1000;
     const expired = now >= cut;
     const state = live && (expired || moment < p.start) ? "waiting" : p.state;
     const playing = state === "live";
-    const show = expired ? "" : p.programme;
+    const show = now >= titleCut ? "" : p.programme;
     return {
       state,
       kind: playing ? p.kind : null,
@@ -86,7 +98,7 @@ export function programmeClock(p, channel, requestedAt, t) {
       },
     };
   }
-  return { at, cut };
+  return { at, cut, crossed };
 }
 
 export function clearPicture(context) {

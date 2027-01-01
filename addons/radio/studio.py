@@ -118,6 +118,7 @@ def programme(
         "channel": channel,
         "name": selected.get("name"),
         "programme": show.get("title"),
+        "programme_end": show.get("end") if isinstance(show.get("end"), (int, float)) else None,
         "host": show.get("credit"),
         "state": state,
         "mode": air["mode"],
@@ -208,7 +209,7 @@ def install(
         current = read(screen_channel(request), None).fields
         # No queue, operational state, listener information or scripts.
         return web.json_response({key: current[key] for key in (
-            "station", "channel", "name", "programme", "host", "state", "now",
+            "station", "channel", "name", "programme", "programme_end", "host", "state", "now",
             "kind", "title", "byline", "start", "end", "until",
         )})
 

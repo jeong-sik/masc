@@ -11,7 +11,7 @@ from typing import assert_never
 from air import AirEngine
 from hub import BroadcastHub
 from inputs import Refusal, require_enum, require_int, require_str
-from models import TrackSource, apple_song_id, keeper_track, plain, slug, spotify_track_uri, video_id
+from models import BreakState, TrackSource, apple_song_id, keeper_track, plain, slug, spotify_track_uri, video_id
 from panel_inbox import first_reply_window
 import reserve_desk
 from search import AutomaticFiles, ComparisonPool, Gaps, TrackSearcher, Unregistered, _probe_duration_sync
@@ -239,14 +239,18 @@ def _presenter_result(air: AirEngine, hub: BroadcastHub, actor: str | None, revi
         channel = status_payload(air, hub, actor, channel_id, station, 0, files=files, now=now)["channel"]
         if choice := channel.get("music_reserve", {}).get("curation", {}).get("offer"):
             context["music_offer"] = choice
-        timing = channel["next_break"]
+        # Search needs the cut of a playing voice, never a queued estimate.
+        if channel["next_break"]["state"] != BreakState.READY:
+            timing = channel["next_break"]
     elif rows and ch.shows and air.effective_host(ch, now, station.tz())[0] == actor:
-        timing = PresenterClock(air, station, ch, now, actor).track_timing()
-    for field, margin in (("timed_notice", "notice_margin_seconds"), ("programme_end", "handover_margin_seconds")):
+        timing = PresenterClock(air, station, ch, now, actor).timing()
+    for field, seconds, margin in (("timed_notice", "seconds_after_track", "notice_margin_seconds"),
+                                   ("after_solo", "seconds_before_notice", "notice_margin_seconds"),
+                                   ("programme_end", "seconds_after_track", "handover_margin_seconds")):
         if rows and (window := timing.get(field)):
             result[field] = window
             for row in rows:
-                row[margin] = window["seconds_after_track"] - row["seconds"]
+                row[margin] = window[seconds] - row["seconds"]
     return result
 
 

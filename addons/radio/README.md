@@ -69,7 +69,9 @@ participating Keepers through Patchbay cables.
   see the same `timed_notice` that `radio_status` reports in `channel.next_break`.
   Each entry in `tracks` and, for paired searches, `comparison.tracks` then has
   `notice_margin_seconds`. Subtract the recording's length from the whole
-  seconds available after the current song to get this margin. A negative
+  seconds available after the current song to get this margin. During a
+  standalone presenter line, `after_solo.seconds_before_notice` supplies
+  the same margin from the actual end of that recording. A negative
   value is the shortfall even before the introduction. Zero leaves no room
   for an introduction. If the notice is already due, the available time is
   zero. The estimate leaves the search order and reservations unchanged.
@@ -2451,7 +2453,10 @@ the presenter can see `channel.next_break.after_solo` in full or discussion
 status. The same field is in the presenter's `my_active_shift.next_break`
 on that channel. `notice_at` is the scheduled minute and
 `seconds_before_notice` counts whole seconds after the recording and one
-clock tick. Zero leaves no full second. Another item, a missing recording,
+clock tick. Once this voice starts, a fresh read measures from its
+actual end with no further estimate for the transition. A song search
+can return this updated `after_solo` on both single and paired searches.
+Zero leaves no full second. Another item, a missing recording,
 a listener hold, an invitation or a pending script can remove the estimate.
 It neither reserves that space nor selects another song.
 

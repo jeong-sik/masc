@@ -22,7 +22,7 @@ export type KeyTurn<Move = KeyMove> =
   | { readonly kind: 'wait'; readonly ms: number }
   | { readonly kind: 'idle' }
 
-export type Hand = 'keyboard' | 'button'
+export type Hand = 'keyboard' | 'button' | 'gamepad'
 
 const FRAME_MS = 1000 / 60
 // The MSX BIOS reads the keyboard once in three frames, so a key that is down,
@@ -40,9 +40,9 @@ const CALL_FRAMES = 300
 
 // The same keys down from [from] until [to]; null while they still are.
 type Stretch = {
-  readonly keys: readonly string[]
+  keys: readonly string[]
   // Pointer controls and non-text keys can form even a very short chord.
-  readonly typing: boolean
+  typing: boolean
   // The keys that were down just before it.
   readonly after: readonly string[]
   readonly from: number
@@ -141,7 +141,9 @@ export class HeldKeys {
   private change(at: number): void {
     const held = [...this.held.values()]
     const keys = [...new Set(held.map(one => one.key))]
+    const typing = held.every(({ hand, key }) => hand === 'keyboard' && typingKey(key))
     const last = this.stretches.at(-1)
+    if (last !== undefined && this.isOneChange(last, { keys, typing }, at)) return
     const after = last !== undefined && last.to === null ? last.keys : []
     if (last !== undefined && last.to === null) {
       last.to = at
@@ -154,8 +156,27 @@ export class HeldKeys {
       }
     }
     if (keys.length === 0) return
-    const typing = held.every(({ hand, key }) => hand === 'keyboard' && typingKey(key))
     this.stretches.push({ keys, typing, after, from: at, to: null, released: false, sent: false, paid: at })
+  }
+
+  // A gamepad button can stand for two keys, and two buttons can change in one
+  // look at it. What happens to the keys in one moment is one change, or a
+  // chord would go out one key at a time.
+  private isOneChange(last: Stretch, { keys, typing }: Pick<Stretch, 'keys' | 'typing'>, at: number): boolean {
+    if (last.to !== null || last.sent || last.from !== at) return false
+    // A key that went down in this moment and up again is a press to send.
+    if (last.keys.some(key => !keys.includes(key) && !last.after.includes(key))) return false
+    if (keys.length > 0) {
+      last.keys = keys
+      last.typing = typing
+      return true
+    }
+    // The last of the keys that were down before this moment went up in it.
+    const before = this.stretches.at(-2)
+    if (before === undefined || before.to !== at) return false
+    this.stretches.pop()
+    before.released = true
+    return true
   }
 
   // The next piece of keys that are still down.

@@ -6,6 +6,7 @@
 // order. Which of the two is decided here and nowhere else: another machine is
 // another entry in [machines].
 
+import type { PadLayout } from './machine-gamepad'
 import { HeldKeys, type Hand, type KeyMove, type KeyTurn } from './machine-held-keys'
 import { isRecord } from '../../lib/type-guards'
 
@@ -76,17 +77,43 @@ type Machine = {
   /** Whether its programs watch the keys, until a frame says so itself. */
   readonly watchesKeys: boolean
   readonly modifiers: readonly Modifier[]
+  /** What a gamepad's buttons stand for in a program that watches the keys and
+      has no layout of its own. */
+  readonly pad: PadLayout
 }
 
 const shift: Modifier = { name: 'Shift', label: 'Shift', key: 'shift' }
 const ctrl: Modifier = { name: 'Control', label: 'Ctrl', key: 'ctrl' }
 
+const directions = {
+  BTN_DPAD_UP: ['up'], BTN_DPAD_DOWN: ['down'], BTN_DPAD_LEFT: ['left'], BTN_DPAD_RIGHT: ['right'],
+} satisfies PadLayout
+
 const machines = {
-  // A DOS program says with each frame how it takes keys.
-  dos: { watchesKeys: false, modifiers: [shift, ctrl, { name: 'Alt', label: 'Alt', key: 'alt' }] },
-  // An MSX program reads the key matrix.
-  msx: { watchesKeys: true, modifiers: [shift, ctrl, { name: 'Alt', label: 'GRAPH', key: 'graph' }] },
+  // A DOS program says with each frame how it takes keys. Its games had no
+  // button in common, but most use a modifier or the space bar.
+  dos: {
+    watchesKeys: false, modifiers: [shift, ctrl, { name: 'Alt', label: 'Alt', key: 'alt' }],
+    pad: {
+      ...directions, BTN_SOUTH: ['space'], BTN_EAST: ['alt'], BTN_WEST: ['ctrl'], BTN_NORTH: ['up'],
+      BTN_TL: ['shift'], BTN_TR: ['shift'], BTN_START: ['return'], BTN_SELECT: ['esc'],
+    },
+  },
+  // An MSX program reads the key matrix, or the joystick in port 1. The arrows
+  // are both at once; a game fires with the space bar or trigger A.
+  msx: {
+    watchesKeys: true, modifiers: [shift, ctrl, { name: 'Alt', label: 'GRAPH', key: 'graph' }],
+    pad: {
+      ...directions, BTN_SOUTH: ['space', 'trigger_a'], BTN_EAST: ['trigger_b'], BTN_WEST: ['graph'],
+      BTN_TL: ['shift'], BTN_TR: ['ctrl'], BTN_START: ['return'], BTN_SELECT: ['esc'],
+    },
+  },
 } satisfies Record<string, Machine>
+
+// A program that waits for characters is a menu to walk or a question to answer.
+const menuPad: PadLayout = {
+  ...directions, BTN_SOUTH: ['return'], BTN_EAST: ['esc'], BTN_NORTH: ['y'], BTN_WEST: ['n'], BTN_START: ['space'],
+}
 
 const noModifiers: readonly Modifier[] = []
 
@@ -102,6 +129,11 @@ export class MachineKeyboard implements Keys {
   /** The modifiers that are keys of their own: none of them types a character. */
   get modifiers(): readonly Modifier[] {
     return this.watches ? this.machine.modifiers : noModifiers
+  }
+
+  /** What a gamepad's buttons stand for when the program has no layout. */
+  get pad(): PadLayout {
+    return this.watches ? this.machine.pad : menuPad
   }
 
   /** Another program can take keys the other way. What was made for the one

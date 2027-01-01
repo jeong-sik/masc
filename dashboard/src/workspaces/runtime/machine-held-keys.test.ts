@@ -197,6 +197,14 @@ it('forgets the keys that are down when it is cleared', () => {
   expect(keys.idle).toBe(true)
 })
 
+it.each([10, 80, 300])('keys that go down and up in one moment are one press, answers after %i ms', (answerMs) => {
+  const fire: Edge[] = [[0, 'down', 'space'], [0, 'down', 'trigger_a'], [200, 'up', 'space'], [200, 'up', 'trigger_a']]
+  expect(runs(play(fire, answerMs).frames).map(([keys]) => keys)).toEqual(['space+trigger_a', ''])
+  // Turning a stick lets one direction go in the moment it takes the other.
+  const turn: Edge[] = [[0, 'down', 'left'], [300, 'up', 'left'], [300, 'down', 'right'], [600, 'up', 'right']]
+  expect(runs(play(turn, answerMs).frames).map(([keys]) => keys).filter(keys => keys !== '')).toEqual(['left', 'right'])
+})
+
 it('lets go of the keys of one hand only', () => {
   const keys = new HeldKeys()
   keys.down('keyboard', 'KeyA', 'a', 0)

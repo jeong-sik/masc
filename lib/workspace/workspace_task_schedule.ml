@@ -78,7 +78,7 @@ let claim_next_r
   let claim_under_lock ~record =
     try
       match read_prepared_backlog_r config with
-      | Error msg -> Ok (Claim_next_error msg)
+      | Error msg -> Error (System (System_error.IoError msg))
       | Ok prepared ->
         let backlog = prepared.backlog in
         let open Result.Syntax in
@@ -161,7 +161,7 @@ let claim_next_r
                 }))
     with
     | Eio.Cancel.Cancelled _ as e -> raise e
-    | e -> Ok (Claim_next_error (Printexc.to_string e))
+    | e -> Error (System (System_error.IoError (Printexc.to_string e)))
   in
   let open Result.Syntax in
   let result =
@@ -170,5 +170,5 @@ let claim_next_r
   in
   match result with
   | Ok result -> result
-  | Error err -> Claim_next_error (Masc_domain.masc_error_to_string err)
+  | Error err -> Claim_next_error err
 ;;

@@ -24,6 +24,12 @@ include module type of Tool_task_payloads
 include module type of Tool_task_args
 include module type of Tool_task_completion_review
 
+(** Failure of an individual claim or transition. I/O errors can also
+    occur after a commit and do not establish whether the write ran. *)
+val task_failure :
+  Masc_domain.masc_error ->
+  Tool_result.tool_failure_class * Tool_result.failure_effect_disposition
+
 val result_to_response :
   tool_name:string ->
   start_time:Tool_timing.started ->

@@ -52,6 +52,9 @@ let test_conflict_names_both_versions () =
        check bool "the call is refused" false (Tool_result.is_success refused);
        check bool "as a workflow rejection" true
          (Tool_result.failure_class refused = Some Tool_result.Workflow_rejection);
+       (match refused with
+        | Tool_result.Failed { effect_disposition = Tool_result.Proven_pre_effect; _ } -> ()
+        | _ -> fail "a stale version is refused before the write");
        let data = Tool_result.data refused in
        let open Yojson.Safe.Util in
        check string "rule" "task_backlog_version_conflict"

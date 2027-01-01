@@ -332,7 +332,7 @@ let test_task_history_coverage () =
   (match W.claim_next_r config ~agent_name ~auto_start:true () with
    | Claim_next_claimed chosen -> check string "own" task_id chosen.task_id
    | Claim_next_no_unclaimed -> fail "expected task"
-   | Claim_next_error error -> fail error);
+   | Claim_next_error error -> fail (Masc_domain.masc_error_to_string error));
   let own () = build config ~agent_name in
   let started = ["task_claimed"; "task_started"] in
   check (list string) "two real rows" started (List.map ev_type (task_rows (own ())));

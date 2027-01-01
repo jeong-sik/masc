@@ -416,6 +416,21 @@ let evidence_artifact_reader ~config ~(meta : keeper_meta) () =
 
   | Keeper_types_profile_sandbox.Shared_mount -> None
 
+(* All three transitions go through the same Task handler. Preserve the
+   handler's evidence about the write even if its presentation differs. *)
+let transition_execution (result : Tool_result.result) =
+  match result with
+  | Tool_result.Completed _ ->
+    Keeper_tool_execution.success
+      (keeper_tool_result_json ~typed_outcome:(Some Keeper_tool_outcome.Progress) result)
+  | Tool_result.Deferred { metadata; _ } ->
+    Keeper_tool_execution.deferred_data ?metadata (Tool_result.data result)
+  | Tool_result.Failed { class_; effect_disposition; _ } ->
+    let outcome = Keeper_tool_outcome.Error { reason = Tool_result.message result } in
+    Keeper_tool_execution.failure ~class_ ~effect_disposition
+      (keeper_tool_result_json ~typed_outcome:(Some outcome) result)
+;;
+
 let handle_keeper_task_tool_with_outcome
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
@@ -816,20 +831,7 @@ let handle_keeper_task_tool_with_outcome
           ; released_rejection_verification_id = task.released_rejection_verification_id
           ; message
           }
-      | Error e when Masc_domain.is_task_not_found e ->
-        Workspace.Claim_next_error
-          (Printf.sprintf "unknown task_id: %s" requested_task_id)
-      | Error e -> Workspace.Claim_next_error (Masc_domain.masc_error_to_string e)
-    in
-    let result =
-      match Masc_task_handlers.Tool_task_args.parse_task_claim_request args with
-      | Ok (Masc_task_handlers.Tool_task_args.Claim_specific requested_task_id) ->
-        explicit_claim_result requested_task_id
-      | Ok Masc_task_handlers.Tool_task_args.Claim_next ->
-        Workspace.claim_next_r config ~agent_name:meta.name
-          ~auto_start:true
-          ()
-      | Error reason -> Workspace.Claim_next_error reason
+      | Error e -> Workspace.Claim_next_error e
     in
     let response message fields =
       Yojson.Safe.to_string (`Assoc (("result", `String message) :: fields))
@@ -837,11 +839,27 @@ let handle_keeper_task_tool_with_outcome
     let outcome message typed =
       response message [ "typed_outcome", Keeper_tool_outcome.to_json typed ]
     in
-    (match result with
+    let failure class_ effect_disposition detail =
+      let status =
+        match class_ with
+        | Tool_result.Workflow_rejection | Tool_result.Policy_rejection -> "rejected"
+        | Tool_result.Runtime_failure | Tool_result.Dependency_unavailable
+        | Tool_result.Operator_cancelled -> "failed"
+      in
+      let reason = Printf.sprintf "keeper_task_claim %s: %s" status detail in
+      Keeper_tool_execution.failure ~class_ ~effect_disposition
+        (outcome (Printf.sprintf "Error: %s" detail) (Keeper_tool_outcome.Error { reason }))
+    in
+    let answer ?requested_task_id = function
      | Workspace.Claim_next_error e ->
-       let reason = Printf.sprintf "keeper_task_claim rejected: %s" e in
-       Keeper_tool_execution.failure ~class_:Tool_result.Workflow_rejection
-         (outcome (Printf.sprintf "Error: %s" e) (Keeper_tool_outcome.Error { reason }))
+       let class_, effect_disposition = Task.Handlers.task_failure e in
+       let detail =
+         match requested_task_id with
+         | Some id when Masc_domain.is_task_not_found e ->
+           Printf.sprintf "unknown task_id: %s" id
+         | Some _ | None -> Masc_domain.masc_error_to_string e
+       in
+       failure class_ effect_disposition detail
      | Workspace.Claim_next_no_unclaimed ->
        Keeper_tool_execution.success
          (outcome "No unclaimed tasks."
@@ -894,7 +912,15 @@ let handle_keeper_task_tool_with_outcome
             without the contract those two copies can hide the receipt. *)
          | None -> claimed ("Claimed " ^ task_id) [] omitted
        in
-       Keeper_tool_execution.success payload)
+       Keeper_tool_execution.success payload
+    in
+    (match Masc_task_handlers.Tool_task_args.parse_task_claim_request args with
+     | Ok (Masc_task_handlers.Tool_task_args.Claim_specific task_id) ->
+       answer ~requested_task_id:task_id (explicit_claim_result task_id)
+     | Ok Masc_task_handlers.Tool_task_args.Claim_next ->
+       answer (Workspace.claim_next_r config ~agent_name:meta.name ~auto_start:true ())
+     | Error reason ->
+       failure Tool_result.Workflow_rejection Tool_result.Proven_pre_effect reason)
     | Keeper_tooling.Name.Task_release ->
     let task_id = Safe_ops.json_string ~default:"" "task_id" args |> String.trim in
     let summary = Safe_ops.json_string ~default:"" "summary" args |> String.trim in
@@ -938,26 +964,7 @@ let handle_keeper_task_tool_with_outcome
           }
           (`Assoc args_for_transition)
       in
-      let payload =
-        keeper_tool_result_json
-          ~typed_outcome:
-            (match transition_result with
-             | Tool_result.Completed _ -> Some Keeper_tool_outcome.Progress
-             | Tool_result.Deferred _ -> None
-             | Tool_result.Failed _ ->
-               (* A refused release (not the owner, stale version) left the
-                  keeper holding the task, so it is not progress. *)
-               Some
-                 (Keeper_tool_outcome.Error
-                    { reason = Tool_result.message transition_result }))
-          transition_result
-      in
-      match transition_result with
-      | Tool_result.Completed _ -> Keeper_tool_execution.success payload
-      | Tool_result.Deferred { metadata; _ } ->
-        Keeper_tool_execution.deferred_data ?metadata (Tool_result.data transition_result)
-      | Tool_result.Failed { class_; _ } ->
-        Keeper_tool_execution.failure ~class_ payload)
+      transition_execution transition_result)
     | Keeper_tooling.Name.Task_cancel ->
     let task_id = Safe_ops.json_string ~default:"" "task_id" args |> String.trim in
     let reason = Safe_ops.json_string ~default:"" "reason" args |> String.trim in
@@ -987,24 +994,7 @@ let handle_keeper_task_tool_with_outcome
           }
           (`Assoc args_for_transition)
       in
-      let payload =
-        keeper_tool_result_json
-          ~typed_outcome:
-            (match transition_result with
-             | Tool_result.Completed _ -> Some Keeper_tool_outcome.Progress
-             | Tool_result.Deferred _ -> None
-             | Tool_result.Failed _ ->
-               Some
-                 (Keeper_tool_outcome.Error
-                    { reason = Tool_result.message transition_result }))
-          transition_result
-      in
-      match transition_result with
-      | Tool_result.Completed _ -> Keeper_tool_execution.success payload
-      | Tool_result.Deferred { metadata; _ } ->
-        Keeper_tool_execution.deferred_data ?metadata (Tool_result.data transition_result)
-      | Tool_result.Failed { class_; _ } ->
-        Keeper_tool_execution.failure ~class_ payload)
+      transition_execution transition_result)
     | Keeper_tooling.Name.Task_done ->
     let task_id = Safe_ops.json_string ~default:"" "task_id" args |> String.trim in
     let result_text = Safe_ops.json_string ~default:"" "result" args |> String.trim in
@@ -1090,28 +1080,7 @@ let handle_keeper_task_tool_with_outcome
           }
           (`Assoc args_for_transition)
       in
-      let payload =
-        keeper_tool_result_json
-          ~typed_outcome:
-            (match transition_result with
-             | Tool_result.Completed _ -> Some Keeper_tool_outcome.Progress
-             | Tool_result.Deferred _ -> None
-             | Tool_result.Failed _ ->
-               (* A rejected completion (wrong owner, stale or invalid
-                  transition) is not progress. Emit a typed Error so the
-                  no-progress detector demotes it instead of counting the tool name
-                  as evidence. *)
-               Some
-                 (Keeper_tool_outcome.Error
-                    { reason = Tool_result.message transition_result }))
-          transition_result
-      in
-      match transition_result with
-      | Tool_result.Completed _ -> Keeper_tool_execution.success payload
-      | Tool_result.Deferred { metadata; _ } ->
-        Keeper_tool_execution.deferred_data ?metadata (Tool_result.data transition_result)
-      | Tool_result.Failed { class_; _ } ->
-        Keeper_tool_execution.failure ~class_ payload)))
+      transition_execution transition_result)))
 ;;
 
 let handle_keeper_task_tool ~config ~meta ~name ~args =

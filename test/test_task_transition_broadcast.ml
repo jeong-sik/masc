@@ -995,7 +995,7 @@ let test_claim_next_broadcasts_system_record () =
         | D.Claim_next_no_unclaimed ->
           Alcotest.fail "expected claim_next_r to claim task-1"
         | D.Claim_next_error msg ->
-          Alcotest.failf "claim_next_r failed: %s" msg)
+          Alcotest.failf "claim_next_r failed: %s" (D.masc_error_to_string msg))
     in
     Alcotest.(check (list string))
       "claim_next broadcasts Claimed <id> to message log"
@@ -1020,7 +1020,7 @@ let test_claim_next_auto_start_broadcasts_claim_and_start () =
         | D.Claim_next_no_unclaimed ->
           Alcotest.fail "expected claim_next_r ~auto_start:true to claim task-1"
         | D.Claim_next_error msg ->
-          Alcotest.failf "claim_next_r failed: %s" msg)
+          Alcotest.failf "claim_next_r failed: %s" (D.masc_error_to_string msg))
     in
     Alcotest.(check (list string))
       "claim_next auto_start broadcasts Claimed then Started (newest first)"

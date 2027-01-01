@@ -550,17 +550,3 @@ type tool_schema =
   ; description : string
   ; input_schema : Yojson.Safe.t
   }
-
-type claim_next_result =
-  | Claim_next_claimed of
-      { task_id : string
-      ; title : string
-      ; priority : int
-      ; description : string
-      ; contract : task_contract option
-      ; released_rejection_verification_id : string option
-          (** Captured with the contract from the selected Task under the claim lock. *)
-      ; message : string
-      }
-  | Claim_next_no_unclaimed
-  | Claim_next_error of string

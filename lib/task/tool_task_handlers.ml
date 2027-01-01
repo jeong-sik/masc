@@ -44,20 +44,32 @@ let task_agent_log_error ~agent_name fmt =
     (fun message -> Log.Task.error "agent_name=%s %s" agent_name message)
     fmt
 
-(* [Masc_domain] backend Error variants (Task_error /
-   Agent_error / etc.) currently surface as caller-actionable
-   workflow violations ("task not found", "invalid transition",
-   "agent not in workspace") rather than transient/runtime failures.
-   Tag [Workflow_rejection] uniformly at the helper boundary —
-   when [Masc_domain] grows typed per-variant failure_class
-   assignment, this tag becomes per-call-site. *)
+let task_failure (error : Masc_domain.masc_error) =
+  let open Masc_domain in
+  match error with
+  | Task _ | Agent _ ->
+    Tool_result.Workflow_rejection, Tool_result.Proven_pre_effect
+  | Auth _ | System (System_error.ValidationError _ | System_error.StructuredValidation _) ->
+    Tool_result.Policy_rejection, Tool_result.Proven_pre_effect
+  | System (System_error.NotInitialized | System_error.LockContention _) ->
+    Tool_result.Dependency_unavailable, Tool_result.Proven_pre_effect
+  | System (System_error.StorageUnavailable _) ->
+    Tool_result.Dependency_unavailable, Tool_result.Effect_outcome_unknown
+  | System (System_error.IoError _) ->
+    Tool_result.Runtime_failure, Tool_result.Effect_outcome_unknown
+;;
+
+let task_error_response ~tool_name ~start_time error message =
+  let class_, effect_disposition = task_failure error in
+  Tool_result.make_err ~class_ ~effect_disposition ~tool_name ~start_time
+    ~data:(`String message) message
+;;
+
 let result_to_response ~tool_name ~start_time = function
   | Ok msg -> Tool_result.ok ~tool_name ~start_time msg
   | Error e ->
-      Tool_result.error
-        ~failure_class:Tool_result.Workflow_rejection
-        ~tool_name ~start_time
-        (Masc_domain.masc_error_to_string e)
+    task_error_response ~tool_name ~start_time e (Masc_domain.masc_error_to_string e)
+;;
 
 let log_task_transition_failed ~agent_name err =
   let message = Masc_domain.masc_error_to_string err in
@@ -467,10 +479,5 @@ let handle_claim_next ~tool_name ~start_time ctx _args =
   | Workspace.Claim_next_no_unclaimed ->
     Tool_result.ok ~tool_name ~start_time "No unclaimed tasks available"
   | Workspace.Claim_next_error e ->
-    (* Claim_next_error wraps workspace-side reasons like
-       "no claimable task", "agent not allowed", "permission denied"
-       — all caller-actionable. [Workflow_rejection]. *)
-    Tool_result.error
-      ~failure_class:Tool_result.Workflow_rejection
-      ~tool_name ~start_time
-      (Printf.sprintf "Error: %s" e)
+    task_error_response ~tool_name ~start_time e
+      (Printf.sprintf "Error: %s" (Masc_domain.masc_error_to_string e))

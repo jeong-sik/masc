@@ -1956,18 +1956,10 @@ export function mountStudio(host, bridge) {
     message(notices(compared && comparedNoMore))
     if (edit.kind === 'insert' || edit.kind === 'duplicate') lesson.did('insert')
   }
-  // An edit wholly outside the comparison belongs to the song as a whole.
-  // Do not let a longer clip silently change the next bar of every version.
-  function checkTakeBounds(start, end) {
-    if (!takes) return
-    const { startTick, endTick } = takes.range
-    if (start >= endTick || end <= startTick || start >= startTick && end <= endTick) return
-    throw new Error('비교 구간의 경계를 넘습니다. 구간 안에 맞추거나 비교를 끝내고 다시 시도하세요.')
-  }
   // Notes for some tracks in the place of what sounds there between two ticks.
   // What a note held past them has left keeps its string.
   function inPlace({ startTick, endTick }, lanes, within = draft) {
-    if (within === draft) checkTakeBounds(startTick, endTick)
+    if (within === draft) takes?.checkPlacement(draft, startTick, endTick, lanes, { replace: true })
     const edits = new Map(), positions = new Map(), cutShort = [], fragments = []
     for (const { t, notes, fingers = [] } of lanes) {
       const strings = stringsFor(within.sheet, t), joins = joinsFor(within.sheet, t), held = []
@@ -2059,7 +2051,7 @@ export function mountStudio(host, bridge) {
     if (takes && added.length) {
       const start = added.reduce((min, note) => Math.min(min, note.tick), Infinity)
       const end = added.reduce((max, note) => Math.max(max, note.tick + note.duration), 0)
-      checkTakeBounds(start, end)
+      takes.checkPlacement(draft, start, end, [{ t, notes: added }], { replace: false })
     }
     if (editOverlaps(draft, t, added.map((n) => [undefined, n]))) {
       message('붙일 자리에 같은 높이의 음이 이미 있습니다. 그 음을 지우거나 다른 자리를 고르세요.')

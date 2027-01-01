@@ -228,6 +228,53 @@ it('rejoins held notes when returning to A and keeps both fragments with B acros
   expect(await write()).toEqual(original)
 })
 
+it('refuses to overwrite a split tail, then lets the original ring across it after undo and redo', async () => {
+  const { field, bar, choose, saved } = await studio([
+    lead([note('through', 0, 64, 4800)]),
+    second([note('same', 1920, 64), note('end', 5760, 52)]),
+  ])
+  choose('Second')
+  bar(2)
+  type(field, 'Control+c')
+  choose('Lead')
+  bar(2)
+  type(field, 'b', 'Control+v')
+  bar(3)
+  type(field, 'Control+v')
+  expect(field('notice').classList.contains('is-error')).toBe(true)
+  field('undo').click()
+  expect(field('save').disabled).toBe(true)
+  field('redo').click()
+  // The same clip still works just past the note. That change is shared.
+  bar(4)
+  type(field, 'Control+v', 'a')
+  expect(field('takes').querySelector('[data-take=A]').getAttribute('aria-pressed')).toBe('true')
+  expect((await saved()).notes.Lead).toEqual([[0, 64, 4800], [5760, 64, 480]])
+})
+
+it('keeps a key free for an inactive longer take and allows other pitches at that beat', async () => {
+  const { host, field, bar, choose, saved } = await studio([
+    lead([note('held', 1920, 64, 2880)]),
+    second([note('same', 0, 64), note('other', 480, 67), note('end', 4800, 52)]),
+  ])
+  bar(2)
+  type(field, 'b')
+  press(host, 'held')
+  host.querySelector('[data-tool=palette] button[title="4분음표"]').click()
+  expect(Number(field('duration').value)).toBe(1)
+  for (const id of ['same', 'other']) {
+    choose('Second')
+    press(host, id)
+    type(field, 'Control+c')
+    choose('Lead')
+    bar(3)
+    type(field, 'Control+v')
+    expect(field('notice').classList.contains('is-error')).toBe(id === 'same')
+  }
+  type(field, 'a')
+  expect((await saved()).notes.Lead).toEqual([[1920, 64, 2880], [3840, 67, 480]])
+})
+
 it('keeps a two-bar clip intact if pasting would also overwrite a shared bar', async () => {
   const { host, field, bar, saved } = await studio([lead([note('x', 0, 64), note('y', 1920, 67), note('z', 3840, 69)])])
   bar(1)

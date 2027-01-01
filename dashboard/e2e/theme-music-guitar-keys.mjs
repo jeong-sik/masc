@@ -323,6 +323,12 @@ export async function checkGuitarKeys(page, app, directory) {
   await keys('Escape', 'ControlOrMeta+ArrowRight')
   assert.deepEqual(await chosen(), ['2'])
   await keys('b', 'ControlOrMeta+v')
+  // Overwriting the shared first bar would remove the attack A still
+  // needs. Refuse it while preserving B's shorter held note.
+  await keys('ControlOrMeta+ArrowLeft', 'ControlOrMeta+v')
+  assert.deepEqual(await chosen(), ['1'])
+  assert(await el('notice').evaluate(node => node.classList.contains('is-error')))
+  await el('closeMessage').click()
   const checkLength = async beats => {
     await third.locator('.ms-sheet-hit').click()
     assert.equal(Number(await el('duration').inputValue()), beats)

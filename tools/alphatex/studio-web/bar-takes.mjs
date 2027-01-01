@@ -5,7 +5,8 @@ import { emptySheet, instrumentFor, joinsFor, playable, sameScoreValue, stringsF
 import { fields, fingering, keptNotation, notesIn, rewritten, withJoins } from './score-draft.mjs'
 import { joined } from './section-keys.mjs'
 import { isSameState } from './song-merge.mjs'
-import { notesFor } from './note-index.mjs'
+import { noteCandidates, notesFor } from './note-index.mjs'
+import { keyIn, meets } from './note-edits.mjs'
 
 export const takeNames = ['A', 'B', 'C']
 export const takeKeys = takeNames.map(name => name.toLowerCase())
@@ -98,6 +99,28 @@ export function barTakes(range, draft, { past, future, loop }) {
       }
     },
     renamed: renameFragments(fragments),
+    // A whole bar clears every sound on the target track. A note paste
+    // only needs the same MIDI key to be free. Check inactive versions
+    // too, since they can still hold the original unsplit note.
+    checkPlacement(draft, start, end, targets, { replace }) {
+      if (start >= range.startTick && end <= range.endTick) return
+      if (start < range.endTick && end > range.startTick)
+        throw new Error('비교 구간의 경계를 넘습니다. 구간 안에 맞추거나 비교를 끝내고 다시 시도하세요.')
+      for (const { t, notes } of targets) {
+        const linked = fragments.get(t.id), key = keyIn(draft, t)
+        for (const [name, version] of left) {
+          const track = name === active ? t : lanes(version).find(other => other.id === t.id)
+          if (!track) continue
+          for (const note of noteCandidates(track.notes, start, end)) {
+            const until = note.tick + note.duration
+            if (note.tick >= end || until <= start) continue
+            if (!linked?.has(note.id) && (note.tick >= range.endTick || until <= range.startTick)) continue
+            if (replace || notes.some(added => key(note) === key(added) && meets(note, added)))
+              throw new Error(t.name + ' 트랙에서 비교하는 마디와 이어진 음이 있습니다. 비교를 끝내거나 이어진 마디를 함께 비교하세요.')
+          }
+        }
+      }
+    },
     active: () => active,
     has: name => left.has(name),
     free: () => takeNames.find(name => !left.has(name)),

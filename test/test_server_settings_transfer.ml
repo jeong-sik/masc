@@ -1941,8 +1941,8 @@ when = "any"
 ;;
 
 let test_workflow_checks_the_whole_patch () =
-  with_workflow_wake (fun place config _before _read_current ->
-    let source = {|
+  with_workflow_wake (fun _place config _before _read_current ->
+    let source from_jack = Printf.sprintf {|
 [patch]
 name = "Morning"
 enabled = true
@@ -1952,11 +1952,11 @@ kind = "switch"
 branches = ["inbox=any"]
 [[cables]]
 id = "into-switch"
-from = "schedule:daily.out.tick"
+from = %S
 to = "utility:sort.in.trigger"
 wake = "now"
 when = "any"
-|} in
+|} from_jack in
     let behind = {|
 [[cables]]
 id = "other-side"
@@ -1979,20 +1979,31 @@ when = "any"
       let row = find_row (workflow_preview config file) item in
       standing_word row
     in
-    (* The engine checks the tick's intended inbox before following a
-       utility. A graph that looks connected need not take this event. *)
-    put place.config_root "patches/clock.toml" (source ^ behind);
-    Alcotest.(check string) "a Switch does not stand in for the named inbox"
-      "refused" (judge schedule Item.Schedules);
-    put place.config_root "patches/clock.toml" (source ^ behind ^ direct);
-    let saved = workflow_apply config schedule (workflow_preview config schedule) in
+    (* A tick into a Switch invalidates the whole patch, even alongside a
+       direct cable. A different event can use that Switch in the same patch. *)
+    let invalid = edit (source "schedule:daily.out.tick" ^ behind ^ direct) in
+    Alcotest.(check string) "cannot wire the schedule into a Switch"
+      "refused" (judge invalid Item.Patches);
+    let source = source "domain:verifier.out.all" in
+    let install = edit (source ^ behind ^ direct) in
+    let apply file =
+      let rows = workflow_preview config file in
+      List.iter (fun (row : Plan.row) ->
+        match row.standing with
+        | Plan.Refused reason -> Alcotest.fail reason
+        | Plan.Add | Plan.Change _ | Plan.Same -> ()) rows;
+      workflow_apply config file rows
+    in
+    Alcotest.(check (list string)) "install the validated patch" ["written"]
+      (List.map outcome_word (apply install));
+    let saved = apply schedule in
     Alcotest.(check (list string)) "the direct cable takes the tick" ["written"] (List.map outcome_word saved);
     let only_downstream = edit (source ^ direct) in
     Alcotest.(check string) "removing just the downstream cable retains the direct path"
       "change" (judge only_downstream Item.Patches);
-    let result = workflow_apply config only_downstream (workflow_preview config only_downstream) in
+    let result = apply only_downstream in
     Alcotest.(check (list string)) "the saved route is still live" ["written"] (List.map outcome_word result);
-    Alcotest.(check string) "cannot leave a tick to the Switch"
+    Alcotest.(check string) "a Switch reaching the same Keeper cannot replace the schedule cable"
       "refused" (judge (edit (source ^ behind)) Item.Patches))
 ;;
 

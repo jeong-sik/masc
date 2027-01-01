@@ -26,7 +26,35 @@ permissions:
   contents: read
 
 jobs:
+  formats:
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'exp/keeper-question-formats-0102' && inputs.suite == 'question-study'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/bench/question_trial
+      - name: Run only the isolated development requests
+        run: |
+          set -euo pipefail
+          trial="$GITHUB_WORKSPACE/scripts/bench/question_trial"
+          model="$RUNNER_TEMP/qwen.gguf"
+          python3.12 -m venv "$RUNNER_TEMP/qwen"
+          python="$RUNNER_TEMP/qwen/bin/python"
+          "$python" -m pip install --no-deps --only-binary=:all: --require-hashes --disable-pip-version-check -r "$trial/pinned.txt"
+          curl -fsSL --retry 3 --max-time 600 --proto '=https' --proto-redir '=https' \
+            -o "$model" 'https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf'
+          echo "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5  $model" | sha256sum -c -
+          "$python" -I -u -B "$trial/study.py" "$trial/model.py" "$model" "$trial/study.json" "$RUNNER_TEMP/study.jsonl"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: question-study
+          path: ${{ runner.temp }}/study.jsonl
+          retention-days: 14
   test:
+    if: github.event_name != 'workflow_dispatch' || inputs.suite != 'question-study'
     name: test suite
     runs-on: ubuntu-24.04
     # Preserve the existing stalled-job backstop: cold setup can take about

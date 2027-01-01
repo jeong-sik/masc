@@ -139,6 +139,8 @@ export function canMonitor(worker: PoolView['worker']): boolean {
 const OPERATION_POLL_MS = 1_000
 const RESOURCE_POLL_MS = 6_000
 
+type ReceiptIssue = { phase: 'checking' | 'unconfirmed'; action: PoolAction }
+
 // One pending read per mounted view. A write or a manual refresh retires
 // that read. A lost acknowledgement is reconciled by id, never resubmitted.
 export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
@@ -146,14 +148,14 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
   const [failure, setFailure] = useState<string | null>(null)
   const [writing, setWriting] = useState<PoolAction | null>(null)
   const [rejected, setRejected] = useState<string | null>(null)
-  const [uncertain, setUncertain] = useState<string | null>(null)
+  const [uncertain, setUncertain] = useState<ReceiptIssue | null>(null)
   const [paused, setPaused] = useState(false)
   const [tick, setTick] = useState(0)
   const serial = useRef(0)
   const manual = useRef(false)
   const fleetKey = useRef(refreshKey)
   const posting = useRef(false)
-  const awaiting = useRef<string | null>(null)
+  const awaiting = useRef<Pick<PoolOperation, 'id' | 'action'> | null>(null)
   const settle = useRef(onSettled)
   settle.current = onSettled
   const refresh = useCallback(() => {
@@ -194,13 +196,17 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
       setFailure(null)
       setView(next)
       const op = next.operation
-      if (op?.id === awaiting.current) setUncertain(null)
-      if (op?.phase === 'running') awaiting.current = op.id
-      else if (awaiting.current !== null) {
-        if (op?.id !== awaiting.current) setUncertain('요청 결과를 확인하지 못했습니다. 현재 배정과 워커를 확인하세요.')
-        else settle.current()
-        awaiting.current = null
+      const expected = awaiting.current
+      if (expected !== null) {
+        // Two operators can act on the same revision. The winner's action may differ.
+        if (op?.id !== expected.id || op.action !== expected.action) {
+          setUncertain({ phase: 'unconfirmed', action: expected.action })
+        } else {
+          setUncertain(null)
+          if (op.phase !== 'running') settle.current()
+        }
       }
+      awaiting.current = op?.phase === 'running' ? op : null
       if (next.refreshing || op?.phase === 'running') timer = setTimeout(read, OPERATION_POLL_MS)
       else if (!paused && canMonitor(next.worker)) {
         timer = setTimeout(read, RESOURCE_POLL_MS)
@@ -231,7 +237,7 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
     posting.current = false
     if (!isEpochCurrent(epoch)) return
     if (result.ok && result.value.id === revision && result.value.action === action) {
-      awaiting.current = revision
+      awaiting.current = result.value
       setView({ ...view, operation: result.value })
     } else if (!result.ok && result.error.kind === 'conflict_cas') {
       setRejected('다른 작업이 시작됐거나 설정이 바뀌었습니다. 새 상태를 확인하세요.')
@@ -242,8 +248,8 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
     } else if (!result.ok && (result.error.code === 'store_unavailable' || result.error.code === 'server_booting')) {
       setRejected('서버가 아직 설정을 읽을 수 없어 작업을 시작하지 않았습니다. 잠시 후 다시 시도하세요.')
     } else {
-      awaiting.current = revision
-      setUncertain('요청 결과를 확인 중입니다. 같은 요청을 다시 보내지 않습니다.')
+      awaiting.current = { id: revision, action }
+      setUncertain({ phase: 'checking', action })
     }
     setWriting(null)
     refresh()

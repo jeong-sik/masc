@@ -167,6 +167,9 @@ function InternetRow({ view, saving, applying, failedRead, uncertain, paused, on
   const on = view.internet
   const blocked = applying || failedRead || saving !== null
   const failed = view.operation?.phase === 'failed' && turnsInternet(view.operation.action)
+  // A worker can apply "on" before both its reply and the attempt to restore "off" fail.
+  // Explicitly re-asserting "off" is safe even when the file already says "off".
+  const canCut = on || failed || uncertain
   const label = on ? '허용' : '차단'
   const status = failedRead ? '상태 확인 필요'
     : saving === 'internet_off' ? '차단 중…'
@@ -175,7 +178,7 @@ function InternetRow({ view, saving, applying, failedRead, uncertain, paused, on
     : applying ? '워커 작업 중'
     : paused ? '자동 측정 일시정지' : null
   return html`
-    <div className="fc-internet" data-open=${on}>
+    <div className="fc-internet" data-tone=${canCut ? 'warn' : 'idle'}>
       <div className="fc-actions">
         <strong id="fc-internet">VM 인터넷</strong>
         <button type="button" role="switch" className="ap-switch" aria-labelledby="fc-internet"
@@ -190,13 +193,13 @@ function InternetRow({ view, saving, applying, failedRead, uncertain, paused, on
               && html`<span className="sbx-pill" data-tone="ok">${label} 적용 · ${formatUnixTs(view.operation.finished_at)}</span>`}
         </span>
       </div>
-      <div id="fc-internet-scope">
+      <div className="fc-internet-scope" id="fc-internet-scope">
         ${view.endpoint ? html`<b>${view.endpoint}</b>` : '관리 풀'}의 모든 VM에 적용합니다.
-        ${on ? '차단하면 열려 있는 외부 연결도 즉시 끊깁니다.' : '허용해도 공개 HTTPS만 열리고 Mac과 내부망은 계속 차단됩니다.'}
+        ${canCut ? '차단하면 열려 있는 외부 연결도 즉시 끊깁니다.' : '허용해도 공개 HTTPS만 열리고 Mac과 내부망은 계속 차단됩니다.'}
       </div>
-      <button type="button" className=${on ? 'btn-danger' : 'btn-ghost'}
+      <button type="button" className=${canCut ? 'btn-danger' : 'btn-ghost'}
         aria-label="VM 인터넷 긴급 차단" aria-describedby="fc-internet-state fc-internet-scope"
-        disabled=${!on || blocked} onClick=${() => { if (on && !blocked) onPress('internet_off') }}>
+        disabled=${!canCut || blocked} onClick=${() => { if (canCut && !blocked) onPress('internet_off') }}>
         긴급 차단
       </button>
     </div>
@@ -216,24 +219,26 @@ type Plan = {
 
 export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpen }: Props) {
   const control = useWorkspacePool(refreshKey, onSettled)
+  const { view, writing, failure, uncertain, refresh, paused, setPaused } = control
   const route = currentRoute.value
   const internet = useRef<HTMLDivElement>(null)
   const requested = route.query.section === VM_INTERNET_SECTION
+  const ready = view !== null
   // Reopening the same destination should bring it back even halfway down the VM list.
   // Focus the group, never a control that another Enter could activate.
   useEffect(() => {
-    if (!requested) return
+    if (!requested || !ready) return
     internet.current?.focus({ preventScroll: true })
     internet.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [requested, route])
+  }, [requested, route, ready])
   const [plan, setPlan] = useState<Plan | null>(null)
   const [changed, setChanged] = useState(false)
   const origin = useRef<HTMLButtonElement | null>(null)
-  const { view, writing, failure, uncertain, refresh, paused, setPaused } = control
   const managed = view && (view.selection === 'default' || view.selection === 'manual')
   const worker = view?.worker
   const available = view && !failure ? enabledActions(view) : []
-  const underway = writing ?? (view?.operation?.phase === 'running' ? view.operation.action : null)
+  const underway = writing ?? (view?.operation?.phase === 'running' ? view.operation.action
+    : uncertain?.phase === 'checking' ? uncertain.action : null)
   const turning = underway !== null && turnsInternet(underway) ? underway : null
   // The switch shows its own progress. Every other operation takes the panel over.
   const applying = underway !== null && turning === null
@@ -271,16 +276,16 @@ export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpe
   `
   return html`
     <section className="fc-console" aria-label="Firecracker 워커">
-      ${(requested || managed) && html`
-      <div ref=${internet} tabIndex=${-1} role="group" aria-label="Firecracker VM 인터넷" className="fc-internet-anchor">
-        ${managed
-          ? html`<${InternetRow} view=${view} saving=${turning} applying=${applying} failedRead=${failure !== null}
-              uncertain=${uncertain !== null} paused=${paused}
-              onPress=${(action: PoolAction) => { void control.start(action, view.revision) }} />`
-          : view && html`<p role="status">${view.selection === 'operator'
-            ? '별도 관리하는 풀입니다. VM 인터넷은 해당 워커에서 관리합니다.'
-            : 'VM 인터넷을 제어할 Firecracker 관리 풀이 없습니다.'}</p>`}
-      </div>`}
+      ${view && (requested || managed) && html`
+        <div ref=${internet} tabIndex=${-1} role="group" aria-label="Firecracker VM 인터넷" className="fc-internet-anchor">
+          ${managed
+            ? html`<${InternetRow} view=${view} saving=${turning} applying=${applying} failedRead=${failure !== null}
+                uncertain=${uncertain !== null && turnsInternet(uncertain.action)} paused=${paused}
+                onPress=${(action: PoolAction) => { void control.start(action, view.revision) }} />`
+            : html`<p role="status">${view.selection === 'operator'
+              ? '별도 관리하는 풀입니다. VM 인터넷은 해당 워커에서 관리합니다.'
+              : 'VM 인터넷을 제어할 Firecracker 관리 풀이 없습니다.'}</p>`}
+        </div>`}
       <div className="fc-line">
         <div className="sbx-inline">
           <strong>${canMonitor(worker ?? null) ? '워커와 VM' : 'Linux 워커 준비'}</strong>
@@ -297,7 +302,9 @@ export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpe
       </div>
       ${failure && html`<p className="fc-problem" role="alert">${failure}${worker ? ' 아래 수치는 마지막으로 읽은 값입니다.' : ''}</p>`}
       ${control.rejected && html`<p className="fc-problem" role="alert">${control.rejected}</p>`}
-      ${uncertain && html`<p className="fc-problem" role="status">${uncertain}</p>`}
+      ${uncertain && html`<p className="fc-problem" role="status">${uncertain.phase === 'checking'
+        ? '요청 결과를 확인 중입니다. 같은 요청을 다시 보내지 않습니다.'
+        : '요청 결과를 확인하지 못했습니다. 현재 설정과 워커를 확인하세요.'}</p>`}
       ${turning ? null : writing ? html`<p role="status">설정 요청을 보내는 중…</p>`
         : view?.operation && !(turnsInternet(view.operation.action) && view.operation.phase === 'succeeded')
           ? html`<${Operation} op=${view.operation} />` : null}

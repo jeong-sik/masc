@@ -244,9 +244,14 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
         keeper_sessions: [{ keeper: builder.keeper }] }],
     }) })
   })
-  await page.route(url => url.pathname === '/api/v1/infra/sandboxes/workspace-pool', route => {
+  const poolPath = '/api/v1/infra/sandboxes/workspace-pool'
+  const firstRead = Promise.withResolvers()
+  await page.route(url => url.pathname === poolPath, async route => {
     const request = route.request()
-    if (request.method() === 'GET') return route.fulfill({ json: { schema_version: 1, data } })
+    if (request.method() === 'GET') {
+      await firstRead.promise
+      return route.fulfill({ json: { schema_version: 1, data } })
+    }
     const body = request.postDataJSON()
     writes.push(body)
     if (request.method() !== 'POST' || body.action !== 'internet_off' || body.revision !== data.revision) return route.abort()
@@ -255,9 +260,13 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
     data.revision = 'cutting'
     return route.fulfill({ json: { schema_version: 1, data: data.operation } })
   })
+  const initial = page.viewportSize()
+  if (size === 'phone') await page.setViewportSize({ width: 320, height: 568 })
   const shortcut = page.getByRole('banner').getByRole('button', { name: 'VM 인터넷 · 긴급 차단으로 이동' })
-  await shortcut.click()
+  await Promise.all([page.waitForRequest(request => new URL(request.url()).pathname === poolPath), shortcut.click()])
   const consoleView = page.locator('.fc-console')
+  await consoleView.waitFor()
+  firstRead.resolve()
   const task = consoleView.getByRole('link', { name: 'task-91' })
   await task.waitFor()
   const cutoff = consoleView.getByRole('button', { name: 'VM 인터넷 긴급 차단' })
@@ -270,7 +279,15 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
         && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
     }), size + ' emergency control must be reachable without scrolling')
   }
+  await consoleView.locator('.fc-internet-anchor:focus').waitFor()
   await reachable()
+  if (size === 'phone') {
+    await capture(page, 'firecracker-phone-internet-small')
+    await page.setViewportSize(initial)
+    await shortcut.click()
+    await consoleView.locator('.fc-internet-anchor:focus').waitFor()
+    await reachable()
+  }
   await capture(page, 'firecracker-' + size + '-internet')
   const queue = consoleView.getByRole('meter', { name: 'VM 배정 대기' })
   assert.deepEqual(await queue.evaluate(node => [node.value, node.max]), [2, 4])
@@ -319,8 +336,7 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
   assert.deepEqual(writes, [])
   const revision = data.revision
   await Promise.all([
-    page.waitForResponse(response => response.request().method() === 'POST'
-      && new URL(response.url()).pathname === '/api/v1/infra/sandboxes/workspace-pool'),
+    page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === poolPath),
     cutoff.click(),
   ])
   await consoleView.locator('[role="switch"][aria-busy="true"]').waitFor()

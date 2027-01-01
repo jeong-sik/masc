@@ -32,14 +32,14 @@
   border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
 }
-.fc-internet[data-open="true"] {
+.fc-internet[data-tone="warn"] {
   border-color: var(--warn-border);
   background: var(--warn-soft);
 }
 .fc-internet strong { color: var(--fg-1); font-size: var(--fs-14); }
 .fc-internet .ap-switch { color: var(--fg-1); font-weight: 600; }
 .fc-internet .sbx-pill { white-space: normal; }
-#fc-internet-scope { color: var(--fg-2); text-wrap: pretty; }
+.fc-internet-scope { color: var(--fg-2); text-wrap: pretty; }
 .fc-internet > button {
   grid-column: 2;
   grid-row: 1 / span 2;

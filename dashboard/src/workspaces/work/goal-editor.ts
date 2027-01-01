@@ -1,17 +1,20 @@
 import '../../styles/features/work-modals.css'
-import { useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { DialogOverlay } from '../../components/common/dialog'
 import { authSession, canWriteWorkspaceContent, isEpochCurrent } from '../../core/auth'
-import { runOutboxMutation } from '../../core/mutation-outbox'
+import {
+  acknowledgeStoredGoal, checkCreation, discardGoalText, editorScope,
+  pendingGoalCreation, rememberChanges, startCreation,
+} from './goal-creation'
+import { saveGoal, type GoalEventStatus } from './goal-save'
 import { html } from '../../lib/html'
 import { isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
-import { isRecord } from '../../lib/type-guards'
 import { useOneWrite } from '../../lib/use-request'
 import {
-  callMcpToolViaCore, readWorkspacePrecondition, validateGoalInput, type GoalMeasure,
+  readWorkspacePrecondition, validateGoalInput, type GoalMeasure,
 } from './types'
 import {
-  compareEdits, expectedGoal, initialDraft, sameMeasure,
+  compareEdits, initialDraft, sameMeasure,
   type Draft, type EditableGoal, type GoalEditorTarget,
 } from './goal-editor-fields'
 
@@ -20,7 +23,8 @@ interface Props {
   latest: EditableGoal | null
   epoch: number
   onClose: () => void
-  onSaved: (id: string, title: string) => void
+  onSaved: (id: string, title: string, events: GoalEventStatus) => void
+  onOpenStored: (id: string) => void
   onRefresh: () => void
 }
 
@@ -37,14 +41,21 @@ function editedMeasure(previous: GoalMeasure, draft: Draft, valid: GoalMeasure):
   }
 }
 
-export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh }: Props) {
+export function GoalEditor({ target, latest, epoch, onClose, onSaved, onOpenStored, onRefresh }: Props) {
   const [goal, setGoal] = useState(target.kind === 'edit' ? target.goal : null)
   const id = target.kind === 'edit' ? target.goal.id : target.id
-  const [draft, setDraft] = useState(() => initialDraft(goal))
+  const [scope] = useState(editorScope)
+  const pending = goal ? null : pendingGoalCreation()
+  const attempt = pending?.id === id ? pending : null
+  const blocked = pending !== null && attempt?.phase !== 'absent'
+  const [draft, setDraft] = useState(() => attempt?.draft ?? initialDraft(goal))
+  useEffect(() => {
+    if (attempt?.phase === 'absent') rememberChanges(id, draft)
+  }, [id, draft, attempt?.phase])
   const [error, setError] = useState<string | null>(null)
   const titleRef = useRef<HTMLInputElement>(null)
-  const write = useOneWrite<'save'>()
-  const busy = write.running !== null
+  const write = useOneWrite<'save' | 'check'>()
+  const busy = write.running !== null || attempt?.phase === 'sending' || attempt?.phase === 'checking'
   const patch = (change: Partial<Draft>) => {
     setDraft(current => ({ ...current, ...change }))
     setError(null)
@@ -66,7 +77,7 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh 
     ...(draft.dueDate !== (goal.dueDate ?? '') ? { due_date: draft.dueDate || null } : {}),
   } : {}
   const criterionChanges = 'title' in changes || 'procedure' in changes || 'measure' in changes
-  const canSave = () => isEpochCurrent(epoch) && canWriteWorkspaceContent(authSession.peek())
+  const canSave = () => isEpochCurrent(epoch) && editorScope() === scope && canWriteWorkspaceContent(authSession.peek())
   const close = () => { if (!write.inFlight()) onClose() }
   const current = latest?.id === id ? latest : null
   const review = goal && current ? compareEdits(goal, draft, current) : null
@@ -78,51 +89,56 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh 
     setError(null)
   }
 
+  const check = () => {
+    if (!canSave() || write.inFlight()) return
+    setError(null)
+    void write.run('check', async wanted => {
+      const unknown = '이 작업 공간에서 목표의 저장 여부를 확인하지 못했습니다. 잠시 후 다시 확인하세요.'
+      try {
+        const workspace = await readWorkspacePrecondition(undefined, { noStore: true })
+        if (!wanted() || !canSave()) return
+        if (!workspace.ok) return setError(workspace.error.message)
+        const found = await checkCreation(id, workspace.value, () => wanted() && canSave())
+        if (!wanted() || !canSave()) return
+        if (!found) return setError(unknown)
+        if (found.kind === 'stored' && found.matches) onSaved(id, found.title, 'unknown')
+      } catch {
+        if (wanted() && canSave()) setError(unknown)
+      }
+    })
+  }
+
   const submit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!canSave() || needsReview || write.inFlight()) return
+    if (!canSave() || needsReview || blocked || write.inFlight()) return
     if (!valid.ok) return setError(valid.error)
     if (goal && Object.keys(changes).length === 0) return setError('변경한 내용이 없습니다.')
     setError(null)
     void write.run('save', async wanted => {
+      let finish: ReturnType<typeof startCreation> = null
       try {
         const workspace = await readWorkspacePrecondition()
         if (!wanted() || !canSave()) return
         if (!workspace.ok) return setError(workspace.error.message)
-        const upsertPayload = {
-          id,
-          expected_workspace: workspace.value,
-          ...(goal ? { expected_goal: expectedGoal(goal), ...changes } : {
-            if_absent: true, ...valid.value, ...(draft.dueDate ? { due_date: draft.dueDate } : {}),
-          }),
+        const create = { ...valid.value, due_date: draft.dueDate || null }
+        if (!goal) {
+          finish = startCreation(id, workspace.value, draft, create)
+          if (!finish) return setError('앞선 생성 요청과 작업 공간을 다시 확인하세요.')
         }
-        const result = await runOutboxMutation(
-          {
-            domain: 'goal',
-            actionKind: goal ? 'goal_update' : 'goal_create',
-            targetId: id,
-            expectedRevision: goal?.criterionRevision ?? null,
-            payload: upsertPayload,
-          },
-          () => callMcpToolViaCore('masc_goal_upsert', upsertPayload),
-        )
+        const result = await saveGoal(goal ? { goal, changes } : { id, create }, workspace.value)
         if (!wanted() || !canSave()) return
+        finish?.(result.ok ? 'saved' : 'failed')
+        finish = null
         if (!result.ok) {
           setError(result.error.message)
           onRefresh()
           return
         }
-        const receipt = result.value.parsed
-        if (!isRecord(receipt) || receipt.status !== 'ok' || receipt.goal_id !== id
-          || receipt.action !== (goal ? 'updated' : 'created')
-          || !isRecord(receipt.goal) || receipt.goal.id !== id || typeof receipt.goal.title !== 'string') {
-          setError('저장 결과를 확인할 수 없습니다. 목표 목록에서 변경 내용을 확인해 주세요.')
-          onRefresh()
-          return
-        }
-        onSaved(id, receipt.goal.title)
+        onSaved(id, result.value.title, result.value.events)
       } catch (cause) {
-        if (wanted()) setError(cause instanceof Error ? cause.message : String(cause))
+        if (wanted() && canSave()) setError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        finish?.('unknown')
       }
     })
   }
@@ -133,7 +149,35 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh 
       panelClass="ap-modal-panel ap-modal-panel--xl">
       <form className="wk-form" onSubmit=${submit}>
         <h2 className="wk-heading" id="goal-editor-title">${goal ? '목표 수정' : '새 목표'}</h2>
-        <fieldset disabled=${busy} className="wk-fieldset-stack">
+        ${attempt && html`
+          <div className="wk-notice wk-notice--warn" role="status">
+            <p>생성 번호 <code>${id}</code></p>
+            ${attempt.phase === 'waiting' && html`
+              <p>저장 여부를 먼저 확인하세요. 확인 중에는 새 목표를 만들지 않습니다.</p>
+              <button type="button" className="btn-ghost" onClick=${check} disabled=${busy}>저장 여부 확인</button>
+            `}
+            ${attempt.phase === 'checking' && '저장 여부 확인 중…'}
+            ${attempt.phase === 'sending' && '저장 중…'}
+            ${attempt.phase === 'absent' && html`
+              <p>조회 시점에 이 번호의 목표가 없었습니다. 다시 저장할 때도 같은 번호를 씁니다.
+                초안을 버리면 입력한 내용만 지우고, 늦게 저장된 목표가 있는지 다시 확인합니다.</p>
+              <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => {
+                if (!canSave() || write.inFlight()) return
+                discardGoalText(id)
+                onClose()
+              }}>초안 버리기</button>
+            `}
+            ${attempt.phase === 'different' && html`
+              <p>이 번호에는 “${attempt.storedTitle}” 목표가 있습니다. 이전 입력과 일치하는지 확인할 수 없습니다.</p>
+              <button type="button" className="btn-ghost" onClick=${() => {
+                if (!canSave() || write.inFlight()) return
+                acknowledgeStoredGoal(id)
+                onOpenStored(id)
+              }}>저장된 목표 열기</button>
+            `}
+          </div>
+        `}
+        <fieldset disabled=${busy || blocked} className="wk-fieldset-stack">
           <div className="wk-field">
             <label htmlFor="goal-title">제목</label>
             <input ref=${titleRef} id="goal-title" className="wk-input" required ...${field('title')} />
@@ -242,9 +286,9 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh 
           </div>
         `}
         <div className="wk-actions wk-actions--end">
-          <button type="button" className="btn-ghost" disabled=${busy} onClick=${close}>취소</button>
-          <button type="submit" className="btn-primary" disabled=${busy || needsReview} onKeyDown=${preventRepeatedEnter}>
-            ${busy ? '저장 중…' : '목표 저장'}
+          <button type="button" className="btn-ghost" disabled=${busy} onClick=${close}>${attempt ? '닫기' : '취소'}</button>
+          <button type="submit" className="btn-primary" disabled=${busy || needsReview || blocked} onKeyDown=${preventRepeatedEnter}>
+            ${write.running === 'save' ? '저장 중…' : '목표 저장'}
           </button>
         </div>
       </form>

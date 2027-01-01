@@ -36,8 +36,9 @@ import {
   GoalMeasurementEntry, recordMeasurement, type MeasurementDraft, type MeasurementRequest,
 } from './goal-measurement-entry'
 import { GoalEditor } from './goal-editor'
+import type { GoalEventStatus } from './goal-save'
 import { canEditGoal, type GoalEditorTarget } from './goal-editor-fields'
-import { randomUuid } from '../../lib/uuid'
+import { editorScope, newGoalTarget, pendingGoalCreation } from './goal-creation'
 import { GoalProofRun, GoalVerificationRuns } from './goal-verification-runs'
 import { GoalProofSources, type ProofDraft } from './goal-proof-sources'
 import { proofFailure, type ProofRequest } from './goal-proof-request'
@@ -497,7 +498,11 @@ export function GoalsTab(props: GoalsTabProps) {
   const [selectedGoalId, setSelectedGoalId] = useState<string | null>(props.entityId ?? null)
   const selectedGoalRef = useRef<string | null>(null)
 
-  const [editor, setEditor] = useState<GoalEditorTarget | null>(null)
+  const scope = editorScope()
+  const [opened, setOpened] = useState<{ scope: string; target: GoalEditorTarget } | null>(null)
+  const editor = opened?.scope === scope ? opened.target : null
+  const setEditor = (target: GoalEditorTarget | null) => setOpened(target && { scope, target })
+  const resumeCreation = canWriteGoals && pendingGoalCreation() !== null
   const editingGoal = editor?.kind === 'edit' && goalsCurrent
     ? goals.find(goal => goal.id === editor.goal.id) : null
 
@@ -838,9 +843,9 @@ export function GoalsTab(props: GoalsTabProps) {
             aria-label="목표 검색"
           />
           ${canWriteGoals && html`
-            <button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel}
-              aria-haspopup="dialog" onClick=${() => setEditor({ kind: 'create', id: `goal-${randomUuid()}` })}>
-              ${createFace.content}
+            <button type="button" className=${createFace.className} aria-label=${resumeCreation ? '목표 생성 확인' : createFace.ariaLabel}
+              aria-haspopup="dialog" onClick=${() => setEditor(newGoalTarget())}>
+              ${resumeCreation ? '목표 생성 확인' : createFace.content}
             </button>
           `}
         </div>
@@ -1386,10 +1391,19 @@ export function GoalsTab(props: GoalsTabProps) {
         <${GoalEditor} target=${editor} epoch=${epoch} onClose=${() => setEditor(null)}
           latest=${editingGoal && canEditGoal(editingGoal) ? editingGoal : null}
           onRefresh=${refreshEditedGoals}
-          onSaved=${(id: string, title: string) => {
+          onOpenStored=${(id: string) => {
             setEditor(null)
             setSelectedGoalId(id)
-            pushShellToast(`목표 “${title}”을 저장했습니다.`, 'success')
+            refreshEditedGoals()
+          }}
+          onSaved=${(id: string, title: string, events: GoalEventStatus) => {
+            setEditor(null)
+            setSelectedGoalId(id)
+            const saved = `목표 “${title}”을 저장했습니다.`
+            if (events === 'recorded') pushShellToast(saved, 'success')
+            else pushShellToast(saved + (events === 'deferred'
+              ? ' 변경 이력은 서버에서 다시 기록할 예정입니다.'
+              : ' 변경 이력은 확인하지 못했습니다.'), 'warning')
             refreshEditedGoals()
           }} />
       `}

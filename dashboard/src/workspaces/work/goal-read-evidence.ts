@@ -39,8 +39,9 @@ export function confirmationRefusal(goalId: string, input: ConfirmGoalInput, ans
     ? null : '확정한 목표와 검증 기록이 요청과 일치하지 않습니다.'
 }
 
+// A creation is checked by ID, with the workspace and the submitted fields.
 const goalEdits = [
-  'goal_update', 'goal_create', 'goal_measure', 'goal_request_complete', 'goal_pause',
+  'goal_update', 'goal_measure', 'goal_request_complete', 'goal_pause',
   'goal_resume', 'goal_block', 'goal_unblock', 'goal_drop', 'goal_reopen',
 ] as const
 

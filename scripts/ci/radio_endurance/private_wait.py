@@ -84,9 +84,16 @@ class SignalWait(timetable.TimedNotices):
         r["role_visible"]="panel_signal" in status
         r["signal"]=status.get("signal")
         r["reported"]=status.get("panel_signal")
-        if self.case=="reply":
+        if self.case in ("reply","not_enough"):
             self.assertIsNotNone(start)
             self.now=opened+21.117
+            reply_length=64.682313 if self.case=="reply" else 41.56
+            async def guest_take(*args,**opts):
+                n,d=await synth(*args,**opts)
+                return (n,reply_length) if n else (n,d)
+            self.voice.synthesize=guest_take
+            r["reply_seconds"]=reply_length
+            r["admissions_s"]=round(self.now-qtime,4)
             response=await self.air.panel_reply(actor="guest-c",ask_id=ask["id"],decision="accept",consent=True,
                                                 submit_for_review=True,text="바깥의 사람이 문고리를 잡았을 때 의자 소리가 멎었어요.")
             event,=self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
@@ -121,15 +128,18 @@ class SignalWait(timetable.TimedNotices):
         else:
             self.assertEqual(start["title"],"Evening signal")
             self.assertAlmostEqual(r["after_start"],r["held_s"],places=2)
-        if self.case=="reply":
+        if self.case in ("reply","not_enough"):
             self.assertEqual(r.get('mic'),"host-a")
-            self.assertTrue(0<=r.get("delay_s")<=60/self.bpm+0.001)
+            if self.case=="reply":
+                self.assertTrue(0<=r.get("delay_s")<=60/self.bpm+0.001)
+            else:
+                self.assertAlmostEqual(r["handover_s"],r["held_s"],places=2)
             self.assertIsNotNone(r["guest_start"])
         else:self.assertEqual(r["deadline_ask"],"withdrawn")
 
 def simulate(bpm,recording,folder):
     suite=unittest.TestSuite()
-    for case in ("baseline","added","reply"):
+    for case in ("baseline","added","reply","not_enough"):
         each=SignalWait("runTest")
         each.case=case
         each.bpm=bpm

@@ -872,8 +872,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
         `}
         ${isStripShown && html`
           <${KeeperWaitingStrip}
+            key=${JSON.stringify([epoch, keeperName])}
             inventory=${waiting.inventory}
-            cancel=${canAdminKeeper
+            cancel=${canAdminKeeper && waiting.problem === null
               ? { keeperName, isTurnRunning: turn.isWorking, onDone: () => reads.refresh('waiting') }
               : undefined}
           />

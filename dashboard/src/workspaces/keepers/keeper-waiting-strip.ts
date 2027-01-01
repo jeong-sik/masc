@@ -7,7 +7,9 @@
  * name the server step that consumes the row, not something the operator does.
  */
 
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { pushShellToast } from '../../shell/shell-state'
 import { html } from '../../lib/html'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { formatElapsedCompact, formatWaitingSourceLabel } from './chat-blocks'
@@ -118,6 +120,17 @@ export function KeeperWaitingStrip(props: {
 }) {
   const [cancelling, setCancelling] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  const epoch = sessionEpoch.value
+  const flight = useRef<{ interrupted: boolean } | null>(null)
+  const target = props.cancel?.keeperName
+  useLayoutEffect(() => {
+    setProblem(null)
+    setCancelling(null)
+    return () => { flight.current = null }
+  }, [epoch, target])
+  useLayoutEffect(() => {
+    if (props.cancel?.isTurnRunning && flight.current) flight.current.interrupted = true
+  }, [props.cancel?.isTurnRunning])
   useNowSecondsTicker()
   const nowUnix = nowSecondsSignal.value
   const { inventory } = props
@@ -149,16 +162,50 @@ export function KeeperWaitingStrip(props: {
     line: string,
     events: readonly QueuedEvent[],
   ) => {
+    if (flight.current || !isEpochCurrent(epoch) || props.cancel?.isTurnRunning) return
+    const attempt = { interrupted: false }
+    flight.current = attempt
+    const current = () => flight.current === attempt && isEpochCurrent(epoch)
+    const stop = (index: number, reason: string) => {
+      const remaining = events.length - index
+      const message = reason + (remaining ? ` 나머지 ${remaining}건은 요청하지 않았습니다.` : '')
+      setProblem(message)
+      // The last row can vanish as soon as the list is read back.
+      pushShellToast(message, 'error')
+    }
     setCancelling(line)
     setProblem(null)
-    for (const event of events) {
-      const cancelled = await cancelQueuedEvent(keeperName, event)
-      if (cancelled.ok) continue
-      setProblem(`취소하지 못했습니다: ${cancelled.error.message}`)
-      break
+    try {
+      for (const [index, event] of events.entries()) {
+        if (!current()) return
+        if (attempt.interrupted) {
+          stop(index, '턴이 시작돼 취소를 멈췄습니다.')
+          return
+        }
+        const cancelled = await cancelQueuedEvent(keeperName, event)
+        if (!current()) return
+        if (!cancelled.ok || cancelled.value === null) {
+          const refused = !cancelled.ok && cancelled.error.status !== null
+            && cancelled.error.status >= 400 && cancelled.error.status < 500 && cancelled.error.status !== 408
+          const why = refused ? '취소하지 못했습니다: ' + cancelled.error.message
+            : '취소 결과를 확인하지 못했습니다. 다시 요청하기 전에 대기 목록을 확인하세요.'
+          stop(index + 1, (index ? `${index}건 취소 후 ` : '') + why)
+          return
+        }
+        const { followedUp, audited } = cancelled.value
+        if (!followedUp || !audited) {
+          const missing = [!followedUp && '후속 처리', !audited && '감사 기록'].filter(Boolean).join(' 및 ')
+          stop(index + 1, `${index + 1}건의 취소가 적용됐지만 ${missing} 완료를 확인하지 못했습니다.`)
+          return
+        }
+      }
+    } finally {
+      if (current()) {
+        flight.current = null
+        setCancelling(null)
+        onDone()
+      }
     }
-    setCancelling(null)
-    onDone()
   }
   /** Takes out every event that a line stands for. */
   const cancelButton = (line: string, name: string, events: readonly QueuedEvent[]) => {
@@ -206,6 +253,8 @@ export function KeeperWaitingStrip(props: {
           const members = groupMembers(group)
           const shown = members.slice(0, GROUP_MEMBER_LIMIT)
           const single = group.rows.length === 1 ? group.rows[0]! : null
+          const allEvents = unlisted === 0 && group.rows.every(row => row.events.length > 0)
+            ? group.rows.flatMap(row => row.events) : []
           return html`
             <div
               key=${group.key}
@@ -220,7 +269,7 @@ export function KeeperWaitingStrip(props: {
                 ${(group.sharedWhat !== null || group.rows.length === 1) && html`<span className="kp-waiting-what">${groupLabel(group)}</span>`}
                 ${group.rows.length > 1 && html`<span className="kp-waiting-count">${group.rows.length}건</span>`}
                 ${age && html`<span className="kp-waiting-age">${age}</span>`}
-                ${cancelButton(group.key, groupLabel(group), group.rows.flatMap((row) => row.events))}
+                ${cancelButton(group.key, groupLabel(group), allEvents)}
               </div>
               ${single && single.detail_lines.map((line, index) => html`
                 <div className="kp-block-status" key=${`detail:${index}`}>${line}</div>

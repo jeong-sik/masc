@@ -45,10 +45,11 @@ type request = Execute.request =
 let source_incarnation fields =
   let* value = Fields.string "source_incarnation" fields in
   match Int64.of_string_opt value with
-  | Some incarnation when Int64.compare incarnation 0L >= 0 ->
+  | Some incarnation when Int64.compare incarnation 0L >= 0
+                          && String.equal (Int64.to_string incarnation) value ->
     Ok incarnation
   | Some _ | None ->
-    Error "source_incarnation must be a non-negative int64 string"
+    Error "source_incarnation must be a canonical non-negative decimal int64 string"
 ;;
 
 let source_ref fields =
@@ -178,6 +179,15 @@ let run_recorded ~config ~actor ~keeper_name operation =
     | Reprioritize { source_ref; source_incarnation; _ } ->
       source_ref, source_incarnation, "reprioritize", None
   in
+  let address =
+    [ "action", `String action
+    ; "source_ref", `String source_ref
+    ; "source_incarnation", `String (Int64.to_string source_incarnation)
+    ]
+    @ (match operator_operation_id with
+       | Some value -> [ "operator_operation_id", `String value ]
+       | None -> [])
+  in
   let result =
     Execute.run
       ~config
@@ -214,19 +224,7 @@ let run_recorded ~config ~actor ~keeper_name operation =
         config
         ~agent_id:actor
         ~action:(Audit_log.Custom "keeper_event_queue_operator")
-        ~details:
-          (`Assoc
-            (([ "keeper_name", `String keeper_name
-              ; "action", `String action
-              ; "source_ref", `String source_ref
-              ; ( "source_incarnation"
-                , `String (Int64.to_string source_incarnation) )
-              ]
-              @ (match operator_operation_id with
-                 | Some value ->
-                   [ "operator_operation_id", `String value ]
-                 | None -> []))
-             @ source_details))
+        ~details:(`Assoc (("keeper_name", `String keeper_name) :: (address @ source_details)))
         ~outcome:
           (match result with
            | Ok { Execute.completion = Execute.Complete; _ } -> Audit_log.Success
@@ -235,7 +233,7 @@ let run_recorded ~config ~actor ~keeper_name operation =
            | Error detail -> Audit_log.Failure detail)
         ())
   in
-  result, audit
+  result, audit, `Assoc address
 ;;
 
 let handle_post state ~actor request reqd ~keeper_name body =
@@ -263,7 +261,7 @@ let handle_post state ~actor request reqd ~keeper_name body =
           ])
     | Ok operation ->
       let config = Mcp_server.workspace_config state in
-      let result, audit = run_recorded ~config ~actor ~keeper_name operation in
+      let result, audit, address = run_recorded ~config ~actor ~keeper_name operation in
       match result with
       | Ok outcome ->
         respond
@@ -271,6 +269,7 @@ let handle_post state ~actor request reqd ~keeper_name body =
             [ "schema", `String result_schema
             ; "ok", `Bool true
             ; "keeper_name", `String keeper_name
+            ; "operation", address
             ; "result", outcome.Execute.response
             ; "audit", audit
             ])

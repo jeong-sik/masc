@@ -59,7 +59,7 @@ let ok = function Ok x -> x | Error detail -> fail detail
 
 (* Exercise the post-auth HTTP handler and request codec with an operation
    whose source commit already made it to disk before the response was lost. *)
-let post ?(committed = true) state keeper_name body =
+let operator_reply ~status state keeper_name body =
   let path = "/api/v1/keepers/" ^ keeper_name ^ "/events/operator" in
   let request = Printf.sprintf
       "POST %s HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
@@ -86,12 +86,26 @@ let post ?(committed = true) state keeper_name body =
     | `Close _ | `Yield -> Buffer.contents output
   in
   let raw = drain () in
-  let prefix = if committed then "HTTP/1.1 200 " else "HTTP/1.1 409 " in
+  let committed = status = 200 in
+  let prefix = Printf.sprintf "HTTP/1.1 %d " status in
   if not (String.starts_with ~prefix raw) then fail raw;
   let start = Re.Group.stop (Re.exec (Re.compile (Re.str "\r\n\r\n")) raw) 0 in
   let receipt = Yojson.Safe.from_string (String.sub raw start (String.length raw - start)) in
   check bool "committed operation" committed (member "ok" receipt |> Yojson.Safe.Util.to_bool);
+  (if committed then (
+     let submitted = Yojson.Safe.from_string body in
+     let operation = member "operation" receipt in
+     check string "the affected Keeper" keeper_name (member "keeper_name" receipt |> Yojson.Safe.Util.to_string);
+     List.iter (fun field ->
+       check bool ("the committed address includes " ^ field) true
+         (member field operation = member field submitted))
+       [ "action"; "source_ref"; "source_incarnation"; "operator_operation_id" ];
+     check bool "private reason stays out of the reply" true (member "reason" operation = `Null))
+   else check bool "no committed operation on a conflict" true (member "operation" receipt = `Null));
   member (if committed then "result" else "error") receipt
+
+let post ?(committed = true) state keeper_name body =
+  operator_reply ~status:(if committed then 200 else 409) state keeper_name body
 
 module Intent = Masc.Keeper_paused_work_disposition_receipt
 
@@ -504,6 +518,13 @@ let cancellation_history () =
     | [selection] -> selection
     | _ -> fail "expected the new arrival only"
   in
+  let original = reload () in
+  let fields = Yojson.Safe.from_string (request source_incarnation reason) |> Yojson.Safe.Util.to_assoc in
+  List.iter (fun value ->
+    let body = `Assoc (("source_incarnation", `String value) :: List.remove_assoc "source_incarnation" fields) in
+    ignore (operator_reply ~status:400 state keeper_name (Yojson.Safe.to_string body));
+    check bool "malformed address preserves the queue" true (original = reload ()))
+    [ "0" ^ Int64.to_string source_incarnation; "0x10"; "9223372036854775808" ];
   let first =
     match ok (P.cancel_pending_accepted_result ~base_path ~keeper_name ~applied_at:2.
                ~cancellation:{source; source_incarnation; operator_operation_id; reason} ()) with

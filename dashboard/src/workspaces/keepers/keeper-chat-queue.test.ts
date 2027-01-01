@@ -173,7 +173,11 @@ describe('the queue of a Keeper chat', () => {
 
   it('says that what waits could not be read, and keeps the list from before as such', async () => {
     let observer: ReadableStreamDefaultController<Uint8Array> | undefined
-    const row = { source: 'event_queue_pending', waiting_on: 'board_signal', what: 'Board 알림 대기', next_action: '', since: null, due_at: null }
+    const row = {
+      keeper_name: 'code-reviewer-sister', source: 'event_queue_pending', waiting_on: 'board_signal',
+      what: 'Board 알림 대기', next_action: '', since: null, due_at: null,
+      detail: { source_ref: 'c'.repeat(64), source_incarnation: '1' },
+    }
     const list = (rows: readonly object[]) => Response.json({ total_row_count: rows.length, oldest_age_seconds: null, rows })
     // One row without what it waits on makes the whole list unreadable.
     const answers = [
@@ -206,9 +210,12 @@ describe('the queue of a Keeper chat', () => {
       change()
       await waitFor(() => expect(strip()?.textContent).toContain('Board 알림 대기'))
       expect(problem()).toBeUndefined()
+      expect(strip()?.querySelector('button')).toBeTruthy()
       change()
       await waitFor(() => expect(problem()).toBe('기다리는 일을 읽지 못했습니다: inventory is away 아래는 그 전에 읽은 목록입니다.'))
       expect(strip()?.textContent).toContain('Board 알림 대기')
+      // The previous inventory can be read but cannot authorize a write.
+      expect(strip()?.querySelector('button')).toBeNull()
       // Who may no longer read the list does not keep it.
       change()
       await waitFor(() => expect(strip()).toBeNull())

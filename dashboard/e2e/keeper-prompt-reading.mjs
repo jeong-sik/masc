@@ -865,6 +865,7 @@ async function checkChatPositions({ page, origin, base, capture, size }) {
   await row(6).getByRole('button').click()
   await evidence.getByText('관측은 매일 오전 9시입니다.', { exact: true }).waitFor()
   assert.deepEqual(reads, [3, 4])
+  await evidence.getByRole('group', { name: '요청 메시지 범위' }).getByRole('button', { name: '다음 메시지' }).click()
   await row(8).getByRole('button').click()
   const hits = evidence.getByRole('list', { name: '기억 검색 반환 순서' })
   await hits.getByText(search.matches[0].text, { exact: true }).waitFor()

@@ -2,7 +2,14 @@
 
 type coverage = Complete | Index_unavailable
 
-type reason = Unfiltered | Whole_query | All_terms | Query_terms | Index_only
+type reason
+
+val reason_to_string : reason -> string
+(** The stored name of the evidence for one returned hit. *)
+
+val covers_all_terms : reason -> bool
+(** Only a literal match of the full phrase or all terms establishes
+    coverage. A related word from the index cannot establish it. *)
 
 type 'a t =
   { hits : ('a * reason) list

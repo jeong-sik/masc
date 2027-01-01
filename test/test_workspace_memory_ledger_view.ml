@@ -151,7 +151,18 @@ let test_short_queries_remain_retrievable () = with_base (fun base_path ->
     let result =
       View.search ~reads_keeper:reads_all ~base_path ~query ~limit:5 |> require in
     Alcotest.(check int) (query ^ " is searchable despite trigram length") 1
-      Yojson.Safe.Util.(result |> member "matches" |> to_list |> List.length)) ["배포"; "CI"])
+      Yojson.Safe.Util.(result |> member "matches" |> to_list |> List.length)) ["배포"; "CI"];
+  let open Yojson.Safe.Util in
+  let found = View.search ~reads_keeper:reads_all ~base_path ~query:"observation" ~limit:5 |> require in
+  let row = match found |> member "matches" |> to_list with
+    | [row] -> row
+    | _ -> Alcotest.fail "the related plural must remain searchable"
+  in
+  Alcotest.(check string) "the ledger returns the actual claim"
+    "Unrelated orchard observations." (row |> member "text" |> to_string);
+  Alcotest.(check bool) "an index-only hit cannot establish literal coverage" true
+    (member "all_terms_count" found = `Int 0 && member "all_terms_positions" found = `List []
+     && member "matched_terms" row = `List []))
 
 let test_index_failure_preserves_matching_without_filler () = with_base (fun base_path ->
   let literal = ["CI deploy requires approval."; "CI deploy happened yesterday."] in

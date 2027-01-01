@@ -3,6 +3,19 @@ module Names = Set.Make (String)
 type coverage = Complete | Index_unavailable
 type reason = Unfiltered | Whole_query | All_terms | Query_terms | Index_only
 
+let reason_to_string = function
+  | Unfiltered -> "unfiltered"
+  | Whole_query -> "whole_query"
+  | All_terms -> "all_terms"
+  | Query_terms -> "query_terms"
+  | Index_only -> "index_only"
+;;
+
+let covers_all_terms = function
+  | Whole_query | All_terms -> true
+  | Query_terms | Index_only | Unfiltered -> false
+;;
+
 type 'a t =
   { hits : ('a * reason) list
   ; coverage : coverage

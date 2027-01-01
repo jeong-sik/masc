@@ -152,17 +152,23 @@ The operation ID is a lookup key. Only the native connector can offer
 a new dialogue or acknowledge an existing fork. A caller presenting
 the same ID through ordinary chat cannot claim that fork. The Owner
 checks both stores before creating new work. If the fork journal exists
-but cannot be read, a new ID must wait for recovery. An ordinary caller
-can still read back an already committed turn with the same input.
+but cannot be read, every Keeper in that workspace refuses new chat
+operations, including dashboard messages and delegations. A refused
+request has no place in the queue. Retry it with the same ID after
+recovery. Already accepted turns keep their place. A caller with the
+same input can read back an ordinary turn, and queued channel turns
+automatically become eligible again when the room can be checked.
 
 If a new chat returns `store_fenced`, check the Keeper log for
 `keeper-forks.sqlite3`. The journal is shared by the workspace. Verify
 that `.masc/keeper-forks.sqlite3` is the original regular file, has one
 link, belongs to the server user and is private to that user (mode
-`0600`). Correct a permissions problem on that file. For damaged data,
-preserve the journal, its SQLite sidecars and the parent receipts together
-for recovery. Deleting the journal loses the proof that a reply was sent.
-After recovery, retry the same request with the same ID.
+`0600`). Permission repairs on the same file take effect on the next
+read. For damaged data, preserve the journal, its SQLite sidecars and
+the parent receipts together for recovery. Deleting the journal loses
+the proof that a reply was sent. The running supervisor pins the device
+and inode. If recovery replaces the file, restart the server after
+restoring consistent data so the supervisor opens the restored journal.
 
 - A fork starts only while the Keeper is busy: its own turn runs or an
   operation waits in its queue. An idle Keeper answers in its own turn, as

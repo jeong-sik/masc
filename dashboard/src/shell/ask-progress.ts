@@ -5,6 +5,7 @@
  * the others, on every screen. A change of account or workspace drops it.
  */
 
+import { askTarget, type AskTarget } from '../api/keeper-ask-target'
 import { batch } from '@preact/signals-react'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../core/auth'
 import { resourceCache } from '../core/resource-cache'
@@ -21,38 +22,42 @@ import {
 
 const UNTOUCHED: AskProgress = { draft: EMPTY_ASK_DRAFT, sending: false, refusal: null }
 
-export function askProgressOf(askId: string): AskProgress {
+export function askProgressOf(ask: AskTarget): AskProgress {
   const kept = askProgress.value
-  return (kept?.epoch === sessionEpoch.value ? kept.of.get(askId) : undefined) ?? UNTOUCHED
+  return (kept?.epoch === sessionEpoch.value ? kept.of.get(askTarget(ask)) : undefined) ?? UNTOUCHED
 }
 
-function change(askId: string, to: (now: AskProgress) => AskProgress): void {
+function change(ask: AskTarget, to: (now: AskProgress) => AskProgress): void {
   const epoch = currentSessionEpoch()
   const kept = askProgress.peek()
   const of = new Map(kept?.epoch === epoch ? kept.of : [])
-  askProgress.value = { epoch, of: of.set(askId, to(of.get(askId) ?? UNTOUCHED)) }
+  const key = askTarget(ask)
+  askProgress.value = { epoch, of: of.set(key, to(of.get(key) ?? UNTOUCHED)) }
 }
 
-export function putDownAnswer(askId: string, questionId: string, answer: Partial<AskAnswerDraft>): void {
-  change(askId, (now) => ({ ...now, draft: withAnswer(now.draft, questionId, answer) }))
+export function putDownAnswer(ask: AskTarget, questionId: string, answer: Partial<AskAnswerDraft>): void {
+  change(ask, (now) => ({ ...now, draft: withAnswer(now.draft, questionId, answer) }))
 }
 
 /** Only a list that was read tells that a question no longer waits. A session that cannot be read empties the list. */
-const isOver = (askId: string): boolean =>
-  hitlSourceStatus.value.asks.kind === 'ok' && !pendingAsks.value.some((row) => row.askId === askId)
+const isOver = (key: string): boolean =>
+  hitlSourceStatus.value.asks.kind === 'ok' && !pendingAsks.value.some((row) => askTarget(row) === key)
 
 /** Why a question takes no answer any more. Null while it waits, and while an answer to it is on its way. */
-export function whyAskClosed(askId: string): string | null {
-  const { sending, refusal } = askProgressOf(askId)
+export function whyAskClosed(ask: AskTarget): string | null {
+  const { sending, refusal } = askProgressOf(ask)
   if (refusal?.kind === 'closed') return refusal.message
-  return !sending && isOver(askId) ? ASK_OVER : null
+  return !sending && isOver(askTarget(ask)) ? ASK_OVER : null
 }
 
 holdUnsaved({
   // Words for a question that takes no answer any more are no reason to stay on the page.
-  isHeld: () => [...askProgress.peek()?.of ?? []].some(([askId, { draft }]) =>
-    [...draft.values()].some(({ text }) => text.trim() !== '') && !isOver(askId)),
-  forget: () => { askProgress.value = null },
+  isHeld: () => [...askProgress.peek()?.of ?? []].some(([key, { draft }]) =>
+    [...draft.values()].some(({ text }) => text.trim() !== '') && !isOver(key)),
+  forget: () => {
+    askProgress.value = null
+    recordedAsks.value = new Set()
+  },
 })
 
 /**
@@ -75,27 +80,28 @@ export function toastOutcome(ask: Pick<KeeperAskItem, 'keeper'>, outcome: AskAns
  * put down stays unless it was recorded. When another person, role or workspace has come meanwhile, nothing more happens.
  */
 export async function sendPutDown(
-  ask: Pick<KeeperAskItem, 'askId' | 'keeper' | 'questions' | 'questionCount'>,
+  ask: Pick<KeeperAskItem, 'askId' | 'keeper' | 'questions' | 'questionCount' | 'viewerCanAnswer'>,
   settle: (outcome: AskAnswerOutcome, keep: () => void) => void,
 ): Promise<void> {
-  const { draft, sending } = askProgressOf(ask.askId)
+  const key = askTarget(ask)
+  const { draft, sending } = askProgressOf(ask)
   const answered = answersOf(ask.questions, draft)
-  if (sending || hasUnreadQuestion(ask) || answered.kind === 'missing') return
+  if (!ask.viewerCanAnswer || sending || hasUnreadQuestion(ask) || answered.kind === 'missing') return
   const epoch = currentSessionEpoch()
-  change(ask.askId, (now) => ({ ...now, sending: true, refusal: null }))
+  change(ask, (now) => ({ ...now, sending: true, refusal: null }))
   const outcome = await sendAskAnswer(ask, answered.answers)
   if (!isEpochCurrent(epoch)) return
   settle(outcome, () => batch(() => {
     if (outcome.kind === 'recorded' || outcome.kind === 'closed') {
-      pendingAsks.value = pendingAsks.peek().filter((row) => row.askId !== ask.askId)
+      pendingAsks.value = pendingAsks.peek().filter((row) => askTarget(row) !== key)
     }
     if (outcome.kind === 'recorded') {
-      recordedAsks.value = new Set(recordedAsks.peek()).add(ask.askId)
+      recordedAsks.value = new Set(recordedAsks.peek()).add(key)
       // The Inbox does not open on it again.
       const left = lastInboxRequest.peek()?.entry
-      if (left?.kind === 'keeper_ask' && left.item.askId === ask.askId) lastInboxRequest.value = null
+      if (left?.kind === 'keeper_ask' && askTarget(left.item) === key) lastInboxRequest.value = null
     }
-    change(ask.askId, (now) => outcome.kind === 'recorded' ? UNTOUCHED : { ...now, sending: false, refusal: outcome })
+    change(ask, (now) => outcome.kind === 'recorded' ? UNTOUCHED : { ...now, sending: false, refusal: outcome })
   }))
   rereadHitlAfterDecision(['asks'])
   resourceCache.invalidateTopic('ask')

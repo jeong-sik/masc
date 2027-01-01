@@ -6,6 +6,7 @@ import { answerReceipt } from '../../../test-support/keeper-answer'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement } from 'react'
+import { askTarget } from '../../../api/keeper-ask-target'
 import { h, html } from '../../../lib/html'
 import { useShellArtwork, WorkspacePictureScope } from '../../../lib/workspace-picture'
 import { chatPictureOf, resolveRoute } from '../../../routes/router'
@@ -48,7 +49,7 @@ const ask = (askId: string): PendingAskItem => ({
 const sceneOf = (more: Partial<FlowScene> = {}): FlowScene => ({
   dayStartsAt: NOW - 86_400, keepers: [keeper('ada', { activity: 'turning', turnStartedAt: NOW - 125 }), keeper('bo')],
   groups: [], flows: [flow('news')], diskPct: null, laying: [],
-  asks: [{ id: 'ask-1', keeper: 'ada', askedAt: NOW - 300, text: '어느 쪽으로 갈까요?', questionCount: 1, canAnswer: true }],
+  asks: [{ id: askTarget(ask('ask-1')), keeper: 'ada', askedAt: NOW - 300, text: '어느 쪽으로 갈까요?', questionCount: 1, canAnswer: true }],
   ...more,
 })
 
@@ -140,11 +141,11 @@ describe('LookFrame', () => {
     act(() => { stage().hand.point(BO) })
     await waitFor(() => expect(stage().lit.value).toEqual(BO))
     act(() => { list().focus() })
-    expect(stage().lit.value).toEqual({ kind: 'ask', id: 'ask-1' })
+    expect(stage().lit.value).toEqual({ kind: 'ask', id: askTarget(ask('ask-1')) })
     press(NEWS)
     expect(stage().lit.value).toEqual(NEWS)
     key('Escape')
-    expect(stage().lit.value).toEqual({ kind: 'ask', id: 'ask-1' })
+    expect(stage().lit.value).toEqual({ kind: 'ask', id: askTarget(ask('ask-1')) })
     act(() => { list().blur() })
     expect(stage().lit.value).toEqual(BO)
   })
@@ -187,7 +188,7 @@ describe('LookFrame', () => {
     expect(stage().lit.value).toEqual(NEWS)
     key('End')
     expect(stage().lit.value).toEqual(BO)
-    expect(reveal.mock.calls.map(([thing]) => thing)).toEqual([{ kind: 'ask', id: 'ask-1' }, NEWS, BO])
+    expect(reveal.mock.calls.map(([thing]) => thing)).toEqual([{ kind: 'ask', id: askTarget(ask('ask-1')) }, NEWS, BO])
     key('Enter')
     expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'bo' }))
     key('Escape')
@@ -468,7 +469,7 @@ describe('LookFrame', () => {
     ))
     vi.stubGlobal('fetch', sent)
     const { press } = await opened()
-    const question: Thing = { kind: 'ask', id: 'ask-1' }
+    const question: Thing = { kind: 'ask', id: askTarget(ask('ask-1')) }
     press(question)
     const send = () => screen.getByRole<HTMLButtonElement>('button', { name: '보내기' })
     expect(send().disabled).toBe(true)

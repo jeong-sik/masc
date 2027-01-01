@@ -12,6 +12,7 @@
  */
 
 import '../styles/features/fast-approval-strip.css'
+import { askTarget } from '../api/keeper-ask-target'
 import { html } from '../lib/html'
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -51,7 +52,7 @@ import {
   type PendingApprovalItem,
 } from './shell-state'
 import { KEEPER_ANSWER_LOCKED } from '../lib/gate-approval-labels'
-import { ROUTE, entityPath } from '../routes/paths'
+import { ROUTE, inboxItemPath } from '../routes/paths'
 
 /** A row another person answers must not hide one this session can answer. */
 function firstToAnswer<T extends { readonly viewerCanAnswer: boolean }>(rows: readonly T[]): T | null {
@@ -67,11 +68,11 @@ export function FastApprovalStrip(): ReactElement | null {
 
   const headApproval = firstToAnswer(pendingApprovals.value)
   const displayed = visibleInboxAsk.value
-  const shownInInbox = displayed?.epoch === epoch ? displayed.askId : null
+  const shownInInbox = displayed?.epoch === epoch ? askTarget(displayed) : null
   const askStrip = useAskStrip(epoch, shownInInbox)
   const onStage = asksOnStage.value?.epoch === epoch
   const openAsk = mobile || onStage ? null : askStrip.openAsk
-  const headAsk = onStage ? null : openAsk ?? firstToAnswer(pendingAsks.value.filter(ask => ask.askId !== shownInInbox))
+  const headAsk = onStage ? null : openAsk ?? firstToAnswer(pendingAsks.value.filter(ask => askTarget(ask) !== shownInInbox))
   const headGate = pendingGateApprovals.value[0] ?? null
   // A phone shows the line only while a Keeper waits. A Goal to confirm waits in Inbox, which its Work tab counts.
   const headGoalConfirm = mobile ? null : pendingGoalConfirmations.value[0] ?? null
@@ -82,7 +83,7 @@ export function FastApprovalStrip(): ReactElement | null {
     event.preventDefault()
     if (openAsk) askStrip.close()
     else if (headApproval || !headAsk) navigate(ROUTE.workInbox)
-    else if (mobile) navigate(entityPath(ROUTE.workInbox, headAsk.askId))
+    else if (mobile) navigate(inboxItemPath('keeper_ask', headAsk.askId, headAsk.keeper))
     else void askStrip.show(headAsk)
   }
 

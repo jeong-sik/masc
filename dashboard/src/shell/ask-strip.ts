@@ -5,6 +5,7 @@
  * What is put down is kept in `ask-progress.ts`.
  */
 
+import { askTarget } from '../api/keeper-ask-target'
 import { html } from '../lib/html'
 import { useId, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
 import { flushSync } from 'react-dom'
@@ -12,13 +13,13 @@ import { KeeperBadge } from '../components/keeper-badge'
 import { isEpochCurrent } from '../core/auth'
 import { askReturnNote } from '../lib/ask-return-note'
 import { createPreloadableLazy } from '../lib/lazy-component'
-import { ROUTE, entityPath } from '../routes/paths'
+import { inboxItemPath } from '../routes/paths'
 import { navigate } from '../routes/router'
 import type { AskAnswerDraft, AskAnswerRefusal } from '../workspaces/work/ask-answer'
 import type { AskQuestionItem } from '../workspaces/work/types'
 import { askProgressOf, putDownAnswer, sendPutDown, toastOutcome, whyAskClosed } from './ask-progress'
 import type { AskStripPanelProps } from './ask-strip-panel'
-import { asksOnStage, isMobileViewport, viewportWidth, type PendingAskItem } from './shell-state'
+import { asksOnStage, isMobileViewport, pendingAsks, viewportWidth, type PendingAskItem } from './shell-state'
 
 /** The editor brings the Markdown renderer, so it loads when a question is first opened. */
 const askPanel = createPreloadableLazy<AskStripPanelProps>(async () => (await import('./ask-strip-panel')).AskStripPanel)
@@ -53,7 +54,7 @@ export function useAskStrip(epoch: number, shownInInbox: string | null) {
   // The Inbox has a form of its own for the question it shows, with the same answer in it, so an open one gives way to
   // it. But the Inbox also moves to a question by itself, when the one before is answered: a form in use stays.
   useLayoutEffect(() => {
-    if (state.open === null || state.open.askId !== shownInInbox) return
+    if (state.open === null || askTarget(state.open) !== shownInInbox) return
     if (panelRef.current?.contains(document.activeElement)) return
     update((now) => ({ ...now, open: null }))
   }, [shownInInbox])
@@ -64,8 +65,8 @@ export function useAskStrip(epoch: number, shownInInbox: string | null) {
    */
   const open = async (ask: PendingAskItem): Promise<boolean> => {
     await askPanel.preload()
-    if (drawn.current.shownInInbox !== ask.askId) flushSync(() => update((now) => ({ ...now, open: now.open ?? ask })))
-    return drawn.current.open?.askId === ask.askId
+    if (drawn.current.shownInInbox !== askTarget(ask)) flushSync(() => update((now) => ({ ...now, open: now.open ?? ask })))
+    return drawn.current.open !== null && askTarget(drawn.current.open) === askTarget(ask)
   }
 
   /** In the question's form, or in a toast when that form cannot be the open one. */
@@ -77,8 +78,10 @@ export function useAskStrip(epoch: number, shownInInbox: string | null) {
     else if (document.activeElement === document.body || document.activeElement === sectionRef.current) panelRef.current?.focus()
   }
 
+  const openKey = state.open && askTarget(state.open)
   return {
-    openAsk: state.open,
+    openAsk: openKey === null ? null
+      : pendingAsks.value.find(item => askTarget(item) === openKey) ?? state.open,
     sectionRef,
     openerRef,
     panelRef,
@@ -88,7 +91,7 @@ export function useAskStrip(epoch: number, shownInInbox: string | null) {
         if (await open(ask)) panelRef.current?.focus()
       } catch {
         // The server can have moved on to a newer build. The Inbox opens the same question, or offers to load the page again.
-        if (isEpochCurrent(epoch)) navigate(entityPath(ROUTE.workInbox, ask.askId))
+        if (isEpochCurrent(epoch)) navigate(inboxItemPath('keeper_ask', ask.askId, ask.keeper))
       }
     },
     close() {
@@ -96,12 +99,14 @@ export function useAskStrip(epoch: number, shownInInbox: string | null) {
       openerRef.current?.focus()
     },
     put(ask: PendingAskItem, questionId: string, answer: Partial<AskAnswerDraft>) {
-      if (isEpochCurrent(epoch)) putDownAnswer(ask.askId, questionId, answer)
+      if (isEpochCurrent(epoch)) putDownAnswer(ask, questionId, answer)
     },
     async send(ask: PendingAskItem) {
       if (!isEpochCurrent(epoch)) return
+      const latest = pendingAsks.peek().find(row => askTarget(row) === askTarget(ask))
+      if (!latest?.viewerCanAnswer) return
       await sendPutDown(ask, (outcome, keep) => {
-        const closes = outcome.kind === 'recorded' && drawn.current.open?.askId === ask.askId
+        const closes = outcome.kind === 'recorded' && drawn.current.open !== null && askTarget(drawn.current.open) === askTarget(ask)
         const fromPanel = closes && panelRef.current?.contains(document.activeElement)
         flushSync(() => {
           keep()
@@ -123,7 +128,7 @@ function choicesForLine(ask: PendingAskItem): AskQuestionItem | null {
   const question = ask.questions[0]
   if (!question || ask.questionCount !== 1 || !ask.viewerCanAnswer) return null
   if (question.mode !== 'single' || question.choices.length === 0) return null
-  const answer = askProgressOf(ask.askId).draft.get(question.questionId)
+  const answer = askProgressOf(ask).draft.get(question.questionId)
   return answer?.isSkipped || answer?.text.trim() ? null : question
 }
 
@@ -137,7 +142,7 @@ export function AskStripRow({ ask, tag, strip, jumpButton }: {
   const textRef = useRef<HTMLSpanElement>(null)
   const noteId = useId()
   // Whether the choices fit is measured once for each question and window width.
-  const line = `${ask.askId} ${viewportWidth.value}`
+  const line = `${askTarget(ask)} ${viewportWidth.value}`
   const [crowdedLine, setCrowdedLine] = useState<string | null>(null)
   const question = isMobileViewport.value || strip.openAsk || crowdedLine === line ? null : choicesForLine(ask)
   useLayoutEffect(() => {
@@ -145,7 +150,7 @@ export function AskStripRow({ ask, tag, strip, jumpButton }: {
     if (question && text && text.clientWidth < Math.min(text.scrollWidth, QUESTION_MIN_PX)) setCrowdedLine(line)
   }, [line, question === null])
 
-  const { draft, sending } = askProgressOf(ask.askId)
+  const { draft, sending } = askProgressOf(ask)
   const answer = question && draft.get(question.questionId)
   const chosen = question?.choices.find((choice) => answer?.choiceIds.includes(choice.choiceId))
   const choicesRef = useRef<HTMLDivElement>(null)
@@ -163,7 +168,7 @@ export function AskStripRow({ ask, tag, strip, jumpButton }: {
         <span ref=${textRef} className="ap-fast-question" title=${ask.prompt}>${ask.prompt}</span>
       </div>
       ${question && html`
-        <div key=${ask.askId} ref=${choicesRef} className="ap-fast-choices" role="group" aria-label=${question.header}>
+        <div key=${askTarget(ask)} ref=${choicesRef} className="ap-fast-choices" role="group" aria-label=${question.header}>
           ${question.choices.map((choice) => html`
             <button
               key=${choice.choiceId}
@@ -200,8 +205,8 @@ export function AskStripRow({ ask, tag, strip, jumpButton }: {
 
 /** The open form. It stays when an approval takes the line, and when the question leaves the list, until it is closed. */
 export function AskStripForm({ ask, strip }: { readonly ask: PendingAskItem; readonly strip: AskStrip }) {
-  const { draft, sending, refusal } = askProgressOf(ask.askId)
-  const closed = whyAskClosed(ask.askId)
+  const { draft, sending, refusal } = askProgressOf(ask)
+  const closed = whyAskClosed(ask)
   return html`
     <${askPanel.Component}
       id=${strip.panelId}

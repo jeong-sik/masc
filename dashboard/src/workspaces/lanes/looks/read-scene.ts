@@ -5,6 +5,7 @@
  * Keeper list and the rack use, so a look never says something else than they do.
  */
 
+import { askTarget } from '../../../api/keeper-ask-target'
 import type { OpenKeeperAsk } from '../../../api/keeper-asks-read'
 import { observeRosterContextPct } from '../../keepers/keeper-roster-view'
 import { turnDoingBrief } from '../../keepers/turn-doing'
@@ -266,7 +267,7 @@ function readFlows(
 function readAsks(asks: readonly OpenKeeperAsk[], agesHold: boolean): SceneAsk[] {
   const ordered = [...asks].sort((a, b) => (a.askedAt ?? Number.MAX_VALUE) - (b.askedAt ?? Number.MAX_VALUE))
   return ordered.map((ask) => ({
-    id: ask.askId,
+    id: askTarget(ask),
     keeper: ask.keeper,
     askedAt: agesHold ? ask.askedAt : null,
     text: ask.promptSummary ?? ask.context ?? '',

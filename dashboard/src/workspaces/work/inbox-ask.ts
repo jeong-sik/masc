@@ -22,7 +22,7 @@ export function InboxAsk({ ask, headingRef, epoch, isOver, canAnswer, onSend, on
   readonly onSend: () => void
   readonly onRefresh: () => void
 }) {
-  const { draft, sending, refusal } = askProgressOf(ask.askId)
+  const { draft, sending, refusal } = askProgressOf(ask)
   const isClosed = isOver || refusal?.kind === 'closed'
   const isLocked = !canAnswer || sending || isClosed
   const isUnread = !isClosed && hasUnreadQuestion(ask)
@@ -56,7 +56,7 @@ export function InboxAsk({ ask, headingRef, epoch, isOver, canAnswer, onSend, on
         locked=${isLocked}
         isOver=${isClosed}
         missing=${missing}
-        onAnswer=${(questionId: string, answer: Partial<AskAnswerDraft>) => putDownAnswer(ask.askId, questionId, answer)}
+        onAnswer=${(questionId: string, answer: Partial<AskAnswerDraft>) => putDownAnswer(ask, questionId, answer)}
       />
     </div>
     ${isUnread && html`<div className="wk-notice wk-notice--err" role="alert">${UNREAD_QUESTION}</div>`}

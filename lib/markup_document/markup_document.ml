@@ -103,11 +103,11 @@ let with_character_numbers source =
   copy 0 0;
   Buffer.contents fixed
 
-let html_signals ?encoding source =
+let html_signals ?context ?encoding source =
   source
   |> with_character_numbers
   |> Markup.string
-  |> Markup.parse_html ?encoding
+  |> Markup.parse_html ?context ?encoding
   |> Markup.signals
 
 let parse_html source = trees ~element:html_element (html_signals source)
@@ -118,9 +118,11 @@ let parse_html_text text =
 (* Reads the first element the parser opens and stops. Markup's parser takes time
    that grows faster than the input on deep or misnested markup (4.6 s for 34 KB of
    unclosed inline tags), so a caller that needs only the root does not build the
-   tree. *)
+   tree. As a document, text without an html tag opens an html element of the
+   parser's own at once. As a fragment, it would open with its first element, and
+   the parser holds an inline one back until it closes (24 s for 68 KB). *)
 let root_html_attribute key source =
-  let signals = html_signals source in
+  let signals = html_signals ~context:`Document source in
   let rec first () =
     match Markup.next signals with
     | None -> None

@@ -31,7 +31,8 @@ val inject : string -> string
     without writing the document out again. *)
 
 val may_have_charts : string -> bool
-(** Whether the page takes the foundation and its text names
-    [data-masc-chart]. The Dashboard preview draws the charts of such a page
+(** Whether the stored page takes the foundation and its text names
+    [data-masc-chart]. Ask before {!inject}: the stylesheet it adds has rules
+    for charts, so every page names them afterwards. The Dashboard preview draws the charts of such a page
     from their tables, and {!inject} leaves the tables. A page that only writes
     about charts is one of them too: whoever draws finds nothing to draw. *)

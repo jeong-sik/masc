@@ -331,9 +331,9 @@ let render_document (selected : Published_artifact.revision) content =
 
 (* A page without charts is answered as it is, and so is one with charts when
    this server has no drawing: the reader gets the numbers in their tables. *)
-let drawing_for page =
+let drawing_for content =
   Systhread_host.run ~label:__FUNCTION__ (fun () ->
-    if not (Artifact_foundation.may_have_charts page) then None
+    if not (Artifact_foundation.may_have_charts content) then None
     else
       match Server_shared_chart_page.drawing () with
       | Ok drawing -> Some drawing
@@ -355,7 +355,7 @@ let view_shared state request reqd =
      | Html_with_scripts -> Server_shared_scripted_page.respond ~title ~page reqd
      | Markdown -> as_it_is ()
      | Html ->
-       (match drawing_for page with
+       (match drawing_for content with
         | None -> as_it_is ()
         | Some drawing -> Server_shared_chart_page.respond ~drawing ~title ~page reqd))
 

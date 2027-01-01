@@ -965,7 +965,16 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
             ; "its links keep their own base", "base-uri 'none';"
             ; "it is not framed itself", "frame-ancestors 'none'"
             ; "a page with a nonce is not stored", "cache-control: no-store"
-            ]);
+            ];
+          ignore (publish ~base_path
+            (publication_request ~id:artifact.id ~expected_revision:4 ~format:"html" html));
+          let view_status, rendered = request [] view in
+          check "a page without charts is shared beside the drawing" 200 view_status;
+          Alcotest.(check bool) "it takes the foundation" true
+            (has "<style data-masc-artifact-foundation=\"v1\">" rendered);
+          Alcotest.(check bool) "and is answered as it is, without scripts" true
+            (has "content-security-policy: sandbox;" (String.lowercase_ascii rendered)
+             && String.ends_with ~suffix:"</style><h1>Shared HTML</h1>" rendered));
         check "Player token does not bypass its permission even for a shared document" 403 (status player doc);
         check "Service token cannot read shared document as member" 403 (status service doc);
         check "invalid token does not become an anonymous shared read" 401 (status invalid doc);

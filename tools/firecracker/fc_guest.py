@@ -82,10 +82,9 @@ def slot_for(store: Path, volume: Volume) -> Path:
 
 def load_guest(slot: Path, *, expected: Volume | None = None) -> Guest | None:
     try:
-        source = owned_file(slot / CURRENT)
+        data = decode(owned_file(slot / CURRENT).read_text())
     except FileNotFoundError:
         return None
-    data = decode(source.read_text())
     if set(data) != {field.name for field in fields(Guest)}:
         raise Refusal("unknown or missing guest record field")
     guest = Guest(

@@ -29,7 +29,6 @@ def operator_read(state, operation, arguments):
     payload = dict(worker="masc-workspace", operation=operation, arguments=arguments)
     try:
         with socket.socket(socket.AF_UNIX) as peer:
-            peer.settimeout(0.5)
             peer.connect(str(state / "operator.sock"))
             peer.sendall(json.dumps(payload).encode() + b"\n")
             with peer.makefile("rb") as stream:
@@ -78,23 +77,15 @@ def managed_profile(state):
                 profile_name=name, worker_hash=worker_hash)
 
 
-def expired(*_):
-    raise TimeoutError("inventory busy")
-
-
 def measure(*, managed):
     state = Path.home() / "state" if managed else Path.home()
     profile = managed_profile(state) if managed else {}
     scope = md5(os.fsencode(state / "workspaces"), usedforsecurity=False).hexdigest() if managed else None
-    signal.signal(signal.SIGALRM, expired)
-    signal.alarm(4)
     try:
         samples = fc_monitor.begin(scope)
     except (OSError, ValueError, OverflowError, RecursionError):
         # Unknown is never equivalent to an empty pool, including during an update.
         samples = None
-    finally:
-        signal.alarm(0)
     # Host and VMM counters share one interval, independent of fleet size.
     before, idle = ticks()
     time.sleep(0.25)
@@ -126,4 +117,7 @@ def measure(*, managed):
 if __name__ == "__main__":
     if sys.argv[2] != pwd.getpwuid(os.geteuid()).pw_name or sys.argv[1] not in ("managed", "linked"):
         raise ValueError("unexpected Linux worker account")
+    # The Mac has stopped waiting by then. A service that does not answer
+    # must not keep this process.
+    signal.alarm(int(sys.argv[3]))
     print(json.dumps(measure(managed=sys.argv[1] == "managed")))

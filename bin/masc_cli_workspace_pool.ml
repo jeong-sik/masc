@@ -8,6 +8,10 @@ module Pool = Managed_workspace_pool
 
 (* The terminal entry point runs before entering Eio. *)
 let prepare ~base_path ~expected_port =
+  let* (_ : int) =
+    Keeper_runtime_config.load_and_apply ~base_path
+    |> Result.map_error Keeper_runtime_config.load_failure_to_string
+  in
   Pool.with_command ~base_path ~expected_port Prepare (fun argv ->
     let argv = Array.of_list argv in
     let channel = Unix.open_process_args_in argv.(0) argv in

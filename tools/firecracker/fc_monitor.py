@@ -9,9 +9,9 @@ from pathlib import Path
 import time
 
 from boot_plan import Refusal
-from fc_guest import CURRENT, Guest, guest_slots, load_guest, observed_vmm
+from fc_guest import Guest, guest_slots, load_guest
 import fc_process as vm
-from fc_store import directory, locked, open_store
+from fc_store import directory, open_store
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,50 +39,47 @@ class Counters:
 @dataclass(frozen=True, slots=True)
 class Sample:
     guest: Guest
-    running: bool
     before: Counters | None
 
     @classmethod
-    def begin(cls, store: Path, guest: Guest) -> Sample:
-        with observed_vmm(store, guest) as fd:
+    def begin(cls, guest: Guest) -> Sample:
+        with vm.pinned(guest.child) as fd:
             if fd is None or guest.child is None:
-                return cls(guest, False, None)
+                return cls(guest, None)
             try:
-                before = Counters.read(guest.child)
+                return cls(guest, Counters.read(guest.child))
             except (OSError, ValueError):
-                before = None
-            if vm.exited(fd):
-                raise Refusal("VMM exited during observation")
-            return cls(guest, True, before)
+                return cls(guest, None)
 
     def finish(self) -> dict[str, object]:
         guest = self.guest
         result: dict[str, object] = {
             "keeper": guest.volume.keeper, "id": guest.name, "generation": guest.generation,
-            "state": "running" if self.running else "stopped",
-            "cpus": guest.cpus, "memory": guest.memory_mib << 20,
+            "state": "stopped", "cpus": guest.cpus, "memory": guest.memory_mib << 20,
         }
-        child = guest.child
-        if not self.running or child is None:
-            return result
-        # Never hold a slot lock across the sampling interval. Re-pin the
-        # same VMM before publishing any process measurements.
-        with vm.pinned(child) as fd:
-            if fd is None:
-                raise Refusal("VMM replaced during observation")
+        # The PID, start time and boot ID name one VMM. Pin the same one again
+        # before publishing any process measurements.
+        with vm.pinned(guest.child) as fd:
+            if fd is None or guest.child is None:
+                return result
+            measured: dict[str, object] = {}
             try:
-                after = Counters.read(child)
+                after = Counters.read(guest.child)
                 uptime = float(Path("/proc/uptime").read_text().split()[0])
-                result.update(cpu_cores=after.cores_since(self.before) if self.before else None,
-                              rss_bytes=after.rss, age_sec=max(0, int(uptime - child.ticks / os.sysconf("SC_CLK_TCK"))))
+                age = int(uptime - guest.child.ticks / os.sysconf("SC_CLK_TCK"))
+                measured.update(cpu_cores=after.cores_since(self.before) if self.before else None,
+                                rss_bytes=after.rss, age_sec=max(0, age))
             except (OSError, ValueError):
                 pass
-            if vm.exited(fd):
-                raise Refusal("VMM exited during observation")
+            if not vm.exited(fd):
+                result.update(measured, state="running")
         return result
 
 
 def begin(workspace: str | None) -> list[Sample]:
+    """Read the records and the processes they name. A launcher holds the lock of
+    its slot until the VM is up, and a VMM can leave its API unanswered, so this
+    takes no lock and asks no VMM. One slow VM would hide all the others."""
     try:
         store = open_store(create=False)
         directory(store / "guests")
@@ -91,12 +88,7 @@ def begin(workspace: str | None) -> list[Sample]:
         return []
     samples: list[Sample] = []
     for slot, volume in guest_slots(store, workspace, keeper=None, create=False):
-        try:
-            (slot / CURRENT).lstat()
-        except FileNotFoundError:
-            continue
-        with locked(slot, shared=True):
-            guest = load_guest(slot, expected=volume)
-            if guest:
-                samples.append(Sample.begin(store, guest))
+        guest = load_guest(slot, expected=volume)
+        if guest is not None:
+            samples.append(Sample.begin(guest))
     return samples

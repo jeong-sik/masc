@@ -2,8 +2,9 @@
 """Exercise the shipped host CLI, including real Linux process ownership and API sockets."""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -59,6 +60,20 @@ with (patch("fc_store.open_store", return_value=Path(store)),
       patch("provision._format", side_effect=format_drive),
       patch("fc_process.check_host", return_value=(sys.executable, "-I", fixture, "--fake-vmm"))):
     runpy.run_path(archive, run_name="__main__")
+"""
+
+
+# What the status screen reads, from the same archive.
+_STATUS = """
+import json, sys
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, sys.argv[1])
+import fc_monitor
+
+with patch("fc_monitor.open_store", return_value=Path(sys.argv[2])):
+    print(json.dumps([sample.finish() for sample in fc_monitor.begin(None)]))
 """
 
 
@@ -604,8 +619,8 @@ fcntl.flock = notified
                 return child["pid"]
         return None
 
-    def give_up(self, *args: str, reached: Callable[[], bool], request: dict[str, object] | None = None) -> None:
-        """End a launcher once it has got to [reached]. Its VM must have ended with it."""
+    @contextmanager
+    def launcher(self, *args: str, request: dict[str, object] | None = None) -> Iterator[subprocess.Popen[str]]:
         with subprocess.Popen(
             [sys.executable, "-I", "-c", _RUN, str(self.archive), str(self.store),
              str(Path(__file__).resolve()), *args],
@@ -614,6 +629,11 @@ fcntl.flock = notified
             assert launcher.stdin is not None
             launcher.stdin.write("" if request is None else json.dumps(request))
             launcher.stdin.close()
+            yield launcher
+
+    def give_up(self, *args: str, reached: Callable[[], bool], request: dict[str, object] | None = None) -> None:
+        """End a launcher once it has got to [reached]. Its VM must have ended with it."""
+        with self.launcher(*args, request=request) as launcher:
             until = time.monotonic() + 10
             while not reached() and time.monotonic() < until:
                 time.sleep(0.02)
@@ -628,6 +648,27 @@ fcntl.flock = notified
                 self.assertTrue(poller.poll(0))
             finally:
                 os.close(vmm)
+
+    def states(self) -> dict[object, object]:
+        status = subprocess.run([sys.executable, "-I", "-c", _STATUS, str(self.archive), str(self.store)],
+                                capture_output=True, text=True, timeout=20, check=True)
+        return {row["keeper"]: row["state"] for row in cast(list[dict[str, object]], json.loads(status.stdout))}
+
+    def test_a_vm_that_is_starting_hides_no_vm_from_the_status(self) -> None:
+        self.ensure(self.request(keeper="bob"))
+        self.assertEqual({"bob": "running"}, self.states())
+        hold = self.store / "hold-api"
+        hold.touch()
+        both = {"alice": "running", "bob": "running"}
+        with self.launcher("ensure", request=self.request()) as launcher:
+            until = time.monotonic() + 10
+            while (seen := self.states()) != both and time.monotonic() < until:
+                time.sleep(0.02)
+            starting = launcher.poll() is None
+            hold.unlink()
+            self.assertEqual(0, launcher.wait(timeout=15))
+        self.assertTrue(starting)
+        self.assertEqual(both, seen)
 
     def test_giving_up_on_a_launch_ends_the_vm_that_had_not_come_up(self) -> None:
         hold = self.store / "hold-api"

@@ -450,7 +450,7 @@ let all =
       ~value_kind:(Float Number_unit.Seconds_between)
       ~consumers:[ "Env_config_keeper.KeeperKeepalive"; "Runtime_provider_usage_read" ]
       ~category:Heartbeat
-      "Seconds between usage reads of a Codex, Antigravity or Muse Code account that waits for a spent usage window"
+      "Seconds between rounds of usage reads of the Codex, Antigravity and Muse Code accounts that wait for a spent usage window"
   ; shipped_file_setting
       (* Blank is unset, as the reader reads it: the text check and the reader
          must agree on what the file may hold. *)

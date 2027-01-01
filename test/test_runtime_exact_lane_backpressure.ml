@@ -596,13 +596,18 @@ let test_http_structured_403_records_quota env () =
       check int "one HTTP refusal" 1 (Atomic.get server.posts))
 
 let test_http_answer_ends_the_account_rest_before_semantic_validation env () =
-  List.iter (fun (reject,stated_reset) ->
+  let refuse_until_a_reset () =
+    Runtime_quota_window.note_exhausted ~source:Runtime_quota_window.Provider_quota_refused
+      ~scope:(runtime_scope primary) ~resets_at:(Unix.gettimeofday () +. 3600.0) in
+  List.iter (fun (reject,stated_reset,refused_under_way) ->
     with_http_observation_fixture env
-      (Exact_output_fixture.Reply (Exact_output_fixture.openai_response (`Assoc ["ok",`Bool true])))
+      (Exact_output_fixture.Reply_with (fun _ _ ->
+        (* A sibling of the account is refused after this call was sent. *)
+        if refused_under_way then refuse_until_a_reset ();
+        `OK, Exact_output_fixture.openai_response (`Assoc ["ok",`Bool true])))
       (fun ~server resolved ->
         let scope = runtime_scope primary in
-        let reset = Unix.gettimeofday () +. 3600.0 in
-        if stated_reset then Runtime_quota_window.note_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope ~resets_at:reset
+        if stated_reset then refuse_until_a_reset ()
         else Runtime_quota_window.note_observed_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope;
         Backpressure.note_rate_limit ~candidate:(candidate primary) ~retry_after:(Some 180.0);
         Backpressure.note_failed_attempt ~candidate:(candidate primary) ~failure:Server_error
@@ -614,10 +619,10 @@ let test_http_answer_ends_the_account_rest_before_semantic_validation env () =
         let now = Unix.gettimeofday () in
         check bool "actual answer clears candidate rate and old Fleet mark" true
           (Option.is_none (Backpressure.candidate_backpressure ~now ~candidate:(candidate primary)));
-        check bool "an answer to a call sent after the refusal ends its rest" false
+        check bool "only an answer to a call sent after the refusal ends its rest" refused_under_way
           (Runtime_quota_window.is_exhausted ~scope ~now);
         check int "semantic validation never dispatches another candidate" 1 (Atomic.get server.posts)))
-    [false,false;true,false;false,true]
+    [false,false,false; true,false,false; false,true,false; false,true,true]
 
 (* The real HTTP attempt supplies all receipt, candidate and flow evidence.
    Only its public failure cause is replaced with a typed Hard_quota port;

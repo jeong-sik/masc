@@ -130,12 +130,13 @@ earliest of them. A change to its order ends the wait.
 
 A service can open a limit before the time it gave. MASC sees that in two ways:
 
-- **The usage of the account has room again.** MASC reads the usage of a waiting
-  Codex, Antigravity or Muse Code account every `resting_usage_read_interval_sec`
-  of `[heartbeat]`, 900 seconds as shipped, and that of an account with
-  `usage-read` every `refresh-s`. No model is called for it. Every limit that can
-  refuse a call has to have room, in an answer newer than the refusal. Room does
-  not end a wait for a payment.
+- **The usage of the account has room again.** MASC reads the waiting Codex,
+  Antigravity and Muse Code accounts one after another, and starts again
+  `resting_usage_read_interval_sec` of `[heartbeat]` after the last one, 900
+  seconds as shipped. An account with `usage-read` is read every `refresh-s`. No
+  model is called for it. The read has to be sent after the refusal, and has to
+  leave no limit in the way of a call; Codex also has to say that the account may
+  be used. Room does not end a wait for a payment.
 - **A call sent after the refusal is answered.** Claude Code gives its usage only
   during a turn, so nothing reads it while the account waits. Test the account on
   the Models screen, or with `masc models check`: an answer ends the wait.

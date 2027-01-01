@@ -39,7 +39,3 @@ module Refusal : sig
       reopening among spent limits only. The caller checks the resulting
       date against observation time. *)
 end
-
-val every_limit_has_room : report -> bool
-(** Whether this one answer lists every limit of the account and none is
-    spent. Only the Codex read is such an answer without a {!gate_coverage}. *)

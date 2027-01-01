@@ -56,7 +56,7 @@ RFC-a-restarted-server-reads-the-stored-usage-reports 는 사용량 창을 되�
 - **R1** `note_exhausted` 가 scope 의 `Until` 을 새로 만들거나 더 늦은 시각으로 늘릴 때, `(scope_id, resets_at, noted_at)` 한 행을 날짜별 저장소에 덧붙인다. 같거나 이른 시각으로 다시 불리면 적지 않는다. 적는 자리는 표 하나다: 부르는 곳 여섯에 각각 넣지 않는다.
 - **R2** 시각 없는 거절과 읽기(`note_observed_exhausted`, `note_read_without_reset`)는 적지 않는다. 그 쉼의 끝은 masc 가 정한 상한이고, 성공 한 번이 지운다. 저장하면 성공도 저장해야 한다.
 - **R3** 서버는 runtime 이 호출을 시작하기 전에 저장소를 읽는다. 지금 설정에 있는 scope 마다 `resets_at` 이 가장 늦은 행을 고르고, 그 시각이 지금보다 앞이면 `note_exhausted` 를 부른다. 이때 R1 의 덧붙이기는 하지 않는다.
-- **R3-1** 쉼은 들은 시각보다 일찍 끝나기도 한다. 뒤의 usage-read 가 여유를 찾았거나, 거절 뒤에 보낸 호출이 답을 받았을 때다. 그때 `(scope_id, ended_at)` 한 행을 덧붙인다. R3 은 `noted_at` 이 그 scope 의 마지막 `ended_at` 보다 앞선 행을 고르지 않는다.
+- **R3-1** 쉼은 들은 시각보다 일찍 끝나기도 한다. 거절 뒤에 보낸 usage-read 가 여유를 찾았거나, 거절 뒤에 보낸 호출이 답을 받았을 때다. 그때 `(scope_id, sent_at, 근거)` 한 행을 덧붙인다. `sent_at` 은 그 읽기나 호출을 보낸 시각이다. R3 은 `noted_at` 이 `sent_at` 보다 앞선 행을 고르지 않는다. 근거가 usage-read 이면 결제 거절 행은 그대로 고른다.
 - **R4** 저장소를 못 읽으면 표는 빈 채로 시작한다. 시작을 막지 않고 로그에 남긴다. 읽지 못한 줄은 건너뛰고 센다.
 - **R5** 저장 행은 scope 원본을 갖지 않는다. `Runtime_quota_window.scope_id` 의 digest 만 적는다(사용량 저장소와 같다).
 - **R6** 읽는 범위는 최근 14일의 날짜 파일이다. 14일보다 전에 들은 시각이 아직 앞에 있으면 되읽지 않는다. 그 계정은 지금처럼 다음 거절로 배운다.

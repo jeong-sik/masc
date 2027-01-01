@@ -411,8 +411,9 @@ module KeeperKeepalive : sig
   val resting_usage_read_interval_max_sec : float
 
   val resting_usage_read_interval_sec : unit -> float
-  (** Seconds between two usage reads of an account that rests because a usage
-      window is spent and that its own client reads without a turn
+  (** Seconds from the end of one round of usage reads to the start of the
+      next. A round reads the accounts that rest because a usage window is
+      spent and that their own client reads without a turn
       ({!Runtime_provider_usage_read.watch_readables}). Clamped to
       [{!resting_usage_read_interval_min_sec},
       {!resting_usage_read_interval_max_sec}]; the default is in the

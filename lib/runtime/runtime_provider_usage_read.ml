@@ -89,13 +89,14 @@ let readable_scopes () =
    time the answer arrived; whether the same answer also rests the scope is
    the caller's ([read_codex_after_spent_usage_refusal]). *)
 let read_codex_report ~mgr ~clock ~cwd ~scope ~account codex =
+  let asked_at = Time_compat.now () in
   match
     Runtime_codex_account_probe.read_rate_limits ~mgr ~clock ~cwd ~account (codex_config codex)
   with
-  | Ok report ->
+  | Ok read ->
     let observed_at = Time_compat.now () in
-    Runtime_provider_usage_window.record ~scope ~observed_at report;
-    Ok (observed_at, report)
+    Runtime_provider_usage_window.record_codex_read ~scope ~asked_at ~observed_at read;
+    Ok (observed_at, read.report)
   | Error error -> Error (Runtime_codex_error.error_to_string error)
 ;;
 
@@ -125,6 +126,7 @@ let read_antigravity ~scope (antigravity : antigravity_read) =
   with
   | Error refusal -> Error (Runtime_account_access.refusal_to_string refusal)
   | Ok host ->
+  let asked_at = Time_compat.now () in
   match
     Runtime_antigravity_usage.read
       ~host
@@ -138,7 +140,8 @@ let read_antigravity ~scope (antigravity : antigravity_read) =
          "provider usage read for %s (antigravity /usage) stated no windows"
          (Runtime_quota_window.scope_to_string scope)
      | _ :: _ -> ());
-    Runtime_provider_usage_window.record ~scope ~observed_at:(Time_compat.now ()) report;
+    Runtime_provider_usage_window.record_read ~scope ~asked_at
+      ~observed_at:(Time_compat.now ()) report;
     Ok ()
   | Error error -> Error (Runtime_antigravity_usage.error_to_string error)
 ;;
@@ -154,9 +157,10 @@ let read_muse ~scope (muse : Runtime_execution.acp_client) =
   with
   | Error refusal -> Error (Runtime_account_access.refusal_to_string refusal)
   | Ok (_ : Runtime_account_access.host_account) ->
+    let asked_at = Time_compat.now () in
     (match Runtime_muse_usage.read ~cli_path:muse.cli_path ~strip_env:muse.strip_env with
      | Ok (observed_at, report) ->
-       Runtime_provider_usage_window.record ~scope ~observed_at report;
+       Runtime_provider_usage_window.record_read ~scope ~asked_at ~observed_at report;
        Ok ()
      | Error error -> Error (Runtime_muse_usage.error_to_string error))
 ;;
@@ -278,7 +282,7 @@ let shape_label (http : http_read) =
   Runtime_schema.usage_read_shape_to_string http.usage_read.shape
 ;;
 
-let record_http_report ~scope ~shape (report : Runtime_provider_usage_window.report) =
+let record_http_report ~scope ~asked_at ~shape (report : Runtime_provider_usage_window.report) =
   (match report.windows with
    | [] ->
      Log.Runtime_agent.info
@@ -286,7 +290,8 @@ let record_http_report ~scope ~shape (report : Runtime_provider_usage_window.rep
        (Runtime_quota_window.scope_to_string scope)
        shape
    | _ :: _ -> ());
-  Runtime_provider_usage_window.record ~scope ~observed_at:(Time_compat.now ()) report
+  Runtime_provider_usage_window.record_read ~scope ~asked_at
+    ~observed_at:(Time_compat.now ()) report
 ;;
 
 let read_http ~fetch ~scope http =
@@ -299,14 +304,16 @@ let read_http ~fetch ~scope http =
   in
   let primary =
     attempt (fun () ->
+      let asked_at = Time_compat.now () in
       let* report = usage_report ~fetch http in
-      record_http_report ~scope ~shape:(shape_label http) report;
+      record_http_report ~scope ~asked_at ~shape:(shape_label http) report;
       Ok ())
   in
   let credit =
     attempt (fun () ->
+      let asked_at = Time_compat.now () in
       let* report = openrouter_credit_report ~fetch http in
-      Option.iter (record_http_report ~scope ~shape:"openrouter-credits") report;
+      Option.iter (record_http_report ~scope ~asked_at ~shape:"openrouter-credits") report;
       Ok ())
   in
   match primary, credit with
@@ -422,56 +429,6 @@ let refresh_readables ~clock ~fetch ~catalogue =
     repeating
 ;;
 
-let read_by_its_client (readable : readable) =
-  match readable.how with
-  | Codex _ | Antigravity _ | Muse _ -> true
-  | Http _ -> false
-;;
-
-(* A resting account gets no turn, so no turn reports its windows either, and
-   a provider can open one before the reset it stated. The client answers
-   without a turn. An HTTP account has a period of its own ([refresh-s]). *)
-let rec reread_resting ~clock ~read ~period_s readables =
-  Eio.Time.sleep clock (period_s ());
-  List.iter
-    (fun (readable : readable) ->
-       if Runtime_provider_usage_window.waits_for_room ~scope:readable.scope
-            ~now:(Eio.Time.now clock)
-       then read readable)
-    readables;
-  reread_resting ~clock ~read ~period_s readables
-;;
-
-let rec watch_readables ~clock ~codex ~antigravity ~muse ~fetch ~resting_period_s ~catalogue
-    ~revision ~await_change =
-  let current = revision () in
-  Eio.Fiber.first
-    (fun () -> ignore (await_change ~after:current))
-    (fun () ->
-      let readables = catalogue () in
-      read_scopes ~codex ~antigravity ~muse ~fetch readables;
-      Eio.Fiber.both
-        (fun () -> refresh_readables ~clock ~fetch ~catalogue)
-        (fun () ->
-          match List.filter read_by_its_client readables with
-          | [] -> ()
-          | readables ->
-            reread_resting ~clock ~read:(read_scope ~codex ~antigravity ~muse ~fetch)
-              ~period_s:resting_period_s readables);
-      Eio.Fiber.await_cancel ());
-  watch_readables ~clock ~codex ~antigravity ~muse ~fetch ~resting_period_s ~catalogue
-    ~revision ~await_change
-;;
-
-let watch_declared ~mgr ~net ~clock ~cwd =
-  let codex ~scope exec = read_codex ~mgr ~clock ~cwd ~scope exec in
-  let fetch ~api_key url = get_usage ~net ~clock ~api_key url in
-  watch_readables ~clock ~codex ~antigravity:read_antigravity ~muse:read_muse ~fetch
-    ~resting_period_s:Env_config_keeper.KeeperKeepalive.resting_usage_read_interval_sec
-    ~catalogue:readable_scopes ~revision:Runtime.catalogue_revision
-    ~await_change:Runtime.await_catalogue_change
-;;
-
 (* Scopes a read is running for, each with the promise its end resolves.
    Keepers sharing one account are refused around the same moment; one read
    answers all of them. *)
@@ -509,6 +466,60 @@ let rec release held =
   if Atomic.compare_and_set reading current rest
   then ignore (Eio.Promise.try_resolve held.end_read () : bool)
   else release held
+;;
+
+let read_by_its_client (readable : readable) =
+  match readable.how with
+  | Codex _ | Antigravity _ | Muse _ -> true
+  | Http _ -> false
+;;
+
+(* A resting account gets no turn, so no turn reports its windows either, and
+   a provider can open one before the reset it stated. The client answers
+   without a turn. An HTTP account has a period of its own ([refresh-s]). *)
+let rec reread_resting ~clock ~read ~period_s readables =
+  Eio.Time.sleep clock (period_s ());
+  List.iter
+    (fun (readable : readable) ->
+       if Runtime_provider_usage_window.waits_for_room ~scope:readable.scope
+            ~now:(Eio.Time.now clock)
+       then
+         match claim readable.scope with
+         (* The read a refusal prompted is on its way. *)
+         | Running _ -> ()
+         | Claimed held -> Fun.protect ~finally:(fun () -> release held) (fun () -> read readable))
+    readables;
+  reread_resting ~clock ~read ~period_s readables
+;;
+
+let rec watch_readables ~clock ~codex ~antigravity ~muse ~fetch ~resting_period_s ~catalogue
+    ~revision ~await_change =
+  let current = revision () in
+  Eio.Fiber.first
+    (fun () -> ignore (await_change ~after:current))
+    (fun () ->
+      let readables = catalogue () in
+      read_scopes ~codex ~antigravity ~muse ~fetch readables;
+      Eio.Fiber.both
+        (fun () -> refresh_readables ~clock ~fetch ~catalogue)
+        (fun () ->
+          match List.filter read_by_its_client readables with
+          | [] -> ()
+          | readables ->
+            reread_resting ~clock ~read:(read_scope ~codex ~antigravity ~muse ~fetch)
+              ~period_s:resting_period_s readables);
+      Eio.Fiber.await_cancel ());
+  watch_readables ~clock ~codex ~antigravity ~muse ~fetch ~resting_period_s ~catalogue
+    ~revision ~await_change
+;;
+
+let watch_declared ~mgr ~net ~clock ~cwd =
+  let codex ~scope exec = read_codex ~mgr ~clock ~cwd ~scope exec in
+  let fetch ~api_key url = get_usage ~net ~clock ~api_key url in
+  watch_readables ~clock ~codex ~antigravity:read_antigravity ~muse:read_muse ~fetch
+    ~resting_period_s:Env_config_keeper.KeeperKeepalive.resting_usage_read_interval_sec
+    ~catalogue:readable_scopes ~revision:Runtime.catalogue_revision
+    ~await_change:Runtime.await_catalogue_change
 ;;
 
 type background =
@@ -660,11 +671,12 @@ let rest_on_account_refusal_read ~scope ~observed_at read =
 
 let read_after_account_refusal ~fetch ~scope http =
   let open Result.Syntax in
+  let asked_at = Time_compat.now () in
   let* (report : Runtime_provider_usage_window.report) =
     usage_report ~api_key_of:materialized_api_key ~fetch http
   in
   let observed_at = Time_compat.now () in
-  Runtime_provider_usage_window.record ~scope ~observed_at report;
+  Runtime_provider_usage_window.record_read ~scope ~asked_at ~observed_at report;
   Ok (rest_on_account_refusal_read ~scope ~observed_at (account_refusal_read_of_report report))
 ;;
 

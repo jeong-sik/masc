@@ -60,7 +60,7 @@ let test_every_writer_reports_a_record () =
     let scope = Runtime_quota_window.scope_of_claude_code_home (Some account_home) in
     Runtime_quota_window.note_observed_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope;
     Runtime_quota_window.note_read_without_reset ~scope;
-    Runtime_quota_window.note_read_room_left_at ~now:(Unix.gettimeofday ()) ~scope;
+    Runtime_quota_window.note_read_room_left_at ~asked_at:(Unix.gettimeofday ()) ~scope;
     Runtime_quota_window.note_succeeded ~scope;
     Runtime_quota_window.note_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope ~resets_at:(Unix.gettimeofday () +. rest_retry_after_s);
     Runtime_credential_refusal.note_refused ~scope ~at:(Unix.gettimeofday ())

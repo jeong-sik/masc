@@ -40,28 +40,71 @@ let test_disabled_antigravity_bucket () =
   | Reported ({ window = { limit_id = Some "week"; _ }; _ }, []) -> ()
   | _ -> fail "disabled Antigravity bucket is still displayed"
 
+(* 2026-01-01 00:00 UTC, the day the resets below are on. *)
+let antigravity_day = 1_767_225_600.
+
+let antigravity_bucket id window remaining reset =
+  `Assoc
+    [ "id", `String id; "window", `String window; "remaining_fraction", `Float remaining
+    ; "reset_time", `String ("2026-01-01T" ^ reset ^ ":00:00Z") ]
+;;
+
+let antigravity_report groups =
+  let groups = List.map (fun rows -> `Assoc [ "buckets", `List rows ]) groups in
+  let data = `Assoc [ "groups", `List groups ] in
+  let command = `Assoc [ "name", `String "usage"; "data", data ] in
+  match Usage.decode_antigravity_usage
+    (`Assoc [ "status", `String "SUCCESS"; "num_turns", `Int 0; "command", command ]) with
+  | Ok r -> r
+  | Error err -> fail (Usage.decode_error_to_string err)
+;;
+
+(* The answer lists its groups and nothing says how many there should be. One
+   that leaves out the group spent before finds room for the account, and that
+   group still waits for the reset it was given. *)
+let test_a_left_out_group_keeps_its_reset () =
+  let module Quota = Runtime_quota_window in
+  let at hours = antigravity_day +. (hours *. 3600.) in
+  let gemini remaining = [ antigravity_bucket "gemini-weekly" "weekly" remaining "04" ] in
+  let both = antigravity_report [ gemini 0.; [ antigravity_bucket "3p-weekly" "weekly" 0. "06" ] ] in
+  let gemini_only = antigravity_report [ gemini 0.5 ] in
+  let third_party scope now =
+    Runtime_provider_usage_limits.pool_reset ~now ~usage:(Usage.state ~scope)
+      Runtime_schema.Antigravity_pool.Third_party in
+  Quota.reset_for_testing ();
+  Fun.protect ~finally:Quota.reset_for_testing @@ fun () ->
+  let live = scope "left-out-group" in
+  let read hours report =
+    Usage.record_read ~scope:live ~asked_at:(at hours) ~observed_at:(at hours) report in
+  read 0. both;
+  check (option (float 0.)) "both groups spent rest the account" (Some (at 4.))
+    (Quota.active_until ~scope:live ~now:(at 0.));
+  read 1. gemini_only;
+  check (option (float 0.)) "the listed group has room for the account" None
+    (Quota.active_until ~scope:live ~now:(at 1.));
+  check (option (float 0.)) "the group left out keeps its reset" (Some (at 6.))
+    (third_party live (at 1.));
+  check bool "and is read again" true (Usage.waits_for_room ~scope:live ~now:(at 1.));
+  let restored = scope "left-out-group-replayed" in
+  Usage.restore ~scope:restored ~now:(at 2.) [ at 0., both; at 1., gemini_only ];
+  check (option (float 0.)) "a restart rests the account no longer than before" None
+    (Quota.active_until ~scope:restored ~now:(at 2.));
+  check (option (float 0.)) "a restart keeps the reset of the group" (Some (at 6.))
+    (third_party restored (at 2.));
+  read 2. (antigravity_report [ gemini 0.5; [ `Assoc [ "disabled", `Bool true ] ] ]);
+  check (option (float 0.)) "a limit that is turned off waits for nothing" None
+    (third_party live (at 2.))
+;;
+
 let test_antigravity_model_groups () =
   let module Quota = Runtime_quota_window in
-  (* 2026-01-01 00:00 UTC. The opaque bucket ids sort across groups. *)
-  let observed_at = 1_767_225_600. in
+  (* The opaque bucket ids sort across groups. *)
+  let observed_at = antigravity_day in
   let hour = observed_at +. 3600. in
-  let bucket id window remaining reset =
-    `Assoc
-      [ "id", `String id; "window", `String window; "remaining_fraction", `Float remaining
-      ; "reset_time", `String ("2026-01-01T" ^ reset ^ ":00:00Z") ]
-  in
+  let bucket = antigravity_bucket and report = antigravity_report in
   let weekly = bucket "x" "weekly" 0. "06" in
   let available = bucket "a" "weekly" 0.5 "04" in
   let short = bucket "z" "5h" 0. "01" in
-  let report groups =
-    let groups = List.map (fun rows -> `Assoc [ "buckets", `List rows ]) groups in
-    let data = `Assoc [ "groups", `List groups ] in
-    let command = `Assoc [ "name", `String "usage"; "data", data ] in
-    match Usage.decode_antigravity_usage
-      (`Assoc [ "status", `String "SUCCESS"; "num_turns", `Int 0; "command", command ]) with
-    | Ok r -> r
-    | Error err -> fail (Usage.decode_error_to_string err)
-  in
   let check_until label expected groups =
     let scope = scope label in
     Usage.record ~scope ~observed_at (report groups);
@@ -276,6 +319,8 @@ let () =
       [ test_case "removed credit cap and empty report" `Quick test_cap_removed_and_empty_report
       ; test_case "disabled Antigravity bucket" `Quick test_disabled_antigravity_bucket
       ; test_case "Antigravity group limits and reset" `Quick test_antigravity_model_groups
+      ; test_case "a group left out of an answer keeps its reset" `Quick
+          test_a_left_out_group_keeps_its_reset
       ; test_case "sparse Codex update" `Quick test_sparse_codex_update
       ; test_case "mixed sources publish accepted windows before observing" `Quick
           test_mixed_sources_publish_only_accepted_windows

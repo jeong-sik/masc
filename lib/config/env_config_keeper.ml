@@ -742,9 +742,10 @@ module KeeperKeepalive = struct
   let resting_usage_read_interval_min_sec = 60.0
   let resting_usage_read_interval_max_sec = 86400.0
 
-  (** Seconds between two usage reads of an account that rests because a usage
-      window is spent, when its own client answers without a turn (Codex,
-      Antigravity, Muse Code). The read starts that client and calls no model.
+  (** Seconds between two rounds of usage reads. A round reads the accounts that
+      rest because a usage window is spent, when their own client answers
+      without a turn (Codex, Antigravity, Muse Code). A read starts that client
+      and calls no model.
       Range: [[resting_usage_read_interval_min_sec],
       [resting_usage_read_interval_max_sec]]. The default is in the
       runtime.toml this build carries, under [[heartbeat]].

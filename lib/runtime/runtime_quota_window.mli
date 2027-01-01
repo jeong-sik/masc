@@ -63,8 +63,13 @@ val note_exhausted : scope:scope -> source:refusal -> resets_at:float -> unit
     [resets_at] (Unix epoch seconds).  A later [resets_at] for the same
     scope extends the window and takes its cause; an earlier one is ignored
     so a stale retry hint cannot shorten a window a fresher response already
-    established. The window ends before [resets_at] when something newer says
-    the account serves: {!note_read_room_left_at} or {!note_answered_at}. *)
+    established. What is stated of a payment and what is stated of a usage
+    window are kept apart; the one that ends last rests the scope.
+
+    The window ends before [resets_at] when something newer says the account
+    serves: {!note_read_room_left_at} or {!note_answered_at}. A statement
+    that reaches the store after such evidence, and was noted before it, is
+    not recorded. *)
 
 val note_exhausted_at : now:float -> scope:scope -> source:refusal -> resets_at:float -> unit
 (** {!note_exhausted} with the moment of the refusal given as [now] instead of
@@ -98,15 +103,17 @@ val note_read_without_reset_at : now:float -> scope:scope -> unit
 (** Record the instant the provider answered. A report observer may
     publish a later answer before this rest reaches the store. *)
 
-val note_read_room_left_at : now:float -> scope:scope -> unit
-(** A usage read found room at [now] in every window that can refuse a call.
+val note_read_room_left_at : asked_at:float -> scope:scope -> unit
+(** A usage read sent at [asked_at] found room in every window that can
+    refuse a call. Its answer can arrive after a call was refused, so only
+    [asked_at] says what the read can answer.
 
-    A rest that was recorded before [now] because a usage window was spent
-    ends here: a stated reset of {!note_exhausted} for
-    [Provider_quota_refused] or of {!note_read_spent_until}, and a
-    {!note_read_without_reset}. A provider can open a window before the reset
-    it stated. A payment refusal, and a refusal that stated no reset, keep
-    their rest: an account out of credits can have room in every usage window.
+    What was said of a usage window before [asked_at] no longer holds: a
+    stated reset of {!note_exhausted} for [Provider_quota_refused] or of
+    {!note_read_spent_until}, and a {!note_read_without_reset}. A provider can
+    open a window before the reset it stated. A payment refusal that stated a
+    reset, and a refusal that stated none, keep their rest: an account out of
+    credits can have room in every usage window.
 
     If an earlier read found the window spent, that read no longer holds. It
     also explained every call refused before its rest ended, even one refused

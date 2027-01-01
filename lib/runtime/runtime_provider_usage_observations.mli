@@ -19,6 +19,11 @@ val apply_report : observed_at:float -> report -> t -> t * apply_result
 val recorded_windows : t -> recorded list
 (** The immutable snapshot's windows, ordered by limit id and kind. *)
 
+val newest_snapshot : source -> t -> recorded list
+(** The windows of the newest complete report of this source, without the
+    spent limits kept for a model group that the report leaves out. Empty for
+    a source of sparse updates. *)
+
 val state : t -> scope_state
 (** Windows are ordered by limit id and kind. Equal latest complete snapshot
     timestamps promise no precedence between reporting sources. *)

@@ -202,7 +202,15 @@ val decode_codex_rate_limits_updated : Yojson.Safe.t -> (report, decode_error) r
     does not fail the decode: it counts as an unavailable balance and is
     logged, so the plan windows of the same snapshot stand. *)
 
-val decode_codex_rate_limits_read : Yojson.Safe.t -> (report, decode_error) result
+type codex_read =
+  { report : report
+  ; usage_allowed : bool option
+    (** [ordinaryUsageAllowed]: whether the backend lets the account use what
+        its plan includes. [None] when the answer does not say. Codex's schema
+        tells clients not to infer it from percentages or reset times. *)
+  }
+
+val decode_codex_rate_limits_read : Yojson.Safe.t -> (codex_read, decode_error) result
 (** The result of an [account/rateLimits/read] request, which the app-server
     answers without a thread or a turn. Every bucket of [rateLimitsByLimitId]
     is read, a bucket without its own [limitId] taking its key; when that map
@@ -419,7 +427,9 @@ val scope_room : coverage:gate_coverage -> now:float -> recorded list -> scope_r
 
 val record : scope:Runtime_quota_window.scope -> observed_at:float -> report -> unit
 (** HTTP and Antigravity reads are complete snapshots: windows omitted by a
-    newer report from the same source are removed. Claude/Codex events and
+    newer report from the same source are removed. A spent limit of an
+    Antigravity model group that the newer report leaves out altogether stays
+    until its reset and holds only that group. Claude/Codex events and
     Codex reads allow absent windows, so they merge only stated values.
     An older or equal observation cannot replace a window or restore one
     removed by a newer complete report. Empty complete reports retain their
@@ -434,19 +444,28 @@ val record : scope:Runtime_quota_window.scope -> observed_at:float -> report -> 
     reset, [Spent_without_reset] as an observation no success has cleared.
     This is how a provider that never reports a typed refusal (Antigravity
     answers a spent quota as turn text) still orders behind its siblings once
-    its usage read says the quota is gone. [Room_left] ends a rest recorded
-    before the report because a usage window was spent, also one whose stated
-    reset is still ahead: a provider can open a window early. It takes an
-    earlier spent report without a reset, and the refusals that report
-    explained, off the account's standing
-    ({!Runtime_quota_window.note_read_room_left_at}). Of the sources with no
-    {!gate_coverage}, only a Codex read says a scope has room, when its answer
-    lists every limit of the account and none is spent.
+    its usage read says the quota is gone. A report recorded here ends no rest: it
+    does not say when it was asked for ({!record_read}).
 
     No-op for a person's scope ({!is_person_scope}, RFC
     a-persons-keeper-runs-on-the-engine §6.5): person usage is never added to
     the operator quota window table or durable usage history. The operator's
     own scopes record whether or not the process serves several accounts. *)
+
+val record_read :
+  scope:Runtime_quota_window.scope -> asked_at:float -> observed_at:float -> report -> unit
+(** {!record} for the answer to a read that was sent at [asked_at].
+    [Room_left] then also takes back what was said of a usage window before
+    the read was sent, a stated reset that is still ahead included: a provider
+    can open a window early ({!Runtime_quota_window.note_read_room_left_at}).
+    When [observed_at] is earlier than [asked_at], the answer repeats a
+    reading the client had taken by then, and [observed_at] counts. *)
+
+val record_codex_read :
+  scope:Runtime_quota_window.scope -> asked_at:float -> observed_at:float -> codex_read -> unit
+(** {!record_read} for Codex, whose windows never say that a scope has room.
+    Room is an answer with [usage_allowed = Some true] that states no spent
+    window. *)
 
 val waits_for_room : scope:Runtime_quota_window.scope -> now:float -> bool
 (** Whether [scope], or one of its Antigravity model groups, rests at [now]

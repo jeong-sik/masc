@@ -36,7 +36,7 @@ type question = {
 }
 (** What has to be said of a model nobody describes. *)
 
-type focus = First_match | On_line of int | Finish_order | No_selection | Listing_expired
+type focus = By_name | On_line of int | Finish_order | No_selection | Choice_changed | Listing_expired
 
 type t = private {
   purpose : purpose;
@@ -91,8 +91,8 @@ val finds_nothing : Wire_models.t -> t -> bool
 (** Something was typed that names no model, not even one that cannot do the work. *)
 
 val cursor : items:item list -> t -> int option
-(** The position to highlight in this list. A search result is automatically
-    selected only for one exact identity. A partial match needs a choice. *)
+(** A typed name selects a unique exact match only while it stays unique.
+    Empty or partial searches need an explicit choice. *)
 
 val under_cursor : Wire_models.t -> t -> item option
 

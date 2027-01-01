@@ -680,21 +680,24 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    | `t` | Ask the models of the order, or the account, for one short answer |
    | `u` | Undo the last change |
 
-   Models, Keepers and orders are picked from a list, and typing narrows it.
-   Beside a model stands its service: when it can be called again, or how much
-   is used of its account with the most left. For a model, the effort can
-   follow the name: `sol high`. For the first model of a new order its context
-   limit can too, as in `sol high 200k`, and for a model nobody describes so
-   can the size of its context. `←` and `→` still change the effort. A model
-   the list does not have is offered through the services the order calls
-   already. For another one, write the service first: `codex gpt-nova-7 high
-   300k`. A change is saved at once. When one is refused, the list it was
-   chosen in opens again with the reason. If somebody else saved first, the
-   screen reads the new settings and offers the same change again. While a
-   list or a field is open, what you paste goes into it or nowhere. When the
-   list of models misses one, its line `Find more on …` asks the server of
-   that account which models it has. For a model nobody describes, the window
-   asks how large its context is, and lets you say whether it reads images.
+   Type to narrow the list. Use the arrow keys to choose a row, then press
+   `Enter`. A full model ID with one match is enough. If two services offer
+   the same ID, choose one or type the service ID before the model ID. A
+   second match arriving while you type clears an automatic choice.
+
+   For a new order you can type the first model, its effort and the order's
+   context limit together, as in `gpt-6.2-sol high 200k`. Use the ID that
+   your service lists. `←` and `→` change the effort. To call a model
+   outside the list, select its service or name it explicitly, as in
+   `codex gpt-nova-7 high 300k`. For a model with no known context size
+   the size you give is the model's own. The window asks for any missing
+   size and whether the model reads images.
+
+   To see more models, choose the account's `Find more on …` row and press
+   `Enter`. A change of settings retires replies from the old file. Press
+   `Tab` to review the remaining steps of a new order, then `Enter` to save
+   them. A refused change reopens the list with the reason. While a list
+   or field is open, what you paste goes into it or nowhere.
 
    `a` lists what can be connected: first the logins, keys and model servers
    that are on this computer already, which `Enter` connects, and then every

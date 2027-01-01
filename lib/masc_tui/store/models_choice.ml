@@ -16,7 +16,7 @@ type purpose =
 type manner = As_each_step_says | Up_to_service | Reasons of effort | Thinks of bool
 type question = { window : string; tools : bool option; images : bool option }
 
-type focus = First_match | On_line of int | Finish_order | No_selection | Listing_expired
+type focus = By_name | On_line of int | Finish_order | No_selection | Choice_changed | Listing_expired
 
 type t = {
   purpose : purpose;
@@ -410,12 +410,9 @@ let exact_choice t items =
 
 let cursor ~items t =
   match t.focus with
-  | First_match -> (
-      match items with
-      | Line _ :: _ when String.trim t.query = "" -> Some 0
-      | [] | More _ :: _ | Line _ :: _ -> exact_choice t items)
+  | By_name -> if String.trim t.query = "" then None else exact_choice t items
   | On_line index -> Some index
-  | Finish_order | No_selection | Listing_expired -> None
+  | Finish_order | No_selection | Choice_changed | Listing_expired -> None
 
 let under_cursor settings t =
   let items = items settings t in
@@ -541,22 +538,27 @@ let retire_listings t =
     { t with purpose; listings = []; focus = Listing_expired; question = None; leads = None }
   else t
 
+(* Keeping the same row and keeping the reason it was selected are two
+   separate requirements. A unique name can become ambiguous on any read. *)
+let keep_choice settings ~changed previous t =
+  let lost = { t with focus = Choice_changed; question = None } in
+  match previous with
+  | None when t.focus = By_name -> { t with focus = No_selection }
+  | None -> t
+  | Some (Line (Written _ as line)) when changed && not (is_present t line) -> lost
+  | Some (Line line) when t.focus = By_name ->
+      let same = is_model ~service:(service_of line).name ~model:(model_of line) in
+      if Option.fold (under_cursor settings t) ~none:false ~some:same then t else lost
+  | Some (Line (Offered _ | Listed _ | Written _) | More _ as item) ->
+      let next = on_same settings item t in
+      if next.focus = No_selection then lost else next
+
 let follow ~(before : Wire_models.t) ~(after : Wire_models.t) t =
   let changed =
     not (String.equal before.revision after.revision) || Option.is_some (Wire_models.unread after)
   in
   let t = if changed then retire_listings t else t in
-  match under_cursor before t with
-  | None when t.focus = First_match -> { t with focus = No_selection }
-  | None -> t
-  | Some (Line (Written _ as line)) when changed && not (is_present t line) ->
-      { t with focus = No_selection; question = None }
-  | Some (Line line) when t.focus = First_match && String.trim t.query <> "" -> (
-      let same = is_model ~service:(service_of line).name ~model:(model_of line) in
-      match under_cursor after t with
-      | Some item when same item -> t
-      | Some _ | None -> { t with focus = No_selection; question = None })
-  | Some (Line (Offered _ | Listed _ | Written _) | More _ as item) -> on_same after item t
+  keep_choice after ~changed (under_cursor before t) t
 
 let nothing_said = { window = ""; tools = None; images = None }
 
@@ -584,8 +586,8 @@ let said_so_far t line =
 
 let ask ?(said = nothing_said) t =
   match t.question, t.focus with
-  | Some _, _ | None, (No_selection | Finish_order | Listing_expired) -> t
-  | None, (On_line _ | First_match) -> { t with question = Some said }
+  | Some _, _ | None, (No_selection | Finish_order | Choice_changed | Listing_expired) -> t
+  | None, (On_line _ | By_name) -> { t with question = Some said }
 
 let for_everybody t =
   match t.purpose with
@@ -597,11 +599,11 @@ let has_chosen t =
   | New_order { chosen = _ :: _; _ } -> true
   | New_order { chosen = []; _ } | Change _ | Add _ | Everywhere _ | Describe _ -> false
 
-(* Where nothing is typed, Enter makes the new order of the models it has. The first of
-   the list would go into it with them. *)
-let on_first t =
+(* Enter can finish an order the person already started. An empty search
+   never chooses the first model of the catalogue. *)
+let from_query t =
   let is_made = has_chosen t && String.equal (String.trim t.query) "" in
-  { t with focus = (if is_made then Finish_order else First_match) }
+  { t with focus = (if is_made then Finish_order else By_name) }
 
 let remaining_order t =
   if t.focus = Listing_expired && has_chosen t then
@@ -613,7 +615,7 @@ let ready t =
   | New_order { chosen = first :: next; _ }, Finish_order -> Some (first, next)
   | New_order { chosen = []; _ }, Finish_order
   | (Change _ | Add _ | Everywhere _ | Describe _), Finish_order
-  | _, (On_line _ | First_match | No_selection | Listing_expired) -> None
+  | _, (On_line _ | By_name | No_selection | Choice_changed | Listing_expired) -> None
 
 let start settings purpose =
   let t =
@@ -635,7 +637,7 @@ let start settings purpose =
         { t with manner = manner_of was; accounts = was.accounts }
   | Everywhere { service; model } ->
       on_model settings ~service ~model { t with manner = As_each_step_says }
-  | Add _ | New_order _ -> on_first t
+  | Add _ | New_order _ -> from_query t
   | Describe _ ->
       Option.fold ~none:t
         ~some:(fun line -> ask ~said:(said_so_far t line) t)
@@ -693,7 +695,7 @@ let turn_accounts settings by t =
 let type_text text t =
   match t.question with
   | Some question -> { t with question = Some { question with window = question.window ^ text } }
-  | None -> on_first { t with query = t.query ^ text }
+  | None -> from_query { t with query = t.query ^ text }
 
 let backspace t =
   match t.question with
@@ -703,9 +705,9 @@ let backspace t =
       match t.query, t.purpose with
       | "", New_order { for_everybody; chosen = _ :: _ as chosen } ->
           let chosen = List.take (List.length chosen - 1) chosen in
-          on_first { t with purpose = New_order { for_everybody; chosen } }
+          from_query { t with purpose = New_order { for_everybody; chosen } }
       | _, (New_order _ | Change _ | Add _ | Everywhere _ | Describe _) ->
-          on_first { t with query = Models_words.without_last t.query })
+          from_query { t with query = Models_words.without_last t.query })
 
 let turn_tools t =
   match t.question with
@@ -730,10 +732,7 @@ let stop_asking t = { t with question = None }
 let with_listing settings ~account listing t =
   let now = under_cursor settings t in
   let t = { t with listings = (account, listing) :: List.remove_assoc account t.listings } in
-  match now with
-  | None when t.focus = First_match -> { t with focus = No_selection }
-  | None -> t
-  | Some item -> on_same settings item t
+  keep_choice settings ~changed:false now t
 
 let ask_account settings ~(request : Wire_model_listing.request) =
   with_listing settings ~account:request.account (Asked request)
@@ -766,17 +765,12 @@ let apply_listing settings ~(request : Wire_model_listing.request) result t =
     | Line (Offered _ | Written _) | More _ -> false
   in
   let items = items settings t in
-  match List.find_index is_its items with
-  | Some index when waits ->
-      let focus =
-        if String.trim t.query = "" then On_line index
-        else
-          match exact_choice t items with
-          | Some at when Option.fold ~none:false ~some:is_its (List.nth_opt items at) -> On_line at
-          | Some _ | None -> No_selection
-      in
-      { t with focus }
-  | Some _ | None -> t
+  if not (waits && List.exists is_its items) then t
+  else
+    match exact_choice t items with
+    | Some at when Option.fold ~none:false ~some:is_its (List.nth_opt items at) ->
+        { t with focus = By_name }
+    | Some _ | None -> { t with focus = No_selection }
 
 let heard ?(defer = false) settings ~request result t =
   if not (awaits settings ~request t) then t

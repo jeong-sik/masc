@@ -109,7 +109,10 @@ let not_found settings choice =
     (passed_over settings choice)
 
 let why_nothing settings choice =
-  if choice.focus = Listing_expired then
+  if choice.focus = Choice_changed then
+    Say.make ~ko:"목록이나 설정이 바뀌었습니다. 방향키로 다시 선택하세요."
+      ~en:"The list or settings changed. Choose again with the arrow keys."
+  else if choice.focus = Listing_expired then
     match remaining_order choice with
     | Some _ ->
         Say.make ~ko:"설정이 바뀌어 이전 목록이 만료됐습니다. 다시 조회하거나 Tab으로 남은 순서를 확인하세요."
@@ -127,8 +130,8 @@ let why_nothing settings choice =
         Say.make ~ko:"방향키로 목록을 조회할 계정이나 사용할 제공자를 선택하세요."
           ~en:"Use the arrow keys to choose an account to query or a service to call."
     | Line (Listed _ | Offered _) :: _ ->
-        Say.make ~ko:"방향키로 사용할 모델을 고르거나 정확한 모델 ID를 입력하세요."
-          ~en:"Choose a model with the arrow keys or enter its full ID."
+        Say.make ~ko:"방향키로 고르거나 제공자 ID와 모델 ID를 함께 입력하세요."
+          ~en:"Choose with the arrow keys or enter the service ID and full model ID."
 
 type decision =
   | Save of Models_edit.t

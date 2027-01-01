@@ -208,6 +208,8 @@ let test_an_unlisted_model_waits_for_its_service () =
        unchosen typed;
        unchosen (read settings typed))
     [ "gpt-nova-7 high 300k"; "claude-opus-6 300k"; "nova-7 300k"; "claude claude-opus-6 300k" ];
+  unchosen (choose "");
+  unchosen (fst (press (letters "n") opened));
   unchosen (choose "sol high 180k");
   unchosen (choose "gpt-6.2");
   let selected = fst (press [ down ] (choose "claude-opus-6 300k")) in

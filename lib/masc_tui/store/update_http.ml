@@ -154,12 +154,12 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_keeper_context.keeper_cache_outcome ~now ~keeper ~turn_ref result m
   | Msg.Reply_keeper_next_request { keeper; result } ->
       Update_http_keeper_context.keeper_next_request ~now ~keeper result m
-  | Msg.Reply_keeper_prompt_captures { keeper; result } ->
-      Update_http_keeper_context.keeper_prompt_captures ~now ~keeper result m
-  | Msg.Reply_keeper_prompt_capture { keeper; turn_ref; result } ->
-      Update_http_keeper_context.keeper_prompt_capture ~now ~keeper ~turn_ref result m
-  | Msg.Reply_keeper_prompt_diff { keeper; from_ref; to_ref; result } ->
-      Update_http_keeper_context.keeper_prompt_diff ~now ~keeper ~from_ref ~to_ref result m
+  | Msg.Reply_keeper_prompt_captures { keeper; generation; result } ->
+      Update_http_keeper_context.keeper_prompt_captures ~now ~keeper ~generation result m
+  | Msg.Reply_keeper_prompt_capture { keeper; turn_ref; generation; result } ->
+      Update_http_keeper_context.keeper_prompt_capture ~now ~keeper ~generation ~turn_ref result m
+  | Msg.Reply_keeper_prompt_diff { keeper; from_ref; to_ref; generation; result } ->
+      Update_http_keeper_context.keeper_prompt_diff ~now ~keeper ~generation ~from_ref ~to_ref result m
   | Msg.Reply_keeper_turn_transcript { keeper; turn_ref; result } ->
       Update_http_keeper_context.keeper_turn_transcript ~now ~keeper ~turn_ref result m
   | Msg.Reply_keeper_tool_stats { keeper; result } ->

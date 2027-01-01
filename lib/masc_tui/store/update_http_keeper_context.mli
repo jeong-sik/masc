@@ -49,6 +49,7 @@ val keeper_next_request :
 val keeper_prompt_captures :
   now:Clock.Mono.t ->
   keeper:string ->
+  generation:int ->
   (Wire_prompt_capture.prompt_capture_index, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
@@ -56,6 +57,7 @@ val keeper_prompt_captures :
 val keeper_prompt_capture :
   now:Clock.Mono.t ->
   keeper:string ->
+  generation:int ->
   turn_ref:string ->
   (Wire_prompt_capture.prompt_capture, Msg.http_error) result ->
   Model.t ->
@@ -64,6 +66,7 @@ val keeper_prompt_capture :
 val keeper_prompt_diff :
   now:Clock.Mono.t ->
   keeper:string ->
+  generation:int ->
   from_ref:string ->
   to_ref:string ->
   (Wire_prompt_capture.prompt_diff, Msg.http_error) result ->

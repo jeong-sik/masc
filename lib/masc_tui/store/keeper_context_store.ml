@@ -95,6 +95,11 @@ type identity_row =
   | Identity_row_account of { provider : string; account : string }
   | Identity_row_github
 
+type prompt_read =
+  | Prompt_index
+  | Prompt_detail of string
+  | Prompt_comparison of string * string
+
 type keeper_state = {
   trace_section : trace_section;
   runtime_trace_scroll_offset : int;
@@ -111,6 +116,9 @@ type keeper_state = {
   absent_cache_outcome_ref : string option;
   next_request : Wire_turn_forecast.next_request_forecast Observed.t;
   next_request_absent : bool;
+  prompt_index_generation : int;
+  prompt_detail_generation : int;
+  prompt_diff_generation : int;
   prompt_captures : Wire_prompt_capture.prompt_capture_index Observed.t;
   prompt_captures_absent : bool;
   prompt_capture_auth_denied : bool;
@@ -191,6 +199,9 @@ let empty_keeper_state =
     absent_cache_outcome_ref = None;
     next_request = Observed.unreported;
     next_request_absent = false;
+    prompt_index_generation = 0;
+    prompt_detail_generation = 0;
+    prompt_diff_generation = 0;
     prompt_captures = Observed.unreported;
     prompt_captures_absent = false;
     prompt_capture_auth_denied = false;
@@ -442,6 +453,55 @@ let effective_compare_turn_ref ks =
   | Some explicit when List.exists (String.equal explicit) candidates ->
       Some explicit
   | Some _ | None -> List.nth_opt candidates 0
+
+let prompt_generation ks = function
+  | Prompt_index -> ks.prompt_index_generation
+  | Prompt_detail _ -> ks.prompt_detail_generation
+  | Prompt_comparison _ -> ks.prompt_diff_generation
+
+let next_prompt_generation ks request = prompt_generation ks request + 1
+
+let selected_prompt_read ks = function
+  | Prompt_index -> true
+  | Prompt_detail turn_ref ->
+      Option.equal String.equal (Some turn_ref) (selected_turn_ref ks)
+  | Prompt_comparison (from_ref, to_ref) ->
+      Option.equal String.equal (Some to_ref) (selected_turn_ref ks)
+      && Option.equal String.equal (Some from_ref) (effective_compare_turn_ref ks)
+
+let reserve_prompt_read ~keeper ~generation ~read request t =
+  let ks = get_keeper ~keeper t in
+  if generation <= prompt_generation ks request || not (selected_prompt_read ks request)
+  then t
+  else
+    update_keeper ~keeper
+      (fun ks ->
+        match request with
+        | Prompt_index ->
+            { ks with prompt_index_generation = generation;
+                      prompt_captures = Observed.supersede read ks.prompt_captures }
+        | Prompt_detail _ ->
+            { ks with prompt_detail_generation = generation;
+                      prompt_capture = Observed.supersede read ks.prompt_capture }
+        | Prompt_comparison _ ->
+            { ks with prompt_diff_generation = generation;
+                      prompt_diff = Observed.supersede read ks.prompt_diff })
+      t
+
+let pending_prompt_read = function
+  | Observed.Loading read | Observed.Value { reading = Observed.Reading read; _ } ->
+      not read.invalidated
+  | Observed.Value { reading = (Observed.Idle | Observed.Read_failed _); _ }
+  | Observed.Failed _ | Observed.Absent | Observed.Unreported -> false
+
+let prompt_read_current ~keeper ~generation request t =
+  let ks = get_keeper ~keeper t in
+  Int.equal generation (prompt_generation ks request)
+  && selected_prompt_read ks request
+  && match request with
+     | Prompt_index -> pending_prompt_read ks.prompt_captures
+     | Prompt_detail _ -> pending_prompt_read ks.prompt_capture
+     | Prompt_comparison _ -> pending_prompt_read ks.prompt_diff
 
 let prompt_diff_for_selected_turn ks =
   match
@@ -1413,53 +1473,20 @@ let mark_prompt_captures_absent ~keeper t =
         })
     t
 
-let mark_prompt_capture_denied ~at ~keeper ?turn_ref ?diff_pair ~reason t =
+(* All three reads share the same admin gate. A current denial must
+   revoke the related reads too, or a pending success will reopen it. *)
+let mark_prompt_capture_denied ~at ~keeper ~reason t =
+  let denied () = Observed.failed ~reason ~retryable:false ~at in
   update_keeper ~keeper
     (fun ks ->
-      let ks = { ks with prompt_capture_auth_denied = true } in
-      match (turn_ref, diff_pair) with
-      | None, None ->
-          {
-            ks with
-            prompt_captures = Observed.failed ~reason ~retryable:false ~at;
-          }
-      | Some tr, None -> (
-          match selected_turn_ref ks with
-          | Some cur when not (String.equal cur tr) -> ks
-          | Some _ | None ->
-              {
-                ks with
-                prompt_capture = Observed.failed ~reason ~retryable:false ~at;
-              })
-      | None, Some (f, to_r) -> (
-          match (effective_compare_turn_ref ks, selected_turn_ref ks) with
-          | Some cf, Some ct
-            when not (String.equal cf f && String.equal ct to_r) ->
-              ks
-          | Some _, Some _ | Some _, None | None, (Some _ | None) ->
-              {
-                ks with
-                prompt_diff = Observed.failed ~reason ~retryable:false ~at;
-              })
-      | Some tr, Some (f, to_r) ->
-          let ks =
-            match selected_turn_ref ks with
-            | Some cur when not (String.equal cur tr) -> ks
-            | Some _ | None ->
-                {
-                  ks with
-                  prompt_capture = Observed.failed ~reason ~retryable:false ~at;
-                }
-          in
-          match (effective_compare_turn_ref ks, selected_turn_ref ks) with
-          | Some cf, Some ct
-            when not (String.equal cf f && String.equal ct to_r) ->
-              ks
-          | Some _, Some _ | Some _, None | None, (Some _ | None) ->
-              {
-                ks with
-                prompt_diff = Observed.failed ~reason ~retryable:false ~at;
-              })
+      { ks with
+        prompt_capture_auth_denied = true;
+        prompt_captures = denied ();
+        prompt_captures_absent = false;
+        prompt_capture = denied ();
+        absent_prompt_capture_ref = None;
+        prompt_diff = denied ();
+        absent_prompt_diff_pair = None })
     t
 
 let mark_prompt_capture_absent ~keeper ~turn_ref t =
@@ -1649,17 +1676,33 @@ let apply_next_request ~observed_at ~keeper forecast t =
 (* A preparation can be replaced without changing its turn reference.
    The index is bounded, so an exact detail read can stand on its own when
    the turn is outside it. Comparisons always select two indexed turns. *)
-let same_preparation ks (capture : Wire_prompt_capture.prompt_capture) =
+let compatible_detail ks (capture : Wire_prompt_capture.prompt_capture) =
+  let carrier ~present ~bytes text =
+    match text with
+    | None -> not present && Int.equal bytes 0
+    | Some s -> present && Int.equal bytes (String.length s)
+  in
   match indexed_capture ks capture.pc_turn_ref with
   | None -> true
   | Some entry ->
-      Float.equal entry.pie_captured_at_unix capture.pc_captured_at_unix
+      (* Older servers sent an id in the GraphQL index before they sent
+         one in the detail. Keep such a body visibly turn-scoped. *)
+      Option.for_all
+        (fun id -> Option.exists (Agent_core_sha256.equal id) entry.pie_capture_id)
+        capture.pc_capture_id
+      && Float.equal entry.pie_captured_at_unix capture.pc_captured_at_unix
+      && carrier ~present:entry.pie_has_assembled ~bytes:entry.pie_assembled_bytes
+           capture.pc_assembled
+      && carrier ~present:entry.pie_has_system_prompt ~bytes:entry.pie_system_prompt_bytes
+           capture.pc_system_prompt
       && Int.equal (List.compare_lengths entry.pie_blocks capture.pc_blocks) 0
       && List.for_all2
            (fun (b : Wire_prompt_capture.prompt_index_block)
                 (c : Wire_prompt_capture.prompt_captured_block) ->
              Prompt_block_id.equal b.pib_id c.pcb_id && Int.equal b.pib_bytes c.pcb_bytes
-             && Agent_core_sha256.equal b.pib_sha256 c.pcb_sha256)
+             && Agent_core_sha256.equal b.pib_sha256 c.pcb_sha256
+             && (Wire_prompt_capture.equal_prompt_block_destination b.pib_destination Dest_unverified
+                 || Wire_prompt_capture.equal_prompt_block_destination b.pib_destination c.pcb_destination))
            entry.pie_blocks capture.pc_blocks
 
 let same_preparations ks (diff : Wire_prompt_capture.prompt_diff) =
@@ -1667,7 +1710,7 @@ let same_preparations ks (diff : Wire_prompt_capture.prompt_diff) =
     match capture_id, indexed_capture ks turn_ref with
     | Some id, Some entry ->
         Float.equal entry.pie_captured_at_unix at
-        && Option.exists (String.equal id) entry.pie_capture_id
+        && Option.exists (Agent_core_sha256.equal id) entry.pie_capture_id
     | _ -> false
   in
   matches diff.pd_from_turn_ref diff.pd_from_captured_at_unix diff.pd_from_capture_id
@@ -1676,25 +1719,67 @@ let same_preparations ks (diff : Wire_prompt_capture.prompt_diff) =
 let apply_prompt_captures ~observed_at ~keeper index t =
   update_keeper ~keeper
     (fun ks ->
-      let ks = sync_prompt_diff_slot
+      let previous = ks in
+      let ks =
         { ks with
           prompt_captures =
             Observed.settle (Observed.answer ~observed_at index) ks.prompt_captures;
           prompt_captures_absent = false;
           prompt_capture_auth_denied = false;
         } in
-      let prompt_capture = match Observed.to_option ks.prompt_capture with
-        | Some (_, c) when not (same_preparation ks c) -> Observed.unreported
-        | Some _ | None -> ks.prompt_capture in
-      let prompt_diff = match Observed.to_option ks.prompt_diff with
-        | Some (_, _, d) when not (same_preparations ks d) -> Observed.unreported
-        | Some _ | None -> ks.prompt_diff in
+      (* Cancelling a reservation is necessary even when its body has
+         not arrived. A legacy reply has no id to check and an error
+         has no body at all. Unchanged index refreshes preserve reads. *)
+      let same_entry (a : Wire_prompt_capture.prompt_index_entry)
+          (b : Wire_prompt_capture.prompt_index_entry) =
+        Option.equal Agent_core_sha256.equal a.pie_capture_id b.pie_capture_id
+        && Float.equal a.pie_captured_at_unix b.pie_captured_at_unix
+        && Bool.equal a.pie_has_assembled b.pie_has_assembled
+        && Int.equal a.pie_assembled_bytes b.pie_assembled_bytes
+        && Bool.equal a.pie_has_system_prompt b.pie_has_system_prompt
+        && Int.equal a.pie_system_prompt_bytes b.pie_system_prompt_bytes
+        && List.equal
+             (fun (x : Wire_prompt_capture.prompt_index_block)
+                  (y : Wire_prompt_capture.prompt_index_block) ->
+               Prompt_block_id.equal x.pib_id y.pib_id
+               && Int.equal x.pib_bytes y.pib_bytes
+               && Agent_core_sha256.equal x.pib_sha256 y.pib_sha256
+               && Wire_prompt_capture.equal_prompt_block_destination
+                    x.pib_destination y.pib_destination)
+             a.pie_blocks b.pie_blocks
+      in
+      let replaced turn_ref =
+        not (Option.equal same_entry (indexed_capture previous turn_ref)
+               (indexed_capture ks turn_ref))
+      in
+      let changed = Option.exists replaced (selected_turn_ref ks) in
+      let prompt_capture =
+        match Observed.to_option ks.prompt_capture with
+        | Some (_, c) when not (compatible_detail ks c)
+                          || (changed && Option.is_none c.pc_capture_id) ->
+            Observed.unreported
+        | None when changed -> Observed.unreported
+        | Some _ when changed && pending_prompt_read ks.prompt_capture ->
+            Observed.settle Observed.answer_not_ready ks.prompt_capture
+        | Some _ | None -> ks.prompt_capture
+      in
+      let from_ref = effective_compare_turn_ref ks in
+      let comparison_changed =
+        changed || Option.exists replaced from_ref
+        || not (Option.equal String.equal from_ref (effective_compare_turn_ref previous))
+      in
+      let prompt_diff =
+        if comparison_changed then Observed.unreported
+        else match Observed.to_option ks.prompt_diff with
+          | Some (_, _, d) when not (same_preparations ks d) -> Observed.unreported
+          | Some _ | None -> ks.prompt_diff
+      in
       let present turn_ref = Option.is_some (indexed_capture ks turn_ref) in
       let absent_prompt_capture_ref = match ks.absent_prompt_capture_ref with
-        | Some tr when present tr -> None
+        | Some tr when changed || present tr -> None
         | Some _ | None -> ks.absent_prompt_capture_ref in
       let absent_prompt_diff_pair = match ks.absent_prompt_diff_pair with
-        | Some (a,b) when present a && present b -> None
+        | Some (a,b) when comparison_changed || (present a && present b) -> None
         | Some _ | None -> ks.absent_prompt_diff_pair in
       { ks with prompt_capture; prompt_diff; absent_prompt_capture_ref; absent_prompt_diff_pair })
     t
@@ -1703,10 +1788,19 @@ let apply_prompt_capture ~observed_at ~keeper ~turn_ref
     (capture : Wire_prompt_capture.prompt_capture) t =
   update_keeper ~keeper
     (fun ks ->
-      if not (String.equal keeper capture.pc_keeper && String.equal turn_ref capture.pc_turn_ref
-              && Option.equal String.equal (Some turn_ref) (selected_turn_ref ks)
-              && same_preparation ks capture)
-      then ks
+      let loses_identity =
+        match capture.pc_capture_id, prompt_capture_for_selected_turn ks with
+        | None, Some previous -> Option.is_some previous.pc_capture_id
+        | Some _, _ | None, None -> false
+      in
+      if loses_identity
+         || not (String.equal keeper capture.pc_keeper && String.equal turn_ref capture.pc_turn_ref
+                 && Option.equal String.equal (Some turn_ref) (selected_turn_ref ks)
+                 && compatible_detail ks capture)
+      then
+        if pending_prompt_read ks.prompt_capture then
+          { ks with prompt_capture = Observed.settle Observed.answer_not_ready ks.prompt_capture }
+        else ks
       else
         {
           ks with
@@ -1730,7 +1824,10 @@ let apply_prompt_diff ~observed_at ~keeper ~from_ref ~to_ref (diff : Wire_prompt
       if not (matches && String.equal keeper diff.pd_keeper
               && String.equal from_ref diff.pd_from_turn_ref && String.equal to_ref diff.pd_to_turn_ref
               && same_preparations ks diff)
-      then ks
+      then
+        if pending_prompt_read ks.prompt_diff then
+          { ks with prompt_diff = Observed.settle Observed.answer_not_ready ks.prompt_diff }
+        else ks
       else
         {
           ks with

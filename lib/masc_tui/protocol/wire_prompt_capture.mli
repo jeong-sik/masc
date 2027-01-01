@@ -28,7 +28,7 @@ type prompt_index_entry = {
   pie_trace_id : string;
   pie_absolute_turn : int;
   pie_captured_at_unix : float;
-  pie_capture_id : string option;
+  pie_capture_id : Agent_core_sha256.t option;
   pie_total_block_bytes : int;
   pie_assembled_bytes : int;
   pie_has_assembled : bool;
@@ -58,6 +58,7 @@ type prompt_capture = {
   pc_trace_id : string;
   pc_absolute_turn : int;
   pc_captured_at_unix : float;
+  pc_capture_id : Agent_core_sha256.t option;
   pc_blocks : prompt_captured_block list;  (** Assembly order. *)
   pc_assembled : string option;
   pc_assembled_bytes : int;
@@ -157,8 +158,8 @@ type prompt_diff = {
   pd_to_turn_ref : string;
   pd_from_captured_at_unix : float;
   pd_to_captured_at_unix : float;
-  pd_from_capture_id : string option;
-  pd_to_capture_id : string option;
+  pd_from_capture_id : Agent_core_sha256.t option;
+  pd_to_capture_id : Agent_core_sha256.t option;
   pd_summary : prompt_diff_summary;
   pd_blocks : prompt_block_diff list;
   pd_system_prompt : prompt_carrier_diff;
@@ -173,7 +174,8 @@ val decode_prompt_capture_index :
 val decode_prompt_capture : Yojson.Safe.t -> (prompt_capture, string) result
 (** Strictly decode [masc.prompt-capture.v1]. Verifies block [bytes] and
     [sha256] against [text], [assembled_bytes] against [assembled], and atomic
-    [system_prompt]/[system_prompt_partition] presence. *)
+    [system_prompt]/[system_prompt_partition] presence. Older detail responses
+    omit [capture_id]. A present identifier must be a single SHA-256 digest. *)
 
 val decode_prompt_diff : Yojson.Safe.t -> (prompt_diff, string) result
 (** Strictly decode [masc.prompt-diff.v1]. Refuses unknown schema, diff status,

@@ -193,6 +193,15 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
     else Typography.anchor ~bg theme
   in
   let prefix = if focused then Glyph.to_utf8 Glyph.Focus_caret ^ " " else "" in
+  let prefix =
+    match st.prompt_blocks_mode with
+    | Keeper_context_store.Prompt_mode_block_diff -> prefix
+    | Prompt_mode_block_text | Prompt_mode_system_prompt | Prompt_mode_assembled ->
+        (match Keeper_context_store.prompt_capture_for_selected_turn st with
+         | Some c when Option.is_none c.pc_capture_id ->
+             prefix ^ Ops_common.say model ~ko:"턴 기준 · " ~en:"Turn only · "
+         | Some _ | None -> prefix)
+  in
   let turn_ref_s = Ids.Turn_ref.to_string record.turn_ref in
   let hdr =
     match (st.prompt_blocks_mode, block_opt) with

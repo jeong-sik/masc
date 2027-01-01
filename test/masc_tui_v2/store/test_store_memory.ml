@@ -325,8 +325,17 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   let index_for_both = {index with pci_entries =
     List.map (fun (e : Wire_prompt_capture.prompt_index_entry) -> if e.pie_absolute_turn = 8
       then {e with pie_ordinary_memory_ids = Some ["f-rec"]} else e) index.pci_entries} in
-  let captures model keeper idx = Update.step ~now:t0 model
-    (Msg.Http_reply {epoch = model.Model.epoch; reply = Msg.Reply_keeper_prompt_captures {keeper; result = Ok idx}}) in
+  let captures (model : Model.t) keeper idx =
+    let module S = Keeper_context_store in
+    let ks = S.get_keeper ~keeper model.keeper_context in
+    let generation = S.next_prompt_generation ks Prompt_index in
+    let req = Cmd.Get_keeper_prompt_captures {keeper; limit = 100; generation} in
+    let read = Cmd.read_of_get ~epoch:model.epoch ~now:t0 req in
+    let keeper_context = S.reserve_prompt_read ~keeper ~generation ~read Prompt_index
+        model.keeper_context in
+    Update.step ~now:t0 {model with keeper_context}
+      (Msg.Http_reply {epoch = model.epoch; reply =
+          Msg.Reply_keeper_prompt_captures {keeper; generation; result = Ok idx}}) in
   let wrong, wrong_cmds = captures early "beta" {index_for_both with pci_keeper = "beta"} in
   Alcotest.(check bool) "another keeper's captures never start a transcript" false
     (has_path (Wire_turn_records.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#8") (get_paths wrong_cmds));
@@ -337,7 +346,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   Alcotest.(check bool) "relationship dive stays on the open fact after the list reorders" true
     (match diagram.knowledge.memory_diagram with
      | Some {source = Knowledge_state.Diagram_source_category_graph (Some "f-rec"); _} -> true | _ -> false);
-  let m_scene = accepted m_scene (Msg.Reply_keeper_prompt_captures {keeper = "alpha"; result = Ok index}) in
+  let m_scene, _ = captures m_scene "alpha" index in
   let kept, _ = enter m_scene in
   Alcotest.(check bool) "Enter opens the same highlighted fact after a later capture promotes another fact" true
     (match kept.knowledge.memory_reading with
@@ -1187,13 +1196,13 @@ let suites =
                 [
                   ( "prompt captures",
                     Cmd.Get_keeper_prompt_captures
-                      { keeper = "k1"; limit = 20 } );
+                      { keeper = "k1"; limit = 20; generation = 1 } );
                   ( "prompt capture",
                     Cmd.Get_keeper_prompt_capture
-                      { keeper = "k1"; turn_ref = "t-1" } );
+                      { keeper = "k1"; turn_ref = "t-1"; generation = 1 } );
                   ( "prompt diff",
                     Cmd.Get_keeper_prompt_diff
-                      { keeper = "k1"; from_ref = "t-1"; to_ref = "t-2" } );
+                      { keeper = "k1"; from_ref = "t-1"; to_ref = "t-2"; generation = 1 } );
                   ("artifact checks", Cmd.Get_artifact_checks);
                 ]
               in

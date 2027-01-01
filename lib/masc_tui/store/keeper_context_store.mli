@@ -104,6 +104,11 @@ type identity_row =
   | Identity_row_account of { provider : string; account : string }
   | Identity_row_github
 
+type prompt_read =
+  | Prompt_index
+  | Prompt_detail of string
+  | Prompt_comparison of string * string
+
 type keeper_state = {
   trace_section : trace_section;
   runtime_trace_scroll_offset : int;
@@ -120,6 +125,9 @@ type keeper_state = {
   absent_cache_outcome_ref : string option;
   next_request : Wire_turn_forecast.next_request_forecast Observed.t;
   next_request_absent : bool;
+  prompt_index_generation : int;
+  prompt_detail_generation : int;
+  prompt_diff_generation : int;
   prompt_captures : Wire_prompt_capture.prompt_capture_index Observed.t;
   prompt_captures_absent : bool;
   prompt_capture_auth_denied : bool;
@@ -189,6 +197,15 @@ type t = {
 val empty : t
 val empty_keeper_state : keeper_state
 val get_keeper : keeper:string -> t -> keeper_state
+
+(** Independent generations for the index, selected body and comparison.
+    Reserve only requests admitted by the planner. A reply must still own
+    an outstanding read for this selection, including on errors. *)
+val next_prompt_generation : keeper_state -> prompt_read -> int
+val reserve_prompt_read :
+  keeper:string -> generation:int -> read:Observed.read -> prompt_read -> t -> t
+val prompt_read_current :
+  keeper:string -> generation:int -> prompt_read -> t -> bool
 
 val equal_trace_section : trace_section -> trace_section -> bool
 val all_trace_sections : trace_section list
@@ -371,13 +388,7 @@ val mark_call_evidence_absent : keeper:string -> turn_ref:string -> t -> t
 val mark_next_request_absent : keeper:string -> t -> t
 val mark_prompt_captures_absent : keeper:string -> t -> t
 val mark_prompt_capture_denied :
-  at:Clock.Mono.t ->
-  keeper:string ->
-  ?turn_ref:string ->
-  ?diff_pair:(string * string) ->
-  reason:string ->
-  t ->
-  t
+  at:Clock.Mono.t -> keeper:string -> reason:string -> t -> t
 val mark_prompt_capture_absent : keeper:string -> turn_ref:string -> t -> t
 val mark_prompt_capture_failed :
   at:Clock.Mono.t ->
@@ -446,6 +457,8 @@ val apply_prompt_capture :
   Wire_prompt_capture.prompt_capture ->
   t ->
   t
+(** A detail carrying a preparation id must agree with the selected
+    index entry when one exists. Older details remain turn-scoped. *)
 
 val apply_prompt_diff :
   observed_at:Clock.Mono.t ->

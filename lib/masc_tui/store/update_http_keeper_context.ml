@@ -374,9 +374,17 @@ let keeper_next_request ~now ~keeper
             ~source:(Health.Source_keeper keeper) ~ko:"다음 요청 예측 조회"
             ~en:"Next request forecast fetch" err m)
 
-let keeper_prompt_captures ~now ~keeper
+let keeper_prompt_captures ~now ~keeper ~generation
     (result : (Wire_prompt_capture.prompt_capture_index, Msg.http_error) result) (m : Model.t) =
+  let current =
+    Keeper_context_store.prompt_read_current ~keeper ~generation Prompt_index
+      m.keeper_context
+  in
   match result with
+  | Ok _ when not current -> m, []
+  | Error err when not current ->
+      Update_reply_failure.stale_err_reply ~now ~source:(Health.Source_keeper keeper)
+        ~ko:"프롬프트 기록 목록 조회" ~en:"Prompt captures index fetch" err m
   | Ok idx ->
       if not (String.equal keeper idx.pci_keeper) then m, []
       else
@@ -408,9 +416,17 @@ let keeper_prompt_captures ~now ~keeper
           let next, transcript = View_fetches.refresh_memory_reading ~keeper ~previous:m next in
           next, effects @ transcript)
 
-let keeper_prompt_capture ~now ~keeper ~turn_ref
+let keeper_prompt_capture ~now ~keeper ~generation ~turn_ref
     (result : (Wire_prompt_capture.prompt_capture, Msg.http_error) result) (m : Model.t) =
+  let current =
+    Keeper_context_store.prompt_read_current ~keeper ~generation (Prompt_detail turn_ref)
+      m.keeper_context
+  in
   match result with
+  | Ok _ when not current -> m, []
+  | Error err when not current ->
+      Update_reply_failure.stale_err_reply ~now ~source:(Health.Source_keeper keeper)
+        ~ko:"프롬프트 턴 캡처 조회" ~en:"Prompt turn capture fetch" err m
   | Ok capture ->
       ( {
           m with
@@ -426,7 +442,7 @@ let keeper_prompt_capture ~now ~keeper ~turn_ref
               m with
               keeper_context =
                 Keeper_context_store.mark_prompt_capture_denied ~at:now ~keeper
-                  ~turn_ref ~reason:(Msg.http_error_detail err) m.keeper_context;
+                  ~reason:(Msg.http_error_detail err) m.keeper_context;
             }
           , [] )
       | Msg.Http_error { status = 404; _ } ->
@@ -451,9 +467,17 @@ let keeper_prompt_capture ~now ~keeper ~turn_ref
             ~source:(Health.Source_keeper keeper) ~ko:"프롬프트 턴 캡처 조회"
             ~en:"Prompt turn capture fetch" err m)
 
-let keeper_prompt_diff ~now ~keeper ~from_ref ~to_ref
+let keeper_prompt_diff ~now ~keeper ~generation ~from_ref ~to_ref
     (result : (Wire_prompt_capture.prompt_diff, Msg.http_error) result) (m : Model.t) =
+  let current =
+    Keeper_context_store.prompt_read_current ~keeper ~generation (Prompt_comparison (from_ref, to_ref))
+      m.keeper_context
+  in
   match result with
+  | Ok _ when not current -> m, []
+  | Error err when not current ->
+      Update_reply_failure.stale_err_reply ~now ~source:(Health.Source_keeper keeper)
+        ~ko:"프롬프트 턴 비교 조회" ~en:"Prompt turn diff fetch" err m
   | Ok diff ->
       ( {
           m with
@@ -469,7 +493,6 @@ let keeper_prompt_diff ~now ~keeper ~from_ref ~to_ref
               m with
               keeper_context =
                 Keeper_context_store.mark_prompt_capture_denied ~at:now ~keeper
-                  ~diff_pair:(from_ref, to_ref)
                   ~reason:(Msg.http_error_detail err) m.keeper_context;
             }
           , [] )

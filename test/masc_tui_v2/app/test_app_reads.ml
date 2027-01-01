@@ -2009,8 +2009,12 @@ let test_keeper_prompt_read_identity () =
     let accepted =
       match reply req json with
       | Msg.Reply_keeper_context_turn_records {result; _} -> decoded result
-      | Msg.Reply_keeper_prompt_capture {result; _} -> decoded result
-      | Msg.Reply_keeper_prompt_diff {result; _} -> decoded result
+      | Msg.Reply_keeper_prompt_capture {generation; result; _} ->
+          Alcotest.(check int) "capture retains the read generation" 37 generation;
+          decoded result
+      | Msg.Reply_keeper_prompt_diff {generation; result; _} ->
+          Alcotest.(check int) "comparison retains the read generation" 38 generation;
+          decoded result
       | Msg.Reply_keeper_cache_outcome {result; _} -> decoded result
       | Msg.Reply_keeper_next_request {result; _} -> decoded result
       | Msg.Reply_keeper_provider_input {result; _} -> decoded result
@@ -2060,7 +2064,7 @@ let test_keeper_prompt_read_identity () =
   let identity owner turn number =
     ["keeper", `String owner; "turn_ref", `String turn; "trace_id", `String "trace-1";
      "absolute_turn", `Int number; "captured_at", `Float 1.] in
-  compare_turns (Cmd.Get_keeper_prompt_capture {keeper; turn_ref}) (fun owner turn number ->
+  compare_turns (Cmd.Get_keeper_prompt_capture {keeper; turn_ref; generation = 37}) (fun owner turn number ->
     `Assoc (identity owner turn number @ [
       "schema", `String "masc.prompt-capture.v1"; "blocks", `List [];
       "system_prompt", `Null; "system_prompt_partition", `Null;
@@ -2074,7 +2078,7 @@ let test_keeper_prompt_read_identity () =
       ["from_total_bytes";"to_total_bytes";"delta_bytes";"blocks_added";"blocks_removed";
        "blocks_changed";"blocks_unchanged"]);
     "system_prompt", absent; "assembled", absent; "blocks", `List []] in
-  let comparison = Cmd.Get_keeper_prompt_diff {keeper; from_ref = other; to_ref = turn_ref} in
+  let comparison = Cmd.Get_keeper_prompt_diff {keeper; from_ref = other; to_ref = turn_ref; generation = 38} in
   compare_owners comparison (fun owner -> diff owner other turn_ref);
   check "a different comparison base" comparison false (diff keeper "trace-2#1" turn_ref);
   check "a different target" comparison false (diff keeper other "trace-2#2");

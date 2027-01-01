@@ -86,6 +86,10 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
       scoped (Printf.sprintf "#scene=%d" request.generation)
   (* A reopened view of the same machine must not join the old view's read. *)
   | Cmd.Get_machine_screen { id; _ } -> scoped (Printf.sprintf "#machine-screen=%d" id)
+  | Cmd.Get_keeper_prompt_captures { generation; _ }
+  | Cmd.Get_keeper_prompt_capture { generation; _ }
+  | Cmd.Get_keeper_prompt_diff { generation; _ } ->
+      scoped (Printf.sprintf "#prompt=%d" generation)
   | Cmd.Get_keeper_turn_flow { generation; _ } -> scoped (Printf.sprintf "#turn-flow=%d" generation)
   | Cmd.Get_keeper_items { generation; _ } -> scoped (Printf.sprintf "#wardrobe=%d" generation)
   (* A re-read must not join the read of an earlier view. *)
@@ -154,9 +158,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_keeper_provider_input_part _
   | Cmd.Get_keeper_cache_outcome _
   | Cmd.Get_keeper_next_request _
-  | Cmd.Get_keeper_prompt_captures _
-  | Cmd.Get_keeper_prompt_capture _
-  | Cmd.Get_keeper_prompt_diff _
   | Cmd.Get_keeper_turn_transcript _
   | Cmd.Get_keeper_tool_stats _
   | Cmd.Get_keeper_tool_result _

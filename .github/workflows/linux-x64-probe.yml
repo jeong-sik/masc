@@ -231,11 +231,15 @@ jobs:
           import json
           old,new=(json.load(open(name+'.json')) for name in ['before','after'])
           for row in (old,new):
-            print('rundown',[(q['room'], q['played_s'], q['uncovered_s'],q['booked_on_time'],q['requested']) for q in row])
-          assert all(x["underway"] and x["booked_on_time"] for x in new[:3])
-          assert [x["played_s"] for x in new]==[183,183,221,0]
-          assert new[3]["requested"]=="pending"
-          assert new[0]["uncovered_s"]<old[0]["uncovered_s"] and new[1]["uncovered_s"]<old[1]["uncovered_s"]
+            print('rundown',[(q['room'], q['before_intro_s'], q['played_s'], q['uncovered_s'],q['booked_on_time'],q['requested']) for q in row])
+          for row in (old,new):
+            assert all(row[i]["booked_on_time"] for i in (0,1,2,4))
+            assert row[3]["requested"]=="pending" and row[3]["played_s"]==0 and not row[3]["underway"]
+          assert [x["played_s"] for x in new]==[183,183,221,0,183]
+          assert [x["before_intro_s"] for x in old[:3]]==[5,5,0]
+          assert all(new[i]["underway"] and new[i]["before_intro_s"]==0 for i in (0,1,2,4))
+          assert all(new[i]["uncovered_s"]<=old[i]["uncovered_s"] for i in range(len(new)))
+          assert new[4]["uncovered_s"]<old[4]["uncovered_s"] and new[4]["uncovered_s"]==1
           OBSERVE
       - name: Check station music, handoffs, programme timing and planning without skips
         if: always()

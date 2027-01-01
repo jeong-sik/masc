@@ -32,16 +32,17 @@ async def measure(t,room,listener):
         if current and current["id"] not in {v["id"] for v in observed}:
             observed.append(current)
     actual=[dict(type=v["kind"],start=round(v["started_at"]-at,3),end=round(v["ends_at"]-at,3),
-                 heard=v["track_id"],seconds=v["duration"],ad=v["audio_file"]=="spot.mp3") for v in observed]
+                 heard=v["track_id"],seconds=v["duration"],ad=v["audio_file"]=="spot-1630.mp3") for v in observed]
     songs=[v for v in actual if v["type"]=="track"]
     return dict(room=room,listener=listener,cut=at,requested=(t.store.get_listener_request(req["id"])["status"] if listener else None),
                 scheduled_song=t.sea["id"],shorter=short["id"],prepared=prior.recording.track_id if prior else None,
                 underway=bool(intro_id),events=actual,
                 booked_on_time=any(v['ad'] and v['start']==room for v in actual),
+                before_intro_s=actual[0]["start"] if actual else room,
                 played_s=songs[0]["seconds"] if songs else 0,
                 uncovered_s=round(room-sum(min(room,v["end"])-v["start"] for v in actual),3))
 a=[]
-for room,listener in [(200,False),(224,False),(230,False),(200,True)]:
+for room,listener in [(200,False),(224,False),(230,False),(200,True),(190,False)]:
     class Scenario(ShowSongTests):
         async def exercise(self):
             a.append(await measure(self,room,listener))

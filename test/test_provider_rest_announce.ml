@@ -49,11 +49,12 @@ let test_every_writer_reports_a_record () =
       Runtime_candidate_backpressure.create_candidate
         ~binding:Runtime_candidate_backpressure.Official_client_binding
     in
-    Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:(Some rest_retry_after_s);
-    Runtime_candidate_backpressure.note_failed_attempt ~candidate
+    let noted_at = Unix.gettimeofday () in
+    Runtime_candidate_backpressure.note_rate_limit_at ~noted_at ~candidate ~retry_after:(Some rest_retry_after_s);
+    Runtime_candidate_backpressure.note_failed_attempt_at ~noted_at ~candidate
       ~failure:Runtime_candidate_backpressure.Server_error
       ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"alpha");
-    Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
+    Runtime_candidate_backpressure.note_candidate_success ~started_at:(Float.succ noted_at) ~candidate;
     (* An answer with no known start moves no evidence, but it can verify a
        runtime nothing had answered on. *)
     Runtime_candidate_backpressure.note_unstarted_answer ~candidate;
@@ -157,10 +158,11 @@ let test_moved_rests_announce_their_keepers () =
     ~retry_after:(Some rest_retry_after_s);
   expect_row "a rate limit rests the Keeper's walk";
   expect_standing "a rate limit changes the runtime's standing";
-  Runtime_candidate_backpressure.note_failed_attempt ~candidate
+  let noted_at = Unix.gettimeofday () in
+  Runtime_candidate_backpressure.note_failed_attempt_at ~noted_at ~candidate
     ~failure:Runtime_candidate_backpressure.Server_error
     ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"alpha");
-  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
+  Runtime_candidate_backpressure.note_candidate_success ~started_at:(Float.succ noted_at) ~candidate;
   expect_row "a success ends the rest";
   Runtime_candidate_backpressure.note_failed_attempt ~candidate
     ~failure:Runtime_candidate_backpressure.Server_error
@@ -203,12 +205,13 @@ let test_a_wake_reads_on_the_pool () =
   fun ~clock:_ ~candidate ~heard:_ ~standings:_ ~expect_row ~expect_standing ~expect_alert:_ ->
   let installed = read_on_the_pool () in
   check bool "the baseline is read on the pool" true (installed > before);
-  Runtime_candidate_backpressure.note_rate_limit ~candidate
+  let noted_at = Unix.gettimeofday () in
+  Runtime_candidate_backpressure.note_rate_limit_at ~noted_at ~candidate
     ~retry_after:(Some rest_retry_after_s);
   expect_row "a rate limit rests the Keeper's walk";
   expect_standing "a rate limit changes the runtime's standing";
   (* The rest outlives this runtime file, so the next case would start with it. *)
-  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
+  Runtime_candidate_backpressure.note_candidate_success ~started_at:(Float.succ noted_at) ~candidate;
   expect_row "a success ends the rest";
   (* The read made at the install may still have been running when [installed]
      was taken, and may be the one that told the rest. The success is noted
@@ -313,8 +316,7 @@ let test_an_observation_without_a_reset_names_its_end_as_the_next_change () =
         | None -> fail "the default runtime is not loaded"
       in
       (* A rate limit an earlier case left would name its own end first. *)
-      Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
-        ~candidate:runtime.candidate_backpressure;
+      Runtime_candidate_backpressure.For_testing.reset ~candidate:runtime.candidate_backpressure;
       let scope = Runtime_instance.quota_scope_of_runtime runtime in
       Runtime_quota_window.note_observed_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope;
       let now = Unix.gettimeofday () in

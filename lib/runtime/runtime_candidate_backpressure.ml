@@ -80,9 +80,11 @@ type candidate =
   ; observation : observation Atomic.t
   }
 
+let empty_observation =
+  { backpressure = State.empty; waits = []; cleared_before = None; answered = None }
+
 let create_candidate ~binding =
-  { binding; observation = Atomic.make
-      { backpressure = State.empty; waits = []; cleared_before = None; answered = None } }
+  { binding; observation = Atomic.make empty_observation }
 
 let antigravity_pool candidate =
   match candidate.binding with
@@ -212,31 +214,31 @@ let retry_floor_released ~now ~floor ~noted_at ~candidate =
   let current = Atomic.get candidate.observation in
   Publication.floor_released lt now floor noted_at current.cleared_before
 
-let note_candidate_success_at ~answered_at ~candidate ~started_at =
-  let answer = { started_at = Some started_at; at = answered_at } in
-  ignore
-    (update_candidate candidate (fun observation ->
-       let cleared_before =
-         (* An unbounded clear discards the current evidence. It supplies no
-            timestamp that could invalidate observations published later. *)
-         let start = if Float.is_finite started_at then Some started_at else None in
-         Publication.extend lt observation.cleared_before start
-       in
-       keep_latest_answer answer
-         { observation with
-           backpressure = State.clear_before_answered_attempt ~started_at observation.backpressure
-         ; waits = Waits.clear lt stamp started_at observation.waits
-         ; cleared_before
-         }));
+let note_answer_at ~answered_at ~candidate ~started_at =
+  let answer = { started_at; at = answered_at } in
+  let record observation =
+    match started_at with
+    | None -> keep_latest_answer answer observation
+    | Some start ->
+      keep_latest_answer answer
+        { observation with
+          backpressure = State.clear_before_answered_attempt ~started_at:start observation.backpressure
+        ; waits = Waits.clear lt stamp start observation.waits
+        ; cleared_before = Publication.extend lt observation.cleared_before started_at
+        }
+  in
+  ignore (update_candidate candidate record);
   notify_rest_recorded ()
+
+let note_candidate_success_at ~answered_at ~candidate ~started_at =
+  let started_at = if Float.is_finite started_at then Some started_at else None in
+  note_answer_at ~answered_at ~candidate ~started_at
 
 let note_candidate_success ~candidate ~started_at =
   note_candidate_success_at ~answered_at:(now ()) ~candidate ~started_at
 
 let note_unstarted_answer_at ~answered_at ~candidate =
-  let answer = { started_at = None; at = answered_at } in
-  ignore (update_candidate candidate (keep_latest_answer answer));
-  notify_rest_recorded ()
+  note_answer_at ~answered_at ~candidate ~started_at:None
 
 let note_unstarted_answer ~candidate =
   note_unstarted_answer_at ~answered_at:(now ()) ~candidate
@@ -309,3 +311,9 @@ let candidate_backpressure ~now ~candidate =
   let observation = observe_at ~now ~candidate in
   let observed = pressure observation (raw_rate observation) in
   if State.is_empty observed then None else Some observed
+
+module For_testing = struct
+  let reset ~candidate =
+    Atomic.set candidate.observation empty_observation;
+    notify_rest_recorded ()
+end

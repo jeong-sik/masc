@@ -174,9 +174,9 @@ val observe :
 (** Record only facts about the actual dispatched frozen candidate/scope.
     [Answered] precedes syntax/domain validation. It clears candidate evidence
     older than the observed attempt start, undated quota, and a
-    provider-stated reset window recorded before that start. An unknown start
-    keeps candidate evidence and stated windows; either way the answer becomes
-    the candidate's last answer.
+    provider-stated reset window recorded before that start. A missing or
+    non-finite start keeps candidate evidence and stated windows. Either way
+    the answer becomes the candidate's last answer.
     A rate limit never exhausts sibling credentials. [Answered] also clears a credential
     refusal noted on the scope. No ownerless failed-attempt is created.
     [None] means the attempt did not retain that identity, not a live lookup. *)

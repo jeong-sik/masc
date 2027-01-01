@@ -189,7 +189,34 @@ let test_late_answers_keep_the_clearing_boundary () =
     B.note_rate_limit_at ~candidate ~noted_at:30. ~retry_after:(Some 300.);
     Alcotest.(check bool) "a simultaneous refusal remains" true
       (Option.is_some (B.candidate_backpressure ~now:40. ~candidate)))
-    [ Some 5.; None ]
+    [ Some 5.; None; Some Float.infinity; Some Float.neg_infinity; Some Float.nan ]
+;;
+
+let test_unknown_starts_keep_the_candidates_evidence () =
+  let module B = Runtime_candidate_backpressure in
+  List.iter (fun started_at ->
+    let candidate = B.create_candidate ~binding:B.Official_client_binding in
+    let noted_at = 10. and answered_at = 12. in
+    B.note_rate_limit_at ~candidate ~noted_at ~retry_after:(Some 30.);
+    B.note_failed_attempt_at ~candidate ~noted_at ~failure:B.Provider_timeout ~recorded_by:keeper_a;
+    B.note_candidate_success_at ~candidate ~started_at ~answered_at;
+    let pressure, answer = B.standing_evidence ~candidate ~now:answered_at in
+    Alcotest.(check bool) "the answer is kept without claiming a start" true
+      (match answer with
+       | Some { started_at = None; at } -> Float.equal at answered_at
+       | Some { started_at = Some _; _ } | None -> false);
+    Alcotest.(check bool) "the failed attempt remains" true
+      (Option.is_some pressure.failed_attempt);
+    Alcotest.(check bool) "the provider wait remains" true (Option.is_some pressure.rate_limit);
+    let held () = Option.is_some (B.candidate_backpressure ~candidate ~now:answered_at) in
+    B.note_candidate_success_at ~candidate ~started_at:noted_at ~answered_at;
+    Alcotest.(check bool) "the same start leaves the refusal in place" true (held ());
+    let next = Float.succ noted_at in
+    B.note_candidate_success_at ~candidate ~started_at:next ~answered_at;
+    Alcotest.(check bool) "the first later start clears both" false (held ());
+    B.note_rate_limit_at ~candidate ~noted_at:next ~retry_after:None;
+    Alcotest.(check bool) "a refusal at the new start still counts" true (held ()))
+    [ Float.infinity; Float.neg_infinity; Float.nan ]
 ;;
 
 let test_rate_and_undated_floor_coexist () =
@@ -202,9 +229,15 @@ let test_rate_and_undated_floor_coexist () =
   B.note_rate_limit_at ~candidate ~noted_at:11. ~retry_after:None;
   check "the Keeper sees both rest sources" [10., Some 10.; 11., None] (rates 12.);
   check "only the local floor remains" [11., None] (rates 20.);
-  B.note_candidate_success ~candidate ~started_at:Float.infinity;
+  B.note_candidate_success_at ~candidate ~started_at:20. ~answered_at:21.;
   B.note_rate_limit_at ~candidate ~noted_at:22. ~retry_after:(Some 1.);
-  check "unbounded clear leaves future observations usable" [22., Some 1.] (rates 22.)
+  check "a later refusal still holds" [22., Some 1.] (rates 22.);
+  B.For_testing.reset ~candidate;
+  let pressure, answer = B.standing_evidence ~candidate ~now:22. in
+  Alcotest.(check bool) "the next fixture starts empty" true
+    (Option.is_none pressure.rate_limit && Option.is_none answer);
+  B.note_rate_limit_at ~candidate ~noted_at:10. ~retry_after:None;
+  check "the next fixture can reuse earlier times" [10., None] (rates 10.)
 ;;
 
 (* Two efforts of one model on one account, and a third that takes their place. *)
@@ -268,22 +301,21 @@ let test_a_candidate_cell_holds_the_observation_until_success () =
   Alcotest.(check bool) "fresh cell observes nothing" true
     (Option.is_none
        (Runtime_candidate_backpressure.candidate_backpressure ~now:0. ~candidate));
-  Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:None;
+  Runtime_candidate_backpressure.note_rate_limit_at ~candidate ~noted_at:10. ~retry_after:None;
   Alcotest.(check bool) "a no-hint rate limit is held" true
     (Option.is_some
        (Runtime_candidate_backpressure.candidate_backpressure ~now:1e12 ~candidate));
-  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
+  Runtime_candidate_backpressure.note_candidate_success_at ~candidate ~started_at:11. ~answered_at:12.;
   Alcotest.(check bool) "a success clears it" true
     (Option.is_none
        (Runtime_candidate_backpressure.candidate_backpressure ~now:1e12 ~candidate));
-  Runtime_candidate_backpressure.note_failed_attempt ~candidate
-    ~failure:Runtime_candidate_backpressure.Provider_timeout
-    ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"keeper-a");
-  Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:(Some 1.);
+  Runtime_candidate_backpressure.note_failed_attempt_at ~candidate ~noted_at:13.
+    ~failure:Runtime_candidate_backpressure.Provider_timeout ~recorded_by:keeper_a;
+  Runtime_candidate_backpressure.note_rate_limit_at ~candidate ~noted_at:14. ~retry_after:(Some 1.);
   Alcotest.(check bool) "a timeout is held after the rate-limit hint elapses" true
     (Option.is_some
        (Runtime_candidate_backpressure.candidate_backpressure ~now:1e12 ~candidate));
-  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
+  Runtime_candidate_backpressure.note_candidate_success_at ~candidate ~started_at:16. ~answered_at:17.;
   Alcotest.(check bool) "a success clears both" true
     (Option.is_none
        (Runtime_candidate_backpressure.candidate_backpressure ~now:1e12 ~candidate))
@@ -297,11 +329,11 @@ let test_a_zero_second_hint_holds_the_rate_limit_until_success () =
     Runtime_candidate_backpressure.create_candidate
       ~binding:(Runtime_candidate_backpressure.Http_binding_unavailable "fixture")
   in
-  Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:(Some 0.);
+  Runtime_candidate_backpressure.note_rate_limit_at ~candidate ~noted_at:10. ~retry_after:(Some 0.);
   Alcotest.(check bool) "a zero-second hint is held like an unstated one" true
     (Option.is_some
        (Runtime_candidate_backpressure.candidate_backpressure ~now:1e12 ~candidate));
-  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
+  Runtime_candidate_backpressure.note_candidate_success_at ~candidate ~started_at:11. ~answered_at:12.;
   Alcotest.(check bool) "a success clears it" true
     (Option.is_none
        (Runtime_candidate_backpressure.candidate_backpressure ~now:1e12 ~candidate))
@@ -454,6 +486,8 @@ let () =
             test_provider_wait_order
         ; Alcotest.test_case "late answers keep the clearing boundary" `Quick
             test_late_answers_keep_the_clearing_boundary
+        ; Alcotest.test_case "unknown starts preserve candidate evidence" `Quick
+            test_unknown_starts_keep_the_candidates_evidence
         ; Alcotest.test_case "provider deadline and local floor coexist" `Quick
             test_rate_and_undated_floor_coexist
         ; Alcotest.test_case "a new candidate keeps what its model was told" `Quick

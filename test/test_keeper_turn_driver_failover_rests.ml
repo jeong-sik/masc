@@ -261,7 +261,7 @@ let test_a_failure_without_a_suffix_waits_until_a_fresh_walk_head_serves () =
       in
       Alcotest.(check string) "a serving sibling keeps ordinary cadence"
         "no provider wait" (decide ());
-      Runtime_candidate_backpressure.note_rate_limit
+      Runtime_candidate_backpressure.note_rate_limit_at ~noted_at:now
         ~candidate:(quota_lane_candidate "shared_a.test_model") ~retry_after:(Some 600.);
       Runtime_candidate_backpressure.note_rate_limit
         ~candidate:(quota_lane_candidate "shared_b.test_model") ~retry_after:None;
@@ -279,7 +279,7 @@ let test_a_failure_without_a_suffix_waits_until_a_fresh_walk_head_serves () =
         (describe_dispatch ~now
           (Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:last_quota
             ~assignment_id:"quota_lane" None));
-      Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
+      Runtime_candidate_backpressure.note_candidate_success ~started_at:(Float.succ now)
         ~candidate:(quota_lane_candidate "shared_a.test_model");
       Alcotest.(check string) "an available sibling is not held by the last quota response"
         "no provider wait"

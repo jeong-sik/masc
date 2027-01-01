@@ -292,10 +292,11 @@ let with_image_walk ?(settings = vision_failover_runtime_toml) f =
   Fun.protect ~finally:Runtime_quota_window.reset_for_testing @@ fun () ->
   List.iter (fun id ->
     let rt = vision_standing_runtime id in
-    Runtime_candidate_standing.observe
-      ~candidate:(Some rt.candidate_backpressure)
-      ~quota_scope:(Some (Runtime_instance.quota_scope_of_runtime rt))
-      (Runtime_candidate_standing.Answered { started_at = Some Float.infinity }))
+    (* Earlier failover cases can leave a refusal on the same fixture account. *)
+    let scope = Runtime_instance.quota_scope_of_runtime rt in
+    Option.iter (Runtime_credential_refusal.probe_answered ~scope)
+      (Runtime_credential_refusal.refused ~scope);
+    Runtime_candidate_backpressure.For_testing.reset ~candidate:rt.candidate_backpressure)
     ["p1.vision-a"; "p2.vision-b"];
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -396,6 +397,12 @@ let test_reuse_respects_reader_choice_and_holds () =
     | _ -> Alcotest.fail "eligible reader did not answer"
   in
   let a = "p1.vision-a" and b = "p2.vision-b" in
+  (* An answer with no usable start must not supersede a later account hold. *)
+  let first = vision_standing_runtime a in
+  Runtime_candidate_standing.observe
+    ~candidate:(Some first.candidate_backpressure)
+    ~quota_scope:(Some (Runtime_instance.quota_scope_of_runtime first))
+    (Runtime_candidate_standing.Answered { started_at = Some Float.infinity });
   expect a [];
   expect b [a];
   (match Vt.run_vision ~base_path ~complete ~sw ~clock ~net ~runtime_id:a

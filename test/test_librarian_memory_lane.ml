@@ -346,7 +346,7 @@ let note_rate_limit runtime_id =
 let clear runtime_id =
   match Runtime.get_runtime_by_id runtime_id with
   | Some (runtime : Runtime_instance.t) ->
-    Backpressure.note_candidate_success ~started_at:Float.infinity ~candidate:runtime.candidate_backpressure
+    Backpressure.For_testing.reset ~candidate:runtime.candidate_backpressure
   | None -> failf "runtime %s is not in the catalog" runtime_id
 
 (* The one order is read at one [now]: the lane rests while each declared

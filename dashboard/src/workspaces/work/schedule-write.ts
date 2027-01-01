@@ -4,9 +4,10 @@
 // `ScheduleActionDialog`; what its answer is sent to, and how the ledger's
 // reply is read, is the same for both.
 
-import { mutationOutbox } from '../../core/mutation-outbox'
-import { apiMutate } from '../../core/transport'
+import { classifyOutboxApiError, runOutboxMutation } from '../../core/mutation-outbox'
+import { apiMutate, decodeFailed } from '../../core/transport'
 import { err, type Result } from '../../lib/result'
+import { scheduleTarget } from '../../lib/schedule-target'
 import { scheduleCancelFailure } from './schedule-cancel-failure'
 import type { ScheduleRow } from './schedule-observation'
 import { duplicateSchedule, scheduleReceipt, type ScheduleWriteKind, type ScheduleWritten } from './schedule-receipt'
@@ -32,34 +33,48 @@ export async function writeSchedule(
   const body = row ? {
     ...args, schedule_id: row.scheduleId, expected_schedule_instance_id: row.scheduleInstanceId,
   } : args
-  const targetId = row ? row.scheduleId : String(args.schedule_id)
-  const outboxOutcome = await mutationOutbox.submit<unknown>(
+  const result = await submitSchedule(kind, row, body, '/api/v1/tools/' + tool)
+  if (result.ok) return result
+  const error = result.error
+  if (kind === 'create' && ['network', 'timeout', 'decode', 'aborted', 'server'].includes(error.kind)) {
+    return err('등록 결과를 확인하지 못했습니다. 이 창에서 재시도하면 같은 예약 번호를 씁니다. · ' + args.schedule_id)
+  }
+  return err(kind === 'cancel' && row ? scheduleCancelFailure(error, row.scheduleId) : error.message)
+}
+
+export function submitSchedule(
+  kind: ScheduleWriteKind, row: ScheduleRow | null, body: Record<string, unknown>, path: string, operator?: string,
+) {
+  const id = row?.scheduleId ?? String(body.schedule_id)
+  return runOutboxMutation<ScheduleWritten>(
     {
       domain: 'schedule',
       actionKind: `schedule_${kind}`,
-      targetId,
+      targetId: scheduleTarget(id, row?.scheduleInstanceId ?? null),
       expectedRevision: row?.scheduleInstanceId ?? null,
-      payload: { tool, ...body },
-      // `create` uses a client-generated idempotent `schedule_id` that the dialog
-      // retains for deliberate retry after transport loss.
+      payload: { path, body, operator },
       confirmRetry: kind === 'create',
+      // The schedule routes also use 400 for runtime and dependency errors.
+      classifyError: error => (error.kind === 'validation' && error.status === 400 && kind !== 'create')
+        || classifyOutboxApiError(error) === 'reconciling' ? 'reconciling' : 'rejected',
     },
-    () => apiMutate<unknown>('POST', '/api/v1/tools/' + tool, body),
+    async () => {
+      const response = await apiMutate<unknown>('POST', path, body, {
+        decode(raw, status) {
+          if (status !== (kind === 'create' ? 201 : 200)) throw new Error('예약 변경의 완료를 확인하지 못했습니다.')
+          return raw
+        },
+      })
+      if (!response.ok) {
+        if (kind !== 'create' || (response.error.status !== 400 && response.error.status !== 409)) return response
+        const duplicate = duplicateSchedule(body, response.error.body, operator)
+        if (!duplicate) return response
+        return duplicate.ok ? duplicate : err({ ...response.error, message: duplicate.error })
+      }
+      const saved = scheduleReceipt(kind, row, body, response.value, operator)
+      return saved.ok ? saved : err(decodeFailed(saved.error, 'invalid_schedule_receipt'))
+    },
   )
-  if (!outboxOutcome.ok) {
-    const error = outboxOutcome.error
-    if (kind === 'create' && (error.status === 400 || error.status === 409)) {
-      const duplicate = duplicateSchedule(body, error.body)
-      if (duplicate !== null) return duplicate
-    }
-    if (kind === 'create' && ['network', 'timeout', 'decode', 'aborted', 'server'].includes(error.kind)) {
-      return err('등록 결과를 확인하지 못했습니다. 이 창에서 재시도하면 같은 예약 번호를 씁니다. · ' + args.schedule_id)
-    }
-    return err(kind === 'cancel' && row
-      ? scheduleCancelFailure(error, row.scheduleId)
-      : error.message)
-  }
-  return scheduleReceipt(kind, row, body, outboxOutcome.value)
 }
 
 /**

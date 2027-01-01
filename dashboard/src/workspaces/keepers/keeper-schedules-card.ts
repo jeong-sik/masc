@@ -22,7 +22,6 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import { useLateRead } from '../../core/late-read'
-import { mutationOutbox } from '../../core/mutation-outbox'
 import { followReads } from '../../core/observer-notice'
 import { RETAINED_VALUE_NOTE, resourceCache, type Observed } from '../../core/resource-cache'
 import { navigate } from '../../routes/router'
@@ -240,23 +239,6 @@ export function KeeperSchedulesCard({ keeperName }: { readonly keeperName: strin
   }, [])
 
   const url = keeperSchedulesUrl(keeperName)
-  const scheduleKeyName = schedulePageKey(url)
-  const lastWrittenScheduleIdRef = useRef<string | null>(null)
-  useEffect(() => {
-    if (page.kind !== 'value' || page.stale || page.data.state !== 'available') return
-    const readStartedAt = resourceCache.readStartedAt(scheduleKeyName)
-    if (readStartedAt === null) return
-    const targetIds = page.data.rows.map((row) => row.scheduleId)
-    if (lastWrittenScheduleIdRef.current !== null) {
-      targetIds.push(lastWrittenScheduleIdRef.current)
-    }
-    const cleared = mutationOutbox.reconcileDomain('schedule', 'not_applied', {
-      actionKinds: ['schedule_create', 'schedule_edit', 'schedule_cancel', 'schedule_prune'],
-      readStartedAt,
-      targetIds,
-    })
-    if (cleared > 0) lastWrittenScheduleIdRef.current = null
-  }, [page, scheduleKeyName])
   const rememberPane = useScheduleReturnFocus(editing !== null)
   const open = (dialog: OpenDialog) => {
     rememberPane()
@@ -270,7 +252,6 @@ export function KeeperSchedulesCard({ keeperName }: { readonly keeperName: strin
     const settle = (next: Editing | null) => setHeld((prev) => (prev?.dialog === started.dialog ? next : prev))
     settle({ ...started, busy: true, error: null })
     const row = 'row' in started.dialog ? started.dialog.row : null
-    lastWrittenScheduleIdRef.current = row?.scheduleId ?? (typeof args.schedule_id === 'string' ? args.schedule_id : null)
     const written = await writeSchedule(kind, row, args)
     const sameSession = isEpochCurrent(started.epoch)
     if (sameSession) {

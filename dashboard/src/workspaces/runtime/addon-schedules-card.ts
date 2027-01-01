@@ -9,13 +9,12 @@
 
 import { html } from '../../lib/html'
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
-import { apiMutate, currentSessionEpoch, isEpochCurrent, resourceCache } from '../../core'
+import { currentSessionEpoch, isEpochCurrent, resourceCache } from '../../core'
 import { accessLost } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { randomUuid } from '../../lib/uuid'
 import { parseUniqueJson } from '../../lib/json-unique'
-import { duplicateSchedule, scheduleReceipt } from '../work/schedule-receipt'
-import { scheduleWriteNotice, scheduleWriteTone } from '../work/schedule-write'
+import { submitSchedule, scheduleWriteNotice, scheduleWriteTone } from '../work/schedule-write'
 import { pushShellToast } from '../../shell/shell-state'
 import { scheduleCancelFailure } from '../work/schedule-cancel-failure'
 import {
@@ -283,14 +282,8 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
     setBusy(true)
     setFormError(null)
     try {
-      const res = await apiMutate<unknown>('POST', path, body)
-      if (!current() || (!res.ok && res.error.kind === 'epoch_stale')) return
-      const previous = !res.ok && submitted.kind === 'create' && (res.error.status === 400 || res.error.status === 409)
-        ? duplicateSchedule(body, res.error.body, paletteSchedule?.operator) : null
-      const written = res.ok
-        ? scheduleReceipt(submitted.kind, prior, body, res.value, paletteSchedule?.operator)
-        : previous ?? err(submitted.kind === 'cancel'
-          ? scheduleCancelFailure(res.error, submitted.row.scheduleId) : res.error.message)
+      const written = await submitSchedule(submitted.kind, prior, body, path, paletteSchedule?.operator)
+      if (!current() || (!written.ok && written.error.kind === 'epoch_stale')) return
       if (written.ok) {
         const tone = scheduleWriteTone(written.value)
         const notice = tone === 'success' ? successToast : scheduleWriteNotice(submitted.kind, written.value)
@@ -303,7 +296,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
         void loadSchedulePage(url, 'manual')
         return
       }
-      if (res.ok || (!accessLost(res.error) && res.error.kind !== 'csrf_rejected')) {
+      if (!accessLost(written.error) && written.error.kind !== 'csrf_rejected') {
         // Only a fresh, authorized page for this installation can resolve
         // a missing palette receipt, including from an older server.
         resourceCache.invalidateTopic('schedules')
@@ -318,10 +311,11 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
           return
         }
       }
-      setFormError(submitted.kind === 'create' && !res.ok
-        && ['network', 'timeout', 'decode', 'aborted', 'server'].includes(res.error.kind)
+      setFormError(submitted.kind === 'create'
+        && ['network', 'timeout', 'decode', 'aborted', 'server'].includes(written.error.kind)
         ? '예약 저장을 확인하지 못했습니다. 이 창에서 다시 시도하면 같은 예약 번호를 씁니다. · ' + body.schedule_id
-        : written.error)
+        : submitted.kind === 'cancel' ? scheduleCancelFailure(written.error, submitted.row.scheduleId)
+        : written.error.message)
     } finally {
       if (mutationReqIdRef.current === reqId) {
         mutationInFlightRef.current = false

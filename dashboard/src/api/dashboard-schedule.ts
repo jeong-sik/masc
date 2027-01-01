@@ -1,5 +1,6 @@
-import { runOutboxMutation } from '../core/mutation-outbox'
+import { classifyOutboxApiError, runOutboxMutation } from '../core/mutation-outbox'
 import { apiMutate } from '../core/transport'
+import { scheduleTarget } from '../lib/schedule-target'
 import { isCount, isNonBlank, isRecord } from '../lib/type-guards'
 
 export type SchedulePruneScope =
@@ -24,9 +25,13 @@ export async function pruneSchedules(scope: SchedulePruneScope): Promise<Dashboa
     {
       domain: 'schedule',
       actionKind: 'schedule_prune',
-      targetId: scope.kind === 'selected' ? scope.scheduleId : 'all_terminal',
+      targetId: scope.kind === 'selected' ? scheduleTarget(scope.scheduleId, scope.instanceId) : 'all_terminal',
       expectedRevision: scope.kind === 'selected' ? scope.instanceId : null,
       payload: scope,
+      // The same 400 can report invalid selectors or a failed ledger
+      // publication. Even the latter may have replaced the stored state.
+      classifyError: error => error.status === 400 || classifyOutboxApiError(error) === 'reconciling'
+        ? 'reconciling' : 'rejected',
       classifySuccess: (receipt) => {
         if (
           !isRecord(receipt) || receipt.ok !== true || receipt.scope !== scope.kind
@@ -76,7 +81,12 @@ export async function pruneSchedules(scope: SchedulePruneScope): Promise<Dashboa
         return 'confirmed'
       },
     },
-    () => apiMutate<unknown>('POST', '/api/v1/dashboard/schedule/prune?' + query, {}),
+    () => apiMutate<unknown>('POST', '/api/v1/dashboard/schedule/prune?' + query, {}, {
+      decode(raw, status) {
+        if (status !== 200) throw new Error('이력 정리의 완료를 확인하지 못했습니다.')
+        return raw
+      },
+    }),
   )
   if (!result.ok) throw new Error(result.error.message)
   const receipt = result.value as { pruned_count: number; pruned_wake_count: number }

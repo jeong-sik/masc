@@ -6340,7 +6340,7 @@ describe('workspaces/work', () => {
           return jsonResponse({
             data: gqlScheduledAutomationPageData(
               scheduleFetches === 1 ? [doneReq] : [],
-              { requestCount: scheduleFetches === 1 ? 1 : 0, truncated: false },
+              { activeOnlySelector: false, requestCount: scheduleFetches === 1 ? 1 : 0, truncated: false },
             ),
           })
         }
@@ -6461,7 +6461,7 @@ describe('workspaces/work', () => {
         if (deferReload) {
           await new Promise<void>((resolve) => { resolveReload = resolve })
         }
-        return jsonResponse({ data: gqlScheduledAutomationPageData([doneReq], { requestCount: 1, truncated: false }) })
+        return jsonResponse({ data: gqlScheduledAutomationPageData([doneReq], { activeOnlySelector: false, requestCount: 1, truncated: false }) })
       }
       if (isScheduledAutomationDetailRead(url)) {
         return jsonResponse({ data: gqlScheduledAutomationDetailData(doneReq) })

@@ -27,7 +27,7 @@ function countTaskAndScheduleReads() {
     if (gql?.op === 'ScheduledAutomationPageQuery') {
       expect(gql.vars).toEqual({ activeOnly: true, payloadTarget: 'keeper:reviewer', cursor: null })
       reads.schedules++
-      return Response.json({ data: gqlScheduledAutomationPageData([]) })
+      return Response.json({ data: gqlScheduledAutomationPageData([], { payloadTargetSelector: 'keeper:reviewer' }) })
     }
     const operation = graphqlOperation(url, init)
     if (operation === 'TaskSourcesPlanningQuery') {
@@ -48,7 +48,10 @@ function countTaskAndScheduleReads() {
     }
     throw new Error(`Unexpected read ${url}`)
   })
-  const read = () => Promise.all([loadTaskSources('sse'), loadSchedulePage(page, 'sse')])
+  const read = async () => {
+    const [, schedule] = await Promise.all([loadTaskSources('sse'), loadSchedulePage(page, 'sse')])
+    expect(schedule).toMatchObject({ kind: 'value', stale: false, data: { state: 'available' } })
+  }
   return { reads, read }
 }
 

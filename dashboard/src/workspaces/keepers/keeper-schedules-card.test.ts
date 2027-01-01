@@ -109,8 +109,9 @@ function answerPage(body: Record<string, unknown>): void {
     : gqlScheduledAutomationPageData(
         (body.requests as readonly Record<string, unknown>[]).map(gqlScheduleRequestFromRest),
         {
+          payloadTargetSelector: PAGE_VARS.payloadTarget,
           requestCount: typeof body.request_count === 'number' ? body.request_count : (body.requests as unknown[]).length,
-          truncated: body.truncated === true,
+          truncated: body.truncated === true || (typeof body.request_count === 'number' && body.request_count > (body.requests as unknown[]).length),
           nextCursor: typeof body.next_cursor === 'string' ? body.next_cursor : null,
         },
       )
@@ -330,7 +331,7 @@ describe('Keeper schedules card', () => {
       reason: 'No longer needed.',
       schedule_id: 'morning-brief',
       expected_schedule_instance_id: 'morning-brief-instance',
-    }])
+    }, expect.objectContaining({ decode: expect.any(Function) })])
     await waitFor(() => expect(pagesAsked()).toEqual([PAGE_VARS, PAGE_VARS]))
 
     fireEvent.click(button(document.body, '닫기'))
@@ -353,7 +354,7 @@ describe('Keeper schedules card', () => {
       reason: 'No longer needed.',
       schedule_id: 'morning-brief',
       expected_schedule_instance_id: 'edited-instance',
-    }])
+    }, expect.objectContaining({ decode: expect.any(Function) })])
     await waitFor(() => expect(titles(view.container)).toEqual([]))
     expect(document.activeElement).toBe(view.getByRole('region', { name: '이 Keeper의 예약' }))
   })
@@ -382,7 +383,7 @@ describe('Keeper schedules card', () => {
       title: 'Morning brief',
       schedule_id: 'morning-brief',
       expected_schedule_instance_id: 'morning-brief-instance',
-    }]])
+    }, expect.objectContaining({ decode: expect.any(Function) })]])
     expect(shellToasts.value.map((toast) => toast.message)).toEqual(['예약을 수정했습니다.'])
   })
 

@@ -22,7 +22,7 @@ import type {
   ScheduledAutomationPageQuery,
 } from '../../__generated__/ScheduledAutomationPageQuery.graphql'
 import type { ScheduledAutomationDetailQuery } from '../../__generated__/ScheduledAutomationDetailQuery.graphql'
-import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../../core/relay-environment'
+import { fetchRelaySnapshot, type FetchRelaySnapshotOptions } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import type {
@@ -881,13 +881,14 @@ function mapRelayWake(wake: RelayLastWake): ScheduleRun {
 function mapRelayScheduleRequest(raw: RelayScheduleRequest | null | undefined): ScheduleRow | null {
   if (!raw) return null
   const scheduleId = asNonEmptyString(raw.scheduleId)
-  if (!scheduleId) return null
+  if (!scheduleId || raw.scheduleId !== scheduleId) return null
+  const instance = asNonEmptyString(raw.scheduleInstanceId)
   const status = mapRelayScheduleStatus(raw.status)
   const { definition, message, action } = mapRelayDefinition(raw.definition)
   const holdKind = mapRelayHoldKind(raw.runnerHold?.reason)
   return {
     scheduleId,
-    scheduleInstanceId: asNonEmptyString(raw.scheduleInstanceId),
+    scheduleInstanceId: instance === raw.scheduleInstanceId ? instance : null,
     status,
     dueAt: normalizeIsoTimestamp(raw.dueAtIso),
     nextDueAt: normalizeIsoTimestamp(raw.nextDueAtIso),
@@ -944,12 +945,19 @@ export function mapRelaySchedulePageResult(
       const rows = result.requests
         .map(mapRelayScheduleRequest)
         .filter((row): row is ScheduleRow => row !== null)
+      const totalCount = asSafeInt(result.requestCount)
+      const nextCursor = asNonEmptyString(result.nextCursor)
+      if (rows.length !== result.requests.length || new Set(rows.map(row => row.scheduleId)).size !== rows.length
+        || totalCount === null || totalCount < rows.length || result.truncated !== (totalCount > rows.length)
+        || nextCursor !== result.nextCursor || (nextCursor !== null && (!result.truncated || nextCursor === result.pageCursor))) {
+        return { state: 'unavailable', reason: '예약 원장의 요청이나 표시 범위를 확인할 수 없습니다.' }
+      }
       return {
         state: 'available',
         rows,
-        totalCount: asSafeInt(result.requestCount) ?? rows.length,
-        truncated: result.truncated === true,
-        nextCursor: asNonEmptyString(result.nextCursor),
+        totalCount,
+        truncated: result.truncated,
+        nextCursor,
         keeperTargets: Array.isArray(result.keeperTargets as unknown)
           ? asNonBlankStrings(result.keeperTargets)
           : rows.flatMap((row) => (row.keeperName === null ? [] : [row.keeperName])),
@@ -990,7 +998,7 @@ export function mapRelaySchedulePageResult(
 
 export async function fetchScheduledAutomationPage(
   vars: ScheduledAutomationPageVars,
-  opts: FetchRelayQueryOptions = {},
+  opts: FetchRelaySnapshotOptions = {},
 ): Promise<Result<ScheduleProjection, ApiError>> {
   const res = await fetchRelaySnapshot<ScheduledAutomationPageQuery>(
     scheduledAutomationPageQuery,
@@ -1002,7 +1010,12 @@ export async function fetchScheduledAutomationPage(
     opts,
   )
   if (!res.ok) return res
-  return ok(mapRelaySchedulePageResult(res.value?.scheduledAutomation))
+  const result = res.value?.scheduledAutomation
+  if (result?.__typename === 'ScheduledAutomationPage' && (result.activeOnlySelector !== vars.activeOnly
+    || result.payloadTargetSelector !== vars.payloadTarget || result.pageCursor !== vars.cursor)) {
+    return err(decodeFailed('요청한 예약 목록과 응답 범위가 다릅니다.', 'schedule_scope_mismatch'))
+  }
+  return ok(mapRelaySchedulePageResult(result))
 }
 
 export function mapRelayScheduleFeedResult(
@@ -1038,7 +1051,7 @@ export function mapRelayScheduleFeedResult(
 }
 
 export async function fetchScheduledAutomationFeedPage(
-  opts: FetchRelayQueryOptions = {},
+  opts: FetchRelaySnapshotOptions = {},
 ): Promise<Result<ScheduledAutomationFeedPage, ApiError>> {
   const res = await fetchRelaySnapshot<ScheduledAutomationPageQuery>(
     scheduledAutomationPageQuery,
@@ -1134,7 +1147,7 @@ export function mapRelayScheduleDetailResult(
 export async function fetchScheduledAutomationDetail(
   scheduleId: string,
   instanceId: string,
-  opts: FetchRelayQueryOptions = {},
+  opts: FetchRelaySnapshotOptions = {},
 ): Promise<Result<ScheduleDetail, ApiError>> {
   const res = await fetchRelaySnapshot<ScheduledAutomationDetailQuery>(
     scheduledAutomationDetailQuery,

@@ -16,7 +16,7 @@ import { saveProject } from './sequencer-files.mjs'
 import { safeText } from './terminal.mjs'
 import { StatusReader } from './status-reader.mjs'
 import { openPlayback } from './playback.mjs'
-import { devices, record, monitorInput } from './capture.mjs'
+import { devices, record, monitorInput, monitorTiming } from './capture.mjs'
 import { openLiveMidi, backingMidiClaims, liveMidiPlan } from './live-midi.mjs'
 import { midiDestinations } from './playback.mjs'
 import { recordingEpoch } from './arrangement-recording.mjs'
@@ -1097,7 +1097,13 @@ export async function viewArrangement({ path, loaded, initialDocument, root = re
     if (reading !== null) { screen.present(reading); return }
     const project = editor.project, clip = selectedRegion(editor), asset = project.assets.find(asset => asset.id === editor.asset)
     const monitorInfo = recording?.monitoring ?? monitoring?.info
-    const reportedLatency = monitorInfo ? ` · ${((monitorInfo.latency.inputSeconds + monitorInfo.latency.outputSeconds) * 1000).toFixed(2)} ms reported I/O` : ''
+    let monitorDetail = ''
+    if (monitorInfo) {
+      const timing = monitorTiming(monitorInfo)
+      monitorDetail = 'presentationMs' in timing
+        ? ` · ${timing.presentationMs.toFixed(2)} ms reported I/O`
+        : ` · input period ${timing.inputPeriodMs.toFixed(2)} ms · output buffer ${timing.outputBufferMs.toFixed(2)} ms`
+    }
     const rows = process.stdout.rows || 24, width = Math.max(1, (process.stdout.columns || 80) - 24)
     if (picker.view) {
       const items = picker.items(), capacity = Math.max(1, rows - 4)
@@ -1119,7 +1125,7 @@ export async function viewArrangement({ path, loaded, initialDocument, root = re
       playbackSummary(),
       `Practice ${project.practice?.countInBars ?? 0} count-in bars · metronome ${project.practice?.metronome ? 'on' : 'off'}`,
       `Recording ${recording?.phase ?? 'idle'} · input ${input ?? 'choose :input'} · MIDI ${midiInput} · correction ${policy.kind === 'none' ? 'none' : policy.placement.kind + ' ' + Number(policy.placement.advanceNanoseconds.numerator) / Number(policy.placement.advanceNanoseconds.denominator) / 1e6 + ' ms'}`,
-      `Monitor ${recording?.monitoring ? 'active to ' + recording.monitoring.output.id : monitoring ? monitoring.phase + ' to ' + monitorOutput : 'off'}${reportedLatency}`,
+      `Monitor ${recording?.monitoring ? 'active to ' + recording.monitoring.output.id : monitoring ? monitoring.phase + ' to ' + monitorOutput : 'off'}${monitorDetail}`,
       `MIDI monitor ${liveMidi?.phase ?? 'off'}${liveMidi?.info ? ' · ' + liveMidi.info.bindings.map(binding => binding.device.name + ' ← ' + binding.source).join(', ') : ''}`]
     if (profile) lines.push(`Calibration ${profile.input.id}:${profile.input.channel} → ${profile.output.id}:${profile.output.channel} · ${profile.input.sampleRate}/${profile.output.sampleRate} Hz`,
       ...profile.pulses.map((pulse, index) => `Pulse ${index + 1}: ${residuals[index].toFixed(3)} ms · correlation ${pulse.correlation.toFixed(6)}`),

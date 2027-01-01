@@ -13,14 +13,25 @@ Changing the monitor output first finalizes a recording; changing the input duri
 recording selects the next input, leaving the admitted recording unchanged.
 Closing the view waits for recording and monitor children to close.
 
-The native owner acknowledges active monitoring only after engine start and route
-validation. The editor shows its selected output and reported I/O latency.
-Acknowledgements and recorded manifests retain the separate input/output
-presentation latency values with `kind: device-reported`. Those values are not an
-impulse/correlation measurement of hardware roundtrip latency and do not alter
-recorded source timestamps or project placement. No compensation is inferred.
+The native owner acknowledges active monitoring once, after engine start and
+route validation. The editor checks the selected input and output, capture
+format and timing. A monitored recording keeps the same acknowledgement in
+the final event and in `session.json`.
 
-Different input/output devices use a process-private, nonpersistent CoreAudio
+- On macOS, `monitoring.latency` has `kind: device-reported` and
+  `source: coreaudio`. The editor shows the sum of the input and output
+  presentation latencies reported by CoreAudio.
+- On Linux, `monitoring.buffers` has `kind: alsa`. The editor divides
+  `inputPeriodFrames` by the capture `sampleRate` and `outputBufferFrames` by
+  `outputSampleRate`. It shows the input period and output buffer duration
+  separately. Neither size measures the [ALSA delay](https://www.alsa-project.org/alsa-doc/alsa-lib/group___p_c_m.html).
+
+These values leave recorded timestamps and project placement unchanged.
+Update the editor and native program together. Older Linux programs also
+labelled their buffer sizes as device reports. The editor refuses ambiguous
+live reports. Existing takes remain readable.
+
+On macOS, different input/output devices use a process-private, nonpersistent CoreAudio
 [Aggregate Device](https://support.apple.com/en-ie/HT202000). The selected output
 supplies its clock; input drift correction is enabled. Channel maps select only
 the requested input and output device channels. System defaults are untouched.

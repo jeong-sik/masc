@@ -117,8 +117,14 @@ try {
     }
     const drift = Math.abs((rises.length - 1) / (rises.at(-1) - rises[0]) * rate / hertz - 1)
     assert.ok(Math.abs(drift - shift) < shift / 4, `the tone moved by ${drift}`)
-    const { inputSeconds, outputSeconds } = heard.result.latency
-    console.log(`PASS monitored ${((end - start) / rate).toFixed(1)} s across drifting cards; the devices report ${((inputSeconds + outputSeconds) * 1000).toFixed(0)} ms`)
+    const { buffers, sampleRate, latency } = heard.result
+    assert.equal(latency, undefined)
+    assert.equal(buffers.kind, 'alsa')
+    assert.equal(sampleRate, rate)
+    assert.equal(buffers.outputSampleRate, rate)
+    assert.ok(Number.isSafeInteger(buffers.inputPeriodFrames) && buffers.inputPeriodFrames > 0)
+    assert.ok(Number.isSafeInteger(buffers.outputBufferFrames) && buffers.outputBufferFrames > 0)
+    console.log(`PASS monitored ${((end - start) / rate).toFixed(1)} s across drifting cards with a ${buffers.inputPeriodFrames}-frame input period and a ${buffers.outputBufferFrames}-frame output buffer`)
   })
 
   {

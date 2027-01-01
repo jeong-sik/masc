@@ -137,8 +137,13 @@ final class CaptureRoute {
     private var changed: () -> Void = {}, lost: (Error) -> Void = { _ in }
     // A shorter period than playback uses: a player hears this delay.
     private static let monitorPeriod = 256
-    var latency: (input: Double, output: Double) {
-        (source.map { Double($0.period) / $0.format.sampleRate } ?? 0, playback?.latency ?? 0)
+    func monitorTiming() throws -> MonitorTiming {
+        guard let source, let playback, source.period > 0, playback.bufferFrames > 0,
+              playback.rate.isFinite, playback.rate > 0 else {
+            throw AudioFailure("cannot read the selected monitoring streams")
+        }
+        return .buffers(inputPeriodFrames: source.period, outputBufferFrames: playback.bufferFrames,
+                        outputSampleRate: playback.rate)
     }
     init(input: AudioDevice, output: AudioDevice?) { self.input = input; self.output = output }
 

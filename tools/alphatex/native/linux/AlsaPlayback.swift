@@ -93,7 +93,7 @@ final class AlsaPlayback {
     var rate: Double { stream.rate }
     var channels: Int { stream.channels }
     var period: Int { stream.period }
-    var latency: Double { Double(stream.bufferFrames) / rate }
+    var bufferFrames: Int { stream.bufferFrames }
     // About 11 ms at the preferred rate.
     init(_ uid: String, channels: Int = 2, period: Int = 512) throws {
         stream = try AlsaStream(uid, SND_PCM_STREAM_PLAYBACK, channels: channels, period: period, periods: 3)

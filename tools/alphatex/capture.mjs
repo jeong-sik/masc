@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import { readCapture } from './session-data.mjs'
 
 export const nativePath = fileURLToPath(new URL('./music-native', import.meta.url))
@@ -39,6 +40,27 @@ export async function devices({ executable = nativePath, signal, audioOnly = fal
   return result
 }
 
+const positive = value => Number.isFinite(value) && value > 0
+const positiveInteger = value => Number.isSafeInteger(value) && value > 0
+
+// Use each stream's own rate. A PCM period and a buffer capacity have no
+// measured end-to-end delay to add up. Older Linux helpers labelled both as
+// device reports, so only an explicit CoreAudio source can claim that reading.
+export function monitorTiming({ sampleRate, latency, buffers }) {
+  if (buffers === undefined && latency?.kind === 'device-reported' && latency.source === 'coreaudio'
+      && [latency.inputSeconds, latency.outputSeconds].every(value => Number.isFinite(value) && value >= 0)) {
+    const presentationMs = 1000 * (latency.inputSeconds + latency.outputSeconds)
+    if (Number.isFinite(presentationMs)) return { presentationMs }
+  }
+  if (latency === undefined && buffers?.kind === 'alsa' && positive(sampleRate) && positive(buffers.outputSampleRate)
+      && positiveInteger(buffers.inputPeriodFrames) && positiveInteger(buffers.outputBufferFrames)) {
+    const inputPeriodMs = 1000 * buffers.inputPeriodFrames / sampleRate
+    const outputBufferMs = 1000 * buffers.outputBufferFrames / buffers.outputSampleRate
+    if (positive(inputPeriodMs) && positive(outputBufferMs)) return { inputPeriodMs, outputBufferMs }
+  }
+  throw new Error('Invalid selected input monitoring timing')
+}
+
 // The returned completion owns the child through file finalization. Callers must
 // await it even when closing the view; stop is idempotent and does not kill WAV writes.
 export function record(options) { return inputSession({ ...options, command: 'record' }) }
@@ -47,13 +69,25 @@ export function monitorInput(options) { return inputSession({ ...options, comman
 function inputSession({ command, input, midi = 'all', directory, monitorOutput, onEvent = () => {}, executable = nativePath }) {
   if (typeof input !== 'string' || !input) throw new Error('Choose an audio input UID')
   if (command === 'record' && (typeof directory !== 'string' || !directory)) throw new Error('Choose a recording directory')
-  if (command === 'monitor' && (typeof monitorOutput !== 'string' || !monitorOutput)) throw new Error('Choose a monitoring output UID')
+  if ((command === 'monitor' || monitorOutput != null) && (typeof monitorOutput !== 'string' || !monitorOutput)) throw new Error('Choose a monitoring output UID')
   const args = [command, '--input', input]
   if (command === 'record') args.push('--midi', midi, '--directory', directory)
   if (monitorOutput != null) args.push('--monitor-output', monitorOutput)
   const child = spawn(executable, args,
     { stdio: ['pipe', 'pipe', 'pipe'] })
-  let failure = null, stopped = false, detail = '', final = null
+  let failure = null, stopped = false, detail = '', final = null, active = null
+  function checkMonitor(session) {
+    if (monitorOutput != null && !active) throw new Error('Missing selected input monitoring acknowledgement')
+    if (command !== 'record') return
+    if (!active) {
+      if (session.monitoring?.state === 'active') throw new Error('Unexpected monitor on an unmonitored recording')
+      return
+    }
+    if (!isDeepStrictEqual(session.monitoring, active) || session.input?.id !== input
+      || session.sampleRate !== active.sampleRate || session.channels !== active.channels) {
+      throw new Error('Recording disagrees with the selected monitor')
+    }
+  }
   const stop = () => {
     if (stopped) return
     stopped = true
@@ -70,14 +104,21 @@ function inputSession({ command, input, midi = 'all', directory, monitorOutput, 
     try {
       const event = JSON.parse(line)
       if (!['recording', 'monitoring', 'audio', 'midi', 'stopped', 'error'].includes(event.kind)) throw new Error('Unknown capture event')
+      if (event.kind === 'error') { failure ??= new Error(event.message); onEvent(event); return }
+      if (failure) return
+      if (final) throw new Error('Capture event after the session stopped')
       if (event.kind === 'monitoring') {
         const info = event.monitoring
-        if (!monitorOutput || info?.state !== 'active' || info.input?.id !== input || info.output?.id !== monitorOutput
-          || !Number.isFinite(info.sampleRate) || info.sampleRate <= 0 || !Number.isSafeInteger(info.channels) || info.channels <= 0
-          || info.latency?.kind !== 'device-reported' || ![info.latency.inputSeconds, info.latency.outputSeconds].every(value => Number.isFinite(value) && value >= 0)) throw new Error('Invalid selected input monitoring acknowledgement')
+        if (active || !monitorOutput || info?.state !== 'active' || info.input?.id !== input || info.output?.id !== monitorOutput
+          || !positive(info.sampleRate) || !positiveInteger(info.channels)) throw new Error('Invalid selected input monitoring acknowledgement')
+        monitorTiming(info)
+        active = structuredClone(info)
       }
-      if (event.kind === 'error') failure ??= new Error(event.message)
-      if (event.kind === 'stopped') final = event.session
+      if (event.kind === 'stopped') {
+        if (!event.session) throw new Error('Missing input session result')
+        if (event.session.state === (command === 'record' ? 'recorded' : 'monitored')) checkMonitor(event.session)
+        final = structuredClone(event.session)
+      }
       onEvent(event)
     } catch (error) { fail(error) }
   })
@@ -91,6 +132,7 @@ function inputSession({ command, input, midi = 'all', directory, monitorOutput, 
         if (command === 'monitor') { resolve(final); return }
         const timeline = await readCapture(directory)
         if (timeline.manifest.state !== 'recorded') throw new Error(timeline.manifest.failure || 'Recording failed')
+        checkMonitor(timeline.manifest)
         resolve(timeline)
       } catch (error) { reject(error) }
     })

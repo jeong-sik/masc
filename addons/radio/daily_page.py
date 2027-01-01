@@ -127,6 +127,26 @@ def _gaps(timeline, channel, start, end):
         yield through, end, previous, None
 
 
+def _wait_text(pending, first):
+    detail = "확인 불가" if first is None else f"{first:.3f}초"
+    return f" · 답변 준비와 겹침 {pending:.3f}초 · 그중 첫 원고 전 {detail}"
+
+
+def _overlap(left, right, spans):
+    """Seconds in the union of start-ordered intervals inside one log gap."""
+    through, total = left, 0.
+    for start, end in spans:
+        if start >= right:
+            break
+        begin = max(through, start)
+        if end > begin:
+            total += min(right, end) - begin
+            if end >= right:
+                break
+            through = end
+    return total
+
+
 def _presenter_timing(row):
     """Split time at invitation creation, confirmed delivery and queue entry."""
     revision = row["presenter_revision"]
@@ -493,11 +513,22 @@ class Book:
             summary = (f"{self.when(start, pattern)} – {finish}"
                        f" · 누적 {total:.3f}초 · 최장 {longest:.3f}초" + (" · 집계 중" if ongoing else ""))
             body = paragraph("집계 시간", f"{end - start:.3f}초 중 송출 기록 {end - start - total:.3f}초")
+            waits = [(opened, first, finish) for ch, opened, first, finish in self.edition.reply_waits
+                     if ch == channel and start <= opened < end]
+            preparation = [(a, z) for a, _, z in waits]
+            first_drafts = [(a, m) for a, m, _ in waits if m is not None]
+            unknown = [(a, z) for a, m, z in waits if m is None]
+            waiting = initial = 0.
             for a, b, before, after in gaps:
+                pending = _overlap(a, b, preparation)
+                first = None if _overlap(a, b, unknown) else _overlap(a, b, first_drafts)
+                waiting += pending
+                initial = initial + first if initial is not None and first is not None else None
                 stop = after or ("집계 시각" if ongoing else "편성 끝")
                 left, right = (datetime.fromtimestamp(t, self.tz) for t in (a, b))
                 rows.append([channel, slot["title"], left.isoformat(), right.isoformat(),
-                             round(b - a, 6), before, stop])
+                             round(b - a, 6), before, stop, round(pending, 6),
+                             round(first, 6) if first is not None else ""])
                 if b - a >= 1:
                     # Keep the date attached until ZoneInfo resolves the UTC offset.
                     clocks = " – ".join(
@@ -505,14 +536,23 @@ class Book:
                         if offset else t.time().isoformat(timespec="milliseconds")
                         for t in (left, right)
                     )
-                    body += paragraph(f"{clocks} · {b - a:.3f}초", f"{before} → {stop}")
+                    context = f"{before} → {stop}"
+                    if pending:
+                        context += _wait_text(pending, first)
+                    body += paragraph(f"{clocks} · {b - a:.3f}초", context)
+            if waiting:
+                summary += _wait_text(waiting, initial)
             cards.append((longest, card(channel, self.when(start, "%H:%M"), slot["title"], summary, body)))
         cards.sort(key=lambda pair: -pair[0])
         self.section("unlogged", "송출 기록 공백",
                      "편성별로 기록이 가장 오래 비었던 순서입니다. 중간에 안내 한 건이라도 나갔다면 구간을 나눕니다. "
+                     "이 편성에서 사전 검수용 초대를 열고 답변을 준비한 시간과 겹친 부분을 따로 셉니다. "
+                     "원고가 있었으나 첫 제출 시각을 확인할 수 없으면 CSV의 마지막 칸은 비워 둡니다. "
+                     "겹친 시간만으로 공백 원인을 판단할 수 없습니다. "
                      "기록으로 청취 기기의 무음을 판단할 수 없습니다. 1초 미만도 누적하며 ZIP의 unlogged.csv에 남깁니다.",
                      [item for _, item in cards],
-                     ("채널", "방송", "시작", "종료", "기록 없음(초)", "직전", "직후 또는 집계 경계"), rows)
+                     ("채널", "방송", "시작", "종료", "기록 없음(초)", "직전", "직후 또는 집계 경계",
+                      "답변 준비와 겹침(초)", "그중 첫 원고 전(초)"), rows)
 
     def intervals(self, timeline):
         # The receiver has its own continuity audio. A hole in the station

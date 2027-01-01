@@ -918,7 +918,22 @@ at least one second. The total and the ZIP's `unlogged.csv` include shorter
 joins. The CSV carries local dates, UTC offsets and the kinds of recordings
 on either side. A gap stops at the next start, programme end or observation
 time. The clock assigns end times at start and can adjust them on a cut.
-The report counts overlapping intervals once. **진행 공백** still groups
+The report counts overlapping intervals once.
+
+The final two columns in `unlogged.csv` measure how many seconds of that
+gap coincided with private answer preparation and how many of those seconds
+preceded a first draft. Only invitations opened during this effective
+programme on the same channel that require review qualify. The wait ends
+at the earliest of the reply recording, invitation decision, question
+start or cancellation, and the reporting boundary. Another invitation
+cannot double the count or extend it past airtime. If a script or recording
+exists but its first submission is missing, the affected gap keeps its
+preparation time. The last CSV cell is empty and the page marks that
+duration and the programme subtotal as unknown. Neither measure assigns
+blame or proves that listeners heard silence. The report includes no
+names, questions or draft content from private invitations.
+
+**진행 공백** still groups
 announcements and uncovered time between presenter turns and regular songs.
 
 Choose **내일의 방송 준비실** or open `daily-studio/tomorrow.html` for the next

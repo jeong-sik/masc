@@ -18,7 +18,7 @@ import tempfile
 from zoneinfo import ZoneInfo
 
 from daily_page import Publication, SongStarts, render, render_preview
-from models import StationConfig, directory, identity, programme_window, read_private_file
+from models import SegmentStatus, StationConfig, directory, identity, programme_window, read_private_file
 from news_wire import FEEDS, active_sources
 from programme_briefs import brief_key, latest_brief, occurrence
 from store import latest_by_feed
@@ -52,6 +52,7 @@ class Edition:
     materials: list[dict]
     excerpts: bool
     carry: tuple = ()
+    reply_waits: tuple = ()
 
     @property
     def day(self):
@@ -386,7 +387,51 @@ def _reference_rows(db, start, end, choices):
     return rows
 
 
-def _signature(db, day, start, end):
+def _panel_channels(db):
+    # A channel removed from the live timetable can still have a dated edition.
+    return [r[0] for r in db.execute("SELECT DISTINCT channel FROM panel_asks ORDER BY channel")]
+
+
+def _reply_waits(db, start, end, channels):
+    """Channel and clock only. No invite text, identities or draft contents."""
+    # Look up this day's recordings by channel, status and creation time,
+    # including cancelled takes. Then visit their invitations by segment.
+    rows = db.execute(
+        """SELECT a.channel, a.created_at, v.submitted_at, q.started_at, q.ends_at,
+                  CASE WHEN a.state!='open' THEN a.updated_at END, reply.created_at,
+                  v.submitted_at IS NULL AND (
+                    a.reply_segment_id IS NOT NULL
+                    OR EXISTS (SELECT 1 FROM radio_scripts s WHERE s.script_id=a.reply_review_id)
+                    OR EXISTS (SELECT 1 FROM radio_script_versions x WHERE x.script_id=a.reply_review_id)
+                  ) AS missing_first
+             FROM segments q
+             CROSS JOIN panel_asks a ON q.id=a.ask_segment_id AND q.channel=a.channel
+                  AND q.speaker=a.host AND q.thread_id=a.thread_id AND q.kind='voice'
+                  AND q.is_panel=0 AND q.created_at<=a.created_at
+             LEFT JOIN radio_script_versions v ON v.script_id=a.reply_review_id AND v.revision=1
+             LEFT JOIN segments reply ON reply.id=a.reply_segment_id
+            WHERE q.channel IN (SELECT value FROM json_each(?1)) AND q.status IN (SELECT value FROM json_each(?2))
+              AND q.created_at>=?3 AND q.created_at<?4
+              AND a.reply_review_id IS NOT NULL AND a.created_at>=?3 AND a.created_at<?4
+            ORDER BY a.created_at, a.rowid""",
+        (json.dumps(channels), json.dumps(list(SegmentStatus)), start, end),
+    )
+    for channel, opened, draft, aired, stopped, closed, recorded, missing_first in rows:
+        # A withdrawn answer can change the decision time after recording.
+        # A cancellation can also end a question without any airtime.
+        finish = min(t for t in (aired, stopped, closed, recorded, end) if t is not None)
+        if finish <= opened or (draft is not None and (draft < opened or finish < draft < end)):
+            continue
+        # A script or take survived, but the first submission cannot be dated.
+        # Keep the known preparation window, even if a later revision exists.
+        if missing_first:
+            first = None
+        else:
+            first = finish if draft is None else min(finish, draft)
+        yield channel, opened, first, finish
+
+
+def _signature(db, day, start, end, *, reply_waits=None):
     # A clock correction can open and close a broadcast day entirely
     # between two refreshes. Start sequence and brief versions advance
     # independently of the wall clock.
@@ -416,6 +461,10 @@ def _signature(db, day, start, end):
                                  for song in choices])
         if links := _reference_rows(db, start, end, choices):
             stamp = identity(stamp, links)
+    if reply_waits is None:
+        reply_waits = tuple(_reply_waits(db, start, end, _panel_channels(db)))
+    if reply_waits:
+        stamp = identity(stamp, "reply-waits", reply_waits)
     return [start, end, recalls, stamp]
 
 
@@ -487,8 +536,9 @@ def publish(home: Path, database: Path, edition: Edition, *, current: bool, obse
     for _ in range(2):
         with reader(database) as db:
             book, versions = _programme_notes(db, edition, home)
-            book = replace(book, carry=tuple(_carry_in(db, edition)))
-            signature = _signature(db, edition.day, edition.start, edition.end)
+            book = replace(book, carry=tuple(_carry_in(db, edition)),
+                           reply_waits=tuple(_reply_waits(db, edition.start, edition.end, _panel_channels(db))))
+            signature = _signature(db, edition.day, edition.start, edition.end, reply_waits=book.reply_waits)
             air, reviews = ledger(db, edition, observed=observed)
         page: Publication = render(book, air, reviews, days)
         with reader(database) as db:
@@ -515,11 +565,13 @@ def _close_days(home: Path, database: Path, today: Edition):
     closed = _closed(context)
     with reader(database) as db:
         due = []
+        channels = _panel_channels(db)
         for path in context.iterdir():
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.json", path.name) or path.stem >= today.day:
                 continue
             prior = closed.get(path.stem)
-            if not prior or prior != _signature(db, path.stem, prior[0], prior[1]):
+            waits = tuple(_reply_waits(db, prior[0], prior[1], channels)) if prior else ()
+            if not prior or prior != _signature(db, path.stem, prior[0], prior[1], reply_waits=waits):
                 due.append(path)
     for path in sorted(due):
         try:

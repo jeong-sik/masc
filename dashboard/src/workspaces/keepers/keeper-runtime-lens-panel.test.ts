@@ -8,7 +8,9 @@ import {
   currentSessionEpoch,
   resetAuthStateForTests,
 } from '../../core/auth'
-import { keeperRosterSources } from '../../core/observer'
+import {
+  keeperRosterSources, markStreamGap, rereadMountedViews, resetObserverStateForTests,
+} from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { ok } from '../../lib/result'
 import {
@@ -307,6 +309,7 @@ const TRACE_WIRE = {
 }
 
 beforeEach(() => {
+  resetObserverStateForTests()
   resetAuthStateForTests()
   resourceCache.clearAll()
 })
@@ -316,6 +319,7 @@ afterEach(() => {
   resourceCache.clearAll()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  resetObserverStateForTests()
   resetAuthStateForTests()
 })
 
@@ -563,6 +567,37 @@ describe('KeeperAutonomyRecoveryStrip (read-only & RBAC)', () => {
 
     // Strictly read-only per constitution <keeper_attention>: zero retry/re-enqueue buttons!
     expect(within(strip).queryAllByRole('button')).toHaveLength(0)
+  })
+
+  it('requires an explicit observation of this Keeper and withdraws clear on a lost stream', async () => {
+    authSession.value = makeSignedInSession({ accountId: 'acc-worker', role: 'worker' })
+    bumpSessionEpoch()
+    const other = { keeperName: 'other', waiting: null, failed: null, held: [] }
+    const mine = { ...other, keeperName: 'sangsu' }
+    const errors = [{ __typename: 'KeeperBoardAttentionLedgerUnavailable', keeperName: 'other', ledger: 'CANDIDATE' }]
+    let keepers = [other]
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({
+      data: { keeperBoardAttention: { keepers, errors } },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchSpy)
+    const view = render(html`<${KeeperAutonomyRecoveryStrip} keeperName="sangsu" canReadTurns=${true} />`)
+    expect(await view.findByTestId('board-attention-unconfirmed')).toBeTruthy()
+    expect(view.queryByTestId('board-attention-error')).toBeNull()
+    expect(view.queryByTestId('board-attention-clear')).toBeNull()
+
+    keepers = [mine, other]
+    act(() => rereadMountedViews())
+    expect(await view.findByTestId('board-attention-clear')).toBeTruthy()
+    expect(view.queryByTestId('board-attention-error')).toBeNull()
+    act(() => markStreamGap('test_disconnect'))
+    expect(await view.findByTestId('board-attention-stale')).toBeTruthy()
+    expect(view.getByTestId('board-attention-unconfirmed')).toBeTruthy()
+    expect(view.queryByTestId('board-attention-clear')).toBeNull()
+
+    view.unmount()
+    fetchSpy.mockClear()
+    act(() => rereadMountedViews())
+    expect(fetchSpy).not.toHaveBeenCalled()
   })
 
   it('shows honest non-blocking badge "보드 주의 미확인" when board attention fetch fails', async () => {

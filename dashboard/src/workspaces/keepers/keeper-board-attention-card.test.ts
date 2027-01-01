@@ -297,6 +297,8 @@ describe('KeeperBoardAttentionCard', () => {
     await waitFor(() => {
       expect(staleView.getByTestId('board-attention-stale').textContent).toContain('연결 끊김 · 마지막 확인')
     })
+    expect(staleView.queryByTestId('board-attention-empty')).toBeNull()
+    expect(staleView.getByTestId('board-attention-unreported')).toBeTruthy()
     expect(staleView.container.querySelectorAll('button')).toHaveLength(0)
   })
 

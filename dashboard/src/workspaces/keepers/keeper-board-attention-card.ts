@@ -12,24 +12,11 @@
  */
 
 import './keeper-board-attention-card.css'
-import { useEffect } from 'react'
 import {
-  boardAttentionEntryFor,
-  loadKeeperBoardAttention,
-  observeKeeperBoardAttention,
-  type BoardAttentionHeldReason,
-  type BoardAttentionLedger,
-} from '../../api/keeper-board-attention'
+  BOARD_ATTENTION_HELD_REASON_LABELS, BOARD_ATTENTION_LEDGER_LABELS, useBoardAttention,
+} from './board-attention-view'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { authSession, sessionEpoch } from '../../core/auth'
-import {
-  extractObserverTopics,
-  keeperRosterSources,
-  observerStreamLost,
-  subscribeObserverFrames,
-  subscribeObserverReconnect,
-  subscribeObserverResync,
-} from '../../core/observer'
 import {
   formatDateTimeKo,
   formatRelativeTime,
@@ -39,20 +26,7 @@ import { html } from '../../lib/html'
 import { canAccessKeeperChat } from './keeper-access'
 import type { KeeperOwnership } from './types'
 
-export const BOARD_ATTENTION_HELD_REASON_LABELS: Readonly<Record<BoardAttentionHeldReason, string>> = {
-  candidate_membership_conflict: '후보 소속 충돌',
-  durable_partition_invariant: '파티션 불변식 불일치',
-  exact_flow_replayed: '정확 흐름 재실행 감지',
-  exact_flow_bookkeeping_failed: '정확 흐름 장부 기록 실패',
-  exact_completion_failed: '정확 완료 기록 실패',
-  unexpected_worker_failure: '예기치 않은 워커 실패',
-  exact_execution_quarantined: '정확 실행 격리됨',
-}
-
-export const BOARD_ATTENTION_LEDGER_LABELS: Readonly<Record<BoardAttentionLedger, string>> = {
-  candidate: '후보 원장',
-  partition: '파티션 원장',
-}
+export { BOARD_ATTENTION_HELD_REASON_LABELS, BOARD_ATTENTION_LEDGER_LABELS }
 
 function formatAbsoluteTimeTooltip(ts: number): string {
   if (!Number.isFinite(ts)) return ''
@@ -84,51 +58,7 @@ function KeeperBoardAttentionCardView({
   readonly keeperName: string
   readonly epoch: number
 }) {
-  const observed = observeKeeperBoardAttention(keeperName).value
-
-  useEffect(() => {
-    void loadKeeperBoardAttention(keeperName, 'mount')
-    const refresh = () => {
-      void loadKeeperBoardAttention(keeperName, 'sse')
-    }
-    const unsubFrames = subscribeObserverFrames((frame) => {
-      const topics = extractObserverTopics(frame)
-      if (
-        topics.includes('board')
-        || topics.includes('keeper')
-        || topics.includes(keeperRosterSources.turns)
-      ) {
-        refresh()
-      }
-    })
-    const unsubReconnect = subscribeObserverReconnect(refresh)
-    const unsubResync = subscribeObserverResync(refresh)
-    return () => {
-      unsubFrames()
-      unsubReconnect()
-      unsubResync()
-    }
-  }, [keeperName, epoch])
-
-  const entry = observed.kind === 'value'
-    ? boardAttentionEntryFor(observed.data, keeperName)
-    : null
-  const ledgerErrors = observed.kind === 'value'
-    ? observed.data.errors.filter((item) => item.keeperName === keeperName)
-    : []
-  const waiting = entry?.waiting && entry.waiting.count > 0 ? entry.waiting : null
-  const failed = entry?.failed && entry.failed.count > 0 ? entry.failed : null
-  const held = entry?.held.filter((item) => item.count > 0) ?? []
-  const isClear = observed.kind === 'value'
-    && entry !== null
-    && waiting === null
-    && failed === null
-    && held.length === 0
-    && ledgerErrors.length === 0
-  const isUnreported = observed.kind === 'value'
-    && entry === null
-    && ledgerErrors.length === 0
-  const streamLost = observerStreamLost.value
+  const { observed, status, waiting, failed, held, ledgerErrors, prior, streamLost } = useBoardAttention(keeperName, epoch)
 
   return html`
     <section
@@ -139,21 +69,21 @@ function KeeperBoardAttentionCardView({
       <div className="kp-card-head">
         <h3>Board 판단</h3>
         <div className="kba-head-meta">
-          ${observed.kind === 'value' && (streamLost || observed.stale) && html`
+          ${prior && html`
             <span
               className="kp-pill"
               data-tone=${streamLost ? 'warn' : 'info'}
               role="status"
               data-testid="board-attention-stale"
             >
-              ${streamLost ? '연결 끊김 · 마지막 확인' : '갱신 중'}
+              ${streamLost ? '연결 끊김 · 마지막 확인' : '이전 조회 결과'}
             </span>
           `}
           <span className="kba-readonly-badge" data-testid="board-attention-readonly">읽기 전용</span>
         </div>
       </div>
 
-      ${observed.kind === 'loading' || observed.kind === 'absent' || observed.kind === 'unreported'
+      ${observed.kind === 'loading'
         ? html`
             <div className="kba-status-line" role="status" data-testid="board-attention-loading">
               <${InlineSpinner} size="xs" />
@@ -166,16 +96,16 @@ function KeeperBoardAttentionCardView({
                 Board 판단 조회 실패 · ${observed.error.message}
               </div>
             `
-          : isClear
+          : status === 'clear'
             ? html`
                 <div className="kba-status-line kba-status-line--clear" role="status" data-testid="board-attention-empty">
                   기다림·판단 실패·기록 고장 없음
                 </div>
               `
-            : isUnreported
+            : status !== 'issues'
               ? html`
                   <div className="kba-status-line" role="status" data-testid="board-attention-unreported">
-                    이 Keeper의 Board 판단 상태가 응답에 포함되지 않았습니다.
+                    ${status === 'prior' ? '현재 Board 판단 상태는 미확인입니다.' : '이 Keeper의 Board 판단 상태가 응답에 포함되지 않았습니다.'}
                   </div>
                 `
               : html`

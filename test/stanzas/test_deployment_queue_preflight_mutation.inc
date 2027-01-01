@@ -14,6 +14,7 @@
  (name deployment_preflight_queue_omitted)
  (modules deployment_preflight_queue_omitted)
  (libraries
+  deployment_install
   masc
   masc.masc_process
   masc.server

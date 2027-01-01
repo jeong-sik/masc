@@ -39,6 +39,15 @@ describe('Keeper Ask receipts', () => {
     expect(posts).toEqual([['/api/v1/keepers/ask-answer', 'POST', { name: 'writer', ask_id: 'a1', answers }]])
   })
 
+  it('does not send an answer without a signed-in actor', async () => {
+    const posts = serve({})
+    resetAuthStateForTests()
+    expect(await recordKeeperAnswer(target, answers)).toMatchObject({
+      ok: false, error: { code: 'invalid_answer_target' },
+    })
+    expect(posts).toEqual([])
+  })
+
   it('rejects missing and duplicate questions before sending', async () => {
     const posts = serve({})
     for (const args of [[], [first, first], [{ ...first, question_id: ' ' }]]) {

@@ -1485,10 +1485,11 @@ let acp_delivery (outcome : Keeper_official_client_attempt.outcome) =
     fail "no ACP delivery for the completed answer"
 ;;
 
-let memory_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~scenario
+let memory_turn ?driver ?memory_block ~env ~base_path ~keeper_name ~script ~cwd_marker ~scenario
     ?within ~check_attempt marker =
   let assembly = Keeper_context_assembly.assemble ~dynamic_context_partition:None
-      ~existing_extra_system_context:None ~blocks:[ Prompt_block_id.Memory_os_recall, marker ] in
+      ~existing_extra_system_context:None ~blocks:[ Prompt_block_id.Memory_os_recall, marker ]
+    |> Keeper_context_assembly.with_memory_block memory_block in
   let hooks =
     { Agent_core.Hooks.empty with before_turn_params = Some (function
         | Agent_core.Hooks.BeforeTurnParams { current_params; _ } ->
@@ -1498,7 +1499,7 @@ let memory_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~scenario
         | PostToolUseFailure _ | OnStop _ | OnError _ | OnToolError _ -> Agent_core.Hooks.Continue) }
   in
   let closed =
-    run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
+    run_turn ?driver ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
       ~posture:Runtime_native_tools.Native_none ~scenario ~hooks ?within
       ~composed_context:(fun () -> Some assembly) ~check_attempt Root_switch
   in
@@ -1534,11 +1535,14 @@ let test_acp_memory_delivery () =
 
 (* The peer sends compactions only to a client that negotiated v1 support.
    All counts grow, so no occupancy heuristic can explain these resends. *)
-let test_acp_memory_compaction () =
+let test_acp_memory_compaction ~driver ~vibe_checkpoint () =
   let module D = Runtime_prompt_delivery in
   let module Store = Keeper_official_client_session_store in
-  let keeper_name = "acp-memory-compaction" in
+  let keeper_name = "acp-memory-" ^ Runtime_acp_driver.driver_to_string driver in
   let marker = "RECALL-BODY-828f" in
+  let memory_id = Keeper_memory_os_types.memory_id_of_claim marker in
+  let memory_block : Keeper_context_assembly.memory_block =
+    { memory_head = ""; memory_rows = [memory_id, marker]; memory_tail = "" } in
   let summary = "PRIVATE-SUMMARY-1c67" in
   let text = `Assoc [ "type", `String "text"; "text", `String summary ] in
   let update ?(foreign = false) fields =
@@ -1553,6 +1557,11 @@ let test_acp_memory_compaction () =
   let chunk id =
     update [ "sessionUpdate", `String "compaction_summary_chunk"
            ; "compactionId", `String id; "content", text ]
+  in
+  let checkpoint id phase =
+    update [ "sessionUpdate", `String "tool_call"; "toolCallId", `String id
+           ; "kind", `String "think"; "status", `String phase
+           ; "_meta", `Assoc ["checkpoint_kind", `String "compaction"] ]
   in
   let used n =
     update [ "sessionUpdate", `String "usage_update"; "size", `Int 400000; "used", `Int n ]
@@ -1582,16 +1591,21 @@ let test_acp_memory_compaction () =
               (String_util.contains_substring sent summary);
             let settled = Option.get outcome.settled_session in
             let frontier = Option.get settled.Store.context_frontier in
-            check bool (name ^ ": retained for the next turn") keeps
-              (List.exists (fun (item : Store.held_context) ->
-                 item.context = Store.Context_block Prompt_block_id.Memory_os_recall)
-                 frontier.held_context)
+            let retains context =
+              List.exists (fun (item : Store.held_context) -> item.context = context) frontier.held_context
+            in
+            check bool (name ^ ": block retained") keeps
+              (retains (Store.Context_block Prompt_block_id.Memory_os_recall));
+            check bool (name ^ ": row retained") keeps
+              (retains (Store.Context_memory_row { memory_id }))
           in
           scenario step
         in
-        memory_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~scenario:"memory"
+        memory_turn ~driver ~memory_block
+          ~env ~base_path ~keeper_name ~script ~cwd_marker ~scenario:"memory"
           ~within ~check_attempt marker
       in
+      let after_checkpoint = if vibe_checkpoint then whole else held in
       host (fun step ->
         step "opening" [used 100] D.Acp_start true;
         step "completed even if usage grows"
@@ -1609,11 +1623,21 @@ let test_acp_memory_compaction () =
         step "stable again" [] whole true;
         step "invalid identity" [update [ "sessionUpdate", `String "compaction_update"
                                         ; "status", `String "completed" ]] held false;
-        step "one refresh after the invalid frame" [] whole true);
+        step "one refresh after the invalid frame" [] whole true;
+        step "Vibe's checkpoint id is independent of an ACP compaction id"
+          [ checkpoint "a" "in_progress"
+          ; update [ "sessionUpdate", `String "tool_call_update"
+                   ; "toolCallId", `String "a"; "status", `String "completed" ]
+          ; used 400 ] held (not vibe_checkpoint);
+        step "the checkpoint belongs to the reporting driver" [] after_checkpoint true);
       host (fun step ->
         step ~replay:[ chunk "a"; status ~patch:["summary", `Null] "a" "completed" ]
           "replay before sending" [] whole true;
-        step "replay was covered by the settled prompt" [] held true)))
+        step "replay was covered by the settled prompt" [] held true);
+      host (fun step ->
+        step ~replay:[checkpoint "replayed" "completed"]
+          "a replayed checkpoint is driver-specific" [] after_checkpoint true;
+        step "the replayed checkpoint is covered" [] held true)))
 ;;
 
 let test_recovered_session host_switch () =
@@ -2109,8 +2133,10 @@ let () =
            ] ]
      @ [ "memory delivery",
            [ test_case "the final input agrees with the ACP peer" `Quick test_acp_memory_delivery
-           ; test_case "compaction invalidates recall during a prompt and on load" `Quick
-               test_acp_memory_compaction ]
+           ; test_case "Antigravity uses standard compaction and ignores Vibe checkpoints" `Quick
+               (test_acp_memory_compaction ~driver:Antigravity ~vibe_checkpoint:false)
+           ; test_case "Vibe checkpoints and standard compactions invalidate recall independently" `Quick
+               (test_acp_memory_compaction ~driver:Mistral_vibe ~vibe_checkpoint:true) ]
        ; "a Muse Code home"
          , [ test_case "a turn resumes in a home without unnamed sessions" `Quick
                (test_muse_resume_cleanup ~saved:true)

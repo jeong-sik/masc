@@ -252,6 +252,9 @@ by `session/load`. The first summary chunk for an ID opens that compaction.
 Further chunks and summary patches leave its status alone. The Keeper has
 no summary viewer and discards the payload. An ID, a summary or a token
 count cannot establish which memory rows survived.
+Mistral Vibe also [reports a checkpoint](https://github.com/mistralai/mistral-vibe/blob/v3.1.0/vibe/acp/session_updates.py#L712-L745)
+as a tool call. The driver's existing `Context_compaction` classification
+feeds the same rule. Tool call IDs and standard compaction IDs are separate.
 
 - Before writing the prompt, the client checks the session again after
   admission. A completed compaction since the last settled input, an

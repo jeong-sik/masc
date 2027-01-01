@@ -567,7 +567,6 @@ let dispatch_incoming_message t msg =
       | None -> params
     in
     let update_kind = Runtime_acp_protocol.json_string_opt "sessionUpdate" update in
-    let compaction = Runtime_acp_compaction.decode ~kind:update_kind update in
     let active, session_observer, merged_wire =
       with_state_lock t (fun () ->
         let merged =
@@ -583,14 +582,6 @@ let dispatch_incoming_message t msg =
         let observer =
           Option.bind req_session_id (fun sid -> Hashtbl.find_opt t.session_observers sid)
         in
-        (* An update can be part of a load or arrive between prompts. Only
-           follow sessions we opened. Compaction chunks are never text deltas. *)
-        (match req_session_id, compaction with
-         | Some sid, Some event ->
-           Option.iter (fun state ->
-             Hashtbl.replace t.session_compactions sid (Runtime_acp_compaction.observe state event))
-             (Hashtbl.find_opt t.session_compactions sid)
-         | None, _ | Some _, None -> ());
         t.active_turn, observer, merged)
     in
     let mcp_server_name =
@@ -613,6 +604,15 @@ let dispatch_incoming_message t msg =
         ?merged_wire
         params
     in
+    (* An update can be part of a load or arrive between prompts. Only
+       follow sessions we opened. Compaction chunks are never text deltas. *)
+    (match req_session_id, Runtime_acp_compaction.decode ~kind:update_kind ~parsed:event_opt update with
+     | Some sid, Some event ->
+       with_state_lock t (fun () ->
+         Option.iter (fun state ->
+           Hashtbl.replace t.session_compactions sid (Runtime_acp_compaction.observe state event))
+           (Hashtbl.find_opt t.session_compactions sid))
+     | None, _ | Some _, None -> ());
     (* Stamp ANY session-matched [session/update] frame, including non-event
        replay frames such as [user_message_chunk], [plan], and
        [available_commands_update]: session/load reads the stamp as liveness,

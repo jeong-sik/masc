@@ -6,8 +6,11 @@ type t
 val empty : t
 
 type event
-val decode : kind:string option -> Yojson.Safe.t -> event option
-(** Decode either v1 compaction update. [None] is an unrelated update. *)
+val decode :
+  kind:string option -> parsed:Runtime_acp_protocol.stream_event option ->
+  Yojson.Safe.t -> event option
+(** Decode both v1 compaction updates and the host's typed compaction
+    checkpoints. [None] is an unrelated update. *)
 
 val observe : t -> event -> t
 (** Apply a session update in wire order. The caller has matched sessionId. *)

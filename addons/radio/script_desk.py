@@ -37,7 +37,8 @@ from models import (
 from news_wire import active_sources, publication_check, selected_article
 from panel_mix import Backchannel
 from patchbay_signal import event_id
-from shift_log import aired_dialogue, on_air_today, recent_host_lines, review_line, set_aside_recording
+from shift_log import (aired_dialogue, on_air_today, recent_host_lines, recent_invitations, review_line,
+                       set_aside_recording)
 from song_rotation import expand, used_in_rotation
 from store import UnreadReview
 from store_segments import LISTENERS_SONG, YIELDING_PICK
@@ -750,10 +751,11 @@ class ScriptDesk:
         return bool(delivery and delivery["status"] in (DeliveryState.PENDING, DeliveryState.RETAINED)
                     and self._current(self._get(draft["script_id"]), now, view=view))
 
-    def _presenter_window(self, ch: ChannelConfig, actor: str, now: float) -> tuple[int, int, str] | None:
+    def _presenter_window(self, ch: ChannelConfig, actor: str, now: float, *,
+                          continuous: bool = False) -> tuple[int, int, str] | None:
         station = self.air.config.station
         show, start, end = ch.current_show(now, station.tz())
-        if not show or self.air.config.last_error:
+        if self.air.config.last_error or (not show and (ch.shows or not continuous)):
             return None
         try:
             self.air._check_host_authority(station, ch, actor, now)
@@ -773,14 +775,22 @@ class ScriptDesk:
         return {"slot_start": start, "as_of": now, "elapsed_seconds": int(now - start),
                 "tracks_started": airplay.count_starts(self.store, channel, start, now)}
 
-    def presenter_notes(self, ch: ChannelConfig, actor: str, now: float, *, for_author: bool = False) -> dict:
-        window = self._presenter_window(ch, actor, now)
+    def presenter_notes(self, ch: ChannelConfig, actor: str, now: float, *, for_author: bool = False,
+                        inviting: bool = False) -> dict:
+        window = self._presenter_window(ch, actor, now, continuous=for_author or inviting)
         if not window:
             return {}
-        notes: dict = {"slot_progress": self._slot_progress(ch.id, window[0], now)}
-        if lines := recent_host_lines(self.store, ch.id, *window, actor, now,
-                                      for_author=for_author, with_first=True):
-            notes["recent_host_lines"] = lines
+        notes: dict = {}
+        if ch.shows:
+            notes["slot_progress"] = self._slot_progress(ch.id, window[0], now)
+            if lines := recent_host_lines(self.store, ch.id, *window, actor, now,
+                                          for_author=for_author, with_first=True):
+                notes["recent_host_lines"] = lines
+        # A continuous presenter can keep the same programme key across hourly
+        # recaps. Keep the clock bounds without inventing a new scheduled show.
+        if for_author or inviting:
+            if history := recent_invitations(self.store, ch.id, *window, actor, now):
+                notes["recent_invitations"] = history
         return notes
 
     def music_context(self, ch: ChannelConfig, actor: str, now: float) -> dict | None:
@@ -1023,7 +1033,7 @@ class ScriptDesk:
                     if copy.get("track_id") and (reserve := self.air.reserve.status(self.air, ch, now)):
                         detail["music_reserve"] = reserve
                     if self._current(row, now):
-                        detail.update(self.presenter_notes(ch, host, now))
+                        detail.update(self.presenter_notes(ch, host, now, inviting=bool(copy.get("ask_guest"))))
                     if recent := detail.get("recent_host_lines"):
                         note = copy.get("self_review")
                         if note and all(x["voice_segment_id"] != note["voice_segment_id"] for x in recent["lines"]):

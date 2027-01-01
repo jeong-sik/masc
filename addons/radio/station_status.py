@@ -592,7 +592,7 @@ def status_payload(
     focus["preparable_panelists"] = (
         air.preparable_panelists(ch, active_host, now) if controls_queue and active_host else []
     )
-    for key in ("recent_host_lines", "slot_progress"):
+    for key in ("recent_host_lines", "recent_invitations", "slot_progress"):
         if key in status["channel"]:
             focus[key] = status["channel"][key]
     # Follow the same queue page even when older invitations fill the

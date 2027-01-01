@@ -972,6 +972,7 @@ type delta_usage =
   ; cache_read_input_tokens : int option
   ; input_snapshot : bool [@default false]
   ; output_snapshot : bool [@default false]
+  ; cache_read_snapshot : bool [@default false]
   ; cache_snapshot : bool [@default false]
     (** Replace the entire cache observation, including explicit withdrawals.
         Older events update only the fields they carry. *)
@@ -1003,6 +1004,7 @@ let empty_delta_usage : delta_usage =
   ; cache_read_input_tokens = None
   ; input_snapshot = false
   ; output_snapshot = false
+  ; cache_read_snapshot = false
   ; cache_snapshot = false
   ; cost_usd = None
   ; reasoning_tokens = None
@@ -1717,10 +1719,13 @@ let cache_hit (response : api_response) =
 
 let attributed_cache_usage (response : api_response) : reported_cache_usage =
   let counts = token_observation ~usage:response.usage ~telemetry:response.telemetry in
-  match response.usage,
-        cache_partition ~input_tokens:counts.reported_input_tokens response.telemetry with
-  | Some _, Cache_reported reported -> reported
-  | None, _ | Some _, (Cache_unreported | Cache_rejected _) ->
+  match cache_partition ~input_tokens:counts.reported_input_tokens response.telemetry with
+  | Cache_reported reported
+    when Option.exists
+           (fun (u : api_usage) -> counts.reported_input_tokens = Some u.input_tokens)
+           response.usage ->
+    reported
+  | Cache_reported _ | Cache_unreported | Cache_rejected _ ->
     { cache_creation_input_tokens = None; cache_read_input_tokens = None }
 ;;
 

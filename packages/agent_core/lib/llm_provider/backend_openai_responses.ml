@@ -669,12 +669,15 @@ let parse_response_with_json ?on_terminal json_str =
         ; unreadable_tool_uses
         ; stop_reason
         ; content
-        ; usage = Option.map Responses_usage.counted usage
+        ; usage = Option.bind usage Responses_usage.counted
         ; telemetry = Some
             { (Types.with_reported_model ~model
                  (Option.map telemetry_of_usage usage)) with response_replay = Some replay }
         }
       in
+      let module Usage = Provider_http_codec.Token_usage in
+      let codec = Provider_http_codec.openai_responses in
+      let response = Usage.attach codec (Usage.observe codec Usage.empty json) response in
       Ok (json, { response; lifecycle })
     in
     Result.map_error (fun detail -> ({ detail; lifecycle } : parse_error)) parsed

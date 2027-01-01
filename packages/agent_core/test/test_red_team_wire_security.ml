@@ -442,16 +442,13 @@ let test_provider_usage_parsers_clamp_negatives_and_saturate () =
           ]
       ]
   in
-  (match Llm_provider.Backend_openai_parse.usage_of_openai_json openai_usage_json with
-   | Some u ->
-     check int "openai sync input clamped" 0 u.input_tokens;
-     check int "openai sync output clamped" 0 u.output_tokens;
-     check int "openai sync cache_read clamped" 0 u.cache_read_input_tokens
-   | None -> fail "expected openai usage");
+  check bool "invalid Chat counts cannot supply a total" true
+    (Option.is_none (Llm_provider.Backend_openai_parse.usage_of_openai_json openai_usage_json));
   (match Llm_provider.Backend_openai_parse.delta_usage_of_openai_json openai_usage_json with
    | Some u ->
-     check (option int) "openai delta input clamped" (Some 0) u.input_tokens;
-     check (option int) "openai delta output clamped" (Some 0) u.output_tokens;
+     check bool "both Chat directions withdrawn" true (u.input_snapshot && u.output_snapshot);
+     check (option int) "invalid Chat input" None u.input_tokens;
+     check (option int) "invalid Chat output" None u.output_tokens;
      check (option int) "invalid OpenAI cache reading omitted" None u.cache_read_input_tokens
    | None -> fail "expected openai delta usage");
   (* OpenAI Responses sync + streaming *)
@@ -460,12 +457,11 @@ let test_provider_usage_parsers_clamp_negatives_and_saturate () =
   in
   (match Llm_provider.Backend_openai_responses.parse_response_result responses_body with
    | Ok parsed ->
-     (match parsed.response.usage with
-      | Some u ->
-        check int "responses sync input clamped" 0 u.input_tokens;
-        check int "responses sync output clamped" 0 u.output_tokens;
-        check int "responses sync cache_read clamped" 0 u.cache_read_input_tokens
-      | None -> fail "expected responses sync usage")
+     check bool "invalid Responses counts cannot supply a total" true
+       (Option.is_none parsed.response.usage);
+     let counts = Llm_provider.Types.reported_tokens parsed.response in
+     check (option int) "invalid Responses input" None counts.reported_input_tokens;
+     check (option int) "invalid Responses output" None counts.reported_output_tokens
    | Error e -> failf "responses sync parse failed: %s" e.detail);
   let rstate = Llm_provider.Streaming.create_openai_stream_state () in
   let revents, _ =
@@ -474,12 +470,12 @@ let test_provider_usage_parsers_clamp_negatives_and_saturate () =
       (Some "response.completed")
       (Printf.sprintf {|{"type":"response.completed","response":%s}|} responses_body)
   in
-  check bool "Responses stream keeps counts non-negative and omits an invalid cache reading" true
+  check bool "Responses stream withdraws invalid counts and omits an invalid cache reading" true
     (List.exists
        (function
          | Llm_provider.Types.MessageDelta { usage = Some u; _ } ->
-           u.input_tokens = Some 0
-           && u.output_tokens = Some 0
+           u.input_snapshot && u.input_tokens = None
+           && u.output_snapshot && u.output_tokens = None
            && u.cache_read_input_tokens = None
          | _ -> false)
        revents)

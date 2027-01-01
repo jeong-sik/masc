@@ -36,6 +36,7 @@ let delta_usage_partial : Agent_core.Types.delta_usage =
   ; cache_write_lifetime = Some One_hour
   ; input_snapshot = true
   ; output_snapshot = true
+  ; cache_read_snapshot = true
   ; cache_snapshot = true
   ; gateway_spend = None
   ; cache_write_breakdown =
@@ -227,6 +228,17 @@ let test_codec_round_trip_all_constructors () =
            (Yojson.Safe.to_string encoded)
            (Yojson.Safe.to_string (L.keeper_chat_event_to_json decoded)))
     all_events;
+  List.iter (fun replace_read ->
+    let event = E.Agent_core_stream_message_delta
+      { content_generation = 0; stream_scope = 0; stop_reason = None
+      ; usage = Some { Agent_core.Types.empty_delta_usage with cache_read_snapshot = replace_read } } in
+    match L.keeper_chat_event_of_json (L.keeper_chat_event_to_json event) with
+    | Ok (E.Agent_core_stream_message_delta { usage = Some delta; _ }) ->
+      Alcotest.(check bool) "a missing read can mean omission or withdrawal"
+        replace_read delta.cache_read_snapshot;
+      Alcotest.(check bool) "a read cannot overwrite the whole cache" false delta.cache_snapshot;
+      Alcotest.(check (option int)) "no read was invented" None delta.cache_read_input_tokens
+    | Ok _ | Error _ -> Alcotest.fail "a sparse cache event must decode") [ false; true ];
   List.iter (fun charge ->
     let event = E.Agent_core_stream_message_delta
       {content_generation=0; stream_scope = 0;
@@ -239,6 +251,7 @@ let test_codec_round_trip_all_constructors () =
     | Ok (E.Agent_core_stream_message_delta {usage=Some usage; _}) ->
         Alcotest.(check bool) "journal keeps the input update scope" true usage.input_snapshot;
         Alcotest.(check bool) "journal keeps the output update scope" true usage.output_snapshot;
+        Alcotest.(check bool) "journal keeps the read update scope" true usage.cache_read_snapshot;
         Alcotest.(check bool) "journal keeps the cache update scope" true usage.cache_snapshot;
         Alcotest.(check bool) "lifetime survives the journal" true
           (usage.cache_write_lifetime = delta_usage_partial.cache_write_lifetime);

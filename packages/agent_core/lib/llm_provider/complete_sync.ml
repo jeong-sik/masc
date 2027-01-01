@@ -69,11 +69,8 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
       ~provider_kind
       body
   =
-  let attach_and_project json response =
-    let module Usage = Provider_http_codec.Token_usage in
-    let observed = Usage.observe http_codec Usage.empty json in
-    project json (Usage.attach http_codec observed response)
-  in
+  (* Each backend attaches the validated reading at its parse boundary.
+     Direct readers and requests through this transport see the same evidence. *)
   let without_observation = function
     | Ok response -> Ok (response, None)
     | Error error -> Error (error, None)
@@ -106,7 +103,7 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
         else None
       in
       (match Backend_openai_responses.parse_response_with_json ?on_terminal body with
-       | Ok (json, { response; lifecycle }) -> Ok (attach_and_project json response, Some lifecycle)
+       | Ok (json, { response; lifecycle }) -> Ok (project json response, Some lifecycle)
        | Error { detail = message; lifecycle } ->
          Error
            ( Http_error.HttpError
@@ -118,7 +115,7 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
         | Error detail -> Error (Backend_openai_parse.Unreadable_response detail)
         | Ok json ->
           Backend_openai_parse.parse_openai_response_result_json ~content_inline_reasoning json
-          |> Result.map (attach_and_project json)
+          |> Result.map (project json)
       in
       without_observation (match parsed with
        | Ok value -> Ok value
@@ -174,7 +171,7 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
       without_observation (Ok (project json (Backend_gemini.parse_response json)))
     | Provider_http_codec.Glm_chat ->
       without_observation (match Backend_glm.parse_response_with_json ~content_inline_reasoning body with
-       | Ok (json, response) -> Ok (attach_and_project json response)
+       | Ok (json, response) -> Ok (project json response)
        | Error (Backend_openai_parse.Empty_completion empty) ->
          Error (Http_error.empty_completion_error ~stop_reason:empty.stop_reason)
        (* glm reports its own errors through [check_glm_error_json] (raised as

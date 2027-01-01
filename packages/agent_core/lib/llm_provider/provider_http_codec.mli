@@ -52,15 +52,6 @@ val supports_json_mode : t -> bool
     explicit count both project to [None], but only absence permits an
     independently measured timing to supply the value. *)
 module Cache_usage : sig
-  val timing_count : Yojson.Safe.t -> int option
-  val chat : ?cache_n:int -> Yojson.Safe.t -> Types.reported_cache_usage
-  val chat_invalid_partition : Yojson.Safe.t -> bool
-  val responses : Yojson.Safe.t -> Types.reported_cache_usage
-  val chat_breakdown : Yojson.Safe.t -> Types.cache_write_breakdown option
-  val responses_breakdown : Yojson.Safe.t -> Types.cache_write_breakdown option
-  (** Both paths retain rejected lifetime counters independently of the
-      valid amounts that can still be attributed to individual buckets. *)
-
   type cache_creation_breakdown =
     { total_input_tokens : int option
     ; ephemeral_5m_input_tokens : int option
@@ -145,19 +136,31 @@ module Token_usage : sig
       using the same cumulative reading as final response accounting. *)
   val anthropic_event : observation -> Yojson.Safe.t -> observation * Types.delta_usage
 
+  val chat_delta :
+    include_timing:bool -> Yojson.Safe.t -> (Yojson.Safe.t option * Types.delta_usage) option
+  (** Counters for one Chat packet and its unique usage object for charges.
+      An ambiguous object withdraws counters without selecting a bill. *)
+
+  val responses_delta : Yojson.Safe.t -> Types.delta_usage option
+  (** Sparse counters for a single Responses envelope. *)
+
   val chat_metadata_only : Yojson.Safe.t -> bool
   (** A single empty choices array with absent, null or empty usage.
       Duplicate keys do not qualify, even if the first value is empty. *)
 
-  val cache_changed : t -> before:observation -> observation -> bool
-  (** An apparently empty packet can adjust a timing-derived cache read or
-      invalidate a write total or a lifetime. *)
+  val usage_changed : t -> before:observation -> observation -> bool
+  (** An apparently empty packet can withdraw a counter or adjust a
+      timing-derived cache reading. *)
 
   val iter_events :
     t -> observation -> (Types.sse_event -> unit) -> Types.sse_event list -> unit
   (** Deliver the cache observation used in final accounting. Flat start
       counters default to zero for compatibility. Supply a usage-only delta
       after such a start when a missing counter would be mistaken for zero. *)
+
+  val compatibility_usage : Types.delta_usage -> Types.api_usage option
+  (** Project a cumulative reading onto integer counters. When a direction
+      has been withdrawn, preserve only the independent reported charge. *)
 
   (** Use the codec's inclusive accounting only for directions with evidence. *)
   val attach : t -> observation -> Types.api_response -> Types.api_response

@@ -102,13 +102,15 @@ let overlay_delta_usage (current : Types.delta_usage option) (delta : Types.delt
           (if delta.output_snapshot then delta.output_tokens
            else latest delta.output_tokens previous.output_tokens)
       ; output_snapshot = delta.output_snapshot || previous.output_snapshot
+      ; cache_read_snapshot = delta.cache_read_snapshot || previous.cache_read_snapshot
       ; cache_snapshot = delta.cache_snapshot || previous.cache_snapshot
       ; cache_creation_input_tokens =
           latest_cache
             delta.cache_creation_input_tokens
             previous.cache_creation_input_tokens
       ; cache_read_input_tokens =
-          latest_cache delta.cache_read_input_tokens previous.cache_read_input_tokens
+          (if delta.cache_read_snapshot then delta.cache_read_input_tokens
+           else latest_cache delta.cache_read_input_tokens previous.cache_read_input_tokens)
       ; cost_usd = latest delta.cost_usd previous.cost_usd
       ; reasoning_tokens = latest delta.reasoning_tokens previous.reasoning_tokens
       ; cache_write_lifetime =
@@ -489,17 +491,7 @@ let input_withdrawn (usage : Types.delta_usage) =
   usage.input_snapshot && Option.is_none usage.input_tokens
 ;;
 
-let terminal_usage (usage : Types.delta_usage) : Types.api_usage option =
-  if input_withdrawn usage || (usage.output_snapshot && Option.is_none usage.output_tokens)
-  then None
-  else Some
-      { input_tokens = Option.value usage.input_tokens ~default:0
-      ; output_tokens = Option.value usage.output_tokens ~default:0
-      ; cache_creation_input_tokens = Option.value usage.cache_creation_input_tokens ~default:0
-      ; cache_read_input_tokens = Option.value usage.cache_read_input_tokens ~default:0
-      ; cost_usd = usage.cost_usd
-      }
-;;
+let terminal_usage = Provider_http_codec.Token_usage.compatibility_usage
 
 let telemetry state ~model ~response_replay ~inline_content_replay =
   let usage = Option.value state.usage ~default:Types.empty_delta_usage in

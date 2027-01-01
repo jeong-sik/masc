@@ -751,6 +751,9 @@ type delta_usage =
   ; output_snapshot : bool [@default false]
     (** Replace the cumulative output. [None] withdraws an earlier output
         without withdrawing a valid input or its cache observation. *)
+  ; cache_read_snapshot : bool [@default false]
+    (** A sparse packet can replace or withdraw a cache read without
+        changing the independently reported write and its allocation. *)
   ; cache_snapshot : bool [@default false]
     (** Replace the entire cache observation, including explicit withdrawals.
         Older events update only the fields they carry. *)
@@ -1209,7 +1212,9 @@ val cache_hit : api_response -> bool option
 
 val attributed_cache_usage : api_response -> reported_cache_usage
 (** Cache counts usable with this response's usage in a ledger or live
-    reading. Both fields are absent on rejection or missing usage.
+    reading. The measured input must agree with the compatibility record.
+    A charge alone cannot authorize cache attribution. Both fields are
+    absent on rejection or missing usage.
     The [reported_cache_*] accessors below retain wire evidence, including
     individual counters from a rejected partition, for diagnostics. *)
 

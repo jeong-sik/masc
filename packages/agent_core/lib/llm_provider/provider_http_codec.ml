@@ -161,7 +161,6 @@ module Cache_usage = struct
     { empty with read = Invalid; creation = Invalid; short = Invalid; long = Invalid }
 
   let timing json = nested json "timings" "cache_n"
-  let timing_count json = value (timing json)
 
   let anthropic_input ~exclusive ~creation ~read =
     if exclusive < 0 || creation < 0 || read < 0
@@ -322,18 +321,6 @@ module Cache_usage = struct
     { cache_read_input_tokens; cache_creation_input_tokens = last_report total fields.prior_creation }
   ;;
 
-  let chat ?cache_n usage =
-    let input_tokens = value (aliases usage "prompt_tokens" "input_tokens") in
-    resolve ?input_tokens ?cache_n Openai_chat (chat_fields usage)
-  ;;
-
-  let chat_invalid_partition usage =
-    let fields = chat_fields usage in
-    aliases usage "prompt_tokens" "input_tokens" = Invalid || fields.creation = Invalid
-  ;;
-
-  let responses usage = resolve Openai_responses (responses_fields usage)
-
   (* A missing lifetime contributes no allocated tokens. A rejected one
      also prevents pricing, even if its siblings account for the total. *)
   let allocation ~creation ~default ~hour ~extended =
@@ -357,9 +344,6 @@ module Cache_usage = struct
   let openai_allocation fields =
     allocation ~creation:fields.creation ~default:fields.short ~hour:Absent ~extended:fields.long
   ;;
-
-  let chat_breakdown usage = openai_allocation (chat_fields usage)
-  let responses_breakdown usage = openai_allocation (responses_fields usage)
 
   type cache_creation_breakdown =
     { total_input_tokens : int option
@@ -766,6 +750,7 @@ module Token_usage = struct
       ; cache_write_lifetime = (if creation then writes.inferred_write_lifetime else None)
       ; cache_write_breakdown = (if creation then writes.cache_write_breakdown else None)
       ; reasoning_tokens = None
+      ; cache_read_snapshot = false
       ; cache_snapshot = false
       ; gateway_spend = None
       ; cost_usd = None
@@ -783,9 +768,10 @@ module Token_usage = struct
       Cache_usage.resolve codec observed.cache
   ;;
 
-  let cache_changed codec ~before observed =
+  let usage_changed codec ~before observed =
     before != observed
-    && (before.cache <> observed.cache
+    && (before.input <> observed.input || before.output <> observed.output
+        || before.cache <> observed.cache
         || (cache_counts codec before).cache_read_input_tokens
            <> (cache_counts codec observed).cache_read_input_tokens)
   ;;
@@ -800,7 +786,20 @@ module Token_usage = struct
     | Gemini_generate_content | Ollama_chat -> None, None
   ;;
 
-  let with_cache codec observed (delta : Types.delta_usage) =
+  let with_usage codec observed (delta : Types.delta_usage) =
+    let delta =
+      match codec with
+      | Openai_chat | Glm_chat | Openai_responses ->
+        (* A malformed update withdraws a reading. Omission keeps the
+           last observation until another explicit value is supplied. *)
+        { delta with
+          input_snapshot = observed.input <> Absent
+        ; input_tokens = value observed.input
+        ; output_snapshot = observed.output <> Absent
+        ; output_tokens = value observed.output
+        ; reasoning_tokens = value observed.reasoning }
+      | Anthropic_messages | Ollama_chat | Gemini_generate_content -> delta
+    in
     let cache = cache_counts codec observed in
     let cache_write_lifetime, cache_write_breakdown = write_details codec observed in
     { delta with
@@ -810,6 +809,37 @@ module Token_usage = struct
     ; cache_write_lifetime
     ; cache_write_breakdown
     }
+  ;;
+
+  (* Raw stream decoders emit sparse updates. A cumulative snapshot is
+     only available after merging frames. Use the same uniqueness and
+     alias agreement checks at both boundaries. *)
+  let openai_delta codec ~include_timing json =
+    match member "usage" json with
+    | Absent | Reported `Null -> None
+    | (Invalid | Reported _) as reading ->
+      let observation = frame codec json in
+      let observation =
+        if include_timing then observation else { observation with timing = Absent }
+      in
+      let delta = with_usage codec observation Types.empty_delta_usage in
+      let fields = match reading with
+        | Reported (`Assoc _ as obj) -> Some obj
+        | Absent | Invalid | Reported _ -> None
+      in
+      (* A rejected envelope has no usable cache fields. A valid sparse
+         packet updates just the counts it supplies. *)
+      let sparse =
+        { delta with
+          cache_read_snapshot = observation.cache.read <> Absent
+        ; cache_snapshot = Option.is_none fields }
+      in
+      Some (fields, sparse)
+  ;;
+
+  let chat_delta ~include_timing = openai_delta Openai_chat ~include_timing
+  let responses_delta json =
+    Option.map snd (openai_delta Openai_responses ~include_timing:false json)
   ;;
 
   let missing_prompt observed =
@@ -852,19 +882,21 @@ module Token_usage = struct
           (* A start with lifetime details already has its own delta.
              Even without details a flat start cannot encode absence. *)
           emit start;
-          let usage = with_cache codec observed Types.empty_delta_usage in
+          let usage = with_usage codec observed Types.empty_delta_usage in
           if Option.is_none usage.cache_creation_input_tokens
              || Option.is_none usage.cache_read_input_tokens
+             || observed.input = Invalid || observed.output = Invalid
           then emit (Types.MessageDelta { stop_reason = None; usage = Some usage })
         | MessageDelta ({ usage = None; _ } as frame) :: rest
-          when codec = Openai_responses && observed.cache <> Cache_usage.empty ->
+          when codec = Openai_responses &&
+               (observed.cache <> Cache_usage.empty || observed.input = Invalid || observed.output = Invalid) ->
           (* The Responses reader can omit a malformed terminal usage.
              Preserve the accepted or withdrawn cache evidence at this stop. *)
-          let usage = with_cache codec observed Types.empty_delta_usage in
+          let usage = with_usage codec observed Types.empty_delta_usage in
           emit (Types.MessageDelta { frame with usage = Some usage });
           iter rest
         | MessageDelta ({ usage = Some delta; _ } as frame) :: rest ->
-          let usage = with_cache codec observed delta in
+          let usage = with_usage codec observed delta in
           emit (Types.MessageDelta { frame with usage = Some usage });
           iter rest
         | ((MessageDelta { usage = None; _ } | MessageStart _ | Connected | MessageStop
@@ -903,6 +935,26 @@ module Token_usage = struct
     | None -> None
   ;;
 
+  let charge_only = function
+    | Some amount when Float.is_finite amount && amount >= 0. ->
+      Some { Types.zero_api_usage with cost_usd = Some amount }
+    | Some _ | None -> None
+  ;;
+
+  let compatibility_usage (usage : Types.delta_usage) : Types.api_usage option =
+    if (usage.input_snapshot && Option.is_none usage.input_tokens)
+       || (usage.output_snapshot && Option.is_none usage.output_tokens)
+    then charge_only usage.cost_usd
+    else
+      Some
+        { input_tokens = Option.value usage.input_tokens ~default:0
+        ; output_tokens = Option.value usage.output_tokens ~default:0
+        ; cache_creation_input_tokens = Option.value usage.cache_creation_input_tokens ~default:0
+        ; cache_read_input_tokens = Option.value usage.cache_read_input_tokens ~default:0
+        ; cost_usd = usage.cost_usd
+        }
+  ;;
+
   let attach codec observed (response : Types.api_response) =
     let observed = normalize codec observed in
     let base = Option.value response.telemetry ~default:Types.default_inference_telemetry in
@@ -933,6 +985,9 @@ module Token_usage = struct
     in
     let usage =
       match response.usage, reported_cache_usage with
+      | Some u, _ when (codec = Openai_chat || codec = Glm_chat || codec = Openai_responses)
+                       && (input = Invalid || observed.output = Invalid) ->
+        charge_only u.cost_usd
       | Some _, _ when (codec = Gemini_generate_content || codec = Ollama_chat)
                        && (input = Invalid || observed.output = Invalid || missing_prompt observed) -> None
       | Some _, _ when codec = Anthropic_messages && input = Invalid -> None
@@ -948,20 +1003,10 @@ module Token_usage = struct
         Some { u with input_tokens; cache_read_input_tokens; cache_creation_input_tokens }
       | None, _ | Some _, None -> response.usage
     in
-    let measured field get =
-      match field, usage with
-      | Reported _, Some usage -> let n = get usage in if n >= 0 then Some n else None
-      | (Invalid | Absent), _ | Reported _, None -> None
-    in
+    (* The integer compatibility record cannot tell an explicit zero from
+       an omitted direction. Only the validated provider fields can. *)
     let reported_token_usage : Types.reported_token_usage =
-      match codec with
-      | Anthropic_messages | Ollama_chat | Gemini_generate_content ->
-        (* An unrepresentable direction must not erase its independent peer. *)
-        { reported_input_tokens = value input; reported_output_tokens = value observed.output }
-      | Openai_chat | Glm_chat | Openai_responses ->
-        { reported_input_tokens = measured input (fun u -> u.input_tokens)
-        ; reported_output_tokens = measured observed.output (fun u -> u.output_tokens)
-        }
+      { reported_input_tokens = value input; reported_output_tokens = value observed.output }
     in
     { response with usage; telemetry =
         Some { base with timings; reported_token_usage = Some reported_token_usage

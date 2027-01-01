@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob: data:; img-src data: blob:">
+<title>설명까지 재우진 말기 · 주파수 24</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#112139;--base:#10213a;--navy:#233856;--bone:#fff4db;--coral:#ff966d;--red:#b84035;--muted:#bfcada;--border:#435773;--blue:#12516b;--body:system-ui,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans CJK KR",sans-serif;--display:"Iowan Old Style","AppleMyungjo","Nanum Myeongjo","Noto Serif CJK KR",Georgia,serif}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 32% 20%,#213957 0,transparent 58%),var(--base);color:var(--bone);font:16px/1.65 var(--body);font-variant-numeric:tabular-nums;word-break:keep-all;overflow-wrap:anywhere}
+button,a,input{font:inherit;color:inherit;touch-action:manipulation}
+a{text-decoration-thickness:1px;text-underline-offset:4px}
+button{border:0;padding:0;cursor:pointer;background:transparent;color:inherit}button:disabled{cursor:default;opacity:.35}button:not(:disabled):hover,a:hover{color:white}
+button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--coral);outline-offset:5px}
+.page{width:min(1240px,100%);margin:auto;padding:0 clamp(16px,4vw,54px) 40px}
+header,.head,.tape,.transport,.player-time,.section-title,.tagline,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{padding:24px 0 19px;border-bottom:1px solid var(--border);color:var(--muted);font-size:.87rem}
+.brand{display:flex;align-items:center;gap:10px;font-weight:760;color:var(--bone);font-size:1.05rem}
+.brand svg{color:var(--coral);width:30px;height:25px}
+.head{margin:33px 0 28px;align-items:end}
+h1,h2,p{margin:0}
+h1{font:600 clamp(38px,6vw,70px)/1.25 var(--display);letter-spacing:-.048em}
+.tagline{justify-content:flex-start;color:var(--coral);font-size:.86rem;font-weight:700;margin-bottom:10px;letter-spacing:.035em}
+.head p{max-width:360px;color:var(--muted);font-size:15px;line-height:1.8}
+.desk{display:grid;grid-template-columns:minmax(0,1.58fr) minmax(300px,1fr);gap:clamp(18px,4vw,52px);align-items:start}
+.paper{position:relative;color:var(--ink);background:#fff5df;border-radius:4px;box-shadow:0 9px 0 -4px #dbcda9,0 14px 0 -6px #aa9e87,0 24px 48px -12px #080e1d99;isolation:isolate;overflow:hidden;padding:30px clamp(25px,3vw,45px) 31px}
+.paper:before,.paper:after{content:"";display:block;position:absolute;left:0;right:0;height:6px;top:0;background:repeating-linear-gradient(-55deg,transparent 0 16px,#be4b3a 16px 35px,transparent 35px 51px,#2e607b 51px 70px)}
+.paper:after{bottom:0;top:auto}
+.stamp-row{display:flex;justify-content:space-between;align-items:center;gap:6px;min-height:92px;margin-bottom:12px}
+.from{font-size:14px;color:var(--red);font-weight:740;letter-spacing:.02em}
+#when{display:block;font-family:ui-monospace,"SF Mono",monospace;color:#516076;font-size:.93em;margin-top:5px}
+.stamp{width:142px;flex:none;transform:rotate(6deg);color:#345479}
+.section-title{margin-bottom:10px;font-size:.92rem;color:var(--muted);padding:0 2px}
+.section-title strong{color:var(--bone);font-weight:700}
+h2{font:700 clamp(1.6rem,3vw,2.3rem)/1.4 var(--display);letter-spacing:-.035em}
+#subject{font-size:14px;margin:7px 0 23px;color:#555947}
+#script{font-family:var(--display);font-size:clamp(1.04rem,1.7vw,1.27rem);line-height:1.85;letter-spacing:-.018em;word-break:normal}
+#script p+p{margin-top:1.05em}
+.signature{padding-top:20px;margin-top:24px;border-top:1px solid #a5a698;font-size:.9rem;color:#54584d;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.signature a{font-weight:650;color:var(--blue);padding:8px 0}
+.side{min-width:0}
+.playbox{border-radius:16px;background:#0b192dc9;padding:21px 23px;margin-bottom:24px;border:1px solid #52627b}
+.transport{justify-content:center;gap:27px}
+.transport button{display:grid;place-items:center;border:0;width:48px;height:48px;padding:5px}
+.transport button svg{width:23px;height:23px;fill:currentColor}
+#toggle{width:65px;height:65px;background:var(--coral);border-radius:50%;color:#122133}
+#toggle:hover{background:#ffae8e}
+#toggle svg{width:28px;height:28px}
+[hidden]{display:none!important}
+#now{font-size:1.03rem;text-align:center;font-weight:650;padding:0 0 16px}
+.wave{width:100%;position:relative;height:55px;margin-block:10px 2px}
+canvas{display:block;width:100%;height:100%;pointer-events:none}
+input[type=range]{position:absolute;inset:0;width:100%;height:100%;margin:0;background:transparent;appearance:none;-webkit-appearance:none;cursor:pointer;accent-color:var(--coral)}
+input[type=range]::-webkit-slider-thumb{height:42px;width:4px;appearance:none;border:none;background:#fff7e8;border-radius:3px}
+input[type=range]::-moz-range-thumb{height:42px;width:4px;background:#fff7e8;border:0;border-radius:3px}
+.player-time{color:var(--muted);font-size:.83rem;font-variant-numeric:tabular-nums}
+#position{color:#ffd1b1}#state{font-size:.83rem;text-align:center}
+#excluded{padding-top:13px;margin-top:13px;border-top:1px solid #3b4f67;font-size:.86rem;color:var(--muted)}
+#list{display:flex;flex-direction:column;border-top:1px solid var(--border)}
+.cut{display:grid;grid-template-columns:28px 1fr 42px;align-items:center;gap:12px;border-bottom:1px solid var(--border);padding:13px 2px;width:100%;text-align:left}
+.cut>span:first-child{font:1.34rem var(--display);color:#91a4bf;text-align:center}
+.cut strong{font-size:1.03rem;display:block;font-weight:630}
+.cut small,.cut time{color:var(--muted);font-size:.82rem}
+.cut time{text-align:right}
+.cut[aria-current] strong,.cut[aria-current] time,.cut[aria-current]>span:first-child{color:var(--coral)}
+.cut[aria-current]{background:linear-gradient(90deg,transparent,#ff926511 50%,transparent)}
+.source{border-top:1px solid var(--border);padding:24px 0 0;margin-top:42px;display:grid;grid-template-columns:minmax(0,1.58fr) minmax(300px,1fr);gap:clamp(18px,4vw,52px)}
+.source h3{font-size:.93rem;margin:0 0 7px;color:var(--coral)}#note{max-width:66ch}
+#links{display:flex;flex-wrap:wrap;align-content:flex-start;gap:12px 20px;font-size:.94rem;color:#f2d7af}
+footer{color:var(--muted);font-size:.85rem;align-items:flex-start;margin-top:30px;border-top:1px solid var(--border);padding-top:18px}
+footer p{max-width:68ch}
+@media(max-width:870px){
+ .desk,.source{grid-template-columns:1fr}
+ .head{display:block;margin-top:25px}.head p{margin-top:16px;max-width:65ch}
+ .side{display:contents}.playbox{grid-row:1;margin:0;display:grid;grid-template-columns:max-content minmax(110px,1fr);column-gap:17px;padding:15px 17px}
+ .transport{grid-row:1/3;gap:5px}.transport button{width:42px}.wave{grid-column:2;height:47px;margin:0}
+ #toggle{width:54px;height:54px}
+ .player-time{grid-column:2}#now,#excluded{grid-column:1/-1}
+ #now{grid-row:1;display:none}.paper{grid-row:2}#excluded{padding-top:10px;margin-top:12px} .contents{grid-row:3;margin-top:18px}
+ .stamp-row{min-height:76px}.stamp{width:118px}.source{gap:18px}
+}
+@media(max-width:550px){
+ header{font-size:.76rem;padding-block:16px;gap:4px}.brand{font-size:.96rem}.brand svg{width:24px}
+ .head{margin-bottom:18px}.head p{font-size:14px;margin-top:10px}
+ .playbox{grid-template-columns:minmax(0,1fr);padding:16px}
+ .transport{grid-row:auto;grid-column:1;gap:17px}#now{display:block;padding-bottom:10px;font-size:1rem}.wave,.player-time{grid-column:1}.wave{margin-top:5px;height:42px}
+ .paper{padding:19px 20px 21px}.from,#when{font-size:13px}#subject{font-size:13px;margin-bottom:14px}
+ #script{font-size:1.05rem;line-height:1.76}.signature{margin-top:13px;padding-top:10px}
+ .stamp{width:103px}.stamp-row{min-height:66px;margin-bottom:11px}
+ .source{margin-top:28px}footer{flex-direction:column}
+}
+@media(max-width:370px){.stamp{width:88px}.page{padding-inline:12px}.paper{padding-inline:14px} h1{font-size:33px}.brand{font-size:.84rem} .tagline{font-size:13px}}
+</style>
+</head>
+<body><div class="page">
+<header>
+<span class="brand"><svg aria-hidden="true" viewBox="0 0 42 30" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M2 13v5m6-10v14m6-19v24m6-17v10m6-13v16m6-18v20m6-12v5"/></svg>주파수 24</span>
+<span>2027. 01. 01　/　밤 열 시</span>
+</header>
+<main><div class="head"><div><div class="tagline">보내지 않은 답장　·　두 번째 묶음</div><h1>설명까지 재우진 말기</h1></div>
+<p>거절하는 첫 줄에서 부치지 못한 편지까지. DJ와 여의도 반장이 한 말을 다음 목소리가 어떻게 받았는지 따라가 보세요.</p></div>
+<div class="desk">
+<article class="paper" aria-labelledby="title">
+<div class="stamp-row">
+<div class="from"><span id="num"></span>번째 편지<span id="when"></span></div>
+<svg class="stamp" viewBox="0 0 176 111" aria-hidden="true">
+<defs><path id="w" d="M0 41q19-11 38 0t38 0t36 0"/></defs>
+<g fill="none" stroke="currentColor" stroke-width="2.1"><use href="#w"/><use href="#w" y="9"/><use href="#w" y="18"/><use href="#w" y="27"/></g>
+<path d="M93 7H170V99H93Z" fill="#df614e" stroke="#fff5df" stroke-width="7" stroke-dasharray="3.7 4.7"/>
+<path d="M100 14H163V92H100Z" fill="#283f5d"/>
+<path d="M132 23a17 17 0 1 0 16 22a20 20 0 0 1-16-22M147 23l1.3 5 4.7 1-4.7 1.5-1.3 5-1.5-5-5-1.5 5-1Z" fill="#ffdf9e"/>
+<path d="M101 65l10-2 16 6 11-9 10 4 14-5v31h-61Z" fill="#477076"/>
+<path d="M100 71l11-3 18 10 21-12 12 1v24h-62Z" fill="#5f9196"/>
+<g fill="none" stroke="#344760" stroke-width="2.5" transform="rotate(-10 82 60)"><circle cx="76" cy="61" r="40"/><circle cx="76" cy="61" r="34"/><path d="M44 53h64M44 68h64"/></g>
+<path d="M66 43h16l-5 4h-6Zm-1 2v-9l-6 5Z" fill="#344760"/>
+<text x="76" y="87" text-anchor="middle" font-family="Georgia,serif" font-weight="bold" font-size="16" fill="currentColor">24</text></svg></div>
+<h2 id="title"></h2><p id="subject"></p>
+<div id="script"></div>
+<div class="signature"><span id="byline">진행　라디오 DJ</span><a id="save" download>목소리 저장 ↓</a></div>
+</article>
+<aside class="side" aria-label="듣기">
+<section class="playbox">
+<p id="now" aria-live="polite"></p>
+<div class="transport"><button id="prev" aria-label="이전 편지"><svg viewBox="0 0 24 24"><path d="M4 4h3v16H4Zm16 0v16L8 12Z"/></svg></button>
+<button id="toggle" aria-label="재생"><svg aria-hidden="true" viewBox="0 0 32 32"><path id="symbol" d="M8 4v24l20-12Z"/></svg></button>
+<button id="next" aria-label="다음 편지"><svg viewBox="0 0 24 24"><path d="M17 4h3v16h-3ZM4 4l12 8L4 20Z"/></svg></button></div>
+<div class="wave"><canvas aria-hidden="true" id="wave"></canvas><input type="range" min="0" step="0.01" value="0" aria-label="재생 위치" id="seek"></div>
+<div class="player-time"><span id="position">0:00</span><span id="state" role="status">재생 준비</span><span id="duration"></span></div>
+<p id="excluded"></p>
+</section>
+<section class="contents" aria-labelledby="parts"><div class="section-title"><strong id="parts">다섯 편 이어 듣기</strong><span id="total"></span></div>
+<nav aria-label="편지 목록" id="list"></nav>
+</section></aside></div>
+<section class="source"><div><h3>이야기의 배경</h3><p id="note"></p></div><div id="links"></div></section>
+</main>
+<footer><p>실제 송출을 마친 합성 음성입니다. 두 번째는 여의도 반장이 수락한 대타 방송이고 나머지는 검수를 마친 DJ 원고입니다. 사이의 곡과 방송국 안내는 뺐습니다. 파형은 재생 파일을 브라우저에서 읽어 그립니다.</p><p>서울 시각　·　자료 링크 외 오프라인 재생</p></footer>
+</div>
+<script>
+"use strict";
+const items=__ITEMS__;
+const get=k=>document.getElementById(k);
+const seek=get("seek"),canvas=get("wave"),tools=get("toggle"),ctx=canvas.getContext("2d");
+let i=-1,media=null,source=null,ranges=[],ended=false,intent=0;
+const display=v=>{const n=Math.max(0,Math.floor(v||0));return Math.floor(n/60)+":"+String(n%60).padStart(2,"0")};
+const total=items.reduce((n,a)=>n+a.length,0);
+get("total").textContent=display(Math.round(total));
+function duration(){return Number.isFinite(media?.duration)&&media.duration>0?media.duration:items[i].length}
+function draw(){
+ const ratio=Math.min(1,Math.max(0,Number(seek.value)/duration()));
+ const scale=Math.min(2,window.devicePixelRatio||1),width=canvas.clientWidth,height=canvas.clientHeight;
+ if(width<1||height<1)return;
+ const w=Math.round(width*scale),h=Math.round(height*scale);
+ if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+ ctx.setTransform(scale,0,0,scale,0,0);ctx.clearRect(0,0,width,height);
+ if(!ranges.length){ctx.fillStyle="#485b78";ctx.fillRect(0,height/2-1,width,2);ctx.fillStyle="#ff966d";ctx.fillRect(0,height/2-1,ratio*width,2);return}
+ const count=Math.max(1,Math.floor(width/4)),step=width/count;
+ for(let a=0;a<count;a++){
+  let hi=0;
+  for(let b=Math.floor(a*ranges.length/count);b<Math.ceil((a+1)*ranges.length/count);b++)hi=Math.max(hi,ranges[b]||0);
+  const amp=Math.max(1.5,hi*(height-5));
+  ctx.fillStyle=a/count<=ratio?"#ff966d":"#899eb7";
+  ctx.fillRect(a*step+0.6,(height-amp)/2,Math.max(1,step-1.45),amp);
+ }
+}
+async function peaks(audio,data){
+ try{
+  const ac=new OfflineAudioContext(1,1,24000);
+  const buf=await ac.decodeAudioData(data);
+  if(media!==audio)return;
+  const raw=buf.getChannelData(0),chunks=320,result=new Float32Array(chunks);
+  let highest=0;
+  for(let n=0;n<raw.length;n++){
+   const id=Math.floor(n*chunks/raw.length),value=Math.abs(raw[n]);
+   if(value>result[id])result[id]=value;
+   if(value>highest)highest=value;
+  }
+  if(highest>0)for(let n=0;n<chunks;n++)result[n]/=highest;
+  ranges=result;canvas.dataset.bars=String(chunks);draw();
+ }catch{if(audio===media){canvas.dataset.bars="0";draw()}}
+}
+function position(){
+ const amount=ended?duration():media.currentTime;
+ seek.max=duration();seek.value=Math.min(amount,duration());
+ get("position").textContent=display(amount);
+ get("duration").textContent=display(duration());
+ seek.setAttribute("aria-valuetext",display(amount)+" / "+display(duration()));
+ draw()
+}
+function state(label){
+ const active=media&&!media.paused&&!ended;
+ tools.setAttribute("aria-label",ended?"처음부터 다시 듣기":active?"일시 정지":"재생");
+ get("symbol").setAttribute("d",active?"M8 5h6v22H8Zm11 0h6v22h-6Z":"M8 4v24l20-12Z");
+ get("state").textContent=label??(ended?"다섯 편 재생 완료":active?"재생 중":media.currentTime>0?"일시 정지":"재생 준비");
+}
+function play(){
+ const chosen=media,id=++intent;
+ chosen.play().catch(()=>{if(media===chosen&&id===intent)state("재생을 다시 눌러 주세요")})
+}
+function select(index,run){
+ if(index<0||index>=items.length)return;
+ intent++;ended=false;const old=media;media=new Audio();const here=media;
+ if(old){old.pause();old.removeAttribute("src");old.load();URL.revokeObjectURL(source)}
+ i=index;const a=items[i];
+ const bytes=Uint8Array.from(atob(a.audio),s=>s.charCodeAt(0));
+ source=URL.createObjectURL(new Blob([bytes],{type:"audio/mpeg"}));
+ ranges=[];canvas.removeAttribute("data-bars");
+ get("num").textContent=["첫 ","두 ","세 ","네 ","다섯 "][i];
+ get("byline").textContent=a.voice;get("when").textContent=a.time+" 방송";
+ get("title").textContent=a.name;get("subject").textContent=a.subtitle;
+ get("now").textContent=(i+1)+" / "+items.length+"　"+a.short;
+ get("script").replaceChildren(...a.lines.map(t=>{const p=document.createElement("p");p.textContent=t;return p}));
+ get("excluded").textContent=a.skip;
+ get("save").href=source;get("save").download="Radio24-"+a.seq+".mp3";
+ get("note").textContent=a.body;
+ get("links").replaceChildren(...a.refs.map(([s,url])=>{
+  const el=document.createElement("a");el.textContent=s+" ↗";el.href=url;el.target="_blank";el.rel="noopener noreferrer";return el;
+ }));
+ get("prev").disabled=i===0;get("next").disabled=i===items.length-1;
+ Array.from(get("list").children).forEach((b,j)=>{if(j===i)b.setAttribute("aria-current","true");else b.removeAttribute("aria-current")});
+ const on=(type,fn)=>here.addEventListener(type,()=>{if(media===here)fn()});
+ on("loadedmetadata",position);on("timeupdate",position);on("durationchange",position);
+ on("pause",()=>state());on("playing",()=>state());on("play",()=>state());
+ on("waiting",()=>{if(!here.paused)state("읽는 중")});
+ on("error",()=>state("음성을 열 수 없어요"));
+ on("ended",()=>{if(!here.ended)return;if(i+1<items.length)select(i+1,true);else{ended=true;position();state()}});
+ here.src=source;here.preload="auto";position();state();if(run)play();void peaks(here,bytes.buffer)
+}
+items.forEach((q,k)=>{
+ const b=document.createElement("button");b.className="cut";
+ const number=document.createElement("span"),mid=document.createElement("span"),title=document.createElement("strong"),meta=document.createElement("small"),time=document.createElement("time");
+ number.textContent="0"+(k+1);title.textContent=q.short;meta.textContent=q.time+" · "+q.radio;time.textContent=display(q.length);
+ mid.append(title,meta);b.append(number,mid,time);b.onclick=()=>select(k,true);get("list").append(b)
+});
+tools.onclick=()=>{if(ended){select(0,true);return}if(media.paused)play();else{intent++;media.pause()}};
+get("prev").onclick=()=>select(i-1,!media.paused);
+get("next").onclick=()=>select(i+1,!media.paused);
+seek.oninput=()=>{if(media.readyState>=1){ended=false;media.currentTime=Number(seek.value);state();position()}};
+window.addEventListener("resize",draw);
+select(0,false);
+</script></body></html>

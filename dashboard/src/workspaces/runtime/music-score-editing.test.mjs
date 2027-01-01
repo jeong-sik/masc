@@ -1083,10 +1083,75 @@ it('has something to change in a practice score that is in 3/4 and G already, an
 
 const type = (field, ...keys) => {
   for (const key of keys) {
-    const [name, shiftKey] = key.startsWith('Shift+') ? [key.slice(6), true] : [key, false]
-    field('paper').dispatchEvent(new KeyboardEvent('keydown', { key: name, shiftKey, bubbles: true, cancelable: true }))
+    const name = key.replace(/^(?:(?:Shift|Meta|Control)\+)+/, '')
+    field('paper').dispatchEvent(new KeyboardEvent('keydown', { key: name, shiftKey: key.includes('Shift+'),
+      metaKey: key.includes('Meta+'), ctrlKey: key.includes('Control+'), bubbles: true, cancelable: true }))
   }
 }
+
+it('extends by whole TAB attacks from a pending fret and shrinks back without moving any notes', async () => {
+  const { field, bar, saved } = await studio([lead([])])
+  bar(1)
+  field('snap').value = '4'
+  field('snap').dispatchEvent(new Event('change'))
+  type(field, '0', 'ArrowDown', '3', 'Shift+ArrowUp')
+  const picked = () => field('paper').querySelectorAll('[data-part=tab].is-picked').length
+  expect(picked()).toBe(2)
+  type(field, 'm', 'r', 'r', '1', '2', 'Shift+ArrowLeft')
+  expect(picked()).toBe(3)
+  type(field, 'Shift+ArrowRight')
+  expect(picked()).toBe(1)
+  type(field, 'Shift+ArrowLeft', 'Control+c', 'Control+ArrowRight', 'Control+v')
+  const { notes, sheet } = await saved()
+  expect(notes.Lead).toEqual([0, 1920].flatMap(at => [[at, 64, 480], [at, 62, 480], [at + 960, 71, 480]]))
+  expect(sheet.staves[0].positions.map(p => p.string).sort()).toEqual([1, 1, 2, 2, 2, 2])
+})
+
+it('keeps a chosen low string across bar navigation, including the unwritten bar', async () => {
+  const { field, bar, saved } = await studio([lead([])])
+  bar(1)
+  field('snap').value = '4'
+  field('snap').dispatchEvent(new Event('change'))
+  type(field, 'ArrowDown', 'ArrowDown', '0', 'm', 'ArrowRight', '7', 'Meta+ArrowRight', '1', '2', 'Enter')
+  const { notes, sheet } = await saved()
+  expect(notes.Lead).toEqual([[0, 55, 480], [1920, 62, 480], [3840, 67, 480]])
+  expect(sheet.staves[0].positions.map(p => p.string)).toEqual([3, 3, 3])
+})
+
+it('copies the just-finished bar, pastes after the song and reverses that paste in a single step', async () => {
+  const { host, field, bar, saved } = await studio([lead([])])
+  bar(2)
+  host.querySelector('[data-tool=palette] button').click()
+  type(field, '1', '2', 'Meta+c', 'Meta+ArrowRight', 'Meta+v')
+  expect(field('seek').max).toBe('5760')
+  field('undo').click()
+  expect(field('seek').max).toBe('3840')
+  field('redo').click()
+  expect((await saved()).notes.Lead).toEqual([[1920, 76, 1920], [3840, 76, 1920]])
+})
+
+it('keeps navigation clean and copies the selected bars with their leading rest and trailing silence', async () => {
+  const { host, field, bar, saved } = await studio([lead([note('first', 480, 67), note('later', 2400, 64)])])
+  bar(2)
+  host.querySelector('[data-tool=next]').click()
+  expect(field('save').disabled).toBe(true)
+  expect(field('undo').disabled).toBe(true)
+  expect(field('seek').max).toBe('3840')
+  type(field, 'ArrowLeft', 'Shift+ArrowLeft', 'Control+c', 'ArrowRight', 'Control+v')
+  const { notes } = await saved()
+  expect(notes.Lead).toEqual([[480, 67, 480], [2400, 64, 480], [4320, 67, 480], [6240, 64, 480]])
+  expect(field('seek').max).toBe('7680')
+})
+
+it('leaves the current note and clipboard alone after a rejected fret', async () => {
+  const { field, bar, saved } = await studio([lead([note('first', 0, 64)])])
+  bar(1)
+  type(field, 'Control+c', '9', '9', 'Control+x', '0', 'Control+v')
+  expect(field('save').disabled).toBe(true)
+  expect(field('undo').disabled).toBe(true)
+  type(field, 'Control+Shift+ArrowRight', 'Shift+ArrowLeft', 'Meta+ArrowRight', 'Meta+v')
+  expect((await saved()).notes.Lead).toEqual([[0, 64, 480], [1920, 64, 480]])
+})
 
 it('strikes the picked note again with C, on its string, over what is there, one undo for each', async () => {
   const { host, field, saved } = await studio([lead([note('a', 0, 64), note('b', 960, 71)])])

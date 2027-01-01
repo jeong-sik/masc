@@ -16,7 +16,7 @@ const durationNames = ['온음표', '2분음표', '4분음표', '8분음표', '1
 export function scoreTools(host, actions) {
   host.innerHTML = `
     <div class="ms-group ms-joined">
-      <button data-tool="prev" aria-label="이전 마디">‹</button>
+      <button data-tool="prev" aria-label="이전 마디" aria-keyshortcuts="Meta+ArrowLeft Control+ArrowLeft" title="이전 마디 (⌘/Ctrl+←)">‹</button>
       <details class="ms-popover" data-tool="jump">
         <summary title="마디 번호로 구간 선택"><span data-tool="scope"></span>⌄</summary>
         <div>
@@ -29,7 +29,7 @@ export function scoreTools(host, actions) {
           <p data-tool="repeatHint" hidden>원본 악보는 반복 순서에 맞게 마디를 직접 고르세요.</p>
         </div>
       </details>
-      <button data-tool="next" aria-label="다음 마디">›</button>
+      <button data-tool="next" aria-label="다음 마디" aria-keyshortcuts="Meta+ArrowRight Control+ArrowRight" title="다음 마디 (⌘/Ctrl+→)">›</button>
     </div>
     <button data-tool="loop" aria-pressed="false" aria-keyshortcuts="Shift+L" title="선택한 마디를 처음부터 반복 재생 (Shift+L)">↻ 선택 반복</button>
     <button data-tool="pick">구간 음표 선택</button>
@@ -75,7 +75,9 @@ export function scoreTools(host, actions) {
         음표를 끌면 옮겨지고, 고른 음의 오른쪽 손잡이를 끌면 길이가 바뀝니다.
         뒤에 있는 음은 부딪히는 만큼 밀립니다.<br>
         한 마디 안을 끌면 지나간 음이, 마디를 넘겨 끌면 마디가 선택됩니다.
-        Shift로 여러 음을 고르고 Esc로 선택을 풉니다.<br>
+        TAB에서 Shift+←→로 여러 박을, Shift+↑↓로 같은 박의 음을 고릅니다.<br>
+        M으로 마디 선택 · ←→로 마디 이동 · Shift+←→로 여러 마디 선택 · Esc로 해제<br>
+        음을 입력하다가 바로 마디로 이동하려면 ⌘ 또는 Ctrl과 ←→를 누르세요.<br>
         ⌘C·X·V는 고른 음이나 마디를 다룹니다. 트랙을 바꿔 붙여도 됩니다.<br>
         C 같은 음 되풀이 · + 짧게 · - 길게 · . 점 · L 다음 박까지 잇기 · R 쉼표 · Q 격자 맞춤<br>
         ${insertKey} 박 끼우기 · ${takeKey} 박 빼기 · ${takeBeforeKey} 앞 박 빼기<br>
@@ -208,7 +210,7 @@ export function scoreTools(host, actions) {
     updateControl(ui.clear, { disabled: !range && !next.picked.size && !next.entry })
     updateControl(ui.properties, { hidden: next.view !== 'score' || !writable, disabled: !next.picked.size })
     updateControl(ui.prev, { disabled: !range || !range.startTick })
-    updateControl(ui.next, { disabled: !range || range.endTick >= horizon })
+    updateControl(ui.next, { disabled: !range || range.endTick >= horizon && !next.canAppendBar })
     updateControl(ui.transform, { hidden: !writable || (!range && !next.picked.size) })
     updateControl(ui.renameForm, { hidden: !isPart })
     updateControl(ui.drop, { disabled: !isPart || next.lastPart })

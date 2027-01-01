@@ -590,9 +590,9 @@ export function mountStudio(host, bridge) {
   const played = () => loop ?? { startTick: 0, endTick: maxTick }
   // The page can stand before the range that repeats, or at the end, where nothing begins any more.
   const standing = () => clamp(tick, played().startTick, played().endTick - 1)
-  function seek(value, follow = true, refresh = drawRoll) {
+  function seek(value, follow = true, refresh = drawRoll, cursor = null) {
     pausedTick = null
-    entry = null
+    entry = cursor
     const page = first
     updateTime(value, follow)
     player.move(songMidi, wish(), standing())
@@ -756,17 +756,41 @@ export function mountStudio(host, bridge) {
   }
   let colors = studioPalette(host)
   const palette = () => colors
+  const canAppendBar = () => view === 'score' && mode === 'idle' && writable() &&
+    !song.id.startsWith('native-') && ['phrase', 'midi', 'dawproject'].includes(song.kind)
+  // Keep the chosen TAB string even when the caret and playhead have
+  // different jobs. A future bar is a place to write, not yet to play.
+  function focusBar(at) {
+    const note = lead() ?? insertionPoint()
+    const string = view === 'score' ? entry?.string ?? (note.id && notation.stringOf(note.id)) : undefined
+    const cursor = string || at >= maxTick ? { tick: at, pitch: note.pitch, velocity: note.velocity, string, bar: true } : null
+    picked = []
+    if (at < maxTick) seek(at, true, drawRoll, cursor)
+    else {
+      entry = cursor
+      markRange(selectedTrack, at, at)
+      drawRoll()
+    }
+  }
   // Both the timeline and the score address the whole song, including
   // bars beyond the rendered page. Keep one end fixed while extending.
-  function rangeKey(id, direction, extend) {
+  function rangeKey(id, direction, extend, byBar = false) {
     if (busy) return
     if (selectedTrack !== id) chooseTrack(id)
-    const previous = selectionBar(timing, rangeFocus ?? tick, horizon())
+    const previous = byBar && range ? range : selectionBar(timing, rangeFocus ?? tick, horizon())
     if (!previous) return
     const target = direction > 0 ? previous.endTick : previous.startTick - 1
-    if (target < 0 || target >= maxTick) return
-    const next = selectionBar(timing, target, maxTick)
+    if (target < 0) return
+    // Open one empty measure for entry or paste. Leave playback, the
+    // document length and undo history alone until there is an edit.
+    if (target >= maxTick && !(byBar && target === maxTick && canAppendBar())) return
+    const next = selectionBar(timing, target, Math.max(maxTick, target + 1))
     if (!next) return
+    if (target >= maxTick) return focusBar(next.startTick)
+    if (byBar) {
+      markRange(id, next.startTick, next.startTick)
+      return focusBar(next.startTick)
+    }
     picked = []
     entry = null
     markRange(id, extend ? rangeAnchor ?? previous.startTick : next.startTick, next.startTick)
@@ -932,10 +956,11 @@ export function mountStudio(host, bridge) {
       if (result === 'unchanged') message('이 음은 64분음표보다 짧게 줄일 수 없습니다.')
     }),
     editBar() {
-      if (busy || !range) return
-      picked = []
-      entry = null
-      drawRoll()
+      if (busy || entry?.bar) return
+      if (picked.length) markPickedBars()
+      else if (!range) markRange(selectedTrack, tick, tick)
+      if (!range) return
+      focusBar(range.startTick)
     },
     moveKey(semitones) {
       if (busy || !range || !semitones) return
@@ -986,6 +1011,13 @@ export function mountStudio(host, bridge) {
       drawRoll()
       if (ids.length) previewNote(lead())
     },
+    selectBeats(ids) {
+      if (busy) return
+      picked = ids
+      entry = null
+      markRange(selectedTrack, noteById(track().notes, ids[0]).tick, lead().tick)
+      drawRoll()
+    },
     preview: note => previewNote({ velocity: insertionPoint().velocity, ...note }),
     listenScale(pitches) {
       const t = track()
@@ -1018,15 +1050,17 @@ export function mountStudio(host, bridge) {
     },
     place: note => placeEntry(note.tick, note.pitch, insertionPoint().velocity, note.string),
     insert(note) {
-      if (busy || !track() || sourceOnly()) return
+      if (busy || !track() || sourceOnly()) return false
       try {
         const prior = draft
         addNote({ tick: note.tick, pitch: note.pitch, duration: step(), velocity: insertionPoint().velocity }, false, note.string)
-        if (prior !== draft) placeEntry(note.tick + step(), note.pitch, lead()?.velocity ?? 96, note.string, true)
-      } catch (error) { fail(error) }
+        if (prior === draft) return false
+        placeEntry(note.tick + step(), note.pitch, lead()?.velocity ?? 96, note.string, true, note.string ? note.tick : undefined)
+        return true
+      } catch (error) { fail(error); return false }
     },
     move(ids, by) {
-      if (busy || !track() || sourceOnly()) return
+      if (busy || !track() || sourceOnly()) return false
       const previous = picked
       picked = ids
       const move = shifted(pickedNotes(), by, step())
@@ -1036,7 +1070,8 @@ export function mountStudio(host, bridge) {
         const result = applyChanges(pickedNotes().map(note => [note, move(note)]), finger)
         if (result === 'draft_changed' && lead()) selectRange(selectedTrack, lead().tick, lead().tick)
         else drawRoll()
-      } catch (error) { picked = previous; fail(error); drawRoll() }
+        return result !== 'invalid_edit'
+      } catch (error) { picked = previous; fail(error); drawRoll(); return false }
     },
     rhythm(index) {
       ui.snap.selectedIndex = index
@@ -1046,12 +1081,7 @@ export function mountStudio(host, bridge) {
       ui.paper.focus({ preventScroll: true })
     },
     go(direction) {
-      if (!range) return
-      const to = selectionBar(timing, direction < 0 ? range.startTick - 1 : range.endTick, horizon())
-      if (!to) return
-      picked = []
-      markRange(selectedTrack, to.startTick, to.startTick)
-      seek(to.startTick)
+      rangeKey(selectedTrack, direction, false, true)
       if (view === 'score') ui.paper.focus({ preventScroll: true })
     },
     loop: repeatSelection,
@@ -1133,7 +1163,8 @@ export function mountStudio(host, bridge) {
     const state = { song: timing, draft, track: track(), tracks: all(), view, range, rangeAnchor, loop, dirty: dirty(), songEnd, horizon: horizon(),
       copied: clipboard?.kind, comparing: !!takes, canTie: canTie(), lengthIndex: writtenLength(),
       canVary: !!(proposals && bridge.keeperAccess) && !song.id.startsWith('native-'),
-      writable: writable(), busy, picked: new Set(picked), entry, step: step(), tick, playing: mode === 'playing',
+      writable: writable(), canAppendBar: canAppendBar() && range?.endTick === maxTick,
+      busy, picked: new Set(picked), entry, step: step(), tick, playing: mode === 'playing',
       profile: ui.profile.value, scale: Number(ui.paperZoom.value),
       isPart: draft.parts.includes(track()), lastPart: song.kind === 'phrase' && draft.parts.length === 1 }
     const nothing = !picked.length && !range, locked = busy || !state.writable
@@ -1389,11 +1420,14 @@ export function mountStudio(host, bridge) {
   }
   // After a note was written the cursor stands behind it. What the keys do next is about that
   // note, also when another one is already waiting at the cursor.
-  function placeEntry(at, pitch, velocity, string, isBehind = false) {
+  function placeEntry(at, pitch, velocity, string, isBehind = false, writtenTick) {
     if (!addressable(at)) return
     picked = []
-    entry = { tick: at, pitch, velocity, isBehind, ...(string !== undefined && { string }) }
-    if (!range || at < range.startTick || at >= range.endTick) markRange(selectedTrack, at, at)
+    entry = { tick: at, pitch, velocity, isBehind, writtenTick, ...(string !== undefined && { string }) }
+    // A fret at the bar line can advance the caret into the next measure.
+    // Copy and extend still address the measure that was just written.
+    const focus = writtenTick ?? at
+    if (!range || focus < range.startTick || focus >= range.endTick) markRange(selectedTrack, focus, focus)
     show(at, pitch)
     drawRoll()
   }
@@ -2064,7 +2098,7 @@ export function mountStudio(host, bridge) {
     writeLabel(ui.entryHint, view !== 'score' || n || !writable() ? ''
       : ui.profile.value === 'numbered' ? '1~7로 음을 고르고 Enter나 화살표로 넣으세요.'
         : !frets ? '넣을 자리를 누르고 Enter를 누르세요.'
-          : entry ? '프렛 번호를 치고 Enter나 화살표로 넘어가세요.' : 'TAB 줄의 빈 칸을 누르고 프렛 번호를 치세요.')
+          : entry && !entry.bar ? '프렛 번호 → · Shift+←→ 음 선택 · M 마디 선택' : '숫자로 프렛 입력 · ←→ 마디 이동 · Shift+←→ 마디 선택')
   }
   function drawScore(updateCursor = true) {
     if (inspecting || view !== 'source' || !score || !song) return
@@ -2156,7 +2190,7 @@ export function mountStudio(host, bridge) {
     if (busy || inspecting || !song || song.kind === 'audio' || !track()) return
     if (under) pickUnder(under)
     if (!picked.length && !range) return
-    pointed.open(event, picked.length ? 'notes' : entry ? 'place' : 'bars', { hears: view === 'score' })
+    pointed.open(event, picked.length ? 'notes' : entry && !entry.bar ? 'place' : 'bars', { hears: view === 'score' })
   }
   function openRangeMenu(id) {
     if (busy || !song || !proposals) return false

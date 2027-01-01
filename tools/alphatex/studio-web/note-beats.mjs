@@ -11,6 +11,24 @@ export function struckBefore(notes, tick) {
   const last = notes.reduce((latest, note) => note.tick < tick ? Math.max(latest, note.tick) : latest, -1)
   return struckAt(notes, last)
 }
+
+// Keep the first attack fixed and the moving end last in pick order. Notes
+// can be out of time order after a drag. A rest between attacks travels
+// with the selection when it is copied, but takes no extra keystroke.
+export function selectBeats(notes, anchor, focus, direction) {
+  let next
+  if (direction) {
+    for (const { tick } of notes) {
+      if ((tick - focus) * direction <= 0) continue
+      if (next === undefined || (tick - next) * direction < 0) next = tick
+    }
+  }
+  const end = next ?? focus
+  const chosen = struckIn(notes, Math.min(anchor, end), Math.max(anchor, end) + 1)
+  const order = end < anchor ? -1 : 1
+  return chosen.sort((a, b) => order * (a.tick - b.tick)).map(note => note.id)
+}
+
 export const spanOf = notes => ({
   startTick: notes.reduce((start, note) => Math.min(start, note.tick), Infinity), endTick: lastEnd(notes),
 })

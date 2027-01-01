@@ -298,48 +298,20 @@ let with_machine f =
 
 let hex2 = Printf.sprintf "%02x"
 
-(* Name table rows for the tile modes: 32 names a row, 24 rows, from R#2. *)
-let tiles_of m (mode : Msx.display_mode) =
-  match mode with
+(* The name table of the tile modes, in hex. *)
+let tiles_of (shown : Msx.shown) =
+  match shown.mode with
   | Msx.Graphic1 | Msx.Graphic2 | Msx.Graphic3 | Msx.Multicolor ->
-    let regs = Msx.vdp_regs m in
-    let nt = (regs.(2) land 0x7f) lsl 10 in
-    List.init 24 (fun row ->
-      String.concat ""
-        (List.init 32 (fun col ->
-           let b = Msx.vram_read m (nt + (row * 32) + col) in
-           if b = 0 then ".." else hex2 b)))
+    let pair = function '\000' -> ".." | name -> hex2 (Char.code name) in
+    List.map
+      (fun row -> String.concat "" (List.map pair (List.of_seq (String.to_seq row))))
+      shown.names
   | Msx.Text1 | Msx.Text2 | Msx.Graphic4 | Msx.Graphic5 | Msx.Graphic6 | Msx.Graphic7
   | Msx.Undefined _ -> []
 ;;
 
-(* Sprite attribute table: R#11 A16-A15, R#5 A14-A7; four bytes a slot,
-   Y = 0xD0 ends the list. Text modes have no sprites. *)
-let sprites_of m (mode : Msx.display_mode) =
-  match mode with
-  | Msx.Text1 | Msx.Text2 | Msx.Undefined _ -> []
-  | Msx.Graphic1 | Msx.Graphic2 | Msx.Graphic3 | Msx.Multicolor | Msx.Graphic4
-  | Msx.Graphic5 | Msx.Graphic6 | Msx.Graphic7 ->
-    let regs = Msx.vdp_regs m in
-    let sat = ((regs.(11) land 3) lsl 15) lor ((regs.(5) land 0xff) lsl 7) in
-    let rec go i acc =
-      if i >= 32 then List.rev acc
-      else begin
-        let base = sat + (4 * i) in
-        let y = Msx.vram_read m base in
-        if y = 0xd0 then List.rev acc
-        else
-          go (i + 1)
-            ({ index = i
-             ; y
-             ; x = Msx.vram_read m (base + 1)
-             ; pattern = Msx.vram_read m (base + 2)
-             ; color = Msx.vram_read m (base + 3)
-             }
-            :: acc)
-      end
-    in
-    go 0 []
+let sprite_of (s : Msx.sprite) =
+  { index = s.index; x = s.x; y = s.y; pattern = s.pattern; color = s.colour }
 ;;
 
 let rendered_pixels st =
@@ -356,19 +328,7 @@ let sample_screen st =
   Screen_change.sample ~width ~height ~rgb
 ;;
 
-(* Bitmap modes draw their screens into pixels; the name table underneath is
-   leftover noise, not what the game drew. Sending it anyway cost ~2 KB per
-   observation (measured: 315 keeper screens averaged 3.7 KB), which is what
-   drowns the useful fields in a playing keeper's context. Text and tile
-   modes keep the name table — there it is the game's text. *)
 let display_mode_to_string = Msx.display_mode_to_string
-
-let is_bitmap_mode (mode : Msx.display_mode) =
-  match mode with
-  | Msx.Graphic4 | Msx.Graphic5 | Msx.Graphic6 | Msx.Graphic7 | Msx.Undefined _ -> true
-  | Msx.Text1 | Msx.Text2 | Msx.Multicolor | Msx.Graphic1 | Msx.Graphic2 | Msx.Graphic3
-    -> false
-;;
 
 (* Read from the machine, not kept beside it: the core's save state carries
    both slots, so a restored checkpoint and the copy a disk change runs on name
@@ -386,15 +346,17 @@ let sound_cartridge_of_machine m =
     |> Option.map (fun cartridge -> Beside_a_disk cartridge)
 ;;
 
+(* The mode, the text, the tiles and the sprites are those of the picture, not
+   what the game has written since for the next one. *)
 let observe st =
-  let mode = Msx.display_mode st.m in
+  let shown = Msx.shown st.m in
   { frame = st.frame
-  ; mode
+  ; mode = shown.mode
   ; pc = Msx.dump_pc st.m
   ; halted = Msx.cpu_halted st.m
-  ; screen_text = (if is_bitmap_mode mode then "" else Msx.screen_text st.m)
-  ; tiles = tiles_of st.m mode
-  ; sprites = sprites_of st.m mode
+  ; screen_text = Msx.screen_text st.m
+  ; tiles = tiles_of shown
+  ; sprites = List.map sprite_of shown.sprites
   ; cartridge = st.cart
   ; disk = st.disk
   ; sound_cartridge = sound_cartridge_of_machine st.m
@@ -1018,7 +980,7 @@ let frame_of (st : machine) =
         ; width
         ; height
         ; rgb
-        ; mode = Msx.display_mode st.m
+        ; mode = (Msx.shown st.m).mode
         ; cartridge = st.cart
         ; disk = st.disk
         }
@@ -1466,7 +1428,7 @@ let change_disk ~path ~backup_path =
    _build/default/lib/identity/msx_core_identity.ml. The digest covers only
    lib/ top-level (dune plus *.ml/*.mli, by base name), so an additive-only
    core change in a subdirectory keeps the value. *)
-let pinned_core_source_digest = "96f477a30055eaa323db6d555015b384"
+let pinned_core_source_digest = "54bb0f76f4b9ff32c26c07d93c8788ba"
 
 (* The Git commit [scripts/opam-pin-external-deps.sh] pins as OCAML_MSX_SHA.
    This is the build-time identity of the core a pinned build links, recorded
@@ -1474,7 +1436,7 @@ let pinned_core_source_digest = "96f477a30055eaa323db6d555015b384"
    still names the exact commit. Bump together with the script and with
    [pinned_core_source_digest]; nothing checks that this constant matches the
    script. *)
-let pinned_core_commit = "878c67188515e6656b5873866ebccd13593d01de"
+let pinned_core_commit = "a5ea16541ccc2ea4fa1a109ced8804d6a47922af"
 
 (* The exact commit of the linked core, when this build can establish it:
    the pinned commit when the running core's digest matches the pin, else

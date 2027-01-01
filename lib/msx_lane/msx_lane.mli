@@ -31,19 +31,14 @@ val display_mode_to_string : Msx.display_mode -> string
 (** The canonical wire spelling of a display mode, for JSON renderers that
     do not link the MSX core directly. *)
 
-val is_bitmap_mode : Msx.display_mode -> bool
-(** Whether a display mode draws pixels rather than a name table:
-    GRAPHIC4-7 and the undefined combinations. In those the observation's
-    [screen_text] is empty — the name table underneath is leftover noise, and
-    sending it anyway cost ~2 KB per screen (measured over 315 keeper calls
-    averaging 3.7 KB), which is what crowds out the useful fields. *)
-
 type sprite = {
   index : int;  (** SAT slot 0-31 *)
   x : int;
   y : int;  (** raw SAT value: one more than the screen row *)
   pattern : int;
-  color : int;  (** raw color byte: low nibble color, bit 7 = EC (x-32) *)
+  color : int;
+      (** raw color byte: low nibble color, bit 7 = EC (x-32). From GRAPHIC3 on
+          each row of a sprite has its own; this is the top one's. *)
 }
 
 (** Konami's sound cartridges. They have no ROM and go in slot 2, which a game
@@ -82,16 +77,17 @@ type observation = {
   halted : bool;
   screen_text : string;
       (** name table as characters — meaningful when the pattern set is a font.
-          Empty in bitmap modes ({!is_bitmap_mode}): there the name table is
-          leftover noise, not what the game drew; read {!screen_view} or the
-          image artifact instead. *)
+          Empty in GRAPHIC4-7 and the undefined modes, which draw pixels and
+          have no name table; read {!screen_view} or the image artifact
+          instead. *)
   screen_view : string;
       (** a 64x24 luminance ASCII picture of the frame — readable in any mode,
           for a keeper with no vision runtime. Rows are newline-separated. *)
   tiles : string list;
-      (** GRAPHIC1/2/3 and MULTICOLOR: 24 rows of 32 name bytes as hex pairs,
-          [..] for name 0. Other modes: empty. *)
-  sprites : sprite list;  (** SAT entries before the 0xD0 terminator *)
+      (** GRAPHIC1/2/3 and MULTICOLOR: rows of 32 name bytes as hex pairs, [..]
+          for name 0. 24 rows, or 27 on a 212-line screen. Other modes: empty. *)
+  sprites : sprite list;
+      (** SAT entries before the end mark; empty with the sprites off *)
   cartridge : string option;  (** cartridge file name, if one is plugged in *)
   disk : string option;
       (** floppy image file name (.dsk), if one is in the drive. A load takes

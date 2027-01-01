@@ -1639,29 +1639,74 @@ let test_press_that_raises_releases_its_keys () =
   else Printf.printf "not run: this host has no /dev/full, so a failing write is unchecked\n%!"
 ;;
 
-(* Bitmap modes draw into pixels, so their name table is noise; the
-   observation sends an empty screen_text there instead of ~2 KB of it. The
-   classification is what the diet hangs on, so pin every variant of
-   Msx.display_mode (F182): the judgement reads the variant, not the name
-   display_mode_to_string renders, so a name starting with "UNDEFINED" is
-   no longer something a caller can hand it -- the table below is the whole
-   sum, and a new mode fails this test's exhaustiveness at compile time. *)
-let test_bitmap_mode_classification () =
-  List.iter
-    (fun ((mode : Msx.display_mode), bitmap) ->
-      check bool (Msx.display_mode_to_string mode) bitmap (Msx_lane.is_bitmap_mode mode))
-    [ (Msx.Text1, false)
-    ; (Msx.Text2, false)
-    ; (Msx.Multicolor, false)
-    ; (Msx.Graphic1, false)
-    ; (Msx.Graphic2, false)
-    ; (Msx.Graphic3, false)
-    ; (Msx.Graphic4, true)
-    ; (Msx.Graphic5, true)
-    ; (Msx.Graphic6, true)
-    ; (Msx.Graphic7, true)
-    ; (Msx.Undefined 0x1c, true)
-    ]
+(* A program in place of the BIOS. Below the picture it writes the next one: a
+   character in the corner becomes B and the sprite goes to x = 200. Before the
+   display starts again it takes both back. A step ends between the two, and the
+   observation has to be that of the picture, where neither was ever seen. *)
+let test_observation_is_of_the_picture () =
+  with_workspace @@ fun base_path ->
+  let out v = [ 0x3e; v; 0xd3; 0x99 ] in
+  let reg (r, v) = out v @ out (0x80 lor r) in
+  let poke (a, v) = out (a land 0xff) @ out (0x40 lor (a lsr 8)) @ [ 0x3e; v; 0xd3; 0x98 ] in
+  let wait_for_the_end_of_the_picture = [ 0xdb; 0x99; 0x07; 0x30; 0xfb ] in
+  (* 40 lines: the frame ends 28 below the picture, and the next one starts 42
+     later. *)
+  let wait_40_lines = [ 0x11; 0x30; 0x01; 0x1b; 0x7a; 0xb3; 0x20; 0xfb ] in
+  let name_table = 0x1800 in
+  let observe ~regs ~sprites ~fixed =
+    let corner = name_table and sprite_x = sprites + 1 in
+    let start =
+      [ 0xf3 ]
+      @ List.concat_map reg ((8, 0x08) :: regs)
+      @ List.concat_map poke (((corner, 0x41) :: (sprites, 80) :: (sprite_x, 100) :: fixed))
+    in
+    let loop =
+      wait_for_the_end_of_the_picture
+      @ List.concat_map poke [ (corner, 0x42); (sprite_x, 200) ]
+      @ wait_40_lines
+      @ List.concat_map poke [ (corner, 0x41); (sprite_x, 100) ]
+      @ [ 0xc3; List.length start land 0xff; List.length start lsr 8 ]
+    in
+    let program = start @ loop in
+    let main =
+      String.init 32768 (fun i ->
+        match List.nth_opt program i with Some byte -> Char.chr byte | None -> '\000')
+    in
+    let bios =
+      match blank_bios with
+      | Msx_lane.Present roms -> Msx_lane.Present { roms with main }
+      | Msx_lane.Absent -> fail "the blank BIOS is there"
+    in
+    let cart = Filename.concat base_path "blank.rom" in
+    Out_channel.with_open_bin cart (fun oc -> output_string oc (String.make 0x4000 '\000'));
+    let ledger_dir = Filename.concat (Filename.concat base_path ".masc") "msx" in
+    (match
+       Msx_lane.load ~ledger_dir ~bios ~rom_db:None ~image:(Msx_lane.Cartridge_file cart)
+         ~sound_cartridge:None
+     with
+     | Ok _ -> ()
+     | Error error -> fail (Msx_lane.error_to_string error));
+    Msx_lane.step ~frames:3 |> lane_observation "three frames"
+  in
+  let sprite ~pattern : Msx_lane.sprite = { index = 0; x = 100; y = 80; pattern; color = 15 } in
+  let tiles =
+    observe ~regs:[ (0, 0); (1, 0x40); (2, 0x06); (5, 0x36) ] ~sprites:0x1b00
+      ~fixed:[ (0x1b02, 1); (0x1b03, 15); (0x1b04, 0xd0) ]
+  in
+  check char "SCREEN 1: the character that was shown" 'A' tiles.screen_text.[0];
+  check string "SCREEN 1: its tile" "41.." (String.sub (List.hd tiles.tiles) 0 4);
+  check bool "SCREEN 1: the sprite where it was shown" true
+    (tiles.sprites = [ sprite ~pattern:1 ]);
+  (* From SCREEN 4 on the colours have a table of their own, 512 bytes before the
+     sprites, and the list ends at 0xD8. *)
+  let bitmap =
+    observe ~regs:[ (0, 0x06); (1, 0x40); (2, 0x1f); (5, 0x3f) ] ~sprites:0x1e00
+      ~fixed:[ (0x1e02, 4); (0x1e04, 0xd8); (0x1c00, 15) ]
+  in
+  check string "SCREEN 5 has no text" "" bitmap.screen_text;
+  check (list string) "SCREEN 5 has no tiles" [] bitmap.tiles;
+  check bool "SCREEN 5: the sprite where it was shown" true
+    (bitmap.sprites = [ sprite ~pattern:4 ])
 ;;
 
 (* F406: a roms_dir that holds cbios_main_msx2.rom but not the other two used
@@ -2344,7 +2389,8 @@ let () =
         ; test_case "failed disk boot preserves machine and ledger" `Quick test_rejected_disk_preserves_machine
         ; test_case "a press that raises releases its keys" `Quick test_press_that_raises_releases_its_keys
         ; test_case "disk boot smoke (host ROMs)" `Quick test_disk_boot_smoke
-        ; test_case "bitmap mode classification" `Quick test_bitmap_mode_classification
+        ; test_case "an observation is of the picture" `Quick
+            test_observation_is_of_the_picture
         ; test_case "incomplete BIOS triple is refused by name" `Quick
             test_incomplete_bios_triple_is_refused
         ; test_case "registration" `Quick test_registration

@@ -36,16 +36,8 @@ import {
   canAccessKeeperPrivateContent,
   canAdminOperatorKeeper,
 } from './keeper-access'
-import {
-  folderChangesKey,
-  loadFolderChanges,
-  loadWorkFolders,
-  workFoldersKey,
-  type ChangeKind,
-  type FolderChanges,
-  type UncommittedKind,
-  type WorkFolders,
-} from './keeper-changed-files-api'
+import type { ChangeKind, FolderChanges, UncommittedKind } from './keeper-changed-files-api'
+import { useMentionFiles, type MoreFolders } from './keeper-mention-files'
 import { chatApprovalsOf } from './keeper-chat-approvals'
 import type { KeeperChatDraft } from './keeper-chat-draft'
 import { NOT_STARTED_LABEL, keeperPhaseLabel, parseKeeperPhase } from './keeper-health'
@@ -57,8 +49,6 @@ import {
 import { actionNotice, failedAction, type KeeperActionNotice } from './keeper-lifecycle-feedback'
 import { loadKeeperRoster, type KeeperListing } from './keeper-roster-read'
 import type { KeeperRosterItem } from './types'
-
-const MAX_OBSERVED_WORK_FOLDERS = 8
 
 export interface ComposerChangedFileEntry {
   readonly path: string
@@ -138,23 +128,26 @@ function changeKindLabel(kind: UncommittedKind | ChangeKind, committed: boolean)
 export function collectChangedFiles(
   changesList: readonly FolderChanges[],
 ): readonly ComposerChangedFileEntry[] {
-  const seen = new Set<string>()
-  const out: ComposerChangedFileEntry[] = []
+  // A deletion and a new file can share a path. Keep one token with all
+  // the observed changes, including ones already committed.
+  const byPath = new Map<string, Set<string>>()
+  const add = (path: string, label: string) => {
+    if (!path) return
+    const labels = byPath.get(path) ?? new Set<string>()
+    labels.add(label)
+    byPath.set(path, labels)
+  }
   for (const changes of changesList) {
     for (const file of changes.uncommitted.files) {
-      if (file.path === '' || seen.has(file.path)) continue
-      seen.add(file.path)
-      out.push({ path: file.path, kindLabel: changeKindLabel(file.change, false) })
+      add(file.path, changeKindLabel(file.change, false))
     }
     if (changes.committed.kind === 'since_fork') {
       for (const file of changes.committed.changes.files) {
-        if (file.path === '' || seen.has(file.path)) continue
-        seen.add(file.path)
-        out.push({ path: file.path, kindLabel: changeKindLabel(file.change, true) })
+        add(file.path, changeKindLabel(file.change, true))
       }
     }
   }
-  return out
+  return Array.from(byPath, ([path, labels]) => ({ path, kindLabel: [...labels].join(' / ') }))
 }
 
 export interface BuildKeeperSlashOptions {
@@ -427,6 +420,8 @@ export function useComposerMenuSources(opts: {
   readonly pendingApprovalCount: number
   readonly keepers: readonly KeeperRosterItem[]
   readonly changedFiles: readonly ComposerChangedFileEntry[]
+  readonly mentionNotice: string | null
+  readonly moreFolders: MoreFolders | null
 } {
   const { keeper, session, mentionOpen } = opts
   const epoch = sessionEpoch.value
@@ -441,54 +436,25 @@ export function useComposerMenuSources(opts: {
 
   const rosterObs = resourceCache.observe<KeeperListing>(keeperRosterSources.listing).value
   const keepers = isMember && rosterObs.kind === 'value' ? rosterObs.data.rows : []
+  const files = useMentionFiles(keeper.name, mentionOpen && canReadPrivate)
+  const changedFiles = collectChangedFiles(files.changes)
 
-  const foldersObs = canReadPrivate
-    ? resourceCache.observe<WorkFolders>(workFoldersKey(keeper.name)).value
-    : null
-  const folders = foldersObs?.kind === 'value' && !foldersObs.stale
-    ? foldersObs.data.folders.slice(0, MAX_OBSERVED_WORK_FOLDERS)
-    : []
+  useEffect(() => {
+    if (!mentionOpen || !isMember || !isEpochCurrent(epoch)) return
+    const listing = resourceCache.peek<KeeperListing>(keeperRosterSources.listing)
+    if (listing?.kind !== 'value' || listing.stale) void loadKeeperRoster('mount')
+  }, [mentionOpen, epoch, isMember])
 
-  const folderChangesList: FolderChanges[] = []
-  if (canReadPrivate) {
-    for (const folder of folders) {
-      const obs = resourceCache.observe<FolderChanges>(folderChangesKey(keeper.name, folder)).value
-      if (obs.kind === 'value' && !obs.stale) folderChangesList.push(obs.data)
+  let rosterNotice: string | null = null
+  if (isMember && mentionOpen) {
+    if (rosterObs.kind === 'loading') rosterNotice = 'Keeper 명단을 읽는 중입니다'
+    else if (rosterObs.kind !== 'value') rosterNotice = 'Keeper 명단을 확인하지 못했습니다'
+    else if (rosterObs.stale) {
+      const detail = rosterObs.refreshError ? '갱신 실패' : resourceCache.isFetching(keeperRosterSources.listing) ? '갱신 중' : '갱신 필요'
+      rosterNotice = `이전 Keeper 명단 · ${detail}`
     }
   }
+  const mentionNotice = [rosterNotice, files.notice].filter(Boolean).join(' · ') || null
 
-  const changedFiles = collectChangedFiles(folderChangesList)
-
-  // A failed read is not a completed mention session. On reopen the
-  // resource cache reuses fresh answers and retries missing ones.
-  useEffect(() => {
-    if (!mentionOpen) return
-
-    if (isMember && resourceCache.peek<KeeperListing>(keeperRosterSources.listing)?.kind !== 'value') {
-      void loadKeeperRoster('mount').catch(() => undefined)
-    }
-
-    if (!canReadPrivate) return
-    const controller = new AbortController()
-    const startEpoch = currentSessionEpoch()
-
-    void (async () => {
-      try {
-        const foldersRes = await loadWorkFolders(keeper.name, 'mount')
-        if (!isEpochCurrent(startEpoch) || controller.signal.aborted) return
-        if (foldersRes.kind !== 'value' || foldersRes.stale) return
-        const targets = foldersRes.data.folders.slice(0, MAX_OBSERVED_WORK_FOLDERS)
-        const changesPromises = targets.map(folder => loadFolderChanges(keeper.name, folder, 'mount'))
-        await Promise.allSettled(changesPromises)
-      } catch {
-        // Silent background fill: composer stays usable even if git endpoints fail.
-      }
-    })()
-
-    return () => {
-      controller.abort('composer_mention_closed')
-    }
-  }, [mentionOpen, epoch, keeper.name, isMember, canReadPrivate])
-
-  return { pendingApprovalCount, keepers, changedFiles }
+  return { pendingApprovalCount, keepers, changedFiles, mentionNotice, moreFolders: files.more }
 }

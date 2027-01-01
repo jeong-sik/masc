@@ -49,6 +49,20 @@
   animation-name: popover-enter-above;
 }
 
+.kp-mention-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+}
+
+.kp-mention-scope > span {
+  flex: 1 1 16em;
+  overflow-wrap: anywhere;
+}
+
 .kp-composer-footer {
   display: flex;
   flex-wrap: wrap;
@@ -336,6 +350,14 @@
 .ap-shell[data-mobile="true"] .kp-composer > .kp-composer-menu-anchor {
   flex: 1 1 100%;
   margin-bottom: calc(-1 * var(--sp-1));
+}
+
+.ap-shell[data-mobile="true"] .kp-composer > .kp-mention-scope {
+  flex: 1 1 100%;
+}
+
+.ap-shell[data-mobile="true"] .kp-mention-scope button {
+  min-height: var(--mobile-touch-target-min);
 }
 
 .ap-shell[data-mobile="true"] .kp-composer .kp-composer-slash-menu {

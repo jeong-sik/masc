@@ -142,6 +142,7 @@ type host_wait_reason =
 
 (* The last cycle, with terminal operator asks removed as they resolve. *)
 type host_status = { cycles : int; waiting : (string * host_wait_reason) list;
+  preparing : bool;
   omitted_waits : bool;
   exact_waiting : exact_wait list; observed_at : float option; issue : host_issue option;
   (* For Inspect only. While the next cycle runs, a visited id supersedes its

@@ -195,6 +195,19 @@ let page_of_json ~after json =
   in
   rising after requests
 
+type first_page = { requests : t list; preparing : bool }
+
+let first_page_of_json json =
+  let* preparing, page = match json with
+    | `Assoc fields ->
+        (match List.assoc_opt "preparing" fields with
+         | None -> Ok (false, json)
+         | Some (`Bool flag) -> Ok (flag, `Assoc (List.remove_assoc "preparing" fields))
+         | Some _ -> Error "preparing must be a boolean on the first host request page")
+    | _ -> Ok (false, json) in
+  let+ requests = page_of_json ~after:None page in
+  { requests; preparing }
+
 let listing_arguments ~after = match after with
   | None -> `Assoc []
   | Some id -> `Assoc [ "after", `String id ]

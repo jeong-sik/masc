@@ -14,6 +14,9 @@
     identity/error details are operator-only.
     Malformed declarations and incomplete reads preserve the last applied
     configuration. Confirmed declaration removal detaches its owned observer.
+    Orphan sweep issues are reported for the installation directory. They do
+    not determine a worker's application state. Disabled declarations can
+    still lead to orphans but do not on their own require a reachable engine.
     The directory is explicit for isolated feature tests. *)
 val reconcile_configuration : config:Workspace.config -> directory:string ->
   (unit, string) result

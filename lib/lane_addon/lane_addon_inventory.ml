@@ -275,8 +275,11 @@ let configuration_application m ~reader ~(reading : Lane_addon_instance.configur
               matches_desired=owner.Lane_addon_retained_binding.id=d.id && owner.Lane_addon_retained_binding.source_path=d.source_path && owner.Lane_addon_retained_binding.revision=d.revision;
               activity}) in
       let issues = reading.Lane_addon_instance.issues |> List.filter_map (fun (issue : Lane_addon_config.issue) ->
-        if issue.source_path=reading.Lane_addon_instance.directory || issue.source_path=d.source_path || issue.id=Some d.id
-        then Some issue.message else None) in
+        match issue.kind with
+        | Container_sweep_notice -> None
+        | Invalid_declaration | Duplicate_id | Unreadable | Reconciliation_notice ->
+            if issue.source_path = reading.directory || issue.source_path = d.source_path || issue.id = Some d.id
+            then Some issue.message else None) in
       (* A record that names another declaration says nothing about
          this one. A record whose owner cannot be read could be any
          declaration's worker, so it leaves every reading incomplete.

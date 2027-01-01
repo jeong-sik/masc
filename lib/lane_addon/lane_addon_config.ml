@@ -26,6 +26,7 @@ type issue_kind =
   | Duplicate_id
   | Unreadable
   | Reconciliation_notice
+  | Container_sweep_notice
 
 type issue = {
   source_path : string;

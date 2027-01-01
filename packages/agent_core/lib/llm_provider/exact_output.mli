@@ -410,26 +410,27 @@ type success =
           inclusive prompt total on every wire, the Anthropic exclusive count
           already normalized.
 
-          [Some] carries exactly what that parser read, and the parsers fill
-          a count the body left out with 0 (#38669). On the OpenAI-compatible
-          and Gemini wires an empty usage object is [Some] of all zeros, so a
-          0 here may mean "not reported". The Anthropic parser instead fails
-          the response when its input or output count is missing. [None]
-          means the parser produced no usage: the body had no usage report,
-          or, on Ollama, it reported zero for both the prompt and the output
-          count.
+          [Some] can include a zero for an omitted count (#38669). On
+          OpenAI-compatible and Gemini wires this includes an empty usage
+          object. The Anthropic parser requires both input and output.
+          Ollama preserves explicitly reported zeroes. A body with neither
+          token count or an invalid counter yields [None] on that wire.
+
+          For a subtotal use [generation_receipt_snapshot_usage]. It requires
+          evidence for both directions and a consistent cache partition.
+          An Ollama answer with only [eval_count = 0] can therefore have
+          [Some Types.zero_api_usage] here and [None] on its receipt.
 
           [cost_usd] preserves a finite, nonnegative provider-reported charge
           on OpenAI-compatible responses, including an explicit zero charge.
-          An absent or invalid charge remains [None]; [None] does not establish
-          zero cost. This is a reported charge, not a catalog-price estimate.
+          An absent or invalid charge remains [None]. A missing charge
+          tells us nothing about cost. The catalog estimate is separate.
 
-          It is not the flow's cost. An earlier candidate the caller rejected
-          semantically keeps its own [success], and so its own usage, in
-          [prior_rejections]. An earlier attempt that failed after the
-          provider answered (invalid JSON output, a normalization failure)
-          carries no typed usage although the provider may have billed it.
-          Summing this field over a flow therefore undercounts.
+          Each attempt has its own receipt. A semantically rejected
+          candidate also keeps its own [success] in [prior_rejections].
+          When output normalization fails after a provider answers, the
+          receipt may still carry usage even though the attempt has no
+          [success]. Counting successful answers alone can understate cost.
 
           A [success] exists only for an HTTP exact execution: an executor
           outside AGENT_CORE, such as an official-client CLI slot, never
@@ -782,9 +783,10 @@ val generation_receipt_snapshot_responses_lifecycle
     remote execution terminated. *)
 
 val generation_receipt_snapshot_usage : generation_receipt_snapshot -> Types.api_usage option
-(** Usage reported for this generation from the same immutable state as its
-    response digest. A decoded report survives output normalization and domain
-    rejection. [None] means no decoded usage was published for this attempt. *)
+(** Usage eligible for a subtotal from the snapshot that holds the response
+    digest. Both input and output must have been reported, including explicit
+    zeroes. The subtotal can survive output normalization and domain rejection.
+    [None] includes incomplete counts and inconsistent cache reports. *)
 
 val generation_receipt_snapshot_call_id : generation_receipt_snapshot -> call_id
 val generation_receipt_snapshot_plan_fingerprint : generation_receipt_snapshot -> string

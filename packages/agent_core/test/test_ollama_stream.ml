@@ -263,7 +263,7 @@ let rules =
       | (MessageDelta { stop_reason = None; usage = _ })::_
       | (MessageStop | (InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping | (Connected | (MessageStart _ | (ContentBlockStart _ | (ContentBlockDelta _ | (ContentBlockStop _ | (SSEError _ | (NDJSONError _ | (SSEParseFailed _ | SSEUndeclaredReasoningMember _ | (NDJSONParseFailed _ | (SSEUnknownEventType _ | (SSEUnsupportedPart _ | (SSEUnsupportedResponse _ | (Timeout _ | (StreamIncomplete _ ))))))))))))))))::_
       | [] -> false)
-  ; holds "ollama_chunk_to_events: done with zero usage → usage=None" (fun () ->
+  ; holds "ollama_chunk_to_events: done without a usage report → usage=None" (fun () ->
       let state = create_openai_stream_state () in
       let chunk =
         { oll_model = "qwen3:8b"

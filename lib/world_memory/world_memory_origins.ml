@@ -9,7 +9,27 @@ module Threads = Set.Make (struct
    equal after a SQLite round trip, regardless of the order of the premises. *)
 type t = Digest.digest list
 
+(* Check the *actual* parent and the comment under the same Board locks.
+   A syntactically valid reference to a different public post is insufficient.
+   No content, private ID or distinction between rejection and absence escapes. *)
+let confirmed_thread store (ref_ : Memory.board_ref) =
+  let post_id = Board_types.Post_id.to_string ref_.post_id in
+  let post =
+    match ref_.comment_id with
+    | None -> Board.read_post_for_evidence store ~post_id
+    | Some id ->
+      Board.read_comment_and_post store ~comment_id:(Board_types.Comment_id.to_string id)
+      |> Result.map snd
+  in
+  match post with
+  | Ok post when post.visibility = Board.Public
+                 && String.equal (Board.Post_id.to_string post.id) post_id ->
+    Some (Digest.digest_of_bytes post_id)
+  | Ok _ | Error _ -> None
+;;
+
 let trace ~find source_ids =
+  let board = Board_dispatch.started () in
   let marks = Hashtbl.create 16 in
   let rec visit roots = function
     | [] -> if Threads.is_empty roots then None else Some (Threads.elements roots)
@@ -26,10 +46,12 @@ let trace ~find source_ids =
         | Some (fact : Memory.fact) ->
           match fact.basis with
           | Observed (Transcript | Personal _) -> None
-          | Observed (Board { post_id; comment_id = _ }) ->
-            let root = Digest.digest_of_bytes (Board_types.Post_id.to_string post_id) in
-            Hashtbl.add marks id `Done;
-            visit (Threads.add root roots) rest
+          | Observed (Board source) ->
+            (match Option.bind board (fun store -> confirmed_thread store source) with
+             | None -> None
+             | Some root ->
+               Hashtbl.add marks id `Done;
+               visit (Threads.add root roots) rest)
           | Derived [] -> None
           | Derived paths ->
             Hashtbl.add marks id `Visiting;

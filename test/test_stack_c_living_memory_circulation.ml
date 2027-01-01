@@ -851,7 +851,8 @@ let propose_from ~keeper_id ~claim observations =
       ~promoted:(Some []) ~trace:"promotion" ~molt_trigger:trigger () in
   let question = room.question in
   let name = List.assoc (Types.memory_id_of_claim claim) (List.map (fun (k, v) -> v, k) question.memory) in
-  let plan = Plan.of_answer ~keeper:keeper_id ~is_public_board_post:(Fun.const true)
+  let plan = Plan.of_answer ~keeper:keeper_id
+      ~is_public_board_post:Masc.Librarian_machine.is_public_board_post
       ~shown:(Molt { memory = question.memory; shared = []; trigger })
       ~facts:memory.facts ~removed_since:[] ~at:5. ~trace_id:question.trace
       { question = question.id; working_state = Keep
@@ -868,14 +869,34 @@ let propose_from ~keeper_id ~claim observations =
 ;;
 
 let test_proposal_origins () =
+  Masc_test_deps.ensure_rng_initialized ();
+  Eio_main.run @@ fun _ ->
   with_temp_dir @@ fun base_path ->
+  let module Board = Masc.Board in
+  let module Dispatch = Masc.Board_dispatch in
+  let reset () = Board.reset_global_for_test (); Dispatch.reset_for_test () in
+  reset ();
+  Fun.protect ~finally:reset @@ fun () ->
+  Dispatch.init_jsonl ~base_path ~recipient_lookup:Masc.Recipient_lookup.none_declared ()
+  |> Result.get_ok;
+  let post content =
+    let p = Dispatch.create_post ~author:"observer" ~content ~post_kind:Board.Human_post
+        ~visibility:Board.Public () |> Result.get_ok in
+    Board.Post_id.to_string p.id
+  in
+  let comment_id post_id content =
+    let c = Dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
+        ~author:"reader" ~content ~post_id () |> Result.get_ok in
+    Board.Comment_id.to_string c.id
+  in
   let claim = "The nightly backup uses the cold volume" in
-  let comment post_id digit =
-    let comment_id = Some ("c-" ^ String.make 32 digit) in
-    let board = Types.board_ref_of_ids ~post_id ~comment_id |> Result.get_ok in
+  let cite post_id id =
+    let board = Types.board_ref_of_ids ~post_id ~comment_id:(Some id) |> Result.get_ok in
     Types.Observed (Board board)
   in
-  let a = "p-source-a" and b = "p-source-b" and c = "p-source-c" in
+  let comment thread text = cite thread (comment_id thread text) in
+  let a = post "Backup configuration" and b = post "Volume inventory"
+  and c = post "Backup verification" in
   let apply keeper_id now proposal =
     match world (WM_curator.process_promotions_sync ~base_path ~now ~keeper_id [proposal]) with
     | { upserted_facts = [fact]; _ } -> get_fact ~base_path ~fact_id:fact.fact_id
@@ -885,18 +906,22 @@ let test_proposal_origins () =
   let promote keeper_id at observations =
     apply keeper_id at (propose_from ~keeper_id ~claim observations)
   in
-  let first = promote "alpha" 10. [comment a '1'] in
+  let first = promote "alpha" 10. [comment a "Scheduled at midnight"] in
   check bool "one proposer" true (first.lifecycle = Working);
-  let repeated = promote "beta" 11. [comment a '2'] in
+  let repeated = promote "beta" 11. [comment a "Same schedule"] in
   check bool "different comments on one post are one origin" true
     (repeated.lifecycle = Consolidated && Option.is_none (index ()));
-  let overlap = promote "gamma" 12. [comment a '3'; comment b '4'] in
+  let overlap = promote "gamma" 12. [comment a "Run confirmed"; comment b "Cold volume"] in
   check bool "a second thread inside a dependent proof is not an independent vote" true
     (overlap.lifecycle = Consolidated && Option.is_none (index ()));
-  let incomplete = promote "delta" 13. [comment c '5'; Types.Observed Transcript] in
+  let incomplete = promote "delta" 13. [comment c "Manifest"; Types.Observed Transcript] in
   check bool "an unresolved premise prevents complete attribution" true
     (incomplete.lifecycle = Consolidated && Option.is_none (index ()));
-  let other = propose_from ~keeper_id:"beta" ~claim [comment c '6'] in
+  let missing = promote "missing" 13.1 [cite c (Board.Comment_id.to_string (Board.Comment_id.generate ()))] in
+  let wrong = promote "wrong" 13.2 [cite c (comment_id a "Belongs to the first thread")] in
+  check bool "neither a missing comment nor a different public parent counts" true
+    (missing.lifecycle = Consolidated && wrong.lifecycle = Consolidated && Option.is_none (index ()));
+  let other = propose_from ~keeper_id:"beta" ~claim [comment c "Verified backup"] in
   let mismatched = apply "beta" 14. { other with source_fact_ids = [ Types.memory_id_of_claim "changed" ] } in
   check bool "a receipt for other sources gives no support" true (mismatched.lifecycle = Consolidated);
   let current = apply "beta" 15. other in

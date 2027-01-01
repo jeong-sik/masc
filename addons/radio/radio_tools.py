@@ -479,6 +479,8 @@ TOOL_SPECS = {
         "notice or my_day_plans[].suggested_call. For a missing show follow that row's suggested_call "
         "to read brief. Pass that row's edition, the show's "
         "brief_revision, channel, slot_start and body to prepare. This can only fill an empty slot. "
+        "Only when that row offers story_after_songs_max, you may include story_after_songs up to that "
+        "limit to invite a solo story between songs. Omit for an uninterrupted music sequence. "
         "Keep body to one complete line within 1200 characters including URLs. Give a sourced angle, "
         "a detail worth hearing and what needs a fresh check on air day. Read back preparation.body. "
         "Leave speech and final song choices live. Never refill withdrawn notes. "

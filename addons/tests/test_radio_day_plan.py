@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_news_handoff import NewsDeskCase
 from air import AirEngine
-from models import LiveConfig, PlaybackMode
+from models import Delivery, LiveConfig, PlaybackMode, TrackSource
+from script_desk import Verdict
 from store import RadioStore
 from signal_delivery import pump_signals_once
 
@@ -162,23 +163,64 @@ id = "lounge"''')
                                             "brief_revision": r["structuredContent"]["brief_revision"],
                                             "edition": row["edition"], "body": "내일 확인할 쟁점", **more})
 
-    async def test_editor_can_fill_each_gap_once_and_only_with_text(self):
+    async def test_editor_can_fill_each_gap_once_and_only_offer_a_story_to_a_solo_host(self):
         self.assign(schedule=self.two_shows())
         first, last = (await self.get())["shows"]
+        self.assertEqual(first["story_after_songs_max"], 3)
+        self.assertNotIn("story_after_songs_max", last)
         self.assertTrue((await self.file_from_plan(first, actor="news-ed"))["isError"])
         self.assertTrue((await self.file_from_plan(first, edition=last["edition"]))["isError"])
-        self.assertTrue((await self.file_from_plan(first, story_after_songs=3))["isError"])
-        self.assertFalse((await self.file_from_plan(first))["isError"])
+        for count in (True, -1, 4):
+            self.assertTrue((await self.file_from_plan(first, story_after_songs=count))["isError"])
+        for count in (0, 3):
+            self.assertTrue((await self.file_from_plan(last, story_after_songs=count))["isError"])
+        self.assertTrue((await self.file_from_plan(first, story_after_songs=3, years_ago=5))["isError"])
+        saved = await self.file_from_plan(first, story_after_songs=3)
+        self.assertEqual(saved["structuredContent"]["preparation"]["story_after_songs"], 3)
         self.assertTrue((await self.file_from_plan(first, body="덮어쓰면 안 됨"))["isError"])
+        self.assertTrue((await self.file_from_plan(first, story_after_songs=1))["isError"])
         self.assertFalse((await self.file_from_plan(last))["isError"])
         await self.file(first["slot_start"], withdraw=True)
         self.assertTrue((await self.file_from_plan(first))["isError"])
+        self.assertTrue((await self.file_from_plan(first, story_after_songs=2))["isError"])
         completed = (await self.get())["shows"]
         self.assertEqual([r["status"] for r in completed], ["withdrawn", "prepared"])
         self.assertTrue(all("edition" not in row for row in completed))
+        self.assertTrue(all("story_after_songs_max" not in row for row in completed))
         self.assertEqual(self.store.db.execute("SELECT count(*) FROM programme_briefs").fetchone()[0], 3)
         self.assertFalse(self.voice.calls)
         self.assertFalse(self.store.next_queued("main"))
+
+    async def test_private_story_from_tomorrows_plan_waits_for_an_introduced_song_to_start(self):
+        self.assign(schedule=self.two_shows())
+        self.air.wired_outputs.update({"script_review", "script-host-a", "mic-host-a", "return-host-a"})
+        first, _ = (await self.get())["shows"]
+        result = await self.file_from_plan(first, story_after_songs=1)
+        self.assertFalse(result["isError"], result)
+        self.assertFalse(self.store.next_queued("main"))
+        self.clock.advance(self.midnight - self.clock() + 15)
+        await self.air.tick()
+
+        async def status(actor):
+            response = await self.call(actor, "radio_status", {"channel": "main", "discussion": True})
+            self.assertFalse(response["isError"], response)
+            return response["structuredContent"]["channel"]["next_break"]
+
+        track = self.store.upsert_track(track_id="abcdefghijk", source=TrackSource.YOUTUBE,
+                                        artist="아침", title="우편함", seconds=180)
+        draft = await self.air.speak(actor="host-a", channel="main", consent=True, delivery=Delivery.SCRIPTED,
+                                     text="아침의 우편함입니다.", track_id=track["id"])
+        desk, script = self.air.scripts, draft["script_id"]
+        event = desk._get(script)["review_event_id"]
+        await desk.review("news-ed", script, 1, Verdict.APPROVE, None, None, event, lambda: None)
+        await self.air.tick()
+        self.assertNotIn("prepare_story", await status("host-a"))
+        self.clock.advance(8)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["track_id"], track["id"])
+        self.assertTrue((await status("host-a"))["prepare_story"])
+        self.assertNotIn("prepare_story", await status("host-b"))
+        self.assertNotIn("story_after_songs", str(self.air.public_on_air("main")))
 
     async def test_fresh_brief_revision_cannot_repurpose_an_old_plan(self):
         self.assign()

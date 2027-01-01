@@ -61,6 +61,89 @@ let parse_wire_line line =
   | None, None -> Runtime_codex_error.protocol_error stage "message has neither id nor method"
 ;;
 
+module Reader = struct
+  type sent = { thread_id : string; image_urls : string list }
+  type t =
+    { reader : Eio.Buf_read.t
+    ; ordinary_limit : int
+    ; sent : sent option
+    }
+
+  type line = Ordinary of string | Oversized of sent * string
+
+  let of_flow ~max_size flow =
+    { reader = Eio.Buf_read.of_flow ~max_size flow
+    ; ordinary_limit = max_size
+    ; sent = None
+    }
+  ;;
+
+  let after_turn_start t ~thread_id ~image_urls =
+    match image_urls with
+    | [] -> t
+    | _ :: _ ->
+      let max_size =
+        List.fold_left (fun size url ->
+          size + min (Sys.max_string_length - size) (String.length url))
+          t.ordinary_limit image_urls
+      in
+      (* The handshake may already have read part of the next line. *)
+      let reader = Eio.Buf_read.of_flow ~max_size (Eio.Buf_read.as_flow t.reader) in
+      { t with reader; sent = Some { thread_id; image_urls } }
+  ;;
+
+  let next { reader; ordinary_limit; sent } =
+    let before = Eio.Buf_read.consumed_bytes reader in
+    let text = Wire_line.line reader in
+    let consumed = Eio.Buf_read.consumed_bytes reader - before in
+    match sent with
+    | Some input when consumed > ordinary_limit || String.length text >= ordinary_limit ->
+      (* Count CRLF too. Even at EOF a full buffer needs room for a lookahead. *)
+      Oversized (input, text)
+    | None | Some _ -> Ordinary text
+  ;;
+
+  let rec same_images urls = function
+    | [] -> List.is_empty urls
+    | `Assoc fields :: rest ->
+      (match List.assoc_opt "type" fields, urls with
+       | Some (`String "text"), _ -> same_images urls rest
+       | Some (`String "image"), url :: remaining ->
+         (match List.assoc_opt "url" fields with
+          | Some (`String echoed) when String.equal url echoed -> same_images remaining rest
+          | _ -> false)
+       | _ -> false)
+    | _ :: _ -> false
+  ;;
+
+  (* The reader bounds the whole line. Prove that the only bytes we gave it
+     beyond the ordinary bound are present in the user's image fields. *)
+  let echoed { thread_id; image_urls } fields =
+    match List.assoc_opt "threadId" fields, List.assoc_opt "item" fields with
+    | Some (`String id), Some (`Assoc item) when String.equal id thread_id ->
+      (match List.assoc_opt "type" item, List.assoc_opt "content" item with
+       | Some (`String "userMessage"), Some (`List items) -> same_images image_urls items
+       | _ -> false)
+    | _ -> false
+  ;;
+
+  let decode = function
+    | Ordinary text ->
+      Runtime_official_client_json.decode_line ~name:__FUNCTION__ parse_wire_line text
+    | Oversized (sent, text) ->
+      let check line =
+        match parse_wire_line line with
+        | Ok (Notification { method_ = ("item/started" | "item/completed")
+                           ; params = `Assoc fields } as message)
+          when echoed sent fields -> Ok message
+        | Error _ | Ok (Response _ | Response_error _ | Server_request _ | Notification _) ->
+          Runtime_codex_error.protocol_error "stdout read"
+            "line exceeds the limit without matching the submitted images"
+      in
+      Runtime_official_client_json.decode_line ~name:__FUNCTION__ check text
+  ;;
+end
+
 (* The context-bearing frames MASC writes to Codex stdin. The site that builds
    a frame names it here; nothing re-reads the serialized JSON to decide. A
    [Dynamic_tool_response] answers the app-server's [item/tool/call] with the
@@ -103,7 +186,7 @@ type io =
       -> Yojson.Safe.t
       -> (unit, Runtime_codex_error.error) result
   ; receive : unit -> (wire_message, Runtime_codex_error.error) result
-  ; set_receive_phase : Runtime_codex_config.receive_phase -> unit
+  ; turn_dispatched : thread_id:string -> image_urls:string list -> unit
   }
 
 let send_control_request io ~id ~method_ ~params =

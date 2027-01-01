@@ -271,8 +271,15 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ?authorize_input 
     Eio.Fiber.fork_daemon ~sw (fun () ->
       drain_stderr stderr_r stderr_tail;
       `Stop_daemon);
-    let reader = Eio.Buf_read.of_flow ~max_size:max_wire_line_bytes stdout_r in
-    let receive_phase = ref Runtime_codex_config.Awaiting_admission in
+    let module Reader = Runtime_codex_wire.Reader in
+    let incoming =
+      ref (Runtime_codex_config.Awaiting_admission, Reader.of_flow ~max_size:max_wire_line_bytes stdout_r)
+    in
+    let turn_dispatched ~thread_id ~image_urls =
+      let _, reader = !incoming in
+      incoming :=
+        (Runtime_codex_config.Turn_dispatched, Reader.after_turn_start reader ~thread_id ~image_urls)
+    in
     (* Encoding and its worker queue wait share the write's admission
        bound. Await the immutable payload before the
        owner writes, preserving protocol order and callback ownership. *)
@@ -315,11 +322,12 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ?authorize_input 
       Ok ()
     in
     let receive () =
+      let phase, reader = !incoming in
       try
         with_optional_idle_timeout clock
-          (Runtime_codex_config.window_for_phase config !receive_phase)
-          (fun () -> Wire_line.line reader)
-        |> Runtime_official_client_json.decode_line ~name:__FUNCTION__ Runtime_codex_wire.parse_wire_line
+          (Runtime_codex_config.window_for_phase config phase)
+          (fun () -> Reader.next reader)
+        |> Reader.decode
       with
       | End_of_file ->
         if is_shutting_down ()
@@ -334,6 +342,9 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ?authorize_input 
                { detail = (if detail = "" then "stdout closed" else detail)
                ; turn_accepted = false
                })
+      | Eio.Buf_read.Buffer_limit_exceeded ->
+        Runtime_codex_error.protocol_error "stdout read"
+          (Printf.sprintf "line exceeds %d bytes plus the submitted image allowance" max_wire_line_bytes)
       | Idle_timeout seconds ->
         (* Only a read before the complete [turn/start] write waits under a
            window ([window_for_phase]). *)
@@ -355,7 +366,7 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ?authorize_input 
            { send
            ; send_context
            ; receive
-           ; Runtime_codex_wire.set_receive_phase = (fun phase -> receive_phase := phase)
+           ; turn_dispatched
            }))
 ;;
 

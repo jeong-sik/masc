@@ -41,14 +41,11 @@ let parse_turn_start result =
 (* The app-server README is explicit: the [image] input variant takes an inline
    data URL and rejects remote HTTP(S) URLs, so the payload is inlined here
    rather than handed over as a link the server would refuse. *)
-let image_input_item (image : Runtime_codex_turn.image_input) =
-  `Assoc
-    [ "type", `String "image"
-    ; ( "url"
-      , `String
-          (Printf.sprintf "data:%s;base64,%s" image.Runtime_codex_turn.media_type image.Runtime_codex_turn.base64_data) )
-    ]
+let image_url (image : Runtime_codex_turn.image_input) =
+  Printf.sprintf "data:%s;base64,%s" image.media_type image.base64_data
 ;;
+
+let image_input_item url = `Assoc [ "type", `String "image"; "url", `String url ]
 
 let optional_field name = function
   | None -> []
@@ -279,6 +276,7 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
     invoke_state_callback ~stage:"turn starting callback" (fun () ->
       on_turn_starting ~thread_id)
   in
+  let image_urls = List.map image_url images in
   let writing = ref false in
   let* () =
     try
@@ -289,7 +287,7 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
              ([ "threadId", `String thread_id
               ; ( "input"
                 , `List
-                    (List.map image_input_item images
+                    (List.map image_input_item image_urls
                      @ [ `Assoc [ "type", `String "text"; "text", `String prompt ] ]) )
               ]
               @ optional_field
@@ -328,7 +326,7 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
   (* The complete request is now outside this process, so admission ends
      here. No read after it waits under a window, the [turn/start] reply
      included. *)
-  io.Runtime_codex_wire.set_receive_phase Runtime_codex_config.Turn_dispatched;
+  io.Runtime_codex_wire.turn_dispatched ~thread_id ~image_urls;
   let* turn = Runtime_codex_wire.await_response io ~id:turn_request_id ~method_:"turn/start" in
   let* turn_id = parse_turn_start turn in
   let* () =

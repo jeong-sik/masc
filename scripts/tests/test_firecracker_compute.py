@@ -1016,21 +1016,23 @@ class WorkspaceTest(unittest.TestCase):
             return answering(*args, within=within, **kwargs)
 
         self.enterContext(mock.patch.object(workspace_ssh, "with_guest", greet))
-        with self.assertLogs(level="WARNING"):
+        # The server reports the one that left once the next one takes the guest.
+        with self.assertLogs(level="WARNING") as messages:
             left = self.request("alpha")
             until(lambda: waits)
             left.close()
             until(lambda: allocations["alpha"].idle is not None)
-        first = self.request("alpha")
-        until(lambda: len(waits) == 2)
-        second = self.request("alpha")
-        until(lambda: len(waits) == 3)
-        silence = allocations["alpha"].silence
-        awake.set()
-        self.borrow(first)
-        until(lambda: silence.waiting == 1)
-        overdue.set()
-        self.borrow(second)
+            first = self.request("alpha")
+            until(lambda: len(waits) == 2)
+            second = self.request("alpha")
+            until(lambda: len(waits) == 3)
+            silence = allocations["alpha"].silence
+            awake.set()
+            self.borrow(first)
+            until(lambda: silence.waiting == 1)
+            overdue.set()
+            self.borrow(second)
+            until(lambda: messages.records)
         # Since the first one's hello, 6 of the 30 seconds have passed.
         self.assertEqual(waits, [30, 6, 6, 24])
         self.assertEqual(self.backend.generations, [("alpha", "2g")])

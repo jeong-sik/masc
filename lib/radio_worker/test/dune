@@ -1,4 +1,4 @@
 (tests
  (names test_radio_configure test_radio_questions)
- (libraries alcotest mcp_protocol otoml unix yojson masc.fs_compat masc.lane_worker_reply masc.radio_newsroom
+ (libraries alcotest mcp_protocol otoml unix yojson masc.addon_database masc.fs_compat masc.lane_worker_reply masc.radio_newsroom
   masc.radio_scripts_laws masc.radio_search masc.radio_sounds masc.radio_station masc.radio_store masc.radio_worker))

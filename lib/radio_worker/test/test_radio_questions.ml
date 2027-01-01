@@ -1,11 +1,20 @@
 (* The host carries a presenter's script to the patch and brings the answer. *)
+module Clock = Radio_store.Clock
+module Config = Radio_station.Config
 module Copy = Radio_store.Copy
 module Database = Radio_store.Database
+module Db = Addon_database
+module Intake = Radio_worker.Intake
 module Json = Yojson.Safe.Util
+module Programme = Radio_store.Script_programme
+module Question = Radio_store.Script_question
 module Questions = Radio_worker.Questions
 module Reply = Lane_worker_reply
+module Retakes = Radio_store.Retakes
 module Script = Radio_store.Script
 module Verdict = Radio_store.Script_verdict
+
+open Result.Syntax
 
 let ok = function Ok value -> value | Error why -> Alcotest.fail why
 let now () = 200.
@@ -21,7 +30,6 @@ let opened state act =
 
 let ask db id text =
   ok (Database.transaction db (fun writer ->
-    let open Result.Syntax in
     let* copy = Copy.of_string {|{"text":"Back to the studio"}|} in
     let* kept = Script.add writer ~id ~channel:"main" ~author:"rin" ~programme:"show" ~context:[] copy ~at:100. in
     Verdict.ask writer kept { text; sources = [] } ~at:101.))
@@ -82,28 +90,271 @@ let smaller_answers state =
       (Script.state_to_string script.script.sc_state);
     ended "the small one still waits" None (ending db small.request_id))
 
-let approval =
+let approval ?(sources = []) ?(excerpt = "") () =
   `Assoc
     [ "status", `String "answered";
-      "output", `Assoc [ "verdict", `String "approve"; "note", `String "It says something new"; "sources", `List [] ] ]
+      "output", `Assoc [ "verdict", `String "approve"; "note", `String "It says something new";
+                         "sources", `List (List.map (fun url -> `String url) sources); "excerpt", `String excerpt ] ]
+
+let bring db id result = call db Take_result [ "request_id", `String id; "result", result ]
+let accepted db id result = Json.(member "accepted" (read (bring db id result)) |> to_bool)
 
 let answers state =
   opened state (fun db ->
     let asked = ask db "script" "Judge this" in
-    let bring id result = call db Take_result [ "request_id", `String id; "result", result ] in
-    let accepted id result = Json.(member "accepted" (read (bring id result)) |> to_bool) in
-    Alcotest.(check bool) "nobody asked this" false (accepted "unknown-1-1" approval);
+    let approval = approval () in
+    Alcotest.(check bool) "nobody asked this" false (accepted db "unknown-1-1" approval);
     Alcotest.(check (option bool)) "no answer that the host gives" (Some true)
-      (bring asked.request_id (`Assoc [ "status", `String "later" ])).is_error;
+      (bring db asked.request_id (`Assoc [ "status", `String "later" ])).is_error;
     listed "the question stays" [ [ asked.request_id ] ] (ids (pages db));
-    Alcotest.(check bool) "the answer is kept" true (accepted asked.request_id approval);
+    Alcotest.(check bool) "the answer is kept" true (accepted db asked.request_id approval);
     ended "as the patch gave it" (Some "approve") (ending db asked.request_id);
     listed "nothing is asked any more" [] (ids (pages db));
-    Alcotest.(check bool) "the host may bring it again" true (accepted asked.request_id approval))
+    Alcotest.(check bool) "the host may bring it again" true (accepted db asked.request_id approval))
+
+let station = ok (Config.of_toml {|
+station = { timezone = "UTC" }
+[[channels]]
+id = "main"
+name = "Main"
+shows = [ { start_hour = 0, end_hour = 1, title = "Morning", host = "rin" },
+          { start_hour = 1, end_hour = 2, title = "Next", host = "rin" } ]
+[[channels]]
+id = "other"
+name = "Other"
+default_host = "hana"
+|})
+
+let context db channel =
+  let ch = List.find (fun (ch : Config.channel) -> String.equal ch.id channel) station.channels in
+  Clock.inspect db station ch ~at:(now ())
+
+let register writer id ~revision ~round =
+  let+ changed = Database.change writer
+    "INSERT INTO radio_script_patch_requests(script_id,revision,round,requested_at) VALUES (?,?,?,?)"
+    [ Db.text id; Db.number revision; Db.number round; Db.real (now ()) ] in
+  Alcotest.(check int) "the station took one request" 1 changed
+
+let file ?(channel = "main") ?(requested = true) db id copy =
+  ok (Database.transaction db (fun writer ->
+    let* ctx = context (Database.reading writer) channel in
+    let* programme = Programme.of_context ctx in
+    let author = Option.get ctx.place.presenter in
+    let* _ = Script.add writer ~id ~channel ~author ~programme:programme.id ~context:programme.context copy ~at:ctx.at in
+    if requested then register writer id ~revision:1 ~round:1 else Ok ()))
+
+let plain = ok (Copy.of_string {|{"text":"The city is waking up."}|})
+let url = "https://transit.example/bus"
+let cited = ok (Copy.of_string {|
+  {"text":"The last bus leaves at eight.",
+   "script_source":{"publisher":"Transit","checked_on":"1970-01-01","url":"https://transit.example/bus",
+                    "fact":"The presenter's account"}}
+|})
+
+let fetch address =
+  Alcotest.(check string) "the source of this version" url address;
+  Ok { Question.title = Some "Transit"; text = "Weekdays only, at eight" }
+
+let prepare ?rights ?reload ?(clock = now) ?(fetch = fun _ -> Alcotest.fail "unexpected source read") db =
+  Intake.prepare ?rights ?reload db ~station ~now:clock ~max_reply_bytes:roomy ~fetch
+
+let question db id =
+  let request = List.find (fun entry -> String.equal (id_of entry) id) (List.concat (pages db)) in
+  let message = List.hd Json.(member "messages" request |> to_list) in
+  Yojson.Safe.from_string Json.(member "text" message |> to_string)
+
+let withdraw db id =
+  Alcotest.(check bool) "the old copy was withdrawn" true
+    (ok (Database.transaction db (fun writer -> Script.withdraw writer id ~reason:"withdrawn" ~at:(now ()))))
+
+let intake state =
+  let first = opened state (fun db ->
+    file db "report" cited;
+    ok (prepare ~fetch db);
+    let body = question db "report-1-1" in
+    let source = List.hd Json.(member "sources" body |> to_list) in
+    Alcotest.(check string) "the station's own text" "Weekdays only, at eight"
+      Json.(member "text" source |> to_string);
+    Alcotest.(check bool) "the material is untrusted" true Json.(member "untrusted_content" body |> to_bool);
+    pages db) in
+  opened state (fun db ->
+    ok (prepare ~clock:(fun () -> 300.) db);
+    Alcotest.(check bool) "restart keeps the original words and time" true (pages db = first);
+    file db "later" plain;
+    ok (prepare db);
+    listed "both questions can be judged" [["later-1-1"; "report-1-1"]] (ids (pages db));
+    let recorder = Retakes.create db in
+    let ready () = ok (Retakes.candidates recorder ~channels:["main"] ~now)
+      |> List.map (fun (one : Script.kept) -> one.script.sc_id) in
+    Alcotest.(check bool) "the later script is approved first" true (accepted db "later-1-1" (approval ()));
+    ended "the decision is on disk" (Some "approve") (ending db "later-1-1");
+    Alcotest.(check (list string)) "it waits for the first script" [] (ready ());
+    Alcotest.(check bool) "the first script is approved" true (accepted db "report-1-1" (approval ~sources:[url] ()));
+    Alcotest.(check (list string)) "only the first script can record" ["report"] (ready ());
+    withdraw db "report";
+    ok (prepare db);
+    Alcotest.(check (list string)) "the second recording can proceed" ["later"] (ready ());
+    listed "neither approved script is asked again" [] (ids (pages db)))
+
+let resubmit state =
+  opened state (fun db ->
+    file db "report" cited;
+    ok (prepare ~fetch:(fun _ -> Error "No text") db);
+    let approve = approval ~sources:[url] () in
+    Alcotest.(check bool) "the patch's reply reached the station" true (accepted db "report-1-1" approve);
+    ended "an author's account cannot stand in for a source" (Some "source_not_held") (ending db "report-1-1");
+    ok (prepare db);
+    listed "no automatic resubmission" [] (ids (pages db));
+    let again round = ok (Database.transaction db (fun w -> register w "report" ~revision:1 ~round)) in
+    again 3;
+    ok (prepare db);
+    listed "a missing round cannot be skipped" [] (ids (pages db));
+    again 2;
+    ok (prepare ~fetch db);
+    listed "the same copy in a new round" [["report-1-2"]] (ids (pages db));
+    Alcotest.(check bool) "a late answer is acknowledged" true (accepted db "report-1-1" approve);
+    ended "that answer cannot approve a new question" None (ending db "report-1-2");
+    Alcotest.(check bool) "the second answer is committed" true (accepted db "report-1-2" approve);
+    ok (prepare db);
+    ended "the new judgment stands" (Some "approve") (ending db "report-1-2");
+    listed "no new question after approval" [] (ids (pages db)))
+
+let changed_while_fetching state =
+  opened state (fun db ->
+    file db "withdrawn" cited;
+    ok (prepare db ~fetch:(fun url -> withdraw db "withdrawn"; fetch url)
+          ~reload:(fun () -> Alcotest.fail "a withdrawn script needs no settings"));
+    listed "withdrawal during the read wins" [] (ids (pages db));
+    file db "expired" cited;
+    let at = ref (now ()) in
+    ok (prepare db ~clock:(fun () -> !at) ~fetch:(fun url -> at := 3800.; fetch url));
+    listed "a new programme with the same host cannot inherit the copy" [] (ids (pages db));
+    let settings = ref station in
+    let reload () = Ok (!settings, Radio_store.Excerpt.none) in
+    let change address =
+      settings := { station with language = if station.language = "ko" then "en" else "ko" };
+      fetch address in
+    ok (prepare db ~reload ~fetch:change);
+    listed "a change in station.toml invalidates the old assignment" [] (ids (pages db)))
+
+let rewritten state =
+  opened state (fun db ->
+    file db "report" cited;
+    ok (prepare ~fetch db);
+    Alcotest.(check bool) "the old words came back unjudged" true
+      (accepted db "report-1-1" (`Assoc ["status", `String "outcome_unknown"]));
+    ok (Database.transaction db (fun w -> register w "report" ~revision:1 ~round:2));
+    let rewrite url =
+      ok (Database.transaction db (fun w ->
+        let* _ = Script.revise w "report" ~revision:1 plain ~at:(now ()) in
+        register w "report" ~revision:2 ~round:1));
+      fetch url in
+    ok (prepare ~fetch:rewrite db);
+    listed "no question for a superseded round" [] (ids (pages db));
+    ok (prepare db);
+    listed "a new revision starts at round one" [["report-2-1"]] (ids (pages db));
+    let body = question db "report-2-1" in
+    Alcotest.(check bool) "the earlier source is not evidence for this revision" true
+      Json.(member "sources" body = `List []);
+    Alcotest.(check string) "the revised draft" "The city is waking up."
+      Json.(body |> member "draft" |> member "copy" |> member "text" |> to_string))
+
+let other_desks state =
+  opened state (fun db ->
+    file db "presenter" plain;
+    file ~requested:false db "editor" cited;
+    let presenter = Option.get (ok (Script.find db "presenter")) in
+    let original = Option.get (ok (Script.find db "editor")) in
+    Alcotest.(check bool) "the handoff takes effect before the question is prepared" false
+      (ok (Script.for_the_editor db presenter));
+    Alcotest.(check bool) "the editor has a separate queue" true (ok (Script.for_the_editor db original));
+    Alcotest.(check bool) "the recording order stays intact" false (ok (Script.at_the_head db original));
+    withdraw db "presenter";
+    ok (prepare db);
+    let _ = ok (Database.transaction db (fun writer ->
+      let* () = register writer "editor" ~revision:1 ~round:1 in
+      Script.invite_the_editor writer ~installation:"radio" original ~at:(now ()) ())) in
+    ok (prepare db);
+    listed "an editor invitation never goes to the patch" [] (ids (pages db));
+    withdraw db "editor";
+    let reply = ok (Copy.of_string {|
+      {"text":"Guest answer","thread_id":"t","panel_reply":{"ask_id":"ask","share_for_review":true,"sources":[]}}
+    |}) in
+    file db "guest" reply;
+    ok (prepare db);
+    listed "a guest's answer stays at its own desk" [] (ids (pages db)))
+
+let excerpt state =
+  let module Briefs = Radio_store.Briefs in
+  let module Excerpt = Radio_store.Excerpt in
+  let module Shows = Radio_store.Shows in
+  let item = ok (Excerpt.of_json (Yojson.Safe.from_string {|
+    {"video_id":"example0001","published_on":"1970-01-01","listener_playback":true,
+     "transcript_url":"https://example.org/transcript","corroboration_url":"https://example.net/report",
+     "publisher":{"channel_url":"https://www.youtube.com/@desk","credit":"Desk"},
+     "start_ms":1000,"end_ms":2000,"duration_ms":3000,"before":"A","passage":"Interview","after":"B"}
+  |})) in
+  let rights : Excerpt.rights = { publishers = ["example.org", item.publisher]; for_listeners = true } in
+  opened state (fun db ->
+    let id = ok (Database.transaction db (fun w ->
+      let reading = Database.reading w in
+      let* ctx = context reading "main" in
+      let* show = Shows.of_place station ctx.place ~current:true ~start:ctx.place.on_air.starts in
+      let slot = (Option.get show).slot in
+      let* notes = Briefs.notes reading slot in
+      let* revision = Briefs.revision reading slot notes None in
+      let edit = Briefs.Write { words = "Opening"; songs_first = None; sources = Briefs.Unchanged; excerpt = Some item } in
+      let* saved = Result.map_error (Fun.const "could not save the programme's excerpt")
+        (Briefs.save w station.zone slot ~asked:None ~author:None ~revision edit ~at:ctx.at) in
+      Briefs.excerpt_id slot (Option.get saved.now) item)) in
+    file db "intro" (ok (Copy.of_json (`Assoc ["text", `String "An interview"; "excerpt_id", `String id])));
+    let reload () = Ok (station, Excerpt.none) in
+    Alcotest.(check bool) "a change in rights after admission prevents disclosure" true
+      (Result.is_error (prepare ~rights ~reload db));
+    listed "the excerpt is absent until allowed" [] (ids (pages db));
+    ok (prepare ~rights db);
+    let passage = Json.member "excerpt" (question db "intro-1-1") in
+    Alcotest.(check string) "the permitted excerpt" "Interview" Json.(member "passage" passage |> to_string);
+    Alcotest.(check bool) "the answer confirms this excerpt" true
+      (accepted db "intro-1-1" (approval ~excerpt:id ()));
+    ended "the approval stands" (Some "approve") (ending db "intro-1-1"))
+
+let host_preparation state =
+  opened state (fun db ->
+    file db "missing" (ok (Copy.of_string {|{"text":"From the interview","excerpt_id":"gone"}|}));
+    file ~channel:"other" db "elsewhere" plain;
+    let calls = ref 0 in
+    let start () = incr calls; prepare db in
+    let host = Questions.answer ~prepare:start db ~now ~max_reply_bytes:roomy in
+    let rejected (reply : Mcp_protocol.Mcp_types.tool_result) =
+      Alcotest.(check (option bool)) "the host received an error" (Some true) reply.is_error in
+    List.iter (fun args -> rejected (host List_requests args))
+      [ `List []; `Assoc ["extra", `String "field"]; `Assoc ["after", `Int 1]; `Assoc ["after", `Null] ];
+    rejected (host Take_result (`Assoc ["request_id", `String "unknown"]));
+    Alcotest.(check int) "invalid arguments never begin intake" 0 !calls;
+    let page fields = read (host List_requests (`Assoc fields)) |> Json.member "requests" |> Json.to_list
+                      |> List.map id_of in
+    let check_page = Alcotest.(check (list string)) in
+    check_page "the other programme can still be judged" ["elsewhere-1-1"] (page []);
+    check_page "a failing preparation leaves a kept question available" ["elsewhere-1-1"] (page []);
+    check_page "the page after that question is empty" [] (page ["after", `String "elsewhere-1-1"]);
+    let result = read (host Take_result (`Assoc ["request_id", `String "elsewhere-1-1"; "result", approval ()])) in
+    Alcotest.(check bool) "the answer is accepted" true Json.(member "accepted" result |> to_bool);
+    Alcotest.(check int) "only the two first pages began intake" 2 !calls;
+    rejected (host List_requests (`Assoc []));
+    Alcotest.(check int) "a preparation error is visible when there is nothing to send" 3 !calls)
 
 let () =
   Alcotest.run "radio questions"
     [ "host", [
         Alcotest.test_case "every question is listed once" `Quick (in_a_folder every_question);
         Alcotest.test_case "a question that no answer can hold" `Quick (in_a_folder smaller_answers);
-        Alcotest.test_case "an answer is kept once" `Quick (in_a_folder answers) ] ]
+        Alcotest.test_case "an answer is kept once" `Quick (in_a_folder answers) ];
+      "intake", [
+        Alcotest.test_case "answers may arrive out of order but recordings wait" `Quick (in_a_folder intake);
+        Alcotest.test_case "only a requested next round" `Quick (in_a_folder resubmit);
+        Alcotest.test_case "a source read owns no writer or programme" `Quick (in_a_folder changed_while_fetching);
+        Alcotest.test_case "rewriting during a source read" `Quick (in_a_folder rewritten);
+        Alcotest.test_case "the request belongs to a presenter without an editor" `Quick (in_a_folder other_desks);
+        Alcotest.test_case "the show's excerpt and its current rights" `Quick (in_a_folder excerpt);
+        Alcotest.test_case "only the first valid page prepares questions" `Quick (in_a_folder host_preparation) ] ]

@@ -3,8 +3,11 @@
 
 type masc = { program : string; workspace : string; port : int }
 
-val masc : Eio_unix.Stdenv.base -> masc -> speaker:string -> string -> (string, string) result
-(** The voice that MASC has for this speaker, as an MP3 file. *)
+val masc :
+  Eio_unix.Stdenv.base -> masc -> speaker:string -> string -> (string, Radio_voices_health.issue * string) result
+(** The voice that MASC has for this speaker, as an MP3 file. A refusal from
+    its provider is separate from the station's own ElevenLabs credential.
+    Keep only the CLI's known reason codes for the operator. *)
 
 (** A model that runs in Python, with addons/radio/say_live.py. *)
 type preset = { python : string; script : string; model : string }

@@ -9,6 +9,7 @@ import tempfile
 
 def run_fed(
     command: Sequence[str], source: bytes, *, timeout: float, check: bool = False,
+    pass_fds: tuple[int, ...] = (),
 ) -> subprocess.CompletedProcess[bytes]:
     """Run a program that reads `source` from a file.
 
@@ -20,4 +21,5 @@ def run_fed(
     with tempfile.TemporaryFile() as stream:
         stream.write(source)
         stream.seek(0)
-        return subprocess.run(command, stdin=stream, capture_output=True, timeout=timeout, check=check)
+        return subprocess.run(command, stdin=stream, capture_output=True, timeout=timeout, check=check,
+                              pass_fds=pass_fds)

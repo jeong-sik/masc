@@ -11,6 +11,13 @@ val feed :
 (** {!run} for a program that reads these words. When it says that it failed, the
     [Error] ends with the last 500 bytes of what it wrote about that. *)
 
+val feed_with_status :
+  Eio_unix.Stdenv.base -> words:string -> string -> (int -> string list) -> seconds:float ->
+  (string, [ `Refused of string | `Timeout | `Unavailable ]) result
+(** Give the argument builder an inherited descriptor for a short machine code.
+    Only exit 1 can report a refusal. Stderr is discarded, and only a successful
+    exit can supply audio. The child receives the words on stdin as in {!feed}. *)
+
 val follow :
   Eio_unix.Stdenv.base -> words:string -> string -> string list -> seconds:float -> (string -> unit) ->
   (unit, string) result

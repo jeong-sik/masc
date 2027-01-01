@@ -60,5 +60,37 @@ let fed env ~words path arguments ~seconds read =
 
 let feed env ~words path arguments ~seconds = fed env ~words path arguments ~seconds Eio.Buf_read.take_all
 
+let feed_with_status env ~words path arguments ~seconds =
+  let run () =
+    with_words env words (fun stdin ->
+      match Eio_unix.Resource.fd_opt stdin with
+      | None -> Error `Unavailable
+      | Some input ->
+        Eio.Switch.run (fun sw ->
+          let audio, send_audio = Eio_unix.pipe sw and status, send_status = Eio_unix.pipe sw in
+          let silent = Eio_unix.Fd.of_unix ~sw ~close_unix:true
+              (Unix.openfile "/dev/null" [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0) in
+          let channel = 3 in
+          let fds =
+            [ 0, input, `Blocking;
+              1, Eio_unix.Resource.fd send_audio, `Blocking;
+              2, silent, `Blocking;
+              channel, Eio_unix.Resource.fd send_status, `Blocking ] in
+          let program = Eio_unix.Process.spawn_unix ~sw (Eio.Stdenv.process_mgr env) ~fds
+              (path :: arguments channel) in
+          Eio.Resource.close send_audio;
+          Eio.Resource.close send_status;
+          let all max_size flow = Eio.Buf_read.take_all (Eio.Buf_read.of_flow flow ~max_size) in
+          let bytes, code = Eio.Fiber.pair (fun () -> all longest_answer audio) (fun () -> all 64 status) in
+          match Eio.Process.await program with
+          | `Exited 0 -> Ok bytes
+          | `Exited 1 -> Error (`Refused code)
+          | `Exited _ | `Signaled _ -> Error `Unavailable)) in
+  match Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) seconds run with
+  | result -> result
+  | exception Eio.Time.Timeout -> Error `Timeout
+  | exception (Eio.Io _ | Eio.Buf_read.Buffer_limit_exceeded | Failure _ | Sys_error _ | Unix.Unix_error _) ->
+    Error `Unavailable
+
 let follow env ~words path arguments ~seconds line =
   fed env ~words path arguments ~seconds (fun said -> Seq.iter line (Eio.Buf_read.lines said))

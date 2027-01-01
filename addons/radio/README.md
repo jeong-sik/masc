@@ -149,6 +149,17 @@ participating Keepers through Patchbay cables.
   that the listener heard it. Reading this report makes no provider request.
   It contains no script, voice number, credential or upstream response text.
 
+  For MASC runtime speech the station uses the separate `voice-render --status-fd`
+  result. A provider refusal such as HTTP 429 appears under `runtime` even
+  when a local reader then succeeds. Compare the failure time with the latest
+  rendering. Skipping a reader during its rest leaves the original time intact.
+  This code identifies the response from the runtime's provider. It cannot
+  diagnose the station's own ElevenLabs key. A missing or unknown status
+  leaves the provider status blank. Both workers log known command codes,
+  such as `server_not_running`, before trying the next reader. The OCaml
+  reader also includes the code in the failure reason. The log never
+  copies an unrecognized token or the child process's stderr.
+
   An HTTP 401 alone leaves the key unconfirmed. When the service explicitly
   [reports an invalid key](https://elevenlabs.io/docs/help-center/technical/api-error-code-400-or-401)
   with HTTP 401 and `detail.status=invalid_api_key`, all automatic renderers

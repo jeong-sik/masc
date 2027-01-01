@@ -1,4 +1,5 @@
 module Program = Radio_outside.Program
+module Health = Radio_voices_health
 
 open Result.Syntax
 
@@ -11,11 +12,38 @@ let list_seconds = 10.
 
 let something said = if said = "" then Error "it said nothing" else Ok said
 
+let http_code prefix code =
+  let length = String.length prefix in
+  if String.length code = length + 3 && String.starts_with ~prefix code then
+    match int_of_string_opt (String.sub code length 3) with
+    | Some n when (100 <= n && n < 200) || (300 <= n && n <= 599) -> Some n
+    | Some _ | None -> None
+  else None
+
+let render_issue code =
+  match code with
+  | "provider_timeout" -> Health.Timeout, code
+  | "invalid_audio" | "empty_audio" -> Health.Invalid_audio, code
+  | "server_not_running" | "server_unavailable" | "session_unavailable" | "request_failed"
+  | "empty_message" | "no_tts_configured" | "invalid_configuration" | "clip_unavailable"
+  | "provider_failed" -> Health.Unavailable, code
+  | _ ->
+    (* A workspace HTTP error alone says nothing about its provider. *)
+    match http_code "provider_http_" code, http_code "http_" code with
+    | Some n, _ -> Health.Http (n, Unspecified), code
+    | None, Some _ -> Health.Unavailable, code
+    | None, None -> Health.Unavailable, "unknown"
+
 let masc env { program; workspace; port } ~speaker words =
-  let* said =
-    Program.feed env ~words program ~seconds:masc_seconds
-      [ "voice-render"; "--base-path"; workspace; "--agent"; speaker; "--port"; string_of_int port ] in
-  something said
+  let arguments status =
+    [ "voice-render"; "--status-fd"; string_of_int status;
+      "--base-path"; workspace; "--agent"; speaker; "--port"; string_of_int port ] in
+  match Program.feed_with_status env ~words program arguments ~seconds:masc_seconds with
+  | Ok "" -> Error (Health.Invalid_audio, "empty_audio")
+  | Ok audio -> Ok audio
+  | Error (`Refused code) -> Error (render_issue code)
+  | Error `Timeout -> Error (Health.Timeout, "command_timeout")
+  | Error `Unavailable -> Error (Health.Unavailable, "command_unavailable")
 
 let styles = [| "F1"; "M1"; "F2"; "M2" |]
 let stations_own = [ "station"; "default" ]

@@ -13,6 +13,7 @@
     "addons/tests/test_radio_studio.py",
     "addons/tests/test_radio_chapter_break.py",
     "addons/tests/test_radio_traffic.py",
+    "addons/tests/test_radio_voice_desk.py",
     "addons/tests/test_radio_voice_server.py",
     "addons/tests/test_radio_voice_synthesis.py",
     "addons/tests/test_radio_weather.py"

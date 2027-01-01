@@ -596,6 +596,121 @@ class DailyTests(NewsDeskCase):
                        datetime.fromisoformat(row[3]).timestamp() - origin, float(row[4]))
                       for row in self.csv("unlogged", day)[1:] if row[0] == channel)
 
+    def private_invitation(self, *, review=True):
+        line = self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=12, speaker="host-a",
+                                          thread_id="d" * 64, text="방송 전 녹음", now=self.clock())
+        return self.store.create_panel_ask(ask_segment_id=line["id"], guest="guest-c", prompt="내부용 연출",
+                                           review_before_air=review, now=self.clock())
+
+    def submit_first_reply(self, ask, at):
+        script = ask["reply_review_id"]
+        self.store.db.execute(
+            """INSERT INTO radio_scripts(script_id, channel, author, programme, context_json, revision, state)
+               VALUES(?, 'main', 'guest-c', 'show', '{}', 1, 'in_review')""", (script,))
+        copy = json.dumps({"text": "비공개 답변", "panel_reply": {"ask_id": ask["id"]}}, ensure_ascii=False)
+        self.store.db.execute(
+            """INSERT INTO radio_script_versions(script_id, revision, copy_json, submitted_at)
+               VALUES(?, 1, ?, ?)""", (script, copy, at))
+
+    def reply_gaps(self, channel="main", day=None):
+        return [(float(g[4]), float(g[7]), float(g[8])) for g in self.csv("unlogged", day)[1:]
+                if g[0] == channel and float(g[7]) > 0]
+
+    async def test_only_the_part_between_playout_and_cancellation_is_waiting_for_a_first_draft(self):
+        self.enable()
+        item = self.start(kind=SegmentKind.SPOT, speaker="station", seconds=51.975)
+        ask = self.private_invitation()
+        self.finish(item, 51.975)
+        self.clock.advance(128.032)
+        self.store.finish_segment(ask["ask_segment_id"], SegmentStatus.CANCELLED, self.clock())
+        self.clock.advance(19.293)
+        self.finish(self.start(text="방송을 이어갑니다."))
+        await self.refresh()
+        self.assertEqual(self.reply_gaps(), [(147.325, 128.032, 128.032)])
+        self.assertEqual(self.reply_gaps("lounge"), [])
+        page = (self.output / "index.html").read_text()
+        self.assertIn("답변 준비와 겹침 128.032초", page)
+        self.assertNotIn("내부용 연출", page)
+
+    async def test_two_invitations_share_elapsed_seconds_and_stop_at_the_observation(self):
+        self.enable()
+        first = self.private_invitation()
+        self.clock.advance(6)
+        second = self.private_invitation()
+        self.clock.advance(3.5)
+        self.submit_first_reply(first, self.clock())
+        self.clock.advance(2.5)
+        self.store.finish_segment(second["ask_segment_id"], SegmentStatus.CANCELLED, self.clock())
+        self.clock.advance(4)
+        await self.refresh()
+        self.assertEqual(self.reply_gaps(), [(616, 16, 12)])
+        with ZipFile(self.output / (self.day + ".zip")) as archive:
+            for path in archive.namelist():
+                blob = archive.read(path)
+                for private in ("비공개 답변", "방송 전 녹음", "내부용 연출", first["id"], second["id"]):
+                    self.assertNotIn(private.encode(), blob)
+        self.clock.advance(4)
+        self.store.resolve_panel_ask(first["id"], AskState.DECLINED, now=self.clock())
+        self.private_invitation(review=False)
+        self.clock.advance(20)
+        await self.refresh()
+        self.assertEqual(self.reply_gaps(), [(640, 20, 12)])
+
+    async def test_missing_first_version_leaves_only_affected_gaps_undated(self):
+        self.enable()
+        invite = self.private_invitation()
+        script = invite["reply_review_id"]
+        self.clock.advance(10)
+        self.submit_first_reply(invite, self.clock())
+        self.clock.advance(10)
+        self.store.db.execute("UPDATE radio_scripts SET revision=2 WHERE script_id=?", (script,))
+        self.store.db.execute(
+            """UPDATE radio_script_versions SET revision=2, submitted_at=? WHERE script_id=? AND revision=1""",
+            (self.clock(), script))
+        self.clock.advance(20)
+        self.store.finish_segment(invite["ask_segment_id"], SegmentStatus.CANCELLED, self.clock())
+        self.finish(self.start(text="Next"))
+        self.private_invitation()
+        self.clock.advance(5)
+        await self.refresh()
+        gaps = {float(g[4]): g[7:] for g in self.csv("unlogged")[1:] if g[0] == "main"}
+        self.assertEqual(float(gaps[640][0]), 40)
+        self.assertEqual(gaps[640][1], "")
+        self.assertEqual(list(map(float, gaps[5])), [5, 5])
+        page = (self.output / "index.html").read_text()
+        self.assertIn("답변 준비와 겹침 40.000초 · 그중 첫 원고 전 확인 불가", page)
+        self.assertIn("답변 준비와 겹침 45.000초 · 그중 첫 원고 전 확인 불가", page)
+        self.assertNotIn("비공개 답변", page)
+        self.assertNotIn(script, page)
+        self.store.db.execute(
+            """INSERT INTO radio_script_versions(script_id, revision, copy_json, submitted_at)
+               SELECT script_id, 1, copy_json, ? FROM radio_script_versions WHERE script_id=? AND revision=2""",
+            (invite["created_at"] + 10, script))
+        await self.refresh()
+        self.assertEqual(sorted(self.reply_gaps()), [(5, 5, 5), (640, 40, 10)])
+        self.assertIn("답변 준비와 겹침 45.000초 · 그중 첫 원고 전 15.000초",
+                      (self.output / "index.html").read_text())
+
+    async def test_reversed_draft_clock_cannot_count_as_preparation(self):
+        self.enable()
+        ask = self.private_invitation()
+        self.submit_first_reply(ask, self.clock() - 1)
+        self.clock.advance(20)
+        await self.refresh()
+        self.assertEqual(self.reply_gaps(), [])
+        self.assertEqual(self.unlogged("main"), [(0, 620, 620)])
+
+    async def test_late_cancellation_reopens_a_closed_day_without_new_audio_or_a_new_script(self):
+        self.enable()
+        ask = self.private_invitation()
+        day = await self.refresh()
+        self.clock.advance(day.end - self.clock() + 1)
+        await self.refresh()
+        self.assertTrue(self.reply_gaps(day=day.day))
+        self.store.finish_segment(ask["ask_segment_id"], SegmentStatus.CANCELLED, ask["created_at"] + 37)
+        await self.refresh()
+        self.assertEqual([g[1:] for g in self.reply_gaps(day=day.day)], [(37, 37)])
+
     async def test_gaps_follow_the_union_after_a_clock_correction_and_an_immediate_skip(self):
         self.enable()
         self.finish(self.start(kind=SegmentKind.SPOT, speaker="station", seconds=30), 30)

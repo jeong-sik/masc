@@ -6,6 +6,7 @@
 // key: the same key sent twice makes two accounts.
 
 import { isRecord } from '../../lib/type-guards'
+import { isAuthzId } from './authz-id'
 
 /** The route that registers a key (lib/server/server_login_http.ml). */
 export const addPath = '/api/v1/setup/accounts/key'
@@ -49,7 +50,9 @@ export type Sent =
 /** The account a body says the key was stored for
     (lib/server/server_key_account.ml, `register`), or null. */
 function storedFor(json: unknown): string | null {
-  return isRecord(json) && json.kind === 'key' ? text(json.provider_account_id) : null
+  if (!isRecord(json) || json.kind !== 'key' || Object.keys(json).length !== 2) return null
+  const id = json.provider_account_id
+  return isAuthzId(id) ? id : null
 }
 
 /** Reads the answer of the route, given its status and its body (undefined
@@ -57,7 +60,7 @@ function storedFor(json: unknown): string | null {
 export function readKeyAddAnswer(status: number, json: unknown): Sent {
   if (status === 401) return { kind: 'signed_out' }
   if (status >= 200 && status < 300) {
-    const accountId = storedFor(json)
+    const accountId = status === 200 ? storedFor(json) : null
     return accountId === null ? { kind: 'unreadable' } : { kind: 'stored', accountId }
   }
   const code = isRecord(json) ? json.code : undefined

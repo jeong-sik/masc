@@ -31,11 +31,9 @@ type fact_identity =
       }
   | File_source of Keeper_memory_source_current.file_source
 
-(* Why a fact is in the answer, from the tier {!Query_match} put it in. An
-   empty query admits every fact unfiltered. A fragment-tier fact holds query
-   terms: the index ranked it, its file path matched, or a literal scan found
-   a term when the index could not answer. *)
-type lexical_match = Unfiltered | Whole_query | All_terms | Query_terms
+(* Lexical evidence describes the selected claim. It does not decide
+   which of a revision and its predecessor is still useful. *)
+type lexical_match = Query_match.reason = Unfiltered | Whole_query | All_terms | Query_terms
 
 let lexical_match_to_string = function
   | Unfiltered -> "unfiltered"
@@ -101,20 +99,22 @@ let read_current_facts ~keepers_dir ~keeper_id =
   Result.map current_facts (read_current_snapshot ~keepers_dir ~keeper_id)
 ;;
 
-let fact_match_lookup_text (matched : fact_match) = matched.claim
+type current_row =
+  | Ordinary_row of Keeper_memory_os_types.fact
+  | Bound_row of Keeper_memory_source_current.fact
+
+let claim_of_row = function Ordinary_row fact -> fact.claim | Bound_row fact -> fact.claim
+let path_of_row = function Ordinary_row _ -> None | Bound_row fact -> Some fact.source.path
 
 type current_answer =
   { facts : Keeper_memory_os_types.fact list
-  ; matches : fact_match list
+  ; files : Keeper_memory_source_current.fact list
   ; total : int
   ; coverage : Query_match.coverage
   ; verification : Keeper_memory_search_verification.t
   ; changed_sources : int
     (** Query-selected source rows left out because their source changed when
         it was read again. *)
-  ; duplicates_removed : int
-    (** Ordinary matches left out because an earlier tier already named the
-        same memory. *)
   ; corpus_revision : unit -> string
   }
 
@@ -134,15 +134,32 @@ let ordinary_match lexical_match (fact : Keeper_memory_os_types.fact) : fact_mat
   }
 ;;
 
-(* The keeper's current facts that answer the query ({!Query_match.select}): ordinary
-   then source-bound within each tier: whole query, all terms, partial hits. *)
+let matched_row lexical_match = function
+  | Ordinary_row fact -> ordinary_match lexical_match fact
+  | Bound_row fact ->
+    { identity = File_source fact.source
+    ; claim = fact.claim
+    ; category = "fact"
+    ; basis = Keeper_memory_os_types.Observed Keeper_memory_os_types.Transcript
+    ; store = Source_bound_current
+    ; first_seen = fact.first_seen
+    ; lexical_match
+    }
+;;
+
+let current_rows answer =
+  List.map (fun fact -> Ordinary_row fact) answer.facts
+  @ List.map (fun file -> Bound_row file) answer.files
+;;
+
+(* Select the files that need verification without opening unrelated
+   files. The caller ranks the eligible records together for its scope. *)
 let search_durable_facts
       ~(config : Workspace.config)
       ~(keepers_dir : string)
       ~(meta : keeper_meta)
       ~(facts : Keeper_memory_os_types.fact list)
       ~(query : string)
-      ~(limit : int option)
   : (current_answer, durable_search_error) result
   =
   let selected_sources =
@@ -173,18 +190,7 @@ let search_durable_facts
      deferred source identities until this read boundary can validate bytes. *)
   let unverified_paths = StringSet.of_list source_projection.unverified_paths in
   let total_candidates = List.length facts + List.length source_projection.facts in
-  let ordinary =
-    Query_match.select
-      ~rank:(fun () ->
-        Keeper_memory_search_index.rank_persistent_for_facts
-          ~keepers_dir ~keeper_id:meta.name ~query facts)
-      ~query
-      ~claim_of:(fun (fact : Keeper_memory_os_types.fact) -> fact.claim)
-      facts
-  in
-  (* Keep the query's ranked order without building a second index. A
-     concurrently rewritten claim is not the selected claim, even if its
-     path/digest stayed equal: withhold it until another query selects it. *)
+  (* A rewritten claim is not the one selected, even with the same file digest. *)
   let current_by_path = List.fold_left
       (fun indexed (fact : Keeper_memory_source_current.fact) ->
         StringMap.add fact.source.path fact indexed) StringMap.empty source_projection.facts in
@@ -209,47 +215,21 @@ let search_durable_facts
             not (still_current fact) && not (StringSet.mem fact.source.path unverified_paths))
          selected_sources)
   in
-  let source_whole = List.filter still_current source_selection.whole in
-  let source_all = List.filter still_current source_selection.all_terms in
-  let source_fragments = List.filter still_current source_selection.fragments in
-  let source_match lexical_match (fact : Keeper_memory_source_current.fact) : fact_match =
-    { identity = File_source fact.source
-    ; claim = fact.claim
-    ; category = "fact"
-    ; basis = Keeper_memory_os_types.Observed Keeper_memory_os_types.Transcript
-    ; store = Source_bound_current
-    ; first_seen = fact.first_seen
-    ; lexical_match
-    }
-  in
-  let whole_match = if String.equal query "" then Unfiltered else Whole_query in
-  let _, reversed, duplicates_removed =
-    List.fold_left (fun (seen, kept, duplicates) (matched : fact_match) ->
-      match matched.identity with
-      | File_source _ -> seen, matched :: kept, duplicates
-      | Ordinary_memory_id {memory_id; _} ->
-        if StringSet.mem memory_id seen then seen, kept, duplicates + 1
-        else StringSet.add memory_id seen, matched :: kept, duplicates)
-      (StringSet.empty, [], 0)
-      (List.map (ordinary_match whole_match) ordinary.whole
-       @ List.map (source_match whole_match) source_whole
-       @ List.map (ordinary_match All_terms) ordinary.all_terms
-       @ List.map (source_match All_terms) source_all
-       @ List.map (ordinary_match Query_terms) ordinary.fragments
-       @ List.map (source_match Query_terms) source_fragments)
-  in
-  let matches = List.rev reversed in
+  let eligible = List.fold_left (fun claims (fact : Keeper_memory_source_current.fact) ->
+      if still_current fact then StringMap.add fact.source.path fact claims else claims)
+      StringMap.empty selected_sources in
+  let files = List.filter (fun (fact : Keeper_memory_source_current.fact) ->
+      StringMap.find_opt fact.source.path eligible = Some fact) source_projection.facts in
   Ok
     { facts
-    ; matches = (match limit with None -> matches | Some limit -> List.take limit matches)
+    ; files
     ; total = total_candidates
-    ; coverage = Query_match.combine ordinary.coverage source_selection.coverage
+    ; coverage = source_selection.coverage
     ; verification =
         { Keeper_memory_search_verification.deferred = deferred_sources
         ; invalidated = source_projection.invalidated_sources
         }
     ; changed_sources
-    ; duplicates_removed
     (* Only paged current search needs a corpus revision. Capture this read's
        immutable values; combined all-store search never serializes or hashes
        the corpus merely to discard its revision. *)
@@ -269,13 +249,13 @@ let read_observed ~config ~keepers_dir ~keeper_id =
   |> Result.map_error (fun detail -> Snapshot_read_failed detail)
 ;;
 
-let search_current ~config ~keepers_dir ~(meta : keeper_meta) ~query ~limit =
+let search_current ~config ~keepers_dir ~(meta : keeper_meta) ~query =
   match read_observed ~config ~keepers_dir ~keeper_id:meta.name with
   | Error _ as error -> error
   | Ok read ->
     let facts = current_facts (Option.map fst (Observation.snapshot read)) in
     Result.map (fun answer -> read, answer)
-      (search_durable_facts ~config ~keepers_dir ~meta ~facts ~query ~limit)
+      (search_durable_facts ~config ~keepers_dir ~meta ~facts ~query)
 ;;
 
 (* [first_seen] and [last_seen] are absolute UTC ISO 8601, the form of the
@@ -338,19 +318,9 @@ let dropped_claim (dropped : Keeper_memory_left.dropped) =
   dropped.left.fact.Keeper_memory_os_types.claim
 ;;
 
-(* The absorbed facts that answer the query the way current facts do
-   ({!Query_match.select}). [answered_by] names the current facts that answer this
-   search themselves. An absorbed fact that went into one of them says the
-   same thing again, so it is left out before [limit] is taken: the facts
-   that went into one answering claim do not take the places of facts that
-   went somewhere else. *)
-let answering_absorbed ~answered_by ~query ~limit absorbed =
+let answering_absorbed ~query ~limit absorbed =
   let selection = Query_match.search ~claim_of:absorbed_claim ~query absorbed in
-  let rows =
-    Query_match.items selection
-    |> List.filter (fun (absorbed : Keeper_memory_left.absorbed) -> not (StringSet.mem absorbed.into answered_by))
-    |> List.take limit in
-  rows, selection.coverage
+  List.take limit (Query_match.items selection), selection.coverage
 ;;
 
 let answering_dropped ~query ~limit dropped =
@@ -413,26 +383,15 @@ let history_read_error_fields history =
     ]
 ;;
 
-(* What one side said that matches, each text once and in the order it was
-   read. *)
-type side =
-  { whole : Keeper_memory_recall.said list (* Holds the query in one piece. *)
-  ; apart : Keeper_memory_recall.said list (* Holds its words, but apart. *)
-  }
-
-let nothing_said = { whole = []; apart = [] }
-
-(* No answer shows more than [limit] texts, so no more of a kind are kept. *)
-let add_match ~query ~limit side (said : Keeper_memory_recall.said) =
-  let add_to kept =
-    let same (other : Keeper_memory_recall.said) = String.equal other.text said.text in
-    if List.length kept >= limit || List.exists same kept then kept else kept @ [ said ]
-  in
-  if String_util.contains_query_term_ci said.text query
-  then { side with whole = add_to side.whole }
-  else if String_util.contains_all_query_terms_ci said.text query
-  then { side with apart = add_to side.apart }
-  else side
+(* The history selector is a literal conversation lookup. It keeps the
+   newest distinct utterances on each side without a phrase-order bonus. *)
+let add_match ~terms ~limit kept (said : Keeper_memory_recall.said) =
+  let same (other : Keeper_memory_recall.said) = String.equal other.text said.text in
+  if List.length kept >= limit || terms = []
+     || not (List.for_all (String_util.contains_query_term_ci said.text) terms)
+     || List.exists same kept
+  then kept
+  else kept @ [said]
 ;;
 
 let search_history
@@ -448,21 +407,22 @@ let search_history
        message is looked at as it is read, until enough of them match. *)
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
     let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
-    let others = ref nothing_said in
-    let own = ref nothing_said in
+    let terms = String_util.query_tokens query in
+    let others = ref [] in
+    let own = ref [] in
     let look_at (said : Keeper_memory_recall.said) =
       let side = match said.author with
         | Keeper_memory_recall.Other_side -> others
         | Keeper_memory_recall.This_keeper -> own
       in
-      side := add_match ~query ~limit !side said
+      side := add_match ~terms ~limit !side said
     in
     (* What was said to this Keeper takes the places first, and its own words
        get the ones left. Its newer replies would otherwise crowd out the words
        they answer. *)
-    let others_fill_all () = List.length !others.whole >= limit in
+    let others_fill_all () = List.length !others >= limit in
     let own_fill_the_rest () =
-      List.length !others.whole + List.length !others.apart + List.length !own.whole >= limit
+      List.length !others + List.length !own >= limit
     in
     let told text = look_at { Keeper_memory_recall.author = Other_side; text } in
     List.iter told
@@ -514,7 +474,7 @@ let search_history
         in
         None, [ replies; own_turns ]
     in
-    { matches = List.take limit (!others.whole @ !others.apart @ !own.whole @ !own.apart)
+    { matches = List.take limit (!others @ !own)
     ; conversation_unread
     ; saved_history_unread
     ; unreadable_rows =
@@ -536,26 +496,25 @@ let said_fields (said : Keeper_memory_recall.said) =
 ;;
 
 type all_search_match =
-  | All_fact of fact_match
+  | All_fact of current_row
   | All_absorbed of Keeper_memory_left.absorbed
   | All_dropped of Keeper_memory_left.dropped
   | All_history of Keeper_memory_recall.said
 
 let all_search_match_text = function
-  | All_fact match_ -> fact_match_lookup_text match_
+  | All_fact row -> claim_of_row row
   | All_absorbed match_ -> absorbed_claim match_
   | All_dropped match_ -> dropped_claim match_
   | All_history said -> said.text
 ;;
 
 let all_search_match_file_path = function
-  | All_fact { identity = File_source source; _ } -> Some source.path
-  | All_fact { identity = Ordinary_memory_id _; _ }
+  | All_fact row -> path_of_row row
   | All_absorbed _ | All_dropped _ | All_history _ -> None
 ;;
 
-let emitted_all_match = function
-  | All_fact matched -> emitted_fact matched
+let emitted_all_match (hit, reason) = match hit with
+  | All_fact row -> emitted_fact (matched_row reason row)
   | All_absorbed matched -> Keeper_memory_left.absorbed_to_json matched, None
   | All_dropped matched -> Keeper_memory_left.dropped_to_json matched, None
   | All_history said ->
@@ -567,11 +526,44 @@ let emitted_all_match = function
 (* The memory a delivered result names: a current fact, or a fact that left
    Memory and came back in this answer. A history message and a source file
    are not memories. *)
-let memory_id_of_all_match = function
-  | All_fact { identity = Ordinary_memory_id { memory_id; _ }; _ } -> Some memory_id
+let memory_id_of_all_match (hit, _) = match hit with
+  | All_fact (Ordinary_row fact) -> Some (Keeper_memory_os_types.memory_id fact)
   | All_absorbed absorbed -> Some (Keeper_memory_os_types.memory_id absorbed.left.fact)
   | All_dropped dropped -> Some (Keeper_memory_os_types.memory_id dropped.left.fact)
-  | All_fact { identity = File_source _; _ } | All_history _ -> None
+  | All_fact (Bound_row _) | All_history _ -> None
+;;
+
+(* A repeated ordinary identity is a duplicate. An absorbed record is
+   a different observation even when its successor shares every word. *)
+let distinct_current ~row_of hits =
+  let seen = Hashtbl.create 32 in
+  let duplicates = ref 0 in
+  let keep (hit, _) =
+    match row_of hit with
+    | None | Some (Bound_row _) -> true
+    | Some (Ordinary_row fact) ->
+      let id = Keeper_memory_os_types.memory_id fact in
+      if Hashtbl.mem seen id then (incr duplicates; false)
+      else (Hashtbl.add seen id (); true)
+  in
+  let kept = List.filter keep hits in
+  kept, !duplicates
+;;
+
+let rank_current ~keepers_dir ~keeper_id ~query answer =
+  let rows = current_rows answer in
+  let ranked =
+    match answer.files with
+    | [] ->
+      Query_match.select ~query ~claim_of:claim_of_row
+        ~rank:(fun () -> Keeper_memory_search_index.rank_persistent_for_facts
+          ~keepers_dir ~keeper_id ~query answer.facts) rows
+    | _ :: _ ->
+      Query_match.search ~file_path_of:path_of_row ~claim_of:claim_of_row ~query rows
+  in
+  let kept, duplicates = distinct_current ~row_of:Option.some ranked.hits in
+  List.map (fun (row, reason) -> matched_row reason row) kept, duplicates,
+  Query_match.combine answer.coverage ranked.coverage
 ;;
 
 (* Append one memory use event per id to the keeper's events sidecar.
@@ -737,10 +729,11 @@ let keeper_memory_search_with_outcome
     let report = Keeper_memory_search_verification.report
       ~base_path:config.base_path ~keeper_name:meta.name ~limit in
     let current_stores cursor =
-      match search_current ~config ~keepers_dir ~meta ~query ~limit:None with
+      match search_current ~config ~keepers_dir ~meta ~query with
       | Error _ as error -> error
-      | Ok (read, { matches; total = fact_total; verification; coverage; corpus_revision
-                     ; changed_sources; duplicates_removed; _ }) ->
+      | Ok (read, ({ total = fact_total; verification; corpus_revision; changed_sources; _ } as answer)) ->
+        let matches, duplicates_removed, coverage =
+          rank_current ~keepers_dir ~keeper_id:meta.name ~query answer in
         (* Rank the complete current answer before slicing. The per-page bound
            must not discard the facts later pages need. *)
         let revision =
@@ -783,56 +776,28 @@ let keeper_memory_search_with_outcome
              ~read_error_fields:(page_fields @ verification_report.fields) ~matched_memory_ids ~verification_report
              ~observed_search:(observed_search (Observation.snapshot read) observations))
     in
-    (* Source=all combines current facts, absorbed/dropped rows, and history. The match
-       tier before the store order ({!Query_match.select}): a weaker current fact does
-       not take a slot from an absorbed row holding the whole query. The
-       explicit all scope is the only combined view. The default current scope
-       never silently widens into absorbed history. Every memory in the answer,
-       current or one that left, is a retrieval. *)
+    (* Only the explicit combined scope reads history. Rank its durable
+       records together before applying the caller's limit. *)
     let all_stores () =
-      match search_current ~config ~keepers_dir ~meta ~query ~limit:(Some limit) with
+      match search_current ~config ~keepers_dir ~meta ~query with
       | Error _ as error -> error
-      | Ok (read, { facts; matches = fact_matches; total = fact_total; verification; coverage = current_coverage; _ }) ->
+      | Ok (read, ({ facts; total = fact_total; verification; coverage = current_coverage; _ } as answer)) ->
         (
-           (* An absorbed fact names the claim that now says it. When that
-              claim answers this search too, the absorbed fact says the same
-              thing again and is left out, so the claim is not crowded out
-              of the limit by the facts it took in. An absorbed fact whose
-              claim does not answer is the only way to what it says and
-              stays. A claim answers here only when it holds the whole query
-              or every term of it: one that shares a single term was found,
-              but it does not say what the absorbed fact says. *)
-           let answering_claims =
-             List.fold_left
-               (fun ids (m : fact_match) ->
-                  match m.identity with
-                  | Ordinary_memory_id { memory_id; _ } ->
-                    (match m.lexical_match with
-                     | Whole_query | All_terms -> StringSet.add memory_id ids
-                     | Unfiltered | Query_terms -> ids)
-                  | File_source _ -> ids)
-               StringSet.empty
-               fact_matches
-           in
            let left, journal, unavailable =
              match read_left ~keepers_dir ~keeper_id:meta.name ~current:facts with
              | Ok (left, journal) -> Some left, Some journal, None
              | Error error -> None, None, Some error
            in
-           let absorbed, dropped, left_coverage = match left with
-             | None -> [], [], Query_match.Complete
-             | Some (left : Keeper_memory_left.t) ->
-               let absorbed, absorbed_coverage = answering_absorbed ~answered_by:answering_claims ~query ~limit left.absorbed in
-               let dropped, dropped_coverage = answering_dropped ~query ~limit left.dropped in
-               absorbed, dropped, Query_match.combine absorbed_coverage dropped_coverage in
-           let left_total =
-             match left with
-             | None -> 0
-             | Some left -> List.length left.absorbed + List.length left.dropped
-           in
-           let history = search_history ~config ~meta ~ctx_work ~query ~limit in
+           let absorbed, dropped = match left with
+             | None -> [], []
+             | Some (left : Keeper_memory_left.t) -> left.absorbed, left.dropped in
+           let left_total = List.length absorbed + List.length dropped in
+           (* Rank against the same bounded conversation window even if
+              the caller only wants one row. Otherwise changing the page
+              size changes document frequencies and can change the winner. *)
+           let history = search_history ~config ~meta ~ctx_work ~query ~limit:Request.max_results in
            let candidates =
-             List.map (fun match_ -> All_fact match_) fact_matches
+             List.map (fun row -> All_fact row) (current_rows answer)
              @ List.map (fun match_ -> All_absorbed match_) absorbed
              @ List.map (fun match_ -> All_dropped match_) dropped
              @ List.map (fun said -> All_history said) history.matches
@@ -841,9 +806,12 @@ let keeper_memory_search_with_outcome
              Query_match.search ~file_path_of:all_search_match_file_path
                ~claim_of:all_search_match_text ~query candidates
            in
-           let selected = List.take limit (Query_match.items selection) in
+           let distinct, _ = distinct_current selection.hits ~row_of:(function
+             | All_fact row -> Some row
+             | All_absorbed _ | All_dropped _ | All_history _ -> None) in
+           let selected = List.take limit distinct in
            let facts, observations = List.map emitted_all_match selected |> List.split in
-           let coverage = Query_match.combine current_coverage (Query_match.combine left_coverage selection.coverage) in
+           let coverage = Query_match.combine current_coverage selection.coverage in
            let verification_report = report verification in
            let read_errors =
              verification.deferred <> []
@@ -914,7 +882,7 @@ let keeper_memory_search_with_outcome
           , coverage ))
       | Absorbed ->
         left_answer (fun (left : Keeper_memory_left.t) ->
-          let rows, coverage = answering_absorbed ~answered_by:StringSet.empty ~query ~limit left.absorbed in
+          let rows, coverage = answering_absorbed ~query ~limit left.absorbed in
           ( List.map Keeper_memory_left.absorbed_to_json rows
           , List.map (fun (row : Keeper_memory_left.absorbed) -> Keeper_memory_os_types.memory_id row.left.fact) rows
           , List.length left.absorbed

@@ -5,6 +5,9 @@ type source = Current | Absorbed | Dropped | History | All
 val source_name : source -> string
 val source_names : string list
 
+val max_results : int
+(** Maximum number of rows in one search response, including history. *)
+
 type cursor_error = Invalid | Unsupported_scope
 type t = private
   { query : string

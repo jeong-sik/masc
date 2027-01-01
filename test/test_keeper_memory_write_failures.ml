@@ -338,13 +338,6 @@ let test_corrupt_snapshot_is_a_dependency_failure () =
   Alcotest.(check bool) "the detail names the file" true (mentions_path 0)
 ;;
 
-(* A keeper asks in several words, and a claim rarely holds them as one run of
-   text. A claim answers when it holds the whole query, or any word of it.
-   The whole-query answers come first in store order, so a search the
-   substring rule answered is still answered the same way at its head; the
-   rest are ranked by BM25, so a claim holding every word comes before one
-   holding a single word. The absorbed facts follow the same rule, so there
-   too the kind of match comes before the order they left in. *)
 let test_a_query_of_several_words_is_answered () =
   with_temp_dir
   @@ fun base_path ->
@@ -382,37 +375,19 @@ let test_a_query_of_several_words_is_answered () =
     | `List items -> List.map (string_field "text") items
     | _ -> Alcotest.fail "matches is a list"
   in
-  Alcotest.(check (list string))
-    "the claims holding the whole query, current then absorbed, then the ones \
-     holding both words apart, then the ones holding one"
-    [ "alpha tuesday checklist lives in the wiki"
-    ; "the alpha tuesday window moved once"
-    ; "the alpha service deploys every tuesday"
-    ; "tuesday was chosen for alpha after the outage"
-    ; "beta ships on tuesday"
-    ; "alpha deploys on a fixed weekday"
-    ]
-    (texts (search ~source:"all" "alpha tuesday"));
-  Alcotest.(check (list string))
-    "what the substring rule alone returned is the head of the result"
-    [ "alpha tuesday checklist lives in the wiki" ]
-    (texts (search ~limit:1 ~source:"all" "alpha tuesday"));
-  Alcotest.(check (list string))
-    "word order does not matter: claims holding both words come before claims \
-     holding one"
-    [ "the alpha tuesday window moved once"
-    ; "the alpha service deploys every tuesday"
-    ; "alpha tuesday checklist lives in the wiki"
-    ; "tuesday was chosen for alpha after the outage"
-    ; "beta ships on tuesday"
-    ; "alpha deploys on a fixed weekday"
-    ]
-    (texts (search ~source:"all" "tuesday alpha"));
+  let both = texts (search ~source:"all" "alpha tuesday") in
+  Alcotest.(check (list string)) "all stores contribute their matching memories"
+    (List.sort String.compare [apart.claim; together.claim; other.claim;
+                               retired.claim; retired_later.claim; merged])
+    (List.sort String.compare both);
+  Alcotest.(check (list string)) "a literal phrase cannot move a weaker hit ahead of the best score"
+    [retired_later.claim] (texts (search ~limit:1 ~source:"all" "alpha tuesday"));
+  Alcotest.(check (list string)) "reversing the words preserves this ranking"
+    both (texts (search ~source:"all" "tuesday alpha"));
   let absorbed = search ~source:"absorbed" "alpha tuesday" in
   check_no_search_selection absorbed;
   Alcotest.(check (list string))
-    "the absorbed facts answer by the same rule: the fact holding the whole \
-     query comes before the one that left earlier holding only its words"
+    "the more concise absorbed claim reaches the reader first"
     [ "the alpha tuesday window moved once"; "tuesday was chosen for alpha after the outage" ]
     (texts absorbed);
   Alcotest.(check (list string))
@@ -435,17 +410,12 @@ let test_a_query_of_several_words_is_answered () =
     (json_field "no_match" unanswered = `Bool true)
 ;;
 
-(* [source=all] applies the match tier before the store order. A weaker current
-   fact must not consume [limit] before an exact absorbed or history result.
-   Complete-query results keep the current/source-bound/absorbed/history
-   order; the claims after them are ranked by BM25 across the stores they came
-   from (the shorter of two claims holding the same words ranks first). The
-   default current search does not include either historical store. *)
-let test_all_ranks_complete_queries_before_fragments_across_stores () =
+(* No store gets to take the caller's limit before the other stores are scored. *)
+let test_combined_ranking_before_limit () =
   with_temp_dir
   @@ fun base_path ->
   let config = Masc.Workspace.default_config base_path in
-  let meta = make_meta "all-match-tiers" in
+  let meta = make_meta "all-match-ranking" in
   let keepers_dir =
     Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path
   in
@@ -490,6 +460,8 @@ let test_all_ranks_complete_queries_before_fragments_across_stores () =
     Masc.Keeper_context_runtime.append
       (empty_ctx ())
       (Agent_core.Types.user_msg "history alpha tuesday exact")
+    |> fun ctx -> Masc.Keeper_context_runtime.append ctx
+         (Agent_core.Types.user_msg "history alpha tuesday in an extended planning discussion")
   in
   let search ?(source = "all") limit =
     Runtime.keeper_memory_search_json
@@ -505,50 +477,41 @@ let test_all_ranks_complete_queries_before_fragments_across_stores () =
     |> Yojson.Safe.from_string
     |> match_texts
   in
-  Alcotest.(check (list string))
-    "limit one keeps the first complete-query result"
-    [ "absorbed alpha tuesday exact" ]
-    (search 1);
-  Alcotest.(check (list string))
-    "limit two keeps complete-query results from later stores"
-    [ "absorbed alpha tuesday exact"; "history alpha tuesday exact" ]
-    (search 2);
-  Alcotest.(check (list string))
-    "word matches follow every complete-query result, ranked across stores"
-    [ "absorbed alpha tuesday exact"
-    ; "history alpha tuesday exact"
+  let ranked = search 4 in
+  Alcotest.(check (list string)) "one score order across four stores"
+    [ "history alpha tuesday exact"
+    ; "absorbed alpha tuesday exact"
     ; "source alpha deploys each tuesday"
     ; "ordinary alpha deploys each tuesday"
-    ]
-    (search 4);
-  Alcotest.(check (list string))
-    "the default current search starts with the first current fragment"
-    [ "ordinary alpha deploys each tuesday" ]
-    (search ~source:"current" 1);
-  Alcotest.(check (list string))
-    "current scope contains ordinary and source-bound facts only"
-    [ "ordinary alpha deploys each tuesday"
-    ; "source alpha deploys each tuesday"
-    ]
+    ] ranked;
+  List.iter (fun limit ->
+    Alcotest.(check (list string)) "limit is applied after the combined ranking"
+      (List.take limit ranked) (search limit)) [1; 2; 3];
+  Alcotest.(check (list string)) "the ordinary store cannot displace a better file hit"
+    [ "source alpha deploys each tuesday" ] (search ~source:"current" 1);
+  Alcotest.(check (list string)) "current scope contains ordinary and source-bound facts only"
+    [ "source alpha deploys each tuesday"; "ordinary alpha deploys each tuesday" ]
     (search ~source:"current" 4)
 ;;
 
-let test_exact_memory_answers_do_not_build_a_ranking_index () =
+let test_phrase_hits_still_compete () =
   with_temp_dir @@ fun base_path ->
   let config = Masc.Workspace.default_config base_path in
-  let meta = make_meta "exact-only-search" in
+  let meta = make_meta "rank-phrases" in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let claims = ["release region west"; "release region east"] in
-  replace_current_facts ~keepers_dir ~keeper_id:meta.name (List.map fact claims);
-  let index = Masc.Keeper_memory_search_index.db_path ~keepers_dir ~keeper_id:meta.name in
-  let search query =
+  let short = "release region east" in
+  let long = "minutes of a discussion about the release region west with no conclusion" in
+  let search ~limit =
     Runtime.keeper_memory_search_json ~config ~meta ~ctx_work:(empty_ctx ())
-      ~args:(`Assoc ["query", `String query; "source", `String "current"])
+      ~args:(`Assoc ["query", `String "release region"; "limit", `Int limit])
     |> Yojson.Safe.from_string |> match_texts in
-  Alcotest.(check (list string)) "whole phrase keeps store order" claims (search "release region");
-  Alcotest.(check bool) "no ranking database was created" false (Sys.file_exists index);
-  Alcotest.(check (list string)) "mixed terms still find both facts"
-    (List.sort String.compare claims) (List.sort String.compare (search "west east"))
+  List.iter (fun claims ->
+    replace_current_facts ~keepers_dir ~keeper_id:meta.name (List.map fact claims);
+    Alcotest.(check (list string)) "the best phrase hit survives a one-row page"
+      [short] (search ~limit:1);
+    Alcotest.(check (list string)) "a repeated lookup preserves the full ranking"
+      [short; long] (search ~limit:2))
+    [[long; short]; [short; long]]
 ;;
 
 let test_fragment_contract_is_whitespace_split_substring_matching () =
@@ -889,11 +852,10 @@ let suites =
             `Quick
             test_a_query_of_several_words_is_answered
       ; tool_case
-            "all ranks complete queries across stores"
+            "all ranks every store before limiting results"
             `Quick
-            test_all_ranks_complete_queries_before_fragments_across_stores
-      ; tool_case "whole-query answers need no ranking index" `Quick
-            test_exact_memory_answers_do_not_build_a_ranking_index
+            test_combined_ranking_before_limit
+      ; tool_case "literal phrases still compete" `Quick test_phrase_hits_still_compete
       ; tool_case
             "fragment matching contract is explicit"
             `Quick

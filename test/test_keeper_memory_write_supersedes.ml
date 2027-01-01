@@ -701,8 +701,8 @@ let test_inventory_keeps_unchanged_files_only () =
 ;;
 
 (* What a supersede took out is found by source=absorbed, named with the
-   claim that took its place. source=all leaves it out when that claim
-   answers the same search, and keeps it when only the old claim does. *)
+   claim that took its place. The combined search can explain both sides
+   of a correction even if their wording overlaps. *)
 let test_search_finds_what_a_supersede_took_out () =
   with_env
   @@ fun env ->
@@ -732,10 +732,15 @@ let test_search_finds_what_a_supersede_took_out () =
      Alcotest.(check bool) "which is current" true
        (json_field "into_current" absorbed = `Bool true)
    | _ -> Alcotest.fail "expected the superseded fact alone");
-  Alcotest.(check (list string))
-    "the claim that took its place answers, so all leaves the old one out"
-    [ "harbor window: tuesday" ]
-    (List.map (string_field "text") (matches (search "all" "harbor window")));
+  let both = matches (search "all" "harbor window") in
+  Alcotest.(check (list string)) "both versions remain reachable in combined search"
+    (List.sort String.compare [first_id; second_id])
+    (List.map (string_field "memory_id") both |> List.sort String.compare);
+  let prior = List.find (fun row -> string_field "memory_id" row = first_id) both in
+  Alcotest.(check bool) "the old result points to the actual current version" true
+    (string_field "into" prior = second_id && json_field "into_current" prior = `Bool true);
+  Alcotest.(check (list string)) "current still contains only the new version"
+    [ second_id ] (List.map (string_field "memory_id") (matches (search "current" "harbor window")));
   Alcotest.(check (list string))
     "a query only the old claim answers keeps it"
     [ "harbor window: monday" ]

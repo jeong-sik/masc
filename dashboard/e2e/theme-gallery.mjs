@@ -460,10 +460,27 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
   }
 }
 
+// A browser can fetch its worker script outside Playwright's route handler.
+// Serve the built worker only during the push test, including for journeys
+// that open their own contexts (such as Music Studio).
+let testingPush = false
+const isolateWorker = {
+  name: 'theme-preview-worker',
+  configurePreviewServer(server) {
+    server.middlewares.use((request, response, next) => {
+      if (!testingPush && request.url.split('?')[0] === DASHBOARD_WORKER_URL) {
+        response.writeHead(404, { 'Cache-Control': 'no-store' }).end()
+        return
+      }
+      next()
+    })
+  },
+}
+
 try {
   const local = { host: '127.0.0.1', port: 0 }
   if (values.built) {
-    vite = await preview({ preview: local, logLevel: 'error' })
+    vite = await preview({ preview: local, plugins: [isolateWorker], logLevel: 'error' })
   } else {
     vite = await createServer({ server: { ...local, hmr: false, watch: null }, logLevel: 'error' })
     await vite.listen()
@@ -478,10 +495,17 @@ try {
   // screenshot context and use Chromium's local push event for this check.
   if (testPush) {
     try {
+      testingPush = true
       await checkClosedWaitPush(browser, origin)
     } catch (error) {
       recordFailure('wait-push', 'closed dashboard', error)
+    } finally {
+      testingPush = false
     }
+  }
+  if (values.built) {
+    const worker = await fetch(origin + DASHBOARD_WORKER_URL, { method: 'HEAD' })
+    assert.equal(worker.status, 404, 'The preview server must keep the push worker out of screenshot contexts')
   }
   // Walked in this order. --journeys chooses some of them, and a name after a minus sign leaves that one out.
   const journeys = [

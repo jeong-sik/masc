@@ -141,8 +141,6 @@ export interface Placed {
   /** What stands on it, and what stands behind what it holds, out of the row or the column. */
   readonly over: readonly Free[]
   readonly under: readonly Free[]
-  /** Whoever touches it touches what lies behind it. So it is with `all` that it holds too, or only with it `itself`. */
-  readonly through?: 'all' | 'itself'
   /** The part of the design that stands here. */
   readonly use?: Use
 }
@@ -195,11 +193,8 @@ export type Words = Placed & {
 }
 export type Picture = Placed & { readonly is: 'picture'; readonly picture: string | undefined; readonly fit: Fit }
 export type Drawing = Placed & { readonly is: 'drawing'; readonly svg: string }
-/** `choice` is a list that opens where somebody touches it, and closes once they chose. */
 export type FieldKind = 'text' | 'long text' | 'password' | 'choice' | 'check' | 'one of' | 'range' | 'other'
-/** Something that a list offers. `made` is what that is made of in a component. */
-export interface Offer { readonly text: string; readonly made?: Made }
-export type Field = Placed & { readonly is: 'field'; readonly kind: FieldKind; readonly type: Type; readonly value: string; readonly hint: string; readonly hintInk: Hex; readonly on: boolean; /** Of all fields that have the same here one is on at a time, and `value` is what this one is called among them. */ readonly among?: string; /** What a slider goes from and to. */ readonly ends?: readonly [from: number, to: number]; /** The colour of what is ticked, or drawn out so far, where it is not the one that a browser has for that. */ readonly accent?: Hex; /** In a component, the name under which whoever uses it keeps what is in it, and what `hint` is made of. */ readonly keeps?: string; readonly made?: Made; /** What a list offers, in its order. */ readonly offers?: readonly Offer[]; /** The other fonts that some of what a list says is in, and in a component every letter of that at any of its places, both as in a run. */ readonly also?: readonly Type[]; readonly letters?: string }
+export type Field = Placed & { readonly is: 'field'; readonly kind: FieldKind; readonly type: Type; readonly value: string; readonly hint: string; readonly hintInk: Hex; readonly on: boolean; /** Of all fields that have the same here one is on at a time, and `value` is what this one is called among them. */ readonly among?: string; /** What a slider goes from and to. */ readonly ends?: readonly [from: number, to: number]; /** The colour of what is ticked, or drawn out so far, where it is not the one that a browser has for that. */ readonly accent?: Hex; /** In a component, the name under which whoever uses it keeps what is in it, and what `hint` is made of. */ readonly keeps?: string; readonly made?: Made }
 /** Where a component shows what stands in it at each of its places. */
 export type Slot = Placed & { readonly is: 'slot'; readonly takes: string }
 export type Node = Stack | Grid | Words | Picture | Drawing | Field | Slot
@@ -253,7 +248,7 @@ export const isStack = (node: Node): node is Stack => node.is === 'row' || node.
 type Own<N> = N extends Node ? Omit<N, keyof Placed> : never
 /** What a kind of node has beside what all of them have. */
 export type Inner = Own<Node>
-export const ownOf = (node: Node): Inner => { const { mark, called, at, width, height, least, most, ratio, apart, pushes, self, look, pad, means, over, under, through, use, ...own } = node; return own }
+export const ownOf = (node: Node): Inner => { const { mark, called, at, width, height, least, most, ratio, apart, pushes, self, look, pad, means, over, under, use, ...own } = node; return own }
 export const EMPTY: Own<Stack> = { is: 'column', gap: 0, along: 'start', across: 'stretch', scrolls: false, kids: [] }
 
 const kidsOf = (node: Node): readonly Node[] => (isStack(node) ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : [])

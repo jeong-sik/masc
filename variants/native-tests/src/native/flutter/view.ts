@@ -7,7 +7,7 @@ import { alongEnd, endOf, pushedBy } from '../ends.ts'
 import { ungridded } from '../plain.ts'
 import { isHeaped, unshared } from '../rows.ts'
 import { type Component, type Drawing, type End, type Field, type Free, type Grid, HUGS, isBare, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Sides, type Slot, type Stack, type Use, type Words } from '../screen.ts'
-import { isChoice, isEmpty, isFill, isHighSeen, isOpening, isPressed } from '../seen.ts'
+import { isEmpty, isFill, isHighSeen, isOpening, isPressed } from '../seen.ts'
 import type { Miss } from '../styles.ts'
 import { alignedAt, apartBy, type Box, boxed, sideAt, without } from './boxes.ts'
 import { type Dart, linesIn, listed, live, made, nameFor, px, quoted, several, spread, widgetFor, written } from './code.ts'
@@ -61,7 +61,7 @@ interface Writing { readonly rootOf: (node: Node, place: Place) => Dart; readonl
 function writing({ names: { face, drawing, paints, tells }, choices, wide: frame, componentAt, missAt, own, taken = [] }: Around): Writing {
   const parts: Part[] = [], kept: Kept[] = [], once = naming(), oncePart = naming(), slots = new Map<string, Place>(), isKeeping = own !== undefined && nodesIn(own.body).some(isOpening), mine = (name: string) => (isKeeping ? `widget.${name}` : name)
   const takes: Takes = { takes: own?.takes ?? [], callings: new Map([...callingsOf(own?.takes ?? [])].map(([name, one]) => [name, { its: mine(one.its), ...(one.change ? { change: mine(one.change) } : {}) }])) }, says = sayingBy(takes), nameOf = (name: string) => nameIn(takes, name), narrow = NARROWEST / frame, freeOf = freely((node, place) => viewOf(node, place), nameOf)
-  const { words, field, choice, keptBy } = wording({ ink: paints.ink, face, says, own: takes, choices, once, keep: one => kept.push(one) }, missAt)
+  const { words, field, keptBy } = wording({ ink: paints.ink, face, says, own: takes, choices, once, keep: one => kept.push(one) }, missAt)
   for (const name of taken) oncePart(name)
 
   // -- Rows and columns --
@@ -187,7 +187,7 @@ function writing({ names: { face, drawing, paints, tells }, choices, wide: frame
   }
   /** Something with all that it wears. */
   function dressed(node: Exclude<Node, Slot>, place: Place): Dart {
-    const { look, mark, pad, over: above, under: below, width, height, least } = node, miss = missAt(node), sized = sizesOf(node, place), isScrolled = isStack(node) && node.scrolls, isPicture = node.is === 'picture' || node.is === 'drawing', area = areaOf(node), list = isChoice(node) ? choice(node) : undefined
+    const { look, mark, pad, over: above, under: below, width, height, least } = node, miss = missAt(node), sized = sizesOf(node, place), isScrolled = isStack(node) && node.scrolls, isPicture = node.is === 'picture' || node.is === 'drawing', area = areaOf(node)
     // A picture stays inside its own box by itself, and so does what goes on to the side.
     const worn = wornBy((isPicture || isScrolled) && !look.corners.some(Boolean) ? { ...look, cuts: false } : look, area, width.is === 'fixed' && height.is === 'fixed', paints, miss)
     const free = without(pad, worn.kept), rest = isEmpty(node) && height.is === 'fixed' && width.is !== 'hug' ? NOWHERE : free, isHug = isHugging(node, sized.wide), isTall = isReached(node, sized.high)
@@ -201,7 +201,6 @@ function writing({ names: { face, drawing, paints, tells }, choices, wide: frame
         case 'grid': return {}
         case 'words': return wordsIn(node, inside)
         case 'field': {
-          if (list) return wordsIn(list.shown, inside)
           if (isShown(node.kind)) return { view: field(node, undefined) }
           // A tap beside its words is one on the field, so it has that room itself.
           const { padding, ...bare } = box, room = area && node.kind !== 'long text' ? Math.max(0, (area.h - worn.kept.top - worn.kept.bottom - node.type.lead) / 2) : undefined
@@ -236,7 +235,7 @@ function writing({ names: { face, drawing, paints, tells }, choices, wide: frame
       if (opened) view = made('Opened', { controller: live(opened), over: listed(opens.map(one => freeOf(one, worn.kept))), child: view })
       box = { ...box, padding: undefined }
     } else box = { ...box, at: inner.at }
-    const worded = boxed({ ...box, child: view }), told = list ? list.around(worded) : meant(node, worded), whole = node.through === 'all' ? made('IgnorePointer', { child: told }) : told, { opacity, turn } = look, faint = opacity === 1 ? whole : made('Opacity', { opacity: thousandth(opacity), child: whole })
+    const whole = meant(node, boxed({ ...box, child: view })), { opacity, turn } = look, faint = opacity === 1 ? whole : made('Opacity', { opacity: thousandth(opacity), child: whole })
     const at = turn && (['x', 'y'] as const).map(name => (turn.about[name] === 0.5 ? 'center' : turn.about[name] === 0 ? 'start' : turn.about[name] === 1 ? 'end' : undefined)) as (End | undefined)[] | undefined
     const about = turn && at && !(at[0] === 'center' && at[1] === 'center') && (at[0] && at[1] ? `Alignment.${{ start: 'top', center: 'center', end: 'bottom' }[at[1]]}${{ start: 'Left', center: 'Center', end: 'Right' }[at[0]]}` : made('Alignment', {}, [thousandth(turn.about.x * 2 - 1), thousandth(turn.about.y * 2 - 1)]))
     const turned = turn ? made('Turned', { degrees: turn.degrees !== 0 && number(turn.degrees), scale: turn.scale !== 1 && thousandth(turn.scale), x: turn.x !== 0 && px(turn.x), y: turn.y !== 0 && px(turn.y), about, child: faint }) : faint
@@ -246,7 +245,7 @@ function writing({ names: { face, drawing, paints, tells }, choices, wide: frame
   }
   /** What a box holds that neither says nor shows anything, and holds that alone. */
   const aloneIn = (node: Node, place: Place): Node | undefined => {
-    if (!isStack(node) || node.kids.length !== 1 || hasSlot(node) || node.folds || node.scrolls || node.wraps !== undefined || !['column', 'row', 'box'].includes(place.in) || !isBare(node.look) || isApart(node.pad) || Object.keys(node.means).length > 0 || node.through === 'all' || (tells && node.mark !== undefined)) return undefined
+    if (!isStack(node) || node.kids.length !== 1 || hasSlot(node) || node.folds || node.scrolls || node.wraps !== undefined || !['column', 'row', 'box'].includes(place.in) || !isBare(node.look) || isApart(node.pad) || Object.keys(node.means).length > 0 || (tells && node.mark !== undefined)) return undefined
     const { width, height, limits, ratio, part, out } = sizesOf(node, place)
     if (width || height || limits || ratio || part || out) return undefined
     const kid = node.kids[0]!, isRow = node.is === 'row', x = isRow ? alongEnd(node.along) : endOf(kid.self ?? node.across), y = isRow ? endOf(kid.self ?? node.across) : alongEnd(node.along)

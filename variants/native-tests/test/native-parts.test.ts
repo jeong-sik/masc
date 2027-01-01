@@ -29,7 +29,7 @@ async function stands(hand: Hand, html: string, parts: readonly Part[], drawn: S
   }
 }
 /** What a node says to whoever reads it or hears it, and what is in it. */
-const saidBy = ({ mark, means: { label, done }, ...node }: Node) => [mark, label, done, ...(node.is === 'words' ? node.runs.map(run => run.text) : node.is === 'field' ? [node.hint, node.value, node.on, node.offers?.map(one => one.text)] : [])]
+const saidBy = ({ mark, means: { label, done }, ...node }: Node) => [mark, label, done, ...(node.is === 'words' ? node.runs.map(run => run.text) : node.is === 'field' ? [node.hint, node.value, node.on] : [])]
 
 test('a component that is given what a place gives its part draws what the page has there, on every phone', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), at = new URL('../scripts/phone/', import.meta.url), folder = new URL('order-desk/', at)

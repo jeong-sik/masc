@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { historyCacheReader, type CacheChecks } from './prompt-cache-checks'
+import { checkedPromptRecord, checkedReading, historyCacheReader, rememberCacheCheck } from './prompt-cache-checks'
+import { PROMPT_CAPTURE_SCHEMA, type PromptCapture, type PromptCaptureIndexEntry } from './prompt-capture-wire'
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
 import {
   buildTurnCacheHitSeries,
@@ -40,15 +41,108 @@ function makeRecord(overrides: Partial<TurnRecordEntry> = {}): TurnRecordEntry {
   }
 }
 
+const A = 'a'.repeat(64)
+const B = 'b'.repeat(64)
+const settled = {
+  state: 'measured', scope: 'client_turn', runtime_id: 'anthropic.claude-sonnet',
+  input_tokens: 100, cache_read_input_tokens: 80, cache_creation_input_tokens: 0,
+} as const
+
+type Reading = Pick<PromptCapture, 'client_cache' | 'request_cache'>
+function comparison(
+  id: string | undefined, listed: Reading = { client_cache: settled }, detail: Reading = listed,
+): [PromptCaptureIndexEntry, PromptCapture] {
+  const common = {
+    turn_ref: 'trace-1#10', trace_id: 'trace-1', absolute_turn: 10, captured_at: 1_799_999_999,
+    capture_id: id, blocks: [], assembled_bytes: 0,
+  }
+  return [
+    { ...common, ...listed, block_count: 0, total_block_bytes: 0, has_assembled: false,
+      system_prompt_bytes: 0, has_system_prompt: false },
+    { ...common, ...detail, schema: PROMPT_CAPTURE_SCHEMA, keeper: 'code-reviewer', assembled: null,
+      system_prompt: null, system_prompt_partition: null },
+  ]
+}
+
+function disputed(id?: string) {
+  return comparison(id, { client_cache: { ...settled, cache_read_input_tokens: 100 } }, { client_cache: settled })
+}
+
 describe('turn-cache-hit', () => {
   it('retains the timestamp of a disputed turn without contributing a point or weight', () => {
     const dispute = makeRecord({ cache_read_input_tokens: 100_000, cache_creation_input_tokens: 0 })
     const next = makeRecord({ turn_ref: 'trace-2#10', trace_id: 'trace-2', ts: dispute.ts + 1 })
-    const checks: CacheChecks = new Map([[dispute.turn_ref, { unmatched: false, disputed: new Set([undefined]) }]])
+    const checks = rememberCacheCheck(new Map(), ...disputed())
     const records = [dispute, next]
     const series = buildTurnCacheHitSeries(records, historyCacheReader(records, null, checks))
     expect(series.data).toEqual([[dispute.ts, next.ts], [null, 80]])
     expect(series.averages).toEqual([{ scope: 'per_request', sampleCount: 1, avgHitPct: 80 }])
+  })
+
+  it.each([
+    { label: 'impossible reads', client_cache: { ...settled, cache_read_input_tokens: 101 } },
+    { label: 'overlapping writes', client_cache: { ...settled, cache_creation_input_tokens: 21 } },
+    { label: 'unknown runtime', client_cache: { ...settled, runtime_id: ' ' } },
+    { label: 'negative exclusions', client_cache: { ...settled, excluded_attempts: -1 } },
+    { label: 'first request exceeds total', client_cache: { ...settled,
+      first_request: { input_tokens: 90, cache_read_input_tokens: 81 } } },
+    { label: 'no room for second request', request_cache: {
+      ...settled, scope: 'request_series' as const, request_count: 2, first_request: settled,
+    } },
+  ])('keeps a dispute when both observations report $label', ({ label: _label, ...reading }) => {
+    const initial = rememberCacheCheck(new Map(), ...disputed(A))
+    const [index, body] = comparison(A, reading)
+    const checks = rememberCacheCheck(initial, index, body)
+    const record = makeRecord({ cache_read_input_tokens: 100_000, cache_creation_input_tokens: 0 })
+    expect(checkedReading(index, body, index.turn_ref, checks)?.state).toBe('measurement_conflict')
+    expect(checkedReading(index, null, index.turn_ref, checks)?.state).toBe('measurement_conflict')
+    const read = historyCacheReader([record], [index], checks)
+    expect(read(record)).toBeNull()
+    expect(buildTurnCacheHitSeries([record], read).averages).toEqual([])
+    const [valid, corrected] = comparison(A)
+    const restored = rememberCacheCheck(checks, valid, corrected)
+    // The old 100% request exceeds this corrected aggregate. Only a
+    // request that fits the actual settlement is eligible again.
+    expect(historyCacheReader([record], [valid], restored)(record)).toBeNull()
+    const fits = makeRecord({ input_tokens: 100, cache_read_input_tokens: 80, cache_creation_input_tokens: 0 })
+    expect(historyCacheReader([fits], [valid], restored)(fits)?.hitPct).toBe(80)
+  })
+
+  it('does not chart an earlier positive request after a measured zero settlement', () => {
+    const [entry, body] = comparison(A, {
+      client_cache: { ...settled, input_tokens: 0, cache_read_input_tokens: 0 },
+    })
+    const prior = rememberCacheCheck(new Map(), ...disputed(A))
+    const checks = rememberCacheCheck(prior, entry, body)
+    expect(checkedReading(entry, body, entry.turn_ref, checks)?.state).toBe('paired')
+    const record = makeRecord()
+    expect(historyCacheReader([record], [entry], checks)(record)).toBeNull()
+  })
+
+  it('keeps disputes by preparation while accepting a separately receipted turn total', () => {
+    const [a, aBody] = comparison(A)
+    const [b, bBody] = comparison(B)
+    const initial = rememberCacheCheck(new Map(), ...disputed(A))
+    const checks = rememberCacheCheck(initial, b, bBody)
+    const exact = makeRecord({
+      usage_scope: 'turn_total', prompt_capture_id: B,
+      input_tokens: 100, cache_read_input_tokens: 80, cache_creation_input_tokens: 0,
+    })
+    const legacy = makeRecord()
+    const read = historyCacheReader([exact, legacy], [b], checks)
+    expect(read(exact)?.hitPct).toBe(80)
+    expect(read(legacy)).toBeNull()
+    expect(checkedPromptRecord(b, [{ record: legacy }], checks).row).toBeNull()
+    expect(buildTurnCacheHitSeries([exact], read).averages)
+      .toEqual([{ scope: 'turn_total', sampleCount: 1, avgHitPct: 80 }])
+    expect(checkedReading(a, null, a.turn_ref, checks)?.state).toBe('measurement_conflict')
+
+    const both = rememberCacheCheck(checks, ...disputed(B))
+    const correctedA = rememberCacheCheck(both, a, aBody)
+    expect(historyCacheReader([exact], [b], correctedA)(exact)).toBeNull()
+    expect(checkedReading(b, null, b.turn_ref, correctedA)?.state).toBe('measurement_conflict')
+    const correctedB = rememberCacheCheck(correctedA, b, bBody)
+    expect(historyCacheReader([exact], [b], correctedB)(exact)?.hitPct).toBe(80)
   })
 
   it('computes honest per-turn cache hit for per_request and turn_total, including providers omitting cache_creation', () => {

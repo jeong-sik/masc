@@ -59,9 +59,9 @@ import {
 } from '../../api/dashboard-turn-records'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { TurnCachePanel } from './turn-cache-panel'
-import { checkedReading, rememberCacheCheck, type CacheChecks } from './prompt-cache-checks'
+import { checkedPromptRecord, checkedReading, rememberCacheCheck, type CacheChecks } from './prompt-cache-checks'
 import {
-  describeCachePoint, preparationUsage, selectPromptRecord, TURN_RECORD_ORIGIN, type RecordLink,
+  describeCachePoint, preparationUsage, TURN_RECORD_ORIGIN, type RecordLink,
 } from './prompt-cache-reading'
 import {
   keeperTurnRecordsCacheKey,
@@ -242,7 +242,7 @@ function buildTimeline(
   }
   const ordered = [...byRef.entries()]
     .map(([turnRef, { indexEntry, rows }]) => {
-      const { row: turnRow, link: recordLink } = selectPromptRecord(indexEntry, rows)
+      const { row: turnRow, link: recordLink } = checkedPromptRecord(indexEntry, rows, cacheChecks)
       const identity = indexEntry ?? turnRow?.record ?? rows[rows.length - 1]!.record
       const traceId = identity.trace_id
       const absoluteTurn = identity.absolute_turn

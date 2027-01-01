@@ -6,7 +6,7 @@ import { cacheInputCounts, cacheReadPercent, computeTurnCacheHit } from './turn-
 
 type Settled = Extract<PromptCacheReading, { state: 'measured' }>
 type CaptureReading = PromptCacheReading
-  | { readonly state: 'measurement_conflict'; readonly agreed?: Settled }
+  | { readonly state: 'measurement_conflict'; readonly agreed?: Settled; readonly invalid?: true }
   | { readonly state: 'paired'; readonly reading: Settled; readonly receipt: SessionReceipt | 'conflict' }
 type Counts = NonNullable<ReturnType<typeof cacheInputCounts>>
 export type CachePoint = Counts & { hitPct: number; label: string }
@@ -164,6 +164,23 @@ function sameReceipt(a: SessionReceipt, b: SessionReceipt): boolean {
 
 const RECEIPT_CONFLICT = '목록과 상세의 전달 기록이 달라 시작 사유와 블록 전달 여부를 표시하지 않습니다.'
 
+// Equality cannot validate a settlement. Use the same partition,
+// request-series and first-request checks for display and dispute recovery.
+// A measured zero input can still carry an independent host receipt.
+function validateSettlement(reading: Settled) {
+  const counts = cacheInputCounts(reading)
+  const attempts = reading.excluded_attempts ?? 0
+  const previous = reading.excluded_readings ?? 0
+  if (!counts || !reading.runtime_id.trim() || !isCount(attempts) || !isCount(previous)) return null
+  const count = reading.scope === 'request_series' ? reading.request_count : null
+  const first = reading.first_request ? point('첫 실측 요청', reading.first_request) : null
+  if (reading.first_request && (!first || !fits(counts, first))) return null
+  if (count !== null && (!isCount(count) || count === 0 || !first
+    || (count === 1 ? first.inputTokens !== counts.inputTokens || first.cacheCreate !== counts.cacheCreate
+      : counts.inputTokens - first.inputTokens < count - 1))) return null
+  return { counts, attempts, previous, count, first }
+}
+
 /** Both the card and the open panel use this choice. A settled capture
  * supplies its own denominator. Its turn record may be on a different
  * page, or the request that reads records may have finished earlier. */
@@ -184,7 +201,9 @@ export function promptCacheReading(record: TurnRecordEntry | null, source: Captu
     const session = agreed && (!record || agreed.runtime_id === record.runtime_profile)
       ? sessionReceipt(agreed) : undefined
     return {
-      ...requestOnly('목록과 상세의 캐시 집계가 달라 합계와 첫 요청을 표시하지 않습니다.'),
+      ...requestOnly(reading.invalid
+        ? '캐시 집계의 범위나 수치가 유효하지 않아 합계와 첫 요청을 표시하지 않습니다.'
+        : '목록과 상세의 캐시 집계가 달라 합계와 첫 요청을 표시하지 않습니다.'),
       ...session, main: null, range: 'conflict' as const,
       last: fallback?.scope === 'per_request' ? fallback : null,
     }
@@ -204,11 +223,9 @@ export function promptCacheReading(record: TurnRecordEntry | null, source: Captu
   if (!reading.runtime_id.trim() || (record && reading.runtime_id !== record.runtime_profile)) {
     return requestOnly('집계와 턴 기록의 런타임을 확인할 수 없습니다.')
   }
-  // Legacy payloads embed the delivery receipt in the measured row.
-  // Reject an impossible partition as a corrupt row. A valid 0 / 0
-  // still carries the host's decision, even though it has no ratio.
-  const counts = cacheInputCounts(reading)
-  if (!counts) return requestOnly('집계 범위와 입력 수치를 확인할 수 없습니다.')
+  const settlement = validateSettlement(reading)
+  if (!settlement) return requestOnly('집계 범위와 입력 수치를 확인할 수 없습니다.')
+  const { counts, attempts, previous, count } = settlement
   const session = receipt === 'conflict'
     ? { start: undefined, delivery: undefined }
     : receipt ?? sessionReceipt(reading)
@@ -226,18 +243,9 @@ export function promptCacheReading(record: TurnRecordEntry | null, source: Captu
   // a missing opening proves neither continuity nor a previous interruption.
   const sessionOnly = reading.scope === 'conversation_delta'
     && (reading.turn_boundary !== 'aligned' || !reading.first_request)
-  const first = !sessionOnly && reading.first_request ? point('첫 실측 요청', reading.first_request) : null
+  const first = sessionOnly ? null : settlement.first
   const last = !sessionOnly && fallback?.scope === 'per_request' ? fallback : null
-  const count = reading.scope === 'request_series' ? reading.request_count : null
-  const attempts = reading.excluded_attempts ?? 0
-  const previous = reading.excluded_readings ?? 0
-  if (!main || !isCount(attempts) || !isCount(previous)
-    || (!sessionOnly && reading.first_request && (!first || !fits(main, first)))
-    || (count !== null && (!isCount(count) || count === 0 || !first
-      || (count === 1 ? first.inputTokens !== main.inputTokens || first.cacheCreate !== main.cacheCreate
-        : main.inputTokens - first.inputTokens < count - 1)))) {
-    return requestOnly('집계 범위와 입력 수치를 확인할 수 없습니다.')
-  }
+  if (!main) return requestOnly('집계 범위와 입력 수치를 확인할 수 없습니다.')
   const exclusions = [
     attempts > 0 && `이전 시도 ${attempts}건`,
     previous > 0 && `앞선 사용량 기록 ${previous}건`,
@@ -309,13 +317,15 @@ export function captureReading(
   // Neither transport order nor capture time orders two settlements.
   // An explicit resolution failure is different from an unfinished read.
   if (listed?.state === 'measured' && hydrated?.state === 'measured') {
+    if (!validateSettlement(listed) || !validateSettlement(hydrated)) {
+      return { state: 'measurement_conflict', invalid: true }
+    }
     const left = sessionReceipt(listed)
     const right = sessionReceipt(hydrated)
     const agree = sameReceipt(left, right)
     if (settlementConflict(listed, hydrated)) {
       const common = agree && listed.runtime_id === hydrated.runtime_id && listed.runtime_id.trim() !== ''
         && listed.scope === hydrated.scope && !disagree(listed.capture_link, hydrated.capture_link)
-        && cacheInputCounts(listed) !== null && cacheInputCounts(hydrated) !== null
       return common ? { state: 'measurement_conflict', agreed: listed } : { state: 'measurement_conflict' }
     }
     const receipt = !left.start && !left.delivery ? right

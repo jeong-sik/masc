@@ -1,6 +1,6 @@
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
 import type { PromptCapture, PromptCaptureIndexEntry } from './prompt-capture-wire'
-import { captureReading, selectPromptRecord } from './prompt-cache-reading'
+import { captureReading, preparationUsage, selectPromptRecord } from './prompt-cache-reading'
 import { computeTurnCacheHit } from './turn-cache-hit'
 
 type Check = {
@@ -46,29 +46,45 @@ export function checkedReading(
   return current
 }
 
+// A turn-only record cannot tell which of two known preparations produced it.
+export function checkedPromptRecord<T extends { readonly record: TurnRecordEntry }>(
+  entry: PromptCaptureIndexEntry | null | undefined, rows: readonly T[], checks: CacheChecks,
+) {
+  const selection = selectPromptRecord(entry, rows)
+  if (entry && selection.link === 'turn') {
+    const disputed = checks.get(entry.turn_ref)?.disputed
+    if (disputed && disputed.size > (disputed.has(entry.capture_id) ? 1 : 0)) {
+      return { row: null, link: 'ambiguous' as const }
+    }
+  }
+  return selection
+}
+
 // The chart and the timeline consume this same decision. Preserve chart
 // positions, including a gap for each rejected reading.
 export function historyCacheReader(
   records: readonly TurnRecordEntry[], entries: readonly PromptCaptureIndexEntry[] | null, checks: CacheChecks,
 ) {
-  const blocked = new Set(checks.keys())
-  const verified = new Set<TurnRecordEntry>()
-  const byTurn = new Map(entries?.map(entry => [entry.turn_ref, entry] as const))
-  for (const entry of byTurn.values()) {
-    if (captureReading(entry)?.state === 'capture_unmatched') blocked.add(entry.turn_ref)
+  const byTurn = new Map<string, { record: TurnRecordEntry }[]>()
+  for (const record of records) {
+    const group = byTurn.get(record.turn_ref) ?? []
+    group.push({ record })
+    byTurn.set(record.turn_ref, group)
   }
-  for (const [turnRef, check] of checks) {
-    if (check.unmatched) continue
-    const entry = byTurn.get(turnRef)
-    if (!entry?.capture_id || captureReading(entry)?.state === 'capture_unmatched') continue
-    const candidates = records.filter(r => r.turn_ref === turnRef).map(record => ({ record }))
-    const selection = selectPromptRecord(entry, candidates)
-    if (selection.link === 'exact' && selection.row) verified.add(selection.row.record)
+  // A receipt can identify a different, healthy attempt at the same
+  // turn. Reuse the panel's selection and settlement rules for that row.
+  const reviewed = new Map<string, TurnRecordEntry | null>()
+  for (const entry of entries ?? []) {
+    const ref = entry.turn_ref
+    const selection = checkedPromptRecord(entry, byTurn.get(ref) ?? [], checks)
+    const reading = checkedReading(entry, null, ref, checks)
+    const usage = preparationUsage(selection.row?.record ?? null, selection.link, reading)
+    reviewed.set(ref, usage.range === 'conflict' && !usage.last ? null : usage.record)
   }
   return (record: TurnRecordEntry) => {
     if (record.prompt_capture_issue !== undefined) return null
-    const hit = computeTurnCacheHit(record)
-    if (!blocked.has(record.turn_ref)) return hit
-    return verified.has(record) && hit?.scope === 'per_request' ? hit : null
+    const ref = record.turn_ref
+    if (reviewed.has(ref) ? reviewed.get(ref) !== record : checks.has(ref)) return null
+    return computeTurnCacheHit(record)
   }
 }

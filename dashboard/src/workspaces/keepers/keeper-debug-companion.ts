@@ -44,8 +44,8 @@ import type { TurnRecordEntry, TurnRecordsResponse } from '../../api/dashboard-t
 import type { Result } from '../../lib/result'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { TurnCachePanel } from './turn-cache-panel'
-import { preparationUsage, selectPromptRecord, TURN_RECORD_ORIGIN } from './prompt-cache-reading'
-import { checkedReading, historyCacheReader, rememberCacheCheck, type CacheChecks } from './prompt-cache-checks'
+import { preparationUsage, TURN_RECORD_ORIGIN } from './prompt-cache-reading'
+import { checkedPromptRecord, checkedReading, historyCacheReader, rememberCacheCheck, type CacheChecks } from './prompt-cache-checks'
 import { turnContextWindow } from '../../lib/turn-context-window'
 import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
 import { clearKeeperHistoryAction, resetKeeperAction } from './keeper-lifecycle-api'
@@ -611,9 +611,10 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const promptResult = lastPrompt?.turnRef === effectiveTurnRef ? lastPrompt.result : null
   const selectedIndex = canAdminDebug ? promptIndex?.find(e => e.turn_ref === effectiveTurnRef) : undefined
   const recent = turns?.entries.filter(({ record }) => record.turn_ref === effectiveTurnRef) ?? []
-  const selection = selectPromptRecord(
+  const selection = checkedPromptRecord(
     selectedIndex,
     recent.length || !retainedTurn ? recent : [{ record: retainedTurn, diff_vs_prev: null }],
+    cacheChecks,
   )
   const selectedTurnRecord = selection.row?.record ?? null
   const detail = selectedIndex && promptResult?.ok ? promptResult.value : null

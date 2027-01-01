@@ -263,6 +263,7 @@ type cable_filter =
   | Filter_verdict of verdict
   | Filter_tool_name of string
   | Filter_goal_id of string
+  | Filter_group_goals of FC.slug
   | Filter_has_ref of FC.payload_ref_kind
 
 let connector_selection = function
@@ -271,12 +272,12 @@ let connector_selection = function
   | Filter_writers writers | Filter_slack_mentions { writers = Some writers; _ } ->
       Outside_text_laws.Selected_writers writers
   | Filter_channels _ | Filter_effects _ | Filter_verdict _ | Filter_tool_name _
-  | Filter_goal_id _ | Filter_has_ref _ -> Outside_text_laws.No_connector_cable
+  | Filter_goal_id _ | Filter_group_goals _ | Filter_has_ref _ -> Outside_text_laws.No_connector_cable
 
 let slack_mentions = function
   | Filter_slack_mentions { allow; _ } -> Some allow
   | Filter_any | Filter_writers _ | Filter_channels _ | Filter_effects _
-  | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ -> None
+  | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_group_goals _ | Filter_has_ref _ -> None
 
 let selects_writer filter writer =
   Outside_text_laws.choose_connector false (connector_selection filter) writer
@@ -286,7 +287,7 @@ let tool_effects = function
   | Filter_any -> Outside_text_vocabulary.askable_effects
   | Filter_effects effects -> effects
   | Filter_channels _ | Filter_writers _ | Filter_slack_mentions _ | Filter_verdict _ | Filter_tool_name _
-  | Filter_goal_id _ | Filter_has_ref _ -> []
+  | Filter_goal_id _ | Filter_group_goals _ | Filter_has_ref _ -> []
 
 let selects_effect filter = Outside_text_laws.mem_effect (tool_effects filter)
 
@@ -587,10 +588,36 @@ let heard_at ~groups_of_keeper (env : trigger_envelope) =
       | None -> [ env.source ]))
 ;;
 
-let filter_matches_envelope filter (env : trigger_envelope) =
+type group_goals =
+  | Declared_goals of string list
+  | Group_absent
+  | Group_goals_unread
+
+type goal_links =
+  | Goal_links_read
+  | Goal_links_unread
+
+type filter_reading =
+  | Filter_passes
+  | Filter_stops
+  | Filter_needs_goal_links
+
+let read_filter ?(group_goals = fun _ -> Group_goals_unread)
+    ~goal_links filter (env : trigger_envelope) =
+  let decide b = if b then Filter_passes else Filter_stops in
+  let has_goal accepts =
+    List.exists (fun (r : FC.payload_ref) ->
+        FC.equal_payload_ref_kind r.kind FC.Goal_ref && accepts r.id) env.refs
+  in
+  let goal_match accepts =
+    if has_goal accepts then Filter_passes
+    else match goal_links with
+      | Goal_links_read -> Filter_stops
+      | Goal_links_unread -> Filter_needs_goal_links
+  in
   match filter with
-  | Filter_any -> true
-  | Filter_writers _ | Filter_slack_mentions _ -> (
+  | Filter_any -> Filter_passes
+  | Filter_writers _ | Filter_slack_mentions _ -> decide (
       match env.fact with
       | Connector_message writer | Connector_answer writer ->
           selects_writer filter writer
@@ -603,7 +630,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Board_post_published | Board_comment_published | Board_upvoted
       | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
       | Owner_mentioned _ | Tool_input _ -> false)
-  | Filter_channels choice -> (
+  | Filter_channels choice -> decide (
       match env.fact with
       | Owner_mentioned { channel_id } ->
           Connector_laws.channel_chosen String.equal choice channel_id
@@ -616,7 +643,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Board_post_published | Board_comment_published | Board_upvoted
       | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
       | Connector_message _ | Connector_answer _ | Tool_input _ -> false)
-  | Filter_effects _ -> (
+  | Filter_effects _ -> decide (
       match env.fact with
       | Tool_input { tool_name = _; does } -> selects_effect filter does
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
@@ -628,7 +655,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Board_post_published | Board_comment_published | Board_upvoted
       | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
       | Connector_message _ | Connector_answer _ | Owner_mentioned _ -> false)
-  | Filter_verdict expected -> (
+  | Filter_verdict expected -> decide (
       match env.fact with
       | Verification_verdict { verdict = actual; producer = _; flaw_progress = _ } ->
           equal_verdict expected actual
@@ -643,7 +670,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Connector_message _ | Connector_answer _ | Owner_mentioned _
       | Tool_input _ ->
           false)
-  | Filter_tool_name expected -> (
+  | Filter_tool_name expected -> decide (
       match env.fact with
       | Tool_called { tool_name }
       | Tool_succeeded { tool_name }
@@ -661,39 +688,27 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
       | Connector_message _ | Connector_answer _ | Owner_mentioned _ ->
           false)
-  | Filter_goal_id expected ->
-      List.exists
-        (fun (r : FC.payload_ref) ->
-          FC.equal_payload_ref_kind r.kind FC.Goal_ref
-          && String.equal r.id expected)
-        env.refs
+  | Filter_goal_id expected -> goal_match (String.equal expected)
+  | Filter_group_goals group -> (
+      match group_goals group with
+      | Group_absent | Declared_goals [] -> Filter_stops
+      | Declared_goals ids -> goal_match (fun id -> List.exists (String.equal id) ids)
+      | Group_goals_unread ->
+          (* A known event without any Goal cannot match even if the group
+             becomes readable later. *)
+          if goal_links = Goal_links_read && not (has_goal (Fun.const true))
+          then Filter_stops else Filter_needs_goal_links)
+  | Filter_has_ref kind when FC.equal_payload_ref_kind kind FC.Goal_ref ->
+      goal_match (Fun.const true)
   | Filter_has_ref expected ->
-      List.exists
+      decide (List.exists
         (fun (r : FC.payload_ref) -> FC.equal_payload_ref_kind r.kind expected)
-        env.refs
+        env.refs)
 
-type goal_links =
-  | Goal_links_read
-  | Goal_links_unread
-
-type filter_reading =
-  | Filter_passes
-  | Filter_stops
-  | Filter_needs_goal_links
-
-let filter_asks_for_goal = function
-  | Filter_goal_id _ -> true
-  | Filter_has_ref kind -> FC.equal_payload_ref_kind kind FC.Goal_ref
-  | Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _
-  | Filter_verdict _ | Filter_tool_name _ -> false
-
-let read_filter ~goal_links filter env =
-  if filter_matches_envelope filter env then Filter_passes
-  else
-    match goal_links with
-    | Goal_links_unread when filter_asks_for_goal filter ->
-        Filter_needs_goal_links
-    | Goal_links_unread | Goal_links_read -> Filter_stops
+let filter_matches_envelope ?group_goals filter env =
+  match read_filter ?group_goals ~goal_links:Goal_links_read filter env with
+  | Filter_passes -> true
+  | Filter_stops | Filter_needs_goal_links -> false
 
 let envelope_revision_digest (env : trigger_envelope) =
   let parts =
@@ -827,7 +842,7 @@ let validate_utility (utility_id, (spec : utility_spec)) =
       let reads_a_host_path = function
         | _, (Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _) -> true
         | _, (Filter_any | Filter_verdict _ | Filter_tool_name _
-             | Filter_goal_id _ | Filter_has_ref _) -> false
+             | Filter_goal_id _ | Filter_group_goals _ | Filter_has_ref _) -> false
       in
       match check_unique_non_blank (List.map fst branches) with
       | Ok () when List.exists reads_a_host_path branches ->
@@ -843,7 +858,7 @@ let validate_filter_refs (cable : cable) =
   let required =
     match cable.filter with
     | Filter_has_ref kind -> Some kind
-    | Filter_goal_id _ -> Some FC.Goal_ref
+    | Filter_goal_id _ | Filter_group_goals _ -> Some FC.Goal_ref
     | Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _
     | Filter_verdict _ | Filter_tool_name _ -> None
   in
@@ -865,13 +880,13 @@ let validate_tool_filter (cable : cable) =
         [ Conflicting_tool_filter { cable_id = cable.id; source_tool; filter_tool } ]
   | ( FC.Mod_tool _,
       (Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _
-      | Filter_verdict _ | Filter_goal_id _ | Filter_has_ref _) )
+      | Filter_verdict _ | Filter_goal_id _ | Filter_group_goals _ | Filter_has_ref _) )
   | ( ( FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
       | FC.Mod_verifier | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _
  | FC.Mod_addon _
       | FC.Mod_utility _ | FC.Mod_walk _ ),
       ( Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _
-      | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _
+      | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_group_goals _
       | Filter_has_ref _ ) ) ->
       []
 
@@ -899,7 +914,7 @@ let validate_connector_cable (cable : cable) =
     (* {!validate_owner_mention_cable} and {!validate_tool_input_cable} read
        these. *)
     | Filter_channels _ | Filter_effects _ -> true
-    | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _
+    | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_group_goals _
     | Filter_has_ref _ -> not channel
   in
   if valid then [] else [ Incompatible_writer_filter { cable_id = cable.id } ]
@@ -917,7 +932,7 @@ let validate_owner_mention_cable (cable : cable) =
   | Filter_channels _ when not from_owner_mention ->
       [ Channels_on_another_jack { cable_id = cable.id } ]
   | Filter_channels _ | Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_effects _
-  | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ ->
+  | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_group_goals _ | Filter_has_ref _ ->
       if from_owner_mention then
         [ Owner_mention_channels_missing { cable_id = cable.id } ]
       else []
@@ -963,14 +978,14 @@ let validate_tool_input_cable (cable : cable) =
     | Filter_any -> now
     | Filter_effects kinds -> now && names_kinds kinds
     | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_verdict _ | Filter_tool_name _
-    | Filter_goal_id _ | Filter_has_ref _ ->
+    | Filter_goal_id _ | Filter_group_goals _ | Filter_has_ref _ ->
         false
   in
   let chooses_effects =
     match cable.filter with
     | Filter_effects _ -> true
     | Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_verdict _
-    | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ ->
+    | Filter_tool_name _ | Filter_goal_id _ | Filter_group_goals _ | Filter_has_ref _ ->
         false
   in
   if FC.is_tool_source cable.from_jack.port then

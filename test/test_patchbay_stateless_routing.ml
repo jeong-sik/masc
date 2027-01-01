@@ -980,6 +980,60 @@ let test_joint_fixed_reading () =
   Alcotest.(check bool) "no reading meets both requirements" false
     (J.permits String.equal accepts gate)
 
+let test_group_goal_switch () =
+  let module Producer = Patchbay_producer in
+  let doc = patch ~id:"review" {|[patch]
+name = "Review"
+enabled = true
+[[utilities]]
+id = "split"
+kind = "switch"
+branches = ["review=group_goals:readers"]
+[[cables]]
+id = "input"
+from = "domain:tasks.out.task_submitted"
+to = "utility:split.in.trigger"
+[[cables]]
+id = "output"
+from = "utility:split.out.branch:review"
+to = "keeper:lead.in.inbox"
+exclude_actor = true
+|} in
+  let readers = slug "readers" in
+  let run ?(actor = "author") declaration goals =
+    let event = Producer.Task_moved
+      { event_id = "submitted"; task_id = "book"; move = Submitted None; goals;
+        revision_digest = "rev"; actor = Some actor } in
+    let group_goals group =
+      if not (FC.equal_slug group readers) then Alcotest.fail "unexpected group";
+      declaration in
+    let on (type answer) (step : answer E.routing_step) =
+      step ~patches:[doc] ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None)
+        ~eval_gate:(fun ~assuming:_ _ -> E.Gate_opens)
+        ~group_goals ~goal_links:(Producer.goal_links event) (Producer.envelope event) in
+    let live = on E.step_trigger in
+    let rehearsal = on (E.preview_step ~source:FC.Mod_tasks) in
+    Alcotest.(check (list string)) "preview and delivery choose the same recipients"
+      (woken_names live) (woken_names rehearsal.effects);
+    live in
+  let selected = S.Declared_goals ["book"] in
+  let linked = Producer.Goals_linked ["other"; "book"] in
+  Alcotest.(check (list string)) "a second Goal pointer is enough" ["lead"]
+    (woken_names (run selected linked));
+  Alcotest.(check (list string)) "a matching task id is not a Goal pointer" []
+    (woken_names (run selected (Producer.Goals_linked ["other"])));
+  Alcotest.(check (list string)) "actor exclusion stays in force" []
+    (woken_names (run ~actor:"lead" selected linked));
+  let held = List.exists (function E.Withheld_goal_links_unread _ -> true | _ -> false) in
+  Alcotest.(check bool) "unknown task links can affect a nonempty selection" true
+    (held (run selected Producer.Goals_unread));
+  Alcotest.(check bool) "unknown links cannot match an empty list" false
+    (held (run (S.Declared_goals []) Producer.Goals_unread));
+  Alcotest.(check bool) "an unlinked Task needs no group reading" false
+    (held (run S.Group_goals_unread (Producer.Goals_linked [])));
+  Alcotest.(check bool) "an excluded recipient does not hold the event" false
+    (held (run ~actor:"lead" S.Group_goals_unread linked))
+
 let test_unknown_utility_inputs () =
   let route ~actor ~branch ~outer =
     let port = if branch then FC.Out_switch_branch "check" else FC.Out_utility_fire in
@@ -1171,6 +1225,7 @@ let () =
           Alcotest.test_case "idle alternatives match concrete assignments" `Quick test_gate_alternatives;
           Alcotest.test_case "approval and phase readings agree across a path" `Quick test_gate_observations;
           Alcotest.test_case "a fixed observation does not branch again" `Quick test_joint_fixed_reading;
+          Alcotest.test_case "group goals on a switch in preview and delivery" `Quick test_group_goal_switch;
           Alcotest.test_case "unread conditions on utility inputs" `Quick test_unknown_utility_inputs;
           Alcotest.test_case "actor exclusion after a utility" `Quick test_excluded_utility_endpoint;
           Alcotest.test_case "unread member declarations" `Quick test_unread_declaration;

@@ -119,9 +119,8 @@ type dispatched_effect =
       held : held;
     }
   | Withheld_goal_links_unread of {
-      (** The event rang the cable, the cable's filter asks for a Goal
-          pointer, and [step_trigger]'s [goal_links] says the event's
-          producer did not read the Task's Goal links. Nothing is delivered
+      (** The cable needs an unread Task or group link to a Goal to decide
+          whether this event passes. Nothing is delivered
           at the cable's [to_end]. *)
       patch_id : string;
       cable_id : string;
@@ -299,6 +298,7 @@ type 'result routing_step =
   ?source_unread:(Patchbay_first_class.slug -> string -> bool) ->
   ?keeper_absent:(string -> bool) ->
   ?group_scan:(Patchbay_first_class.slug -> string Patchbay_loop_laws.Roles.roster) ->
+  ?group_goals:(Patchbay_first_class.slug -> Patchbay_signal.group_goals) ->
   ?goal_links:Patchbay_signal.goal_links ->
   Patchbay_signal.trigger_envelope ->
   'result
@@ -420,6 +420,8 @@ val step_trigger : step
     answers [Withheld_quorum_short] and delivers to none. A group known
     to have no member answers [Withheld_no_member].
 
+    [group_goals] reads group declarations from this step's roster snapshot,
+    including for filters inside a Switch. An omitted lookup is unread.
     [goal_links] is what the envelope's producer read of its Task's Goal
     links ({!Patchbay_producer.goal_links}); absent, it read them. When it
     did not, a cable whose filter asks for a Goal pointer answers

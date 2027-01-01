@@ -390,6 +390,25 @@ describe('filtered pictures', () => {
     expect(flowIds(hide('a', 'b'))).toEqual(['other'])
   })
 
+  it('follows group goals on cables and switch outputs without inheriting a receiver’s goals', () => {
+    const keepers = [keeper('ash'), keeper('ember', { group: 'leads' })]
+    const lines = [
+      patch('measure', [busy(2, { fromJack: 'domain:goals.out.measured', whenFilter: 'group_goals:squad' })]),
+      patch('branch', [busy(3, { fromJack: 'utility:split.out.branch:draft' })],
+        { utilities: [{ id: 'split', kind: 'SWITCH', gate: null, branches: ['draft=group_goals:squad'] }] }),
+    ]
+    const show = (goals: string[], id: string) => flowIds(read({
+      keepers, patches: patches(lines, { groups: [
+        { ...group('squad', 'Squad'), goals }, { ...group('leads', 'Leads'), goals: ['b'] },
+      ] }),
+      filters: { ...ALL_VISIBLE, goals: { mode: 'only', ids: [id] } },
+    }))?.sort()
+    expect(show(['a'], 'a')).toEqual(['branch', 'measure'])
+    expect(show(['a'], 'b')).toEqual([])
+    expect(show(['b'], 'a')).toEqual([])
+    expect(show([], 'b')).toEqual([])
+  })
+
   it('includes only the matching switch output and keeps the common input and other branches on hide', () => {
     const via = (port: string, count: number) => busy(count, { fromJack: `utility:split.out.branch:${port}` })
     const snapshot = patches([patch('studio', [

@@ -131,6 +131,10 @@ let test_signal_rejects_bad_branches_quorum_and_refs () =
           | _ -> false))
 
 let test_signal_rejects_a_filter_ref_the_source_never_produces () =
+  List.iter (fun raw ->
+    Alcotest.(check bool) "a group filter requires a valid slug" true
+      (Result.is_error (Patchbay_toml.parse_filter raw)))
+    ["group_goals:"; "group_goals:two words"; "group_goals:one,two"];
   let cables =
     [
       make_cable ~id:"bad-ref"
@@ -141,6 +145,12 @@ let test_signal_rejects_a_filter_ref_the_source_never_produces () =
         ~to_target:(Patchbay_first_class.Mod_keeper "alice")
         ~to_port:Patchbay_first_class.In_keeper_inbox
         ~filter:(Patchbay_signal.Filter_has_ref Patchbay_first_class.Task_ref) ();
+      make_cable ~id:"bad-group"
+        ~from_owner:(Patchbay_first_class.Mod_keeper "alice")
+        ~from_port:Patchbay_first_class.Out_turn_closed
+        ~to_target:(Patchbay_first_class.Mod_keeper "bob")
+        ~to_port:Patchbay_first_class.In_keeper_inbox
+        ~filter:(Patchbay_signal.Filter_group_goals (must_id "team")) ();
     ]
   in
   match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables with
@@ -155,7 +165,12 @@ let test_signal_rejects_a_filter_ref_the_source_never_produces () =
                ->
                  true
              | _ -> false)
-           errs)
+           errs);
+      Alcotest.(check bool) "a group selector also requires Goal references" true
+        (List.exists (function
+           | Patchbay_signal.Filter_ref_never_produced
+               { cable_id = "bad-group"; required = Patchbay_first_class.Goal_ref; _ } -> true
+           | _ -> false) errs)
 
 (* An add-on's exact request can hold a quiz's answer key. Only the cable drawn
    from that request's own jack hears it: neither [out.all] nor the announced

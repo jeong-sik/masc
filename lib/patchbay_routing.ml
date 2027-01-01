@@ -170,8 +170,8 @@ let execute_effect ~(config : Workspace.config) ~now ~revision_for ?happened_at 
   | Patchbay_engine.Withheld_goal_links_unread
       { patch_id; cable_id; ends; envelope } ->
       Log.Keeper.info
-        "patchbay_runtime: event withheld, the cable asks for a Goal pointer \
-         and the Task's Goal links were not read patch=%s cable=%s event=%s"
+        "patchbay_runtime: event withheld, a required Task or group Goal link \
+         was not read patch=%s cable=%s event=%s"
         patch_id cable_id envelope.event_id;
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Cable_end ends.to_end)
@@ -784,7 +784,8 @@ let prepare_step ~(config : Workspace.config) ~config_root ~reading
         ~receiver ~owner_standing:(Patchbay_group_rosters.owner_standing_in reading)
         ~unread_members ~unread_aliases:unread.Patchbay_group_rosters.aliases
         ~source_unread:(Patchbay_group_rosters.source_unread ~owner_of unread)
-        ~group_scan ~keeper_absent ~prior_delivery ?goal_links envelope
+        ~group_scan ~group_goals:(Patchbay_group_rosters.group_goals unread)
+        ~keeper_absent ~prior_delivery ?goal_links envelope
     in
     effects, receiver, members_unread
   in

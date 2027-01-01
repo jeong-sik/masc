@@ -1,9 +1,9 @@
 /** The parts of a drawing a reader asked for. A cable is the smallest unit with its own delivery counts. */
 import { keeperGroupName } from '../../../lib/keeper-group'
-import { receiverOf, senderOf, moduleAddrKey, outJack, type ParsedModuleAddr } from '../../../lib/patchbay-address'
+import { receiverOf, senderOf, type ParsedModuleAddr } from '../../../lib/patchbay-address'
 import { gateLeaves } from '../../../patchbay/patchbay-gate'
 import {
-  parseFilterExpr, parseSwitchBranches, reaches, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
+  cableGoalFilters, reaches, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
 import type { SceneFlow, SceneKeeper } from '../../../flow-views/scene'
 import type { TaskItem } from '../../work/types'
@@ -71,26 +71,13 @@ export function cableGoals(snapshot: PatchbaySnapshot, people: readonly Person[]
   for (const patch of snapshot.patches) {
     const routes = utilityRoutes()
     const gates = new Map(patch.utilities.map(u => [u.id, atGate(u.gate)]))
-    // Only this branch carries the Goal. The input and the other outputs can be shared.
-    const branches = new Map<string, string>()
-    for (const u of patch.utilities) {
-      if (u.kind !== 'SWITCH') continue
-      const address = moduleAddrKey({ kind: 'utility', id: u.id })
-      for (const branch of parseSwitchBranches(u)) {
-        const condition = parseFilterExpr(branch.filter)
-        if (condition.kind === 'goal') branches.set(outJack(address, `branch:${branch.name}`), condition.value)
-      }
-    }
+    const selections = cableGoalFilters(patch, byGroup)
     const related = (end: ParsedModuleAddr | null) => end?.kind === 'utility' ? gates.get(end.id) ?? [] : fromGroup(end)
     for (const cable of patch.cables) {
       const from = senderOf(cable.fromJack), to = receiverOf(cable.toJack)
-      const filter = parseFilterExpr(cable.whenFilter)
-      const ids = from?.kind === 'goal' ? [from.id] : []
-      const branch = branches.get(cable.fromJack)
-      if (branch !== undefined) ids.push(branch)
-      if (filter.kind === 'goal') ids.push(filter.value)
-      const goals: SignalGoal[] = ids.length > 0 ? ids : [...related(from), ...related(to), ...atGate(cable.gate)]
-      routes.add(from?.kind === 'utility' && ids.length === 0 ? from.id : null, to, goals)
+      const ids = selections.get(cable) ?? (from?.kind === 'goal' ? [from.id] : undefined)
+      const goals: SignalGoal[] = ids ? [...ids] : [...related(from), ...related(to), ...atGate(cable.gate)]
+      if (!ids || ids.length) routes.add(from?.kind === 'utility' && !ids ? from.id : null, to, goals)
       links.set(cable, goals)
     }
     routes.follow()

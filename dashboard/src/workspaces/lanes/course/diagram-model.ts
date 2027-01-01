@@ -2,6 +2,7 @@ import { moduleAddrKey, type ParsedModuleAddr } from '../../../lib/patchbay-addr
 import { gateText, parseGate, type Gate } from '../../../patchbay/patchbay-gate'
 import {
   humanGateLabel,
+  humanFilterLabel,
   humanModuleTitle,
   outEventLabel,
   parseFilterExpr,
@@ -225,8 +226,12 @@ export function buildLessonDiagram(task: Activity, ports: Ports): LessonDiagramM
   const roster = (id: string): Availability =>
     task.availability === 'unknown' && !task.idleGroups.has(id) ? 'current' : task.availability
   const utilities = new Map(task.built.patch.utilities.map((u) => [u.id, u]))
-  const splitInputScope = split ? parseFilterExpr(split.input.whenFilter) : null
-  const splitScopeLabel = splitInputScope?.kind === 'goal' ? `목표 ${splitInputScope.value}` : null
+  const scopeLabel = (cable: PatchbayCable) => {
+    const scope = parseFilterExpr(cable.whenFilter)
+    if (scope.kind === 'group_goals') return humanFilterLabel(cable.whenFilter)
+    return scope.kind === 'goal' ? `목표 ${scope.value}` : null
+  }
+  const splitScopeLabel = split ? scopeLabel(split.input) : null
 
   const wires: DiagramWire[] = task.rows.map((row, index) => {
     const { cable, role, state } = row
@@ -255,8 +260,8 @@ export function buildLessonDiagram(task: Activity, ports: Ports): LessonDiagramM
       badges.push({ kind: 'branch', label: viaSwitch.branchLabel })
       if (splitScopeLabel) badges.push({ kind: 'scope', label: splitScopeLabel })
     } else {
-      const scope = parseFilterExpr(cable.whenFilter)
-      if (scope.kind === 'goal') badges.push({ kind: 'scope', label: `목표 ${scope.value}` })
+      const label = scopeLabel(cable)
+      if (label) badges.push({ kind: 'scope', label })
     }
     const guard = cable.gate ? parseGate(cable.gate) : null
     if (guard && !(guard.kind === 'const' && guard.open)) {

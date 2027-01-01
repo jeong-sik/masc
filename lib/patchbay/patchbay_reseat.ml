@@ -132,6 +132,9 @@ let filter swap = function
   | Patchbay_signal.Filter_goal_id id ->
       let id, left = goal swap id in
       (Patchbay_signal.Filter_goal_id id, left)
+  | Patchbay_signal.Filter_group_goals id ->
+      let id, left = group swap id in
+      (Patchbay_signal.Filter_group_goals id, left)
   | ( Patchbay_signal.Filter_any | Patchbay_signal.Filter_writers _ | Patchbay_signal.Filter_slack_mentions _
     | Patchbay_signal.Filter_channels _ | Patchbay_signal.Filter_effects _
     | Patchbay_signal.Filter_verdict _ | Patchbay_signal.Filter_has_ref _ ) as kept ->
@@ -246,14 +249,22 @@ let named_groups (doc : Patchbay_toml.patch_doc) =
     | Patchbay_signal.Gate_approval_clear ->
         []
   in
+  let of_filter = function
+    | Patchbay_signal.Filter_group_goals id -> [ id ]
+    | Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _
+    | Filter_effects _ | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _
+    | Filter_has_ref _ -> []
+  in
   let of_utility (_, (spec : Patchbay_signal.utility_spec)) =
     match spec with
     | `Gate condition -> of_gate condition
-    | `Switch _ | `Panel_seat _ -> []
+    | `Switch branches -> List.concat_map (fun (_, filter) -> of_filter filter) branches
+    | `Panel_seat _ -> []
   in
   let of_cable (cable : Patchbay_signal.cable) =
     of_addr cable.from_jack.owner
     @ of_addr cable.to_jack.target
+    @ of_filter cable.filter
     @ Option.fold ~none:[] ~some:of_gate cable.gate
   in
   List.concat_map of_cable doc.cables

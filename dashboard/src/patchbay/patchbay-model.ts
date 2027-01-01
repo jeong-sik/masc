@@ -25,7 +25,7 @@ import {
 } from '../lib/patchbay-address'
 import { gateLeaves, gateText, parseGate, type Gate } from './patchbay-gate'
 import { isUndeliveredFault, undeliveredText, type CableUndeliveredReason } from '../lib/patchbay-delivery'
-import { PATCH_SLUG_MAX_LEN } from '../lib/patchbay-slug'
+import { PATCH_SLUG_MAX_LEN, validatePatchSlug } from '../lib/patchbay-slug'
 import { GOAL_PHASE_COPY } from '../lib/copy'
 import { formatDurationCompound } from '../lib/format-time'
 
@@ -169,6 +169,11 @@ export interface PatchbayRefusedFile {
   readonly idOrFile: string
   readonly reason: string
   readonly detail: string | null
+}
+
+/** A missing entry is conclusive only when the directory and this group's file could be read. */
+export function groupFileUnread(refused: readonly PatchbayRefusedFile[], id: string): boolean {
+  return refused.some(file => file.reason === 'dir_error' || file.idOrFile === id)
 }
 
 /** Why a guest's message opens no turn of a Keeper, by the patches as they stand now. */
@@ -571,7 +576,12 @@ export interface PatchbayAddonPort {
   readonly outJacks: readonly PatchbayOutJack[]
 }
 
-export type SignalFilter = Exclude<ParsedFilterKind, 'any' | 'custom'>
+/** One Goal ID field can be tested against one ID or a group's current set. */
+export type SignalFilter = Exclude<ParsedFilterKind, 'any' | 'custom' | 'group_goals'>
+
+export function signalFieldForFilter(kind: SignalFilter | 'group_goals'): SignalFilter {
+  return kind === 'group_goals' ? 'goal' : kind
+}
 
 export interface SignalFields {
   readonly canNameActor: boolean
@@ -1948,9 +1958,45 @@ export function extractJackModuleKey(jack: string): string | null {
   return null
 }
 
-/**
- * Filter visible cables & highlighted module addresses when focusing a single Goal.
- */
+/** Explicit Goal filters take precedence over the goals of either endpoint.
+ * An empty selection is distinct from a cable with no Goal filter. */
+export function cableGoalFilters(
+  patch: PatchbayPatch, byGroup: ReadonlyMap<string, readonly string[]>,
+): ReadonlyMap<PatchbayCable, readonly string[]> {
+  const targets = (raw: string) => {
+    const filter = parseFilterExpr(raw)
+    if (filter.kind === 'goal') return [filter.value]
+    if (filter.kind === 'group_goals') return byGroup.get(filter.value) ?? []
+    return undefined
+  }
+  const branches = new Map<string, readonly string[]>()
+  for (const utility of patch.utilities) {
+    if (utility.kind !== 'SWITCH') continue
+    const address = moduleAddrKey({ kind: 'utility', id: utility.id })
+    for (const branch of parseSwitchBranches(utility)) {
+      const goals = targets(branch.filter)
+      if (goals) branches.set(outJack(address, `branch:${branch.name}`), goals)
+    }
+  }
+  const selections = new Map<PatchbayCable, readonly string[]>()
+  for (const cable of patch.cables) {
+    const branch = branches.get(cable.fromJack)
+    const filter = targets(cable.whenFilter)
+    if (!branch && !filter) continue
+    const source = parseOutJack(cable.fromJack)?.owner
+    if (source?.kind === 'goal') {
+      selections.set(cable, filter?.includes(source.id) ? [source.id] : [])
+    } else if (branch && filter) {
+      // A Task can point at several Goals and satisfy two different conditions.
+      selections.set(cable, branch.length && filter.length ? [...branch, ...filter] : [])
+    } else {
+      selections.set(cable, branch ?? filter ?? [])
+    }
+  }
+  return selections
+}
+
+/** Filter visible cables & highlighted module addresses when focusing a single Goal. */
 export function filterPatchByGoal(
   patch: PatchbayPatch | null,
   groups: readonly PatchbayGroup[],
@@ -1980,20 +2026,19 @@ export function filterPatchByGoal(
 
   const cables = patch?.cables ?? []
   const goalKey = moduleAddrKey({ kind: 'goal', id: goalId })
-  const filtersOnGoal = (cable: PatchbayCable) => {
-    const filter = parseFilterExpr(cable.whenFilter)
-    return filter.kind === 'goal' && filter.value === goalId
-  }
+  const selections = patch && cableGoalFilters(patch, new Map(groups.map(g => [g.id, g.goals])))
   // Fixed-point expansion across cables connected to matching groups/goal filters.
   let changed = true
   while (changed) {
     changed = false
     for (const cable of cables) {
+      const selected = selections?.get(cable)
+      if (selected && !selected.includes(goalId)) continue
       const srcKey = extractJackModuleKey(cable.fromJack)
       const dstKey = extractJackModuleKey(cable.toJack)
       const touchesGoal =
         srcKey === goalKey
-        || filtersOnGoal(cable)
+        || selected !== undefined
         || gateLeaves(cable.gate).some((leaf) => leaf.kind === 'goal_phase' && leaf.goalId === goalId)
         || (srcKey !== null && moduleKeys.has(srcKey))
         || (dstKey !== null && moduleKeys.has(dstKey))
@@ -2010,11 +2055,12 @@ export function filterPatchByGoal(
   }
 
   const visibleCables = cables.filter((cable) => {
+    const selected = selections?.get(cable)
+    if (selected) return selected.includes(goalId)
     const srcKey = extractJackModuleKey(cable.fromJack)
     const dstKey = extractJackModuleKey(cable.toJack)
     return (
-      filtersOnGoal(cable)
-      || (srcKey !== null && moduleKeys.has(srcKey))
+      (srcKey !== null && moduleKeys.has(srcKey))
       || (dstKey !== null && moduleKeys.has(dstKey))
     )
   })
@@ -2147,6 +2193,7 @@ export function humanFilterLabel(filter: string, channelNames?: ChannelNames): s
     case 'verdict_approved': return '승인 판정만'
     case 'verdict_rejected': return '반려 판정만'
     case 'goal': return value ? `목표 ${value} 범위` : filter
+    case 'group_goals': return `${value} 그룹이 참조하는 목표`
     case 'tool': return value ? `도구 ${value}만` : filter
     case 'custom':
       if (isEffectFilter(filter)) return effectFilterLabel(filter)
@@ -2884,6 +2931,7 @@ export type ParsedFilterKind =
   | ReferenceFilter
   | 'tool'
   | 'goal'
+  | 'group_goals'
   | 'custom'
 
 export interface ParsedFilterExpr {
@@ -2891,6 +2939,8 @@ export interface ParsedFilterExpr {
   readonly value: string
   readonly raw: string
 }
+
+const groupGoalsPrefix = 'group_goals:'
 
 export function parseFilterExpr(raw: string): ParsedFilterExpr {
   const trimmed = raw.trim()
@@ -2911,6 +2961,10 @@ export function parseFilterExpr(raw: string): ParsedFilterExpr {
       if (trimmed.startsWith('goal:')) {
         return { kind: 'goal', value: trimmed.slice('goal:'.length).trim(), raw: trimmed }
       }
+      if (trimmed.startsWith(groupGoalsPrefix)) {
+        const id = trimmed.slice(groupGoalsPrefix.length)
+        if (validatePatchSlug(id)) return { kind: 'group_goals', value: id, raw: trimmed }
+      }
       return { kind: 'custom', value: trimmed, raw: trimmed }
   }
 }
@@ -2929,6 +2983,8 @@ export function encodeFilterExpr(expr: ParsedFilterExpr): string | null {
       return expr.value.trim().length > 0 ? `tool:${expr.value.trim()}` : null
     case 'goal':
       return expr.value.trim().length > 0 ? `goal:${expr.value.trim()}` : null
+    case 'group_goals':
+      return validatePatchSlug(expr.value) ? groupGoalsPrefix + expr.value : null
     case 'custom':
       return expr.raw.trim() || null
   }

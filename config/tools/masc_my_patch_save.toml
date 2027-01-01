@@ -43,7 +43,11 @@ from = "domain:tasks.out.task_created"
 to = "keeper:alpha.in.inbox"
 
 Each cable goes from the jack that sends to the jack that receives; \
-masc_my_patch_jacks lists the jacks you may name. A cable into a group \
+masc_my_patch_jacks lists the jacks you may name. To follow measurements \
+for a group's current Goals, use from = "domain:goals.out.measured" with \
+when = "group_goals:readers" for the group readers. The filter tests Goal \
+references on each event. An empty or absent group matches nothing. \
+A cable into a group \
 may name the members it reaches, as in members = ["alpha", "beta"]; \
 without members it reaches them all. A name that is not in the group \
 now is saved and passed over, and undelivered_cables does not tell of \

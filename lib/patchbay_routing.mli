@@ -20,9 +20,9 @@
       seats safely or the sending Keeper's membership is unknown.
       A kept source can retry. An incomplete roster records
       [Group_members_unread]. An uncertain prior delivery records a refusal.
-    - [Withheld_goal_links_unread] -> nothing is delivered. The cable asks
-      for a Goal pointer and the Goal links of the event's Task were not
-      read. An undecided filter or gate holds a kept pass for another
+    - [Withheld_goal_links_unread] -> nothing is delivered. The cable needs
+      a Goal link from a Task or a group that could not be read.
+      An undecided filter or gate holds a kept pass for another
       reading. A closed gate lets the source move on.
     - [Withheld_no_member] -> the group has no member the cable reaches.
     - [Withheld_loop] -> nothing is delivered. The event is a turn's end or a

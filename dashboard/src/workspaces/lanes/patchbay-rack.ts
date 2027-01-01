@@ -537,7 +537,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     groups,
     previewOnlyGroupIds,
   })
-  const gateChoices = { groups, goalFilterIds, goalTitleById }
+  const gateChoices = { groups, goalFilterIds, goalTitleById, refusedGroups: snapshot?.refusedGroups }
   const slackChannels = useSlackAppChannels(cables)
   const channelNamesFor = useMemo(() => slackChannelNames(slackChannels), [slackChannels])
 

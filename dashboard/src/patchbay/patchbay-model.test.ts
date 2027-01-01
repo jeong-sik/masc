@@ -691,6 +691,20 @@ describe('patchbay-model', () => {
     )
   })
 
+  it('scopes measurements to the selected group even when another group shares the same output and receiver', () => {
+    const snap = makePatchFixture()
+    const original = snap.patches[0]!
+    const route = (group: string) => ({
+      ...original.cables[0]!, id: group, fromJack: 'domain:goals.out.measured',
+      toJack: 'keeper:analyst.in.inbox', whenFilter: 'group_goals:' + group,
+    })
+    const patch = { ...original, utilities: [], cables: [route('builders'), route('reviewers')] }
+    const visible = (id: string) => filterPatchByGoal(patch, snap.groups, id).visibleCables.map(c => c.id)
+    expect(visible('g-alpha')).toEqual(['builders', 'reviewers'])
+    expect(visible('g-beta')).toEqual(['reviewers'])
+    expect(visible('g-missing')).toEqual([])
+  })
+
   it('classifies signal kinds, evaluates gate expressions, and filters cables by focused Goal', () => {
     const snap = makePatchFixture()
     const patch = snap.patches[0]!

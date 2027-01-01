@@ -74,7 +74,7 @@ export function undeliveredText(reason: CableUndeliveredReason): string {
     case 'addon_ambiguous':
       return '떠 있는 Add-on이 둘 이상'
     case 'goal_links_unread':
-      return 'Goal 연결을 읽지 못함'
+      return '작업 또는 그룹의 목표 연결을 읽지 못함'
     case 'no_group_member':
       return '받을 구성원이 없음'
     case 'self_running_loop':

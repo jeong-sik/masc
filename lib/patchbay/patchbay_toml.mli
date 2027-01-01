@@ -71,7 +71,8 @@ val validate_patch_slug : string -> (Patchbay_first_class.slug, string) result
 
 val parse_filter : string -> (Patchbay_signal.cable_filter, string) result
 (** [tool:<name>] takes a name the [tool:<name>] address takes, and
-    [goal:<id>] a goal id {!Goal_id_rule.validate} takes. A channel cable
+    [goal:<id>] a goal id {!Goal_id_rule.validate} takes. [group_goals:<id>]
+    takes a group slug and follows its declared Goals at routing time. A channel cable
     takes [writer:guest,linked_person] or any nonempty set of distinct
     {!Outside_text_vocabulary.channel_writers}. On a connector message
     cable that takes guests, [;slack_mention:C1,G2:U1,U2] additionally

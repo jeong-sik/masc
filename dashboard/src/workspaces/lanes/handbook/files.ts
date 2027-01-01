@@ -35,6 +35,8 @@ function formatWhenFilter(raw: string | undefined): string | null {
       return null
     case 'goal':
       return `목표 ${expr.value}`
+    case 'group_goals':
+      return `${expr.value} 그룹의 현재 목표`
     case 'tool':
       return `도구 ${expr.value}`
     case 'verdict_approved':

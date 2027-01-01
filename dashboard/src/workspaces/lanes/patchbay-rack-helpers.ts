@@ -22,6 +22,7 @@ import {
   type PatchbayCable,
   type PatchbayCategoryFilter,
   type PatchbayGroup,
+  type PatchbayRefusedFile,
   type PatchbayMemberStatus,
   type PatchbayOutJack,
   type PatchbayPatch,
@@ -465,6 +466,7 @@ export function filterBayPorts(
 /** What a gate can be written about. */
 export interface GateBuilderContext {
   readonly groups: readonly PatchbayGroup[]
+  readonly refusedGroups?: readonly PatchbayRefusedFile[]
   readonly goalFilterIds: readonly string[]
   readonly goalTitleById: ReadonlyMap<string, string>
 }

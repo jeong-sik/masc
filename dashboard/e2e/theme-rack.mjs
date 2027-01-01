@@ -655,6 +655,11 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
       offer(outJack('domain:verifier', 'verdict_stopped'), 'VERDICT', rejected),
     ]
     json.data.patchbay.goalThroughput.linkedGoalIds = ['office-ledger', 'office-documents', 'review-chain']
+    json.data.patchbay.groups.push({
+      id: 'readers', name: '문서 검토팀', description: '', instructions: '',
+      goals: ['office-documents', 'review-chain'], requiredIdentities: [], members: [], outJacks: [], checks: [],
+      checkRuns: { __typename: 'PatchbayCheckRunsListing', unreadableRows: 0, endVerified: true, runs: [] },
+    })
     return route.fulfill({ response, json })
   })
   if (size === 'phone') await resizeDashboard(page, { width: 320, height: 720 })
@@ -760,6 +765,12 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await settings.getByTestId('pb-cable-excl').waitFor()
   await filter.selectOption('has_ref:verification')
   assert.equal(await filter.inputValue(), 'has_ref:verification')
+  await filter.selectOption('group_goals:readers')
+  assert.equal(await filter.inputValue(), 'group_goals:readers')
+  const selection = settings.getByLabel('선택한 목표')
+  await selection.scrollIntoViewIfNeeded()
+  assert.ok(await selection.evaluate(el => el.scrollWidth <= el.clientWidth), 'Group goals must wrap inside the inspector')
+  await capture(page, size + '-rack-follow-group-goals')
   await filter.selectOption('any')
   await settings.getByRole('button', { name: '설정 닫기', exact: true }).click()
   assert.ok(await page.getByTestId('patchbay-save-btn').isDisabled(), 'Restoring the two filters should restore the saved draft')

@@ -3,6 +3,7 @@ module Saves = Masc.Office_edit_saves
 module Ingress = Server_http_ingress
 module Setting = Office_editor_setting
 module Client = Server_office_editor_client
+module Sockets = Server_office_editor_sockets
 module Renderer = Masc.Document_renderer
 
 let edit : Office_editor.edit =
@@ -157,6 +158,76 @@ let a_save_sets_the_editor_up_without_a_restart () =
          ^ row (dashboard_key Setting.secret_file_toml_key, secret_file_in base_path key));
       loaded (Keeper_runtime_config.apply_saved ~base_path);
       says "after the save" "http://office.localhost:8080 calls http://host.docker.internal:8935"))
+;;
+
+let loopback port = `Tcp (Eio.Net.Ipaddr.V4.loopback, port)
+
+let port_of socket =
+  match Eio.Net.listening_addr socket with
+  | `Tcp (_, port) -> port
+  | `Unix _ -> Alcotest.fail "not a TCP listener"
+;;
+
+let listen env ~sw address =
+  Eio.Net.listen (Eio.Stdenv.net env) ~sw ~reuse_addr:true ~backlog:4 address
+;;
+
+let answer_as name ~sw socket =
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    Eio.Net.run_server socket ~on_error:raise (fun flow (_ : Eio.Net.Sockaddr.stream) ->
+      let heard = Eio.Flow.read_all flow in
+      Eio.Flow.copy_string (name ^ " heard " ^ heard) flow))
+;;
+
+(* masc at [masc_port], with an editor that has no network. *)
+let open_sockets env ~sw ~folder ~editor ~masc_port =
+  Masc_test_deps.with_file_owned_values
+    [ Setting.store_name Setting.Editor, editor; Setting.socket_folder_store_name, folder ]
+    (fun () ->
+       Sockets.start
+         ~sw
+         ~net:(Eio.Stdenv.net env)
+         ~clock:(Eio.Stdenv.clock env)
+         ~address:(Ipaddr.V4 Ipaddr.V4.localhost)
+         ~port:masc_port)
+;;
+
+let an_editor_without_a_network_has_two_sockets env () =
+  with_base (fun folder ->
+    Eio.Switch.run (fun sw ->
+      let said address =
+        Eio.Switch.run (fun sw ->
+          let flow = Eio.Net.connect ~sw (Eio.Stdenv.net env) address in
+          Eio.Flow.copy_string "hello" flow;
+          Eio.Flow.shutdown flow `Send;
+          Eio.Flow.read_all flow)
+      in
+      let socket name = `Unix (Filename.concat folder name) in
+      let free = Eio.Switch.run (fun sw -> port_of (listen env ~sw (loopback 0))) in
+      let masc = listen env ~sw (loopback 0) in
+      answer_as "masc" ~sw masc;
+      open_sockets env ~sw ~folder ~masc_port:(port_of masc)
+        ~editor:(Printf.sprintf "http://localhost:%d" free);
+      let check = Alcotest.(check string) in
+      check "from the editor" "masc heard hello" (said (socket "masc.sock"));
+      (* The editor starts after masc, and again while masc stays. *)
+      List.iter
+        (fun name ->
+           Eio.Switch.run (fun sw ->
+             answer_as name ~sw (listen env ~sw (socket "editor.sock"));
+             check "from a browser" (name ^ " heard hello") (said (loopback free))))
+        [ "the editor"; "the next editor" ]))
+;;
+
+let masc_listens_for_the_editor_on_this_computer_only env () =
+  with_base (fun folder ->
+    Eio.Switch.run (fun sw ->
+      let masc_port = port_of (listen env ~sw (loopback 0)) in
+      List.iter
+        (fun editor ->
+           open_sockets env ~sw ~folder ~editor ~masc_port;
+           Alcotest.(check (array string)) editor [||] (Sys.readdir folder))
+        [ "http://office.example.com:8080"; "https://localhost:8080"; "http://localhost" ]))
 ;;
 
 let the_editors_host_reaches_two_addresses () =
@@ -753,6 +824,14 @@ let () =
           ; case
               "a save sets the editor up without a restart"
               a_save_sets_the_editor_up_without_a_restart
+          ] )
+      ; ( "sockets"
+        , [ case
+              "an editor without a network has two sockets"
+              (an_editor_without_a_network_has_two_sockets env)
+          ; case
+              "masc listens for the editor on this computer only"
+              (masc_listens_for_the_editor_on_this_computer_only env)
           ] )
       ; ( "ingress"
         , [ case "the editor's host reaches two addresses" the_editors_host_reaches_two_addresses ]

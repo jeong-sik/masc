@@ -34,3 +34,7 @@ let address which =
 let secret_file_toml_key = "dashboard.office_editor_secret_file"
 let secret_file_store_name = "MASC_DASHBOARD_OFFICE_EDITOR_SECRET_FILE"
 let secret_file () = present secret_file_store_name
+
+let socket_folder_toml_key = "dashboard.office_editor_socket_folder"
+let socket_folder_store_name = "MASC_DASHBOARD_OFFICE_EDITOR_SOCKET_FOLDER"
+let socket_folder () = present socket_folder_store_name

@@ -241,6 +241,7 @@ let file_owned_keys =
   ; "dashboard.office_editor_url"
   ; "dashboard.office_editor_masc_url"
   ; "dashboard.office_editor_secret_file"
+  ; "dashboard.office_editor_socket_folder"
   ; "dashboard.agent_stuck_threshold_sec"
   ]
 ;;

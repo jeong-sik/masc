@@ -4,4 +4,4 @@
 
 ### Upgrade notes
 
-- `runtime.toml`에 엑셀 편집 키(`dashboard.office_editor_url`, `dashboard.office_editor_masc_url`, `dashboard.office_editor_secret_file`)를 하나라도 적었다면 이전 버전으로 되돌리기 전에 지워 주세요. 이전 버전은 이 키를 몰라서 `runtime.toml`을 거절해요.
+- `runtime.toml`에 엑셀 편집 키(`dashboard.office_editor_url`, `dashboard.office_editor_masc_url`, `dashboard.office_editor_secret_file`, `dashboard.office_editor_socket_folder`)를 하나라도 적었다면 이전 버전으로 되돌리기 전에 지워 주세요. 이전 버전은 이 키를 몰라서 `runtime.toml`을 거절해요.

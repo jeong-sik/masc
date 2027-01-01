@@ -1834,7 +1834,28 @@ let changed_due_not_past ~now ~(current : schedule_request) (request : schedule_
          })
 ;;
 
-type timing_update = Replace_timing | Keep_timing | Keep_recurrence
+type timing_update =
+  | Replace_timing
+  | Replace_upcoming of { expected_due_at : float; clock : unit -> float }
+  | Keep_timing
+  | Keep_recurrence
+
+(* A recurring definition keeps its instance id while its occurrences
+   advance. Check the occurrence itself after acquiring the ledger lock,
+   including a clock crossing the deadline before the runner marks it Due. *)
+let check_occurrence timing ~(current : schedule_request) (replacement : schedule_request) =
+  match timing with
+  | Replace_timing | Keep_timing | Keep_recurrence -> Ok ()
+  | Replace_upcoming { expected_due_at; clock } ->
+    let now = clock () in
+    if not (Float.equal current.due_at expected_due_at) then
+      Error (Invalid_timing "the next occurrence changed, compare the schedule again")
+    else if (Schedule_domain.mark_due ~now current).status <> Scheduled then
+      Error (Invalid_timing "the scheduled occurrence is no longer upcoming, compare again after it settles")
+    else if replacement.due_at <= now then
+      Error (Invalid_timing "the proposed first occurrence has passed, compare the schedule again")
+    else Ok ()
+;;
 
 (* Only the locked row establishes who scheduled this id. For replacement
    ownership, the target comes from the proposed payload but the scheduler
@@ -1892,7 +1913,7 @@ let update_request config ~authority ~now ~runner_tick_sec ?passes_per_run
           }
         in
         let request = match timing_update with
-          | Replace_timing -> request
+          | Replace_timing | Replace_upcoming _ -> request
           | Keep_recurrence -> { request with recurrence = current.recurrence }
           | Keep_timing ->
             (* The expiry is part of the timing a content edit keeps: a
@@ -1915,7 +1936,7 @@ let update_request config ~authority ~now ~runner_tick_sec ?passes_per_run
           match timing_update with
           | Keep_timing -> Ok ()
           | Keep_recurrence when same_due_second ~current request -> Ok ()
-          | Keep_recurrence | Replace_timing -> check_new_timing request
+          | Keep_recurrence | Replace_timing | Replace_upcoming _ -> check_new_timing request
         in
         let* () = interval_fires_as_declared ~runner_tick_sec ?passes_per_run request in
         let* () = expiry_reaches_first_due ~runner_tick_sec request in
@@ -1934,6 +1955,7 @@ let update_request config ~authority ~now ~runner_tick_sec ?passes_per_run
           ; edited_at = Some (Unix.gettimeofday ())
           ; prior_instance_ids }
         in
+        let* () = check_occurrence timing_update ~current request in
         let schedules = replace_schedule state.schedules request in
         let next_state = bump_state state ~schedules ~wakes:state.wakes in
         let* () = write_state config next_state in

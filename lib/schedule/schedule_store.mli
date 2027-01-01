@@ -281,15 +281,23 @@ val insert_request :
     prevents insertion. [passes_per_run] is
     {!Schedule_domain.interval_fires_as_declared}'s. *)
 
-type timing_update = Replace_timing | Keep_timing | Keep_recurrence
+type timing_update =
+  | Replace_timing
+  | Replace_upcoming of { expected_due_at : float; clock : unit -> float }
+  | Keep_timing
+  | Keep_recurrence
 (** [Keep_timing] reads the current due time, recurrence and expiry under the
     mutation lock. A content editor cannot restore a stale timing snapshot.
     An expiry on the replacement request replaces the stored one; an absent
     expiry keeps it. [Keep_recurrence] replaces the due time and expiry while
     retaining the latest recurrence under the mutation lock: the caller
     supplied a due input but omitted the recurrence kind. Echoing the
-    stored second does not require a fresh lookup of its region. Both
-    [Replace_timing] and [Keep_recurrence] can remove an expiry. *)
+    stored second does not require a fresh lookup of its region.
+    [Replace_upcoming] replaces the timing only while the observed occurrence
+    is still scheduled for the same future instant and the proposed first
+    run is still in the future. [clock] reads Unix time under the write lock.
+    A pending or advanced occurrence refuses the edit with [Invalid_timing].
+    Only [Keep_timing] keeps an omitted expiry. *)
 
 val update_request :
   Workspace_utils.config ->

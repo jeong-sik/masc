@@ -63,10 +63,6 @@ let check ~config ~keeper_caller rows (target : W.action) =
     |> Result.map_error refusal
   in
   let* timing = Timing.plan ~now:(Unix.gettimeofday ()) P.Lane_act request (Some target.rule) in
-  let* () =
-    if not (Timing.changes timing) || D.modify_allowed request.status then Ok ()
-    else Error "회차가 실행 중이거나 종료됐습니다. 다시 비교하세요."
-  in
   let seen =
     `List [ `String request.schedule_instance_id; `String target.installation_id; Timing.compared timing ]
     |> Yojson.Safe.to_string |> Plan.digest

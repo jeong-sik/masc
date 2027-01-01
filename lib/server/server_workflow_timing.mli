@@ -22,8 +22,9 @@ val plan
 
 val changes : t -> bool
 val compared : t -> Yojson.Safe.t
-(** Calendar edits compare the exact first run. An interval is relative to
-    the time the edit commits. *)
+(** A new rule must still replace the same upcoming occurrence. Calendar
+    edits also compare the exact first run of the proposed rule. An interval
+    is relative to the time the edit commits. *)
 
 val diff : Schedule_domain.schedule_request -> t -> string
 

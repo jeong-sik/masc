@@ -1912,6 +1912,33 @@ let test_workflow_retime_wake () =
           = Ok Payload.Patchbay_route))
 ;;
 
+let test_workflow_keeps_the_pending_occurrence () =
+  with_workflow_wake (fun _place config before read_current ->
+    let file = workflow_file (schedule_file ~delivery:"queue" () ^
+        "recurrence = {kind = 'interval', interval_sec = 7200}\n") in
+    let compared = workflow_preview config file in
+    let store label result =
+      result |> Result.map_error Schedule_store.store_error_to_string |> ok label in
+    let now = before.due_at in
+    ignore (store "a tick falls due"
+      (Schedule_store.refresh_due config ~now ~retention_days:Schedule_store.terminal_schedule_retention_days));
+    Alcotest.(check string) "a fresh comparison points out the pending tick" "refused"
+      (standing_word (find_row (workflow_preview config file) Item.Schedules));
+    Alcotest.(check (list string)) "an earlier comparison cannot skip the waiting occurrence" ["refused"]
+      (List.map outcome_word (workflow_apply config file compared));
+    let candidate = read_current () in
+    Alcotest.(check bool) "still waiting under the same registration" true
+      (candidate.status = Schedule_domain.Due && candidate.schedule_instance_id = before.schedule_instance_id);
+    let first = store "start" (Schedule_store.start_due_candidate config ~now ~candidate) in
+    let next = store "accept" (Schedule_store.accept_running config ~now ~attempt:first.attempt ()) in
+    Alcotest.(check (list string)) "a different upcoming occurrence requires a new comparison" ["conflict"]
+      (List.map outcome_word (workflow_apply config file compared));
+    Alcotest.(check bool) "the new occurrence survived the stale request" true
+      ((read_current ()).due_at = next.due_at && next.due_at > now);
+    Alcotest.(check (list string)) "once delivery finishes an operator can change the clock" ["written"]
+      (List.map outcome_word (workflow_apply config file (workflow_preview config file))))
+;;
+
 let test_workflow_retime_existing_patchbay () =
   let cable ~id ~source =
     Printf.sprintf {|
@@ -2013,7 +2040,13 @@ let test_workflow_retime_action () =
     Alcotest.(check bool) "the stored local clock" true
       (changed.recurrence = Schedule_domain.Daily { hour = 9; minute = 30; second = 0; timezone = "UTC" });
     Alcotest.(check bool) "the Keeper schedule was not touched" true
-      (keeper.schedule_instance_id = (read_current ()).schedule_instance_id))
+      (keeper.schedule_instance_id = (read_current ()).schedule_instance_id);
+    let later_plan = workflow_preview config later in
+    ignore (Schedule_store.refresh_due config ~now:changed.due_at
+              ~retention_days:Schedule_store.terminal_schedule_retention_days
+            |> Result.map_error Schedule_store.store_error_to_string |> ok "the action becomes due");
+    Alcotest.(check (list string)) "a waiting action also keeps its occurrence" ["refused"]
+      (List.map outcome_word (workflow_apply config later later_plan)))
 ;;
 
 let test_workflow_draft () =
@@ -2273,6 +2306,7 @@ let () =
       , [ Alcotest.test_case "documents and a subscription" `Quick test_workflow_documents
         ; Alcotest.test_case "reject ambiguous inputs" `Quick test_workflow_rejects_ambiguous_files
         ; Alcotest.test_case "retime a Keeper without touching the message" `Quick test_workflow_retime_wake
+        ; Alcotest.test_case "a clock edit cannot skip a pending or later occurrence" `Quick test_workflow_keeps_the_pending_occurrence
         ; Alcotest.test_case "retime a gated or double-wired Patchbay wake" `Quick test_workflow_retime_existing_patchbay
         ; Alcotest.test_case "retime only the existing direct action" `Quick test_workflow_retime_action
         ; Alcotest.test_case "generate an editable draft without writing" `Quick test_workflow_draft

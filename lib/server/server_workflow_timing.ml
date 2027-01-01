@@ -6,7 +6,7 @@ type first = After_interval of int | On_calendar of float
 
 type t =
   | Keep
-  | Change of { rule : D.recurrence; first : first }
+  | Change of { rule : D.recurrence; first : first; expected_due_at : float }
 
 let active ~config ~keeper_caller =
   let* state, source =
@@ -84,6 +84,13 @@ let plan ~now kind (request : D.schedule_request) = function
   | None -> Ok Keep
   | Some rule when rule = request.recurrence -> Ok Keep
   | Some rule ->
+    let* () =
+      match (D.mark_due ~now request).status with
+      | Scheduled -> Ok ()
+      | Due -> Error "아직 전달되지 않은 회차가 있습니다. 그 회차가 처리된 뒤 다시 비교하세요."
+      | Running -> Error "실행 중인 회차가 끝난 뒤 다시 비교하세요."
+      | Expired | Cancelled | Succeeded | Failed -> Error "이미 종료된 예약입니다."
+    in
     let* rule = D.validate_recurrence rule in
     let* first =
       match rule with
@@ -106,24 +113,24 @@ let plan ~now kind (request : D.schedule_request) = function
       |> Result.map_error (fun (_ : D.expiry_before_reachable_due) ->
         "만료 전에 첫 회차를 실행할 수 없습니다.")
     in
-    Change { rule; first }
+    Change { rule; first; expected_due_at = request.due_at }
 ;;
 
 let changes = function Keep -> false | Change _ -> true
 
 let compared = function
   | Keep -> `Null
-  | Change { rule; first } ->
+  | Change { rule; first; expected_due_at } ->
     let at = match first with After_interval _ -> `Null | On_calendar time -> `Float time in
-    `List [ D.recurrence_to_yojson rule; at ]
+    `List [ `Float expected_due_at; D.recurrence_to_yojson rule; at ]
 ;;
 
 let diff (r : D.schedule_request) = function
   | Keep -> ""
-  | Change { rule; first } ->
+  | Change { rule; first; _ } ->
     let next = match first with
       | After_interval _ -> "저장 후 한 주기가 지나면 처음 실행"
-      | On_calendar at -> "다음 실행 " ^ Time_codec.rfc3339_of_unix at
+      | On_calendar at -> "다음 실행 (UTC) " ^ Time_codec.rfc3339_of_unix at
     in
     Printf.sprintf "\n- %s\n+ %s\n%s" (D.recurrence_summary r.recurrence) (D.recurrence_summary rule) next
 ;;
@@ -133,7 +140,9 @@ let update ~config kind (r : D.schedule_request) timing ~payload =
   let timing_update, recurrence, due_at =
     match timing with
     | Keep -> Schedule_store.Keep_timing, r.recurrence, r.due_at
-    | Change { rule; first } -> Schedule_store.Replace_timing, rule, due ~now first
+    | Change { rule; first; expected_due_at } ->
+      Schedule_store.Replace_upcoming { expected_due_at; clock = Unix.gettimeofday },
+      rule, due ~now first
   in
   Schedule_service.update config ~authority:Schedule_store.Operator_authority ~now
     ~runner_tick_sec:(Env_config_runtime_services.ScheduleRunner.interval_sec_live ())

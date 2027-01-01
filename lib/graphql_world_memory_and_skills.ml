@@ -384,6 +384,20 @@ let make_fields (type ctx)
                 Schema.enum_value (Keeper_memory_writer_health.alarm_token alarm) ~value:alarm)
              Librarian_level.all_alarms)
 
+    let world_memory_writer_backlog_name : Keeper_memory_writer_health.backlog -> string = function
+      | No_open_store -> "NO_OPEN_STORE"
+      | Caught_up -> "CAUGHT_UP"
+      | Paused -> "PAUSED"
+      | Pending -> "PENDING"
+      | Check_failed -> "CHECK_FAILED"
+
+    let world_memory_writer_backlog_typ =
+      Schema.enum "WorldMemoryWriterBacklog"
+        ~values:
+          (List.map
+             (fun v -> Schema.enum_value (world_memory_writer_backlog_name v) ~value:v)
+             Keeper_memory_writer_health.all_of_backlog)
+
     let world_memory_writer_level_typ =
       Schema.enum "WorldMemoryWriterLevel"
         ~values:
@@ -414,10 +428,14 @@ let make_fields (type ctx)
               ~typ:(Schema.non_null (Schema.list (Schema.non_null world_memory_writer_alarm_typ)))
               ~args:Arg.[]
               ~resolve:(fun _ ((_, row) : string * Keeper_memory_writer_health.row) -> row.alarms)
-          ; Schema.field "unread"
+          ; Schema.field "backlog"
+              ~typ:(Schema.non_null world_memory_writer_backlog_typ)
+              ~args:Arg.[]
+              ~resolve:(fun _ ((_, row) : string * Keeper_memory_writer_health.row) -> row.backlog)
+          ; Schema.field "hasLane"
               ~typ:Schema.bool
               ~args:Arg.[]
-              ~resolve:(fun _ ((_, row) : string * Keeper_memory_writer_health.row) -> row.unread)
+              ~resolve:(fun _ ((_, row) : string * Keeper_memory_writer_health.row) -> row.has_lane)
           ; Schema.field "stopReason"
               ~typ:Schema.string
               ~args:Arg.[]

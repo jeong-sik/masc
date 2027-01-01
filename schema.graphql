@@ -10019,7 +10019,8 @@ type WorldMemoryWriter {
   state: WorldMemoryWriterState!
   level: WorldMemoryWriterLevel!
   alarms: [WorldMemoryWriterAlarm!]!
-  unread: Boolean
+  backlog: WorldMemoryWriterBacklog!
+  hasLane: Boolean
   stopReason: String
   availableActs: [WorldMemoryAct!]!
   snapshotFile: WorldMemorySnapshotFile
@@ -10034,6 +10035,14 @@ enum WorldMemoryWriterAlarm {
   W1
   W2
   W3
+}
+
+enum WorldMemoryWriterBacklog {
+  NO_OPEN_STORE
+  CAUGHT_UP
+  PAUSED
+  PENDING
+  CHECK_FAILED
 }
 
 enum WorldMemoryWriterLevel {

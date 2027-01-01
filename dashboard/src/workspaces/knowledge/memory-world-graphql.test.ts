@@ -62,7 +62,7 @@ describe('what the Memory tab says of the shared memory', () => {
     resetRouterForTests(MEMORY_JOB_PATH)
     answer = () => worldMemoryGraphqlBody({
       writers: { errorCount: 0, warnCount: 0, keepers: [
-        { keeper: 'beta', state: 'RESTING', level: 'OK', alarms: [], unread: false, stopReason: null, availableActs: ['RESUME'], snapshotFile: null },
+        { keeper: 'beta', state: 'RESTING', level: 'OK', alarms: [], backlog: 'CAUGHT_UP', hasLane: true, stopReason: null, availableActs: ['RESUME'], snapshotFile: null },
       ] },
     })
     const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
@@ -76,12 +76,12 @@ describe('what the Memory tab says of the shared memory', () => {
 
   it('keeps request gaps and unprocessed records separate and removes resolved warnings on refresh', async () => {
     resetRouterForTests(MEMORY_JOB_PATH)
-    const calm = { state: 'IDLE', level: 'OK', alarms: [], unread: false, stopReason: null, availableActs: [], snapshotFile: null } as const
+    const calm = { state: 'IDLE', level: 'OK', alarms: [], backlog: 'CAUGHT_UP', hasLane: true, stopReason: null, availableActs: [], snapshotFile: null } as const
     answer = () => worldMemoryGraphqlBody({
       writers: { errorCount: 1, warnCount: 1, keepers: [
-        { ...calm, keeper: 'waiting', unread: true },
+        { ...calm, keeper: 'waiting', backlog: 'PENDING' },
         { ...calm, keeper: 'gap', level: 'WARN', alarms: ['W2', 'W3'] },
-        { ...calm, keeper: 'failure', level: 'ERROR', alarms: ['E3', 'W2'], unread: true, state: 'ASKING' },
+        { ...calm, keeper: 'failure', level: 'ERROR', alarms: ['E3', 'W2'], backlog: 'PENDING', state: 'ASKING' },
       ] },
     })
     const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
@@ -92,6 +92,7 @@ describe('what the Memory tab says of the shared memory', () => {
     expect(waiting!.textContent).toMatch(/waiting.*읽을 기록 있음/s)
     expect(waiting!.textContent).not.toMatch(/W2|빈 구간/)
     expect(within(gap!).queryByRole('button')).toBeNull()
+    expect(within(gap!).getByText('복구 작업 없음')).toBeTruthy()
     expect(job.getByText('경고 1')).toBeTruthy()
     answer = () => worldMemoryGraphqlBody({
       writers: { errorCount: 0, warnCount: 0, keepers: [{ ...calm, keeper: 'gap' }] },
@@ -100,6 +101,26 @@ describe('what the Memory tab says of the shared memory', () => {
     await waitFor(() => expect(job.queryAllByText('W2')).toHaveLength(0))
     expect(job.getByRole('row', { name: /gap/ })).toBeTruthy()
     expect(job.queryByText('경고 1')).toBeNull()
+  })
+
+  it('distinguishes unread work without a model, a disabled writer and an unreadable log', async () => {
+    resetRouterForTests(MEMORY_JOB_PATH)
+    const missing = { state: 'IDLE', level: 'WARN', alarms: ['W1'], hasLane: false, stopReason: null, availableActs: [], snapshotFile: null } as const
+    answer = () => worldMemoryGraphqlBody({
+      writers: { errorCount: 0, warnCount: 2, keepers: [
+        { ...missing, keeper: 'missing', backlog: 'PENDING' },
+        { ...missing, keeper: 'disabled', level: 'OK', alarms: [], backlog: 'PAUSED' },
+        { ...missing, keeper: 'broken', backlog: 'CHECK_FAILED' },
+      ] },
+    })
+    const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const job = within(await view.findByRole('region', { name: '기억 정리' }))
+    const row = (name: RegExp) => job.getByRole('row', { name })
+    expect(row(/missing/).textContent).toMatch(/읽을 기록 있음.*모델 설정/s)
+    expect(row(/disabled/).textContent).toContain('자동 읽기 꺼짐')
+    expect(row(/disabled/).textContent).not.toMatch(/모델 설정|W1/)
+    expect(row(/broken/).textContent).toMatch(/확인 실패.*턴 기록/s)
+    expect(row(/broken/).textContent).not.toMatch(/읽을 기록 있음|모델 설정/)
   })
 
   it('leads from the shared memory to the memory job when it fails for a Keeper, and only then', async () => {
@@ -119,7 +140,7 @@ describe('what the Memory tab says of the shared memory', () => {
       claims: [{ claimId: 'wf-1', claim: 'First' }, { claimId: 'wf-2', claim: 'Second' }],
       edges: [{ fromFactId: 'wf-2', toFactId: 'wf-1', kind: 'REFINES' }],
       writers: { errorCount: 1, warnCount: 2, keepers: [
-        { keeper: 'beta', state: 'IDLE', level: 'WARN', alarms: ['W2'], unread: false, stopReason: null, availableActs: [], snapshotFile: { kind: 'ABSENT', sha: null, bytes: null } },
+        { keeper: 'beta', state: 'IDLE', level: 'WARN', alarms: ['W2'], backlog: 'CAUGHT_UP', hasLane: true, stopReason: null, availableActs: [], snapshotFile: { kind: 'ABSENT', sha: null, bytes: null } },
       ] },
     })
     expect(total(view, 'Claims')).toBe('2')

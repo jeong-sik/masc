@@ -47,7 +47,7 @@ val section_json : config:Workspace.config -> Yojson.Safe.t
 
 (** What a reader that draws a Keeper's writer needs from a row: the state, the
     acts the operator may take, and, for a stopped store, the snapshot file as
-    it is on disk. Alarms and unread status are from this same observation.
+    it is on disk. Alarms and backlog status are from this same observation.
     The request and the reading position stay in {!section_json}. *)
 type act =
   | Act_resume
@@ -72,12 +72,24 @@ type snapshot_file =
       }
   | Snapshot_fault of Librarian_snapshot_fault.t
 
+(** [Check_failed] includes an unreadable line or an unannounced reset.
+    It keeps the same conservative alarm as [Pending]. [Paused] has
+    readable work but automatic extraction is off. *)
+type backlog =
+  | No_open_store
+  | Caught_up
+  | Paused
+  | Pending
+  | Check_failed
+[@@deriving enumerate]
+
 type row =
   { state : state
   ; alarms : Librarian_level.alarm list
-  ; unread : bool option
-      (** [None] without an open store. Paused work can be unread.
-          A request gap can occur even when nothing is unread. *)
+  ; backlog : backlog
+  ; has_lane : bool option
+      (** A declared model lane, not its current capacity.
+          [None] before boot and after retirement. *)
   ; available_acts : act list
   ; pending_molt : Librarian_lifecycle.molt_trigger option
       (** The label the next molt ask will carry. *)

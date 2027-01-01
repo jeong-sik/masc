@@ -9,7 +9,7 @@ import { MemoryJobState } from './memory-job-state'
 import type { LibrarianWriterRow, LibrarianWriters } from './types'
 
 const keeper = (name: string, over: Partial<LibrarianWriterRow> = {}): LibrarianWriterRow => ({
-  keeper: name, state: 'idle', level: 'OK', alarms: [], unread: false, stopReason: null, availableActs: [],
+  keeper: name, state: 'idle', level: 'OK', alarms: [], backlog: 'CAUGHT_UP', hasLane: true, stopReason: null, availableActs: [],
   snapshotSha: null, snapshotBytes: null, snapshotFault: null, ...over,
 })
 
@@ -40,19 +40,19 @@ it('puts the Keepers that wait for a person first, and offers only what the serv
   const rows = show(
     keeper('calm'),
     keeper('tired', { state: 'resting', availableActs: ['resume'] }),
-    keeper('broken', { state: 'stopped', level: 'ERROR', alarms: ['E1'], unread: null, availableActs: ['resume', 'adopt'], snapshotSha: 'sha-1', snapshotBytes: 10 }),
+    keeper('broken', { state: 'stopped', level: 'ERROR', alarms: ['E1'], backlog: 'NO_OPEN_STORE', hasLane: null, availableActs: ['resume', 'adopt'], snapshotSha: 'sha-1', snapshotBytes: 10 }),
   )
   expect(rows.map((row) => ['broken', 'tired', 'calm'].find((name) => row.textContent?.includes(name)))).toEqual(['broken', 'tired', 'calm'])
   expect(rows.map((row) => row.querySelectorAll('.kn-actions button').length)).toEqual([2, 1, 0])
 })
 
 it('does not offer to take a memory file there is none of', () => {
-  const [row] = show(keeper('broken', { state: 'stopped', level: 'ERROR', alarms: ['E1'], unread: null, availableActs: ['adopt'], snapshotFault: 'absent' }))
+  const [row] = show(keeper('broken', { state: 'stopped', level: 'ERROR', alarms: ['E1'], backlog: 'NO_OPEN_STORE', hasLane: null, availableActs: ['adopt'], snapshotFault: 'absent' }))
   expect(row!.querySelector('.kn-actions button')).toBeNull()
 })
 
 it('asks for what an act has to name, and sends that for the Keeper of the row', async () => {
-  const [row] = show(keeper('stuck', { state: 'refused_at_bottom', level: 'ERROR', alarms: ['E2'], unread: true, availableActs: ['skip_item'] }))
+  const [row] = show(keeper('stuck', { state: 'refused_at_bottom', level: 'ERROR', alarms: ['E2'], backlog: 'PENDING', hasLane: true, availableActs: ['skip_item'] }))
   fireEvent.click(row!.querySelector('.kn-actions button')!)
   expect(sent).not.toHaveBeenCalled()
 

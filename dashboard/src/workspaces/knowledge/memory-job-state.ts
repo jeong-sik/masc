@@ -14,7 +14,7 @@ import { modelJobPath } from '../../routes/paths'
 import { jobWords, say } from '../models/words'
 import { SettingsLink } from '../settings/settings-link'
 import { MemoryActButtons, MemoryActPanel, stopWords, useMemoryActs, type MemoryActTarget } from './memory-acts'
-import { writerAlarms, writerLevels } from './memory-writer-alerts'
+import { writerAlarmWords, writerBacklogs, writerLevels } from './memory-writer-alerts'
 import { formatBytes, type LibrarianWriterRow, type LibrarianWriters, type MemoryWriterState } from './types'
 
 const JOB = 'librarian_memory'
@@ -66,15 +66,17 @@ function stateWords(state: MemoryWriterState): StateWords {
 function State({ row }: { readonly row: LibrarianWriterRow }) {
   const { words, tone } = stateWords(row.state)
   const level = writerLevels[row.level]
+  const showBacklog = row.alarms.length > 0 || (row.backlog !== 'CAUGHT_UP' && row.backlog !== 'NO_OPEN_STORE')
   return html`
     <div className="kn-writer-status">
       <span className=${`kn-badge kn-badge--${level.tone ?? tone}`}>${resolveCopy(words)}</span>
       ${level.tone !== null && html`<strong>${resolveCopy(level)}</strong>`}
-      ${(row.unread || row.alarms.length > 0) && html`<span>${row.unread === null
-        ? say('남은 기록 확인 불가', 'Backlog unknown')
-        : row.unread ? say('읽을 기록 있음', 'Unread records') : say('읽을 기록 없음', 'No unread records')}</span>`}
+      ${showBacklog && html`<span>${resolveCopy(writerBacklogs[row.backlog])}</span>`}
     </div>
-    ${row.alarms.map(code => html`<p className="kn-writer-alarm" key=${code}><code>${code}</code> ${resolveCopy(writerAlarms[code])}</p>`)}
+    ${row.alarms.map(code => html`
+      <p className="kn-writer-alarm" key=${code}>
+        <code>${code}</code> ${resolveCopy(writerAlarmWords(code, row.backlog, row.hasLane))}
+      </p>`)}
     ${row.stopReason !== null && html`<p>${stopWords(row.stopReason)}</p>`}
     ${row.snapshotFault !== null && html`<p>${say('기억 파일', 'Memory file')}: <span className="mono">${row.snapshotFault}</span></p>`}
     ${row.snapshotSha !== null && html`<p>${say('기억 파일', 'Memory file')}: ${formatBytes(row.snapshotBytes)}</p>`}
@@ -115,7 +117,9 @@ export function MemoryJobState({ writers, fresh, onActed }: {
     ...(acts.mayAct ? [{
       id: 'acts',
       header: say('할 수 있는 일', 'What you can do'),
-      cell: (row: LibrarianWriterRow) => html`<${MemoryActButtons} acts=${acts} target=${targetOf(row)} />`,
+      cell: (row: LibrarianWriterRow) => html`
+        <${MemoryActButtons} acts=${acts} target=${targetOf(row)}
+          emptyLabel=${say('복구 작업 없음', 'No recovery available')} />`,
     }] : []),
   ]
 

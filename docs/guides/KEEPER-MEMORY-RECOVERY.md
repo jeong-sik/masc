@@ -10,7 +10,7 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
 | 관측 | 의미 | 다음 행동 |
 |---|---|---|
 | `booting` | 잠금이나 저장소를 여는 중 | 기다린다. |
-| `idle`, `unread`가 `false` | 읽지 않은 턴이 없음 | 할 일이 없다. |
+| `idle`, `unread`가 `false` | 턴 로그에 읽을 기록이 없음 | 읽기를 다시 시작할 이유는 없다. `W2`가 보이면 [요청에서 빠진 구간](#요청의-시작-위치를-비교할-수-없는-경우)을 확인한다. |
 | `idle`, `unread`가 `true`, `lane`이 `false` | 읽을 턴이 있지만 모델에 묻지 않음 | 먼저 `memory_os.librarian`을 확인한다. 자동 추출을 켰다면 아래 순서로 모델 설정을 확인한다. |
 | `asking` | Librarian에게 묻고 답을 기다림 | 기다린다. |
 | `resting` | 읽지 않은 것이 있고 마지막 질문이 반영 없이 끝남 | 다음 주기에 다시 묻는다. 모든 slot이 제공자 때문에 휴식 중이면 하나가 풀릴 때까지 묻지 않는다. |
@@ -160,9 +160,14 @@ Keeper, 경고만 있는 Keeper, 나머지 Keeper 순으로 연다. 같은 행�
 Memory writer의 상태와 할 수 있는 조치는 `/health?full=1`의 `librarian` 섹션(`available_acts`)과
 GraphQL `worldMemory`의 `writers`(`availableActs`)에 나온다.
 `writers.keepers`의 `level`과 `alarms`는 같은 관측의 등급과 경고·오류 코드다.
-`unread`는 읽을 기록이 있거나 읽기를 확인하다 오류가 나면 `true`다.
-읽기를 멈춰 둔 동안에도 남은 기록이 있으면 `true`이며, 저장소가 열려 있지
-않으면 `null`이다. 요청 위치와 원문은 이 세 필드에 넣지 않는다.
+`backlog`는 읽을 기록이 없는 `CAUGHT_UP`, 남은 `PENDING`, 남았지만 자동
+읽기를 꺼 둔 `PAUSED`, 확인에 실패한 `CHECK_FAILED`, 열린 저장소가 없는
+`NO_OPEN_STORE`를 구분한다. 건강 상태의 `unread`는 `PENDING`, `PAUSED`,
+`CHECK_FAILED` 세 경우 모두 `true`다. 확인 실패만으로 대기 기록을 확정할 수 없다.
+`hasLane`은 작성기에 모델 순서가 지정됐는지를 나타낸다. 지금 그 모델을 쓸 자리가
+있는지는 별도다. 시작 전과 종료 후에는 `null`이다. `W1`에서 읽을 기록이 있고
+`hasLane`이 `false`이면 기억 정리 모델 설정을 확인한다. 턴 기록을 확인하지
+못했다면 그 원인부터 확인한다. 요청 위치와 원문은 이 조회에 추가하지 않는다.
 
 Keeper별 Memory의 크기, 읽기 실패,
 경보는 GraphQL `keeperMemoryHealth`와 `keeperMemoryHealthFleet`으로 읽는다. 읽을 권한이

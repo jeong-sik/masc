@@ -1,0 +1,15 @@
+singleton Theme 1.0 Theme.qml
+Box 1.0 Box.qml
+Words 1.0 Words.qml
+DayChip 1.0 DayChip.qml
+HotMark 1.0 HotMark.qml
+LoafOffer 1.0 LoafOffer.qml
+LoafRow 1.0 LoafRow.qml
+NameField 1.0 NameField.qml
+NoteCard 1.0 NoteCard.qml
+PackSelect 1.0 PackSelect.qml
+PickButton 1.0 PickButton.qml
+RiseBar 1.0 RiseBar.qml
+TickRow 1.0 TickRow.qml
+WhenList 1.0 WhenList.qml
+OrderDeskScreen 1.0 OrderDeskScreen.qml

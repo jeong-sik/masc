@@ -168,7 +168,9 @@ type ('accepted, 'rejection, 'record_error, 'wait_end) walk_result =
     [on_failed] hears that a slot failed while others remain, and
     [on_advance] records the move once the next seat is held, as in
     {!Exact_lane_walk.walk}. [on_wait] reports its grouped seat observations
-    before queuing. [await_stop] ends a wait for a seat there: the
+    before queuing. [caller] determines both the admission class and
+    the background flow for every HTTP or client queue in this walk.
+    [await_stop] ends a wait for a seat there: the
     walk stops with [Wait_ended] of what it returned.
 
     {b Capture.} Inside a run's {!Exact_lane_slot_capture.with_capture},
@@ -185,7 +187,7 @@ val walk
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> clock:_ Eio.Time.clock
   -> base_dir:string
-  -> admission_class:Llm_provider.Admission_class.t
+  -> caller:Standalone_lane.caller_lane
   -> messages:Llm_provider.Types.message list
   -> requirement:Agent_core.Exact_output.output_requirement
   -> cli_request:cli_request option

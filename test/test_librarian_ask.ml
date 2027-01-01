@@ -388,7 +388,7 @@ let test_cli_outcomes () =
     let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ = Ok (answer ()) in
     Memory_lane_usage.observe Read_range (fun () ->
       Slots.walk ~runner ~net:fixture.env.net ~clock:fixture.env.clock ~base_dir:fixture.env.base_dir
-        ~admission_class:Llm_provider.Admission_class.Standard ~messages:[] ~requirement
+        ~caller:(Standalone_lane.Standalone Librarian_memory) ~messages:[] ~requirement
         ~cli_request:(Some { Slots.system_prompt = ""; prompt = "Return the decision." })
         ~before_measurement_dispatch:proceed ~on_measurement_terminal:proceed
         ~before_dispatch:proceed

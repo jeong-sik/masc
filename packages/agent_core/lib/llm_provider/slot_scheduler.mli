@@ -1,9 +1,11 @@
 (** Slot scheduler for LLM requests.
 
     When capacity is exhausted, requests are queued by their
-    {!Admission_class.t} in [Priority > Standard > Background] order. Within a
-    class, slots are granted in arrival order. [Seat_order_laws] decides it;
-    [proofs/seat_order] proves that order for any number of callers.
+    {!Admission_class.t} in [Priority > Standard > Background] order.
+    [Seat_order_laws] decides the class of each grant and accounts for
+    every permit. [proofs/seat_order] proves that layer. Priority and
+    Standard are FIFO. Background grants rotate among active flows,
+    FIFO within each flow. See {!background_flow}.
 
     Cancel-safe: whether a waiter owns a slot once its wait has ended is
     decided by the waiter's state transition, not by how the wait ended. A
@@ -15,6 +17,13 @@
 
 type t
 
+type background_flow
+(** One producer of background requests. Share a handle across all asks
+    of that producer. The scheduler keeps it only while it has waiters.
+    Each scheduler rotates independently. *)
+
+val create_background_flow : unit -> background_flow
+
 (** Create a scheduler with [max_slots] concurrent permits.
 
     With [priority_run_limit = Some limit], a freed slot goes to the oldest
@@ -23,13 +32,14 @@ type t
     Independently, after [limit] foreground ([Priority] or [Standard])
     grants while [Background] waits, the next slot goes to [Background].
     A background grant does not reset the priority grants owed to a waiting
-    [Standard] request. Each class keeps arrival order; both lower classes
+    [Standard] request. Both lower classes
     receive bounded service while higher classes keep arriving: when a class
-    has [n] requests in line, each of them sees fewer than
-    [n * (limit + 1)] grants pass it as [Background], [2 * n * (limit + 1)]
-    as [Standard] and [4 * n] as [Priority], as long as [limit] stays the
-    same. The bound counts permit grants, not elapsed time, and does not
-    preempt holders.
+    has [n] requests in line, fewer than [n * (limit + 1)] grants precede
+    the nth Background turn, [2 * n * (limit + 1)] precede the nth Standard
+    turn and [4 * n] the nth Priority turn, while the queue stays nonempty
+    and [limit] stays the same. A background flow with [k] other flows
+    ahead sees at most [k] other Background grants before its next turn.
+    The bounds count grants, not elapsed time, and do not preempt holders.
 
     With [priority_run_limit = None], strict [Priority > Standard > Background]
     ordering applies with zero artificial run-limit default, zero priority
@@ -122,9 +132,13 @@ val try_acquire : t -> bool
 
 (** Wait for a slot as {!with_permit} does and return once the caller owns
     it. [on_queue] is called as {!with_permit} calls it. A cancelled wait,
-    or a raise from [on_queue], leaves no slot held and no waiter queued. *)
+    or a raise from [on_queue], leaves no slot held and no waiter queued.
+    [background_flow] groups Background waits only. Unspecified Background
+    waits share one FIFO. A grant moves a still-waiting flow to the back.
+    Cancellation removes exactly that request without spending a turn. *)
 val acquire_held
   :  ?on_queue:(unit -> wait_end -> unit)
+  -> ?background_flow:background_flow
   -> admission_class:Admission_class.t
   -> t
   -> unit

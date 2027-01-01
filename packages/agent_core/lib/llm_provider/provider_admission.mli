@@ -20,7 +20,8 @@
 
     Waiting for a permit is not pre-dispatch denial: no request is refused or
     dropped. Waiters are queued in strict [Priority > Standard > Background]
-    order (within each class, grants follow arrival order). When an endpoint
+    order. Background producers take turns with FIFO within each producer.
+    Priority and Standard each keep arrival order. When an endpoint
     also declares [admission_priority_run_limit], a waiting [Standard] request
     runs after that many [Priority] grants, and deferrable [Background] requests
     receive a slot after that many foreground grants while they wait, without
@@ -233,9 +234,12 @@ val take_first_seat
     order, with a snapshot of the scheduler that blocked them. The counts
     cover all users of that scheduler and exclude this new submission.
     They are neither a queue position nor a reservation. The callback
-    must not block. If it raises, no permit or waiter is left behind. *)
+    must not block. If it raises, no permit or waiter is left behind.
+    [background_flow] follows this request across the race and any
+    endpoint-to-account handoff. Only Background queues use it. *)
 val take_first_seat_until
   :  ?on_wait:(('owner list * Slot_scheduler.wait_snapshot) list -> unit)
+  -> ?background_flow:Slot_scheduler.background_flow
   -> 'owner * seat_source
   -> ('owner * seat_source, 'reason) result Seq.t
   -> ('owner * seat, 'reason) result

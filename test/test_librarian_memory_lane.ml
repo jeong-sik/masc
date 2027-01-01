@@ -175,7 +175,7 @@ let test_the_cli_visit_uses_its_seat_runtime () =
     let requirement = Exact.make_output_requirement ~schema ~minimum_guarantee:Json_syntax in
     let result =
       Slots.walk ~runner ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
-        ~base_dir:root ~admission_class:Llm_provider.Admission_class.Standard ~messages:[]
+        ~base_dir:root ~caller:(Standalone_lane.Standalone Librarian_memory) ~messages:[]
         ~requirement ~cli_request:(Some { system_prompt = ""; prompt = "say {}" })
         ~before_measurement_dispatch:proceed ~on_measurement_terminal:proceed
         ~before_dispatch:proceed

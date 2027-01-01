@@ -346,7 +346,7 @@ let execute
         ~net
         ~clock
         ~base_dir:base_path
-        ~admission_class:(Standalone_lane.admission_class Librarian)
+        ~caller:(Standalone_lane.Standalone Librarian)
         ~messages
         ~requirement
         ~cli_request:

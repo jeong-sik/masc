@@ -82,7 +82,7 @@ let execute_prepared_flow_with_queue_ops_current
         ~net
         ~clock
         ~base_dir:entry.audit_base_path
-        ~admission_class:(Standalone_lane.admission_class Hitl_auto_judge)
+        ~caller:(Standalone_lane.Standalone Hitl_auto_judge)
         ~messages:
           (messages_for_summary
              ~system_prompt:prepared.system_prompt

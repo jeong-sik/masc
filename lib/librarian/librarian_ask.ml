@@ -276,7 +276,7 @@ let walk_lane env ~operation ~(lane : Lane.t) ~resolved ~known ~schema ~asked te
       ~net:env.net
       ~clock:env.clock
       ~base_dir:env.base_dir
-      ~admission_class:(Standalone_lane.admission_class Librarian_memory)
+      ~caller:(Standalone_lane.Standalone Librarian_memory)
       ~messages:[ Llm_provider.Types.user_msg text ]
       ~requirement
       ~cli_request:(Some { Exact_lane_slots.system_prompt = ""; prompt = text })

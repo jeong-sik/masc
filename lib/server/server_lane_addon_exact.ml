@@ -271,7 +271,7 @@ let call ~before_dispatch ~after_failed_call ~cli_runner ~base_path ~slots ~size
     let runner = Option.map (fun run -> run ~images:cli_images) cli_runner in
     let result =
       Slots.walk ?runner ~net ~clock ~base_dir:base_path
-        ~admission_class:(Standalone_lane.admission_class_of_caller Lane_addon) ~messages ~requirement
+        ~caller:Standalone_lane.Lane_addon ~messages ~requirement
         ~cli_request ~cli_images
         ~before_measurement_dispatch:(fun _ -> guard Addon.Measurement)
         ~on_measurement_terminal:(fun _ -> Ok ())

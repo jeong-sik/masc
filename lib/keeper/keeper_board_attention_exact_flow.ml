@@ -696,7 +696,7 @@ let execute
         ~net:prepared.net
         ~clock
         ~base_dir:prepared.base_path
-        ~admission_class:(Standalone_lane.admission_class Board_attention)
+        ~caller:(Standalone_lane.Standalone Board_attention)
         ~messages:[ message Agent_core.Types.User prepared.prompt ]
         ~requirement:prepared.requirement
         ~cli_request:(Some { Exact_lane_slots.system_prompt = ""; prompt = prepared.prompt })

@@ -1,9 +1,9 @@
 (** Slot scheduler for LLM requests.
 
-    [Seat_order_laws] decides who gets a slot. It is extracted from
-    [proofs/seat_order], where its order and its counts are proved for any
-    number of callers. This module keeps that state under a [Stdlib.Mutex],
-    settles a grant against a departure with a compare-and-set, and wakes
+    [Seat_order_laws] decides which class gets a slot. It is extracted
+    from [proofs/seat_order]. This module assigns a Background turn to
+    a producer and settles grants and departures under the same mutex
+    as the class decision. It wakes
     each waiter through its own [Eio.Promise] after the mutex is released.
     A critical section only moves the state and never blocks or switches
     fibers, so it also runs outside an Eio fiber ({!reconfigure} from a
@@ -16,14 +16,57 @@ type waiter_state =
   | Granted
   | Cancelled
 
+type background_flow = unit ref
+
+let create_background_flow () = ref ()
+let shared_flow = create_background_flow ()
+
 type waiter =
   { resolver : unit Eio.Promise.u
-  ; state : waiter_state Atomic.t
+  ; mutable state : waiter_state
   ; admission_class : Admission_class.t
+  ; flow : background_flow
   }
 
+(* The class scheduler sees one ticket per request, including on a
+   batch grant at reconfiguration. Background tickets are interchangeable:
+   each names the next turn of a nonempty producer, never a particular
+   waiter. Keep the ring in turn order and one FIFO per active producer. *)
+type ticket = Foreground of waiter | Background_turn
+
+module Background = struct
+  module Line = Seat_order_laws
+  type t = (background_flow * waiter Line.line) list
+
+  let rec join waiter = function
+    | [] -> [ waiter.flow, Line.join_line waiter Line.empty_line ]
+    | (flow, line) :: rest when flow == waiter.flow ->
+      (flow, Line.join_line waiter line) :: rest
+    | group :: rest -> group :: join waiter rest
+  ;;
+
+  let take = function
+    | [] -> invalid_arg "Slot_scheduler: no producer for background turn"
+    | (flow, line) :: rest ->
+      (match Line.take_oldest (fun _ -> true) line with
+       | None, _ -> invalid_arg "Slot_scheduler: empty background flow"
+       | Some waiter, tail ->
+         waiter, if Line.line_is_empty tail then rest else rest @ [ flow, tail ])
+  ;;
+
+  let rec leave waiter = function
+    | [] -> invalid_arg "Slot_scheduler: absent background flow"
+    | (flow, line) :: rest when flow == waiter.flow ->
+      (match Line.without_first (fun w -> w == waiter) (Line.waiting_in line) with
+       | [] -> rest
+       | ln_front -> (flow, { Line.ln_front; ln_back = [] }) :: rest)
+    | group :: rest -> group :: leave waiter rest
+  ;;
+end
+
 type t =
-  { mutable seats : waiter Seat_order_laws.seats
+  { mutable seats : ticket Seat_order_laws.seats
+  ; mutable background : Background.t
   ; mutex : Stdlib.Mutex.t
   }
 
@@ -45,12 +88,13 @@ let check_allowance ~caller ~max_slots ~priority_run_limit =
 let create ~max_slots ~priority_run_limit =
   check_allowance ~caller:"create" ~max_slots ~priority_run_limit;
   { seats = Seat_order_laws.open_seats max_slots priority_run_limit
+  ; background = []
   ; mutex = Stdlib.Mutex.create ()
   }
 ;;
 
 (* Takes a free slot, or joins the line of its class. *)
-let request_slot t ~admission_class =
+let request_slot ?(background_flow = shared_flow) t ~admission_class =
   Stdlib.Mutex.protect t.mutex (fun () ->
     if Seat_order_laws.seat_is_free t.seats
     then (
@@ -58,14 +102,31 @@ let request_slot t ~admission_class =
       `Got_slot)
     else (
       let promise, resolver = Eio.Promise.create () in
-      let waiter = { resolver; state = Atomic.make Waiting; admission_class } in
-      t.seats <- Seat_order_laws.join admission_class waiter t.seats;
+      let waiter = { resolver; state = Waiting; admission_class; flow = background_flow } in
+      let ticket =
+        match admission_class with
+        | Priority | Standard -> Foreground waiter
+        | Background ->
+          t.background <- Background.join waiter t.background;
+          Background_turn
+      in
+      t.seats <- Seat_order_laws.join admission_class ticket t.seats;
       `Wait (promise, waiter)))
 ;;
 
-(* A waiter that gave up refuses the slot. It can still be in line: it
-   leaves under the mutex only after it moved its state. *)
-let claim waiter = Atomic.compare_and_set waiter.state Waiting Granted
+(* Every queued ticket is live. Cancellation removes the ticket and
+   the waiter together under this same lock. *)
+let grant t ticket =
+  let waiter = match ticket with
+    | Foreground waiter -> waiter
+    | Background_turn ->
+      let waiter, remaining = Background.take t.background in
+      t.background <- remaining;
+      waiter
+  in
+  waiter.state <- Granted;
+  waiter
+;;
 
 let wake waiter = Eio.Promise.resolve waiter.resolver ()
 
@@ -74,9 +135,9 @@ let release_slot t =
     Stdlib.Mutex.protect t.mutex (fun () ->
       if t.seats.Seat_order_laws.held <= 0
       then invalid_arg "Slot_scheduler.release_slot: active count underflow";
-      let next, seats = Seat_order_laws.give_back claim t.seats in
+      let next, seats = Seat_order_laws.give_back (fun _ -> true) t.seats in
       t.seats <- seats;
-      next)
+      Option.map (grant t) next)
   in
   Option.iter wake next
 ;;
@@ -86,34 +147,34 @@ let reconfigure t ~max_slots ~priority_run_limit =
   let granted =
     Stdlib.Mutex.protect t.mutex (fun () ->
       let granted, seats =
-        Seat_order_laws.set_allowance claim max_slots priority_run_limit t.seats
+        Seat_order_laws.set_allowance (fun _ -> true) max_slots priority_run_limit t.seats
       in
       t.seats <- seats;
-      granted)
+      List.map (grant t) granted)
   in
   List.iter wake granted
 ;;
 
 (* Whether a waiter whose wait has ended owns a slot is decided by its state
-   transition, never by which fiber finished first. [release_slot] hands a
-   slot over with the CAS Waiting -> Granted; a waiter that wins the CAS
-   Waiting -> Cancelled here was never handed one and leaves the queue. A
-   waiter that loses it was granted the slot in the same instant, however
+   transition, never by which fiber finished first. If cancellation takes
+   the lock first, the waiter leaves without a grant. Otherwise the waiter
+   was granted the slot in the same instant, however
    its wait ended, and owns it: it is used or returned, never dropped.
    ([Fiber.first] discards the later of two results, so a wait raced
    against a timer can end "expired" with the grant already made.) *)
 let leave_or_own t waiter =
-  if Atomic.compare_and_set waiter.state Waiting Cancelled
-  then (
-    Stdlib.Mutex.protect t.mutex (fun () ->
-      t.seats
-      <- Seat_order_laws.leave (fun other -> other == waiter) waiter.admission_class t.seats);
-    `Left_queue)
-  else (
-    match Atomic.get waiter.state with
+  Stdlib.Mutex.protect t.mutex (fun () ->
+    match waiter.state with
     | Granted -> `Owns_slot
     | Cancelled -> invalid_arg "Slot_scheduler: waiter cancelled more than once"
-    | Waiting -> invalid_arg "Slot_scheduler: invalid waiter state transition")
+    | Waiting ->
+      (match waiter.admission_class with
+       | Background -> t.background <- Background.leave waiter t.background
+       | Priority | Standard -> ());
+      let gone = function Foreground w -> w == waiter | Background_turn -> true in
+      t.seats <- Seat_order_laws.leave gone waiter.admission_class t.seats;
+      waiter.state <- Cancelled;
+      `Left_queue)
 ;;
 
 type wait_end =
@@ -123,8 +184,8 @@ type wait_end =
 (* [on_queue] runs inside the arm that leaves the queue on any exception, so
    a raising observer cannot strand the waiter. The finisher it returns is
    handed back for [with_permit] to run under the slot's release. *)
-let acquire ?on_queue t ~admission_class =
-  match request_slot t ~admission_class with
+let acquire ?on_queue ?background_flow t ~admission_class =
+  match request_slot ?background_flow t ~admission_class with
   | `Got_slot -> None
   | `Wait (promise, waiter) ->
     (try
@@ -227,8 +288,8 @@ let try_acquire t =
 
 (* The wait's finisher runs as the slot is granted. A raise from it hands the
    slot back, so the caller holds a slot only when this returns. *)
-let acquire_held ?on_queue ~admission_class t =
-  let finish = acquire ?on_queue t ~admission_class in
+let acquire_held ?on_queue ?background_flow ~admission_class t =
+  let finish = acquire ?on_queue ?background_flow t ~admission_class in
   match Option.iter (fun finish -> finish Wait_granted) finish with
   | () -> ()
   | exception exn ->

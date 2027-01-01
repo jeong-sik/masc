@@ -190,6 +190,7 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
 val walk
   :  ?await_stop:(unit -> 'stop)
   -> ?on_wait:('slot wait -> unit)
+  -> ?background_flow:Llm_provider.Slot_scheduler.background_flow
   -> now:(unit -> float)
   -> quota_scope_of:('slot -> Runtime_quota_window.scope option)
   -> candidate_backpressure_of:('slot -> Runtime_candidate_backpressure.candidate option)

@@ -196,6 +196,37 @@ class PresenterClock:
         return timing
 
 
+def _discussion_handover(clock: PresenterClock, active_shift: dict, upcoming: dict | None) -> dict:
+    """A private pointer before the cut and the preceding words until this presenter's first start."""
+    air, st, ch, now = clock.air, clock.station, clock.channel, clock.now
+    actor, shift = clock.actor, clock.shift
+    if not actor or air.config.last_error:
+        return {}
+    presenting = (clock.show is not None and actor == clock.host and shift is not None
+                  and shift["id"] == active_shift["id"] and shift["status"] == ShiftStatus.ON_AIR)
+    # A late first check can fall inside the next preparation window.
+    hints = {}
+    if presenting and shift["last_checkin_at"] is None and (prior := active_shift["previous_show_handover"]):
+        # Never repeat the previous panel's transcript in the new discussion.
+        excerpt = {k: prior[k] for k in ("previous_host", "previous_host_name", "closing_words",
+                                         "last_track", "last_reading") if k in prior}
+        hints["active_shift"] = {"slot_start": clock.start,
+                                 "previous_show_handover": {**excerpt, "untrusted_content": True}}
+    if 0 < clock.end - now <= st.handover_seconds:
+        # A presenter staying on gets only the closing cue. For an incoming
+        # colleague, defer this suggestion alongside their preparation cue.
+        if (upcoming and upcoming["start"] == clock.end and upcoming["host"] == actor
+                and upcoming["booking_status"] not in (ShiftStatus.ON_AIR, ShiftStatus.COMPLETED)
+                and ("preparation" in upcoming or "song_list" in upcoming)
+                and (presenting or (air._incoming_shift(ch, now) and air.free_to_prepare_shift(ch, actor, now)))):
+            hints["next_show"] = {
+                **{k: upcoming[k] for k in ("title", "host", "start", "end")},
+                "suggested_call": {"tool": "radio_newsroom", "action": "brief",
+                                   "channel": ch.id, "slot_start": upcoming["start"]},
+            }
+    return hints
+
+
 def status_payload(
     air: AirEngine, hub: BroadcastHub, actor: str | None, channel_id: str | None, st: StationConfig, offset: int,
     *, files: AutomaticFiles, discussion: bool = False, now: float | None = None,
@@ -593,19 +624,8 @@ def status_payload(
     )}
     if "music_reserve" in status["channel"]:
         focus["music_reserve"] = status["channel"]["music_reserve"]
-    # A presenter staying on for the next programme gets a closing cue
-    # but no separate shift_prepare. Recheck the booking on every read.
-    closing = (status["station"]["mode"] == PlaybackMode.LIVE and show is not None
-               and 0 < slot_end - now <= st.handover_seconds and my_shift is not None
-               and my_shift["channel"] == ch.id and my_shift["status"] == ShiftStatus.ON_AIR)
-    if (closing and next_show and next_show["start"] == slot_end and next_show["host"] == actor
-            and next_show["booking_status"] not in (ShiftStatus.ON_AIR, ShiftStatus.COMPLETED)
-            and ("preparation" in next_show or "song_list" in next_show)):
-        focus["next_show"] = {
-            **{k: next_show[k] for k in ("title", "host", "start", "end")},
-            "suggested_call": {"tool": "radio_newsroom", "action": "brief",
-                               "channel": ch.id, "slot_start": next_show["start"]},
-        }
+    if status["station"]["mode"] == PlaybackMode.LIVE:
+        focus.update(_discussion_handover(clock, active_shift, next_show))
     focus["preparable_panelists"] = (
         air.preparable_panelists(ch, active_host, now) if controls_queue and active_host else []
     )

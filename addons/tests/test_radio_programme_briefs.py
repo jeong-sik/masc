@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_news_handoff import NewsDeskCase
-from models import LiveConfig, PlaybackMode, StationConfig, TrackSource
+from models import LiveConfig, PlaybackMode, SegmentKind, StationConfig, TrackSource
 from store import RadioStore
 from signal_delivery import pump_signals_once
 
@@ -701,13 +701,13 @@ class PreparationTests(NewsDeskCase):
         self.assertFalse(self.voice.calls)
         self.assertFalse(self.store.next_queued("main"))
 
-    async def closing(self, hour=20):
+    async def closing(self, hour=20, host="host-a"):
         self.station.write_text(self.schedule.replace('[[channels]]\nid = "lounge"', f'''[[channels.shows]]
 index = 1
 start_hour = {hour}
 end_hour = 22
 title = "Night Session"
-host = "host-a"
+host = "{host}"
 
 [[channels]]
 id = "lounge"'''))
@@ -716,6 +716,83 @@ id = "lounge"'''))
         self.slot["slot_start"] += (hour - 18) * 3600
         self.clock.advance(end - self.clock() - self.cfg.station.handover_seconds - 1)
         await self.air.tick()
+
+    async def test_incoming_presenter_can_read_the_brief_then_recover_the_last_line_until_their_first_start(self):
+        self.schedule = self.schedule.replace('name = "Lounge"', 'name = "Lounge"\nenabled = false')
+        await self.closing(host="host-b")
+        cut = self.slot["slot_start"]
+        saved = await self.write((await self.read())["brief_revision"])
+        self.assertNotIn("next_show", await self.status("host-b", discussion=True))
+        last = "내일로 미룬 편지에는 오늘 날짜를 적었습니다."
+        sent = await self.call("host-a", "radio_speak", {"channel": "main", "text": last, "consent": True})
+        self.assertFalse(sent["isError"], sent)
+        await self.air.tick()
+        self.clock.advance(8)
+        await self.air.tick()
+        for other in ("host-a", "guest-c", "news-ed"):
+            self.assertNotIn("next_show", await self.status(other, discussion=True))
+        channel = await self.status("host-b", discussion=True)
+        self.assertEqual(channel["active_host"], "host-a")
+        self.assertNotIn("active_shift", channel)
+        preview = channel["next_show"]
+        self.assertEqual((preview["host"], preview["start"]), ("host-b", cut))
+        self.assertNotIn("preparation", preview)
+        call = dict(preview["suggested_call"])
+        result = await self.call("host-b", call.pop("tool"), call)
+        self.assertEqual(result["structuredContent"]["preparation"], saved["preparation"])
+        self.assertIsNone(self.store.get_shift("main", cut))
+        early = await self.call("host-b", "radio_speak", {"channel": "main", "text": "Too early", "consent": True})
+        self.assertTrue(early["isError"])
+        self.assertIsNone(self.store.next_queued("main"))
+
+        self.clock.advance(cut - self.clock())
+        await self.air.tick()
+        opening = await self.status("host-b", discussion=True)
+        self.assertNotIn("next_show", opening)
+        incoming = opening["active_shift"]
+        self.assertEqual(incoming["slot_start"], cut)
+        handover = incoming["previous_show_handover"]
+        self.assertEqual((handover["previous_host"], handover["closing_words"]), ("host-a", last))
+        self.assertTrue(handover["untrusted_content"])
+        self.assertNotIn("panel_recap", handover)
+        for other in ("host-a", "guest-c", "news-ed"):
+            self.assertNotIn("active_shift", await self.status(other, discussion=True))
+        sent = await self.call("host-b", "radio_speak", {
+            "channel": "main", "text": "봉투에 붙일 우표를 골라 봅니다.", "consent": True,
+        })
+        self.assertFalse(sent["isError"], sent)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["speaker"], "host-b")
+        self.assertNotIn("active_shift", await self.status("host-b", discussion=True))
+        full = (await self.status("host-b"))["active_shift"]["previous_show_handover"]
+        self.assertEqual(full["closing_words"], last)
+
+    async def test_current_work_in_another_studio_defers_the_incoming_brief_pointer(self):
+        # Lounge Hour ends at the cut. Leave the following hour unassigned.
+        self.schedule = self.schedule.replace('default_host = "host-b"', '')
+        await self.closing(host="host-b")
+        saved = await self.write((await self.read())["brief_revision"])
+        self.clock.advance(1)
+        self.assertEqual((await self.status("host-b"))["next_show"]["preparation"], saved["preparation"])
+        self.assertNotIn("next_show", await self.status("host-b", discussion=True))
+
+    async def test_a_late_first_check_keeps_the_previous_line_with_or_without_the_next_brief(self):
+        # The preceding Night Session was on the previous local day.
+        at = self.slot["slot_start"] - 21 * 3600
+        clip = self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, speaker="host-a",
+                                          audio_file="previous.mp3", text="Yesterday", duration=8, now=at)
+        self.store.start_segment(clip["id"], at)
+        self.store.finish_segment(clip["id"], now=at + 8)
+        await self.closing()
+        self.clock.advance(1)
+        opening = await self.status(discussion=True)
+        self.assertNotIn("next_show", opening)
+        self.assertEqual(opening["active_shift"]["previous_show_handover"]["closing_words"], "Yesterday")
+        await self.write((await self.read())["brief_revision"])
+        both = await self.status(discussion=True)
+        self.assertEqual(both["active_shift"], opening["active_shift"])
+        self.assertEqual(both["next_show"]["suggested_call"]["slot_start"], self.slot["slot_start"])
+        self.assertIsNone(self.store.next_queued("main"))
 
     async def test_closing_presenter_can_open_the_following_brief_without_booking_or_airing_it(self):
         await self.closing()

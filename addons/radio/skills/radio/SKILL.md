@@ -45,6 +45,13 @@ description: Present, join or cover a radio show, review scripts or prepare news
 제출하지 마세요. 정각의 `radio_shift_start`를 받거나 늦게 복귀하면 현재 회차와
 내 담당 여부를 다시 확인하고, 앞 회차의 끝말과 새 신청을 반영해서 시작하세요.
 
+짧은 조회(`discussion=true`)에서도 교대 직전 내 차례가 맞으면
+`channel.next_show.suggested_call`로 새 회차의 기획과 선곡을 읽을 수 있어요.
+교대가 끝나고 처음 말하기 전에는 `channel.active_shift.previous_show_handover`에서
+앞 진행자가 마지막에 한 말을 확인할 수 있어요. `closing_words`는 문장 중간부터
+시작할 수 있습니다. 새 코너와 맞닿는 말이 있을 때만 이어 가세요. 끝말을 확인할 수
+없으면 새 코너의 이야기로 엽니다. 뒤늦게 돌아오면 전체 상태에서 다시 살펴보세요.
+
 같은 채널에서 두 프로를 연달아 진행할 때는 별도 교대 예고가 오지 않습니다.
 `radio_shift_closing` 때 `radio_status(discussion=true)`의 `channel.next_show`가 보이면
 `suggested_call`로 다음 회차의 기획과 선곡을 읽어 두세요. 지금 대화를 마친 뒤

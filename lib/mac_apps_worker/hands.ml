@@ -19,21 +19,25 @@ let create () = { shortcut = neg_infinity }
 module Make (Mac : S) = struct
   let look hands (clock : Clock.t) = if Mac.holds_a_shortcut () then hands.shortcut <- clock.now ()
 
+  let last_shortcut hands clock =
+    look hands clock;
+    hands.shortcut
+
   let are_writing () =
     let { mouse; keys } = Mac.last_used () in
     keys < mouse
 
   let have_pressed_since (clock : Clock.t) since = clock.now () -. (Mac.last_used ()).mouse >= since
 
-  let what_they_did hands (clock : Clock.t) ~sure ~since ~pressed_since ~shortcuts_until =
+  let what_they_did hands (clock : Clock.t) ~sure ~since ~pressed_since ~last_shortcut =
     let asked = clock.now () in
+    let last_that_counts () = Option.value last_shortcut ~default:hands.shortcut in
     (* Of the last key. What is held for a shortcut counts among the others, also as it goes up again. *)
     let wrote () =
       let at = clock.now () -. (Mac.last_used ()).keys in
-      if hands.shortcut > shortcuts_until && at <= hands.shortcut +. glance then neg_infinity else at in
+      if hands.shortcut > last_that_counts () && at <= hands.shortcut +. glance then neg_infinity else at in
     let told () =
-      if (hands.shortcut >= since && hands.shortcut <= shortcuts_until) || have_pressed_since clock pressed_since
-      then Some Went_somewhere
+      if last_that_counts () >= since || have_pressed_since clock pressed_since then Some Went_somewhere
       (* A press in the same half second would have been told of, too. *)
       else if clock.now () -. asked >= soonest_told && wrote () > asked -. half_second then Some Wrote
       else None in

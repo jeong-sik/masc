@@ -696,6 +696,10 @@ def windows(s: Stage) -> list[str]:
     return s.worker.call("mac_windows", {"app": "Target"}).words.splitlines()[1:]
 
 
+def has_open(s: Stage, window: str) -> bool:
+    return any(f'"{window}"' in told for told in windows(s))
+
+
 def is_on_top(s: Stage, window: str, seconds: float) -> bool:
     """An app puts its window up a moment after it has been asked to."""
     return wait_for(lambda: f'"{window}"' in windows(s)[0], seconds)
@@ -738,8 +742,7 @@ def what_a_run_brings_up_goes_below_the_window_of_somebody_there(s: Stage) -> No
         for they_type, is_open, goes_on in itertools.product((False, True), repeat=3):
             if not is_open:
                 s.went_well(s.worker.run(details.window, press("Meta+w")))
-            is_there = any('"Details"' in told for told in windows(s))
-            s.expect(is_there == is_open, "the other window is as it is to be", windows(s))
+            s.expect(has_open(s, "Details") == is_open, "the other window is as it is to be", windows(s))
             they_go_to(s, "Edge")
             steps = [second, wait, save] if goes_on else [second]
             before = keys(s)
@@ -761,6 +764,24 @@ def what_a_run_brings_up_goes_below_the_window_of_somebody_there(s: Stage) -> No
         put_pointer(pointed)
 
 
+def what_a_run_brings_up_goes_below_a_sheet_of_somebody_there(s: Stage) -> None:
+    """A sheet comes up with the window that it hangs from."""
+    look = s.look()
+    sheet = s.run(click(look.number('button "Sheet…"')), step("waitForWindow"))
+    s.went_well(sheet)
+    s.went_well(s.run(click(sheet.number('text field "Reason"'))))
+    they_come_to_it(s)
+    for _ in range(2):
+        s.went_well(s.run(click(look.number('button "Second…"')), step("waitForTimeout", milliseconds=1500)))
+        s.expect(has_open(s, "Details"), "a run has brought up Details", windows(s))
+        s.expect(is_on_top(s, "Things", 0.5), "and the window with the sheet is on top", windows(s))
+        before = str(s.texts().get("Reason", ""))
+        type_by_hand(KEY_X)
+        has_come = wait_for(lambda before=before: s.texts().get("Reason") == f"{before}x", 2)
+        s.expect(has_come, "their key goes to the sheet", s.texts())
+    put_up_cover(s.cover)
+
+
 def whoever_comes_back_to_an_app_has_their_window_on_top(s: Stage) -> None:
     """A run brings up another one before they go, and can go on in it. Or it does so while they are away, or the app is
     busy with that one. Or the run has only had the keyboard in its own."""
@@ -773,7 +794,8 @@ def whoever_comes_back_to_an_app_has_their_window_on_top(s: Stage) -> None:
     pointed = pointer()
 
     def they_work_in_edge() -> None:
-        s.went_well(s.worker.run(details.window, press("Meta+w")))
+        if has_open(s, "Details"):
+            s.went_well(s.worker.run(details.window, press("Meta+w")))
         they_come_to_it(s)
         they_go_to(s, "Edge")
         s.cover.forget()
@@ -788,8 +810,9 @@ def whoever_comes_back_to_an_app_has_their_window_on_top(s: Stage) -> None:
             they_work_in_edge()
             call = s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
             if steps[0] is second:
-                s.expect(is_on_top(s, "Details", 5), f"Details is on top {when}", windows(s))
+                s.expect(wait_for(lambda: has_open(s, "Details"), 5), f"Details is open {when}", windows(s))
             time.sleep(1.5)
+            s.fact(f"the windows before they go, {when}", windows(s))
             switch_by_hand()
             s.expect(wait_for(s.cover.is_in_front, 2), f"they go to another app {when}", s.cover.rows())
             time.sleep(3)
@@ -801,6 +824,9 @@ def whoever_comes_back_to_an_app_has_their_window_on_top(s: Stage) -> None:
                 they_are_in(s, "Edge", f"at once {when}")
             s.went_well(s.worker.finish(call))
             if not come_back_in_the_run:
+                time.sleep(0.5)
+                over = s.cover.lies_under("Target")
+                s.expect(not over, f"nor does anything as the run ends {when}", over)
                 switch_by_hand()
                 time.sleep(SOON)
             they_are_in(s, "Edge", when)
@@ -1248,7 +1274,9 @@ def whoever_is_in_the_app_of_a_run_that_is_called_off_types_on(s: Stage) -> None
             steps = [click(look.number(f'button "{button}"')), step("waitForTimeout", milliseconds=20_000)]
             s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
             time.sleep(2)
-            s.expect(is_on_top(s, "Details", 2), f"a run has pressed {button}, and Details is on top", windows(s))
+            s.expect(wait_for(lambda: has_open(s, "Details"), 2), f"Details is open when a run has pressed {button}",
+                     windows(s))
+            s.fact(f"the windows when a run has pressed {button}", windows(s))
             call_it_off()
             they_are_in(s, theirs, f"after a run that has pressed {button}")
             look = s.look()
@@ -1260,6 +1288,9 @@ def whoever_is_in_the_app_of_a_run_that_is_called_off_types_on(s: Stage) -> None
         s.expect(wait_for(s.cover.is_in_front, 2), "they go to another app during a run", s.cover.rows())
         time.sleep(1)
         call_it_off()
+        time.sleep(0.5)
+        over = s.cover.lies_under("Target")
+        s.expect(not over, "nothing of the run lies over that one when it has been called off", over)
         switch_by_hand()
         time.sleep(SOON)
         they_are_in(s, "Edge", "as they come back when the run has been called off")
@@ -1745,7 +1776,8 @@ SCENARIOS: tuple[Scenario, ...] = (
     an_app_that_is_busy_is_waited_for, what_never_rests_is_named, what_never_rests_holds_a_run_up_once,
     a_window_in_the_dock, an_app_that_fills_the_screen_is_used_from_another_one,
     an_app_on_the_desktop_is_used_from_one_that_fills_the_screen, an_app_has_windows_in_two_spaces,
-    what_a_run_brings_up_goes_below_the_window_of_somebody_there, whoever_comes_back_to_an_app_has_their_window_on_top,
+    what_a_run_brings_up_goes_below_the_window_of_somebody_there,
+    what_a_run_brings_up_goes_below_a_sheet_of_somebody_there, whoever_comes_back_to_an_app_has_their_window_on_top,
     somebody_is_in_the_other_window_of_the_app,
     whoever_comes_to_an_app_types_where_they_look,
     no_window_comes_up_for_somebody_at_the_desktop,

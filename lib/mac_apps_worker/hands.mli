@@ -24,14 +24,17 @@ module Make (Mac : S) : sig
   val look : t -> Clock.t -> unit
   (** Whether a key for a shortcut is held now. macOS says so only while it is. *)
 
+  val last_shortcut : t -> Clock.t -> float
+  (** When a key for one was held, the last time so far. *)
+
   val are_writing : unit -> bool
   (** What they did last was with a key. *)
 
   val what_they_did :
-    t -> Clock.t -> sure:bool -> since:float -> pressed_since:float -> shortcuts_until:float -> deed
+    t -> Clock.t -> sure:bool -> since:float -> pressed_since:float -> last_shortcut:float option -> deed
   (** So far as macOS has told. To be [sure] it waits until that is all that they have
       done by now. A press before [pressed_since] does not count, and the keys of a
-      shortcut after [shortcuts_until] are for something else: they count as nothing. *)
+      shortcut after [last_shortcut] are for something else: they count as nothing. *)
 
   val have_pressed_since : Clock.t -> float -> bool
   (** So far as macOS has told. *)

@@ -201,6 +201,17 @@ module Make () = struct
     | None, Element parent -> window_of parent
     | None, _ -> None
 
+  (* A sheet comes up with the window that it hangs from, and has the keyboard as long as it is there. The one on top
+     comes first. *)
+  let with_its_sheets number =
+    let hangs_from ((window : window), it) = match get it "AXRole", get it "AXParent" with
+      | Text "AXSheet", Element parent -> Option.value (window_of parent) ~default:window.number
+      | _, _ -> window.number in
+    let from = hangs_from (with_number number) in
+    List.partition (fun shown -> hangs_from shown = from) !shown
+
+  let first_of them = (fst (List.hd them) : window).number
+
   (* What is typed in this window goes there. *)
   let put_caret it =
     let in_window number =
@@ -397,8 +408,7 @@ module Make () = struct
   (* Over the others of its app, and over all of them when the app is in front. That one also takes the keyboard there,
      and macOS goes to its space. *)
   let raise_window ?(over_all = false) number =
-    let is_it ((window : window), _) = window.number = number in
-    let it, others = List.partition is_it !shown in
+    let it, others = with_its_sheets number in
     let ({ pid; _ } : window), _ = List.hd it in
     let is_in_front = !front = pid in
     let rec put_in = function
@@ -408,7 +418,7 @@ module Make () = struct
       | [] -> it in
     put (put_in others);
     if is_in_front then begin
-      Option.iter (fun app -> app.main <- Some number; app.key <- true) (app_of pid);
+      Option.iter (fun app -> app.main <- Some (first_of it); app.key <- true) (app_of pid);
       if !follows_apps && List.mem number !in_the_other_space then turn_to_the_other_space ()
     end
 
@@ -419,7 +429,8 @@ module Make () = struct
       | None, Some number when action = "AXRaise" && is_a_window it ->
         raise_window number;
         (* In the back, too, the app works in that one from then on. *)
-        Option.iter (fun app -> app.main <- Some number) (app_of (fst (with_number number)).pid);
+        Option.iter (fun app -> app.main <- Some (first_of (fst (with_its_sheets number))))
+          (app_of (fst (with_number number)).pid);
         Ok ()
       | None, (Some _ | None) -> Error Not_offered
 
@@ -452,7 +463,9 @@ module Make () = struct
     let floating, others = List.partition floats !shown in
     let ours, theirs = List.partition (fun ((window : window), _) -> window.pid = pid) others in
     let works_in = if has_known then None else Option.bind (app_of pid) main_window in
-    let is_first ((window : window), _) = Some window.number = works_in in
+    let come_first = Option.fold works_in ~none:[] ~some:(fun number -> fst (with_its_sheets number)) in
+    let is_first ((window : window), _) =
+      List.exists (fun ((first : window), _) -> first.number = window.number) come_first in
     let first, more = List.partition is_first ours in
     put (floating @ first @ (if its_windows_come then more @ theirs else List.filter (Fun.negate is_first) others));
     (* macOS stays where the app has a window, whichever one it works in. *)

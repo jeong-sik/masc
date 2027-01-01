@@ -49,6 +49,7 @@ module Make (Mac : S) = struct
   type come = {
     seen : float;  (* when it was there the first time *)
     by_hand_since : float;  (* a press or a shortcut before that cannot have brought it up *)
+    last_shortcut : float;  (* nor can one after this, which is the last one until it was there *)
     of_a_step : bool;  (* or of what the run had asked for shortly before *)
   }
 
@@ -224,12 +225,16 @@ module Make (Mac : S) = struct
   let is_of_its_windows run itself =
     List.exists (fun ({ number; _ } : window) -> Tree_of.belongs itself ~window:number) run.been_in
 
+  (* The app has it in a window of the run, and not in this one. *)
+  let has_its_keyboard run pid ~but_for:number =
+    let is_the_runs (now, itself) =
+      now <> number && is_of_its_windows run itself && not (Tree_of.belongs itself ~window:number) in
+    Option.fold (Active_of.window_in_use pid) ~none:false ~some:is_the_runs
+
   (* Whoever has gone on to another window in the meantime keeps it there, and so does whoever has gone to that of the
      run in another space. *)
   let give_keyboard_back run ~pid ~give (number, _) =
-    let is_the_runs (now, itself) =
-      now <> number && is_of_its_windows run itself && not (Tree_of.belongs itself ~window:number) in
-    if Option.fold (Active_of.window_in_use pid) ~none:false ~some:is_the_runs then
+    if has_its_keyboard run pid ~but_for:number then
       try Option.iter give (Windows_of.find number) with Ending.Over -> ()
 
   (* At the desktop, which is Finder's, they are in an app and in none of its windows. None comes up there. *)
@@ -243,8 +248,11 @@ module Make (Mac : S) = struct
       (* They have closed theirs or put it into the Dock, or have come just now, and see another one. *)
       | None -> if not (are_at_the_desktop run pid) then ignore (settle run.shared ~give pid : bool)
 
-  let are_in ((number, _) as theirs) (turn : turn) =
-    { turn with theirs = theirs :: List.remove_assoc number turn.theirs; under = numbers (over_window number) }
+  (* They can be in a sheet, and that comes up with the window that it hangs from. *)
+  let are_in (number, itself) (turn : turn) =
+    let itself = Option.value (Tree_of.window_itself itself) ~default:itself in
+    let theirs = (number, itself) :: List.remove_assoc number turn.theirs in
+    { turn with theirs; under = numbers (over_window number) }
 
   let last_of_theirs (turn : turn) =
     List.find_opt (fun (number, _) -> Option.is_some (Windows_of.find number)) turn.theirs
@@ -336,10 +344,10 @@ module Make (Mac : S) = struct
     | _ :: _ | [] -> since
 
   (* When they write, what they have pressed before that has done its work. *)
-  let what_they_did ?(sure = true) ?(shortcuts_until = infinity) run ~since =
+  let what_they_did ?(sure = true) ?last_shortcut run ~since =
     let pressed_since =
       if run.before.are_writing then Float.max since (run.before.since -. Hands.half_second) else since in
-    Hands_of.what_they_did run.turns.hands run.shared.clock ~sure ~since ~pressed_since ~shortcuts_until
+    Hands_of.what_they_did run.turns.hands run.shared.clock ~sure ~since ~pressed_since ~last_shortcut
 
   let is_by_hand run ~since = match what_they_did run ~since with
     | Went_somewhere | Wrote -> true
@@ -400,15 +408,19 @@ module Make (Mac : S) = struct
       end in
     Option.iter bring_up run.turn
 
-  (* The keyboard is in the window of the run, and they see the one on top. At the desktop they see what lies over all
-     of them. *)
-  let note_what_they_see run =
+  (* The keyboard is in the window of the run, and they see the one on top: they have just come, or theirs is closed or
+     in the Dock. At the desktop they see what lies over all of them. *)
+  let note_what_they_see run ~can_be =
+    let shows_no_more (number, _) = match Windows_of.find number with
+      | Some window -> not (window.on_screen || Active_of.shows_in_another_space window)
+      | None -> true in
     let note (turn : turn) =
-      if run.front || run.before.in_front <> Some turn.pid then turn
-      else match turn.theirs, on_top_of turn.pid with
-        | [], Some (top, itself) when List.is_empty (over turn.pid) && not (is_of_its_windows run itself) ->
+      if run.front || run.before.in_front <> Some turn.pid || not (List.for_all shows_no_more turn.theirs) then turn
+      else match on_top_of turn.pid with
+        | Some (top, itself)
+          when can_be top.number && List.is_empty (over turn.pid) && not (is_of_its_windows run itself) ->
           are_in (top.number, itself) turn
-        | ([] | _ :: _), (Some _ | None) -> turn in
+        | Some _ | None -> turn in
     run.turn <- Option.map note run.turn
 
   (* One that the run has put into the Dock stays there, and so do those of an app that it has hidden. *)
@@ -450,6 +462,7 @@ module Make (Mac : S) = struct
     | None ->
       { seen = run.shared.clock.now ();
         by_hand_since = Float.max (lately run pid) (fst run.did -. longest_way_to_a_window -. Hands.half_second);
+        last_shortcut = Hands_of.last_shortcut run.turns.hands run.shared.clock;
         of_a_step = is_the_runs run window || run.before.since -. snd run.did <= longest_way_to_an_app }
 
   (* The window of the run comes up with what opens or closes there, too, and where a press brings it up, with each of
@@ -482,7 +495,7 @@ module Make (Mac : S) = struct
     | Some come when come.of_a_step -> take come ~since:come.seen ~are_there:false
     | Some come when come.seen >= run.step_began -. longest_way_to_an_app ->
       let since = come.seen -. longest_way_to_a_window -. Hands.half_second in
-      let deed = what_they_did run ~sure:false ~shortcuts_until:(come.seen +. Hands.glance) ~since in
+      let deed = what_they_did run ~sure:false ~last_shortcut:come.last_shortcut ~since in
       take come ~since ~are_there:(deed = Hands.Went_somewhere)
     | Some _ | None -> ()
 
@@ -494,13 +507,19 @@ module Make (Mac : S) = struct
     let is_up () = List.length (over_window number) < List.length over in
     ignore (Clock.until run.shared.clock ~every:Aim.moment ~most:longest_to_come_up is_up : bool)
 
+  (* What the run opens from there stays for the next one. *)
+  let are_both_in run number =
+    Option.fold (place run) ~none:false ~some:(fun (place : window) -> place.number = number)
+
   (* Over what has come of a step. The app is not asked what that is: it can be busy, and what hangs on their window
-     comes up with it. What the run has opened from the window that they are both in stays for the next one. When they
-     are away, the app can have the keyboard in the window of the run with theirs on top, and would come back so. *)
+     comes up with it. When they are away, the app can have the keyboard in the window of the run with theirs on top,
+     and would come back so. *)
   let lift_theirs_again run ({ pid; _ } as turn : turn) = match last_of_theirs turn with
-    | Some ((number, itself) as theirs) when not (List.mem number (numbers run.been_in)) ->
+    | Some ((number, itself) as theirs) when not (are_both_in run number) ->
       (match what_has_come_over turn number with
-       | [] when Mac.app_in_front () <> Some pid && is_in_view number -> Aim_of.try_to itself "AXRaise"; true
+       | [] when Mac.app_in_front () <> Some pid && is_in_view number && has_its_keyboard run pid ~but_for:number ->
+         Aim_of.try_to itself "AXRaise";
+         true
        | _ :: _ as over when has_come_of_a_step run pid over -> lift_theirs run theirs; true
        | [] | _ :: _ -> false)
     | Some _ | None -> false
@@ -519,19 +538,25 @@ module Make (Mac : S) = struct
       List.iter (fun pid -> if Mac.app_in_front () <> Some pid then lift pid) told
 
   (* They have come back to the app of the run by the switcher or the Dock. All of its windows come up, and on top of
-     them the one with the keyboard: that of the run, or what has come over theirs meanwhile. *)
+     them the one with the keyboard: that of the run, or what has come over theirs meanwhile. Any other one they have
+     pressed. An app that takes itself for the one in front leaves them in their order, and the keyboard where the run
+     has it. *)
   let put_theirs_on_top run ~was =
+    let has_been_pressed (top : window) =
+      let was_over_it = List.mem_assoc top.number run.came and is_new = List.mem_assoc top.number run.opened in
+      not (is_the_runs run top || was_over_it || is_new) in
     let is_under ({ pid; _ } as turn : turn) number () =
-      has_come_of_a_step run pid (what_has_come_over turn number)
+      let over = what_has_come_over turn number in
+      has_come_of_a_step run pid over && not (List.exists has_been_pressed (List.take 1 over))
       && List.for_all (fun (window : window) -> window.pid = pid) (over_window number) in
-    let see_to (turn : turn) =
-      let is_back = not run.front && run.before.in_front = Some turn.pid && was <> run.before.in_front in
-      match last_of_theirs turn with
-      | Some ((number, _) as theirs)
-        when is_back
-          && Clock.until run.shared.clock ~every:Aim.moment ~most:longest_to_come_up (is_under turn number) ->
-        lift_theirs run theirs;
-        true
+    let see_to ({ pid; _ } as turn : turn) = match last_of_theirs turn with
+      | Some ((number, _) as theirs) when not run.front && run.before.in_front = Some pid && was <> Some pid ->
+        let has_to_come_up =
+          Clock.until run.shared.clock ~every:Aim.moment ~most:longest_to_come_up (is_under turn number) in
+        if has_to_come_up then lift_theirs run theirs
+        else if is_in_view number && List.is_empty (what_has_come_over turn number) then
+          give_keyboard_back run ~pid ~give:(Active_of.give_keyboard run.shared.ending) theirs;
+        has_to_come_up
       | Some _ | None -> false in
     Option.fold run.turn ~none:false ~some:see_to
 
@@ -556,7 +581,7 @@ module Make (Mac : S) = struct
     bring_up_what_they_see run;
     if not (put_theirs_on_top run ~was) then begin
       note_their_window run ~can_be:(Fun.const true);
-      note_what_they_see run
+      note_what_they_see run ~can_be:(Fun.const true)
     end;
     keep_it_in_front run ~was
 
@@ -587,7 +612,9 @@ module Make (Mac : S) = struct
               if run.before.in_front <> Some turn.pid then note_how_they_came run turn.pid number over;
               numbers over)) in
       (* A new one can have come of a step, and so can one that lies over theirs now. *)
-      note_their_window run ~can_be:(fun number -> List.mem number (known run) && not (List.mem number over))
+      let can_be number = List.mem number (known run) && not (List.mem number over) in
+      note_their_window run ~can_be;
+      note_what_they_see run ~can_be
     end
 
   (* The app that they are in as a run begins. Another run can have one in front that they have not gone to. *)
@@ -653,11 +680,12 @@ module Make (Mac : S) = struct
     | Some [] -> false
     | None -> not can_wait && lift_theirs_again run turn
     | Some (top :: _) ->
-      let { seen; by_hand_since; of_a_step } = how_it_came run pid top and is_its_own = is_the_runs run top in
+      let { by_hand_since; last_shortcut; of_a_step; seen = _ } = how_it_came run pid top in
+      let is_its_own = is_the_runs run top in
       let is_brought_up_by_the_run = is_its_own && (by_a_press || run.changed >= run.before.since) in
       let has_to_go_back = not can_wait || is_covered run number in
       let since = if is_its_own then Float.max by_hand_since (has_brought_it_up_at run) else by_hand_since in
-      let they_did ~sure = what_they_did run ~sure ~shortcuts_until:(seen +. Hands.glance) ~since in
+      let they_did ~sure = what_they_did run ~sure ~last_shortcut ~since in
       let deed = lazy (
         let so_far = they_did ~sure:false in
         if has_to_go_back || (so_far <> Hands.Nothing && not is_its_own) then they_did ~sure:true else so_far) in
@@ -759,12 +787,11 @@ module Make (Mac : S) = struct
 
   (* -- From one app to the next. -- *)
 
-  (* When they have gone on to another app, they find it so as they come back. What the run has opened from the window
-     that they are both in stays for the next one. *)
+  (* When they have gone on to another app, they find it so as they come back. *)
   let put_theirs_on_top_again run (turn : turn) =
     if Mac.app_in_front () <> Some turn.pid then ignore (lift_theirs_again run turn : bool)
     else match last_of_theirs turn with
-      | Some ((number, _) as theirs) when is_in_view number && not (List.mem number (numbers run.been_in)) ->
+      | Some ((number, _) as theirs) when is_in_view number && not (are_both_in run number) ->
         ignore (see_to_what_has_come_over run turn theirs ~can_wait:false ~by_a_press:false : bool)
       | Some _ | None -> ()
 

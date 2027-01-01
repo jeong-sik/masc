@@ -304,7 +304,7 @@ export function applySettings(bundle: unknown, rows: readonly PlanRow[], signal?
   )
 }
 
-/** A same-workspace edit. Existing schedule messages and return channels never leave the server. */
+/** A same-workspace edit. Messages, return channels and the arguments of direct Add-on actions stay on the server. */
 export const WORKFLOW_ITEMS = [
   'patches', 'schedules', 'lane_subscriptions', 'lane_addons', 'groups', 'keepers',
 ] as const satisfies readonly SettingsItem[]

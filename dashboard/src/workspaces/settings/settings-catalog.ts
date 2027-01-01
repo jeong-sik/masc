@@ -262,7 +262,7 @@ export const SETTINGS_PAGES = [
   {
     id: 'workflow',
     title: SETTINGS_PAGE_TITLES.workflow,
-    about: { ko: '패치베이 배선과 반복 예약, 구독, Add-on, 그룹, Keeper를 한 파일에서 비교하고 저장합니다.', en: 'Compare and apply patch cables, recurring wake routes, subscriptions, add-ons, groups and Keepers in one file.' },
+    about: { ko: '패치베이 배선, 반복 예약의 시각과 전달 방식, 구독, Add-on, 그룹, Keeper를 한 파일에서 비교하고 저장합니다.', en: 'Compare and apply patch cables, repeat rules, wake routes, subscriptions, add-ons, groups and Keepers in one file.' },
     sections: [],
   },
   {

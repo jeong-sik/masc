@@ -10,9 +10,9 @@ type choice =
 val export
   :  config:Workspace.config
   -> keeper_caller:Keeper_access.caller
-  -> (choice list, string) result
-(** Only the existing recurring wakes that the caller can read and that
-    do not belong to a person's Keeper. *)
+  -> (choice list * Server_workflow_toml.action list, string) result
+(** Only recurring wakes and direct actions readable by this caller, excluding
+    a person’s Keeper. Both lists are projections of the same read. *)
 
 val check_draft
   :  config:Workspace.config
@@ -48,6 +48,8 @@ val apply
   -> Server_settings_apply.chosen list
   -> Server_settings_apply.applied list
 (** Queue edits run before patch saves, Patchbay edits after them.
-    Only already stored cables count. Take
-    the patch lock through the change to a Patchbay wake. The schedule
-    store compares the instance under its own lock and keeps its timing. *)
+    Take the patch lock through a new handoff. Only already stored cables
+    count there. A timing edit on an existing route preserves its payload
+    without imposing the first handoff's requirements on its current cables.
+    The schedule store checks the instance under its own lock. Unless the
+    rule changed, timing stays as it stands in that store. *)

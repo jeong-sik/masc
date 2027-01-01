@@ -101,6 +101,37 @@ let test_update_replaces_active_definition_with_fresh_instance () =
   check int "still one schedule" 1 (List.length after.schedules)
 ;;
 
+let test_replace_only_the_upcoming_occurrence () =
+  with_workspace @@ fun config ->
+  let original = make_request ~recurrence:(Interval { interval_sec = 60 }) () in
+  ignore (insert_ok config original);
+  let schedule_id = original.schedule_id in
+  let proposed = make_request ~schedule_id ~recurrence:(Interval { interval_sec = 120 }) () in
+  let update ~expected_due_at ~locked_at ~due_at =
+    let timing_update = Replace_upcoming { expected_due_at; clock = (fun () -> locked_at) } in
+    update_request config ~authority:Operator_authority ~runner_tick_sec ~now:100.
+      ~expected_instance_id:original.schedule_instance_id ~timing_update { proposed with due_at }
+  in
+  let unchanged label ~locked_at ~due_at =
+    let before = read_state config in
+    let changed = update ~expected_due_at:original.due_at ~locked_at ~due_at in
+    check bool label true (Result.is_error changed);
+    check int "no ledger write" before.version (read_state config).version
+  in
+  unchanged "the proposed first run passed while waiting" ~locked_at:151. ~due_at:150.;
+  unchanged "the runner has not yet marked the stored occurrence due"
+    ~locked_at:original.due_at ~due_at:400.;
+  ignore (store_ok "mark due" (refresh_due config ~now:201.));
+  unchanged "an occurrence waiting for delivery" ~locked_at:201. ~due_at:400.;
+  let first = store_ok "first start" (start_request config ~now:202. ~schedule_id) in
+  let next = store_ok "first accepted" (accept_running config ~now:203. ~attempt:first.attempt ()) in
+  check string "same registration" original.schedule_instance_id next.schedule_instance_id;
+  unchanged "the registration holds a different occurrence" ~locked_at:204. ~due_at:400.;
+  let saved = store_ok "a fresh comparison can still be saved"
+      (update ~expected_due_at:next.due_at ~locked_at:204. ~due_at:400.) in
+  check (float 0.) "the next due time changes" 400. saved.due_at
+;;
+
 let test_update_accepts_due_but_refuses_terminal_definition () =
   with_workspace
   @@ fun config ->
@@ -691,6 +722,8 @@ let suites =
             test_duplicate_insert_rejected_without_bump
       ; test_case "update replaces active definition with fresh instance" `Quick
             test_update_replaces_active_definition_with_fresh_instance
+      ; test_case "replace only the upcoming occurrence seen before the ledger lock" `Quick
+            test_replace_only_the_upcoming_occurrence
       ; test_case "update accepts due and refuses terminal" `Quick
             test_update_accepts_due_but_refuses_terminal_definition
       ; test_case "update refuses exactly where modify_allowed says no" `Quick

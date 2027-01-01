@@ -2,6 +2,7 @@ module Item = Settings_item
 module Bundle = Settings_bundle
 module Subscription = Lane_addon_subscription
 module Names = Set.Make (String)
+module Timing = Server_workflow_timing
 open Result.Syntax
 
 type delivery =
@@ -12,11 +13,19 @@ type schedule =
   { id : string
   ; keeper : string
   ; delivery : delivery
+  ; recurrence : Schedule_domain.recurrence option
+  }
+
+type action =
+  { schedule_id : string
+  ; installation_id : string
+  ; rule : Schedule_domain.recurrence
   }
 
 type t =
   { documents : Bundle.t
   ; schedules : schedule list
+  ; actions : action list
   }
 
 let delivery_name = function Queue _ -> "queue" | Patchbay -> "patchbay"
@@ -64,17 +73,43 @@ let rows fields name decode =
     |> Masc_result_list.map (fun (index, value) ->
       let where = Printf.sprintf "%s[%d]" name index in
       let* entries = table ~where value in
-      let* pairs = Masc_result_list.map (scalar ~where) entries in
-      decode (`Assoc pairs) |> Result.map_error (fun reason -> where ^ ": " ^ reason))
+      decode ~where entries |> Result.map_error (fun reason -> where ^ ": " ^ reason))
 ;;
 
-let schedule row =
-  let* fields = Json_decode_fields.object_fields ~context:"schedule"
-      ~required:[ "id"; "keeper"; "delivery" ] ~optional:[ "urgency" ] row in
+let object_row ~where entries =
+  let+ pairs = Masc_result_list.map (scalar ~where) entries in
+  `Assoc pairs
+;;
+
+let timed_row ~where ~required ~optional entries =
+  let* recurrence =
+    match List.assoc_opt "recurrence" entries with
+    | None -> Ok None
+    | Some rule -> Timing.read rule |> Result.map Option.some
+  in
+  let* row = object_row ~where (List.remove_assoc "recurrence" entries) in
+  let+ fields = Json_decode_fields.object_fields ~context:where ~required ~optional row in
   let field key =
     match List.assoc_opt key fields with
     | Some (`String s) when not (String.equal (String.trim s) "") -> Ok s
     | Some _ | None -> Error (key ^ " must be non-empty text")
+  in
+  field, fields, recurrence
+;;
+
+let action ~where entries =
+  let* field, _, repeat =
+    timed_row ~where ~required:[ "id"; "installation_id" ] ~optional:[] entries
+  in
+  let* schedule_id = field "id" in
+  let* installation_id = field "installation_id" in
+  let+ rule = Option.to_result ~none:"an Add-on schedule needs its recurrence" repeat in
+  { schedule_id; installation_id; rule }
+;;
+
+let schedule ~where entries =
+  let* field, fields, recurrence =
+    timed_row ~where ~required:[ "id"; "keeper"; "delivery" ] ~optional:[ "urgency" ] entries
   in
   let* id = field "id" in
   let* keeper = field "keeper" in
@@ -90,22 +125,24 @@ let schedule row =
     | "queue", Some _ -> Error "urgency must be text"
     | _ -> Error "delivery must be patchbay or queue"
   in
-  Ok { id; keeper; delivery }
+  Ok { id; keeper; delivery; recurrence }
 ;;
 
-let subscription row =
+let subscription ~where entries =
+  let* row = object_row ~where entries in
   let+ sub = Subscription.decode row in
   Subscription.key sub, Server_settings_capture.subscription_text sub
 ;;
 
-let unique_schedules schedules =
+let unique_schedules schedules actions =
   let rec check seen = function
     | [] -> Ok ()
-    | route :: rest ->
-      if Names.mem route.id seen then Error ("repeated schedule: " ^ route.id)
-      else check (Names.add route.id seen) rest
+    | id :: rest ->
+      if Names.mem id seen then Error ("repeated schedule: " ^ id)
+      else check (Names.add id seen) rest
   in
-  check Names.empty schedules
+  check Names.empty
+    (List.map (fun s -> s.id) schedules @ List.map (fun a -> a.schedule_id) actions)
 ;;
 
 let named_section fields item =
@@ -128,14 +165,14 @@ let named_section fields item =
     item, documents
 ;;
 
-let make sections schedules =
-  let* () = unique_schedules schedules in
-  if sections = [] && schedules = [] then Error "the workflow contains no settings"
+let make sections schedules actions =
+  let* () = unique_schedules schedules actions in
+  if sections = [] && schedules = [] && actions = [] then Error "the workflow contains no settings"
   else
     let origin = { Bundle.masc_version = (Build_identity.current ()).Build_identity.release_version
                  ; base_path = ""; config_root = "" } in
     let+ documents = Bundle.make ~origin ~left_out:[] sections |> Result.map_error Bundle.error_to_string in
-    { documents; schedules }
+    { documents; schedules; actions }
 ;;
 
 let parse source =
@@ -148,7 +185,7 @@ let parse source =
     | Error err -> Error (Toml_table_redefinition.unreadable_to_string err)
   in
   let* fields = table ~where:"workflow" doc in
-  let allowed = [ "version"; "subscriptions"; "schedules" ] @ List.map Item.to_string named in
+  let allowed = [ "version"; "subscriptions"; "schedules"; "addon_schedules" ] @ List.map Item.to_string named in
   let* () =
     match List.find_opt (fun (k, _) -> not (List.mem k allowed)) fields with
     | Some (key, _) -> Error ("unknown workflow field: " ^ key)
@@ -156,10 +193,11 @@ let parse source =
       then Ok () else Error "expected version = 1"
   in
   let* schedules = rows fields "schedules" schedule in
+  let* actions = rows fields "addon_schedules" action in
   let* subscriptions = rows fields "subscriptions" subscription in
   let* sections = Masc_result_list.map (named_section fields) named in
   let sections = List.filter (fun (_, docs) -> docs <> []) ((Item.Lane_subscriptions, subscriptions) :: sections) in
-  make sections schedules
+  make sections schedules actions
 ;;
 
 let read_patch (doc : Bundle.document) =
@@ -183,7 +221,7 @@ let source_value s =
   else "'''\n" ^ s ^ "'''"
 ;;
 
-let render { documents; schedules } =
+let render { documents; schedules; actions } =
   let out = Buffer.create 512 in
   let emit fmt = Printf.bprintf out fmt in
   emit "version = 1\n";
@@ -219,7 +257,12 @@ let render { documents; schedules } =
   List.iter (fun s ->
     emit "\n[[schedules]]\nid = %s\nkeeper = %s\ndelivery = %s\n"
       (quote s.id) (quote s.keeper) (quote (delivery_name s.delivery));
-    Option.iter (fun value -> emit "urgency = %s\n" (quote value)) (urgency_name s.delivery))
+    Option.iter (fun value -> emit "urgency = %s\n" (quote value)) (urgency_name s.delivery);
+    Option.iter (fun r -> Buffer.add_string out (Timing.render r)) s.recurrence)
     schedules;
+  List.iter (fun action ->
+    emit "\n[[addon_schedules]]\nid = %s\ninstallation_id = %s\n%s"
+      (quote action.schedule_id) (quote action.installation_id) (Timing.render action.rule))
+    actions;
   Ok (Buffer.contents out)
 ;;

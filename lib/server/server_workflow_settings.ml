@@ -1,5 +1,6 @@
 module Workflow = Server_workflow_toml
 module Routes = Server_workflow_schedules
+module Actions = Server_workflow_actions
 module Capture = Server_settings_capture
 module Plan = Server_settings_plan
 module Apply = Server_settings_apply
@@ -25,11 +26,11 @@ let export ~config ~keeper_caller items =
       ~bundled_skills:[] documents
     |> Result.map_error Capture.error_to_string
   in
-  let* choices =
-    if routes = [] then Ok [] else Routes.export ~config ~keeper_caller
+  let* choices, actions =
+    if routes = [] then Ok ([], []) else Routes.export ~config ~keeper_caller
   in
   let schedules = List.map (fun (c : Routes.choice) -> c.schedule) choices in
-  let* toml = Workflow.render { documents = receipt.bundle; schedules } in
+  let* toml = Workflow.render { documents = receipt.bundle; schedules; actions } in
   let omitted =
     List.fold_left (fun n (row : Settings_bundle.left_out) ->
       match row.reason with Persons_own -> n + 1 | Not_recognized -> n)
@@ -53,7 +54,7 @@ let draft ~config ~keeper_caller ~patch_id ~wake targets =
     else Ok ()
   in
   let schedules =
-    List.map (fun (id, keeper) -> { Workflow.id; keeper; delivery = Workflow.Patchbay }) targets
+    List.map (fun (id, keeper) -> { Workflow.id; keeper; delivery = Workflow.Patchbay; recurrence = None }) targets
   in
   let cable index (route : Workflow.schedule) : Patchbay_signal.cable =
     { id = Printf.sprintf "tick-%d" (index + 1)
@@ -73,20 +74,26 @@ let draft ~config ~keeper_caller ~patch_id ~wake targets =
   in
   let content = Patch.to_toml_string patch in
   let* patch = Patch.parse_stored ~id content |> Result.map_error Patch.parse_error_to_string in
-  let* file = Workflow.make [ Item.Patches, [ name, content ] ] schedules in
+  let* file = Workflow.make [ Item.Patches, [ name, content ] ] schedules [] in
   let* () = Routes.check_draft ~config ~keeper_caller schedules patch in
   Workflow.render file
 ;;
 
 let preview ~config ~keeper_caller (file : Workflow.t) =
-  let+ rows, before_replace_patch = Routes.plan ~config ~keeper_caller file in
+  let* rows, before_replace_patch = Routes.plan ~config ~keeper_caller file in
+  let+ actions = Actions.plan ~config ~keeper_caller file.actions in
   let documents = Plan.plan ~before_replace_patch ~config ~bundled_skills:[] file.documents in
-  documents @ rows
+  documents @ rows @ actions
 ;;
 
 let apply ~config ~agent ~keeper_caller (file : Workflow.t) chosen =
   let schedules, documents =
     List.partition (fun (selection : Apply.chosen) -> selection.item = Item.Schedules) chosen
+  in
+  let actions, schedules =
+    List.partition (fun (s : Apply.chosen) ->
+      List.exists (fun (a : Workflow.action) -> String.equal s.name a.schedule_id) file.actions)
+      schedules
   in
   let before, after =
     List.partition (fun (s : Apply.chosen) ->
@@ -106,5 +113,6 @@ let apply ~config ~agent ~keeper_caller (file : Workflow.t) chosen =
   let saved = Apply.apply ~before_replace_patch ~config ~agent ~keeper_caller
       ~bundled_skills:[] file.documents documents in
   let handed_off = change after in
-  returned @ saved @ handed_off
+  let retimed = Actions.apply ~config ~agent ~keeper_caller file.actions actions in
+  returned @ saved @ handed_off @ retimed
 ;;

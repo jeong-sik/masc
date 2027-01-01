@@ -168,9 +168,9 @@ let authorize_lane_installation_keeper ~config ~caller ~scope ~installation_id =
    row it changes ([stored]), so it asks for them too: what they may not do
    would fail at every run. An installation that nothing names yet is judged
    only when the act is due. *)
-let authorize_lane_act ctx ~keeper_caller ~stored ~installation_id =
+let authorize_lane_act_as ~config ~access ~keeper_caller ~stored ~installation_id =
   match
-    Lane_addon_installation_keeper.installation_visibility ~config:ctx.config ~installation_id
+    Lane_addon_installation_keeper.installation_visibility ~config ~installation_id
   with
   | Error detail -> Error (unverified_lane_installation ~installation_id detail)
   | Ok None -> Ok ()
@@ -180,12 +180,6 @@ let authorize_lane_act ctx ~keeper_caller ~stored ~installation_id =
     let may_act ~refusal ~access ~keeper_caller =
       authorize_lane_visibility
         ~refusal ~access ~keeper_caller ~scope:Keeper_access_scope.Private_mutate visibility
-    in
-    let access =
-      match ctx.caller with
-      | Operator_caller (_ : string) -> Lane_addon_sources.Operator_configuration
-      | Named_caller name -> Lane_addon_sources.Keeper name
-      | Unnamed_caller -> Lane_addon_sources.Unauthenticated
     in
     let* () = may_act ~refusal:Fun.id ~access ~keeper_caller in
     (match stored with
@@ -202,6 +196,16 @@ let authorize_lane_act ctx ~keeper_caller ~stored ~installation_id =
               installation_id)
          ~access
          ~keeper_caller)
+;;
+
+let authorize_lane_act ctx ~keeper_caller ~stored ~installation_id =
+  let access =
+    match ctx.caller with
+    | Operator_caller (_ : string) -> Lane_addon_sources.Operator_configuration
+    | Named_caller name -> Lane_addon_sources.Keeper name
+    | Unnamed_caller -> Lane_addon_sources.Unauthenticated
+  in
+  authorize_lane_act_as ~config:ctx.config ~access ~keeper_caller ~stored ~installation_id
 ;;
 
 let authorize_schedule_row_keeper

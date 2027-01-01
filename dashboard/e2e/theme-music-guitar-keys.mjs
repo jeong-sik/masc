@@ -125,7 +125,8 @@ export async function checkGuitarKeys(page, app, directory) {
   // Grab the left edge of the length handle on the saved eighth note.
   // Moving down a string must not shorten it or dirty the saved score.
   await app.locator('[data-tool=palette] button[title="32분음표"]').click()
-  await paper.locator('[data-part=tab] .ms-sheet-hit').nth(2).click()
+  const third = paper.locator('[data-part=tab]').nth(2)
+  await third.locator('.ms-sheet-hit').click()
   assert.equal(await picked.count(), 1)
   assert.equal(await el('snap').inputValue(), '32')
   assert(await el('save').isDisabled())
@@ -144,4 +145,112 @@ export async function checkGuitarKeys(page, app, directory) {
   }
   assert(await el('save').isDisabled())
   assert.equal(await paper.locator('.ms-sheet-length .ms-sheet-entry-name').count(), 0)
+
+  // Ask from the selected note itself and start a follow-up. B needs
+  // its own recipient and draft, even on the very same saved passage.
+  const version = name => app.locator('[data-take=' + name + ']')
+  const fret = () => third.locator('.ms-sheet-number').textContent()
+  const original = await fret()
+  assert.equal(original, '12')
+  const a = '처음 운지는 어때?', b = '14프렛까지 갈 때 손을 덜 옮기려면?'
+  await page.evaluate(() => window.invitedStudioKeepers.push('guitar-coach'))
+  await app.locator('[data-edit=ask]').click()
+  await question.fill('12프렛을 짚는 손가락은?')
+  await el('coach').locator('[data-coach=send]:enabled').waitFor()
+  await keys('ControlOrMeta+Enter')
+  await coach('log').locator('[data-follow]').click()
+  await question.fill(a)
+  await keys('Escape', 'b')
+  assert.equal(await version('B').getAttribute('aria-pressed'), 'true')
+  assert(await paper.evaluate(node => document.activeElement === node))
+  await keys('1', '4', 'Enter', 'm')
+  const changed = await fret()
+  assert.equal(changed, '14')
+  await keys('k')
+  assert.equal(await question.inputValue(), '')
+  assert.match(await coach('scope').textContent(), /1마디 · B안/)
+  assert(await coach('quote').isHidden())
+  await el('coach').locator('[data-coach=keeper]:enabled option[value="guitar-coach"]').waitFor({ state: 'attached' })
+  assert.equal(await coach('keeper').inputValue(), '')
+  await question.fill(b)
+  assert(await coach('send').isDisabled())
+  await coach('keeper').selectOption('guitar-coach')
+  assert.equal(await question.inputValue(), b)
+  await keys('Escape', 'a')
+  assert.equal(await fret(), original)
+  await keys('k')
+  assert.equal(await question.inputValue(), a)
+  assert.equal(await coach('keeper').inputValue(), 'music-sensei')
+  assert(await coach('quote').isVisible())
+  await keys('Escape')
+  await version('B').click()
+  assert(await paper.evaluate(node => document.activeElement === node))
+  assert.equal(await fret(), changed)
+
+  // Alternate without waiting for playback to stop. Inspect the fret on
+  // every switch. Timings are observations from this runner, not limits.
+  const sample = await paper.evaluateHandle(node => {
+    const events = new AbortController(), { signal } = events
+    const costs = []
+    let start
+    window.addEventListener('keydown', event => {
+      if (event.target === node && event.isTrusted) start = performance.now()
+    }, { capture: true, signal })
+    window.addEventListener('keydown', event => {
+      if (event.target === node && event.isTrusted) costs.push(performance.now() - start)
+    }, { signal })
+    return () => { events.abort(); return costs }
+  })
+  try {
+    for (let round = 0; round < 6; round++) {
+      await keys('a')
+      assert.equal(await fret(), original)
+      await keys('b')
+      assert.equal(await fret(), changed)
+    }
+  } finally {
+    console.info('MUSIC_GUITAR_TAKES', JSON.stringify(await sample.evaluate(stop => stop())))
+    await sample.dispose()
+  }
+
+  // Borrow the second bar and press B to go back to the first. Undo
+  // restores the local change, including its unsent question.
+  await keys('ArrowRight', 'ControlOrMeta+c', 'b', 'ControlOrMeta+v')
+  assert.equal(await fret(), original)
+  await keys('ControlOrMeta+z')
+  assert.equal(await fret(), changed)
+  await el('stop').click()
+  await paper.press('k')
+  assert.equal(await question.inputValue(), b)
+  assert.equal(await coach('keeper').inputValue(), 'guitar-coach')
+  await app.screenshot({ path: join(directory, 'desktop-music-guitar-take-question.png'), animations: 'disabled' })
+  const savedB = page.waitForRequest(r => r.url().endsWith('/api/v1/music/command') && r.postDataJSON().op === 'save')
+  const receiptB = page.waitForResponse(response => response.url().endsWith('/api/v1/music/command') &&
+    response.request().postDataJSON().op === 'record-diagnostic')
+  await keys('ControlOrMeta+s')
+  const written = (await savedB).postDataJSON().parts[0].notes
+  assert.deepEqual(written.filter(n => n.tick % 3840 === 480).sort((x, y) => x.tick - y.tick)
+    .map(n => [n.tick, n.pitch]), [[480, 73], [4320, 71]])
+  assert((await receiptB).ok())
+  await el('coach').locator('[data-coach=send]:enabled').waitFor()
+  assert.equal((await sent()).length, 2)
+  await keys('ControlOrMeta+Enter')
+  await coach('log').locator('li p + p').waitFor()
+  const latest = await sent()
+  assert.equal(latest.length, 3)
+  assert.equal(latest[2].name, 'guitar-coach')
+  assert.equal(latest[2].message, b)
+  assert.deepEqual(latest[2].surface_context.fields.music_read_notes, {
+    project_id: 'new-guitar', revision: 'e'.repeat(64), part_id: 'guitar', start_tick: 0, end_tick: 3840,
+  })
+  await keys('Escape', 'a', 'k')
+  assert.equal(await coach('keeper').inputValue(), 'music-sensei')
+  assert.equal(await question.inputValue(), a)
+  assert(await coach('quote').isHidden())
+  assert.equal(await coach('log').locator('li').count(), 0)
+  await coach('historyLabel').click()
+  assert.equal(await coach('archived').locator('li p').first().textContent(), latest[1].message)
+  assert.equal(await coach('archived').locator('button').count(), 0)
+  assert(await coach('send').isDisabled())
+  await app.screenshot({ path: join(directory, 'desktop-music-guitar-take-history.png'), animations: 'disabled' })
 }

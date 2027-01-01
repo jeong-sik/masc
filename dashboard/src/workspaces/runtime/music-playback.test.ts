@@ -1943,20 +1943,23 @@ it('changes between versions of a bar while it plays, and keeps them through a s
     const opened = await studio(kept.open(), 'Bass', kept.reply, drafts)
     return { ...opened, take: (name: string) => opened.host.querySelector<HTMLButtonElement>('[data-take=' + name + ']')! }
   }
-  const { host, field, heard, asked, take } = await page(), { pointer } = notesOf(field)
+  const { host, field, heard, asked, take } = await page(), { pointer, roll } = notesOf(field)
+  const swap = (key: string) => roll.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
   const tool = <T extends HTMLElement>(name: string) => host.querySelector<T>('[data-tool=' + name + ']')!
   tool<HTMLInputElement>('from').value = '1'
   tool<HTMLInputElement>('until').value = ''
   tool<HTMLFormElement>('chooseBars').requestSubmit()
-  host.querySelector<HTMLButtonElement>('[data-edit=compare]')!.click()
+  swap('b')
+  expect(take('B').getAttribute('aria-pressed')).toBe('true')
+  expect(document.activeElement).toBe(roll)
+  expect(asked).toHaveLength(0)
   field('play').click()
   await vi.waitFor(() => expect(heard).toEqual([[60, 72]]))
-  take('B').click()
   pointer('pointerdown', 68, 150)
   pointer('pointermove', 68, 130)
   pointer('pointerup', 68, 130)
   await vi.waitFor(() => expect(heard.at(-1)).toEqual([62, 72]))
-  take('A').click()
+  swap('a')
   await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 72]))
   // The player is not started over, so it stays on the beat.
   expect(asked.at(-1)!.how).toBe('change')

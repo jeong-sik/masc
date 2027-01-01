@@ -3,7 +3,6 @@ import { selectBeats, struckBefore } from './note-beats.mjs'
 import { atTick, paintScore } from './score-engraving.mjs'
 import { watchScoreWidth } from './score-width.mjs'
 import { fretAt, scoreLayout, staffSpace, staffY, stringSpace, stringY, tickAt, xAt } from './score-layout.mjs'
-import { takeKeys } from './bar-takes.mjs'
 import { keyName } from './piano-roll.mjs'
 import { drumChannel } from './harmony.mjs'
 import { shifted } from './note-edits.mjs'
@@ -723,7 +722,7 @@ export function scoreSurface(host, actions, inspector) {
     }
     // While bars are compared, C is the name of a version. Shift and L repeat what is picked.
     const inserting = isInsertKey(e)
-    const command = inserting ? 'room' : key === 'c' && state.comparing || key === 'l' && e.shiftKey ? undefined
+    const command = inserting ? 'room' : key === 'c' && state.takes || key === 'l' && e.shiftKey ? undefined
       : { r: 'rest', t: 'tie', l: 'tie', s: 'slide', h: 'hammer', q: 'quantize', c: 'again', Delete: e.shiftKey ? 'close' : 'delete',
         Backspace: e.shiftKey ? 'closeBefore' : 'deleteBefore' }[key]
     const erasing = key === 'Delete' || key === 'Backspace'
@@ -761,7 +760,7 @@ export function scoreSurface(host, actions, inspector) {
       else if (!cell || e.shiftKey) arrow(...direction, e.shiftKey)
       // Putting a note in goes one step to the right. The other ways start from the note.
       else if (!note && key !== 'ArrowRight') arrow(...direction, false, cell)
-    } else if (key === ' ' || key === 'v' || state.comparing && takeKeys.includes(key)) keepTyped()
+    } else if (key === ' ' || key === 'v') keepTyped()
   })
   const stopWatchingWidth = watchScoreWidth(host, () => width, () => {
     if (state) draw({ ...state, tick: playhead })

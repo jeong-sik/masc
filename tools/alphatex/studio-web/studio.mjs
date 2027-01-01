@@ -760,12 +760,15 @@ export function mountStudio(host, bridge) {
     !song.id.startsWith('native-') && ['phrase', 'midi', 'dawproject'].includes(song.kind)
   // Keep the chosen TAB string even when the caret and playhead have
   // different jobs. A future bar is a place to write, not yet to play.
-  function focusBar(at) {
+  function barCursor(at) {
     const note = lead() ?? insertionPoint()
     const string = view === 'score' ? entry?.string ?? (note.id && notation.stringOf(note.id)) : undefined
-    const cursor = string || at >= maxTick ? { tick: at, pitch: note.pitch, velocity: note.velocity, string, bar: true } : null
+    return { tick: at, pitch: note.pitch, velocity: note.velocity, string, bar: true }
+  }
+  function focusBar(at) {
+    const cursor = barCursor(at)
     picked = []
-    if (at < maxTick) seek(at, true, drawRoll, cursor)
+    if (at < maxTick) seek(at, true, drawRoll, cursor.string ? cursor : null)
     else {
       entry = cursor
       markRange(selectedTrack, at, at)
@@ -936,6 +939,9 @@ export function mountStudio(host, bridge) {
   const notation = scoreWorkspace(ui, { ...bridge, arrangements, active }, {
     message,
     manageAccess: accessPanel?.open,
+    questionRange() {
+      if (picked.length && markPickedBars()) drawNotation()
+    },
     async saveScore(input) {
       await saveByKey(input)
       if (dirty()) return ui.message.textContent || '곡을 저장하지 못했습니다. 질문은 초안으로 남아 있습니다.'
@@ -1027,6 +1033,7 @@ export function mountStudio(host, bridge) {
       if (!ids.length) return clearSelection()
       picked = ids
       entry = null
+      markPickedBars()
       drawRoll()
       if (ids.length) previewNote(lead())
     },
@@ -1179,7 +1186,7 @@ export function mountStudio(host, bridge) {
   function drawNotation() {
     if (!song || song.kind === 'audio' || inspecting || !track()) return
     const state = { song: timing, draft, track: track(), tracks: all(), view, range, rangeAnchor, loop, dirty: dirty(), songEnd, horizon: horizon(),
-      copied: clipboard?.kind, comparing: !!takes, canTie: canTie(), lengthIndex: writtenLength(),
+      copied: clipboard?.kind, takes, canTie: canTie(), lengthIndex: writtenLength(),
       canVary: !!(proposals && bridge.keeperAccess) && !song.id.startsWith('native-'),
       writable: writable(), canAppendBar: canAppendBar() && range?.endTick === maxTick,
       busy, picked: new Set(picked), entry, step: step(), tick, playing: mode === 'playing',
@@ -1291,24 +1298,46 @@ export function mountStudio(host, bridge) {
   const drawTakeButtons = takeButtons(ui.takes, {
     choose: name => editFromRoll(() => chooseTake(name)),
     end: endTakes,
+    focus: focusEditor,
     select() {
       if (busy) return
-      picked = []
-      entry = null
-      markRange(selectedTrack, takes.range.startTick, takes.range.endTick - 1)
+      selectCompared()
       drawRoll()
     },
   })
+  function focusEditor() {
+    if (view === 'score') ui.paper.focus({ preventScroll: true })
+    else if (view === 'roll') roll.focus()
+  }
+  // A musician may have left the comparison to copy another passage.
+  // Bring the paste and question targets back without seeking playback.
+  function selectCompared() {
+    const { startTick, endTick } = takes.range
+    const cursor = barCursor(startTick)
+    if (view === 'score' && !isOver(range, takes.range)) notation.show(startTick)
+    if (view === 'roll') show(startTick, cursor.pitch)
+    picked = []
+    entry = cursor
+    markRange(selectedTrack, startTick, endTick - 1)
+  }
   const isOver = (span, { startTick, endTick }) => span?.startTick === startTick && span.endTick === endTick
-  function startTakes(bars) {
+  function startTakes(bars, copy) {
     takes = barTakes(bars, draft, { past: past.length, future: future.length, loop })
+    if (copy) takes.choose(copy, draft, draft)
     switched = null
     if (!isOver(loop, bars)) setLoop({ startTick: bars.startTick, endTick: bars.endTick }, tick < bars.startTick || tick >= bars.endTick)
     drawRoll()
   }
-  function compareBars() {
-    if (busy || !range || takes || !commitPending()) return
-    startTakes(range)
+  function compareBars(copy) {
+    if (busy || takes || !track() || !writable() || !commitPending()) return
+    if (picked.length) markPickedBars()
+    if (!range || range.endTick > songEnd) return message('곡에 있는 마디를 골라 비교하세요.')
+    startTakes(range, copy)
+    if (copy) {
+      focusEditor()
+      message(notices('원본은 A에 두었습니다. B에서 고친 뒤 A와 B로 바꿔 듣고 K로 물어보세요.'))
+      return
+    }
     ui.takes.querySelector('[data-take=A]').focus({ preventScroll: true })
     message(notices('지금 모습이 A입니다. B를 누르면 복사되니, 고친 뒤 A와 B를 눌러 바꿔 들으세요.'))
   }
@@ -1317,6 +1346,7 @@ export function mountStudio(host, bridge) {
     if (!takes || busy || !commitPending()) return
     const there = takes.has(name), left = draft, next = takes.from(name, left)
     if (next === left) {
+      if (!isOver(range, takes.range)) selectCompared()
       takes.choose(name, left, left)
       drawRoll()
     } else {
@@ -1325,8 +1355,7 @@ export function mountStudio(host, bridge) {
       // Going back and forth is one step to undo, and none once the song is as before it.
       const again = switched?.to === left, from = again ? switched.from : left, isBack = state === from
       const step = again ? null : stepHere()
-      picked = []
-      entry = null
+      selectCompared()
       takes.choose(name, left, state)
       if (isBack) past.pop()
       takeStep(state, step)
@@ -1349,10 +1378,7 @@ export function mountStudio(host, bridge) {
     takes = switched = null
     if (isOver(loop, bars) && !isOver(before, bars)) setLoop(before)
     drawRoll()
-    if (moveFocus) {
-      if (view === 'score') ui.paper.focus({ preventScroll: true })
-      else roll.focus()
-    }
+    if (moveFocus) focusEditor()
     message(notices())
   }
   function sourceOnly() {
@@ -2137,7 +2163,10 @@ export function mountStudio(host, bridge) {
     writeLabel(ui.entryHint, view !== 'score' || n || !writable() ? ''
       : ui.profile.value === 'numbered' ? '1~7로 음을 고르고 Enter나 화살표로 넣으세요.'
         : !frets ? '넣을 자리를 누르고 Enter를 누르세요.'
-          : entry && !entry.bar ? '프렛 번호 → · Shift+←→ 음 선택 · M 마디 선택' : '숫자로 프렛 입력 · ←→ 마디 이동 · Shift+←→ 마디 선택')
+          : entry && !entry.bar ? '프렛 번호 → · Shift+←→ 음 선택 · M 마디 선택'
+            : takes ? 'A·B·C 바꿔 듣기 · K 질문 · ←→ 마디 이동'
+              : range && range.endTick <= songEnd ? '←→ 마디 이동 · Shift+←→ 선택 · B 사본 만들기'
+                : '숫자로 프렛 입력 · ←→ 마디 이동 · Shift+←→ 마디 선택')
   }
   function drawScore(updateCursor = true) {
     if (inspecting || view !== 'source' || !score || !song) return
@@ -2176,7 +2205,7 @@ export function mountStudio(host, bridge) {
   }
   function markPickedBars() {
     const extent = pickedSpan()
-    if (extent) markRange(selectedTrack, extent.start, extent.last)
+    if (extent) return markRange(selectedTrack, extent.start, extent.last)
   }
   function clearSelection() {
     if (busy || !song || inspecting || song.kind === 'audio' || !track()) return
@@ -3557,10 +3586,15 @@ export function mountStudio(host, bridge) {
       if (free) changeView(view !== 'roll' ? 'roll' : ui.sourceView.hidden ? 'score' : notationView, true)
       return
     }
-    const take = song.kind !== 'audio' && takes && alone && !e.target.matches('select') && takeNames[takeKeys.indexOf(keyName(e))]
-    if (take) {
+    const lane = e.target.matches('canvas[data-range]') && ui.tracks.contains(e.target)
+    const take = song.kind !== 'audio' && alone && !e.target.matches('select') && takeNames[takeKeys.indexOf(keyName(e))]
+    if (take && (takes || take === 'B' && (editor || lane) && track() && writable() && (range || picked.length))) {
       e.preventDefault()
-      if (free) editFromRoll(() => chooseTake(take))
+      if (free && notation.finishEntry()) editFromRoll(() => {
+        if (!takes) return compareBars(take)
+        chooseTake(take)
+        if (ui.takes.contains(e.target) || lane) focusEditor()
+      })
       return
     }
     if (editor && alone && keyName(e) === 'i') {
@@ -3569,18 +3603,14 @@ export function mountStudio(host, bridge) {
       return
     }
     if (song.kind !== 'audio' && alone && keyName(e) === 'k' && arrangements?.question && bridge.keeperAccess?.list &&
-        (editor || e.target === ui.score || e.target.matches('canvas[data-range]') && ui.tracks.contains(e.target))) {
+        (editor || e.target === ui.score || lane || ui.takes.contains(e.target))) {
       e.preventDefault()
       if (!free) return
-      if (picked.length) {
-        markPickedBars()
-        drawNotation()
-      }
       notation.ask()
       return
     }
     if (song.kind !== 'audio' && !e.ctrlKey && !e.metaKey && !e.altKey && keyName(e) === 'l' &&
-        (editor || ui.tracks.contains(e.target) && e.target.matches('canvas[data-range]'))) {
+        (editor || lane)) {
       e.preventDefault()
       if (free) {
         if (e.shiftKey) repeatSelection()

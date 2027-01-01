@@ -46,7 +46,7 @@ export function scoreEditBar(host, actions) {
       <button data-tool="duplicate" title="고른 마디를 바로 뒤에 한 번 더 넣습니다 (⌘D·Ctrl+D)">마디 복제</button>
       <button data-edit="remove" title="모든 트랙에서 고른 마디를 지우고 뒤를 당깁니다">마디 삭제</button>
     </div>
-    <button data-edit="compare" title="고른 마디를 여러 모습으로 고쳐 두고 같은 자리에서 바꿔 듣습니다">A/B 비교</button>
+    <button data-edit="compare" title="지금 모습을 A로 둡니다. 악보에서 B를 누르면 사본을 바로 편집합니다.">A/B 비교</button>
     <details class="ms-popover" data-edit="meterMenu">
       <summary>박자 <span data-edit="meterNow"></span></summary>
       <div>
@@ -272,7 +272,7 @@ export function scoreEditBar(host, actions) {
     writeLabel(ui.scope, notes ? '음 ' + picked.size + '개' : bars
       ? (range.firstBar === range.lastBar ? range.firstBar : range.firstBar + '–' + range.lastBar) + '마디' : '')
     updateControl(ui.scope, { hidden: !notes && !bars })
-    updateControl(ui.ask, { hidden: !bars || !next.canAsk })
+    updateControl(ui.ask, { hidden: !next.canAsk })
     updateControl(ui.hint, { hidden: notes || bars || !writable })
     updateControl(ui.original, { hidden: writable })
     updateControl(ui.convert, { hidden: canStructure || notes && writable })
@@ -286,7 +286,7 @@ export function scoreEditBar(host, actions) {
     updateControl(ui.toBars, { hidden: !notes || !range })
     updateControl(ui.pasteBetween, { hidden: copied !== 'bars' })
     updateControl(ui.bars, { hidden: !bars || !canStructure })
-    updateControl(ui.compare, { hidden: !bars || !writable || next.comparing })
+    updateControl(ui.compare, { hidden: !bars || !writable || !!next.takes || range.endTick > next.songEnd })
     updateControl(ui.meterMenu, { hidden: !bars || !canStructure })
     updateControl(ui.keyMenu, { hidden: !bars || !canStructure })
     updateControl(ui.signMenu, { hidden: !bars || !next.canSetSection })

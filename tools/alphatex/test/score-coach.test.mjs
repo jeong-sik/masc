@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { bindArrangementPort } from '../studio-web/arrangement-port.mjs'
 import { noteTarget, questionBody, readKeeperChat, requestVariation } from '../studio-web/score-chat.mjs'
 import { questionDrafts, sectionConversation } from '../studio-web/score-conversation.mjs'
+import { barTakes } from '../studio-web/bar-takes.mjs'
 
 const frames = JSON.parse(readFileSync(new URL('../../../apps/fixtures/keeper_chat/agui_frames.json', import.meta.url), 'utf8'))
   .map(row => row.frame)
@@ -234,6 +235,109 @@ test('unsent questions follow the same passage through a save without crossing r
   assert.equal(select({ ...other, revision: 'r2' }, 'another', ''), '다른 Keeper에게')
   assert.equal(select({ ...target, project_id: 'other' }, 'another', '남은 질문'), '')
   assert.equal(select(other, 'another', ''), '')
+})
+
+test('a late reply to A stays with A, including its request id, and never attaches to B', async () => {
+  const reply = Promise.withResolvers(), calls = []
+  const arrangements = { question(request, { signal }) {
+    calls.push({ request, signal })
+    return calls.length === 1 ? reply.promise : Promise.resolve(request.text)
+  } }
+  const chat = sectionConversation({ arrangements, active: () => true }, () => {})
+  const takes = barTakes(range, song, { past: 0, future: 0 })
+  const select = () => chat.select(target, keeper, undefined, target, takes)
+  select()
+  const waiting = chat.send('원래 운지')
+  const [first] = chat.rows()
+  takes.choose('B', song, song)
+  select()
+  assert.equal(calls[0].signal.aborted, true)
+  reply.resolve('늦게 온 답')
+  await waiting
+  assert.deepEqual(chat.rows(), [])
+  await chat.retry(first)
+  assert.equal(calls.length, 1)
+  await chat.send('다른 운지')
+  const [second] = chat.rows()
+  assert.equal(second.reply, '다른 운지')
+  takes.choose('A', song, song)
+  select()
+  assert.equal(chat.rows()[0], first)
+  assert.equal(first.state, 'interrupted')
+  await chat.send('인용', second)
+  assert.equal(calls.length, 2)
+  await chat.retry(first)
+  assert.equal(calls[2].request.requestId, calls[0].request.requestId)
+  assert.equal(first.reply, '원래 운지')
+  takes.choose('B', song, song)
+  select()
+  chat.select(target, keeper)
+  assert.equal(chat.rows()[0], second)
+})
+
+test('a save in B archives replies and interruptions in A without enabling a stale quote or retry', async () => {
+  const requests = []
+  const arrangements = { async question(request) {
+    requests.push(request)
+    if (requests.length === 2) throw new Error('연결 끊김')
+    return request.text
+  } }
+  const chat = sectionConversation({ arrangements, active: () => true }, () => {})
+  const takes = barTakes(range, song, { past: 0, future: 0 })
+  const show = (revision, who = keeper) => {
+    const selected = { ...target, revision }
+    chat.select(selected, who, undefined, selected, takes)
+  }
+  show('r1')
+  await chat.send('처음')
+  await chat.send('답을 기다리는 질문')
+  const [reply, interrupted] = chat.rows()
+  takes.choose('B', song, song)
+  show('r1')
+  await chat.send('다른 안')
+  show('r2')
+  assert.deepEqual(chat.rows(), [])
+  assert.deepEqual(chat.history().map(row => row.reply), ['다른 안'])
+  takes.choose('A', song, song)
+  show('r2', 'other')
+  assert.deepEqual(chat.history(), [])
+  show('r2')
+  assert.deepEqual(chat.history(), [reply, interrupted])
+  assert.deepEqual(chat.rows(), [])
+  await chat.retry(interrupted)
+  await chat.send('이전 저장본 인용', reply)
+  assert.equal(requests.length, 3)
+  await chat.send('현재 안')
+  assert.equal(requests[3].target.revision, 'r2')
+  assert.equal(requests[3].previous, undefined)
+  assert.deepEqual(chat.rows().map(row => row.reply), ['현재 안'])
+  chat.select({ ...target, project_id: 'other' }, keeper)
+  assert.deepEqual(chat.history(), [])
+})
+
+test('drafts split only for passages touching the comparison and keep the chosen version through a save', () => {
+  const takes = barTakes(range, song, { past: 0, future: 0 })
+  const select = questionDrafts()
+  const both = { ...target, end_tick: range.endTick + 96 }
+  const outside = { ...both, start_tick: range.endTick }
+  const show = (where, text, versions = takes) => select(where, keeper, text, undefined, song.id, versions)
+  assert.equal(show(both, '', null), '')
+  assert.equal(show(outside, '처음'), '')
+  takes.choose('B', song, song)
+  assert.equal(show(both, '공통'), '')
+  takes.choose('C', song, song)
+  assert.equal(show(outside, '두 번째'), '공통')
+  assert.equal(show(both, '공통'), '')
+  takes.choose('A', song, song)
+  assert.equal(show(both, '세 번째'), '처음')
+  takes.choose('B', song, song)
+  assert.equal(show({ ...both, revision: 'r2' }, '처음'), '두 번째')
+  assert.equal(show(both, '두 번째', null), '두 번째')
+  const another = barTakes(range, song, { past: 0, future: 0 })
+  another.choose('B', song, song)
+  assert.equal(show(both, '두 번째', another), '')
+  another.choose('A', song, song)
+  assert.equal(show(both, '', another), '두 번째')
 })
 
 test('a roster read failure hides the answer until the same Keeper is available again', async () => {

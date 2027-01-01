@@ -40,6 +40,8 @@
   column-gap: var(--sp-4);
 }
 .fc-states b { margin-inline-start: var(--sp-1); }
+.fc-queue meter { width: 4rem; margin-inline: var(--sp-1); vertical-align: middle; }
+.fc-queue[data-full="true"] { color: var(--warn-fg); }
 .fc-origin {
   padding: var(--sp-2) var(--sp-3);
   margin: 0 var(--sp-3) var(--sp-2);

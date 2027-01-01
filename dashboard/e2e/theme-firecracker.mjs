@@ -205,7 +205,7 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
   const profile = { max_cpus: 2, max_memory_mib: 1536, guest_cpus: 1, guest_memory_mib: 768 }
   const capacity = { ...profile, available_cpus: 0, available_memory_mib: 0, reserved_cpus: 1,
     reserved_memory_mib: 768, starting: 0, busy: 1, idle: 1, releasing: 0, unconfirmed: 0,
-    queued_jobs: 1, running_jobs: 0, releasing_jobs: 0, stopping: false }
+    workspace_queue: { waiting: 2, limit: 4 }, queued_jobs: 1, running_jobs: 0, releasing_jobs: 0, stopping: false }
   const history = { since: at - 100 * 3600, interrupted: null, as_of: now,
     hours: Array.from({ length: 36 }, (_, i) => ({
       at: at - (36 - i) * 3600, boots: i % 3, requests: i + 1, probes: 1, wait_ms: (i + 1) * 56,
@@ -255,6 +255,8 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
   const consoleView = page.locator('.fc-console')
   const task = consoleView.getByRole('link', { name: 'task-91' })
   await task.waitFor()
+  const queue = consoleView.getByRole('meter', { name: 'VM 배정 대기' })
+  assert.deepEqual(await queue.evaluate(node => [node.value, node.max]), [2, 4])
   assert.equal(await task.getAttribute('href'), '#' + entityPath(ROUTE.workTasks, 'task-91'))
   const search = consoleView.getByRole('searchbox')
   await search.fill('goal-11')

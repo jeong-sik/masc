@@ -37,6 +37,7 @@ export function WorkspaceCapacityView({ worker }: { worker: RunningWorker }) {
       : '워커가 예약 정보를 보내지 않았습니다. 실행 대수만으로 남은 자리를 계산할 수 없습니다.'}</span>
   </div>`
   const additional = additionalGuests(c)
+  const queue = c.workspace_queue
   const allocated = c.reserved_cpus > c.max_cpus || c.reserved_memory_mib > c.max_memory_mib
   const priority = withheld(c.max_cpus, c.reserved_cpus, c.available_cpus, c.stopping).queued > 0
     || withheld(c.max_memory_mib, c.reserved_memory_mib, c.available_memory_mib, c.stopping).queued > 0
@@ -62,6 +63,12 @@ export function WorkspaceCapacityView({ worker }: { worker: RunningWorker }) {
       <span>유휴 <b>${c.idle}</b></span>
       <span>반환 중 <b>${c.releasing}</b></span>
       ${c.unconfirmed > 0 && html`<span className="fc-unknown">반환 미확인 <b>${c.unconfirmed}</b></span>`}
+      ${queue ? html`<span className="fc-queue" data-full=${queue.waiting >= queue.limit}>
+        VM 배정 대기 <b>${queue.waiting}</b> / ${queue.limit}명
+        <meter aria-label="VM 배정 대기" min="0" max=${Math.max(queue.limit, queue.waiting)}
+          value=${queue.waiting} aria-valuetext=${`${queue.waiting}명 대기, 한도 ${queue.limit}명`} />
+        ${queue.waiting >= queue.limit && '대기열 가득 참'}
+      </span>` : html`<span>VM 배정 대기 미확인</span>`}
       <span>계산 작업 대기 <b>${c.queued_jobs}</b>건</span>
       ${(c.running_jobs > 0 || c.releasing_jobs > 0) && html`<span>계산 중 ${c.running_jobs}건 · 반환 중 ${c.releasing_jobs}건</span>`}
     </div>
@@ -71,6 +78,9 @@ export function WorkspaceCapacityView({ worker }: { worker: RunningWorker }) {
         대기 작업의 우선 배정분을 빼고 CPU와 메모리 중 먼저 소진되는 자원을 기준으로 합니다.</p>
       <p>유휴 VM과 반환이 끝나지 않은 자원도 예약에 포함됩니다. 자신의 VM이 켜져 있는 Keeper는 빈자리가 없어도 재사용할 수 있습니다.
         파일이 있는 기존 VM은 크기가 다를 수 있습니다. SSH 동시 요청 한도와 Linux의 실제 사용률은 별도로 측정합니다.</p>
+      ${queue ? html`<p>VM 배정 대기는 자리가 나기를 기다리는 Keeper 수입니다. 여러 요청이 한 자리를 공유하고
+        마지막 연결이 끊기면 대기가 취소됩니다. 자원이 반환되면 자동 배정합니다. 대기열이 가득 차면 새 Keeper는 기다릴 수 없습니다.</p>`
+        : html`<p>이 워커는 배정 대기 정보를 보내지 않았습니다. 관리 워커 설정에서 서비스 버전을 확인하세요.</p>`}
     </details>
   </section>`
 }

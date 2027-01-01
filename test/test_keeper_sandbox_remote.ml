@@ -1859,6 +1859,59 @@ let test_a_full_endpoint_withholds_a_request_at_its_deadline () =
     ~deadline_sec:(Keeper_sandbox_remote.dispatch_overhead_sec state +. 0.3)
 ;;
 
+(* One shared command slot. Stop one Keeper twice before it can write,
+   first while opening the master, then while waiting for the run channel.
+   A different Keeper's live VM must answer during each wait. *)
+let test_pool_wait_does_not_occupy_the_command_slot () =
+  with_endpoint_clock @@ fun clock ->
+  Eio.Switch.run @@ fun sw ->
+  Ssh_stand_in.as_server ~sw @@ fun () ->
+  let base_path = temp_dir () in
+  let endpoint =
+    { build_box with remote_root = "/masc-work"
+    ; channel = Firecracker_pool { default_for_new_keepers = true; internet = false } }
+  in
+  let openssh, _ = openssh_stub ~dir:base_path ~mode:"exit3" endpoint in
+  let file = Filename.concat base_path in
+  let gate = file "gate" in
+  Unix.mkfifo gate 0o600;
+  let signal = Unix.openfile gate [Unix.O_RDWR; Unix.O_NONBLOCK; Unix.O_CLOEXEC] 0 in
+  Fun.protect ~finally:(fun () -> Unix.close signal) @@ fun () ->
+  let script = file "machine-bin/masc-workspace" in
+  save script (Printf.sprintf {|#!/bin/sh
+dir=%s
+if [ "$1" = cold ]; then
+  : > "$dir/$2"
+  read -r grant < "$dir/gate" || exit 1
+fi
+case "$2" in
+  open) masc-exec-shim --probe && exec cat ;;
+  probe) echo ready && exec masc-exec-shim --probe ;;
+  run) echo ready && exec masc-exec-shim ;;
+  *) exit 1 ;;
+esac
+|} (shell_quote base_path));
+  Unix.chmod script 0o700;
+  let command keeper_name =
+    let state = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name openssh in
+    let status, _, stderr =
+      run_request (Keeper_sandbox_remote.runner ~timeout_sec:2.0 state) ~env:[||] ()
+    in
+    check status_testable (keeper_name ^ " command: " ^ stderr) (Unix.WEXITED 3) status
+  in
+  command "warm";
+  Eio.Time.with_timeout_exn clock 10.0 @@ fun () ->
+  let waiting = Eio.Fiber.fork_promise ~sw (fun () -> command "cold") in
+  let while_blocked stage =
+    while not (Sys.file_exists (file stage)) do Eio.Time.sleep clock 0.01 done;
+    Fun.protect ~finally:(fun () -> write_all signal "resume\n") (fun () -> command "warm")
+  in
+  while_blocked "open";
+  while_blocked "run";
+  Eio.Promise.await_exn waiting;
+  command "warm"
+;;
+
 let test_pool_limits_and_probes () =
   with_endpoint_clock @@ fun clock ->
   Eio.Switch.run @@ fun sw ->
@@ -2444,6 +2497,8 @@ let () =
               test_cancelled_request_ends_its_transport_process
           ; test_case "a full endpoint withholds a request at its deadline" `Quick
               test_a_full_endpoint_withholds_a_request_at_its_deadline
+          ; test_case "a waiting VM leaves the pool command slot to a running VM" `Quick
+              test_pool_wait_does_not_occupy_the_command_slot
           ; test_case "pool sessions share admission and report only assigned probes" `Quick
               test_pool_limits_and_probes
           ; test_case "transport + probe argv" `Quick test_transport_and_probe_argv

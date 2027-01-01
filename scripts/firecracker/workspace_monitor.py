@@ -103,6 +103,9 @@ def scheduler_view(data, profile):
     result = {key: number(capacity, key, 0) for key in (
         "reserved_cpus", "reserved_memory_mib", "available_cpus", "available_memory_mib",
         "starting", "busy", "idle", "releasing", "unconfirmed", "queued_jobs", "running_jobs", "releasing_jobs")}
+    if "workspace_queue" in capacity:
+        queue = capacity["workspace_queue"]
+        result["workspace_queue"] = {"waiting": number(queue, "waiting", 0), "limit": number(queue, "limit")}
     check(type(capacity["stopping"]) is bool)
     result["stopping"] = capacity["stopping"]
     for resource in ("cpus", "memory_mib"):

@@ -304,10 +304,13 @@ describe('VM inventory on the administrator screen', () => {
   })
 
   it('keeps admission and hourly usage independent of VM counts, even if the list becomes unavailable', async () => {
-    snapshot = { ...base, worker: { ...managed, usage: { ...managed.usage, scheduler: { capacity, history } } } }
+    const busy = { ...capacity, workspace_queue: { waiting: 2, limit: 4 } }
+    snapshot = { ...base, worker: { ...managed, usage: { ...managed.usage, scheduler: { capacity: busy, history } } } }
     const ui = render(renderView(0))
     const admission = await screen.findByRole('region', { name: '관리 풀 예약과 가용 자원' })
     expect(within(admission).getByText('0대')).toBeTruthy()
+    const waiting = within(admission).getByRole('meter', { name: 'VM 배정 대기' }) as HTMLMeterElement
+    expect([waiting.value, waiting.max]).toEqual([2, 4])
     const usage = screen.getByRole('region', { name: '관리 워커 사용 기록' })
     expect(within(usage).getByText('30 ms')).toBeTruthy()
     const slider = within(usage).getByRole('slider') as HTMLInputElement
@@ -325,6 +328,7 @@ describe('VM inventory on the administrator screen', () => {
       guests: null, scheduler: { capacity: free, history: null } } } }
     ui.rerender(renderView(1))
     await within(admission).findByText('1대')
+    expect(within(admission).queryByRole('meter', { name: 'VM 배정 대기' })).toBeNull()
     expect(screen.queryByRole('slider')).toBeNull()
     expect(screen.queryByRole('meter', { name: '실행 중인 VM' })).toBeNull()
     expect(calls).toEqual(['GET', 'GET'])

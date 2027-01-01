@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from http.client import HTTPException
 import logging
+import select
+import socket
 from threading import Condition, Thread, current_thread
 import time
 from typing import Protocol
@@ -41,8 +43,62 @@ class Backend(Protocol):
 
 class Budget(Protocol):
     profiles: dict[str, Profile]
+    max_queued: int
 
-    def workspace_headroom(self) -> tuple[int, int]: ...
+    def workspace_headroom(self, *, before: str | None = None) -> tuple[int, int]: ...
+
+
+class Caller(Cancellation):
+    """The forced command closes this socket when its SSH client goes away."""
+
+    def __init__(self, client: socket.socket):
+        super().__init__()
+        self.client = client
+        self.poller = select.poll()
+        self.poller.register(client, 0)
+
+    def check(self):
+        super().check()
+        if self.poller.poll(0):
+            raise Cancelled()
+
+
+@dataclass
+class Pending:
+    profile: str
+    callers: set[Caller] = field(default_factory=set)
+    since: float = field(default_factory=time.monotonic)
+
+
+class SchedulerChanges(Condition):
+    """One wakeup for job threads and clients waiting on a socket hangup."""
+
+    def __init__(self):
+        super().__init__()
+        self.signals: set[socket.socket] = set()
+
+    def notify_all(self):
+        super().notify_all()
+        for signal in self.signals:
+            signal.close()
+        self.signals.clear()
+
+    def wait_connected(self, caller: Caller):
+        # Called with the scheduler lock held once. Register before unlocking:
+        # a change in the gap before poll() still leaves a hangup. Neither
+        # socket carries input before handoff. No timer or watcher thread.
+        reader, signal = socket.socketpair()
+        with reader, signal:
+            poller = select.poll()
+            poller.register(caller.client, 0)
+            poller.register(reader, 0)
+            self.signals.add(signal)
+            self.release()
+            try:
+                poller.poll()
+            finally:
+                self.acquire()
+                self.signals.discard(signal)
 
 
 @dataclass(frozen=True)
@@ -171,10 +227,11 @@ class Workspaces:
     for idle, so no timer or lifecycle thread is needed per configured Keeper.
     """
 
-    def __init__(self, changed: Condition, history: History):
+    def __init__(self, changed: SchedulerChanges, history: History):
         self.changed = changed
         self.history = history
         self.allocations: dict[str, Allocation] = {}
+        self.waiting: dict[str, Pending] = {}
         self.stopping = False
         self.recoveries: set[Thread] = set()
 
@@ -317,9 +374,31 @@ class Workspaces:
             self.changed.notify_all()
         return True
 
-    def _take(self, owner: str, spec: Workspace, budget: Budget, caller: Cancellation,
-              terminal_generation: str | None) -> tuple[Allocation, Profile | None]:
+    def pending_profiles(self, before: str | None) -> Iterator[str]:
+        """In arrival order, one cold start per owner, up to the caller's turn."""
+        for owner, pending in self.waiting.items():
+            if owner == before:
+                break
+            yield pending.profile
+
+    @contextmanager
+    def _admission(self, owner: str, caller: Caller):
         with self.changed:
+            try:
+                yield
+            finally:
+                pending = self.waiting.get(owner)
+                if pending is not None and caller in pending.callers:
+                    pending.callers.remove(caller)
+                    if not pending.callers:
+                        del self.waiting[owner]
+                        logging.info("Workspace %s left the capacity queue after %.3fs without starting",
+                                     owner, time.monotonic() - pending.since)
+                        self.changed.notify_all()
+
+    def _take(self, owner: str, spec: Workspace, budget: Budget, caller: Caller,
+              terminal_generation: str | None) -> tuple[Allocation, Profile | None]:
+        with self._admission(owner, caller):
             while not self.stopping:
                 # Its client can leave while it waits. Do not boot for nobody.
                 caller.check()
@@ -343,17 +422,34 @@ class Workspaces:
                         entry.idle = None
                         self.changed.notify_all()
                         return entry, None
-                else:
-                    profile = replace(budget.profiles[spec.profile], work_size=spec.work_size)
-                    cpus, memory = budget.workspace_headroom()
-                    if profile.cpus <= cpus and profile.memory_mib <= memory:
-                        entry = Allocation(profile.cpus, profile.memory_mib)
-                        self.allocations[owner] = entry
-                        return entry, profile
-                    if not self.make_room(profile.cpus - cpus, profile.memory_mib - memory):
-                        raise Refusal("no capacity for a workspace while other work is active")
-                with nullcontext() if entry is None else entry.awaited_by(caller):
-                    self.changed.wait()
+                    # Waiting for our own boot or disk to settle does not
+                    # compete with owners that need another VM.
+                    with entry.awaited_by(caller):
+                        self.changed.wait_connected(caller)
+                    continue
+                profile = replace(budget.profiles[spec.profile], work_size=spec.work_size)
+                cpus, memory = budget.workspace_headroom(before=owner)
+                if profile.cpus <= cpus and profile.memory_mib <= memory:
+                    pending = self.waiting.pop(owner, None)
+                    if pending is not None:
+                        logging.info("Workspace %s got capacity after %.3fs in queue",
+                                     owner, time.monotonic() - pending.since)
+                    entry = Allocation(profile.cpus, profile.memory_mib)
+                    self.allocations[owner] = entry
+                    self.changed.notify_all()
+                    return entry, profile
+                # One place per Keeper until the last client leaves or
+                # someone starts the shared VM. No command input is stored.
+                pending = self.waiting.get(owner)
+                if pending is None:
+                    if len(self.waiting) >= budget.max_queued:
+                        raise Refusal("workspace request queue is full")
+                    pending = self.waiting[owner] = Pending(spec.profile)
+                    logging.info("Workspace %s waiting for capacity (%d Keepers queued, limit %d)",
+                                 owner, len(self.waiting), budget.max_queued)
+                pending.callers.add(caller)
+                self.make_room(profile.cpus - cpus, profile.memory_mib - memory)
+                self.changed.wait_connected(caller)
             raise Refusal("workspace service is stopping")
 
     def _release(self, name: str, entry: Allocation, backend: Backend, *, flush: bool):
@@ -416,7 +512,7 @@ class Workspaces:
         self._release(name, entry, backend, flush=True)
 
     @contextmanager
-    def lease(self, name: str, spec: Workspace, budget: Budget, backend: Backend, caller: Cancellation, *,
+    def lease(self, name: str, spec: Workspace, budget: Budget, backend: Backend, caller: Caller, *,
               terminal_generation: str | None = None) -> Iterator[dict]:
         entry, boot = self._take(name, spec, budget, caller, terminal_generation)
         try:

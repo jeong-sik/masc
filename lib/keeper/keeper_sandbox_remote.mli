@@ -622,11 +622,15 @@ module Stdio_request : sig
     ; frame : string
     ; budget_sec : float
     ; acceptance_frame : bool
+    ; admit_ready : unit -> unit
+        (** After the SSH ready line, before writing the frame. A Firecracker
+            pool takes its shared command slot here. *)
     }
 
   val with_lease : t -> (launch -> 'a) -> ('a, refusal) result
-  (** Holds this endpoint's shared session lease through callback completion
-      and its carrier cleanup. Requires a decoded V3 probe with the exact
+  (** Holds this connection's lease through callback completion and carrier
+      cleanup. A pool additionally holds the endpoint's command slot from
+      [admit_ready] through that cleanup. Requires a decoded V3 probe with the exact
       interactive-stdin capability; a failed probe never assumes a version.
       An [Effect] request also requires the shim to offer the Effect box.
       The launch environment is a fresh copy of the prepared snapshot. *)
@@ -706,9 +710,11 @@ val runner :
     {!Process_output_capture.with_capture} does.
 
     The requests to an OpenSSH endpoint share one connection
-    ({!Keeper_ssh_connection}): a request takes a session slot, opens the
+    ({!Keeper_ssh_connection}): a request takes a channel slot, opens the
     connection when there is none, and is written only after the machine
-    printed {!ready_line} on it. An open connection has
+    printed {!ready_line} on it. For a Firecracker pool the channel belongs
+    to this Keeper's connection. The command also takes a pool slot after
+    the ready line, before any request bytes are sent. An open connection has
     {!Env_config_sandbox.Runtime.answer_timeout_sec} for that line. With a
     [deadline] the wait also ends once only the payload time and the drain
     grace are left. A request that did not get that far ends

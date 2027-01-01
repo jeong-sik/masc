@@ -8,17 +8,17 @@ import { canRestoreFocus } from '../../lib/focus-scope'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import {
   type ReactElement,
-  useCallback,
   useEffect,
   useRef,
   useState,
   type SyntheticEvent,
 } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
-import { useUnnamedReads } from '../../core/followed-reads'
+import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { classifyOutboxApiError } from '../../core/mutation-outbox'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
+import { registeredFor, useEntryChanges } from './entry-changes'
 import { EntryForm, EntrySetBadge, NoSignInYet, nobodyCanComeIn } from './way-in'
 import { allowlistStatusWords, consumedBy } from './words'
 import {
@@ -27,69 +27,35 @@ import {
   listAllowlist,
   registerAllowlist,
   removeAllowlist,
-  type AllowlistEntry,
   type RegistrableIdentity,
 } from './wire'
 
 export function AllowlistTab(): ReactElement {
-  const epoch = sessionEpoch.value
-  const [entries, setEntries] = useState<readonly AllowlistEntry[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const { epoch, rows: entries, loading, loadedOnce, blocked, error, setError, reload, create, submitting } =
+    useEntryChanges('allowlist', listAllowlist)
   const [provider, setProvider] = useState<'google' | 'github'>('google')
   const [rawIdentifier, setRawIdentifier] = useState('')
   const [permissionSetId, setPermissionSetId] = useState<string | null>(null)
-  const [submitting, setSubmitting] = useState(false)
-  const submittingRef = useRef(false)
   const [removingIds, setRemovingIds] = useState<ReadonlySet<string>>(() => new Set())
   const removingIdsRef = useRef<Set<string>>(new Set())
-  const [loadedOnce, setLoadedOnce] = useState(false)
   const mountedRef = useRef(true)
-  const loadAbortRef = useRef<AbortController | null>(null)
   const identifierInputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const pendingRemoveFocusRef = useRef<{ readonly nextId: string | null; readonly origin: HTMLButtonElement; readonly epoch: number } | null>(null)
 
-  const reload = useCallback(async () => {
-    loadAbortRef.current?.abort()
-    const ctrl = new AbortController()
-    loadAbortRef.current = ctrl
-    const startEpoch = currentSessionEpoch()
-    setLoading(true)
-    setError(null)
-    const res = await listAllowlist(undefined, ctrl.signal)
-    if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-    if (res.ok) {
-      setEntries(res.value)
-      setLoadedOnce(true)
-    } else if (res.error.kind !== 'epoch_stale' && res.error.kind !== 'aborted') {
-      setError(res.error.message)
-    }
-    setLoading(false)
-    return res.ok
-  }, [])
-
   useEffect(() => {
     mountedRef.current = true
-    setEntries([])
-    setLoadedOnce(false)
-    setError(null)
-    submittingRef.current = false
-    setSubmitting(false)
     removingIdsRef.current.clear()
     setRemovingIds(new Set())
+    setRawIdentifier('')
+    setPermissionSetId(null)
     pendingRemoveFocusRef.current = null
-    void reload()
-    return () => {
-      mountedRef.current = false
-      loadAbortRef.current?.abort()
-    }
-  }, [reload, epoch])
-  useUnnamedReads(() => { void reload() })
+    return () => { mountedRef.current = false }
+  }, [epoch])
 
-  const handleRegister = async (event: SyntheticEvent) => {
+  const handleRegister = (event: SyntheticEvent) => {
     event.preventDefault()
-    if (submittingRef.current) return
+    if (submitting || blocked) return
     const trimmed = rawIdentifier.trim()
     let identity: RegistrableIdentity
     if (provider === 'github') {
@@ -107,31 +73,18 @@ export function AllowlistTab(): ReactElement {
       identity = { provider: 'google', sub: trimmed }
     }
 
-    const startEpoch = currentSessionEpoch()
-    submittingRef.current = true
-    setSubmitting(true)
-    setError(null)
-    try {
-      const res = await registerAllowlist(identity, permissionSetId)
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      if (!res.ok) {
-        setError(res.error.message)
-        return
-      }
-      setRawIdentifier('')
-      pushShellToast(
-        res.value.previouslyDeleted
+    void create(
+      () => registerAllowlist(identity, permissionSetId),
+      (reply, row, actor) => {
+        if (!registeredFor(row, identity, permissionSetId, actor)) return false
+        setRawIdentifier('')
+        pushShellToast(reply.previouslyDeleted
           ? '허용 목록 등록 완료 (이전 삭제 계정은 새 사용자로 재가입합니다).'
-          : '허용 목록에 등록되었습니다.',
-        'success',
-      )
-      await reload()
-    } finally {
-      if (isEpochCurrent(startEpoch)) {
-        submittingRef.current = false
-        if (mountedRef.current) setSubmitting(false)
-      }
-    }
+          : '허용 목록에 등록되었습니다.', 'success')
+        return true
+      },
+      '이 계정의 등록을 확인하지 못했습니다. 다시 등록하기 전에 목록의 로그인 제공자와 ID, 권한 묶음을 확인하세요.',
+    )
   }
 
   useEffect(() => {
@@ -157,7 +110,7 @@ export function AllowlistTab(): ReactElement {
   }, [entries, loading, removingIds])
 
   const handleRemove = async (id: string, origin: HTMLButtonElement) => {
-    if (removingIdsRef.current.has(id)) return
+    if (blocked || removingIdsRef.current.has(id)) return
     const removable = entries.filter((entry) => entry.status.kind === 'open' || entry.status.kind === 'removal_pending')
     const idx = removable.findIndex((entry) => entry.id === id)
     const remaining = removable.filter((entry) => entry.id !== id)
@@ -165,13 +118,16 @@ export function AllowlistTab(): ReactElement {
       ? (remaining[idx] ?? remaining[idx - 1] ?? null)
       : (remaining[0] ?? null)
     const startEpoch = currentSessionEpoch()
+    setError(null)
     removingIdsRef.current.add(id)
     setRemovingIds((prev) => new Set(prev).add(id))
     try {
       const res = await removeAllowlist(id)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (!res.ok) {
-        setError(res.error.message)
+        const uncertain = classifyOutboxApiError(res.error) === 'reconciling'
+        setError(uncertain ? `허용 목록 제거 결과를 확인하지 못했습니다 (${id}). 최신 목록을 확인하세요.` : res.error.message)
+        await reload()
         return
       }
       pushShellToast(`허용 목록 항목을 제거했습니다 (${id}).`, 'info')
@@ -200,15 +156,15 @@ export function AllowlistTab(): ReactElement {
           <div>
             <h2 className="ap-card-title">로그인 허용 목록에 추가</h2>
             <p className="ap-card-sub">
-              Google subject 또는 GitHub 숫자 user ID를 등록하면 구성원으로 즉시 로그인합니다.
+              허용 목록에 등록된 사람은 해당 제공자로 로그인할 때 구성원으로 가입합니다.
             </p>
           </div>
         </header>
 
         ${nobodyCanComeIn(authSession.value) ? html`<${NoSignInYet} />` : html`
-          <${EntryForm} role="member" value=${permissionSetId} onChange=${setPermissionSetId} busy=${submitting}
+          <${EntryForm} role="member" value=${permissionSetId} onChange=${setPermissionSetId} busy=${submitting || blocked}
             onSubmit=${(e: SyntheticEvent) => { void handleRegister(e) }}
-            submit=${html`<button type="submit" className="btn-primary" disabled=${submitting} aria-busy=${submitting}>
+            submit=${(disabled: boolean) => html`<button type="submit" className="btn-primary" disabled=${disabled} aria-busy=${submitting}>
               ${submitting ? '추가하는 중…' : '추가'}
             </button>`}>
             <label className="ap-field">
@@ -252,7 +208,7 @@ export function AllowlistTab(): ReactElement {
       <section className="ap-card">
         <header className="ap-card-head">
           <h2 className="ap-card-title">허용 목록 (${entries.length})</h2>
-          <${RefreshButton} onRefresh=${reload} />
+          <${RefreshButton} onRefresh=${async () => { await reload() }} />
         </header>
 
         ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
@@ -285,7 +241,7 @@ export function AllowlistTab(): ReactElement {
                           <button
                             type="button"
                             className="btn-ghost"
-                            disabled=${isRemoving}
+                            disabled=${isRemoving || blocked}
                             aria-busy=${isRemoving}
                             onKeyDown=${preventRepeatedEnter}
                             onClick=${(event: { currentTarget: HTMLButtonElement }) => { void handleRemove(entry.id, event.currentTarget) }}

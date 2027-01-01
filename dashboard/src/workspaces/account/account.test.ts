@@ -692,8 +692,11 @@ describe('Unified /account wire parsers & workspace surface', () => {
       }
       await refresh({ error: 'unavailable' }, 503)
       expect(decisions()).toEqual([])
+      await submit()
       await refresh({ ...catalog(), permission_sets: [] })
       expect(decisions()).toEqual([])
+      await submit()
+      expect(posted()).toEqual([])
       await refresh(catalog({ ...blocked, read_memory: 'future_decision' }))
       expect(decisions()).toEqual(['unrecognised', 'outside_role'])
       await refresh(wirePermissionSets(wirePermissionSet('ps-1')))
@@ -1143,7 +1146,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         return await new Promise<Response>((resolve) => {
           pendingDeletes.set(id, () => {
             entries = entries.filter((entry) => entry.registration_id !== id)
-            resolve(jsonResp({ ok: true }))
+            resolve(new Response(null, { status: 204 }))
           })
         })
       }
@@ -1248,7 +1251,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         return await new Promise<Response>((resolve) => {
           pendingRevokes.set(id, () => {
             invites = invites.filter((inv) => inv.invite_id !== id)
-            resolve(jsonResp({ ok: true }))
+            resolve(new Response(null, { status: 204 }))
           })
         })
       }

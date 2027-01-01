@@ -19,7 +19,8 @@ const cardRoute = resolveRoute('/keepers/sangsu/config')
 const CSRF = 'csrf-slack-guest-1'
 const future = Date.now() + 60 * 60 * 1000
 const pending = { invitation_id: 'guest-a', issued_at_ms: Date.now(), expires_at_ms: future }
-const issued = { ...pending, code: 'shown-once', app_name: '상수 (Acme)' }
+const OWNER_CODE = 'masc-owner-' + 'ab'.repeat(16)
+const issued = { ...pending, code: 'masc-guest-' + 'ac'.repeat(16), app_name: '상수 (Acme)' }
 const LIST = `${SLACK_GUESTS_PATH}?keeper=sangsu`
 
 function jsonResp(body: unknown, status = 200): Response {
@@ -67,7 +68,7 @@ function guestServer(options: {
     if (url === '/auth/slack/link/start' && method === 'POST' && options.register) return options.register()
     if (url === '/auth/slack/link/owner-code' && method === 'POST' && options.ownerCode) return options.ownerCode()
     if (url === SLACK_GUEST_CODES_PATH && method === 'POST') {
-      return options.code ? options.code() : jsonResp({ ...pending, code: 'c0de-guest' })
+      return options.code ? options.code() : jsonResp({ ...pending, code: issued.code })
     }
     if (url.startsWith(`${SLACK_GUEST_CODES_PATH}/`) && method === 'DELETE' && options.withdraw) {
       return options.withdraw(url)
@@ -323,7 +324,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     fireEvent.click(button(view.container, 'copy-invitation')!)
     await waitFor(() => expect(copy).toHaveBeenCalledTimes(1))
     const text = copy.mock.calls[0]![0]
-    expect(text.split('\n')).toContain('shown-once')
+    expect(text.split('\n')).toContain(issued.code)
     expect(text.split('\n').filter(line => line.includes('상수 (Acme)'))).toHaveLength(2)
     expect(text).not.toContain('sangsu')
     expect(view.queryByTestId('slack-app-name-unread')).toBeNull()
@@ -520,23 +521,60 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     expect(view.queryByTestId('slack-guest-banner')).toBeNull()
   })
 
+  it.each([
+    [202, OWNER_CODE],
+    [200, issued.code],
+  ] as const)('declines an unconfirmed or foreign owner code (%i)', async (status, code) => {
+    const { sent } = guestServer({
+      owner: { state: 'suspended' },
+      ownerCode: () => jsonResp({ code, expires_at_ms: future }, status),
+    })
+    const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'take-owner-code')?.disabled).toBe(false))
+    await act(async () => { fireEvent.click(button(view.container, 'take-owner-code')!) })
+    expect(view.container.textContent).not.toContain(code)
+    expect(view.queryByTestId('slack-owner-code')).toBeNull()
+    expect(button(view.container, 'copy-code')).toBeNull()
+    expect(sent.filter(r => r.method === 'POST')).toHaveLength(1)
+  })
+
+  it('never redirects a restored page for a sign-in started before pagehide', async () => {
+    const leave = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+    const url = 'https://slack.com/openid/connect/authorize?response_type=code&client_id=k&scope=openid&redirect_uri=https%3A%2F%2Fexample.org%2Fauth%2Fslack%2Flink%2Fcallback&state=s&nonce=n'
+    const { sent } = guestServer({
+      owner: { state: 'unregistered' },
+      register: () => jsonResp({ authorization_url: url }),
+    })
+    const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'register-owner')?.disabled).toBe(false))
+    await act(async () => {
+      fireEvent.click(button(view.container, 'register-owner')!)
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    expect(leave).not.toHaveBeenCalled()
+    expect(sent.filter(r => r.method === 'POST')).toHaveLength(1)
+    await act(async () => { fireEvent.click(button(view.container, 'register-owner')!) })
+    expect(leave).toHaveBeenCalledTimes(1)
+    expect(leave).toHaveBeenCalledWith(url)
+  })
+
   it('registers the owner with a code for the named Keeper', async () => {
     const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
     const { sent } = guestServer({
       owner: { state: 'unregistered' },
-      ownerCode: () => jsonResp({ code: 'c0de-owner', expires_at_ms: future }),
+      ownerCode: () => jsonResp({ code: OWNER_CODE, expires_at_ms: future }),
     })
     const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
     await waitFor(() => expect(button(view.container, 'take-owner-code')).toBeTruthy())
     fireEvent.click(button(view.container, 'take-owner-code')!)
     const panel = await view.findByTestId('slack-owner-code')
-    expect(panel.querySelector('code')?.textContent).toBe('c0de-owner')
+    expect(panel.querySelector('code')?.textContent).toBe(OWNER_CODE)
     expect(panel.textContent).toContain(`${new Date(future).toLocaleString()}까지 한 번 쓸 수 있습니다.`)
     expect(sent.filter(r => r.method === 'POST')).toEqual([{
       url: '/auth/slack/link/owner-code', method: 'POST', csrf: CSRF, rawBody: '{"keeper":"sangsu"}',
     }])
     fireEvent.click(button(panel, 'copy-code')!)
-    expect(copy).toHaveBeenCalledWith('c0de-owner')
+    expect(copy).toHaveBeenCalledWith(OWNER_CODE)
     await waitFor(() => expect(shellToasts.value.at(-1)?.message).toBe('코드를 복사했습니다.'))
     fireEvent.click(button(view.container, 'reload')!)
     await waitFor(() => expect(button(view.container, 'take-owner-code')).toBeTruthy())
@@ -625,12 +663,30 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
       .toEqual([SLACK_GUEST_CODES_PATH, SLACK_GUEST_CODES_PATH])
   })
 
+  it.each([
+    [202, issued.code],
+    [200, OWNER_CODE],
+  ] as const)('rechecks the guest invitation without exposing an unconfirmed or foreign code (%i)', async (status, code) => {
+    const invitations: typeof pending[] = []
+    const { sent } = guestServer({ invitations, code: () => {
+      invitations.push(pending)
+      return jsonResp({ ...issued, code }, status)
+    } })
+    const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
+    await view.findByTestId('slack-guest-empty')
+    await act(async () => { fireEvent.click(button(view.container, 'take-code')!) })
+    expect((await view.findByTestId('slack-invitation')).textContent).toContain(pending.invitation_id)
+    expect(view.container.textContent).not.toContain(code)
+    expect(button(view.container, 'copy-code')).toBeNull()
+    expect(sent.map(r => r.method)).toEqual(['GET', 'POST', 'GET'])
+  })
+
   it('makes a guest code of this Keeper and shows it with the instant it ends', async () => {
     const { sent } = guestServer()
     const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
     await waitFor(() => expect(view.getByTestId('slack-guest-empty')).toBeTruthy())
     fireEvent.click(button(view.container, 'take-code')!)
-    await waitFor(() => expect(view.getByTestId('slack-guest-code').textContent).toContain('c0de-guest'))
+    await waitFor(() => expect(view.getByTestId('slack-guest-code').textContent).toContain(issued.code))
     expect(view.getByTestId('slack-guest-code').textContent)
       .toContain(`${new Date(future).toLocaleString()}까지 한 번 쓸 수 있습니다.`)
     expect(button(view.container, 'take-code')?.textContent?.trim()).toBe('새 코드 만들기')

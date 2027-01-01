@@ -360,11 +360,11 @@ const SLACK_LINK_ACT_WORDS: Readonly<Record<SlackLinkAct, string>> = Object.free
 
 const SLACK_SIGNED_OUT = '로그인이 끝났습니다. 다시 로그인한 뒤에 해 보세요.'
 
-/** A 404 of the start means the server has no Slack client; of the unlink, a link that is gone. */
+/** A 404 of the unlink can also describe a link owned by somebody else. */
 const SLACK_NOT_FOUND_WORDS: Readonly<Record<SlackLinkAct, string | null>> = Object.freeze({
   read: null,
   start: '이 서버에는 Slack 연결이 설정되어 있지 않습니다.',
-  unlink: '이 연결은 이미 없습니다. 목록을 다시 읽습니다.',
+  unlink: '이 계정에서 해당 연결을 찾지 못했습니다. 목록을 다시 읽습니다.',
   code: null,
 })
 // A 503 of these routes names no cause the tab can read: accounts off, a zone that cannot be trusted and a

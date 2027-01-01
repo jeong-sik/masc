@@ -156,7 +156,7 @@ export function guestChangeFailure(act: Exclude<SlackGuestAct, 'read'>, error: A
         return { reload: true, message: '초대를 저장하지 못해 코드를 발급하지 않았습니다. 서버 관리자에게 서버 로그 확인을 요청하세요.' }
     }
   }
-  if (act === 'revoke' && error.code === OLDER_GRANTS_LEFT_CODE) {
+  if (act === 'revoke' && error.status === 503 && error.code === OLDER_GRANTS_LEFT_CODE) {
     return { reload: true, message: '고른 허락은 취소했지만 같은 사람의 예전 허락이 남았습니다. 손님 목록과 「다시 초대할 사람」을 확인하고, 남은 항목을 취소하거나 지우세요.' }
   }
   const message = slackGuestFailureWords(act, error)

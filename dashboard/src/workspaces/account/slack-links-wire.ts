@@ -16,9 +16,12 @@
  * The transport adds the session's CSRF header to every POST.
  */
 
-import { apiGet, apiMutate, type ApiError } from '../../core/transport'
+import { apiReadOnce, apiMutate, type ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
+import { slackAnswer, slackControlCode, slackRemoval } from '../../lib/slack-control'
+import { isAuthzId } from './authz-id'
+import { safeTimestampMs } from './wire'
 
 export interface SlackLink {
   readonly linkId: string
@@ -64,7 +67,7 @@ export function decodeSlackLinks(raw: unknown): SlackLinks {
     const linkId = nonEmptyString(row.link_id)
     const teamId = nonEmptyString(row.team_id)
     const slackUserId = nonEmptyString(row.slack_user_id)
-    if (!linkId || !teamId || !slackUserId) throw new Error('Slack link row is missing link_id, team_id or slack_user_id')
+    if (!isAuthzId(linkId) || !teamId || !slackUserId) throw new Error('Slack link row is missing link_id, team_id or slack_user_id')
     if (seen.has(linkId)) throw new Error(`Duplicate Slack link id: ${linkId}`)
     seen.add(linkId)
     links.push({ linkId, teamId, slackUserId })
@@ -72,10 +75,10 @@ export function decodeSlackLinks(raw: unknown): SlackLinks {
   return { links, connect: raw.connect }
 }
 
-/** The address of Slack's sign-in, which the page leaves for. Only an `https:` URL is followed. */
+/** The endpoint and transaction fields from lib/auth/oidc_slack_exchange.ml. */
 export function decodeAuthorizationUrl(raw: unknown): string {
   const text = isRecord(raw) ? nonEmptyString(raw.authorization_url) : null
-  if (!text) throw new Error('The start answered no authorization_url')
+  if (!text || !isRecord(raw) || Object.keys(raw).length !== 1) throw new Error('The start answered no authorization_url')
   let url: URL
   try {
     url = new URL(text)
@@ -83,42 +86,54 @@ export function decodeAuthorizationUrl(raw: unknown): string {
     throw new Error('The authorization_url is not a URL')
   }
   if (url.protocol !== 'https:') throw new Error('The authorization_url is not https')
+  const once = (key: string) => url.searchParams.getAll(key).length === 1 && !!url.searchParams.get(key)?.trim()
+  if (url.origin !== 'https://slack.com' || url.pathname !== '/openid/connect/authorize'
+    || url.username || url.password || url.hash || url.searchParams.get('response_type') !== 'code'
+    || !['state', 'nonce', 'response_type', 'scope', 'client_id', 'redirect_uri'].every(once)) {
+    throw new Error('Slack 로그인 주소를 확인하지 못했습니다.')
+  }
   return url.href
 }
 
-export function decodeSlackLinkCode(raw: unknown): SlackLinkCode {
-  const code = isRecord(raw) ? nonEmptyString(raw.code) : null
-  const expiresAtMs = isRecord(raw) ? raw.expires_at_ms : undefined
-  if (!code || typeof expiresAtMs !== 'number' || !Number.isSafeInteger(expiresAtMs)) {
-    throw new Error('The code route answered no code and expires_at_ms')
-  }
+function readCode(kind: 'link' | 'owner', raw: unknown): SlackLinkCode {
+  if (!isRecord(raw) || Object.keys(raw).length !== 2) throw new Error('Slack 코드 응답을 확인하지 못했습니다.')
+  const code = slackControlCode(kind, raw.code)
+  const expiresAtMs = safeTimestampMs(raw.expires_at_ms)
+  if (expiresAtMs === null || expiresAtMs <= Date.now()) throw new Error('Slack 코드 만료 시각을 확인하세요.')
   return { code, expiresAtMs }
 }
 
+const startAnswer = slackAnswer(decodeAuthorizationUrl)
+const ownerCodeAnswer = slackAnswer(raw => readCode('owner', raw))
+const linkCodeAnswer = slackAnswer(raw => readCode('link', raw))
+
 export function listSlackLinks(signal?: AbortSignal, fetchImpl?: typeof fetch): Promise<Result<SlackLinks, ApiError>> {
-  return apiGet<SlackLinks>(SLACK_LINKS_PATH, { fetchImpl, signal, decode: decodeSlackLinks })
+  return apiReadOnce<SlackLinks>(
+    { method: 'GET', path: SLACK_LINKS_PATH, cache: 'no-store' },
+    { fetchImpl, signal, decode: slackAnswer(decodeSlackLinks) },
+  )
 }
 
 export function registerSlackOwner(keeper: string): Promise<Result<string, ApiError>> {
-  return apiMutate<string>('POST', SLACK_LINK_START_PATH, { keeper }, { decode: decodeAuthorizationUrl })
+  return apiMutate<string>('POST', SLACK_LINK_START_PATH, { keeper }, { decode: startAnswer })
 }
 
 /** Registers the owner without a Slack sign-in: the account that sends the code to the Keeper's app becomes the owner. */
 export function takeSlackOwnerCode(keeper: string): Promise<Result<SlackLinkCode, ApiError>> {
-  return apiMutate<SlackLinkCode>('POST', SLACK_OWNER_CODE_PATH, { keeper }, { decode: decodeSlackLinkCode })
+  return apiMutate<SlackLinkCode>('POST', SLACK_OWNER_CODE_PATH, { keeper }, { decode: ownerCodeAnswer })
 }
 
 export function startSlackLink(fetchImpl?: typeof fetch): Promise<Result<string, ApiError>> {
   return apiMutate<string>('POST', SLACK_LINK_START_PATH, RETURN_TO_DASHBOARD, {
     fetchImpl,
-    decode: decodeAuthorizationUrl,
+    decode: startAnswer,
   })
 }
 
 export function unlinkSlackLink(linkId: string, fetchImpl?: typeof fetch): Promise<Result<null, ApiError>> {
-  return apiMutate<null>('POST', SLACK_LINK_UNLINK_PATH, { link_id: linkId }, { fetchImpl })
+  return apiMutate<null>('POST', SLACK_LINK_UNLINK_PATH, { link_id: linkId }, { fetchImpl, decode: slackRemoval })
 }
 
 export function takeSlackLinkCode(fetchImpl?: typeof fetch): Promise<Result<SlackLinkCode, ApiError>> {
-  return apiMutate<SlackLinkCode>('POST', SLACK_LINK_CODE_PATH, {}, { fetchImpl, decode: decodeSlackLinkCode })
+  return apiMutate<SlackLinkCode>('POST', SLACK_LINK_CODE_PATH, {}, { fetchImpl, decode: linkCodeAnswer })
 }

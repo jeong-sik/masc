@@ -314,6 +314,8 @@ type registry_entry = {
       (** Raw Keeper lifecycle phase. *)
   conditions : Keeper_state_machine.conditions;
       (** Observable conditions that derive [phase]. *)
+  lane_start : Keeper_lane_start.t;
+      (** The first self-wake and Add-on wait of this registration. *)
   fiber_stop : bool Atomic.t;
   fiber_wakeup : Keeper_wake_flag.t;
   cadence_sleeping : bool Atomic.t;

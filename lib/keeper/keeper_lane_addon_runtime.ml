@@ -18,6 +18,17 @@ let withheld_skill_sources ~config ~keeper_name =
 let still_starting ~config ~keeper_name =
   Lane_addon_configuration_pass.still_starting ~config ~access:(Lane_addon_sources.Keeper keeper_name)
 
+let wait_before_turn ~config ~keeper_name start =
+  match Keeper_lane_start.check start ~still_starting:(fun () -> still_starting ~config ~keeper_name) with
+  | Open -> None
+  | Wait remaining -> Some (Float.min remaining (Env_config.KeeperKeepalive.sleep_chunk_sec ()))
+  | Expired ->
+    Log.Keeper.warn ~keeper_name
+      "%s: the server has not finished starting the Add-ons; this Keeper's turns open without the tools of those still missing"
+      keeper_name;
+    None
+;;
+
 let content_block (content : Mcp_protocol.Mcp_types.tool_content) =
   match content with
   | TextContent { text; _ } -> Llm_provider.Types.Text text

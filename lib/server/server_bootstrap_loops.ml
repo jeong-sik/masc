@@ -2016,7 +2016,7 @@ let start_keeper_loops_owned
                    in
                    let launch_outcome =
                      Keeper_keepalive.start_keepalive
-                       ~first_self_wake:Keeper_keepalive_signal.At_next_tick
+                       ~launch_reason:Keeper_lane_start.Server_start
                        ctx
                        m
                    in

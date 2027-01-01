@@ -332,14 +332,19 @@ let adaptive_idle_interval ~base_interval_sec stage =
   | Idle_2h -> base *. 4.0
 ;;
 
-type first_self_wake =
-  | At_launch
-  | At_next_tick
-
 let next_self_wake_tick ~now ~keeper_name ~base_interval_sec =
   match next_turn_tick_opt ~now ~keeper_name with
   | Some tick -> tick
   | None -> next_staggered_tick ~now ~keeper_name ~tick_interval_sec:base_interval_sec
+;;
+
+let lane_start ~keeper_name (reason : Keeper_lane_start.reason) =
+  match reason with
+  | Individual_start -> Keeper_lane_start.At_launch
+  | Server_start ->
+    let base_interval_sec = float_of_int (Env_config_keeper.KeeperKeepalive.interval_sec ()) in
+    Keeper_lane_start.at_next_tick ~now:(Time_compat.now ())
+      ~tick_after:(fun now -> next_self_wake_tick ~now ~keeper_name ~base_interval_sec)
 ;;
 
 let adaptive_idle_init ~first_due : adaptive_idle_state =

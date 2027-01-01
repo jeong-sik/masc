@@ -1482,7 +1482,7 @@ let serve_a_row_queued_before_a_server_start
       let launched_at = Eio.Time.now ctx.clock in
       (match
          Masc.Keeper_keepalive.start_keepalive
-           ~first_self_wake:Masc.Keeper_keepalive_signal.At_next_tick
+           ~launch_reason:Masc.Keeper_lane_start.Server_start
            ctx
            meta
        with
@@ -1652,7 +1652,7 @@ let test_a_server_start_does_not_wait_past_the_second_tick () =
    publishes them there. *)
 let observe_a_lane_at_rest ?(after_launch = fun _ _ -> ())
     ?(installation = fun ~base_path:_ ~keeper_name:_ run -> run ()) ~keeper_name
-    ~activation_mode ~first_self_wake ~before_launch observe =
+    ~activation_mode ~launch_reason ~before_launch observe =
   Eio_main.run @@ fun env ->
   install_test_env env;
   R.For_testing.clear ();
@@ -1691,7 +1691,7 @@ let observe_a_lane_at_rest ?(after_launch = fun _ _ -> ())
       let launched_at = Eio.Time.now ctx.clock in
       (match
          Masc.Keeper_keepalive.start_keepalive
-           ~first_self_wake
+           ~launch_reason
            ctx
            meta
        with
@@ -1743,9 +1743,115 @@ let test_a_server_start_keeps_a_self_wake_for_its_tick () =
   observe_a_lane_at_rest
     ~keeper_name:(fun () -> keeper_far_from_its_tick "start-self-wake")
     ~activation_mode:Masc.Keeper_activation_mode.Autonomous
-    ~first_self_wake:Masc.Keeper_keepalive_signal.At_next_tick
+    ~launch_reason:Masc.Keeper_lane_start.Server_start
     ~before_launch:(fun _ _ -> ())
     (fun _ _ -> ())
+
+(* A delegation is claimed by the Owner independently of the heartbeat. Run
+   its real admission while a readable worker is starting. Cancelling one
+   wait must leave the other path's startup and wake intact. *)
+let test_direct_admission_at_a_server_start () =
+  let open Masc in
+  let require label = function
+    | Ok value -> value
+    | Error _ -> fail (label ^ " failed")
+  in
+  let end_start = ref ignore in
+  observe_a_lane_at_rest
+    ~keeper_name:(fun () -> keeper_far_from_its_tick "start-delegation")
+    ~activation_mode:Keeper_activation_mode.Autonomous
+    ~launch_reason:Keeper_lane_start.Server_start
+    ~before_launch:(fun config _ -> end_start := attach_starting_addon config)
+    ~after_launch:(fun (ctx : _ Keeper_types_profile.context) keeper_name ->
+      let config = ctx.config in
+      let base_path = config.base_path in
+      let owner = Keeper_owner_registry.get ~base_path ~keeper_name |> require "Owner" in
+      let operation_id =
+        Keeper_chat_operation.Operation_id.of_string "waiting-delegation" |> require "ID"
+      in
+      let continuation_channel =
+        Keeper_continuation_channel.keeper ~keeper_name |> require "continuation"
+      in
+      let source =
+        Keeper_chat_operation_payload.source_to_json
+          ~submitted_by:"tester" ~thread_id:("keeper:" ^ keeper_name) ~continuation_channel
+          ~surface:Surface_ref.Agent ~channel:"agent" ~channel_user_id:""
+          ~channel_user_name:"" ~channel_workspace_id:"" ~conversation_id:None
+          ~external_message_id:None ~workspace_id:None ~extra_mentions:[]
+          ~sender_keeper:(Keeper_identity.Keeper_id.of_string "sender")
+          ~user_row_origin:Keeper_chat_store.Needs_append
+        |> require "delegated source"
+      in
+      let input =
+        Keeper_chat_operation_payload.input_to_json ~message:"Check the tools" ~user_blocks:[]
+          ~turn_instructions:None ~surface_context:None ~attachments:[]
+      in
+      Keeper_owner_registry.submit_operation ~base_path ~keeper_name ~operation_id ~source ~input
+      |> require "submit operation" |> ignore;
+      let claim = Keeper_owner.claim_next_operation owner |> require "claim operation" in
+      check bool "Owner claimed the request" true (Option.is_some claim);
+      let keeper_turn_id =
+        Keeper_turn_allocation.allocate ~config ~keeper_name |> require "allocate"
+      in
+      let admit () =
+        Keeper_direct_turn_start.admit ~ctx ~keeper_turn_id ~operation_id keeper_name
+      in
+      (match Eio.Time.with_timeout ctx.clock 0.1 (fun () -> Ok (admit ())) with
+       | Error `Timeout -> ()
+       | Ok _ -> fail "direct admission finished while a readable Add-on was starting");
+      let admission = Eio.Fiber.fork_promise ~sw:ctx.sw admit in
+      Keeper_keepalive_signal.wakeup_keeper ~base_path keeper_name;
+      Eio.Time.with_timeout_exn ctx.clock first_cycle_deadline_sec (fun () ->
+        let rec wake_received () =
+          match R.get ~base_path keeper_name with
+          | Some entry when Keeper_wake_flag.get entry.cycle_before_turn -> ()
+          | Some _ | None ->
+            Eio.Time.sleep ctx.clock first_cycle_poll_interval_sec;
+            wake_received ()
+        in
+        wake_received ();
+        check bool "the wake did not release direct admission" true
+          (Option.is_none (Eio.Promise.peek admission));
+        !end_start ();
+        match Eio.Promise.await_exn admission with
+        | Ok start ->
+          check bool "the same request passed admission after the worker settled" true
+            (Keeper_chat_operation.Operation_id.equal operation_id start.operation.operation_id)
+        | Error (Keeper_request_outcome.Turn_failed { failure; _ }) ->
+          fail (Keeper_request_failure.summary failure)
+        | Error (Keeper_request_outcome.Turn_answered _) -> fail "unexpected handover");
+      Keeper_owner.succeed_running_operation owner ~operation_id ~outcome_ref:"admitted"
+      |> require "settle operation" |> ignore)
+    (fun config keeper_name ->
+      check bool "the heartbeat still ran the cycle the wake requested" true
+        (match R.get ~base_path:config.base_path keeper_name with
+         | Some entry -> Option.is_some entry.last_skip_observation
+         | None -> false))
+;;
+
+let test_a_lane_waits_only_during_startup () =
+  let module Start = Masc.Keeper_lane_start in
+  let unexpected () = fail "this start has no remaining wait" in
+  let check_open start =
+    match Start.check start ~still_starting:unexpected with
+    | Open -> ()
+    | Wait _ | Expired -> fail "the wait reopened"
+  in
+  check_open Start.At_launch;
+  let start = Start.at_next_tick ~now:0. ~tick_after:(fun now -> now +. 60.) in
+  (match Start.check start ~still_starting:(fun () -> true) with
+   | Wait seconds -> check bool "bounded by the second tick" true (seconds > 60. && seconds <= 120.)
+   | Open | Expired -> fail "did not wait for the starting worker");
+  (match Start.check start ~still_starting:(fun () -> false) with
+   | Open -> ()
+   | Wait _ | Expired -> fail "lane did not open when ready");
+  check_open start;
+  let late = Start.at_next_tick ~now:0. ~tick_after:Fun.id in
+  (match Start.check late ~still_starting:(fun () -> true) with
+   | Expired -> ()
+   | Open | Wait _ -> fail "a missed second tick must end this wait");
+  check_open late
+;;
 
 (* A wake can come while the lane waits for the Add-ons, for a resolved
    approval for one. The lane takes the wake to look, and the cycle it asked for
@@ -1756,7 +1862,7 @@ let test_a_wake_during_the_wait_for_addons_keeps_its_cycle () =
   observe_a_lane_at_rest
     ~keeper_name:(fun () -> keeper_far_from_its_tick "start-woken-in-the-wait")
     ~activation_mode:Masc.Keeper_activation_mode.Autonomous
-    ~first_self_wake:Masc.Keeper_keepalive_signal.At_next_tick
+    ~launch_reason:Masc.Keeper_lane_start.Server_start
     ~before_launch:(fun config _ -> end_addon_start := attach_starting_addon config)
     ~after_launch:(fun (ctx : _ Keeper_types_profile.context) keeper_name ->
       let base_path = ctx.config.base_path in
@@ -1799,7 +1905,7 @@ let test_inherited_failure_streak_does_not_fail_the_first_cycle () =
   observe_a_lane_at_rest
     ~keeper_name:(fun () -> "inherited-failure-streak")
     ~activation_mode:Masc.Keeper_activation_mode.On_demand
-    ~first_self_wake:Masc.Keeper_keepalive_signal.At_launch
+    ~launch_reason:Masc.Keeper_lane_start.Individual_start
     ~before_launch:(fun (config : Masc.Workspace.config) keeper_name ->
       (* What an earlier process left behind: the durable streak, written
          through the store the failure path uses. *)
@@ -1832,7 +1938,7 @@ let test_a_persons_keeper_opens_no_turn_before_it_has_a_runtime () =
   observe_a_lane_at_rest
     ~keeper_name:(fun () -> "persons-keeper-without-a-runtime")
     ~activation_mode:Masc.Keeper_activation_mode.Autonomous
-    ~first_self_wake:Masc.Keeper_keepalive_signal.At_launch
+    ~launch_reason:Masc.Keeper_lane_start.Individual_start
     ~installation:(fun ~base_path ~keeper_name run ->
       Masc_test_rbac_fixture.with_fixture ~base_path
       @@ fun (people : Masc_test_rbac_fixture.t) ->
@@ -3222,7 +3328,7 @@ let test_update_keeper_cancellation_finishes_lane_swap () =
          no turn. *)
       (match
          Masc.Keeper_keepalive.start_keepalive
-           ~first_self_wake:Masc.Keeper_keepalive_signal.At_next_tick
+           ~launch_reason:Masc.Keeper_lane_start.Server_start
            ctx
            meta
        with
@@ -6441,6 +6547,9 @@ let () =
         test_a_server_start_answers_a_waiting_channel_message;
       test_case "a server start waits for Add-ons that are starting" `Quick
         test_a_server_start_waits_for_starting_addons;
+      test_case "a delegation and the heartbeat share the server start" `Quick
+        test_direct_admission_at_a_server_start;
+      test_case "a lane waits only during startup" `Quick test_a_lane_waits_only_during_startup;
       test_case "a wake during the wait for Add-ons keeps its cycle" `Quick
         test_a_wake_during_the_wait_for_addons_keeps_its_cycle;
       test_case "a server start does not wait past the second tick" `Quick

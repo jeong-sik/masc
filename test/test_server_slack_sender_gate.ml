@@ -43,6 +43,26 @@ let an_unlinked_writer_is_told_to_ask_for_a_guest_code_and_no_turn_runs () =
   nothing_kept_of rig "U0STRANGER"
 ;;
 
+let a_refused_mention_sends_one_notice_across_both_events () =
+  List.iter
+    (fun (user_id, refusal) ->
+      Rig.with_rig @@ fun rig ->
+      let ts = "1710000000.000240" in
+      let conversation = Some Gw.Public_channel in
+      let message = Rig.message ~conversation ~thread_ts:None ~user_id ~ts () in
+      let mention =
+        Gw.App_mention
+          { conversation; channel_id = Rig.channel; thread_ts = None; user_id; user_name = None
+          ; text = "wake the keeper"; blocks = Slack_block_text.none; ts; bot_id = None
+          ; files = []; team_id = Some Rig.team; sender_team_id = Some Rig.team }
+      in
+      check string "the message is refused" refusal (Rig.receipt_label (rig.submit message));
+      check string "the mention is refused" refusal (Rig.receipt_label (rig.submit mention));
+      rig.drain ();
+      check int ("one notice for " ^ refusal) 1 (List.length !(rig.ephemerals)))
+    [ "U0STRANGER", "sender_not_linked"; "U0MEMBER1", "sender_not_allowed" ]
+;;
+
 let a_linked_allowed_writer_reaches_a_turn () =
   Rig.with_rig @@ fun rig ->
   check string "admitted" "durable"
@@ -402,6 +422,7 @@ let () =
     [ "verdict", Slack_sender_gate_verdict_cases.cases
     ; ( "turn"
       , [ test_case "an unlinked writer" `Quick an_unlinked_writer_is_told_to_ask_for_a_guest_code_and_no_turn_runs
+        ; test_case "one notice per refused mention" `Quick a_refused_mention_sends_one_notice_across_both_events
         ; test_case "a linked allowed writer" `Quick a_linked_allowed_writer_reaches_a_turn
         ; test_case "named as admission keeps it" `Quick
             a_turn_is_asked_for_under_the_name_admission_keeps

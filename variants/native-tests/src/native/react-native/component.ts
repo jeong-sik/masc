@@ -10,6 +10,8 @@ const pressOf = (action: string): string => (action === ACTION ? 'onPress' : `on
 const isTicked = (of: FieldKind): boolean => of === 'check' || of === 'one of'
 /** What hears of something else in a field. */
 export const changeOf = (state: string, takes: readonly Taken[]): string => `onChange${takes.filter(one => one.is === 'state').length > 1 ? capped(state) : ''}`
+/** What opens a list, which nothing here does by itself. */
+export const openOf = (state: string, takes: readonly Taken[]): string => `onPress${takes.filter(one => one.is === 'action' || (one.is === 'state' && one.of === 'choice')).length > 1 ? capped(state) : ''}`
 
 /** A component passes on what it has, and that can be nothing. */
 const PRESS = '(() => void) | undefined'
@@ -23,6 +25,7 @@ function propsOf(taken: Taken, takes: readonly Taken[]): readonly Prop[] {
     case 'action': return [{ name, type: PRESS, isFree: true }]
     case 'state': {
       if (taken.of === 'range') return [{ name, type: 'number' }]
+      if (taken.of === 'choice') return [{ name, type: 'string' }, { name: openOf(taken.name, takes), type: PRESS, isFree: true }]
       const type = isTicked(taken.of) ? 'boolean' : 'string'
       return [{ name, type }, { name: changeOf(taken.name, takes), type: `(${name}: ${type}) => void` }]
     }
@@ -55,7 +58,7 @@ function functionOf({ component: { name, part, about, takes }, states, code, wea
 }
 
 /** Words as the code has them, which in a component are made of what it is given. */
-export interface Says { readonly shown: (text: string, made?: Made) => string; /** With its `=`. */ readonly given: (name: string, text: string, made?: Made) => string; /** As a value among others. */ readonly valued: (text: string, made?: Made) => string; readonly named: (takes: string) => string }
+export interface Says { readonly shown: (text: string, made?: Made) => string; /** With its `=`. */ readonly given: (name: string, text: string, made?: Made) => string; readonly named: (takes: string) => string }
 export function sayingBy(takes: readonly Taken[]): Says {
   const props = new Map(takes.map(one => [one.name, propOf(one)])), named = (name: string) => props.get(name) ?? name
   const valueOf = (made: Made): string => { const [first, more] = made; return typeof first === 'object' && more === undefined ? named(first.takes) : templated(made.map(piece => (typeof piece === 'string' ? piece : { is: named(piece.takes) }))) }
@@ -67,7 +70,6 @@ export function sayingBy(takes: readonly Taken[]): Says {
       return worded(plain) === plain ? made.map(piece => (typeof piece === 'string' ? piece : `{${named(piece.takes)}}`)).join('') : `{${valueOf(made)}}`
     },
     given: (name, text, made) => `${name}=${made ? `{${valueOf(made)}}` : told(text)}`,
-    valued: (text, made) => (made ? valueOf(made) : quoted(text)),
   }
 }
 
@@ -92,6 +94,7 @@ export function callOf({ name, takes: all }: Component, { use: { gives = {} }, s
     if (gift?.is === 'number' && taken.is === 'number' && (gift.by || gift.number !== taken.otherwise)) early.push(`${prop}={${gift.by ? says.named(gift.by.takes) : gift.number}}`)
     if (gift?.is === 'state' && taken.is === 'state') {
       if (taken.of === 'range') early.push(`${prop}={${gift.keeps ?? (Number(gift.text) || 0)}}`)
+      else if (taken.of === 'choice') early.push(gift.keeps === undefined ? says.given(prop, gift.text) : `${prop}={${gift.keeps}}`, ...(gift.keeps === undefined ? [] : [`${openOf(taken.name, all)}={${openOf(gift.keeps, takes)}}`]))
       else { const { now, change } = keeps(gift, taken.of); early.push(`${prop}={${now}}`, `${changeOf(taken.name, all)}={${change}}`) }
     }
     if (gift?.is === 'action') late.push(`${prop}={${pressOf(gift.does)}}`)

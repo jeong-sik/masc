@@ -4,10 +4,9 @@ import { type Choices, choicesOf } from '../choices.ts'
 import { block, call, type Code, fine, indented, naming, number, openedAs } from '../code.ts'
 import { sideOf, TICK } from '../fields.ts'
 import { type Across, BARE, type Component, type Drawing, type Edges, type End, type Field, type FieldKind, FILLS, type Free, type Grid, type Inset, leadOf, type Made, type Node, nodesOf, type Part, type Row, type Run, type Screen, type Share, type Sides, type Size, type Slot, type Stack, type Track, type Type, type Use, type Words } from '../screen.ts'
-import { type Choice, chosenIn, isChoice, isCovered, isEmpty, isFill, isHeldWritten, isHighSeen, isLettered, isLinked, isOpening, isWritten, kidsOf, leastOf, liftOf } from '../seen.ts'
+import { isCovered, isEmpty, isFill, isHeldWritten, isHighSeen, isOpening, isWritten, kidsOf, liftOf } from '../seen.ts'
 import { canBreak, spillOf } from '../rows.ts'
 import type { Miss } from '../styles.ts'
-import { tellWorn } from '../touches.ts'
 import { changed, nameFor, quoted } from './code.ts'
 import { callOf, doubleOf, type Drawn, FILLS_BY, TOLD, type Views, wordsBy } from './component.ts'
 import { type Ink, wornBy } from './looks.ts'
@@ -32,8 +31,6 @@ export interface Written extends Kept { readonly body: Code; readonly held: Kept
 export const EDGE = 'fieldEdge'
 /** So many lines of one view are easier to read, and to check for the compiler, under a name of their own. */
 const LONG = 26
-/** The longest line that is written where it can as well be several. */
-const WIDE = 120
 const ACROSS_ROW: Readonly<Record<Across, string>> = { start: '.top', center: '.center', end: '.bottom', stretch: '.top', baseline: '.firstTextBaseline' }
 const ACROSS_COLUMN: Readonly<Record<Across, string>> = { start: '.leading', center: '.center', end: '.trailing', stretch: '.leading', baseline: '.leading' }
 const LEVELS = 6
@@ -74,15 +71,15 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
   // -- Words --
   /** Words as they are. In a string alone SwiftUI reads marks, so that 4*6*8 loses its stars. */
   const textOf = (words: string, made?: Made): string => `Text(verbatim: ${say(words, made)})`
-  /** A link has the colour of the system, but where its words say their own. One that leads nowhere would be none. */
-  const saidBy = ({ text, made, ground, to, type }: Run): string => (to !== undefined ? call('Text', [say(text, made), `to: ${quoted(to || '#')}`, `ink: ${ink(type.ink)}`, ground && `on: ${ink(ground)}`]) : ground ? `Text(${say(text, made)}, on: ${ink(ground)})` : textOf(text, made))
   const faceOf = ({ type, also = [] }: Run): string => [face(type), ...also.map(other => `or(${face(other)})`)].join('.')
   const styled = (run: Run): string[] => { const { type } = run; return [`${faceOf(run)}, ${number(type.size)}`, ...(type.tracking ? [`tracking: ${number(type.tracking)}`] : []), `ink: ${ink(type.ink)}`, ...(type.lined ? [`lined: .${type.lined.is}(${type.lined.ink ? ink(type.lined.ink) : ''})`] : []), ...(type.even ? ['even: true'] : []), ...(type.italic ? ['italic: true'] : [])] }
-  const runOf = (run: Run): string => `${saidBy(run)}.run(${[...styled(run), ...(run.raised ? [`raised: ${number(run.raised)}`] : [])].join(', ')})`
+  const runOf = (run: Run): string => `${textOf(run.text, run.made)}.run(${[...styled(run), ...(run.raised ? [`raised: ${number(run.raised)}`] : [])].join(', ')})`
   const wordsOf = (node: Words): Code => {
     const { runs, align, straight, balanced, mostRows, rows } = node, first = runs[0]!, line = `line: ${number(leadOf(runs))}${balanced ? ', balanced: true' : ''}`
-    const set = runs.length === 1 && !first.raised ? changed([saidBy(first)], [`.set(${[...styled(first), line].join(', ')})`]) : [...['Text(of:', ...indented(runs.map((run, i) => runOf(run) + (i < runs.length - 1 ? ',' : ''))), ')'], `.set(${faceOf(first)}, ${number(first.type.size)}, ${line})`]
-    return changed(set, [...(align !== 'start' && !(straight && rows === 1) ? [`.multilineTextAlignment(.${align === 'center' ? 'center' : 'trailing'})`] : []), ...(mostRows ? [`.lineLimit(${mostRows})`] : straight ? ['.fixedSize(horizontal: true, vertical: false)'] : []), ...(isLinked(node) ? ['.onLink { to in }'] : [])])
+    if (runs.some(run => run.ground)) missAt(node)('a colour behind a few words', 'They stand on the same ground as the others.')
+    if (runs.some(run => run.to !== undefined)) missAt(node)('a link among other words', 'It looks like one, and leads nowhere yet.')
+    const set = runs.length === 1 && !first.raised ? changed([textOf(first.text, first.made)], [`.set(${[...styled(first), line].join(', ')})`]) : [...['Text(of:', ...indented(runs.map((run, i) => runOf(run) + (i < runs.length - 1 ? ',' : ''))), ')'], `.set(${faceOf(first)}, ${number(first.type.size)}, ${line})`]
+    return changed(set, [...(align !== 'start' && !(straight && rows === 1) ? [`.multilineTextAlignment(.${align === 'center' ? 'center' : 'trailing'})`] : []), ...(mostRows ? [`.lineLimit(${mostRows})`] : straight ? ['.fixedSize(horizontal: true, vertical: false)'] : [])])
   }
 
   // -- Rows, columns and grids --
@@ -131,21 +128,15 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
     chosen.set(among, name)
     return `${name}.equals(${quoted(text)})`
   }
-  /** A component leaves it to whoever uses it to keep what is in its fields. */
-  const keptIn = ({ kind, value, on, among, means, called, keeps }: Field): string => keeps ?? keeping({ called: means.label ?? called, text: value, on, among }, kind)
-  /** What somebody touches to choose another one of a list. */
-  const opening = ({ offers = [], means }: Choice, name: string, shown: Code): Code => {
-    const all = offers.map(({ text, made }) => say(text, made)), line = `Choice($${name}, among: [${all.join(', ')}]) {`
-    const code = [...(line.length <= WIDE ? [line] : [`Choice($${name}, among: [`, ...indented(all.map(one => `${one},`)), ']) {']), ...indented(shown), '}']
-    return changed(code, means.label ? [`.accessibilityValue(${textOf('', [{ takes: name }])})`] : [])
-  }
   const fieldOf = (field: Field): Code => {
-    const { kind, hint, hintInk, type, ends, accent, means, made } = field, name = keptIn(field)
+    const { kind, value, hint, hintInk, type, on, among, ends, accent, means, called, keeps, made } = field
+    // A component leaves it to whoever uses it to keep what is in its fields.
+    const name = keeps ?? keeping({ called: means.label ?? called, text: value, on, among }, kind)
     // Nobody sees what it is called, and a screen reader says it.
     const says = means.label ? textOf(means.label, means.made) : hint ? textOf(hint, made) : undefined, label = says ? `{ ${says} }` : '{}', change = (what: string, say: string) => missAt(field)(what, say, 'approximated')
     if (kind === 'check' || kind === 'one of') { const side = sideOf(field); return changed([`Toggle(isOn: $${name}) ${label}`], [`.toggleStyle(${call('Tick', [kind === 'one of' && 'isRound: true', side !== TICK && `side: ${number(side)}`, accent && `tint: ${ink(accent)}`])})`]) }
     if (kind === 'range') { change('a slider', 'It is the one of the system.'); return changed([`${call('Slider', [`value: $${name}`, ends && `in: ${ends.map(number).join('...')}`])}${says ? ` ${label}` : ''}`], accent ? [`.tint(${ink(accent)})`] : []) }
-    if (kind === 'other') change('a field with a picker', 'It is a field to write in. A picker of the toolkit can take its place.')
+    if (kind === 'choice' || kind === 'other') change('a field with a list or a picker', 'It is a field to write in. A Menu or a DatePicker can take its place.')
     const isLong = kind === 'long text', set = `.set(${face(type)}, ${number(type.size)}, line: ${number(type.lead)}, ink: ${ink(type.ink)}, typed: .${isLong ? 'many' : 'one'})`, words = [...styled({ text: hint, type: { ...type, ink: hintInk } }), `line: ${number(type.lead)}`], told = textOf(hint, made)
     const hinted = hint ? [`.hint(${told}.set(${words.join(', ')}), shows: ${name}.isEmpty${isLong ? ', many: true' : ''})`, ...(says === told ? [] : [`.accessibilityHint(${told})`])] : []
     // The system shows in an empty field what it is called, and lets nobody hear it.
@@ -205,8 +196,8 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
   /** It is only as high as what it holds in a row or a cell that is higher, where nobody sees that. */
   const isLow = (node: Node, way: Way): boolean => isFill(node.height) && (way === 'row' || way === 'flex' || way === 'grid') && !isHighSeen(node)
   /** The room that a view takes, once its own padding is around what it holds. */
-  const framesOf = (node: Node, way: Way, across: Across, isRoot: boolean): Code => {
-    const { width, height, least, most, pad, ratio } = node, fixed: string[] = [], open: string[] = [], isBlank = isEmpty(node), loose = isLoose(node, way, across), asked = isRoot ? own?.fills ?? [] : []
+  const framesOf = (node: Node, way: Way, across: Across): Code => {
+    const { width, height, least, most, pad, ratio } = node, fixed: string[] = [], open: string[] = [], isBlank = isEmpty(node), loose = isLoose(node, way, across), asked = node === root ? own?.fills ?? [] : []
     const side = (name: 'width' | 'height', size: Size) => {
       const Name = name === 'width' ? 'Width' : 'Height', lower = least[name], upper = most[name], [a, b] = name === 'width' ? [pad.left, pad.right] : [pad.top, pad.bottom]
       // In a stack that has no height to give away, what grows downwards takes what it holds.
@@ -242,23 +233,17 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
   }
   /** What a test calls the element with that mark. The view of a component says it after the place that it stands at. */
   const toldAt = (mark: string): string => (!own ? quoted(mark) : mark ? `"\\(${TOLD})/${mark}"` : TOLD)
-  function drawnOf(given: Exclude<Node, Slot>, way: Way, across: Across): Code {
-    // A list shows what is chosen of it, and all of that opens it.
-    const isRoot = given === root, list = isChoice(given) ? given : undefined, name = list ? keptIn(list) : '', shown = list ? chosenIn(list, name) : given
-    // A field takes all the room by itself, and in a browser it has a width of its own.
-    const node: Exclude<Node, Slot> = list ? { ...shown, least: leastOf(list) } : isLettered(given) && given.at && given.width.is === 'hug' && !(isRoot && own?.fills.includes('width')) ? { ...shown, width: { is: 'fixed', px: given.at.w } } : shown
+  function drawnOf(node: Exclude<Node, Slot>, way: Way, across: Across): Code {
     const { width, least, most, pad, over, under, look, means, ratio, mark } = node
     const opened = isOpening(node) && 'folds' in node ? keptAs(openedAs(nameFor(node.called ?? '')), 'check', '', node.folds === 'open') : undefined
     let code = node.is === 'row' && node.scrolls ? contentOf(node) : changed(contentOf(node, opened), paddingOf(pad))
     // A block is as wide as there is room. One that hugs is as wide as the widest that it holds, and those fill that.
     const kids = kidsOf(node), isHugging = width.is === 'hug' && (most.width !== undefined || ('folds' in node && node.folds !== undefined) || (node.is === 'row' && isSpread(node) && kids.length > 1) || kids.some(k => k.width.is === 'part' || (k.width.is === 'fill' && !(node.is === 'column' && isLoose(k, 'column', node.across))))) && !(node.is === 'row' && node.scrolls)
-    if (isHugging) code = block(call('Fit', [least.width !== undefined && `least: ${number(least.width)}`, most.width !== undefined && `most: ${number(most.width)}`, isRoot && own?.fills.includes('width') && `fills: ${FILLS_BY.width}`]).replace('()', ''), code)
+    if (isHugging) code = block(call('Fit', [least.width !== undefined && `least: ${number(least.width)}`, most.width !== undefined && `most: ${number(most.width)}`, node === root && own?.fills.includes('width') && `fills: ${FILLS_BY.width}`]).replace('()', ''), code)
     // What it holds does not make it as large as that by itself.
     if (ratio !== undefined) code = changed(code, [...(node.is === 'drawing' || node.is === 'picture' || isEmpty(node) ? [] : [`.frame(maxWidth: .infinity, maxHeight: .infinity${holdsAt(node) === '.center' ? '' : `, alignment: ${holdsAt(node)}`})`]), `.aspectRatio(${fine(ratio)}, contentMode: .fit)`])
     const worn = wornBy(node, isCovered(node), ink, picture, missAt(node))
-    tellWorn(node, look.ground.length > 0, missAt(node))
-    code = changed(code, [...framesOf(node, way, across, isRoot), ...partsOf(node, way), ...under.toReversed().flatMap(one => freeOf(one, 'background', node)), ...worn.behind, ...worn.above, ...over.flatMap(one => freeOf(one, 'overlay', node, false, opened)), ...worn.whole, ...(isWritten(node) && (paddingOf(pad).length || node.height.is !== 'hug') ? [call('.focusesOnTap', [pad.bottom !== 0 && `edge: ${number(pad.bottom)}`])] : [])])
-    if (list) code = opening(list, name, code)
+    code = changed(code, [...framesOf(node, way, across), ...partsOf(node, way), ...under.toReversed().flatMap(one => freeOf(one, 'background', node)), ...worn.behind, ...worn.above, ...over.flatMap(one => freeOf(one, 'overlay', node, false, opened)), ...worn.whole, ...(isWritten(node) && (paddingOf(pad).length || node.height.is !== 'hug') ? [call('.focusesOnTap', [pad.bottom !== 0 && `edge: ${number(pad.bottom)}`])] : [])])
     if (means.button || means.link !== undefined) code = changed(block(means.does === undefined ? 'Button {} label:' : `Button(action: ${means.does})`, look.ground.length ? code : changed(code, ['.contentShape(Rectangle())'])), [`.buttonStyle(${means.disabled ? 'AsDrawn()' : '.plain'})`])
     if (means.disabled) code = changed(code, ['.disabled(true)'])
     if (means.silent) code = changed(code, ['.accessibilityHidden(true)'])
@@ -266,7 +251,6 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
       ...spokenAs(node), ...(means.label && node.is !== 'field' ? [`.accessibilityLabel(${textOf(means.label, means.made)})`] : []), ...(means.done === undefined ? [] : [`.accessibilityValue(${means.by ? `Text(verbatim: String(share: ${shareOf(means.by)}))` : textOf(`${Math.round(means.done * 100)}%`)})`]),
       ...(means.heading ? ['.accessibilityAddTraits(.isHeader)', `.accessibilityHeading(.h${Math.min(LEVELS, means.heading)})`] : []),
     ])
-    if (node.through === 'all') code = changed(code, ['.allowsHitTesting(false)'])
     return tells && mark !== undefined ? changed(code, [`.${call('tells', [toldAt(mark), (isLoose(node, way, across) || (node.is === 'words' && width.is === 'hug' && node.rows > 1)) && 'wide: false', isLow(node, way) && 'high: false'])}`]) : code
   }
 

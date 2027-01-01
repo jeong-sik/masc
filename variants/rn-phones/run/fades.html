@@ -1,0 +1,25 @@
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  body { font: 16px/1.5 "Noto Sans KR", sans-serif; color: #2b1a10; background: #faf3e6 }
+  main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 20px }
+  h1 { font-size: 24px; line-height: 1.3 }
+  section { height: 96px; padding: 12px; border-radius: 12px }
+  .down { background: linear-gradient(transparent, #b06c34), #ffffff }
+  .up { background: linear-gradient(0deg, #ffffff, #ffffff00 70%), #ffe1a8 }
+  .middle { background: linear-gradient(90deg, #b06c34, transparent 50%, #1f5f4a), #ffffff }
+  .sun { background: radial-gradient(circle at 30% 40%, #b06c34, transparent 70%), #ffffff }
+  .half { background: linear-gradient(90deg, #b06c3480, #1f5f4a), #ffffff }
+  .tiles { background: linear-gradient(90deg, transparent, #b06c34) 0 0 / 60px 100%, #ffffff }
+  .words { position: relative; height: 120px; overflow: hidden; background: #ffffff }
+  .words i { position: absolute; inset: 40% 0 0; background: linear-gradient(#ffffff00, #ffffff); pointer-events: none }
+</style>
+<main>
+  <h1>옅어지는 색</h1>
+  <section class="down">아래로 짙어져요</section>
+  <section class="up">위로 옅어져요</section>
+  <section class="middle">가운데가 비어요</section>
+  <section class="sun">동그랗게 옅어져요</section>
+  <section class="half">반쯤 비치는 색에서 시작해요</section>
+  <section class="tiles">줄마다 되풀이해요</section>
+  <section class="words">빵은 아침 일곱 시에 나와요. 호밀빵과 바게트와 크루아상을 차례로 굽고, 열 시쯤이면 모두 식어요.<i></i></section>
+</main>

@@ -25,9 +25,7 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, what: native-tests }
-          - { os: ubuntu-24.04, what: links-android }
-          - { os: ubuntu-24.04, what: links-flutter }
-          - { os: ubuntu-24.04, what: links-rn }
+          - { os: macos-26, what: rn-phones }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

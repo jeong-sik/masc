@@ -1,16 +1,12 @@
 import { signal } from '@preact/signals-react'
-import type { KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
+import { toolDecisionTarget, type KeeperToolApprovalRow, type ToolTarget } from '../api/keeper-tool-approvals'
 import { currentSessionEpoch, isEpochCurrent } from '../core/auth'
 import type { InboxEntry, OpenInboxRequest, ToolApprovalWait } from '../workspaces/work/types'
 
 /** A tool approval can be answered above the page, from chat or in the Inbox.
  * The address identifies the row. A decision belongs to one revision of its call. */
-type ToolTarget = Pick<KeeperToolApprovalRow, 'keeper' | 'toolCallId' | 'approvalId' | 'revision'>
+export { toolDecisionTarget }
 export const INBOX_TOOL_APPROVALS_KEY = 'work:inbox:tool-approvals'
-
-export function toolDecisionTarget(item: ToolTarget): string {
-  return JSON.stringify([item.keeper, item.toolCallId, item.approvalId, item.revision])
-}
 
 export function matchesToolDecision(workspaceId: string, target: string) {
   return (row: ToolTarget & { readonly workspaceId: string }) =>

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { toolReceipt } from '../../test-support/keeper-decision'
 import { ADMIN_DECISION_LOCKED, KEEPER_ANSWER_LOCKED } from '../../lib/gate-approval-labels'
 import { act, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -124,7 +125,7 @@ describe('approvals in the Keeper chat', () => {
           queue = queue.filter((row) => row.approvalId !== body.id)
           return Response.json({ ok: true, id: body.id, decision: body.decision, rule_id: null, rule_expires_at: null, audit_receipts: [] })
         }
-        if (path === '/api/v1/keepers/tool-approval') return Response.json({ settled: true })
+        if (path === '/api/v1/keepers/tool-approval') return Response.json(toolReceipt(body))
         return Response.json({ error: 'fixture' }, { status: 409 })
       }
       return Response.json({ messages: [], operations: [], rows: [], has_more: false, next_cursor: null })
@@ -439,7 +440,7 @@ describe('approvals in the Keeper chat', () => {
       expect(chats()).toHaveLength(0)
     } finally {
       await act(async () => {
-        finish(Response.json({ settled: true }))
+        finish(Response.json(toolReceipt(submitted()[0]!.body)))
         await first
       })
     }

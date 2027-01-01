@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { toolReceipt } from '../test-support/keeper-decision'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QuickPeekDrawer } from '../components/primitives/quick-peek-drawer'
@@ -123,7 +124,7 @@ beforeEach(() => {
     }
     if (init?.method !== 'POST') return json({ error: 'not served here' }, 404)
     posted.push({ path: url, body: JSON.parse(String(init.body)) as Record<string, unknown> })
-    return url.endsWith('/ask-answer') ? takeAnswer() : json({ settled: true })
+    return url.endsWith('/ask-answer') ? takeAnswer() : json(toolReceipt(posted.at(-1)!.body))
   }))
 })
 

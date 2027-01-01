@@ -11,9 +11,12 @@ import { graphql } from 'relay-runtime'
 import type { KeeperToolApprovalsQuery } from '../__generated__/KeeperToolApprovalsQuery.graphql'
 import { fetchRelaySnapshot, type FetchRelaySnapshotOptions } from '../core/relay-environment'
 import { SERVER_BOOTING_CODE } from '../core/server-boot'
-import type { ApiError } from '../core/transport'
+import { DEFAULT_POST_TIMEOUT_MS } from '../config/constants'
+import { authSession } from '../core/auth'
+import { runOutboxMutation } from '../core/mutation-outbox'
+import { apiMutate, decodeFailed, type ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
-import { decodeFailed } from '../core/transport'
+import { isRecord } from '../lib/type-guards'
 
 /** A review refusal leaves the question unanswered. Other failures may have no receipt. */
 export function toolApprovalRefusalMessage({ status, code }: ApiError): string | null {
@@ -26,7 +29,7 @@ export function toolApprovalRefusalMessage({ status, code }: ApiError): string |
   return null
 }
 
-const isUnanswered = ({ kind }: ApiError): boolean => kind === 'timeout' || kind === 'network' || kind === 'decode'
+const isUnanswered = ({ kind }: ApiError): boolean => kind === 'timeout' || kind === 'network' || kind === 'decode' || kind === 'aborted'
 
 /**
  * Whether a person's decision that did not come through may stand all the same: when no readable answer came back, and
@@ -84,6 +87,56 @@ export interface KeeperToolApprovalRow {
   readonly pushedToOperator: boolean | null
   /** Whether the server lets this session answer it: an Admin for an Operator Keeper, only the owner for a Person's Keeper. */
   readonly viewerCanAnswer: boolean
+}
+
+export type ToolTarget = Pick<KeeperToolApprovalRow, 'keeper' | 'toolCallId' | 'approvalId' | 'revision'>
+
+export function toolDecisionTarget(item: ToolTarget): string {
+  return JSON.stringify([item.keeper, item.toolCallId, item.approvalId, item.revision])
+}
+
+type ToolOutcome = 'settled' | 'remembered'
+
+/** A current wait and a decision held for a later retry are mutually
+ * exclusive. A reply about another call cannot retire this wait. */
+export async function decideKeeperTool(
+  item: ToolTarget, decision: 'approve' | 'deny', fetchImpl?: typeof fetch,
+): Promise<Result<ToolOutcome, ApiError>> {
+  const session = authSession.peek()
+  if (session.kind !== 'signed_in' || !session.accountId.trim()
+    || !item.keeper.trim() || !item.toolCallId.trim() || !item.approvalId.trim()) {
+    return err({ kind: 'validation', status: null, code: 'missing_approval_target',
+      message: '결정할 요청과 계정을 다시 확인하세요.', retryable: false })
+  }
+  const body = { name: item.keeper, approval_id: item.approvalId, tool_call_id: item.toolCallId, decision }
+  return runOutboxMutation<ToolOutcome>({
+    domain: 'approval', actionKind: 'tool_approval', targetId: toolDecisionTarget(item),
+    expectedRevision: item.revision, payload: body,
+    // A gone waiter is a definite refusal. Its displayed revision still
+    // needs a new read before any surface can act on it again.
+    classifyError: error => mayBeDecided(error) || error.code === 'tool_approval_not_waiting'
+      ? 'reconciling' : 'rejected',
+  }, async () => {
+    const reply = await apiMutate<unknown>('POST', '/api/v1/keepers/tool-approval', body, {
+      fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS,
+      decode: (raw, status) => status === 200 ? raw : null,
+    })
+    if (!reply.ok) return reply
+    const row = reply.value
+    if (!isRecord(row) || row.keeper !== body.name || row.tool_call_id !== body.tool_call_id
+      || row.approval_id !== body.approval_id || row.decision !== decision || row.actor !== session.accountId
+      || typeof row.settled !== 'boolean' || typeof row.remembered !== 'boolean'
+      || (row.settled && row.remembered) || 'error' in row || 'error_code' in row
+      || ('ok' in row && row.ok !== true) || ('success' in row && row.success !== true)) {
+      return err(decodeFailed('결정 접수를 확인하지 못했습니다.', 'unconfirmed_tool_receipt'))
+    }
+    if (!row.settled && !row.remembered) {
+      const verb = decision === 'approve' ? '승인' : '거절'
+      return err({ kind: 'conflict_cas', status: 200, code: 'tool_approval_not_waiting',
+        message: `대기 중인 호출이 없어 ${verb} 결정을 적용하지 못했습니다.`, retryable: false })
+    }
+    return ok<ToolOutcome>(row.settled ? 'settled' : 'remembered')
+  })
 }
 
 export async function readKeeperToolApprovals(

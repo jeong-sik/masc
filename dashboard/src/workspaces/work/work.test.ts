@@ -1,3 +1,4 @@
+import { toolReceipt } from '../../test-support/keeper-decision'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { ADMIN_DECISION_LOCKED, KEEPER_ANSWER_LOCKED } from '../../lib/gate-approval-labels'
 import { html } from '../../lib/html'
@@ -3048,12 +3049,12 @@ describe('workspaces/work', () => {
     const clock = stillClock()
     const postCalls: { url: string; body: unknown }[] = []
     let waitForNewEpoch = false
-    let approvalReceipt = { settled: false, remembered: false }
+    let approveNext = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST') {
         postCalls.push({ url, body: init.body ? JSON.parse(String(init.body)) : null })
-        return jsonResponse(approvalReceipt)
+        return jsonResponse(approveNext ? toolReceipt(postCalls.at(-1)?.body) : { settled: false, remembered: false })
       }
       if (isKeeperToolApprovalsRead(url)) {
         return jsonResponse({
@@ -3180,7 +3181,7 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('결정 접수를 확인하지 못했습니다.')
     expect(container.textContent).not.toContain('승인됨')
 
-    approvalReceipt = { settled: true, remembered: false }
+    approveNext = true
     const retryApproval = [...container.querySelectorAll('button')].find((button) =>
       button.textContent?.trim() === '승인',
     )!
@@ -4091,7 +4092,7 @@ describe('workspaces/work', () => {
       }
       if (url.startsWith('/api/v1/keepers/tool-approval') && init?.method === 'POST') {
         decided = true
-        return jsonResponse({ settled: true })
+        return jsonResponse(toolReceipt(JSON.parse(String(init.body))))
       }
       if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
@@ -4153,7 +4154,7 @@ describe('workspaces/work', () => {
             audit_receipts: [{ event: 'resolved', recorded: true }],
           })
         }
-        return jsonResponse({ ok: true, settled: true })
+        return jsonResponse(toolReceipt(body))
       }
       if (isReadHeld) return new Promise<Response>(() => {})
       if (url === '/api/v1/lane-addons/asks') return jsonResponse({ asks: [] })
@@ -4358,7 +4359,7 @@ describe('workspaces/work', () => {
       if (init?.method === 'POST' && url === '/api/v1/keepers/tool-approval') {
         const answered = (JSON.parse(String(init.body)) as Record<string, unknown>).approval_id
         waiting = waiting.filter((id) => id !== answered)
-        return jsonResponse({ settled: true })
+        return jsonResponse(toolReceipt(JSON.parse(String(init.body))))
       }
       if (isKeeperToolApprovalsRead(url)) {
         return jsonResponse({
@@ -6218,7 +6219,7 @@ describe('workspaces/work', () => {
       }
       if (url.startsWith('/api/v1/keepers/tool-approval') && init?.method === 'POST') {
         postedApproval = true
-        return jsonResponse({ settled: true })
+        return jsonResponse(toolReceipt(JSON.parse(String(init.body))))
       }
       if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) {

@@ -1,3 +1,4 @@
+import { toolReceipt } from '../../test-support/keeper-decision'
 import { act, cleanup, fireEvent, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_POST_TIMEOUT_MS, WORK_READ_COALESCE_MS } from '../../config/constants'
@@ -86,9 +87,10 @@ const wait = async (ms: number) => { await act(() => vi.advanceTimersByTimeAsync
 /** Holds the answer to the next decision until the test gives it. */
 const holdDecision = () => {
   let answer!: (response: Response) => void
-  answerDecision = () => new Promise((resolve) => { answer = resolve })
-  return async (payload: unknown, status?: number) => {
-    await act(async () => { answer(json(payload, status)) })
+  let posted: unknown
+  answerDecision = (_url, body) => new Promise((resolve) => { posted = body; answer = resolve })
+  return async (payload?: unknown, status?: number) => {
+    await act(async () => { answer(json(payload === undefined ? toolReceipt(posted) : payload, status)) })
     await settle()
   }
 }
@@ -121,7 +123,7 @@ beforeEach(() => {
   answerGateRead = json
   answerDecision = (url, body) => url === '/api/v1/dashboard/gate/resolve'
     ? gateReceipt(body.id, body.decision)
-    : json({ settled: true })
+    : json(toolReceipt(body))
   decided = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -234,7 +236,7 @@ describe('the item the Inbox shows', () => {
     const answer = holdDecision()
     await press(approve())
     await press(row('deploy'))
-    await answer({ settled: true })
+    await answer()
     expect(heading()).toBe('deploy')
     expect(document.activeElement).toBe(row('deploy'))
   })
@@ -251,7 +253,7 @@ describe('the item the Inbox shows', () => {
     await press(approve())
     navigate(ROUTE.lanes)
     if (isClosed) view.unmount()
-    await answer({ settled: true })
+    await answer()
     expect(decided).toEqual(['test'])
     expect(currentRoute.value.path).toBe(ROUTE.lanes)
   })
@@ -263,7 +265,7 @@ describe('the item the Inbox shows', () => {
     await press(approve())
     view.unmount()
     tools = ['build', 'deploy']
-    await answer({ settled: true })
+    await answer()
     await openInbox()
     expect(heading()).toBe('build')
   })
@@ -291,7 +293,7 @@ describe('the item the Inbox shows', () => {
     const answer = holdDecision()
     await press(approve())
     elsewhere.focus()
-    await answer({ settled: true })
+    await answer()
     expect(heading()).toBe('deploy')
     expect(document.activeElement).toBe(elsewhere)
     elsewhere.remove()
@@ -359,7 +361,7 @@ describe.each(['tool', 'gate'] as const)('a %s decision across Inbox visits', ki
     tools = kind === 'tool' ? names : []
     gates = kind === 'gate' ? names : []
   }
-  const receipt = () => kind === 'tool' ? { settled: true } : gateReceipt('build', 'approve').json()
+  const receipt = () => kind === 'tool' ? undefined : gateReceipt('build', 'approve').json()
   const decision = () => kind === 'tool' ? 'build' : expect.objectContaining({ id: 'build', decision: 'approve' })
 
   async function leaveWhileSending() {
@@ -447,7 +449,7 @@ describe('the same tool approval in the Inbox and the quick strip', () => {
     const strip = await both()
     let finish!: () => void
     const held = new Promise<void>(resolve => { finish = resolve })
-    answerDecision = async () => { await held; return json({ settled: true }) }
+    answerDecision = async (_url, body) => { await held; return json(toolReceipt(body)) }
     try {
       await press(first === 'Inbox' ? approve() : stripButton())
       expect(decided).toEqual(['build'])
@@ -473,9 +475,9 @@ describe('the same tool approval in the Inbox and the quick strip', () => {
     expect(quick().getByText('test', { selector: 'code.ap-fast-tool' })).toBeTruthy()
     // The same next request must be answerable without unlocking a changed revision.
     expect(stripButton().disabled).toBe(false)
-    answerDecision = () => {
+    answerDecision = (_url, body) => {
       tools = []
-      return json({ settled: true })
+      return json(toolReceipt(body))
     }
     await press(stripButton())
     expect(decided).toEqual(['build', 'test'])
@@ -504,7 +506,7 @@ describe('the same tool approval in the Inbox and the quick strip', () => {
       await act(async () => { release() })
     }
     await vi.waitFor(() => expect(approve()?.disabled).toBe(false))
-    answerDecision = () => json({ settled: true })
+    answerDecision = (_url, body) => json(toolReceipt(body))
     await press(approve())
     expect(decided).toEqual(['build', 'build'])
   })
@@ -542,7 +544,7 @@ describe('the same tool approval in the Inbox and the quick strip', () => {
       expect(decided).toEqual(['build', 'test'])
     } finally {
       tools = ['test']
-      await finishBuild({ settled: true })
+      await finishBuild()
     }
     expect(heading()).toBe('test')
     expect(approve()?.disabled).toBe(false)
@@ -563,9 +565,9 @@ describe('the same tool approval in the Inbox and the quick strip', () => {
     await press(retry)
     await vi.waitFor(() => expect(approve()?.disabled).toBe(false))
     expect(decided).toEqual(['build'])
-    answerDecision = () => {
+    answerDecision = (_url, body) => {
       tools = ['test']
-      return json({ settled: true })
+      return json(toolReceipt(body))
     }
     await press(approve())
     await vi.waitFor(() => expect(heading()).toBe('test'))
@@ -582,7 +584,7 @@ describe('the same tool approval in the Inbox and the quick strip', () => {
     await act(async () => { await refreshPendingHitl(undefined, { sources: ['approvals'] }) })
     const replacement = pendingApprovals.value.find(row => row.approvalId === 'build')
     expect(replacement?.askedAt).toBe(toolTimes.build)
-    await answer({ settled: true })
+    await answer()
     expect(heading()).toBe('build')
     expect(over()).toBeNull()
     expect(rows()).toContain('build')
@@ -608,7 +610,7 @@ describe('a decision on its way', () => {
     expect(decided).toEqual(['build', 'test'])
     expect(alertText()).toContain('not now')
 
-    await answer({ settled: true })
+    await answer()
     expect(rows()).toEqual(['test', 'deploy'])
     expect(heading()).toBe('test')
     expect(alertText()).toContain('not now')
@@ -628,7 +630,7 @@ describe('a decision on its way', () => {
     expect(alertText()).not.toBeNull()
     expect(alertText()).not.toContain('실패')
 
-    answerDecision = () => json({ settled: true })
+    answerDecision = (_url, body) => json(toolReceipt(body))
     await press(approve())
     expect(decided).toEqual(['build', 'build'])
     expect(rows()).toEqual(['test', 'deploy'])

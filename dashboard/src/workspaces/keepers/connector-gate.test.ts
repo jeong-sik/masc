@@ -1,3 +1,4 @@
+import { toolReceipt } from '../../test-support/keeper-decision'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -43,7 +44,7 @@ function mountCards({ queue = [], identity = [], input = '{}', original, owners 
     } : historyPage,
   }).replace('"RAW_INPUT"', () => input).replace('"RAW_ORIGINAL"', () => original ?? 'null')
   authSession.value = makeSignedInSession({ role })
-  vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
     paths.push(url.pathname + url.search)
     if (url.pathname === '/api/v1/connector-inputs') return Response.json({ pending: [] })
@@ -57,7 +58,7 @@ function mountCards({ queue = [], identity = [], input = '{}', original, owners 
     })
     if (url.pathname === '/api/v1/keepers/tool-approval') {
       if (approvalError) return Response.json({ code: approvalError.code, error: 'refused' }, { status: approvalError.status })
-      return Response.json({ decision: 'approve', settled: false, remembered: false })
+      return Response.json(toolReceipt(JSON.parse(String(init?.body)), 'gone'))
     }
     if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') return Response.json({
       data: { keeperAsks: { __typename: 'KeeperAsksList', returned: asks.length, olderByKeeper: [], asks } },

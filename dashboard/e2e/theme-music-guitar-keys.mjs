@@ -88,4 +88,22 @@ export async function checkGuitarKeys(page, app, directory) {
   await coach('back').click()
   await app.locator('[data-el=paper]:focus').waitFor()
   assert.equal(await el('seek').getAttribute('max'), '7680')
+
+  // The timeline spans at least four measures, even for this two-bar draft.
+  if (await el('tracks').isHidden()) await el('toggleTracks').click()
+  const lane = el('tracks').locator('canvas[data-range]')
+  await lane.scrollIntoViewIfNeeded()
+  const { x, y, width, height } = await lane.boundingBox()
+  await page.mouse.move(x + width * 3 / 8, y + height / 2)
+  await page.mouse.down()
+  assert.equal(await el('noteName').textContent(), '2마디')
+  await page.mouse.move(x + width / 8, y + height / 2, { steps: 4 })
+  assert.equal(await el('noteName').textContent(), '1–2마디')
+  await page.mouse.up()
+  assert.equal(await app.locator('[data-edit=scope]').textContent(), '1–2마디')
+  await lane.press('k')
+  await el('coach').locator('textarea:focus').waitFor()
+  assert.match(await coach('scope').textContent(), /1–2마디/)
+  await keys('Escape')
+  assert.equal((await sent()).length, 1)
 }

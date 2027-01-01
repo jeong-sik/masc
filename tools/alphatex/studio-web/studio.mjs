@@ -2202,7 +2202,11 @@ export function mountStudio(host, bridge) {
     return true
   }
   function selectRange(id, start, end) {
-    if (markRange(id, start, end)) drawNotation()
+    if (!markRange(id, start, end)) return
+    drawNotation()
+    // A lane drag changes the span without moving the playhead or
+    // redrawing the note fields. Keep the label under the score in step.
+    if (view === 'score' && !picked.length) labelEntry(null, insertionPoint(), false)
   }
   // What is under the pointer is picked as by a click, unless it is picked already.
   // The song goes on where it is, and nothing is heard.

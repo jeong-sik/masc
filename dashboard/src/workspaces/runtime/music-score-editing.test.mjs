@@ -486,6 +486,32 @@ it('deletes the bar in which a fret was being typed, not the one that the cursor
   expect((await saved()).notes).toEqual({ Lead: [[0, 67, 480]] })
 })
 
+it('shows the same span in both score controls throughout a lane drag on either track', async () => {
+  const { host, field, edit } = await studio([lead([note('a', 0, 64)]), second([])])
+  press(host, 'a')
+  const labels = () => [edit('scope').textContent, field('noteName').textContent]
+  for (const [i, lane] of [...field('tracks').querySelectorAll('canvas[data-range]')].entries()) {
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 35))
+    Object.defineProperty(lane, 'setPointerCapture', { value() {} })
+    const drag = (type, clientX) => lane.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, button: 0, clientX, clientY: 15, pointerId: 1,
+    }))
+    const [from, to] = i ? [150, 50] : [50, 150]
+    drag('pointerdown', from)
+    const initial = i ? '2마디' : '1마디'
+    expect(labels()).toEqual([initial, initial])
+    const position = field('seek').value
+    drag('pointermove', to)
+    expect(labels()).toEqual(['1–2마디', '1–2마디'])
+    drag('pointermove', from + 12)
+    expect(labels()).toEqual([initial, initial])
+    drag('pointerup', to)
+    expect(labels()).toEqual(['1–2마디', '1–2마디'])
+    expect(field('seek').value).toBe(position)
+    expect(field('trackChoice').value).toBe(i ? 'second' : 'lead')
+  }
+})
+
 it('pastes into the bar and the track under a right click while the song stays where it is', async () => {
   const move = vi.fn()
   const { host, field, bar, saved } = await studio([lead([note('a', 0, 64)]), second([])], {

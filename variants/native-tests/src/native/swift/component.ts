@@ -4,8 +4,8 @@ import type { Component, FieldKind, Gift, Made, Taken, Use } from '../screen.ts'
 import { quoted } from './code.ts'
 
 export interface Views { readonly name: string; readonly code: Code }
-/** The code of a component: its view, and those that it needs a name for. */
-export interface Drawn { readonly component: Component; readonly body: Code; readonly views: readonly Views[] }
+/** The code of a component: its view, those that it needs a name for, and what it keeps by itself. */
+export interface Drawn { readonly component: Component; readonly body: Code; readonly views: readonly Views[]; readonly states: readonly string[] }
 
 const HELD: Readonly<Record<FieldKind, string>> = { 'text': 'String', 'long text': 'String', 'password': 'String', 'choice': 'String', 'other': 'String', 'check': 'Bool', 'one of': 'Bool', 'range': 'Double' }
 /** What whoever uses a component calls the room that it fills. */
@@ -39,15 +39,15 @@ const calling = (name: string, given: readonly string[], end = ''): string[] => 
 /** The views that only the one around them knows. */
 export const privately = (views: readonly Views[]): Code => views.toReversed().flatMap(({ name, code }) => ['', ...block(`private var ${name}: some View`, code)])
 
-export function structOf({ component: { name, part, about, takes, fills }, body, views }: Drawn, tells: boolean): Code {
+export function structOf({ component: { name, part, about, takes, fills }, body, views, states }: Drawn, tells: boolean): Code {
   const all = inOrder(takes), slots = all.filter(one => one.is === 'nodes'), generic = slots.length ? `<${slots.map(one => `${kindOf(one)}: View`).join(', ')}>` : ''
   const own: readonly Param[] = [
     ...all.filter(one => rankOf(one) < LATE).map(paramOf), ...fills.map(side => ({ kept: `private let ${FILLS_BY[side]}: Bool`, asks: `${FILLS_BY[side]}: Bool = false`, sets: `self.${FILLS_BY[side]} = ${FILLS_BY[side]}` })),
     ...(tells ? [{ kept: `private let ${TOLD}: String`, asks: `${TOLD}: String = ""`, sets: `self.${TOLD} = ${TOLD}` }] : []), ...all.filter(one => rankOf(one) >= LATE).map(paramOf),
   ]
-  const said = about.length ? about.flatMap(text => text.split('\n').map(line => `/// ${line.trim()}`.trimEnd())) : [`/// \`${part}\` of the design.`]
+  const keeps = [...own.map(one => one.kept), ...states], said = about.length ? about.flatMap(text => text.split('\n').map(line => `/// ${line.trim()}`.trimEnd())) : [`/// \`${part}\` of the design.`]
   return [...said, ...block(`public struct ${name}${generic}: View`, [
-    ...own.map(one => one.kept), ...(own.length ? ['', ...calling('public init', own.map(one => one.asks), ' {'), ...indented(own.map(one => one.sets)), '}', ''] : ['public init() {}', '']),
+    ...keeps, ...(keeps.length ? [''] : []), ...(own.length ? [...calling('public init', own.map(one => one.asks), ' {'), ...indented(own.map(one => one.sets)), '}', ''] : ['public init() {}', '']),
     ...block('public var body: some View', body), ...privately(views),
   ])]
 }

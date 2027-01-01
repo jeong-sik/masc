@@ -23,7 +23,8 @@ import { drawnFrom } from '../src/native/drawn.ts'
 import { gradientOf } from '../src/native/grounds.ts'
 import { ownFont } from '../src/native/own-font.ts'
 import { ungridded } from '../src/native/plain.ts'
-import { type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
+import { isStack, type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
+import { isOpening, liftOf } from '../src/native/seen.ts'
 import { spaceOf } from '../src/native/spaces.ts'
 import { screenOf } from '../src/native/tree.ts'
 import { OTHER_WIDTHS } from '../src/native/widths.ts'
@@ -93,7 +94,7 @@ const PAGE = `<style>
   .reel p { flex: 0 0 100% }
   :is(.tall, .even, .head, .both, .mid, .half, .halves, .reel) p, .chip, .tag { background: #fff }
   .group { border: 1px solid #b06c34; background: #fff }
-  .group ul { margin: 0 0 -4px; padding: 0 12px; list-style: none }
+  .group ul { margin: 0 0 -1px; padding: 0 12px; list-style: none }
   .group li { padding: 10px 0; border-bottom: 1px solid #b06c34 }
   .sums { display: grid; grid-template-columns: 1fr auto auto; gap: 8px 16px }
   .sums b { text-align: right }
@@ -175,6 +176,30 @@ test('a title is told of that changes when its part opens, and no other', { ...d
   const { screen, lost } = screenOf(read, { frame, pictureAt: () => undefined })
   turned(screen, see)
   assert.deepEqual([parts, lost.map(({ what }) => what.split(':')[0])], [['open', 'closed'], [titles[1]]])
+})
+
+test('what opens over a page is told from what stands on it, and lies where it does once it is open', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
+  t.after(() => eyes.close())
+  const page = (open: string) => jobOf(`<style>
+    * { margin: 0 } body { font: 16px/1.5 sans-serif } summary { list-style: none } header { display: flex; justify-content: space-between } details, .card { position: relative } header summary { width: 44px; height: 44px }
+    nav { position: absolute; width: 140px; background: #fff } .said nav { top: 48px; right: 0 } .below nav { top: 100%; left: 0; margin-top: 4px } .reckoned nav { top: calc(100% + 6px); right: 0 } .above nav { bottom: 100%; left: 0; margin-bottom: 8px }
+    .line { text-align: center } .line summary { display: inline-flex; padding: 0 8px } .card details { position: static } .card b { position: absolute; top: 0; right: 0 }
+  </style><header>${['said', 'below', 'reckoned', 'above'].map(how => `<details class="${how}"${open}><summary>메뉴</summary><nav><p>빵 목록</p><p>오는 길</p></nav></details>`).join('')}</header>
+  <section class="card"><details${open}><summary>남은 빵</summary><p>저녁에 반값입니다.</p><b>열두 개</b></details></section><section class="line"><details class="below"${open}><summary>오늘의 빵</summary><nav><p>밤빵</p></nav></details></section>`)
+  const end = { px: 0 }, beyond = (and: number) => ({ part: 1, and }), menus = [{ top: { px: 48 }, right: end }, { top: beyond(4), left: end }, { top: beyond(6), right: end }, { bottom: beyond(8), left: end }].map(from => ({ opens: true, from })), ofLine = { opens: true, from: { top: beyond(4), left: end } }
+  // What only its own part shows, and lies on something around that, is opened by nobody.
+  for (const [open, others, outcome] of [['', [], 'dropped'], [' open', [{ opens: undefined, from: { top: { px: 0 }, right: { px: 0 } } }], 'approximated']] as const) {
+    const { screen, lost } = screenOf(await hand.layout(page(open), frame), { frame, pictureAt: () => undefined })
+    assert.deepEqual(nodesOf(screen).flatMap(({ over }) => over.map(({ opens, from }) => ({ opens, from }))), [...menus, ...others, ofLine])
+    assert.deepEqual(lost.map(one => one.outcome), [outcome])
+    // Nobody opens it beside a title that stands in a line.
+    const inLine = nodesOf(screen).filter(isStack).findLast(isOpening)!
+    assert.deepEqual([inLine.across, inLine.kids.map(({ width }) => width.is)], ['center', ['hug']])
+    // Any of those beside each other lies over all that come after it, and they open as well. So does the header, and what is lifted in the last of them stays below that.
+    const liftsOf = (many: number) => { const { kids } = nodesOf(screen).filter(isStack).find(one => one.kids.length === many)!; return kids.map((_, i) => liftOf(kids, i)) }
+    assert.deepEqual([liftsOf(4), liftsOf(3)], [[3, 2, 1, 0], [1, undefined, 0]])
+  }
 })
 
 test('a line goes along the words that have it, and along no space beside them', { ...drawing, timeout: 60_000 }, async t => {

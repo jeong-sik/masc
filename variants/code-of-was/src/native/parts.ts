@@ -57,11 +57,8 @@ function alikeIn(all: readonly Standing[]): readonly (readonly [Standing, ...Sta
   }
   return groups
 }
-/** The one that names all of them. They are off where each of them is, and because of what is around them where that is so for any. Of those it is one of the most that were given the same for how they look. */
-function namesake(group: readonly [Standing, ...Standing[]]): Standing {
-  const shut = group.some(one => !one.shut) ? undefined : group.some(one => one.shut === 'around') ? 'around' : 'itself'
-  return [...Map.groupBy(group.filter(one => one.shut === shut), ({ kind }) => kind).values()].toSorted((a, b) => b.length - a.length)[0]?.[0] ?? group[0]
-}
+/** One of the most that were given the same for how they look, and are off for the same reason. */
+const mostOf = (group: readonly [Standing, ...Standing[]]): Standing => [...Map.groupBy(group, ({ shut, kind }) => `${shut} ${kind}`).values()].toSorted((a, b) => b.length - a.length)[0]?.[0] ?? group[0]
 
 const isWhole = (words: string): boolean => /^-?\d+$/.test(words)
 /** What a component takes: what its markup names first, and in that order. */
@@ -128,7 +125,7 @@ export function parted(screen: Screen, signing: Signing, built: Built, parts: Re
     for (const { place } of standing) if (place.why !== undefined) leave(part, place.at, place.why)
     const groups = alikeIn(standing.filter(({ place }) => place.why === undefined)), taken = new Set<string>(), nameOf = (kind: string, shut?: Shut) => typeFor(`${part} ${kind}${shut === 'around' ? ' off' : ''}`), alone = nameOf('')
     // What they were given for their look tells them from each other. One that is off always says so, by the word that it was given for that, or because of what is around it. Only a part that is never on has no word for it: that is how it is.
-    const named = groups.map(group => { const { place, shut, ...its } = namesake(group), kind = groups.length > 1 ? its.kind : shut === 'itself' ? kindOf(place.at, described.shuts) : ''; return { group, kind, shut, name: nameOf(kind, shut) } })
+    const named = groups.map(group => { const { place, shut, ...most } = mostOf(group), kind = groups.length > 1 ? most.kind : shut === 'itself' ? kindOf(place.at, described.shuts) : ''; return { group, kind, shut, name: nameOf(kind, shut) } })
     // The file of a part is called as the first of them. So that one goes without a word of its own that cannot stand in the name of a file.
     const leads = named.map(({ name }) => name).toSorted()[0]
     // Those that were given nothing are what the part is by itself, and then come those that most places have.

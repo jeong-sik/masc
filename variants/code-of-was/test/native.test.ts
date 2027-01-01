@@ -93,7 +93,7 @@ const PAGE = `<style>
   .reel p { flex: 0 0 100% }
   :is(.tall, .even, .head, .both, .mid, .half, .halves, .reel) p, .chip, .tag { background: #fff }
   .group { border: 1px solid #b06c34; background: #fff }
-  .group ul { margin: 0 0 -4px; padding: 0 12px; list-style: none }
+  .group ul { margin: 0 0 -1px; padding: 0 12px; list-style: none }
   .group li { padding: 10px 0; border-bottom: 1px solid #b06c34 }
   .sums { display: grid; grid-template-columns: 1fr auto auto; gap: 8px 16px }
   .sums b { text-align: right }

@@ -42,6 +42,7 @@ function editor(notes = Array.from({ length: bars }, (_, i) => note(i)), width =
     }),
     clearSelection: vi.fn(() => draw({ picked: new Set(), range: null, entry: null })),
     select: vi.fn(ids => draw({ picked: new Set(ids), entry: null })),
+    selectBeats: vi.fn(ids => draw({ picked: new Set(ids), entry: null })),
     selectRange: vi.fn(start => draw({ range: range(start), entry: null, picked: new Set() })),
     seek: vi.fn(tick => { surface.position(tick, true); draw({ tick }) }),
     place: vi.fn(entry => draw({ picked: new Set(), entry })),
@@ -262,6 +263,12 @@ it('engraves nearby systems, restores a picked TAB cell, and keeps the first lin
   expect(hit(9 * 16, 'tab').closest('.is-picked')).toBeTruthy()
   expect(host.querySelector('[data-bar="10"].is-selected')).toBeTruthy()
   expect(center(hit(9 * 16, 'tab')).x).toBe(point.x)
+  host.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true, cancelable: true }))
+  expect(actions.selectBeats).toHaveBeenCalledWith(['n144', 'n143'])
+  const previous = hit(143, 'tab')
+  expect(previous.closest('.is-picked')).toBeTruthy()
+  expect(center(previous).y).toBeGreaterThan(0)
+  expect(center(previous).y).toBeLessThan(host.clientHeight)
 })
 
 it('scrolls past bar 12, keeps the clicked head and range in place, and restores them after a trip to bar 64', () => {

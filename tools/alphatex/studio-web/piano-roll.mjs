@@ -241,7 +241,7 @@ export function arrangementView(root, ruler, palette, actions) {
     head = overlay('ms-arr-head'),
     range = overlay('ms-arr-loop')
   const rulerCanvas = document.createElement('canvas')
-  let rulerSize
+  let rulerSize, rulerContext
   ruler.append(rulerCanvas, range, head)
   // One line crosses all lanes. Its containing block uses the width inside
   // the vertical scrollbar and grows with the rows, even while scrolled.
@@ -268,7 +268,12 @@ export function arrangementView(root, ruler, palette, actions) {
     const result = paint(rulerCanvas, rulerSize)
     if (!result) return
     const { ctx, width, height } = result
-    ctx.font = canvasFont
+    // Setting a font can flush style for the whole editor. Only a new
+    // context or a resized bitmap needs its text settings restored.
+    if (rulerContext !== ctx || result.resized) {
+      ctx.font = canvasFont
+      rulerContext = ctx
+    }
     const colors = palette()
     for (const mark of marks(width)) {
       const x = Math.round((mark.tick / state.length) * width) + 0.5

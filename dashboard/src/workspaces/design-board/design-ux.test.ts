@@ -232,6 +232,7 @@ describe('design-board UX interactions', () => {
     readonly onChat?: (body: Record<string, unknown>) => void
     readonly chatReply?: () => Response
     readonly onUpload?: (body: unknown) => void
+    readonly uploadGate?: Promise<void>
   }) {
     const installation = `ux-${serial += 1}`
     authSession.value = makeSignedInSession()
@@ -259,6 +260,7 @@ describe('design-board UX interactions', () => {
       if (path === '/api/v1/attachments/limits') return Response.json({ data: { max_bytes: 4096, max_video_bytes: 4096 } })
       if (path === '/api/v1/attachments') {
         options?.onUpload?.(init?.body)
+        if (options?.uploadGate) await options.uploadGate
         return storedUpload(init, { ...attachment, kind: 'image' })
       }
       if (path === '/api/v1/keepers/chat/stream') {
@@ -464,6 +466,73 @@ describe('design-board UX interactions', () => {
     expect(messages).toHaveLength(0)
     expect(screen.getByLabelText<HTMLTextAreaElement>('수정할 내용').value).toBe('위치를 옮겨 주세요')
     expect(screen.getByLabelText<HTMLSelectElement>('의견을 줄 Keeper').value).toBe('flour')
+  })
+
+  // An independent studio request. The mounted board receives no local
+  // signal from this change and has to refresh the design before sending.
+  async function removeCritic({ studio, installation }: ReturnType<typeof setupBoard>) {
+    const removal = await studio.fetch('/api/v1/lane-addons/operator', { method: 'POST', body: JSON.stringify({
+      installation_id: installation, addon_id: 'design-studio',
+      arguments: { action: { kind: 'reader', design: 'slow-bread', keeper: 'flour', enabled: false } },
+    }) })
+    expect(await removal?.json()).toMatchObject({ status: 'confirmed', result: { readers: [] } })
+  }
+
+  it('keeps the text, image and choices when another tab removes the critic during upload', async () => {
+    vi.spyOn(images, 'readImageDimensions').mockResolvedValue({ width: 390, height: 844 })
+    vi.spyOn(images, 'createLocalPreviewUrl').mockReturnValue('blob:revision-ref')
+    const messages: Record<string, unknown>[] = []
+    const uploads: unknown[] = []
+    let finish!: () => void
+    const uploadGate = new Promise<void>(resolve => { finish = resolve })
+    const kept = { ...draftWithReader(), readers: [] as readonly string[] }
+    const seen = setupBoard([kept], { onChat: body => messages.push(body), onUpload: body => uploads.push(body), uploadGate })
+    resetRouterForTests(designDraftLink(seen.installation, 'slow-bread', 2))
+    render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${seen.installation} />`)
+    fireEvent.click(await screen.findByRole('button', { name: '화면 가져오기' }))
+    const file = new File(['screen'], 'ref.png', { type: 'image/png' })
+    fireEvent.change(screen.getByLabelText('이미지 선택'), { target: { files: [file] } })
+    fireEvent.click(screen.getByRole('button', { name: '가져오기' }))
+    await screen.findByRole('button', { name: '참고 화면 변경' })
+    fireEvent.click(screen.getByRole('button', { name: '수정 요청' }))
+    await waitFor(() => expect(screen.getByRole<HTMLOptionElement>('option', { name: /bakery/ }).disabled).toBe(false))
+    fireEvent.change(screen.getByLabelText('받는 Keeper'), { target: { value: 'bakery' } })
+    fireEvent.change(screen.getByLabelText('의견을 줄 Keeper'), { target: { value: 'flour' } })
+    fireEvent.input(screen.getByLabelText('수정할 내용'), { target: { value: '참고 화면을 보고 고쳐 주세요' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /자료 함께 보내기/ }))
+    fireEvent.click(screen.getByRole('button', { name: '수정 요청 보내기' }))
+    try {
+      await waitFor(() => expect(uploads).toHaveLength(1))
+      expect(kept.readers).toEqual(['flour'])
+      await removeCritic(seen)
+    } finally { finish() }
+    const request = within(screen.getByRole('group', { name: '시안 수정 요청' }))
+    expect((await request.findByRole('alert')).textContent).toContain('이 디자인의 명단에서 flour을 찾을 수 없습니다')
+    expect(messages).toHaveLength(0)
+    expect(kept.readers).toEqual([])
+    expect(request.getByLabelText<HTMLTextAreaElement>('수정할 내용').value).toBe('참고 화면을 보고 고쳐 주세요')
+    expect(request.getByLabelText<HTMLSelectElement>('받는 Keeper').value).toBe('bakery')
+    expect(request.getByLabelText<HTMLSelectElement>('의견을 줄 Keeper').value).toBe('flour')
+    expect(request.getByRole<HTMLInputElement>('checkbox', { name: /자료 함께 보내기/ }).checked).toBe(true)
+  })
+
+  it('checks the original critic again without adding them back when retrying an unknown delivery', async () => {
+    const messages: Record<string, unknown>[] = []
+    const seen = setupBoard([draftWithReader()], { onChat: body => messages.push(body), chatReply: () => chatResponse([]) })
+    resetRouterForTests(designDraftLink(seen.installation, 'slow-bread', 2))
+    render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${seen.installation} />`)
+    fireEvent.click(await screen.findByRole('button', { name: '수정 요청' }))
+    await waitFor(() => expect(screen.getByRole<HTMLOptionElement>('option', { name: /bakery/ }).disabled).toBe(false))
+    fireEvent.change(screen.getByLabelText('받는 Keeper'), { target: { value: 'bakery' } })
+    fireEvent.change(screen.getByLabelText('의견을 줄 Keeper'), { target: { value: 'flour' } })
+    fireEvent.click(screen.getByRole('button', { name: '수정 요청 보내기' }))
+    const retry = await screen.findByRole('button', { name: '같은 요청 다시 보내기' })
+    expect(messages).toHaveLength(1)
+    await removeCritic(seen)
+    fireEvent.click(retry)
+    await screen.findByText(/다시 보내지 않았습니다/)
+    expect(messages).toHaveLength(1)
+    expect(screen.getByRole('button', { name: '같은 요청 다시 보내기' })).toBeTruthy()
   })
 
   it('does not repeat an unconfirmed revision to a reader removed from this design', async () => {

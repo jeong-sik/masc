@@ -578,6 +578,7 @@ default_host = "host-a"
         self.assertEqual(receipt["presenter_routes"], preview["presenter_routes"])
         installed = Path(receipt["manifest_path"])
         manifest = tomllib.loads(installed.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["world"]["exact_outputs"]["script_verdict"]["route"], "patch")
         before = self.judge.read_bytes(), self.patch.read_bytes()
         self.upgrade()
         self.assertEqual((self.judge.read_bytes(), self.patch.read_bytes()), before)
@@ -592,12 +593,17 @@ default_host = "host-a"
                            "arguments": {"text": script, "consent": True, "channel": "main"}}),
             ("lane_host_requests", {}),
         ]
-        commands = "".join(json.dumps({"jsonrpc": "2.0", "id": index, "method": "tools/call",
-                                       "params": {"name": name, "arguments": arguments}}) + "\n"
-                           for index, (name, arguments) in enumerate(tools))
-        run = subprocess.run(command, cwd=installed.parent, env=self.env, capture_output=True, text=True,
-                             input=commands, timeout=ANSWER_SECONDS, check=True)
-        draft, page = [json.loads(line)["result"] for line in run.stdout.splitlines()]
+        def session(calls):
+            commands = "".join(json.dumps({"jsonrpc": "2.0", "id": index, "method": "tools/call",
+                                           "params": {"name": name, "arguments": arguments}}) + "\n"
+                               for index, (name, arguments) in enumerate(calls))
+            run = subprocess.run(command, cwd=installed.parent, env=self.env, capture_output=True, text=True,
+                                 input=commands, timeout=ANSWER_SECONDS, check=True)
+            replies = [json.loads(line) for line in run.stdout.splitlines()]
+            self.assertEqual([reply["id"] for reply in replies], list(range(len(calls))))
+            return [reply["result"] for reply in replies]
+
+        draft, page = session(tools)
         self.assertFalse(draft["isError"], draft)
         self.assertFalse(page["isError"], page)
         first = draft["structuredContent"]
@@ -606,6 +612,27 @@ default_host = "host-a"
         self.assertEqual(question["request_id"], f"{first['script_id']}-1-1")
         self.assertEqual(question["output"], "script_verdict")
         self.assertEqual(json.loads(question["messages"][0]["text"])["draft"]["copy"]["text"], script)
+        # Restart from the package alone and deliver a synthetic walk result
+        # twice. There is no provider, broadcast or speech service in this test.
+        listener, = receipt["presenter_routes"]
+        judge, = listener["walks"]
+        answer = {"status": "answered", "patch_walk": {"patch_id": listener["patch"], "walk_id": judge["walk"]},
+                  "output": {"verdict": "revise", "note": "극장 이름을 알려주세요.", "sources": [], "excerpt": ""}}
+        settle = ("lane_host_result", {"request_id": question["request_id"], "result": answer})
+        detail = ("lane_call", {"caller": {"kind": "keeper", "name": "host-a"}, "tool": "radio_scripts",
+                                "arguments": {"script_id": first["script_id"]}})
+        relisted, one, repeat, final, read = session([("lane_host_requests", {}), settle, settle,
+                                                     ("lane_host_requests", {}), detail])
+        for reply in (relisted, one, repeat, final, read):
+            self.assertFalse(reply["isError"], reply)
+        self.assertEqual(relisted["structuredContent"]["requests"], [question])
+        self.assertEqual([r["structuredContent"]["accepted"] for r in (one, repeat)], [True, True])
+        self.assertEqual(final["structuredContent"]["requests"], [])
+        saved = read["structuredContent"]
+        self.assertEqual((saved["state"], saved["judgment"]["outcome"]), ("changes_requested", "revise"))
+        self.assertEqual(saved["judgment"]["request_id"], question["request_id"])
+        self.assertEqual(saved["history"][0]["feedback"], answer["output"]["note"])
+        self.assertIsNone(saved["voice_segment_id"])
 
 
 if __name__ == "__main__":

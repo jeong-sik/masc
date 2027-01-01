@@ -107,6 +107,13 @@ export function patchbayCoursePath(lesson?: string): string {
   return lesson === undefined ? ROUTE.lanesCourse : `${ROUTE.lanesCourse}?lesson=${encodeURIComponent(lesson)}`
 }
 
+/** Never put a work item, amount or evidence reference in the address. */
+export function patchbayStudyPath(lesson?: string): string {
+  const query = new URLSearchParams({ study: 'outcomes' })
+  if (lesson !== undefined) query.set('lesson', lesson)
+  return `${ROUTE.lanesCourse}?${query}`
+}
+
 /** Cross from the classroom to a clean live picker with only a catalogue number. */
 export function patchbayRecipePath(id: string): string {
   return `${patchbayPath()}&recipe=${encodeURIComponent(id)}`

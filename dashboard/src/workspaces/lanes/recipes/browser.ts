@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { html } from '../../../lib/html'
 import { keyboardNavigationIndex } from '../../../lib/keyboard'
-import { patchbayCoursePath } from '../../../routes/paths'
+import { patchbayCoursePath, patchbayStudyPath } from '../../../routes/paths'
 import { recipes, referenceKinds, type Recipe } from './catalog'
 import { Composer, type DraftOptions, type Selections } from './composer'
 import { RecipeFilters, empty, findRecipes } from './filters'
@@ -117,7 +117,8 @@ export function RecipeBrowser(props: BrowserProps) {
               <p className="pb-recipe-category">${selected.id} · ${selected.area}</p>
               <h3 ref=${detailHeader} tabIndex=${-1}>${selected.title}</h3>
               ${props.trial?.kind !== 'example' && html`
-                <a className="pb-btn" href=${'#' + patchbayCoursePath(selected.id)} target="_blank" rel="noopener">이 조합 강좌로 열기 ↗</a>`}
+                <a className="pb-btn" href=${'#' + patchbayCoursePath(selected.id)} target="_blank" rel="noopener">이 조합 강좌로 열기 ↗</a>
+                <a className="pb-btn" href=${'#' + patchbayStudyPath(selected.id)} target="_blank" rel="noopener">업무 성과 비교 ↗</a>`}
               ${outside && html`<p className="pb-recipe-warn" role="status">
                 출력이 바뀌어 이 조합은 필터에서 빠졌습니다. 선택한 조합과 입력은 유지합니다.
               </p>`}

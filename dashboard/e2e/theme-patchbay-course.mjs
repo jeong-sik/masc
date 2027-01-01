@@ -106,6 +106,46 @@ async function checkPanelPicker({ page, course, pick, capture, size }) {
   }
 }
 
+async function compareOutcomes({ page, course, pick, show }) {
+  await pick(course.getByRole('link', { name: '업무 성과 비교' }))
+  await course.getByLabel('비교할 업무 조합').selectOption('55')
+  const button = name => course.getByRole('button', { name, exact: true })
+  await pick(button('과거 기록 비교'))
+  await pick(button('비교 시작'))
+  assert(await course.getByLabel('업무 ID').evaluate(el => el === document.activeElement))
+  const register = async (id, arm, value) => {
+    await course.getByLabel('업무 ID').fill(id)
+    await course.getByLabel('입력 구분').selectOption('practice')
+    await course.getByLabel('관찰한 집단').selectOption(arm)
+    await pick(button('업무 등록'))
+    await course.getByLabel('새 상태').selectOption('accepted')
+    await course.getByLabel('대상 판본').fill(id + '-r1')
+    await course.getByLabel('근거 참조').fill('receipt-' + id)
+    await course.getByLabel('사람의 검토와 재작업 시간 (분)').fill(value)
+    await course.getByLabel('품질 확인').selectOption('clear')
+    await pick(button('근거 추가'))
+    assert(await course.getByLabel('새 상태').evaluate(el => el === document.activeElement))
+  }
+  await register('sample-a', 'baseline', '24')
+  await register('sample-b', 'candidate', '16')
+  const report = course.getByRole('region', { name: '집단별 비교' })
+  await report.getByText(/8 분 낮습니다/).waitFor()
+  await report.evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
+  await show('study-outcomes')
+  const [download] = await Promise.all([page.waitForEvent('download'), pick(button('기록 내보내기'))])
+  const path = await download.path()
+  assert.ok(path)
+  await pick(button('운영 · 0'))
+  assert.equal(await report.getByText(/8 분 낮습니다/).count(), 0)
+  await pick(button('비교 닫기'))
+  await pick(button('이 탭의 비교 기록 지우기'))
+  await button('비교 시작').waitFor()
+  await course.locator('input[type=file]').setInputFiles(path)
+  await report.getByText(/8 분 낮습니다/).waitFor()
+  await pick(button('비교 닫기'))
+  await pick(button('이 탭의 비교 기록 지우기'))
+}
+
 /** Navigate through the shell, including a same-tab history move and a full
  * reload. The exercise uses the bundled roster and needs no stubbed trial. */
 export async function checkCourse({ page, size, capture }) {
@@ -475,6 +515,7 @@ export async function checkCourse({ page, size, capture }) {
   await pick(check)
   await course.locator('[data-passed=true]').waitFor()
   await show('calendar-reconcile')
+  await compareOutcomes({ page, course, pick, show })
   assert.deepEqual(trialRequests, [])
   console.info('Patchbay course', size, 'graded a retry, preserved progress and kept example drafts local')
 }

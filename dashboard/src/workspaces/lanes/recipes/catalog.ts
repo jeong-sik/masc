@@ -129,6 +129,19 @@ export interface Recipe {
   readonly steps: readonly (readonly [Decision, string])[]
   readonly stop: string
   readonly proof: string
+  /** Editable starting points. A study keeps the plan its author chose. */
+  readonly measure?: {
+    readonly design?: 'observed' | 'random'
+    readonly baseline?: string
+    readonly candidate?: string
+    readonly population: string
+    readonly metric: string
+    readonly unit: string
+    readonly differenceUnit?: string
+    readonly prefer: 'lower' | 'higher'
+    readonly horizon: string
+    readonly safeguard: string
+  }
   /** Only the offline lesson binds the fictional recipients and initial facts. */
   readonly practice?: { readonly roster?: Availability; readonly eventGoal?: 'same' | 'unlinked' }
   readonly wires: readonly (readonly [signal: Signal, role: string, practice?: PracticeReceiver])[]
@@ -961,6 +974,12 @@ const cases: readonly Recipe[] = [
     ],
     stop: '새 커밋이 들어오면 이전 검토를 새 버전의 승인으로 쓰지 않음',
     proof: '동일 버전의 리뷰와 병합 기록',
+    measure: {
+      population: '첫 검토 전 등록한 PR 한 건과 그 후속 커밋 전체',
+      metric: '사람의 검토와 재작업 시간', unit: '분', prefer: 'lower',
+      horizon: '검토 요청부터 종료까지, 병합한 경우 이후 7일간 회귀 확인',
+      safeguard: '필수 검사 누락, 회귀 또는 되돌림',
+    },
     wires: [['submit', '동료 검토'], ['stalled', '기술 책임'], ['pass', '통합 담당'], ['reject', '수정 조정']],
   },
   {
@@ -1647,6 +1666,12 @@ const cases: readonly Recipe[] = [
     ],
     stop: '발표 시각이나 과거 판본이 없으면 당시 예측의 채점을 보류',
     proof: '발표 당시 자료와 전망 원본, 실적 발표 기록, 동일 기간 기준 예측과의 절대 오차 차이',
+    measure: {
+      population: '같은 시장과 지표에 대해 실적 발표 전에 고정한 전망 한 건',
+      metric: '최초 발표치와 예측치의 절대 오차', unit: '지표 원단위', prefer: 'lower',
+      horizon: '예측 시점부터 대상 기간의 최초 실적 발표까지',
+      safeguard: '발표 뒤 수정된 값 사용 또는 전망 누락',
+    },
     wires: [['lineage', '자료 판본 대조'], ['submit', '수요 전망 검토'], ['submit', '반례 검토'], ['measured', '예측 오차 집계']],
   },
   {
@@ -1667,6 +1692,13 @@ const cases: readonly Recipe[] = [
     ],
     stop: '기간이 끝나지 않았거나 공시 정정 및 비용 반영을 확인하지 못하면 성과 판정을 보류',
     proof: '공시 판본, 사전 가설과 반증 기록, 모의 수익률과 비교 지수의 계산 근거',
+    measure: {
+      design: 'observed', baseline: '기준 지수', candidate: '모의 포트폴리오',
+      population: '같은 기간과 통화로 평가한 각 모의 포트폴리오 및 기준 지수',
+      metric: '누적 총수익률', unit: '%', differenceUnit: '%p', prefer: 'higher',
+      horizon: '사전에 정한 공시 기준일부터 같은 종료일까지',
+      safeguard: '배당·비용 누락, 비교 지수 변경 또는 사후 종목 선택',
+    },
     wires: [['lineage', '공시 정정 확인'], ['pass', '가설 점검'], ['reject', '근거 보완']],
   },
   {
@@ -1687,6 +1719,12 @@ const cases: readonly Recipe[] = [
     ],
     stop: '환경 오류로 실행할 수 없으면 판정을 보류하고 재현 가능한 반례는 문제를 푼 사람에게 전달',
     proof: '입력·코드 판본, 독립 실행 기록, 검증용 사례의 풀이별 대기 시간과 위반 조건',
+    measure: {
+      population: '동일한 입력 묶음에서 같은 조건으로 채점한 풀이 한 건',
+      metric: '차고지 대기를 포함한 총 대기 시간', unit: '분', prefer: 'lower',
+      horizon: '공통 시작 시각부터 모든 차량 복귀까지',
+      safeguard: '누락된 방문, 시간 제약 위반 또는 재현 실패',
+    },
     wires: [['checked', '재현 결과 검토'], ['failed', '반례 확인'], ['invalid', '실험 환경 확인'], ['stopped', '검사 중단 원인 확인']],
   },
   {
@@ -1707,6 +1745,12 @@ const cases: readonly Recipe[] = [
     ],
     stop: '결과가 불명이면 다시 등록하지 않고 기존 ID를 조회해 당사자에게 확인 요청',
     proof: '본인 확인 기록과 같은 캘린더·일정 ID의 최종 판본, 중복 없는 등록 결과',
+    measure: {
+      population: '동일한 일정의 재시도를 합친 예약 변경 요청 한 건',
+      metric: '사용자가 직접 확인하고 수정한 시간', unit: '분', prefer: 'lower',
+      horizon: '변경 요청부터 최종 일정 재조회까지',
+      safeguard: '중복 생성, 틀린 시간대 또는 미승인 초대 발송',
+    },
     wires: [['ask', '변경 범위 검토'], ['deny', '보류 안내'], ['success', '일정 반영 대조'], ['error', '기존 일정 조회']],
   },
 ]

@@ -109,6 +109,9 @@ type sources = {
   (* The captured workspace scope instance
      ([Server_observer_instance.id]). *)
   observer_instance_id : string;
+  (* A representation the client explicitly accepts, independent of its
+     identity, version, authorization and query document. *)
+  include_addon_start_wait : bool;
 }
 
 type live_ctx = {

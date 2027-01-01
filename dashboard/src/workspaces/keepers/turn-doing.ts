@@ -24,13 +24,18 @@ function preparationDoing(preparation: KeeperTurnPreparation): TurnDoing {
     case 'active': {
       const preparing = formatTurnActivityLabel('preparing')
       return {
-        phrase: `${preparing.label} · ${preparationPhaseLabel(preparation.phase)}`,
+        phrase: preparation.phase === 'addon_start_wait'
+          ? 'Add-on 시작 대기 중'
+          : `${preparing.label} · ${preparationPhaseLabel(preparation.phase)}`,
         sinceUnix: preparation.started_at_unix,
         tone: preparing.tone,
         fault: null,
       }
     }
     case 'prepared':
+      if (preparation.phase === 'addon_start_wait') {
+        return { phrase: 'Add-on 대기 종료', sinceUnix: null, tone: 'info', fault: null }
+      }
       return { phrase: `${preparationPhaseLabel(preparation.phase)} 준비 완료`, sinceUnix: null, tone: 'info', fault: null }
     case 'rejected':
     case 'raised':

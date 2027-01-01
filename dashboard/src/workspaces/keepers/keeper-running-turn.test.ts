@@ -203,16 +203,25 @@ describe('what a running turn is doing', () => {
     const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} turnSnapshot=${read} />`)
     const now = Date.now() / 1000
     let revision = 0
-    const send = (preparation: object | undefined) => observer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({
+    const send = (preparation: object | null | undefined, startup?: object) => observer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({
       type: 'keeper_turn_preview_changed', name: keeper.name,
       observation: { owner_key: 'A', preview: {
         revision: ++revision, status_text: 'rt · preparing', activity: 'preparing', last_tool: null, updated_at_unix: now,
-        open_activities: [], preparation,
+        open_activities: [], preparation, startup_preparation: startup,
       } },
     })}\n\n`))
     const progress = () => view.container.querySelector('.kp-turn-progress-active')
     const sentence = () => progress()?.textContent?.replace(/\s+/g, ' ').trim()
     const step = { phase: 'workspace_memory', turn_ref: null, started_at_unix: now - 4, state: 'active', finished_at_unix: null, elapsed_ns: null }
+
+    const wait = { ...step, phase: 'addon_start_wait' }
+    send(null, wait)
+    await waitFor(() => expect(sentence()).toMatch(/^작업 중 · Add-on 시작 대기 중 · [45]s · Keeper 턴$/))
+    send(null, { ...wait, state: 'prepared', finished_at_unix: now - 1, elapsed_ns: '3000000000' })
+    await waitFor(() => expect(sentence()).toBe('작업 중 · Add-on 대기 종료 · Keeper 턴'))
+    send(null, { ...wait, state: 'cancelled', finished_at_unix: now, elapsed_ns: '4000000000' })
+    await waitFor(() => expect(sentence()).toBe('Add-on 대기 취소 · Keeper 턴'))
+    expect(progress()?.getAttribute('data-tone')).toBe('bad')
 
     send(step)
     await waitFor(() => expect(sentence()).toMatch(/^작업 중 · 준비 중 · 공유 기억 · [45]s · Keeper 턴$/))

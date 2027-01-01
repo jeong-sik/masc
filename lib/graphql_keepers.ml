@@ -11,6 +11,7 @@ type authorized =
   ; reads_keeper : string -> bool
   ; authz_state : Authz_state.t
   ; observer_instance_id : string
+  ; include_addon_start_wait : bool
   ; read_turn_census :
       caller:Keeper_access.caller ->
       Workspace.config ->
@@ -598,7 +599,15 @@ let preparation_view_of (p : Preview.preparation) : preparation_view =
        | Preview.Preparation_finished { outcome = Preview.Cancelled; _ } -> Prep_cancelled)
   }
 
-let preview_view_of (preview : Preview.t) : turn_preview_view =
+let preview_view_of ~include_addon_start_wait (preview : Preview.t) : turn_preview_view =
+  (* Old clients have a closed phase enum. Preserve the PREPARING activity,
+     without inventing an older phase for a wait they cannot describe. *)
+  let preparation =
+    match preview.preparation with
+    | Some p when Preview.is_startup_wait p.phase && not include_addon_start_wait -> None
+    | Some p -> Some (preparation_view_of p)
+    | None -> None
+  in
   { tpv_status_text = Preview.status_text preview
   ; tpv_runtime_id = preview.runtime_id
   ; tpv_activity = preview.activity
@@ -608,7 +617,7 @@ let preview_view_of (preview : Preview.t) : turn_preview_view =
   ; tpv_last_failure = preview.last_failure
   ; tpv_updated_at_unix = preview.updated_at
   ; tpv_revision = preview.revision
-  ; tpv_preparation = Option.map preparation_view_of preview.preparation
+  ; tpv_preparation = preparation
   ; tpv_work_context = preview.work_context
   }
 
@@ -678,7 +687,8 @@ let census_waiting_errors = function
 
 (* One Keeper's turn: its owner's turn in flight and chat token, or why the
    owner cannot be read. It reads memory only. *)
-let readable_turn_of ~base_path census keeper_name =
+let readable_turn_of ~(auth : authorized) census keeper_name =
+  let base_path = auth.config.base_path in
   let waiting = census_waiting census keeper_name in
   match Keeper_owner_registry.get ~base_path ~keeper_name with
   | Error error ->
@@ -707,7 +717,8 @@ let readable_turn_of ~base_path census keeper_name =
               ; atv_owner_key =
                   Sse_wire.keeper_turn_observation_key ~interrupt_token:token_str
               ; atv_preview_observed_through = preview_observed_through
-              ; atv_preview = Option.map preview_view_of preview
+              ; atv_preview = Option.map
+                  (preview_view_of ~include_addon_start_wait:auth.include_addon_start_wait) preview
               }
       in
       Turn_ready
@@ -724,7 +735,7 @@ let read_keeper_turns ~(auth : authorized) =
       ; ts_keepers =
           census_names census
           |> List.filter auth.reads_keeper
-          |> List.map (readable_turn_of ~base_path:auth.config.base_path census)
+          |> List.map (readable_turn_of ~auth census)
       ; ts_waiting_errors = census_waiting_errors census
       })
     (read_turn_census ~auth)
@@ -762,7 +773,7 @@ let turn_reader ~(auth : authorized) : turn_reader =
       Result.map
         (fun census ->
           Turn_readable
-            (readable_turn_of ~base_path:auth.config.base_path census name))
+            (readable_turn_of ~auth census name))
         (Lazy.force census)
 
 module Name_map = Map.Make (Keeper_id.Keeper_name)
@@ -1603,6 +1614,7 @@ let make_turn_types () =
         ; Schema.enum_value "WORKSPACE_MEMORY"
             ~value:Preview.Workspace_memory_preparation
         ; Schema.enum_value "WIKI" ~value:Preview.Wiki_preparation
+        ; Schema.enum_value "ADDON_START_WAIT" ~value:Preview.Addon_start_wait
         ]
   in
   let preparation_state_enum =

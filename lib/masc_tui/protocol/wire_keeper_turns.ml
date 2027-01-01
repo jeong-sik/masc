@@ -2,7 +2,8 @@ open Json_decode_fields
 open Wire_common
 open Result.Syntax
 
-let keepers_turns_path = Keeper_turns_graphql_query.get_path
+let keepers_turns_path =
+  Keeper_turns_graphql_query.get_path ^ "&keeperTurnPreparation=addonStartWait"
 
 type turn_lane =
   | Lane_chat
@@ -70,6 +71,7 @@ type turn_preparation_phase =
   | Prep_lane_inputs
   | Prep_workspace_memory
   | Prep_wiki
+  | Prep_addon_start_wait
 
 type turn_preparation_state =
   | Prep_active
@@ -235,6 +237,7 @@ let turn_preparation_phase_of_string raw =
   | "lane_inputs" -> Some Prep_lane_inputs
   | "workspace_memory" -> Some Prep_workspace_memory
   | "wiki" -> Some Prep_wiki
+  | "addon_start_wait" -> Some Prep_addon_start_wait
   | _ -> None
 
 let turn_preparation_state_of_string raw =
@@ -278,6 +281,7 @@ let turn_preparation_phase_tag = function
   | Prep_lane_inputs -> 6
   | Prep_workspace_memory -> 7
   | Prep_wiki -> 8
+  | Prep_addon_start_wait -> 9
 
 let equal_turn_preparation_phase a b =
   Int.equal (turn_preparation_phase_tag a) (turn_preparation_phase_tag b)
@@ -452,12 +456,19 @@ let decode_turn_preview json =
     | Some _ | None -> Ok ()
   in
   let* prep_obj = optional_object_field json "preparation" in
+  let* startup = optional_object_field json "startup_preparation" in
   let* preparation =
-    match prep_obj with
-    | None -> Ok None
-    | Some pjson ->
+    match prep_obj, startup with
+    | None, None -> Ok None
+    | Some _, Some _ -> Error "conflicting preparation observations"
+    | Some pjson, None -> Result.map Option.some (decode_turn_preparation pjson)
+    | None, Some pjson ->
         let* p = decode_turn_preparation pjson in
-        Ok (Some p)
+        (match p.phase with
+         | Prep_addon_start_wait -> Ok (Some p)
+         | Prep_task | Prep_world | Prep_context | Prep_prompt | Prep_tools
+         | Prep_skills | Prep_lane_inputs | Prep_workspace_memory | Prep_wiki ->
+             Error "unexpected startup preparation phase")
   in
   let* work_context = optional_object_field json "work_context" in
   let* work_context =
@@ -525,6 +536,7 @@ let turn_preparation_phase_of_gql = function
   | Keeper_turns_graphql_t.Phase_lane_inputs -> Prep_lane_inputs
   | Keeper_turns_graphql_t.Phase_workspace_memory -> Prep_workspace_memory
   | Keeper_turns_graphql_t.Phase_wiki -> Prep_wiki
+  | Keeper_turns_graphql_t.Phase_addon_start_wait -> Prep_addon_start_wait
 
 let turn_preparation_state_of_gql = function
   | Keeper_turns_graphql_t.State_active -> Prep_active

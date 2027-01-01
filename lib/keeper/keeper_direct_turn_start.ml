@@ -48,7 +48,7 @@ let owned_operation ~base_path ~keeper_name operation_id =
    Use the registration's deadline without taking the heartbeat's wake, and
    re-read the actual lane after sleeping. A stop or replacement must not
    release a request onto stale turn resources. *)
-let ready_resources ~(ctx : _ Keeper_types_profile.context) ~keeper_name =
+let ready_resources ~(ctx : _ Keeper_types_profile.context) ~keeper_name ~operation_id =
   let open Result.Syntax in
   let config = ctx.config in
   let resolve () =
@@ -66,7 +66,19 @@ let ready_resources ~(ctx : _ Keeper_types_profile.context) ~keeper_name =
            (Keeper_request_failure.Turn_resources_unavailable
               { resource = Registry_entry_unhealthy; detail }))
     in
-    let rec await () =
+    (* The operation already owns the slot. The request has no admitted
+       trace yet. This writer shows only the wait. The admitted turn gets
+       its own redaction snapshot, trace and provider preview as usual. *)
+    let show_wait sleep =
+      let writer = Keeper_turn_preview.reset ~base_path:config.base_path ~keeper_name
+          ~execution_scope:(Some (Keeper_execution_scope_id.direct_operation operation_id))
+          ~turn_ref:None ~now:(Time_compat.now ())
+          ~redaction:(Keeper_secret_redaction.snapshot_waiting ~base_path:config.base_path ~keeper_name)
+      in
+      Keeper_turn_preview.with_preparation_result ~writer:(Some writer)
+        ~turn_ref:None ~phase:Addon_start_wait sleep
+    in
+    let rec await ~first =
       let wait =
         Keeper_lane_addon_runtime.wait_before_turn ~config ~keeper_name entry.lane_start
       in
@@ -79,10 +91,13 @@ let ready_resources ~(ctx : _ Keeper_types_profile.context) ~keeper_name =
         match wait with
         | None -> Ok ready
         | Some seconds ->
-          Eio.Time.sleep ctx.clock seconds;
-          await ()
+          let sleep () =
+            Eio.Time.sleep ctx.clock seconds;
+            await ~first:false
+          in
+          if first then show_wait sleep else sleep ()
     in
-    await ()
+    await ~first:true
 ;;
 
 let admit ~(ctx : _ Keeper_types_profile.context) ~keeper_turn_id ~operation_id keeper_name =
@@ -94,7 +109,7 @@ let admit ~(ctx : _ Keeper_types_profile.context) ~keeper_turn_id ~operation_id 
     |> Result.map_error (Outcome.unknown_keeper ~keeper_name)
   in
   let* { Keeper_publication_recovery_scope.entry; publication_recovery } =
-    ready_resources ~ctx ~keeper_name:known.name
+    ready_resources ~ctx ~keeper_name:known.name ~operation_id
   in
   let* profile_defaults, meta =
     Keeper_unified_turn_pre_dispatch.turn_profile_and_meta ~base_path ~entry_meta:entry.meta

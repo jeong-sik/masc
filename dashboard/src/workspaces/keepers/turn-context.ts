@@ -68,6 +68,7 @@ const PREPARATION_PHASE_LABEL: Readonly<Record<string, string>> = {
   prompt: '프롬프트',
   tools: '도구',
   skills: '스킬',
+  addon_start_wait: 'Add-on 시작 대기',
   lane_inputs: 'Add-on 입력',
   workspace_memory: '공유 기억',
   wiki: 'Wiki',
@@ -81,6 +82,9 @@ export function preparationPhaseLabel(phase: string): string {
 
 export function preparationHaltedLabel(preparation: KeeperTurnPreparation): string {
   const phase = preparationPhaseLabel(preparation.phase)
+  if (preparation.phase === 'addon_start_wait') {
+    return preparation.state === 'cancelled' ? 'Add-on 대기 취소' : 'Add-on 대기 중단'
+  }
   switch (preparation.state) {
     case 'rejected':
       return `${phase} 준비 거절`

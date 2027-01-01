@@ -132,6 +132,9 @@ type sources = {
   (* The captured workspace scope instance
      ([Server_observer_instance.id]). *)
   observer_instance_id : string;
+  (* A representation the client explicitly accepts, independent of its
+     identity, version, authorization and query document. *)
+  include_addon_start_wait : bool;
 }
 
 type live_ctx = {
@@ -416,6 +419,7 @@ let keepers_reader (live : live_ctx) : Graphql_keepers.authorized =
   ; reads_keeper = live.sources.reads_keeper
   ; authz_state = live.sources.authz_state
   ; observer_instance_id = live.sources.observer_instance_id
+  ; include_addon_start_wait = live.sources.include_addon_start_wait
   ; read_turn_census = live.sources.keeper_turn_census
   }
 

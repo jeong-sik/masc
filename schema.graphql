@@ -4572,6 +4572,7 @@ enum KeeperTurnPreparationPhase {
   LANE_INPUTS
   WORKSPACE_MEMORY
   WIKI
+  ADDON_START_WAIT
 }
 
 enum KeeperTurnPreparationState {

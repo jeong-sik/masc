@@ -48,6 +48,7 @@ type open_activity = Response_open of open_response | Tool_open of open_tool
 type preparation_phase = Task_preparation | World_preparation | Context_preparation | Prompt_preparation
   | Tool_preparation | Skill_preparation
   | Lane_inputs_preparation | Workspace_memory_preparation | Wiki_preparation
+  | Addon_start_wait
 type preparation_outcome = Prepared | Rejected | Raised | Cancelled
 type preparation_state =
   | Preparation_active
@@ -257,13 +258,19 @@ val note_stream : writer:writer option -> now:float -> Agent_core.Types.sse_even
     stop changes nothing but the last observed tool. *)
 val status_text : t -> string
 
+val is_startup_wait : preparation_phase -> bool
+(** Startup waits have a separate stream field and require a capable
+    GraphQL reader. Every other preparation uses the original vocabulary. *)
+
 val to_json : t -> Yojson.Safe.t
 (** The preview the observer stream carries, including released-source position
     and [open_activities]. [runtime_id] is the turn's latest candidate, [null]
     before the first: the runtime an attempt was dispatched to, or the one whose
     failure was recorded last, a candidate the walk refused before dispatch
     included. A reader that names the account and model a turn runs on reads it
-    here, not from [status_text]. *)
+    here, not from [status_text]. An Add-on wait has [activity] preparing,
+    [preparation] null and its detail in [startup_preparation]. Readers with
+    the original closed preparation vocabulary can still read the preview. *)
 
 val preparation_of_json : Yojson.Safe.t -> (preparation, string) result
 (** Strict inverse for the preparation object in [to_json]. Unknown states,

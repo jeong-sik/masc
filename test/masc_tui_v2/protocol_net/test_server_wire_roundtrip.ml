@@ -3677,7 +3677,7 @@ let test_live_chat_stream_ownership_roundtrip () =
 
 (* Query.keeperTurns: Keeper_turn_preview and Keeper_turn_slot.turn_lane projected
    through GraphQL round-trip cleanly into Wire_keeper_turns.active_turn. *)
-let test_keeper_turns_preview_roundtrip () =
+let check_keeper_turns_preview_roundtrip phase expected =
   let module Preview = Masc.Keeper_turn_preview in
   let gql_lane = function
     | Masc.Keeper_turn_slot.Autonomous -> "AUTONOMOUS"
@@ -3701,6 +3701,7 @@ let test_keeper_turns_preview_roundtrip () =
     | Preview.Lane_inputs_preparation -> "LANE_INPUTS"
     | Preview.Workspace_memory_preparation -> "WORKSPACE_MEMORY"
     | Preview.Wiki_preparation -> "WIKI"
+    | Preview.Addon_start_wait -> "ADDON_START_WAIT"
   in
   let gql_prep_state = function
     | Preview.Preparation_active -> "ACTIVE"
@@ -3811,8 +3812,28 @@ let test_keeper_turns_preview_roundtrip () =
         ~redaction:Masc.Keeper_secret_redaction.empty
     in
     Preview.with_preparation ~writer:(Some prep_writer) ~turn_ref:None
-      ~phase:Preview.Context_preparation (fun () -> Preview.snapshot prep_writer)
+      ~phase (fun () -> Preview.snapshot prep_writer)
   in
+  let stream_preview = Preview.to_json prep_snap in
+  let update =
+    `Assoc [ "owner_key", `String (String.make 64 'a'); "preview", stream_preview ]
+  in
+  (match Wire_keeper_turns.decode_turn_preview_update update with
+   | Ok { preview = { preparation = Some p; _ }; _ } ->
+     Alcotest.(check bool) "the stream and snapshot agree on the phase" true
+       (Wire_keeper_turns.equal_turn_preparation_phase p.phase expected)
+   | Ok _ -> Alcotest.fail "missing stream preparation"
+   | Error detail -> Alcotest.fail detail);
+  (match phase with
+   | Preview.Addon_start_wait ->
+     let open Yojson.Safe.Util in
+     Alcotest.(check string) "old readers still see the preparing activity" "preparing"
+       (stream_preview |> member "activity" |> to_string);
+     Alcotest.(check bool) "old stream readers never decode an unsupported phase" true
+       (member "preparation" stream_preview = `Null)
+   | Preview.Task_preparation | World_preparation | Context_preparation | Prompt_preparation
+   | Tool_preparation | Skill_preparation | Lane_inputs_preparation
+   | Workspace_memory_preparation | Wiki_preparation -> ());
   let envelope =
     `Assoc
       [
@@ -3913,10 +3934,8 @@ let test_keeper_turns_preview_roundtrip () =
           | Some { preparation = Some prep; work_context; _ } ->
               Alcotest.(check bool) "another writer cannot borrow work context"
                 true (Option.is_none work_context);
-              Alcotest.(check bool) "Context_preparation maps to Prep_context"
-                true
-                (Wire_keeper_turns.equal_turn_preparation_phase prep.phase
-                   Wire_keeper_turns.Prep_context);
+              Alcotest.(check bool) "preparation phase survives the wire" true
+                (Wire_keeper_turns.equal_turn_preparation_phase prep.phase expected);
               Alcotest.(check bool) "active preparation maps to Prep_active"
                 true
                 (Wire_keeper_turns.equal_turn_preparation_state prep.state
@@ -3926,6 +3945,12 @@ let test_keeper_turns_preview_roundtrip () =
       | Wire_keeper_turns.Turn_idle | Wire_keeper_turns.Turn_unavailable _ ->
           Alcotest.fail "expected Turn_active for r2")
   | Ok _ -> Alcotest.fail "expected exactly two keeper turn rows"
+
+let test_keeper_turns_preview_roundtrip () =
+  check_keeper_turns_preview_roundtrip Masc.Keeper_turn_preview.Context_preparation
+    Wire_keeper_turns.Prep_context;
+  check_keeper_turns_preview_roundtrip Masc.Keeper_turn_preview.Addon_start_wait
+    Wire_keeper_turns.Prep_addon_start_wait
 
 (* POST /api/v1/keepers/:name/directive: TUI directive encoder matches the
    server's workspace precondition validation and Resume_owner parser. *)

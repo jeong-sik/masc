@@ -23,6 +23,13 @@ function streamTurnActivity(raw: unknown): TurnActivity | null {
   }
 }
 
+function streamPreparation(raw: Record<string, unknown>) {
+  if (raw.startup_preparation == null) return decodeTurnPreparation(raw.preparation)
+  if (raw.preparation != null) return null
+  const wait = decodeTurnPreparation(raw.startup_preparation)
+  return wait?.phase === 'addon_start_wait' ? wait : null
+}
+
 function decodeTurnPreview(raw: unknown): KeeperActiveTurnPreview | null {
   if (!isRecord(raw)) return null
   if (typeof raw.status_text !== 'string') return null
@@ -37,7 +44,7 @@ function decodeTurnPreview(raw: unknown): KeeperActiveTurnPreview | null {
     status_text: statusText,
     activity,
     open_activities: decodeOpenActivities(raw.open_activities),
-    preparation: decodeTurnPreparation(raw.preparation),
+    preparation: streamPreparation(raw),
     work_context: decodeTurnWorkContext(raw.work_context),
     text_tail: textTail,
     last_tool: lastTool,

@@ -1396,6 +1396,21 @@ let running_turn_with ?(activity = Wire_keeper_turns.Preview_streaming) activiti
 
 ;;
 
+let test_addon_wait_in_chat () =
+  let open Wire_keeper_turns in
+  let preview = preview_reporting ~activity:Preview_preparing None None in
+  let turn = running_turn_with None None in
+  let visible state =
+    let preparation = Some { phase = Prep_addon_start_wait; state; started_at_unix = 90. } in
+    let running = { turn with preview = Some { preview with preparation } } in
+    Chat_live_phase.active_turn_short_activity running |> Say.resolve Say.Lang_ko
+  in
+  Alcotest.(check string) "open wait" "Add-on 시작 대기 중" (visible Prep_active);
+  Alcotest.(check string) "ending the wait does not promise readiness"
+    "Add-on 대기 종료" (visible Prep_prepared);
+  Alcotest.(check string) "cancellation ends the active wait" "Add-on 대기 취소" (visible Prep_cancelled);
+  Alcotest.(check string) "a rejected wait did not complete" "Add-on 대기 중단" (visible Prep_rejected)
+
 let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
   let keeper = "alpha" and request_id = "draining" in
   let base = Model.initial ~auth_session:Rbac.admin_session () in
@@ -1637,6 +1652,8 @@ let suites =
             `Quick test_turn_preview_updates_keep_owner_and_skip_fleet_reads
       ; Alcotest.test_case "the open work of a preview names what the turn is doing"
             `Quick test_open_work_of_preview_names_what_is_open
+      ; Alcotest.test_case "chat distinguishes Add-on waiting from readiness"
+            `Quick test_addon_wait_in_chat
       ; Alcotest.test_case "compact chat phase preserves waiting and observation freshness"
             `Quick test_compact_chat_phase_preserves_wait_and_turn_freshness
       ; Alcotest.test_case "the turns wire reads the open work, and misses it from an older server"

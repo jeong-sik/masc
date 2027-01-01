@@ -37,6 +37,7 @@ type open_activity =
 type preparation_phase = Task_preparation | World_preparation | Context_preparation | Prompt_preparation
   | Tool_preparation | Skill_preparation
   | Lane_inputs_preparation | Workspace_memory_preparation | Wiki_preparation
+  | Addon_start_wait
 type preparation_outcome = Prepared | Rejected | Raised | Cancelled
 type preparation_state =
   | Preparation_active
@@ -909,6 +910,7 @@ let preparation_phase_name = function
   | Prompt_preparation -> "prompt"
   | Tool_preparation -> "tools"
   | Skill_preparation -> "skills"
+  | Addon_start_wait -> "addon_start_wait"
   | Lane_inputs_preparation -> "lane_inputs"
   | Workspace_memory_preparation -> "workspace_memory"
   | Wiki_preparation -> "wiki"
@@ -948,6 +950,7 @@ let preparation_of_json json =
     | `String "prompt" -> Ok Prompt_preparation
     | `String "tools" -> Ok Tool_preparation
     | `String "skills" -> Ok Skill_preparation
+    | `String "addon_start_wait" -> Ok Addon_start_wait
     | `String "lane_inputs" -> Ok Lane_inputs_preparation
     | `String "workspace_memory" -> Ok Workspace_memory_preparation
     | `String "wiki" -> Ok Wiki_preparation
@@ -1109,8 +1112,22 @@ let work_context_to_json { task_id; start_reasons } =
     ; "start_reasons", `List (List.map (fun reason -> `String reason) start_reasons)
     ]
 
-let to_json preview =
-  `Assoc ["status_text", `String (status_text preview);
+let is_startup_wait = function
+  | Addon_start_wait -> true
+  | Task_preparation | World_preparation | Context_preparation | Prompt_preparation
+  | Tool_preparation | Skill_preparation | Lane_inputs_preparation
+  | Workspace_memory_preparation | Wiki_preparation -> false
+;;
+
+let to_json (preview : t) =
+  let preparation, startup =
+    match preview.preparation with
+    | Some wait when is_startup_wait wait.phase ->
+      `Null, [ "startup_preparation", preparation_to_json wait ]
+    | Some step -> preparation_to_json step, []
+    | None -> `Null, []
+  in
+  `Assoc (["status_text", `String (status_text preview);
     "runtime_id", Option.fold ~none:`Null ~some:(fun id -> `String id) preview.runtime_id;
     "activity", activity_to_json preview.activity;
     "open_activities", `List (List.map open_activity_to_json preview.open_activities);
@@ -1121,6 +1138,6 @@ let to_json preview =
     "last_failure", (match preview.last_failure with None -> `Null | Some detail -> `String detail);
     "updated_at_unix", `Float preview.updated_at;
     "revision", `Int preview.revision;
-    "preparation",Option.fold ~none:`Null ~some:preparation_to_json preview.preparation;
+    "preparation", preparation;
     "execution_scope",Option.fold ~none:`Null ~some:Keeper_execution_scope_id.to_json preview.execution_scope;
-    "work_context",Option.fold ~none:`Null ~some:work_context_to_json preview.work_context]
+    "work_context",Option.fold ~none:`Null ~some:work_context_to_json preview.work_context] @ startup)

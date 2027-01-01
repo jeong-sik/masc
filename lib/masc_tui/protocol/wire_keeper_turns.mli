@@ -1,7 +1,8 @@
 (** Running turn wire codecs: each Keeper's turn, its preparation, its open tools, and its preview. *)
 
 val keepers_turns_path : string
-(** [GET /graphql] path of [Query.keeperTurns]. *)
+(** [GET /graphql] path of [Query.keeperTurns]. The opt-in for Add-on
+    wait details travels outside the document so old servers can read it. *)
 
 type turn_lane =
   | Lane_chat
@@ -74,6 +75,7 @@ type turn_preparation_phase =
   | Prep_lane_inputs
   | Prep_workspace_memory
   | Prep_wiki
+  | Prep_addon_start_wait
 
 type turn_preparation_state =
   | Prep_active

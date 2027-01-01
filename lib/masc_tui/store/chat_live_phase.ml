@@ -95,17 +95,34 @@ let turn_lane_label = function
   | Wire_keeper_turns.Lane_maintenance -> Say.make ~ko:"점검" ~en:"maint"
   | Wire_keeper_turns.Lane_internal -> Say.make ~ko:"내부" ~en:"internal"
 
-let preparation_phase_label = function
-  | Wire_keeper_turns.Prep_task -> Say.make ~ko:"Task" ~en:"task"
-  | Wire_keeper_turns.Prep_world -> Say.make ~ko:"월드" ~en:"world"
-  | Wire_keeper_turns.Prep_context -> Say.make ~ko:"컨텍스트" ~en:"context"
-  | Wire_keeper_turns.Prep_prompt -> Say.make ~ko:"프롬프트" ~en:"prompt"
-  | Wire_keeper_turns.Prep_tools -> Say.make ~ko:"도구" ~en:"tools"
-  | Wire_keeper_turns.Prep_skills -> Say.make ~ko:"스킬" ~en:"skills"
-  | Wire_keeper_turns.Prep_lane_inputs -> Say.make ~ko:"Lane 입력" ~en:"lane inputs"
-  | Wire_keeper_turns.Prep_workspace_memory ->
-      Say.make ~ko:"공유 기억" ~en:"shared memory"
-  | Wire_keeper_turns.Prep_wiki -> Say.make ~ko:"Wiki" ~en:"Wiki"
+let preparation_activity ~short (p : Wire_keeper_turns.turn_preparation) =
+  let step ~ko ~en =
+    match p.state with
+    | Wire_keeper_turns.Prep_active ->
+        if short then Say.make ~ko:("준비 · " ^ ko) ~en:("Prep · " ^ en)
+        else Say.make ~ko:("준비 중 · " ^ ko) ~en:("Preparing · " ^ en)
+    | Prep_prepared ->
+        Say.make ~ko:(ko ^ " 준비 완료") ~en:(en ^ (if short then " ready" else " prepared"))
+    | Prep_rejected | Prep_raised | Prep_cancelled ->
+        Say.make ~ko:(ko ^ " 준비 중단") ~en:(en ^ (if short then " halted" else " prep halted"))
+  in
+  match p.phase with
+  | Wire_keeper_turns.Prep_task -> step ~ko:"Task" ~en:"task"
+  | Prep_world -> step ~ko:"월드" ~en:"world"
+  | Prep_context -> step ~ko:"컨텍스트" ~en:"context"
+  | Prep_prompt -> step ~ko:"프롬프트" ~en:"prompt"
+  | Prep_tools -> step ~ko:"도구" ~en:"tools"
+  | Prep_skills -> step ~ko:"스킬" ~en:"skills"
+  | Prep_lane_inputs -> step ~ko:"Lane 입력" ~en:"lane inputs"
+  | Prep_workspace_memory -> step ~ko:"공유 기억" ~en:"shared memory"
+  | Prep_wiki -> step ~ko:"Wiki" ~en:"Wiki"
+  | Prep_addon_start_wait -> (
+      match p.state with
+      | Prep_active -> Say.make ~ko:"Add-on 시작 대기 중" ~en:"Waiting for Add-ons"
+      | Prep_prepared -> Say.make ~ko:"Add-on 대기 종료" ~en:"Add-on wait ended"
+      | Prep_cancelled -> Say.make ~ko:"Add-on 대기 취소" ~en:"Add-on wait cancelled"
+      | Prep_rejected | Prep_raised ->
+          Say.make ~ko:"Add-on 대기 중단" ~en:"Add-on wait interrupted")
 
 let preview_with_last_tool (p : Wire_keeper_turns.turn_preview) label =
   match p.last_tool with
@@ -116,23 +133,7 @@ let preview_with_last_tool (p : Wire_keeper_turns.turn_preview) label =
 
 let preview_short_activity (p : Wire_keeper_turns.turn_preview) =
   match p.preparation with
-  | Some { phase; state = Wire_keeper_turns.Prep_active; _ } ->
-      let ph = preparation_phase_label phase in
-      Say.make ~ko:("준비 · " ^ ph.ko) ~en:("Prep · " ^ ph.en)
-  | Some { phase; state = Wire_keeper_turns.Prep_prepared; _ } ->
-      let ph = preparation_phase_label phase in
-      Say.make ~ko:(ph.ko ^ " 준비 완료") ~en:(ph.en ^ " ready")
-  | Some
-      {
-        phase;
-        state =
-          ( Wire_keeper_turns.Prep_rejected
-          | Wire_keeper_turns.Prep_raised
-          | Wire_keeper_turns.Prep_cancelled );
-        _;
-      } ->
-      let ph = preparation_phase_label phase in
-      Say.make ~ko:(ph.ko ^ " 준비 중단") ~en:(ph.en ^ " halted")
+  | Some prep -> preparation_activity ~short:true prep
   | None -> (
       (* The open work names the turn when the server reports it. A failed
          attempt still says so, and an older server keeps the wording below. *)
@@ -500,23 +501,7 @@ let active_turn_detail_summary ~open_work_rendered (turn : Wire_keeper_turns.act
            && Option.is_some (Fleet_live_state.open_work_of_preview p) -> None
     | Some p -> Some (
         match p.preparation with
-        | Some { phase; state = Wire_keeper_turns.Prep_active; _ } ->
-            let ph = preparation_phase_label phase in
-            Say.make ~ko:("준비 중 · " ^ ph.ko) ~en:("Preparing · " ^ ph.en)
-        | Some { phase; state = Wire_keeper_turns.Prep_prepared; _ } ->
-            let ph = preparation_phase_label phase in
-            Say.make ~ko:(ph.ko ^ " 준비 완료") ~en:(ph.en ^ " prepared")
-        | Some
-            {
-              phase;
-              state =
-                ( Wire_keeper_turns.Prep_rejected
-                | Wire_keeper_turns.Prep_raised
-                | Wire_keeper_turns.Prep_cancelled );
-              _;
-            } ->
-            let ph = preparation_phase_label phase in
-            Say.make ~ko:(ph.ko ^ " 준비 중단") ~en:(ph.en ^ " prep halted")
+        | Some prep -> preparation_activity ~short:false prep
         | None -> (
             match Fleet_live_state.open_work_of_preview p with
             | Some work -> work.phrase

@@ -3809,13 +3809,12 @@ older packages owned by that configuration, subject to `--keep-releases`.
 Everything below is for a first installation, for changed options and for a
 station with another name.
 
-Before publishing by hand, install MASC from the commit you intend to
-publish. Check that `command -v masc-addon-worker` points to that installation.
-`scripts/install-radio` runs `masc-addon-worker radio-install` from `PATH`.
-The publisher does not check whether its own build matches that commit.
-`--patchbay-worker` selects the copy that goes into the station package.
-If installing MASC already upgraded the station, take a fresh preview
-before making further changes.
+If you use `scripts/install-radio`, first install MASC from the commit you
+intend to publish. The script runs `masc-addon-worker radio-install` from
+`PATH`. `command -v masc-addon-worker` shows the path. The publisher does
+not verify its own build against the checkout. `--patchbay-worker` selects
+the copy that goes into the station package. If installing MASC already
+upgraded the station, take a fresh preview before making further changes.
 
 The OCaml publisher stages the programs, validates the planned
 wiring, creates any missing signing keys and promotes the package. It
@@ -3896,15 +3895,21 @@ gh run download "$run_id" --name "radio-programs-macos-$commit"
 tar -xzf radio-programs-macos.tar.gz
 ```
 
-For a first installation, run the following command. Keep the options in the
-operator's private workspace for subsequent updates.
+For a first installation or an update, start at the root of the checkout
+you just built. These commands use the worker from that build directly for
+the preview, the publication and the packaged copy. Keep the checkout and
+the build unchanged between the two commands. Save your station options in
+the operator's private workspace for subsequent updates.
 
 ```bash
+checkout="$PWD"
+publisher="$checkout/_build/default/bin/masc_addon_worker.exe"
+radio_base=/path/to/masc-workspace
 set -- \
-  --patchbay-worker "$(command -v masc-addon-worker)" \
-  --decide "$PWD/radio-programs/masc-radio-decide" \
-  --recording "$PWD/radio-programs/masc-radio-recording" \
-  --base-path /path/to/masc-workspace \
+  --patchbay-worker "$publisher" \
+  --decide "$checkout/radio-programs/masc-radio-decide" \
+  --recording "$checkout/radio-programs/masc-radio-recording" \
+  --base-path "$radio_base" \
   --masc-port 8935 \
   --data-dir /path/to/radio-data \
   --media-dir /path/to/station-media \
@@ -3914,17 +3919,15 @@ set -- \
   --python /path/to/web-venv/bin/python \
   --ffmpeg /opt/homebrew/bin/ffmpeg \
   --elevenlabs-key-file /path/to/radio-data/elevenlabs.key
-scripts/install-radio "$@"
+"$publisher" radio-install --checkout "$checkout" "$@" --dry-run
 ```
 
-For an update, build and download the programs of the new commit, then preview
-with the same options. Review the station, paths,
-package digest and `changed` result. Set the shell variable `publish_id`
-to the reviewed ID and apply it between DJ turns.
+Review the station, paths, package digest and `changed` result. In the same
+shell, set `publish_id` to the ID from this preview. Apply it between DJ turns.
 
 ```bash
-scripts/install-radio "$@" --dry-run
-receipt=$(scripts/install-radio "$@" --publish "$publish_id") || exit 1
+receipt=$("$publisher" radio-install --checkout "$checkout" "$@" \
+  --publish "${publish_id:?Set publish_id from the reviewed preview}") || exit 1
 printf '%s\n' "$receipt"
 ```
 
@@ -3977,9 +3980,14 @@ connects one.
    removing or rewiring a listener invalidates the preview. Publish its ID
    with the same options between programmes.
 
+For the default station, start with the publisher and station arguments
+from the manual preview above. If you already set `--presenter-review`,
+replace its value in those arguments instead of appending the option again.
+
 ```bash
-masc-addon-worker radio-patchbay --routes --config-root "$BASE/.masc/config" --installation radio
-scripts/install-radio "$@" --presenter-review script_verdict --dry-run
+"$publisher" radio-patchbay --routes --config-root "$radio_base/.masc/config" --installation radio
+set -- "$@" --presenter-review script_verdict
+"$publisher" radio-install --checkout "$checkout" "$@" --dry-run
 ```
 
 The station commits the handoff with the new presenter revision. It fetches

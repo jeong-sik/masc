@@ -8,6 +8,31 @@ type message_rows =
   }
 [@@deriving yojson, show]
 
+type chat_rows =
+  { history_length : int
+  ; system_prefix : bool
+  ; source_by_row : int list
+  }
+[@@deriving yojson, show]
+
+type message_layout =
+  | Grouped of message_rows
+  | Chat of chat_rows
+[@@deriving show]
+
+(* Grouped rows predate the variant. Preserve their encoding in archived
+   observations and in Keeper's separate reply-position records. *)
+let message_layout_to_yojson = function
+  | Grouped rows -> message_rows_to_yojson rows
+  | Chat rows -> `Assoc [ "chat", chat_rows_to_yojson rows ]
+;;
+
+let message_layout_of_yojson = function
+  | `Assoc [ ("chat", json) ] ->
+    Result.map (fun rows -> Chat rows) (chat_rows_of_yojson json)
+  | json -> Result.map (fun rows -> Grouped rows) (message_rows_of_yojson json)
+;;
+
 type observation =
   { phase : phase
   ; capture_id : string option
@@ -17,7 +42,7 @@ type observation =
   ; stream : bool
   ; body_bytes : int
   ; body_sha256 : string
-  ; message_rows : message_rows option [@default None] [@opaque]
+  ; message_rows : message_layout option [@default None] [@opaque]
   }
 [@@deriving yojson, show]
 
@@ -84,4 +109,39 @@ let matches_input observation messages =
   match Option.bind (Eio.Fiber.get observed_input) Atomic.get with
   | Some (offered, input) -> observation == offered && messages == input
   | None -> false
+;;
+
+let matches_history layout ~http_codec ~(roles : Types.role list) =
+  let length = List.length roles in
+  let rec grouped previous = function
+    | [] -> true
+    | [] :: _ -> false
+    | (source :: group) :: rest -> check_group previous source group rest
+  and check_group previous source group rest =
+    previous < source && source < length
+    && match group with
+       | [] -> grouped source rest
+       | next :: tail -> check_group source next tail rest
+  in
+  match layout with
+  | Grouped { input_message_count; source_indices_by_wire_row } ->
+    String.equal http_codec (Provider_http_codec.fingerprint_tag Provider_http_codec.anthropic_messages)
+    && input_message_count = length && grouped (-1) source_indices_by_wire_row
+  | Chat { history_length; system_prefix = _; source_by_row } ->
+    let roles = Array.of_list roles in
+    let rec check previous = function
+      | [] -> true
+      | source :: rest ->
+        source >= 0 && source < length
+        && (previous < source || (previous = source && roles.(source) = Types.Tool))
+        && check source rest
+    in
+    Provider_http_codec.is_chat_completions_tag http_codec
+    && history_length = length && check (-1) source_by_row
+;;
+
+let references layout index =
+  match layout with
+  | Grouped rows -> List.exists (List.mem index) rows.source_indices_by_wire_row
+  | Chat rows -> List.mem index rows.source_by_row
 ;;

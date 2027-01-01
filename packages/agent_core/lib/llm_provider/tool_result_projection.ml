@@ -206,16 +206,20 @@ let rec media_parts = function
     [ Text (Yojson.Safe.to_string (Api_common.content_block_to_json block)) ]
 ;;
 
-let with_image_followups messages =
-  let flush pending reversed =
+type expansion = Original_slots | Added_media
+
+let project_image_followups messages =
+  let flush pending reversed expansion =
     match pending with
-    | [] -> reversed
+    | [] -> reversed, expansion
     | _ ->
       { origin = Types.Tool_result_followup; role = User; content = List.rev pending; name = None
-      ; tool_call_id = None; metadata = [] } :: reversed
+      ; tool_call_id = None; metadata = [] } :: reversed, Added_media
   in
-  let rec loop reversed pending = function
-    | [] -> List.rev (flush pending reversed)
+  let rec loop reversed pending expansion = function
+    | [] ->
+      let reversed, expansion = flush pending reversed expansion in
+      List.rev reversed, expansion
     | ({ role = Tool; _ } as message) :: rest ->
       let content, pending =
         List.fold_left
@@ -239,9 +243,14 @@ let with_image_followups messages =
                | Audio _ ) as block -> block :: content, pending)
           ([], pending) message.content
       in
-      loop ({ message with content = List.rev content } :: reversed) pending rest
+      loop ({ message with content = List.rev content } :: reversed) pending expansion rest
     | ({ role = System | User | Assistant; _ } as message) :: rest ->
-      loop (message :: flush pending reversed) [] rest
+      let reversed, expansion = flush pending reversed expansion in
+      loop (message :: reversed) [] expansion rest
   in
-  loop [] [] messages
+  loop [] [] Original_slots messages
+;;
+
+let with_image_followups messages =
+  fst (project_image_followups messages)
 ;;

@@ -33,6 +33,10 @@ let fingerprint_tag = function
   | Glm_chat -> "glm-chat"
 ;;
 
+let is_chat_completions_tag tag =
+  List.exists (fun codec -> String.equal tag (fingerprint_tag codec)) [ Openai_chat; Glm_chat ]
+;;
+
 let json_schema_wire ?(chat_dialect = Capabilities.Openai_json_schema) = function
   | Openai_chat ->
     (match chat_dialect with

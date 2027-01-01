@@ -70,17 +70,28 @@ export function providerInputPartLabel(part: ProviderInputPart): string {
 export type WireMessageRow = {
   readonly number: number
   readonly parts: readonly Extract<ProviderInputPart, { kind: 'message' }>[]
+  /** Other rows emitted by the same archived Tool occurrence. */
+  readonly split?: readonly number[]
 }
 
 export function recordedWireMessages({ parts, wireMessageRows }: ProviderInputSnapshot) {
   if (wireMessageRows === undefined) return undefined
   const messages = parts.filter((part) => part.kind === 'message')
   const byPart = new Map<number, WireMessageRow>()
+  const splits = new Map<number, number[]>()
   const rows = wireMessageRows.map((indexes, rowIndex): WireMessageRow => {
     const row = { number: rowIndex + 1, parts: indexes.map((index) => messages[index]!) }
-    for (const part of row.parts) byPart.set(part.index, row)
+    for (const part of row.parts) {
+      if (!byPart.has(part.index)) byPart.set(part.index, row)
+      else {
+        const more = splits.get(part.index) ?? []
+        more.push(row.number)
+        splits.set(part.index, more)
+      }
+    }
     return row
   })
+  for (const [index, split] of splits) byPart.set(index, { ...byPart.get(index)!, split })
   return { rows, byPart, omitted: messages.length - byPart.size }
 }
 
@@ -97,11 +108,12 @@ function WireMessagePlacement({ row, index, onOpenInput, onOpenRow }: {
         : row === null ? html`<span>요청 메시지에 포함되지 않음</span>`
         : html`
           <div className="kpt-wire-row">
-            ${onOpenRow ? html`
-              <button type="button" className="kp-reply-evidence-position tnum"
-                onClick=${() => onOpenRow(row.number, index)}>요청 메시지 ${String(row.number).padStart(2, '0')}에서 보기</button>
-            ` : html`<span className="kpt-wire-row-number tnum">요청 메시지 ${String(row.number).padStart(2, '0')}</span>`}
-            ${row.parts.length === 1 ? html`<span>이 입력만 포함</span>` : html`
+            ${[row.number, ...(row.split ?? [])].map(number => onOpenRow ? html`
+              <button type="button" className="kp-reply-evidence-position tnum" key=${number}
+                onClick=${() => onOpenRow(number, index)}>요청 메시지 ${String(number).padStart(2, '0')}에서 보기</button>
+            ` : html`<span className="kpt-wire-row-number tnum" key=${number}>요청 메시지 ${String(number).padStart(2, '0')}</span>`)}
+            ${row.split ? html`<span>도구 결과가 여러 메시지로 나뉨</span>`
+              : row.parts.length === 1 ? html`<span>이 입력만 포함</span>` : html`
               <span className="kpt-wire-row-sources">
                 <span>다른 입력과 합쳐짐</span>
                 ${row.parts.filter((part) => part.index !== index).map((part) => {

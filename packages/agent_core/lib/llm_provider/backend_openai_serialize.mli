@@ -84,6 +84,9 @@ type history =
   ; turn_local : Chat_message.t list
     (** The fresh context after it ({!Prompt_cache_boundary.split}). Empty when
         there is none, or when other fresh context comes before it. *)
+  ; sources : int list option
+    (** Input occurrence for each rendered history row, before prepending
+        any configured System prompt. Absent for a synthesized history. *)
   }
 
 val dialect_messages_of_history

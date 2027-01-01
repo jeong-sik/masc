@@ -50,3 +50,9 @@ val error_to_string : error -> string
     image blocks in a labelled user-media message after the contiguous tool
     result batch. Canonical messages and checkpoints remain unchanged. *)
 val with_image_followups : Types.message list -> Types.message list
+
+type expansion = Original_slots | Added_media
+
+val project_image_followups : Types.message list -> Types.message list * expansion
+(** The same projection with the producer's account of whether it inserted
+    a synthetic message. Only [Original_slots] keeps the source positions. *)

@@ -50,7 +50,7 @@ let wire : Wire.observation =
   ; capture_id = Some "capture-fixture"
   ; provider = "openai-compatible"
   ; model = "fixture-model"
-  ; http_codec = "responses"
+  ; http_codec = "anthropic-messages"
   ; stream = true
   ; body_bytes = 8192
   ; body_sha256 = String.make 64 'a'
@@ -126,7 +126,7 @@ let test_manifest_wire_is_public_json () =
   with_workspace (fun config ->
     let wire =
       { wire with message_rows =
-        Some { input_message_count = 1; source_indices_by_wire_row = [ [ 0 ] ] } }
+        Some (Wire.Grouped { input_message_count = 1; source_indices_by_wire_row = [ [ 0 ] ] }) }
     in
     ignore (capture_for ~wire config keeper 7);
     let manifest = read config 7 in
@@ -786,7 +786,7 @@ let test_reply_capture_selects_the_original_append () =
     let capture prompt rows =
       let wire =
         { wire with message_rows = Some
-          { input_message_count = 1; source_indices_by_wire_row = rows } }
+          (Wire.Grouped { input_message_count = 1; source_indices_by_wire_row = rows }) }
       in
       match
         Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
@@ -833,8 +833,8 @@ let test_reply_capture_selects_the_original_append () =
       (Option.is_none first_manifest.mf_snapshot.wire.message_rows);
     check bool "durable positions remain attached to the original reply" true
       (match Snapshot.read_reply_message_rows ~config first_manifest with
-       | Some rows -> rows.source_indices_by_wire_row = [ [ 0 ] ]
-       | None -> false);
+       | Some (Wire.Grouped rows) -> rows.source_indices_by_wire_row = [ [ 0 ] ]
+       | Some (Wire.Chat _) | None -> false);
     let first_input =
       match Snapshot.read_manifest_part ~config ~keeper ~turn_ref:(turn_ref 7) ~index:0 first_manifest with
       | Ok part -> part.pc_text
@@ -919,13 +919,30 @@ let test_automatic_digest_requires_the_fresh_carrier_and_bound_reply () =
     check bool "serialization observation alone publishes no digest" true
       (Option.is_none (read config 1).mf_snapshot.automatic_memory_digest);
     let with_rows source_indices_by_wire_row =
-      {wire with message_rows = Some {input_message_count = 3; source_indices_by_wire_row}} in
+      {wire with message_rows = Some (Wire.Grouped {input_message_count = 3; source_indices_by_wire_row})} in
     write ~wire:(with_rows [[0; 1]]) 3 (Some "omitted-context");
     write ~wire:(with_rows [[0]; [1; 2]]) 4 (Some "merged-context");
     check bool "the serialized body omitted the digest's message" true
       (Option.is_none (read config 3).mf_snapshot.automatic_memory_digest);
     check bool "a merged row retains its source occurrence" true
       (Option.is_some (read config 4).mf_snapshot.automatic_memory_digest);
+    let chat source_by_row =
+      { wire with http_codec = "openai-chat"
+      ; message_rows = Some (Wire.Chat { history_length = 3; system_prefix = true; source_by_row }) }
+    in
+    write ~wire:(chat [ 0 ]) 5 (Some "chat-omission");
+    write ~wire:(chat [ 0; 2; 2 ]) 6 (Some "chat-repeated-nontool");
+    write ~wire:(chat [ 0; 2; 1 ]) 7 (Some "chat-reordered");
+    write ~wire:(chat [ 0; 2; 3 ]) 8 (Some "chat-outside");
+    check bool "the request omitted this carrier" true
+      (Snapshot.reply_omits_messages ~config (read config 5) ~parts:[3]);
+    List.iter (fun turn ->
+      let other = read config turn in
+      check bool "an omitted or malformed chat position has no automatic digest" true
+        (Option.is_none other.mf_snapshot.automatic_memory_digest);
+      if turn <> 5 then
+        check bool "invalid Chat data cannot label the archive omitted" false
+          (Snapshot.reply_omits_messages ~config other ~parts:[1])) [5; 6; 7; 8];
     let manifest = read config 2 in
     let wrong_origin = {manifest.mf_snapshot with messages =
       List.map (fun (row : Snapshot.message) -> {row with msg_origin = Some Conversation})
@@ -954,6 +971,89 @@ let test_automatic_digest_requires_the_fresh_carrier_and_bound_reply () =
         ; "facts", `List [ `Assoc
             [ "memory_id", `String fact.memory_id; "fact_version", `String fact.fact_version ] ]
         ])))
+;;
+
+(* Read the serializer's actual final body and the separately retained
+   evidence through a bound reply. The duplicate text deliberately cannot
+   identify an occurrence. One Tool row becomes two request messages. *)
+let test_chat_memory_after_split_tools () =
+  let module M = Llm_provider.Types in
+  let module Common = Llm_provider.Complete_common in
+  let text = "the same text" in
+  let call id = M.ToolUse { id; name = "read"; input = `Assoc [] } in
+  let result tool_use_id =
+    M.ToolResult { tool_use_id; content = text; outcome = Tool_succeeded
+                 ; json = None; content_blocks = None }
+  in
+  let messages =
+    [ M.user_msg text
+    ; M.make_message ~role:User ~origin:Historical_system_context [ Text text ]
+    ; M.make_message ~role:Assistant []
+    ; M.make_message ~role:Assistant [ call "a"; call "b" ]
+    ; M.make_message ~role:Tool [ result "a"; result "b" ]
+    ; M.make_message ~role:User []
+    ; M.make_message ~role:User ~origin:Outside_context [ Text text ]
+    ]
+  in
+  let fact : Keeper_memory_os_recall.ordinary_fact =
+    { memory_id = "sha256:" ^ String.make 64 'c'; fact_version = "sha256:" ^ String.make 64 'd' }
+  in
+  let source : Keeper_memory_os_recall.ordinary_digest_proof =
+    { snapshot_revision = 4
+    ; snapshot_digest = (fun () -> Agent_core.Checkpoint_objects.digest_of_bytes text)
+    ; facts = [ fact ]
+    }
+  in
+  let automatic_memory_digest = Snapshot.bind_ordinary_digest ~outside_text:text source messages in
+  with_workspace (fun config ->
+    let check_request absolute_turn (kind, model_id, stream) =
+      let provider =
+        Llm_provider.Provider_config.make ~kind ~model_id ~system_prompt:"instructions"
+          ~base_url:"https://fixture.invalid" ~request_path:"/v1/chat/completions" ()
+      in
+      let request =
+        Common.serialize_http_request ~stream ~config:provider ~messages ~tools:[]
+        |> Result.get_ok
+      in
+      let observed =
+        Common.serialization_observation ~capture_id:None ~config:provider ~stream request
+      in
+      let rows = Yojson.Safe.Util.(Yojson.Safe.from_string request.body |> member "messages" |> to_list) in
+      let field key json = Yojson.Safe.Util.(member key json |> to_string) in
+      check (list string) "actual wire roles"
+        ["system"; "user"; "assistant"; "tool"; "tool"; "user"] (List.map (field "role") rows);
+      check string "first result" "a" (field "tool_call_id" (List.nth rows 3));
+      check string "second result" "b" (field "tool_call_id" (List.nth rows 4));
+      check string "fresh content" text (field "content" (List.nth rows 5));
+      let capture =
+        Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
+          ~absolute_turn ~runtime_profile:"local" ~reply_request_node_id:(Some "chat-node")
+          ~automatic_memory_digest ~wire:observed ~system_prompt:"instructions" ~messages ~tools:[]
+        |> Option.get
+      in
+      let manifest = Snapshot.read_reply_manifest ~config ~keeper ~turn_ref:(turn_ref absolute_turn)
+          ~id:capture |> Result.get_ok in
+      let layout = Snapshot.read_reply_message_rows ~config manifest |> Option.get in
+      check bool "row map survives storage and belongs to this exact request"
+        true (Some layout = observed.message_rows);
+      check bool "the missing historical occurrence has no position" true
+        (Snapshot.reply_omits_messages ~config manifest ~parts:[2]);
+      check bool "the new context and split results have positions" false
+        (Snapshot.reply_omits_messages ~config manifest ~parts:[5;7]);
+      let json = Snapshot.manifest_to_json ~include_reply_evidence:true ~wire_message_rows:layout manifest in
+      let open Yojson.Safe.Util in
+      let mapping = member "wire_message_rows" json |> member "chat" in
+      check bool "prompt precedes the first source" true (member "system_prefix" mapping |> to_bool);
+      check (list int) "two tool rows before the fresh outside context" [0;3;4;4;6]
+        (member "source_by_row" mapping |> to_list |> List.map to_int);
+      check int "digest stays on archived part 7" 7
+        (member "automatic_memory_digest" json |> member "part_index" |> to_int)
+    in
+    List.iteri (fun i case -> check_request (i+1) case)
+      [ Llm_provider.Provider_config.OpenAI_compat, "gpt-4", false
+      ; OpenAI_compat, "gpt-4", true
+      ; Glm, "glm-5", false
+      ; Glm, "glm-5", true ])
 ;;
 
 let test_wrong_turn_is_not_substituted () =
@@ -1171,6 +1271,8 @@ let () =
           test_a_snapshot_keeps_its_history_media_live
         ; test_case "automatic digest belongs to an exact fresh reply carrier" `Quick
             test_automatic_digest_requires_the_fresh_carrier_and_bound_reply
+        ; test_case "Chat and GLM keep the exact memory carrier after split results"
+            `Quick test_chat_memory_after_split_tools
         ; test_case "archived World recall preserves its carrier and identifiers" `Quick
             test_read_archived_world_recall
         ; test_case "the list reads no blob" `Quick test_the_list_reads_no_blob

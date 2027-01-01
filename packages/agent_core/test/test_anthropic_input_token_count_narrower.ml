@@ -103,7 +103,12 @@ let test_serialized_message_rows ~stream () =
   check (list string) "tool result and follow-up share one row"
     [ "tool_result"; "text" ] (block_types 5);
   match !observations with
-  | [ { Request_wire_observer.message_rows = Some receipt; _ } ] ->
+  | [ { Request_wire_observer.message_rows = Some (Grouped receipt); _ } ] ->
+    let legacy = Request_wire_observer.message_rows_to_yojson receipt in
+    check bool "a previously archived Messages layout still decodes" true
+      (Request_wire_observer.message_layout_of_yojson legacy = Ok (Grouped receipt));
+    check bool "the Messages record retains its original JSON shape" true
+      (Request_wire_observer.message_layout_to_yojson (Grouped receipt) = legacy);
     check int "all input occurrences" 13 receipt.input_message_count;
     check (list (list int)) "serialized row ancestry"
       [ [ 0 ]; [ 2 ]; [ 5 ]; [ 6 ]; [ 7 ]; [ 8; 9 ]; [ 11 ] ]

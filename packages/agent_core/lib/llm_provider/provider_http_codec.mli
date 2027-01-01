@@ -36,6 +36,9 @@ val of_config : Provider_config.t -> t
 (** Version-stable identifier for canonical request fingerprints. *)
 val fingerprint_tag : t -> string
 
+val is_chat_completions_tag : string -> bool
+(** Recognize only the persisted identifiers of the shared Chat serializer. *)
+
 (** Serializer-owned schema shape for this wire codec. *)
 val json_schema_wire
   :  ?chat_dialect:Capabilities.json_schema_dialect

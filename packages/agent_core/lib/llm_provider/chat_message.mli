@@ -53,6 +53,12 @@ val within_template
     delimiters, and put those delimiters around the media of a tool result.
     Every other policy keeps the content. *)
 
+type system_placement = No_prompt | Separate | Combined
+
+val place_system_prompt
+  :  Message_origin_lowering.policy -> string option -> t list -> t list * system_placement
+(** Add the prompt and report its placement in the resulting rows. *)
+
 val with_system_prompt : Message_origin_lowering.policy -> string option -> t list -> t list
 (** Put the configured system prompt first. An [Initial_system_*] template takes
     one system message, so there the prompt joins the one the history starts

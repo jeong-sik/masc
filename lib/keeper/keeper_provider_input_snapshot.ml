@@ -226,36 +226,21 @@ let world_recall_to_json ~index_key ~index ~include_details recall =
     ]
 ;;
 
-let message_rows_match_archive ~message_count
-    ({ input_message_count; source_indices_by_wire_row } :
-      Llm_provider.Request_wire_observer.message_rows) =
-  let rec check_rows previous = function
-    | [] -> true
-    | [] :: _ -> false
-    | (source :: group) :: rows -> check_source previous source group rows
-  and check_source previous source group rows =
-    source > previous && source < message_count
-    && (match group with
-        | [] -> check_rows source rows
-        | next :: rest -> check_source source next rest rows)
-  in
-  input_message_count = message_count && check_rows (-1) source_indices_by_wire_row
+module Wire_rows = Llm_provider.Request_wire_observer
+
+let matches_archive (wire : Wire_rows.observation) messages rows =
+  Wire_rows.matches_history rows ~http_codec:wire.http_codec ~roles:(List.map (fun row -> row.msg_role) messages)
 ;;
 
-let row_references (rows : Llm_provider.Request_wire_observer.message_rows) index =
-  List.exists (List.mem index) rows.source_indices_by_wire_row
-;;
-
-let save_reply_message_rows ~config ~keeper ~capture ~captured_at ~message_count
-    (wire : Llm_provider.Request_wire_observer.observation) =
+let save_reply_message_rows ~config ~keeper ~capture ~captured_at ~messages
+    (wire : Wire_rows.observation) =
   match wire.message_rows with
-  | Some rows when message_rows_match_archive ~message_count rows ->
+  | Some rows when matches_archive wire messages rows ->
     let contents =
       `Assoc
         [ "reply_capture_id", Keeper_reply_capture.id_to_json capture
         ; "body_sha256", `String wire.body_sha256
-        ; "message_rows",
-          Llm_provider.Request_wire_observer.message_rows_to_yojson rows
+        ; "message_rows", Wire_rows.message_layout_to_yojson rows
         ]
     in
     let store = Keeper_types_support.keeper_provider_input_message_rows_store config keeper in
@@ -803,8 +788,9 @@ let write_with_reservation reservation
             when (messages == bound_messages || messages = bound_messages)
                  && Option.fold ~none:true
                       ~some:(fun rows ->
-                        message_rows_match_archive ~message_count:(List.length messages) rows
-                        && row_references rows bound_message_index)
+                        Wire_rows.matches_history rows ~http_codec:wire.http_codec
+                          ~roles:(List.map (fun (m : Agent_core.Types.message) -> m.role) messages)
+                        && Wire_rows.references rows bound_message_index)
                       wire.message_rows ->
             Some { captured_message_index = bound_message_index
                  ; snapshot_revision = source.snapshot_revision
@@ -913,7 +899,7 @@ let write_with_reservation reservation
       ~on_committed:(fun () -> committed_reply := reply_capture_id);
     Option.iter (fun capture ->
       save_reply_message_rows ~config ~keeper ~capture ~captured_at:snapshot.captured_at
-        ~message_count:(List.length messages) wire)
+        ~messages wire)
       reply_capture_id
   in
   match write () with
@@ -1062,18 +1048,20 @@ let read_reply_message_rows ~config manifest =
     let find = function
       | Dated_jsonl.Parsed (`Assoc fields)
         when List.assoc_opt "reply_capture_id" fields = Some capture_json ->
+        let decode fields =
+          let* () =
+            Json_decode_fields.object_members ~context:"reply message rows"
+              ~required:[ "reply_capture_id"; "body_sha256"; "message_rows" ] fields
+          in
+          let* json = field "message_rows" fields in
+          Wire_rows.message_layout_of_yojson json
+        in
         let rows =
-          if Result.is_ok
-               (Json_decode_fields.object_members
-                  ~context:"reply message rows"
-                  ~required:[ "reply_capture_id"; "body_sha256"; "message_rows" ]
-                  fields)
-             && List.assoc_opt "body_sha256" fields = Some (`String snapshot.wire.body_sha256)
-          then Option.bind (List.assoc_opt "message_rows" fields) (fun json ->
-            match Llm_provider.Request_wire_observer.message_rows_of_yojson json with
-            | Ok rows when message_rows_match_archive ~message_count:(List.length snapshot.messages) rows ->
-              Some rows
-            | Ok _ | Error _ -> None)
+          if List.assoc_opt "body_sha256" fields = Some (`String snapshot.wire.body_sha256)
+          then
+            match decode fields with
+            | Ok rows when matches_archive snapshot.wire snapshot.messages rows -> Some rows
+            | Ok _ | Error _ -> None
           else None
         in
         Some rows
@@ -1094,7 +1082,7 @@ let reply_omits_messages ~config manifest ~parts =
   | None -> false
   | Some rows ->
     let offset = message_part_index manifest 0 in
-    List.exists (fun part -> not (row_references rows (part - offset))) parts
+    List.exists (fun part -> not (Wire_rows.references rows (part - offset))) parts
 ;;
 
 (* Only a part this row lists is read. The blob store is shared by the whole
@@ -1206,10 +1194,12 @@ let manifest_to_json
     | false, _ | true, None -> [] in
   let wire_message_rows =
     match include_reply_evidence, wire_message_rows with
-    | true, Some (rows : Llm_provider.Request_wire_observer.message_rows) ->
+    | true, Some (Wire_rows.Grouped rows) ->
       [ "wire_message_rows",
         `List (List.map (fun group -> `List (List.map (fun index -> `Int index) group))
           rows.source_indices_by_wire_row) ]
+    | true, Some (Wire_rows.Chat _ as chat) ->
+      [ "wire_message_rows", Wire_rows.message_layout_to_yojson chat ]
     | false, _ | true, None -> []
   in
   let automatic =

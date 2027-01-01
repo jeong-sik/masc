@@ -178,8 +178,7 @@ let test_complete_request_wire_observer_sees_exact_sync_body () =
   | Exit -> ()
 ;;
 
-(* An OpenAI-compatible codec has no Anthropic message positions. A direct
-   HTTP call carrying an earlier admission must still observe the input that
+(* A direct HTTP call carrying an earlier admission must observe the input that
    the peer received, even if the two lists are structurally equal. *)
 let test_request_input_binding () =
   Eio_main.run @@ fun env ->
@@ -222,7 +221,10 @@ let test_request_input_binding () =
         check bool "HTTP call completed" true (Result.is_ok result);
         match !bound, !captured with
         | Some (observation, live, stale), Some body ->
-          check bool "no provider message map" true (Option.is_none observation.message_rows);
+          check bool "one caller input alone supplied the peer's first row" true
+            (observation.message_rows =
+               Some (Request_wire_observer.Chat
+                       { history_length = 1; system_prefix = false; source_by_row = [0] }));
           check bool "exact list bound" true live;
           check bool "another list is unbound" false stale;
           check bool "binding expires when observer returns" false
@@ -1190,7 +1192,7 @@ let suites =
             "wire observer sees exact sync body"
             `Quick
             test_complete_request_wire_observer_sees_exact_sync_body
-      ; test_case "HTTP binds the exact input without a message row map" `Quick
+      ; test_case "HTTP binds Chat rows to the exact admitted input" `Quick
             test_request_input_binding
       ; test_case
             "invalid URI rejects before wire observation"

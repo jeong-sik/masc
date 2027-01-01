@@ -63,7 +63,8 @@ export type ProviderInputSnapshot = {
   wire: ProviderInputWire
   parts: ProviderInputPart[]
   // Exact reply manifests can name which archived messages contributed to each
-  // serialized messages[] row. System prompts and tool schemas are separate.
+  // serialized messages[] row. Only a Chat System prefix can have no source
+  // message. A split tool result can supply several consecutive Chat rows.
   readonly wireMessageRows?: readonly (readonly number[])[]
   // The server supplies this when the captured request produced the turn's reply.
   replyRequest: { nodeId: string } | null
@@ -257,11 +258,29 @@ function samePart(left: ProviderInputPart, right: ProviderInputPart): boolean {
   }
 }
 
-function decodeWireMessageRows(raw: unknown, parts: readonly ProviderInputPart[]): readonly (readonly number[])[] | undefined {
-  if (!Array.isArray(raw)) return undefined
-  const messageCount = parts.filter((part) => part.kind === 'message').length
+function decodeWireMessageRows(raw: unknown, parts: readonly ProviderInputPart[], codec: string): readonly (readonly number[])[] | undefined {
+  const messages = parts.filter((part) => part.kind === 'message')
+  const messageCount = messages.length
   const rows: number[][] = []
   let previousIndex: number | undefined
+  if (codec === 'openai-chat' || codec === 'glm-chat') {
+    if (!isRecord(raw) || !hasExactKeys(raw, ['chat']) || !isRecord(raw.chat)) return undefined
+    const chat = raw.chat
+    if (!hasExactKeys(chat, ['history_length', 'system_prefix', 'source_by_row'])
+      || chat.history_length !== messageCount || typeof chat.system_prefix !== 'boolean'
+      || !Array.isArray(chat.source_by_row)) return undefined
+    if (chat.system_prefix) rows.push([])
+    for (const value of chat.source_by_row) {
+      const index = asCount(value)
+      if (index === null || index >= messageCount) return undefined
+      if (previousIndex !== undefined && (index < previousIndex
+        || (index === previousIndex && messages[index]?.role !== 'tool'))) return undefined
+      rows.push([index])
+      previousIndex = index
+    }
+    return rows
+  }
+  if (codec !== 'anthropic-messages' || !Array.isArray(raw)) return undefined
   for (const row of raw) {
     if (!Array.isArray(row) || row.length === 0) return undefined
     const indexes: number[] = []
@@ -341,7 +360,7 @@ function decodeProviderInputManifest(
       && (nodeId === null || automaticWorldRecall === null))
     || (automaticWorldRecall !== null && automaticWorldRecall.partIndex === automaticMemoryDigest?.partIndex)
   ) return null
-  const wireMessageRows = hasWireMessageRows ? decodeWireMessageRows(raw.wire_message_rows, parts) : undefined
+  const wireMessageRows = hasWireMessageRows ? decodeWireMessageRows(raw.wire_message_rows, parts, wire.httpCodec) : undefined
   return {
     keeper,
     traceId,

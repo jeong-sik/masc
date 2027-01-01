@@ -58,19 +58,25 @@ let within_template (policy : Message_origin_lowering.policy) ~(origin : Types.m
        content)
 ;;
 
-let with_system_prompt (policy : Message_origin_lowering.policy) prompt messages =
+type system_placement = No_prompt | Separate | Combined
+
+let place_system_prompt (policy : Message_origin_lowering.policy) prompt messages =
   match prompt with
-  | None -> messages
-  | Some prompt when Api_common.string_is_blank prompt -> messages
+  | None -> messages, No_prompt
+  | Some prompt when Api_common.string_is_blank prompt -> messages, No_prompt
   | Some prompt ->
     let prompt = Utf8_sanitize.sanitize prompt in
     (match policy, messages with
      | (Initial_system_native_tools | Initial_system_tool_response_media), System first :: rest ->
-       System (prompt ^ "\n\n" ^ first) :: rest
+       System (prompt ^ "\n\n" ^ first) :: rest, Combined
      | ( (Initial_system_native_tools | Initial_system_tool_response_media)
        , ([] | (User _ | Assistant _ | Tool _) :: _) )
      | (Preserve_positions | Omit_historical_system_context | Turn_scoped_system_context), _ ->
-       System prompt :: messages)
+       System prompt :: messages, Separate)
+;;
+
+let with_system_prompt policy prompt messages =
+  fst (place_system_prompt policy prompt messages)
 ;;
 
 (* ── JSON ──────────────────────────────────────────────── *)

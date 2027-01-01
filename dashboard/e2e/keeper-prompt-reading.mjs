@@ -751,4 +751,85 @@ async function checkWorldTerms({ page, origin, base, capture, size }) {
   await answered.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
   assert(await answered.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
   await capture(page, size + '-keeper-world-question')
+  await checkChatPositions({ page, origin, base, capture, size })
+}
+
+// A separate system prompt and a split pair of Tool results
+// put the memory carrier in a different position from its archive index.
+async function checkChatPositions({ page, origin, base, capture, size }) {
+  const reply_id = 'forecast'
+  const turn_ref = 'forecast#9'
+  const now = Math.floor(Date.now() / 1000)
+  const parts = [
+    { kind: 'system_prompt', text: '관측 데이터를 확인하세요.' },
+    { role: 'user', text: '오늘 기록을 비교해 주세요.' },
+    { role: 'assistant', text: '두 관측소를 조회합니다.' },
+    { role: 'tool', blocks: ['북쪽 관측소', '남쪽 관측소'].map((content, n) =>
+      ({ type: 'tool_result', tool_use_id: 'station-' + n, is_error: false, content })) },
+    { role: 'user', origin: 'outside_context', text: '관측은 매일 오전 9시입니다.' },
+  ].map((sample, index) => {
+    const text = sample.kind ? sample.text : JSON.stringify({
+      role: sample.role, content_blocks: sample.blocks ?? [{ type: 'text', text: sample.text }],
+    })
+    const part = { index, kind: sample.kind ?? 'message', role: sample.role, origin: sample.origin,
+      bytes: Buffer.byteLength(text), sha256: createHash('sha256').update(text).digest('hex') }
+    return { text, part }
+  })
+  const reads = []
+  await page.route(url => url.origin === origin && url.pathname.startsWith(base), route => {
+    const url = new URL(route.request().url())
+    const send = json => route.fulfill({ json })
+    if (url.pathname === base + 'chat/history/page') return send({
+      has_more: false, next_cursor: null, messages: [
+        { id: 'request', role: 'user', ts: now - 90, speaker_authority: 'owner', content: '오늘 기록을 비교해 주세요.' },
+        { id: reply_id, role: 'assistant', ts: now - 60, turn_ref, content: '두 관측소의 오전 기록을 확인했습니다.',
+          delivery_key: { kind: 'operation', operation_id: 'op-weather' }, transcript_slot: { kind: 'terminal_result' } },
+      ],
+    })
+    if (url.searchParams.get('reply_id') !== reply_id) return route.fallback()
+    if (url.pathname === base + 'reply-evidence') {
+      assert.match(route.request().headers().accept, /reply-wire-message-rows/)
+      return send({ schema: 'masc.keeper-reply-evidence.v1', keeper, reply_id, turn_ref, status: 'captured', manifest: {
+        dashboard_surface: '/api/v1/keepers/:name/provider-input', schema: 'masc.provider-input-manifest.v1',
+        keeper, turn_ref, trace_id: 'forecast', absolute_turn: 9, runtime_profile: 'local', captured_at: now - 72,
+        reply_request: { node_id: 'weather-reply' },
+        wire: { phase: 'Pre_dispatch_serialization', capture_id: 'weather-2', provider: 'openai-compatible',
+          model: 'weather-model', http_codec: 'openai-chat', stream: true, body_bytes: 2048, body_sha256: 'b'.repeat(64) },
+        parts: parts.map(row => row.part),
+        automatic_memory_digest: { part_index: 4, snapshot_revision: 9,
+          facts: [{ memory_id: 'sha256:' + 'a'.repeat(64), fact_version: 'sha256:' + 'f'.repeat(64) }] },
+        wire_message_rows: { chat: { history_length: 4, system_prefix: true, source_by_row: [0, 1, 2, 2, 3] } },
+      } })
+    }
+    if (url.pathname === base + 'reply-evidence/part') {
+      const index = Number(url.searchParams.get('index'))
+      reads.push(index)
+      return send({ schema: 'masc.keeper-reply-evidence-part.v1', keeper, reply_id, turn_ref, content: {
+        dashboard_surface: '/api/v1/keepers/:name/provider-input/part', schema: 'masc.provider-input-part.v1',
+        keeper, turn_ref, ...parts[index],
+      } })
+    }
+    return route.fallback()
+  })
+  await page.reload()
+  await page.getByTestId('chat-reply-evidence').click()
+  const evidence = page.getByTestId('keeper-reply-evidence-confirmed')
+  await evidence.locator('.kp-wire-order > summary').click()
+  const list = evidence.getByRole('list', { name: '실제 요청 메시지 순서' })
+  await list.getByText('대화 앞에 따로 넣은 시스템 메시지').waitFor()
+  const row = n => list.getByRole('listitem', { name: '요청 메시지 0' + n })
+  for (const n of [4, 5]) await row(n).getByRole('button', { name: '입력 04 · 도구 결과' }).waitFor()
+  await row(6).getByRole('button', { name: '입력 05 · 자동 기억' }).waitFor()
+  assert.deepEqual(reads, [])
+  await list.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  assert(await list.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+  await capture(page, size + '-keeper-memory-rows')
+  await row(5).getByRole('button').click()
+  const detail = evidence.getByTestId('keeper-prompt-part').nth(3)
+  await detail.getByText('도구 결과가 여러 메시지로 나뉨').waitFor()
+  await detail.getByRole('button', { name: '요청 메시지 04에서 보기' }).click()
+  await page.waitForFunction(() => document.activeElement?.closest('[data-keeper-wire-row]')?.getAttribute('data-keeper-wire-row') === '4')
+  await row(6).getByRole('button').click()
+  await evidence.getByText('관측은 매일 오전 9시입니다.', { exact: true }).waitFor()
+  assert.deepEqual(reads, [3, 4])
 }

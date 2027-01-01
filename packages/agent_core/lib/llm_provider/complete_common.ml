@@ -714,7 +714,7 @@ type serialized_http_request =
   ; body : string
   ; body_sha256 : Agent_core_sha256.t
   ; output_token_receipt : Types.output_token_receipt
-  ; message_rows : Request_wire_observer.message_rows option
+  ; message_rows : Request_wire_observer.message_layout option
   }
 
 (* The digest is taken here, once, from the bytes the record keeps. Every
@@ -756,7 +756,8 @@ let serialize_http_request_parts
          | Ok artifact ->
            Ok (Backend_anthropic.request_json artifact,
                Backend_anthropic.request_output_token_receipt artifact,
-               Backend_anthropic.request_message_rows artifact)
+               Option.map (fun rows -> Request_wire_observer.Grouped rows)
+                 (Backend_anthropic.request_message_rows artifact))
          | Error rejection ->
            Error
              (Http_error.AcceptRejected
@@ -778,7 +779,9 @@ let serialize_http_request_parts
         let artifact = Backend_openai.build_request_artifact
             ~stream ~config ~messages ~tools () in
         Ok (Backend_openai.request_json artifact,
-            Backend_openai.request_output_token_receipt artifact, None)
+            Backend_openai.request_output_token_receipt artifact,
+            Option.map (fun rows -> Request_wire_observer.Chat rows)
+              (Backend_openai.request_message_rows artifact))
       | Provider_http_codec.Gemini_generate_content ->
         (match Backend_gemini.build_request_artifact_result ~stream ~config ~messages ~tools () with
          | Ok artifact ->
@@ -789,7 +792,9 @@ let serialize_http_request_parts
         let artifact = Backend_glm.build_request_artifact
             ~stream ~config ~messages ~tools () in
         Ok (Backend_glm.request_json artifact,
-            Backend_glm.request_output_token_receipt artifact, None)
+            Backend_glm.request_output_token_receipt artifact,
+            Option.map (fun rows -> Request_wire_observer.Chat rows)
+              (Backend_glm.request_message_rows artifact))
     with
     | Invalid_argument reason -> Error (Http_error.AcceptRejected { reason })
   in

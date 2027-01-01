@@ -38,3 +38,59 @@
 @container connector-feed (max-width: 44rem) {
   .ct-turn-calls, .ct-approval-items { margin-inline-start: 0; padding-inline-start: var(--sp-2); }
 }
+
+/* A stretch of the clock folded into one line. Its lines follow it as their own. */
+.ct-window {
+  display: grid;
+  grid-template-columns: max(var(--ct-leading), 8.5rem) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  width: 100%;
+  min-height: var(--mobile-touch-target-min, 44px);
+  padding: var(--sp-2) 0;
+  border: 0;
+  border-block-start: 1px solid var(--ct-rule);
+  background: transparent;
+  color: var(--ct-ink);
+  font-size: var(--fs-14);
+  text-align: start;
+  cursor: pointer;
+}
+.ct-list > div:has(> .ct-day) .ct-window { border-block-start: 0; }
+.ct-window:is(:hover, [aria-expanded="true"]) { background: var(--bg-2); }
+.ct-window:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.ct-window-range, .ct-window-keepers > span, .ct-window-state { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.ct-window-range { font-size: var(--fs-13); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ct-window-range svg { flex: none; color: var(--ct-muted); transition: transform .15s ease; }
+.ct-window[aria-expanded="true"] .ct-window-range svg { transform: rotate(90deg); }
+.ct-window-keepers { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-4); min-width: 0; }
+.ct-window-keepers > span { flex-wrap: wrap; row-gap: 0; min-width: 0; }
+.ct-window-keepers bdi { font-weight: 600; overflow-wrap: anywhere; }
+.ct-window-keepers small { color: var(--ct-muted); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+.ct-window :is(.kb-sigil, .kb-portrait) { width: 22px; height: 22px; flex: none; }
+.ct-window-state { color: var(--ct-muted); font-size: var(--fs-12); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ct-window-state [data-state] { font-weight: 600; }
+.ct-window-state [data-state="failed"] { color: var(--err-fg); }
+.ct-window-state [data-state="waiting"] { color: var(--warn-fg); }
+.ct-list > [data-nested] {
+  margin-inline-start: var(--sp-3);
+  padding-inline-start: var(--sp-3);
+  border-inline-start: 2px solid var(--line-quiet);
+}
+@container connector-feed (max-width: 52rem) {
+  .ct-window { grid-template-columns: minmax(0, 1fr) auto; }
+  .ct-window-keepers { grid-row: 2; grid-column: 1 / -1; padding-inline-start: var(--sp-5); }
+}
+@container connector-feed (max-width: 46rem) {
+  .ct-display .ct-layout { flex-wrap: wrap; }
+}
+@container connector-feed (max-width: 44rem) {
+  .ct-list > [data-nested] { margin-inline-start: 0; padding-inline-start: var(--sp-2); }
+}
+@media (prefers-reduced-motion: reduce) { .ct-window-range svg { transition: none; } }
+:root[data-reduce-motion="on"] .ct-window-range svg { transition: none; }
+
+/* The Keeper took the question back: nobody answers it any more. */
+.ct-view .ct-row[data-outcome="withdrawn"] :is(.ct-service, .ct-service > svg:first-child, .ct-operation) { color: var(--fg-3); }
+.ct-row[data-outcome="withdrawn"] .ct-operation { text-decoration: line-through; }
+.ct-row[data-outcome="withdrawn"] > .ct-message { color: var(--ct-muted); font-size: var(--fs-13); }

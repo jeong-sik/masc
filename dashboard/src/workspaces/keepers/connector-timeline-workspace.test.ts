@@ -2502,6 +2502,42 @@ describe('Keeper workspace connector timeline', () => {
     linked.getByText('이 링크를 보는 동안 Patchbay를 모두 표시합니다.')
   })
 
+  it('leaves out withdrawn or all questions by the saved choice, and still opens the ones that wait', async () => {
+    const key = timelinePreferenceKey(authSession.value)!
+    network({
+      activity: () => activityPage([incoming]),
+      extra: url => url.searchParams.get('operationName') === 'ConnectorQuestionsQuery' ? asksResponse(ask,
+        { ...ask, askId: 'ask02', questions: [{ ...question, header: '숙소' }],
+          resolution: { __typename: 'KeeperAskWithdrawn', reason: '여행을 미뤘습니다', withdrawnAt: 500 } }) : undefined,
+    })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    // The reason is on the line itself, before the record is opened.
+    const reason = await view.findByText('여행을 미뤘습니다')
+    expect(reason.closest('details')).toBeNull()
+    const choose = (value: string) =>
+      fireEvent.change(view.getByRole('combobox', { name: 'AskUser 표시' }), { target: { value } })
+
+    choose('unwithdrawn')
+    await waitFor(() => expect(view.queryByText('여행을 미뤘습니다')).toBeNull())
+    view.getByRole('button', { name: '답변 보내기' })
+    view.getByText('#product-reviews')
+
+    choose('hidden')
+    await waitFor(() => expect(view.queryByRole('button', { name: '답변 보내기' })).toBeNull())
+    view.getByText('#product-reviews')
+    expect(JSON.parse(window.localStorage.getItem(key)!).asks).toBe('hidden')
+    fireEvent.click(view.getByRole('button', { name: /응답 대기 1/ }))
+    await view.findByRole('button', { name: '답변 보내기' })
+    fireEvent.click(view.getByRole('button', { name: /이전 보기/ }))
+    await waitFor(() => expect(view.queryByRole('button', { name: '답변 보내기' })).toBeNull())
+
+    fireEvent.change(view.getByRole('combobox', { name: '활동 상태' }), { target: { value: 'withdrawn' } })
+    fireEvent.click(await view.findByRole('button', { name: 'AskUser 모두로 변경' }))
+    await view.findByText('여행을 미뤘습니다')
+    expect(JSON.parse(window.localStorage.getItem(key)!).asks).toBe('all')
+  })
+
   it('hides untemplated tool calls by the saved choice, explains hidden matches, and reveals them on a tools link', async () => {
     const key = timelinePreferenceKey(authSession.value)!
     network({ activity: () => activityPage([incoming]) })

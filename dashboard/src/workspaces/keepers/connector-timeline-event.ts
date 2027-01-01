@@ -184,6 +184,8 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
   const status = eventStatus(row)
   const request = row.flow === 'decision' && row.request?.connection.providerId !== connection.providerId
     ? row.request : undefined
+  const resolution = row.flow === 'decision' && row.decision.kind === 'ask' ? row.decision.item.resolution : undefined
+  const withdrawal = resolution?.__typename === 'KeeperAskWithdrawn' ? resolution.reason : ''
   const Outcome = outcome !== 'signal' && outcomeIcon[outcome]
   const operation = row.operation
   const labelOverride = row.flow === 'decision' ? row.operationLabel : undefined
@@ -306,6 +308,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
         ${(receipt.kind === 'reply' || receipt.kind === 'post') && receipt.uploads
           && html`<${UploadDetails} report=${receipt.uploads} service=${receipt.service} />`}
         <${MessageSource} receipt=${receipt} personal=${personal === true} />`}
+      ${withdrawal && html`<${Clamped} as="p" className="ct-message">철회 사유 · <bdi>${withdrawal}</bdi><//>`}
       ${row.flow === 'decision' && decisions && (!compact || row.outcome === 'waiting' || open)
         && html`<${DecisionPanel} row=${row.request ?? row} controls=${decisions} />`}
       ${row.flow === 'patch' && (!compact || open) && html`

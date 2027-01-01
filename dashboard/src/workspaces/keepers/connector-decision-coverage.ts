@@ -50,11 +50,13 @@ function earlierCount(byKeeper: ReadonlyMap<string, number> | undefined, keepers
   return count
 }
 
-export function DecisionCoverage({ controls, rows, filters, sources, onHistory, onReject }: {
+export function DecisionCoverage({ controls, rows, filters, sources, questionsHidden, onHistory, onReject }: {
   readonly controls: DecisionControls
   readonly rows: readonly TimelineRow[]
   readonly filters: TimelineFilters
   readonly sources: readonly TimelineSource[]
+  /** The list leaves every question out, so finding older ones would show nothing. */
+  readonly questionsHidden: boolean
   readonly onHistory: () => void
   readonly onReject: () => void
 }) {
@@ -71,7 +73,7 @@ export function DecisionCoverage({ controls, rows, filters, sources, onHistory, 
   const recent = `${questionHistoryHours}시간`
   const questionScope = includeEarlier ? '전체 기간' : '최근 ' + recent
   const allowed = allowsHistory(filters)
-  const canFindQuestions = allowed && !filters.tool
+  const canFindQuestions = allowed && !questionsHidden && !filters.tool
     && (!filters.services?.length || filters.services.includes(decisionConnections.asks.providerId))
     && (!filters.outcome || filters.outcome === 'answered' || filters.outcome === 'withdrawn')
   const canReject = filters.outcome === 'rejected' || (allowed && !filters.outcome && allowsRejectionService(filters, sources))

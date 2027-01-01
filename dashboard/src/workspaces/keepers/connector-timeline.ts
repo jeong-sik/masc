@@ -3,7 +3,7 @@ import {
   type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
 } from 'react'
 import {
-  BellRing, ChartColumn, Columns3, PanelRightOpen, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, MessagesSquare, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
+  BellRing, ChartColumn, Columns3, PanelRightOpen, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, MessageCircleQuestion, MessagesSquare, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
 } from 'lucide-react'
 import { html } from '../../lib/html'
 import { NAV_ACCESS_COPY, resolveCopy } from '../../lib/copy'
@@ -19,8 +19,9 @@ import {
   approvalRuns, expansionKeys, itemForRow, leadingRow, repeatedCalls, streamItemId, streamItems,
   type StreamGroup, type StreamItem,
 } from './connector-timeline-turns'
+import { lineAnchor, lineFor, timelineLines, type TimelineLine, type TimeWindow } from './connector-timeline-windows'
 import { ConversationCard } from './connector-conversation-card'
-import { ActivityGroupRow, TurnRow } from './connector-timeline-turn'
+import { ActivityGroupRow, TurnRow, WindowRow } from './connector-timeline-turn'
 import { SelectionContext, useTimelineSelection } from './connector-timeline-selection'
 import { QuestionBar, TimelineQuestions } from './connector-timeline-questions'
 import { OutputLine, OutputPanel } from './connector-timeline-reader'
@@ -33,7 +34,7 @@ import type { DecisionControls } from './connector-decision-read'
 import type { ChannelSelection } from './connector-activity-read'
 import { channels, isChannel, isTenantChannel, providerAliases, providers, type SlackMentionCheck, type WebhookVisibility } from './external-activity'
 import { SlackMentionChecks } from './connector-slack-mention-checks'
-import { recentRange, rememberedScope, type PatchVisibility, type RawToolVisibility, type TimelinePreferences } from './connector-timeline-preferences'
+import { recentRange, rememberedScope, windowMinutes, type AskVisibility, type PatchVisibility, type RawToolVisibility, type TimelinePreferences } from './connector-timeline-preferences'
 import { isChannelReceipt, onEventClock, receiptRow, rowKeeper, timelineOptions, toolServiceLabel, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, connectionAccountScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
 import { displayZone, HourPicker, HourSummary, hourLabel, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
@@ -130,6 +131,7 @@ function timelineEntry(target?: ConnectorTimelineTarget): { filters: TimelineFil
   }
 }
 
+const askChoices = { unwithdrawn: 'AskUser 철회만 숨김', hidden: 'AskUser 숨김' } satisfies Record<Exclude<AskVisibility, 'all'>, string>
 const receiptOutcomes = new Set<string>(['succeeded', 'failed', 'unsettled'] satisfies TimelineOutcome[])
 const batch = 40
 
@@ -138,8 +140,10 @@ function revealCursor(container: HTMLElement | null) {
     ?.scrollIntoView?.({ block: 'nearest' })
 }
 
-const groupOpen = (open: ReadonlySet<string>, group: StreamGroup) =>
+const groupOpen = (open: ReadonlySet<string>, group: StreamGroup | TimeWindow) =>
   open.size > 0 && expansionKeys(group).some(key => open.has(key))
+
+const leadingOf = ({ item }: TimelineLine) => leadingRow(item.kind === 'window' ? item.items[0]! : item)
 
 function useExpandedRows() {
   const [openRows, setOpenRows] = useState<ReadonlySet<string>>(() => new Set())
@@ -178,6 +182,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const [managerOpen, setManagerOpen] = useState(false)
   const linked = target?.kind === 'receipt'
   const [scale, setScale] = useState<TimeScale>(() => preferences?.view.scale ?? 'minute')
+  const [minutes, setMinutes] = useState(() => preferences?.view.window)
   const [timeBasis, setTimeBasis] = useState(() => preferences?.view.clock ?? 'received')
   const { latest, remember } = useDeliverySummaries()
   const loaded = useMemo(() => initialRows.map(row => {
@@ -203,18 +208,24 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const directTools = target?.kind === 'tools' || target?.kind === 'turn' || !!failureSearch
   const hidePatches = preferences?.view.patches === 'hidden' && !directPatch
   const hideRawTools = !summaries && preferences?.view.rawTools === 'hidden' && !directTools
-  const { rows, hidden, hiddenRawTools } = useMemo(() => {
-    if (!hidePatches && !hideRawTools) return { rows: received, hidden: [], hiddenRawTools: [] }
+  // A Task link shows its questions, and choosing what waits shows what waits.
+  const directAsks = target?.kind === 'task'
+  const askView: AskVisibility = directAsks || filters.outcome === 'waiting' ? 'all' : preferences?.view.asks ?? 'all'
+  const { rows, hidden, hiddenRawTools, hiddenAsks } = useMemo(() => {
+    if (!hidePatches && !hideRawTools && askView === 'all') return { rows: received, hidden: [], hiddenRawTools: [], hiddenAsks: [] }
     const visible: TimelineRow[] = []
     const hiddenPatchRows: TimelineRow[] = []
     const hiddenRawRows: TimelineRow[] = []
+    const hiddenAskRows: TimelineRow[] = []
     for (const row of received) {
       if (hidePatches && row.flow === 'patch') hiddenPatchRows.push(row)
       else if (hideRawTools && row.flow === 'tool' && !row.operationKey) hiddenRawRows.push(row)
+      else if (row.flow === 'decision' && row.source === 'asks'
+        && (askView === 'hidden' || (askView === 'unwithdrawn' && row.outcome === 'withdrawn'))) hiddenAskRows.push(row)
       else visible.push(row)
     }
-    return { rows: visible, hidden: hiddenPatchRows, hiddenRawTools: hiddenRawRows }
-  }, [received, hidePatches, hideRawTools])
+    return { rows: visible, hidden: hiddenPatchRows, hiddenRawTools: hiddenRawRows, hiddenAsks: hiddenAskRows }
+  }, [received, hidePatches, hideRawTools, askView])
   // Compact 1-line header is the default on both desktop and phone unless a
   // link, an active filter without explicit preference, or the user opened the
   // full multi-facet bar. Explicit user toggles persist in preferences.
@@ -240,7 +251,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const focusedCitation = useRef<typeof citation>(null)
   const returnScroll = useRef<{ top: number; left: number; columnTop: number } | null>(null)
   const [expanded, toggleRow, setExpanded] = useExpandedRows()
-  const toggleGroup = (group: StreamGroup) => {
+  const toggleGroup = (group: StreamGroup | TimeWindow) => {
     const reading = origin !== null && group.rows.some(row => row.id === origin)
     if (reading) setCitation(null)
     setExpanded(prev => {
@@ -290,7 +301,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     const pane = node?.closest('.ct-pane')
     if (pane) pane.scrollTop = 0
     else if (node && node.getBoundingClientRect().top < 0) node.scrollIntoView?.({ block: 'start' })
-  }, [filters, panel, timeBasis, preferences?.view.webhooks, preferences?.view.patches, preferences?.view.rawTools])
+  }, [filters, panel, timeBasis, preferences?.view.webhooks, preferences?.view.patches, preferences?.view.rawTools, preferences?.view.asks])
   const patch = (values: TimelineFilters, { stayOnLink = false } = {}) => {
     setBeforeWaiting(null)
     const updated = {
@@ -440,8 +451,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const later = useDeferredValue(filters)
   const messagesOnly = filters.messagesOnly === true
   const visibility = preferences?.view.webhooks
-  const columnSelection = useMemo(() => ({ later, timeBasis, visibility, hidePatches, hideRawTools }),
-    [later, timeBasis, visibility, hidePatches, hideRawTools])
+  const columnSelection = useMemo(() => ({ later, timeBasis, visibility, hidePatches, hideRawTools, askView }),
+    [later, timeBasis, visibility, hidePatches, hideRawTools, askView])
   const scopes = useMemo(() => {
     const index = scopeIndex(messagesOnly ? rows.filter(isChannelReceipt) : rows)
     if (entry.scope && !index.has(entry.scope.key)) index.set(entry.scope.key, { scope: entry.scope, count: 0 })
@@ -457,8 +468,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   // Run the same filters over the hidden rows. Whatever selects them (the patch
   // flow, the Patchbay service, a patch scope or a patch-only outcome), a match
   // means the saved choice, not the history, emptied the list.
-  const hiddenScopes = useMemo(() => scopeIndex(hidden), [hidden])
-  const hiddenRawScopes = useMemo(() => scopeIndex(hiddenRawTools), [hiddenRawTools])
+  const hiddenScopes = useMemo(() => scopeIndex([...hidden, ...hiddenRawTools, ...hiddenAsks]), [hidden, hiddenRawTools, hiddenAsks])
   // A patch row the Keeper filter set aside still counts: showing patches is
   // the first step, and the Keeper notice offers the second.
   const hiddenMatches = useMemo(() => {
@@ -470,6 +480,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     if (!hiddenRawTools.length) return 0
     return timelineOptions(hiddenRawTools, later, accounts?.personal).results.length
   }, [hiddenRawTools, later, accounts?.personal])
+  const hiddenAskMatches = useMemo(() => {
+    if (!hiddenAsks.length) return 0
+    return timelineOptions(hiddenAsks, later, accounts?.personal).results.length
+  }, [hiddenAsks, later, accounts?.personal])
   // Reveal a restored service horizontally without moving the page or focus.
   useLayoutEffect(() => {
     const nav = rail.current
@@ -497,19 +511,31 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     : results.map(row => ({ kind: 'row' as const, row })), [mode, results, linked, directWebhook, runs])
   // Anchor the cursor and citation to their containing item across live
   // inserts and layout changes. Keep a neighbour for the return arrow key.
-  const cursorIndex = useMemo(() => cursorRow === null ? -1 : itemForRow(ordered, cursorRow), [ordered, cursorRow])
-  const sourceGroup = useMemo(() => origin === null ? -1 : itemForRow(ordered, origin), [ordered, origin])
+  // A link, the waiting list and a failure list were opened to read each of
+  // their records, so those stay one by one.
+  const foldable = mode === 'stream' && !target && !failureSearch && !beforeWaiting
+  const stretch = foldable ? minutes : undefined
+  const lines = useMemo(() => timelineLines(ordered, stretch, span =>
+    expanded.has(span.id) || (origin !== null && span.rows.some(row => row.id === origin))), [ordered, stretch, expanded, origin])
+  const cursorIndex = useMemo(() => cursorRow === null ? -1 : lineFor(lines, cursorRow), [lines, cursorRow])
+  const sourceGroup = useMemo(() => origin === null ? -1 : lineFor(lines, origin), [lines, origin])
   const browsing = reader !== null && origin === null
   const readerIndex = useMemo(() => reader?.id ? itemForRow(ordered, reader.id) : -1, [ordered, reader?.id])
-  const extent = Math.max(limit, cursorIndex + 2, sourceGroup + 1, readerIndex + 1)
-  const items = useMemo(() => ordered.slice(0, extent), [ordered, extent])
-  const shown = useMemo(() => items.flatMap<TimelineRow>(item =>
-    item.kind === 'row' ? [item.row] : item.rows), [items])
+  const readerLine = useMemo(() => reader?.id ? lineFor(lines, reader.id) : -1, [lines, reader?.id])
+  const extent = Math.max(limit, cursorIndex + 2, sourceGroup + 1, readerLine + 1)
+  const items = useMemo(() => lines.slice(0, extent), [lines, extent])
+  // An open window's rows come with its own lines.
+  const shown = useMemo(() => items.flatMap<TimelineRow>(({ item }, i) =>
+    item.kind === 'row' ? [item.row] : item.kind === 'window' && lines[i + 1]?.nested ? [] : item.rows), [items, lines])
   const selection = useTimelineSelection(received, shown, accounts)
   const reading = browsing && !selection.open ? ordered[readerIndex] : undefined
   const readItem = (item: StreamItem) => {
+    const { id } = leadingRow(item)
     selection.setOpen(false)
-    setReader({ id: leadingRow(item).id })
+    setReader({ id })
+    // Show the record being read among its neighbours in the list.
+    const line = lines[lineFor(lines, id)]?.item
+    if (line?.kind === 'window') setExpanded(prev => new Set(prev).add(line.id))
   }
   useLayoutEffect(() => {
     if (reader?.id && readerIndex < 0) setReader({ id: null })
@@ -564,10 +590,12 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     source.scrollIntoView?.({ block: 'center', inline: 'nearest' })
   }, [citation, origin, items, outsideSource])
   const repeats = useMemo(() => repeatedCalls(results), [results])
-  const folded = useMemo(() => new Set(items.flatMap(item =>
-    item.kind === 'turn' && item !== items[sourceGroup] && !groupOpen(expanded, item) ? item.rows.map(row => row.id) : [])), [items, expanded, sourceGroup])
-  const remaining = ordered.length - items.length
-  const grouped = ordered.length < results.length
+  const folded = useMemo(() => new Set(items.flatMap(({ item }, i) =>
+    (item.kind === 'window' && !lines[i + 1]?.nested)
+      || (item.kind === 'turn' && i !== sourceGroup && !groupOpen(expanded, item)) ? item.rows.map(row => row.id) : [])), [items, lines, expanded, sourceGroup])
+  const remaining = lines.length - items.length
+  const lineCount = useMemo(() => lines.reduce((sum, line) => sum + Number(!line.nested), 0), [lines])
+  const grouped = lineCount < results.length
   // A receipt can arrive, disappear or fold into a thread between keys.
   // Never open the new occupant of an old position.
   const navCount = items.length
@@ -578,7 +606,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   // page may move the selected row while the reader is looking elsewhere.
   useLayoutEffect(() => {
     if (cursorRow !== null) revealCursor(start.current)
-  }, [cursorRow, mode, scale])
+  }, [cursorRow, mode, scale, stretch])
   useShortcutHandler(
     'workspace',
     (event) => {
@@ -611,10 +639,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       if (navCount === 0) return false
 
       const moveTo = (index: number) => {
-        const item = items[index]
-        if (!item) return
+        const line = items[index]
+        if (!line) return
         if (index === cursorIndex) revealCursor(start.current)
-        else setCursorRow(leadingRow(item).id)
+        else setCursorRow(lineAnchor(line))
       }
       if (event.code === 'KeyJ' || event.code === 'ArrowDown') {
         event.preventDefault()
@@ -645,11 +673,12 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         return true
       }
 
-      const item = items[cursorIndex]
+      const item = items[cursorIndex]?.item
       if ((event.key === ' ' || event.key === 'Enter') && item) {
         event.preventDefault()
         if (event.repeat) return true
-        if (browsing) readItem(item)
+        if (item.kind === 'window') toggleGroup(item)
+        else if (browsing) readItem(item)
         else if (item.kind !== 'row') toggleGroup(item)
         else toggleDetail(item.row)
         return true
@@ -667,21 +696,21 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     }
     setOpenReceipts(kept)
   }, [results, openReceipts, setOpenReceipts])
-  const lastChoice = useRef<{ later: TimelineFilters; timeBasis: typeof timeBasis; compact: boolean; expanded: ReadonlySet<string>; reader: string | null | undefined } | null>(null)
+  const lastChoice = useRef<{ later: TimelineFilters; timeBasis: typeof timeBasis; compact: boolean; stretch: typeof stretch; expanded: ReadonlySet<string>; reader: string | null | undefined } | null>(null)
   const readTarget = browsing ? reading && reader ? reader.id : null : undefined
   useEffect(() => {
     const prior = lastChoice.current
     if (!onFilter || (prior?.later === later && prior.timeBasis === timeBasis && prior.compact === compact
-      && prior.expanded === expanded && prior.reader === readTarget)) return
+      && prior.stretch === stretch && prior.expanded === expanded && prior.reader === readTarget)) return
     // A route change remounts this list but keeps the result reader. Hand it
     // the first matching rows once, without cancelling on each arriving page.
     const candidates: readonly TimelineRow[] = reading ? (reading.kind === 'row' ? [reading.row] : reading.rows) : browsing ? [] : shown
     const visible = candidates.filter((row): row is TimelineCall =>
       row.flow === 'tool' && !row.summary && (browsing || (!folded.has(row.id) && (!compact || expanded.has(row.id)))))
     if (!prior && busy && !visible.length) return
-    lastChoice.current = { later, timeBasis, compact, expanded, reader: readTarget }
+    lastChoice.current = { later, timeBasis, compact, stretch, expanded, reader: readTarget }
     onFilter(visible)
-  }, [later, timeBasis, compact, expanded, shown, folded, onFilter, busy, readTarget, reading, browsing])
+  }, [later, timeBasis, compact, stretch, expanded, shown, folded, onFilter, busy, readTarget, reading, browsing])
   useEffect(() => {
     if (remaining <= 0 || !next.current || typeof IntersectionObserver !== 'function') return
     const observer = new IntersectionObserver(entries => {
@@ -725,7 +754,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const hasDates = !!(filters.from || filters.to)
   const hasHour = filters.hour !== undefined
   const pickedScopes = (filters.scopes ?? []).map((key, index) => {
-    const scope = (scopes.get(key) ?? hiddenScopes.get(key) ?? hiddenRawScopes.get(key))?.scope
+    const scope = (scopes.get(key) ?? hiddenScopes.get(key))?.scope
     const { group, service, account } = scope ?? rememberedScope(key) ?? {}
     // A saved filter identifies an alias. It does not authorize an account.
     const choice = account && changes?.choices.get(serviceKey(account))
@@ -777,6 +806,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     preferences?.update({ rawTools })
     returnToStart()
   }
+  const showAsks = (asks: AskVisibility) => {
+    preferences?.update({ asks })
+    returnToStart()
+  }
   const reversedDates = filters.from && filters.to && filters.from > filters.to
   const countLabel = results.length === 0 && (busy || incomplete)
     ? busy ? '조회 중' : '조회 불완전'
@@ -822,12 +855,14 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       ` : html`
         <div className="ct-stream">
         <div className="ct-list">
-          ${items.map((item, i) => {
-            const lead = leadingRow(item)
+          ${items.map((line, i) => {
+            const { item, nested } = line
+            const lead = leadingOf(line)
             const before = items[i - 1]
-            const previous = before && leadingRow(before)
-            const open = item.kind !== 'row' && (i === sourceGroup || groupOpen(expanded, item))
-            return html`<div key=${streamItemId(item)}>
+            const previous = before && leadingOf(before)
+            const open = item.kind === 'window' ? lines[i + 1]?.nested === true
+              : item.kind !== 'row' && (i === sourceGroup || groupOpen(expanded, item))
+            return html`<div key=${item.kind === 'window' ? item.id : streamItemId(item)} data-nested=${nested || undefined}>
               ${(!previous || previous.day !== lead.day) && html`<h2 className="ct-day">
                 ${lead.instant ? dateLabel.format(lead.instant) : '시각 미기록'}
                 ${lead.instant && html`<small>${displayZone}</small>`}
@@ -835,7 +870,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               <div
                 data-ct-nav-index=${i}
                 data-kbd-cursor=${cursorIndex === i ? 'true' : undefined}>
-                ${browsing ? html`<${OutputLine} item=${item} current=${item === reading} names=${accounts?.personal} onOpen=${() => readItem(item)} />`
+                ${item.kind === 'window' ? html`<${WindowRow} span=${item} names=${accounts?.personal} open=${open} toggle=${() => toggleGroup(item)} />`
+                  : browsing ? html`<${OutputLine} item=${item} current=${item === reading} names=${accounts?.personal} onOpen=${() => readItem(item)} />`
                   : renderItem(item, open)}
               </div>
             </div>`
@@ -850,7 +886,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       <div className="ct-controls" ref=${bar}>
         <div className="ct-title">
           <h1><${Clock3} size=${20} aria-hidden="true" />${linked ? '수발신 기록' : resolveCopy(NAV_ACCESS_COPY.connectorTimeline)}</h1>
-          <span className="ct-count" aria-live="polite">${countLabel}${grouped && ' · ' + ordered.length.toLocaleString() + '줄'}</span>
+          <span className="ct-count" aria-live="polite">${countLabel}${grouped && ' · ' + lineCount.toLocaleString() + '줄'}</span>
           ${scopeSwitch}
           ${!linked && summaryKeepers.length > 0 && html`<button type="button" className="ct-summary" aria-pressed=${summaryOpen}
             title="기간 요약" onClick=${() => setSummaryOpen(!summaryOpen)}>
@@ -927,6 +963,19 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
                 <option value="ten_minutes">10분</option>
                 <option value="hour">1시간</option>
               </select>`}
+            ${mode === 'stream' && !linked && html`<label title="한 열 목록을 시간대별로 묶습니다.">
+              <${Clock3} size=${15} aria-hidden="true" />
+              <select aria-label="시간 묶음" disabled=${!foldable} value=${stretch ?? ''}
+                onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
+                  const value = input(e)
+                  const next = windowMinutes.find(n => String(n) === value)
+                  setMinutes(next)
+                  preferences?.update({ window: next })
+                }}>
+                <option value="">매번 표시</option>
+                ${windowMinutes.map(n => html`<option key=${n} value=${n}>${n}분 묶음</option>`)}
+              </select>
+            </label>`}
           </div>
           ${!linked && html`<div className="ct-density" role="group" aria-label="타임라인 표시 방식">
             <button type="button" aria-pressed=${!browsing && !compact} onClick=${() => { setReader(null); setCompact(false) }}>
@@ -937,8 +986,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             </button>
             ${mode === 'stream' && !origin && html`<button type="button" aria-pressed=${browsing}
               onClick=${() => {
-                const item = items[cursorIndex] ?? items[0]
-                if (item) readItem(item)
+                const item = (items[cursorIndex] ?? items[0])?.item
+                if (item) readItem(item.kind === 'window' ? item.items[0]! : item)
                 else setReader({ id: null })
               }}><${PanelRightOpen} size=${15} aria-hidden="true" /> 결과 패널</button>`}
           </div>`}
@@ -1158,8 +1207,25 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               <option value="hidden">원문 전용 숨김${hiddenRawTools.length > 0 ? ` · ${hiddenRawTools.length.toLocaleString()}건` : ''}</option>
             </select>
           </label>`}
+        ${preferences && decisions && directAsks && preferences.view.asks !== 'all' && html`
+          <span role="status">이 링크를 보는 동안 AskUser를 모두 표시합니다.</span>`}
+        ${preferences && decisions && !linked && !directAsks && !messagesOnly && html`
+          <label className="ct-webhook-mode" data-pinned="true" data-quiet=${preferences.view.asks !== 'all'}
+            title="표시할 기록만 고릅니다. 숨긴 질문도 계속 답을 기다립니다.">
+            <${MessageCircleQuestion} size=${14} aria-hidden="true" />
+            <select value=${preferences.view.asks} aria-label="AskUser 표시"
+              onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
+                const asks = input(e)
+                if (asks === 'all' || asks === 'unwithdrawn' || asks === 'hidden') showAsks(asks)
+              }}>
+              <option value="all">AskUser 모두</option>
+              ${(['unwithdrawn', 'hidden'] as const).map(id => html`<option key=${id} value=${id}>
+                ${askChoices[id] + (askView === id && hiddenAsks.length > 0 ? ` · ${hiddenAsks.length.toLocaleString()}건` : '')}</option>`)}
+            </select>
+          </label>`}
         ${decisions && !linked && !messagesOnly && (!filters.flow || filters.flow === 'decision') && html`
           <${DecisionCoverage} controls=${decisions} rows=${results} filters=${filters} sources=${sources}
+            questionsHidden=${askView === 'hidden'}
             onHistory=${() => {
               decisions.setIncludeEarlier(!decisions.includeEarlier)
               returnToStart()
@@ -1181,6 +1247,9 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             : hiddenRawMatches > 0 ? html`
               원문 전용 숨김 설정으로 일치하는 템플릿 없는 호출 ${hiddenRawMatches.toLocaleString()}건을 볼 수 없습니다.
               <button type="button" className="ct-next" onClick=${() => showRawTools('all')}>원문 전용 모두로 변경</button>`
+            : hiddenAskMatches > 0 ? html`
+              AskUser 숨김 설정으로 일치하는 질문 ${hiddenAskMatches.toLocaleString()}건을 볼 수 없습니다.
+              <button type="button" className="ct-next" onClick=${() => showAsks('all')}>AskUser 모두로 변경</button>`
             : hiddenPatches > 0 && later === filters ? html`
               패치 활동은 Keeper별로 나뉘지 않습니다. 필터를 해제하면 ${hiddenPatches.toLocaleString()}건을 볼 수 있습니다.
               <button type="button" className="ct-next" onClick=${() => patch({ keepers: [] }, { stayOnLink: true })}>Keeper 필터 해제</button>`

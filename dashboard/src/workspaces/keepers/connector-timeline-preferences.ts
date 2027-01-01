@@ -13,20 +13,27 @@ import type { WebhookVisibility } from './external-activity'
 export type PatchVisibility = 'all' | 'hidden'
 // Hiding only narrows this list. Unstructured tool calls remain recorded.
 export type RawToolVisibility = 'all' | 'hidden'
+export const windowMinutes = [5, 10, 15, 30, 60] as const
+export type WindowMinutes = typeof windowMinutes[number]
+// Hiding only narrows this list. Questions stay open and keep their answers.
+export type AskVisibility = 'all' | 'unwithdrawn' | 'hidden'
 
 interface View {
   readonly columns?: ColumnMode | 'stream'
   readonly scale?: TimeScale
+  /** Absent, each line of the one-column list stands on its own. */
+  readonly window?: WindowMinutes
   readonly compact: boolean
   readonly focused?: boolean
   readonly clock: 'received' | 'occurred'
   readonly webhooks: WebhookVisibility
   readonly patches: PatchVisibility
   readonly rawTools: RawToolVisibility
+  readonly asks: AskVisibility
   readonly filters: TimelineFilters
 }
 
-const defaults: View = { compact: false, clock: 'received', webhooks: 'all', patches: 'all', rawTools: 'all', filters: {} }
+const defaults: View = { compact: false, clock: 'received', webhooks: 'all', patches: 'all', rawTools: 'all', asks: 'all', filters: {} }
 
 export function timelinePreferenceKey(session: AuthSession) {
   if (session.kind !== 'signed_in' || !session.accountId || !session.workspaceId) return null
@@ -76,11 +83,13 @@ const storedView = Schema.decodeUnknownSync(Schema.Struct({
   focused: Schema.optional(Schema.Boolean),
   columns: Schema.optional(Schema.Literal('stream', 'keeper', 'account', 'service', 'runtime')),
   scale: Schema.optional(Schema.Literal('second', 'minute', 'ten_minutes', 'hour')),
+  window: Schema.optional(Schema.Literal(...windowMinutes)),
   clock: Schema.optionalWith(Schema.Literal('received', 'occurred'), { default: () => 'received' as const }),
   webhooks: Schema.Literal('all', 'problems', 'hidden'),
   // A view saved before this choice existed keeps its other settings.
   patches: Schema.optionalWith(Schema.Literal('all', 'hidden'), { default: () => 'all' as const }),
   rawTools: Schema.optionalWith(Schema.Literal('all', 'hidden'), { default: () => 'all' as const }),
+  asks: Schema.optionalWith(Schema.Literal('all', 'unwithdrawn', 'hidden'), { default: () => 'all' as const }),
   filters: Schema.Struct({
     flow: Schema.optional(Schema.declare((id): id is keyof typeof flows => typeof id === 'string' && Object.hasOwn(flows, id))),
     messagesOnly: Schema.optional(Schema.Literal(true)),

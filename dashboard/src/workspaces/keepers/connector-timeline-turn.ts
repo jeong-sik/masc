@@ -7,6 +7,7 @@ import { clock } from './connector-timeline-labels'
 import type { TimelineCall } from './connector-timeline-model'
 import type { ApprovalGroup, TurnGroup, WebhookGroup } from './connector-timeline-turns'
 import { TimelineStamp } from './connector-timeline-selection'
+import { windowSummary, type TimeWindow } from './connector-timeline-windows'
 import './connector-timeline-turn.css'
 
 interface Operation {
@@ -72,6 +73,37 @@ export function TurnRow({ group, names, repeats, open, toggle, children }: {
     </div>
     ${open && html`<div id=${callsId} className="ct-turn-calls">${children}</div>`}
   </div>`
+}
+
+// A line has room for a few Keepers; the rest are counted.
+const shownKeepers = 4
+
+/** One stretch of the clock behind a single line: which Keepers did what, and
+ *  how many calls failed or questions still wait inside. */
+export function WindowRow({ span, names, open, toggle }: {
+  readonly span: TimeWindow; readonly names?: ReadonlyMap<string, string>; readonly open: boolean; readonly toggle: () => void
+}) {
+  const { keepers, failed, waiting } = windowSummary(span)
+  const rest = keepers.length - shownKeepers
+  return html`<button type="button" className="ct-window" aria-expanded=${open} onClick=${toggle}>
+    <span className="ct-window-range"><${ChevronRight} size=${16} aria-hidden="true" />${span.range}</span>
+    <span className="ct-window-keepers">
+      ${keepers.slice(0, shownKeepers).map(({ keeper, deeds }) => {
+        const name = keeper === null ? '공용' : names?.get(keeper) ?? keeper
+        return html`<span key=${keeper ?? ''}>
+          ${keeper !== null && html`<${KeeperBadge} id=${keeper} name=${name} portrait size="sm" variant="sigil" />`}
+          <bdi>${name}</bdi>
+          <small>${deeds.map(([label, count]) => label + ' ' + count.toLocaleString()).join(' · ')}</small>
+        </span>`
+      })}
+      ${rest > 0 && html`<small>외 ${rest}명</small>`}
+    </span>
+    <span className="ct-window-state">
+      ${failed > 0 && html`<span data-state="failed">실패 ${failed.toLocaleString()}</span>`}
+      ${waiting > 0 && html`<span data-state="waiting">응답 대기 ${waiting.toLocaleString()}</span>`}
+      <span>${span.items.length.toLocaleString()}줄</span>
+    </span>
+  </button>`
 }
 
 export function ActivityGroupRow({ group, names, open, toggle, children }: {

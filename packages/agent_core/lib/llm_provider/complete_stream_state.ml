@@ -499,11 +499,15 @@ let terminal_usage (usage : Types.delta_usage) : Types.api_usage option =
 
 let telemetry state ~model ~response_replay ~inline_content_replay =
   let usage = Option.value state.usage ~default:Types.empty_delta_usage in
+  (* [input_snapshot] says whether a delta may withdraw a prior total.
+     It does not say that both counts were observed. Preserve omissions
+     before [terminal_usage] projects sparse fields onto integer counters. *)
   let reported_token_usage =
-    if usage.input_snapshot then
-      Some { Types.reported_input_tokens = usage.input_tokens
-           ; reported_output_tokens = usage.output_tokens }
-    else None
+    Option.map
+      (fun (delta : Types.delta_usage) ->
+        { Types.reported_input_tokens = delta.input_tokens
+        ; reported_output_tokens = delta.output_tokens })
+      state.usage
   in
   { Types.default_inference_telemetry with
     reported_token_usage

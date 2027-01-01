@@ -65,6 +65,8 @@ val failure : t -> Types.stream_error option
     counter or cost zero is an observation; an all-[None] delta is not.
     Inline Chat carrier witnesses are validated against exact accumulated block
     identities and persisted in response telemetry.
-    This does not restore per-field absence already lost by a parser or by
-    the integer fields of {!Types.api_usage}. *)
+    {!Types.reported_tokens} retains the separate presence of the input and
+    output counters seen by this accumulator, including sparse deltas with
+    no input snapshot. [usage] still has integer fields. A value a parser
+    already supplied as an integer cannot be made absent here. *)
 val finalize : t -> receipt

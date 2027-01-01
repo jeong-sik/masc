@@ -405,18 +405,28 @@ let test_provider_usage_parsers_clamp_negatives_and_saturate () =
       {|{"type":"message_start","message":{"id":"m1","model":"claude-sonnet-4-5","usage":{"input_tokens":-100,"output_tokens":-20,"cache_creation_input_tokens":-5,"cache_read_input_tokens":-15}}}|}
   in
   (match start_events with
-   | [ Llm_provider.Types.MessageStart { usage = Some u; _ }
+   | [ Llm_provider.Types.MessageStart { usage = None; _ }
      ; Llm_provider.Types.MessageDelta { stop_reason = None; usage = Some evidence } ] ->
      check bool "negative total cannot authorize a cache price" true
        (match evidence.cache_write_breakdown with
         | Some breakdown -> breakdown.rejected_fields = [ Llm_provider.Types.Write_total ]
         | None -> false);
      check (option int) "rejection is not a measured zero" None evidence.cache_creation_input_tokens;
-     check int "sse message_start input clamped" 0 u.input_tokens;
-     check int "sse message_start output clamped" 0 u.output_tokens;
-     check int "sse message_start cache_creation clamped" 0 u.cache_creation_input_tokens;
-     check int "sse message_start cache_read clamped" 0 u.cache_read_input_tokens
-   | _ -> fail "expected compatibility counts and the rejected cache total");
+     check bool "the invalid inclusive sum withdraws earlier input" true evidence.input_snapshot;
+     check (option int) "negative input rejected" None evidence.input_tokens;
+     check (option int) "negative output rejected" None evidence.output_tokens;
+     check (option int) "negative cache read rejected" None evidence.cache_read_input_tokens
+   | _ -> fail "expected an unpriced start and explicit rejection evidence");
+  (match
+     Llm_provider.Streaming.parse_sse_events
+       (Some "message_start")
+       {|{"type":"message_start","message":{"id":"m2","model":"claude-sonnet-4-5","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0}}}|}
+   with
+   | [ Llm_provider.Types.MessageStart { usage = Some u; _ } ] ->
+     check int "reported zero input" 0 u.input_tokens;
+     check int "reported zero output" 0 u.output_tokens;
+     check int "reported zero cache read" 0 u.cache_read_input_tokens
+   | _ -> fail "reported zeros must remain available");
   let delta_events =
     Llm_provider.Streaming.parse_sse_events
       (Some "message_delta")

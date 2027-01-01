@@ -920,7 +920,7 @@ class AirPlayoutMixin(StationTiming):
                     if booked is not None and (fill := self._start_station_break(ch, st, now, key, end, timed_only=True,
                                                                                  booked=booked)):
                         return fill, False
-                    ending = self.song_ending(ch, st, seg, now, end) if seg["kind"] == SegmentKind.TRACK else None
+                    ending = self.song_ending(ch, st, seg, key, now, end) if seg["kind"] == SegmentKind.TRACK else None
                     if ending:
                         until = ending.ends_at / 1000
                 started = self.scripts.start_item(seg, now, until=until)

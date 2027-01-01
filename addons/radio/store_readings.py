@@ -221,6 +221,11 @@ class ReadingsStoreMixin(StoreSession):
         return self.db.execute("SELECT 1 FROM track_intros WHERE track_segment_id=?",
                                (track_segment_id,)).fetchone() is not None
 
+    def answers_request(self, segment_id: str) -> bool:
+        """A listener asked for this song or line."""
+        return self.db.execute("SELECT 1 FROM listener_requests WHERE reply_segment_id=?",
+                               (segment_id,)).fetchone() is not None
+
     def station_measurements(self) -> dict[str, float]:
         try:
             data = json.loads(self.get_meta("station_durations_v1") or "{}")

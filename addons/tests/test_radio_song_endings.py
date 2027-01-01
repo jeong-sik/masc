@@ -51,18 +51,24 @@ class SongEndings(BroadcastCase):
             (self.store.audio_dir / ad.filename).write_bytes(b"ID3EXAMPLE")
         self.air.breaks = StationBreaks(self.store.audio_dir, ads)
 
-    async def _introduce(self, seconds_before):
-        """The song before this one ends `seconds_before` the minute, with the next introduction queued."""
+    async def _prepare(self, seconds_before, **line):
+        """The song before this one is ending `seconds_before` the minute, with the next introduction queued."""
         self.now = MINUTE - seconds_before - SONG_SECONDS
         programme = self.air._programme_key(self.config.station.channel("main"), self.now)
         earlier = self.store.enqueue_segment(
             channel="main", kind=SegmentKind.TRACK, duration=SONG_SECONDS, speaker="host-a", title="앞 곡",
             track_id=self.track["id"], programme_key=programme, now=self.now)
         self.store.start_segment(earlier["id"], self.now)
-        await self.air.speak(actor="host-a", text="다음 곡 들려 드릴게요.", consent=True, track_id=self.track["id"])
+        await self.air.speak(actor="host-a", text="다음 곡 들려 드릴게요.", consent=True, track_id=self.track["id"], **line)
         self.assertEqual(self.store.current_segment("main")["id"], earlier["id"])
         self.now = MINUTE - seconds_before
+
+    async def _introduce(self, seconds_before, **line):
+        await self._prepare(seconds_before, **line)
         await self.air.tick(self.now)
+
+    def _request(self, at):
+        return self.store.add_listener_request(channel="main", listener_name="L", query_text="한 곡 부탁해요", now=at)
 
     async def _aired(self, count):
         """What airs from now on, as (what, seconds from the minute, seconds on air)."""
@@ -108,6 +114,29 @@ class SongEndings(BroadcastCase):
         song = -40 + INTRO_SECONDS
         self.assertEqual(await self._aired(3), [
             ("intro", -40, INTRO_SECONDS), ("song", song, SONG_SECONDS), ("ad", song + SONG_SECONDS, AD_SECONDS)])
+
+    async def test_an_ad_airs_before_a_song_that_has_no_introduction(self):
+        self._book_ads("first", "second")
+        await self._introduce(120)
+        intro, = await self._aired(1)
+        self.assertEqual(intro, ("intro", -120, INTRO_SECONDS))
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        self.assertEqual(await self._aired(3), [
+            ("song", -114, 114), ("ad", 0, AD_SECONDS), ("song", AD_SECONDS, SONG_SECONDS)])
+
+    async def test_a_song_is_not_cut_for_an_ad_that_would_wait_for_a_listener(self):
+        self._book_ads("first")
+        await self._prepare(120)
+        self._request(self.now)
+        await self.air.tick(self.now)
+        self.assertEqual(await self._aired(2), [("intro", -120, INTRO_SECONDS), ("song", -114, SONG_SECONDS)])
+
+    async def test_a_listeners_own_song_airs_whole(self):
+        self._book_ads("first")
+        asked = self._request(MINUTE - 120 - SONG_SECONDS)
+        await self._introduce(120, request_id=asked["id"])
+        self.assertEqual(await self._aired(3), [
+            ("intro", -120, INTRO_SECONDS), ("song", -114, SONG_SECONDS), ("ad", -114 + SONG_SECONDS, AD_SECONDS)])
 
     async def test_a_song_that_ends_before_the_minute_is_left_alone(self):
         self._book_ads("first")

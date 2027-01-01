@@ -11,9 +11,9 @@ class Trial(DiscussionTiming):
         at=reserve._kst_ts(16,30)
         room=96.475067 if self.case!="overrun" else 40.98
         self.now=at-room-self.track["seconds"]-6
-        clip=StationClip("Booked","Ad","ad.mp3",15.130998,None,
+        clip=StationClip("Booked","Ad","ad.mp3" if self.case=="invalid_ad" else "station-ad.mp3",15.130998,None,
                          Rotation("ad",minute=30,start=at,end=at+480,channels=("main",)))
-        other=StationClip("Theme","Intro","theme.mp3",37,6,
+        other=StationClip("Theme","Intro","station-theme.mp3",37,6,
                          Rotation("original",channels=("cinema",)),"a"*64)
         for item in (clip,other):
             (self.store.audio_dir/item.filename).write_bytes(b"ID3"+bytes(512))
@@ -42,7 +42,7 @@ class Trial(DiscussionTiming):
         before=await self.call("host-a","radio_status",channel="main")
         shown=before["my_active_shift"]["next_break"].get("after_solo")
         self.assertEqual(shown,(await self.next_discussion()).get("after_solo"))
-        if self.case in ("listener","withdrawn_file") or version=="parent":
+        if self.case in ("listener","withdrawn_file","invalid_ad") or version=="parent":
             self.assertIsNone(shown)
         else:
             self.assertEqual(shown,dict(notice_at=at,seconds_before_notice=55 if self.case=="room" else 0))
@@ -74,7 +74,7 @@ class Trial(DiscussionTiming):
         rows.append(r)
         print("MEASURE",json.dumps(r),flush=True)
 suite=unittest.TestSuite()
-for case in ["room","overrun","listener","withdrawn_file"]:
+for case in ["room","overrun","listener","withdrawn_file","invalid_ad"]:
     t=Trial("runTest");t.case=case;suite.addTest(t)
 res=unittest.TextTestRunner(verbosity=2).run(suite)
 Path(folder,version+"-notice.json").write_text(json.dumps(rows))

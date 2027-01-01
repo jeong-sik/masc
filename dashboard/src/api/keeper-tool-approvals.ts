@@ -16,7 +16,7 @@ import { authSession } from '../core/auth'
 import { runOutboxMutation } from '../core/mutation-outbox'
 import { apiMutate, decodeFailed, type ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
-import { isRecord } from '../lib/type-guards'
+import { isNonBlank, isRecord } from '../lib/type-guards'
 
 /** A review refusal leaves the question unanswered. Other failures may have no receipt. */
 export function toolApprovalRefusalMessage({ status, code }: ApiError): string | null {
@@ -153,19 +153,20 @@ export async function readKeeperToolApprovals(
   const seenCalls = new Set<string>()
   const seenApprovals = new Set<string>()
   const rows: KeeperToolApprovalRow[] = []
-  const exact = (value: unknown) => typeof value === 'string' && !!value && value.trim() === value
-  for (const wait of waits) {
-    if (!wait || !exact(wait.keeperName) || !exact(wait.toolCallId) || !exact(wait.approvalId) || !exact(wait.tool)
+  // A provider's toolCallId is opaque, including surrounding whitespace.
+  for (const [index, wait] of waits.entries()) {
+    if (!wait || !isNonBlank(wait.keeperName) || wait.keeperName.trim() !== wait.keeperName
+      || !isNonBlank(wait.toolCallId) || !isNonBlank(wait.approvalId) || !isNonBlank(wait.tool)
       || typeof wait.args !== 'string' || typeof wait.question !== 'string' || typeof wait.because !== 'string'
       || !Number.isFinite(wait.askedAt) || typeof wait.viewerCanAnswer !== 'boolean'
       || (wait.timeoutSec !== null && (typeof wait.timeoutSec !== 'number'
         || !Number.isFinite(wait.timeoutSec) || wait.timeoutSec < 0))) {
-      return err(decodeFailed('도구 승인 대기의 대상과 내용을 확인할 수 없습니다.'))
+      return err(decodeFailed(`도구 승인 대기 목록 ${index + 1}번째 요청의 대상과 내용을 확인할 수 없습니다.`))
     }
     const call = JSON.stringify([wait.keeperName, wait.toolCallId])
     const approval = JSON.stringify([wait.keeperName, wait.approvalId])
     if (seenCalls.has(call) || seenApprovals.has(approval)) {
-      return err(decodeFailed('같은 도구 승인 요청이 목록에 여러 번 나타납니다.'))
+      return err(decodeFailed(`도구 승인 대기 목록 ${index + 1}번째 요청이 앞선 요청과 중복됩니다.`))
     }
     seenCalls.add(call)
     seenApprovals.add(approval)

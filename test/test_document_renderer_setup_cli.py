@@ -24,6 +24,7 @@ default = "main"
 steps = [{ service = "deepseek", model = "deepseek-v4-pro" }]
 [sandbox]
 document_renderer_runtime = "apple_container"
+microvm_dns = "192.0.2.53"
 """
 
 
@@ -36,7 +37,11 @@ class DocumentRendererSetupCommand(unittest.TestCase):
             (self.root / folder).mkdir()
         for engine in ("docker", "container"):
             program = self.root / "engines" / engine
-            program.write_text(f"#!/bin/sh\necho {engine} >> '{self.root}/asked'\nexit 1\n")
+            program.write_text(f"""#!/bin/sh
+echo {engine} >> '{self.root}/asked'
+[ "$1" != build ] || printf '%s\\n' "$@" > '{self.root}/build'
+exit 1
+""")
             program.chmod(0o755)
 
     def setup_document_renderer(self, *arguments):
@@ -48,12 +53,14 @@ class DocumentRendererSetupCommand(unittest.TestCase):
         asked = self.root / "asked"
         return result.returncode, result.stderr, set(asked.read_text().split()) if asked.exists() else set()
 
-    def test_the_engine_is_the_one_the_workspace_names(self):
+    def test_the_engine_and_its_nameserver_are_the_ones_the_workspace_names(self):
         config = self.root / "workspace/.masc/config"
         config.mkdir(parents=True)
         (config / "runtime.toml").write_text(RUNTIME_TOML)
         _, said, asked = self.setup_document_renderer("--base-path", str(self.root / "workspace"))
         self.assertEqual(asked, {"container"}, said)
+        build = (self.root / "build").read_text().splitlines()
+        self.assertEqual(build[build.index("--dns") + 1], "192.0.2.53")
 
     def test_a_mistyped_workspace_builds_nothing(self):
         for label, path in (("no folder", self.root / "workspcae"), ("no workspace", self.root / "elsewhere")):

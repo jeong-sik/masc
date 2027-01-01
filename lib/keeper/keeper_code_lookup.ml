@@ -479,6 +479,37 @@ let definition_lines ~run ~remaining_sec ~root ~path ~place ~symbol shown =
   List.map fst confirmed, lines, notes
 ;;
 
+let alias_notes = function
+  | 0 -> []
+  | n ->
+    [ Printf.sprintf
+        "No assignment was confirmed for %s in the source excerpts. These can include imports or declarations outside the excerpts."
+        (count n "TypeScript alias tag")
+    ]
+;;
+
+(* An import takes up room in a source read, not in the answer. Each
+   read uses only the time left from the original request. Stop on a
+   failed read rather than retrying it for every remaining candidate. *)
+let read_definitions ~run ~remaining_sec ~root ~path ~place ~symbol candidates =
+  let first, pending = List.partition (fun d -> priority d.evidence) candidates in
+  let rec fill room confirmed lines rejected rest =
+    let batch = List.take room rest in
+    let found, written, notes =
+      definition_lines ~run ~remaining_sec ~root ~path ~place ~symbol batch
+    in
+    let remaining = List.drop room rest in
+    let room = room - List.length found in
+    let rejected = rejected + List.length batch - List.length found in
+    let confirmed = List.rev_append found confirmed in
+    let lines = List.rev_append written lines in
+    if room > 0 && remaining <> [] && notes = []
+    then fill room confirmed lines rejected remaining
+    else List.rev confirmed, List.rev lines, remaining, notes @ alias_notes rejected
+  in
+  fill definitions_shown [] [] 0 (first @ pending)
+;;
+
 let other_lines ~place ~at_least others =
   let total = List.fold_left (fun sum (_, lines) -> sum + List.length lines) 0 others in
   let shown = List.take other_files_shown others in
@@ -557,18 +588,13 @@ let by_name ~run ~budget_sec ~root ~path ~symbol =
     let { definitions = candidates; notes } =
       tell_apart ~run ~remaining_sec ~root ~path ~symbol ~lines_of files
     in
-    (* Imports may outnumber definitions by a wide margin. A Ctags
-       pattern only gives an alias priority in the bounded window read. *)
-    let first, pending = List.partition (fun d -> priority d.evidence) candidates in
-    let ordered = first @ pending in
-    let shown = List.take definitions_shown ordered in
-    let confirmed, lines, line_notes =
-      definition_lines ~run ~remaining_sec ~root ~path ~place ~symbol shown
+    let confirmed, lines, remaining, line_notes =
+      read_definitions ~run ~remaining_sec ~root ~path ~place ~symbol candidates
     in
     let additional, unchecked =
       List.partition
         (fun d -> match d.evidence with Lookup.Tagged -> true | Alias_assignment | Alias_candidate -> false)
-        (List.drop definitions_shown ordered)
+        remaining
     in
     let notes =
       if unchecked = [] then notes
@@ -629,27 +655,27 @@ let outline ~run ~budget_sec ~root ~path =
     in
     (* Ctags also names what the file does not: an OCaml file's own module,
        a function without a name. Those names are not on their line. *)
+    let supported (tag : Lookup.tag) =
+      match tag.evidence with
+      | Lookup.Tagged -> true
+      | Alias_assignment | Alias_candidate ->
+        let first = tag.line - 1 in
+        first >= 0 && first < Array.length source
+        && confirmed_alias ~name:tag.name
+             (Array.sub source first (min (lines_around + 1) (Array.length source - first))
+              |> Array.to_list)
+    in
+    let visible, rejected = List.partition supported tags in
+    let notes = alias_notes (List.length rejected) in
     let entries =
       List.filter_map
         (fun (tag : Lookup.tag) ->
-           let supported =
-             match tag.evidence with
-             | Lookup.Tagged -> true
-             | Alias_assignment | Alias_candidate ->
-               let first = tag.line - 1 in
-               first >= 0 && first < Array.length source
-               && confirmed_alias ~name:tag.name
-                    (Array.sub source first (min (lines_around + 1) (Array.length source - first))
-                     |> Array.to_list)
-           in
-           if not supported then None
-           else
-             match written_at tag.line with
-             | None -> Some (tag.line, tag.name)
-             | Some written when String_util.contains_substring written tag.name ->
-               Some (tag.line, cut ~max_bytes:declaration_max_bytes written)
-             | Some _ -> None)
-        tags
+           match written_at tag.line with
+           | None -> Some (tag.line, tag.name)
+           | Some written when String_util.contains_substring written tag.name ->
+             Some (tag.line, cut ~max_bytes:declaration_max_bytes written)
+           | Some _ -> None)
+        visible
       |> List.sort_uniq compare
     in
     let rec fit acc size = function
@@ -662,12 +688,13 @@ let outline ~run ~budget_sec ~root ~path =
         else fit (row :: acc) size rest
     in
     (match entries with
-     | [] -> Ok (Printf.sprintf "Ctags found no definition in %s." file)
+     | [] when notes = [] -> Ok (Printf.sprintf "Ctags found no definition in %s." file)
+     | [] -> Ok (answer (file :: notes))
      | _ :: _ ->
-       let rows, left_out = fit [] 0 entries in
+       let rows, left_out = fit [] (String.length (answer (file :: notes))) entries in
        Ok
          (answer
-            ((file :: rows)
+            ((file :: notes @ rows)
              @
              if left_out > 0
              then

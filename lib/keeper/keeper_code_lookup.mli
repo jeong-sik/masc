@@ -5,7 +5,9 @@
     root. It says what was not looked at: a definition that was not
     recognised is still among the places the name appears, and is never
     reported as missing. A TypeScript alias needs an assignment in the
-    lines read from the file. Ctags also labels imports as aliases. *)
+    lines read from the file. Ctags also labels imports as aliases. While
+    there is time, keep reading candidates until the displayed definitions
+    are filled. Both answers say how many alias tags lacked confirmation. *)
 
 type failure =
   | Lane of Keeper_sandbox_code_lookup.refusal Keeper_sandbox_tree_read.error

@@ -427,12 +427,20 @@ let test_aliases_use_source_in_the_outline () =
       ]
   in
   let source = "import {\ntype alpha\n} from './words'\n  type beta\n  = number\nconst word = 'type gamma = number'\n" in
-  let run, _ = sandbox [ finished (ts ^ "\000f\000" ^ tags ^ "\000" ^ source) ] in
-  match Answer.outline ~run ~budget_sec ~root ~path:ts with
-  | Error _ -> Alcotest.fail "the sandbox supplied a readable outline"
-  | Ok text ->
-    says text "type beta";
-    List.iter (silent_on text) [ "alpha"; "gamma"; "beyond" ]
+  let read source =
+    let run, _ = sandbox [ finished (ts ^ "\000f\000" ^ tags ^ "\000" ^ source) ] in
+    match Answer.outline ~run ~budget_sec ~root ~path:ts with
+    | Error _ -> Alcotest.fail "the sandbox supplied a readable outline"
+    | Ok text -> text
+  in
+  let text = read source in
+  says text "type beta";
+  says text "3 TypeScript alias tags";
+  List.iter (silent_on text) [ "alpha"; "gamma"; "beyond" ];
+  let cut = read "import {\ntype alpha\n} from './words'\nexport type beta<\n" in
+  says cut "4 TypeScript alias tags";
+  silent_on cut "Ctags found no definition";
+  silent_on cut "type beta"
 ;;
 
 let test_uncertain_aliases_cannot_displace_a_declaration () =
@@ -450,38 +458,66 @@ let test_uncertain_aliases_cannot_displace_a_declaration () =
     in
     {|{"_type":"tag","extras":"inputFile","name":"file","line":1}|} ^ "\n" ^ row ^ "\n=\n"
   in
-  let uses = List.init 8 (fun i -> Printf.sprintf "a%d.ts" i) in
-  let paths = uses @ [ "z.ts" ] in
-  let run, _ =
-    sandbox
-      [ finished (found (List.map (fun path -> path, 1) paths))
-      ; finished
-          (folder
-           ^ String.concat "" (List.map (fun _ -> tagged ~line:1 ~pattern:"/^type alpha$/") uses)
-           ^ tagged ~line:1 ~pattern:"/^export type alpha = number$/")
-      ]
+  let lookup ?(refuse = false) sources =
+    let run, _ =
+      sandbox
+        [ finished (found (List.map (fun (path, _) -> path, 1) sources))
+        ; finished
+            (folder
+             ^ String.concat ""
+                 (List.map
+                    (fun (_, (first, _)) -> tagged ~line:1 ~pattern:("/^" ^ first ^ "$/"))
+                    sources))
+        ]
+    in
+    let calls = ref 0 and asked = ref [] in
+    let run ~timeout_sec argv =
+      incr calls;
+      if !calls < 3 then run ~timeout_sec argv
+      else (
+        let rec read = function
+          | [] -> []
+          | file :: _first :: _last :: rest ->
+            let base = Filename.basename file in
+            let first, following = List.assoc base sources in
+            let here = window (first :: following) in
+            asked := base :: !asked;
+            here :: read rest
+          | [ _ ] | [ _; _ ] -> Alcotest.fail "each source window needs a file and bounds"
+        in
+        let windows = read (List.drop 6 argv) in
+        if refuse then refused Lookup.Path_missing else finished (folder ^ String.concat "" windows))
+    in
+    let answer = by_name run in
+    answer, List.rev !asked, !calls
   in
-  let calls = ref 0 in
-  let run ~timeout_sec argv =
-    incr calls;
-    if !calls < 3 then run ~timeout_sec argv
-    else (
-      let rec read = function
-        | [] -> []
-        | file :: _first :: _last :: rest ->
-          let text =
-            if Filename.basename file = "z.ts" then [ "export type alpha = number" ]
-            else [ "type alpha"; "} from './z'" ]
-          in
-          window text :: read rest
-        | [ _ ] | [ _; _ ] -> Alcotest.fail "each source window needs a file and bounds"
-      in
-      finished (folder ^ String.concat "" (read (List.drop 6 argv))))
+  let uses =
+    List.init 8 (fun i -> Printf.sprintf "a%d.ts" i, ("type alpha", [ "} from './z'" ]))
   in
-  let answer = by_name run in
-  Alcotest.(check int) "one search, one tag read and one source read" 3 !calls;
-  says answer "repo/z.ts:1 export type alpha";
-  says answer "repo/a0.ts: 1"
+  let paths = List.map fst uses in
+  let named source = uses @ [ "z.ts", source ] in
+  let text, asked, calls = lookup (named ("export type alpha = number", [])) in
+  Alcotest.(check int) "read the pages needed to fill the answer" 4 calls;
+  Alcotest.(check (list string)) "read likely definitions first" ("z.ts" :: paths) asked;
+  says text "repo/z.ts:1 export type alpha";
+  says text "repo/a0.ts: 1";
+  let many = named ("export type alpha<", [ " T extends string"; "> = T[]" ]) in
+  let text, asked, calls = lookup many in
+  Alcotest.(check int) "a second page for the multiline definition" 4 calls;
+  Alcotest.(check (list string)) "each candidate is asked once" (paths @ [ "z.ts" ]) asked;
+  says text "repo/z.ts:1 export type alpha";
+  says text "8 other lines";
+  says text "8 TypeScript alias tags";
+  let failed, _, calls = lookup ~refuse:true many in
+  Alcotest.(check int) "stop after the first refusal" 3 calls;
+  says failed "9 other lines";
+  says failed "3 lines with possible TypeScript aliases";
+  says failed "place changed";
+  let declarations = List.map (fun path -> path, ("type alpha = number", [])) paths in
+  let text, asked, calls = lookup declarations in
+  Alcotest.(check int) "stop at six confirmed definitions" 3 calls;
+  Alcotest.(check (list string)) "no read for undisplayed candidates" (List.take 6 paths) asked;
+  says text "2 lines with possible TypeScript aliases"
 ;;
 
 let test_an_outline_needs_ctags () =

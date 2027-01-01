@@ -21,6 +21,38 @@ export async function probe(page, app, directory, size, dense) {
   await page.evaluate(async()=>{await document.fonts.ready;await new Promise(requestAnimationFrame)})
   await active('[data-el=paper]')
   await shot('start')
+  await page.evaluate(() => {
+    globalThis.frameCalls = []
+    const wrap = (obj,key,mode='value') => {
+      const d = Object.getOwnPropertyDescriptor(obj,key)
+      if (!d || typeof d[mode] !== 'function') return
+      const fn = d[mode]
+      Object.defineProperty(obj,key,{...d,[mode]:function(...args) {
+        if(!globalThis.inKey) return fn.apply(this,args)
+        const t = performance.now()
+        const v = fn.apply(this,args)
+        const cost = performance.now()-t
+        if(cost>=0.45) {
+          const stack = new Error().stack.split('\n').filter(s=>s.includes('/studio-web/')).slice(0,3)
+            .map(s=>s.split('/studio-web/')[1].replace(/:\d+\)?$/,''))
+          globalThis.frameCalls.push([key+' '+mode+' '+(this?.dataset?.el||this?.tagName||''),Math.round(cost*100)/100,stack])
+        }
+        return v
+      }})
+    }
+    for(const k of ['getBoundingClientRect','getClientRects','scrollIntoView','scrollBy','scrollTo'])wrap(Element.prototype,k)
+    for(const k of ['focus','blur','click'])wrap(HTMLElement.prototype,k)
+    for(const k of ['clientHeight','clientWidth','scrollHeight','scrollWidth','scrollTop','scrollLeft']){
+      wrap(Element.prototype,k,'get')
+      wrap(Element.prototype,k,'set')
+    }
+    for(const k of ['offsetLeft','offsetTop','offsetWidth','offsetHeight','innerText'])wrap(HTMLElement.prototype,k,'get')
+    for(const k of ['getComputedStyle','scrollTo','scrollBy'])wrap(window,k)
+    wrap(HTMLCanvasElement.prototype,'getContext')
+    wrap(CanvasRenderingContext2D.prototype,'font','set')
+    wrap(CanvasRenderingContext2D.prototype,'fillText')
+    wrap(CanvasRenderingContext2D.prototype,'measureText')
+  })
   const samples = []
   const measure = async (name, combo) => {
     const code = combo.split('+').at(-1)
@@ -31,15 +63,20 @@ export async function probe(page, app, directory, size, dense) {
       const isSample = e => e.isTrusted && e.key.toLowerCase() === code.toLowerCase()
       window.addEventListener('keydown', e => {
         if (!isSample(e)) return
+        globalThis.frameCalls.length=0
+        globalThis.inKey=true
         at = performance.now()
         requestAnimationFrame(()=>{
           const frame = performance.now()-at
           events.abort()
-          resolve({dispatch:took,frame})
+          resolve({dispatch:took,frame,calls:globalThis.frameCalls})
         })
       },{capture:true,signal})
       window.addEventListener('keydown', e=>{
-        if (at !== undefined && isSample(e)) took = performance.now()-at
+        if (at !== undefined && isSample(e)) {
+          took = performance.now()-at
+          globalThis.inKey=false
+        }
       },{signal})
       return {ready}
     }, code)
@@ -91,6 +128,38 @@ export async function probe(page, app, directory, size, dense) {
       await measure('return','Escape')
       await active('[data-el=paper]')
     }
+    if (size === 'desktop') {
+      const cdp=await page.context().newCDPSession(page)
+      await cdp.send('Performance.enable')
+      const read=async()=>Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(r=>[r.name,r.value]))
+      const settle=async()=>await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))))
+      const grid='.ms-collaboration {display:grid!important;grid-template-columns:minmax(0,1fr)}'
+      const notice='.music-studio .ms-notice {position:static!important;height:auto!important}.music-studio .ms-notice > div {position:static!important}'
+      const pane='.ms-document {container-type:inline-size!important}'
+      const block='.ms-collaboration {display:block!important}'
+      const quiet='.ms-collaboration > :not(.ms-score-coach){display:none!important}'
+      const score='.music-studio [data-el=paper]{contain:strict!important}'
+      const lite='.ms-document > :not(.ms-collaboration){contain:size layout style!important}'
+      const test={base:'',grid,notice,gridNotice:grid+notice,pane,block,quiet,score,lite,all:grid+notice+pane+score,baseAgain:''}
+      console.log('BARS_TREE',await app.locator('.ms-collaboration').evaluate(n=>[...n.children].map(c=>[c.dataset.el,c.childElementCount,c.querySelectorAll('*').length])))
+      for(const [name,content] of Object.entries(test)){
+        const style=await page.addStyleTag({content})
+        const group=[]
+        for(let i=0;i<5;i++){
+          await page.keyboard.press('Control+c')
+          await settle()
+          const a=await read()
+          await measure('ask-'+name,'k')
+          const b=await read()
+          group.push([samples.at(-1).dispatch,b.LayoutCount-a.LayoutCount,1000*(b.LayoutDuration-a.LayoutDuration),1000*(b.RecalcStyleDuration-a.RecalcStyleDuration)].map(n=>Math.round(10*n)/10))
+          await page.keyboard.press('Escape')
+        }
+        console.log('BARS_COST '+JSON.stringify([name,group]))
+        await style.evaluate(node=>node.remove())
+      }
+      await cdp.detach()
+      await settle()
+    }
     const save = page.waitForRequest(r => r.url().endsWith('/api/v1/music/command') && r.postDataJSON().op === 'save')
     await page.keyboard.press('Control+s')
     const parts = (await save).postDataJSON().parts
@@ -102,6 +171,8 @@ export async function probe(page, app, directory, size, dense) {
   const timing = {}
   for(const name of new Set(samples.map(sample=>sample.name))) {
     const group = samples.filter(s=>s.name===name)
+    const median = group.toSorted((a,b)=>a.dispatch-b.dispatch)[Math.floor(group.length/2)]
+    console.info('KEY_LAYOUT '+JSON.stringify({kind,name,median,slow:group.toSorted((a,b)=>b.dispatch-a.dispatch)[0]}))
     const times = field => {
       const rows = group.map(s=>s[field]).sort((a,b)=>a-b)
       return [0.5,0.95,1].map(p=>+rows[Math.ceil(rows.length*p)-1].toFixed(2))

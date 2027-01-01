@@ -168,7 +168,11 @@ let test_messages_uses_only_a_checked_wire_total () =
                             "cache_read_input_tokens", `Int cached ] @ creation) ]) in
     check (option int) "output survives an invalid input" (Some 2)
       (Agent_core.Types.reported_tokens response).reported_output_tokens;
-    check (option int) "the raw read stays available" (Some cached)
+    let raw = Option.bind response.telemetry (fun t -> t.reported_cache_usage) in
+    check (option int) "independent cache evidence remains in telemetry" (Some cached)
+      (Option.bind raw (fun r -> r.cache_read_input_tokens));
+    check (option int) "only a complete accounting record supplies a metered read"
+      (Option.map (fun _ -> cached) response.usage)
       (Agent_core.Types.reported_cache_read_input_tokens response);
     Keeper_usage_trust.reported_usage response
   in

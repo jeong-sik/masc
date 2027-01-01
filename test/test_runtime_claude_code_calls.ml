@@ -91,8 +91,16 @@ let test_rejected_request_is_not_substituted () =
   run [assistant_with_usage_a; bad "last"]
     (result_frame (("cache_read_input_tokens", `Int max_int) :: fields)) (Some 100) None;
   run [assistant_frame "msg-usage-a" ""; assistant_with_usage_b; assistant_with_usage_a]
-    (result_frame (("cache_read_input_tokens", `Int 0) :: ("cache_read_input_tokens", `Int 10) :: fields))
-    (Some 100) (Some 200)
+    (result_frame (("cache_read_input_tokens", `String "invalid") :: fields))
+    (Some 100) (Some 200);
+  let duplicate =
+    result_frame (("cache_read_input_tokens", `Int 0) :: ("cache_read_input_tokens", `Int 10) :: fields)
+  in
+  with_fixture [Emit assistant_with_usage_a; Emit duplicate] (fun path ->
+    match run_fixture path with
+    | Error (Runtime_claude_error.Protocol_error { stage = "stream-json message"; _ }) -> ()
+    | Error error -> fail (Runtime_claude_error.error_to_string error)
+    | Ok _ -> fail "the CLI framing layer accepted duplicate usage keys")
 ;;
 
 let test_child_tool_preserves_root_metadata () =

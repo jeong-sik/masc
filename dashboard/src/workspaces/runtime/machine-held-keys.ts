@@ -16,8 +16,8 @@ export type KeyMove = {
   readonly sequence?: true
 }
 
-export type KeyTurn =
-  | { readonly kind: 'move'; readonly move: KeyMove }
+export type KeyTurn<Move = KeyMove> =
+  | { readonly kind: 'move'; readonly move: Move }
   /** A key is down, and too little time has passed to send more of it. */
   | { readonly kind: 'wait'; readonly ms: number }
   | { readonly kind: 'idle' }

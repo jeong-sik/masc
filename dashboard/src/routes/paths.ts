@@ -237,7 +237,7 @@ export function inboxItemPath(...address:
   const [source, id, instance] = address
   const path = entityPath(ROUTE.workInbox, id)
   if (source === 'keeper_ask') {
-    return instance === undefined ? path : `${path}?${new URLSearchParams({ keeper: instance })}`
+    return instance === undefined ? path : `${path}?keeper=${encodeURIComponent(instance)}`
   }
   const params = new URLSearchParams({ source })
   if (source === 'schedule_failure') params.set('instance', instance)

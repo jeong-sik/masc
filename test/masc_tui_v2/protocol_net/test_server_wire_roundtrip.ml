@@ -2953,6 +2953,7 @@ let turn_record ~keeper ?(absolute_turn = 7) ?(input_tokens = Some 40_000)
     trace_id;
     absolute_turn;
     turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn;
+    prompt_link = Prompt_capture_link.Legacy_prompt_link;
     blocks =
       [
         {

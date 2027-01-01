@@ -525,6 +525,7 @@ let test_the_newest_answered_front_is_read_past =
     ; trace_id
     ; absolute_turn = 5
     ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:5
+    ; prompt_link = Prompt_capture_link.Legacy_prompt_link
     ; blocks = []
     ; input_components = None
     ; tool_surface_ref = None

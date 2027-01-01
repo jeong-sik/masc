@@ -38,6 +38,7 @@ let with_record kind f =
       start_seq=1;end_seq=5;agent_name="agent_core-test";session_id=trace} in
     Keeper_turn_record_writer.write ~config {
       execution_ids=[id];keeper;agent_name=keeper;turn_kind=kind;trace_id=trace;absolute_turn=1;
+      prompt_link = Prompt_capture_link.Legacy_prompt_link;
       turn_ref=Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:1;blocks=[];input_components=None;
       runtime_profile="test";selected_model=None;finish_reason=None;tool_surface_ref=None;
       context_window=None;provider_context_window=None;price_input_per_million=None;

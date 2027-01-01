@@ -625,6 +625,7 @@ let sample_turn_record ~keeper ~trace_id ~absolute_turn : Turn_record.t =
     execution_ids =
       [ Ids.Execution_id.of_string (Printf.sprintf "exec-%d" absolute_turn) ];
     ts = float_of_int absolute_turn;
+    prompt_link = Prompt_capture_link.Legacy_prompt_link;
     blocks = [];
     input_components = None;
     runtime_profile = "test";

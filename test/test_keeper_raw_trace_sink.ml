@@ -112,6 +112,7 @@ let write_turn_record config ~(meta : Keeper_meta_contract.keeper_meta) ~turn
     ; trace_id
     ; absolute_turn = turn
     ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn
+    ; prompt_link = Prompt_capture_link.Legacy_prompt_link
     ; blocks = []
     ; input_components = None
     ; runtime_profile = "test-runtime"

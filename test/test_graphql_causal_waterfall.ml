@@ -65,6 +65,7 @@ let turn config keeper ?causal_origin ?request_latency_ms ~at turn_ref =
   let record : Turn_record.t =
     { execution_ids = []; keeper; agent_name = keeper; turn_kind = Direct
     ; trace_id = Ref.trace_id turn_ref; absolute_turn = Ref.absolute_turn turn_ref; turn_ref
+    ; prompt_link = Prompt_capture_link.Legacy_prompt_link
     ; blocks = []; input_components = None; runtime_profile = "fixture"
     ; selected_model = None; finish_reason = None; tool_surface_ref = None
     ; context_window = None; provider_context_window = None

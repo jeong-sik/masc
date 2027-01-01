@@ -197,6 +197,9 @@ type t =
     (* Required "<trace_id>#<absolute_turn>" join key for
        chat/board. The decoder rejects a key that does not exactly match the
        row's [trace_id] and [absolute_turn]. *)
+  ; prompt_link : Prompt_capture_link.t
+    (** Which prompt preparation the attempt used. Never reconstructed
+        from the clock or the contents of [blocks]. *)
   ; blocks : prompt_block list (* assembly order *)
   ; input_components : input_component list option
     (* Exact UTF-8/JSON payload bytes attributed to the concrete prompt blocks,
@@ -350,6 +353,10 @@ val input_component_id_to_string : input_component_id -> string
 val turn_kind_to_string : turn_kind -> string
 
 val to_json : t -> Yojson.Safe.t
+(** The durable record, including a receipt or an explicit absence. *)
+
+val to_client_json : include_prompt_link:bool -> t -> Yojson.Safe.t
+(** Clients with a closed field set opt in to [prompt_capture_id]. *)
 
 val of_json : Yojson.Safe.t -> (t, string) result
 (** Structural errors reject a row. Legacy negative token metrics are

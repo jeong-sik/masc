@@ -121,6 +121,7 @@ let write_turn_record ?(execution_ids = []) config ~absolute_turn ~turn_kind ~ra
     ; trace_id
     ; absolute_turn
     ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn
+    ; prompt_link = Prompt_capture_link.Legacy_prompt_link
     ; blocks = []
     ; input_components = None
     ; runtime_profile = "test-runtime"

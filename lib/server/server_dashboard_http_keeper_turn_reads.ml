@@ -41,7 +41,8 @@ let keeper_turn_record_lookup_response ~config ~keeper_name req =
              ; "source", `String "turn_record"
              ; "entries", `List
                  [ `Assoc
-                     [ "record", Turn_record.to_json record
+                     [ "record", Turn_record.to_client_json
+                         ~include_prompt_link:(Server_utils.accepts_input_prompt_link req) record
                      ; "diff_vs_prev", `Null
                      ] ]
              ])
@@ -113,6 +114,7 @@ let handle_records_get state req reqd name =
       Http.Response.json_value ~status:`Bad_request (`Assoc [ "error", `String detail ]) reqd
     | Ok limit ->
     let limit = limit |> max 1 |> min Limits.trajectory_max_limit in
+    let include_prompt_link = Server_utils.accepts_input_prompt_link req in
     let config = Mcp_server.workspace_config state in
     let turn_record_freshness_slo_s =
       Env_config_keeper.KeeperKeepalive.interval_sec ()
@@ -155,7 +157,7 @@ let handle_records_get state req reqd name =
                    | None -> `Null
                  in
                  `Assoc
-                   [ ("record", Turn_record.to_json record)
+                   [ ("record", Turn_record.to_client_json ~include_prompt_link record)
                    ; ("diff_vs_prev", diff_vs_prev)
                    ])
           in

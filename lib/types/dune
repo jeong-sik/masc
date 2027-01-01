@@ -11,6 +11,7 @@
   tool_domain
   prompt_block_id
   prompt_cache_counts
+  prompt_capture_link
   runtime_usage_scope
   turn_input_provenance
   runtime_attempt_dispatch
@@ -35,6 +36,7 @@
   keeper_decision_outcome)
  (libraries
   masc.agent_core.llm_provider
+  masc.agent_core.digest
   yojson
   unix
   masc.masc_random_id

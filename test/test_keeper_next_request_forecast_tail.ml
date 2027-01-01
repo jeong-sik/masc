@@ -142,6 +142,7 @@ let recorded ~transmitted_atoms model_input_front : Turn_record.t =
   ; trace_id
   ; absolute_turn = 3
   ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:3
+  ; prompt_link = Prompt_capture_link.Legacy_prompt_link
   ; blocks = []
   ; input_components = None
   ; tool_surface_ref = None

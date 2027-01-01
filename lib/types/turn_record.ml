@@ -132,6 +132,7 @@ type t =
   ; trace_id : string
   ; absolute_turn : int
   ; turn_ref : Ids.Turn_ref.t
+  ; prompt_link : Prompt_capture_link.t
   ; blocks : prompt_block list
   ; input_components : input_component list option
   ; runtime_profile : string
@@ -224,7 +225,7 @@ let raw_trace_run_ref_to_json (run_ref : raw_trace_run_ref) : Yojson.Safe.t =
     ; "session_id", `String run_ref.session_id
     ]
 
-let to_json (r : t) : Yojson.Safe.t =
+let to_client_json ~include_prompt_link (r : t) : Yojson.Safe.t =
   let request_runtime_profile, request_body_bytes =
     match r.request_wire_observation with
     | Some observation ->
@@ -295,6 +296,7 @@ let to_json (r : t) : Yojson.Safe.t =
          | Some run_ref -> raw_trace_run_ref_to_json run_ref
          | None -> `Null )
      ]
+    @ (if include_prompt_link then Prompt_capture_link.fields r.prompt_link else [])
     @ opt_field "selected_model" (fun v -> `String v) r.selected_model
     @ opt_field "finish_reason" (fun v -> `String v) r.finish_reason
     @ opt_field "tool_surface_ref" (fun v -> `String v) r.tool_surface_ref
@@ -321,6 +323,8 @@ let to_json (r : t) : Yojson.Safe.t =
     @ opt_field "turn_output_tokens" (fun v -> `Int v) r.turn_output_tokens
     @ opt_field "causal_origin" Causal_origin.to_yojson r.causal_origin
     @ [ ("ts", `Float r.ts) ])
+
+let to_json = to_client_json ~include_prompt_link:true
 
 open Result.Syntax
 
@@ -561,7 +565,8 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
             ; "ts"
             ]
           ~optional:
-            [ "selected_model"
+            [ "prompt_capture_id"
+            ; "selected_model"
             ; "finish_reason"
             ; "tool_surface_ref"
             ; "context_window"
@@ -613,6 +618,11 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
           Error
              "turn_record: field \"turn_ref\" does not match trace_id and \
               absolute_turn"
+      in
+      let* prompt_link =
+        match List.assoc_opt "prompt_capture_id" fields with
+        | None -> Ok Prompt_capture_link.Legacy_prompt_link
+        | Some value -> Prompt_capture_link.of_json value
       in
       let* blocks_json = require "blocks" fields in
       let* blocks =
@@ -834,6 +844,7 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
         ; trace_id
         ; absolute_turn
         ; turn_ref
+        ; prompt_link
         ; blocks
         ; input_components
         ; tool_surface_ref

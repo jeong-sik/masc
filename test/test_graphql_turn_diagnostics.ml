@@ -145,6 +145,7 @@ let make_turn_record ~keeper ~trace_id ~absolute_turn () : Turn_record.t =
   ; trace_id
   ; absolute_turn
   ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn
+  ; prompt_link = Prompt_capture_link.Legacy_prompt_link
   ; blocks =
       [ { Turn_record.block = Prompt_block_id.Keeper_instructions
         ; bytes = 4

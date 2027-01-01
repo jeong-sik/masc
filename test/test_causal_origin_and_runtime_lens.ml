@@ -162,6 +162,7 @@ let sample_turn_record ?causal_origin ~trace_id ~absolute_turn () : Turn_record.
   ; trace_id
   ; absolute_turn
   ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn
+  ; prompt_link = Prompt_capture_link.Legacy_prompt_link
   ; blocks = []
   ; input_components = None
   ; runtime_profile = "test-runtime"

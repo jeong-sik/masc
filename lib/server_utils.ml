@@ -122,6 +122,12 @@ let single_query_param request key =
   | _ :: _ :: _ -> Error (`Duplicate key)
 ;;
 
+let accepts_input_prompt_link request =
+  match single_query_param request "keeperInputPreparation" with
+  | Ok (Some "promptCaptureId") -> true
+  | Ok (None | Some _) | Error (`Duplicate _) -> false
+;;
+
 (* [int_of_string_opt] alone also reads [0x10], [1_000] and [+5]. *)
 let decimal_int raw =
   let digits =

@@ -1,3 +1,4 @@
+import { toolReceipt } from '../../test-support/keeper-decision'
 import { act, cleanup, fireEvent, render, renderHook, waitFor, within } from '@testing-library/react'
 import { flushSync } from 'react-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1813,7 +1814,7 @@ describe('Keeper workspace connector timeline', () => {
         ...ask, keeperName: 'studio', questions: [{ ...question, header: pending.tool }] })
       if (url.pathname === '/api/v1/keepers/tool-approval') {
         sent.push(JSON.parse(String(init?.body)))
-        return Response.json({ decision: 'approve', settled: true, remembered: false })
+        return Response.json(toolReceipt(sent.at(-1)))
       }
       return undefined
     } })
@@ -1854,7 +1855,7 @@ describe('Keeper workspace connector timeline', () => {
           decision_reason: '취소', resolved_at: 900, actor: 'operator', decision_source: 'human_operator' }]))
       if (url.pathname === '/api/v1/keepers/tool-approval') {
         bodies.push(JSON.parse(String(init?.body)))
-        return Response.json({ decision: 'approve', settled: false, remembered: true })
+        return Response.json(toolReceipt(bodies.at(-1), 'remembered'))
       }
       if (url.pathname === '/api/v1/dashboard/gate/resolve') {
         bodies.push(JSON.parse(String(init?.body)))

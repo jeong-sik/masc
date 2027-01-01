@@ -27,8 +27,12 @@ export async function checkApprovalNotice({ page, origin, size, capture }) {
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/keepers/tool-approval', route => {
     const request = route.request()
     assert.equal(request.method(), 'POST')
-    decisions.push(request.postDataJSON())
-    return route.fulfill({ json: { settled: true } })
+    const posted = request.postDataJSON()
+    decisions.push(posted)
+    return route.fulfill({ json: {
+      keeper: posted.name, actor: 'example', tool_call_id: posted.tool_call_id,
+      approval_id: posted.approval_id, decision: posted.decision, settled: true, remembered: false,
+    } })
   })
   await page.goto(origin + '/dashboard/#' + ROUTE.knowledgeBoard, { waitUntil: 'domcontentloaded' })
   const strip = page.getByTestId('fast-approval-strip')

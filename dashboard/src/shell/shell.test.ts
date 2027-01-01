@@ -1,3 +1,4 @@
+import { toolReceipt } from '../test-support/keeper-decision'
 import { observerHeaders } from '../../fixtures/observer/headers'
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -2848,7 +2849,7 @@ describe('Proposal A+ Shell components', () => {
       const url = String(input)
       if (url.includes('/api/v1/keepers/tool-approval') && init?.method === 'POST') {
         decided = true
-        return okJson({ ok: true, settled: true })
+        return okJson(toolReceipt(JSON.parse(String(init.body))))
       }
       if (isKeeperToolApprovalsRead(url)) {
         approvalsCalls += 1

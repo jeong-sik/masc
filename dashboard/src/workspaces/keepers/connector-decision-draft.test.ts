@@ -1,3 +1,4 @@
+import { toolReceipt } from '../../test-support/keeper-decision'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
@@ -121,7 +122,7 @@ it('routes connector timeline tool approvals through mutationOutbox and shares r
     revision: `${waitRow.approvalId}:${waitRow.askedAt}`,
   })
 
-  vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
     if (url.pathname === '/api/v1/connector-inputs') return Response.json({ pending: [] })
     if (url.pathname === '/api/v1/external-activity/gate') {
@@ -140,7 +141,7 @@ it('routes connector timeline tool approvals through mutationOutbox and shares r
       if (!nextPostSucceeds) {
         return Response.json({ error: 'gateway timeout' }, { status: 502 })
       }
-      return Response.json({ ok: true, decision: 'approve', settled: true, remembered: false })
+      return Response.json(toolReceipt(JSON.parse(String(init?.body))))
     }
     if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') {
       return Response.json({

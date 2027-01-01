@@ -27,10 +27,10 @@ import {
 import { graphql } from 'relay-runtime'
 import { readDashboardGateQueue } from '../api/dashboard-gate-queue-read'
 import { readOpenKeeperAsks, type OpenKeeperAsk } from '../api/keeper-asks-read'
-import { decisionFailureText, mayBeDecided, readKeeperToolApprovals, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
+import { decideKeeperTool, decisionFailureText, mayBeDecided, readKeeperToolApprovals, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
 import { fetchRelayQuery, type FetchRelaySnapshotOptions } from '../core/relay-environment'
 import type { StoreReadReceipt } from '../core/relay-store-read'
-import { apiGet, apiMutate, decodeFailed, type ApiError } from '../core/transport'
+import { apiGet, type ApiError } from '../core/transport'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../lib/copy'
 import { addonAsks, LANE_ADDON_ASKS_KEY, readLaneAddonAsks, watchAddonAsks } from '../workspaces/runtime/addon-asks-read'
 import type { LaneAddonAskRow, LaneAddonAsksResponse } from '../workspaces/runtime/types'
@@ -48,14 +48,14 @@ import type {
 import type { ShellVerificationRequestsQuery } from '../__generated__/ShellVerificationRequestsQuery.graphql'
 import { earliestFirst } from '../lib/earliest-first'
 import { readInstantMs } from '../lib/format-time'
-import { mutationOutbox, runOutboxMutation } from '../core/mutation-outbox'
+import { mutationOutbox } from '../core/mutation-outbox'
 import { resourceCache, type Observed } from '../core/resource-cache'
 import { observerSseInstanceId, subscribeObserverFrames, subscribeObserverResync } from '../core/observer'
 import { followReads, readNotice, type ServerRead } from '../core/observer-notice'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
 import { readCode, type CodeRead, type SentCode } from '../lib/wire-decode'
 import {
-  DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS,
+  DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS,
 } from '../config/constants'
 import { mapRelayReviewObservation, type ReviewObservation } from '../lib/review-observation'
 import { readAwaitingPage } from '../lib/verification-coverage'
@@ -1730,50 +1730,16 @@ async function submitToolDecision(
     return { ok: false, message: '결정 응답을 기다리는 중입니다.', tone: 'warning' }
   }
   try {
-    const body = {
-      name: item.keeper,
-      tool_call_id: item.toolCallId,
-      approval_id: item.approvalId,
-      decision,
-    }
-    const res = await runOutboxMutation<Record<string, unknown>>(
-      {
-        domain: 'approval',
-        actionKind: 'tool_approval',
-        targetId: target,
-        expectedRevision: item.revision,
-        payload: body,
-        classifySuccess: (value) =>
-          isRecord(value) && (value.settled === true || value.remembered === true)
-            ? 'confirmed'
-            : {
-                kind: 'reconciling',
-                error: {
-                  ...decodeFailed('결정 접수를 확인하지 못했습니다.'),
-                  code: 'unconfirmed_tool_receipt',
-                },
-              },
-        classifyError: (error) => (mayBeDecided(error) || error.kind === 'aborted' ? 'reconciling' : 'rejected'),
-      },
-      () =>
-        apiMutate<Record<string, unknown>>(
-          'POST',
-          '/api/v1/keepers/tool-approval',
-          body,
-          { fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS },
-        ),
-    )
+    const res = await decideKeeperTool(item, decision, fetchImpl)
     if (!isEpochCurrent(startEpoch)) {
       return { ok: false, message: '세션 또는 작업 공간이 변경되어 요청이 취소되었습니다.', tone: 'error' }
     }
-    const receipt = res.ok && isRecord(res.value) ? res.value : null
-    const settled = receipt?.settled === true
-    const remembered = receipt?.remembered === true
-    if (!settled && !remembered) {
+    if (!res.ok) {
       const label = decision === 'approve' ? '승인' : '거절'
-      const error = res.ok ? decodeFailed('결정 접수를 확인하지 못했습니다.') : res.error
-      const unconfirmedReceipt = res.ok || error.code === 'unconfirmed_tool_receipt'
-      const unconfirmed = unconfirmedReceipt || mayBeDecided(error)
+      const error = res.error
+      const unconfirmedReceipt = error.code === 'unconfirmed_tool_receipt'
+      const unconfirmed = mayBeDecided(error)
+      const rechecking = unconfirmed || error.code === 'tool_approval_not_waiting'
       const message = unconfirmedReceipt && source === 'inbox'
         ? item.keeper + ' / ' + item.tool + ' · 결정 접수를 확인하지 못했습니다.'
         : decisionFailureText(label, error)
@@ -1783,12 +1749,13 @@ async function submitToolDecision(
         summary: `${label} ${unconfirmed ? '미확인' : '실패'} (${item.keeper}/${item.tool || item.approvalId})`,
         detail: message,
       })
-      if (unconfirmed) batch(() => {
+      if (rechecking) batch(() => {
         awaitToolRead(startEpoch, target)
         recheckToolApprovals(fetchImpl)
       })
-      return { ok: false, message, tone: unconfirmed ? 'warning' : 'error', rechecking: unconfirmed }
+      return { ok: false, message, tone: unconfirmed ? 'warning' : 'error', rechecking }
     }
+    const settled = res.value === 'settled'
     batch(() => {
       pendingApprovals.value = pendingApprovals.peek().filter(row => !sameRequest(row))
       rereadHitlAfterDecision(['approvals'], fetchImpl)

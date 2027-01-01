@@ -150,8 +150,22 @@ export async function probe(page, app, directory, size, dense) {
       console.log('RULE_LIST',JSON.stringify(await rules.evaluate(({list,errors})=>[errors,list.length,list.filter(s=>s.selector.includes('.ms-')).length])))
       const selectors=await rules.evaluate(({list})=>list.map(s=>s.selector).filter(s=>s.includes('.ms-')||s.includes('.music-studio')))
       for(const [i,selector] of selectors.entries()) console.log('INDEXED_RULE '+i+' '+selector.slice(0,137))
-      for(const name of ['base','open','pseudoAll','pseudoThree','pseudoTwo','pseudoDoc','pseudoBack','pseudoCollab','narrow','hideAll','gridOnly','classOnly','baseAgain']){
+      await app.evaluate(root=>{
+        const coach=root.querySelector('[data-el=coach]')
+        const notice=root.querySelector('[data-el=notice]')
+        const panel=coach.parentElement
+        const {get,set}=Object.getOwnPropertyDescriptor(HTMLDetailsElement.prototype,'open')
+        Object.defineProperty(coach,'open',{get,configurable:true,set(open){
+          set.call(this,open)
+          const mode=globalThis.ruleGroup
+          if(mode.startsWith('reflect'))this.classList.toggle('is-expanded',open)
+          if(mode.startsWith('single')||mode.startsWith('sync'))notice.classList.toggle('is-question',open)
+          if(mode.startsWith('sync'))panel.classList.toggle('is-expanded',open)
+        }})
+      })
+      for(const name of ['base','direct','directDoc','directCollab','directBack','reflect','reflectTwo','single','sync','syncTwo','syncDirect','baseAgain']){
         const count=await rules.evaluate(({list},name)=>{
+          globalThis.ruleGroup=name
           let applied=0,index=0
           for(const {rule,selector:s} of list){
             const notice=s.includes('.ms-score-coach'),collab=s.includes('.ms-collaboration')
@@ -162,13 +176,29 @@ export async function probe(page, app, directory, size, dense) {
               empty:s.includes(':empty'),focus:s.includes(':focus'),noGP:s.includes('.ms-gp-'),change:s.includes(':focus')||s.includes('[open'),musicHas:true}[name])
             const convert=name==='pseudoAll'||name==='pseudoThree'&&(notice||collab||s.includes('.ms-backing'))||
               name==='pseudoTwo'&&(notice||collab)||name==='pseudoDoc'&&notice||name==='pseudoBack'&&s.includes('.ms-backing')||name==='pseudoCollab'&&collab
-            const next=which?':not(*)':convert&&music?s.replaceAll('[open]',':open')
+            let next=which?':not(*)':convert&&music?s.replaceAll('[open]',':open')
               :name==='narrow'&&notice?s.replace(':has(.ms-score-coach',':has(> .ms-collaboration > .ms-score-coach')
               :name==='hideAll'&&music?s.replaceAll(':not([hidden])','')
               :name==='gridOnly'&&(collab||notice)?':not(*)'
               :name==='classOnly'&&(collab||notice||s.includes('.ms-backing'))?s.replaceAll('[open]','.is-open')
               :s
-            if(which)applied++
+            const back=s.includes('.ms-backing')
+            if(name==='direct'||name==='directBack'||name==='syncDirect'){
+              if(back)next=s.replace(':has(.ms-backing',':has(> .ms-backing')
+            }
+            if(name==='direct'||name==='directCollab'){
+              if(collab)next=s.replace(':has(details[open]:not([hidden]))',':has(> details[open]:not([hidden]), > div > details[open]:not([hidden]))')
+            }
+            if(name==='direct'||name==='directDoc'){
+              if(notice)next=s.replace(':has(.ms-score-coach',':has(> .ms-collaboration > .ms-score-coach')
+            }
+            if(name.startsWith('reflect')&&(notice||collab||name==='reflect'&&back))next=s.replaceAll('[open]','.is-expanded')
+            if(name.startsWith('sync')||name==='single'){
+              if(notice)next='.ms-notice.is-question'+s.split('+ .ms-notice')[1]
+              if(name!=='single'&&collab&&s.includes('[open]'))next='.ms-collaboration:not(.is-expanded)'
+              if(name==='sync'&&back)next=s.replaceAll('[open]','.is-expanded')
+            }
+            if(next!==s)applied++
             if(rule.selectorText!==next)rule.selectorText=next
           }
           return applied
@@ -190,6 +220,7 @@ export async function probe(page, app, directory, size, dense) {
         }
         console.log('RULE_COST '+JSON.stringify([name,count,group]))
       }
+      await app.locator('[data-el=coach]').evaluate(el=>{delete el.open})
       await rules.dispose()
       await cdp.detach()
       await settle()

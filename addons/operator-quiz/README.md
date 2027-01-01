@@ -43,6 +43,16 @@ carry the citations of that attempt. The item's original topic still groups
 review cards. `quiz/items` retains the citations across attempts. Older
 questions without a note keep their previous representation.
 
+In 0.11.0 each installation can set `repository_file_versions = "last_read"`
+in `[binding]`. By default (`"all"`) every version remains eligible. The
+opt-in setting keeps only the last file read per source ID and path in
+that round, before fitting the note request. A missing or binary last file
+contributes no earlier text. Commit messages, other records, retained reads,
+cursors and the evidence of earlier attempts are unchanged. Both manual and
+scheduled rounds keep the policy they opened with. A reading round with a
+repository grant reports it in `quiz/sessions`. Back up before opting in.
+An older worker cannot replay a round opened with `"last_read"`.
+
 Update the host, worker, package and clients together. Already posed
 questions retain their original ask. A question without a note can still
 be answered and graded. A new direct review requires a saved note.

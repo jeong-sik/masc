@@ -323,6 +323,7 @@ let () =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   Alcotest.run "operator_quiz_study" [
     "open book", Operator_quiz_study_notes.cases;
+    "repository file versions", Operator_quiz_file_versions.cases;
     "review grants", Operator_quiz_review_grants.cases;
     "selection", [
       case "the first window and question form survive a restart" only_single_after_restart;

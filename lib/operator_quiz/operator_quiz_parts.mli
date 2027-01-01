@@ -16,7 +16,15 @@ module Study : sig
 
   type scopes = (string * string) list
   type target = { ask_id : string; question_id : string }
-  type t = { mode : target list mode; scopes : scopes }
+  type file_versions = All_versions | Last_read
+  type t = { mode : target list mode; scopes : scopes; file_versions : file_versions }
+
+  val file_versions : (string * Yojson.Safe.t) list -> (file_versions, string) result
+  (** The installation's choice for note preparation, fixed when the
+      round opens. A missing setting keeps every version as before. *)
+
+  val file_versions_field : file_versions -> string * Yojson.Safe.t
+  (** The binding field used to report the choice for a reading round. *)
 
   val formats : format list
   val mixed : unit mode

@@ -7,6 +7,7 @@ type launch = Writing of string | Reviewing of string | Nothing_due
 val compose :
   Operator_quiz_store.t -> action_request_id:string -> questions:int ->
   mode:unit Operator_quiz_parts.Study.mode -> scopes:Operator_quiz_parts.Study.scopes ->
+  file_versions:Operator_quiz_parts.Study.file_versions ->
   grants:Addon_records.Grant.t list -> language:string -> opened_at:float ->
   (launch, [> Addon_records.Errors.t | `Review_refused of string ]) result
 

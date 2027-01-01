@@ -34,6 +34,11 @@ let language_of_binding binding =
   | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) | None ->
     invalid_binding "binding.language must name the language questions are written in"
 
+let file_versions_of_binding binding =
+  match Study.file_versions binding with
+  | Ok choice -> Ok choice
+  | Error message -> invalid_binding ("binding." ^ message)
+
 let no_sources binding =
   match List.assoc_opt "sources" binding, List.assoc_opt "since" binding with
   | Some (`List []), None -> Ok ()
@@ -47,7 +52,8 @@ let compose ?(mode = Study.mixed) store ~action_request_id ~questions ~binding ~
   let* grants = Grant.of_binding binding in
   let* scopes = Grant.scopes_of_binding binding in
   let* language = language_of_binding binding in
-  Operator_quiz_actions.compose store ~action_request_id ~questions ~mode ~scopes ~grants ~language ~opened_at
+  let* file_versions = file_versions_of_binding binding in
+  Operator_quiz_actions.compose store ~action_request_id ~questions ~mode ~scopes ~file_versions ~grants ~language ~opened_at
 
 let dispute = Operator_quiz_actions.dispute
 

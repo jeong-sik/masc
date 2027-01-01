@@ -23,7 +23,8 @@ val attempt_states : Session.t -> ((Event.Posed.t * attempt_state) list, [> erro
 
 val session_row : Session.t -> Operator_quiz_parts.History_scope.t option -> (Operator_quiz_row.t, [> error ]) result
 (** The [quiz/sessions] row: the session's state, counts of each attempt
-    state, its score over graded attempts and why it failed. *)
+    state, its score over graded attempts and why it failed. A reading
+    session with a repository grant reports its own file version policy. *)
 
 type delivery_issue =
   | Exceeds_frame of { required_bytes : int; max_reply_bytes : int }

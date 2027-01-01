@@ -179,7 +179,7 @@ let next_read store (session : Session.t) sessions =
   let earlier = before session.session_id sessions in
   let start (grant : Addon_records.Grant.t) =
     let same_source (other : Session.t) = match session.study, other.study with
-      | Some study, Some { mode = Study.Read _; scopes } ->
+      | Some study, Some { mode = Study.Read _; scopes; _ } ->
         (match List.assoc_opt grant.source_id study.scopes with
          | Some scope -> List.assoc_opt grant.source_id scopes = Some scope
          | None -> false)
@@ -203,22 +203,45 @@ let next_read store (session : Session.t) sessions =
 let notes_body store session ~history ~scope records =
   Bodies.notes_body ~prompt:store.prompts.notes session ~history ~scope records
 
+module Files = Set.Make (struct
+  type t = string * string
+  let compare (source, path) (other, name) =
+    let order = String.compare source other in
+    if order = 0 then String.compare path name else order
+end)
+
+(* Visit the retained reads backwards. Select the request before loading
+   its material: a missing or binary last version has no text, and must
+   still exclude the earlier version. Chunked reads have one request. *)
+let select_read versions seen (read : Read.t) =
+  match versions, read.request with
+  | Study.Last_read, Request.Read_file { source_id; path; _ } ->
+    let key = source_id, path in
+    if Files.mem key seen then None else Some (Files.add key seen)
+  | All_versions, Read_file _
+  | (All_versions | Last_read), (Read_records _ | Read_result _) -> Some seen
+
 let material store (session : Session.t) ~history =
   let* reads = reads store session in
   let scope =
     if List.for_all Grading.open_debt history then History_scope.All else History_scope.Open_debt_only in
-  let rec go out checked = function
+  let versions = match session.study with
+    | Some study -> study.file_versions
+    | None -> Study.All_versions in
+  let rec go seen count out checked = function
     | [] -> Ok out
     | read :: older ->
-      let* page = Pages.material store.reads read session.grants in
-      let out = page @ out in
-      let count = List.length out in
-      if count > 0 && count >= 2 * checked then
-        (* Another page can still fit after omitting mastered items. *)
-        let* request = notes_body store session ~history ~scope out in
-        if store.fits request.body then go out count older else Ok out
-      else go out checked older in
-  go [] 0 (List.rev reads)
+      match select_read versions seen read with
+      | None -> go seen count out checked older
+      | Some seen ->
+        let* page = Pages.material store.reads read session.grants in
+        let out = page @ out and count = count + List.length page in
+        if count > 0 && count >= 2 * checked then
+          (* Another page can still fit after omitting mastered items. *)
+          let* request = notes_body store session ~history ~scope out in
+          if store.fits request.body then go seen count out count older else Ok out
+        else go seen count out checked older in
+  go Files.empty 0 [] 0 (List.rev reads)
 
 let keep_author store (session : Session.t) ~scope (request : Bodies.author_request) =
   let request_id = Bodies.author_request_id session in

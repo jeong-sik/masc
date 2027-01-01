@@ -30,7 +30,19 @@ module Study = struct
 
   type scopes = (string * string) list
   type target = { ask_id : string; question_id : string }
-  type t = { mode : target list mode; scopes : scopes }
+  type file_versions = All_versions | Last_read
+  type t = { mode : target list mode; scopes : scopes; file_versions : file_versions }
+
+  let version_key = "repository_file_versions"
+
+  let file_versions fields = match List.assoc_opt version_key fields with
+    | None | Some (`String "all") -> Ok All_versions
+    | Some (`String "last_read") -> Ok Last_read
+    | Some _ -> Error "repository_file_versions must be all or last_read"
+
+  let file_versions_field = function
+    | All_versions -> version_key, `String "all"
+    | Last_read -> version_key, `String "last_read"
 
   let formats = [ Mixed; Quick; Explain ]
   let mixed = Read { format = Mixed; initial_window_hours = None }
@@ -59,13 +71,17 @@ module Study = struct
   let target_json target =
     `Assoc [ "ask_id", `String target.ask_id; "question_id", `String target.question_id ]
 
-  let to_json { mode; scopes } =
+  let to_json { mode; scopes; file_versions } =
     let settings = match mode with
       | Read { initial_window_hours; _ } ->
         "initial_window_hours", (match initial_window_hours with None -> `Null | Some n -> `Int n)
       | Review targets -> "targets", `List (List.map target_json targets) in
-    `Assoc [ "mode", `String (name mode);
-             "scopes", `Assoc (List.map (fun (id, digest) -> id, `String digest) scopes); settings ]
+    (* The default and direct reviews retain the original log format. *)
+    let versions = match file_versions with
+      | All_versions -> []
+      | Last_read -> [file_versions_field file_versions] in
+    `Assoc ([ "mode", `String (name mode);
+              "scopes", `Assoc (List.map (fun (id, digest) -> id, `String digest) scopes); settings ] @ versions)
 
   let target_of_json value =
     let* fields = Field.exact value [ "ask_id"; "question_id" ] "study.target" in
@@ -79,7 +95,11 @@ module Study = struct
       | None -> refuse "unknown study mode"
       | Some mode -> Ok mode in
     let field = match mode with Read _ -> "initial_window_hours" | Review () -> "targets" in
-    let* fields = Field.exact value [ "mode"; "scopes"; field ] "study" in
+    let optional = match mode, value with
+      | Read _, `Assoc fields when List.mem_assoc version_key fields -> [version_key]
+      | (Read _ | Review ()), _ -> [] in
+    let* fields = Field.exact value ("mode" :: "scopes" :: field :: optional) "study" in
+    let* file_versions = Result.map_error (fun message -> `Log_error message) (file_versions fields) in
     let ids = List.map (fun (grant : Addon_records.Grant.t) -> grant.source_id) grants in
     let* raw = Field.exact (Field.get fields "scopes") ids "study.scopes" in
     let* scopes = Masc_result_list.map (fun (key, raw) ->
@@ -97,7 +117,7 @@ module Study = struct
         Ok (Review targets)
       | Review (), (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _) ->
         refuse "study.targets must be an array" in
-    Ok { mode; scopes }
+    Ok { mode; scopes; file_versions }
 end
 
 module Response = struct

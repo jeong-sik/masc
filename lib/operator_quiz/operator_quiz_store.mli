@@ -85,8 +85,11 @@ val next_read : t -> Session.t -> Session.t list -> (Addon_records.Request.t opt
 
 val material :
   t -> Session.t -> history:Operator_quiz_grading.item list -> (Addon_records.Material.t list, [> error ]) result
-(** The records of a session that has read everything, in the order read,
-    the oldest left out once the rest no longer fits one author request.
+(** The records of a session that has read everything, in the order read.
+    With [Last_read] only the last file read for each source and path is
+    eligible. A missing or binary last file contributes no earlier text.
+    Earlier versions consume no room in the author request.
+    The oldest records are left out once the rest no longer fits one request.
     Reads are taken again from disk from the last one back, and the fit is
     checked each time the material doubles, so older reads are not loaded
     once the request is full. *)

@@ -40,6 +40,7 @@ async function record(name) {
   }
   await input.until(() => input.lines.length > 0, 'header')
   assert.equal(input.json()[0].kind, 'midi-input')
+  assert.deepEqual(input.json()[0].clock, { kind: 'linux-monotonic', numer: 1, denom: 1 })
   input.finish = async () => {
     input.tell({ kind: 'stop' })
     assert.equal(await input.ended, 0, input.lines.join('\n'))

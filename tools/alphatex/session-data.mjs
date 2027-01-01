@@ -1,3 +1,4 @@
+import { isHostClock } from './host-clock.mjs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -20,10 +21,9 @@ function clockInteger(value, name) {
 }
 
 export function captureClock(clock) {
-  if (clock?.kind !== 'mach-host-time') throw new Error('Unsupported capture clock')
+  if (!isHostClock(clock)) throw new Error('Unsupported capture clock')
   const origin = clockInteger(clock.requestedStart, 'clock origin')
-  const numer = BigInt(integer(clock.numer, 'clock numerator', { positive: true }))
-  const denom = BigInt(integer(clock.denom, 'clock denominator', { positive: true }))
+  const numer = BigInt(clock.numer), denom = BigInt(clock.denom)
   // Subtract as integers before conversion: host ticks exceed floating point precision.
   return ticks => Number((clockInteger(ticks, 'host time') - origin) * numer / denom) / 1e9
 }

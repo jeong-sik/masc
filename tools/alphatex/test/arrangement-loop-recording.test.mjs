@@ -32,6 +32,18 @@ function correctPosition(p,asset,e,region,advance=0n) {
  assert.equal(BigInt(f.numerator)*3n,(3000000000n+local)*BigInt(f.denominator))
 }
 
+test('loops a Linux recording on its own clock and rejects a Mach epoch', () => {
+  const p = project(), asset = source(), e = epoch(p)
+  const linux = { kind: 'linux-monotonic', numer: 1, denom: 1 }
+  Object.assign(asset.manifest.clock, linux)
+  Object.assign(e.clock, linux)
+  const result = recordedLoopRegions(p, asset, e)
+  contiguous(asset, result.regions)
+  assert.ok(result.regions.length > 1)
+  e.clock.kind = 'mach-host-time'
+  assert.throws(() => recordedLoopRegions(p, asset, e), /timebases/)
+})
+
 test('original host ticks partition across partial and complete loop takes with exact project placement',()=>{
  const p=project(),asset=source(),e=epoch(p,origin-36000001n,.125)
  const result=recordedLoopRegions(p,asset,e)

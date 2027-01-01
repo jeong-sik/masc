@@ -12,7 +12,7 @@ import { importArrangementCapture, saveArrangement, loadArrangement } from '../a
 import { prepareArrangementCaptureRegions } from '../arrangement-playback.mjs'
 import { calibrationSelection, calibrationReference, analyzeCalibration, measureAudioCalibration } from '../audio-calibration.mjs'
 
-async function fixture({ shift=37, polarity=1, silent=false, numer=125, denom=3 }={}) {
+async function fixture({ shift=37, polarity=1, silent=false, numer=125, denom=3, kind='mach-host-time' }={}) {
  const directory=await mkdtemp(join(tmpdir(),'masc-calibration-')),capture=join(directory,'capture');await mkdir(capture)
  const selection={output:'output',inputChannel:2,outputChannel:2,maxLagMs:10},reference=calibrationReference(48000,2,selection)
  const frames=reference.frames+1024,bytes=Buffer.alloc(44+frames*8);reference.wave.copy(bytes,0,0,44);bytes.writeUInt32LE(bytes.length-8,4);bytes.writeUInt32LE(frames*8,40)
@@ -20,11 +20,11 @@ async function fixture({ shift=37, polarity=1, silent=false, numer=125, denom=3 
  if(!silent)for(const pulse of reference.pulseFrames)for(let i=0;i<reference.probe.length;i++)bytes.writeFloatLE(polarity*reference.probe[i],44+(pulse+shift+i)*8+4)
  const origin=9007199254740993123n,rate=48000
  const manifest={schemaVersion:1,state:'recorded',failure:null,audio:'audio.wav',audioBlocks:'audio-blocks.jsonl',midi:'midi.ump.jsonl',monitoring:{state:'off'},input:{id:'input',name:'Input'},midiSources:[],sampleRate:rate,channels:2,audioFrames:String(frames),midiPacketCount:'0',
-  clock:{kind:'mach-host-time',requestedStart:String(origin),firstAudioHostTime:String(origin),numer,denom}}
+  clock:{kind,requestedStart:String(origin),firstAudioHostTime:String(origin),numer,denom}}
  const blocks=[]
  for(let offset=0;offset<frames;offset+=512)blocks.push({kind:'audio',frameOffset:String(offset),frameCount:Math.min(512,frames-offset),hostTime:String(origin+BigInt(offset)*1000000000n*BigInt(denom)/(BigInt(rate)*BigInt(numer))),deviceSampleTime:String(offset),peaks:[[0,0],[0,0]]})
  await Promise.all([writeFile(join(capture,'audio.wav'),bytes),writeFile(join(capture,'session.json'),JSON.stringify(manifest)),writeFile(join(capture,'audio-blocks.jsonl'),blocks.map(JSON.stringify).join('\n')+'\n'),writeFile(join(capture,'midi.ump.jsonl'),'')])
- const playback={kind:'playing',device:{id:'output',name:'Output',outputs:2},clock:{kind:'mach-host-time',anchor:String(origin),position:0,numer,denom,sampleRate:48000,renderQuantum:256,bufferFrames:256,presentationLatency:.01}}
+ const playback={kind:'playing',device:{id:'output',name:'Output',outputs:2},clock:{kind,anchor:String(origin),position:0,numer,denom,sampleRate:48000,renderQuantum:256,bufferFrames:256,presentationLatency:.01}}
  return {directory,selection,reference,playback,bytes,shift,numer,denom,manifest}
 }
 
@@ -46,6 +46,14 @@ test('calibration correlates selected channels with exact large host clocks and 
    assert.deepEqual(await readFile(join(f.directory,'capture','audio.wav')),f.bytes)
   }finally{await rm(f.directory,{recursive:true,force:true})}
  }
+})
+test('requires matching clock domains before correlating a 1:1 loopback', async () => {
+  const f = await fixture({ numer: 1, denom: 1, kind: 'linux-monotonic' })
+  try {
+    await analyzeCalibration(f)
+    const clock = { ...f.playback.clock, kind: 'mach-host-time' }
+    await assert.rejects(analyzeCalibration({ ...f, playback: { ...f.playback, clock } }), /clock/)
+  } finally { await rm(f.directory, { recursive: true, force: true }) }
 })
 test('silent, mismatched-clock, cancelled and unavailable channel experiments never produce calibration candidates',async()=>{
  const f=await fixture({silent:true})

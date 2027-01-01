@@ -121,6 +121,7 @@ try {
         return block
       } })
       const info = await live.ready, clock = await live.clock
+      assert.deepEqual(clock.clock, { kind: 'linux-monotonic', numer: 1, denom: 1 })
       await delay(1000); live.stop()
       return { info, clock, final: await live.completion }
     })

@@ -1,3 +1,4 @@
+import { sameHostTimebase } from './host-clock.mjs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -49,8 +50,7 @@ export async function analyzeCalibration({ directory, reference, playback, selec
   const timeline = await readCapture(join(directory, 'capture'), { signal }), manifest = timeline.manifest, clock = manifest.clock
   const epoch = playback.clock, rate = manifest.sampleRate
   if (manifest.state !== 'recorded' || rate !== reference.sampleRate || selection.inputChannel > manifest.channels
-      || epoch?.kind !== 'mach-host-time' || epoch.position !== 0 || epoch.numer !== clock.numer || epoch.denom !== clock.denom
-      || !Number.isSafeInteger(clock.numer) || clock.numer <= 0 || !Number.isSafeInteger(clock.denom) || clock.denom <= 0
+      || !sameHostTimebase(epoch, clock) || epoch.position !== 0
       || !Number.isFinite(epoch.sampleRate) || epoch.sampleRate <= 0 || playback.device?.id !== selection.output) throw new Error('Calibration source clock or selected device changed')
   const anchor = unsigned(epoch.anchor), n = BigInt(clock.numer), d = BigInt(clock.denom), r = BigInt(rate)
   const path = join(directory, 'capture', 'audio.wav'), metadata = await readWaveMetadata(path, { sampleRate: rate, channels: manifest.channels, frames: manifest.audioFrames }, { signal })

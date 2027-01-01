@@ -1,3 +1,4 @@
+import { isHostClock } from './host-clock.mjs'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -88,7 +89,7 @@ export function openMidiInput({ source, onPacket, signal, executable = midiInput
       switch (event.kind) {
         case 'midi-input':
           if (active || event.schemaVersion !== 1 || event.protocol !== 2 || event.source?.id !== source || typeof event.source.name !== 'string'
-            || event.clock?.kind !== 'mach-host-time' || ![event.clock.numer, event.clock.denom].every(value => Number.isInteger(value) && value > 0 && value <= 0xffffffff)) throw new Error('Invalid selected MIDI input acknowledgement')
+            || !isHostClock(event.clock)) throw new Error('Invalid selected MIDI input acknowledgement')
           active = true; resolveReady(event); break
         case 'midi': {
           if (!active || inFlight || event.source !== source || counter(event.ordinal) !== expected || counter(event.hostTime) < 0n

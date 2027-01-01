@@ -13,10 +13,14 @@ struct HostClock {
         numer = timebase.numer; denom = timebase.denom
     }
     static func now() -> UInt64 { mach_absolute_time() }
+    var json: [String: Any] { ["kind": "mach-host-time", "numer": numer, "denom": denom] }
+    // DispatchTime has already converted the Mach ticks into nanoseconds.
+    static var uptimeJSON: [String: Any] { ["kind": "mach-nanoseconds"] }
 #else
     // Linux drivers and DispatchTime both use CLOCK_MONOTONIC in nanoseconds.
     init?() { numer = 1; denom = 1 }
     static func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+    static var uptimeJSON: [String: Any] { ["kind": "linux-monotonic", "numer": 1, "denom": 1] }
+    var json: [String: Any] { Self.uptimeJSON }
 #endif
-    var json: [String: Any] { ["kind": "mach-host-time", "numer": numer, "denom": denom] }
 }

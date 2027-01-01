@@ -176,7 +176,11 @@ let ordinary_identity () =
       check "same ordinary receipt" (replay.existing && replay.operation.sequence = sequence);
       conflict id (deliver ~message:"changed" id)) first;
     match deliver ~message fresh with
-    | Error (Owner.Command_rejected (Store_fenced _)) -> ()
+    | Error (Owner.Command_rejected (Store_fenced _) as why) ->
+      let module Public = Keeper_chat_public_error in
+      let kind = Public.of_command_error why in
+      check "the client may retry this unaccepted request without guessing the cause"
+        (kind = Public.Store_fenced && Public.pre_acceptance kind = Public.Not_accepted)
     | Error why -> Alcotest.fail (Owner.command_error_to_string why)
     | Ok _ -> Alcotest.fail "a new claim requires both records");
   check "no hidden write while fenced" (not (accepted fresh).existing)

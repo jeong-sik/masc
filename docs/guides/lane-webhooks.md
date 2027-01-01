@@ -562,6 +562,20 @@ same line. Change the routing in the station configuration and publish
 the station with its intended options. Automatic upgrades leave changed
 webhooks for the operator to review.
 
+Publishing a different package changes the authority recorded on new
+deliveries, even when only the manifest path changes. Finish pending
+questions before publishing. A fork that already claimed an old notice
+cannot open it under the new authority or issue a new reply. The Keeper
+receives the failure and the original `webhook_event_id` in its queue.
+If a send was already attempted and its outcome is unknown, the original
+recipient can still use the current inbox to verify closure of that exact
+question. The send remains unconfirmed.
+
+Before reverting to a server that predates this field, drain pending
+forks and restore the previous webhook declarations or remove the
+`fork` field from each affected connection. Older servers reject an
+entire declaration containing an unknown field.
+
 ## Check a retry
 
 Try this in a disposable local workspace with the `masc_v1` installation

@@ -155,6 +155,15 @@ checks both stores before creating new work. If the fork journal exists
 but cannot be read, a new ID must wait for recovery. An ordinary caller
 can still read back an already committed turn with the same input.
 
+If a new chat returns `store_fenced`, check the Keeper log for
+`keeper-forks.sqlite3`. The journal is shared by the workspace. Verify
+that `.masc/keeper-forks.sqlite3` is the original regular file, has one
+link, belongs to the server user and is private to that user (mode
+`0600`). Correct a permissions problem on that file. For damaged data,
+preserve the journal, its SQLite sidecars and the parent receipts together
+for recovery. Deleting the journal loses the proof that a reply was sent.
+After recovery, retry the same request with the same ID.
+
 - A fork starts only while the Keeper is busy: its own turn runs or an
   operation waits in its queue. An idle Keeper answers in its own turn, as
   before. A message whose room already has a message waiting for the

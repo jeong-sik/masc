@@ -29,8 +29,9 @@ val of_code : string -> kind option
     about the operation. *)
 type pre_acceptance =
   | Not_accepted
-      (** This attempt reached no Keeper Owner, so it admitted nothing. An
-          earlier attempt under the same id may still have been admitted. *)
+      (** This attempt admitted nothing, including when a Keeper Owner
+          refused it before writing. An earlier attempt under the same
+          id may still have been admitted. *)
   | Acceptance_unknown
       (** The failure may follow a durable admission. The TUI keeps the
           operation held and reads it back by its id before it acts again. *)
@@ -38,8 +39,9 @@ type pre_acceptance =
 val pre_acceptance : kind -> pre_acceptance
 (** [Owner_unavailable] is [Not_accepted]: the request never reached an
     Owner, because the inventory was not installed or the keeper's Owner was
-    absent or failed to start. [Store_fenced] is [Not_accepted]: a fence an
-    earlier fault raised refused the attempt before it touched the store.
+    absent or failed to start. [Store_fenced] is [Not_accepted] when a
+    prior fault prevents admission or the fork journal cannot establish
+    that this ID is free. Neither case writes a new operation.
     [Store_unreadable] is [Not_accepted]: a read failed before any write.
     [Store_commit_unknown] stays [Acceptance_unknown]: the Owner may have
     committed before its store failed. [Keeper_not_started] is

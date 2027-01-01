@@ -134,13 +134,8 @@ let test_panel_line () = with_declaration (fun ~base_path ~packages ~directory:_
   let manifest_path = Filename.concat packages "lane.toml" in
   let line ?(fork="") () = source ~manifest_path ~identity:"{kind=\"installation\"}" ~fork () in
   let guest name = line ~fork:(Printf.sprintf {|fork = { kind = "radio_panel", guest = %S }|} name) () in
-  let secret_dir = List.fold_left (fun parent name ->
-    let dir = Filename.concat parent name in
-    if not (Sys.file_exists dir) then Unix.mkdir dir 0o700;
-    dir) root ["secrets"; "lane-webhooks"; "installation"; "receive"] in
-  let key = Filename.concat secret_dir "signing" in
-  write key "fixture-secret";
-  Unix.chmod key 0o600;
+  let key = Lane_webhook_panel_case.installation_key ~root ~installation_id:"installation"
+      ~binding_id:"receive" "fixture-secret" in
   let installed = guest "Guest.Name" in
   write path installed;
   let original = load installed in
@@ -713,10 +708,10 @@ let test_personal_http_method_and_csrf () =
 
 (* A poke names the binding's owner from the installation's attached run, so
    the HTTP test below attaches its declarations. Declaration parsing,
-   reconcile and the runtime's entries are real. Only the worker is replaced,
-   by one that observes nothing and offers no action. The owner is read from
-   the run's entry, which reconcile adds before any worker starts. *)
-let idle_worker_backend : Lane_addon_runtime.For_testing.backend =
+   reconcile and the runtime's entries are real. The fixture replaces the
+   worker and can supply a station inbox. The owner is read from the run's
+   entry, which reconcile adds before any worker starts. *)
+let worker_backend configure : Lane_addon_runtime.For_testing.backend =
   let engine = Lane_addon_lifecycle.Docker_engine "fixture-engine" in
   { start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package:_ ~binding:_
               ~on_authority ~is_live_instance:_ ~on_created ->
@@ -739,6 +734,7 @@ let idle_worker_backend : Lane_addon_runtime.For_testing.backend =
         ; act = (fun ~arguments:_ -> Error "the fixture worker offers no action")
         ; stop = (fun () -> Ok (Lane_addon_lifecycle.Released { engine; container_id = Some instance_id }))
         ; resource = Lane_addon_lifecycle.Container_resource instance_id } in
+      let connection = configure connection in
       match on_authority (Lane_addon_lifecycle.Container_authority { runtime = Lane_addon_types.Docker; engine }) with
       | Error detail -> Error (Lane_addon_lifecycle.Persistence_failed detail)
       | Ok () -> on_created connection; Ok connection)
@@ -756,6 +752,7 @@ let idle_worker_backend : Lane_addon_runtime.For_testing.backend =
         Error (Lane_addon_lifecycle.Cleanup_unconfirmed "container fixture cannot release native resources"))
   ; condition_met = (fun ~runtime:_ _ -> true)
   ; sweep = (fun ~runtime:_ ~is_live_instance:_ -> Ok []) }
+let idle_worker_backend = worker_backend Fun.id
 let await clock predicate =
   let rec loop () = if predicate () then () else (Eio.Time.sleep clock 0.001; loop ()) in loop ()
 let live_installations config =
@@ -1357,4 +1354,7 @@ let () = run "lane webhook binding" [
   "wire", [
     test_case "Standard Webhooks v1 accepts an independent sender" `Quick test_standard_webhook_wire;
     test_case "MASC signs both occurrence and payload" `Quick test_masc_webhook_wire;
-    test_case "webhook protocols and multi-port dynamic jacks" `Quick test_all_webhook_protocols_and_dynamic_ports]]
+    test_case "webhook protocols and multi-port dynamic jacks" `Quick test_all_webhook_protocols_and_dynamic_ports];
+  "panel", [
+    test_case "a new station package can report closure without inheriting the invitation"
+      `Quick (Lane_webhook_panel_case.replace ~worker_backend ~attach ~detach_all ~await)]]

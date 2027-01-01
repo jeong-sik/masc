@@ -56,7 +56,10 @@ let admit (type response) (producer : response producer) (a : Actor.t)
   let* route = Admission.decide observed
     |> Result.map_error Keeper_owner_error.owner_error_of_operation_error in
   match route with
-  | Admission.Journal_fault detail -> Error (Keeper_owner_error.Store_fenced detail)
+  | Admission.Journal_fault detail ->
+    Log.Keeper.warn ~keeper_name:(Actor.keeper_name a) "Could not verify a request in %s (%s)"
+      Keeper_fork_store.database_filename detail;
+    Error (Keeper_owner_error.Store_fenced detail)
   | Queue -> Result.map turn (persist_turn a ~operation_id ~source ~input)
   | Existing operation ->
     Ok (turn { operation; existing = true; queued_count = queued_count a })

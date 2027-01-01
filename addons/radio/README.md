@@ -4074,6 +4074,11 @@ webhooks, preview the station with its intended options and publish it
 once to enable the guest lines. Check that any custom cables still take
 each invitation to its guest.
 
+Before rolling back to a server that cannot read `fork`, finish pending
+invitations and restore the previous declaration without those fields.
+An older server rejects the whole station declaration if it encounters
+an unknown field.
+
 When reviews often need a rewrite, set `panel_review_seconds = 240` in
 `[station]` alongside the opening or follow-up buffer. The default is 0
 and the maximum is 900 seconds. A longer limit applies only to a single

@@ -934,7 +934,8 @@ end
 let where = Alcotest.(pair int (option int))
 
 (* It comes up while they look on, or when they have gone already. By the switcher all windows of the app come with
-   them. When they open the app, and a run has told it that it is in front, none does. *)
+   them. When they open the app, and a run has told it that it is in front, none does. An app that comes up soon after
+   it has opened a window does so by itself, so they come back later than that. *)
 let whoever_comes_back_has_their_window_on_top () =
   List.iter (fun (comes_up, way, by_a_shortcut, during_the_run) ->
       let module S = Drafts_over_theirs () in
@@ -946,10 +947,10 @@ let whoever_comes_back_has_their_window_on_top () =
       let in_the_run = ref (2, Some 2) in
       S.Mac.after 1. (fun () -> go_to (fun () -> S.Mac.bring_up S.terminal.pid));
       if during_the_run then begin
-        S.Mac.after 4. come_back;
-        S.Mac.after 5.5 (fun () -> in_the_run := S.where_they_are ())
+        S.Mac.after 6. come_back;
+        S.Mac.after 7.5 (fun () -> in_the_run := S.where_they_are ())
       end;
-      went_well (S.run [ S.new_one; wait 6_000 ]);
+      went_well (S.run [ S.new_one; wait 8_000 ]);
       if not during_the_run then begin
         check int "nothing comes up over the app that they are in" 70 (S.on_top ());
         come_back ();

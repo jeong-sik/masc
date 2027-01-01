@@ -67,6 +67,27 @@ function within(stops: readonly Stop[]): readonly Stop[] {
   return [...(first === stops[0] ? [] : [{ at: 0, colour: colourAt(0) }]), ...inside, ...(last === stops.at(-1) ? [] : [{ at: 1, colour: colourAt(1) }])]
 }
 
+const CLEAR = /^#[\da-f]{6}00$/
+const hueOf = (colour: Hex): Hex => `#${colour.slice(1, 7)}`
+/** So many steps lead from one colour to another of which there is more or less. With four, what one sees is nowhere farther than 3 of 255 from what a browser shows. */
+const STEPS = 4
+/** The colours between two, where there is not as much of both. Each has as many times as much as the one before it, since the way bends most where there is least. */
+function onTheWay(one: Stop, next: Stop): readonly Stop[] {
+  const [from, to] = [one, next].map(({ colour }) => parseInt(colour.slice(7) || 'ff', 16)) as [number, number]
+  if (!from || !to || from === to || one.at === next.at || hueOf(one.colour) === hueOf(next.colour)) return []
+  return Array.from({ length: STEPS - 1 }, (_, k) => {
+    const share = (from * (to / from) ** ((k + 1) / STEPS) - from) / (to - from)
+    return { at: one.at + (next.at - one.at) * share, colour: between(one.colour, next.colour, share) }
+  })
+}
+/** The colours of a gradient for what mixes red, green, blue and how much there is of them each on its own, as Flutter does and an iPhone with React Native. A browser takes as much of a colour as there is of it. So a clear one, which a browser tells of as black, has the red, green and blue of its neighbours there, and between two of which there is not as much stand some more. */
+export const spelledOut = (stops: readonly Stop[]): readonly Stop[] => stops.flatMap((stop, i): readonly Stop[] => {
+  const before = stops[i - 1], next = stops[i + 1]
+  if (!CLEAR.test(stop.colour)) return [stop, ...(next ? onTheWay(stop, next) : [])]
+  const beside = [before, next].flatMap((one): readonly Hex[] => (one && !CLEAR.test(one.colour) ? [`${hueOf(one.colour)}00`] : []))
+  return beside.length ? [...new Set(beside)].map(colour => ({ ...stop, colour })) : [stop]
+})
+
 const SHARES: Readonly<Record<string, number>> = { left: 0, top: 0, center: 0.5, right: 1, bottom: 1 }
 /** Where a radial gradient begins, and how far it goes from there: to the farthest corner, or a circle to so much of that. */
 function centreIn(first: string, { w, h }: Room): { readonly x: number; readonly y: number; readonly long: number; readonly circle: number | undefined } {

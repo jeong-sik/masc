@@ -307,7 +307,7 @@ export function mountStudio(host, bridge) {
   const canTranscribe = !!(bridge.notationEngine && bridge.drawScore && bridge.loadScoreArchive)
   let midiScore
   ui.midiScore.hidden = ui.startMidiScore.hidden = !canTranscribe
-  const selectAccess = bridge.keeperAccess && keeperAccessPanel(ui.keeperMenu, bridge.keeperAccess, active)
+  const accessPanel = bridge.keeperAccess && keeperAccessPanel(ui.keeperMenu, bridge.keeperAccess, active)
   const arrangements = bridge.arrangements ?? bindArrangementPort(import.meta.url, bridge.signal, bridge.keeperAccess)
   const samples = compositionAudition(bridge, {
     pause() { stop(false); notePlayer.stop() },
@@ -932,6 +932,17 @@ export function mountStudio(host, bridge) {
   })
   const notation = scoreWorkspace(ui, { ...bridge, arrangements, active }, {
     message,
+    manageAccess: accessPanel?.open,
+    async saveScore(input) {
+      await saveByKey(input)
+      if (dirty()) return ui.message.textContent || '곡을 저장하지 못했습니다. 질문은 초안으로 남아 있습니다.'
+    },
+    returnToEditor() {
+      if (view === 'roll') roll.focus()
+      else (view === 'score' ? ui.paper : ui.score).focus({ preventScroll: true })
+      const panel = view === 'source' ? ui.score : ui.editor
+      panel.scrollIntoView?.({ block: 'nearest' })
+    },
     inspect: inspectNote,
     command: name => name === 'insert' ? ui.insert.click()
       : editFromRoll({ rest: enterRest, tie: tieNotes, quantize: quantizeNotes, again: repeatBeat, room: insertBeat,
@@ -2317,7 +2328,7 @@ export function mountStudio(host, bridge) {
     updateControl(ui.inspect, { hidden: !inspecting })
     showSaveState()
     updateControl(ui.fileMenu, { hidden: !song || inspecting })
-    selectAccess?.(inspecting || busy ? undefined : song)
+    accessPanel?.select(inspecting || busy ? undefined : song)
     updateControl(ui.warnings, { hidden: inspecting || !song?.warnings?.length })
     // Inspecting a CPR temporarily covers the editor. Stop polling for
     // proposals without switching the editor to a different project.
@@ -3525,6 +3536,17 @@ export function mountStudio(host, bridge) {
       if (free) inspectNote()
       return
     }
+    if (song.kind !== 'audio' && alone && keyName(e) === 'k' && arrangements?.question && bridge.keeperAccess?.list &&
+        (editor || e.target === ui.score || e.target.matches('canvas[data-range]') && ui.tracks.contains(e.target))) {
+      e.preventDefault()
+      if (!free) return
+      if (picked.length) {
+        markPickedBars()
+        drawNotation()
+      }
+      notation.ask()
+      return
+    }
     if (song.kind !== 'audio' && !e.ctrlKey && !e.metaKey && !e.altKey && keyName(e) === 'l' &&
         (editor || ui.tracks.contains(e.target) && e.target.matches('canvas[data-range]'))) {
       e.preventDefault()
@@ -3622,7 +3644,7 @@ export function mountStudio(host, bridge) {
     window.removeEventListener('pointermove', move, true)
     cancelInitialOpen()
     libraryRequest?.abort()
-    selectAccess?.(undefined)
+    accessPanel?.select(undefined)
     proposals?.close()
     inputs.destroy()
     waveExport?.destroy()

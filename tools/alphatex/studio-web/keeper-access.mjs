@@ -10,10 +10,11 @@ export function keeperAccessPanel(menu, access, active) {
     <div class="ms-keeper-actions"><button type="button" data-k="more" hidden>더 보기</button>
       <button type="button" data-k="refresh">새로고침</button></div></div>`
   const field = key => menu.querySelector('[data-k="' + key + '"]')
+  const summary = menu.querySelector('summary')
   const form = menu.querySelector('form'), input = form.querySelector('input')
   const list = menu.querySelector('ul'), status = field('status')
   const more = field('more'), refresh = field('refresh')
-  let project, read, nextOffset = null, loaded = false, busy = false
+  let project, read, nextOffset = null, loaded = false, busy = false, focusAfterRead = false
   const pending = new Map()
   const current = selection => active() && project === selection && menu.open
   function controls() {
@@ -23,6 +24,7 @@ export function keeperAccessPanel(menu, access, active) {
     for (const b of [more, refresh, ...list.querySelectorAll('button')]) b.disabled = busy || (!loaded && b !== refresh)
   }
   function reset() {
+    if (!menu.open) focusAfterRead = false
     read?.abort()
     read = null
     busy = loaded = false
@@ -76,6 +78,10 @@ export function keeperAccessPanel(menu, access, active) {
         read = null
         busy = false
         controls()
+        if (focusAfterRead) {
+          focusAfterRead = false
+          if (current(selection) && document.activeElement === summary) (loaded ? input : refresh).focus()
+        }
       }
     }
   }
@@ -109,7 +115,16 @@ export function keeperAccessPanel(menu, access, active) {
     reset()
     if (menu.open) void load()
   }
-  return function select(song) {
+  // Enter from a passage question. The name field is disabled until the
+  // current roster arrives. Leave a musician who moved elsewhere alone.
+  function open() {
+    if (!project || !active() || menu.hidden) return
+    if (menu.open && !busy) return (loaded ? input : refresh).focus()
+    focusAfterRead = true
+    menu.open = true
+    summary.focus()
+  }
+  function select(song) {
     if (project === song || (song && project?.id === song.id)) return
     project = song
     menu.open = false
@@ -120,4 +135,5 @@ export function keeperAccessPanel(menu, access, active) {
       : '이 Keeper가 저장된 곡의 트랙과 음표를 읽고 MIDI 프레이즈를 추가할 수 있습니다.'
     reset()
   }
+  return { select, open: access.set ? open : undefined }
 }

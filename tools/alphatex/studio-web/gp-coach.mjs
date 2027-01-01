@@ -105,7 +105,7 @@ export function writtenCoach(host, bridge) {
   let disposed = false, last
   const active = () => !disposed && bridge.active()
   const access = bridge.keeperAccess
-  const selectAccess = access?.list && access.set && keeperAccessPanel(menu, access, active)
+  const selectAccess = access?.list && access.set && keeperAccessPanel(menu, access, active).select
   const coach = scoreCoach(panel, {
     active, access, arrangements: bridge.arrangements,
     revision: (id, signal) => bridge.command({ op: 'revision', id }, signal),

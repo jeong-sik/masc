@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 
-// Nothing between creating the score and saving it should need a click.
+// Compose and open a question without leaving the keyboard. The button
+// must then reopen the same passage without replacing the draft.
 export async function checkGuitarKeys(page, app, directory) {
   const el = key => app.locator('[data-el="' + key + '"]')
   const paper = el('paper')
@@ -25,10 +26,55 @@ export async function checkGuitarKeys(page, app, directory) {
   await keys('Control+Shift+z', 'Shift+ArrowLeft')
   assert.equal(await el('seek').getAttribute('max'), '7680')
   await app.screenshot({ path: join(directory, 'desktop-music-guitar-bars.png'), animations: 'disabled' })
+  const coach = key => el('coach').locator('[data-coach="' + key + '"]')
+  const question = coach('input')
+  const draft = '두 마디에서 손을 덜 옮기려면?'
+  const sent = () => page.evaluate(() => window.studioQuestions)
+  await keys('k')
+  await el('coach').locator('textarea:focus').waitFor()
+  await question.fill(draft)
+  await keys('Control+Enter')
+  assert(await coach('send').isDisabled())
+  await coach('manage').click()
+  await el('keeperMenu').locator('input:focus').waitFor()
+  await el('keeperMenu').locator('summary').click()
+  await coach('manage').focus()
+  await keys('Escape')
+  await app.locator('[data-el=paper]:focus').waitFor()
+  await app.locator('[data-edit=ask]').click()
+  assert.equal(await question.inputValue(), draft)
   const save = page.waitForRequest(r => r.url().endsWith('/api/v1/music/command') && r.postDataJSON().op === 'save')
+  // Saving queues a second command after the write is acknowledged.
+  // Do not close the context while that receipt is still in flight.
+  const recorded = page.waitForResponse(response => response.url().endsWith('/api/v1/music/command') &&
+    response.request().postDataJSON().op === 'record-diagnostic')
   await keys('Control+s')
   const { parts, sheet } = (await save).postDataJSON()
+  assert((await recorded).ok())
   const strings = new Map(sheet.staves[0].positions.map(p => [p.id, p.string]))
   assert.deepEqual(parts[0].notes.map(n => [n.tick, n.pitch, n.duration, strings.get(n.id)]),
     [0, 3840].flatMap(at => [[at, 64, 480, 1], [at, 62, 480, 2], [at + 480, 71, 480, 2]]))
+  await el('coach').locator('[data-coach=send]:enabled').waitFor()
+  assert.deepEqual(await sent(), [])
+  assert.equal(await question.inputValue(), draft)
+  const receipt = el('notice').locator('div')
+  await receipt.waitFor()
+  const notice = await receipt.boundingBox()
+  for (const field of [question, coach('send')]) {
+    const box = await field.boundingBox()
+    assert(box && notice && box.y + box.height <= notice.y, 'The save receipt must leave the whole question usable')
+  }
+  await app.screenshot({ path: join(directory, 'desktop-music-guitar-question.png'), animations: 'disabled' })
+  await keys('Control+Enter')
+  await coach('log').locator('li p + p').waitFor()
+  const requests = await sent()
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].name, 'music-sensei')
+  assert.equal(requests[0].message, draft)
+  assert.deepEqual(requests[0].surface_context.fields.music_read_notes, {
+    project_id: 'new-guitar', revision: 'd'.repeat(64), part_id: 'guitar', start_tick: 0, end_tick: 7680,
+  })
+  await coach('back').click()
+  await app.locator('[data-el=paper]:focus').waitFor()
+  assert.equal(await el('seek').getAttribute('max'), '7680')
 }

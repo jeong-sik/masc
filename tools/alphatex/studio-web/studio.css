@@ -139,6 +139,15 @@
 .ms-notice > div:has(.ms-message:empty) {background:none;border-color:transparent;box-shadow:none}
 .ms-notice.is-error > div {color:var(--err-fg);border-color:var(--err-fg)}
 .ms-notice button {pointer-events:auto;flex:none;border-color:transparent;background:transparent}
+/* An open question uses the bottom of the document for typing. Put the
+   save receipt in its own row so it cannot cover the draft or Send. */
+.ms-document:has(.ms-score-coach[open]:not([hidden])) + .ms-notice:has(.ms-message:not(:empty)) {
+  position:static;height:auto;
+}
+.ms-document:has(.ms-score-coach[open]:not([hidden])) + .ms-notice > div:has(.ms-message:not(:empty)) {
+  position:static;box-shadow:none;overflow-wrap:anywhere;
+  max-height:20dvh;overflow:auto;pointer-events:auto;
+}
 .ms-document[hidden] ~ .ms-lesson {display:none}
 .ms-start {display:grid;grid-template-columns:minmax(12rem,24rem) minmax(12rem,20rem);align-content:center;justify-content:center;gap:clamp(1rem,4vw,4rem);position:relative;isolation:isolate;flex:1;padding:3rem;min-height:min(33rem,65dvh)}
 .ms-start-grid {position:absolute;z-index:-1;inset:0;background-color:var(--bg-1);background-image:linear-gradient(90deg,var(--line-1) 1px,transparent 1px),linear-gradient(var(--line-1) 1px,transparent 1px);background-size:80px 100%,100% 27px;mask-image:linear-gradient(0deg,black,transparent 85%)}

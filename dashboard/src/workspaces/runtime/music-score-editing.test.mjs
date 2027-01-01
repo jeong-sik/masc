@@ -1153,6 +1153,130 @@ it('leaves the current note and clipboard alone after a rejected fret', async ()
   expect((await saved()).notes.Lead).toEqual([[0, 64, 480], [1920, 64, 480]])
 })
 
+const questionTools = host => key => host.querySelector('[data-el=coach] [data-coach=' + key + ']')
+const writeQuestion = (input, text) => {
+  input.value = text
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+it('opens the picked bars from the menu, parks the draft with Escape and sends only to the selected recipient', async () => {
+  const question = vi.fn(async () => '답변')
+  const { host, field, bar, edit } = await studio([lead([])], {
+    keeperAccess: { list: async () => ({ items: ['lead-coach', 'keys'], next_offset: null }) },
+    arrangements: { question },
+  })
+  const coach = questionTools(host)
+  bar(1)
+  type(field, 'Shift+ArrowRight')
+  field('paper').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  entry(host, 'Keeper에게 묻기…').click()
+  const input = coach('input'), picker = coach('keeper')
+  await vi.waitFor(() => expect(picker.disabled).toBe(false))
+  expect(document.activeElement).toBe(input)
+  writeQuestion(input, '두 마디의 운지')
+  expect(coach('send').disabled).toBe(true)
+  picker.value = 'keys'
+  picker.dispatchEvent(new Event('change'))
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  expect(document.activeElement).toBe(field('paper'))
+  expect(field('coach').open).toBe(false)
+  expect(edit('ask').hidden).toBe(false)
+  type(field, 'k')
+  await vi.waitFor(() => expect(coach('send').disabled).toBe(false))
+  expect(input.value).toBe('두 마디의 운지')
+  expect(question).not.toHaveBeenCalled()
+  coach('send').click()
+  expect(question).toHaveBeenCalledTimes(1)
+  expect(question.mock.calls[0][0]).toMatchObject({ keeper: 'keys', text: '두 마디의 운지',
+    target: { project_id: 'duo', revision: 'r1', part_id: 'lead', start_tick: 0, end_tick: 3840 } })
+})
+
+it('finishes the pending fret before asking, then keeps a failed save separate from sending the question', async () => {
+  const question = vi.fn(async () => '답변')
+  const { host, field, bar, command } = await studio([lead([])], {
+    keeperAccess: { list: async () => ({ items: ['lead-coach'], next_offset: null }) },
+    arrangements: { question },
+  })
+  const coach = questionTools(host)
+  bar(2)
+  type(field, '1', '2', 'k')
+  const input = coach('input')
+  await vi.waitFor(() => expect(coach('keeper').value).toBe('lead-coach'))
+  writeQuestion(input, '이 마디의 프렛')
+  expect(coach('send').disabled).toBe(true)
+  expect(coach('save').hidden).toBe(false)
+  command.mockRejectedValueOnce(new Error('쓰기 실패'))
+  coach('save').click()
+  await vi.waitFor(() => expect(coach('save').disabled).toBe(false))
+  expect(input.value).toBe('이 마디의 프렛')
+  expect(coach('send').disabled).toBe(true)
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))
+  await vi.waitFor(() => expect(coach('send').disabled).toBe(false))
+  const saves = command.mock.calls.filter(([request]) => request.op === 'save')
+  expect(saves).toHaveLength(2)
+  expect(saves[1][0].parts[0].notes).toMatchObject([{ tick: 1920, pitch: 76 }])
+  expect(coach('save').hidden).toBe(true)
+  expect(question).not.toHaveBeenCalled()
+  coach('send').click()
+  expect(question.mock.calls[0][0]).toMatchObject({ text: '이 마디의 프렛', keeper: 'lead-coach',
+    target: { project_id: 'duo', revision: 'r2', part_id: 'lead', start_tick: 1920, end_tick: 3840 } })
+})
+
+it('cannot ask without a connection, an invited Keeper or a written bar', async () => {
+  const disconnected = await studio([lead([])])
+  disconnected.bar(1)
+  expect(disconnected.edit('ask').hidden).toBe(true)
+  type(disconnected.field, 'k')
+  expect(disconnected.field('coach').open).toBe(false)
+  const question = vi.fn(), grant = vi.fn()
+  const { host, field, edit, bar } = await studio([lead([])], {
+    keeperAccess: { list: async () => ({ items: [], next_offset: null }), set: grant },
+    arrangements: { question },
+  })
+  const coach = questionTools(host)
+  bar(2)
+  type(field, 'Control+ArrowRight', 'k')
+  expect(field('coach').open).toBe(false)
+  expect(edit('ask').hidden).toBe(true)
+  type(field, 'Control+ArrowLeft')
+  edit('ask').click()
+  writeQuestion(coach('input'), '확인')
+  expect(coach('send').disabled).toBe(true)
+  coach('manage').click()
+  expect(field('keeperMenu').open).toBe(true)
+  const name = field('keeperMenu').querySelector('input')
+  await vi.waitFor(() => expect(document.activeElement).toBe(name))
+  expect(name.disabled).toBe(false)
+  expect(grant).not.toHaveBeenCalled()
+  expect(question).not.toHaveBeenCalled()
+})
+
+it('leaves focus on the draft when the invitation list arrives after the musician went back', async () => {
+  const roster = { items: ['coach'], next_offset: null }
+  const list = vi.fn(async () => roster)
+  const { host, field, bar } = await studio([lead([])], {
+    keeperAccess: { list, set: vi.fn() }, arrangements: { question: vi.fn() },
+  })
+  const coach = questionTools(host)
+  bar(1)
+  type(field, 'k')
+  await vi.waitFor(() => expect(coach('keeper').value).toBe('coach'))
+  let finish
+  list.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  coach('manage').click()
+  await vi.waitFor(() => expect(finish).toBeDefined())
+  const name = field('keeperMenu').querySelector('input')
+  expect(name.disabled).toBe(true)
+  coach('input').focus()
+  finish(roster)
+  await vi.waitFor(() => expect(name.disabled).toBe(false))
+  expect(document.activeElement).toBe(coach('input'))
+  coach('refresh').focus()
+  coach('refresh').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  expect(field('coach').open).toBe(false)
+  expect(document.activeElement).toBe(field('paper'))
+})
+
 it('strikes the picked note again with C, on its string, over what is there, one undo for each', async () => {
   const { host, field, saved } = await studio([lead([note('a', 0, 64), note('b', 960, 71)])])
   press(host, 'a')

@@ -54,8 +54,9 @@ import {
   observedAbsent, observedFailed, observedLoading, observedUnreported, observedValue,
   resourceCache, type FetchReason, type Observed,
 } from '../../core/resource-cache'
-import { mutationOutbox, runOutboxMutation } from '../../core/mutation-outbox'
+import { runOutboxMutation } from '../../core/mutation-outbox'
 import { apiMutate, type ApiError } from '../../core/transport'
+import { acceptsVerdict, pendingVerdictTargets, verdictTarget } from './verification-verdict'
 import { submitVerdict, taskWriteFailure } from './task-operation'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { TimeAgo } from '../../components/common/time-ago'
@@ -478,7 +479,7 @@ export function GoalsTab(props: GoalsTabProps) {
   const goalsDoubted = goalObservation.kind !== 'value' || goalsLate
   const goalCountsKnown = goalsCurrent && goalRead?.rejectedCount === 0
   const verificationsCurrent = canReadVerificationList && verificationObservation.kind === 'value'
-    && !verificationObservation.stale && verificationObservation.data.recovery === null
+    && !verificationObservation.stale && !verificationObservation.refreshError && verificationObservation.data.recovery === null
   const [phaseFilter, setPhaseFilter] = useState<GoalPhaseFilter>('OPEN')
   const [query, setQuery] = useState('')
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -537,26 +538,15 @@ export function GoalsTab(props: GoalsTabProps) {
   }, [epoch])
 
   // Verification verdict state
+  const pendingVerdicts = pendingVerdictTargets()
   const [verdictReasonByReq, setVerdictReasonByReq] = useState<Record<string, string>>({})
 
   // Both reads start together. The promise ends when both have ended: a press
   // of 다시 읽기 waits on it.
   const loadData = useCallback((reason: FetchReason): Promise<unknown> => {
     if (!isEpochCurrent(epoch)) return Promise.resolve()
-    return startGoalsTabReads(reason).then((result) => {
-      if (isEpochCurrent(epoch)) {
-        const currentVerif = resourceCache.peek(verificationListKey)
-        const verifReadStartedAt = resourceCache.readStartedAt(verificationListKey)
-        if (currentVerif?.kind === 'value' && !currentVerif.stale && !currentVerif.refreshError && verifReadStartedAt !== null) {
-          mutationOutbox.reconcileDomain('task', 'not_applied', {
-            actionKinds: ['verification_verdict'],
-            readStartedAt: verifReadStartedAt,
-          })
-        }
-      }
-      return result
-    })
-  }, [epoch, canReadMember])
+    return startGoalsTabReads(reason)
+  }, [epoch])
 
   useEffect(() => {
     if (goalsCurrent) markViewSynced()
@@ -744,7 +734,9 @@ export function GoalsTab(props: GoalsTabProps) {
         || resourceCache.peek(goalListKey) !== goalsRecorded
         || resourceCache.peek(verificationListKey) !== verificationObservation
         || targetGoal === null || selectedGoalRef.current !== targetGoal.id) return
-    const reason = (verdictReasonByReq[req.requestId] ?? '').trim()
+    const target = verdictTarget(req.taskId, req.requestId)
+    if (!acceptsVerdict(req) || pendingVerdicts.has(target)) return
+    const reason = (verdictReasonByReq[target] ?? '').trim()
     if (verdict === 'reject' && !reason) {
       setActionFeedback({ kind: 'err', message: '반려(reject) 시 사유를 반드시 입력해야 합니다.' })
       return
@@ -776,7 +768,7 @@ export function GoalsTab(props: GoalsTabProps) {
       return
     }
     if (mountedRef.current) {
-      setVerdictReasonByReq(({ [req.requestId]: _done, ...rest }) => rest)
+      setVerdictReasonByReq(({ [target]: _done, ...rest }) => rest)
       if (isHere) setActionFeedback(null)
     }
     pushShellToast(`검증 ${req.requestId} (${req.taskId}) ${verdict === 'approve' ? '승인' : '반려'} 완료`, 'success')
@@ -1317,10 +1309,11 @@ export function GoalsTab(props: GoalsTabProps) {
                       : '이 목표에 연결된 Task의 대기 중인 검증 제출이 없습니다.'}</span>
                   `}
                   ${relatedVerifications.map((req) => {
+                    const target = verdictTarget(req.taskId, req.requestId)
                     const reviewLabel = reviewObservationLabel(req.review)
                     const reviewDetail = reviewObservationDetail(req.review)
                     return html`
-                    <div key=${req.requestId} className="wk-subcard">
+                    <div key=${target} className="wk-subcard">
                       <div className="wk-row-top">
                         <strong>${req.taskTitle}</strong>
                         <span className="mono wk-sub-id">${req.requestId}</span>
@@ -1335,16 +1328,21 @@ export function GoalsTab(props: GoalsTabProps) {
                       </div>
                       ${reviewDetail !== null && html`<div className="wk-muted-sm">${reviewDetail}</div>`}
                       <${VerificationSubmission} request=${req} />
-                      ${canAdminGoal
+                      ${!acceptsVerdict(req) ? null : canAdminGoal
                         ? html`
+                            ${pendingVerdicts.has(target) && html`
+                              <button type="button" className="btn-ghost"
+                                disabled=${actionBusy !== null}
+                                onClick=${() => void refreshVerificationList('manual')}>판정 대기 상태 다시 확인</button>
+                            `}
                             <input
                               type="text"
                               className="wk-input"
                               placeholder="반려 사유 (reject 시 필수)"
-                              value=${verdictReasonByReq[req.requestId] ?? ''}
+                              value=${verdictReasonByReq[target] ?? ''}
                               onInput=${(e: SyntheticEvent) => setVerdictReasonByReq((prev) => ({
                                 ...prev,
-                                [req.requestId]: (e.target as HTMLInputElement).value,
+                                [target]: (e.target as HTMLInputElement).value,
                               }))}
                               aria-label=${`검증 ${req.requestId} 반려 사유`}
                             />
@@ -1352,7 +1350,7 @@ export function GoalsTab(props: GoalsTabProps) {
                               <button
                                 type="button"
                                 className="wk-btn-ok"
-                                disabled=${actionBusy !== null || !goalsCurrent || !verificationsCurrent}
+                                disabled=${actionBusy !== null || pendingVerdicts.has(target) || !goalsCurrent || !verificationsCurrent}
                                 onClick=${() => void handleVerificationVerdict(req, 'approve')}
                               >
                                 검증 승인
@@ -1360,7 +1358,7 @@ export function GoalsTab(props: GoalsTabProps) {
                               <button
                                 type="button"
                                 className="wk-btn-danger"
-                                disabled=${actionBusy !== null || !goalsCurrent || !verificationsCurrent}
+                                disabled=${actionBusy !== null || pendingVerdicts.has(target) || !goalsCurrent || !verificationsCurrent}
                                 onKeyDown=${preventRepeatedEnter}
                                 onClick=${() => void handleVerificationVerdict(req, 'reject')}
                               >

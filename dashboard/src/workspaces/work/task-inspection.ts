@@ -12,7 +12,7 @@ import { graphql } from 'relay-runtime'
 import type { TaskInspectionQuery } from '../../__generated__/TaskInspectionQuery.graphql'
 import { html } from '../../lib/html'
 import { authSession, canAccessMemberWorkspace } from '../../core/auth'
-import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../../core/relay-environment'
+import { fetchRelaySnapshot, type FetchRelaySnapshotOptions } from '../../core/relay-environment'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import { formatRelativeTime } from '../../lib/format-time'
@@ -125,7 +125,7 @@ function inspectionOf(answer: InspectionAnswer, asked: string): Result<TaskInspe
  *  trimmed one. */
 export async function readTaskInspection(
   taskId: string,
-  opts: FetchRelayQueryOptions,
+  opts: FetchRelaySnapshotOptions,
 ): Promise<Result<TaskInspection, ApiError>> {
   const res = await fetchRelaySnapshot<TaskInspectionQuery>(taskInspectionQuery, { taskId }, opts)
   if (!res.ok) return res

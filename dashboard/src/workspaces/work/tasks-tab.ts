@@ -33,6 +33,7 @@ import { routedTaskFilter } from '../../routes/work-tasks-view'
 import { useLateRead } from '../../core/late-read'
 import { mutationOutbox, runOutboxMutation } from '../../core/mutation-outbox'
 import { resourceCache } from '../../core/resource-cache'
+import { acceptsVerdict, beginVerdictRead, pendingVerdictTargets, verdictTarget } from './verification-verdict'
 import { cancelTask, linkGoal, submitVerdict, taskWriteFailure } from './task-operation'
 import { VerificationEvidenceFiles } from './verification-evidence-files'
 import { HarnessCorrections } from './harness-corrections'
@@ -67,7 +68,7 @@ import {
   type ExecutionTasks, type PlanningTasks,
 } from './task-sources'
 import {
-  inspectedTask, loadTaskInspection, taskInspectionKey, TaskInspectionNotice, type TaskInspection,
+  inspectedTask, loadTaskInspection, readTaskInspection, taskInspectionKey, TaskInspectionNotice, type TaskInspection,
 } from './task-inspection'
 import { deleteTask } from './task-deletion'
 import { TaskFlawRejectionsSection } from './task-flaw-rejections'
@@ -583,11 +584,16 @@ export function TasksTab(props: TasksTabProps) {
     (entry.state.kind === 'in_flight' || entry.state.kind === 'reconciling')
     && entry.domain === 'task' && entry.actionKind === 'task_delete' && entry.targetId === unlistedTaskId)
   const selectedTaskKey = selectedTask?.id ?? null
+  const awaitingId = selectedTask?.status === 'AwaitingVerification' && !selectedTaskArchived
+    ? selectedTask.verificationId : null
+  const pendingVerdicts = pendingVerdictTargets()
   const visibleVerificationRead = taskVerificationRead?.taskId === selectedTaskKey
     && taskVerificationRead.epoch === epoch ? taskVerificationRead : null
   const visibleVerificationReport = visibleVerificationRead?.report ?? null
   const taskVerifications = visibleVerificationReport?.rows ?? []
+  const awaitingRows = taskVerifications.filter(row => row.requestId === awaitingId)
   const verificationCoverageNotices: string[] = []
+  if (awaitingRows.length > 1) verificationCoverageNotices.push('현재 제출의 이력이 중복되어 판정할 수 없습니다.')
   if (visibleVerificationReport) {
     const { coverage, malformedRows } = visibleVerificationReport
     if (coverage.unreadableTotal !== null && coverage.unreadableTotal > 0) {
@@ -617,14 +623,23 @@ export function TasksTab(props: TasksTabProps) {
     const lastReport = (read: TaskVerificationRead | null) =>
       read?.taskId === scope.taskId && read.epoch === scope.epoch ? read.report : null
     setTaskVerificationRead((read) => ({ ...scope, kind: 'loading', report: lastReport(read) }))
-    const readStartedAt = Date.now()
-    void fetchTaskVerifications(selectedTaskKey, controller.signal).then((res) => {
-      if (controller.signal.aborted || !isEpochCurrent(epoch)) return
+    const check = beginVerdictRead()
+    const recheck = awaitingId !== null && check.includes(selectedTaskKey, awaitingId)
+    const current = () => !controller.signal.aborted && isEpochCurrent(epoch)
+      && selectedTaskKeyRef.current === selectedTaskKey
+    void fetchTaskVerifications(selectedTaskKey, controller.signal, recheck).then(async (res) => {
+      if (!current()) return
       if (res.ok) {
-        mutationOutbox.reconcileDomain('task', 'not_applied', {
-          actionKinds: ['verification_verdict'],
-          readStartedAt,
-        })
+        // ALL is historical. A request still in that list can already have
+        // been decided, archived, or superseded in the primary backlog.
+        const rows = res.value.rows.filter(row => row.requestId === awaitingId)
+        if (recheck && !res.value.malformedRows && rows.length === 1 && acceptsVerdict(rows[0]!)) {
+          const inspection = await readTaskInspection(selectedTaskKey, { signal: controller.signal, noStore: true })
+          if (!current()) return
+          if (inspection.ok && inspection.value.observation === 'backlog'
+            && inspection.value.task.status === 'AwaitingVerification'
+            && inspection.value.task.verificationId === awaitingId) check.release(rows)
+        }
         setTaskVerificationRead({ ...scope, kind: 'ready', report: res.value })
       } else if (
         res.error.kind !== 'aborted'
@@ -636,7 +651,7 @@ export function TasksTab(props: TasksTabProps) {
     return () => {
       controller.abort()
     }
-  }, [selectedTaskKey, verifRefreshTick, canReadTaskVerifications, epoch])
+  }, [selectedTaskKey, awaitingId, verifRefreshTick, canReadTaskVerifications, epoch])
 
   const handleInspectVerificationEvidence = async (req: VerificationRequestItem) => {
     if (!canManageWorkspaceContent(authSession.peek()) || actionBusyRef.current || deleteBusyRef.current) return
@@ -686,7 +701,10 @@ export function TasksTab(props: TasksTabProps) {
     verdict: 'approve' | 'reject',
   ) => {
     if (!canManageWorkspaceContent(authSession.peek()) || actionBusyRef.current || deleteBusyRef.current) return
-    const reason = (verdictReasonByReq[req.requestId] ?? '').trim()
+    const target = verdictTarget(req.taskId, req.requestId)
+    if (!isEpochCurrent(epoch) || selectedTaskKeyRef.current !== req.taskId || awaitingId !== req.requestId
+      || visibleVerificationRead?.kind !== 'ready' || !acceptsVerdict(req) || pendingVerdicts.has(target)) return
+    const reason = (verdictReasonByReq[target] ?? '').trim()
     if (verdict === 'reject' && !reason) {
       setFeedback({ kind: 'err', message: '반려(reject) 시 사유를 반드시 입력해야 합니다.' })
       return
@@ -715,7 +733,7 @@ export function TasksTab(props: TasksTabProps) {
       }
       return
     }
-    setVerdictReasonByReq(({ [req.requestId]: _done, ...rest }) => rest)
+    setVerdictReasonByReq(({ [target]: _done, ...rest }) => rest)
     pushShellToast(`검증 ${req.requestId} (${req.taskId}) ${verdict === 'approve' ? '승인' : '반려'} 완료`, 'success')
     rereadHitlAfterDecision(['verification'])
     resourceCache.invalidateTopic('verification')
@@ -1493,6 +1511,17 @@ export function TasksTab(props: TasksTabProps) {
                       `}
                     </div>
                   </div>
+                  ${canAdminTask && awaitingId !== null && pendingVerdicts.has(verdictTarget(selectedTask.id, awaitingId)) && html`
+                    <div className="wk-notice" role="status">
+                      이전 판정이 반영됐는지 확인되지 않았습니다.
+                      <button type="button" className="btn-ghost"
+                        disabled=${busyAction !== null || visibleVerificationRead?.kind === 'loading'}
+                        onClick=${() => {
+                          setVerifRefreshTick(tick => tick + 1)
+                          void loadTaskSources('manual')
+                        }}>판정 대기 상태 다시 확인</button>
+                    </div>
+                  `}
                   ${visibleVerificationRead?.kind === 'failed' && html`
                     <div className="wk-notice wk-notice--err" role="alert">검증 이력 조회 실패 · ${visibleVerificationRead.message}${visibleVerificationReport ? ' · 마지막 조회 표시' : ''}</div>
                   `}
@@ -1503,10 +1532,11 @@ export function TasksTab(props: TasksTabProps) {
                     && taskVerifications.length === 0 && html`<p className="wk-muted-sm">표시할 검증 이력이 없습니다.</p>`}
                   <div className="wk-stack-1">
                     ${taskVerifications.map((vr) => {
+                      const target = verdictTarget(vr.taskId, vr.requestId)
                       const reviewLabel = reviewObservationLabel(vr.review)
                       const reviewDetail = reviewObservationDetail(vr.review)
                       return html`
-                      <div key=${vr.requestId} className="wk-kv">
+                      <div key=${target} className="wk-kv">
                         <div className="wk-row-top">
                           <span className="mono wk-sub-id" title=${vr.requestId}>${vr.requestId}</span>
                           ${reviewLabel !== null && html`
@@ -1534,10 +1564,8 @@ export function TasksTab(props: TasksTabProps) {
                         `}
                         ${canAdminTask
                           && !selectedTaskArchived
-                          && selectedTask.status === 'AwaitingVerification'
-                          && (selectedTask.verificationId !== null
-                            ? vr.requestId === selectedTask.verificationId
-                            : (vr.review.kind !== 'approved' && vr.review.kind !== 'rejected' && vr.review.kind !== 'superseded'))
+                          && awaitingId === vr.requestId && acceptsVerdict(vr)
+                          && awaitingRows.length === 1
                           && html`
                           <div className="wk-mt-1" data-testid="task-verdict-controls">
                             <input
@@ -1545,10 +1573,10 @@ export function TasksTab(props: TasksTabProps) {
                               className="wk-input"
                               placeholder="반려 사유 (반려 시 필수)"
                               aria-label=${`${vr.requestId} 반려 사유`}
-                              value=${verdictReasonByReq[vr.requestId] ?? ''}
+                              value=${verdictReasonByReq[target] ?? ''}
                               onInput=${(e: SyntheticEvent) => {
                                 const val = (e.target as HTMLInputElement).value
-                                setVerdictReasonByReq((prev) => ({ ...prev, [vr.requestId]: val }))
+                                setVerdictReasonByReq((prev) => ({ ...prev, [target]: val }))
                               }}
                             />
                             <${TargetLockedAction}
@@ -1558,14 +1586,14 @@ export function TasksTab(props: TasksTabProps) {
                                 requestId: vr.requestId,
                                 revision: vr.requestId,
                               }}
-                              currentRevision=${selectedTask.verificationId ?? vr.requestId}
+                              currentRevision=${awaitingId}
                               lockedEpoch=${epoch}
                               onRefresh=${() => setVerifRefreshTick((n) => n + 1)}
                             >
                               <button
                                 type="button"
                                 className="wk-btn-ok"
-                                disabled=${busyAction !== null || visibleVerificationRead?.kind !== 'ready'}
+                                disabled=${busyAction !== null || pendingVerdicts.has(target) || visibleVerificationRead?.kind !== 'ready'}
                                 onClick=${() => void handleTaskVerificationVerdict(vr, 'approve')}
                               >
                                 검증 승인
@@ -1573,7 +1601,7 @@ export function TasksTab(props: TasksTabProps) {
                               <button
                                 type="button"
                                 className="wk-btn-danger"
-                                disabled=${busyAction !== null || visibleVerificationRead?.kind !== 'ready'}
+                                disabled=${busyAction !== null || pendingVerdicts.has(target) || visibleVerificationRead?.kind !== 'ready'}
                                 onKeyDown=${preventRepeatedEnter}
                                 onClick=${() => void handleTaskVerificationVerdict(vr, 'reject')}
                               >

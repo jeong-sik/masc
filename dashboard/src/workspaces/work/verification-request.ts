@@ -22,7 +22,7 @@ export function mapVerificationRequestRow(row: Request): VerificationRequestItem
   const requestId = asNonEmptyString(row?.requestId)
   const taskId = asNonEmptyString(row?.taskId)
   const submittedBy = asNonEmptyString(row?.submittedBy)
-  if (!requestId || !taskId || !submittedBy) return null
+  if (!requestId || requestId !== row.requestId || !taskId || taskId !== row.taskId || !submittedBy) return null
   return {
     requestId,
     taskId,

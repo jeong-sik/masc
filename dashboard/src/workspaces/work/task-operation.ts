@@ -1,6 +1,7 @@
 import { classifyOutboxApiError, runOutboxMutation } from '../../core/mutation-outbox'
 import { apiMutate, type ApiError } from '../../core/transport'
 import { expectWireRecord } from '../../lib/wire-decode'
+import { verdictTarget } from './verification-verdict'
 import type { ExpectedWorkspace } from './types'
 
 type Verdict = 'approve' | 'reject'
@@ -27,7 +28,7 @@ export function submitVerdict(
     {
       domain: 'task',
       actionKind: 'verification_verdict',
-      targetId: `${taskId}:${verificationId}`,
+      targetId: verdictTarget(taskId, verificationId),
       payload: body,
     },
     () =>

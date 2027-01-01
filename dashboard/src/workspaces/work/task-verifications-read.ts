@@ -4,9 +4,9 @@
  */
 import { graphql } from 'relay-runtime'
 import type { TaskVerificationsReadQuery } from '../../__generated__/TaskVerificationsReadQuery.graphql'
-import { fetchRelayQuery } from '../../core/relay-environment'
-import type { ApiError } from '../../core/transport'
-import { ok, type Result } from '../../lib/result'
+import { fetchRelayQuery, fetchRelaySnapshot } from '../../core/relay-environment'
+import { decodeFailed, type ApiError } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
 import { readVerificationCoverage, type VerificationCoverage } from '../../lib/verification-coverage'
 import type { VerificationRequestItem } from './types'
 import { mapVerificationRequestRow } from './verification-request'
@@ -76,11 +76,18 @@ export function mapTaskVerificationsResponse(
 export async function fetchTaskVerifications(
   taskId: string,
   signal?: AbortSignal,
+  noStore = false,
 ): Promise<Result<TaskVerificationReport, ApiError>> {
-  const res = await fetchRelayQuery<TaskVerificationsReadQuery>(
-    taskVerificationsReadQuery,
-    { taskId },
-    signal ? { signal } : undefined,
-  )
-  return res.ok ? ok(mapTaskVerificationsResponse(res.value, taskId)) : res
+  const res = noStore
+    ? await fetchRelaySnapshot<TaskVerificationsReadQuery>(taskVerificationsReadQuery, { taskId }, { signal, noStore })
+    : await fetchRelayQuery<TaskVerificationsReadQuery>(taskVerificationsReadQuery, { taskId }, { signal })
+  if (!res.ok) return res
+  const page = res.value?.verificationRequests
+  if (!Array.isArray(page?.requests)) return err(decodeFailed('검증 이력을 읽을 수 없습니다.'))
+  if (noStore && (page.backlogError !== null || page.backlogRecovery !== null
+    || !Number.isSafeInteger(page.total) || page.total < page.requests.length
+    || page.truncated !== (page.total > page.requests.length))) {
+    return err(decodeFailed('검증 이력의 조회 범위를 확인할 수 없습니다.'))
+  }
+  return ok(mapTaskVerificationsResponse(res.value, taskId))
 }

@@ -399,6 +399,7 @@ let assemble_hooks
     let on_runtime_attempt (attempt : Keeper_turn_driver.runtime_attempt) =
       waiting_tracker := Keeper_waiting_operations.create_tracker ();
       Keeper_run_tools_hook_accumulator.clear_delivered_source_invalidations acc;
+      acc.issued_prompt_id <- None;
       active_tool_surface_enabled := attempt.tool_surface_enabled;
       active_checkpoint_owner := Some attempt.checkpoint_owner;
       request_only_context := attempt.supports_request_only_context;
@@ -871,6 +872,7 @@ let assemble_hooks
                        Some rendered.inline_memory_ids
                      | Some _, _ -> None
                    in
+                   acc.issued_prompt_id <- None;
                    let receipt = Keeper_prompt_capture.write_with_receipt
                      ~ordinary_memory_ids
                      ~config
@@ -885,7 +887,9 @@ let assemble_hooks
                      ~assembly:capture_assembly
                    in
                    record_spend "a prompt capture"
-                     (Keeper_turn_spend.record_prompt_capture !spend receipt));
+                     (Keeper_turn_spend.record_prompt_capture !spend receipt);
+                   acc.issued_prompt_id <-
+                     Keeper_turn_spend.final_prompt_capture (Keeper_turn_spend.attempts !spend));
                 (* AGENT_CORE treats [None] in AdjustParams as "keep the base
                    config", so strict choices must be explicitly relaxed.
                    Tools remain available, but the model may finish without

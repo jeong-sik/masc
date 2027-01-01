@@ -73,7 +73,7 @@ import type {
   KeeperToolCallsData,
   RawTraceTurnItem,
 } from './types'
-import type { PromptCapture, PromptCaptureIndexEntry } from './prompt-capture-wire'
+import { matchesCapture, providerPreparation, type PromptCapture, type PromptCaptureIndexEntry } from './prompt-capture-wire'
 import type { ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { turnChartWindow } from './turn-chart-window'
 import {
@@ -352,8 +352,9 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const loadTurnArtifacts = useCallback(async (targetTurnRef: string, hasCapture: boolean, artifactSeq: number, startEpoch: number) => {
     const cur = authSession.peek()
     if (!canAccessKeeperPrivateContent(ownership, cur)) return
-    setLastPrompt((prev) => (prev?.turnRef === targetTurnRef && prev.result.ok ? prev : null))
-    setProviderInput((prev) => (prev?.turnRef === targetTurnRef ? prev : null))
+    // A retry can reuse the turn reference and even its timestamp.
+    setLastPrompt(null)
+    setProviderInput(null)
     const [capRes, piRes] = await Promise.all([
       hasCapture ? fetchKeeperPromptCaptureApi(keeperName, targetTurnRef) : Promise.resolve(null),
       fetchKeeperProviderInputApi(keeperName, targetTurnRef),
@@ -600,18 +601,15 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     && !selectableTurns.some(({ turnRef }) => turnRef === selectedTurnRef)
   const promptResult = lastPrompt?.turnRef === effectiveTurnRef ? lastPrompt.result : null
   const selectedIndex = canAdminDebug ? promptIndex?.find(e => e.turn_ref === effectiveTurnRef) : undefined
-  const visiblePrompt = canAdminDebug && promptResult?.ok
-    && (!selectedIndex || promptResult.value.captured_at > selectedIndex.captured_at
-      || (promptResult.value.captured_at === selectedIndex.captured_at
-        && promptResult.value.capture_id === selectedIndex.capture_id))
-    ? promptResult.value : null
-  // A retry can replace an index row and its body at different times.
-  // A record from before either preparation cannot describe its requests.
-  const selectedPreparation = visiblePrompt && (!selectedIndex || visiblePrompt.captured_at > selectedIndex.captured_at)
-    ? visiblePrompt : selectedIndex
-  const awaitingNewRecord = selectedTurnRecord && selectedPreparation
-    && selectedTurnRecord.ts < selectedPreparation.captured_at
-  const selectedCache = captureReading(selectedIndex, visiblePrompt)
+  const detail = selectedIndex && promptResult?.ok ? promptResult.value : null
+  const changed = selectedIndex && detail && !matchesCapture(selectedIndex, detail)
+  const visiblePrompt = changed ? null : detail
+  // Keep a mismatched body distinct from a body that hasn't arrived.
+  // Using just the index here would restore the stale turn's numbers.
+  const selectedCache = captureReading(selectedIndex, detail)
+  const unmatched = selectedCache?.state === 'capture_unmatched'
+  const awaitingNewRecord = selectedTurnRecord && selectedIndex
+    && selectedTurnRecord.ts < selectedIndex.captured_at
   // Until the index is read nobody knows which turns have a capture, and an older index does not know a newer turn.
   const indexUnread = promptIndex === null || contextUnread === 'loading' ? contextUnread : null
   // The capture of the chosen turn is read after the index.
@@ -619,10 +617,11 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     : promptResult.ok || promptResult.error.kind === 'not_found' ? null : 'failed'
   const promptUnread: Unread | null = indexUnread
     ?? (promptIndex?.some((e) => e.turn_ref === effectiveTurnRef) ? captureUnread : null)
-  const visibleProviderInput =
-    providerInput !== null && effectiveTurnRef !== null && providerInput.turnRef === effectiveTurnRef
-      ? providerInput.value
-      : null
+  const provider = canAdminDebug && providerInput !== null && providerInput.turnRef === effectiveTurnRef
+    ? providerInput.value : null
+  const providerLink = provider && providerPreparation(selectedIndex, provider)
+  const visibleProviderInput = !unmatched && (providerLink === 'exact' || providerLink === 'turn')
+    ? provider : null
 
   const handleOpenRawTrace = async (file: string) => {
     const cur = authSession.peek()
@@ -928,7 +927,9 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                   emptyLabel=${turns ? '턴별 캐시 히트 데이터 없음' : UNREAD_TEXT[contextUnread]}
                 />
 
-                ${awaitingNewRecord
+                ${unmatched
+                  ? html`<div className="kp-empty" role="status">선택한 준비본과 사용량 기록을 연결할 수 없습니다.</div>`
+                  : awaitingNewRecord
                   ? html`<div className="kp-empty" role="status">다시 준비한 프롬프트의 턴 기록을 기다리고 있습니다.</div>`
                   : selectedTurnRecord
                   ? html`
@@ -966,7 +967,9 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                       `)}
                     </select>
                   `}
-                  ${visiblePrompt
+                  ${changed
+                    ? html`<div className="kp-empty" role="alert">목록과 프롬프트 본문이 서로 다른 준비본입니다. 새로고침하세요.</div>`
+                    : visiblePrompt
                     ? html`
                         <div className="kp-roster-sub" data-testid="companion-prompt-summary">
                           Turn #${visiblePrompt.absolute_turn} · ${visiblePrompt.assembled_bytes.toLocaleString('en-US')} bytes · ${visiblePrompt.blocks.length} blocks
@@ -985,8 +988,12 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                         </button>
                       `
                     : html`<div className="kp-empty">${promptUnread ? UNREAD_TEXT[promptUnread] : '선택한 턴의 프롬프트 캡처 없음'}</div>`}
+                  ${(providerLink === 'different' || providerLink === 'unverified') && html`
+                    <div className="kp-empty" role="status">선택한 준비본과 제공자 입력의 연결을 확인할 수 없습니다.</div>
+                  `}
                   ${visibleProviderInput && html`
                     <div className="kp-roster-sub" data-testid="companion-provider-summary">
+                      ${providerLink === 'turn' && html`<span>턴 기준 · 준비본 연결 미확인</span>`}
                       Provider Input: ${visibleProviderInput.wire.provider}/${visibleProviderInput.wire.model} (${visibleProviderInput.parts.length} parts · ${visibleProviderInput.wire.bodyBytes.toLocaleString('en-US')} B)
                       <div>${visibleProviderInput.replyRequest === null ? '턴 스냅샷 · 답변 생성 호출 미확인' : '답변 생성 호출'}</div>
                     </div>

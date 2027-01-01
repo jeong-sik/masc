@@ -710,6 +710,34 @@ describe('Keeper → Prompt Time-Machine', () => {
     expect(server.count(CAPTURE_7)).toBe(1)
   })
 
+  it.each([
+    ['matching receipt', 'a'.repeat(64), true],
+    ['newer request from another preparation', 'b'.repeat(64), false],
+    ['failed prompt capture', null, false],
+    ['unlinked historical request', undefined, false],
+  ] as const)('uses the explicit preparation link for %s', async (_, promptId, linked) => {
+    const page = indexTwoTurns()
+    const capture_id = 'a'.repeat(64)
+    serve({
+      index: () => jsonResponse({ ...page, entries: page.entries.map(row => ({ ...row, capture_id })) }),
+      capture7: () => jsonResponse(capture7({ capture_id })),
+      providerInput: () => jsonResponse({
+        ...manifest7, captured_at: capture7().captured_at + 10, prompt_capture_id: promptId,
+        // A tracing id can be unrelated on a valid link or collide with a stale id.
+        wire: { ...manifest7.wire, capture_id: linked ? 'raw-run' : capture_id },
+      }),
+    })
+    mount()
+    await waitFor(() => expect(textOf('keeper-prompt-flow-provider'))
+      .toContain(linked ? 'model-seven' : '연결을 확인할 수 없습니다'))
+    click('[data-view="provider"]')
+    if (linked) await waitFor(() => expect(container.textContent).toContain('model-seven'))
+    else {
+      expect(container.querySelector('[data-testid="keeper-prompt-provider-absent"]')).not.toBeNull()
+      expect(container.textContent).not.toContain('model-seven')
+    }
+  })
+
   it('drops the previous attempt and its provider request when a retry reuses the turn reference', async () => {
     const changed = turnNotices()
     const initial = settledRecords()
@@ -1136,7 +1164,10 @@ describe('Keeper → Prompt Time-Machine', () => {
     })
     mount()
     await waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
-    expect(container.querySelector('[data-testid="keeper-cache-panel"]')).toBeNull()
+    const panel = container.querySelector('[data-testid="keeper-cache-panel"]')
+    expect(panel?.getAttribute('data-cache-range')).toBe('unmatched')
+    expect(panel?.querySelector('[role="meter"]')).toBeNull()
+    expect(panel?.querySelector('[role="note"]')?.textContent).toContain('연결할 수 없어')
     expect(container.querySelector('[data-turn-ref="trace-one#7"] [data-testid="keeper-prompt-turn-cache-hit"]')).toBeNull()
     click('[data-turn-ref="trace-one#6"]')
     await waitFor(() => expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('0'))
@@ -1146,6 +1177,8 @@ describe('Keeper → Prompt Time-Machine', () => {
   it.each([
     ['capture time', { captured_at: capture7().captured_at + 1 }],
     ['block order', { blocks: capture7().blocks.reverse() }],
+    ['missing System', { system_prompt: null, system_prompt_partition: null }],
+    ['missing extra context', { assembled: null, assembled_bytes: 0 }],
     ['known block location', { blocks: capture7().blocks.map(b => ({ ...b, destination: 'extra_context' })) }],
     ['block identity', { blocks: capture7().blocks.map(b => ({ ...b, sha256: 'e'.repeat(64) })) }],
   ] as const)('does not combine a superseded capture with a retry after a change in %s', async (_, change) => {
@@ -1156,7 +1189,9 @@ describe('Keeper → Prompt Time-Machine', () => {
     mount()
     await waitFor(() => {
       expect(container.querySelector('[role="alert"]')).not.toBeNull()
-      expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('186601')
+      expect(container.querySelector('[data-turn-ref="trace-one#7"] [data-testid="keeper-prompt-turn-cache-hit"]')).toBeNull()
+      expect(container.querySelector('[data-testid="keeper-cache-panel"] [role="meter"]')).toBeNull()
+      expect(container.querySelector('[data-testid="keeper-prompt-context-strip"] [role="progressbar"]')).toBeNull()
     })
     expect(container.querySelector('[data-testid="keeper-prompt-block"]')).toBeNull()
   })

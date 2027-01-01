@@ -695,6 +695,13 @@ let accepts_addon_start_wait request =
   | Ok (Some "addonStartWait") -> true
   | Ok (None | Some _) | Error (`Duplicate _) -> false
 
+(* Older readers decode the manifest JSON with an exact field set.
+   The opt-in only changes representation, never permissions. *)
+let accepts_input_prompt_link request =
+  match Server_utils.single_query_param request "keeperInputPreparation" with
+  | Ok (Some "promptCaptureId") -> true
+  | Ok (None | Some _) | Error (`Duplicate _) -> false
+
 let with_graphql_caller state request reqd f =
   match Server_auth_context.current () with
   | Some { caller; state = authz_state } ->
@@ -717,6 +724,7 @@ let with_graphql_caller state request reqd f =
         ; authz_state
         ; observer_instance_id = Server_observer_instance.id
         ; include_addon_start_wait = accepts_addon_start_wait request
+        ; include_input_prompt_link = accepts_input_prompt_link request
         }
       in
       f ~config ~caller ~sources

@@ -40,6 +40,7 @@ let sources
   ; authz_state
   ; observer_instance_id
   ; include_addon_start_wait = false
+  ; include_input_prompt_link = false
   }
 ;;
 

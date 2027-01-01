@@ -410,8 +410,10 @@ let test_populated_unified_read_and_no_response_cache () =
           ; _meta = None
           })
   in
+  let receipt = Agent_core_sha256.digest_string "prompt preparation" in
   ignore
-    (Snapshot.write_best_effort ~config ~keeper ~trace_id ~absolute_turn
+    (Snapshot.write_with_reservation ~prompt_link:(Snapshot.Prompt_receipt receipt) None
+       ~config ~keeper ~trace_id ~absolute_turn
        ~runtime_profile:"local" ~reply_request_node_id:None
        ~automatic_memory_digest:None ~wire
        ~system_prompt:"exact diagnostics system prompt"
@@ -494,6 +496,31 @@ let test_populated_unified_read_and_no_response_cache () =
     (mf_json |> member "keeper" |> to_string);
   Alcotest.(check int) "manifest has 3 parts (system + message + tool)" 3
     (mf_json |> member "parts" |> to_list |> List.length);
+  Alcotest.(check bool) "legacy clients still see their exact manifest shape" false
+    (List.mem_assoc "prompt_capture_id" (to_assoc mf_json));
+  let manifest_at path =
+    let sources = Masc_test_graphql.sources ~reads_keeper:(String.equal keeper) () in
+    let sources = { sources with include_input_prompt_link =
+        Server_routes_http_pages.accepts_input_prompt_link (Httpun.Request.create `GET path) } in
+    let caller = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+    let response = Graphql_api.handle_query_http ~config ~caller ~sources
+        ~allow_mutations:false ~variables_json:vars ~query:full_diagnostics_query ()
+      |> Masc_test_graphql.response_of_http in
+    Yojson.Safe.from_string response.body |> member "data" |> member "keeperTurnDiagnostics"
+    |> member "providerInputManifest" |> member "manifestJson" |> to_string
+    |> Yojson.Safe.from_string
+  in
+  let opted = manifest_at "/graphql?keeperInputPreparation=promptCaptureId" in
+  Alcotest.(check string) "preparation from the archive" (Agent_core_sha256.to_hex receipt)
+    (opted |> member "prompt_capture_id" |> to_string);
+  Alcotest.(check string) "tracing identity stays independent" "capture-diag-7"
+    (opted |> member "wire" |> member "capture_id" |> to_string);
+  List.iter (fun path ->
+    let manifest = manifest_at path in
+    Alcotest.(check bool) "no implicit or ambiguous opt-in" false
+      (List.mem_assoc "prompt_capture_id" (to_assoc manifest)))
+    ["/graphql"; "/graphql?keeperInputPreparation=unknown";
+     "/graphql?keeperInputPreparation=promptCaptureId&keeperInputPreparation=promptCaptureId"];
   (* 5. Provider input part 0 Ready + part 99 NotFound without degrading siblings *)
   let p0 = diag |> member "part0" in
   Alcotest.(check string) "part0 Ready" "KeeperProviderInputPartReady"

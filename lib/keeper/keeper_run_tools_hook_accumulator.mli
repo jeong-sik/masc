@@ -29,6 +29,7 @@ type hook_accumulator =
   ; mutable injected_context_bytes : int option
     (** Bytes of the fresh context messages in the last observed local
         handoff of this assembly. Cleared for every new assembly or attempt. *)
+  ; mutable issued_prompt_id : Agent_core_sha256.t option
   ; mutable issued_ordinary_digest :
       (string * Keeper_memory_os_recall.ordinary_digest_proof) option
     (** The fresh ordinary digest and the exact Outside_context carrier issued

@@ -2285,62 +2285,112 @@ class TestReviewP2Fixes(unittest.TestCase):
                 self.assertEqual(eps[0].metadata.get("manifest"), str(manifest_path))
                 self.assertEqual(resolve_episode_evidence_tier(eps[0]), EVIDENCE_TIER_INTERNAL_SMOKE)
 
-    def test_memory_driver_rejects_empty_assertions_and_tags_manifest(self) -> None:
-        class _FakeMemServer:
-            masc_commit_sha = "abc123"
+    def test_memory_driver_scores_the_recorded_fields_and_rejects_the_other_history(self) -> None:
+        manifest = Path(__file__).resolve().parents[1] / "fixtures" / "memory_smoke_manifest.json"
+        tasks = json.loads(manifest.read_text(encoding="utf-8"))["tasks"]
+        # The same question can have different answers in two Keeper histories.
+        by_query = {}
+        for task in tasks:
+            by_query.setdefault(task["query"], []).append(task["expected_fields"])
 
-            def __init__(self, **_: object) -> None:
-                pass
-
-            def __enter__(self) -> "_FakeMemServer":
-                return self
-
-            def __exit__(self, *_: object) -> None:
-                return None
-
-            def create_keeper(self, **_: object) -> dict[str, object]:
-                return {"ok": True}
-
-            def send_and_wait(self, *, keeper_name: str, **_: object) -> KeeperTurnResult:
-                return KeeperTurnResult(
-                    keeper_name=keeper_name,
-                    operation_id="op-mem",
-                    status="ok",
-                    reply_text="some answer",
-                    duration_ms=50,
-                )
-
-            def shutdown_keeper(self, _k: str) -> None:
-                return None
-
-        with tempfile.TemporaryDirectory() as tmp:
-            manifest_path = Path(tmp) / "memory_smoke_manifest.json"
-            manifest_path.write_text(
-                json.dumps(
-                    {
-                        "tasks": [
-                            {"id": "mem-empty-verifier", "context_turns": ["fact"], "query": "recall?"},
-                            {"id": "mem-checked", "context_turns": ["fact"], "query": "recall?", "expected_any": ["answer"]},
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
-            ep_path = Path(tmp) / "episodes.jsonl"
-            with mock.patch("scripts.bench.adapters.memory_long_horizon_driver.IsolatedMascServer", _FakeMemServer):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+            "scripts.bench.adapters.memory_long_horizon_driver.IsolatedMascServer"
+        ) as start:
+            server = start.return_value.__enter__.return_value
+            server.masc_commit_sha = "abc123"
+            path = Path(tmp) / "episodes.jsonl"
+            for swap, librarian in [(False, False), (True, False), (False, True), (True, True)]:
+                messages, turns = [], []
+                for task in tasks:
+                    own = task["expected_fields"]
+                    other, = [fields for fields in by_query[task["query"]] if fields != own]
+                    messages.extend([*task["context_turns"], task["query"]])
+                    for _ in task["context_turns"]:
+                        turns.append(KeeperTurnResult("keeper", "ingest", "ok", "noted", 1))
+                    fields = other if swap else own
+                    reply = json.dumps(dict(reversed(fields.items())), indent=2)
+                    turns.append(KeeperTurnResult("keeper", "question", "ok", reply, 1))
+                server.reset_mock()
+                server.send_and_wait.side_effect = turns
                 eps = run_memory_suite(
-                    suite_id="longmemeval-v2",
-                    manifest_path=manifest_path,
-                    arm="deepseek:deepseek-flash",
-                    episodes_jsonl=ep_path,
+                    suite_id="longmemeval-v2", manifest_path=manifest, arm="fixture",
+                    episodes_jsonl=path, enable_librarian=librarian,
                 )
-            self.assertEqual(len(eps), 2)
-            self.assertFalse(eps[0].passed)
-            self.assertEqual(eps[0].score, 0.0)
-            self.assertEqual(eps[0].metadata.get("reason"), "no_verifier_declared")
-            self.assertEqual(eps[0].metadata.get("manifest"), str(manifest_path))
-            self.assertEqual(resolve_episode_evidence_tier(eps[0]), EVIDENCE_TIER_INTERNAL_SMOKE)
-            self.assertTrue(eps[1].passed)
+                self.assertEqual([ep.passed for ep in eps], [not swap] * len(tasks))
+                self.assertEqual([call.kwargs["message"] for call in server.send_and_wait.call_args_list], messages)
+                self.assertEqual(server.shutdown_keeper.call_count, len(tasks))
+                for ep in eps:
+                    self.assertEqual(ep.metadata["manifest"], str(manifest))
+                    self.assertEqual(resolve_episode_evidence_tier(ep), EVIDENCE_TIER_INTERNAL_SMOKE)
+            history = load_episodes(path)
+            self.assertEqual(len(history), len(tasks) * 4)
+            legacy = dataclasses.replace(history[0], harness="masc-memory")
+            cohorts = build_scorecard([legacy, *history], campaign_id="memory")["cohorts"]
+            self.assertEqual(sorted(c["passed"] for c in cohorts), [1, len(tasks), len(tasks)])
+
+    def test_memory_driver_rejects_accidental_matches_and_keeps_turn_failures(self) -> None:
+        key = {"max_records": 64, "enabled": False, "port": None, "owner": "Minji"}
+        valid = json.dumps(key)
+        answers = [
+            json.dumps({**key, "max_records": 640}),
+            json.dumps({**key, "max_records": "64"}),
+            json.dumps({**key, "max_records": 64.0}),
+            json.dumps({**key, "enabled": 0}),
+            json.dumps({**key, "owner": "not Minji"}),
+            json.dumps({**key, "port": 6379}),
+            json.dumps({**key, "previous": 250}),
+            json.dumps({k: v for k, v in key.items() if k != "port"}),
+            '{"max_records": 250, ' + valid[1:],
+            valid + " but the current limit is 250",
+            valid + valid,
+            "not",
+        ]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+            "scripts.bench.adapters.memory_long_horizon_driver.IsolatedMascServer"
+        ) as start:
+            server = start.return_value.__enter__.return_value
+            server.masc_commit_sha = "abc123"
+            manifest = Path(tmp) / "history.json"
+            tasks = [{"id": str(i), "query": "report", "expected_fields": key} for i in range(len(answers) + 2)]
+            tasks[-1]["context_turns"] = ["first", "second"]
+            manifest.write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
+            server.send_and_wait.side_effect = [
+                *(KeeperTurnResult("keeper", "op", "ok", reply, 1) for reply in answers),
+                KeeperTurnResult("keeper", "op", "timeout", valid, 1),
+                KeeperTurnResult("keeper", "ingest", "transport_error", valid, 1),
+            ]
+            eps = run_memory_suite(suite_id="longmemeval-v2", manifest_path=manifest, arm="fixture",
+                                   episodes_jsonl=Path(tmp) / "episodes.jsonl")
+            self.assertFalse(any(ep.passed or ep.score for ep in eps))
+            self.assertEqual([ep.status for ep in eps[-2:]], ["timeout", "transport_error"])
+            self.assertEqual(eps[-1].metadata["context_turns_count"], 1)
+            self.assertEqual({ep.metadata["memory_grade"] for ep in eps},
+                             {"turn_failed", "invalid_answer", "different_fields"})
+
+    def test_memory_driver_validates_the_whole_key_before_any_turn(self) -> None:
+        first = {"id": "first", "query": "report", "expected_fields": {"answer": 1}}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+            "scripts.bench.adapters.memory_long_horizon_driver.IsolatedMascServer"
+        ) as start:
+            manifest = Path(tmp) / "history.json"
+            results = Path(tmp) / "episodes.jsonl"
+            for bad in [{}, {"expected_any": ["answer"]}, {"expected_fields": {}},
+                        {"expected_fields": {"value": []}}, {**first, "forbidden_substrings": ["old"]},
+                        {"expected_fields": {"answer": ""}}, {"expected_fields": {"answer": 1.5}}]:
+                second = {**bad, "id": "second", "query": "report"}
+                manifest.write_text(json.dumps({"tasks": [first, second]}), encoding="utf-8")
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    run_memory_suite(suite_id="longmemeval-v2", manifest_path=manifest, arm="fixture",
+                                     episodes_jsonl=results)
+            for raw in [json.dumps({"tasks": [first, first]}), json.dumps({"tasks": [first], "split_total": 0}),
+                        json.dumps({"tasks": [first], "evidence_tier": "official_external"}),
+                        '{"tasks":[{"id":"x","query":"q","expected_fields":{"n":10,"n":1}}]}']:
+                manifest.write_text(raw, encoding="utf-8")
+                with self.subTest(raw=raw), self.assertRaises(ValueError):
+                    run_memory_suite(suite_id="longmemeval-v2", manifest_path=manifest, arm="fixture",
+                                     episodes_jsonl=results)
+            start.assert_not_called()
+            self.assertFalse(results.exists())
 
     def test_campaign_error_propagation_dedupe_and_unscored_infra_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

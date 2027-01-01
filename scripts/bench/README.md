@@ -17,7 +17,7 @@ the real MASC OCaml server & Keeper runtime, writing all outputs into git-ignore
 | `scripts/bench/adapters/mcp_benchmark_driver.py` | **Adapter 3b**: External MCP suite runner (MCP-Bench, MCPMark, MCP-Universe, LiveMCPBench, MCP-AgentBench, MCPSecBench, PinchBench, ClawBench) |
 | `scripts/bench/adapters/agentbeats_purple_agent.py` | **Adapter 3c**: UC Berkeley RDI AgentBeats A2A/MCP Purple Agent |
 | `scripts/bench/adapters/multi_keeper_orchestrator.py` | **Adapter 4**: Shared-Workspace Multi-Keeper runner (CooperBench, MultiAgentBench/MARBLE, TheAgentCompany) |
-| `scripts/bench/adapters/memory_long_horizon_driver.py` | **Adapter 5a**: MemoryAgentBench, LongMemEval-V2, AMA-Bench, AMemGym, LoCoMo, MultiChallenge, Vending-Bench, YC-Bench |
+| `scripts/bench/adapters/memory_long_horizon_driver.py` | **Adapter 5a** runs internal multi-turn memory probes and a local vending simulation. |
 | `scripts/bench/adapters/toxiproxy_failover_suite.py` | **Adapter 5b**: Offline deterministic LLM fault-injection proxy & self-check (429/529/500/SSE-drop/TCP-reset; does not emit MASC failover episodes) |
 | `scripts/bench/suites/run_campaign.py` | Campaign CLI (`catalog`, `harbor-ab`, `ingest-harbor`, `ingest-inspect`, `ingest-coding-eval`, `render`) |
 | `scripts/bench/suites/phase7_remote_bundles.py` | Remote execution bundle generator for Linux/KVM/GPU/K8s/SaaS suites |
@@ -61,6 +61,43 @@ uv venv artifacts/benchmarks/.venv --python 3.12
 uv pip install --python artifacts/benchmarks/.venv/bin/python \
   inspect-ai inspect-evals deepeval arize-phoenix pytest
 ```
+
+## Memory answers
+
+[`memory_smoke_manifest.json`](fixtures/memory_smoke_manifest.json) v2 asks the
+same question in two different histories for each of four cases. Each task
+uses a fresh Keeper. The full conversation can be available when it answers.
+A pass establishes agreement with the requested fields on that turn. It
+cannot identify whether attention to the conversation, stored recall or
+the Librarian supplied the answer.
+
+For a custom memory task, replace `expected_any`, `expected_all` and
+`forbidden_substrings` with a single `expected_fields` object. Specify the
+requested JSON fields in the conversation. Only `context_turns` and
+`query` supply task messages. The runner validates all answer keys before
+starting a server, including when `--limit` selects a smaller run.
+
+```json
+{
+  "id": "export-limit",
+  "context_turns": ["Export jobs accept at most 64 records."],
+  "query": "Give the export limit as a JSON object with one integer field max_records.",
+  "expected_fields": {"max_records": 64}
+}
+```
+
+The complete answer must be one nonempty object with distinct keys.
+Order and JSON formatting may vary. Each field must have the expected
+type and value, including case in strings. Use a nonblank string, an
+integer, a boolean or `null`. An absent field differs from an explicit
+`null`. The episode's `memory_grade` distinguishes a match, different
+fields, an invalid answer and a failed turn.
+
+The scorecard keeps these runs in `masc-memory-fields` and
+`masc-memory-fields-librarian` cohorts so they stay separate from v1.
+The field grader accepts only `internal_smoke`. A suite name selects the
+reporting category. Official benchmark claims require the upstream
+dataset and its own verifier.
 
 ## Runtime Notes
 

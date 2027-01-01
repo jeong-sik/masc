@@ -414,7 +414,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         official_metric="recall_and_premise_accuracy",
         runner_hint="scripts/bench/adapters/memory_long_horizon_driver.py --suite longmemeval-v2",
         evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
-        notes="Local memory_smoke_manifest fixture defaults to internal_smoke; official upstream dataset runs set metadata.evidence_tier=official_external.",
+        notes="The local memory field grader emits internal_smoke. Official results require the upstream verifier.",
     ),
     BenchmarkEntry(
         id="memoryagentbench",

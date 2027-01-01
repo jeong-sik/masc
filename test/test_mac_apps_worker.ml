@@ -1017,6 +1017,25 @@ let what_comes_up_in_a_busy_app_goes_back_later () =
       check where "theirs is on top, with the keyboard" (2, Some 2) (S.where_they_are ()))
     [ 0.2, false; 0.2, true; 1.5, false ]
 
+(* Something of the run lies over theirs already, and the app is busy when it is asked about that. The next one comes up
+   before it answers. *)
+let what_comes_up_before_the_app_answers_goes_back () =
+  List.iter (fun they_leave ->
+      let module S = Drafts_over_theirs () in
+      let open_one number title = ignore (S.Mac.window S.notes ~number ~title S.frame [] : element) in
+      let go_to pid = S.Mac.by_hand (); S.Mac.bring_up pid in
+      S.Mac.after 0.2 (fun () -> open_one 4 "Rye");
+      S.new_note.does <- [ "AXPress", (fun () ->
+          S.Mac.after 1.2 (fun () -> S.Mac.busy := Some (S.notes.pid, !S.Mac.time +. 4.));
+          S.Mac.after 2.5 (fun () -> open_one 3 "Drafts");
+          if they_leave then begin
+            S.Mac.after 3. (fun () -> go_to S.terminal.pid);
+            S.Mac.after 8. (fun () -> go_to S.notes.pid)
+          end;
+          Ok ()) ];
+      went_well (S.run [ click (there (10., 10.)); S.new_one; wait 11_000 ]);
+      check where "theirs is on top, with the keyboard" (2, Some 2) (S.where_they_are ())) [ false; true ]
+
 (* An app can take seconds to open what the run waits for, and it has the keyboard at once. Somebody else can open it
    in the meantime, too. *)
 type what_they_do = Write | Press_in_theirs | Open_it | Open_it_by_a_shortcut
@@ -1049,6 +1068,20 @@ let whoever_leaves_as_a_run_ends_finds_their_window_on_top () =
       S.Mac.sleep 1.;
       S.Work.look_after S.worker;
       check where (Printf.sprintf "when they have left after %d tenths of a second" tenths) (2, Some 2)
+        (S.where_they_are ()))
+    (List.init 25 (fun more -> 25 + more))
+
+(* The same as they press another window of the app. *)
+let whoever_goes_to_another_window_as_a_run_ends_stays_there () =
+  List.iter (fun tenths ->
+      let module S = Drafts_over_theirs () in
+      S.come_up 0.2 ~meanwhile:ignore;
+      let (_ : element) = S.Mac.window S.notes ~number:4 ~title:"Rye" { S.frame with left = 1000. } [] in
+      S.Mac.raise_window 2;
+      S.Mac.after (Float.of_int tenths /. 10.) (fun () -> S.Mac.by_hand (); S.Mac.raise_window 4);
+      went_well (S.run [ S.new_one; wait 3_000 ]);
+      S.Mac.sleep 3.;
+      check where (Printf.sprintf "when they have pressed it after %d tenths of a second" tenths) (4, Some 4)
         (S.where_they_are ()))
     (List.init 25 (fun more -> 25 + more))
 
@@ -5074,9 +5107,12 @@ let () =
       case "whoever has opened a window stays there when the run comes"
         whoever_has_opened_a_window_stays_there_when_the_run_comes;
       case "what comes up in a busy app goes back later" what_comes_up_in_a_busy_app_goes_back_later;
+      case "what comes up before the app answers goes back" what_comes_up_before_the_app_answers_goes_back;
       case "what a run waits for does not take their keyboard" what_a_run_waits_for_does_not_take_their_keyboard;
       case "whoever leaves as a run ends finds their window on top"
         whoever_leaves_as_a_run_ends_finds_their_window_on_top;
+      case "whoever goes to another window as a run ends stays there"
+        whoever_goes_to_another_window_as_a_run_ends_stays_there;
       case "what comes up goes back when the worker ends" what_comes_up_goes_back_when_the_worker_ends;
       case "what comes up goes back after the run has left their window"
         what_comes_up_goes_back_after_the_run_has_left_their_window;

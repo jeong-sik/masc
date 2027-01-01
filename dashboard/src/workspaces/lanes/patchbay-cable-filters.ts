@@ -71,7 +71,8 @@ export function FilterField({ source, fields, whenFilter, locked, tools, gateCho
     if (incompatible) return '이 출력의 신호는 현재 필터를 통과할 수 없습니다. 필터 조건을 바꿔 주세요.'
     if (kind === 'group_goals') {
       const group = gateChoices.groups.find(g => g.id === value)
-      if (groupFileUnread(gateChoices.refusedGroups ?? [], value)) {
+      if (gateChoices.refusedGroups === undefined) return '그룹 목록을 불러와야 현재 목표를 확인할 수 있습니다.'
+      if (groupFileUnread(gateChoices.refusedGroups, value)) {
         return '그룹 설정을 읽지 못했습니다. 목표를 확인해야 하는 사건은 보류됩니다. 복구할 때까지 같은 원장이나 대기열의 다음 사건도 늦어질 수 있습니다.'
       }
       if (!group) return '그룹을 찾지 못했습니다. 이 필터는 유지되며 신호가 전달되지 않습니다.'

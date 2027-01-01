@@ -1,11 +1,8 @@
 /** The parts of a drawing a reader asked for. A cable is the smallest unit with its own delivery counts. */
 import { keeperGroupName } from '../../../lib/keeper-group'
 import { receiverOf, senderOf, type ParsedModuleAddr } from '../../../lib/patchbay-address'
-import { gateLeaves } from '../../../patchbay/patchbay-gate'
-import {
-  cableGoalFilters, reaches, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
-} from '../../../patchbay/patchbay-model'
-import { followCableGoals, unreadGroupGoals, type SignalGoal } from '../../../patchbay/patchbay-goal-links'
+import { goalsByCable, unreadGroupGoals, type SignalGoal } from '../../../patchbay/patchbay-goal-links'
+import { reaches, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot } from '../../../patchbay/patchbay-model'
 import type { SceneFlow, SceneKeeper } from '../../../flow-views/scene'
 import type { TaskItem } from '../../work/types'
 import type { LookFilters } from './look-filters'
@@ -19,33 +16,22 @@ export function heldGoal(task: TaskItem) {
     ? { name, id: task.goalId } : null
 }
 
-/** A specific source or when-filter identifies the traffic. Otherwise a line can serve several Goals,
- * through a condition or either end. A shared Keeper does not extend a Goal to every line in the patch. */
 export function cableGoals(snapshot: PatchbaySnapshot, people: readonly Person[]) {
-  const byGroup = new Map(snapshot.groups.map(g => [g.id, g.goals]))
-  const byName = new Map(people.map(k => [k.name, keeperGroupName(k.group)]))
-  const fromGroup = (end: ParsedModuleAddr | null) => {
-    const group = end?.kind === 'keeper' ? byName.get(end.name) : end?.kind === 'group' ? end.id : null
-    return group == null ? [] : byGroup.get(group) ?? []
-  }
-  const atGate = (gate: string | null) => gateLeaves(gate).flatMap(g => g.kind === 'goal_phase' ? [g.goalId] : [])
-  const links = new Map<PatchbayCable, readonly SignalGoal[]>()
-  for (const patch of snapshot.patches) {
-    const gates = new Map(patch.utilities.map(u => [u.id, atGate(u.gate)]))
-    const selections = cableGoalFilters(patch, byGroup, snapshot.refusedGroups)
-    const related = (end: ParsedModuleAddr | null) => end?.kind === 'utility' ? gates.get(end.id) ?? [] : fromGroup(end)
-    const routed = followCableGoals(patch.cables, selections, (cable, from, to) =>
-      [...related(from), ...related(to), ...atGate(cable.gate)])
-    for (const [cable, ids] of routed) links.set(cable, ids)
-  }
-  return links
+  return goalsByCable(snapshot, new Map(people.map(k => [k.name, keeperGroupName(k.group)])))
 }
 
 export function selectionOf({ ids, mode }: LookFilters['goals']) {
   const selected = new Set<SignalGoal>(ids)
-  return (related: readonly SignalGoal[]) => selected.size === 0 || (mode === 'only'
-    ? related.some(id => id === unreadGroupGoals || selected.has(id))
-    : related.length === 0 || related.some(id => !selected.has(id)))
+  return (related: Iterable<SignalGoal>) => {
+    if (selected.size === 0) return true
+    let empty = true
+    for (const id of related) {
+      if (id === unreadGroupGoals) return true
+      if (mode === 'only' ? selected.has(id) : !selected.has(id)) return true
+      empty = false
+    }
+    return empty && mode === 'hide'
+  }
 }
 
 export function pictureScope(

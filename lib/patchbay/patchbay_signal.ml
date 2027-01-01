@@ -855,24 +855,19 @@ let validate_utility (utility_id, (spec : utility_spec)) =
       | Error reason -> [ Invalid_switch_branches { utility_id; reason } ])
 
 let validate_filter_refs ~event_references (cable : cable) =
-  (* Existing filters were saved against the wider port contract. Tightening
-     that contract on read could invalidate an entire stored patch. *)
-  let legacy kind = Some (kind, FC.produced_ref_kinds cable.from_jack.port) in
-  let required =
-    match cable.filter with
-    | Filter_has_ref kind -> legacy kind
-    | Filter_goal_id _ -> legacy FC.Goal_ref
-    | Filter_group_goals _ -> Some (FC.Goal_ref, event_references cable.from_jack)
-    | Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _
-    | Filter_verdict _ | Filter_tool_name _ -> None
+  let require required produced =
+    if List.exists (FC.equal_payload_ref_kind required) produced then []
+    else [ Filter_ref_never_produced { cable_id = cable.id; required; produced } ]
   in
-  match required with
-  | None -> []
-  | Some (required, produced) ->
-      if List.exists (FC.equal_payload_ref_kind required) produced then
-        []
-      else
-        [ Filter_ref_never_produced { cable_id = cable.id; required; produced } ]
+  (* A fixed filter checks the port contract used to save it. Narrowing
+     that contract on read would reject whole patches. A group selector
+     needs a Goal event on this particular owner's output. *)
+  match cable.filter with
+  | Filter_has_ref kind -> require kind (FC.produced_ref_kinds cable.from_jack.port)
+  | Filter_goal_id _ -> require FC.Goal_ref (FC.produced_ref_kinds cable.from_jack.port)
+  | Filter_group_goals _ -> require FC.Goal_ref (event_references cable.from_jack)
+  | Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _
+  | Filter_effects _ | Filter_verdict _ | Filter_tool_name _ -> []
 
 let validate_tool_filter (cable : cable) =
   match (cable.from_jack.owner, cable.filter) with

@@ -23,8 +23,7 @@ import {
   type ParsedModuleAddr,
   type PatchbayDomainSource,
 } from '../lib/patchbay-address'
-import { followCableGoals, unreadGroupGoals, type FilterGoal } from './patchbay-goal-links'
-import { gateLeaves, gateText, parseGate, type Gate } from './patchbay-gate'
+import { gateText, parseGate, type Gate } from './patchbay-gate'
 import { isUndeliveredFault, undeliveredText, type CableUndeliveredReason } from '../lib/patchbay-delivery'
 import { PATCH_SLUG_MAX_LEN, validatePatchSlug } from '../lib/patchbay-slug'
 import { GOAL_PHASE_COPY } from '../lib/copy'
@@ -172,9 +171,16 @@ export interface PatchbayRefusedFile {
   readonly detail: string | null
 }
 
+/** The group list and the read that produced it travel together. A draft can be
+ * restored before the first snapshot. No refusal list is available until then. */
+export interface PatchbayGoalGroups {
+  readonly groups: readonly PatchbayGroup[]
+  readonly refusedGroups: readonly PatchbayRefusedFile[] | undefined
+}
+
 /** A missing entry is conclusive only when the directory and this group's file could be read. */
-export function groupFileUnread(refused: readonly PatchbayRefusedFile[], id: string): boolean {
-  return refused.some(file => file.reason === 'dir_error' || file.idOrFile === id)
+export function groupFileUnread(refused: PatchbayGoalGroups['refusedGroups'], id: string): boolean {
+  return refused === undefined || refused.some(file => file.reason === 'dir_error' || file.idOrFile === id)
 }
 
 /** Why a guest's message opens no turn of a Keeper, by the patches as they stand now. */
@@ -1957,126 +1963,6 @@ export function extractJackModuleKey(jack: string): string | null {
   const inp = parseInJack(jack)
   if (inp !== null) return moduleAddrKey(inp.target)
   return null
-}
-
-/** Explicit Goal filters take precedence over the goals of either endpoint.
- * An empty selection is distinct from a cable with no Goal filter. */
-export function cableGoalFilters(
-  patch: PatchbayPatch, byGroup: ReadonlyMap<string, readonly string[]>,
-  refused: readonly PatchbayRefusedFile[],
-): ReadonlyMap<PatchbayCable, readonly FilterGoal[]> {
-  const targets = (raw: string): readonly FilterGoal[] | undefined => {
-    const filter = parseFilterExpr(raw)
-    if (filter.kind === 'goal') return [filter.value]
-    if (filter.kind === 'group_goals') {
-      if (groupFileUnread(refused, filter.value)) return [unreadGroupGoals]
-      return byGroup.get(filter.value) ?? []
-    }
-    return undefined
-  }
-  const branches = new Map<string, readonly FilterGoal[]>()
-  for (const utility of patch.utilities) {
-    if (utility.kind !== 'SWITCH') continue
-    const address = moduleAddrKey({ kind: 'utility', id: utility.id })
-    for (const branch of parseSwitchBranches(utility)) {
-      const goals = targets(branch.filter)
-      if (goals) branches.set(outJack(address, `branch:${branch.name}`), goals)
-    }
-  }
-  const selections = new Map<PatchbayCable, readonly FilterGoal[]>()
-  for (const cable of patch.cables) {
-    const branch = branches.get(cable.fromJack)
-    const filter = targets(cable.whenFilter)
-    if (!branch && !filter) continue
-    const source = parseOutJack(cable.fromJack)?.owner
-    if (source?.kind === 'goal') {
-      const possible = filter?.includes(source.id) || filter?.includes(unreadGroupGoals)
-      selections.set(cable, possible ? [source.id] : [])
-    } else if (branch && filter) {
-      // A Task can point at several Goals and satisfy two different conditions.
-      selections.set(cable, branch.length && filter.length ? [...branch, ...filter] : [])
-    } else {
-      selections.set(cable, branch ?? filter ?? [])
-    }
-  }
-  return selections
-}
-
-/** Filter visible cables & highlighted module addresses when focusing a single Goal. */
-export function filterPatchByGoal(
-  patch: PatchbayPatch | null,
-  groups: readonly PatchbayGroup[],
-  goalId: string | null,
-  refused: readonly PatchbayRefusedFile[] = [],
-): {
-  readonly activeGroupIds: ReadonlySet<string>
-  readonly activeModuleKeys: ReadonlySet<string> | null
-  readonly visibleCables: readonly PatchbayCable[]
-} {
-  if (goalId === null) {
-    return {
-      activeGroupIds: new Set(groups.map((g) => g.id)),
-      activeModuleKeys: null,
-      visibleCables: patch?.cables ?? [],
-    }
-  }
-
-  const groupIds = new Set<string>()
-  const moduleKeys = new Set<string>()
-  for (const g of groups) {
-    if (g.goals.includes(goalId)) {
-      groupIds.add(g.id)
-      moduleKeys.add(moduleAddrKey({ kind: 'group', id: g.id }))
-      for (const m of g.members) moduleKeys.add(moduleAddrKey({ kind: 'keeper', name: m.name }))
-    }
-  }
-
-  const cables = patch?.cables ?? []
-  const goalKey = moduleAddrKey({ kind: 'goal', id: goalId })
-  const selections = patch && cableGoalFilters(patch, new Map(groups.map(g => [g.id, g.goals])), refused)
-  // A deferred match stays visible down its own utility path. It does not
-  // establish membership, or make the recipient's other cables relevant.
-  const uncertain = selections && refused.length ? followCableGoals(cables, selections) : null
-  // Fixed-point expansion across cables connected to matching groups/goal filters.
-  let changed = true
-  while (changed) {
-    changed = false
-    for (const cable of cables) {
-      const selected = selections?.get(cable)
-      if (selected && !selected.includes(goalId)) continue
-      const srcKey = extractJackModuleKey(cable.fromJack)
-      const dstKey = extractJackModuleKey(cable.toJack)
-      const touchesGoal =
-        srcKey === goalKey
-        || selected !== undefined
-        || gateLeaves(cable.gate).some((leaf) => leaf.kind === 'goal_phase' && leaf.goalId === goalId)
-        || (srcKey !== null && moduleKeys.has(srcKey))
-        || (dstKey !== null && moduleKeys.has(dstKey))
-      if (!touchesGoal) continue
-      if (srcKey !== null && !moduleKeys.has(srcKey)) {
-        moduleKeys.add(srcKey)
-        changed = true
-      }
-      if (dstKey !== null && !moduleKeys.has(dstKey)) {
-        moduleKeys.add(dstKey)
-        changed = true
-      }
-    }
-  }
-
-  const visibleCables = cables.filter((cable) => {
-    const selected = selections?.get(cable)
-    if (uncertain?.get(cable)?.includes(unreadGroupGoals)) return true
-    if (selected) return selected.includes(goalId)
-    const srcKey = extractJackModuleKey(cable.fromJack)
-    const dstKey = extractJackModuleKey(cable.toJack)
-    return (
-      (srcKey !== null && moduleKeys.has(srcKey))
-      || (dstKey !== null && moduleKeys.has(dstKey))
-    )
-  })
-
-  return { activeGroupIds: groupIds, activeModuleKeys: moduleKeys, visibleCables }
 }
 
 /** Preview and opening must use the same free id, including the seed for a generated cover. */

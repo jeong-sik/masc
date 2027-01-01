@@ -2,7 +2,8 @@
 
 import { useMemo } from 'react'
 import type { CableFocus } from './patchbay-cable-focus'
-import { extractJackModuleKey, type filterPatchByGoal, type FlowSummaryChip, type PatchbayCable } from '../../patchbay/patchbay-model'
+import type { filterPatchByGoal } from '../../patchbay/patchbay-goal-links'
+import { extractJackModuleKey, type FlowSummaryChip, type PatchbayCable } from '../../patchbay/patchbay-model'
 
 export interface CableHighlight {
   /** The cable the reader picked, as the rack draws it. */
@@ -20,7 +21,7 @@ export function useCableHighlight(input: {
   readonly chips: readonly FlowSummaryChip[]
   readonly cables: readonly PatchbayCable[]
   /** The part of the patch that serves the goal in focus. */
-  readonly goalScope: Pick<ReturnType<typeof filterPatchByGoal>, 'visibleCables' | 'activeModuleKeys'>
+  readonly goalScope: ReturnType<typeof filterPatchByGoal>
   /** Modules the reader took off the shelf. */
   readonly hiddenModules: ReadonlySet<string>
 }): CableHighlight {

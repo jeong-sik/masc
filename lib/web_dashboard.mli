@@ -8,6 +8,11 @@ val assets_root : unit -> string option
     build. *)
 val build_stamp_path : unit -> string option
 
+(** Decode the UTF-8 build marker shared by the running server and its local
+    installer. [None] means malformed JSON, repeated object members or an
+    absent or inconsistent source declaration. *)
+val parse_dashboard_source_identity : string -> Source_identity.t option
+
 (** Source identity comparison, independently of file build times. A matching
     declaration does not certify an unbound asset tree's integrity. *)
 type bundle_freshness =

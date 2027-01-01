@@ -156,11 +156,13 @@
 #                   keeps listing the release inputs
 #   --no-document-image leave the image that exports documents as it is. Every
 #                   masc on this computer uses the same one, so a trial install
-#                   beside a running server names this
-#   --verbose       print everything the build and each step print. On a
-#                   terminal the install otherwise shows one line for each step
-#                   and keeps the rest in a log it names. Without a terminal it
-#                   always prints everything
+#                   beside a running server names this. The reserved deploy
+#                   worktree also leaves the image alone unless the calling
+#                   installer explicitly passes the image policy.
+#   --verbose       print everything the build and each step print. A terminal
+#                   with the Perl core modules otherwise shows the steps and
+#                   keeps the full output in a log. A minimal system or a
+#                   non-terminal gets the full output directly
 #   --print-build-targets print the exact Dune inputs for this install and exit
 #                   without locking, building, checking or changing a workspace
 #
@@ -193,7 +195,8 @@ workspace_kind=""
 guest_shim_artifact=""
 workspace_pool=auto
 install_args=("$@")
-case "$(uname -s)" in
+platform=$(uname -s)
+case "$platform" in
   Darwin)
     if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" != 1 ]; then
       echo "install-local-build: Intel Macs are not supported." >&2
@@ -362,70 +365,45 @@ load_release_companions() {
     echo "install-local-build: missing release companion manifest $manifest; nothing installed" >&2
     exit 2
   fi
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "install-local-build: jq is required to read $manifest; nothing installed" >&2
+    exit 2
+  fi
   local parsed
-  if ! parsed=$(python3 -I - "$manifest" <<'PY'
-import json
-import pathlib
-import sys
+  # This also runs in a checkout with no build products. Read exactly one
+  # manifest and validate the whole list before emitting any shell fields.
+  # read -r below expects literal backslashes, including in a target path.
+  if ! parsed=$(jq -ers '
+    def field:
+      type == "string" and length > 0
+      and (explode | all(. != 0 and . != 9 and . != 10 and . != 13));
+    def builder: . == "dune" or . == "cargo" or . == "node" or . == "script";
+    def asset: field and . != "." and . != ".." and (test("[/ ]") | not);
+    def target: field and (startswith("/") | not) and (split("/") | all(. != ".."));
+    def executable:
+      if type != "object" then error("malformed executable")
+      elif (.kind != "primary" and .kind != "companion") or (.builder | builder | not)
+        then error("invalid kind/builder")
+      elif (.asset_name | asset | not) then error("invalid asset_name")
+      elif (.build_target | target | not) then error("invalid build_target")
+      elif .builder == "dune" and (.build_target | test("^bin/[^/]+\\.exe$") | not)
+        then error("dune target must be bin/<name>.exe")
+      elif .builder == "cargo" and (.build_target | contains("/target/release/") | not)
+        then error("cargo target must contain /target/release/")
+      elif .kind == "primary" and (.builder != "dune" or .asset_name != "masc")
+        then error("primary executable must be masc built by dune")
+      else . end;
 
-path = pathlib.Path(sys.argv[1])
-try:
-    data = json.loads(path.read_text(encoding="utf-8"))
-except (OSError, json.JSONDecodeError) as exc:
-    print(f"install-local-build: cannot read {path}: {exc}", file=sys.stderr)
-    sys.exit(1)
-if not isinstance(data, dict) or data.get("schema") != "masc.release-companions.v1":
-    print(f"install-local-build: unsupported schema in {path}", file=sys.stderr)
-    sys.exit(1)
-entries = data.get("executables")
-if not isinstance(entries, list) or not entries:
-    print(f"install-local-build: missing executables list in {path}", file=sys.stderr)
-    sys.exit(1)
-seen_assets = set()
-seen_targets = set()
-primaries = 0
-for entry in entries:
-    if not isinstance(entry, dict):
-        print(f"install-local-build: malformed entry in {path}: {entry!r}", file=sys.stderr)
-        sys.exit(1)
-    kind = entry.get("kind")
-    builder = entry.get("builder")
-    asset = entry.get("asset_name")
-    target = entry.get("build_target")
-    if kind not in ("primary", "companion") or builder not in ("dune", "cargo", "node", "script"):
-        print(f"install-local-build: invalid kind/builder in {path}: {entry!r}", file=sys.stderr)
-        sys.exit(1)
-    if not isinstance(asset, str) or not asset or any(ch in asset for ch in "/\t\r\n "):
-        print(f"install-local-build: invalid asset_name in {path}: {asset!r}", file=sys.stderr)
-        sys.exit(1)
-    if (not isinstance(target, str) or not target or target.startswith("/")
-            or ".." in pathlib.PurePosixPath(target).parts
-            or any(ch in target for ch in "\t\r\n")):
-        print(f"install-local-build: invalid build_target in {path}: {target!r}", file=sys.stderr)
-        sys.exit(1)
-    if builder == "dune":
-        pure = pathlib.PurePosixPath(target)
-        if len(pure.parts) != 2 or pure.parts[0] != "bin" or not pure.parts[1].endswith(".exe"):
-            print(f"install-local-build: dune target must be bin/<name>.exe in {path}: {target!r}", file=sys.stderr)
-            sys.exit(1)
-    elif builder == "cargo" and "/target/release/" not in target:
-        print(f"install-local-build: cargo target must contain /target/release/ in {path}: {target!r}", file=sys.stderr)
-        sys.exit(1)
-    if asset in seen_assets or target in seen_targets:
-        print(f"install-local-build: duplicate asset or target in {path}: {entry!r}", file=sys.stderr)
-        sys.exit(1)
-    seen_assets.add(asset)
-    seen_targets.add(target)
-    if kind == "primary":
-        if builder != "dune" or asset != "masc":
-            print(f"install-local-build: primary executable must be masc built by dune in {path}", file=sys.stderr)
-            sys.exit(1)
-        primaries += 1
-    print(f"{kind}\t{builder}\t{asset}\t{target}")
-if primaries != 1:
-    print(f"install-local-build: expected exactly one primary executable in {path}, found {primaries}", file=sys.stderr)
-    sys.exit(1)
-PY
+    if length != 1 then error("expected one manifest") else .[0] end
+    | if type != "object" or .schema != "masc.release-companions.v1" then error("unsupported schema")
+      elif (.executables | type != "array" or length == 0) then error("missing executables list")
+      else .executables | map(executable) end
+    | if (unique_by(.asset_name) | length) != length or (unique_by(.build_target) | length) != length
+        then error("duplicate asset or target")
+      elif (map(select(.kind == "primary")) | length) != 1
+        then error("expected exactly one primary executable")
+      else .[] | [.kind, .builder, .asset_name, .build_target] | join("\t") end
+  ' "$manifest"
   ); then
     echo "install-local-build: invalid release companion manifest $manifest; nothing installed" >&2
     exit 2
@@ -525,6 +503,11 @@ fi
 # installs cannot move it under each other's build.
 lock_repo=$repo
 deploy=""
+primary_checkout() {
+  local first
+  first=$(git -C "$repo" worktree list --porcelain | sed -n '1s/^worktree //p') &&
+    [ -n "$first" ] && (cd "$first" && pwd -P)
+}
 if [ -n "$from_ref" ]; then
   if [ "$skip_build" = true ] || [ "$build_dir_given" = true ]; then
     echo "install-local-build: --from builds the commit it names; --skip-build and --build-dir install another build; nothing installed" >&2
@@ -534,32 +517,77 @@ if [ -n "$from_ref" ]; then
     echo "install-local-build: --from $from_ref names no commit in $repo; nothing installed" >&2
     exit 2
   fi
-  if ! main_checkout=$(git -C "$repo" worktree list --porcelain | sed -n '1s/^worktree //p') ||
-     [ -z "$main_checkout" ] || ! main_checkout=$(cd "$main_checkout" && pwd -P); then
+  if ! main_checkout=$(primary_checkout); then
     echo "install-local-build: --from needs a git checkout, and $repo names no main worktree; nothing installed" >&2
     exit 2
   fi
   deploy="$main_checkout/.worktrees/deploy"
   lock_repo=$deploy
-fi
-
-# Somebody at a terminal sees the steps as a list (scripts/lib/install_progress.py),
-# which runs this script again and draws the events it writes. Every other run
-# prints as it goes. A commit from before the list writes no events, so all it
-# prints stays on the terminal. The commit is named to the second run, so a
-# branch that moves meanwhile cannot bring in an installer of the other kind.
-if [ -z "${MASC_INSTALL_VIEW:-}" ] && [ "$print_build_targets" = false ] &&
-   [ -t 1 ] && [ -t 2 ] && [ "${TERM:-dumb}" != dumb ]; then
-  if [ -z "$from_ref" ]; then
-    exec python3 -I "$repo/scripts/lib/install_progress.py" \
-      bash "$repo/scripts/install-local-build.sh" ${install_args[@]+"${install_args[@]}"}
-  elif git -C "$repo" cat-file -e "$commit:scripts/lib/install_progress.py" 2>/dev/null; then
-    exec python3 -I "$repo/scripts/lib/install_progress.py" \
-      bash "$repo/scripts/install-local-build.sh" ${install_args[@]+"${install_args[@]}"} --from "$commit"
-  else
-    export MASC_INSTALL_VIEW=plain
+elif [ -f "$repo/.git" ] && [ "$document_image" = true ] && [ "$print_build_targets" = false ]; then
+  # The deploy worktree is shared by installer versions. A legacy caller
+  # can drop --no-document-image on the way here. Only a positive handoff
+  # may replace a machine-wide image in this worktree. Ordinary linked
+  # checkouts, including one merely named deploy, keep their own defaults.
+  main_checkout=$(primary_checkout) || {
+    echo "install-local-build: cannot locate the deploy worktree; nothing installed" >&2
+    exit 2
+  }
+  if [ "$repo" -ef "$main_checkout/.worktrees/deploy" ] && [ "${MASC_DEPLOY_DOCUMENT_IMAGE:-}" != true ]; then
+    document_image=false
+    echo "install-local-build: no request to update the shared document image in the deploy worktree; leaving it as it is"
   fi
 fi
+unset MASC_DEPLOY_DOCUMENT_IMAGE
+
+# The selected revision may have the same event protocol with its earlier
+# display, or predate both the protocol and --no-document-image.
+installer_reports_steps() {
+  git -C "$repo" cat-file -e "$commit:scripts/lib/install_progress.pl" 2>/dev/null ||
+    git -C "$repo" cat-file -e "$commit:scripts/lib/install_progress.py" 2>/dev/null
+}
+
+# Only the terminal display needs these Perl modules. A minimal Linux
+# installation can still run the installer in full with plain output.
+# Re-execute with the pinned commit even if the selected branch moves.
+if [ -z "${MASC_INSTALL_VIEW:-}" ] && [ "$print_build_targets" = false ] &&
+   [ -t 1 ] && [ -t 2 ] && [ "${TERM:-dumb}" != dumb ]; then
+  progress="$repo/scripts/lib/install_progress.pl"
+  progress_perl=(env -u PERL5OPT -u PERL5LIB -u PERLLIB -u PERL_UNICODE perl)
+  if [ -n "$from_ref" ] && ! installer_reports_steps; then
+    export MASC_INSTALL_VIEW=plain
+  elif ! "${progress_perl[@]}" -c "$progress" >/dev/null 2>&1; then
+    echo "install-local-build: terminal progress needs Perl and its core modules. Using --verbose output." >&2
+    export MASC_INSTALL_VIEW=plain
+  else
+    if [ -n "$from_ref" ]; then install_args+=(--from "$commit"); fi
+    exec "${progress_perl[@]}" "$progress" bash "$repo/scripts/install-local-build.sh" ${install_args[@]+"${install_args[@]}"}
+  fi
+fi
+
+# The shell owns fd 7 across the deploy exec and every rollback trap. Only
+# lock that descriptor. Opening the path again would lose the lock as soon
+# as this helper exits. The system Perl on macOS supplies flock(2) directly.
+lock_install_descriptor() {
+  if [ "$platform" = Linux ] && command -v flock >/dev/null 2>&1; then
+    if [ "$1" = try ]; then
+      flock -n -E "$lock_is_held" 7
+    else
+      flock 7
+    fi
+  elif [ -x /usr/bin/perl ]; then
+    /usr/bin/perl -T -MFcntl=:flock -e '
+      open(my $lock, ">>&=", 7) or exit 1;
+      my $try = $ARGV[0] eq "try";
+      until (flock($lock, LOCK_EX | ($try ? LOCK_NB : 0))) {
+        next if $!{EINTR};
+        exit($try && ($!{EWOULDBLOCK} || $!{EAGAIN}) ? $ARGV[1] : 1);
+      }
+    ' "$1" "$lock_is_held"
+  else
+    echo "install-local-build: need flock or the system Perl to take the shared build lock" >&2
+    return 1
+  fi
+}
 
 # Use the same lock as dune-local.sh for the complete installation transaction.
 # Releasing it after build permits a concurrent wrapper clean to remove our input
@@ -567,26 +595,18 @@ fi
 if [ "${MASC_DUNE_LOCK_HELD:-0}" != 1 ] && [ "${MASC_DUNE_DRY_RUN:-0}" != 1 ]; then
   repo_lock_key=$(printf '%s' "$lock_repo" | cksum | awk '{print $1}')
   install_lock="${DUNE_LOCAL_LOCK:-${TMPDIR:-/tmp}/masc-dune-${UID:-$(id -u)}-${repo_lock_key}.lock}"
-  # lockf/flock and Python use the same advisory lock on this file. Keep
-  # the descriptor in this shell so its PID still owns the publish/rollback
-  # traps when an operator cancels the install.
   if ! exec 7>>"$install_lock"; then
     echo "install-local-build: could not take the shared build lock $install_lock" >&2
     exit 1
   fi
   lock_status=0
   lock_is_held=3
-  python3 -I -c '
-import fcntl, sys
-try:
-    fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    sys.exit(int(sys.argv[1]))' "$lock_is_held" || lock_status=$?
+  lock_install_descriptor try || lock_status=$?
   if [ "$lock_status" -eq "$lock_is_held" ]; then
     echo "install-local-build: another build or install holds $install_lock; waiting for it to finish"
     step "waiting for another build or install"
     lock_status=0
-    python3 -I -c 'import fcntl; fcntl.flock(7, fcntl.LOCK_EX)' || lock_status=$?
+    lock_install_descriptor wait || lock_status=$?
     [ "$lock_status" -ne 0 ] || step_done
   fi
   if [ "$lock_status" -ne 0 ]; then
@@ -625,8 +645,9 @@ if [ -n "$from_ref" ]; then
       --from) shift 2 ;;
       --verbose) shift ;;
       --no-document-image)
-        # A commit from before the list builds no such image and refuses the option.
-        if [ -f "$deploy/scripts/lib/install_progress.py" ]; then
+        # Earlier installers only supported the flag in the generation
+        # that shipped this display. New installers read the policy below.
+        if git -C "$repo" cat-file -e "$commit:scripts/lib/install_progress.py" 2>/dev/null; then
           forward+=("$1")
         fi
         shift ;;
@@ -639,6 +660,7 @@ if [ -n "$from_ref" ]; then
   # make install exports the caller's absolute _build path. The selected
   # installer reads binaries under its own checkout, so Dune must write there.
   unset DUNE_BUILD_DIR
+  export MASC_DEPLOY_DOCUMENT_IMAGE="$document_image"
   exec bash "$deploy/scripts/install-local-build.sh" ${forward[@]+"${forward[@]}"}
 fi
 
@@ -829,43 +851,11 @@ else
       # A failed shell directory test also means ENOTDIR, EACCES or a broken
       # symlink. Only actual absence below an existing directory permits a
       # new workspace; every other failed observation stops before replacement.
-      if ! workspace_kind=$(python3 - "$workspace_root" <<'PY'
-import errno
-import os
-import stat
-import sys
-
-def classify(path):
-    try:
-        status = os.stat(path)
-    except FileNotFoundError:
-        ancestor = path
-        while True:
-            try:
-                os.lstat(ancestor)
-            except FileNotFoundError:
-                parent = os.path.dirname(ancestor)
-                if parent == ancestor:
-                    raise
-                ancestor = parent
-                continue
-            # Follow a discovered symlink only after lstat established it is
-            # present: a dangling link must not become permission to install.
-            status = os.stat(ancestor)
-            if not stat.S_ISDIR(status.st_mode):
-                raise NotADirectoryError(errno.ENOTDIR, "workspace ancestor is not a directory", ancestor)
-            return "absent"
-    if not stat.S_ISDIR(status.st_mode):
-        raise NotADirectoryError(errno.ENOTDIR, "workspace is not a directory", path)
-    return "directory"
-
-try:
-    print(classify(sys.argv[1]))
-except OSError as error:
-    print(f"install-local-build: cannot observe workspace: {error}", file=sys.stderr)
-    sys.exit(2)
-PY
-      ); then
+      if ! workspace_kind=$(MASC_LOG_MCP_LEVEL="${MASC_LOG_MCP_LEVEL:-warn}" "$preflight_helper" install-workspace-kind -- "$workspace_root") ||
+         { [ "$workspace_kind" != directory ] && [ "$workspace_kind" != absent ]; }; then
+        if ! "$preflight_helper" install-workspace-kind --help=plain >/dev/null 2>&1; then
+          echo "install-local-build: $preflight_helper cannot provide install-workspace-kind. $build_hint" >&2
+        fi
         echo "install-local-build: workspace $workspace_root could not be checked; nothing installed." >&2
         exit 2
       fi
@@ -919,77 +909,11 @@ step_done
 # it finds next, which is the mismatch this fixes. The helper is required above,
 # so every install replaces the pair together with the server.
 
-# python3 already classifies the workspace above, so hashing through it adds
-# no tool this script has to look for.
-sha256_of() {
-  python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"
-}
-
-# The digest a sidecar names, read the way the server reads it
-# (Keeper_sandbox_microvm_shim.sidecar_provenance): the file is trimmed, and
-# what precedes the first space is trimmed again.
-sidecar_digest_of() {
-  python3 -c 'import sys
-blank = b" \x0c\n\r\t"
-print(open(sys.argv[1], "rb").read().strip(blank).split(b" ")[0].strip(blank).decode("ascii", "replace"))' "$1"
-}
-
-# The source identity a binary declares, read with the grammar the server
-# reads the mounted shim with (Source_identity.scan): the literal
-# lib/build_commit/probe-commit.sh generates, <commit>/clean or
-# <commit>/modified:<digest>, then ';'. Prints the one identity, or "none" or
-# "several (a, b)", and exits non-zero unless there is exactly one.
-source_identity_of() {
-  python3 -I - "$1" <<'PY'
-import re, sys
-object_id = rb"(?:[0-9a-f]{64}|[0-9a-f]{40})"
-grammar = rb"MASC_SOURCE_IDENTITY=(" + object_id + rb"/(?:clean|modified:" + object_id + rb"));"
-found = []
-for match in re.findall(grammar, open(sys.argv[1], "rb").read()):
-    identity = match.decode()
-    if identity not in found:
-        found.append(identity)
-if len(found) == 1:
-    print(found[0])
-    sys.exit(0)
-print("none" if not found else "several (" + ", ".join(found) + ")")
-sys.exit(1)
-PY
-}
-
-# The guest architecture a shim was built for, as build-shim.sh names it,
-# read from the shim's ELF header. This shell cannot tell it: a Rosetta shell
-# on Apple Silicon says x86_64. e_machine is the half-word at offset 18, read
-# little-endian, as both guest architectures are. Prints arm64 or amd64, or
-# what the header holds instead and exits non-zero.
-guest_arch_of() {
-  python3 -I - "$1" <<'PY'
-import sys
-ELF_MAGIC = b"\x7fELF"
-EI_DATA = 5
-ELFDATA2LSB = 1
-E_MACHINE = 18
-HEADER_BYTES = E_MACHINE + 2
-GUEST_ARCHES = {0xB7: "arm64", 0x3E: "amd64"}  # EM_AARCH64, EM_X86_64
-try:
-    with open(sys.argv[1], "rb") as shim:
-        header = shim.read(HEADER_BYTES)
-except OSError as error:
-    print(f"unreadable: {error.strerror}")
-    sys.exit(1)
-if len(header) < HEADER_BYTES or header[:len(ELF_MAGIC)] != ELF_MAGIC:
-    print("not an ELF file")
-    sys.exit(1)
-if header[EI_DATA] != ELFDATA2LSB:
-    print("not a little-endian ELF file")
-    sys.exit(1)
-machine = int.from_bytes(header[E_MACHINE:HEADER_BYTES], "little")
-if machine not in GUEST_ARCHES:
-    print(f"ELF machine 0x{machine:x}")
-    sys.exit(1)
-print(GUEST_ARCHES[machine])
-PY
-}
+# Use the same source and sidecar readers as the server. A guest executable
+# may be for another architecture, so inspect its bytes without running it.
+sha256_of() { "$preflight_helper" install-sha256 -- "$1"; }
+sidecar_digest_of() { "$preflight_helper" install-shim-sidecar -- "$1"; }
+guest_arch_of() { "$preflight_helper" install-guest-arch -- "$1"; }
 
 # Stops the install when the guest exec shim $1, which declares $2, must be
 # rebuilt to declare $3, the source of the server binary, and $repo is
@@ -1281,7 +1205,7 @@ prepare_server_workspace() {
       if [ ! "$workspace_shim_dir" -ef "$local_install_lock_dir" ]; then
         exec 8<"$workspace_shim_dir" || return 1
         workspace_shim_locked=true
-        python3 -I -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)' || return 1
+        "$preflight_helper" install-lock <&8 || return 1
       fi
       workspace_shim_backup=$(mktemp -d "$workspace_shim_dir/.install-shim.partial.XXXXXX") || return 1
       for member in "${workspace_shim_files[@]}"; do
@@ -1364,7 +1288,11 @@ if [ "$skip_build" = false ] && [ "$build_dir_given" = false ] &&
   fi
 fi
 step "server, Dashboard and exec shim"
-install_server_and_dashboard "$dashboard_bundle" "$prefix" "$build_dir/$primary_exe" prepare_server_workspace
+# These operations share the preflight binary with the server. During
+# rollback its MCP registry starts again after the final repair command.
+# Preserve diagnostics without appending routine startup lines to it.
+MASC_LOG_MCP_LEVEL="${MASC_LOG_MCP_LEVEL:-warn}" \
+  install_server_and_dashboard "$dashboard_bundle" "$prefix" "$build_dir/$primary_exe" prepare_server_workspace
 step_done
 step "binary copy"
 installed_names=("$primary_asset")
@@ -1582,7 +1510,7 @@ if [ "$document_image" = true ]; then
   fi
   step_done
 else
-  echo "install-local-build: the document export image is left as it is (--no-document-image)"
+  echo "install-local-build: the document export image is left as it is"
 fi
 
 if [ "$addon_failed" = true ]; then

@@ -1471,6 +1471,7 @@ let () =
     (Cmd.eval
        (Cmd.group
           (Cmd.info "masc-deployment-preflight-helper" ~doc)
+          (Deployment_install.commands @
           [ durable_filenames_cmd
           ; lease_run_cmd
           ; lease_handoff_cmd
@@ -1487,5 +1488,5 @@ let () =
           ; validate_runtime_config_cmd
           ; preview_runtime_config_cmd
           ; resolve_workspace_cmd
-          ]))
+          ])))
 ;;

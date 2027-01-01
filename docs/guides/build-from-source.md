@@ -5,13 +5,13 @@
 Install Git, opam, a native C toolchain, Python 3, Node.js 22.18 or later (22.x
 or 24.x), Corepack, and the native libraries first:
 
-- Debian/Ubuntu: `pkg-config m4 libgmp-dev libssl-dev libzstd-dev
+- Debian/Ubuntu: `jq util-linux pkg-config m4 libgmp-dev libssl-dev libzstd-dev
   libsqlite3-dev libpq-dev libev-dev libffi-dev zlib1g-dev libncurses-dev`.
 - macOS (Homebrew): install the Xcode Command Line Tools with
   `xcode-select --install` if needed, then run:
 
   ```bash
-  brew install pkg-config gmp libpq openssl@3 zstd
+  brew install jq pkg-config gmp libpq openssl@3 zstd
   libpq_prefix="$(brew --prefix libpq)"
   openssl_prefix="$(brew --prefix openssl@3)"
   export PATH="$libpq_prefix/bin:$openssl_prefix/bin:$PATH"
@@ -73,6 +73,9 @@ artifacts to Word, Excel, PDF and other formats, when this build needs a new
 one. A server that still runs an older build exports again after
 `masc restart`. All installations on a computer share the image; pass
 `--no-document-image` to a trial installation beside a running server.
+The reserved `.worktrees/deploy` checkout only updates the shared image
+when the calling installer explicitly passes that policy. An older installer
+that cannot pass the policy leaves the image unchanged.
 
 On a clean `main` in the primary checkout, the installer builds the starting
 commit in `.worktrees/deploy`. Pulling new commits during the build leaves its

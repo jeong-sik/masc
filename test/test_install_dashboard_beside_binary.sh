@@ -10,6 +10,10 @@ trap 'chmod -R u+rwx "$FIXTURE_DIR" 2>/dev/null || true; rm -rf "$FIXTURE_DIR"' 
 . "$ROOT_DIR/scripts/lib/install-dashboard-beside-binary.sh"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
+preflight_helper=${1:-${DUNE_BUILD_DIR:-$ROOT_DIR/_build}/default/bin/deployment_preflight_helper.exe}
+case "$preflight_helper" in /*) ;; *) preflight_helper="$PWD/$preflight_helper" ;; esac
+[ -x "$preflight_helper" ] || fail "build bin/deployment_preflight_helper.exe first"
+export MASC_TEST_INSTALL_HELPER="$preflight_helper"
 old_commit=1111111111111111111111111111111111111111
 new_commit=2222222222222222222222222222222222222222
 OUT="$FIXTURE_DIR/out"
@@ -36,21 +40,18 @@ make_server() {
     chmod +x "$1"
 }
 
-# Stand-in reader for the unit-level transaction. CLI fixtures below exercise
-# the production decoder against the same declared identities.
-source_identity_of() { sed -n 's/^# MASC_SOURCE_IDENTITY=\(.*\);$/\1/p' "$1"; }
-
 # Nothing of a replaced Dashboard stays beside a committed pair: neither a
 # kept copy nor a staging directory.
 assert_no_leftovers() {
     local left
-    left=$(find "$1/assets" -maxdepth 1 \
-        \( -name 'dashboard-backup-*' -o -name '.dashboard.previous.*' -o -name '.dashboard.partial.*' \))
-    [ -z "$left" ] || fail "a replaced or staged Dashboard was left behind: $left"
+    left=$(find "$1" -maxdepth 2 \
+        \( -name 'dashboard-backup-*' -o -name '.dashboard.previous.*' \
+           -o -name '.dashboard.partial.*' -o -name '.masc-helper.partial.*' \))
+    [ -z "$left" ] || fail "a replaced Dashboard or staging directory was left behind: $left"
 }
 
 run_pair() (
-    lock_local_install_prefix "$2"
+    lock_local_install_prefix "$2" || exit 1
     install_server_and_dashboard "$1" "$2" "$3" "${4:-:}"
 )
 
@@ -76,6 +77,76 @@ new_binary="$FIXTURE_DIR/new-server"
 make_server "$new_binary" "$new_commit/clean"
 old_binary="$FIXTURE_DIR/old-server"
 make_server "$old_binary" "$old_commit/clean"
+
+cat "$new_binary" "$new_binary" >"$FIXTURE_DIR/identities"
+[ "$(source_identity_of "$FIXTURE_DIR/identities")" = "$new_commit/clean" ] ||
+    fail "repeating a declaration changed its source"
+cat "$old_binary" >>"$FIXTURE_DIR/identities"
+if declared=$(source_identity_of "$FIXTURE_DIR/identities"); then
+    fail "binary with two different declared sources was accepted"
+fi
+[ "$declared" = "several ($new_commit/clean, $old_commit/clean)" ] ||
+    fail "the conflicting binary sources were not reported in order"
+
+# A missing checkout, an empty checkout and an incomplete installation are
+# different states. Failed reads must not supply an identity on stdout.
+assert_bundle_status() {
+    local want=$1 got=0
+    shift
+    dashboard_bundle_source_identity "$@" >"$OUT" || got=$?
+    [ "$got" = "$want" ] && [ ! -s "$OUT" ] ||
+        fail "bundle $* gave status $got and '$(cat "$OUT")', expected $want and no identity"
+}
+marker_dir="$FIXTURE_DIR/declared identity"
+assert_bundle_status 2 "$marker_dir"
+mkdir "$marker_dir"
+assert_bundle_status 1 "$marker_dir"
+assert_bundle_status 2 "$marker_dir" checkout
+touch "$marker_dir/.build-stamp"
+assert_bundle_status 1 "$marker_dir" checkout
+make_bundle "$marker_dir" original "$new_commit" 202610271229
+ln -s "$marker_dir" "$FIXTURE_DIR/link"
+assert_bundle_status 1 "$FIXTURE_DIR/link/./" checkout
+for marker in index.html .build-stamp .build-identity.json; do
+    mv "$marker_dir/$marker" "$marker_dir/saved"
+    ln -s saved "$marker_dir/$marker"
+    assert_bundle_status 1 "$marker_dir" checkout
+    rm "$marker_dir/$marker"
+    mv "$marker_dir/saved" "$marker_dir/$marker"
+done
+ln "$marker_dir/.build-identity.json" "$marker_dir/alias"
+assert_bundle_status 1 "$marker_dir"
+rm "$marker_dir/alias"
+for bad in \
+    '{"schema":"masc.dashboard-build.v1","source_commit":1111111111111111111111111111111111111111}' \
+    '{schema:"masc.dashboard-build.v1","source_commit":"1111111111111111111111111111111111111111"}' \
+    '{"schema":"masc.dashboard-build.v1","source_commit":"1111111111111111111111111111111111111111","extra":[{"key":1,"k\u0065y":2}]}' \
+    '{"schema":"masc.dashboard-build.v1","source_commit":"1111111111111111111111111111111111111111"}{}'; do
+    printf '%s\n' "$bad" >"$marker_dir/.build-identity.json"
+    assert_bundle_status 1 "$marker_dir"
+done
+# Escaped names are decoded in their own object scope.
+long_commit=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+printf '%s\n' '{"schema":"masc.dashboard-build.v1","source\u005fcommit":"'"$long_commit"'","extra":[{"x":1},{"x":2}]}' \
+    >"$marker_dir/.build-identity.json"
+[ "$(dashboard_bundle_source_identity "$marker_dir")" = "$long_commit/clean" ] ||
+    fail "a valid identity with escaped names was refused"
+
+# Exact rename semantics even for option-like paths, and when a target is
+# replaced with a directory or a link to one just before publication.
+(
+    cd "$FIXTURE_DIR"
+    mkdir target
+    ln -s target ./--final
+    echo new > ./-stage
+    dashboard_install_replace -stage --final
+    [ ! -L ./--final ] && [ "$(cat ./--final)" = new ] && [ ! -e target/-stage ] ||
+        fail "a rename followed a directory link"
+    if dashboard_install_replace --final target 2>"$ERR"; then
+        fail "file was renamed over a directory"
+    fi
+    [ -f ./--final ] && [ ! -e target/--final ] || fail "a failed rename moved the file"
+)
 
 # An actually older build can be selected after a newer one was installed.
 checkout="$FIXTURE_DIR/selected"
@@ -148,6 +219,7 @@ make_bundle "$checkout" unrelated "$old_commit" 202612011722
 # installed Dashboard stays.
 for bad_marker in \
     '{"schema":"masc.dashboard-build.v1","source_commit":null}' \
+    '{"schema":"masc.dashboard-build.v1","source_commit":null,"source\u005fcommit":"1111111111111111111111111111111111111111"}' \
     "{\"schema\":\"masc.dashboard-build.v1\",\"source_commit\":\"$old_commit\",\"source_identity\":\"$old_commit/modified:$new_commit\"}" \
     "{\"schema\":\"masc.dashboard-build.v1\",\"source_commit\":\"$old_commit\",\"source_identity\":\"$new_commit/clean\"}" \
     "{\"schema\":\"masc.dashboard-build.v1\",\"source_commit\":null,\"source_identity\":\"$old_commit/clean\"}" \
@@ -190,6 +262,49 @@ assert_no_leftovers "$modified_prefix"
 # Restore clean checkout fixture for the rollback/symlink cases below.
 make_bundle "$checkout" unrelated "$old_commit" 202612011722
 
+# A failed helper is distinct from a missing or invalid Dashboard. Even a
+# staged read that prints the expected bytes before failing must not commit.
+for failure in interrupted empty staged; do
+    if (
+        dashboard_bundle_source_identity() {
+            case "$failure:$1" in
+                interrupted:*) return 143 ;;
+                empty:*) return 0 ;;
+                staged:*/.dashboard.partial.*)
+                    "$preflight_helper" dashboard-source-identity -- "$1"
+                    return 143 ;;
+                *) "$preflight_helper" dashboard-source-identity -- "$1" ;;
+            esac
+        }
+        run_pair "$checkout" "$prefix" "$old_binary"
+    ) >"$OUT" 2>"$ERR"; then
+        fail "installer ignored a failed identity read ($failure)"
+    fi
+    assert_server "$prefix" "$new_commit"
+    assert_bundle "$prefix" "$new_commit" selected
+    assert_no_leftovers "$prefix"
+done
+
+# The server target can become a directory after its initial type check.
+# Exercise the real rename failure and restore the exact previous Dashboard.
+changed="$FIXTURE_DIR/target changed"
+make_bundle "$changed/assets/dashboard" previous "$new_commit" 202611071722
+obstruct_target() {
+    case "$1" in
+        prepare) mkdir "$changed/masc" && echo kept >"$changed/masc/other" ;;
+        rollback) touch "$changed/rolled-back" ;;
+        finish) fail "a directory was accepted as the server target" ;;
+    esac
+}
+if run_pair "$checkout" "$changed" "$old_binary" obstruct_target >"$OUT" 2>"$ERR"; then
+    fail "installed a server into a directory that appeared during preparation"
+fi
+[ -e "$changed/rolled-back" ] && [ "$(cat "$changed/masc/other")" = kept ] ||
+    fail "the workspace did not roll back or the replacement directory changed"
+[ -z "$(find "$changed" -name '.masc.partial.*')" ] || fail "the staged server was moved into a directory"
+assert_bundle "$changed" "$new_commit" previous
+assert_no_leftovers "$changed"
+
 # A binary-only install still works if neither side has a bundle.
 headless="$FIXTURE_DIR/headless"
 run_pair "$FIXTURE_DIR/absent" "$headless" "$old_binary" >"$OUT" 2>"$ERR"
@@ -215,20 +330,38 @@ fi
     fail "copy failure changed installed paths"
 grep -q 'could not copy the Dashboard' "$ERR" || fail "missing copy diagnostic"
 
-# After the old Dashboard has been moved and the new one installed, a
-# failed server rename must put the original pair back.
-if (
-    dashboard_install_replace() {
-        if [ "$2" = "$prefix/masc" ]; then return 1; fi
-        python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$1" "$2"
-    }
-    run_pair "$checkout" "$prefix" "$old_binary"
-) >"$OUT" 2>"$ERR"; then
-    fail "commit failure was reported as success"
-fi
-assert_server "$prefix" "$new_commit"
-assert_bundle "$prefix" "$new_commit" selected
-assert_no_leftovers "$prefix"
+# An independent cleanup can unlink the build's helper after the Dashboard
+# has changed. Both the server rename and a rollback still need that program.
+for outcome in commit rollback; do
+    candidate="$FIXTURE_DIR/lost helper $outcome"
+    copy_pair "$prefix" "$candidate"
+    original_helper="$FIXTURE_DIR/build helper"
+    install -m 500 "$preflight_helper" "$original_helper"
+    status=0
+    (
+        preflight_helper=$original_helper
+        dashboard_install_replace() {
+            if [ "$2" = "$candidate/masc" ]; then
+                [ "$(cat "$candidate/assets/dashboard/index.html")" = unrelated ] || return 1
+                rm -f "$original_helper" || return 1
+                [ "$outcome" = commit ] || return 1
+            fi
+            "$preflight_helper" install-replace -- "$1" "$2"
+        }
+        run_pair "$checkout" "$candidate" "$old_binary"
+    ) >"$OUT" 2>"$ERR" || status=$?
+    [ ! -e "$original_helper" ] || fail "the build helper did not disappear during $outcome"
+    if [ "$outcome" = commit ]; then
+        [ "$status" = 0 ] || { cat "$ERR" >&2; fail "could not publish without the build helper"; }
+        assert_server "$candidate" "$old_commit"
+        assert_bundle "$candidate" "$old_commit" unrelated
+    else
+        [ "$status" = 1 ] || fail "failed server rename exited $status"
+        assert_server "$candidate" "$new_commit"
+        assert_bundle "$candidate" "$new_commit" selected
+    fi
+    assert_no_leftovers "$candidate"
+done
 
 # A TERM that arrives after the new Dashboard is published and before the
 # server is renamed reaches the same rollback as a failed rename.
@@ -236,7 +369,7 @@ signal_status=0
 (
     dashboard_install_replace() {
         if [ "$2" = "$prefix/masc" ]; then kill -TERM "$(sh -c 'echo "$PPID"')"; fi
-        python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$1" "$2"
+        "$preflight_helper" install-replace -- "$1" "$2"
     }
     lock_local_install_prefix "$prefix"
     install_server_and_dashboard "$checkout" "$prefix" "$old_binary" :
@@ -251,7 +384,7 @@ assert_no_leftovers "$prefix"
 if (
     dashboard_install_replace() {
         if [ "$2" = "$headless/masc" ]; then return 1; fi
-        python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$1" "$2"
+        "$preflight_helper" install-replace -- "$1" "$2"
     }
     run_pair "$checkout" "$headless" "$old_binary"
 ) >"$OUT" 2>"$ERR"; then
@@ -320,6 +453,8 @@ configure_installer() {
     cat >"$dir/repo/_build/default/bin/deployment_preflight_helper.exe" <<'HELPER'
 #!/usr/bin/env bash
 case "$1" in
+    install-*|dashboard-source-identity|binary-source-identity)
+        exec "$MASC_TEST_INSTALL_HELPER" "$@" ;;
     build-commit) echo fixture-commit ;;
     durable-filenames) printf 'snapshot=fixture-snapshot.json\nwal=fixture-wal.jsonl\n' ;;
     resolve-workspace) printf 'workspace=resolved\nroot=%s\nsource=explicit_cli\n' "$3" ;;
@@ -459,6 +594,48 @@ run_installer "$dir" >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "first install f
 assert_server "$dir/prefix" "$first"
 assert_bundle "$dir/prefix" "$first" "$first/clean"
 assert_no_leftovers "$dir/prefix"
+
+# start-masc builds main_eio alone. A new checkout has no deploy helper,
+# and an old one may still have a helper from before the install commands.
+standalone="$dir/standalone"
+for build in absent old; do
+    if [ "$build" = old ]; then
+        mkdir -p "$standalone/default/bin"
+        printf '#!/bin/sh\nexit 124\n' >"$standalone/default/bin/deployment_preflight_helper.exe"
+        chmod +x "$standalone/default/bin/deployment_preflight_helper.exe"
+    fi
+    for run in 1 2; do
+        (cd "$repo" && DUNE_BUILD_DIR="$standalone" MASC_DASHBOARD_BUILD_NON_FATAL=0 MASC_TEST_FORBID_DASHBOARD_BUILD=1 \
+          bash scripts/build-dashboard-if-needed.sh) >"$OUT" 2>"$ERR" ||
+            { cat "$ERR" >&2; fail "current checkout invoked pnpm on start $run with $build helper"; }
+    done
+done
+
+# Losing jq is independent of whether the checkout has changed. An
+# available reader can prove freshness. Without either reader a rebuild
+# cannot repair the installation, so report the missing dependency.
+mkdir "$dir/no-jq"
+printf '#!/bin/sh\nexit 127\n' >"$dir/no-jq/jq"
+chmod +x "$dir/no-jq/jq"
+for run in 1 2; do
+    (cd "$repo" && PATH="$dir/no-jq:$PATH" DUNE_BUILD_DIR="$repo/_build" MASC_TEST_FORBID_DASHBOARD_BUILD=1 \
+        bash scripts/build-dashboard-if-needed.sh) >"$OUT" 2>"$ERR" ||
+        { cat "$ERR" >&2; fail "native verification without jq did not reuse the current Dashboard"; }
+    status=0
+    (cd "$repo" && PATH="$dir/no-jq:$PATH" DUNE_BUILD_DIR="$standalone" MASC_TEST_FORBID_DASHBOARD_BUILD=1 \
+        bash scripts/build-dashboard-if-needed.sh) >"$OUT" 2>"$ERR" || status=$?
+    [ "$status" -eq 2 ] && grep -qF "Install jq" "$ERR" ||
+        { cat "$ERR" >&2; fail "missing jq did not identify the unavailable reader"; }
+done
+
+# Even when the last occurrence looks current, an ambiguous declaration
+# must send the checkout through a fresh Vite build.
+printf '{"schema":"masc.dashboard-build.v1","source_commit":"%s","source_\\u0063ommit":"%s"}\n' \
+    "$new_commit" "$first" >"$repo/assets/dashboard/.build-identity.json"
+if (cd "$repo" && DUNE_BUILD_DIR="$standalone" MASC_DASHBOARD_BUILD_NON_FATAL=0 MASC_TEST_FORBID_DASHBOARD_BUILD=1 \
+    bash scripts/build-dashboard-if-needed.sh) >"$OUT" 2>"$ERR"; then
+    fail "escaped duplicate checkout field allowed skipping the rebuild"
+fi
 
 second=$(commit_fixture second)
 (cd "$repo" && make -f mk/build.mk build) >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "second make build failed"; }

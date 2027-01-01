@@ -27,6 +27,9 @@ commit_stub() {
     cat >"$REPO/scripts/install-local-build.sh" <<'STUB'
 #!/usr/bin/env bash
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+if [ -n "${EXPECT_IMAGE_POLICY:-}" ]; then
+    [ "${MASC_DEPLOY_DOCUMENT_IMAGE:-}" = "$EXPECT_IMAGE_POLICY" ] || exit 29
+fi
 echo "stub repo=$here head=$(git -C "$here" rev-parse HEAD) held=${MASC_DUNE_LOCK_HELD:-0} args=$*"
 STUB
     echo "$1" >"$REPO/marker"
@@ -63,6 +66,10 @@ grep -qF "stub repo=$DEPLOY head=$B held=1 args=" <<<"$out" || fail "the deploy 
 # The commit's script can be older than --verbose, so it is told in another way.
 out=$(run --verbose --from "$B" --prefix "$FIXTURE_DIR/prefix") || fail "--verbose --from $B exited non-zero: $out"
 grep -qF "args=--prefix $FIXTURE_DIR/prefix" <<<"$out" || fail "--verbose reached the script of commit $B: $out"
+EXPECT_IMAGE_POLICY=false run --from "$B" --no-document-image >/dev/null ||
+    fail "the caller did not preserve --no-document-image"
+EXPECT_IMAGE_POLICY=true run --from "$B" >/dev/null ||
+    fail "the caller did not pass the default document image policy"
 
 # A deploy worktree with changes is refused and left where it was.
 echo edit >>"$DEPLOY/marker"

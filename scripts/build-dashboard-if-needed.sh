@@ -222,6 +222,48 @@ fi
 # shellcheck source=lib/install-dashboard-beside-binary.sh
 . "$REPO_ROOT/scripts/lib/install-dashboard-beside-binary.sh"
 
+# The development server can build the UI before Dune has built anything.
+# Compare Vite's flat declaration with the source we already know. Stream
+# the fields so that an escaped duplicate cannot overwrite an earlier key.
+# Selection and replacement of installed assets still use the native reader.
+dashboard_checkout_matches() {
+  local expected=$1 marker="$OUTPUT_DIR/.build-identity.json" file status=0
+  [ ! -L "$OUTPUT_DIR" ] || return 1
+  for file in "$OUTPUT_DIR/index.html" "$STAMP" "$marker"; do
+    [ -f "$file" ] && [ ! -L "$file" ] || return 1
+  done
+  [ -n "$(find "$marker" -type f -links 1 -print)" ] || return 1
+  jq -ne --stream --arg identity "$expected" --arg commit "${expected%%/*}" '
+    reduce inputs as $item ({fields: {}, done: false};
+      $item[0] as $path |
+      if .done or ($path | length) != 1 or ($path[0] | type) != "string"
+      then error("invalid build declaration")
+      elif ($item | length) == 1 then .done = true
+      elif (.fields | has($path[0])) then error("duplicate field")
+      else .fields[$path[0]] = $item[1] end)
+    | .done and (.fields |
+        .schema == "masc.dashboard-build.v1" and
+        (if $identity == ($commit + "/clean") then
+           .source_commit == $commit and ((has("source_identity") | not) or .source_identity == $identity)
+         else .source_commit == null and .source_identity == $identity end))
+  ' "$marker" >/dev/null 2>&1 || status=$?
+  case "$status" in
+    0) return 0 ;;
+    126|127)
+      # A rebuild cannot install the missing parser. If this checkout
+      # already has the native reader, let it verify the marker instead.
+      local preflight_helper="${DUNE_BUILD_DIR:-$REPO_ROOT/_build}/default/bin/deployment_preflight_helper.exe"
+      local declared
+      if [ -x "$preflight_helper" ] && declared=$(dashboard_bundle_source_identity "$OUTPUT_DIR" checkout 2>/dev/null); then
+        [ "$declared" = "$expected" ] || return 1
+        return 0
+      fi
+      echo "[dashboard] Cannot run jq to verify the build identity. Install jq or rebuild with --force." >&2
+      return 2 ;;
+    *) return 1 ;;
+  esac
+}
+
 # Check identity and outputs before comparing development input mtimes.
 needs_rebuild() {
   [ "$FORCE_BUILD" = "1" ] && return 0
@@ -231,11 +273,15 @@ needs_rebuild() {
 
   # An output that is there and is not what a build of these sources writes.
   # Every reason that holds is said, so no reason hides another.
-  local invalid=0 source_identity
-  if source_identity=$(dashboard_checkout_source_identity "$REPO_ROOT") &&
-     [ "$(dashboard_bundle_source_identity "$OUTPUT_DIR" checkout)" != "$source_identity" ]; then
-    echo "[dashboard] Generated output does not declare checkout $source_identity; rebuilding." >&2
-    invalid=1
+  local invalid=0 source_identity checked=0
+  if source_identity=$(dashboard_checkout_source_identity "$REPO_ROOT"); then
+    dashboard_checkout_matches "$source_identity" || checked=$?
+    case "$checked" in
+      0) ;;
+      2) exit 2 ;;
+      *) echo "[dashboard] Could not verify generated output for checkout $source_identity; rebuilding." >&2
+         invalid=1 ;;
+    esac
   fi
   if generated_index_has_remote_startup_resources; then
     echo "[dashboard] Generated index contains remote startup resources; rebuilding." >&2

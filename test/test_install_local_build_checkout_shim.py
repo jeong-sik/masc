@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """A local install pairs the server with a shim from its checkout or a CI artifact."""
+from contextlib import ExitStack
+import fcntl
 import hashlib
 import os
 from pathlib import Path
@@ -215,7 +217,7 @@ def refusing_publish(repo, source, target):
         script.write(f"""
 dashboard_install_replace() {{
   case "$1 -> $2" in {source}" -> "{target}) return 1 ;; esac
-  python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$1" "$2"
+  "$preflight_helper" install-replace -- "$1" "$2"
 }}
 """)
 
@@ -306,6 +308,87 @@ class CheckoutGuestShim(unittest.TestCase):
             self.assertEqual(len(build_calls(repo)), 1)
             for path, content in before.items():
                 self.assertEqual(path.read_bytes(), content, str(path))
+            self.assertEqual(shim_directory(shim), sorted([*PAIR, PREVIOUS]))
+
+    def test_another_prefix_waits_for_the_workspace_shim_rollback(self):
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as children:
+            root = Path(temporary).resolve()
+            old = elf(EM_AARCH64, OTHER_SOURCE)
+            base, shim, sidecar = workspace_with_shim(root, content=old, sidecar=sidecar_line(old))
+            first, second = root / "first", root / "second"
+
+            def launch(directory, source):
+                # Distinct checkouts, build locks (fd 7) and prefix parents
+                # (fd 9) leave only the live shim directory (fd 8) in common.
+                repo = checkout(directory)
+                build = build_naming(directory, source)
+                artifact = shim_artifact(directory, elf(EM_AARCH64, source))
+                if directory == first:
+                    lib = repo / "scripts/lib/install-dashboard-beside-binary.sh"
+                    lib.chmod(lib.stat().st_mode | stat.S_IWUSR)
+                    with lib.open("a") as script:
+                        script.write("""
+dashboard_install_replace() {
+  if [ "$2" = "$prefix/masc" ]; then
+    rm "$build_dir/deployment_preflight_helper.exe"
+    return 1
+  fi
+  if [ "$2" = "$workspace_shim_dir/masc-exec-shim" ]; then
+    : > "$repo/restoring"
+    read -r release || return 1
+  fi
+  "$preflight_helper" install-replace -- "$1" "$2"
+}
+""")
+                else:
+                    # The prefix does not exist until after the parent lock.
+                    # Observe the second request, then run the actual helper.
+                    helper = build / "deployment_preflight_helper.exe"
+                    helper.write_text("""#!/bin/sh
+if [ "$1" = install-lock ] && [ -d "$FIXTURE_ROOT/prefix" ]; then
+  : > "$FIXTURE_ROOT/checkout/requested"
+fi
+""" + helper.read_text())
+                env = dict(hooked_env(directory), FIXTURE_ROOT=str(directory),
+                           DUNE_LOCAL_LOCK=str(directory / "build.lock"),
+                           MASC_DUNE_LOCK_HELD="0", MASC_DUNE_DRY_RUN="0", MASC_INSTALL_VIEW="plain")
+                child = children.enter_context(subprocess.Popen(
+                    ["bash", repo / "scripts" / SCRIPT.name, "--skip-build", "--build-dir", build,
+                     "--prefix", directory / "prefix", "--base-path", base,
+                     "--guest-shim-artifact", artifact, "--no-document-image", "--workspace-pool", "off"],
+                    env=env, cwd=directory, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE, text=True))
+                children.callback(child.kill)
+                return child
+
+            def wait_for(child, path):
+                deadline = time.monotonic() + 15
+                while not path.exists() and child.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(path.exists(), f"installer did not reach {path}")
+
+            reverting = launch(first, BUILD_SOURCE)
+            wait_for(reverting, first / "checkout/restoring")
+            self.assertFalse((first / "build/deployment_preflight_helper.exe").exists())
+            outsider = os.open(shim.parent, os.O_RDONLY)
+            children.callback(os.close, outsider)
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(outsider, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            contender = launch(second, LATER_SOURCE)
+            wait_for(contender, second / "checkout/requested")
+            self.assertIsNone(contender.poll())
+            self.assertFalse((second / "prefix/masc").exists())
+            self.assertEqual(shim.read_bytes(), elf(EM_AARCH64, BUILD_SOURCE))
+            _, err = reverting.communicate("resume\n", timeout=20)
+            self.assertEqual(reverting.returncode, 1, err)
+            _, err = contender.communicate(timeout=20)
+            self.assertEqual(contender.returncode, 0, err)
+            fcntl.flock(outsider, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertFalse((first / "prefix").exists())
+            self.assertEqual((second / "prefix/masc").read_bytes(), (second / "build/main_eio.exe").read_bytes())
+            self.assertEqual((shim.parent / PREVIOUS).read_bytes(), old)
+            self.assertEqual(shim.read_bytes(), elf(EM_AARCH64, LATER_SOURCE))
+            self.assertEqual(sidecar.read_text(), sidecar_line(shim.read_bytes()))
             self.assertEqual(shim_directory(shim), sorted([*PAIR, PREVIOUS]))
 
     def test_term_to_the_installer_pid_rolls_back_with_the_build_lock(self):
@@ -699,6 +782,7 @@ class CheckoutGuestShim(unittest.TestCase):
         for label, written in (
                 ("the sha256 of other bytes", sidecar_line(elf(EM_AARCH64, OTHER_SOURCE))),
                 ("no sha256", "not a checksum line\n"),
+                ("non-ASCII digest", "\u00e9 invalid\n"),
                 ("empty", "")):
             with self.subTest(label), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary).resolve()
@@ -713,6 +797,8 @@ class CheckoutGuestShim(unittest.TestCase):
                 self.assertFalse(sidecar.exists(), "a sidecar the server refuses the shim for stayed")
                 self.assertEqual(shim_directory(shim), ["masc-exec-shim"])
                 self.assertIn(f"removed {sidecar}", result.stdout)
+                if label == "non-ASCII digest":
+                    self.assertIn("which named '\ufffd\ufffd'", result.stdout)
                 self.assertTrue((root / "prefix/masc").is_file())
 
     # A refused rebuild leaves the pair as it was: the server in place still
@@ -807,6 +893,7 @@ class CheckoutGuestShim(unittest.TestCase):
     def test_an_unknown_guest_architecture_installs_nothing(self):
         for label, content, found in (
                 ("not an ELF file", b"#!/bin/sh\n" + declaring(OTHER_SOURCE), "not an ELF file"),
+                ("short header", b"\x7fELF\x02\x01", "not an ELF file"),
                 ("32-bit ARM", elf(EM_ARM, OTHER_SOURCE), "ELF machine 0x28"),
                 ("big-endian", elf(EM_AARCH64, OTHER_SOURCE, little_endian=False),
                  "not a little-endian ELF file")):

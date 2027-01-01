@@ -7,13 +7,12 @@ import pty
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import unittest
 
 import test_install_local_build as local_build
 
-PROGRESS = local_build.REPO / "scripts/lib/install_progress.py"
+PROGRESS = local_build.REPO / "scripts/lib/install_progress.pl"
 CTRL_C = b"\x03"
 INTERRUPTED = 130
 # The fake masc says its name when it is asked anything else. The preflight
@@ -78,9 +77,11 @@ class InstallOnATerminal(unittest.TestCase):
         status, shown = on_terminal(install.command(), install.env)
         self.assertEqual(status, 0, shown)
         self.assertTrue((install.prefix / "masc").is_file())
+        self.assertIn(f"MASC is installed in {install.prefix}", shown)
         # This workspace has no settings yet, so the image is built with the shipped ones.
         self.assertEqual(document_calls(install), [["document-renderer-setup"]])
         [log] = install.logs()
+        self.assertEqual(log.stat().st_mode & 0o777, 0o600)
         self.assertIn(str(log), shown)
         self.assertIn(PRINTED_BY_A_STEP, log.read_text())
         self.assertNotIn(PRINTED_BY_A_STEP, shown)
@@ -126,6 +127,28 @@ class InstallOnATerminal(unittest.TestCase):
         self.assertIn(PRINTED_BY_A_STEP, shown)
         self.assertEqual(install.logs(), [])
 
+    def test_missing_display_modules_leave_the_installer_running_with_plain_output(self):
+        for mode in ("terminal", "verbose", "redirected"):
+            with self.subTest(mode=mode):
+                install = self.install()
+                probe = install.temporary / "display-probed"
+                perl = install.temporary / "perl"
+                perl.write_text('#!/bin/sh\ntouch "$TMPDIR/display-probed"\nexit 2\n')
+                perl.chmod(0o755)
+                install.env["PATH"] = str(install.temporary) + os.pathsep + install.env["PATH"]
+                if mode == "redirected":
+                    run = subprocess.run(install.command(), env=install.env, capture_output=True, text=True)
+                    status, shown = run.returncode, run.stdout + run.stderr
+                else:
+                    args = ["--verbose"] if mode == "verbose" else []
+                    status, shown = on_terminal(install.command(*args), install.env)
+                self.assertEqual(status, 0, shown)
+                self.assertTrue((install.prefix / "masc").is_file())
+                self.assertIn(PRINTED_BY_A_STEP, shown)
+                self.assertEqual(install.logs(), [])
+                self.assertEqual(probe.exists(), mode == "terminal")
+                self.assertEqual("Using --verbose output" in shown, mode == "terminal")
+
     def test_a_trial_install_can_leave_the_shared_image_alone(self):
         install = self.install()
         result = subprocess.run(install.command("--no-document-image"), env=install.env, capture_output=True, text=True)
@@ -140,7 +163,25 @@ class InstallOnATerminal(unittest.TestCase):
         self.assertNotEqual(status, 0)
         self.assertEqual(status, plain.returncode)
         self.assertIn(PRINTED_BY_A_STEP, shown)
+        self.assertNotIn("MASC is installed", shown)
         self.assertFalse((install.prefix / "masc").exists())
+
+    def test_a_prefix_lock_failure_after_preflight_does_not_report_an_install(self):
+        install = self.install()
+        # The lock needs the parent directory. A regular file in its place
+        # prevents creation even when the test can override permissions.
+        parent = install.prefix / "occupied"
+        parent.write_text("keep")
+        install.prefix = parent / "bin"
+        status, shown = on_terminal(install.command(), install.env)
+        self.assertEqual(status, 1, shown)
+        self.assertEqual(parent.read_text(), "keep")
+        self.assertIn(f"could not lock {install.prefix}", shown)
+        self.assertIn("The install stopped", shown)
+        self.assertNotIn("MASC is installed", shown)
+        [log] = install.logs()
+        self.assertIn(PRINTED_BY_A_STEP, log.read_text())
+        self.assertNotIn(PRINTED_BY_A_STEP, shown)
 
     def test_the_image_is_built_with_the_settings_of_the_workspace(self):
         install = self.install()
@@ -214,8 +255,9 @@ class InstallOfACommit(unittest.TestCase):
 
     def commit_this_installer(self):
         for name in ("scripts/install-local-build.sh", "scripts/release-companions.json",
-                     "scripts/lib/install_progress.py", "scripts/lib/install-dashboard-beside-binary.sh"):
-            shutil.copyfile(local_build.REPO / name, self.repo / name)
+                     "scripts/check-runtime-deployment-preflight.sh",
+                     "scripts/lib/install_progress.pl", "scripts/lib/install-dashboard-beside-binary.sh"):
+            shutil.copy(local_build.REPO / name, self.repo / name)
         for studio in ("build-music-studio.sh", "build-design-studio.sh"):
             self.script(studio, "exit 0\n")
         self.script("dune-local.sh", "echo 'Error: Unbound value fixture'\nexit 23\n")
@@ -233,13 +275,55 @@ class InstallOfACommit(unittest.TestCase):
         self.assertIn("Error: Unbound value fixture", shown)
         self.assertNotIn("install-local-build: installing", shown)
 
+    def test_handoff_from_before_the_image_policy_preserves_the_shared_image(self):
+        commit = self.commit_this_installer()
+        delivery = self.repo / ".worktrees/deploy"
+        ordinary = self.root / "other/deploy"
+        self.git("worktree", "add", "--detach", str(delivery), commit)
+        self.git("worktree", "add", "--detach", str(ordinary), commit)
+        for index, (checkout, policy, changes) in enumerate((
+            (delivery, None, False), (delivery, "true", True), (delivery, "false", False),
+            (ordinary, None, True),
+        )):
+            with self.subTest(checkout=checkout, policy=policy):
+                root = self.root / f"install-{index}"
+                root.mkdir()
+                install = Install(root)
+                # A caller that only forwards --no-document-image when
+                # the old display exists will pass no flag to this commit.
+                command = install.command()
+                command[1] = str(checkout / "scripts/install-local-build.sh")
+                install.env.pop("MASC_DEPLOY_DOCUMENT_IMAGE", None)
+                if policy is not None:
+                    install.env["MASC_DEPLOY_DOCUMENT_IMAGE"] = policy
+                result = subprocess.run(command, env=install.env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"validate-runtime-config --base-path {install.base}",
+                              local_build.helper_calls(install.build))
+                self.assertTrue((install.prefix / "masc").exists())
+                self.assertEqual((install.prefix / "document-calls").exists(), changes)
+
+    def test_an_older_event_writer_keeps_its_image_option_and_uses_the_current_display(self):
+        old_display = self.repo / "scripts/lib/install_progress.py"
+        old_display.write_text("raise SystemExit(97)\n")
+        self.script("install-local-build.sh",
+                    '[[ "$3" = --no-document-image && "$MASC_INSTALL_VIEW" = events ]] || exit 19\n'
+                    "printf '\\036step\\tolder installer\\n'\n")
+        old = self.commit("earlier display")
+        old_display.unlink()
+        self.commit_this_installer()
+        status, shown = self.install("--from", old, "--no-document-image")
+        self.assertEqual(status, 0, shown)
+        self.assertIn("older installer", shown)
+        self.assertEqual(len(list((self.root / "tmp").glob("masc-install-*.log"))), 1)
+
 
 class ProgressOfACommand(unittest.TestCase):
     def run_steps(self, script):
         with tempfile.TemporaryDirectory() as temporary:
             return subprocess.run(
-                [sys.executable, "-I", str(PROGRESS), "bash", "-c", script],
-                env={**os.environ, "TMPDIR": temporary}, capture_output=True, text=True, timeout=60)
+                ["perl", str(PROGRESS), "bash", "-c", script],
+                env={**os.environ, "TMPDIR": temporary, "NO_COLOR": ""}, capture_output=True, text=True, timeout=60)
 
     def test_a_program_left_running_does_not_hold_the_list(self):
         with tempfile.NamedTemporaryFile("r") as left_running:
@@ -265,6 +349,51 @@ class ProgressOfACommand(unittest.TestCase):
 
     def test_a_command_ended_by_a_signal_gives_its_status(self):
         self.assertEqual(self.run_steps("kill -TERM $$").returncode, 128 + signal.SIGTERM)
+
+    def test_a_failure_before_the_first_step_shows_its_reason(self):
+        result = self.run_steps("printf 'checkout refused' >&2; exit 14")
+        self.assertEqual(result.returncode, 14)
+        self.assertIn("checkout refused", result.stdout)
+        self.assertIn("The install stopped at getting ready", result.stdout)
+        self.assertNotIn("MASC is installed", result.stdout)
+
+    def test_a_failure_after_the_copy_finished_reports_the_prefix_and_remaining_work(self):
+        result = self.run_steps(
+            "printf '\\036step\\tcopy\\ncopy output\\n\\036installed\\t/opt/masc\\n\\036done\\tcopy\\n'\n"
+            "printf '\\036next\\trestart MASC\\n'\n"
+            "printf 'workspace unavailable' >&2; exit 17")
+        self.assertEqual(result.returncode, 17)
+        self.assertIn("MASC is installed in /opt/masc, but not all of it is set up", result.stdout)
+        self.assertIn("workspace unavailable", result.stdout)
+        self.assertIn("restart MASC", result.stdout)
+        self.assertNotIn("copy output", result.stdout)
+
+    def test_stopping_the_display_waits_for_the_installers_rollback(self):
+        script = (
+            "trap 'echo restored; exit 41' HUP TERM\n"
+            "printf '\\036source\\tready\\n'\n"
+            "for i in {1..50}; do sleep 0.1; done\nexit 42")
+        with tempfile.TemporaryDirectory() as temporary:
+            for stop in (signal.SIGHUP, signal.SIGTERM):
+                with self.subTest(stop=stop), subprocess.Popen(
+                    ["perl", str(PROGRESS), "bash", "-c", script],
+                    env={**os.environ, "TMPDIR": temporary}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                ) as display:
+                    # Wait until the child has installed its traps before stopping the display alone.
+                    self.assertIn(b"Installing ready", display.stdout.readline())
+                    display.send_signal(stop)
+                    output, errors = display.communicate(timeout=10)
+                    self.assertEqual(display.returncode, 41, errors)
+                    self.assertIn(b"restored", output)
+
+    def test_a_failure_after_publication_includes_the_last_unfinished_line_and_next_steps(self):
+        result = self.run_steps(
+            "printf '\\036installed\\t/opt/masc\\n\\036next\\trestart MASC\\n\\036step\\t마지막 단계\\n'\n"
+            "printf 'recovery advice' >&2\nexit 27")
+        self.assertEqual(result.returncode, 27, result.stderr)
+        for item in ("마지막 단계", "recovery advice", "/opt/masc", "restart MASC"):
+            self.assertIn(item, result.stdout)
+        self.assertNotIn("\x1b[31m", result.stdout)
 
 
 if __name__ == "__main__":

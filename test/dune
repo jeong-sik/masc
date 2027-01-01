@@ -4684,6 +4684,7 @@
  (alias runtest-test_install_local_build)
  (deps
   test_install_local_build.py
+  ../bin/deployment_preflight_helper.exe
   ../start-masc.sh
   ../scripts/install-local-build.sh
   ../scripts/release-companions.json
@@ -4705,6 +4706,7 @@
  (alias runtest-test_install_local_build_checkout_shim)
  (deps
   test_install_local_build_checkout_shim.py
+  ../bin/deployment_preflight_helper.exe
   test_install_local_build.py
   ../scripts/install-local-build.sh
   ../scripts/release-companions.json
@@ -4722,6 +4724,7 @@
  (alias runtest-test_install_local_build_pele)
  (deps
   test_install_local_build_pele.py
+  ../bin/deployment_preflight_helper.exe
   test_install_local_build.py
   ../scripts/install-local-build.sh
   ../scripts/release-companions.json
@@ -4740,10 +4743,12 @@
  (alias runtest-test_install_progress)
  (deps
   test_install_progress.py
+  ../bin/deployment_preflight_helper.exe
   test_install_local_build.py
+  ../scripts/check-runtime-deployment-preflight.sh
   ../scripts/install-local-build.sh
   ../scripts/release-companions.json
-  ../scripts/lib/install_progress.py
+  ../scripts/lib/install_progress.pl
   ../scripts/lib/install-dashboard-beside-binary.sh)
  (action
   (run python3 %{dep:test_install_progress.py})))
@@ -4759,6 +4764,7 @@
  (alias runtest-test_install_local_build_radio)
  (deps
   test_install_local_build_radio.py
+  ../bin/deployment_preflight_helper.exe
   test_install_local_build_pele.py
   test_install_local_build.py
   ../scripts/install-local-build.sh
@@ -4778,6 +4784,7 @@
  (alias runtest-test_install_local_build_alphatex)
  (deps
   test_install_local_build_alphatex.py
+  ../bin/deployment_preflight_helper.exe
   test_install_local_build.py
   ../scripts/install-local-build.sh
   ../scripts/release-companions.json
@@ -4804,7 +4811,8 @@
   ../scripts/check-runtime-deployment-preflight.sh
   ../scripts/lib/install-dashboard-beside-binary.sh)
  (action
-  (run bash %{dep:test_install_dashboard_beside_binary.sh})))
+  (run bash %{dep:test_install_dashboard_beside_binary.sh}
+   %{exe:../bin/deployment_preflight_helper.exe})))
 
 (alias
  (name runtest)
@@ -4859,13 +4867,14 @@
  (alias runtest-test_runtime_install_artifact)
  (deps
   test_runtime_install_artifact.py
+  ../bin/deployment_preflight_helper.exe
   test_install_local_build.py
   ../scripts/ci/runtime-install-artifact.py
   ../scripts/install-local-build.sh
   ../scripts/release-companions.json
   ../scripts/check-runtime-deployment-preflight.sh
   ../scripts/lib/install-dashboard-beside-binary.sh
-  ../scripts/lib/install_progress.py)
+  ../scripts/lib/install_progress.pl)
  (action
   (run python3 %{dep:test_runtime_install_artifact.py})))
 

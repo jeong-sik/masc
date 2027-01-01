@@ -5,13 +5,13 @@
 Git, opam, C 컴파일러, Python 3, Node.js 22.18 이상(22.x 또는 24.x), Corepack 및 네이티브
 라이브러리를 먼저 설치합니다.
 
-- Debian/Ubuntu: `pkg-config m4 libgmp-dev libssl-dev libzstd-dev
+- Debian/Ubuntu: `jq util-linux pkg-config m4 libgmp-dev libssl-dev libzstd-dev
   libsqlite3-dev libpq-dev libev-dev libffi-dev zlib1g-dev libncurses-dev`.
 - macOS(Homebrew): Xcode 명령줄 도구가 없다면 `xcode-select --install`을 실행한 뒤, 빌드 셸에서
   아래를 실행합니다.
 
   ```bash
-  brew install pkg-config gmp libpq openssl@3 zstd
+  brew install jq pkg-config gmp libpq openssl@3 zstd
   libpq_prefix="$(brew --prefix libpq)"
   openssl_prefix="$(brew --prefix openssl@3)"
   export PATH="$libpq_prefix/bin:$openssl_prefix/bin:$PATH"
@@ -65,6 +65,10 @@ scripts/install-local-build.sh --base-path "$HOME/MASC"
 `.worktrees/deploy`에서 빌드합니다. 그 사이에 `main`을 갱신해도 빌드에는 반영되지 않습니다.
 다른 브랜치나 수정 중인 폴더에서는 그 폴더의 파일을 그대로 빌드합니다.
 설치할 커밋을 직접 고를 때는 `--from`을 씁니다.
+
+실행 중인 서버 옆에 시험 설치할 때는 `--no-document-image`로 공유 문서 변환 이미지를
+보존합니다. 전용 작업 폴더 `.worktrees/deploy`에서는 호출한 설치기가 이미지 갱신을
+명시한 경우에만 갱신합니다. 이 설정을 전달하지 못하는 이전 설치기는 이미지를 그대로 둡니다.
 
 ```bash
 git fetch origin main && scripts/install-local-build.sh --from origin/main

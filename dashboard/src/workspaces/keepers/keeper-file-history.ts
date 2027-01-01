@@ -85,7 +85,7 @@ export function FileHistoryPanel(props: {
                   <span className="kp-history-subject">${commit.subject}</span>
                   <span className="kp-history-meta">
                     <span>${commit.author}</span>
-                    <${TimeAgo} timestamp=${commit.authoredAtMs} />
+                    <${TimeAgo} timestamp=${commit.authoredAt} />
                     <span className="mono">${commit.hash}</span>
                   </span>
                 </button>

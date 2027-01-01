@@ -37,7 +37,15 @@ describe('decoders', () => {
 
   it('refuses an answer it cannot read', () => {
     expect(() => decodeFileHistory({ ok: true })).toThrow(/commits/)
-    expect(() => decodeFileHistory({ commits: [{ hash: 'abc1234' }] })).toThrow(/timestamp_ms/)
+    expect(() => decodeFileHistory({ ok: true, commits: [{ hash: 'abc1234' }] })).toThrow(/timestamp_ms/)
+    expect(decodeFileHistory({ ok: true, commits: [] })).toEqual([])
+    for (const ok of [undefined, false, 'true']) {
+      expect(() => decodeFileHistory({ ok, commits: [] })).toThrow()
+    }
+    const first = { hash: 'aaaa', timestamp_ms: 0, author: 'A', subject: '' }
+    for (const change of [{ hash: ' ' }, { timestamp_ms: 0.5 }, { timestamp_ms: Number.MAX_SAFE_INTEGER }]) {
+      expect(() => decodeFileHistory({ ok: true, commits: [first, { ...first, hash: 'bbbb', ...change }] })).toThrow()
+    }
     expect(() => decodeFileChange({ unified: [{ kind: 'moved', text: 'a' }], has_changes: true })).toThrow(/moved/)
     expect(() => decodeFileChange({ unified: [] })).toThrow(/has_changes/)
   })
@@ -98,7 +106,10 @@ describe('a file’s history in the Files tab', () => {
   it('shows what a picked commit changed, and the file again', async () => {
     serve((url) => {
       if (url.pathname === '/api/v1/git/log') {
-        return { status: 200, body: { ok: true, commits: [commit('bbb2222', 'raise x'), commit('aaa1111', 'add x')] } }
+        return { status: 200, body: { ok: true, commits: [
+          commit('bbb2222', 'raise x'),
+          { ...commit('aaa1111', 'add x'), timestamp_ms: Date.UTC(2000, 0, 1) },
+        ] } }
       }
       if (url.searchParams.get('commit') === null) return { status: 200, body: { unified: [], has_changes: false } }
       return {
@@ -116,6 +127,8 @@ describe('a file’s history in the Files tab', () => {
     const view = await open('a.py')
     await waitFor(() => expect(view.getByTestId('files-history-list')).toBeTruthy())
     expect(diffs()).toEqual([])
+    const time = view.container.querySelector<HTMLTimeElement>('[data-comparison="aaa1111"] time')
+    expect(Date.parse(time!.dateTime)).toBe(Date.UTC(2000, 0, 1))
 
     fireEvent.click(view.container.querySelector('[data-comparison="bbb2222"]')!)
     const change = await waitFor(() => view.getByTestId('files-change-lines'))

@@ -1946,9 +1946,23 @@ let test_wave3_live_wire_codecs () =
   let g_log =
     expect_ok "decode_git_log"
       (Wire_infra.decode_git_log
-         (parse_json {|{ "commits": [{ "hash": "abcdef123456", "timestamp_ms": 1795254000000, "author": "builder", "subject": "add code view" }] }|}))
+         (parse_json {|{ "ok": true, "commits": [{ "hash": "abcdef123456", "timestamp_ms": 0, "author": "builder", "subject": "" }] }|}))
   in
-  Alcotest.(check int) "1 git log commit" 1 (List.length g_log);
+  Alcotest.(check (list int)) "an explicit epoch survives" [ 0 ]
+    (List.map (fun (commit : Wire_infra.git_log_commit) -> commit.timestamp_ms) g_log);
+  let valid = parse_json {|{"hash":"aabb","timestamp_ms":1795254000000,"author":"author","subject":"message"}|} in
+  let history ok rows = Wire_infra.decode_git_log (`Assoc [ "ok", `Bool ok; "commits", `List rows ]) in
+  Alcotest.(check bool) "empty history confirmed" true (history true [] = Ok []);
+  Alcotest.(check bool) "refused history" true (Result.is_error (history false []));
+  List.iter (fun bad ->
+      Alcotest.(check bool) "incomplete history" true
+        (Result.is_error (history true [ valid; parse_json bad ])))
+    [ {|{"hash":"bbcc","author":"name","subject":"title"}|}
+    ; {|{"hash":"bbcc","timestamp_ms":"0","author":"name","subject":"title"}|}
+    ; {|{"hash":"bbcc","timestamp_ms":4611686018427387903,"author":"name","subject":"title"}|}
+    ; {|{"hash":"bbcc","timestamp_ms":1,"subject":"title"}|}
+    ; {|{"hash":"bbcc","timestamp_ms":1,"author":"name","subject":null}|}
+    ];
   let g_diff =
     expect_ok "decode_git_diff"
       (Wire_infra.decode_git_diff

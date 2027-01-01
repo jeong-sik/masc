@@ -583,14 +583,7 @@ let valid_git_ref s =
        || c = '{' || c = '}')
        s
 
-(* Object names as [git log --pretty=%h] prints them: lowercase hex, at least
-   four digits so a short name still has a chance of being unique, at most the
-   64 digits of a SHA-256 name. Narrower than [valid_git_ref] on purpose: a
-   commit is never a revision expression. *)
-let valid_commit_hash s =
-  let n = String.length s in
-  n >= 4 && n <= 64
-  && String.for_all (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) s
+let valid_commit_hash = Server_git_log.valid_commit_hash
 
 (* What [/api/v1/git/diff] compares. [Worktree_against] is the working tree
    against a revision. [Commit_changes] is what one commit itself changed,
@@ -2177,35 +2170,6 @@ end
 
 (* --- Log parsing --- *)
 
-(* One [git log --pretty=format:%h%x09%at%x09%an%x09%s] row. Only the first
-   three tabs split -- a subject may carry tabs of its own. A row that does
-   not hold four fields, or whose second field is not an epoch-seconds
-   integer, is dropped rather than filled in. The epoch rides out as
-   [timestamp_ms] so the TUI can weave commits and recorded keeper edits
-   into one timeline without parsing a date string. *)
-(* The format [git_log_row_of_line] reads. *)
-let git_log_pretty = "--pretty=format:%h%x09%at%x09%an%x09%s"
-
-let git_log_row_of_line line =
-  match String.split_on_char '\t' line with
-  | hash :: at :: author :: subject_first :: subject_rest -> (
-      match int_of_string_opt at with
-      | None -> None
-      | Some seconds ->
-          let subject = String.concat "\t" (subject_first :: subject_rest) in
-          Some
-            (`Assoc
-               [ ("hash", `String hash)
-               ; ("timestamp_ms", `Int (seconds * 1000))
-               ; ("author", `String author)
-               ; ("subject", `String subject)
-               ]))
-  | _ -> None
-
-module For_testing_log = struct
-  let git_log_row_of_line = git_log_row_of_line
-end
-
 module For_testing_sandbox = struct
   let nodes_of_listing = nodes_of_listing
   let sandbox_place_shown = sandbox_place_shown
@@ -2811,8 +2775,12 @@ let handle_git_blame_get
                 (fun lines ->
                    `List (group_blame_entries rel (parse_blame_porcelain lines)))))))
 
-let git_log_payload lines =
-  `Assoc [ ("ok", `Bool true); ("commits", `List (List.filter_map git_log_row_of_line lines)) ]
+let git_log_answer ~path lines =
+  match Server_git_log.response lines with
+  | Ok payload -> `OK, payload
+  | Error detail ->
+    observe_workspace_route_failure ~site:"git_log" ~path (Failure detail);
+    `Internal_server_error, json_error Http_error_body.internal_server_error
 
 (* The commits of one file in a sandbox checkout, deleted or not. Git's log
    fails both where the branch has no commit yet, which is an empty history,
@@ -2821,7 +2789,7 @@ let sandbox_log_lines ~state ~name ~base ~path ~limit =
   let open Result.Syntax in
   match
     sandbox_file_view ~state ~name ~base ~path ~must_exist:false ~max_bytes:sandbox_git_log_max_bytes
-      [ "log"; Printf.sprintf "-n%d" limit; "--no-show-signature"; git_log_pretty ]
+      (Server_git_log.args ~limit)
   with
   | Ok (lines, _rel) -> Ok lines
   | Error (Sandbox_git_failed _ as failure) ->
@@ -2842,10 +2810,10 @@ let sandbox_log_lines ~state ~name ~base ~path ~limit =
 (* The same on this host. *)
 let host_log_answer ~cwd args =
   match git_read ~cwd args with
-  | Ok lines -> `OK, git_log_payload lines
+  | Ok lines -> git_log_answer ~path:cwd lines
   | Error (Repo_git.Read_failed detail) ->
     (match Repo_git.no_commit_yet_at ~local_path:cwd () with
-     | Ok true -> `OK, git_log_payload []
+     | Ok true -> git_log_answer ~path:cwd []
      | Ok false | Error _ ->
        observe_workspace_route_failure ~site:"git_log" ~path:cwd (Failure detail);
        `Internal_server_error, json_error Http_error_body.internal_server_error)
@@ -2877,7 +2845,9 @@ let handle_git_log_get
     match source with
     | `Sandbox name ->
       (match sandbox_log_lines ~state ~name ~base ~path:p ~limit with
-       | Ok lines -> json_response_with_source ~status:`OK ~source request reqd (git_log_payload lines)
+       | Ok lines ->
+         let status, body = git_log_answer ~path:p lines in
+         json_response_with_source ~status ~source request reqd body
        | Error failure ->
          respond_sandbox_failure ~site:"sandbox_log" ~path:p
            ~repository_message:"No git repository under this scope owns that path" request reqd
@@ -2902,7 +2872,7 @@ let handle_git_log_get
             respond_work_with_source ~source request reqd
               (Pool_work.io ~name:__FUNCTION__ (fun () ->
                  host_log_answer ~cwd:repo_root
-                   [ "log"; Printf.sprintf "-n%d" limit; git_log_pretty; "--"; rel ]))))
+                   (Server_git_log.args ~limit @ [ "--"; rel ])))))
 
 let handle_git_diff_get
     (state : Server_route.state)

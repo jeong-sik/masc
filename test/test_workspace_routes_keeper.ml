@@ -1129,12 +1129,13 @@ let test_git_views_on_a_checkout () =
     let log =
       viewed "log"
         (git_view ~root ~dir:sub ~pathspec:file
-           [ "log"; "-n5"; "--no-show-signature"; "--pretty=format:%h%x09%at%x09%an%x09%s" ])
+           (Server_git_log.args ~limit:5))
     in
-    Alcotest.(check int) "the file's one commit" 1
-      (List.length
-         (List.filter_map W.For_testing_log.git_log_row_of_line
-            (W.For_testing_sandbox_git.git_output_lines log.git_output)));
+    (match Server_git_log.response (W.For_testing_sandbox_git.git_output_lines log.git_output) with
+     | Error detail -> Alcotest.fail detail
+     | Ok body ->
+       Alcotest.(check int) "the file's one commit" 1
+         Yojson.Safe.Util.(member "commits" body |> to_list |> List.length));
     let blame = viewed "blame" (git_view ~root ~dir:sub ~pathspec:file [ "blame"; "--porcelain"; "--no-textconv" ]) in
     Alcotest.(check string) "the path below the checkout" "sub/b.ml"
       (W.For_testing_sandbox_git.sandbox_git_rel blame "b.ml");

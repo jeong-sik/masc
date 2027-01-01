@@ -31,7 +31,7 @@ const CHANGE_TTL_MS = 15_000
 export interface FileCommit {
   readonly hash: string
   /** When it was first written; a rebase keeps it. */
-  readonly authoredAtMs: number
+  readonly authoredAt: string
   readonly author: string
   readonly subject: string
 }
@@ -65,11 +65,20 @@ function expectList(value: unknown, field: string, context: string): readonly un
 
 export function decodeFileHistory(raw: unknown): readonly FileCommit[] {
   const rec = expectWireRecord(raw, LOG_CONTEXT)
+  if (rec['ok'] !== true) throw new Error(`${LOG_CONTEXT}: 파일의 커밋 이력을 확인하지 못했습니다.`)
   return expectList(rec['commits'], 'commits', LOG_CONTEXT).map((item) => {
     const commit = expectWireRecord(item, LOG_CONTEXT)
+    const hash = expectRequiredStringField(commit, 'hash', LOG_CONTEXT)
+    if (!hash.trim()) throw new Error(`${LOG_CONTEXT}: 커밋 식별자가 비었습니다.`)
+    const ms = expectRequiredNumberField(commit, 'timestamp_ms', LOG_CONTEXT)
+    const authored = new Date(ms)
+    if (!Number.isSafeInteger(ms) || !Number.isFinite(authored.getTime())) {
+      throw new Error(`${LOG_CONTEXT}: 커밋 시각(timestamp_ms)을 읽을 수 없습니다.`)
+    }
     return {
-      hash: expectRequiredStringField(commit, 'hash', LOG_CONTEXT),
-      authoredAtMs: expectRequiredNumberField(commit, 'timestamp_ms', LOG_CONTEXT),
+      hash,
+      // Numeric TimeAgo values can also mean seconds. Preserve the unit even for early commits.
+      authoredAt: authored.toISOString(),
       author: expectRequiredStringField(commit, 'author', LOG_CONTEXT),
       subject: expectRequiredStringField(commit, 'subject', LOG_CONTEXT),
     }

@@ -52,7 +52,7 @@ related: ["facts-go-to-the-wiki-and-experience-to-memory", "keeper-events-reach-
 
 ### 3.3 질문과 답
 
-목록을 먼저, 질문을 맨 끝에 싣는다. 답은 Exact 출력이다.
+목록은 지시문 뒤에 붙이고, 질문은 메시지에 따로 싣는다(3.4). 답은 Exact 출력이다.
 
 ```json
 {"sources": [12, 847]}
@@ -76,6 +76,7 @@ related: ["facts-go-to-the-wiki-and-experience-to-memory", "keeper-events-reach-
 
 시험한 목록은 약 20만 토큰이다. 공급자의 입력 캐시는 앞에서부터 같은 데까지만 쓸 수 있다. `created_seq` 순서로(같으면 `fact_id` 순서로) 실으면 새 기억은 맨 끝에 붙고 앞부분이 그대로 남는다. 지금 저장소가 돌려주는 순서(`updated_seq` 역순)는 기억 하나만 바뀌어도 맨 앞이 달라진다.
 
+- `claude` 명령은 지시문까지만 캐시에 남기고 메시지는 매번 새로 읽는다. 그래서 목록을 지시문 뒤에 둔다. 2027-01-01에 기억 1,195건으로 질문 15개를 두 모양으로 물었다. 목록이 메시지에 있으면 질문마다 약 22만 4천 토큰을 새로 읽고, 지시문 뒤에 있으면 둘째 질문부터 약 800토큰을 새로 읽는다. 찾은 기억은 둘 다 15개 중 15개다(`claude-sonnet-5-6`).
 - 운영자의 Keeper는 서로의 기억을 모두 읽으므로 같은 목록을 쓴다. 개인 Keeper의 목록만 주인에 따라 달라진다.
 - 기억이 끝나거나 고쳐지면 그 자리부터 뒤가 캐시에서 빠진다. 저장소 기록을 되짚어 보니 12-28부터 12-31까지 하루 62~137번 있었고, 그때 다시 읽을 몫의 가운데 값은 날마다 목록의 11~54%다.
 
@@ -97,7 +98,7 @@ related: ["facts-go-to-the-wiki-and-experience-to-memory", "keeper-events-reach-
 
 **켜면 읽을 수 있는 공유 기억이 모두 이 자리의 공급자에게 간다.** 공유 기억에는 「밖으로 보내면 안 됨」을 적는 항목이 없고, 이 RFC도 더하지 않는다. 4절의 시험에서는 운영자가 시험 공급자에게 보내지 않기로 한 20건(회사 일과 개인에 관한 기억)을 손으로 뺐다. 운영에서는 빠지지 않으므로, 그런 기억을 맡겨도 되는 모델을 적어야 한다. 이 자리를 켜는 화면은 웹과 터미널 모두 공유 기억을 전부 모델에 보낸다고 말한다. 기본 순서를 따르면 그 순서에 있는 모델이 모두 받을 수 있다.
 
-**실행 기록은 따로 남기지 않는다.** `Librarian_memory`, `Workspace_memory_curator`와 같다(`Lane_run_identity.keeps_run_records`). 질문, 읽은 건수, 고른 기억의 ID와 판 번호는 물어본 Keeper의 도구 호출 결과에 이미 있다. 호출 수와 토큰은 `/health?full=1`에 있는 `memory_model_usage`의 `pick_memories`로 센다. 서버를 다시 켜면 0부터 센다. 캐시에서 읽은 양은 HTTP 모델만 나온다.
+**실행 기록은 따로 남기지 않는다.** `Librarian_memory`, `Workspace_memory_curator`와 같다(`Lane_run_identity.keeps_run_records`). 질문, 읽은 건수, 고른 기억의 ID와 판 번호는 물어본 Keeper의 도구 호출 결과에 이미 있다. 호출 수와 토큰은 `/health?full=1`에 있는 `memory_model_usage`의 `pick_memories`로 센다. 서버를 다시 켜면 0부터 센다. 캐시에서 읽은 양은 HTTP 모델만 나온다. 어느 모델이 답했는지는 서버 로그 한 줄에 적는다.
 
 ### 3.6 턴에 싣는 문구
 

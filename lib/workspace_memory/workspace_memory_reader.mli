@@ -36,10 +36,13 @@ val pick
     Keeper may read: their text goes to the providers of
     [\[runtime.exact_output_lanes.workspace_memory_reader\]]. [may_send] is asked
     right before each request, a count of its tokens too, whether the Keeper may
-    still read the facts in it. They are sent in
-    the order they were first written, the question last, so a new memory
-    leaves the start of the request as it was and a provider's input cache
-    still holds it.
+    still read the facts in it. They are sent behind the instructions, in
+    the order they were first written, and the question alone is the message. So
+    another question or a new memory leaves the start of the request as it was,
+    and a provider's input cache still holds it.
+
+    An answer puts one line in the server log: the slots that gave it, how many
+    memories they picked out of how many, and how long that took.
 
     When every model refuses a list for its size, each half is asked about by
     itself. Any other failure of all models is the answer: nothing is searched

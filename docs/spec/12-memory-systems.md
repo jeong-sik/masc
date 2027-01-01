@@ -1150,8 +1150,9 @@ refresh. Do not delete rows or rewrite the source facts to bypass this check.
 
 A `question` goes to the models of `workspace_memory_reader`
 ([settings](../RUNTIME-TOML-REFERENCE.md#6-runtimeexact_output_lanesjob--mascs-own-jobs)).
-The request holds the claim of every active shared fact this Keeper may
-read, numbered in the order they were first written, and the question last.
+The instructions of the request end with the claim of every active shared fact
+this Keeper may read, numbered in the order they were first written. The
+message is the question alone.
 A fact that this Keeper may not read is never sent. The model answers with
 numbers alone. An answer with a number that is not in the list, or with one
 twice, is refused and the next model is asked. When every model refuses the
@@ -1169,7 +1170,16 @@ The input grows with the shared memory. On 2026-12-31 a workspace with 1,598
 facts sent about 206,000 tokens for each question. Over 182 calls DeepSeek
 `deepseek-flash` took a median of 5.2 seconds, and 58.9 at the longest. Asking
 a next model or each half of the list adds to that. A provider that caches
-input reads the unchanged start of the list from its cache.
+input reads the unchanged start of the list from its cache. The `claude`
+command caches its instructions and not its message, which is why the list
+stands there. On 2027-01-01 fifteen questions about 1,195 facts went to
+`claude-sonnet-5-6` one after another. The first read about 224,000 tokens
+anew and each later one about 800.
+
+Each answer puts one line in the server log under the name of the Keeper, such
+as `shared memory reader: <slot> picked 4 of 1195 in 6.4 s`. It names every slot
+that answered when the list was read in halves, and holds neither the question
+nor a memory.
 
 The rights are checked again right before each request leaves, after its wait
 for a seat. When this Keeper may no longer read a memory that the request

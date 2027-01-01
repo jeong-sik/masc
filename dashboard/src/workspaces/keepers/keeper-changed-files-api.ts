@@ -216,7 +216,9 @@ type Reason = 'mount' | 'manual' | 'sse'
 
 export async function loadWorkFolders(keeper: string, reason: Reason): Promise<Observed<WorkFolders>> {
   const key = workFoldersKey(keeper)
-  const before = resourceCache.peek<WorkFolders>(key)
+  // A transient failure replaces the public observation. The retained
+  // scan still owns the child keys until its successor is accepted.
+  const before = resourceCache.observeKeepingLastValue<WorkFolders>(key).peek()
   const current = await resourceCache.fetch<WorkFolders>(
     key,
     (signal) => apiRequest<WorkFolders>({
@@ -230,8 +232,9 @@ export async function loadWorkFolders(keeper: string, reason: Reason): Promise<O
   )
   // An old read must not reappear if a folder is removed, then listed
   // again with the same name and branch while its cache is still warm.
-  if (before?.kind === 'value' && current === resourceCache.peek<WorkFolders>(key)
-    && (current.kind === 'value' || current.kind === 'absent')) {
+  const retired = current.kind === 'absent' || (current.kind === 'failed' && !current.retryable)
+  if (before.kind === 'value' && current === resourceCache.peek<WorkFolders>(key)
+    && (current.kind === 'value' || retired)) {
     const remaining = new Set(current.kind === 'value'
       ? current.data.folders.map(folder => folderChangesKey(keeper, folder))
       : [])

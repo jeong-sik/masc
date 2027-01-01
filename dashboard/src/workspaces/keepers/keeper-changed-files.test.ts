@@ -258,11 +258,14 @@ describe('the changed files in the Files tab', () => {
     expect(askedOf('/api/v1/git/changes').map(url => url.searchParams.get('path'))).toEqual(['repo', 'repo'])
   })
 
-  it('does not revive changes from a closed folder when its branch changes or the checkout returns', async () => {
+  it.each([503, 422])('retires a closed checkout even with HTTP %i before removal and return', async status => {
     let listed = [folder('repo', 'main')]
     let path = 'repo/before.ts'
+    let failure = false
     serve({
-      '/api/v1/git/checkouts': () => folders(...listed),
+      '/api/v1/git/checkouts': () => failure
+        ? { status, body: { ok: false, error: 'Cannot list checkouts' } }
+        : folders(...listed),
       '/api/v1/git/changes': () => ({ status: 200, body: {
         root: 'repo', uncommitted: { files: [{ path, change: 'modified' }], total: 1, withheld: 0 },
         committed: { kind: 'since_unknown' },
@@ -281,6 +284,10 @@ describe('the changed files in the Files tab', () => {
     await waitFor(() => expect(row(view, path, 'uncommitted')).not.toBeNull())
     expect(row(view, 'repo/before.ts', 'uncommitted')).toBeNull()
     toggle()
+    failure = true
+    refresh()
+    await view.findByTestId('files-folders-failed')
+    failure = false
     listed = []
     refresh()
     await view.findByTestId('files-folders-empty')
@@ -288,9 +295,11 @@ describe('the changed files in the Files tab', () => {
     path = 'repo/returned.ts'
     refresh()
     await view.findByText('next')
+    const beforeReturn = askedOf('/api/v1/git/changes').length
     toggle()
     await waitFor(() => expect(row(view, path, 'uncommitted')).not.toBeNull())
     expect(row(view, 'repo/after.ts', 'uncommitted')).toBeNull()
+    expect(askedOf('/api/v1/git/changes')).toHaveLength(beforeReturn + 1)
   })
 
   it('does not claim a complete empty result when a scan stopped before finding anything', async () => {

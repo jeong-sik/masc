@@ -6,8 +6,10 @@
     recognised is still among the places the name appears, and is never
     reported as missing. A TypeScript alias needs an assignment in the
     lines read from the file. Ctags also labels imports as aliases. While
-    there is time, keep reading candidates until the displayed definitions
-    are filled. Both answers say how many alias tags lacked confirmation. *)
+    there is time, read batches of source excerpts until the displayed
+    definitions are filled or the search's candidate budget is exhausted.
+    Unchecked aliases and tags without a matching assignment in the
+    excerpts are counted separately in a name search. *)
 
 type failure =
   | Lane of Keeper_sandbox_code_lookup.refusal Keeper_sandbox_tree_read.error
@@ -17,7 +19,8 @@ type failure =
   | Outline_unfinished of Keeper_sandbox_code_lookup.ending
 
 val files_told_apart : int
-(** How many files Ctags reads for one name. *)
+(** How many files Ctags reads for one name. At most this many source
+    windows are read for that search, including multiple hits in one file. *)
 
 val by_name :
   run:Keeper_sandbox_code_lookup.run ->

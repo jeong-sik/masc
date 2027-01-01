@@ -432,51 +432,36 @@ let tell_apart ~run ~remaining_sec ~root ~path ~symbol ~lines_of files =
       { definitions; notes })
 ;;
 
-let definition_lines ~run ~remaining_sec ~root ~path ~place ~symbol shown =
+(* Stay within the search output budget even for full windows of long
+   lines. Each line has a newline and each window a NUL terminator. *)
+let windows_per_batch =
+  let most = ((2 * lines_around) + 1) * (Lookup.line_max_bytes + 1) + 1 in
+  max 1 (Lookup.search_max_bytes / most)
+;;
+
+let read_batch ~run ~remaining_sec ~root ~path batch =
   let windows =
     List.map
       (fun { file; line; _ } ->
          { Lookup.file; first = first_line_around line; last = line + lines_around })
-      shown
+      batch
   in
   let timeout_sec = remaining_sec () in
-  let texts, notes =
-    let without detail =
-      ( List.map (fun _ -> []) shown
-      , [ "The lines of the definitions could not be read: " ^ detail ] )
-    in
-    if shown = []
-    then [], []
-    else if timeout_sec < Lookup.shortest_run_sec
-    then without "time ran out."
-    else (
-      match Lookup.windows ~run ~timeout_sec ~root ~path windows with
-      | Ok texts -> texts, []
-      | Error (Keeper_sandbox_tree_read.Refused refusal) -> without (later_refusal refusal)
-      | Error (Keeper_sandbox_tree_read.Not_running detail | Keeper_sandbox_tree_read.Unreadable detail)
-        -> without (detail ^ "."))
-  in
-  let confirmed =
-    List.filter
-      (fun (definition, text) ->
-         match definition.evidence with
-         | Lookup.Tagged -> true
-         | Alias_assignment | Alias_candidate ->
-           let from = List.drop (definition.line - first_line_around definition.line) text in
-           confirmed_alias ~name:symbol from)
-      (List.combine shown texts)
-  in
-  let lines =
-    List.concat_map
-      (fun (definition, text) ->
-         let where = Printf.sprintf "%s:%d" (from_root place definition.file) definition.line in
-         match written definition text with
-         | None -> [ where ]
-         | Some (text, None) -> [ where ^ " " ^ text ]
-         | Some (text, Some comment) -> [ where ^ " " ^ text; "    " ^ comment ])
-      confirmed
-  in
-  List.map fst confirmed, lines, notes
+  if timeout_sec < Lookup.shortest_run_sec then Error "time ran out."
+  else
+    Lookup.windows ~run ~timeout_sec ~root ~path windows
+    |> Result.map_error (function
+      | Keeper_sandbox_tree_read.Refused refusal -> later_refusal refusal
+      | Keeper_sandbox_tree_read.Not_running detail | Keeper_sandbox_tree_read.Unreadable detail ->
+        detail ^ ".")
+;;
+
+let definition_lines ~place (definition, text) =
+  let where = Printf.sprintf "%s:%d" (from_root place definition.file) definition.line in
+  match written definition text with
+  | None -> [ where ]
+  | Some (text, None) -> [ where ^ " " ^ text ]
+  | Some (text, Some comment) -> [ where ^ " " ^ text; "    " ^ comment ]
 ;;
 
 let alias_notes = function
@@ -488,26 +473,65 @@ let alias_notes = function
     ]
 ;;
 
-(* An import takes up room in a source read, not in the answer. Each
-   read uses only the time left from the original request. Stop on a
-   failed read rather than retrying it for every remaining candidate. *)
+let checked_source ~symbol (found, missing, rejected) candidate text =
+  match candidate.evidence with
+  | Lookup.Tagged -> (candidate, text) :: found, missing, rejected
+  | Alias_assignment | Alias_candidate ->
+    (match List.drop (candidate.line - first_line_around candidate.line) text with
+     | [] -> found, missing + 1, rejected
+     | from when confirmed_alias ~name:symbol from -> (candidate, text) :: found, missing, rejected
+     | _ :: _ -> found, missing, rejected + 1)
+;;
+
+(* One name can be imported in every file. The size of a source read
+   does not shrink to one when only one display slot remains. *)
 let read_definitions ~run ~remaining_sec ~root ~path ~place ~symbol candidates =
   let first, pending = List.partition (fun d -> priority d.evidence) candidates in
-  let rec fill room confirmed lines rejected rest =
-    let batch = List.take room rest in
-    let found, written, notes =
-      definition_lines ~run ~remaining_sec ~root ~path ~place ~symbol batch
+  let finish (found, missing, rejected) remaining notes =
+    (* Ordinary tags identify definitions even if the source is missing.
+       For aliases the tag alone only identifies another use. *)
+    let tagged =
+      List.filter_map
+        (fun d ->
+           match d.evidence with
+           | Lookup.Tagged -> Some (d, [])
+           | Alias_assignment | Alias_candidate -> None)
+        remaining
     in
-    let remaining = List.drop room rest in
-    let room = room - List.length found in
-    let rejected = rejected + List.length batch - List.length found in
-    let confirmed = List.rev_append found confirmed in
-    let lines = List.rev_append written lines in
-    if room > 0 && remaining <> [] && notes = []
-    then fill room confirmed lines rejected remaining
-    else List.rev confirmed, List.rev lines, remaining, notes @ alias_notes rejected
+    let unchecked = missing + List.length remaining - List.length tagged in
+    let notes =
+      if unchecked = 0 then notes
+      else
+        Printf.sprintf
+          "The source was not checked for %s with possible TypeScript aliases. Those hits remain among the other places."
+          (count unchecked "line")
+        :: notes
+    in
+    let known = List.rev_append found tagged in
+    let shown = List.take definitions_shown known in
+    ( List.map fst known
+    , List.concat_map (definition_lines ~place) shown
+    , List.length known - List.length shown
+    , notes @ alias_notes rejected )
   in
-  fill definitions_shown [] [] 0 (first @ pending)
+  let rec fill limit left ((found, _, _) as seen) rest =
+    if left = 0 || rest = [] || List.length found >= definitions_shown
+    then finish seen rest []
+    else (
+      let batch = List.take (min left limit) rest in
+      match read_batch ~run ~remaining_sec ~root ~path batch with
+      | Error detail -> finish seen rest [ "A batch of source excerpts could not be read: " ^ detail ]
+      | Ok texts ->
+        let seen = List.fold_left2 (checked_source ~symbol) seen batch texts in
+        let read = List.length batch in
+        fill windows_per_batch (left - read) seen (List.drop read rest))
+  in
+  (* Avoid reading extra context when six likely definitions will do. *)
+  let initial =
+    if List.length first >= definitions_shown then min definitions_shown windows_per_batch
+    else windows_per_batch
+  in
+  fill initial files_told_apart ([], 0, 0) (first @ pending)
 ;;
 
 let other_lines ~place ~at_least others =
@@ -588,23 +612,9 @@ let by_name ~run ~budget_sec ~root ~path ~symbol =
     let { definitions = candidates; notes } =
       tell_apart ~run ~remaining_sec ~root ~path ~symbol ~lines_of files
     in
-    let confirmed, lines, remaining, line_notes =
+    let definitions, lines, more, line_notes =
       read_definitions ~run ~remaining_sec ~root ~path ~place ~symbol candidates
     in
-    let additional, unchecked =
-      List.partition
-        (fun d -> match d.evidence with Lookup.Tagged -> true | Alias_assignment | Alias_candidate -> false)
-        remaining
-    in
-    let notes =
-      if unchecked = [] then notes
-      else
-        Printf.sprintf
-          "The source was not checked for %s with possible TypeScript aliases. Those hits remain among the other places."
-          (count (List.length unchecked) "line")
-        :: notes
-    in
-    let definitions = confirmed @ additional in
     let defined =
       List.fold_left
         (fun defined { file; line; _ } ->
@@ -615,7 +625,6 @@ let by_name ~run ~budget_sec ~root ~path ~symbol =
         By_file.empty
         definitions
     in
-    let more = List.length additional in
     let others =
       By_file.bindings by_file
       |> List.filter_map (fun (file, lines) ->

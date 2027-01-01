@@ -458,7 +458,7 @@ let test_uncertain_aliases_cannot_displace_a_declaration () =
     in
     {|{"_type":"tag","extras":"inputFile","name":"file","line":1}|} ^ "\n" ^ row ^ "\n=\n"
   in
-  let lookup ?(refuse = false) sources =
+  let lookup ?refuse_at ?(served = ref 0) sources =
     let run, _ =
       sandbox
         [ finished (found (List.map (fun (path, _) -> path, 1) sources))
@@ -486,7 +486,11 @@ let test_uncertain_aliases_cannot_displace_a_declaration () =
           | [ _ ] | [ _; _ ] -> Alcotest.fail "each source window needs a file and bounds"
         in
         let windows = read (List.drop 6 argv) in
-        if refuse then refused Lookup.Path_missing else finished (folder ^ String.concat "" windows))
+        if refuse_at = Some (!calls - 2)
+        then refused Lookup.Path_missing
+        else (
+          served := !served + List.length windows;
+          finished (folder ^ String.concat "" windows)))
     in
     let answer = by_name run in
     answer, List.rev !asked, !calls
@@ -497,27 +501,87 @@ let test_uncertain_aliases_cannot_displace_a_declaration () =
   let paths = List.map fst uses in
   let named source = uses @ [ "z.ts", source ] in
   let text, asked, calls = lookup (named ("export type alpha = number", [])) in
-  Alcotest.(check int) "read the pages needed to fill the answer" 4 calls;
+  Alcotest.(check int) "one source read for nine candidates" 3 calls;
   Alcotest.(check (list string)) "read likely definitions first" ("z.ts" :: paths) asked;
   says text "repo/z.ts:1 export type alpha";
   says text "repo/a0.ts: 1";
   let many = named ("export type alpha<", [ " T extends string"; "> = T[]" ]) in
   let text, asked, calls = lookup many in
-  Alcotest.(check int) "a second page for the multiline definition" 4 calls;
+  Alcotest.(check int) "a single batch includes the multiline definition" 3 calls;
   Alcotest.(check (list string)) "each candidate is asked once" (paths @ [ "z.ts" ]) asked;
   says text "repo/z.ts:1 export type alpha";
   says text "8 other lines";
   says text "8 TypeScript alias tags";
-  let failed, _, calls = lookup ~refuse:true many in
+  let failed, _, calls = lookup ~refuse_at:1 many in
   Alcotest.(check int) "stop after the first refusal" 3 calls;
   says failed "9 other lines";
-  says failed "3 lines with possible TypeScript aliases";
+  says failed "9 lines with possible TypeScript aliases";
+  silent_on failed "No assignment was confirmed";
   says failed "place changed";
   let declarations = List.map (fun path -> path, ("type alpha = number", [])) paths in
   let text, asked, calls = lookup declarations in
   Alcotest.(check int) "stop at six confirmed definitions" 3 calls;
   Alcotest.(check (list string)) "no read for undisplayed candidates" (List.take 6 paths) asked;
-  says text "2 lines with possible TypeScript aliases"
+  says text "2 lines with possible TypeScript aliases";
+  let imports =
+    List.init 147 (fun i -> Printf.sprintf "u%03d.ts" i, ("type alpha", [ "} from './z'" ]))
+  in
+  let six = List.take 5 declarations @ imports @ [ "z.ts", ("export type alpha", [ " = string" ]) ] in
+  let text, asked, calls = lookup six in
+  Alcotest.(check bool) "at most four source reads with only one display slot left" true (calls - 2 <= 4);
+  Alcotest.(check (list string)) "still reads each candidate once" (List.map fst six) asked;
+  says text "repo/z.ts:1 export type alpha";
+  says text "147 other lines";
+  let served = ref 0 in
+  let partial, _, calls = lookup ~served ~refuse_at:2 six in
+  Alcotest.(check int) "no further source reads after a failed second batch" 4 calls;
+  says partial "repo/a0.ts:1 type alpha";
+  says partial "148 other lines";
+  says partial "place changed";
+  says partial (Printf.sprintf "%d lines with possible TypeScript aliases" (List.length six - !served));
+  says partial (Printf.sprintf "%d TypeScript alias tags" (!served - 5));
+  silent_on partial "repo/z.ts:1 ";
+  let unshown = List.init 8 (fun i -> Printf.sprintf "d%d.ts" i, ("type alpha", [ " = string" ])) in
+  let text, _, calls = lookup unshown in
+  Alcotest.(check int) "one source read confirms all eight aliases" 3 calls;
+  says text "repo/d5.ts:1 type alpha";
+  silent_on text "repo/d6.ts:1 type alpha";
+  says text "and 2 more definitions";
+  says text "It appears nowhere else."
+;;
+
+let test_many_alias_hits_in_one_file_are_bounded () =
+  let n = Answer.files_told_apart + 7 in
+  let lines = List.init n (fun i -> i + 1) in
+  let row line =
+    Printf.sprintf
+      {|{"_type":"tag","name":"alpha","kind":"alias","language":"TypeScript","line":%d}|}
+      line
+  in
+  let tags =
+    {|{"_type":"tag","extras":"inputFile","name":"many.ts","line":1}|}
+    ^ "\n" ^ String.concat "\n" (List.map row lines) ^ "\n=\n"
+  in
+  let run, initial =
+    sandbox
+      [ finished (found (List.map (fun line -> "many.ts", line) lines))
+      ; finished (folder ^ tags)
+      ]
+  in
+  let windows = ref 0 in
+  let run ~timeout_sec argv =
+    if List.length !initial < 2 then run ~timeout_sec argv
+    else (
+      let count = List.length (List.drop 6 argv) / 3 in
+      windows := !windows + count;
+      (* The file disappeared after Ctags saw it. No excerpt was read. *)
+      finished (folder ^ String.make count '\000'))
+  in
+  let text = by_name run in
+  Alcotest.(check int) "a bounded number of windows" Answer.files_told_apart !windows;
+  says text (Printf.sprintf "%d lines with possible TypeScript aliases" n);
+  says text (Printf.sprintf "%d other lines" n);
+  silent_on text "No assignment was confirmed"
 ;;
 
 let test_an_outline_needs_ctags () =
@@ -548,6 +612,7 @@ let () =
         ; case "no text asks nothing more" test_no_text_asks_nothing_more
         ; case "a listed type is not a definition" test_a_listed_type_is_not_a_definition
         ; case "alias declarations precede unresolved candidates" test_uncertain_aliases_cannot_displace_a_declaration
+        ; case "a single file cannot exhaust source reads" test_many_alias_hits_in_one_file_are_bounded
         ; case "aliases in a file outline need source" test_aliases_use_source_in_the_outline
         ; case "a stopped search does not deny" test_a_stopped_search_does_not_deny
         ; case "many files are told apart in part" test_many_files_are_told_apart_in_part

@@ -366,25 +366,27 @@ class Worker(BroadcastCase):
         self.assertTrue(wd["isError"])
         self.assertEqual(wd["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
 
-        # A local failure is retryable and proves no request left this process.
-        with (patch.object(patchbay_signal, "signing_key", side_effect=FileNotFoundError("not yet")),
+        # A launch failure is the station's one proof before handing off a request.
+        with (patch.object(patchbay_signal.asyncio, "create_subprocess_exec", side_effect=FileNotFoundError()),
               self.assertRaises(patchbay_signal.NotSent)):
             await patchbay_signal.deliver(self.root, 8080, "radio", "mic-host-a", "d1", "radio_panel_ask")
 
-        class FakeCurl:
-            def __init__(self, code: bytes):
-                self._code = code
-                self.returncode = 0
-            async def communicate(self, _data):
-                return b"body\n" + self._code, b""
+        class Sender:
+            returncode = 0
 
-        for status_code, expected_terminal in ((b"401", False), (b"403", False), (b"404", False), (b"400", True), (b"409", True)):
-            with patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32), \
-                 patch.object(patchbay_signal.shutil, "which", return_value="/usr/bin/curl"), \
-                 patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=FakeCurl(status_code)):
-                receipt, terminal = await patchbay_signal.deliver(self.root, 8080, "radio", "mic-host-a", "d2", "radio_panel_ask")
-            self.assertIsNone(receipt)
-            self.assertEqual(terminal, expected_terminal, f"status {status_code!r}")
+            async def communicate(self, data):
+                self.request = json.loads(data)
+                return json.dumps({"outcome": outcome}).encode(), b""
+
+        sender = Sender()
+        program = self.root / "station" / "masc-addon-worker"
+        for outcome, terminal in (("unknown", False), ("refused", True)):
+            with patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=sender) as launch:
+                result = await patchbay_signal.deliver(self.root, 8080, "radio", "mic-host-a", "d2", "radio_panel_ask",
+                                                       program=program)
+            self.assertEqual(launch.call_args.args, (program, "radio-signal"))
+            self.assertEqual(sender.request["delivery_id"], "d2")
+            self.assertEqual(result, (None, terminal))
 
     def test_failed_commit_rolls_back_and_unwedges_store(self):
         db = self.store.db

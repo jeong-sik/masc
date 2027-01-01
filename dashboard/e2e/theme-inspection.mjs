@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict'
 import { PICTURE_THEMES, THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
 
+/**
+ * Fills a page with this HTML and waits until the browser has painted it. Playwright lets Chromium take a picture
+ * without waiting for a frame, and a new page that has none yet refuses it at once with "Unable to capture screenshot".
+ * https://github.com/microsoft/playwright/issues/44327
+ */
+export async function showPage(page, html) {
+  await page.setContent(html)
+  await page.waitForFunction(() => performance.getEntriesByType('paint').length > 0)
+}
+
 export function isMacWebKit(page) {
   return process.platform === 'darwin' && page.context().browser().browserType().name() === 'webkit'
 }

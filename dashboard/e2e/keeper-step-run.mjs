@@ -5,6 +5,7 @@ import { keeperPath } from '../src/routes/paths.ts'
 import { emptyTurnRecords } from '../src/test-support/keeper-prompt-turns.ts'
 import { failedAnswer, pictureRow } from '../src/workspaces/keepers/browser-run.test-fixture.ts'
 import { answerOf, noPicture, pictureBlock, pictureShows } from '../src/workspaces/keepers/mac-run.test-fixture.ts'
+import { showPage } from './theme-inspection.mjs'
 
 const keeper = 'dawn'
 const VIEWPORT = { width: 1280, height: 720 }
@@ -46,7 +47,7 @@ async function drawScreens(browser) {
   const tab = await browser.newPage({ viewport: VIEWPORT })
   try {
     const picture = async (html, clip) => {
-      await tab.setContent(html)
+      await showPage(tab, html)
       return tab.screenshot({ type: 'png', scale: 'css', ...(clip ? { clip } : {}) })
     }
     const middle = async selector => {

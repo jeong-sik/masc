@@ -7,6 +7,7 @@ import { aDraft, designStudio, sha256 } from '../src/test-support/design-worker.
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { measuredIn } from '../../tools/design/src/serve/place.ts'
 import { focusedInStage, waitForPiece } from './theme-design-board.mjs'
+import { showPage } from './theme-inspection.mjs'
 
 const HANDLE = '.db-by-hand-frame > .db-move-grip'
 const WIDTH = 390, HEIGHT = 1400
@@ -77,7 +78,7 @@ async function openEngine(browser, files) {
     close: () => page.close(),
     factsOf: picture => drawn.get(picture),
     async draw(changes) {
-      await page.setContent(SHEET)
+      await showPage(page, SHEET)
       await page.evaluate(() => document.fonts.ready.then(() => undefined))
       const facts = await page.evaluate(change, { changes, names: NAMES })
       const bytes = await page.locator('main').screenshot({ scale: 'css' })

@@ -15,7 +15,7 @@ import { emptyTurnRecords } from '../src/test-support/keeper-prompt-turns.ts'
 import { makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope } from '../src/test-support/keepers-graphql.ts'
 import { makeAccount, makeCall, makeKeeper, makeOffer, makeOrder, makeService, makeSettings, makeStep } from '../src/test-support/model-settings.ts'
 import { pictureRow } from '../src/workspaces/keepers/browser-run.test-fixture.ts'
-import { waitForColours } from './theme-inspection.mjs'
+import { showPage, waitForColours } from './theme-inspection.mjs'
 import { checkWorld } from './theme-world.mjs'
 
 const KEEPER = 'dawn'
@@ -45,7 +45,7 @@ const WORDS = {
 async function drawShop(browser, { shop, title, details, out, books }) {
   const tab = await browser.newPage({ viewport: { width: LIST.width, height: 720 } })
   try {
-    await tab.setContent(`<!doctype html><meta charset="utf-8"><style>
+    await showPage(tab, `<!doctype html><meta charset="utf-8"><style>
       * { box-sizing:border-box; margin:0 }
       body { font:19px/1.5 sans-serif; color:#1d2433; background:#f4f6fa }
       header { padding:18px 56px; font-size:22px; font-weight:700; background:white; border-bottom:1px solid #dfe4ee }

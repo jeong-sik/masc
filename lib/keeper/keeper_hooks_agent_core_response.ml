@@ -97,12 +97,13 @@ let usage_of_response (response : Agent_core.Types.api_response) report
   : Keeper_hooks_agent_core_cost_events.reading =
   match report with
   | Some (u : Agent_core.Types.api_usage) ->
+    let cache = Agent_core.Types.attributed_cache_usage response in
     Sample
       (Some
          { input_tokens = u.input_tokens
          ; output_tokens = u.output_tokens
-         ; cache_creation_input_tokens = Agent_core.Types.reported_cache_creation_input_tokens response
-         ; cache_read_input_tokens = Agent_core.Types.reported_cache_read_input_tokens response
+         ; cache_creation_input_tokens = cache.cache_creation_input_tokens
+         ; cache_read_input_tokens = cache.cache_read_input_tokens
          ; cost_usd = u.cost_usd
          })
   | None ->
@@ -346,7 +347,8 @@ let announce
     match usage with
     | Keeper_hooks_agent_core_cost_events.Sample (Some sample) ->
       sample.cost_usd, sample.cache_read_input_tokens
-    | Partial reading -> reading.price, Agent_core.Types.reported_cache_read_input_tokens response
+    | Partial reading ->
+      reading.price, (Agent_core.Types.attributed_cache_usage response).cache_read_input_tokens
     | Sample None -> None, None
   in
   Sse_announcement.send ~event:sse_turn_observation ~keeper_name:meta.name (fun () ->

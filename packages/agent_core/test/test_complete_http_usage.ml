@@ -395,8 +395,9 @@ let test_stream_clock_discontinuity scenario () =
   with Exit -> ()
 ;;
 
-let exercise_token_usage ?response_id ?decode_rate ?stream_input ?(withdrawn = false) ?cache_priced ?lifetimes ?prefill_ms ?prefill_hit ?cache_evidence
-    ?models ?reasoning ?compatibility ?cache ?reported_cache stream label config_of body expected =
+let exercise_token_usage ?response_id ?decode_rate ?stream_input ?(withdrawn = false)
+    ?cache_priced ?lifetimes ?prefill_ms ?prefill_hit ?cache_evidence ?models ?reasoning
+    ?compatibility ?cache ?reported_cache ?attributed_cache stream label config_of body expected =
     Eio_main.run (fun env ->
       try Eio.Switch.run (fun sw ->
         let url = start_mock_server ~sw ~net:env#net body in
@@ -484,6 +485,10 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?(withdrawn = f
                check (pair (option int) (option int)) (label ^ " replay cache evidence")
                  (observed response) (observed replayed);
                Option.iter (fun expected ->
+                 let cache = Types.attributed_cache_usage replayed in
+                 check (pair (option int) (option int)) (label ^ " replay attribution") expected
+                   (cache.cache_creation_input_tokens, cache.cache_read_input_tokens)) attributed_cache;
+               Option.iter (fun expected ->
                  verify_pricing " replay" replayed expected;
                  let breakdown (r : Types.api_response) =
                    Option.bind r.telemetry (fun t -> t.cache_write_breakdown)
@@ -518,6 +523,10 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?(withdrawn = f
                   Option.map (fun (r : Types.reported_cache_usage) ->
                     r.cache_creation_input_tokens, r.cache_read_input_tokens)
                     t.reported_cache_usage))) cache_evidence;
+           Option.iter (fun expected ->
+             check (pair (option int) (option int)) (label ^ " attributed cache") expected
+               (let cache = Types.attributed_cache_usage response in
+                cache.cache_creation_input_tokens, cache.cache_read_input_tokens)) attributed_cache;
            Option.iter (fun (observed, attributed) ->
              match !reports with
              | [r] ->
@@ -671,7 +680,7 @@ data: {"type":"response.%s","response":{"id":"%s","model":"%s","status":"%s","us
 ;;
 
 let test_chat_cache_observations stream () =
-  let exercise label details expected =
+  let exercise ?attributed_cache label details expected =
     let body =
       let usage = {|{"prompt_tokens":10,"completion_tokens":2|} ^ details ^ "}" in
       if stream then
@@ -682,12 +691,26 @@ data: {"id":"c","model":"m","choices":[],"timings":{"cache_n":6},"usage":|} ^ us
       else
         {|{"id":"c","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"timings":{"cache_n":6},"usage":|} ^ usage ^ "}"
     in
-    exercise_token_usage ~cache_evidence:expected stream label make_openai_config body
+    exercise_token_usage ?attributed_cache ~cache_evidence:expected stream label make_openai_config body
       [ Some 10, Some 2 ]
   in
   exercise "timing only" "" (None, Some 6);
   exercise "explicit zeros" {|,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":0}|}
     (Some 0, Some 0);
+  exercise ~attributed_cache:(None, Some 10) "omitted write"
+    {|,"prompt_tokens_details":{"cached_tokens":10}|} (None, Some 10);
+  exercise ~attributed_cache:(Some 0, Some 10) "explicit zero write"
+    {|,"prompt_tokens_details":{"cached_tokens":10,"cache_write_tokens":0}|} (Some 0, Some 10);
+  List.iter (fun (label, write) ->
+    exercise ~attributed_cache:(None, None) label
+      ({|,"prompt_tokens_details":{"cached_tokens":10,|} ^ write ^ "}") (None, Some 10))
+    [ "negative write", {|"cache_write_tokens":-1|}
+    ; "unreadable write", {|"cache_write_tokens":"unknown"|}
+    ; "duplicate write", {|"cache_write_tokens":0,"cache_write_tokens":0|} ];
+  exercise ~attributed_cache:(None, None) "reads and writes exceed the input"
+    {|,"prompt_tokens_details":{"cached_tokens":10,"cache_write_tokens":1}|} (Some 1, Some 10);
+  exercise ~attributed_cache:(None, None) "a reported write exceeds input despite a plausible timing"
+    {|,"prompt_tokens_details":{"cache_write_tokens":11}|} (Some 11, Some 6);
   exercise "negative explicit counters"
     {|,"prompt_tokens_details":{"cached_tokens":-1,"cache_write_tokens":-2}|} (None, None);
   exercise "duplicate cached count"

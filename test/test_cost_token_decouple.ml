@@ -788,10 +788,10 @@ let test_request_cache_fields_read_back_as_written () =
 ;;
 
 let test_response_and_settlement_accounting () =
-  let response id ~creation ~read ~input ~missing projection =
+  let response ?telemetry id ~creation ~read ~input ~missing projection =
     (Cost_events.assemble_cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
       ~keeper_turn_id:7 ~agent_core_turn_ordinal:2 ~model:"model"
-      ~response_id:id ~usage_projection:projection
+      ?telemetry ~response_id:id ~usage_projection:projection
       ~runtime_attempt:("routing-run", "runtime-a", 1)
       ~input_tokens:input ~output_tokens:12 ~cost_usd:None
       ~cache_creation_input_tokens:creation ~cache_read_input_tokens:read
@@ -821,6 +821,30 @@ let test_response_and_settlement_accounting () =
   check string "a raw row says what its counts cover" "per_request"
     (string_field raw "usage_scope");
   check_null_field settled "usage_scope";
+  let rejected =
+    let module T = Agent_core.Types in
+    let telemetry =
+      T.with_reported_cache_usage ~cache_creation_input_tokens:None
+        ~cache_read_input_tokens:(Some 100) None
+    in
+    { telemetry with invalid_cache_partition = true }
+  in
+  let observed projection =
+    response ~telemetry:rejected "bad" ~creation:20 ~read:70 ~input:100 ~missing:false projection
+  in
+  let broken = observed (Cost_ledger.Raw_observation Runtime_usage_scope.Per_request) in
+  List.iter (check_null_field broken)
+    [ "cache_read_tokens"; "cache_creation_tokens"; "non_cached_input_tokens"; "cache_miss_input_tokens" ];
+  List.iter (fun projection ->
+      let aggregate = observed projection in
+      check_absent_field aggregate "rejected_cache_partition";
+      check int "terminal rejection cannot erase settled reads" 70
+        (int_field aggregate "cache_read_tokens");
+      check int "settled writes survive" 20 (int_field aggregate "cache_creation_tokens");
+      check int "settlement has its own input" 30 (int_field aggregate "non_cached_input_tokens"))
+    [ Cost_ledger.Resolved_delta
+    ; Resolved_attempt_delta { routing_run_id = "routing-run"; runtime_id = "runtime-a"
+                             ; lane_attempt_index = 1; reading_index = 0 } ];
   let missing = response "reply-2" ~creation:0 ~read:0 ~input:0 ~missing:true
       (Cost_ledger.Raw_observation Runtime_usage_scope.Per_request) in
   check string "missing usage still has response identity" "reply-2"

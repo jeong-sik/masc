@@ -241,14 +241,15 @@ let commit_canonical_turn
   in
   let response = run.run_result.response in
   let counts = Agent_core.Types.reported_tokens response in
+  let cache = Agent_core.Types.attributed_cache_usage response in
   let usage_json =
     `Assoc
       [ "input_tokens", Json_encode.int_opt counts.reported_input_tokens
       ; "output_tokens", Json_encode.int_opt counts.reported_output_tokens
       ; "cache_creation_input_tokens",
-        Json_encode.int_opt (Agent_core.Types.reported_cache_creation_input_tokens response)
+        Json_encode.int_opt cache.cache_creation_input_tokens
       ; "cache_read_input_tokens",
-        Json_encode.int_opt (Agent_core.Types.reported_cache_read_input_tokens response)
+        Json_encode.int_opt cache.cache_read_input_tokens
       ]
   in
   let compaction_epoch_id =

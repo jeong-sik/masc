@@ -937,10 +937,10 @@ let usage_of_reported_counts
   let counts = Llm_provider.Types.reported_tokens_of_usage ~usage ~telemetry in
   let input_tokens = counts.reported_input_tokens and output_tokens = counts.reported_output_tokens in
   let cache_creation_input_tokens, cache_read_input_tokens =
-    match telemetry with
-    | Some { reported_cache_usage = Some reported; _ } ->
+    match Llm_provider.Types.cache_partition ~input_tokens telemetry with
+    | Cache_reported reported ->
       reported.cache_creation_input_tokens, reported.cache_read_input_tokens
-    | Some { reported_cache_usage = None; _ } | None -> None, None
+    | Cache_rejected _ | Cache_unreported -> None, None
   in
   let input_provenance =
     match scope with

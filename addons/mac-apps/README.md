@@ -148,10 +148,13 @@ and the space that shows stays. Less can be known of it:
   them over each other.
 
 Somebody can work in another window of the same app. An app has the keyboard in one window at
-a time, so what they type while the run goes on comes into the window of the run. When a sheet
-opens or closes, the window that it hangs from comes up over theirs, or macOS goes to its
-space. After such a step their window is on top again, in the space that they were in. When
-the run is over, or is called off, the last window that they went to has the keyboard again.
+a time, so what they type while the run goes on comes into the window of the run. A step can
+bring a window up over theirs: a new one, one that was open already, or that in which a sheet
+opens or closes. Or macOS goes to its space. After such a step their window is on top again,
+in the space that they were in. While they only look on, another window than that of the run
+can stay on top until the run is over: some close when they lose the keyboard, and the run can
+go on there. When the run is over, or is called off, the last window that they went to has the
+keyboard again, also when that is the one of the run.
 
 With `front` macOS goes to the space of the window. When the run is over, each display shows
 again what it did, and the window that somebody was in has the keyboard. Somebody who has
@@ -169,10 +172,14 @@ what it sees:
 - When another app has started since the run began, somebody wants it. A run in front can
   have started it with a step. Then somebody wants it when they have used the mouse or the
   keyboard since that run took the screen.
-- Otherwise it goes by the mouse and the keyboard. When somebody used one of them, or
-  swiped to another space, in the step or up to three seconds before it, the app stays.
-  When nobody did, it goes back. So the browser stays in front when a link opens there
-  while somebody works.
+- Otherwise it goes by the mouse and the keyboard. When somebody clicked, used a shortcut
+  or swiped to another space, in the step or up to three seconds before it, the app stays.
+  When nobody did anything, it goes back. When somebody only typed, the app that the run
+  uses goes back if the run has done something in the last three seconds, and any other app
+  stays. So the browser stays in front when a link opens there while somebody works.
+
+It is the same for another window of the same app that comes up over theirs. There a click or
+a shortcut counts from a second before the last thing that the run did.
 
 A step that waits counts as many short ones there. macOS tells of a key only at the end of
 the half second that it was in, and the worker waits for that before it says that nobody

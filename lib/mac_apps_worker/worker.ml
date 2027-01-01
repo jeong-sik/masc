@@ -56,6 +56,8 @@ module Make (Mac : S) = struct
 
   let until_told worker = Active.until_told worker.shared.active
   let look_after worker = Session_of.look_after worker.shared worker.turns
+  let until_a_run worker = Session_of.until_a_run worker.turns
+  let look_at_their_hands worker = Session_of.look_at_their_hands worker.shared worker.turns
 
   let stop worker =
     let give_the_keyboards_back = Session_of.keyboards_to_give_back worker.turns in

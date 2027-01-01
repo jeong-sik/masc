@@ -119,7 +119,9 @@ module Make () = struct
   let on_command : (unit -> unit) ref = ref ignore  (* the key goes down alone, and menus look at their items *)
   let on_key : (code:int -> text:string -> modifier list -> unit) ref = ref (fun ~code:_ ~text:_ _ -> ())
   let has_keys = ref american
-  let hands : float list ref = ref []  (* when somebody at the Mac used the mouse or the keyboard, the last time first *)
+  let presses : float list ref = ref []  (* when somebody at the Mac pressed something, the last time first *)
+  let letters : float list ref = ref []  (* and when they wrote *)
+  let at_a_shortcut = ref false  (* they hold Command, Option or Control *)
   let is_macos_26 = ref false
   let unheard = ref 0  (* so many times that an app is to come to the front, macOS lets it go by *)
   let holds_the_front = ref false  (* the app in front, for the next one that opens *)
@@ -127,7 +129,14 @@ module Make () = struct
   let caret_stays = ref false  (* whatever is pressed *)
 
   let after seconds what = later := !later @ [ !time +. seconds, what ]
-  let by_hand () = hands := !time :: !hands
+  let by_hand () = presses := !time :: !presses
+  let writes () = letters := !time :: !letters
+
+  (* As with Command and Tab. What it is for happens when the first one goes up. *)
+  let by_a_shortcut what =
+    at_a_shortcut := true;
+    writes ();
+    after 0.15 (fun () -> at_a_shortcut := false; what ())
 
   let sleep seconds =
     !on_sleep ();
@@ -273,10 +282,13 @@ module Make () = struct
   let app_in_front () = Some !front
 
   (* macOS counts them in half seconds. *)
-  let untouched_for () =
+  let last_used () =
     let began at = Float.of_int (Float.to_int (at *. 2.)) /. 2. in
     let is_told at = began at +. 0.5 <= !time in
-    Option.fold (List.find_opt is_told !hands) ~none:infinity ~some:(fun at -> !time -. began at)
+    let ago them = Option.fold (List.find_opt is_told them) ~none:infinity ~some:(fun at -> !time -. began at) in
+    { mouse = ago !presses; keys = ago !letters }
+
+  let holds_a_shortcut () = !at_a_shortcut
 
   let brings_up_what_is_pressed () = !is_macos_26
 

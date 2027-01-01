@@ -306,8 +306,7 @@ module Make (Mac : S) = struct
     let* aim = Session_of.aim run.session ~unchanged:run.unchanged in
     note_what_is_open run aim.pid;
     see_what_rests run;
-    let* done_ = work aim in
-    Session_of.give_way run.session;
+    let* done_ = Session_of.does run.session (fun () -> work aim) in
     run.acted <- true;
     run.brought_up <- None;
     rest_before run ~after:step next;

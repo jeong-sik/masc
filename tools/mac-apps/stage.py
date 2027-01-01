@@ -386,8 +386,8 @@ def put_pointer(at: Spot) -> None:
     _graphics.CGWarpMouseCursorPosition(_Point(at.x, at.y))
 
 
-KEY_X, TAB, COMMAND, CONTROL, ARROW_RIGHT = 7, 48, 55, 59, 124
-COMMAND_HELD, CONTROL_HELD, OF_AN_ARROW = 0x100000, 0x40000, 0x800000 | 0x200000
+KEY_X, TAB, COMMAND, OPTION, CONTROL, ARROW_RIGHT = 7, 48, 55, 58, 59, 124
+COMMAND_HELD, OPTION_HELD, CONTROL_HELD, OF_AN_ARROW = 0x100000, 0x80000, 0x40000, 0x800000 | 0x200000
 """Of CGEventFlags. An arrow key has the last two by itself."""
 _FROM_A_HAND, _HARDWARE, _LEFT_DOWN, _LEFT_UP, _KEY_DOWN = 0, 1, 1, 2, 10
 _HAND = _graphics.CGEventSourceCreate(_HARDWARE)
@@ -412,6 +412,12 @@ def _press_while(holder: int, held: int, key: int, flags: int) -> None:
 def switch_by_hand() -> None:
     """To the app that was in front before this one."""
     _press_while(COMMAND, COMMAND_HELD, TAB, COMMAND_HELD)
+
+
+def open_by_hand(app: Path) -> None:
+    """As with a launcher, which comes up by a shortcut."""
+    _press_while(OPTION, OPTION_HELD, KEY_X, OPTION_HELD)
+    subprocess.run(["open", app], check=True)
 
 
 def slide_by_hand() -> None:

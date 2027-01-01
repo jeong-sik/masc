@@ -1,0 +1,33 @@
+(** What somebody at the Mac does with the mouse and the keyboard. macOS does not say
+    what comes of it. Whoever goes to another app or window presses something, or holds
+    Command, Option or Control. *)
+
+open Mac_apps.Mac_port
+
+type t
+
+type deed =
+  | Went_somewhere  (** They have pressed something, or used a shortcut. *)
+  | Wrote  (** The other keys alone. Return can open something, too. *)
+  | Nothing
+
+val create : unit -> t
+
+val glance : float
+(** So many seconds between two looks at the keys for shortcuts. *)
+
+val half_second : float
+(** macOS tells of a press or a key at the end of the half second that it was in, and
+    gives the time at which that began. *)
+
+module Make (Mac : S) : sig
+  val look : t -> Clock.t -> unit
+  (** Whether a key for a shortcut is held now. macOS says so only while it is. *)
+
+  val are_writing : unit -> bool
+  (** What they did last was with a key. *)
+
+  val what_they_did : t -> Clock.t -> sure:bool -> since:float -> pressed_since:float -> deed
+  (** So far as macOS has told. To be [sure] it waits until that is all that they have
+      done by now. A press before [pressed_since] does not count. *)
+end

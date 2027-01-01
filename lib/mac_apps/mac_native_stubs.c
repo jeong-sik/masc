@@ -331,13 +331,25 @@ CAMLprim value masc_mac_app_in_front(value unit) {
 enum { swipe_for_the_dock = 30 };
 
 /* Of the hardware alone. What this program sends does not count, because of where it goes in: see deliver. */
-CAMLprim value masc_mac_untouched_for(value unit) {
-  static const CGEventType ways_to_an_app[] = { kCGEventLeftMouseDown, kCGEventLeftMouseUp, kCGEventKeyDown,
-                                                kCGEventFlagsChanged, swipe_for_the_dock };
+static const CGEventSourceStateID by_hand = kCGEventSourceStateHIDSystemState;
+
+static double seconds_since(size_t count, const CGEventType *ways) {
   CFTimeInterval last = INFINITY;
-  for (size_t way = 0; way < sizeof ways_to_an_app / sizeof *ways_to_an_app; way++)
-    last = MIN(last, CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, ways_to_an_app[way]));
-  return caml_copy_double(last);
+  for (size_t way = 0; way < count; way++) last = MIN(last, CGEventSourceSecondsSinceLastEventType(by_hand, ways[way]));
+  return last;
+}
+
+CAMLprim value masc_mac_last_used(value unit) {
+  static const CGEventType of_the_mouse[] = { kCGEventLeftMouseDown, kCGEventLeftMouseUp, swipe_for_the_dock };
+  static const CGEventType of_the_keys[] = { kCGEventKeyDown, kCGEventFlagsChanged };
+  const double ago[] = { seconds_since(sizeof of_the_mouse / sizeof *of_the_mouse, of_the_mouse),
+                         seconds_since(sizeof of_the_keys / sizeof *of_the_keys, of_the_keys) };
+  return ml_floats(2, ago);
+}
+
+CAMLprim value masc_mac_holds_a_shortcut(value unit) {
+  const CGEventFlags for_shortcuts = kCGEventFlagMaskCommand | kCGEventFlagMaskAlternate | kCGEventFlagMaskControl;
+  return Val_bool(CGEventSourceFlagsState(by_hand) & for_shortcuts);
 }
 
 CAMLprim value masc_mac_brings_up_what_is_pressed(value unit) {
@@ -1073,7 +1085,7 @@ static bool deliver(CGEventRef event, value aim, bool has_a_place) {
     }
   }
   caml_enter_blocking_section();
-  /* What comes in at kCGHIDEventTap macOS counts among the events of the hardware, so masc_mac_untouched_for would take
+  /* What comes in at kCGHIDEventTap macOS counts among the events of the hardware, so masc_mac_last_used would take
    * it for something that somebody at this Mac does. */
   if (pid == 0) CGEventPost(kCGSessionEventTap, event);
   else if (may) CGEventPostToPid(pid, event);
@@ -1193,7 +1205,8 @@ ONLY_ON_MACOS(masc_mac_numbered, value a)
 ONLY_ON_MACOS(masc_mac_spaces_of, value a)
 ONLY_ON_MACOS(masc_mac_spaces_shown, value a)
 ONLY_ON_MACOS(masc_mac_app_in_front, value a)
-ONLY_ON_MACOS(masc_mac_untouched_for, value a)
+ONLY_ON_MACOS(masc_mac_last_used, value a)
+ONLY_ON_MACOS(masc_mac_holds_a_shortcut, value a)
 ONLY_ON_MACOS(masc_mac_brings_up_what_is_pressed, value a)
 ONLY_ON_MACOS(masc_mac_program, value a)
 ONLY_ON_MACOS(masc_mac_installed, value a)

@@ -44,6 +44,9 @@ type 'element value =
 
 type screen = Awake | Asleep | Locked
 
+type hands = { mouse : float; keys : float }
+(** So many seconds ago somebody at this Mac last did something with them. *)
+
 type button = Left | Right | Middle
 type motion = Down of button | Up of button | Move | Drag of button
 
@@ -106,11 +109,15 @@ module type S = sig
   val app_in_front : unit -> int option
   (** Its pid. It need not have a window. *)
 
-  val untouched_for : unit -> float
-  (** So many seconds ago somebody at this Mac last did what can bring them to another
-      app: used the button of the mouse or a key, or swiped to another space. macOS
-      tells of it at the end of the half second that it was in, and gives the time at
-      which that began. What {!mouse}, {!wheel} and {!key} send does not count. *)
+  val last_used : unit -> hands
+  (** Of the mouse its left button counts, and a swipe to another space, and of the keys
+      each one. macOS tells of it at the end of the half second that it was in, and gives
+      the time at which that began. What {!mouse}, {!wheel} and {!key} send does not
+      count. *)
+
+  val holds_a_shortcut : unit -> bool
+  (** Whether somebody at this Mac holds Command, Option or Control down. macOS tells
+      that at once, and nothing of it afterwards. *)
 
   val brings_up_what_is_pressed : unit -> bool
   (** Whether a window that gets the keyboard by what {!mouse} presses in it can come up

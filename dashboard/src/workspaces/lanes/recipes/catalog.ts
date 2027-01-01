@@ -95,7 +95,7 @@ export const steps = {
 export type Signal = keyof typeof events
 export type Part = keyof typeof modules
 export type Decision = keyof typeof steps
-export const referenceKinds = { company: '기업 공개 자료', research: '관련 연구', product: '제품 예제' } as const
+export const referenceKinds = { company: '기업 공개 자료', research: '관련 연구', product: '제품 예제', guidance: '기관 안내' } as const
 
 type Receiver = Extract<ParsedModuleAddr, { kind: 'keeper' | 'group' }>
 type PracticeReceiver =
@@ -1628,6 +1628,86 @@ const cases: readonly Recipe[] = [
     stop: '양측이 다른 판본을 확인했거나 남은 의무가 있으면 해당 항목만 이관 보류',
     proof: '양사 독립 운영 시험과 남은 공동 의무의 담당 기록',
     wires: [['submit', '존속 법인'], ['submit', '신설 법인'], ['reviews', '분리 총괄']],
+  },
+  {
+    id: '100', area: '시장 분석', title: '경제 지표 발표 당시의 전망 검증',
+    reference: {
+      kind: 'product', source: '세인트루이스 연방준비은행 · FRED와 ALFRED의 기준 기간',
+      url: 'https://fred.stlouisfed.org/docs/api/fred/realtime_period.html',
+      observed: '같은 관측일의 통계도 나중에 수정될 수 있습니다. ALFRED로 특정 시점에 알려져 있던 값을 조회할 수 있습니다.',
+      experiment: '출처 추적 기록이 바뀌면 자료 담당에게 알립니다. 당시 값으로 적어 둔 전망과 수정값을 반영한 재분석을 분리하세요.',
+    },
+    when: '월간 수요 전망에 사용한 지표가 수정되거나 다음 달 실적을 확인했을 때',
+    parts: ['출처 추적', '외부 원장', '작업 기억'],
+    steps: [
+      ['D', '대상 시장과 지표, 발표 시각, 자료 판본, 전망 기한과 비교할 기준 예측을 기록'],
+      ['M', '수요 전망과 그 전망이 빗나갈 수 있는 반례를 따로 작성'],
+      ['H', '실적을 보기 전에 전망과 오차 계산법을 확정'],
+      ['X', '기한에 관측한 실적을 원래 전망 및 기준 예측과 비교하고 수정 공표분은 따로 기록'],
+    ],
+    stop: '발표 시각이나 과거 판본이 없으면 당시 예측의 채점을 보류',
+    proof: '발표 당시 자료와 전망 원본, 실적 발표 기록, 동일 기간 기준 예측과의 절대 오차 차이',
+    wires: [['lineage', '자료 판본 대조'], ['submit', '수요 전망 검토'], ['submit', '반례 검토'], ['measured', '예측 오차 집계']],
+  },
+  {
+    id: '101', area: '장기 투자', title: '장기 주식 투자 가설과 모의 포트폴리오 점검',
+    reference: {
+      kind: 'guidance', source: '미국 SEC · 투자 성과를 읽는 방법',
+      url: 'https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins-47',
+      observed: '과거 자료로 모의 계산한 성과는 가상 결과입니다. 비교 지수의 시장 범위와 비용 반영 여부를 확인해야 합니다.',
+      experiment: '가설 검토가 승인돼도 새 공시와 대조할 점검 담당에게만 알립니다. 이 배선에는 주문 단계가 없습니다.',
+    },
+    when: '기업 공시가 갱신돼 장기 보유 가설과 사전에 정한 반증 조건을 다시 볼 때',
+    parts: ['외부 원장', '출처 추적', 'Switch'],
+    steps: [
+      ['D', '공시 접수 번호·시각, 보유 가설, 반증 조건, 비교 지수와 평가 기간을 고정'],
+      ['M', '현금 흐름과 부채 변화를 읽고 가설을 지지하는 근거와 깨는 근거를 분리'],
+      ['H', '근거를 대조해 가설의 유지·수정·보류 여부만 결정'],
+      ['X', '모의 기록에서 같은 기간과 통화로 배당·비용을 반영한 결과와 기준 지수를 대조'],
+    ],
+    stop: '기간이 끝나지 않았거나 공시 정정 및 비용 반영을 확인하지 못하면 성과 판정을 보류',
+    proof: '공시 판본, 사전 가설과 반증 기록, 모의 수익률과 비교 지수의 계산 근거',
+    wires: [['lineage', '공시 정정 확인'], ['pass', '가설 점검'], ['reject', '근거 보완']],
+  },
+  {
+    id: '102', area: '연구·문제풀이', title: '연구 과제의 독립 풀이와 반례 재현',
+    reference: {
+      kind: 'research', source: '미국 국립과학·공학·의학원 · 계산 결과 재현',
+      url: 'https://www.nationalacademies.org/read/25303/chapter/6',
+      observed: '계산 결과를 재현하려면 같은 입력, 계산 과정과 코드, 분석 조건을 사용해 일관된 결과가 나오는지 확인합니다.',
+      experiment: '재현 검사에 판정이 없으면 환경 담당에게 알립니다. 반례를 발견했을 때와 다른 경로인지 확인하세요.',
+    },
+    when: '배차 문제의 새 풀이가 대기 시간을 줄였다고 보고할 때',
+    parts: ['격리 실행', '출처 추적', '역할 분리'],
+    steps: [
+      ['D', '문제 조건, 기준 풀이, 입력 자료와 코드 판본, 재현 환경, 채점 규칙을 고정'],
+      ['M', '풀이와 반례를 독립적으로 제안하고 빠진 경계 조건을 탐색'],
+      ['X', '같은 입력으로 재현한 뒤 별도로 남겨 둔 사례에서 기준 풀이와 비교'],
+      ['H', '재현한 범위, 아직 풀지 못한 경우와 반례를 구분해 채택 여부를 결정'],
+    ],
+    stop: '환경 오류로 실행할 수 없으면 판정을 보류하고 재현 가능한 반례는 문제를 푼 사람에게 전달',
+    proof: '입력·코드 판본, 독립 실행 기록, 검증용 사례의 풀이별 대기 시간과 위반 조건',
+    wires: [['checked', '재현 결과 검토'], ['failed', '반례 확인'], ['invalid', '실험 환경 확인'], ['stopped', '검사 중단 원인 확인']],
+  },
+  {
+    id: '103', area: '생활 비서', title: '예약과 개인 일정의 중복 등록 방지',
+    reference: {
+      kind: 'product', source: 'Google Calendar · 일정 만들기',
+      url: 'https://developers.google.com/workspace/calendar/api/guides/create-events',
+      observed: '요청자가 일정 ID를 정하면 저장 뒤 응답을 받지 못한 경우에도 같은 일정을 두 번 만드는 일을 줄일 수 있습니다.',
+      experiment: '응답이 끊긴 상황에서 도구 실패 신호를 따라가세요. 기존 일정을 먼저 조회할 담당자에게 도착하는지 봅니다.',
+    },
+    when: '예약 변경을 캘린더에 반영하다가 응답이 끊겨 등록 여부를 모를 때',
+    parts: ['도구 승인', '외부 원장', '결과 대조'],
+    steps: [
+      ['D', '대상 캘린더, 예약 번호와 일정 ID, 시간대, 기존 일정 판본을 확인'],
+      ['M', '충돌 없는 후보를 제안하고 참석자에게 보낼 변경 사항을 요약'],
+      ['H', '본인이 변경 대상, 시간과 알림 범위를 확인'],
+      ['X', '허용된 도구에서 처리한 뒤 같은 일정 ID로 다시 읽어 변경 내용과 중복 여부를 확인'],
+    ],
+    stop: '결과가 불명이면 다시 등록하지 않고 기존 ID를 조회해 당사자에게 확인 요청',
+    proof: '본인 확인 기록과 같은 캘린더·일정 ID의 최종 판본, 중복 없는 등록 결과',
+    wires: [['ask', '변경 범위 검토'], ['deny', '보류 안내'], ['success', '일정 반영 대조'], ['error', '기존 일정 조회']],
   },
 ]
 

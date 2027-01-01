@@ -22,8 +22,10 @@ export async function checkRecipeExample({ page, example, size, capture }) {
   await control('search').waitFor()
   if (size === 'desktop') {
     await control('01').press('End')
-    assert(await control('99').evaluate(el => document.activeElement === el))
-    await control('99').press('Home')
+    const last = library.getByRole('group', { name: '업무 조합 목록' }).getByRole('button').last()
+    assert(await last.evaluate(el => document.activeElement === el))
+    await last.press('Home')
+    assert(await control('01').evaluate(el => document.activeElement === el))
   }
   await show('filters')
   await activate('more-filters')

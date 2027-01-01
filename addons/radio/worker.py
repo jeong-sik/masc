@@ -39,7 +39,8 @@ from inputs import GuestQuestionFields, Refusal, fields, require_bool, require_e
 from listener_tally import SECONDS_PER_HOUR, ListenerSampler, hour_start
 from media_vault import ASSET_KINDS, ORIGINS
 from models import (
-    AIR_TICK_SECONDS, LISTENER_REPORT_SECONDS_MIN, PRIVATE_NOTE_MAX, ControlCommand, Delivery, LiveConfig,
+    AIR_TICK_SECONDS, HOST_PIPE_TIMEOUT_SECONDS, LISTENER_REPORT_SECONDS_MIN, PRIVATE_NOTE_MAX,
+    STATION_HANDSHAKE_TIMEOUT, ControlCommand, Delivery, LiveConfig,
     PlaybackMode, PresenterReview, ReplyDecision, RequestStatus, SegmentStatus, directory, handle, load_spotify_toml,
     plain, read_private_file, slug, token, workspace_root,
 )
@@ -112,7 +113,7 @@ class HostQuestions(StdioLineProcess[str]):
 
     def __init__(self, program: str, state: Path, settings: Path | None, limit: int):
         super().__init__(
-            program, name="radio-patchbay", logger=LOG, greeting_timeout=10.0,
+            program, name="radio-patchbay", logger=LOG, greeting_timeout=STATION_HANDSHAKE_TIMEOUT,
             same_names=compatible,
             not_runnable="unavailable", other_names="incompatible",
             arguments=("radio-patchbay", "--state", str(state), "--max-reply-bytes", str(limit),
@@ -122,7 +123,7 @@ class HostQuestions(StdioLineProcess[str]):
 
     async def call(self, name: str, args: dict) -> dict:
         line = json.dumps([name, args], ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-        reply = await self.request_until(line, asyncio.get_running_loop().time() + 30.0)
+        reply = await self.request_until(line, asyncio.get_running_loop().time() + HOST_PIPE_TIMEOUT_SECONDS)
         if isinstance(reply, ExchangeFailure):
             raise OSError("The station could not reach its questions desk")
         try:

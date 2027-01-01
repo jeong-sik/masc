@@ -105,7 +105,8 @@ class EditSettingsTests(unittest.TestCase):
             ([{"key": "name", "text": "a", "boolean": True}], "exactly one"),
             ([{"key": "name", "text": "a"}, {"key": "name", "text": "b"}], "once"),
             ([{"key": "song_cooldown_hours", "integer": True}], "another type"),
-            ([{"key": "song_cooldown_hours", "integer": 2**53}], "another type"),
+            ([{"key": "song_cooldown_hours", "integer": 2**53}], "safe integer range"),
+            ([{"key": "song_cooldown_hours", "integer": -(2**53)}], "safe integer range"),
         ):
             with self.subTest(items=items), self.assertRaisesRegex(ValueError, message):
                 parse_changes(items)

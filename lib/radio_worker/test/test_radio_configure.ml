@@ -88,15 +88,17 @@ title = "Morning"
 |} in
   Out_channel.with_open_bin path (fun channel -> output_string channel text);
   Unix.chmod path 0o600;
-  let on_air base = Database.snapshot db (fun db -> Channels.on_air db base) in
+  let on_air = Configure.check_edit db in
   let change host = ok (Desk.request (`Assoc [
     "action", `String "save_programmes"; "revision", `String (Desk.revision text);
     "programmes", `List [ `Assoc [
       "channel", `String "main"; "start_hour", `Int 8;
       "values", `List [ `Assoc [ "key", `String "host"; "text", `String host ] ] ] ] ])) in
   (match Desk.perform ~on_air ~fits None path (change "guest") with
-   | Error (Desk.Private _) -> ()
-   | Error (Desk.Invalid why) -> Alcotest.fail why
+   | Error (Desk.Invalid why) ->
+     Alcotest.(check bool) "the operator gets the conflicting host" true
+       (List.mem "guest" (String.split_on_char ' ' why))
+   | Error (Desk.Private why) -> Alcotest.fail why
    | Ok _ -> Alcotest.fail "the guest is already hosting the pop-up");
   Alcotest.(check string) "the conflict changed no bytes" text (ok (Desk.read path));
   let page = ok (Result.map_error Desk.diagnostic (Desk.perform ~on_air ~fits None path (change "another"))) in
@@ -110,6 +112,9 @@ let test_unreadable_records ~folder:_ db =
   let changed = ok (Database.transaction db (fun writer ->
     Database.change writer "UPDATE dynamic_channels SET panelists_json = 'null'" [])) in
   Alcotest.(check int) "one stored panel is unreadable" 1 changed;
+  (match Configure.check_edit db (ok (Config.of_toml original)) with
+   | Error (Radio_station.Desk.Private _) -> ()
+   | Ok _ | Error (Radio_station.Desk.Invalid _) -> Alcotest.fail "a storage failure cannot be shown");
   match Configure.status config db ~load ~now ~fits with
   | Error (Failed _) -> ()
   | Ok _ | Error (Refused _) -> Alcotest.fail "an unreadable channel must fail the status read"

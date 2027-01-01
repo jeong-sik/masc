@@ -16,6 +16,14 @@ type t = {
   services : Radio_search.Services.t;
 }
 
+let check_edit db base =
+  let module Desk = Radio_station.Desk in
+  let* assembled = Desk.internal (Radio_store.Database.snapshot db (fun reading ->
+    Ok (Radio_store.Channels.assemble reading base))) in
+  Result.map_error (function
+    | Radio_store.Channels.Incompatible why -> Desk.Invalid why
+    | Radio_store.Channels.Records why -> Desk.Private why) assembled
+
 let spotify config ~reload =
   let setting = match config.spotify_toml with
     | None -> Some false

@@ -16,11 +16,12 @@ let value item =
   let* key = Table.required Result.ok item "key" in
   let given = function
     | "boolean", value -> Option.map (fun flag -> Edit.Flag flag) (Table.flag_of value)
-    | "integer", value ->
-      Option.bind (Table.whole_of value) (fun number -> if Edit.exact number then Some (Edit.Number number) else None)
+    | "integer", value -> Option.map (fun number -> Edit.Number number) (Table.whole_of value)
     | "text", value -> Option.map (fun text -> Edit.Text text) (Table.text_of value)
     | _ -> None in
   match List.map given (List.remove_assoc "key" item.fields) with
+  | [ Some (Edit.Number number) ] when not (Edit.exact number) ->
+    Table.error "%s is outside the dashboard's safe integer range (-9007199254740991 to 9007199254740991)" key
   | [ Some value ] -> Ok (key, value)
   | _ -> Table.error "%s must have one of a boolean, an integer and a text" key
 
@@ -163,7 +164,7 @@ let perform ?(on_air = Result.ok) ~fits writes path request =
       let* (_ : Config.t) = internal (Config.of_toml was) in
       let* text = input (change was) in
       let* candidate = input (Config.of_toml text) in
-      let* (_ : Config.t) = internal (on_air candidate) in
+      let* (_ : Config.t) = on_air candidate in
       let* page = internal (page text) in
       if not (fits page) then Error (Invalid "the station's settings do not fit in one answer")
       else

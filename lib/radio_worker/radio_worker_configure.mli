@@ -11,6 +11,12 @@ type t = {
   services : Radio_search.Services.t;
 }
 
+val check_edit :
+  Radio_store.Database.t -> Radio_station.Config.t ->
+  (Radio_station.Config.t, Radio_station.Desk.problem) result
+(** A scheduling conflict is actionable by the operator. Failure to read
+    the records stays private. Check both in one database snapshot. *)
+
 val status :
   t -> Radio_store.Database.t -> load:(unit -> (Radio_station.Config.t, string) result) ->
   now:(unit -> float) -> fits:(Yojson.Safe.t -> bool) -> (Yojson.Safe.t, Radio_store.Command.trouble) result

@@ -21,7 +21,7 @@ export type SettingChange =
 export type SettingsDraft = Readonly<Record<string, boolean | string>>
 export type SettingsPlan =
   | { readonly kind: 'valid'; readonly changes: readonly SettingChange[] }
-  | { readonly kind: 'invalid'; readonly keys: readonly string[] }
+  | { readonly kind: 'invalid'; readonly keys: readonly string[]; readonly outOfRange: readonly string[] }
 
 const INTEGER = /^-?\d+$/
 
@@ -41,7 +41,7 @@ export function draftOf(settings: StationSettings): SettingsDraft {
     [item.key, item.kind === 'integer' ? String(item.value) : item.value]))
 }
 
-function changeOf(item: StationSetting, entry: boolean | string | undefined): SettingChange | 'same' | 'invalid' {
+function changeOf(item: StationSetting, entry: boolean | string | undefined): SettingChange | 'same' | 'invalid' | 'outOfRange' {
   switch (item.kind) {
     case 'boolean':
       if (typeof entry !== 'boolean') return 'invalid'
@@ -52,7 +52,8 @@ function changeOf(item: StationSetting, entry: boolean | string | undefined): Se
     case 'integer': {
       const text = typeof entry === 'string' ? entry.trim() : ''
       const number = Number(text)
-      if (!INTEGER.test(text) || !Number.isSafeInteger(number)) return 'invalid'
+      if (!INTEGER.test(text)) return 'invalid'
+      if (!Number.isSafeInteger(number)) return 'outOfRange'
       return number === item.value ? 'same' : { key: item.key, integer: number }
     }
   }
@@ -62,10 +63,14 @@ function changeOf(item: StationSetting, entry: boolean | string | undefined): Se
 export function planOf(settings: StationSettings, draft: SettingsDraft): SettingsPlan {
   const changes: SettingChange[] = []
   const invalid: string[] = []
+  const outOfRange: string[] = []
   for (const item of settings.settings) {
     const change = changeOf(item, draft[item.key])
-    if (change === 'invalid') invalid.push(item.key)
+    if (change === 'outOfRange') outOfRange.push(item.key)
+    else if (change === 'invalid') invalid.push(item.key)
     else if (change !== 'same') changes.push(change)
   }
-  return invalid.length ? { kind: 'invalid', keys: invalid } : { kind: 'valid', changes }
+  return invalid.length || outOfRange.length
+    ? { kind: 'invalid', keys: invalid, outOfRange }
+    : { kind: 'valid', changes }
 }

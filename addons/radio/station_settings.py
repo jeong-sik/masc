@@ -111,7 +111,10 @@ def parse_changes(items: object) -> tuple[Change, ...]:
             case Kind.BOOLEAN:
                 valid = isinstance(value, bool)
             case Kind.INTEGER:
-                valid = isinstance(value, int) and not isinstance(value, bool) and abs(value) <= JSON_SAFE_INTEGER
+                valid = isinstance(value, int) and not isinstance(value, bool)
+                if valid and abs(value) > JSON_SAFE_INTEGER:
+                    raise ValueError(f"{item['key']} is outside the dashboard's safe integer range "
+                                     f"({-JSON_SAFE_INTEGER} to {JSON_SAFE_INTEGER})")
             case Kind.TEXT:
                 valid = isinstance(value, str)
         if not valid:

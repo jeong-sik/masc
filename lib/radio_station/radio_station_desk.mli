@@ -25,7 +25,7 @@ val diagnostic : problem -> string
 (** For local diagnostics only. *)
 
 val perform :
-  ?on_air:(Radio_station_config.t -> (Radio_station_config.t, string) result) ->
+  ?on_air:(Radio_station_config.t -> (Radio_station_config.t, problem) result) ->
   fits:(Yojson.Safe.t -> bool) -> Addon_records.Writes.t option -> string -> request ->
   (Yojson.Safe.t, problem) result
 (** Check the candidate with the live channel and schedule overrides

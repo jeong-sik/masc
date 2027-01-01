@@ -1,7 +1,7 @@
 """Changing single values of station.toml and keeping every other character.
 
 The operator's pages use this: station_settings for the [station] table and
-station_programmes for a programme. Each edit is checked by reading the whole
+station_programmes for the timetable. Each edit is checked by reading the whole
 result again, so a file written in a form not expected here is refused.
 """
 

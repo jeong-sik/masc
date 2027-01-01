@@ -1,3 +1,3 @@
 ### Added
 
-- Edit a Radio programme on the dashboard. In **Add-ons**, the live Radio installation has a **편성** screen with every channel's programmes. Choose one to change its title, description, aim, music, host or panel. Saving rewrites only those lines of `station.toml` and keeps its comments, and a text that the station would not load is refused. Hours and new programmes are still edited in the file.
+- Edit the Radio timetable on the dashboard. In **Add-ons**, the live Radio installation has a **편성** screen with every channel's programmes. Change a programme's hours, title, description, aim, music, host or panel, take it off the timetable, or put a new one in free hours. All the changes are saved together to `station.toml`. Other lines and the comments stay, and a timetable that the station would not load is refused.

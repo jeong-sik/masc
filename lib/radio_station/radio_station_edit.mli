@@ -16,9 +16,14 @@ val change : string -> (string * value) list -> (string, string) result
 val speaker : string -> string -> Radio_station_config.speech -> (string, string) result
 (** How somebody speaks, by their name. *)
 
-(** {1 Programmes} *)
+(** {1 The timetable} *)
 
-type said = About of Radio_station_config.about * string | Host of string | Panel of string list
+type said =
+  | Start of int
+  | End of int
+  | About of Radio_station_config.about * string
+  | Host of string
+  | Panel of string list
 (** One thing that [station.toml] says of a programme. *)
 
 val unsaid : said list
@@ -32,16 +37,20 @@ val now : Radio_station_table.table -> said -> (said, string) result
 
 val channels :
   string ->
-  (Radio_station_config.t
-   * (Radio_station_config.channel * (string * int) list * Radio_station_table.table list) list, string) result
-(** Each channel of this [station.toml] with the place of its table, as
-    {!Toml_line_editor.edit_entry_at} counts it, and the tables of its
-    programmes in the order of the file. *)
+  (Radio_station_config.t * (Radio_station_config.channel * Radio_station_table.table list) list, string) result
+(** Each channel of this [station.toml] and the tables of its programmes, in the
+    order of the file. *)
 
-val programme :
-  string -> channel:string -> start_hour:int -> said list -> (string, string) result
-(** Say something else about the programme of this channel that starts at this
-    hour, in the lines below its own header. *)
+type edit =
+  | Change of { channel : string; start_hour : int; values : said list }
+  | Remove of { channel : string; start_hour : int }
+  | Add of { channel : string; values : said list }
+(** [start_hour] is when the programme starts in the file. *)
+
+val programmes : string -> edit list -> (string, string) result
+(** Make all these edits, each in the lines below its programme's own header. The
+    station is asked about the result alone, so that programmes can change
+    places. *)
 
 val save : Addon_records.Writes.t option -> string -> was:string -> string -> (unit, string) result
 (** Check the expected contents and permissions before staging and again

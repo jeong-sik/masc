@@ -673,18 +673,26 @@ TOOL_SPECS = {
     "radio_settings": (
         "Operator-only edits of station.toml. status lists the one-line [station] values with the kind each "
         "has now; save takes the status revision and the changed values, each as key plus one field named "
-        "after that kind. programmes lists every channel's programmes, who can be on them and the longest "
-        "text of each key; save_programme takes that revision, the channel, the programme's start_hour and "
-        "the changed values, each as key plus text, or panelists plus names. Both keep every other line and "
-        "refuse a result the station would not load.",
+        "after that kind. programmes lists every channel's timetable, who can be on it and the longest text of "
+        "each key; save_programmes takes that revision and the programmes to edit. channel, start_hour and "
+        "values change the one that starts at that hour in the file, channel and values without a start_hour "
+        "add one, and channel, start_hour and remove=true take one off. Each value is key plus text, hour for "
+        "start_hour and end_hour, or names for panelists. All of them are saved together or not at all. Both "
+        "saves keep every other line and refuse a result the station would not load.",
         closed({
-            "action": {"type": "string", "enum": ["status", "save", "programmes", "save_programme"]},
-            "revision": STR, "channel": STR,
-            "start_hour": {"type": "integer", "minimum": 0, "maximum": 23},
+            "action": {"type": "string", "enum": ["status", "save", "programmes", "save_programmes"]},
+            "revision": STR,
             "values": {"type": "array", "minItems": 1, "items": closed({
                 "key": STR, "boolean": BOOL, "integer": {"type": "integer"}, "text": {"type": "string"},
-                "names": {"type": "array", "items": STR},
             }, ("key",))},
+            "programmes": {"type": "array", "minItems": 1, "items": closed({
+                "channel": STR, "start_hour": {"type": "integer", "minimum": 0, "maximum": 23},
+                "remove": {"type": "boolean", "enum": [True]},
+                "values": {"type": "array", "minItems": 1, "items": closed({
+                    "key": STR, "text": {"type": "string"}, "hour": {"type": "integer", "minimum": 0, "maximum": 24},
+                    "names": {"type": "array", "items": STR},
+                }, ("key",))},
+            }, ("channel",))},
         }, ("action",)),
     ),
     "radio_configure": (

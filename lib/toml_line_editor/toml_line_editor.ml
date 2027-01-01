@@ -1810,36 +1810,6 @@ let set_entry_fields ~segments body fields =
   Ok (updated @ nested)
 ;;
 
-let edit_entry_at content ~path fields =
-  let* lines, trailing_newline = readable_lines content in
-  let opens segments line =
-    match header_of_line line with
-    | Some (Table_array found) -> List.equal String.equal found segments
-    | Some (Table _) | None -> false
-  in
-  (* [lines] are those of the entry that holds the next array of [path]. *)
-  let rec within segments lines = function
-    | [] -> Result.map Option.some (set_entry_fields ~segments lines fields)
-    | (key, position) :: path ->
-      let segments = segments @ [ key ] in
-      let rec seek before position lines =
-        match find_structural_index (opens segments) lines with
-        | None -> Ok None
-        | Some header ->
-          let passed, rest = split_at (header + 1) lines in
-          let body, after = split_entry_body ~segments rest in
-          if position = 0
-          then
-            Result.map
-              (Option.map (fun body -> before @ passed @ body @ after))
-              (within segments body path)
-          else seek (before @ passed @ body) (position - 1) after
-      in
-      seek [] position lines
-  in
-  Result.map (Option.map (join_lines ~trailing_newline)) (within [] lines path)
-;;
-
 let upsert_table_array_entry content ~path ~id_key ~id ~fields =
   let refused result = Result.map_error (fun refusal -> Entry_refused refusal) result in
   let* lines, _trailing = refused (readable_lines content) in
@@ -1884,6 +1854,89 @@ let upsert_table_array_entry content ~path ~id_key ~id ~fields =
 let documentation_of_next_header body =
   let documented = trailing_documentation_count body in
   snd (split_at (List.length body - documented) body)
+;;
+
+(* Put [change ~segments header body] in place of the entry that [path] counts
+   its way to. [None] when no header opens it, or when [change] gives none. *)
+let at_entry lines ~path change =
+  let opens segments line =
+    match header_of_line line with
+    | Some (Table_array found) -> List.equal String.equal found segments
+    | Some (Table _) | None -> false
+  in
+  (* [lines] are those of the entry that holds the next array of [path]. *)
+  let rec within segments lines = function
+    | [] -> Ok None
+    | (key, position) :: path ->
+      let segments = segments @ [ key ] in
+      let rec seek before position lines =
+        match find_structural_index (opens segments) lines with
+        | None -> Ok None
+        | Some index ->
+          let passed, rest = split_at index lines in
+          (match rest with
+           | [] -> Ok None
+           | header :: rest ->
+             let body, after = split_entry_body ~segments rest in
+             if position > 0
+             then seek (before @ passed @ (header :: body)) (position - 1) after
+             else
+               let* entry =
+                 match path with
+                 | [] -> change ~segments header body
+                 | _ :: _ -> Result.map (Option.map (List.cons header)) (within segments body path)
+               in
+               Ok (Option.map (fun entry -> before @ passed @ entry @ after) entry))
+      in
+      seek [] position lines
+  in
+  within [] lines path
+;;
+
+let edit_entry_at content ~path fields =
+  let* lines, trailing_newline = readable_lines content in
+  let change ~segments header body =
+    let* body = set_entry_fields ~segments body fields in
+    Ok (Some (header :: body))
+  in
+  Result.map (Option.map (join_lines ~trailing_newline)) (at_entry lines ~path change)
+;;
+
+let remove_entry_at content ~path =
+  let* lines, _trailing = readable_lines content in
+  let change ~segments:_ _header body = Ok (Some (documentation_of_next_header body)) in
+  Result.map (Option.map (join_lines ~trailing_newline:true)) (at_entry lines ~path change)
+;;
+
+let add_entry_at content ~path ~key fields =
+  let* lines, _trailing = readable_lines content in
+  let add ~segments lines =
+    let segments = segments @ [ key ] in
+    let path = render_path segments in
+    let direct =
+      match find_structural_index is_table_header lines with
+      | None -> lines
+      | Some first_header -> fst (split_at first_header lines)
+    in
+    if Option.is_some (find_structural_index (has_key ~key) direct)
+    then None
+    else (
+      let documented = trailing_documentation_count lines in
+      let own, next = split_at (List.length lines - documented) lines in
+      let block =
+        Printf.sprintf "[[%s]]" path
+        :: List.map (fun (key, value) -> value_line ~key ~value) fields
+      in
+      Some (append_table_array_entry own ~segments ~path ~block @ next))
+  in
+  let* edited =
+    match path with
+    | [] -> Ok (add ~segments:[] lines)
+    | _ :: _ ->
+      at_entry lines ~path (fun ~segments header body ->
+        Ok (Option.map (List.cons header) (add ~segments body)))
+  in
+  Ok (Option.map (join_lines ~trailing_newline:true) edited)
 ;;
 
 let remove_table_array_entry content ~path ~id_key ~id =

@@ -1084,7 +1084,42 @@ title = "d"
     (fun path ->
       Alcotest.(check (option string)) "no header opens this entry" None
         (edit ~path [ "title", Some (Toml_line_editor.String "e") ]))
-    [ [ "channels", 0; "shows", 1 ]; [ "channels", 2; "shows", 0 ]; [ "shows", 0 ]; [ "station", 0 ] ]
+    [ [ "channels", 0; "shows", 1 ]; [ "channels", 2; "shows", 0 ]; [ "shows", 0 ]; [ "station", 0 ] ];
+  let done_or_refused = function
+    | Ok edited -> edited
+    | Error refusal -> Alcotest.failf "refused: %s" (Toml_line_editor.refusal_message refusal)
+  in
+  let add ~path content =
+    done_or_refused
+      (Toml_line_editor.add_entry_at content ~path ~key:"shows" [ "title", Toml_line_editor.String "f" ])
+  in
+  let remove ~path content = done_or_refused (Toml_line_editor.remove_entry_at content ~path) in
+  Alcotest.(check (option string)) "what is added and removed again leaves nothing behind" (Some source)
+    (Option.bind (add source ~path:[ "channels", 0 ]) (remove ~path:[ "channels", 0; "shows", 1 ]));
+  Alcotest.(check (option string)) "a removed entry leaves the comment about the next one"
+    (Some
+       {|[[channels]]
+id = "one"
+[[channels.shows]]
+title = "a"
+[[channels]]
+id = "two"
+# the next one
+[[channels.shows]]
+title = "c" # as on the page
+panel = [
+  "x", # ]
+]
+
+[station]
+title = "d"
+|})
+    (remove source ~path:[ "channels", 1; "shows", 0 ]);
+  Alcotest.(check (option string)) "the first entry of an array goes to the end of its table"
+    (Some "[[channels]]\nid = \"one\"\n\n[[channels.shows]]\ntitle = \"f\"\n\n# two\n[[channels]]\nid = \"two\"\n")
+    (add "[[channels]]\nid = \"one\"\n\n# two\n[[channels]]\nid = \"two\"\n" ~path:[ "channels", 0 ]);
+  Alcotest.(check (option string)) "an array written as a value gets no header" None
+    (add "[[channels]]\nshows = []\n" ~path:[ "channels", 0 ])
 
 let test_a_standard_table_at_the_path_is_refused () =
   match

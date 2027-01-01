@@ -343,6 +343,20 @@ val edit_entry_at
     {!upsert_table_array_entry}. [None] when no header opens that entry, such as
     for an array written as a value. *)
 
+val remove_entry_at : string -> path:(string * int) list -> (string option, refusal) result
+(** Drop that entry and the tables below it, and leave the comments that
+    {!remove_table_array_entry} leaves. *)
+
+val add_entry_at
+  :  string
+  -> path:(string * int) list
+  -> key:string
+  -> (string * value) list
+  -> (string option, refusal) result
+(** Put another entry after the last one of the array [key] in the entry at
+    [path], or in the whole file when [path] is empty. [None] when the array is
+    written as a value, which a header would declare a second time. *)
+
 val remove_table_array_entry
   :  string
   -> path:string

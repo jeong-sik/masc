@@ -1,8 +1,9 @@
-import { Check, RotateCw, Save } from 'lucide-react'
+import { Check, Plus, RotateCw, Save, Trash2, Undo2 } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
 import { html } from '../../lib/html'
 import {
-  planOf, TEXTS, type Channel, type Programme, type ProgrammeDraft, type ProgrammePlan, type TextKey, type Timetable,
+  gapsOf, liveDrafts, newProgramme, planOf, rowsOf, TEXTS,
+  type Channel, type Draft, type Problem, type Row, type TextKey, type Timetable, type Values,
 } from './radio-programmes'
 import type { RadioVoiceSession } from './radio-voices'
 
@@ -10,71 +11,85 @@ const LABELS: Record<TextKey, string> = {
   title: '제목', concept: '소개', aim: '목표', topic: '주제', audience: '듣는 사람', sound: '음악 분위기',
   lens: '보는 관점', direction: '진행 방향', credit: '화면에 보일 진행자 이름',
 }
-type Place = { readonly channel: string; readonly start: number }
+const ONE_LINE: readonly TextKey[] = ['title', 'sound', 'credit']
+const STARTS = Array.from({ length: 24 }, (_, hour) => hour)
+const ENDS = STARTS.map(hour => hour + 1)
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : 'Radio Add-on의 응답을 확인하지 못했습니다.'
 }
 
-function keyOf(place: Place) {
-  return JSON.stringify([place.channel, place.start])
+function two(hour: number) {
+  return `${hour}`.padStart(2, '0')
 }
 
-function hours(programme: Programme) {
-  return [programme.start_hour, programme.end_hour].map(hour => `${hour}`.padStart(2, '0')).join('–')
-}
-
-function issueOf(plan: ProgrammePlan) {
-  switch (plan.kind) {
-    case 'valid': return ''
+function problemText(problem: Problem) {
+  switch (problem.kind) {
     case 'untitled': return '제목을 적어 주세요.'
-    case 'too_long': return `${LABELS[plan.key]}: ${plan.limit}자까지 적을 수 있습니다. 지금 ${plan.length}자입니다.`
+    case 'backwards': return '끝나는 시각이 시작보다 늦어야 합니다.'
+    case 'overlap': return `「${problem.title || '새 프로그램'}」과 시간이 겹칩니다.`
+    case 'too_long':
+      return `${LABELS[problem.key]}: ${problem.limit}자까지 적을 수 있습니다. 지금 ${problem.length}자입니다.`
+  }
+}
+
+function draftLabel(draft: Draft) {
+  switch (draft.kind) {
+    case 'add': return '새로 넣음'
+    case 'change': return '저장 전'
+    case 'remove': return '뺄 예정'
   }
 }
 
 export function ProgrammeDesk({ session }: { session: RadioVoiceSession }) {
   const [data, setData] = useState<Timetable | null>(null)
-  const [picked, setPicked] = useState<Place | null>(null)
-  const [drafts, setDrafts] = useState<Readonly<Record<string, ProgrammeDraft>>>({})
+  const [typed, setTyped] = useState<readonly Draft[]>([])
+  const [opened, setOpened] = useState('')
   const [busy, setBusy] = useState<'loading' | 'saving' | null>('loading')
   const [issue, setIssue] = useState('')
   const [notice, setNotice] = useState('')
   const lock = useRef(false)
+  const added = useRef(0)
 
-  const channel = data?.channels.find(item => item.id === picked?.channel)
-  const saved = channel?.programmes.find(item => item.start_hour === picked?.start)
-  const draft = picked ? drafts[keyOf(picked)] ?? {} : {}
-  const plan = data && saved ? planOf(saved, draft, data.limits) : null
-  const dirty = !!plan && (plan.kind !== 'valid' || plan.changes.length > 0)
+  const drafts = data ? liveDrafts(data, typed) : []
+  const plan = data ? planOf(data, typed) : null
   const credit = (who: string) => data?.people.find(item => item.name === who)?.credit ?? who
 
-  function keep(place: Place, next: ProgrammeDraft | null) {
-    setDrafts(({ [keyOf(place)]: _, ...others }) => next ? { ...others, [keyOf(place)]: next } : others)
-  }
-  function edit(change: ProgrammeDraft) {
-    if (!picked) return
-    keep(picked, { ...draft, ...change })
+  function put(before: Draft | null, after: Draft | null) {
+    setTyped(drafts.filter(draft => draft !== before).concat(after ?? []))
     setIssue('')
     setNotice('')
   }
+  function edit(channel: Channel, row: Row, values: Partial<Values>) {
+    if (row.draft?.kind === 'add') return put(row.draft, { ...row.draft, values: { ...row.draft.values, ...values } })
+    if (!row.saved) return
+    const earlier = row.draft?.kind === 'change' ? row.draft.values : {}
+    put(row.draft, { kind: 'change', channel: channel.id, start: row.saved.start_hour, values: { ...earlier, ...values } })
+  }
+  function add(channel: Channel, start: number, end: number) {
+    const id = `new-${added.current++}`
+    put(null, { kind: 'add', channel: channel.id, id, values: newProgramme(start, end) })
+    setOpened(JSON.stringify([channel.id, id]))
+  }
   async function request(save: boolean) {
     if (lock.current || !session.current()) return
-    const change = save && data && picked && plan?.kind === 'valid' && plan.changes.length
-      ? { revision: data.revision, place: picked, values: plan.changes } : null
+    const change = save && data && plan?.edits.length && !plan.problems.length
+      ? { revision: data.revision, edits: plan.edits } : null
     if (save && !change) return
     lock.current = true
     setBusy(save ? 'saving' : 'loading')
     setIssue('')
     setNotice('')
     try {
-      const fresh = change
-        ? await session.saveProgramme(change.revision, change.place.channel, change.place.start, change.values)
-        : await session.programmes()
+      const fresh = change ? await session.saveProgrammes(change.revision, change.edits) : await session.programmes()
       if (!session.current()) return
       setData(fresh)
       if (change) {
-        keep(change.place, null)
+        setTyped([])
+        setOpened('')
         setNotice('저장했습니다. station.toml에 쓰고 편성표를 다시 읽었습니다.')
+      } else if (liveDrafts(fresh, drafts).length < drafts.length) {
+        setNotice('편성표를 다시 읽었습니다. 파일에 이미 들어갔거나 프로그램이 없어진 변경은 뺐습니다.')
       }
     } catch (error) {
       if (session.current()) setIssue(message(error))
@@ -85,42 +100,54 @@ export function ProgrammeDesk({ session }: { session: RadioVoiceSession }) {
   }
   useLayoutEffect(() => { void request(false) }, [session])
 
-  function text(key: TextKey, programme: Programme) {
-    const value = draft[key] ?? programme[key]
-    const wrong = plan?.kind === 'too_long' ? plan.key === key : plan?.kind === 'untitled' && key === 'title'
+  function hourField(channel: Channel, row: Row, key: 'start_hour' | 'end_hour') {
+    const hour = row.now[key]
     return html`
-      <label key=${key} className="rset-field" data-changed=${value !== programme[key] || undefined}>
-        ${LABELS[key]}
-        <textarea rows=${key === 'title' || key === 'credit' || key === 'sound' ? 1 : 2} value=${value}
-          aria-invalid=${wrong || undefined}
-          onChange=${(e: ChangeEvent<HTMLTextAreaElement>) =>
-            edit({ [key]: e.currentTarget.value.replace(/\s*\n\s*/g, ' ') })}></textarea>
+      <label className="rset-field" data-changed=${hour !== row.saved?.[key] || undefined}>
+        ${key === 'start_hour' ? '시작' : '끝'}
+        <select value=${hour} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
+          edit(channel, row, { [key]: Number(e.currentTarget.value) })}>
+          ${(key === 'start_hour' ? STARTS : ENDS).map(at => html`<option key=${at} value=${at}>${two(at)}:00</option>`)}
+        </select>
       </label>
     `
   }
 
-  function people(timetable: Timetable, on: Channel, programme: Programme) {
-    if (programme.format === 'reading') {
+  function textField(channel: Channel, row: Row, key: TextKey, problem: Problem | undefined) {
+    const value = row.now[key]
+    const wrong = problem?.kind === 'too_long' ? problem.key === key : problem?.kind === 'untitled' && key === 'title'
+    return html`
+      <label key=${key} className="rset-field" data-changed=${value !== (row.saved?.[key] ?? '') || undefined}>
+        ${LABELS[key]}
+        <textarea rows=${ONE_LINE.includes(key) ? 1 : 2} value=${value} aria-invalid=${wrong || undefined}
+          onChange=${(e: ChangeEvent<HTMLTextAreaElement>) =>
+            edit(channel, row, { [key]: e.currentTarget.value.replace(/\s*\n\s*/g, ' ') })}></textarea>
+      </label>
+    `
+  }
+
+  function people(timetable: Timetable, channel: Channel, row: Row) {
+    if (row.now.format === 'reading') {
       return html`<p className="rv-hint">책을 읽는 프로그램이라 진행자와 패널이 없습니다.</p>`
     }
-    const host = draft.host ?? programme.host
-    const panel = draft.panelists ?? programme.panelists
+    const { host, panelists } = row.now
     return html`
-      <label className="rset-field" data-changed=${host !== programme.host || undefined}>
+      <label className="rset-field" data-changed=${host !== (row.saved?.host ?? '') || undefined}>
         진행자
-        <select value=${host} onChange=${(e: ChangeEvent<HTMLSelectElement>) => edit({ host: e.currentTarget.value })}>
-          <option value="">${on.default_host ? `채널 기본 진행자 (${credit(on.default_host)})` : '정하지 않음'}</option>
+        <select value=${host} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
+          edit(channel, row, { host: e.currentTarget.value })}>
+          <option value="">${channel.default_host ? `채널 기본 진행자 (${credit(channel.default_host)})` : '정하지 않음'}</option>
           ${timetable.people.filter(item => item.host).map(item =>
             html`<option key=${item.name} value=${item.name}>${item.credit}</option>`)}
         </select>
       </label>
       <div className="rset-switches" role="group" aria-label="패널">
         ${timetable.people.filter(item => item.panel).map(item => html`
-          <label key=${item.name} className="rset-switch"
-            data-changed=${panel.includes(item.name) !== programme.panelists.includes(item.name) || undefined}>
-            <input type="checkbox" checked=${panel.includes(item.name)}
-              onChange=${(e: ChangeEvent<HTMLInputElement>) => edit({
-                panelists: e.currentTarget.checked ? [...panel, item.name] : panel.filter(who => who !== item.name),
+          <label key=${item.name} className="rset-switch" data-changed=${
+            panelists.includes(item.name) !== !!row.saved?.panelists.includes(item.name) || undefined}>
+            <input type="checkbox" checked=${panelists.includes(item.name)}
+              onChange=${(e: ChangeEvent<HTMLInputElement>) => edit(channel, row, {
+                panelists: e.currentTarget.checked ? [...panelists, item.name] : panelists.filter(who => who !== item.name),
               })} />
             ${item.credit}
           </label>
@@ -130,64 +157,104 @@ export function ProgrammeDesk({ session }: { session: RadioVoiceSession }) {
     `
   }
 
+  function editor(timetable: Timetable, channel: Channel, row: Row) {
+    const problem = plan?.problems.find(item => item.channel === channel.id && item.row === row.key)?.problem
+    return html`
+      <fieldset className="rv-form" disabled=${!!busy} aria-label=${`${row.now.title || '새 프로그램'} 고치기`}>
+        <div className="rprog-hour-fields">
+          ${hourField(channel, row, 'start_hour')}${hourField(channel, row, 'end_hour')}
+        </div>
+        <div className="rset-fields">
+          ${TEXTS.filter(key => key !== 'credit').map(key => textField(channel, row, key, problem))}
+        </div>
+        <div className="rprog-people">
+          ${people(timetable, channel, row)}
+          ${row.now.format === 'hosted' && textField(channel, row, 'credit', problem)}
+        </div>
+        <div className="rv-actions">
+          ${row.draft?.kind === 'change' && html`<button type="button" onClick=${() => put(row.draft, null)}>
+            <${Undo2} size=${14} />이 프로그램 되돌리기</button>`}
+          <button type="button" onClick=${() => {
+            setOpened('')
+            put(row.draft, row.saved ? { kind: 'remove', channel: channel.id, start: row.saved.start_hour } : null)
+          }}><${Trash2} size=${14} />편성에서 빼기</button>
+        </div>
+      </fieldset>
+    `
+  }
+
+  function programme(timetable: Timetable, channel: Channel, row: Row) {
+    const key = JSON.stringify([channel.id, row.key])
+    const gone = row.draft?.kind === 'remove'
+    const open = opened === key && !gone
+    const host = row.now.format === 'reading' ? '' : row.now.host || channel.default_host
+    return html`
+      <li key=${key} data-gone=${gone || undefined}>
+        <button type="button" className="rprog-row" aria-expanded=${open} disabled=${busy === 'saving' || gone}
+          onClick=${() => setOpened(open ? '' : key)}>
+          <span className="rprog-hours">${two(row.now.start_hour)}–${two(row.now.end_hour)}</span>
+          <strong>${row.now.title || '새 프로그램'}</strong>
+          <span>${[host, ...row.now.panelists].filter(Boolean).map(credit).join(' · ')}</span>
+          ${row.draft && html`<span className="rprog-edited">${draftLabel(row.draft)}</span>`}
+        </button>
+        ${gone && html`<button type="button" disabled=${!!busy} onClick=${() => put(row.draft, null)}>
+          <${Undo2} size=${14} />되돌리기</button>`}
+        ${open && editor(timetable, channel, row)}
+      </li>
+    `
+  }
+
+  function gap(channel: Channel, start: number, end: number) {
+    return html`
+      <li key=${`gap-${start}`}>
+        <button type="button" className="rprog-row rprog-gap" disabled=${!!busy} onClick=${() => add(channel, start, end)}>
+          <span className="rprog-hours">${two(start)}–${two(end)}</span>
+          <span>비어 있음</span>
+          <span className="rprog-edited"><${Plus} size=${13} /> 프로그램 넣기</span>
+        </button>
+      </li>
+    `
+  }
+
+  const wrong = data && plan?.problems[0]
+  const wrongRow = wrong && data.channels.filter(item => item.id === wrong.channel)
+    .flatMap(item => rowsOf(item, drafts)).find(row => row.key === wrong.row)
   return html`
-    <div className="rv-desk rset-desk">
+    <div className="rv-desk rset-desk rprog-desk">
       <div className="rv-head">
-        <p className="rv-hint">편성표는 station.toml 한 곳에 있습니다. 프로그램을 골라 고치면 그 파일에 씁니다.
-          시간을 바꾸거나 프로그램을 더하는 일은 파일에서 해 주세요.</p>
+        <p className="rv-hint">편성표는 station.toml 한 곳에 있습니다. 여기서 시간과 내용을 고치고, 프로그램을 넣거나 뺀 뒤 한 번에 저장합니다.</p>
         <button className="rv-reload" type="button" disabled=${!!busy} onClick=${() => void request(false)}>
           <${RotateCw} size=${14} />${busy === 'loading' ? '불러오는 중' : '다시 불러오기'}
         </button>
       </div>
-      ${issue && html`<p role="alert">${issue}</p>`}
-      ${notice && html`<p role="status" className="rv-ok"><${Check} size=${15} /> ${notice}</p>`}
-      ${data?.channels.map(item => html`
-        <section key=${item.id} className="rprog-channel" aria-label=${item.name}>
-          <h4>${item.name}</h4>
-          ${!item.programmes.length && html`<p className="rv-hint">정해 둔 프로그램이 없습니다.</p>`}
-          <ol>
-            ${item.programmes.map(programme => {
-              const place = { channel: item.id, start: programme.start_hour }
-              const edits = drafts[keyOf(place)]
-              const edited = edits && planOf(programme, edits, data.limits)
-              const host = programme.host || item.default_host
-              return html`
-                <li key=${programme.start_hour}>
-                  <button type="button" aria-pressed=${programme === saved} disabled=${busy === 'saving'}
-                    onClick=${() => { setPicked(place); setIssue(''); setNotice('') }}>
-                    <span className="rprog-hours">${hours(programme)}</span>
-                    <strong>${programme.title}</strong>
-                    <span>${[host, ...programme.panelists].filter(Boolean).map(credit).join(' · ')}</span>
-                    ${edited && (edited.kind !== 'valid' || edited.changes.length > 0)
-                      && html`<span className="rprog-edited">저장 전</span>`}
-                  </button>
-                </li>
-              `
-            })}
-          </ol>
-        </section>
-      `)}
-      ${data && picked && channel && saved && html`
-        <fieldset className="rv-form" disabled=${!!busy} aria-label=${`${saved.title} 고치기`}>
-          <div className="rset-fields">
-            ${TEXTS.filter(key => key !== 'credit').map(key => text(key, saved))}
-          </div>
-          <div className="rprog-people">
-            ${people(data, channel, saved)}
-            ${saved.format === 'hosted' && text('credit', saved)}
-          </div>
-          ${plan && plan.kind !== 'valid' && html`<p role="alert">${issueOf(plan)}</p>`}
-          <p className="rv-hint">저장하면 이 프로그램에 준비해 둔 기획을 새로 짭니다.
-            제목이나 소개처럼 방송에 보이는 글을 바꾸면 검수 중인 원고도 새로 씁니다.</p>
+      ${data?.channels.map(channel => {
+        const rows = rowsOf(channel, drafts)
+        const items = [
+          ...rows.map(row => ({ at: row.now.start_hour, shown: programme(data, channel, row) })),
+          ...gapsOf(rows).map(({ start, end }) => ({ at: start, shown: gap(channel, start, end) })),
+        ].sort((a, b) => a.at - b.at)
+        return html`
+          <section key=${channel.id} className="rprog-channel" aria-label=${channel.name}>
+            <h4>${channel.name}${!channel.enabled && html` <span className="rv-hint">꺼진 채널</span>`}</h4>
+            <ol>${items.map(item => item.shown)}</ol>
+          </section>
+        `
+      })}
+      <div className="rprog-save">
+        ${issue && html`<p role="alert">${issue}</p>`}
+        ${notice && html`<p role="status" className="rv-ok"><${Check} size=${15} /> ${notice}</p>`}
+        ${wrong && html`<p role="alert">${wrongRow?.now.title || '새 프로그램'}: ${problemText(wrong.problem)}</p>`}
+        ${!!plan?.edits.length && html`
+          <p className="rv-hint">저장하면 바꾼 프로그램에 준비해 둔 기획과 곡 목록은 쓰지 않고 새로 짭니다.</p>
           <div className="rv-actions">
-            ${dirty && html`<button type="button" onClick=${() => { keep(picked, null); setIssue('') }}>변경 취소</button>`}
-            <button className="rv-save" type="button" disabled=${!dirty || plan?.kind !== 'valid'}
+            <button type="button" disabled=${!!busy} onClick=${() => { setTyped([]); setOpened(''); setIssue('') }}>모두 취소</button>
+            <button className="rv-save" type="button" disabled=${!!busy || plan.problems.length > 0}
               onClick=${() => void request(true)}>
-              <${Save} size=${15} />${busy === 'saving' ? '저장 중' : '프로그램 저장'}
+              <${Save} size=${15} />${busy === 'saving' ? '저장 중' : `바꾼 프로그램 ${plan.edits.length}개 저장`}
             </button>
           </div>
-        </fieldset>
-      `}
+        `}
+      </div>
     </div>
   `
 }

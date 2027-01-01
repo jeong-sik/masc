@@ -4,7 +4,7 @@ import { authSession, canManageWorkspaceContent, isEpochCurrent, resolveWorkspac
 import { apiMutate } from '../../core/transport'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { isRecord } from '../../lib/type-guards'
-import { parseTimetable, type ProgrammeChange } from './radio-programmes'
+import { parseTimetable, type ProgrammeEdit } from './radio-programmes'
 import { parseStationSettings, type SettingChange } from './radio-station-settings'
 import { isServingWorker, type LaneAddonInstanceRow } from './types'
 
@@ -183,10 +183,8 @@ export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, s
     saveSettings: async (revision: string, values: readonly SettingChange[]) =>
       parseStationSettings(await invoke({ action: 'save', revision, values }, 'radio_settings')),
     programmes: async () => parseTimetable(await invoke({ action: 'programmes' }, 'radio_settings')),
-    saveProgramme: async (revision: string, channel: string, startHour: number, values: readonly ProgrammeChange[]) =>
-      parseTimetable(await invoke({
-        action: 'save_programme', revision, channel, start_hour: startHour, values,
-      }, 'radio_settings')),
+    saveProgrammes: async (revision: string, programmes: readonly ProgrammeEdit[]) =>
+      parseTimetable(await invoke({ action: 'save_programmes', revision, programmes }, 'radio_settings')),
     async start(revision: string, speaker: string, route: RadioVoiceRoute,
                 text: string, backchannel: boolean, paid: boolean) {
       const result = await invoke({ action: 'preview', revision, speaker, route, text, backchannel, allow_paid: paid })

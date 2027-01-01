@@ -15,10 +15,10 @@ import hashlib
 from pathlib import Path
 import tomllib
 
-from inputs import fields, require_enum, require_int, require_str
+from inputs import fields, require_enum, require_str
 from models import LiveConfig, read_private_file, token
 from station_lines import checked, is_header, parse, splice
-from station_programmes import edit_programme, parse_programme, programmes
+from station_programmes import edit_programmes, parse_edits, programmes
 from voice_config import replace_station
 
 STALE = "Station settings changed. Read them again before saving."
@@ -184,7 +184,7 @@ class StationSettings:
         return {"revision": _revision(raw), **programmes(tomllib.loads(raw.decode("utf-8")))}
 
     async def invoke(self, args: dict, mark_effect) -> dict:
-        match require_enum(args["action"], "action", {*READS, "save", "save_programme"}):
+        match require_enum(args["action"], "action", {*READS, "save", "save_programmes"}):
             case "status":
                 fields(args, ("action",))
                 return self._status(self._read())
@@ -196,13 +196,11 @@ class StationSettings:
                 changes = parse_changes(args["values"])
                 return self._status(await self._save(args["revision"], mark_effect,
                                                      lambda raw: edit_settings(raw, changes)))
-            case _:  # save_programme
-                fields(args, ("action", "revision", "channel", "start_hour", "values"))
-                channel = require_str(args["channel"], "channel")
-                start_hour = require_int(args["start_hour"], "start_hour")
-                values = parse_programme(args["values"])
-                return self._programmes(await self._save(args["revision"], mark_effect, lambda raw: edit_programme(
-                    raw, channel, start_hour, values)))
+            case _:  # save_programmes
+                fields(args, ("action", "revision", "programmes"))
+                edits = parse_edits(args["programmes"])
+                return self._programmes(await self._save(args["revision"], mark_effect,
+                                                         lambda raw: edit_programmes(raw, edits)))
 
     async def _save(self, revision: object, mark_effect, edit: Callable[[bytes], bytes]) -> bytes:
         raw = self._read()

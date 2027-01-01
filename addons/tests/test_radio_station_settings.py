@@ -15,7 +15,7 @@ from worker import RadioWorker
 from air import AirEngine, LocalPlayback
 from models import LiveConfig, SegmentKind, StationConfig
 from search import TrackSearcher
-from station_programmes import edit_programme
+from station_programmes import Addition, Change, Edit, Removal, edit_programmes
 from station_settings import edit_settings, parse_changes, settings
 from store import RadioStore
 import voice
@@ -121,15 +121,15 @@ class EditSettingsTests(unittest.TestCase):
                          ["name", "prefer_auto_sources", "station_music"])
 
 
-class EditProgrammeTests(unittest.TestCase):
-    def edit(self, channel: str, hour: int, source: str = TIMETABLE, **values: str | list[str]) -> str:
-        return edit_programme(source.encode(), channel, hour, values).decode()
+class EditTimetableTests(unittest.TestCase):
+    def edit(self, *edits: Edit, source: str = TIMETABLE) -> str:
+        return edit_programmes(source.encode(), edits).decode()
 
     def test_one_programme_changes_and_every_other_line_stays(self):
-        updated = self.edit("main", 8, concept="기사로 따져 보는 대담", panelists=["ben"], aim="출처까지 짚는다")
+        values = {"concept": "기사로 따져 보는 대담", "panelists": ["ben"], "aim": "출처까지 짚는다"}
+        updated = self.edit(Change("main", 8, values))
         document = tomllib.loads(TIMETABLE)
-        document["channels"][0]["shows"][0].update(
-            concept="기사로 따져 보는 대담", panelists=["ben"], aim="출처까지 짚는다")
+        document["channels"][0]["shows"][0].update(values)
         self.assertEqual(tomllib.loads(updated), document)
         before, after = TIMETABLE.splitlines(), updated.splitlines()
         self.assertEqual([line for line in before if line not in after], [
@@ -138,26 +138,72 @@ class EditProgrammeTests(unittest.TestCase):
             '  concept = "기사로 따져 보는 대담"', '  panelists = ["ben"] # both', '  aim = "출처까지 짚는다"'])
 
     def test_the_same_hour_of_another_channel_is_another_programme(self):
-        document = tomllib.loads(self.edit("cinema", 8, title="둘째 상영", sound="영화음악"))
+        document = tomllib.loads(self.edit(Change("cinema", 8, {"title": "둘째 상영", "sound": "영화음악"})))
         self.assertEqual(document["channels"][0], tomllib.loads(TIMETABLE)["channels"][0])
         self.assertEqual(document["channels"][1]["shows"], [
             {"start_hour": 8, "end_hour": 9, "title": "둘째 상영", "host": "ben", "sound": "영화음악"}])
 
+    def test_programmes_change_places_in_one_edit(self):
+        updated = self.edit(Change("main", 8, {"start_hour": 14, "end_hour": 16}),
+                            Change("main", 14, {"start_hour": 8, "end_hour": 10}))
+        shows = tomllib.loads(updated)["channels"][0]["shows"]
+        self.assertEqual([(show["title"], show["start_hour"], show["end_hour"]) for show in shows],
+                         [("아침 대담", 14, 16), ("낭독", 8, 10)])
+
+    def test_a_programme_leaves_and_another_takes_its_hours(self):
+        updated = self.edit(Removal("main", 8), Addition("main", {
+            "start_hour": 8, "end_hour": 11, "title": "새 아침", "panelists": [], "host": "", "aim": "짧게"}))
+        document = tomllib.loads(updated)
+        self.assertEqual(document["channels"][0]["shows"], [
+            {"start_hour": 14, "end_hour": 16, "title": "낭독", "format": "reading"},
+            {"index": 1, "start_hour": 8, "end_hour": 11, "title": "새 아침", "aim": "짧게"}])
+        self.assertEqual(document["channels"][1], tomllib.loads(TIMETABLE)["channels"][1])
+        # What is written above a programme can be about more than that programme.
+        self.assertEqual([line for line in updated.splitlines() if line.strip().startswith("#")],
+                         ["# station notes stay", "  # the morning", "  # a book"])
+
+    def test_a_guest_cannot_be_booked_for_another_programme_by_its_number(self):
+        source = TIMETABLE.replace("  start_hour = 14", "  index = 0\n  start_hour = 14").replace(
+            "  start_hour = 8\n  end_hour = 10", "  index = 2\n  start_hour = 8\n  end_hour = 10")
+        updated = self.edit(*(Addition("main", {"start_hour": hour, "end_hour": hour + 1, "title": "밤"})
+                              for hour in (20, 21)), source=source)
+        self.assertEqual([show["index"] for show in tomllib.loads(updated)["channels"][0]["shows"]], [2, 0, 1, 3])
+
+    def test_a_channel_loses_its_last_programme_and_gets_a_first_one(self):
+        emptied = self.edit(Removal("cinema", 8))
+        self.assertNotIn("shows", tomllib.loads(emptied)["channels"][1])
+        filled = self.edit(Addition("cinema", {"start_hour": 0, "end_hour": 24, "title": "종일"}), source=emptied)
+        self.assertEqual(tomllib.loads(filled)["channels"][1]["shows"], [
+            {"index": 0, "start_hour": 0, "end_hour": 24, "title": "종일"}])
+
     def test_a_station_of_one_channel_keeps_its_programmes_in_shows(self):
         source = SOURCE + '[[shows]]\nstart_hour = 0\nend_hour = 1\ntitle = "밤"'
-        document = tomllib.loads(self.edit("main", 0, source, concept="조용히"))
-        self.assertEqual(document["shows"], [{"start_hour": 0, "end_hour": 1, "title": "밤", "concept": "조용히"}])
+        updated = self.edit(Change("main", 0, {"concept": "조용히"}),
+                            Addition("main", {"start_hour": 1, "end_hour": 2, "title": "새벽"}), source=source)
+        self.assertEqual(tomllib.loads(updated)["shows"], [
+            {"start_hour": 0, "end_hour": 1, "title": "밤", "concept": "조용히"},
+            {"index": 1, "start_hour": 1, "end_hour": 2, "title": "새벽"}])
+        first = self.edit(Addition("main", {"start_hour": 1, "end_hour": 2, "title": "새벽"}), source=SOURCE)
+        self.assertEqual(tomllib.loads(first)["shows"], [
+            {"index": 0, "start_hour": 1, "end_hour": 2, "title": "새벽"}])
 
     def test_refuses_what_the_station_would_not_load_or_the_editor_cannot_place(self):
-        inline = SOURCE + '[[channels]]\nid = "main"\nname = "메인"\nshows = [{ start_hour = 0, end_hour = 1, title = "밤" }]\n'
-        for source, channel, hour, values in (
-            (TIMETABLE, "main", 9, {"title": "없는 시각"}), (TIMETABLE, "night", 8, {"title": "없는 채널"}),
-            (TIMETABLE, "main", 8, {"title": ""}), (TIMETABLE, "main", 8, {"concept": "x" * 161}),
-            (TIMETABLE, "main", 8, {"host": "ben"}), (TIMETABLE, "main", 8, {"panelists": ["bad name"]}),
-            (TIMETABLE, "main", 14, {"host": "ann"}), (inline, "main", 0, {"title": "새 제목"}),
+        channel = SOURCE + '[[channels]]\nid = "main"\nname = "메인"\n'
+        inline = channel + 'shows = [{ start_hour = 0, end_hour = 1, title = "밤" }]\n'
+        night = {"start_hour": 20, "end_hour": 21, "title": "밤"}
+        for source, edit in (
+            (TIMETABLE, Change("main", 9, {"title": "없는 시각"})), (TIMETABLE, Change("night", 8, {"title": "없는 채널"})),
+            (TIMETABLE, Change("main", 8, {"title": ""})), (TIMETABLE, Change("main", 8, {"concept": "x" * 161})),
+            (TIMETABLE, Change("main", 8, {"host": "ben"})), (TIMETABLE, Change("main", 8, {"panelists": ["bad name"]})),
+            (TIMETABLE, Change("main", 14, {"host": "ann"})), (TIMETABLE, Change("main", 8, {"end_hour": 15})),
+            (TIMETABLE, Change("main", 8, {"end_hour": 8})), (TIMETABLE, Removal("main", 9)),
+            (TIMETABLE, Addition("main", night | {"start_hour": 15})), (TIMETABLE, Addition("main", night | {"title": ""})),
+            (TIMETABLE, Addition("night", night)), (inline, Change("main", 0, {"title": "새 제목"})),
+            (inline, Removal("main", 0)), (inline, Addition("main", night)),
+            (channel + "shows = []\n", Addition("main", night)),
         ):
-            with self.subTest(channel=channel, hour=hour, values=values), self.assertRaises(ValueError):
-                self.edit(channel, hour, source, **values)
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                self.edit(edit, source=source)
 
 
 class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
@@ -219,20 +265,33 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
             {"name": "radio.dj", "credit": "radio.dj", "host": True, "panel": False}])
         morning = page["channels"][0]["programmes"][0]
         self.assertEqual((morning["start_hour"], morning["host"], morning["panelists"]), (8, "", ["ann", "ben"]))
-        asked = {"channel": "main", "start_hour": 8, "values": [
-            {"key": "title", "text": "새 아침"}, {"key": "panelists", "names": ["ann"]}]}
-        saved = await self.invoke("save_programme", revision=page["revision"], **asked)
-        self.assertEqual(saved["channels"][0]["programmes"][0], {**morning, "title": "새 아침", "panelists": ["ann"]})
-        show = self.config.station.channel("main").shows[0]
-        self.assertEqual((show.title, show.panelists), ("새 아침", ("ann",)))
+        asked = [{"channel": "main", "start_hour": 8, "values": [
+                     {"key": "title", "text": "새 아침"}, {"key": "panelists", "names": ["ann"]},
+                     {"key": "end_hour", "hour": 9}]},
+                 {"channel": "main", "start_hour": 14, "remove": True},
+                 {"channel": "cinema", "values": [
+                     {"key": "start_hour", "hour": 20}, {"key": "end_hour", "hour": 24}, {"key": "title", "text": "심야"}]}]
+        saved = await self.invoke("save_programmes", revision=page["revision"], programmes=asked)
+        self.assertEqual(saved["channels"][0]["programmes"], [
+            {**morning, "title": "새 아침", "panelists": ["ann"], "end_hour": 9}])
+        show, = self.config.station.channel("main").shows
+        self.assertEqual((show.title, show.panelists, show.end_hour), ("새 아침", ("ann",), 9))
+        self.assertEqual([show.title for show in self.config.station.channel("cinema").shows], ["첫 상영", "심야"])
         written = self.path.read_bytes()
-        stale = await self.invoke("save_programme", expected="failed_before_effect", revision=page["revision"], **asked)
+        stale = await self.invoke("save_programmes", expected="failed_before_effect", revision=page["revision"],
+                                  programmes=asked)
         self.assertIn("changed", stale["message"])
-        for values in ([], [{"key": "start_hour", "text": "9"}], [{"key": "panelists", "text": "ann"}],
-                       [{"key": "title", "names": ["ann"]}], [{"key": "title", "text": "a"}, {"key": "title", "text": "b"}]):
-            with self.subTest(values=values):
-                await self.invoke("save_programme", expected="failed_before_effect", revision=saved["revision"],
-                                  channel="main", start_hour=8, values=values)
+        here, title = {"channel": "main", "start_hour": 8}, [{"key": "title", "text": "a"}]
+        for programmes in ([], [here], [{"channel": "main"}], [{**here, "values": []}], [{**here, "remove": False}],
+                           [{**here, "values": title, "remove": True}], [{**here, "values": title * 2}],
+                           [{**here, "values": title}, {**here, "remove": True}], [{"channel": "main", "remove": True}],
+                           *([{**here, "values": [value]}] for value in (
+                               {"key": "start_hour", "text": "9"}, {"key": "end_hour", "hour": True},
+                               {"key": "panelists", "text": "ann"}, {"key": "title", "names": ["ann"]},
+                               {"key": "format", "text": "reading"}))):
+            with self.subTest(programmes=programmes):
+                await self.invoke("save_programmes", expected="failed_before_effect", revision=saved["revision"],
+                                  programmes=programmes)
         self.assertEqual(self.path.read_bytes(), written)
 
 

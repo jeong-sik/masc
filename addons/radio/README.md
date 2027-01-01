@@ -3908,20 +3908,34 @@ The same controls are the operator-only `radio_settings` tool. `status` lists
 the values, and `save` takes the revision with a list such as
 `[{ "key": "prefer_auto_sources", "boolean": false }]`.
 
-Choose **편성** to edit what each programme is about and who is on it: its
-title, `concept`, `aim`, `topic`, `audience`, `sound`, `lens`, `direction`,
-`credit`, host and panel. `station.toml` is the only place that holds these,
-and the screen shows each text as the file has it. Saving rewrites the lines
-of that one programme and keeps the rest, with the same refusals as above.
-The programme must stand below its own `[[channels.shows]]` or `[[shows]]`
-header. Hosts and panelists are chosen among those the file already names,
-because a new one also needs its webhook published. Hours, `format` and the
-list of programmes are edited in the file. A brief prepared for the programme
-is asked for again after any of these values changes. In the tool,
-`programmes` lists them, and `save_programme` takes the revision, the
-channel, the `start_hour` and a list such as
-`[{ "key": "concept", "text": "..." }, { "key": "panelists", "names": ["..."] }]`.
-A timetable set on the air with `radio_configure` covers the one in the file.
+Choose **편성** to edit the timetable: when each programme starts and ends,
+what it is about (its title, `concept`, `aim`, `topic`, `audience`, `sound`,
+`lens`, `direction` and `credit`) and who is on it. Take a programme off the
+timetable, or choose the hours that are free to put in another.
+`station.toml` is the only place that holds these, and the screen shows each
+text as the file has it. All the changes are saved together, so two
+programmes can change places in one save. Only the lines of those programmes
+are rewritten, with the same refusals as above. A programme must stand below
+its own `[[channels.shows]]` or `[[shows]]` header. Comments stay when the
+programme below them goes.
+
+Hosts and panelists are chosen among those the file already names, because a
+new one also needs its webhook published. `format` is edited in the file. A
+brief and a song list prepared for a programme are asked for again after any
+of its values changes. An opening in `programme-music.toml` names its
+programme by hour and title, so change it there too. A timetable set on the
+air with `radio_configure` covers the one in the file.
+
+In the tool, `programmes` lists the timetable and `save_programmes` takes the
+revision and the programmes to edit. `start_hour` is the one in the file:
+
+```json
+[{ "channel": "main", "start_hour": 8, "values": [
+    { "key": "end_hour", "hour": 9 }, { "key": "panelists", "names": ["ann"] }] },
+ { "channel": "main", "start_hour": 14, "remove": true },
+ { "channel": "main", "values": [
+    { "key": "start_hour", "hour": 9 }, { "key": "end_hour", "hour": 10 }, { "key": "title", "text": "News" }] }]
+```
 
 See [Local Radio voices](VOICE-MODELS.md) for model setup, supported drivers and preset examples.
 Each local model requires a running companion on the same machine and

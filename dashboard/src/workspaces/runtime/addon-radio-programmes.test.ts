@@ -4,7 +4,7 @@ import { authSession, currentSessionEpoch, resetAuthStateForTests } from '../../
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { html } from '../../lib/html'
 import { AddonRadioVoices } from './addon-radio-voices'
-import type { Programme, ProgrammeChange, Timetable } from './radio-programmes'
+import type { Programme, ProgrammeEdit, Timetable } from './radio-programmes'
 import type { LaneAddonInstanceRow } from './types'
 
 const instance: LaneAddonInstanceRow = {
@@ -25,31 +25,24 @@ const timetable: Timetable = {
     { name: 'dj', credit: '디제이', host: true, panel: false },
   ],
   channels: [{
-    id: 'main', name: '메인', default_host: 'dj',
-    programmes: [empty, { ...empty, start_hour: 8, end_hour: 10, title: '아침 대담', concept: '풍자 대담', panelists: ['ann'] },
-      { ...empty, start_hour: 14, end_hour: 16, title: '낭독', format: 'reading' }],
+    id: 'main', name: '메인', enabled: true, default_host: 'dj',
+    programmes: [empty, { ...empty, start_hour: 2, end_hour: 8, title: '첫차' },
+      { ...empty, start_hour: 8, end_hour: 10, title: '아침 대담', concept: '풍자 대담', panelists: ['ann'] },
+      { ...empty, start_hour: 10, end_hour: 24, title: '낭독', format: 'reading' }],
   }],
 }
 
-type Call = { action: string; revision?: string; start_hour?: number; values?: ProgrammeChange[] }
-function stub(handle: (args: Call) => unknown) {
+type Call = { action: string; revision?: string; programmes?: ProgrammeEdit[] }
+function stub(save: (args: Call) => unknown = () => ({ status: 'confirmed', result: timetable })) {
   const calls: Call[] = []
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
     const request = JSON.parse(String(init.body))
     expect(request.arguments.tool).toBe('radio_settings')
-    calls.push(request.arguments.arguments)
-    return Response.json(handle(request.arguments.arguments))
+    const args: Call = request.arguments.arguments
+    calls.push(args)
+    return Response.json(args.action === 'programmes' ? { status: 'confirmed', result: timetable } : save(args))
   }))
   return calls
-}
-
-/** The station after the change that was asked for. */
-function after(args: Call): Timetable {
-  const change = (programme: Programme): Programme => args.values!.reduce((now, value) =>
-    ({ ...now, [value.key]: 'names' in value ? value.names : value.text }), programme)
-  return { ...timetable, revision: 'c'.repeat(64), channels: timetable.channels.map(channel => ({
-    ...channel, programmes: channel.programmes.map(item => item.start_hour === args.start_hour ? change(item) : item),
-  })) }
 }
 
 async function open() {
@@ -67,53 +60,86 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('sends only what changed in one programme, with the revision it read', async () => {
-  const calls = stub(args => ({ status: 'confirmed', result: args.action === 'programmes' ? timetable : after(args) }))
+const rows = (screen: Awaited<ReturnType<typeof open>>) => within(screen.getByRole('region', { name: '메인' }))
+  .getAllByRole('listitem').map(item => item.querySelector('.rprog-hours')?.textContent)
+const save = (screen: Awaited<ReturnType<typeof open>>) => screen.queryByRole('button', { name: /개 저장$/ })
+
+it('sends only what changed, with the revision it read', async () => {
+  const calls = stub()
   const screen = await open()
   fireEvent.click(screen.getByRole('button', { name: /아침 대담/ }))
-  expect(screen.getByRole('button', { name: '프로그램 저장' })).toHaveProperty('disabled', true)
+  expect(save(screen)).toBeNull()
   fireEvent.change(screen.getByLabelText('소개'), { target: { value: '따져\n보는 대담' } })
   const panel = within(screen.getByRole('group', { name: '패널' }))
   fireEvent.click(panel.getByLabelText('앤'))
   fireEvent.click(panel.getByLabelText('벤'))
-  fireEvent.click(screen.getByRole('button', { name: '프로그램 저장' }))
+  fireEvent.click(save(screen)!)
   await screen.findByText(/저장했습니다/)
-  expect(calls).toEqual([{ action: 'programmes' }, {
-    action: 'save_programme', revision: timetable.revision, channel: 'main', start_hour: 8,
-    values: [{ key: 'concept', text: '따져 보는 대담' }, { key: 'panelists', names: ['ben'] }],
-  }])
-  expect(screen.getByLabelText('소개')).toHaveProperty('value', '따져 보는 대담')
-  expect(screen.getByRole('button', { name: '프로그램 저장' })).toHaveProperty('disabled', true)
+  expect(calls).toEqual([{ action: 'programmes' }, { action: 'save_programmes', revision: timetable.revision, programmes: [
+    { channel: 'main', start_hour: 8, values: [{ key: 'concept', text: '따져 보는 대담' }, { key: 'panelists', names: ['ben'] }] },
+  ] }])
+  expect(save(screen)).toBeNull()
 })
 
-it('keeps what was typed for a programme while another is saved', async () => {
-  stub(args => ({ status: 'confirmed', result: args.action === 'programmes' ? timetable : after(args) }))
+it('moves two programmes past each other in one save', async () => {
+  const calls = stub()
   const screen = await open()
+  const hours = (start: number, end: number) => {
+    fireEvent.change(screen.getByLabelText('시작'), { target: { value: `${start}` } })
+    fireEvent.change(screen.getByLabelText('끝'), { target: { value: `${end}` } })
+  }
   fireEvent.click(screen.getByRole('button', { name: /아침 대담/ }))
-  fireEvent.change(screen.getByLabelText('목표'), { target: { value: '출처까지 짚는다' } })
-  fireEvent.click(screen.getByRole('button', { name: /00–02/ }))
-  fireEvent.change(screen.getByLabelText('제목'), { target: { value: '새 밤' } })
-  fireEvent.click(screen.getByRole('button', { name: '프로그램 저장' }))
+  hours(2, 4)
+  expect(screen.getByRole('alert').textContent).toContain('첫차')
+  expect(save(screen)).toHaveProperty('disabled', true)
+  fireEvent.click(screen.getByRole('button', { name: /첫차/ }))
+  hours(4, 10)
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(rows(screen)).toEqual(['00–02', '02–04', '04–10', '10–24'])
+  fireEvent.click(save(screen)!)
   await screen.findByText(/저장했습니다/)
-  fireEvent.click(screen.getByRole('button', { name: /아침 대담/ }))
-  expect(screen.getByLabelText('목표')).toHaveProperty('value', '출처까지 짚는다')
+  expect(calls[1]!.programmes).toEqual([
+    { channel: 'main', start_hour: 8, values: [{ key: 'start_hour', hour: 2 }, { key: 'end_hour', hour: 4 }] },
+    { channel: 'main', start_hour: 2, values: [{ key: 'start_hour', hour: 4 }, { key: 'end_hour', hour: 10 }] },
+  ])
+})
+
+it('puts a new programme in the hours that another left', async () => {
+  const calls = stub()
+  const screen = await open()
+  fireEvent.click(screen.getByRole('button', { name: /첫차/ }))
+  fireEvent.click(screen.getByRole('button', { name: '편성에서 빼기' }))
+  fireEvent.click(screen.getByRole('button', { name: /^02–08.*프로그램 넣기/ }))
+  expect(screen.getByRole('alert')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('제목'), { target: { value: '새벽' } })
+  fireEvent.change(screen.getByLabelText('진행자'), { target: { value: 'dj' } })
+  fireEvent.change(screen.getByLabelText('끝'), { target: { value: '5' } })
+  expect(rows(screen)).toEqual(['00–02', '02–08', '02–05', '05–08', '08–10', '10–24'])
+  fireEvent.click(save(screen)!)
+  await screen.findByText(/저장했습니다/)
+  expect(calls[1]!.programmes).toEqual([
+    { channel: 'main', start_hour: 2, remove: true },
+    { channel: 'main', values: [{ key: 'start_hour', hour: 2 }, { key: 'end_hour', hour: 5 },
+      { key: 'title', text: '새벽' }, { key: 'host', text: 'dj' }] },
+  ])
 })
 
 it('holds a text that the station would refuse', async () => {
-  const calls = stub(() => ({ status: 'confirmed', result: timetable }))
+  const calls = stub()
   const screen = await open()
   fireEvent.click(screen.getByRole('button', { name: /아침 대담/ }))
   for (const [label, value] of [['소개', '가'.repeat(13)], ['제목', ' ']]) {
     fireEvent.change(screen.getByLabelText(label!), { target: { value } })
     expect(screen.getByRole('alert').textContent).toContain(label)
-    expect(screen.getByRole('button', { name: '프로그램 저장' })).toHaveProperty('disabled', true)
-    fireEvent.click(screen.getByRole('button', { name: '변경 취소' }))
+    expect(save(screen)).toHaveProperty('disabled', true)
+    fireEvent.click(screen.getByRole('button', { name: '이 프로그램 되돌리기' }))
   }
+  expect(save(screen)).toBeNull()
   expect(calls).toEqual([{ action: 'programmes' }])
 })
 
 it('offers no presenter or panel for a reading', async () => {
-  stub(() => ({ status: 'confirmed', result: timetable }))
+  stub()
   const screen = await open()
   fireEvent.click(screen.getByRole('button', { name: /낭독/ }))
   expect(screen.getByLabelText('제목')).toHaveProperty('value', '낭독')
@@ -121,13 +147,14 @@ it('offers no presenter or panel for a reading', async () => {
   expect(screen.queryByRole('group', { name: '패널' })).toBeNull()
 })
 
-it('shows why a save was refused and keeps the draft', async () => {
-  stub(args => args.action === 'programmes' ? { status: 'confirmed', result: timetable }
-    : { status: 'failed_before_effect', result: { code: 'refused', message: 'Station settings changed.' } })
+it('keeps the drafts when a save is refused and the file is read again', async () => {
+  stub(() => ({ status: 'failed_before_effect', result: { code: 'refused', message: 'Station settings changed.' } }))
   const screen = await open()
   fireEvent.click(screen.getByRole('button', { name: /아침 대담/ }))
   fireEvent.change(screen.getByLabelText('제목'), { target: { value: '새 아침' } })
-  fireEvent.click(screen.getByRole('button', { name: '프로그램 저장' }))
+  fireEvent.click(save(screen)!)
   expect((await screen.findByRole('alert')).textContent).toBe('Station settings changed.')
+  fireEvent.click(screen.getByRole('button', { name: '다시 불러오기' }))
+  await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   expect(screen.getByLabelText('제목')).toHaveProperty('value', '새 아침')
 })

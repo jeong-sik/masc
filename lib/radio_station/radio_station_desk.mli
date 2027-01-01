@@ -6,9 +6,11 @@ type request
 val request : Yojson.Safe.t -> (request, string) result
 (** [{"action": "status"}], or ["save"] with the [revision] that the page shows
     and the new [values]: each a [key] with one of [boolean], [integer] and
-    [text]. [{"action": "programmes"}], or ["save_programme"] with that
-    [revision], the [channel], the [start_hour] of the programme and the new
-    [values]: each a [key] with a [text], or [panelists] with [names]. *)
+    [text]. [{"action": "programmes"}], or ["save_programmes"] with that
+    [revision] and the [programmes] to edit. Each has its [channel]. One with
+    the [start_hour] that the file says and [values] changes, one with [values]
+    alone is new, and one with [start_hour] and [remove] goes. A value is a
+    [key] with a [text], an [hour] or, for the panel, [names]. *)
 
 val edit : request -> Radio_worker_laws.edit
 val reads_only : request -> bool

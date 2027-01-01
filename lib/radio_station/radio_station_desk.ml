@@ -9,7 +9,7 @@ type request =
   | Status
   | Save of { revision : string; values : (string * Edit.value) list }
   | Programmes
-  | Save_programme of { revision : string; channel : string; start_hour : int; values : Edit.said list }
+  | Save_programmes of { revision : string; edits : Edit.edit list }
 
 let value item =
   let* item = Table.table "a value" item in
@@ -27,17 +27,44 @@ let said item =
   let* item = Table.table "a value" item in
   let* key = Table.required Result.ok item "key" in
   let text = Option.bind (Table.find item "text") Table.text_of in
-  let names = match Table.find item "names" with
+  let hour = Option.bind (Table.find item "hour") Table.whole_of in
+  let* names = match Table.find item "names" with
     | None -> Ok None
     | Some _ -> Result.map Option.some (Table.texts Result.ok item "names") in
-  let* names = names in
   let kind = List.find_opt (fun said -> String.equal (Edit.key said) key) Edit.unsaid in
-  match kind, text, names, item.fields with
-  | Some (Edit.About (about, _)), Some text, None, [ _; _ ] -> Ok (Edit.About (about, text))
-  | Some (Host _), Some text, None, [ _; _ ] -> Ok (Edit.Host text)
-  | Some (Panel _), None, Some names, [ _; _ ] -> Ok (Edit.Panel names)
-  | (Some (About _ | Host _ | Panel _) | None), _, _, _ ->
-    Table.error "%s does not say one thing about a programme" key
+  let given = match kind with
+    | Some (Edit.Start _) -> Option.map (fun hour -> Edit.Start hour) hour
+    | Some (End _) -> Option.map (fun hour -> Edit.End hour) hour
+    | Some (About (about, _)) -> Option.map (fun text -> Edit.About (about, text)) text
+    | Some (Host _) -> Option.map (fun text -> Edit.Host text) text
+    | Some (Panel _) -> Option.map (fun names -> Edit.Panel names) names
+    | None -> None in
+  match given, item.fields with
+  | Some said, [ _; _ ] -> Ok said
+  | (Some _ | None), _ -> Table.error "%s does not say one thing about a programme" key
+
+(* A start hour is the one in the file. With values it changes that programme,
+   and values without one add another. *)
+let programme_edit item =
+  let* item = Table.table "a programme" item in
+  let* () = Table.only [ "channel"; "start_hour"; "values"; "remove" ] item in
+  let* channel = Table.required Result.ok item "channel" in
+  let* start_hour = match Table.find item "start_hour" with
+    | None -> Ok None
+    | Some hour -> Result.map Option.some (Option.to_result ~none:"start_hour must be an hour" (Table.whole_of hour)) in
+  let values () =
+    let* values = Result.bind (Table.items item "values") (Masc_result_list.map said) in
+    if values = [] then Error "values must say something about the programme" else Ok values in
+  match start_hour, Table.find item "values", Option.map Table.flag_of (Table.find item "remove") with
+  | Some start_hour, Some _, None ->
+    let+ values = values () in
+    Edit.Change { channel; start_hour; values }
+  | Some start_hour, None, Some (Some true) -> Ok (Edit.Remove { channel; start_hour })
+  | None, Some _, None ->
+    let+ values = values () in
+    Edit.Add { channel; values }
+  | (Some _ | None), (Some _ | None), (Some (Some _ | None) | None) ->
+    Error "give a programme values, or its start_hour with values or with remove"
 
 let request asked =
   let* asked = Table.of_json asked in
@@ -55,20 +82,16 @@ let request asked =
   | "programmes" ->
     let+ () = Table.only [ "action" ] asked in
     Programmes
-  | "save_programme" ->
-    let* () = Table.only [ "action"; "revision"; "channel"; "start_hour"; "values" ] asked in
+  | "save_programmes" ->
+    let* () = Table.only [ "action"; "revision"; "programmes" ] asked in
     let* revision = Table.required Text.sha256 asked "revision" in
-    let* channel = Table.required Result.ok asked "channel" in
-    let* start_hour = Option.to_result ~none:"start_hour must be an hour"
-      (Option.bind (Table.find asked "start_hour") Table.whole_of) in
-    let* values = Result.bind (Table.items asked "values") (Masc_result_list.map said) in
-    if values = [] then Error "the request changes nothing about the programme"
-    else Ok (Save_programme { revision; channel; start_hour; values })
-  | _ -> Error "the action must be status, save, programmes or save_programme"
+    let* edits = Result.bind (Table.items asked "programmes") (Masc_result_list.map programme_edit) in
+    if edits = [] then Error "the request names no programme" else Ok (Save_programmes { revision; edits })
+  | _ -> Error "the action must be status, save, programmes or save_programmes"
 
 let edit = function
   | Status | Programmes -> Radio_worker_laws.No_edit
-  | Save _ | Save_programme _ -> Radio_worker_laws.Save
+  | Save _ | Save_programmes _ -> Radio_worker_laws.Save
 let reads_only request = Radio_worker_laws.after_edit (edit request) = Radio_worker_laws.Reads_only
 
 let stale = "The station's settings changed meanwhile. Read them again before you save."
@@ -99,23 +122,23 @@ let people (station : Config.t) =
   List.map person (List.sort_uniq String.compare (hosts @ panel))
 
 let programme (entry : Table.table) =
-  let* starts = Table.whole ~most:24 ~default:0 entry "start_hour" in
-  let* ends = Table.whole ~most:24 ~default:0 entry "end_hour" in
   let* format = Table.given_or "hosted" Result.ok entry "format" in
-  let+ said = Masc_result_list.map (fun said ->
-    let+ said = Edit.now entry said in
-    let value = match (said : Edit.said) with
-      | About (_, text) | Host text -> `String text
-      | Panel names -> `List (List.map (fun name -> `String name) names) in
-    Edit.key said, value) Edit.unsaid in
-  starts, `Assoc ([ "start_hour", `Int starts; "end_hour", `Int ends; "format", `String format ] @ said)
+  let+ said = Masc_result_list.map (Edit.now entry) Edit.unsaid in
+  let value : Edit.said -> Yojson.Safe.t = function
+    | Start hour | End hour -> `Int hour
+    | About (_, text) | Host text -> `String text
+    | Panel names -> `List (List.map (fun name -> `String name) names) in
+  let starts = List.find_map (function
+    | Edit.Start hour -> Some hour
+    | End _ | About _ | Host _ | Panel _ -> None) said in
+  starts, `Assoc (("format", `String format) :: List.map (fun said -> Edit.key said, value said) said)
 
 let programmes text =
   let* station, channels = Edit.channels text in
-  let channel ((channel : Config.channel), _, entries) =
+  let channel ((channel : Config.channel), entries) =
     let+ programmes = Masc_result_list.map programme entries in
-    let programmes = List.sort (fun (a, _) (b, _) -> Int.compare a b) programmes in
-    `Assoc [ "id", `String channel.id; "name", `String channel.name;
+    let programmes = List.sort (fun (a, _) (b, _) -> Option.compare Int.compare a b) programmes in
+    `Assoc [ "id", `String channel.id; "name", `String channel.name; "enabled", `Bool channel.air.ch_enabled;
              "default_host", `String (Option.value ~default:"" channel.air.ch_default);
              "programmes", `List (List.map snd programmes) ] in
   let+ channels = Masc_result_list.map channel channels in
@@ -146,8 +169,7 @@ let perform ~fits writes path request =
   | Status -> show status
   | Programmes -> show programmes
   | Save { revision = seen; values } -> save ~seen (fun text -> Edit.change text values) status
-  | Save_programme { revision = seen; channel; start_hour; values } ->
-    save ~seen (fun text -> Edit.programme text ~channel ~start_hour values) programmes
+  | Save_programmes { revision = seen; edits } -> save ~seen (fun text -> Edit.programmes text edits) programmes
 
 let answer ?(fits = Fun.const true) writes path request =
   Result.map_error diagnostic (perform ~fits writes path request)

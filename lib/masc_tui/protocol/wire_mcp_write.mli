@@ -1,5 +1,5 @@
-(** A matching receipt confirms a write. Only a typed precondition or policy
-    refusal is [Refused]. For a tool failure with an uncertain outcome, keep
+(** A matching receipt confirms a write. [Refused] requires the server to
+    prove it rejected the input or policy before the effect. For a tool failure with an uncertain outcome, keep
     its explanation for redaction and display. *)
 type 'a outcome = Recorded of 'a | Refused of string | Unconfirmed of string
 

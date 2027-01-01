@@ -31,22 +31,21 @@ let matches text data =
 
 (* A pre-dispatch refusal can have a plain-language explanation and a
    separate structured diagnosis. A later failure can carry the same class. *)
-let rejection_data call text data =
+let rejection_data ~call ~envelope ~result data =
   let proof row = require_string_value row "effect_disposition" "proven_pre_effect" = Ok () in
   let consistent row =
     (not (has_field row "status") || required_string_field row "status" = Ok "error")
     && (not (has_field row "ok") || required_bool_field row "ok" = Ok false)
     && (not (has_field row "success") || required_bool_field row "success" = Ok false)
     && (not (has_field row "effect_disposition") || proof row)
-    && not (List.exists (has_field row) ["goal_at_recording"; "measurement"; "event_recordings"])
+    && not (List.exists (has_field row)
+         ["goal_at_recording"; "measurement"; "event_recordings"; "evidence_capture";
+          "task_transition"; "claimed_task"; "task_ids"])
   in
-  consistent call && consistent data
-  && (proof call || proof data
-      || (matches text data &&
-          match data with
-          | `String _ -> true
-          | `Assoc _ -> has_field data "error" || has_field data "error_code"
-          | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ -> false))
+  (* Older servers also called an uncertain commit a workflow rejection.
+     Neither that classification nor a matching error message proves refusal. *)
+  proof call &&
+  List.for_all consistent [call; envelope; result; member "metadata" call; data]
 
 let decode ~tool ~verify json =
   let* () = without_failure json in
@@ -68,7 +67,7 @@ let decode ~tool ~verify json =
     let* failure = required_string_field call "failure_class" in
     match failure with
     | "policy_rejection" | "workflow_rejection"
-      when rejection_data call text (member "structuredContent" result) -> Ok (Refused text)
+      when rejection_data ~call ~envelope ~result (member "structuredContent" result) -> Ok (Refused text)
     | _ -> Ok (Unconfirmed text)
   else
     let* () = without_failure result in

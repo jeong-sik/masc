@@ -396,6 +396,19 @@ let test_terminal_work_receipts () =
     (transition "release" Wire_tasks.Task_release = Wire_task_write.Changed);
   Alcotest.(check bool) "duplicate release changed nothing" true
     (transition "again" Wire_tasks.Task_release = Wire_task_write.Unchanged);
+  let primary = Workspace.backlog_path config in
+  let original = Fs_compat.load_file primary in
+  Fun.protect ~finally:(fun () -> Fs_compat.save_file primary original) (fun () ->
+    Fs_compat.save_file primary "{";
+    let action = Wire_tasks.Task_claim in
+    let arguments = Wire_tasks.encode_task_transition ~task_id ~action ~expected_workspace:workspace () in
+    let reply = deliver (Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String "damaged")
+        ~tool_name:"masc_transition" ~arguments) in
+    (match Wire_task_write.transition ~task_id ~action ~workspace reply with
+     | Ok (Write.Unconfirmed _) -> ()
+     | Ok (Write.Recorded _ | Write.Refused _) -> Alcotest.fail "I/O failure cannot decide the transition"
+     | Error message -> Alcotest.fail message);
+    Alcotest.(check string) "no mutation from the mirror" "{" (Fs_compat.load_file primary));
   let request ?(expected_workspace = workspace) ?(criterion_revision = goal.criterion_revision)
       ?(evidence = " note:west shelf ") ?(observed_value = " 3 ") () =
     ok_or_fail "measurement" (Record.make ~goal_id ~criterion_revision
@@ -407,7 +420,12 @@ let test_terminal_work_receipts () =
     deliver (Record.body ~modal_submission_id:!number input)
   in
   let refused input =
-    match Record.decode input (dispatch input) with
+    let reply = dispatch input in
+    let call = Yojson.Safe.Util.(reply |> member "result" |> member "_meta"
+      |> member Masc.Mcp_server.tool_call_meta_key) in
+    Alcotest.(check string) "measurement refused before recording" "proven_pre_effect"
+      Yojson.Safe.Util.(member "effect_disposition" call |> to_string);
+    match Record.decode input reply with
     | Ok (Write.Refused _) -> ()
     | Ok (Write.Recorded ()) -> Alcotest.fail "expected a server refusal"
     | Ok (Write.Unconfirmed reason) | Error reason -> Alcotest.fail reason

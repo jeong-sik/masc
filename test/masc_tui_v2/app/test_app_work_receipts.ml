@@ -59,7 +59,10 @@ let creation () =
      | Msg.Reply_task_create { modal_submission_id = 7; result = Ok (Wire_mcp_write.Recorded "task-1") } ->
          toast after Model.Toast_success
      | _ -> false);
-  let refused ~failure data = response ~failed:(`Bool true) ~status:"error" ~failure task_create tool data in
+  let refused ~failure data =
+    response ~failed:(`Bool true) ~status:"error" ~failure
+      ~disposition:(`String "proven_pre_effect") task_create tool data
+  in
   let reply, after, _ = send (refused ~failure:(`String "workflow_rejection") (`String "goal closed")) in
   Alcotest.(check bool) "the server refused the operation" true
     (match reply with
@@ -130,6 +133,34 @@ let transition () =
   let invalid (result, after) =
     Alcotest.(check bool) "conflicting transition cannot report success" true
       (Result.is_error result && toast after Model.Toast_warning) in
+  let req = Cmd.Post_task_transition {
+      modal_submission_id = 8; task_id = "task-1"; action = Wire_tasks.Task_start;
+      notes = None; expected_workspace = workspace } in
+  let failed ?disposition data =
+    let body = response ~failed:(`Bool true) ~status:"error" ~failure:(`String "workflow_rejection")
+        ?disposition req "masc_transition" data in
+    let answer, model, cmds = post (initial ()) req body in
+    Alcotest.(check bool) "a failed call does not send a second transition" false
+      (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds);
+    match answer with
+    | Msg.Reply_task_transition { result = Ok outcome; _ } -> outcome, model
+    | _ -> Alcotest.fail "expected a decoded transition failure"
+  in
+  let explanation = `String "transition could not finish" in
+  List.iter (fun (outcome, model) ->
+    Alcotest.(check bool) "without proof of refusal the task may have moved" true
+      (match outcome with
+       | Wire_mcp_write.Unconfirmed _ -> toast model Model.Toast_warning
+       | Wire_mcp_write.Recorded _ | Wire_mcp_write.Refused _ -> false))
+    [ failed explanation; failed ~disposition:(`String "proven_post_effect") explanation;
+      failed (`Assoc ["status", `String "error"; "error_code", `String "conflict"]);
+      failed ~disposition:(`String "proven_pre_effect")
+        (`Assoc ["effect_disposition", `String "proven_post_effect"]) ];
+  let refused, model = failed ~disposition:(`String "proven_pre_effect") explanation in
+  Alcotest.(check bool) "the same explanation with a pre-write refusal" true
+    (match refused with
+     | Wire_mcp_write.Refused _ -> toast model Model.Toast_error
+     | Wire_mcp_write.Recorded _ | Wire_mcp_write.Unconfirmed _ -> false);
   let message = `String "server message" in
   check Wire_task_write.Changed Model.Toast_success (send message);
   check Wire_task_write.Unchanged Model.Toast_info (send ~noop:true message);

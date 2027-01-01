@@ -94,7 +94,7 @@ let reject_retired_goal_list_status args =
 ;;
 
 let goal_upsert_lifecycle_error ~tool_name ~start_time field =
-  error_result_typed
+  error_result_typed ~effect_disposition:Tool_result.Proven_pre_effect
     ~tool_name
     ~start_time
     ~code:Validation_error
@@ -359,9 +359,11 @@ let expected_workspace_refusal ~tool_name ~start_time error =
   let message = Workspace.expected_workspace_error_message error in
   match error with
   | Workspace.Invalid_workspace_precondition ->
-    error_result_typed ~tool_name ~start_time ~code:Validation_error message
+    error_result_typed ~effect_disposition:Tool_result.Proven_pre_effect
+      ~tool_name ~start_time ~code:Validation_error message
   | Workspace.Workspace_precondition_failed ->
-    error_result_typed ~tool_name ~start_time ~code:Conflict message
+    error_result_typed ~effect_disposition:Tool_result.Proven_pre_effect
+      ~tool_name ~start_time ~code:Conflict message
 ;;
 
 let checked_goal_lookup ~tool_name ~start_time (ctx : context) ~workspace ~goal_id =
@@ -515,13 +517,19 @@ let handle_goal_upsert_validated ~actor ~tool_name ~start_time (ctx : context) a
   | Some field -> goal_upsert_lifecycle_error ~tool_name ~start_time field
   | None ->
   match goal_upsert_precondition args with
-  | Error detail -> error_result_typed ~tool_name ~start_time ~code:Validation_error detail
+  | Error detail ->
+    error_result_typed ~effect_disposition:Tool_result.Proven_pre_effect
+      ~tool_name ~start_time ~code:Validation_error detail
   | Ok precondition ->
   match parse_optional_priority args "priority" with
-  | Error err -> validation_error_result ~tool_name ~start_time [ err ]
+  | Error err ->
+    validation_error_result ~effect_disposition:Tool_result.Proven_pre_effect
+      ~tool_name ~start_time [ err ]
   | Ok priority ->
   match goal_upsert_due_date args with
-  | Error detail -> error_result_typed ~tool_name ~start_time ~code:Validation_error detail
+  | Error detail ->
+    error_result_typed ~effect_disposition:Tool_result.Proven_pre_effect
+      ~tool_name ~start_time ~code:Validation_error detail
   | Ok due_date ->
   (* RFC a-goal-states-its-measure-as-a-typed-value §2.1: a supplied measure
      is read through Goal_measure's constructors; a malformed one is refused
@@ -534,7 +542,9 @@ let handle_goal_upsert_validated ~actor ~tool_name ~start_time (ctx : context) a
         | Some measure_json -> Result.map Option.some (Goal_measure.of_yojson measure_json))
      | _ -> Ok None)
   with
-  | Error detail -> error_result_typed ~tool_name ~start_time ~code:Validation_error detail
+  | Error detail ->
+    error_result_typed ~effect_disposition:Tool_result.Proven_pre_effect
+      ~tool_name ~start_time ~code:Validation_error detail
   | Ok measure ->
     let id = get_string_opt args "id" in
     (* Explicit empty criterion fields are input, not omission. The store
@@ -553,14 +563,17 @@ let handle_goal_upsert_validated ~actor ~tool_name ~start_time (ctx : context) a
             ()
         with
         | Error (Goal_store.Rejected msg) ->
-          error_result_typed ~tool_name ~start_time ~code:Validation_error msg
+          error_result_typed ~effect_disposition:Tool_result.Proven_pre_effect
+            ~tool_name ~start_time ~code:Validation_error msg
         | Error (Goal_store.Store_unavailable unavailable) ->
           unavailable_result ~tool_name ~start_time unavailable
         | Error (Goal_store.Goal_identity_ambiguous _ as error) ->
-          error_result_typed ~tool_name ~start_time ~code:Conflict
+          error_result_typed ~effect_disposition:Tool_result.Proven_pre_effect
+            ~tool_name ~start_time ~code:Conflict
             (Goal_store.write_error_to_string error)
         | Error (Goal_store.Goal_not_found _ as error) ->
-          error_result_typed ~tool_name ~start_time ~code:Not_found
+          error_result_typed ~effect_disposition:Tool_result.Proven_pre_effect
+            ~tool_name ~start_time ~code:Not_found
             (Goal_store.write_error_to_string error)
         | Error (Goal_store.Persist_failed _ as error) ->
           error_result_typed ~tool_name ~start_time ~code:Internal_error
@@ -629,13 +642,13 @@ let handle_goal_measure_validated ~actor ~tool_name ~start_time (ctx : context) 
       ok_result ~tool_name ~start_time
         (Goal_measurement.receipt_fields receipt)
   | Error error ->
-      let code =
+      let code, effect_disposition =
         match error with
-        | Goal_measurement.Invalid_request _ -> Validation_error
-        | Goal_measurement.Conflict _ -> Conflict
-        | Goal_measurement.Store_error _ -> Internal_error
+        | Goal_measurement.Invalid_request _ -> Validation_error, Tool_result.Proven_pre_effect
+        | Goal_measurement.Conflict _ -> Conflict, Tool_result.Proven_pre_effect
+        | Goal_measurement.Store_error _ -> Internal_error, Tool_result.Effect_outcome_unknown
       in
-      error_result_typed ~tool_name ~start_time ~code
+      error_result_typed ~tool_name ~start_time ~code ~effect_disposition
         (Goal_measurement.error_to_string error)
 ;;
 
@@ -1373,17 +1386,9 @@ let validate_transition_goal_id = function
 let handle_goal_transition_validated ~actor ~tool_name ~start_time (ctx : context) args
     : Tool_result.result =
   match validate_transition_goal_id args, parse_goal_evidence_refs args, parse_expected_verification args with
-  | Error detail, _, _ ->
-    (* This branch performs only input validation, before any Goal effect. *)
-    let data = error_assoc
-        [ "error_code", `String (error_code_to_string Validation_error)
-        ; "message", `String detail ] in
-    Tool_result.make_err ~tool_name ~start_time ~data
-      ~class_:(failure_class_of_error_code Validation_error)
-      ~effect_disposition:Tool_result.Proven_pre_effect
-      (Yojson.Safe.to_string data)
-  | Ok (), Error detail, _ | Ok (), _, Error detail ->
-    error_result_typed ~tool_name ~start_time ~code:Validation_error detail
+  | Error detail, _, _ | Ok (), Error detail, _ | Ok (), _, Error detail ->
+    error_result_typed ~effect_disposition:Tool_result.Proven_pre_effect
+      ~tool_name ~start_time ~code:Validation_error detail
   | Ok (), Ok evidence_refs, Ok expected_verification ->
   match
     ( validate_string_required args "goal_id"

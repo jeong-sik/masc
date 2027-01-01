@@ -118,11 +118,13 @@ val ok_assoc : (string * Yojson.Safe.t) list -> Yojson.Safe.t
 
 val error_result_typed :
   ?tool_name:string ->
+  ?effect_disposition:Tool_result.failure_effect_disposition ->
   start_time:Tool_timing.started ->
   code:error_code ->
   string ->
   Tool_result.result
-(** Class: {!failure_class_of_error_code}[ code]. *)
+(** Class: {!failure_class_of_error_code}[ code]. The code alone gives no
+    evidence that the requested effect did or did not occur. *)
 
 (** {1 Structured field validation}
 
@@ -158,7 +160,9 @@ type field_error = {
 val validation_error_assoc : field_error list -> Yojson.Safe.t
 
 val validation_error_result :
-  ?tool_name:string -> start_time:Tool_timing.started -> field_error list -> Tool_result.result
+  ?tool_name:string ->
+  ?effect_disposition:Tool_result.failure_effect_disposition ->
+  start_time:Tool_timing.started -> field_error list -> Tool_result.result
 (** {!validation_error_assoc} as a failed result. Class:
     {!failure_class_of_error_code}[ Validation_error]. *)
 

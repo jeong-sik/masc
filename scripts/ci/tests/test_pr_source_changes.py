@@ -241,7 +241,8 @@ class RadioInputs(unittest.TestCase):
                 with self.subTest(group=group, path=path):
                     self.assertTrue(selects([path]))
 
-    def local_imports(self, tests: Iterable[str]) -> set[str]:
+    @staticmethod
+    def local_imports(tests: Iterable[str]) -> set[str]:
         discovered: set[str] = set()
         queue = list(tests)
         visited: set[str] = set()
@@ -960,6 +961,19 @@ class PullRequestChecks(unittest.TestCase):
         stack = json.dumps({"number": 1, "position": 1, "size": 2})
         self.assertIs(self.decision(merge, stack)["rocq"], False)
 
+    def test_studio_cli_changes_select_the_tests_that_execute_them(self) -> None:
+        studio = "addons/tests/test_radio_studio.py"
+        scripts = RadioInputs.local_imports([studio]).intersection(SOURCES.radio_inputs().web_inputs)
+        self.assertIn("scripts/radio-aircheck.py", scripts)
+        for script in sorted(scripts):
+            with self.subTest(script=script):
+                plan = self.decision(self.commit(script, "x = 1\n"))
+                self.assertIs(plan["radio_web"], True)
+                self.assertIs(plan["radio_programs"], False)
+                self.assertIs(plan["src"], False)
+        other = self.decision(self.commit("scripts/radio-aircheck.py.old", "x = 1\n"))
+        self.assertIs(other["radio_web"], False)
+
     def test_a_radio_page_change_runs_its_tests_without_compiling_the_tree(self) -> None:
         plan = self.decision(self.commit("addons/radio/web.py", "x = 1\n"))
         self.assertIs(plan["radio_web"], True)
@@ -980,6 +994,7 @@ class PullRequestChecks(unittest.TestCase):
         base = self.commit("docs/radio.md", "radio\n")
         registration = self.commit(manifest, json.dumps({
             "web": ["addons/tests/test_radio_web.py", web], "programs": [program], "inputs": [helper],
+            "web_inputs": ["scripts/only_page.py"],
             "executables": {"radio-new-driver": "lib/new_driver.exe"},
         }))
         page, driver = self.commit(web, ""), self.commit(program, "")
@@ -1049,11 +1064,12 @@ class PullRequestChecks(unittest.TestCase):
         manifest = script.with_name("radio-pr.json")
         complete: dict[str, object] = {
             "web": ["addons/tests/test_radio_web.py"], "programs": ["addons/tests/test_radio_driver.py"],
-            "inputs": ["driver.ml"], "executables": {"driver": "bin/driver.exe"},
+            "inputs": ["driver.ml"], "web_inputs": ["scripts/only_page.py"], "executables": {"driver": "bin/driver.exe"},
         }
         manifest.write_text(json.dumps(complete))
         self.assertIs(self.decision(merge, script=script)["radio_web"], False)
         wrong: tuple[tuple[str, object], ...] = (
+            ("web_inputs", []), ("web_inputs", [None]),
             ("web", []), ("web", [None]), ("web", ["../outside.py"]),
             ("web", ["addons/tests/test_radio_x_in_ocaml.py"]),
             ("executables", {}), ("executables", ["bin/driver.exe"]), ("executables", {"driver": None}),

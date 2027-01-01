@@ -124,11 +124,17 @@ export async function readCapture(directory, options = {}) {
   return readCaptureFiles({ manifest: join(directory, 'session.json'), audio: join(directory, 'audio.wav'),
     audioBlocks: join(directory, 'audio-blocks.jsonl'), midi: join(directory, 'midi.ump.jsonl') }, options)
 }
-export async function readCaptureFiles(files, { signal } = {}) {
+export async function readCaptureFiles(files, { signal, onRow } = {}) {
   const manifest = JSON.parse(await readFile(files.manifest, { encoding: 'utf8', signal }))
   const timeline = new CaptureTimeline(manifest)
-  for await (const row of jsonLines(files.audioBlocks, { signal })) timeline.addAudio(row)
-  for await (const row of jsonLines(files.midi, { signal })) timeline.addMidi(row)
+  for await (const row of jsonLines(files.audioBlocks, { signal })) {
+    timeline.addAudio(row)
+    onRow?.(row)
+  }
+  for await (const row of jsonLines(files.midi, { signal })) {
+    timeline.addMidi(row)
+    onRow?.(row)
+  }
   if (timeline.frames !== clockInteger(manifest.audioFrames, 'audio frame total')
       || timeline.packets !== clockInteger(manifest.midiPacketCount, 'MIDI packet total')) throw new Error('Capture manifest totals do not match recorded data')
   await readWaveMetadata(files.audio, {

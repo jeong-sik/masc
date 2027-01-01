@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
-import { readCapture } from './session-data.mjs'
+import { recordingReceipt } from './capture-receipt.mjs'
 
 export const nativePath = fileURLToPath(new URL('./music-native', import.meta.url))
 
@@ -76,11 +76,12 @@ function inputSession({ command, input, midi = 'all', directory, monitorOutput, 
   const child = spawn(executable, args,
     { stdio: ['pipe', 'pipe', 'pipe'] })
   let failure = null, stopped = false, detail = '', final = null, active = null
+  let recording = null
   function checkMonitor(session) {
     if (monitorOutput != null && !active) throw new Error('Missing selected input monitoring acknowledgement')
     if (command !== 'record') return
     if (!active) {
-      if (session.monitoring?.state === 'active') throw new Error('Unexpected monitor on an unmonitored recording')
+      if (session.monitoring?.state !== 'off') throw new Error('Unconfirmed monitor state on an unmonitored recording')
       return
     }
     if (!isDeepStrictEqual(session.monitoring, active) || session.input?.id !== input
@@ -107,7 +108,16 @@ function inputSession({ command, input, midi = 'all', directory, monitorOutput, 
       if (event.kind === 'error') { failure ??= new Error(event.message); onEvent(event); return }
       if (failure) return
       if (final) throw new Error('Capture event after the session stopped')
+      if (event.kind === 'recording') {
+        if (command !== 'record' || recording) throw new Error('Unexpected recording acknowledgement')
+        recording = recordingReceipt(event, { directory, input, midi })
+      }
+      if (event.kind === 'audio' || event.kind === 'midi') {
+        if (!recording) throw new Error('Input arrived without a recording acknowledgement')
+        recording.observe(event)
+      }
       if (event.kind === 'monitoring') {
+        if (command === 'record' && !recording) throw new Error('Monitoring started before the recording acknowledgement')
         const info = event.monitoring
         if (active || !monitorOutput || info?.state !== 'active' || info.input?.id !== input || info.output?.id !== monitorOutput
           || !positive(info.sampleRate) || !positiveInteger(info.channels)) throw new Error('Invalid selected input monitoring acknowledgement')
@@ -116,7 +126,14 @@ function inputSession({ command, input, midi = 'all', directory, monitorOutput, 
       }
       if (event.kind === 'stopped') {
         if (!event.session) throw new Error('Missing input session result')
-        if (event.session.state === (command === 'record' ? 'recorded' : 'monitored')) checkMonitor(event.session)
+        if (event.session.state === (command === 'record' ? 'recorded' : 'monitored')) {
+          checkMonitor(event.session)
+          if (command === 'record') {
+            if (!recording) throw new Error('Missing recording acknowledgement')
+            recording.stopped(event)
+          }
+          if (event.session.failure != null) throw new Error('Input session reported both success and failure')
+        }
         final = structuredClone(event.session)
       }
       onEvent(event)
@@ -130,10 +147,7 @@ function inputSession({ command, input, midi = 'all', directory, monitorOutput, 
         if (failure) throw failure
         if (code !== 0 || !final || final.state !== (command === 'record' ? 'recorded' : 'monitored')) throw new Error(final?.failure || detail || `Input session ended: ${code ?? signal}`)
         if (command === 'monitor') { resolve(final); return }
-        const timeline = await readCapture(directory)
-        if (timeline.manifest.state !== 'recorded') throw new Error(timeline.manifest.failure || 'Recording failed')
-        checkMonitor(timeline.manifest)
-        resolve(timeline)
+        resolve(await recording.saved(final))
       } catch (error) { reject(error) }
     })
   })

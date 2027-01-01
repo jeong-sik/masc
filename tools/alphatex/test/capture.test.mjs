@@ -65,19 +65,64 @@ test('a successful exit cannot replace a single valid monitor acknowledgement be
   }
 })
 
+function capturedEvents(directory, files, monitoring = { state: 'off' }) {
+  const session = { ...JSON.parse(files['session.json']), monitoring }
+  const { requestedStart, kind, numer, denom } = session.clock
+  const { sampleRate, channels, input, midiSources } = session
+  const header = { kind: 'recording', directory, sampleRate, channels, input, midiSources,
+    clock: { requestedStart, kind, numer, denom } }
+  const audio = JSON.parse(files['audio-blocks.jsonl'])
+  const packets = files['midi.ump.jsonl'].trim().split('\n').map(line => JSON.parse(line))
+  const end = { kind: 'stopped', directory, session }
+  return { header, audio, packets, end, session }
+}
+
+test('recording requires the selected inputs, a single clock and the matching files even after a zero exit', async () => {
+  await capturedMidiFixture(async ({ root, input: directory, files }) => {
+    const { header, audio, packets, end, session } = capturedEvents(directory, files)
+    await writeFile(join(directory, 'session.json'), JSON.stringify(session))
+    const run = async (events, midi = 'all', onEvent) => record({ directory, input: 'interface', midi, onEvent,
+      executable: await nativeEvents(root, events) }).completion
+    const events = [header, packets[0], audio, ...packets.slice(1), end]
+    // A caller can edit its event, but cannot replace the receipt.
+    const captured = await run(events, 'all', event => {
+      if (event.kind === 'recording') event.input.id = 'changed'
+      if (event.kind === 'stopped') event.session.state = 'changed'
+    })
+    assert.equal(captured.frames, 4800n)
+    assert.equal(captured.packets, BigInt(packets.length))
+    for (const sequence of [
+      [end], [audio, ...events], [header, ...events],
+      [{ ...header, input: { id: 'other', name: 'Other' } }, audio, ...packets, end],
+      [{ ...header, directory: join(root, 'other') }, audio, ...packets, end],
+    ]) await assert.rejects(run(sequence), /recording acknowledgement/)
+    for (const choice of ['none', 'A']) await assert.rejects(run(events, choice), /different MIDI sources/)
+    await assert.rejects(run([header, audio, { ...packets[0], source: 'missing' }, end]), /unselected MIDI/)
+    await assert.rejects(run([header, audio, ...packets, { ...end, directory: root }]), /disagrees/)
+    await assert.rejects(run([header, audio, ...packets,
+      { ...end, session: { ...session, clock: { ...session.clock, requestedStart: '123' } } }]), /disagrees/)
+    // Same frame and packet totals, different values or ordering.
+    await assert.rejects(run([header, { ...audio, peaks: [[0, 1]] }, ...packets, end]), /disagrees/)
+    await assert.rejects(run([header, audio, ...packets.slice().reverse(), end]), /disagrees/)
+    await assert.rejects(run([header, audio, ...packets.slice(1), end]), /disagrees/)
+    await writeFile(join(directory, 'session.json'), JSON.stringify({ ...session, input: { ...session.input, id: 'old' } }))
+    await assert.rejects(run(events), /disagrees/)
+  })
+})
+
 test('a monitored take must keep its acknowledged streams through stop and the saved manifest', async () => {
   await capturedMidiFixture(async ({ root, input: directory, files }) => {
-    const session = { ...JSON.parse(files['session.json']), monitoring: active }
+    const { header, audio, packets, session, end } = capturedEvents(directory, files, active)
     const changed = { ...session, monitoring: { ...active, output: { id: 'other' } } }
     const run = async (events, saved) => {
       await writeFile(join(directory, 'session.json'), JSON.stringify(saved))
       return record({ directory, input: 'interface', monitorOutput: 'phones', executable: await nativeEvents(root, events) }).completion
     }
-    const end = { kind: 'stopped', session }
-    assert.deepEqual((await run([start, end], session)).manifest.monitoring, active)
+    const events = [header, audio, start, ...packets]
+    assert.deepEqual((await run([...events, end], session)).manifest.monitoring, active)
     await assert.rejects(run([end], session), /Missing selected input monitoring/)
-    await assert.rejects(run([start, { ...end, session: changed }], session), /disagrees/)
-    await assert.rejects(run([start, end], changed), /disagrees/)
+    await assert.rejects(run([...events, { ...end, session: changed }], session), /disagrees/)
+    await assert.rejects(run([...events, end], changed), /disagrees/)
   })
 })
 

@@ -1,6 +1,7 @@
 (** Admin operations on one workflow. Settings retain their own storage
-    and locks. Queue returns go first. A handoff to Patchbay runs last,
-    against the patches actually saved. *)
+    and locks. Queue returns go first. Handoffs to Patchbay read the
+    patches actually saved. The Runtime item here is scoped to the named
+    Add-on outputs and cannot replace the full file. *)
 
 type exported =
   { toml : string

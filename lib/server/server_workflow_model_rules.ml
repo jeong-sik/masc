@@ -41,7 +41,7 @@ let walk value =
   in
   let name key =
     match List.assoc_opt key fields with
-    | Some (Otoml.TomlString text) when not (String_util.is_blank text) -> Ok text
+    | Some (Otoml.TomlString text) when not (String.equal (String.trim text) "") -> Ok text
     | None | Some (Otoml.TomlString _ | Otoml.TomlBoolean _ | Otoml.TomlInteger _
                   | Otoml.TomlFloat _ | Otoml.TomlLocalTime _ | Otoml.TomlLocalDate _
                   | Otoml.TomlLocalDateTime _ | Otoml.TomlOffsetDateTime _
@@ -109,7 +109,7 @@ let rec overlay doc = function
 
 let render rules =
   let+ doc = overlay (Otoml.TomlTable []) rules in
-  let models = Otoml.Printer.to_string doc in
+  let models = if doc = Otoml.TomlTable [] then [] else [Otoml.Printer.to_string doc] in
   let quote = Otoml_strings.quote in
   let walks = List.filter_map (fun { lane; route } ->
     match route with
@@ -118,7 +118,7 @@ let render rules =
       Some (Printf.sprintf "[[patchbay_outputs]]\ninstallation_id = %s\noutput = %s\nrun_id = %s\n"
               (quote lane.declaration_id) (quote lane.output) (quote run_id))) rules
   in
-  String.concat "\n" (models :: walks)
+  String.concat "\n" (models @ walks)
 ;;
 
 let changes ~source rules =

@@ -28,7 +28,9 @@ type t =
     names existing recurring wakes to route without copying messages, reply
     addresses, actors, or the schedule ledger into the file. An omitted
     recurrence preserves the stored timing. An [action] edits only the
-    recurrence of an existing Add-on action, never its payload or target. *)
+    recurrence of an existing Add-on action, never its payload or target.
+    [outputs] describes the chosen Add-on model tables or a transfer to a
+    walk. It does not carry the rest of the runtime configuration. *)
 
 val make
   :  (Settings_item.t * (string * string) list) list

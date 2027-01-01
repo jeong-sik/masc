@@ -1,5 +1,6 @@
 module Workflow = Server_workflow_toml
 module Routes = Server_workflow_schedules
+module Outputs = Server_workflow_outputs
 module Actions = Server_workflow_actions
 module Capture = Server_settings_capture
 module Plan = Server_settings_plan
@@ -15,7 +16,8 @@ type exported =
   }
 
 let export ~config ~keeper_caller items =
-  let routes, documents = List.partition (fun item -> item = Item.Schedules) items in
+  let routes, items = List.partition (fun item -> item = Item.Schedules) items in
+  let models, documents = List.partition (fun item -> item = Item.Runtime) items in
   let* () =
     match List.find_opt (fun item -> not (List.mem item Workflow.document_items)) documents with
     | None -> Ok ()
@@ -30,11 +32,13 @@ let export ~config ~keeper_caller items =
     if routes = [] then Ok ([], []) else Routes.export ~config ~keeper_caller
   in
   let schedules = List.map (fun (c : Routes.choice) -> c.schedule) choices in
-  let* toml = Workflow.render { documents = receipt.bundle; schedules; actions } in
+  let* outputs, omitted_outputs =
+    if models = [] then Ok ([], 0) else Outputs.export ~config in
+  let* toml = Workflow.render { documents = receipt.bundle; schedules; actions; outputs } in
   let omitted =
     List.fold_left (fun n (row : Settings_bundle.left_out) ->
       match row.reason with Persons_own -> n + 1 | Not_recognized -> n)
-      0 receipt.bundle.left_out
+      omitted_outputs receipt.bundle.left_out
   in
   Ok { toml; omitted; choices; lock_warnings = receipt.lock_warnings }
 ;;
@@ -74,21 +78,31 @@ let draft ~config ~keeper_caller ~patch_id ~wake targets =
   in
   let content = Patch.to_toml_string patch in
   let* patch = Patch.parse_stored ~id content |> Result.map_error Patch.parse_error_to_string in
-  let* file = Workflow.make [ Item.Patches, [ name, content ] ] schedules [] in
+  let* file = Workflow.make [ Item.Patches, [ name, content ] ] schedules [] [] in
   let* () = Routes.check_draft ~config ~keeper_caller schedules patch in
   Workflow.render file
 ;;
 
+let protect schedules outputs ~existing ~candidate =
+  let* () = schedules ~existing ~candidate in
+  outputs ~existing ~candidate
+;;
+
 let preview ~config ~keeper_caller (file : Workflow.t) =
-  let* rows, before_replace_patch = Routes.plan ~config ~keeper_caller file in
-  let+ actions = Actions.plan ~config ~keeper_caller file.actions in
+  let* rows, schedules = Routes.plan ~config ~keeper_caller file in
+  let* actions = Actions.plan ~config ~keeper_caller file.actions in
+  let+ outputs, walks = Outputs.plan ~config file in
+  let before_replace_patch = protect schedules walks in
   let documents = Plan.plan ~before_replace_patch ~config ~bundled_skills:[] file.documents in
-  documents @ rows @ actions
+  documents @ rows @ actions @ outputs
 ;;
 
 let apply ~config ~agent ~keeper_caller (file : Workflow.t) chosen =
+  let models, rest =
+    List.partition (fun (selection : Apply.chosen) -> selection.item = Item.Runtime) chosen
+  in
   let schedules, documents =
-    List.partition (fun (selection : Apply.chosen) -> selection.item = Item.Schedules) chosen
+    List.partition (fun (selection : Apply.chosen) -> selection.item = Item.Schedules) rest
   in
   let actions, schedules =
     List.partition (fun (s : Apply.chosen) ->
@@ -109,10 +123,16 @@ let apply ~config ~agent ~keeper_caller (file : Workflow.t) chosen =
   (* A return to the queue precedes any removal. Check the actual remaining
      users under the patch lock even if a return was not selected or failed. *)
   let returned = change before in
-  let before_replace_patch = Routes.before_replace_patch ~config ~keeper_caller in
+  (* Each call sees earlier patch writes, including a replacement that
+     failed. A preview's projected rack is never used at this boundary. *)
+  let before_replace_patch ~existing ~candidate =
+    protect (Routes.before_replace_patch ~config ~keeper_caller)
+      (Outputs.before_replace_patch ~config) ~existing ~candidate
+  in
   let saved = Apply.apply ~before_replace_patch ~config ~agent ~keeper_caller
       ~bundled_skills:[] file.documents documents in
   let handed_off = change after in
   let retimed = Actions.apply ~config ~agent ~keeper_caller file.actions actions in
-  returned @ saved @ handed_off @ retimed
+  let outputs = Outputs.apply ~config ~agent file.outputs models in
+  returned @ saved @ handed_off @ retimed @ outputs
 ;;

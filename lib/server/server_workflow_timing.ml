@@ -153,18 +153,3 @@ let update ~config kind (r : D.schedule_request) timing ~payload =
     ~scheduled_by:r.scheduled_by ~due_at ?expires_at:r.expires_at ~payload ~source:r.source
     ~recurrence ()
 ;;
-
-let recorded ~config ~agent (selection : Server_settings_apply.chosen) requested =
-  let module Apply = Server_settings_apply in
-  Eio.Cancel.protect (fun () ->
-    let outcome =
-      match requested () with
-      | Ok outcome -> outcome
-      | Error reason -> Apply.Refused reason
-      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-      | exception exn -> Apply.Unconfirmed (Printexc.to_string exn)
-    in
-    Apply.record ~config ~agent ~item:(Settings_item.to_string Settings_item.Schedules)
-      ~name:selection.name outcome;
-    { Apply.chosen = selection; outcome })
-;;

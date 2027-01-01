@@ -1724,6 +1724,42 @@ let test_observation_is_of_the_picture () =
     (bitmap.sprites = [ sprite ~pattern:4 ])
 ;;
 
+(* The program counts how often SPACE goes down and writes the count as a letter
+   in the corner, from A. A call lets its keys go when it ends, and no frame runs
+   before the next: a hold sent in pieces is one press to the game. *)
+let test_a_hold_goes_on_over_calls () =
+  with_workspace @@ fun base_path ->
+  let open Vdp_program in
+  let corner = 0x1800 in
+  let start =
+    List.concat_map reg [ (0, 0); (1, 0x40); (2, 0x06); (5, 0x36) ]
+    @ poke (0x1b00, 0xd0)
+    (* B: the letter. C: SPACE as it was last read, 1 while it is up. Row 8 of
+       the keyboard has SPACE in bit 0. *)
+    @ [ 0x06; 0x41; 0x0e; 0x01; 0x3e; 0x08; 0xd3; 0xaa ]
+  in
+  let loop =
+    [ 0xdb; 0xa9; 0xe6; 0x01 ] (* read SPACE *)
+    @ [ 0xb9; 0x28; 0x05 ] (* as before: to the drawing *)
+    @ [ 0x4f; 0xb7; 0x20; 0x01; 0x04 ] (* remember it; gone down: one more *)
+    @ out (corner land 0xff) @ out (0x40 lor (corner lsr 8)) @ [ 0x78; 0xd3; 0x98 ]
+  in
+  let letter (o : Msx_lane.observation) = o.screen_text.[0] in
+  check char "no key yet" 'A' (letter (Vdp_program.observe base_path ~start ~loop));
+  let press ~hold_frames ~step_frames =
+    Msx_lane.press ~who:"msx-test" ~keys:[ Msx.Space ] ~hold_frames ~step_frames ~sequence:false
+    |> lane_observation "press" |> ignore
+  in
+  let seen () = letter (Msx_lane.step ~frames:2 |> lane_observation "two frames") in
+  press ~hold_frames:3 ~step_frames:3;
+  press ~hold_frames:15 ~step_frames:15;
+  press ~hold_frames:1 ~step_frames:6;
+  check char "three calls, one press" 'B' (seen ());
+  press ~hold_frames:3 ~step_frames:6;
+  press ~hold_frames:3 ~step_frames:6;
+  check char "with frames between them, two presses" 'D' (seen ())
+;;
+
 (* SCREEN 5 above and SCREEN 1 from the middle on: a row without tiles keeps its
    place, so the number of a row is its place on the screen. *)
 let test_tiles_below_a_bitmap () =
@@ -2425,6 +2461,7 @@ let () =
         ; test_case "failed disk boot preserves machine and ledger" `Quick test_rejected_disk_preserves_machine
         ; test_case "a press that raises releases its keys" `Quick test_press_that_raises_releases_its_keys
         ; test_case "disk boot smoke (host ROMs)" `Quick test_disk_boot_smoke
+        ; test_case "a hold goes on over calls" `Quick test_a_hold_goes_on_over_calls
         ; test_case "an observation is of the picture" `Quick
             test_observation_is_of_the_picture
         ; test_case "tiles below a bitmap" `Quick test_tiles_below_a_bitmap

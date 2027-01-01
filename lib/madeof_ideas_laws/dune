@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for the ideas of a page
+;; (proofs/madeof_ideas/MadeofIdeasLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_madeof_ideas_laws)
+ (public_name masc.madeof_ideas_laws)
+ (wrapped false))

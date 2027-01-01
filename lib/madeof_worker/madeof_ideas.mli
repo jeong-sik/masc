@@ -1,7 +1,8 @@
-(** How the ideas for a page are gathered and narrowed down. Three are asked
-    for, apart from each other. When all three came they are ranked twice, the
-    second time in the opposite order, so that the place an idea is read in does
-    not decide. Everything here is a function of what was answered. *)
+(** The ideas for a page between the JSON of the worker and the rules that
+    decide. What is asked next, which answers are taken and which ideas are kept
+    follows from {!Madeof_ideas_laws}, extracted from proofs/madeof_ideas. *)
+
+module Laws = Madeof_ideas_laws
 
 (** {1 Facts} *)
 
@@ -13,16 +14,10 @@ val sheet : string -> (sheet, string) result
 
 (** {1 Answers} *)
 
-type slot = One | Two | Three
-type round = Forwards | Backwards
-type part = Idea of slot | Ranking of round
+val part_name : Laws.part -> string
+val part_of_name : string -> Laws.part option
 
-val slots : slot list
-
-val part_name : part -> string
-val part_of_name : string -> part option
-
-val output : part -> string
+val output : Laws.part -> string
 (** The exact output of the package that answers it. *)
 
 type idea = private {
@@ -32,53 +27,29 @@ type idea = private {
 }
 
 type note = { strong : string; weak : string }
+type ranking
+type answer = (idea, ranking, string) Laws.news
 
-type answer
-
-val read : sheet -> gathering:string -> part -> Yojson.Safe.t -> (answer, string) result
+val read : sheet -> gathering:string -> Laws.part -> Yojson.Safe.t -> (answer, string) result
 (** An idea says everything asked of it and rests on facts that the sheet has. A
     ranking places all three, told in the names that they were read by. *)
 
-val missed : part -> why:string -> final:bool -> answer
-(** [final]: asking again would come to the same. *)
+val missed : Laws.part -> string -> Laws.miss -> answer
 
-val draw : seed:string -> int -> 'a list -> 'a list
-(** So many of these, or all when there are fewer, each at most once. The same
-    seed draws the same. *)
+val roll : seed:string -> int -> int -> int
+(** The lot of a turn, for the rules that draw. The same seed rolls the same. *)
 
-val reading_order : gathering:string -> round -> (string * slot) list
+val reading_order : gathering:string -> Laws.round -> (string * Laws.slot) list
 (** The ideas as a ranking reads them, each with the name it has there. That name
     says nothing of who wrote the idea. *)
 
-(** {1 What is next} *)
+(** {1 A page} *)
 
-type t
+type t = (idea, ranking, string) Laws.state
 
-val begun : t
+val next : t -> string Laws.next
+val idea : t -> Laws.slot -> idea option
+val notes : t -> Laws.slot -> note list
 
-val hear : t -> answer -> t
-(** The first usable answer to a question stays. *)
-
-val reopen : t -> t
-(** Every question without an answer can be asked again, as if it never had been. *)
-
-type ask = { part : part; attempt : int; again : string option }
-(** [again]: why the last answer could not be used. *)
-
-type next =
-  | Ask of ask list  (** All that wait for an answer now. *)
-  | Keep of slot list
-      (** The better one first: the two that stand highest in the rankings, or all
-          that came when nobody ranked them. *)
-
-val next : t -> next
-
-val idea : t -> slot -> idea option
-val came : t -> slot list
-
-val is_ranked : t -> bool
-(** Without a ranking, the order of the ideas that are kept says nothing. *)
-
-val notes : t -> slot -> note list
-val misses : t -> (part * string) list
+val misses : t -> (Laws.part * string) list
 (** Why each answer that could not be used could not. *)

@@ -1,5 +1,6 @@
 open Argument_shape
 module Ideas = Madeof_ideas
+module Laws = Madeof_ideas_laws
 
 (* A way to draw a page, told by scenes that were drawn well in it. [kinds] are
    the questions that it suits; without them it suits every one. *)
@@ -22,11 +23,5 @@ let suits kind { kinds; _ } = match kind, kinds with
   | Some kind, Some kinds -> List.exists (String.equal kind) kinds
   | None, _ | _, None -> true
 
-(* Each idea of a page has another way, and a page keeps the three that it was
-   dealt. The others come in only where too few suit the question. *)
-let deal ~gathering kind ways =
-  let seed = gathering ^ "/ways" in
-  let wanted = List.length Ideas.slots in
-  let suited, others = List.partition (suits kind) ways in
-  let first = Ideas.draw ~seed wanted suited in
-  List.combine Ideas.slots (first @ Ideas.draw ~seed (wanted - List.length first) others)
+(* A page is always dealt the same. *)
+let deal ~gathering kind = Laws.deal (Ideas.roll ~seed:(gathering ^ "/ways")) (suits kind)

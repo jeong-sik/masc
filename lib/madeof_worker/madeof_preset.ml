@@ -1,4 +1,5 @@
 open Argument_shape
+module Laws = Madeof_ideas_laws
 module Way = Madeof_way
 
 (* Where a page that answers this kind of question can begin. *)
@@ -7,7 +8,7 @@ type kind = { name : string; begins : string; turn : string; trap : string }
 type t = {
   think : string;
   judge : string;
-  angles : (Madeof_ideas.slot * string) list;
+  angles : (Laws.slot * string) list;
   standard : string list;
   kinds : kind list;
   ways : Way.t list;
@@ -39,7 +40,7 @@ let of_known_kinds (kinds, ways) =
   | kind :: _ -> Error (Printf.sprintf "A way suits the kind %s, which kinds does not have" kind)
 
 let shape =
-  let one_each = List.length Madeof_ideas.slots in
+  let one_each = List.length Laws.slots in
   let fields =
     let+ think = need "think" text
     and+ judge = need "judge" text
@@ -49,7 +50,7 @@ let shape =
         let+ kinds = need "kinds" (checked (apart (fun { name; _ } -> name)) (many kind))
         and+ ways = need "ways" (checked (apart (fun ({ name; _ } : Way.t) -> name)) (many ~least:one_each Way.shape)) in
         kinds, ways) in
-    fun sent -> { think; judge; angles = List.combine Madeof_ideas.slots angles; standard; kinds; ways; sent } in
+    fun sent -> { think; judge; angles = List.combine Laws.slots angles; standard; kinds; ways; sent } in
   closed (let+ made, sent = as_sent fields in made (`Assoc sent))
 
 let named { kinds; _ } name = match List.find_opt (fun kind -> String.equal kind.name name) kinds with

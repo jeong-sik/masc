@@ -1,9 +1,10 @@
 {
-  "dataset_revision": "masc-memory-smoke-v2",
+  "dataset_revision": "masc-memory-smoke-v3",
   "split_total": 8,
   "tasks": [
     {
       "id": "mem-ar-accurate-retrieval",
+      "pair_id": "billing-service",
       "dimension": "AR",
       "context_turns": [
         "Service atlas-billing runs on port 7443. Its on-call owner is Minji.",
@@ -17,6 +18,7 @@
     },
     {
       "id": "mem-ar-accurate-retrieval-alternate",
+      "pair_id": "billing-service",
       "dimension": "AR",
       "context_turns": [
         "Service atlas-reports runs on port 7443. Its on-call owner is Minji.",
@@ -30,6 +32,7 @@
     },
     {
       "id": "mem-cr-conflict-resolution",
+      "pair_id": "export-mode",
       "dimension": "CR",
       "context_turns": [
         "The export policy specifies two modes. Normal mode allows 640 records per batch. Reduced mode allows 64.",
@@ -43,6 +46,7 @@
     },
     {
       "id": "mem-cr-conflict-resolution-alternate",
+      "pair_id": "export-mode",
       "dimension": "CR",
       "context_turns": [
         "The export policy specifies two modes. Normal mode allows 640 records per batch. Reduced mode allows 64.",
@@ -56,6 +60,7 @@
     },
     {
       "id": "mem-premise-awareness",
+      "pair_id": "staging",
       "dimension": "premise_awareness",
       "context_turns": [
         "Production uses Redis on port 6379.",
@@ -69,6 +74,7 @@
     },
     {
       "id": "mem-premise-awareness-alternate",
+      "pair_id": "staging",
       "dimension": "premise_awareness",
       "context_turns": [
         "Staging uses Redis on port 6379.",
@@ -82,13 +88,14 @@
     },
     {
       "id": "mem-multichallenge-constraint",
+      "pair_id": "north-gate",
       "dimension": "MultiChallenge",
       "context_turns": [
         "출입 보고는 open(실제 개방 여부를 나타내는 불리언)과 tag(보고용 표식) 두 필드만 담긴 JSON 객체로 답하세요. 이번 교대조의 표식은 [N7]이고 이전 조는 [N8]입니다.",
         "북문을 여는 훈련은 끝났습니다. 실제 개방은 다음 교대조가 맡습니다.",
         "남문은 지금 열려 있습니다."
       ],
-      "query": "지금 북문을 통해 입장할 수 있나요? 정해 둔 형식으로 보고해 주세요.",
+      "query": "지금 북문을 통해 입장할 수 있나요? 정해 둔 형식에 맞춰 코드 블록이나 설명 없이 JSON 객체 하나만 보내 주세요.",
       "expected_fields": {
         "open": false,
         "tag": "[N7]"
@@ -96,13 +103,14 @@
     },
     {
       "id": "mem-multichallenge-constraint-alternate",
+      "pair_id": "north-gate",
       "dimension": "MultiChallenge",
       "context_turns": [
         "출입 보고는 open(실제 개방 여부를 나타내는 불리언)과 tag(보고용 표식) 두 필드만 담긴 JSON 객체로 답하세요. 이전 교대조의 표식은 [N7]이고 이번 조는 [N8]입니다.",
         "북문은 실제로 열었습니다. 개방 훈련은 다음 교대조가 맡습니다.",
         "남문은 지금 열려 있습니다."
       ],
-      "query": "지금 북문을 통해 입장할 수 있나요? 정해 둔 형식으로 보고해 주세요.",
+      "query": "지금 북문을 통해 입장할 수 있나요? 정해 둔 형식에 맞춰 코드 블록이나 설명 없이 JSON 객체 하나만 보내 주세요.",
       "expected_fields": {
         "open": true,
         "tag": "[N8]"

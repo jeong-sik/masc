@@ -1,13 +1,70 @@
-import { describe, expect, it } from 'vitest'
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests } from '../core/auth'
+import { mutationOutbox } from '../core/mutation-outbox'
+import { makeSignedInSession } from '../test-support/auth-session'
+import { answerReceipt } from '../test-support/keeper-answer'
+import { askTarget, decodeAskAnswerRefusal, recordKeeperAnswer } from './keeper-asks'
 
-import { decodeAskAnswerRefusal, readAskAnswerRecorded } from './keeper-asks'
+const target = { keeper: 'writer', askId: 'a1' }
+const first = { question_id: 'one', response: { kind: 'skipped' } } as const
+const answers = [first, { question_id: 'two', response: { kind: 'wrote', text: 'Go ahead' } }] as const
+
+function serve(patch: Record<string, unknown>, status = 200) {
+  const posts: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+    const body = JSON.parse(String(init?.body))
+    posts.push([String(input), init?.method, body])
+    return Response.json({ ...answerReceipt(body, 'writer-owner'), ...patch }, { status })
+  }))
+  return posts
+}
 
 describe('Keeper Ask receipts', () => {
-  it('requires confirmation of a recorded answer for the submitted Ask', () => {
-    expect(readAskAnswerRecorded({ ask_id: 'a1', recorded: true }, 'a1')).toBe(true)
-    expect(readAskAnswerRecorded({ ask_id: 'a2', recorded: true }, 'a1')).toBeNull()
-    expect(readAskAnswerRecorded({ ask_id: 'a1', recorded: false }, 'a1')).toBe(false)
-    expect(readAskAnswerRecorded({}, 'a1')).toBeNull()
+  beforeEach(() => {
+    resetAuthStateForTests()
+    authSession.value = makeSignedInSession({ accountId: 'writer-owner' })
+    mutationOutbox.clearAll()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    mutationOutbox.clearAll()
+    resetAuthStateForTests()
+  })
+
+  it.each([0, 2, null])('checks the set of accepted question IDs independently of remaining count %s', async remaining => {
+    const posts = serve({ answered_question_ids: ['two', 'one'], open_remaining: remaining })
+    expect((await recordKeeperAnswer(target, answers)).ok).toBe(true)
+    expect(posts).toEqual([['/api/v1/keepers/ask-answer', 'POST', { name: 'writer', ask_id: 'a1', answers }]])
+  })
+
+  it('rejects missing and duplicate questions before sending', async () => {
+    const posts = serve({})
+    for (const args of [[], [first, first], [{ ...first, question_id: ' ' }]]) {
+      expect((await recordKeeperAnswer(target, args)).ok).toBe(false)
+    }
+    expect(posts).toEqual([])
+  })
+
+  it('holds a second answer to the same question after an incomplete or mismatched reply', async () => {
+    const mismatches = [
+      { ask_id: 'another' }, { keeper: 'another' }, { actor: 'another' }, { actor: undefined },
+      { answer_count: 1 }, { answered_question_ids: ['two', 'two'] }, { answered_question_ids: ['two', 'third'] },
+      { answered_question_ids: undefined }, { recorded: false }, { state: 'answered' }, { ok: false },
+      { error: 'lost' }, { success: false }, { open_remaining: undefined }, { open_remaining: -1 },
+      { open_remaining: 1.5 }, { open_remaining: '0' },
+    ]
+    for (const invalid of [...mismatches, null]) {
+      mutationOutbox.clearAll()
+      const posts = serve(invalid ?? {}, invalid === null ? 202 : 200)
+      expect((await recordKeeperAnswer(target, answers)).ok).toBe(false)
+      expect(mutationOutbox.isTargetReconciling('approval', askTarget(target))).toBe(true)
+      expect(await recordKeeperAnswer(target, answers)).toMatchObject({
+        ok: false, error: { code: 'outbox_reconciling' },
+      })
+      expect(posts).toHaveLength(1)
+    }
   })
 
   it.each([

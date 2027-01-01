@@ -8,7 +8,9 @@ import { html } from '../../lib/html'
 import { toolDecisionTarget } from '../../shell/inbox-decisions'
 import { resetShellStateForTests, submitInboxToolApproval } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { answerReceipt } from '../../test-support/keeper-answer'
 import { sendAskAnswer } from '../work/ask-answer'
+import { askTarget } from '../../api/keeper-asks'
 import { DecisionPanel } from './connector-decision-panel'
 import { useTimelineDecisions } from './connector-decision-read'
 import { TimelineColumns, type TimeScale } from './connector-timeline-columns'
@@ -243,7 +245,7 @@ it('routes connector timeline ask answers through mutationOutbox and shares reco
     resolution: { __typename: 'KeeperAskOpen', open: true },
   }
 
-  vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
     if (url.pathname === '/api/v1/connector-inputs') return Response.json({ pending: [] })
     if (url.pathname === '/api/v1/external-activity/gate') {
@@ -262,7 +264,7 @@ it('routes connector timeline ask answers through mutationOutbox and shares reco
       if (!nextAskPostSucceeds) {
         return Response.json({ error: 'upstream lost' }, { status: 502 })
       }
-      return Response.json({ ok: true, ask_id: 'ask-99', recorded: true })
+      return Response.json(answerReceipt(JSON.parse(String(init?.body))))
     }
     if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') {
       if (asksReadFail) return Response.json({ error: 'unavailable' }, { status: 503 })
@@ -285,7 +287,7 @@ it('routes connector timeline ask answers through mutationOutbox and shares reco
   )
   expect(inboxOutcome.kind).toBe('unsure')
   expect(askPostCalls).toBe(1)
-  expect(mutationOutbox.isTargetReconciling('approval', 'ask-99')).toBe(true)
+  expect(mutationOutbox.isTargetReconciling('approval', askTarget({ keeper: 'studio', askId: 'ask-99' }))).toBe(true)
 
   // Attempting to submit from Connector Timeline before an authoritative refresh MUST send 0 POSTs.
   asksReadFail = true
@@ -297,18 +299,18 @@ it('routes connector timeline ask answers through mutationOutbox and shares reco
   await ready()
 
   const otherAnswer = () => sendAskAnswer(
-    { askId: 'ask-other', keeper: 'other' },
+    { askId: 'ask-99', keeper: 'other' },
     [{ question_id: 'q1', response: { kind: 'wrote', text: '네' } }],
   )
   expect((await otherAnswer()).kind).toBe('unsure')
   expect(askPostCalls).toBe(2)
-  // Authoritative Connector Timeline refresh unlocks `ask-99` so an explicit retry succeeds.
+  // The timeline read covers only studio, not another Keeper's namesake.
   asksReadFail = false
   nextAskPostSucceeds = true
   fireEvent.click(refresh())
   await ready()
-  expect(mutationOutbox.isTargetReconciling('approval', 'ask-99')).toBe(false)
-  expect(mutationOutbox.isTargetReconciling('approval', 'ask-other')).toBe(true)
+  expect(mutationOutbox.isTargetReconciling('approval', askTarget({ keeper: 'studio', askId: 'ask-99' }))).toBe(false)
+  expect(mutationOutbox.isTargetReconciling('approval', askTarget({ keeper: 'other', askId: 'ask-99' }))).toBe(true)
   await otherAnswer()
   expect(askPostCalls).toBe(2)
 

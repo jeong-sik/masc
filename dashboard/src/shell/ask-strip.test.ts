@@ -8,6 +8,7 @@ import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 import { h } from '../lib/html'
 import { currentRoute, navigate, resetRouterForTests } from '../routes/router'
 import { makeSignedInSession } from '../test-support/auth-session'
+import { answerReceipt } from '../test-support/keeper-answer'
 import { gqlKeeperAsk, gqlKeeperAsksListData, isKeeperAsksOpenRead } from '../test-support/gate-graphql'
 import { renderInShell } from '../test-support/relay-shell'
 import { routed } from '../test-support/routed-screen'
@@ -85,7 +86,7 @@ function holdAnswers() {
   return {
     record: (askId: string) => act(async () => {
       asks = asks.filter((row) => row.askId !== askId)
-      waiting.get(askId)!(json({ ask_id: askId, recorded: true }))
+      waiting.get(askId)!(json(answerReceipt(posted.find(post => post.body.ask_id === askId)?.body)))
     }),
     refuse: (askId: string) => act(async () => {
       waiting.get(askId)!(json({ ask_id: askId, state: 'keeper_shutting_down', recorded: false }, 503))
@@ -114,7 +115,7 @@ beforeEach(() => {
   takeAnswer = () => {
     const { ask_id } = posted.at(-1)!.body
     asks = asks.filter((row) => row.askId !== ask_id)
-    return json({ ask_id, recorded: true })
+    return json(answerReceipt(posted.at(-1)!.body))
   }
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -164,7 +165,7 @@ describe('a question on the line under the top bar', () => {
     await show(ask(), secondAsk)
     takeAnswer = () => {
       readable = false
-      return json({ ask_id: 'ask-1', recorded: true })
+      return json(answerReceipt(posted.at(-1)!.body))
     }
     await press(button('배포'))
     await press(button('보내기'))
@@ -327,7 +328,7 @@ describe('a question on the line under the top bar', () => {
     act(() => { bumpSessionEpoch() })
     expect(button('배포')).toMatchObject({ disabled: false })
     const readsBefore = reads
-    await act(async () => { finish(json({ ask_id: 'ask-1', recorded: true })) })
+    await act(async () => { finish(json(answerReceipt(posted.at(-1)!.body))) })
     expect(pendingAsks.value).toHaveLength(1)
     expect(shellToasts.value).toEqual([])
     expect(form()).toBeNull()

@@ -11,6 +11,7 @@ import {
 } from '../../test-support/keepers-graphql'
 import { OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
+import { answerReceipt } from '../../test-support/keeper-answer'
 import * as changes from '../../test-support/connector-change-wire'
 import { html } from '../../lib/html'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
@@ -526,7 +527,7 @@ describe('Keeper workspace connector timeline', () => {
       if (url.pathname === '/api/v1/keepers/ask-answer') {
         sent.push(JSON.parse(String(init?.body)))
         answered = true
-        return Response.json({ recorded: true, ask_id: ask.askId })
+        return Response.json(answerReceipt(sent.at(-1)))
       }
       return undefined
     } })

@@ -69,6 +69,7 @@ import {
   isMobileViewport, pendingApprovals, pushShellToast, recordedAsks, refreshPendingHitl,
   rereadHitlAfterDecision, submitInboxToolApproval, visibleInboxAsk,
 } from '../../shell/shell-state'
+import { askTarget } from '../../api/keeper-asks'
 import { readOpenKeeperAsks } from '../../api/keeper-asks-read'
 import { decisionFailureText, readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
 import {
@@ -642,7 +643,7 @@ function refreshInboxSource(source: InboxSource, reason: FetchReason): Promise<O
     case 'keeper_ask': {
       const check = mutationOutbox.captureRead('approval', ['ask_answer'])
       return refresh(signal => readOpenKeeperAsksRelay(signal, check.pending || reason === 'manual'), rows => {
-        if (check.pending) check.release(['ask_answer'], rows.map(row => row.askId))
+        if (check.pending) check.release(['ask_answer'], rows.map(askTarget))
       })
     }
     case 'channel_gate': {

@@ -1,16 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { decodeGateTimeline, resolveGateApproval } from '../../api/dashboard-gate'
-import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
+import { askNeedsRecheck, askTarget, decodeAskAnswerRefusal, recordKeeperAnswer, type AskResponse } from '../../api/keeper-asks'
 import { decideKeeperTool, decisionFailureText, mayBeDecided, readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
-import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import { mutationOutbox, runOutboxMutation } from '../../core/mutation-outbox'
+import { mutationOutbox } from '../../core/mutation-outbox'
 import { gateDecisionPath } from '../../lib/gate-decision-route'
 import { GATE_DECISION_LOCKED } from '../../lib/gate-approval-labels'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { followReads, type ServerRead } from '../../core/observer-notice'
 import { resourceCache } from '../../core/resource-cache'
-import { apiGet, apiMutate, decodeFailed } from '../../core/transport'
+import { apiGet } from '../../core/transport'
 import { isRecord } from '../../lib/type-guards'
 import { toolDecisionTarget } from '../../shell/inbox-decisions'
 import { refreshPendingHitl, rereadHitlAfterDecision } from '../../shell/shell-state'
@@ -150,7 +149,7 @@ function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: b
           // active, validated rows on this page attest to those requests.
           if (check.pending && snapshot) {
             if (source === 'asks') check.release(['ask_answer'], snapshot.rows.flatMap(({ decision, outcome }) =>
-              decision.kind === 'ask' && outcome === 'waiting' ? [decision.item.askId] : []))
+              decision.kind === 'ask' && outcome === 'waiting' ? [askTarget({ keeper: decision.item.keeperName, askId: decision.item.askId })] : []))
             if (source === 'approvals') check.release(['tool_approval'], snapshot.rows.flatMap(({ decision }) =>
               decision.kind === 'approval' ? [toolDecisionTarget(decision.item)] : []))
             if (source === 'gate') check.release(['gate_resolve', 'gate_retry'], snapshot.rows.flatMap(({ decision }) =>
@@ -216,10 +215,7 @@ function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: b
   }
 }
 
-export type Answer =
-  | { readonly kind: 'chose'; readonly choice_ids: readonly string[] }
-  | { readonly kind: 'wrote'; readonly text: string }
-  | { readonly kind: 'skipped' }
+export type Answer = AskResponse
 export type Submission =
   | { readonly kind: 'input'; readonly response: InputResponse }
   | { readonly kind: 'ask'; readonly answers: readonly { question_id: string; response: Answer }[] }
@@ -233,41 +229,10 @@ const unconfirmed: Receipt = { ok: false, message: '접수 여부를 확인할 �
 async function send({ decision, keeper, requestId }: TimelineDecision, submission: Submission): Promise<Receipt> {
   if (decision.kind === 'input' && submission.kind === 'input') return answerInput(decision.item, submission.response)
   if (decision.kind === 'ask' && submission.kind === 'ask') {
-    const payload = {
-      name: keeper,
-      ask_id: requestId,
-      answers: submission.answers,
-    }
-    const result = await runOutboxMutation<unknown>(
-      {
-        domain: 'approval',
-        actionKind: 'ask_answer',
-        targetId: requestId,
-        payload,
-        classifySuccess: (value) =>
-          readAskAnswerRecorded(value, requestId) === true
-            ? 'confirmed'
-            : { kind: 'reconciling', error: decodeFailed('답변 기록 여부를 확인할 수 없습니다.') },
-        classifyError: (error) => {
-          const refusal = decodeAskAnswerRefusal(error.status, error.body, requestId)
-          if (refusal === 'recording_unconfirmed') return 'reconciling'
-          if (refusal !== null) return 'rejected'
-          if (error.status !== null && error.status >= 500 && readAskAnswerRecorded(error.body, requestId) === false) {
-            return 'rejected'
-          }
-          return error.kind === 'decode' || error.kind === 'network' || error.kind === 'timeout'
-            || error.kind === 'aborted' || (error.status !== null && error.status >= 500)
-            ? 'reconciling'
-            : 'rejected'
-        },
-      },
-      () =>
-        apiMutate<unknown>('POST', '/api/v1/keepers/ask-answer', payload, {
-          timeoutMs: DEFAULT_POST_TIMEOUT_MS,
-        }),
-    )
-    if (result.ok) return readAskAnswerRecorded(result.value, requestId) === true
-      ? { ok: true, message: '답변이 기록되었습니다.' } : unconfirmed
+    const target = { keeper, askId: requestId }
+    const result = await recordKeeperAnswer(target, submission.answers)
+    if (result.ok) return { ok: true, message: '답변이 기록되었습니다.' }
+    if (askNeedsRecheck(target, result.error)) return unconfirmed
     if (result.error.code === 'outbox_reconciling' || result.error.code === 'outbox_target_in_flight') {
       return { ok: false, message: result.error.message }
     }

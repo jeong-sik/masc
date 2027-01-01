@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { signal } from '@preact/signals-react'
+import { answerReceipt } from '../../../test-support/keeper-answer'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement } from 'react'
@@ -459,7 +460,9 @@ describe('LookFrame', () => {
   })
 
   it('sends the answer put down for a question, and keeps what was put down while its card is closed', async () => {
-    const sent = vi.fn(async (_input: unknown, _init?: RequestInit) => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    const sent = vi.fn(async (input: unknown, init?: RequestInit) => Response.json(
+      String(input).endsWith('/keepers/ask-answer') ? answerReceipt(JSON.parse(String(init?.body))) : { ok: true },
+    ))
     vi.stubGlobal('fetch', sent)
     const { press } = await opened()
     const question: Thing = { kind: 'ask', id: 'ask-1' }

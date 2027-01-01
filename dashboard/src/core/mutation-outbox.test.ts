@@ -24,6 +24,7 @@ import { scheduleTarget } from '../lib/schedule-target'
 import { pruneSchedules } from '../api/dashboard-schedule'
 import { err, ok, type Result } from '../lib/result'
 import { makeSignedInSession } from '../test-support/auth-session'
+import { askTarget } from '../api/keeper-asks'
 import { sendAskAnswer } from '../workspaces/work/ask-answer'
 import { recordMeasurement } from '../workspaces/work/goal-measurement-entry'
 import { addScheduleNote } from '../workspaces/work/schedule-notes'
@@ -659,9 +660,10 @@ describe('core/mutation-outbox', () => {
     expect(mutationOutbox.isTargetReconciling('schedule', scheduleTarget('s-3', 'inst-3'))).toBe(true)
 
     // 5. Ask answer network drop -> reconciling
-    const askRes = await sendAskAnswer({ askId: 'ask-1', keeper: 'k1' }, [])
+    const ask = { askId: 'ask-1', keeper: 'k1' }
+    const askRes = await sendAskAnswer(ask, [{ question_id: 'choice', response: { kind: 'skipped' } }])
     expect(askRes.kind).toBe('unsure')
-    expect(mutationOutbox.isTargetReconciling('approval', 'ask-1')).toBe(true)
+    expect(mutationOutbox.isTargetReconciling('approval', askTarget(ask))).toBe(true)
 
     // Reconnect NEVER resends ANY of the reconciling writes
     const callsBeforeReconnect = fetchMock.mock.calls.length

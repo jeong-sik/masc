@@ -10,6 +10,7 @@ import {
   hitlSourceStatus, pendingApprovals, pendingAsks, resetShellStateForTests, shellToasts, type PendingAskItem,
 } from '../../../shell/shell-state'
 import { makeSignedInSession } from '../../../test-support/auth-session'
+import { answerReceipt } from '../../../test-support/keeper-answer'
 import { stillClock } from '../../../test-support/still-clock'
 import { lineOrders } from '../../../flow-views/line-order'
 import type { Candle } from '../../../flow-views/candle'
@@ -36,7 +37,7 @@ const APPROVAL = {
   askedAt: 1_700_000_000, timeoutSec: 300, workspaceId: 'default', pushedToOperator: null, viewerCanAnswer: true, revision: 'ap-1:1',
 }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
-const RECORDED = () => json({ ask_id: 'ask-1', recorded: true })
+const RECORDED = () => json(answerReceipt({ name: 'ada', ask_id: 'ask-1', answers: [{ question_id: 'q' }] }))
 const REFUSED = () => json({ ask_id: 'ask-1', state: 'keeper_shutting_down', recorded: false }, 503)
 
 let posted: string[]

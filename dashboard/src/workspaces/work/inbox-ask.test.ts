@@ -10,6 +10,7 @@ import { resetRouterForTests } from '../../routes/router'
 import { FastApprovalStrip } from '../../shell/fast-approval-strip'
 import { refreshPendingHitl, resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { answerReceipt } from '../../test-support/keeper-answer'
 import {
   gqlDashboardGateData,
   gqlKeeperAsk,
@@ -92,7 +93,7 @@ beforeEach(() => {
       const body = JSON.parse(String(init?.body)) as { ask_id: string; answers: unknown }
       answered.push(body.answers)
       asks = asks.filter((row) => row.askId !== body.ask_id)
-      return json({ ask_id: body.ask_id, recorded: true })
+      return json(answerReceipt(body))
     }
     if (isKeeperAsksOpenRead(url)) return isListHeld ? new Promise<Response>(() => {}) : json({ data: gqlKeeperAsksListData(asks) })
     if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData() })

@@ -22,4 +22,6 @@
   long a VM may take to come up or to answer. Setup and **워커 서비스와 게스트
   업데이트** write it from `[sandbox] answer_timeout_sec`. Add it by hand to a
   file you keep yourself. Without it the worker does not start, and says what
-  is missing. A profile's `timeout_sec` only limits a job.
+  is missing. A profile's `timeout_sec` only limits a job. Remove
+  `answer_timeout_sec` right before going back to an earlier worker, which
+  refuses the key and does not start.

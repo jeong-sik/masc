@@ -3688,13 +3688,15 @@ checks for enough time again when the song is about to start, including when
 a previous song or a delayed clock tick has used up the remaining time.
 
 A station installed under the name `radio` follows MASC.
-`scripts/install-local-build.sh` builds the two programs below, and after it
-installed MASC it runs:
+The local MASC installer calls the worker it just built when an installed
+radio declaration exists. To preview the same upgrade from a checkout, run
 
 ```bash
-python3 scripts/install-radio.py upgrade --base-path /path/to/masc-workspace \
+_build/default/bin/masc_addon_worker.exe radio-install --checkout "$PWD" upgrade \
+  --base-path /path/to/masc-workspace \
+  --patchbay-worker _build/default/bin/masc_addon_worker.exe \
   --decide _build/default/bin/masc_radio_decide.exe \
-  --recording _build/default/bin/masc_radio_recording.exe
+  --recording _build/default/bin/masc_radio_recording.exe --dry-run
 ```
 
 The upgrade publishes the checkout's radio with the options of the installed
@@ -3771,10 +3773,17 @@ An upgrade removes no older package. The next publish by hand does.
 Everything below is for a first installation, for changed options and for a
 station with another name.
 
-Use `scripts/install-radio.py` for all Lane deployments. Publish from the local
-`main` branch at the current remote `origin/main` commit. The installer checks
-the shipped files, the manifest template, the shared protocol and its own
-source against that commit. If origin is unreachable it leaves the station
+Use `scripts/install-radio` for a manual installation. The shell entry point
+passes the checkout and your arguments to `masc-addon-worker radio-install`
+on PATH. The OCaml publisher stages the programs, validates the planned
+wiring, creates any missing signing keys and promotes the package. It
+records the interpreter path for the current broadcast worker without
+starting that interpreter during publication.
+
+Publish from the local `main` branch at the current remote `origin/main`
+commit. The installer verifies the shipped files, the manifest template,
+the shared protocol, the entry script and the source ID helper against
+that commit. If origin is unreachable it leaves the station
 alone. Feature worktrees can preview with `--dry-run`. Use a separate station
 directory, state and ports for rehearsals.
 
@@ -3829,7 +3838,7 @@ set -- \
   --python /path/to/web-venv/bin/python \
   --ffmpeg /opt/homebrew/bin/ffmpeg \
   --elevenlabs-key-file /path/to/radio-data/elevenlabs.key
-python3 scripts/install-radio.py "$@"
+scripts/install-radio "$@"
 ```
 
 For an update, build and download the programs of the new commit, then preview
@@ -3838,8 +3847,8 @@ package digest and `changed` result. Set the shell variable `publish_id`
 to the reviewed ID and apply it between DJ turns.
 
 ```bash
-python3 scripts/install-radio.py "$@" --dry-run
-python3 scripts/install-radio.py "$@" --publish "$publish_id"
+scripts/install-radio "$@" --dry-run
+scripts/install-radio "$@" --publish "$publish_id"
 ```
 
 The ID covers the existing declaration and patch and their proposed contents.
@@ -3887,7 +3896,7 @@ connects one.
 
 ```bash
 masc-addon-worker radio-patchbay --routes --config-root "$BASE/.masc/config" --installation radio
-python3 scripts/install-radio.py "$@" --presenter-review script_verdict --dry-run
+scripts/install-radio "$@" --presenter-review script_verdict --dry-run
 ```
 
 The station commits the handoff with the new presenter revision. It fetches
@@ -4627,7 +4636,7 @@ pending webhooks and queued Keeper rows to drain before reinstalling without
 Inspect the shipped Patchbay preset template (`11 · 방송국 운영`) with this command.
 
 ```bash
-python3 scripts/install-radio.py --print-preset
+scripts/install-radio --print-preset
 ```
 
 ### Route broadcast copy through Patchbay

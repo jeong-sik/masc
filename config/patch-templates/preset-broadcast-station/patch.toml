@@ -1,6 +1,6 @@
 # Full Keeper-operated multimedia broadcast station: media, invitations, script review,
 # director QC and radio refresh. Panel invitations and script returns are wired to the
-# named participants by install-radio.py.
+# named participants by scripts/install-radio.
 [patch]
 name = "방송국 · 멀티채널 제작·라이브 송출"
 description = "원고는 검수 Keeper가 읽고 수정 의견은 작성자에게 돌아갑니다. 승인된 원고와 곡을 차례로 등록하고 패널은 설치 시 만든 개별 초대 연결로 부릅니다. 편성 검수와 송출 갱신은 별도로 처리합니다."

@@ -68,10 +68,14 @@ import { deletionRequests } from './keeper-deletion-drafts'
 import { KeeperHeader, type KeeperHeaderProps } from './keeper-header'
 import type { KeeperChatTabProps } from './keeper-chat-tab'
 import {
+  parseSplitWallLayout,
   SPLIT_WALL_MAX_PINS,
   SPLIT_WALL_MIN_PINS,
+  SPLIT_WALL_VIEW,
+  splitWallPath,
   splitWallStorageKey,
   useSplitWallState,
+  type SplitWallLayout,
 } from './keeper-split-wall-state'
 import { keeperChatDraft, keeperChatDraftScope, prepareWardrobeRequest } from './keeper-chat-draft'
 import type { KeeperConfigTabProps } from './keeper-config-tab'
@@ -114,8 +118,7 @@ export type KeepersScope = 'operator' | 'personal'
 const ROSTER_MIN = 200
 const ROSTER_MAX = 440
 const DETAIL_MIN = 260
-const SPLIT_WALL_VIEW = 'wall'
-const SPLIT_WALL_PATH = `${ROUTE.keepers}?view=${SPLIT_WALL_VIEW}`
+const SPLIT_WALL_PATH = splitWallPath()
 
 function parseKeepersScope(raw: string | undefined): KeepersScope | null {
   if (raw === 'operator' || raw === 'personal') return raw
@@ -558,12 +561,19 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     unpin: unpinSplitWallKeeper,
     setActive: setSplitWallActiveState,
     setLayout: setSplitWallLayoutState,
+    setPaneKind: setSplitWallPaneKindState,
     clearPins: clearSplitWallPinsState,
   } = splitWall
   const routeWall = !props.entityId && route.query.view === SPLIT_WALL_VIEW
+  const routePreset = routeWall ? parseSplitWallLayout(route.query.preset) : null
   const [localWallOpen, setLocalWallOpen] = useState(routeWall)
-  const wallRouteSig = `${route.path}\0${props.entityId ?? ''}\0${props.entityTab ?? ''}\0${route.query.view ?? ''}\0${route.query.scope ?? ''}`
+  const wallRouteSig = `${route.path}\0${props.entityId ?? ''}\0${props.entityTab ?? ''}\0${route.query.view ?? ''}\0${route.query.preset ?? ''}\0${route.query.scope ?? ''}`
   const prevWallRouteSigRef = useRef(wallRouteSig)
+  useEffect(() => {
+    if (routePreset !== null) {
+      setSplitWallLayoutState(routePreset)
+    }
+  }, [routePreset, setSplitWallLayoutState])
   useEffect(() => {
     if (prevWallRouteSigRef.current === wallRouteSig) return
     prevWallRouteSigRef.current = wallRouteSig
@@ -690,6 +700,16 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     clearSplitWallPinsState()
     if (routeWall) navigate(ROUTE.keepers, { replace: true })
   }, [clearSplitWallPinsState, routeWall])
+
+  const handleChangeSplitWallLayout = useCallback(
+    (nextLayout: SplitWallLayout) => {
+      setSplitWallLayoutState(nextLayout)
+      if (routeWall) {
+        navigate(splitWallPath(nextLayout), { replace: true })
+      }
+    },
+    [setSplitWallLayoutState, routeWall],
+  )
 
   const handleOpenFullChatFromWall = useCallback(
     (name: string) => {
@@ -946,9 +966,12 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                   turnsObservation=${turnsObservation}
                   turnSnapshot=${turns}
                   layout=${splitWall.state.layout}
+                  paneKinds=${splitWall.state.paneKinds}
+                  onPaneKindChange=${setSplitWallPaneKindState}
+                  onNavigate=${props.onNavigate}
                   rosterCollapsed=${!mobile && rosterCollapsed}
                   onToggleRoster=${toggleRosterCollapsed}
-                  onLayoutChange=${setSplitWallLayoutState}
+                  onLayoutChange=${handleChangeSplitWallLayout}
                   onUnpinKeeper=${handleUnpinKeeperFromWall}
                   onOpenFullChat=${handleOpenFullChatFromWall}
                   onExitSplitWall=${handleExitSplitWall}

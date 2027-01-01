@@ -3,6 +3,7 @@
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { html } from '../../lib/html'
+import { resolveRoute } from '../../routes/router'
 import {
   makePlayerSession,
   makeSignedInSession,
@@ -12,22 +13,29 @@ import {
   canActivateSplitWall,
   clearSplitWallPins,
   EMPTY_SPLIT_WALL_STATE,
+  paneKindOf,
+  parseSplitWallLayout,
   parseSplitWallState,
+  parseWorkbenchPaneKind,
   pruneSplitWallState,
   readSplitWallState,
+  setSlotPaneKind,
   setSplitWallActive,
   setSplitWallLayout,
   SPLIT_WALL_MAX_PINS,
   SPLIT_WALL_MIN_PINS,
+  splitWallPath,
   splitWallStorageKey,
   togglePinnedKeeper,
   unpinKeeper,
   useSplitWallState,
+  WORKBENCH_GRID_PRESETS,
+  WORKBENCH_PANE_KINDS,
   writeSplitWallState,
   type SplitWallController,
 } from './keeper-split-wall-state'
 
-describe('keeper-split-wall-state', () => {
+describe('keeper-split-wall-state (4-preset workbench & PaneKind persistence)', () => {
   beforeEach(() => {
     sessionStorage.clear()
   })
@@ -37,7 +45,30 @@ describe('keeper-split-wall-state', () => {
     sessionStorage.clear()
   })
 
-  it('enforces bounded 2..4 pin invariants, auto-activation, layout upgrade, and refusal at limit', () => {
+  it('exposes exactly the 4 fixed-grid presets and only implemented Stage-3 PaneKinds (zero stubs)', () => {
+    expect(WORKBENCH_GRID_PRESETS).toEqual(['1+1', '2-col', '1+2', '2x2'])
+    expect(WORKBENCH_PANE_KINDS).toEqual(['chat', 'code_diff', 'patchbay_monitor'])
+
+    for (const preset of WORKBENCH_GRID_PRESETS) {
+      expect(parseSplitWallLayout(preset)).toBe(preset)
+      const resolved = resolveRoute(splitWallPath(preset))
+      expect(resolved.query.view).toBe('wall')
+      expect(parseSplitWallLayout(resolved.query.preset)).toBe(preset)
+    }
+    expect(splitWallPath()).toBe('/keepers?view=wall')
+    expect(parseSplitWallLayout('2-pane')).toBeNull()
+    expect(parseSplitWallLayout('3x3')).toBeNull()
+
+    for (const kind of WORKBENCH_PANE_KINDS) {
+      expect(parseWorkbenchPaneKind(kind)).toBe(kind)
+    }
+    // Future-stage kinds must NOT be accepted in Stage 3 PR 4A
+    expect(parseWorkbenchPaneKind('collab_graph')).toBeNull()
+    expect(parseWorkbenchPaneKind('sandbox_pty')).toBeNull()
+    expect(parseWorkbenchPaneKind('unknown')).toBeNull()
+  })
+
+  it('enforces bounded 2..4 pin invariants, auto-activation, 4-preset layout transitions, paneKinds, and refusal at limit', () => {
     expect(SPLIT_WALL_MIN_PINS).toBe(2)
     expect(SPLIT_WALL_MAX_PINS).toBe(4)
 
@@ -48,48 +79,69 @@ describe('keeper-split-wall-state', () => {
     // Pin 1 -> inactive until threshold (2) is reached
     const p1 = togglePinnedKeeper(EMPTY_SPLIT_WALL_STATE, 'alpha')
     expect(p1.outcome).toBe('pinned')
-    expect(p1.state).toEqual({ pinned: ['alpha'], active: false, layout: '2-pane' })
+    expect(p1.state).toEqual({ pinned: ['alpha'], active: false, layout: '2-col', paneKinds: {} })
     expect(canActivateSplitWall(p1.state)).toBe(false)
     expect(setSplitWallActive(p1.state, true)).toBe(p1.state)
 
-    // Pin 2 -> auto-activates in 2-pane layout
+    // Pin 2 -> auto-activates in 2-col layout
     const p2 = togglePinnedKeeper(p1.state, 'beta')
     expect(p2.outcome).toBe('pinned')
-    expect(p2.state).toEqual({ pinned: ['alpha', 'beta'], active: true, layout: '2-pane' })
+    expect(p2.state).toEqual({ pinned: ['alpha', 'beta'], active: true, layout: '2-col', paneKinds: {} })
     expect(canActivateSplitWall(p2.state)).toBe(true)
 
-    // Pin 3 -> upgrades layout to 2x2
+    // Pin 3 -> upgrades layout to 1+2
     const p3 = togglePinnedKeeper(p2.state, 'gamma')
     expect(p3.outcome).toBe('pinned')
-    expect(p3.state).toEqual({ pinned: ['alpha', 'beta', 'gamma'], active: true, layout: '2x2' })
+    expect(p3.state).toEqual({ pinned: ['alpha', 'beta', 'gamma'], active: true, layout: '1+2', paneKinds: {} })
 
-    // Pin 4 -> fills max capacity
+    // Pin 4 -> upgrades layout to 2x2
     const p4 = togglePinnedKeeper(p3.state, 'delta')
     expect(p4.outcome).toBe('pinned')
-    expect(p4.state).toEqual({ pinned: ['alpha', 'beta', 'gamma', 'delta'], active: true, layout: '2x2' })
+    expect(p4.state).toEqual({ pinned: ['alpha', 'beta', 'gamma', 'delta'], active: true, layout: '2x2', paneKinds: {} })
 
     // Pin 5 -> rejected without evicting existing pins
     const p5 = togglePinnedKeeper(p4.state, 'epsilon')
     expect(p5.outcome).toBe('limit_reached')
     expect(p5.state).toBe(p4.state)
 
-    // Manual layout toggle stays respected
-    const manual2Pane = setSplitWallLayout(p4.state, '2-pane')
-    expect(manual2Pane.layout).toBe('2-pane')
-    expect(setSplitWallLayout(manual2Pane, '2-pane')).toBe(manual2Pane)
+    // All 4 manual preset switches stay respected
+    const manual1Plus1 = setSplitWallLayout(p4.state, '1+1')
+    expect(manual1Plus1.layout).toBe('1+1')
+    expect(setSplitWallLayout(manual1Plus1, '1+1')).toBe(manual1Plus1)
+    expect(setSplitWallLayout(manual1Plus1, '2-col').layout).toBe('2-col')
+    expect(setSplitWallLayout(manual1Plus1, '1+2').layout).toBe('1+2')
+    expect(setSplitWallLayout(manual1Plus1, '2x2').layout).toBe('2x2')
 
-    // Unpinning down to 2 resets layout to 2-pane; unpinning to 1 exits active split wall
-    const u3 = unpinKeeper(p4.state, 'delta')
-    expect(u3).toEqual({ pinned: ['alpha', 'beta', 'gamma'], active: true, layout: '2x2' })
+    // Per-slot PaneKind mutations & cleanup on unpin
+    const withCode = setSlotPaneKind(p4.state, 'beta', 'code_diff')
+    const withPatchbay = setSlotPaneKind(withCode, 'gamma', 'patchbay_monitor')
+    expect(paneKindOf(withPatchbay.paneKinds, 'alpha')).toBe('chat')
+    expect(paneKindOf(withPatchbay.paneKinds, 'beta')).toBe('code_diff')
+    expect(paneKindOf(withPatchbay.paneKinds, 'gamma')).toBe('patchbay_monitor')
+    expect(setSlotPaneKind(withPatchbay, 'not-pinned', 'code_diff')).toBe(withPatchbay)
+    expect(setSlotPaneKind(withPatchbay, 'beta', 'code_diff')).toBe(withPatchbay)
+
+    // Switching back to default 'chat' removes redundant override key
+    const backToChat = setSlotPaneKind(withPatchbay, 'beta', 'chat')
+    expect(backToChat.paneKinds).toEqual({ gamma: 'patchbay_monitor' })
+
+    // Unpinning cleans that slot's paneKind and shrinks 2x2 -> 2-col at <= 2 pins
+    const u3 = unpinKeeper(withPatchbay, 'delta')
+    expect(u3.pinned).toEqual(['alpha', 'beta', 'gamma'])
     const u2 = unpinKeeper(u3, 'gamma')
-    expect(u2).toEqual({ pinned: ['alpha', 'beta'], active: true, layout: '2-pane' })
+    expect(u2).toEqual({ pinned: ['alpha', 'beta'], active: true, layout: '2-col', paneKinds: { beta: 'code_diff' } })
+
+    // Explicit 1+1 preset is preserved when shrinking down to 2 pins
+    const shrunkFrom1Plus1 = unpinKeeper(setSplitWallLayout(u3, '1+1'), 'gamma')
+    expect(shrunkFrom1Plus1.layout).toBe('1+1')
+
     const u1 = togglePinnedKeeper(u2, 'beta')
     expect(u1.outcome).toBe('unpinned')
-    expect(u1.state).toEqual({ pinned: ['alpha'], active: false, layout: '2-pane' })
+    expect(u1.state).toEqual({ pinned: ['alpha'], active: false, layout: '2-col', paneKinds: {} })
     expect(unpinKeeper(u1.state, 'absent')).toBe(u1.state)
 
     // Clear resets to empty
-    expect(clearSplitWallPins(p4.state)).toEqual(EMPTY_SPLIT_WALL_STATE)
+    expect(clearSplitWallPins(withPatchbay)).toEqual(EMPTY_SPLIT_WALL_STATE)
     expect(clearSplitWallPins(EMPTY_SPLIT_WALL_STATE)).toBe(EMPTY_SPLIT_WALL_STATE)
   })
 
@@ -125,45 +177,80 @@ describe('keeper-split-wall-state', () => {
     const key = splitWallStorageKey(makeSignedInSession({ role: 'admin' }), 'operator')
     expect(key).not.toBeNull()
 
-    // Corrupt or unknown values fail closed to EMPTY_SPLIT_WALL_STATE
+    // Corrupt, unknown preset, or unknown/stub pane kind payloads fail closed to EMPTY_SPLIT_WALL_STATE
     expect(parseSplitWallState(null)).toEqual(EMPTY_SPLIT_WALL_STATE)
     expect(parseSplitWallState('{broken')).toEqual(EMPTY_SPLIT_WALL_STATE)
     expect(parseSplitWallState('[]')).toEqual(EMPTY_SPLIT_WALL_STATE)
     expect(parseSplitWallState(JSON.stringify({ pinned: ['a', 'b'], active: true, layout: '3x3' }))).toEqual(EMPTY_SPLIT_WALL_STATE)
-    expect(parseSplitWallState(JSON.stringify({ pinned: [123], active: false, layout: '2-pane' }))).toEqual(EMPTY_SPLIT_WALL_STATE)
-    expect(parseSplitWallState(JSON.stringify({ pinned: ['a', 'b'], active: 'yes', layout: '2-pane' }))).toEqual(EMPTY_SPLIT_WALL_STATE)
+    expect(parseSplitWallState(JSON.stringify({ pinned: ['a', 'b'], active: true, layout: '2-pane' }))).toEqual(EMPTY_SPLIT_WALL_STATE)
+    expect(parseSplitWallState(JSON.stringify({ pinned: [123], active: false, layout: '2-col' }))).toEqual(EMPTY_SPLIT_WALL_STATE)
+    expect(parseSplitWallState(JSON.stringify({ pinned: ['a', 'b'], active: 'yes', layout: '2-col' }))).toEqual(EMPTY_SPLIT_WALL_STATE)
+    expect(parseSplitWallState(JSON.stringify({
+      pinned: ['a', 'b'],
+      active: true,
+      layout: '2-col',
+      paneKinds: { a: 'collab_graph' },
+    }))).toEqual(EMPTY_SPLIT_WALL_STATE)
+    expect(parseSplitWallState(JSON.stringify({
+      pinned: ['a', 'b'],
+      active: true,
+      layout: '2-col',
+      paneKinds: { a: 'sandbox_pty' },
+    }))).toEqual(EMPTY_SPLIT_WALL_STATE)
 
-    // Deduplicates and caps at 4; forces active=false when < 2 pins
+    // Deduplicates and caps at 4; retains valid paneKinds for pinned Keepers; forces active=false when < 2 pins
     expect(parseSplitWallState(JSON.stringify({
       pinned: ['a', 'b', 'a', 'c', 'd', 'e'],
       active: true,
-      layout: '2x2',
-    }))).toEqual({ pinned: ['a', 'b', 'c', 'd'], active: true, layout: '2x2' })
+      layout: '1+2',
+      paneKinds: { b: 'code_diff', c: 'patchbay_monitor', e: 'code_diff', a: 'chat' },
+    }))).toEqual({
+      pinned: ['a', 'b', 'c', 'd'],
+      active: true,
+      layout: '1+2',
+      paneKinds: { b: 'code_diff', c: 'patchbay_monitor' },
+    })
 
     expect(parseSplitWallState(JSON.stringify({
       pinned: ['only-one'],
       active: true,
-      layout: '2-pane',
-    }))).toEqual({ pinned: ['only-one'], active: false, layout: '2-pane' })
+      layout: '1+1',
+    }))).toEqual({ pinned: ['only-one'], active: false, layout: '1+1', paneKinds: {} })
 
     // Round-trip write & read, then removal on empty
-    writeSplitWallState(key, { pinned: ['alpha', 'beta'], active: true, layout: '2-pane' })
-    expect(readSplitWallState(key)).toEqual({ pinned: ['alpha', 'beta'], active: true, layout: '2-pane' })
+    const saved = {
+      pinned: ['alpha', 'beta'],
+      active: true,
+      layout: '1+1' as const,
+      paneKinds: { beta: 'code_diff' as const },
+    }
+    writeSplitWallState(key, saved)
+    expect(readSplitWallState(key)).toEqual(saved)
 
     writeSplitWallState(key, EMPTY_SPLIT_WALL_STATE)
     expect(sessionStorage.getItem(key!)).toBeNull()
     expect(readSplitWallState(key)).toEqual(EMPTY_SPLIT_WALL_STATE)
   })
 
-  it('prunes absent Keepers on roster updates while preserving object identity when intact', () => {
-    const state = { pinned: ['alpha', 'beta', 'gamma'], active: true, layout: '2x2' as const }
+  it('prunes absent Keepers and their paneKinds on roster updates while preserving identity when intact', () => {
+    const state = {
+      pinned: ['alpha', 'beta', 'gamma'],
+      active: true,
+      layout: '1+2' as const,
+      paneKinds: { beta: 'code_diff' as const, gamma: 'patchbay_monitor' as const },
+    }
     expect(pruneSplitWallState(state, new Set(['alpha', 'beta', 'gamma', 'delta']))).toBe(state)
 
     const prunedToTwo = pruneSplitWallState(state, new Set(['alpha', 'gamma']))
-    expect(prunedToTwo).toEqual({ pinned: ['alpha', 'gamma'], active: true, layout: '2-pane' })
+    expect(prunedToTwo).toEqual({
+      pinned: ['alpha', 'gamma'],
+      active: true,
+      layout: '2-col',
+      paneKinds: { gamma: 'patchbay_monitor' },
+    })
 
     const prunedToOne = pruneSplitWallState(prunedToTwo, new Set(['alpha']))
-    expect(prunedToOne).toEqual({ pinned: ['alpha'], active: false, layout: '2-pane' })
+    expect(prunedToOne).toEqual({ pinned: ['alpha'], active: false, layout: '2-col', paneKinds: {} })
   })
 
   it('isolates hook state across workspace/account/scope changes, handles same-tick rapid pins, and auto-prunes', () => {
@@ -181,27 +268,34 @@ describe('keeper-split-wall-state', () => {
 
     const view = render(html`<${Harness} storageKey=${keyScope1} present=${null} />`)
 
-    // Two synchronous pins in one tick must both land and activate Split Wall
+    // Two synchronous pins + paneKind change in one tick must land cleanly
     let firstOutcome = ''
     let secondOutcome = ''
     act(() => {
       firstOutcome = latest.togglePin('alpha')
       secondOutcome = latest.togglePin('beta')
+      latest.setLayout('1+1')
+      latest.setPaneKind('beta', 'code_diff')
     })
     expect(firstOutcome).toBe('pinned')
     expect(secondOutcome).toBe('pinned')
-    expect(latest.state).toEqual({ pinned: ['alpha', 'beta'], active: true, layout: '2-pane' })
-    expect(readSplitWallState(keyScope1)).toEqual({ pinned: ['alpha', 'beta'], active: true, layout: '2-pane' })
+    expect(latest.state).toEqual({
+      pinned: ['alpha', 'beta'],
+      active: true,
+      layout: '1+1',
+      paneKinds: { beta: 'code_diff' },
+    })
+    expect(readSplitWallState(keyScope1)).toEqual(latest.state)
 
-    // Authoritative roster drops 'beta' -> auto-pruned + exits active wall + updates sessionStorage
+    // Authoritative roster drops 'beta' -> auto-pruned + exits active wall + clears beta paneKind
     view.rerender(html`<${Harness} storageKey=${keyScope1} present=${new Set(['alpha', 'gamma'])} />`)
-    expect(latest.state).toEqual({ pinned: ['alpha'], active: false, layout: '2-pane' })
-    expect(readSplitWallState(keyScope1)).toEqual({ pinned: ['alpha'], active: false, layout: '2-pane' })
+    expect(latest.state).toEqual({ pinned: ['alpha'], active: false, layout: '1+1', paneKinds: {} })
+    expect(readSplitWallState(keyScope1)).toEqual({ pinned: ['alpha'], active: false, layout: '1+1', paneKinds: {} })
 
-    // Switching account immediately isolates state and never writes account 1 pins into account 2
+    // Switching account immediately isolates state with ZERO cross-account bleed
     view.rerender(html`<${Harness} storageKey=${keyScope2} present=${new Set(['alpha', 'gamma'])} />`)
     expect(latest.state).toEqual(EMPTY_SPLIT_WALL_STATE)
     expect(sessionStorage.getItem(keyScope2!)).toBeNull()
-    expect(readSplitWallState(keyScope1)).toEqual({ pinned: ['alpha'], active: false, layout: '2-pane' })
+    expect(readSplitWallState(keyScope1)).toEqual({ pinned: ['alpha'], active: false, layout: '1+1', paneKinds: {} })
   })
 })

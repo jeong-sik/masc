@@ -1,6 +1,7 @@
-/* Multi-Keeper Pin-to-Split Live Wall (2-Pane / 2×2) + Roster Pin Sibling Controls
- * Pure semantic OKLCH design tokens, 0 literal font-size < 11px, 0 phone width media queries,
- * cloud/carbon/high-contrast/forced-colors/reduced-motion safe.
+/* Keepers 4-Preset Fixed-Grid Docking Workbench (`1+1`, `2-col`, `1+2`, `2×2`)
+ * Pure semantic OKLCH design tokens, architectural radii (`--radius-sm/md/lg`),
+ * flat non-embossed surfaces, clean Korean `var(--font-sans)`, 0 literal font-size < 11px,
+ * 0 phone width media queries, 0 Tailwind utilities, cloud/carbon/high-contrast/forced-colors/reduced-motion safe.
  */
 
 /* ── Roster Pin Sibling Control (mounted beside KeeperRosterRow inside .vlist-row) ── */
@@ -73,7 +74,7 @@
   }
 }
 
-/* ── Roster Split Wall Status / Toggle Bar ── */
+/* ── Roster Workbench Toggle Bar ── */
 .kp-roster-wall-bar {
   grid-column: 1 / -1;
   display: flex;
@@ -100,7 +101,7 @@
   flex: none;
 }
 
-/* ── Split Wall Stage Container ── */
+/* ── Workbench Stage Container ── */
 .kp-wall {
   container: keeper-wall / inline-size;
   display: flex;
@@ -109,6 +110,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  font-family: var(--font-sans);
   background: var(--look-canvas, var(--bg-0));
 }
 
@@ -125,7 +127,6 @@
   padding: var(--sp-2) var(--ws-pad, var(--sp-4));
   border-bottom: 1px solid var(--line-quiet);
   background: var(--bg-1);
-  background-image: var(--look-panel, none);
   flex: none;
   min-width: 0;
 }
@@ -141,11 +142,15 @@
 
 .kp-wall-title {
   margin: 0;
-  font-family: var(--look-heading, inherit);
+  font-family: var(--look-heading, var(--font-sans));
   font-size: var(--fs-16);
   font-weight: 600;
   color: var(--fg-1);
   line-height: 1.25;
+}
+
+.kp-wall-budget-pill {
+  font-variant-numeric: tabular-nums;
 }
 
 .kp-wall-layout-modes {
@@ -189,7 +194,7 @@
   outline-offset: -3px;
 }
 
-/* ── Split Wall CSS Grid ── */
+/* ── 4 Fixed-Grid Presets (`1+1`, `2-col`, `1+2`, `2x2`) ── */
 .kp-wall-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -203,21 +208,68 @@
   overflow-x: hidden;
 }
 
-.kp-wall-grid[data-layout="2x2"] {
+/* Preset 1: `1+1` horizontal split (full-width stacked rows) */
+.kp-wall-grid[data-layout="1+1"] {
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: repeat(2, minmax(17rem, 1fr));
   grid-auto-rows: minmax(17rem, 1fr);
 }
 
+/* Preset 2: `2-col` side-by-side 2-column split */
+.kp-wall-grid[data-layout="2-col"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: none;
+  grid-auto-rows: minmax(22rem, 1fr);
+}
+
+/* Preset 3: `1+2` primary left pane spanning 2 rows + 2 stacked secondary panes on right */
+.kp-wall-grid[data-layout="1+2"] {
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  grid-template-rows: repeat(2, minmax(16rem, 1fr));
+  grid-auto-rows: minmax(16rem, 1fr);
+}
+
+.kp-wall-grid[data-layout="1+2"] > .kp-wall-tile:first-child {
+  grid-row: 1 / span 2;
+}
+
+.kp-wall-grid[data-layout="1+2"] > .kp-wall-tile:nth-child(4) {
+  grid-column: 1 / -1;
+}
+
+/* Preset 4: `2x2` four-quadrant fixed grid */
+.kp-wall-grid[data-layout="2x2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(17rem, 1fr));
+  grid-auto-rows: minmax(17rem, 1fr);
+}
+
+/* Single-slot mode (mobile) */
+.kp-wall-grid[data-layout="single"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-auto-rows: auto;
+}
+
 @container keeper-wall (max-width: 44rem) {
   .kp-wall-grid,
+  .kp-wall-grid[data-layout="1+1"],
+  .kp-wall-grid[data-layout="2-col"],
+  .kp-wall-grid[data-layout="1+2"],
   .kp-wall-grid[data-layout="2x2"] {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
     grid-auto-rows: auto;
   }
+
+  .kp-wall-grid[data-layout="1+2"] > .kp-wall-tile:first-child,
+  .kp-wall-grid[data-layout="1+2"] > .kp-wall-tile:nth-child(4) {
+    grid-row: auto;
+    grid-column: auto;
+  }
 }
 
-/* ── Individual Keeper Live Tile ── */
+/* ── Individual Workbench Slot Tile (Flat Architectural Surface) ── */
 .kp-wall-tile {
   display: flex;
   flex-direction: column;
@@ -226,9 +278,12 @@
   border: 1px solid var(--card-border, var(--line-quiet));
   border-radius: var(--card-radius, var(--radius-lg));
   background: var(--card-bg, var(--bg-1));
-  background-image: var(--look-panel, none);
-  box-shadow: var(--look-shadow, none);
   overflow: hidden;
+  transition: border-color var(--t-fast) var(--ease);
+}
+
+.kp-wall-tile[data-focused="true"] {
+  border-color: var(--line-strong, var(--focus));
 }
 
 .kp-wall-tile[data-in-turn="true"] {
@@ -237,6 +292,11 @@
 
 .kp-wall-tile[data-attention="true"] {
   border-color: var(--err-border);
+}
+
+.kp-wall-tile:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .kp-wall-tile-head {
@@ -257,7 +317,7 @@
   align-items: center;
   gap: var(--sp-2);
   min-width: 0;
-  flex: 1 1 10rem;
+  flex: 1 1 9rem;
 }
 
 .kp-wall-tile-meta {
@@ -271,8 +331,31 @@
 .kp-wall-tile-name-row {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
+  gap: var(--sp-1);
   min-width: 0;
+}
+
+.kp-wall-slot-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--sp-0);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--fg-3);
+  font-size: var(--fs-10);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.kp-wall-tile[data-focused="true"] .kp-wall-slot-index {
+  border-color: var(--brass-border);
+  background: var(--brass-soft);
+  color: var(--brass-1);
 }
 
 .kp-wall-tile-name {
@@ -292,6 +375,58 @@
   align-items: center;
   gap: var(--sp-1);
   min-width: 0;
+}
+
+/* ── Per-Slot Stream Mode Badge (`live` vs `shared_snapshot` / `paused_hidden` / `disconnected`) ── */
+.kp-wall-stream-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-0);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: var(--fs-10);
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.kp-wall-stream-badge.is-live {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok-fg);
+}
+
+.kp-wall-stream-badge.is-shared,
+.kp-wall-stream-badge.is-shared_snapshot {
+  border-color: var(--line-quiet);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  cursor: pointer;
+}
+
+.kp-wall-stream-badge.is-shared:hover {
+  border-color: var(--brass-border);
+  color: var(--fg-1);
+}
+
+.kp-wall-stream-badge.is-shared:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.kp-wall-stream-badge.is-paused_hidden {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn-fg);
+}
+
+.kp-wall-stream-badge.is-disconnected {
+  border-color: var(--err-border);
+  background: var(--err-soft);
+  color: var(--err-fg);
 }
 
 .kp-wall-tile-ctx {
@@ -328,7 +463,48 @@
   font-size: var(--fs-11);
 }
 
-/* ── Tile Body: Approvals + Live Stream Preview ── */
+/* ── Per-Slot PaneKind Switcher (`chat` | `code_diff` | `patchbay_monitor`) ── */
+.kp-wall-pane-switcher {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+  overflow: hidden;
+}
+
+.kp-wall-pane-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: 26px;
+  padding: var(--sp-0) var(--sp-2);
+  border: none;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.kp-wall-pane-btn:hover {
+  color: var(--fg-1);
+}
+
+.kp-wall-pane-btn[aria-pressed="true"] {
+  background: var(--selection-bg);
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.kp-wall-pane-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* ── Tile Body ── */
 .kp-wall-tile-body {
   display: flex;
   flex-direction: column;
@@ -339,6 +515,169 @@
   padding: var(--sp-2) var(--sp-3);
   overflow-y: auto;
   overflow-x: hidden;
+}
+
+.kp-wall-tile-body[data-pane-kind="code_diff"] {
+  padding: 0;
+  overflow: hidden;
+}
+
+.kp-code-panel-embedded {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ── Patchbay Read-Only Monitor Pane ── */
+.kp-wb-pb-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  min-height: 0;
+}
+
+.kp-wb-pb-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1);
+}
+
+.kp-wb-pb-filter {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  overflow: hidden;
+}
+
+.kp-wb-pb-filter-btn {
+  border: none;
+  background: transparent;
+  color: var(--fg-2);
+  padding: var(--sp-0) var(--sp-2);
+  min-height: 24px;
+  font-size: var(--fs-11);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.kp-wb-pb-filter-btn[aria-pressed="true"] {
+  background: var(--selection-bg);
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.kp-wb-pb-filter-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.kp-wb-pb-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.kp-wb-pb-actions > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: 26px;
+  padding: var(--sp-0) var(--sp-2);
+  font-size: var(--fs-11);
+}
+
+.kp-wb-pb-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.kp-wb-pb-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.kp-wb-pb-patch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+  min-width: 0;
+}
+
+.kp-wb-pb-patch-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.kp-wb-pb-patch-name {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--fg-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.kp-wb-pb-cables {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.kp-wb-pb-cable {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  min-width: 0;
+}
+
+.kp-wb-pb-cable[data-fault="true"] {
+  border-color: var(--err-border);
+}
+
+.kp-wb-pb-cable-route {
+  font-size: var(--fs-11);
+  color: var(--fg-1);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.kp-wb-pb-cable-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
 }
 
 .kp-wall-tile-approvals {
@@ -521,6 +860,57 @@
   color: var(--ok-fg);
 }
 
+/* ── Mobile Single-Slot Switcher ── */
+.kp-wall-mobile-switcher {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--line-quiet);
+  background: var(--bg-1);
+  overflow-x: auto;
+  flex: none;
+}
+
+.kp-wall-mobile-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  flex: none;
+}
+
+.kp-wall-mobile-tab[aria-selected="true"] {
+  border-color: var(--brass-border);
+  background: var(--selection-bg);
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.kp-wall-mobile-tab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.kp-wall-mobile-tab-name {
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kp-wall-mobile-tab-kind {
+  font-size: var(--fs-10);
+  color: var(--fg-3);
+}
+
 /* ── Mobile Layout (strictly reads root data-mobile mark, never width media queries) ── */
 :where(:root[data-mobile="true"]) {
   .kp-roster-pin {
@@ -553,8 +943,17 @@
     display: none;
   }
 
+  .kp-wall-mobile-tab {
+    min-height: var(--mobile-touch-target-min);
+    touch-action: manipulation;
+  }
+
   .kp-wall-grid,
-  .kp-wall-grid[data-layout="2x2"] {
+  .kp-wall-grid[data-layout="1+1"],
+  .kp-wall-grid[data-layout="2-col"],
+  .kp-wall-grid[data-layout="1+2"],
+  .kp-wall-grid[data-layout="2x2"],
+  .kp-wall-grid[data-layout="single"] {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
     grid-auto-rows: auto;
@@ -563,6 +962,15 @@
     overflow-y: visible;
   }
 
+  .kp-wall-grid[data-layout="1+2"] > .kp-wall-tile:first-child,
+  .kp-wall-grid[data-layout="1+2"] > .kp-wall-tile:nth-child(4) {
+    grid-row: auto;
+    grid-column: auto;
+  }
+
+  .kp-wall-pane-btn,
+  .kp-wb-pb-filter-btn,
+  .kp-wb-pb-actions > button,
   .kp-wall-tile-actions > button,
   .kp-wall-tile-send-actions > button,
   .kp-wall-toolbar button {
@@ -573,32 +981,52 @@
 
 @media (prefers-reduced-motion: reduce) {
   .kp-roster-pin,
-  .kp-wall-layout-btn {
+  .kp-wall-layout-btn,
+  .kp-wall-pane-btn,
+  .kp-wall-tile {
     transition: none;
   }
 }
 
 :root[data-reduce-motion="on"] {
   .kp-roster-pin,
-  .kp-wall-layout-btn {
+  .kp-wall-layout-btn,
+  .kp-wall-pane-btn,
+  .kp-wall-tile {
     transition: none;
   }
 }
 
 @media (forced-colors: active) {
   .kp-wall-tile,
-  .kp-wall-tile-tail {
+  .kp-wall-tile-tail,
+  .kp-wall-pane-switcher,
+  .kp-wall-stream-badge,
+  .kp-wb-pb-patch,
+  .kp-wb-pb-cable {
     border: 1px solid CanvasText;
   }
 
+  .kp-wall-tile[data-focused="true"],
   .kp-wall-tile[data-in-turn="true"],
-  .kp-roster-pin[aria-pressed="true"] {
+  .kp-roster-pin[aria-pressed="true"],
+  .kp-wall-mobile-tab[aria-selected="true"] {
     border: 2px solid Highlight;
   }
 
-  .kp-wall-layout-btn[aria-pressed="true"] {
+  .kp-wall-layout-btn[aria-pressed="true"],
+  .kp-wall-pane-btn[aria-pressed="true"],
+  .kp-wb-pb-filter-btn[aria-pressed="true"] {
     border-bottom: 2px solid Highlight;
     text-decoration: underline;
     text-underline-offset: 2px;
+  }
+
+  .kp-wall-tile:focus-visible,
+  .kp-wall-layout-btn:focus-visible,
+  .kp-wall-pane-btn:focus-visible,
+  .kp-wall-stream-badge:focus-visible,
+  .kp-wall-mobile-tab:focus-visible {
+    outline: 2px solid Highlight;
   }
 }

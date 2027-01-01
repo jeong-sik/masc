@@ -84,8 +84,16 @@ type CodePanelViewMode = 'diff' | 'source'
 
 export interface KeeperCodeSidePanelProps {
   readonly keeper: KeeperRosterItem
-  readonly onClose: () => void
+  readonly onClose?: () => void
   readonly onFocusComposer: () => void
+  /** Docked inside a workbench slot (omits outer aside border and redundant close button). */
+  readonly embedded?: boolean
+  /**
+   * When false (secondary workbench slot in `shared_snapshot` or paused mode),
+   * skips automatic Observer-triggered background refetches and exposes a manual
+   * refresh control instead. Defaults to `true`.
+   */
+  readonly liveSync?: boolean
 }
 
 function canAccessKeeperCodePanel(
@@ -170,11 +178,22 @@ export function KeeperCodeSidePanel(props: KeeperCodeSidePanelProps) {
   const epoch = sessionEpoch.value
   if (!canAccessKeeperCodePanel(props.keeper.ownership, session)) {
     const unknownOwnership = !props.keeper.ownership || props.keeper.ownership.kind === 'unknown'
+    if (props.embedded) {
+      return html`
+        <div className="kp-code-panel kp-code-panel-embedded" data-testid="keeper-code-panel-locked">
+          <div className="kp-empty" role="status">
+            ${unknownOwnership
+              ? 'Keeper 소유권을 확인할 수 없어 코드와 변경 내역 조회가 차단되었습니다.'
+              : '이 Keeper의 코드와 변경 내역은 Keeper 소유자와 관리자만 볼 수 있습니다.'}
+          </div>
+        </div>
+      `
+    }
     return html`
       <aside className="kp-companion kp-code-panel" aria-label="코드 · 변경 사이드 패널" data-testid="keeper-code-panel-locked">
         <div className="kp-companion-head">
           <span className="kp-roster-name">코드 · 변경</span>
-          <button type="button" className="btn-ghost" onClick=${props.onClose}>닫기</button>
+          ${props.onClose && html`<button type="button" className="btn-ghost" onClick=${props.onClose}>닫기</button>`}
         </div>
         <div className="kp-companion-body">
           <div className="kp-empty" role="status">
@@ -190,7 +209,7 @@ export function KeeperCodeSidePanel(props: KeeperCodeSidePanelProps) {
 }
 
 function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
-  const { keeper, onClose, onFocusComposer } = props
+  const { keeper, onClose, onFocusComposer, embedded = false, liveSync = true } = props
   const keeperName = keeper.name
   const [selected, setSelected] = useState<OpenChange | null>(null)
   const [viewMode, setViewMode] = useState<CodePanelViewMode>('diff')
@@ -226,10 +245,8 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
     [keeperName],
   )
 
-  useEffect(() => {
-    mountedRef.current = true
-
-    const runRefresh = (startEpoch: number) => {
+  const runRefresh = useCallback(
+    (startEpoch: number) => {
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (!canAccessKeeperCodePanel(ownershipRef.current, authSession.peek())) return
       const seq = ++refreshSeqRef.current
@@ -269,7 +286,24 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
         if (!mountedRef.current || seq !== refreshSeqRef.current || !isEpochCurrent(startEpoch)) return
         setRefreshing(false)
       })
+    },
+    [keeperName],
+  )
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      refreshSeqRef.current += 1
+      if (refreshTimerRef.current !== null) {
+        clearTimeout(refreshTimerRef.current)
+        refreshTimerRef.current = null
+      }
     }
+  }, [keeperName])
+
+  useEffect(() => {
+    if (!liveSync) return undefined
 
     const scheduleRefresh = () => {
       if (!mountedRef.current) return
@@ -290,8 +324,6 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
     const unsubResync = subscribeObserverResync(() => scheduleRefresh())
 
     return () => {
-      mountedRef.current = false
-      refreshSeqRef.current += 1
       if (refreshTimerRef.current !== null) {
         clearTimeout(refreshTimerRef.current)
         refreshTimerRef.current = null
@@ -300,7 +332,7 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
       unsubReconnect()
       unsubResync()
     }
-  }, [keeperName])
+  }, [keeperName, liveSync, runRefresh])
 
   const foldersObs = resourceCache.observeKeepingLastValue<WorkFolders>(workFoldersKey(keeperName)).value
   const openFolderPaths = foldersObs.kind === 'value'
@@ -349,11 +381,13 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
           ? { kind: 'refreshing', label: '갱신 중…' }
           : foldersObs.kind === 'loading'
             ? { kind: 'refreshing', label: '읽는 중…' }
-            : !connected
-              ? { kind: 'snapshot', label: '스냅샷' }
-              : foldersObs.kind === 'value' && activeViewerObs?.kind !== 'loading'
-                ? { kind: 'live', label: '실시간' }
-                : { kind: 'snapshot', label: '스냅샷' }
+            : !liveSync
+              ? { kind: 'snapshot', label: '공유 스냅샷' }
+              : !connected
+                ? { kind: 'snapshot', label: '스냅샷' }
+                : foldersObs.kind === 'value' && activeViewerObs?.kind !== 'loading'
+                  ? { kind: 'live', label: '실시간' }
+                  : { kind: 'snapshot', label: '스냅샷' }
 
   const retryChangesList = () => {
     void loadWorkFolders(keeperName, 'manual')
@@ -400,8 +434,7 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
     navigate(filesTargetPath)
   }
 
-  return html`
-    <aside className="kp-companion kp-code-panel" aria-label="코드 · 변경 사이드 패널" data-testid="keeper-code-side-panel">
+  const panelContent = html`
       <div className="kp-companion-head">
         <div className="kp-code-panel-head-left">
           <span className="kp-roster-name">코드 · 변경</span>
@@ -412,13 +445,22 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
           >${liveStatus.label}</span>
         </div>
         <div className="kp-code-panel-head-actions">
+          ${!liveSync && html`
+            <button
+              type="button"
+              className="btn-ghost"
+              data-testid="code-panel-manual-refresh"
+              disabled=${refreshing}
+              onClick=${() => runRefresh(currentSessionEpoch())}
+            >새로고침</button>
+          `}
           <a
             className="btn-ghost kp-code-files-link"
             href=${`#${filesTargetPath}`}
             data-testid="code-panel-open-files-tab"
             onClick=${openFilesTab}
           >파일 탭에서 열기 ↗</a>
-          <button type="button" className="btn-ghost" onClick=${onClose}>닫기</button>
+          ${!embedded && onClose && html`<button type="button" className="btn-ghost" onClick=${onClose}>닫기</button>`}
         </div>
       </div>
 
@@ -539,6 +581,21 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
               `}
         </section>
       </div>
+  `
+  if (embedded) {
+    return html`
+      <div
+        className="kp-code-panel kp-code-panel-embedded"
+        data-testid="keeper-code-side-panel"
+        data-live-sync=${liveSync ? 'true' : 'false'}
+      >
+        ${panelContent}
+      </div>
+    `
+  }
+  return html`
+    <aside className="kp-companion kp-code-panel" aria-label="코드 · 변경 사이드 패널" data-testid="keeper-code-side-panel">
+      ${panelContent}
     </aside>
   `
 }

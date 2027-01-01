@@ -1,24 +1,35 @@
 /**
- * Multi-Keeper Pin-to-Split Live Wall (2-Pane / 2×2).
+ * Keepers 4-Preset Fixed-Grid Docking Workbench (`1+1`, `2-col`, `1+2`, `2×2`).
  *
- * Each tile subscribes independently to its own Keeper's entry in `fleetTurnPreviews`
- * via `useComputed(() => turnPreviews.value.get(name))`, so streaming preview frames
- * for Keeper A never re-render tiles B–D.
- *
- * Quick-steer and queue dispatch reuse `enqueueKeeperChat` without touching the
- * Layer-3 single-Keeper `view-stream-slot`. Inline approvals reuse `KeeperChatApprovals`
- * over the shared Shell HITL signals (zero extra polling).
+ * - Builds on `KeeperSplitWall` without introducing any new top-level route.
+ * - Exposes ONLY implemented Stage-3 `WorkbenchPaneKind`s:
+ *   `'chat' | 'code_diff' | 'patchbay_monitor'` (zero stub/placeholder kinds).
+ * - Enforces strict per-workbench stream-cap protection via `useWorkbenchStreamPlan`
+ *   (`WORKBENCH_LIVE_STREAM_CAP = 2`, backing off to `1` when `view-stream-slot` is
+ *   occupied externally, `1` on mobile single-slot mode, `0` when tab is hidden),
+ *   without ever acquiring or starving Layer-3 `view-stream-slot`, Observer SSE,
+ *   or Shell HITL approvals.
+ * - Each `'chat'` slot isolates per-Keeper preview updates via `computed`, shares
+ *   `keeperChatDraft` with full chat, guards attachments, refreshes steer tokens,
+ *   and isolates keyboard focus inside its own composer.
  */
 
 import {
+  Activity,
+  Code2,
   Columns2,
   ExternalLink,
   LayoutGrid,
+  MessageSquare,
   PanelLeftOpen,
+  PanelTop,
   PinOff,
+  Rows2,
   Square,
 } from 'lucide-react'
 import {
+  Suspense,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -26,7 +37,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type SyntheticEvent,
 } from 'react'
-import { useComputed, type ReadonlySignal } from '@preact/signals-react'
+import { computed, type ReadonlySignal } from '@preact/signals-react'
 import type { ComposerAttachmentItem } from '../../components/attachments'
 import { isKeeperPathResting, KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -40,15 +51,18 @@ import {
 } from '../../core/auth'
 import { keeperRosterSources, observerStreamLost } from '../../core/observer'
 import { resourceCache, type Observed } from '../../core/resource-cache'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { COMMON_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { isDismissEscape, isImeComposing } from '../../lib/keyboard'
 import type { KeeperOperationState } from '../../lib/keeper-chat-stream-contract'
+import { createPreloadableLazy } from '../../lib/lazy-component'
 import { isUuid, randomUuid } from '../../lib/uuid'
 import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
 import { callWords } from '../runtime/call-words'
 import { callNames } from '../runtime/model-names'
 import { failureOutcome } from '../runtime/write-outcome'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { TURN_LANE_LABELS } from './chat-blocks'
 import type { TurnSnapshot } from './chat-live-turn'
 import { enqueueKeeperChat, type ChatSubmitMode } from './chat-submit'
@@ -72,6 +86,7 @@ import {
   typeMessage,
 } from './keeper-chat-draft'
 import { OpenWorkRows } from './keeper-chat-live-turn'
+import type { KeeperCodeSidePanelProps } from './keeper-code-side-panel'
 import { keeperHealthLabel, keeperHealthTone, NOT_STARTED_LABEL } from './keeper-health'
 import { interruptKeeperTurnAction } from './keeper-lifecycle-api'
 import { actionNotice, failedAction } from './keeper-lifecycle-feedback'
@@ -85,15 +100,83 @@ import {
   observeRosterContextPct,
 } from './keeper-roster-view'
 import {
+  paneKindOf,
   SPLIT_WALL_MAX_PINS,
+  WORKBENCH_GRID_PRESETS,
+  WORKBENCH_PANE_KINDS,
   type SplitWallLayout,
+  type WorkbenchPaneKind,
 } from './keeper-split-wall-state'
 import { keeperStatusSentence } from './keeper-status-sentence'
+import {
+  slotStreamModeLabel,
+  useWorkbenchStreamPlan,
+  type SlotStreamMode,
+} from './keeper-workbench-stream-budget'
+import type { KeeperWorkbenchPatchbayPaneProps } from './keeper-workbench-patchbay-pane'
 import { isWaitingUnavailable, waitingCounts } from './turn-context'
 import { TURN_RUNNING_PHRASE, turnDoing } from './turn-doing'
 import { KeeperTurnElapsed, type KeeperTurnsObservation } from './turn-elapsed'
 import type { KeeperActiveTurn, KeeperRosterItem } from './types'
 import './keeper-split-wall.css'
+
+const workbenchCodePane = createPreloadableLazy<KeeperCodeSidePanelProps>(
+  async () => (await import('./keeper-code-side-panel')).KeeperCodeSidePanel,
+)
+
+const workbenchPatchbayPane = createPreloadableLazy<KeeperWorkbenchPatchbayPaneProps>(
+  async () => (await import('./keeper-workbench-patchbay-pane')).KeeperWorkbenchPatchbayPane,
+)
+
+function preloadPaneKind(kind: WorkbenchPaneKind): void {
+  switch (kind) {
+    case 'chat':
+      return
+    case 'code_diff':
+      void workbenchCodePane.preload().catch(() => {})
+      return
+    case 'patchbay_monitor':
+      void workbenchPatchbayPane.preload().catch(() => {})
+      return
+  }
+}
+
+const PRESET_META: Readonly<Record<SplitWallLayout, { readonly label: string; readonly title: string }>> = Object.freeze({
+  '1+1': { label: '1+1', title: '상하 1+1 가로 분할' },
+  '2-col': { label: '2열', title: '좌우 2열 분할' },
+  '1+2': { label: '1+2', title: '주 슬롯 1 + 보조 2 스택' },
+  '2x2': { label: '2×2', title: '2×2 4분할 그리드' },
+})
+
+const PANE_KIND_META: Readonly<Record<WorkbenchPaneKind, { readonly label: string; readonly title: string }>> = Object.freeze({
+  chat: { label: '채팅', title: 'Keeper 실시간 대화 · 빠른 전송' },
+  code_diff: { label: '코드 · Diff', title: 'Keeper 작업 공간 변경 파일과 Diff' },
+  patchbay_monitor: { label: '패치베이', title: '읽기 전용 패치베이 케이블 · 전달 모니터' },
+})
+
+function PresetIcon({ preset }: { readonly preset: SplitWallLayout }) {
+  switch (preset) {
+    case '1+1':
+      return html`<${Rows2} size=${13} aria-hidden="true" />`
+    case '2-col':
+      return html`<${Columns2} size=${13} aria-hidden="true" />`
+    case '1+2':
+      return html`<${PanelTop} size=${13} aria-hidden="true" />`
+    case '2x2':
+      return html`<${LayoutGrid} size=${13} aria-hidden="true" />`
+  }
+}
+
+function PaneKindIcon({ kind }: { readonly kind: WorkbenchPaneKind }) {
+  switch (kind) {
+    case 'chat':
+      return html`<${MessageSquare} size=${12} aria-hidden="true" />`
+    case 'code_diff':
+      return html`<${Code2} size=${12} aria-hidden="true" />`
+    case 'patchbay_monitor':
+      return html`<${Activity} size=${12} aria-hidden="true" />`
+  }
+}
 
 export type SplitWallSubmitResolution =
   | { readonly kind: 'send'; readonly mode: ChatSubmitMode }
@@ -148,6 +231,7 @@ export function resolveSplitWallSubmitMode(params: {
 }
 
 const NO_ATTACHMENTS: readonly ComposerAttachmentItem[] = Object.freeze([])
+const EMPTY_PANE_KINDS: Readonly<Record<string, WorkbenchPaneKind>> = Object.freeze({})
 
 interface TileFeedback {
   readonly tone: 'ok' | 'warn' | 'bad'
@@ -175,6 +259,17 @@ export interface SplitWallTileProps {
   readonly turnPreviews: ReadonlySignal<FleetTurnPreviews>
   readonly turnsObservation: KeeperTurnsObservation | null
   readonly turnSnapshot?: TurnSnapshot
+  /** Active pane kind inside this workbench slot (defaults to `'chat'`). */
+  readonly paneKind?: WorkbenchPaneKind
+  /** Stream allocation mode enforced by the workbench stream budget governor (defaults to `'live'`). */
+  readonly streamMode?: SlotStreamMode
+  readonly focused?: boolean
+  readonly slotIndex?: number
+  readonly onFocusSlot?: (name: string) => void
+  readonly onPaneKindChange?: (name: string, kind: WorkbenchPaneKind) => void
+  readonly onNavigate?: (path: string) => void
+  /** Optional Patchbay read transport seam for tests. */
+  readonly patchbayTransport?: Pick<PatchbayTransport, 'loadSnapshot'>
   readonly onUnpin: (name: string) => void
   readonly onOpenFullChat: (name: string) => void
   readonly onMutated: () => void
@@ -201,11 +296,34 @@ function tileTurnStatus(
 }
 
 export function SplitWallTile(props: SplitWallTileProps) {
-  const { keeper, turnPreviews, turnsObservation, turnSnapshot, onUnpin, onOpenFullChat, onMutated } = props
+  const {
+    keeper,
+    turnPreviews,
+    turnsObservation,
+    turnSnapshot,
+    paneKind = 'chat',
+    streamMode = 'live',
+    focused = false,
+    slotIndex,
+    onFocusSlot,
+    onPaneKindChange,
+    onNavigate,
+    patchbayTransport,
+    onUnpin,
+    onOpenFullChat,
+    onMutated,
+  } = props
   const name = keeper.name
+  const isLiveStream = streamMode === 'live'
 
-  // Per-tile signal isolation: recomputes only when this Keeper's own preview list changes.
-  const received = useComputed(() => turnPreviews.value.get(name))
+  // Per-tile signal isolation + stream-cap enforcement:
+  // Only `'live'` slots subscribe to high-frequency `fleetTurnPreviews` frames;
+  // `'shared_snapshot'`, `'paused_hidden'`, and `'disconnected'` slots read the
+  // shared roster snapshot with zero per-frame re-renders until promoted on focus.
+  const received = useMemo(
+    () => computed(() => (isLiveStream ? turnPreviews.value.get(name) : undefined)),
+    [isLiveStream, turnPreviews, name],
+  )
   const liveKeeper = withObservedTurn(keeper, received.value)
 
   const session = authSession.value
@@ -261,12 +379,14 @@ export function SplitWallTile(props: SplitWallTileProps) {
   const isTurnObservationStale =
     turnsObservation?.stale === true
     || observerStreamLost.value
+    || streamMode === 'disconnected'
     || (turnSnapshot?.kind === 'value' && turnSnapshot.stale === true)
     || (turnStatus !== undefined && turnStatus !== 'value')
-  const isTurnLive = observedTurn !== null && !isTurnObservationStale
+  const isTurnLive = observedTurn !== null && !isTurnObservationStale && isLiveStream
   const interruptToken =
     canOperateChat
-    && isTurnLive
+    && observedTurn !== null
+    && !isTurnObservationStale
     && observedTurn.lane !== 'maintenance'
     && isUuid(observedTurn.interrupt_token)
       ? observedTurn.interrupt_token
@@ -552,91 +672,42 @@ export function SplitWallTile(props: SplitWallTileProps) {
         ? '대상 턴을 확인한 뒤 중단할 수 있습니다.'
         : '실행 중인 턴 중단'
 
-  return html`
-    <article
-      className="kp-wall-tile"
-      data-testid=${`split-wall-tile-${name}`}
-      data-keeper=${name}
-      data-in-turn=${canOperateChat && isTurnLive ? 'true' : 'false'}
-      data-attention=${failing ? 'true' : 'false'}
-      aria-label=${`${name} 라이브 타일`}
-    >
-      <header className="kp-wall-tile-head">
-        <div className="kp-wall-tile-id">
-          <${KeeperBadge}
-            id=${name}
-            size="sm"
-            variant="sigil"
-            portrait=${canOperateChat}
-            beat=${canOperateChat && isTurnLive}
-          />
-          <div className="kp-wall-tile-meta">
-            <div className="kp-wall-tile-name-row">
-              <h3 className="kp-wall-tile-name" title=${name}>${name}</h3>
-            </div>
-            <div className="kp-wall-tile-pills">
-              <span className="kp-pill" data-tone=${healthTone}>${healthLabel}</span>
-              ${!isDeclaration && ctxObs.kind === 'value' && html`
-                <span
-                  className="kp-wall-tile-ctx"
-                  data-ctx="true"
-                  data-tone=${ctxTone}
-                  title=${`컨텍스트 ${ctxDetail.label} · ${ctxDetail.tooltip}`}
-                >
-                  <${ContextGauge} pct=${ctxObs.data} />
-                  <span>${ctxDetail.label}</span>
-                </span>
-              `}
-              ${canOperateChat && waitingLabel !== null && html`
-                <span className="kp-pill" data-tone=${isWaitingUnavailable(liveKeeper.waiting_summary) ? 'warn' : undefined}>
-                  ${waitingLabel}
-                </span>
-              `}
-            </div>
-          </div>
-        </div>
+  const handleFocusComposerFromCode = useCallback(() => {
+    onFocusSlot?.(name)
+    if (paneKind !== 'chat' && onPaneKindChange) {
+      onPaneKindChange(name, 'chat')
+      queueMicrotask(() => inputRef.current?.focus({ preventScroll: true }))
+    } else {
+      inputRef.current?.focus({ preventScroll: true })
+    }
+  }, [name, paneKind, onFocusSlot, onPaneKindChange])
 
-        <div className="kp-wall-tile-actions">
-          ${canOperateChat && observedTurn !== null && html`
-            <button
-              type="button"
-              className="btn-ghost"
-              data-testid="split-tile-interrupt"
-              aria-label=${`${name} 턴 중단`}
-              title=${interruptTitle}
-              disabled=${readOnly || interrupting || interruptToken === null || isTurnObservationStale}
-              onClick=${() => void handleInterrupt()}
-            >
-              <${Square} size=${12} aria-hidden="true" />
-              <span>중단</span>
-            </button>
-          `}
-          <button
-            type="button"
-            className="btn-ghost"
-            data-testid="split-tile-open-chat"
-            aria-label=${`${name} 전체 채팅 열기`}
-            title="고정 상태를 유지한 채 전체 채팅으로 이동"
-            onClick=${() => onOpenFullChat(name)}
-          >
-            <${ExternalLink} size=${12} aria-hidden="true" />
-            <span>전체 채팅 열기</span>
-          </button>
-          <button
-            type="button"
-            className="btn-ghost btn-icon"
-            data-testid="split-tile-unpin"
-            aria-label=${`${name} 분할 고정 해제`}
-            title="분할 월에서 제거"
-            onClick=${() => onUnpin(name)}
-          >
-            <${PinOff} size=${13} aria-hidden="true" />
-          </button>
-        </div>
-      </header>
-
-      <div className="kp-wall-tile-body">
-        ${!canChat
+  const renderSlotBody = () => {
+    switch (paneKind) {
+      case 'code_diff':
+        return html`
+          <${Suspense} fallback=${html`<div className="kp-wall-tile-idle" role="status"><p className="kp-wall-tile-idle-lead">코드 · Diff 패널을 여는 중…</p></div>`}>
+            <${workbenchCodePane.Component}
+              keeper=${liveKeeper}
+              embedded=${true}
+              liveSync=${isLiveStream}
+              onFocusComposer=${handleFocusComposerFromCode}
+            />
+          <//>
+        `
+      case 'patchbay_monitor':
+        return html`
+          <${Suspense} fallback=${html`<div className="kp-wall-tile-idle" role="status"><p className="kp-wall-tile-idle-lead">패치베이 모니터를 여는 중…</p></div>`}>
+            <${workbenchPatchbayPane.Component}
+              keeperName=${name}
+              streamMode=${streamMode}
+              onNavigate=${onNavigate}
+              transport=${patchbayTransport}
+            />
+          <//>
+        `
+      case 'chat':
+        return !canChat
           ? html`
               <div
                 className="kp-wall-tile-locked"
@@ -674,6 +745,9 @@ export function SplitWallTile(props: SplitWallTileProps) {
                           ${isTurnObservationStale && html`
                             <span className="kp-pill" data-tone="warn" data-testid="split-tile-stale-label">마지막 확인</span>
                           `}
+                          ${!isTurnObservationStale && streamMode === 'shared_snapshot' && html`
+                            <span className="kp-pill" data-testid="split-tile-shared-label">공유 스냅샷</span>
+                          `}
                           ${turnsObservation && observedTurn.started_at_unix > 0 && html`
                             <${KeeperTurnElapsed}
                               startedAt=${observedTurn.started_at_unix * 1000}
@@ -692,11 +766,13 @@ export function SplitWallTile(props: SplitWallTileProps) {
                         <div
                           className="kp-wall-tile-doing"
                           data-testid="split-tile-doing"
-                          data-tone=${isTurnLive ? doing?.tone : 'warn'}
+                          data-tone=${isTurnLive ? doing?.tone : isTurnObservationStale ? 'warn' : undefined}
                         >
                           ${isTurnLive
                             ? (doing ? doing.phrase : TURN_RUNNING_PHRASE)
-                            : (doing ? `마지막 확인 · ${doing.phrase}` : '마지막 확인')}
+                            : isTurnObservationStale
+                              ? (doing ? `마지막 확인 · ${doing.phrase}` : '마지막 확인')
+                              : (doing ? `공유 스냅샷 · ${doing.phrase}` : '공유 스냅샷 · 실행 중')}
                         </div>
 
                         ${openActivities !== null && openActivities.length > 0 && html`
@@ -733,10 +809,170 @@ export function SplitWallTile(props: SplitWallTileProps) {
                         `}
                       </div>
                     `}
+              `
+    }
+  }
+
+  const streamModeLabel = slotStreamModeLabel(streamMode)
+  const streamModeTitle =
+    streamMode === 'live'
+      ? '이 슬롯은 실시간 스트림 우선순위를 사용 중입니다.'
+      : streamMode === 'shared_snapshot'
+        ? '동시 스트림 상한 보호를 위해 공유 스냅샷 모드입니다. 클릭·포커스하면 실시간으로 전환됩니다.'
+        : streamMode === 'paused_hidden'
+          ? '브라우저 탭이 비활성화되어 스트림이 일시정지되었습니다.'
+          : 'Observer 연결이 끊겨 마지막 스냅샷을 표시 중입니다.'
+
+  return html`
+    <article
+      className="kp-wall-tile"
+      data-testid=${`split-wall-tile-${name}`}
+      data-keeper=${name}
+      data-pane-kind=${paneKind}
+      data-stream-mode=${streamMode}
+      data-focused=${focused ? 'true' : 'false'}
+      data-slot-index=${slotIndex}
+      data-in-turn=${canOperateChat && isTurnLive ? 'true' : 'false'}
+      data-attention=${failing ? 'true' : 'false'}
+      tabIndex=${-1}
+      aria-label=${`${name} ${PANE_KIND_META[paneKind].label} 슬롯`}
+      onFocusCapture=${() => onFocusSlot?.(name)}
+      onPointerDown=${() => onFocusSlot?.(name)}
+    >
+      <header className="kp-wall-tile-head">
+        <div className="kp-wall-tile-id">
+          <${KeeperBadge}
+            id=${name}
+            size="sm"
+            variant="sigil"
+            portrait=${canOperateChat}
+            beat=${canOperateChat && isTurnLive}
+          />
+          <div className="kp-wall-tile-meta">
+            <div className="kp-wall-tile-name-row">
+              ${slotIndex !== undefined && html`
+                <span className="kp-wall-slot-index" aria-hidden="true">${slotIndex + 1}</span>
               `}
+              <h3 className="kp-wall-tile-name" title=${name}>${name}</h3>
+            </div>
+            <div className="kp-wall-tile-pills">
+              <span className="kp-pill" data-tone=${healthTone}>${healthLabel}</span>
+              ${streamMode === 'shared_snapshot' && onFocusSlot
+                ? html`
+                    <button
+                      type="button"
+                      className="kp-wall-stream-badge is-shared"
+                      data-testid="workbench-slot-stream-mode"
+                      data-stream-mode=${streamMode}
+                      title=${streamModeTitle}
+                      onClick=${() => onFocusSlot(name)}
+                    >
+                      ${streamModeLabel}
+                    </button>
+                  `
+                : html`
+                    <span
+                      className=${`kp-wall-stream-badge is-${streamMode}`}
+                      data-testid="workbench-slot-stream-mode"
+                      data-stream-mode=${streamMode}
+                      title=${streamModeTitle}
+                    >
+                      ${streamModeLabel}
+                    </span>
+                  `}
+              ${!isDeclaration && ctxObs.kind === 'value' && html`
+                <span
+                  className="kp-wall-tile-ctx"
+                  data-ctx="true"
+                  data-tone=${ctxTone}
+                  title=${`컨텍스트 ${ctxDetail.label} · ${ctxDetail.tooltip}`}
+                >
+                  <${ContextGauge} pct=${ctxObs.data} />
+                  <span>${ctxDetail.label}</span>
+                </span>
+              `}
+              ${canOperateChat && waitingLabel !== null && html`
+                <span className="kp-pill" data-tone=${isWaitingUnavailable(liveKeeper.waiting_summary) ? 'warn' : undefined}>
+                  ${waitingLabel}
+                </span>
+              `}
+            </div>
+          </div>
+        </div>
+
+        <div className="kp-wall-tile-actions">
+          ${onPaneKindChange && html`
+            <div
+              className="kp-wall-pane-switcher"
+              role="group"
+              aria-label=${`${name} 패널 종류`}
+              data-testid="workbench-pane-kind-switcher"
+            >
+              ${WORKBENCH_PANE_KINDS.map((kind) => html`
+                <button
+                  key=${kind}
+                  type="button"
+                  className="kp-wall-pane-btn"
+                  data-testid=${`workbench-pane-btn-${kind}`}
+                  data-pane-option=${kind}
+                  aria-pressed=${paneKind === kind}
+                  title=${PANE_KIND_META[kind].title}
+                  onPointerEnter=${() => preloadPaneKind(kind)}
+                  onFocus=${() => preloadPaneKind(kind)}
+                  onClick=${() => {
+                    onFocusSlot?.(name)
+                    onPaneKindChange(name, kind)
+                  }}
+                >
+                  <${PaneKindIcon} kind=${kind} />
+                  <span>${PANE_KIND_META[kind].label}</span>
+                </button>
+              `)}
+            </div>
+          `}
+          ${paneKind === 'chat' && canOperateChat && observedTurn !== null && html`
+            <button
+              type="button"
+              className="btn-ghost"
+              data-testid="split-tile-interrupt"
+              aria-label=${`${name} 턴 중단`}
+              title=${interruptTitle}
+              disabled=${readOnly || interrupting || interruptToken === null || isTurnObservationStale}
+              onClick=${() => void handleInterrupt()}
+            >
+              <${Square} size=${12} aria-hidden="true" />
+              <span>중단</span>
+            </button>
+          `}
+          <button
+            type="button"
+            className="btn-ghost"
+            data-testid="split-tile-open-chat"
+            aria-label=${`${name} 전체 채팅 열기`}
+            title="고정 상태를 유지한 채 전체 채팅으로 이동"
+            onClick=${() => onOpenFullChat(name)}
+          >
+            <${ExternalLink} size=${12} aria-hidden="true" />
+            <span>전체 채팅 열기</span>
+          </button>
+          <button
+            type="button"
+            className="btn-ghost btn-icon"
+            data-testid="split-tile-unpin"
+            aria-label=${`${name} 분할 고정 해제`}
+            title="워크벤치에서 제거"
+            onClick=${() => onUnpin(name)}
+          >
+            <${PinOff} size=${13} aria-hidden="true" />
+          </button>
+        </div>
+      </header>
+
+      <div className="kp-wall-tile-body" data-pane-kind=${paneKind}>
+        ${renderSlotBody()}
       </div>
 
-      ${canOperateChat && html`
+      ${paneKind === 'chat' && canOperateChat && html`
         <div className="kp-wall-tile-composer" data-testid="split-tile-composer">
           ${hasDraftAttachments && html`
             <p
@@ -830,6 +1066,11 @@ export interface KeeperSplitWallProps {
   readonly turnsObservation: KeeperTurnsObservation | null
   readonly turnSnapshot?: TurnSnapshot
   readonly layout: SplitWallLayout
+  readonly paneKinds?: Readonly<Record<string, WorkbenchPaneKind>>
+  readonly onPaneKindChange?: (name: string, kind: WorkbenchPaneKind) => void
+  readonly onNavigate?: (path: string) => void
+  /** Optional Patchbay read transport seam for tests. */
+  readonly patchbayTransport?: Pick<PatchbayTransport, 'loadSnapshot'>
   readonly rosterCollapsed?: boolean
   readonly onToggleRoster?: () => void
   readonly onLayoutChange: (layout: SplitWallLayout) => void
@@ -851,6 +1092,10 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
     turnsObservation,
     turnSnapshot,
     layout,
+    paneKinds = EMPTY_PANE_KINDS,
+    onPaneKindChange,
+    onNavigate,
+    patchbayTransport,
     rosterCollapsed,
     onToggleRoster,
     onLayoutChange,
@@ -863,18 +1108,120 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
   const mobile = isMobileViewport.value
   const epoch = sessionEpoch.value
   const layoutBar = useToggleToolbar(layout)
+  const wallRef = useRef<HTMLElement>(null)
+
+  const [focusedSlotId, setFocusedSlotId] = useState<string | null>(() => pinnedNames[0] ?? null)
+  const [recencyOrder, setRecencyOrder] = useState<readonly string[]>(() => pinnedNames.slice(0, 2))
+  const [localPaneKinds, setLocalPaneKinds] = useState<Readonly<Record<string, WorkbenchPaneKind>>>(EMPTY_PANE_KINDS)
+
+  const effectivePaneKinds = onPaneKindChange ? paneKinds : localPaneKinds
+  const handlePaneKindChange = useCallback(
+    (keeperName: string, kind: WorkbenchPaneKind) => {
+      if (onPaneKindChange) {
+        onPaneKindChange(keeperName, kind)
+      } else {
+        setLocalPaneKinds((prev) => {
+          const next = { ...prev }
+          if (kind === 'chat') delete next[keeperName]
+          else next[keeperName] = kind
+          return next
+        })
+      }
+    },
+    [onPaneKindChange],
+  )
+
+  const resolvedFocusedSlot =
+    focusedSlotId !== null && pinnedNames.includes(focusedSlotId)
+      ? focusedSlotId
+      : pinnedNames[0] ?? null
+
+  const promoteSlotFocus = useCallback((name: string) => {
+    setFocusedSlotId(name)
+    setRecencyOrder((prev) => {
+      if (prev[0] === name) return prev
+      return [name, ...prev.filter((item) => item !== name)]
+    })
+  }, [])
+
+  // Keyboard shortcut: Alt+1..4 focuses slot 1..4 inside the workbench and promotes
+  // its stream priority without leaking into modals, xterm PTY, or IME composition.
+  useShortcutHandler(
+    'workspace',
+    (event) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
+      const match = /^Digit([1-4])$/.exec(event.code)
+      if (!match) return false
+      const idx = Number(match[1]) - 1
+      const targetName = pinnedNames[idx]
+      if (!targetName) return false
+      event.preventDefault()
+      promoteSlotFocus(targetName)
+      queueMicrotask(() => {
+        const root = wallRef.current
+        if (!root) return
+        const tile = Array.from(root.querySelectorAll<HTMLElement>('.kp-wall-tile')).find(
+          (el) => el.dataset.keeper === targetName,
+        )
+        const composer = tile?.querySelector<HTMLElement>('textarea:not(:disabled)')
+        ;(composer ?? tile)?.focus({ preventScroll: true })
+      })
+      return true
+    },
+    {
+      id: 'keepers:workbench-slot-focus',
+      allowInEditable: (event) => event.altKey && !event.ctrlKey && !event.metaKey && /^Digit[1-4]$/.test(event.code),
+      enabled: pinnedNames.length > 0,
+    },
+  )
+
+  const visiblePinnedNames = useMemo<readonly string[]>(() => {
+    if (!mobile) return pinnedNames
+    return resolvedFocusedSlot !== null ? [resolvedFocusedSlot] : []
+  }, [mobile, pinnedNames, resolvedFocusedSlot])
+
+  const streamPlan = useWorkbenchStreamPlan({
+    visibleSlotIds: visiblePinnedNames,
+    focusedSlotId: resolvedFocusedSlot,
+    recencyOrder,
+    mobile,
+  })
 
   const rosterByName = useMemo(
     () => new Map(rosterItems.map((item) => [item.name, item])),
     [rosterItems],
   )
 
+  const budgetTone = streamPlan.documentHidden
+    ? 'warn'
+    : !streamPlan.observerLive
+      ? 'bad'
+      : streamPlan.sharedSnapshotCount > 0 || streamPlan.viewStreamOccupied
+        ? 'info'
+        : 'ok'
+  const budgetLabel = streamPlan.documentHidden
+    ? '스트림 일시정지'
+    : !streamPlan.observerLive
+      ? '연결 끊김'
+      : streamPlan.viewStreamOccupied
+        ? `실시간 ${streamPlan.liveCount}/${streamPlan.effectiveCap} · 외부 스트림 활성`
+        : `실시간 ${streamPlan.liveCount}/${streamPlan.effectiveCap}`
+  const budgetTitle = streamPlan.documentHidden
+    ? '탭이 비활성화되어 모든 워크벤치 스트림을 일시정지했습니다.'
+    : !streamPlan.observerLive
+      ? 'Observer SSE 연결이 끊겨 스냅샷만 표시 중입니다.'
+      : `HTTP/1.1 연결 보호(2+1 불변식): 최대 ${streamPlan.effectiveCap}개 슬롯만 실시간 구독하고 나머지 ${streamPlan.sharedSnapshotCount}개 슬롯은 공유 스냅샷으로 절약합니다.`
+
   return html`
     <section
+      ref=${wallRef}
       className="kp-wall"
       data-testid="keeper-split-wall"
       data-layout=${layout}
-      aria-label="Keeper 분할 라이브 월"
+      data-mobile-single-slot=${mobile ? 'true' : 'false'}
+      data-stream-cap=${streamPlan.effectiveCap}
+      data-live-streams=${streamPlan.liveCount}
+      aria-label="Keeper 워크벤치 분할 그리드"
     >
       <header className="kp-wall-toolbar">
         <div className="kp-wall-toolbar-left">
@@ -892,9 +1239,19 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
               <span>목록 펼치기</span>
             </button>
           `}
-          <h2 className="kp-wall-title">분할 라이브 월</h2>
+          <h2 className="kp-wall-title">워크벤치</h2>
           <span className="kp-pill" data-testid="split-wall-pin-count">
             ${pinnedNames.length} / ${SPLIT_WALL_MAX_PINS}
+          </span>
+          <span
+            className="kp-pill kp-wall-budget-pill"
+            data-tone=${budgetTone}
+            data-testid="workbench-stream-budget"
+            data-live-count=${streamPlan.liveCount}
+            data-effective-cap=${streamPlan.effectiveCap}
+            title=${budgetTitle}
+          >
+            ${budgetLabel}
           </span>
         </div>
 
@@ -903,28 +1260,24 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
             <div
               className="kp-wall-layout-modes"
               ...${layoutBar.list}
-              aria-label="분할 월 레이아웃"
+              aria-label="워크벤치 그리드 프리셋"
+              data-testid="workbench-preset-toolbar"
             >
-              <button
-                type="button"
-                className="kp-wall-layout-btn"
-                data-testid="split-wall-layout-2-pane"
-                ...${layoutBar.toggle('2-pane')}
-                onClick=${() => onLayoutChange('2-pane')}
-              >
-                <${Columns2} size=${13} aria-hidden="true" />
-                <span>2분할</span>
-              </button>
-              <button
-                type="button"
-                className="kp-wall-layout-btn"
-                data-testid="split-wall-layout-2x2"
-                ...${layoutBar.toggle('2x2')}
-                onClick=${() => onLayoutChange('2x2')}
-              >
-                <${LayoutGrid} size=${13} aria-hidden="true" />
-                <span>2×2</span>
-              </button>
+              ${WORKBENCH_GRID_PRESETS.map((preset) => html`
+                <button
+                  key=${preset}
+                  type="button"
+                  className="kp-wall-layout-btn"
+                  data-testid=${`split-wall-layout-${preset}`}
+                  data-preset=${preset}
+                  title=${PRESET_META[preset].title}
+                  ...${layoutBar.toggle(preset)}
+                  onClick=${() => onLayoutChange(preset)}
+                >
+                  <${PresetIcon} preset=${preset} />
+                  <span>${PRESET_META[preset].label}</span>
+                </button>
+              `)}
             </div>
           `}
           <button
@@ -933,10 +1286,39 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
             data-testid="split-wall-exit-btn"
             onClick=${onExitSplitWall}
           >
-            분할 월 종료
+            워크벤치 종료
           </button>
         </div>
       </header>
+
+      ${mobile && pinnedNames.length > 0 && html`
+        <div
+          className="kp-wall-mobile-switcher"
+          role="tablist"
+          aria-label="모바일 슬롯 전환"
+          data-testid="workbench-mobile-slot-switcher"
+        >
+          ${pinnedNames.map((name, idx) => {
+            const active = name === resolvedFocusedSlot
+            const kind = paneKindOf(effectivePaneKinds, name)
+            return html`
+              <button
+                key=${name}
+                type="button"
+                role="tab"
+                className="kp-wall-mobile-tab"
+                aria-selected=${active}
+                data-testid=${`workbench-mobile-slot-tab-${name}`}
+                onClick=${() => promoteSlotFocus(name)}
+              >
+                <span className="kp-wall-slot-index" aria-hidden="true">${idx + 1}</span>
+                <span className="kp-wall-mobile-tab-name">${name}</span>
+                <span className="kp-wall-mobile-tab-kind">${PANE_KIND_META[kind].label}</span>
+              </button>
+            `
+          })}
+        </div>
+      `}
 
       ${rosterStatus === 'failed' && html`
         <div className="kp-notice kp-read-notice" data-tone="bad" role="alert" data-testid="split-wall-roster-error">
@@ -957,11 +1339,14 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
       <div
         className="kp-wall-grid"
         data-testid="split-wall-grid"
-        data-layout=${layout}
-        data-count=${pinnedNames.length}
+        data-layout=${mobile ? 'single' : layout}
+        data-count=${visiblePinnedNames.length}
       >
-        ${pinnedNames.map((name) => {
+        ${visiblePinnedNames.map((name) => {
+          const slotIndex = pinnedNames.indexOf(name)
           const keeper = rosterByName.get(name)
+          const slotMode: SlotStreamMode = streamPlan.modes.get(name) ?? 'shared_snapshot'
+          const paneKind = paneKindOf(effectivePaneKinds, name)
           if (!keeper) {
             const tileKind = rosterStatus === 'failed'
               ? 'failed'
@@ -980,6 +1365,9 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
                 key=${`${tileKind}:${epoch}:${name}`}
                 className="kp-wall-tile"
                 data-testid=${`split-wall-tile-${tileKind}-${name}`}
+                data-keeper=${name}
+                data-slot-index=${slotIndex}
+                data-stream-mode=${slotMode}
                 aria-label=${`${name} ${tileKind === 'failed' ? '읽기 실패' : tileKind === 'missing' ? '명단에 없음' : '읽는 중'}`}
               >
                 <header className="kp-wall-tile-head">
@@ -1039,6 +1427,14 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
               turnPreviews=${turnPreviews}
               turnsObservation=${turnsObservation}
               turnSnapshot=${turnSnapshot}
+              paneKind=${paneKind}
+              streamMode=${slotMode}
+              focused=${resolvedFocusedSlot === name}
+              slotIndex=${slotIndex}
+              onFocusSlot=${promoteSlotFocus}
+              onPaneKindChange=${handlePaneKindChange}
+              onNavigate=${onNavigate}
+              patchbayTransport=${patchbayTransport}
               onUnpin=${onUnpinKeeper}
               onOpenFullChat=${onOpenFullChat}
               onMutated=${onMutated}

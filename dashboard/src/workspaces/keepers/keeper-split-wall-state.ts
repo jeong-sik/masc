@@ -1,30 +1,61 @@
 /**
- * Bounded Pin-to-Split state (2..4 pinned Keepers) persisted per workspace/account/scope/epoch
- * in `sessionStorage`, with automatic pruning when pinned Keepers leave the roster.
+ * Bounded Keepers 4-Preset Fixed-Grid Workbench state (2..4 pinned Keepers +
+ * per-slot `WorkbenchPaneKind`) persisted per workspace/account/scope in
+ * `sessionStorage`, with automatic pruning when pinned Keepers leave the roster.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { canAccessMemberWorkspace, type AuthSession } from '../../core/auth'
 import { isRecord } from '../../lib/type-guards'
+import { ROUTE } from '../../routes/paths'
 
 export const SPLIT_WALL_MIN_PINS = 2
 export const SPLIT_WALL_MAX_PINS = 4
+export const SPLIT_WALL_VIEW = 'wall'
 
-export type SplitWallLayout = '2-pane' | '2x2'
+/** Fixed-grid presets supported by the Keepers docking workbench. */
+export type SplitWallLayout = '1+1' | '2-col' | '1+2' | '2x2'
+export type WorkbenchGridPreset = SplitWallLayout
+
+export const WORKBENCH_GRID_PRESETS: readonly SplitWallLayout[] = Object.freeze([
+  '1+1',
+  '2-col',
+  '1+2',
+  '2x2',
+])
+
+/**
+ * Closed union of implemented Stage-3 workbench pane kinds.
+ * Future stages extend this union directly (PR 4B: 'collab_graph', Stage 4 PR 1D: 'sandbox_pty')
+ * without exposing unimplemented stubs in the live UI.
+ */
+export type WorkbenchPaneKind = 'chat' | 'code_diff' | 'patchbay_monitor'
+
+export const WORKBENCH_PANE_KINDS: readonly WorkbenchPaneKind[] = Object.freeze([
+  'chat',
+  'code_diff',
+  'patchbay_monitor',
+])
+
 export type SplitWallScope = 'operator' | 'personal'
 
 export interface SplitWallState {
   readonly pinned: readonly string[]
   readonly active: boolean
   readonly layout: SplitWallLayout
+  /** Per-pinned-Keeper pane kind override; omitted keys default to `'chat'`. */
+  readonly paneKinds: Readonly<Record<string, WorkbenchPaneKind>>
 }
 
 export type PinToggleOutcome = 'pinned' | 'unpinned' | 'limit_reached' | 'invalid'
 
+const EMPTY_PANE_KINDS: Readonly<Record<string, WorkbenchPaneKind>> = Object.freeze({})
+
 export const EMPTY_SPLIT_WALL_STATE: SplitWallState = Object.freeze({
   pinned: Object.freeze([]),
   active: false,
-  layout: '2-pane',
+  layout: '2-col',
+  paneKinds: EMPTY_PANE_KINDS,
 })
 
 const STORAGE_PREFIX = 'masc:keeper-split-wall:v1:'
@@ -56,6 +87,29 @@ export function canActivateSplitWall(state: SplitWallState): boolean {
   return state.pinned.length >= SPLIT_WALL_MIN_PINS
 }
 
+export function parseSplitWallLayout(raw: unknown): SplitWallLayout | null {
+  if (raw === '1+1' || raw === '2-col' || raw === '1+2' || raw === '2x2') return raw
+  return null
+}
+
+export function parseWorkbenchPaneKind(raw: unknown): WorkbenchPaneKind | null {
+  if (raw === 'chat' || raw === 'code_diff' || raw === 'patchbay_monitor') return raw
+  return null
+}
+
+export function splitWallPath(preset?: SplitWallLayout): string {
+  if (preset === undefined) return `${ROUTE.keepers}?view=${SPLIT_WALL_VIEW}`
+  const params = new URLSearchParams({ view: SPLIT_WALL_VIEW, preset })
+  return `${ROUTE.keepers}?${params.toString()}`
+}
+
+export function paneKindOf(
+  paneKinds: Readonly<Record<string, WorkbenchPaneKind>> | undefined,
+  keeperName: string,
+): WorkbenchPaneKind {
+  return paneKinds?.[keeperName] ?? 'chat'
+}
+
 function normalizePinned(raw: unknown): readonly string[] | null {
   if (!Array.isArray(raw)) return null
   const seen = new Set<string>()
@@ -71,14 +125,52 @@ function normalizePinned(raw: unknown): readonly string[] | null {
   return result
 }
 
-function parseLayout(raw: unknown): SplitWallLayout | null {
-  if (raw === '2-pane' || raw === '2x2') return raw
-  return null
+function normalizePaneKinds(
+  raw: unknown,
+  pinned: readonly string[],
+): Readonly<Record<string, WorkbenchPaneKind>> | null {
+  if (raw === undefined) return EMPTY_PANE_KINDS
+  if (!isRecord(raw)) return null
+  const pinnedSet = new Set(pinned)
+  const out: Record<string, WorkbenchPaneKind> = {}
+  let count = 0
+  for (const [key, value] of Object.entries(raw)) {
+    const kind = parseWorkbenchPaneKind(value)
+    if (kind === null) return null
+    if (!pinnedSet.has(key) || kind === 'chat') continue
+    out[key] = kind
+    count += 1
+  }
+  return count === 0 ? EMPTY_PANE_KINDS : out
+}
+
+function retainPaneKinds(
+  paneKinds: Readonly<Record<string, WorkbenchPaneKind>>,
+  pinned: readonly string[],
+): Readonly<Record<string, WorkbenchPaneKind>> {
+  const keys = Object.keys(paneKinds)
+  if (keys.length === 0) return EMPTY_PANE_KINDS
+  const pinnedSet = new Set(pinned)
+  const out: Record<string, WorkbenchPaneKind> = {}
+  let changed = false
+  let count = 0
+  for (const key of keys) {
+    const kind = paneKinds[key]
+    if (kind === undefined || !pinnedSet.has(key) || kind === 'chat') {
+      changed = true
+      continue
+    }
+    out[key] = kind
+    count += 1
+  }
+  if (!changed) return paneKinds
+  return count === 0 ? EMPTY_PANE_KINDS : out
 }
 
 /**
  * Strict decoder (`strict_parse_no_default`): corrupt or unknown storage payloads
- * fail closed to `EMPTY_SPLIT_WALL_STATE`.
+ * (including unknown layout presets or unknown pane kinds) fail closed to
+ * `EMPTY_SPLIT_WALL_STATE`.
  */
 export function parseSplitWallState(raw: string | null): SplitWallState {
   if (raw === null || raw.trim() === '') return EMPTY_SPLIT_WALL_STATE
@@ -90,12 +182,14 @@ export function parseSplitWallState(raw: string | null): SplitWallState {
   }
   if (!isRecord(parsed)) return EMPTY_SPLIT_WALL_STATE
   const pinned = normalizePinned(parsed.pinned)
-  const layout = parseLayout(parsed.layout)
+  const layout = parseSplitWallLayout(parsed.layout)
   if (pinned === null || layout === null || typeof parsed.active !== 'boolean') {
     return EMPTY_SPLIT_WALL_STATE
   }
+  const paneKinds = normalizePaneKinds(parsed.paneKinds, pinned)
+  if (paneKinds === null) return EMPTY_SPLIT_WALL_STATE
   const active = parsed.active && pinned.length >= SPLIT_WALL_MIN_PINS
-  return { pinned, active, layout }
+  return { pinned, active, layout, paneKinds }
 }
 
 export function readSplitWallState(
@@ -121,19 +215,37 @@ export function writeSplitWallState(
       storage.removeItem(storageKey)
       return
     }
-    const normalized: SplitWallState = {
-      pinned: state.pinned.slice(0, SPLIT_WALL_MAX_PINS),
-      active: state.active && state.pinned.length >= SPLIT_WALL_MIN_PINS,
+    const pinned = state.pinned.slice(0, SPLIT_WALL_MAX_PINS)
+    const paneKinds = retainPaneKinds(state.paneKinds, pinned)
+    const payload: Record<string, unknown> = {
+      pinned,
+      active: state.active && pinned.length >= SPLIT_WALL_MIN_PINS,
       layout: state.layout,
     }
-    storage.setItem(storageKey, JSON.stringify(normalized))
+    if (Object.keys(paneKinds).length > 0) {
+      payload.paneKinds = paneKinds
+    }
+    storage.setItem(storageKey, JSON.stringify(payload))
   } catch {
     /* ignore storage quota / private mode errors */
   }
 }
 
 function layoutAfterShrink(pinnedCount: number, current: SplitWallLayout): SplitWallLayout {
-  return pinnedCount <= SPLIT_WALL_MIN_PINS ? '2-pane' : current
+  if (pinnedCount <= SPLIT_WALL_MIN_PINS) {
+    return current === '1+1' ? '1+1' : '2-col'
+  }
+  return current
+}
+
+function layoutAfterGrow(prevCount: number, nextCount: number, current: SplitWallLayout): SplitWallLayout {
+  if (prevCount <= SPLIT_WALL_MIN_PINS && nextCount === 3 && (current === '2-col' || current === '1+1')) {
+    return '1+2'
+  }
+  if (prevCount < SPLIT_WALL_MAX_PINS && nextCount >= SPLIT_WALL_MAX_PINS && current !== '2x2') {
+    return '2x2'
+  }
+  return current
 }
 
 export function togglePinnedKeeper(
@@ -148,7 +260,12 @@ export function togglePinnedKeeper(
     const nextActive = state.active && nextPinned.length >= SPLIT_WALL_MIN_PINS
     const nextLayout = layoutAfterShrink(nextPinned.length, state.layout)
     return {
-      state: { pinned: nextPinned, active: nextActive, layout: nextLayout },
+      state: {
+        pinned: nextPinned,
+        active: nextActive,
+        layout: nextLayout,
+        paneKinds: retainPaneKinds(state.paneKinds, nextPinned),
+      },
       outcome: 'unpinned',
     }
   }
@@ -160,13 +277,15 @@ export function togglePinnedKeeper(
   const nextPinned = [...state.pinned, name]
   const crossedThreshold = state.pinned.length < SPLIT_WALL_MIN_PINS && nextPinned.length >= SPLIT_WALL_MIN_PINS
   const nextActive = state.active || crossedThreshold
-  const nextLayout: SplitWallLayout =
-    state.pinned.length <= SPLIT_WALL_MIN_PINS && nextPinned.length > SPLIT_WALL_MIN_PINS
-      ? '2x2'
-      : state.layout
+  const nextLayout = layoutAfterGrow(state.pinned.length, nextPinned.length, state.layout)
 
   return {
-    state: { pinned: nextPinned, active: nextActive, layout: nextLayout },
+    state: {
+      pinned: nextPinned,
+      active: nextActive,
+      layout: nextLayout,
+      paneKinds: state.paneKinds,
+    },
     outcome: 'pinned',
   }
 }
@@ -178,6 +297,7 @@ export function unpinKeeper(state: SplitWallState, name: string): SplitWallState
     pinned: nextPinned,
     active: state.active && nextPinned.length >= SPLIT_WALL_MIN_PINS,
     layout: layoutAfterShrink(nextPinned.length, state.layout),
+    paneKinds: retainPaneKinds(state.paneKinds, nextPinned),
   }
 }
 
@@ -192,8 +312,35 @@ export function setSplitWallLayout(state: SplitWallState, layout: SplitWallLayou
   return { ...state, layout }
 }
 
+export function setSlotPaneKind(
+  state: SplitWallState,
+  keeperName: string,
+  kind: WorkbenchPaneKind,
+): SplitWallState {
+  if (!state.pinned.includes(keeperName)) return state
+  const current = paneKindOf(state.paneKinds, keeperName)
+  if (current === kind) return state
+  const next: Record<string, WorkbenchPaneKind> = { ...state.paneKinds }
+  if (kind === 'chat') {
+    delete next[keeperName]
+  } else {
+    next[keeperName] = kind
+  }
+  return {
+    ...state,
+    paneKinds: Object.keys(next).length === 0 ? EMPTY_PANE_KINDS : next,
+  }
+}
+
 export function clearSplitWallPins(state: SplitWallState): SplitWallState {
-  if (state.pinned.length === 0 && !state.active && state.layout === '2-pane') return state
+  if (
+    state.pinned.length === 0
+    && !state.active
+    && state.layout === '2-col'
+    && Object.keys(state.paneKinds).length === 0
+  ) {
+    return state
+  }
   return EMPTY_SPLIT_WALL_STATE
 }
 
@@ -212,6 +359,7 @@ export function pruneSplitWallState(
     pinned: nextPinned,
     active: state.active && nextPinned.length >= SPLIT_WALL_MIN_PINS,
     layout: layoutAfterShrink(nextPinned.length, state.layout),
+    paneKinds: retainPaneKinds(state.paneKinds, nextPinned),
   }
 }
 
@@ -221,6 +369,7 @@ export interface SplitWallController {
   readonly unpin: (name: string) => void
   readonly setActive: (active: boolean) => void
   readonly setLayout: (layout: SplitWallLayout) => void
+  readonly setPaneKind: (keeperName: string, kind: WorkbenchPaneKind) => void
   readonly clearPins: () => void
 }
 
@@ -230,7 +379,7 @@ interface ScopedSplitWallState {
 }
 
 /**
- * Manages scoped Split Wall state with immediate scope/epoch isolation
+ * Manages scoped workbench state with immediate scope/epoch isolation
  * (zero flash or cross-scope persistence when session epoch or scope changes)
  * and automatic pruning whenever an authoritative roster snapshot arrives.
  */
@@ -315,6 +464,10 @@ export function useSplitWallState(
   const unpin = useCallback((name: string) => commit((prev) => unpinKeeper(prev, name)), [commit])
   const setActive = useCallback((active: boolean) => commit((prev) => setSplitWallActive(prev, active)), [commit])
   const setLayout = useCallback((layout: SplitWallLayout) => commit((prev) => setSplitWallLayout(prev, layout)), [commit])
+  const setPaneKind = useCallback(
+    (keeperName: string, kind: WorkbenchPaneKind) => commit((prev) => setSlotPaneKind(prev, keeperName, kind)),
+    [commit],
+  )
   const clearPins = useCallback(() => commit((prev) => clearSplitWallPins(prev)), [commit])
 
   return {
@@ -323,6 +476,7 @@ export function useSplitWallState(
     unpin,
     setActive,
     setLayout,
+    setPaneKind,
     clearPins,
   }
 }

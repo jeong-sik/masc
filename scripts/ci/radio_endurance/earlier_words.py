@@ -18,9 +18,10 @@ class Compare(HostNotes):
             await self.review(EDITOR,**ref,decision="approve",feedback="private production note")
             await self.air.tick()
             v=self.store.current_segment()
-            ids.append(dict(self.store.db.execute("select * from segments where id=?",(v["id"],)).fetchone()))
             self.now=v["ends_at"]
             await self.air.tick()
+            ids.append(dict(self.store.db.execute("select * from segments where id=?",(v["id"],)).fetchone()))
+            self.assertEqual(ids[-1]["status"],"finished")
         self.now=ids[2]["ends_at"]+2805.368
         self.assertEqual(len(ids[3:]),9)
         draft=await self.draft(text="그 우표 보관함, 구석에 비밀도 있대요.",track_id=None)
@@ -57,6 +58,7 @@ class Compare(HostNotes):
             self.assertIsNone((await read())[1],field)
             out["suppressed"].append(field)
             db.execute("update segments set "+field+"=? where id=?",(old[field],old["id"]))
+            self.assertEqual((await read())[1],h,field)
         self.assertIsNotNone((await read())[1])
         db.execute("update segments set programme_key=? where id=?",("b"*64,ids[4]["id"]))
         self.assertIsNone((await read())[1])

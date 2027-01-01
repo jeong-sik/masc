@@ -220,19 +220,101 @@ async function selected(browser,engine,width,height){
   }
  }finally{await ctx.close();result.duration_ms=Date.now()-entered}
 }
+// Keep an actual level meter open on the isolated receiver, never on a microphone.
+// Count samples and store only silence and timing measurements.
+async function withMeter(scope,task){
+ const stream=spawn('parec',['--raw','--device=room_monitor.monitor','--format=s16le','--channels=1','--rate=48000','--latency-msec=30'],{stdio:['ignore','pipe','inherit']})
+ const ended=new Promise(resolve=>stream.once('close',resolve))
+ const started=Date.now()
+ const stats={scope,samples:0,nonzero:0,peak:0}
+ const ready=new Promise((resolve,reject)=>{
+  stream.on('error',reject)
+  stream.stdout.on('data',buf=>{
+   for(let pos=0;pos+1<buf.length;pos+=2){
+    const value=Math.abs(buf.readInt16LE(pos))
+    stats.samples++
+    if(value){stats.nonzero++;stats.peak=Math.max(stats.peak,value)}
+   }
+   if(stats.samples>=1440)resolve()
+  })
+ })
+ try{
+  await limit(ready,6000)
+  stats.ready_ms=Date.now()-started
+  return await task()
+ }finally{
+  if(stream.exitCode===null)stream.kill('SIGTERM')
+  await limit(ended,2500)
+  stats.closed_ms=Date.now()-started
+  report.monitor.push(stats)
+  save()
+ }
+}
+function sampleSink(){
+ const listing=require('node:child_process').execFileSync('pactl',['list','sinks'],{encoding:'utf8'})
+ const group=listing.split('Sink #').find(s=>s.includes('Name: room_monitor'))
+ return (group||'').trim().split('\n').map(s=>s.trim()).filter(s=>s.startsWith('State:')||s.startsWith('Latency:'))
+}
+async function playbackControls(browser){
+ for(const [n,running] of [false,true,true,false].entries()){
+  const take=async()=>{
+   const ctx=await browser.newContext({locale:'ko-KR',viewport:{width:1300,height:880},offline:true})
+   try{
+    const p=await ctx.newPage()
+    p.setDefaultTimeout(8000)
+    p.on('request',r=>{if(/^https?:/i.test(r.url()))report.network.push(r.url().slice(0,180))})
+    p.on('pageerror',e=>report.problems.push({engine:'firefox',probe:n,unhandled:summary(e)}))
+    await p.goto(pathToFileURL(path.join(kit,'dawn.html')).href,{waitUntil:'domcontentloaded'})
+    await p.locator('nav button').first().click()
+    const proof={n,running,sink:sampleSink(),clips:[]}
+    for(let j=0;j<4;j++){
+     const audio=p.locator('audio').nth(j)
+     const v=await audio.evaluate(async a=>{
+      const before=performance.now()
+      await a.play()
+      const accepted=performance.now()
+      while(a.currentTime<=.17&&!a.error&&!a.paused&&performance.now()-before<7100)await new Promise(f=>setTimeout(f,22))
+      return {accepted:accepted-before,toPosition:performance.now()-before,t:a.currentTime,ok:!a.paused&&!a.error}
+     })
+     assert.ok(v.t>.17&&v.ok,JSON.stringify(v))
+     proof.clips.push({...v,sink:sampleSink()})
+     await audio.evaluate(a=>a.pause())
+     const seek=p.getByRole('slider').nth(j)
+     await seek.focus()
+     for(const key of ['Home','ArrowRight','End'])await p.keyboard.press(key)
+     assert.ok(await audio.evaluate(a=>a.currentTime/a.duration>.99))
+     await p.keyboard.press('Home')
+     assert.ok(await audio.evaluate(a=>a.currentTime<.10))
+    }
+    report.controls.push(proof)
+    console.log('read-clock',n,running,proof.clips.map(c=>Math.round(c.toPosition)))
+   }finally{await ctx.close()}
+  }
+  if(running)await withMeter('control-'+n,take);else await take()
+  save()
+ }
+}
 async function run(){
+ report.controls=[]
+ report.monitor=[]
  for(const engine of ['chromium','firefox','webkit']){
   const browser=await pw[engine].launch({headless:true,...(engine==='chromium'?{ignoreDefaultArgs:['--mute-audio']}:{})})
   report.engines[engine]={version:browser.version(),views:[]}
   try{
+    if(engine==='firefox')await playbackControls(browser)
+    await withMeter(engine,async()=>{
     for(const [width,height] of [[1300,880],[360,800]]){
       try{await selected(browser,engine,width,height)}
       catch(err){report.problems.push({engine,width,reason:summary(err)})}
       save()
     }
+    })
   }finally{await browser.close()}
  }
  save()
+ assert.equal(report.controls.length,4)
+ assert.equal(report.monitor.length,5)
+ for(const level of report.monitor)assert.ok(level.nonzero>0&&level.samples>0&&level.peak>0,JSON.stringify(level))
  assert.deepEqual(report.network,[])
  assert.deepEqual(report.problems,[])
  for(const engine of Object.values(report.engines))for(const take of engine.views[0].clicks)assert.ok(take.monitor.nonzero>0&&take.monitor.peak>0&&take.monitor.frames>0)

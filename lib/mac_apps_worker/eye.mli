@@ -40,11 +40,14 @@ module Make (Mac : S) : sig
 
   val glimpse : t -> window -> (glimpse, string) result
 
-  val watch : t -> Clock.t -> ?rest:rest -> ?besides:Squares.t -> window -> still:float -> most:float -> quiet
+  val watch :
+    t -> Clock.t -> ?rest:rest -> ?besides:Squares.t -> ?after_motion:float -> window ->
+    still:float -> most:float -> quiet
   (** Looks until nothing has moved for so many seconds, or for [most] seconds. The
       time counts from [rest] on, if somebody has watched the window until now. The
       caret of a text does not count. When only [besides] still moves, that is
-      [Moving], and nobody waits for it. *)
+      [Moving], and nobody waits for it. [after_motion] is the minimum quiet
+      time once motion is seen. It does not extend [most]. *)
 
   val still_moving : t -> Clock.t -> window -> Squares.t -> most:float -> Squares.t
   (** Those things among them, each of them whole, that are seen to move within so many

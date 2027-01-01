@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<e039580db816f05511f76e1fcffd4072>>
- * @relayHash e3de565cad43752a5f24a32c65c10ce9
+ * @generated SignedSource<<6acf2c74ba09394c9d4ceaf6a7128f24>>
+ * @relayHash 1ee53d319c362b6fca93f2d0c25f6ec4
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID baa7427820487c11d6cb1e1942b278b70d0ebd84d10252e144d317728c7940ac
+// @relayRequestID f52387e386f5a6cd1103587f97f701ad37e778763d8c867db43e132e351fea42
 
 import { ConcreteRequest } from 'relay-runtime';
 export type WorldMemoryAct = "ADOPT" | "RESTART_READING" | "RESUME" | "SKIP_ITEM" | "SKIP_LINE" | "%future added value";
@@ -18,6 +18,7 @@ export type WorldMemorySnapshotKind = "ABSENT" | "NOT_A_SNAPSHOT_FILE" | "NOT_RE
 export type WorldMemoryStage = "CANONICAL" | "CONSOLIDATED" | "MOLTED" | "SUPERSEDED" | "WORKING" | "%future added value";
 export type WorldMemoryState = "AVAILABLE" | "MISSING" | "%future added value";
 export type WorldMemoryWriterAlarm = "E1" | "E2" | "E3" | "E4" | "E5" | "W1" | "W2" | "W3" | "%future added value";
+export type WorldMemoryWriterBacklog = "CAUGHT_UP" | "CHECK_FAILED" | "NO_OPEN_STORE" | "PAUSED" | "PENDING" | "%future added value";
 export type WorldMemoryWriterLevel = "ERROR" | "OK" | "WARN" | "%future added value";
 export type WorldMemoryWriterState = "ASKING" | "BOOTING" | "IDLE" | "REFUSED_AT_BOTTOM" | "RESTING" | "RETIRED" | "STOPPED" | "%future added value";
 export type MemoryTabWorldMemoryQuery$variables = {
@@ -77,6 +78,8 @@ export type MemoryTabWorldMemoryQuery$data = {
       readonly keepers: ReadonlyArray<{
         readonly alarms: ReadonlyArray<WorldMemoryWriterAlarm>;
         readonly availableActs: ReadonlyArray<WorldMemoryAct>;
+        readonly backlog: WorldMemoryWriterBacklog;
+        readonly hasLane: boolean | null | undefined;
         readonly keeper: string;
         readonly level: WorldMemoryWriterLevel;
         readonly snapshotFile: {
@@ -86,7 +89,6 @@ export type MemoryTabWorldMemoryQuery$data = {
         } | null | undefined;
         readonly state: WorldMemoryWriterState;
         readonly stopReason: string | null | undefined;
-        readonly unread: boolean | null | undefined;
       }>;
       readonly warnCount: number;
     } | null | undefined;
@@ -421,7 +423,14 @@ v3 = [
                     "alias": null,
                     "args": null,
                     "kind": "ScalarField",
-                    "name": "unread",
+                    "name": "backlog",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "hasLane",
                     "storageKey": null
                   },
                   {
@@ -540,16 +549,16 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "e3de565cad43752a5f24a32c65c10ce9",
-    "id": "baa7427820487c11d6cb1e1942b278b70d0ebd84d10252e144d317728c7940ac",
+    "cacheID": "1ee53d319c362b6fca93f2d0c25f6ec4",
+    "id": "f52387e386f5a6cd1103587f97f701ad37e778763d8c867db43e132e351fea42",
     "metadata": {},
     "name": "MemoryTabWorldMemoryQuery",
     "operationKind": "query",
-    "text": "query MemoryTabWorldMemoryQuery(\n  $includeWriters: Boolean!\n) {\n  worldMemory {\n    state\n    observerLimits {\n      questionChars\n      excerptChars\n    }\n    myReviews @skip(if: $includeWriters) {\n      seq\n      version\n      decision\n      generation\n      changeId\n    }\n    digest {\n      text\n      factCount\n      digestRevision\n    }\n    claims {\n      claimId\n      claim\n      stage\n      supportingKeepers\n      supportCount\n      category\n      scope\n      facets\n      revision\n      updatedSeq\n    }\n    edges {\n      fromFactId\n      toFactId\n      kind\n      reason\n      createdSeq\n    }\n    writers @include(if: $includeWriters) {\n      errorCount\n      warnCount\n      keepers {\n        keeper\n        state\n        level\n        alarms\n        unread\n        stopReason\n        availableActs\n        snapshotFile {\n          kind\n          sha\n          bytes\n        }\n      }\n    }\n    log {\n      __typename\n      ... on WorldMemoryLogAvailable {\n        lastCommittedSeq\n      }\n      ... on WorldMemoryLogUnavailable {\n        error\n      }\n    }\n  }\n}\n"
+    "text": "query MemoryTabWorldMemoryQuery(\n  $includeWriters: Boolean!\n) {\n  worldMemory {\n    state\n    observerLimits {\n      questionChars\n      excerptChars\n    }\n    myReviews @skip(if: $includeWriters) {\n      seq\n      version\n      decision\n      generation\n      changeId\n    }\n    digest {\n      text\n      factCount\n      digestRevision\n    }\n    claims {\n      claimId\n      claim\n      stage\n      supportingKeepers\n      supportCount\n      category\n      scope\n      facets\n      revision\n      updatedSeq\n    }\n    edges {\n      fromFactId\n      toFactId\n      kind\n      reason\n      createdSeq\n    }\n    writers @include(if: $includeWriters) {\n      errorCount\n      warnCount\n      keepers {\n        keeper\n        state\n        level\n        alarms\n        backlog\n        hasLane\n        stopReason\n        availableActs\n        snapshotFile {\n          kind\n          sha\n          bytes\n        }\n      }\n    }\n    log {\n      __typename\n      ... on WorldMemoryLogAvailable {\n        lastCommittedSeq\n      }\n      ... on WorldMemoryLogUnavailable {\n        error\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "fde953ba5ee8bcaab9f00d09f6ffcb31";
+(node as any).hash = "37c0edb618b3d0d217e36c5626875bcc";
 
 export default node;

@@ -1,9 +1,14 @@
 name = "Execute"
 domain = "execution"
 description = """
-Run one sandbox command. Choose argv (no shell) or command (one shell line).
+Run one sandbox command with argv, command or git_grep.
 When available, use Read for ranges, Grep for single-line searches, Edit for \
 exact patches and Write for whole files.
+
+For committed files prefer git_grep. Put directories or globs in paths \
+before searching. On a partial clone it can fetch missing file contents \
+from origin in one batch. Use request_effect for that network access. \
+Example: {"git_grep":{"commit":"HEAD","pattern":"panel|wire","paths":["dashboard/*.css"]}}.
 
 intent=auto requests no permission. Writes persist where the Gate allows \
 them. Observation-only commands cannot open sockets. Check ok, status and \
@@ -62,13 +67,46 @@ description = "Subprocess timeout in seconds. Defaults to 600."
 
 [[one_of]]
 required = ["argv"]
-forbidden = ["command"]
+forbidden = ["command", "git_grep"]
 description = "Direct form with argv."
 
 [[one_of]]
 required = ["command"]
-forbidden = ["argv"]
+forbidden = ["argv", "git_grep"]
 description = "Shell form with command."
+
+[[one_of]]
+required = ["git_grep"]
+forbidden = ["argv", "command", "shell", "stdin_result"]
+description = "Search a commit in the sandbox checkout."
+
+[[params]]
+name = "git_grep"
+type = "object"
+additional_properties = false
+description = "Search text files at one Git commit. Requires Git and Python 3. Leaves the checkout and refs unchanged. Exit 1 means no match."
+
+[[params.params]]
+name = "commit"
+type = "string"
+min_length = 1
+required = true
+description = "A locally available commit ID or ref. The search resolves it once."
+
+[[params.params]]
+name = "pattern"
+type = "string"
+min_length = 1
+required = true
+description = "An extended regular expression for git grep -n -I -E."
+
+[[params.params]]
+name = "paths"
+type = "array"
+items = { type = "string", min_length = 1 }
+min_items = 1
+required = true
+description = "Git pathspecs relative to cwd. Pass globs verbatim, for example src/*.ts."
 
 [[params]]
 name = "intent"

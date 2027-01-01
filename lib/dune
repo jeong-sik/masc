@@ -9,6 +9,7 @@
   browser_script_source
   document_renderer_image_source
   keeper_checkout_probe_source
+  keeper_git_grep_source
   keeper_fork_installation
   keeper_turn_log_decode
   keeper_delegate_receipt
@@ -610,4 +611,13 @@
    (progn
     (echo "let program = {python|")
     (cat %{dep:../assets/sandbox/checkout_probe.py})
+    (echo "|python}\n")))))
+
+(rule
+ (target keeper_git_grep_source.ml)
+ (action
+  (with-stdout-to %{target}
+   (progn
+    (echo "let program = {python|")
+    (cat %{dep:../assets/sandbox/git_grep.py})
     (echo "|python}\n")))))

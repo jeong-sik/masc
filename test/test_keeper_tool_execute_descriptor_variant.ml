@@ -99,6 +99,117 @@ let test_descriptor_is_typed_only () =
     (bool_field execute_schema.input_schema "additionalProperties")
 ;;
 
+let prepare input =
+  match Masc.Keeper_tool_descriptor_resolution.validated_descriptor_and_input_for_tool_call
+          ~tool_name:"Execute" ~input with
+  | None -> Alcotest.fail "Execute is not offered"
+  | Some answer -> answer
+;;
+
+let query =
+  "git_grep",
+  `Assoc [ "commit", `String "HEAD"
+         ; "pattern", `String "corridor|shelf"
+         ; "paths", `List [ `String "dashboard/*.css" ]
+         ]
+;;
+
+let test_exclusive_search () =
+  List.iter (fun (key, value) ->
+    match prepare (`Assoc [ query; key, value ]) with
+    | Error _ -> ()
+    | Ok _ -> Alcotest.failf "mixed git_grep and %s" key)
+    [ "argv", `List [ `String "true" ]; "command", `String "true"
+    ; "shell", `String "sh"; "stdin_result", `String (String.make 64 'a') ]
+;;
+
+(* Feed the process from the actual model descriptor to a local-only Git
+   fixture. The source's checkout and the partial clone have different
+   contents. The clone has the trees and none of their blobs. *)
+let test_commit_search () =
+  let module Input = Masc.Keeper_tool_execute_typed_input in
+  let input =
+    `Assoc [ query; "cwd", `String "project"; "intent", `String "request_effect"
+           ; "endpoint", `String "builder"; "run_in_background", `Bool true ]
+  in
+  let prepared = match prepare input with
+    | Ok (_, value) -> value
+    | Error result -> Alcotest.fail (Tool_result.message result)
+  in
+  let args = match Input.of_json prepared with
+    | Error error -> Alcotest.fail error
+    | Ok { source = Argv process; intent = Request_effect; background = true;
+           endpoint = Some "builder"; stdin_result = None; _ } ->
+      Input.argv_of_process process
+    | Ok _ -> Alcotest.fail "the search changed its execution settings"
+  in
+  Alcotest.(check (option string)) "sandbox cwd" (Some "project")
+    (Result.get_ok (Input.requested_cwd prepared));
+  let fixture = {python|
+import json, os, pathlib, subprocess, sys, tempfile
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = pathlib.Path(tmp).resolve()
+    env = dict(HOME=str(root), PATH=os.environ["PATH"], GIT_CONFIG_NOSYSTEM="1",
+               GIT_ALLOW_PROTOCOL="file", GIT_TERMINAL_PROMPT="0")
+    source, clone = root / "source", root / "clone"
+    def git(cwd, *args):
+        return subprocess.check_output(["git", *args], cwd=cwd, env=env).strip()
+
+    git(root, "init", "-q", "-b", "main", "source")
+    git(source, "config", "uploadpack.allowFilter", "true")
+    git(source, "config", "uploadpack.allowAnySHA1InWant", "true")
+    (source / "dashboard/sub").mkdir(parents=True)
+    (source / "dashboard/shelf.css").write_text("shelf\n")
+    (source / "dashboard/sub/a b.css").write_text("corridor\n")
+    (source / "dashboard/other.ts").write_text("shelf()\n")
+    (source / "outside.css").write_text("corridor outside\n")
+    git(source, "add", ".")
+    git(source, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "one")
+    git(root, "clone", "-q", "--no-checkout", "--filter=blob:none", source.as_uri(), "clone")
+    head = git(clone, "rev-parse", "HEAD")
+    refs = git(clone, "show-ref")
+    fetch_head = clone / ".git/FETCH_HEAD"
+    fetch_head.write_text("unchanged")
+    trace = root / "trace.jsonl"
+    def run():
+        trace.write_text("")
+        result = subprocess.run(sys.argv[1:], cwd=clone, env=dict(env, GIT_TRACE2_EVENT=str(trace)),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        calls = [json.loads(line) for line in trace.read_text().splitlines()]
+        fetches = [e for e in calls if e["event"] == "cmd_name" and e["name"] == "fetch"]
+        return result, len(fetches)
+
+    def absent():
+        objects = git(clone, "rev-list", "--objects", "--missing=print", "HEAD")
+        return {line[1:] for line in objects.splitlines() if line.startswith(b"?")}
+
+    assert len(absent()) == 4
+    source.rename(root / "offline")
+    failed, _ = run()
+    assert failed.returncode > 1 and not failed.stdout
+    (root / "offline").rename(source)
+    cold, fetches = run()
+    assert cold.returncode == 0, cold.stderr
+    assert fetches == 1, fetches
+    assert cold.stdout.splitlines() == [head + b":dashboard/shelf.css:1:shelf",
+                                        head + b":dashboard/sub/a b.css:1:corridor"]
+    assert absent() == {git(source, "rev-parse", "HEAD:dashboard/other.ts"),
+                        git(source, "rev-parse", "HEAD:outside.css")}
+    source.rename(root / "offline")
+    warm, fetches = run()
+    assert warm.returncode == 0 and warm.stdout == cold.stdout and fetches == 0
+    assert git(clone, "show-ref") == refs and fetch_head.read_text() == "unchanged"
+    assert not (clone / "dashboard").exists()
+|python} in
+  let argv = Array.of_list ([ "python3"; "-I"; "-c"; fixture ] @ args) in
+  let pid = Unix.create_process argv.(0) argv Unix.stdin Unix.stdout Unix.stderr in
+  match snd (Masc_test_deps.waitpid_nointr pid) with
+  | Unix.WEXITED 0 -> ()
+  | Unix.WEXITED code -> Alcotest.failf "Git fixture exited %d" code
+  | Unix.WSIGNALED signal | Unix.WSTOPPED signal -> Alcotest.failf "Git fixture signal %d" signal
+;;
+
 let () =
   Alcotest.run
     "tool_execute_descriptor"
@@ -107,6 +218,8 @@ let () =
             "descriptor is typed only"
             `Quick
             test_descriptor_is_typed_only
+        ; Alcotest.test_case "a revision search cannot replace another command" `Quick test_exclusive_search
+        ; Alcotest.test_case "a cold commit search fetches only the missing paths together" `Quick test_commit_search
         ] )
     ]
 ;;

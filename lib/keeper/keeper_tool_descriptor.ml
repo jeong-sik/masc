@@ -425,7 +425,22 @@ let policy ?readonly ?readonly_of_input ?cwd_scope ?(leaves_masc = false) ()
   }
 ;;
 
-let execute_schema = Tool_shard_types.tool_execute_schema.input_schema
+let execute = Tool_definition_embedded.schema "Execute"
+
+(* A model can also ask for a search at a revision. Lower it before the
+   execution Gate, so a stored approval and a replay name the actual program
+   and its arguments. Neither form of a caller's own command is rewritten. *)
+let translate_execute = function
+  | `Assoc fields as input ->
+    (match List.assoc_opt "git_grep" fields with
+     | Some query ->
+       let argv =
+         [ "python3"; "-I"; "-c"; Keeper_git_grep_source.program; Yojson.Safe.to_string query ]
+       in
+       `Assoc (("argv", `List (List.map (fun arg -> `String arg) argv)) :: List.remove_assoc "git_grep" fields)
+     | None -> input)
+  | input -> input
+;;
 
 
 (* [offset]/[limit] pass through as LINE coordinates — the runtime owns the
@@ -748,8 +763,8 @@ let public_descriptors =
       ~id:"agent.execute"
       ~public_name:"Execute"
       ~internal_name:"tool_execute"
-      ~description:Tool_shard_types.tool_execute_schema.description
-      ~input_schema:execute_schema
+      ~description:execute.description
+      ~input_schema:execute.input_schema
       ~policy:
         (policy
            ~cwd_scope:"keeper_sandbox"
@@ -766,7 +781,7 @@ let public_descriptors =
             ~argv:[ "program"; "--version" ]
             ()
         ]
-      ~input_translation:(Identity Validate_once_before_translation)
+      ~input_translation:(Shape_changing { translate = translate_execute })
       ())
   ; descriptor
       ~capability_identity:Internal_name_identity

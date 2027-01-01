@@ -288,9 +288,9 @@ module Make (Mac : S) = struct
     | Ok [ value; selected; range; children ] ->
       (* Value.elements also returns [] when the read fails. *)
       let no_children = children = Many [||] in
-      Option.map (Value.text value) (fun before ->
+      Option.map (fun before ->
           before, Page_insertion.expect ~page ~before ~selected:(Value.text selected) ~range:(Value.span range)
-            ~no_children ~text)
+            ~no_children ~text) (Value.text value)
     | Ok _ | Error _ -> None
 
   let shows_insertion field ~allows_paragraph expected now =

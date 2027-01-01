@@ -1111,6 +1111,65 @@ default_host = "host-a"
         desk.record_approved("main", self.now)
         self.assertEqual(self.voice.calls, [("host-a", revised)])
 
+    async def test_a_pending_round_waits_and_a_broken_approval_frees_the_next_recording(self):
+        desk = self.air.scripts
+        first = (await self.file("서가 사이를 지나며 첫 번째 책을 펼쳤습니다."))["script_id"]
+        question, = await self.waiting()
+        self.assertTrue(await self.bring(question["request_id"]))
+        words = "두 번째 책의 첫 장에는 동그란 창문이 그려져 있습니다."
+        second = (await self.file(words))["script_id"]
+        next_question, = await self.waiting()
+        self.assertTrue(await self.bring(next_question["request_id"]))
+
+        def compare(expected):
+            # Ask both processes about exactly the same committed rows.
+            received = records.ask(self.root / "state", [["recording status", first], ["recording status", second]])
+            self.assertEqual(received, [{"ok": expected}, {"ok": "authorized"}])
+            status = desk._recording_approval(desk._get(first))["status"]
+            self.assertEqual(status, "patch" if expected == "authorized" else expected)
+
+        compare("authorized")
+        with self.store.transaction():
+            self.store.db.execute(
+                "INSERT INTO radio_script_patch_requests(script_id, revision, round, requested_at) VALUES (?,1,2,?)",
+                (first, self.now))
+        compare("pending")
+        desk.record_approved("main", self.now)
+        self.assertFalse(desk.recordings)
+        self.assertEqual(desk._get(first)["state"], "in_review")
+        self.assertNotIn("awaiting_recording", desk._summary(desk._get(first)))
+        with self.store.transaction():
+            self.store.db.execute("DELETE FROM radio_script_patch_requests WHERE script_id=? AND round=2", (first,))
+            self.store.db.execute("UPDATE radio_script_verdicts SET request_id='wrong-1-1' WHERE script_id=?", (first,))
+        compare("invalid")
+        with self.store.transaction():
+            self.store.db.execute("UPDATE radio_script_verdicts SET request_id=?, settled_at=settled_at + 1 "
+                                  "WHERE script_id=?", (question["request_id"], first))
+        compare("invalid")
+        desk.record_approved("main", self.now)
+        await asyncio.gather(*desk.recordings.values())
+        self.assertEqual(desk._get(first)["cancellation_reason"], "invalid_recording_approval")
+        self.assertEqual(desk._get(second)["state"], "queued")
+        self.assertEqual(self.voice.calls, [("host-a", words)])
+
+    async def test_approval_replaced_before_synthesis_cannot_use_the_newer_round(self):
+        desk = self.air.scripts
+        draft = await self.file("오늘의 마지막 소식은 도서관에서 전합니다.")
+        script = draft["script_id"]
+        question, = await self.waiting()
+        self.assertTrue(await self.bring(question["request_id"]))
+        desk.record_approved("main", self.now)
+        self.assertIn((script, 1), desk.recordings)
+        with self.store.transaction():
+            self.store.db.execute(
+                """INSERT INTO radio_script_verdicts
+                   SELECT ?, script_id, revision, round+1, request_json, sources_json,
+                          asked_at, outcome, result_json, settled_at
+                   FROM radio_script_verdicts WHERE script_id=?""", (f"{script}-1-2", script))
+        await asyncio.gather(*desk.recordings.values())
+        self.assertEqual(self.voice.calls, [])
+        self.assertEqual(desk._get(script)["state"], "in_review")
+
     async def test_withdrawn_excerpt_is_withheld_then_frees_the_next_recording(self):
         # Use a full day away from its end. The native desk reads the real
         # clock, while the playout fixture keeps the submission time.

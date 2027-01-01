@@ -10,6 +10,7 @@ from enum import StrEnum
 import json
 import logging
 import math
+from pathlib import Path
 import secrets
 import sqlite3
 import subprocess
@@ -50,6 +51,10 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger("radio.scripts")
 
+# This query is also embedded in Radio_store. Both recorders must observe
+# the same evidence before starting a voice and again at queue admission.
+_RECORDING_APPROVAL = Path(__file__).with_name("recording-approval.sql").read_text(encoding="utf-8")
+
 # A planning estimate until a recording exists. Speakers and delivery
 # rates vary. Only a measured duration can settle an actual cut.
 SLOWEST_SPEECH_CHARS_PER_SECOND = 5.5
@@ -85,6 +90,14 @@ class Verdict(StrEnum):
     APPROVE = "approve"
     REVISE = "revise"
     RESELECT = "reselect"
+
+
+class RecordingStatus(StrEnum):
+    INVITATION = "invitation"
+    PATCH = "patch"
+    PENDING = "pending"
+    INVALID = "invalid"
+    NOT_APPROVED = "not_approved"
 
 
 class State(StrEnum):
@@ -275,6 +288,12 @@ class ScriptDesk:
             return bool(songs[row["script_id"]]["yields"] and row["programme"] in requests and not has_its_turn)
 
         return sorted(rows, key=gives_way)
+
+    def _recording_approval(self, row: dict | Row) -> Row:
+        decision = self.db.execute(_RECORDING_APPROVAL, (row["script_id"], row["revision"])).fetchone()
+        if decision is None:
+            raise ValueError("The script revision changed during recording")
+        return decision
 
     def _first(self, programme: str, *, editor: bool = False) -> str | None:
         """Recordings take their turn in this order. The editor has a separate line."""
@@ -665,7 +684,8 @@ class ScriptDesk:
                 ).fetchone()
                 if aired:
                     out["newsroom_item_id"] = aired["id"]
-        if recording := self._awaiting_recording(row):
+        recording = self._awaiting_recording(row)
+        if recording and self._recording_approval(row)["status"] in (RecordingStatus.INVITATION, RecordingStatus.PATCH):
             out["awaiting_recording"] = True
             retake = self._retakes.get(row["channel"], {}).get((row["script_id"], row["revision"]))
             if retake and retake.refusal:
@@ -2317,30 +2337,49 @@ class ScriptDesk:
         ).fetchall()
         return [row for row in approved if self._first(row["programme"]) == row["script_id"]]
 
+    def _ready_to_record(self, channel: str, now: float) -> list[tuple[Row, Approval]]:
+        """Recheck before retiring a broken approval. A pending round keeps its place."""
+        while True:
+            ready = []
+            for row in self._unrecorded(channel):
+                decision = self._recording_approval(row)
+                status = RecordingStatus(decision["status"])
+                if status == RecordingStatus.INVALID:
+                    with self.store.transaction():
+                        if (self.store.mode() != PlaybackMode.LIVE
+                                or self._first(row["programme"]) != row["script_id"]
+                                or self._recording_approval(row)["status"] != RecordingStatus.INVALID):
+                            continue
+                        self._withdraw(row, "invalid_recording_approval")
+                        self._wake_next(row["programme"], now)
+                    break  # The same programme can have a second approved copy.
+                if status in (RecordingStatus.INVITATION, RecordingStatus.PATCH):
+                    ready.append((row, Approval(row["script_id"], row["revision"], decision["reviewer"],
+                                                decision["review_event_id"], None, decision["request_id"])))
+            else:
+                return ready
+
     def record_approved(self, channel: str, now: float) -> None:
         """Record the approved copies that have no audio yet, each at its own pace.
 
         The approval lasts until its copy is queued, sent back or withdrawn. `reconcile` has
         just withdrawn whatever this moment no longer allows.
         """
-        rows = self._unrecorded(channel)
+        rows = self._ready_to_record(channel, now)
         known = self._retakes.pop(channel, {})
         if not rows:
             return
         self._retakes[channel] = {}
-        for row in rows:
+        for row, approval in rows:
             key = row["script_id"], row["revision"]
             retake = self._retakes[channel][key] = known.get(key) or _Retake()
             if key not in self.recordings and now >= retake.due:
-                self.recordings[key] = asyncio.create_task(self._record_again(dict(row), retake))
+                self.recordings[key] = asyncio.create_task(self._record_again(dict(row), retake, approval))
 
-    async def _record_again(self, row: dict, retake: _Retake) -> None:
+    async def _record_again(self, row: dict, retake: _Retake, approval: Approval) -> None:
         """One attempt beside the presenter. Slow engines must not hold the microphone."""
         key = row["script_id"], row["revision"]
         try:
-            request = self._patch_request(row)
-            approval = Approval(*key, row["reviewer"], row["review_event_id"], feedback=None,
-                                patch_request=request["request_id"] if request else None)
             self.check_approval(approval, float(self.air.clock()))
             await self._record(row, approval, turn=self.air._side_turn(row["channel"]))
         except (ValueError, OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
@@ -2399,15 +2438,18 @@ class ScriptDesk:
                        recording: bool = True) -> dict:
         row = self._pending(approval.script_id, approval.revision, State.REVIEW, now,
                             admitted_voice=admitted_voice, recording=recording)
-        request = self._patch_request(row)
-        if request is not None:
-            granted = (approval.patch_request is not None and approval.patch_request == request["request_id"]
-                       and request["outcome"] == Verdict.APPROVE and request["settled_at"] is not None
-                       and approval.event_id is None and row["review_event_id"] is None
-                       and self._awaiting_recording(row))
-        else:
-            granted = (approval.event_id is not None and approval.event_id == row["review_event_id"]
+        decision = self._recording_approval(row)
+        status = RecordingStatus(decision["status"])
+        if status == RecordingStatus.NOT_APPROVED:
+            # The first invited review may record and save the decision together.
+            granted = (row["decision"] is None and decision["round"] is None
+                       and approval.event_id is not None and approval.event_id == row["review_event_id"]
                        and approval.patch_request is None and approval.reviewer != row["author"])
+        else:
+            granted = (status in (RecordingStatus.INVITATION, RecordingStatus.PATCH)
+                       and approval.event_id == decision["review_event_id"]
+                       and approval.patch_request == decision["request_id"]
+                       and approval.reviewer == decision["reviewer"])
         if self.store.mode() != PlaybackMode.LIVE or not granted:
             raise ValueError("The programme, recording or approved copy changed")
         copy = json.loads(row["copy_json"])
@@ -2417,7 +2459,7 @@ class ScriptDesk:
                 PermanentRefusalCode.REVIEW_POLICY_CHANGED,
                 "Explain what the question opens, what the answer adds, or what needs rewriting.",
             )
-        row["music_offer"] = (self._music_origin(row, copy, now) if request is not None
+        row["music_offer"] = (self._music_origin(row, copy, now) if status == RecordingStatus.PATCH
                               else self._reviewed_origin(row, copy, approval.reviewer, now))
         return row
 

@@ -169,6 +169,18 @@ let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
   | `List [ `String "line"; `String programme ] -> Result.map ids (Script.in_line db ~programme ())
   | `List [ `String "script channels" ] -> Result.map sorted (Script.channels db)
   | `List [ `String "to record"; `String channel ] -> Result.map ids (Script.to_record db ~channel)
+  | `List [ `String "recording status"; `String id ] ->
+    Database.snapshot db (fun db ->
+      let* row = Script.find db id in
+      match row with
+      | None -> Error "Missing script"
+      | Some kept ->
+        let+ status = Radio_store.Script_verdict.recording_status db kept in
+        match status with
+        | Authorized _ -> `String "authorized"
+        | Pending _ -> `String "pending"
+        | Invalid -> `String "invalid"
+        | Not_approved -> `String "not_approved")
   | `List [ `String "latest words"; `String channel; `String author ] ->
     Result.map (or_null id) (Script.latest_words db ~channel ~author)
   | `List [ `String "versions"; `String id; before; `Int most ] ->

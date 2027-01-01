@@ -57,9 +57,10 @@ val originals : because:(problem * problem list) -> Workspace_memory_ledger.pend
     This differs from the model choosing no alternatives. *)
 
 val response : selected:(string * Workspace_memory_ledger.pending_fact) list -> t Argument_shape.t
-(** The schema lists only the selected local IDs, sets the exact row count
-    and tells the caller how the searches in a row share each allowance.
-    The reader checks the sums and that each fact occurs only once. *)
+(** The schema lists the selected local IDs and sets the exact row count.
+    A single [alternative_lines] string holds one phrase per line so a
+    client can constrain the word count across the entire row. The reader
+    checks every allowance and that each fact occurs only once. *)
 
 type violation =
   | Wrong_count
@@ -84,6 +85,7 @@ val decode
 (** Exactly one plan per selected fact. Resolve by id, independent of answer
     order. Reject malformed terms, non-positive result counts and plans above
     the host's shared-memory query or result limits before ranking. Count all
-    supplied words and bytes, but charge each distinct index query once per
-    subject. The original and then the first spelling take precedence. An explicit
-    empty alternatives list still requests the original search. *)
+    supplied words and bytes of each phrase, excluding the LF separators.
+    Charge each distinct index query once per subject. The original and
+    then the first spelling take precedence. An empty string requests only
+    the original search. Empty lines in a nonempty string are invalid. *)

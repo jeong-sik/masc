@@ -781,13 +781,29 @@ let test_cli_search_choices () =
     check bool "Claude retains nonempty arrays without unsupported bounds" true
       (member "minItems" claude = `Int 1 && member "maxItems" claude = `Null
        && member "minimum" (column "per_query" claude) = `Null
-       && member "maximum" (column "per_query" claude) = `Null
-       && member "maxItems" (column "alternatives" claude) = `Null);
+       && member "maximum" (column "per_query" claude) = `Null);
     check bool "Codex receives the row and result bounds" true
       (member "minItems" codex = `Int 2 && member "maxItems" codex = `Int 2
        && member "minimum" (column "per_query" codex) = `Int 1);
     let schema, read = pair in
-    let row id = `Assoc ["fact_id", `String id; "per_query", `Int 1; "alternatives", `List []] in
+    let row ?(lines = "") id =
+      `Assoc ["fact_id", `String id; "per_query", `Int 1; "alternative_lines", `String lines] in
+    let limit = Masc.World_memory_search.max_words in
+    let words = List.init limit string_of_int in
+    let full = String.concat " " (List.take (limit - 1) words) ^ "\nharbor" in
+    let over = full ^ " ferry" in
+    List.iter (fun channel ->
+      let pattern =
+        column "alternative_lines" channel |> member "pattern" |> Yojson.Safe.Util.to_string
+      in
+      let accepts = Re.execp (Re.compile (Re.Pcre.re pattern)) in
+      List.iter (fun text ->
+        check bool "the client pattern admits valid searches" true (accepts text))
+        [""; "night harbor\n야간 부두"; full; String.concat "\n" words];
+      List.iter (fun text ->
+        check bool "the native field excludes an extra word or a blank line" false (accepts text))
+        [over; "night harbor\n\nferry"])
+      [claude; codex];
     List.iter (fun runtime_id ->
       let receive rows =
         let _, reply = delivered_schema ~dir runtime_id schema (`Assoc ["searches", `List rows]) in
@@ -797,8 +813,11 @@ let test_cli_search_choices () =
         (receive [row "f1"] = Error Masc.Workspace_memory_search_plan.Wrong_count);
       check bool "the same identity cannot cover two facts" true
         (receive [row "f1"; row "f1"] = Error Masc.Workspace_memory_search_plan.Repeated_subject);
+      check bool "even a client ignoring the pattern cannot exceed the combined allowance" true
+        (receive [row ~lines:over "f1"; row "f2"]
+         = Error Masc.Workspace_memory_search_plan.Alternative_words);
       check bool "a complete response can reorder the facts" true
-        (Result.is_ok (receive [row "f2"; row "f1"])))
+        (Result.is_ok (receive [row "f2"; row ~lines:full "f1"])))
       [a1; b; c];
     let choices size = member "enum" (column "fact_id" (wire c (plan size))) in
     check int "the complete choice list at the provider boundary" 1_000

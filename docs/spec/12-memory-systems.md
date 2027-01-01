@@ -712,8 +712,12 @@ only when there are other sources to search. The two steps can use the same
 model. Changing either prompt resets the pass.
 
 The reply is one object containing only `searches`. Each subject must
-occur once in that array with its `fact_id`, `per_query` and `alternatives`.
-An empty array of alternatives selects the original. The host reader is
+occur once in that array with its `fact_id`, `per_query` and `alternative_lines`.
+The last field is a single string. An empty string selects only the original.
+Otherwise each line is a separate, nonblank phrase. For example, the JSON
+string `"night harbor\n야간 부두"` supplies two phrases and four words.
+An operator override of `workspace_memory_search` must request this format.
+The host reader is
 the same for HTTP and CLI, including clients whose native schema cannot
 express all the bounds. The reader checks the envelope and all row
 shapes before resolving identities and aggregate allowances.
@@ -721,14 +725,19 @@ shapes before resolving identities and aggregate allowances.
 One subject's alternative expressions together must fit the existing World
 search query bounds in bytes and words. The original and all alternatives
 share a single World search result allowance. The response schema gives
-the model these shared bounds beside `alternatives` and `per_query`.
+the model these shared bounds beside `alternative_lines` and `per_query`.
+Clients that enforce the string pattern can constrain the combined word
+count as they generate a row. The pattern asks for a single space between
+words and LF between phrases. HTTP JSON mode and clients that ignore the
+pattern still have to pass the same host checks.
 The host checks the full plan before searching. An overrun in one row
 rejects the candidate's entire answer. Another candidate can still provide
 a complete plan. The host retains the earliest position for each source as each
 search returns, without holding all the rankings at once.
 
 All supplied alternatives count toward the byte and word limits. The
-Curator charges the original UTF-8 bytes and uses Unicode White_Space
+Curator charges the original UTF-8 bytes of each phrase, excluding the LF
+separators between them. It uses Unicode White_Space
 as word separators for the original query and each alternative. Only
 the index queries use normalized separators. The stored statements and
 the statements supplied to both model steps keep their exact text. For
@@ -837,7 +846,7 @@ Only a complete plan for the requested IDs can expand the search. If the
 search template is unavailable or the lane cannot supply a valid plan,
 the host looks up the original at the standard
 Keeper page depth. It marks `expansion_unavailable` for the classifier.
-An intentional empty list of alternatives does not set this flag. The
+An intentional empty string for `alternative_lines` does not set this flag. The
 dashboard reports fallback subjects and omitted references during the
 request and for committed answers in the last pass. A cancellation or loss
 of read authority cannot take this fallback.
@@ -1152,7 +1161,7 @@ needed the original-only fallback.
 | Counter | First failed check |
 | --- | --- |
 | `wrong_count` | The only field is the searches array, with too few or too many rows. |
-| `wrong_shape` | Any other envelope or row error, including an unknown ID, invalid depth, blank term or oversized array. |
+| `wrong_shape` | Any other envelope or row error, including an unknown ID, invalid depth, blank line or more lines than the word allowance. |
 | `repeated_subject` | A selected fact occurs twice, including under different local IDs. |
 | `null_character` | An alternative contains a NUL character. |
 | `alternative_bytes`, `alternative_words` | One subject's combined alternatives exceed the corresponding bound before deduplication. |

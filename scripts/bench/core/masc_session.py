@@ -455,6 +455,7 @@ class KeeperTurnResult:
     tool_calls: list[str] = field(default_factory=list)
     error: str | None = None
     raw_status: dict[str, Any] = field(default_factory=dict)
+    operation_settled: bool = False
 
 
 def _completed_reply(status: dict[str, Any]) -> tuple[str, str]:
@@ -1219,6 +1220,7 @@ class IsolatedMascServer:
                     else f"the turn succeeded without a readable answer: {final_status.get('completed_reply')}"
                 ),
                 raw_status=final_status,
+                operation_settled=True,
             )
 
         detail_parts = [
@@ -1238,6 +1240,7 @@ class IsolatedMascServer:
             cost_usd=cost_usd,
             error=": ".join(detail_parts) or state,
             raw_status=final_status,
+            operation_settled=True,
         )
 
     def _read_keeper_usage(self, keeper_name: str) -> tuple[int | None, int | None, float | None]:

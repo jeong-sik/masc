@@ -33,6 +33,10 @@ PROFILE_KIND_UNSPECIFIED = "unspecified"
 SETTINGS_ID_UNSPECIFIED = "unspecified"
 VALID_PROFILE_KINDS = frozenset({PROFILE_KIND_DEFAULT, PROFILE_KIND_FOCUSED})
 
+MEMORY_FIELDS = "masc-memory-fields"
+MEMORY_FIELDS_LIBRARIAN = "masc-memory-fields-librarian"
+_MEMORY_HARNESSES = frozenset({MEMORY_FIELDS, MEMORY_FIELDS_LIBRARIAN, "masc-memory", "masc-memory-librarian"})
+
 _SMOKE_MANIFEST_MARKERS = (
     "mcp_smoke_manifest",
     "memory_smoke_manifest",
@@ -106,7 +110,15 @@ class EpisodeRecord:
     def from_dict(cls, raw: dict[str, Any]) -> "EpisodeRecord":
         known = {f.name for f in cls.__dataclass_fields__.values()}
         filtered = {k: v for k, v in raw.items() if k in known}
-        return cls(**filtered)
+        episode = cls(**filtered)
+        # Older memory tasks could read the Keeper's running total after
+        # a timeout or a failed status poll. Other adapters can time out
+        # in a separate verifier after the Keeper has finished.
+        if episode.harness in _MEMORY_HARNESSES:
+            settled = isinstance(episode.metadata, dict) and episode.metadata.get("keeper_operation_settled") is True
+            if episode.status == "timeout" or (episode.status == "transport_error" and not settled):
+                episode.input_tokens = episode.output_tokens = episode.cost_usd = None
+        return episode
 
 
 def manifest_metadata(manifest_path: Path, manifest: dict[str, Any]) -> dict[str, str]:

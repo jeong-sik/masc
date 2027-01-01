@@ -15,7 +15,13 @@ from typing import Any
 from scripts.bench.core.catalog import EVIDENCE_TIER_INTERNAL_SMOKE
 from scripts.bench.core.masc_session import IsolatedMascServer
 from scripts.bench.core.mcp_tool_proxy import LoopbackMcpToolProxy
-from scripts.bench.core.scorecard import EpisodeRecord, append_episode, manifest_metadata
+from scripts.bench.core.scorecard import (
+    MEMORY_FIELDS,
+    MEMORY_FIELDS_LIBRARIAN,
+    EpisodeRecord,
+    append_episode,
+    manifest_metadata,
+)
 
 
 @dataclass
@@ -472,7 +478,7 @@ def run_memory_suite(
                     suite_id=suite_id,
                     task_id=task.task_id,
                     run_index=1,
-                    harness="masc-memory-fields-librarian" if enable_librarian else "masc-memory-fields",
+                    harness=MEMORY_FIELDS_LIBRARIAN if enable_librarian else MEMORY_FIELDS,
                     arm=arm,
                     passed=passed,
                     score=1.0 if passed else 0.0,
@@ -493,6 +499,7 @@ def run_memory_suite(
                         "memory_dimension": task.dimension,
                         "context_turns_count": context_count,
                         "memory_query_attempted": query_attempted,
+                        "keeper_operation_settled": turn.operation_settled,
                         "reply_excerpt": reply[:400],
                         "memory_grade": grade.value,
                     },

@@ -126,6 +126,14 @@ snapshot was unavailable, its totals stay unknown. An earlier context
 snapshot cannot supply the missing total. A settled operation can have
 known token counts and unknown cost.
 
+Reading an older memory JSONL leaves the file untouched. A `timeout`
+could have recorded a running total, so its cost and tokens count as
+unknown. A `transport_error` can mean either a lost status or an unreadable
+answer after completion. Only a confirmed `keeper_operation_settled: true`
+in the episode metadata allows the latter's usage into the totals.
+Other harnesses can time out during a separate verification step and
+keep their accounting rules.
+
 The scorecard keeps these runs in `masc-memory-fields` and
 `masc-memory-fields-librarian` cohorts so they stay separate from v1.
 The field grader accepts only `internal_smoke`. A suite name selects the

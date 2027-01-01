@@ -2286,6 +2286,17 @@ It considers a repeat limit that expires inside the window and still shows
 the original minute. It makes no reservation. A pending script, queue, live question
 or listener hold can suppress the preview. Playout checks again at the cut.
 
+With a song on air, a recorded panel answer and the presenter's spoken
+response can already be waiting. The presenter can read
+`radio_status(discussion=true).channel.next_break.after_discussion` on the
+first complete queue page. `notice_at` is the booked minute in Unix seconds.
+`seconds_before_notice` counts whole seconds from the projected end of the
+recorded conversation, including one clock tick per voice, to that minute.
+The value is zero when the booking will already be due. The field disappears
+if the reply is withdrawn, a recording is unavailable, another draft is
+pending or a listener has priority. The estimate neither changes the queue
+nor grants permission to read an unaired reply.
+
 When a song ends inside the window, a booked notice may play before
 the next standalone introduction even if an invitation is waiting
 further down the queue. The invitation must still be private and queued

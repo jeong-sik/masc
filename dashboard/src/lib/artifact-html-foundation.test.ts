@@ -169,6 +169,25 @@ describe('the steps of a lesson', () => {
   })
 })
 
+describe('a sheet', () => {
+  // The total stays at the bottom of a frame that scrolls. Around a short table it
+  // covers the last row, and nothing tells the reader that there is one more.
+  it('scrolls in a frame only when its rows do not fit a screen', () => {
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync(KIND_CSS)
+    const heightsFor = (rows: number) => {
+      const frame = document.createElement('div')
+      frame.className = 'masc-sheet'
+      frame.innerHTML = `<table><tbody>${'<tr><td>1</td></tr>'.repeat(rows)}</tbody><tfoot><tr><td>1</td></tr></tfoot></table>`
+      return Array.from(sheet.cssRules).flatMap(rule =>
+        rule instanceof CSSStyleRule && frame.matches(rule.selectorText) ? [rule.style.getPropertyValue('max-height')] : [])
+        .filter(height => height !== '')
+    }
+    expect(heightsFor(14)).toEqual([])
+    expect(heightsFor(60)).toHaveLength(1)
+  })
+})
+
 describe('readArtifactFoundationTheme', () => {
   it('keeps the preset brightness when a preview only receives the preset', () => {
     const target = document.documentElement

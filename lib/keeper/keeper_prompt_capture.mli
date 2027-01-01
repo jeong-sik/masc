@@ -45,7 +45,8 @@ type block =
   }
 
 type capture =
-  { captured_at : float
+  { capture_id : string  (** The same preparation identity as [ie_capture_id]. *)
+  ; captured_at : float
   ; trace_id : string
   ; absolute_turn : int
   ; blocks : block list
@@ -211,6 +212,17 @@ val write :
   -> ordinary_memory_ids:string list option
   -> assembly:Keeper_context_assembly.t
   -> unit
+
+val write_with_receipt :
+  config:Workspace.config
+  -> keeper:string
+  -> trace_id:string
+  -> absolute_turn:int
+  -> ordinary_memory_ids:string list option
+  -> assembly:Keeper_context_assembly.t
+  -> Agent_core_sha256.t option
+(** Like {!write}, returning the identity of the stored row. A skipped or
+    failed write cannot attest to another preparation of this same turn. *)
 
 (** The latest captured turn. [Not_captured] when the keeper has no retained
     prompt capture — distinct from a malformed row or missing blob. *)

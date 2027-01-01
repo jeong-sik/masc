@@ -696,6 +696,10 @@ let test_production_dynamic_context_reaches_codex_instruction_wire ~project () =
   let turn_instructions = "PRODUCTION_TURN_INSTRUCTIONS\nsecond line" in
   let projection_calls = ref 0 in
   let projected = "PROJECTED_DYNAMIC_CONTEXT" in
+  let receipted = ref None in
+  let after_turn (settlement : Keeper_agent_run.turn_settlement) =
+    receipted := Keeper_turn_spend.final_prompt_capture settlement.spend
+  in
   let dynamic_context_for_tools =
     if project then Some (fun _tools -> incr projection_calls;
       Masc.Keeper_context_layers.unattributed Unprojected_input projected)
@@ -719,7 +723,7 @@ let test_production_dynamic_context_reaches_codex_instruction_wire ~project () =
          ]
          (fun cli_path ->
             match
-              run_production_keeper_turn_with_projection ~after_turn:ignore
+              run_production_keeper_turn_with_projection ~after_turn
                 ~dynamic_context_for_tools ~http_requests:None
                 ~turn_instructions:(Some turn_instructions)
                 ~base_path
@@ -771,6 +775,8 @@ let test_production_dynamic_context_reaches_codex_instruction_wire ~project () =
        let capture = match Keeper_prompt_capture.read ~config ~keeper:"codex-production-fixture" with
          | Ok capture -> capture
          | Error error -> fail (Keeper_prompt_capture.read_error_to_string error) in
+       check (option string) "the running attempt carries the stored first-round identity"
+         (Some capture.capture_id) (Option.map Agent_core_sha256.to_hex !receipted);
        check (option string) "production capture and actual carrier agree" (Some wire_text) capture.assembled;
        (* Both the fixture callback and the no-callback hook path issue an
           unattributed renderer value. Derive it from the original fixture

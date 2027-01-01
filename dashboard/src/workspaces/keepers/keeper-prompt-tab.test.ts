@@ -1070,6 +1070,53 @@ describe('Keeper → Prompt Time-Machine', () => {
     expect(container.querySelector('[data-testid="keeper-cache-panel"] [role="note"]')).toBeNull()
   })
 
+  it.each(['index', 'detail'] as const)('does not borrow the last request after a skipped capture in %s', async side => {
+    const page = indexTwoTurns()
+    const capture_id = '1'.repeat(64)
+    const unmatched = { state: 'capture_unmatched' }
+    serve({
+      index: () => jsonResponse({ ...page, entries: page.entries.map(entry => entry.absolute_turn === 7
+        ? { ...entry, capture_id, client_cache: side === 'index' ? unmatched : resolvedTurn } : entry) }),
+      capture7: () => jsonResponse(capture7({ capture_id,
+        client_cache: side === 'detail' ? unmatched : resolvedTurn })),
+      turnRecords: () => jsonResponse(measuredTurns()),
+    })
+    mount()
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="keeper-prompt-block"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="keeper-cache-panel"]')?.getAttribute('data-cache-range')).toBe('unmatched')
+    })
+    expect(container.querySelector('[data-testid="keeper-cache-panel"] data')).toBeNull()
+    expect(container.querySelector('[data-turn-ref="trace-one#7"] [data-testid="keeper-prompt-turn-cache-hit"]')).toBeNull()
+    expect(container.querySelector('[data-testid="keeper-prompt-context-strip"] [role="progressbar"]')).toBeNull()
+  })
+
+  it.each(['body', 'comparison'] as const)('rejects a %s for another preparation at the same timestamp', async side => {
+    const page = indexTwoTurns()
+    const first = '1'.repeat(64)
+    const other = '2'.repeat(64)
+    serve({
+      index: () => jsonResponse({ ...page, entries: page.entries.map(entry => ({
+        ...entry, capture_id: first, client_cache: resolvedTurn,
+      })) }),
+      capture7: () => jsonResponse(capture7({ capture_id: side === 'body' ? other : first })),
+      turnRecords: () => jsonResponse(measuredTurns()),
+      diff: () => jsonResponse({ ...diff6To7, from_capture_id: first, to_capture_id: other }),
+    })
+    mount()
+    if (side === 'comparison') {
+      await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-block"]')).not.toBeNull())
+      click('[data-view="diff"]')
+    }
+    await waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
+    if (side === 'body') {
+      expect(container.querySelector('[data-testid="keeper-prompt-block"]')).toBeNull()
+      expect(container.querySelector('[data-turn-ref="trace-one#7"] [data-testid="keeper-prompt-turn-cache-hit"]')).toBeNull()
+    } else {
+      expect(container.querySelector('[data-testid="keeper-prompt-diff-view"]')).toBeNull()
+    }
+  })
+
   it('does not attach a completed record to a newer preparation of the same turn', async () => {
     const turns = measuredTurns()
     turns.entries[0]!.record.ts = capture7().captured_at - 1

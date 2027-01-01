@@ -163,7 +163,7 @@ const indexKey = (keeper: string, limit: number) => `keeper:${keeper}:prompt-cap
 const turnRecordsKey = (keeper: string, limit: number) => keeperTurnRecordsCacheKey(keeper, limit)
 // A retry can replace the first-round capture without changing the turn.
 const captureVersion = (entry: PromptCaptureIndexEntry | null) =>
-  entry === null ? '' : `${entry.turn_ref}@${entry.captured_at}`
+  entry === null ? '' : `${entry.turn_ref}@${entry.capture_id ?? entry.captured_at}`
 const captureKey = (keeper: string, entry: PromptCaptureIndexEntry | null) =>
   `keeper:${keeper}:prompt-capture:${captureVersion(entry)}`
 const diffKey = (keeper: string, from: PromptCaptureIndexEntry | null, to: PromptCaptureIndexEntry | null) =>
@@ -276,6 +276,7 @@ function buildTimeline(
 
 function matchesCapture(entry: PromptCaptureIndexEntry, body: PromptCapture): boolean {
   return entry.turn_ref === body.turn_ref && entry.captured_at === body.captured_at
+    && entry.capture_id === body.capture_id
     && entry.blocks.length === body.blocks.length
     && entry.blocks.every((block, position) => {
       const actual = body.blocks[position]
@@ -295,6 +296,9 @@ function timelineUsage(keeper: string, turn: TimelineTurn) {
   const result = resourceCache.peek<PromptCapture>(captureKey(keeper, index))
   const body = result?.kind === 'value' ? result.data : null
   if (body && !matchesCapture(index, body)) {
+    if (index.capture_id !== undefined || body.capture_id !== undefined) {
+      return promptCacheReading(null, { state: 'capture_unmatched' })
+    }
     // A new preparation may already have superseded the record as well.
     return promptCacheReading(record && record.ts < body.captured_at ? null : record, undefined)
   }
@@ -484,6 +488,9 @@ function TurnTimeline({
               </div>
               <div className="kpt-turn-meta">
                 ${fill !== null && html`<span className="kpt-badge" data-tone="info">Ctx ${formatSharePercent(fill)}</span>`}
+                ${cache.range === 'unmatched' && html`
+                  <span className="kpt-badge" data-tone="unchanged" title=${cache.note}>Cache 준비본 미확인</span>
+                `}
                 ${cache.range === 'session' && html`
                   <span className="kpt-badge" data-tone="unchanged" title=${cache.note}>Cache 턴 범위 미확인</span>
                 `}
@@ -1475,7 +1482,8 @@ export function KeeperPromptView({
   const captureChanged = currentEntry && captureObs.kind === 'value'
     && !matchesCapture(currentEntry, captureObs.data)
   const diffChanged = view === 'diff' && currentEntry && baseEntry && diffObs.kind === 'value'
-    && (diffObs.data.from_captured_at !== baseEntry.captured_at || diffObs.data.to_captured_at !== currentEntry.captured_at)
+    && (diffObs.data.from_capture_id !== baseEntry.capture_id || diffObs.data.to_capture_id !== currentEntry.capture_id
+      || diffObs.data.from_captured_at !== baseEntry.captured_at || diffObs.data.to_captured_at !== currentEntry.captured_at)
   const capture = currentEntry && !captureChanged && captureObs.kind === 'value' ? captureObs.data : null
 
   const latestPreparation = currentEntry && captureObs.kind === 'value'

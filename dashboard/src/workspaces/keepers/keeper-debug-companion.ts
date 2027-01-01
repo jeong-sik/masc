@@ -601,7 +601,9 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const promptResult = lastPrompt?.turnRef === effectiveTurnRef ? lastPrompt.result : null
   const selectedIndex = canAdminDebug ? promptIndex?.find(e => e.turn_ref === effectiveTurnRef) : undefined
   const visiblePrompt = canAdminDebug && promptResult?.ok
-    && (!selectedIndex || promptResult.value.captured_at >= selectedIndex.captured_at)
+    && (!selectedIndex || promptResult.value.captured_at > selectedIndex.captured_at
+      || (promptResult.value.captured_at === selectedIndex.captured_at
+        && promptResult.value.capture_id === selectedIndex.capture_id))
     ? promptResult.value : null
   // A retry can replace an index row and its body at different times.
   // A record from before either preparation cannot describe its requests.

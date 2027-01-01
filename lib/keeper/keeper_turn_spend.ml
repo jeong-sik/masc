@@ -25,6 +25,7 @@ type attempt =
   { routing_run_id : string
   ; runtime_id : string
   ; lane_attempt_index : int
+  ; prompt_capture_id : Agent_core_sha256.t option
   ; readings : reading list
   }
 
@@ -36,7 +37,7 @@ type unplaced = No_attempt_started
 let empty = []
 
 let start_attempt t ~routing_run_id ~runtime_id ~lane_attempt_index =
-  { routing_run_id; runtime_id; lane_attempt_index; readings = [] } :: t
+  { routing_run_id; runtime_id; lane_attempt_index; prompt_capture_id = None; readings = [] } :: t
 ;;
 
 let attempts t =
@@ -47,6 +48,14 @@ let with_current_attempt t f =
   match t with
   | [] -> Error No_attempt_started
   | current :: earlier -> Ok (f current :: earlier)
+;;
+
+let record_prompt_capture t prompt_capture_id =
+  with_current_attempt t (fun attempt -> { attempt with prompt_capture_id })
+;;
+
+let final_prompt_capture attempts =
+  List.fold_left (fun _ attempt -> attempt.prompt_capture_id) None attempts
 ;;
 
 let append attempt reading_of_index =

@@ -1121,9 +1121,9 @@ let append_inner t json = append_unlocked ~on_committed:ignore t (rendering json
 let append t json =
   (Atomic.get append_guard) (fun () -> append_inner t json)
 
-let append_row t row =
+let append_row ?(on_committed = ignore) t row =
   (Atomic.get append_guard) (fun () ->
-    append_unlocked ~on_committed:ignore t (fun (_ : entry) -> row))
+    append_unlocked ~on_committed t (fun (_ : entry) -> row))
 
 let append_with_file_lock t json =
   (Atomic.get append_guard) (fun () ->

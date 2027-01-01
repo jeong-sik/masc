@@ -22,6 +22,7 @@ let append_metrics_snapshot ~(config : Workspace.config) ~(meta : keeper_meta)
     ~(keeper_turn_id : int)
     ~(result : Keeper_agent_run.run_result) ~(latency_ms : int)
     ~(usage_resolution : Keeper_usage_resolution.t)
+    ~prompt_capture_id
     ?cache_window
     ~(turn_cost : float)
     ~(channel : Keeper_world_observation.keeper_cycle_channel)
@@ -92,6 +93,8 @@ let append_metrics_snapshot ~(config : Workspace.config) ~(meta : keeper_meta)
             (Option.map
                (fun (r : Keeper_world_observation_inputs.backlog_revision) -> r.version)
                observation.backlog_revision) );
+        ("prompt_capture_id",
+         Json_encode.option (fun id -> `String (Agent_core_sha256.to_hex id)) prompt_capture_id);
         ("prompt_fingerprint", `String result.prompt_metrics.fingerprint);
         ("prompt", Keeper_agent_run.prompt_metrics_to_json result.prompt_metrics);
         ("ctx_composition", Keeper_agent_run.ctx_composition_to_json result.ctx_composition);

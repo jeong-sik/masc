@@ -110,6 +110,7 @@ let after_turn
     { routing_run_id = "metric-fixture"
     ; runtime_id = "fixture"
     ; lane_attempt_index = 0
+    ; prompt_capture_id = None
     ; readings = [ reading ]
     }
   in

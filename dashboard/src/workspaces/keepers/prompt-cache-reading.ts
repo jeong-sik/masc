@@ -85,6 +85,12 @@ export function promptCacheReading(record: TurnRecordEntry | null, reading: Prom
     record, unreported: reading?.state === 'unreported',
     main: fallback, range: 'record' as const, first: null, last: null, note, start: undefined, delivery: undefined,
   })
+  if (reading?.state === 'capture_unmatched') {
+    // A measurement for a different preparation cannot supply a last
+    // request, context window, or latency for the displayed prompt either.
+    return { ...requestOnly('이 준비본과 정산 기록을 연결할 수 없어 캐시 비율을 표시하지 않습니다.'),
+      record: null, main: null, range: 'unmatched' as const }
+  }
   if (reading?.state === 'unresolved') return requestOnly(unresolvedReasons[reading.reason])
   if (reading?.state === 'unreadable') return requestOnly('집계 기록을 확인할 수 없습니다.')
   if (reading?.state === 'unreported' && measured?.scope === 'per_request') {
@@ -138,6 +144,9 @@ export function promptCacheReading(record: TurnRecordEntry | null, reading: Prom
     previous > 0 && `앞선 사용량 기록 ${previous}건`,
   ].filter(Boolean)
   const notes = []
+  if (reading.capture_link === 'turn') {
+    notes.push('이전 형식의 턴 정산입니다. 어느 프롬프트 준비본에 해당하는지는 기록되지 않았습니다.')
+  }
   if (sessionOnly) {
     notes.push(reading.turn_boundary === 'discontinuous'
       ? '첫 요청과 직전 누적값이 맞지 않아 세션 증가분만 표시합니다. 이 턴의 캐시 비율은 알 수 없습니다.'
@@ -161,8 +170,8 @@ export function promptCacheReading(record: TurnRecordEntry | null, reading: Prom
   }
 }
 
-/** The body can arrive after a pending index entry has settled. A retry
- * has a new capture time even when its turn reference is unchanged. */
+/** A pending index entry may settle before the body arrives. A retry
+ * can have both the same turn reference and the same clock reading. */
 export function captureReading(
   index: PromptCaptureIndexEntry | null | undefined,
   body?: PromptCapture | null,
@@ -171,6 +180,10 @@ export function captureReading(
   if (!body || (index && (body.turn_ref !== index.turn_ref || body.captured_at < index.captured_at))) return listed
   const hydrated = body.request_cache ?? body.client_cache
   if (!index || body.captured_at > index.captured_at) return hydrated
+  if (index.capture_id !== body.capture_id) return { state: 'capture_unmatched' }
+  if (hydrated?.state === 'capture_unmatched' || listed?.state === 'capture_unmatched') {
+    return { state: 'capture_unmatched' }
+  }
   // A failed index read cannot disprove a measurement from the same
   // preparation. Keep the error if the body has no measurement either.
   if (listed?.state === 'unreadable' && hydrated?.state === 'measured') return hydrated

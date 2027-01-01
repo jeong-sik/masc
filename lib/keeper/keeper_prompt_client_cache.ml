@@ -17,14 +17,18 @@ type basis =
 
 type exclusions = { attempts : int; readings : int }
 
+type capture_link = Exact_capture | Legacy_turn
+
 type t =
+  | Capture_unmatched
   | Unreported
   | Unreadable
   | Retry_read
   | Unresolved of Resolution.status
   | Incomplete_series
   | Measured of
-      { basis : basis
+      { link : capture_link
+      ; basis : basis
       ; runtime_id : string
       ; counts : Window.counts
       ; exclusions : exclusions option
@@ -33,13 +37,13 @@ type t =
 (* A single resolved request is not a total over tool rounds. Only the
    writer, which saw every reading and the winning attempt, can give that
    total. The last request must fit in it even when a row is damaged. *)
-let paired ~basis ~observation ~runtime_id ~client_session ~window (sample : Resolution.sample) =
+let paired ~link ~basis ~observation ~runtime_id ~client_session ~window (sample : Resolution.sample) =
   let measured basis counts =
     let exclusions =
       Option.map (fun (w : Window.t) ->
         { attempts = w.excluded_attempts; readings = w.excluded_readings }) window
     in
-    Measured { basis; runtime_id; counts; exclusions }
+    Measured { link; basis; runtime_id; counts; exclusions }
   in
   let conversation owner position boundary total =
     if not (String.equal runtime_id owner) then Unreadable
@@ -128,7 +132,7 @@ let session_of_runtime ~basis (runtime : Yojson.Safe.t) =
   | _ -> None
 ;;
 
-let of_turn row =
+let of_turn ~link row =
   let module Usage = Keeper_metric_usage in
   let reading = Usage.read row in
   match reading.resolution with
@@ -150,7 +154,7 @@ let of_turn row =
        | [] | [ `Null ] -> Unreported
        | [ `String runtime_id ] when String.trim runtime_id <> "" ->
          let client_session = session_of_runtime ~basis runtime in
-         let paired = paired ~basis ~observation ~runtime_id ~client_session in
+         let paired = paired ~link ~basis ~observation ~runtime_id ~client_session in
          (match Usage.values "cache_window" row with
           | [] | [ `Null ] -> paired ~window:None sample
           | [ value ] ->
@@ -164,10 +168,16 @@ let of_turn row =
 
 let cacheable = function
   | Retry_read -> false
-  | Unreported | Unreadable | Unresolved _ | Incomplete_series | Measured _ -> true
+  | Capture_unmatched | Unreported | Unreadable | Unresolved _ | Incomplete_series | Measured _ -> true
 ;;
 
 type page = (string * int, t) Hashtbl.t
+
+type preparation =
+  { turn_ref : Ids.Turn_ref.t
+  ; captured_at : float
+  ; capture_id : string
+  }
 
 let key_of_ref ref = Ids.Turn_ref.trace_id ref, Ids.Turn_ref.absolute_turn ref
 
@@ -204,11 +214,21 @@ let project ~fields ~wanted ~emit row =
     | [ `String trace ], [ `Int turn ] ->
       let key = trace, turn in
       Option.iter
-        (fun captured_at ->
+        (fun { captured_at; capture_id; _ } ->
            let at_time at =
-             if not (Float.is_finite at) || at < 0. then Unreadable
-             else if at < captured_at then Unreported
-             else of_turn row
+             (* A retry can settle after an earlier capture even when its
+                own capture failed. Only pre-receipt metrics use time to
+                exclude settlements from before the displayed preparation. *)
+             match values "prompt_capture_id" with
+             | [ `String id ] when String.equal capture_id id
+                                  && String_util.is_lowercase_sha256_hex id ->
+               if Float.is_finite at && at >= 0. then of_turn ~link:Exact_capture row
+               else Unreadable
+             | [] ->
+               if not (Float.is_finite at) || at < 0. then Unreadable
+               else if at < captured_at then Unreported
+               else of_turn ~link:Legacy_turn row
+             | _ :: _ -> Capture_unmatched
            in
            let reading =
              match unique, values "ts_unix" with
@@ -262,18 +282,20 @@ let prepare_page ~store ~keeper captures =
     let page = Hashtbl.create (List.length captures) in
     let wanted, since =
       List.fold_left
-        (fun (wanted, since) (ref, at) ->
-           let key = key_of_ref ref in
+        (fun (wanted, since) ({ turn_ref; captured_at = at; capture_id } as selected) ->
+           let key = key_of_ref turn_ref in
            let refuse reading =
              Hashtbl.replace page key reading;
              Target.remove key wanted, since
            in
            if Hashtbl.mem page key
-              || Option.exists (fun old -> not (Float.equal old at)) (Target.find_opt key wanted)
+              || Option.exists (fun old ->
+                   not (Float.equal old.captured_at at && String.equal old.capture_id capture_id))
+                   (Target.find_opt key wanted)
            then refuse Unreadable
            else if not (Float.is_finite at) || at < 0. then refuse Unreadable
            else if at > now then refuse Retry_read
-           else Target.add key at wanted, Float.min since at)
+           else Target.add key selected wanted, Float.min since at)
         (Target.empty, now) captures
     in
     let project = project ~fields ~wanted in
@@ -318,13 +340,13 @@ let read_page ~store ~keeper captures = prepare_page ~store ~keeper captures ()
 
 (* A single detail normally has a recent settlement. Keep the short reverse
    walk for it, stopping on the first exact match, with the same projection. *)
-let read ~store ~keeper ~turn_ref ~captured_at =
+let read ~store ~keeper ({ turn_ref; captured_at; _ } as selected) =
   let now = Time_compat.now () in
   if not (Float.is_finite captured_at) || captured_at < 0. then Unreadable
   else if captured_at > now then Retry_read
   else
     let fields = ("name", `String keeper) :: Keeper_metrics_record.fields Turn in
-    let wanted = Target.singleton (key_of_ref turn_ref) captured_at in
+    let wanted = Target.singleton (key_of_ref turn_ref) selected in
     let gap = ref Unreported in
     let select = function
       | Dated_jsonl.Malformed_json _ -> gap := Unreadable; None
@@ -349,13 +371,14 @@ let read ~store ~keeper ~turn_ref ~captured_at =
 ;;
 
 let to_json = function
+  | Capture_unmatched -> `Assoc [ "state", `String "capture_unmatched" ]
   | Unreported -> `Assoc [ "state", `String "unreported" ]
   | Unreadable | Retry_read -> `Assoc [ "state", `String "unreadable" ]
   | Unresolved status ->
     `Assoc [ "state", `String "unresolved"; "reason", `String (Resolution.status_to_string status) ]
   | Incomplete_series ->
     `Assoc [ "state", `String "unresolved"; "reason", `String "incomplete_requests" ]
-  | Measured { basis; runtime_id; counts; exclusions } ->
+  | Measured { link; basis; runtime_id; counts; exclusions } ->
     let fields_of_session receipt =
       Option.to_list (Option.map Runtime_observation.client_session_field receipt)
     in
@@ -382,6 +405,7 @@ let to_json = function
     in
     `Assoc
       ([ "state", `String "measured"
+       ; "capture_link", `String (match link with Exact_capture -> "exact" | Legacy_turn -> "turn")
        ; "scope", `String scope
        ; "runtime_id", `String runtime_id
        ; "input_tokens", `Int counts.input
@@ -396,7 +420,7 @@ let response_field value =
     match value with
     | Measured { basis = Request_series _; _ } | Incomplete_series -> "request_cache"
     | Measured { basis = (Client_turn _ | Conversation _); _ }
-    | Unreported | Unreadable | Retry_read | Unresolved _ -> "client_cache"
+    | Capture_unmatched | Unreported | Unreadable | Retry_read | Unresolved _ -> "client_cache"
   in
   key, to_json value
 ;;

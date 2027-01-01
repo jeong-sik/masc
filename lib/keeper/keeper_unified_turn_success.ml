@@ -96,6 +96,7 @@ let append_metrics_snapshot
       ~result
       ~latency_ms
       ~usage_resolution
+      ~prompt_capture_id
       ~cache_window
       ~turn_cost
       ~(lifecycle : KEC.post_turn_lifecycle)
@@ -134,6 +135,7 @@ let append_metrics_snapshot
          ~result
          ~latency_ms
          ~usage_resolution
+         ~prompt_capture_id
          ?cache_window
          ~turn_cost
          ~channel
@@ -659,6 +661,7 @@ let handle
     ~result
     ~latency_ms
     ~usage_resolution
+    ~prompt_capture_id:(Keeper_turn_spend.final_prompt_capture spend)
     ~cache_window
     ~turn_cost
     ~lifecycle;

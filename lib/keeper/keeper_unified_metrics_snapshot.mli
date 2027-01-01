@@ -8,6 +8,7 @@ val append_metrics_snapshot :
   result:Keeper_agent_run.run_result ->
   latency_ms:int ->
   usage_resolution:Keeper_usage_resolution.t ->
+  prompt_capture_id:Agent_core_sha256.t option ->
   ?cache_window:Keeper_prompt_cache_window.t ->
   turn_cost:float ->
   channel:Keeper_world_observation.keeper_cycle_channel ->

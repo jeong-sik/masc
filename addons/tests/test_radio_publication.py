@@ -331,6 +331,64 @@ class PublishTests(unittest.TestCase):
         self.assertIn("Published", self.upgrade())
         self.assertEqual(self.cables(), after)
 
+    def test_upgrade_observes_the_previous_roles_and_preserves_edited_lines(self):
+        station = self.multi_channel_station()
+        args = ["--data-dir", str(station.parent), "--steer"]
+        initial = self.install(*args)
+        record = Path(initial["manifest_path"]).with_name("radio-ports.toml")
+        roles = tomllib.loads(record.read_text())
+        self.assertTrue(roles["steer"])
+        self.assertIn("guest-c", roles["panelists"])
+        # An unrelated removal and a wake mode change are both operator edits.
+        original = self.patch.read_text()
+        header, *blocks = original.split("[[cables]]")
+        keep = []
+        for block in blocks:
+            cable, = tomllib.loads("[[cables]]" + block)["cables"]
+            if cable["id"] == "mic-host-a":
+                continue
+            if cable["id"] == "return-guest-c":
+                block = block.replace('wake = "steer"', 'wake = "now"')
+            keep.append(block)
+        edited = "[[cables]]".join([header, *keep])
+        self.patch.write_text(edited)
+        station.write_text(MULTI_CHANNEL_TOML.replace("guest-c", "guest-d"))
+        self.release("A new guest")
+        before = self.declaration.read_bytes(), self.patch.read_bytes()
+        plan = json.loads(self.upgrade("--dry-run"))
+        self.assertEqual([c["id"] for c in plan["removed_cables"]], ["panel-guest-c"])
+        self.assertCountEqual([c["id"] for c in plan["added_cables"]], ["panel-guest-d", "return-guest-d"])
+        self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
+        self.patch.write_text(edited.replace('id = "panel-guest-c"', 'id = "panel-guest-c" # local note'))
+        self.upgrade(refused=True)
+        self.assertIn("# local note", self.patch.read_text())
+        self.assertEqual(self.declaration.read_bytes(), before[0])
+        self.patch.write_text(edited)
+        record.write_text(record.read_text().replace("steer = true", "steer = false"))
+        self.assertIn("digest", self.upgrade(refused=True))
+        self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
+
+    def test_first_plan_requires_complete_evidence_even_for_a_familiar_roster(self):
+        source = (RADIO_DIR / "lane.toml").read_text()
+        station = MULTI_CHANNEL_TOML
+        old = station_plan(station, steer=True)
+        outputs = list(tomllib.loads(source + old["outputs"])["world"]["outputs"])
+        command = tomllib.loads(source)["command"]
+        request = dict(action="upgrade", source=source, command=command, patch=old["patch"],
+                       published_outputs=outputs, declaration=old["webhooks"])
+        adopted = station_plan(station, **request)
+        self.assertTrue(tomllib.loads(adopted["ports"])["steer"])
+        self.assertEqual(adopted["added_cables"], [])
+        self.assertEqual(adopted["removed_cables"], [])
+        self.assertEqual(adopted["patch"], old["patch"])
+        with self.assertRaises(ValueError):
+            station_plan(station.replace("guest-c", "guest-d"), **request)
+        with self.assertRaises(ValueError):
+            station_plan(station, **{**request, "published_outputs": [p for p in outputs if p != "panel-guest-c"]})
+        with self.assertRaises(ValueError):
+            station_plan(station, **{**request, "declaration": old["webhooks"].replace(
+                'guest = "guest-c"', 'guest = "another-guest"', 1)})
+
     def test_guest_connections_keep_edits_and_only_grant_the_selected_panelists(self):
         station = self.multi_channel_station()
         args = ["--data-dir", str(station.parent), "--steer"]

@@ -488,16 +488,18 @@ let require_base ~base_path =
   if Sys.is_directory base_path then Ok ()
   else Error (base_path ^ ": workspace base is not a directory")
 
-let load_unlocked ~base_path =
+let decode_file ~base_path text =
   let path = path ~base_path in
-  match Fs_compat.load_file_opt path with
+  let* json =
+    try Ok (Yojson.Safe.from_string text) with
+    | Yojson.Json_error detail -> Error (path ^ ": " ^ detail)
+  in
+  of_json json |> Result.map_error (fun detail -> path ^ ": " ^ detail)
+
+let load_unlocked ~base_path =
+  match Fs_compat.load_file_opt (path ~base_path) with
   | None -> Ok empty
-  | Some text ->
-    let* json =
-      try Ok (Yojson.Safe.from_string text) with
-      | Yojson.Json_error detail -> Error (path ^ ": " ^ detail)
-    in
-    of_json json |> Result.map_error (fun detail -> path ^ ": " ^ detail)
+  | Some text -> decode_file ~base_path text
 
 (* Lock-free atomic snapshot read: [save] writes via staged atomic rename, so
    readers never acquire a workspace-global flock and never block sibling Keepers. *)
@@ -575,22 +577,44 @@ type observation =
       ; briefing : string option
       }
 
-let read_current ~base_path =
+let current_bytes ~base_path =
   let ledger_path = path ~base_path in
   match Unix.lstat ledger_path with
-    | { Unix.st_kind = Unix.S_REG; _ } ->
-      io (fun () ->
-        let text = Fs_compat.load_file ledger_path in
-        let* json = try Ok (Yojson.Safe.from_string text)
-          with Yojson.Json_error detail -> Error (ledger_path ^ ": " ^ detail) in
-        of_json json |> Result.map_error (fun detail -> ledger_path ^ ": " ^ detail))
+    | { Unix.st_kind = Unix.S_REG; _ } -> io (fun () -> Ok (Fs_compat.load_file ledger_path))
     | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
       Error (ledger_path ^ ": not a regular file")
+
+let read_current ~base_path =
+  let* text = current_bytes ~base_path in
+  decode_file ~base_path text
 
 let read_curator_for_reader ~reads_keeper ~base_path =
   io (fun () ->
     let* ledger = read_current ~base_path in
     Ok (for_reader ~reads_keeper ledger))
+
+type curator_receipt = { digest : string; owners : (string * bool) list }
+
+let refresh_curator_for_reader ~previous ~reads_keeper ~base_path =
+  io (fun () ->
+    let* text = current_bytes ~base_path in
+    let digest = Agent_core_sha256.hex text in
+    let reads_keeper = Workspace_memory_visibility.for_projection ~reads_keeper in
+    let matches before =
+      String.equal digest before.digest
+      && List.for_all (fun (owner, allowed) -> Bool.equal allowed (reads_keeper owner)) before.owners
+    in
+    if Option.exists matches previous then Ok None
+    else (
+      let* ledger = decode_file ~base_path text in
+      let owners = ref [] in
+      let record owner =
+        let allowed = reads_keeper owner in
+        owners := (owner, allowed) :: !owners;
+        allowed
+      in
+      let visible = for_reader ~reads_keeper:record ledger in
+      Ok (Some ({ digest; owners = !owners }, visible))))
 
 let observe_world_memory ~reads_keeper ~base_path =
   match io (fun () -> require_base ~base_path) with

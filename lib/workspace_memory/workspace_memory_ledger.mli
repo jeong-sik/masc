@@ -106,6 +106,18 @@ val read_curator_for_reader
     {!for_reader}. Missing and unreadable files are errors. This can supply
     source classifications alongside a World fact without replacing it. *)
 
+type curator_receipt
+val refresh_curator_for_reader
+  :  previous:curator_receipt option
+  -> reads_keeper:(string -> bool)
+  -> base_path:string
+  -> ((curator_receipt * t) option, string) result
+(** Strictly reread the file and check permissions with the current reader.
+    [Ok None] means the same question can reuse its projection. It requires
+    identical file content and agreement on every owner, including denials.
+    Otherwise return a fresh receipt and visible ledger, or an error. A
+    receipt belongs to one in-flight question and carries no authority. *)
+
 val save : base_path:string -> t -> (unit, string) result
 (** Locked atomic replacement ({!File_lock_eio.with_lock} +
     {!Fs_compat.save_file_atomic_strict_staged}). A failure before the rename

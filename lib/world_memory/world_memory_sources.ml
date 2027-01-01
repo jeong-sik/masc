@@ -112,12 +112,50 @@ let originals facts =
        List.map (fun id -> p.keeper_id, id) p.source_fact_ids)
 ;;
 
+let has_ordinary sources =
+  List.exists (fun (_, id) -> Keeper_memory_os_types.is_ordinary_memory_id id) sources
+;;
+
 let observe ~base_path ~reads_keeper ~sources =
-  if List.exists (fun (_, id) -> Keeper_memory_os_types.is_ordinary_memory_id id) sources
-  then
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      match Ledger.read_curator_for_reader ~base_path ~reads_keeper with
-      | Ok ledger -> alignment (of_ledger ledger)
-      | Error _ -> Fun.const Unresolved)
+  if has_ordinary sources then
+    match Ledger.read_curator_for_reader ~base_path ~reads_keeper with
+    | Ok ledger -> alignment (of_ledger ledger)
+    | Error _ -> Fun.const Unresolved
   else Fun.const Unresolved
+;;
+
+module Facts = Set_util.StringMap
+
+type observation =
+  { receipt : Ledger.curator_receipt
+  ; values : (scope * provenance * alignment) Facts.t
+  }
+
+let observed observation (fact : world_fact) =
+  match Facts.find_opt fact.fact_id observation.values with
+  | Some (scope, proposals, value) when scope = fact.scope && proposals = fact.provenance ->
+    Some value
+  | Some _ | None -> None
+;;
+
+let observed_alignment observation fact =
+  Option.bind observation (fun prior -> observed prior fact) |> Option.value ~default:Unresolved
+;;
+
+let reobserve ~previous ~base_path ~reads_keeper facts =
+  if not (has_ordinary (originals facts)) then None
+  else
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let reusable = Option.bind previous (fun prior ->
+        if List.for_all (fun fact -> Option.is_some (observed prior fact)) facts
+        then Some prior.receipt else None) in
+      match Ledger.refresh_curator_for_reader ~previous:reusable ~base_path ~reads_keeper with
+      | Error _ -> None
+      | Ok None -> previous
+      | Ok (Some (receipt, ledger)) ->
+        (* Drop the index and the full ledger before waiting for a model. *)
+        let classify = alignment (of_ledger ledger) in
+        let remember values (fact : world_fact) =
+          Facts.add fact.fact_id (fact.scope, fact.provenance, classify fact) values in
+        Some { receipt; values = List.fold_left remember Facts.empty facts })
 ;;

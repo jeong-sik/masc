@@ -1509,7 +1509,11 @@ classification with current facts during selection, narration and review.
 It supplies no local source IDs, Curator text, or group identifiers.
 Historical observations keep the evidence of their own time. The
 observer rechecks classifications along with the other watched fields,
-even when a World revision has not changed. A local Curator ledger
+even when a World revision has not changed. Within one question it may
+reuse those classifications only after rereading the file, matching the
+content digest, rechecking every owner's visibility (including denials)
+and confirming the same source inputs. No permission callback, full
+ledger or index is kept across model calls. A local Curator ledger
 publication wakes a queued current-memory request to revalidate.
 Unrelated writes that leave the projected evidence intact do not
 invalidate it. A completed answer carries `memory_classifications`

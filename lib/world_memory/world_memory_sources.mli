@@ -31,6 +31,20 @@ val observe
     from one permission-filtered read. Missing or unreadable membership
     yields [Unresolved]. Without an ordinary source ID no file is read. *)
 
+type observation
+val reobserve
+  :  previous:observation option
+  -> base_path:string
+  -> reads_keeper:(string -> bool)
+  -> world_fact list
+  -> observation option
+(** Recheck the current file and reader for a question spanning model calls.
+    Only the requested classifications and their inputs survive the read.
+    Neither a missing ledger nor lost access can reuse a prior result. *)
+
+val observed_alignment : observation option -> world_fact -> alignment
+(** [Unresolved] when absent or when the fact's source inputs differ. *)
+
 val alignment : t -> world_fact -> alignment
 (** Use an index of the reader's visible ledger. [One_claim] requires the
     same resolution as {!proposed_claim}. A visible conflict takes precedence

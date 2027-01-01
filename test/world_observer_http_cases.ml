@@ -116,7 +116,7 @@ let current (fact : Masc.World_memory_types.world_fact) =
   `Assoc [ "kind", `String "memory"; "fact_id", `String fact.fact_id; "revision", `Int fact.revision ]
 ;;
 
-type scenario = Admission | Selection | Memory | Progress | Waiting | Expiry of (unit -> unit)
+type scenario = Admission | Selection | Memory | Sources | Progress | Waiting | Expiry of (unit -> unit)
 
 (* Both model candidates use this seat. Observe the real scheduler while
    another caller owns it, including while the client is still connected. *)
@@ -260,18 +260,21 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
   let board = row "board" "public" "광장" in
   let compare first second = scene ~focus:(`Int 1) ~compare_to:second [ first; memory 8 ] in
   let pinned = scene ~focus:(`Int 2) [ board; memory 8 ] in
-  let add_shared_keeper () =
-    let keeper = "harbour-guide" and id = "keeper-guide" in
+  let guide = "harbour-guide" in
+  let guide_readers () =
+    let id = "keeper-guide" in
     Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
-      ~keeper_id:id ~engine_name:keeper;
+      ~keeper_id:id ~engine_name:guide;
     let keeper_id = Authz_types.Keeper_id.of_string id |> Result.get_ok in
-    let share readers =
+    fun readers ->
       match Authz_keeper.set_readers fx.zone ~user_id:fx.worker_user_id ~keeper_id readers with
       | Ok () -> ()
       | Error error -> fail (Authz_keeper.error_detail error)
-    in
+  in
+  let add_shared_keeper () =
+    let share = guide_readers () in
     share Authz_keeper_event.Shared_pool;
-    put ~keeper "wf-lantern" "새 등불을 켰습니다", (fun () -> share Authz_keeper_event.Owner_only)
+    put ~keeper:guide "wf-lantern" "새 등불을 켰습니다", (fun () -> share Authz_keeper_event.Owner_only)
   in
   match scenario with
   | Expiry expire ->
@@ -815,10 +818,11 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
         ["Foot traffic"; "One direction only"] (List.map (field "title") rows);
       List.iter (fun row ->
         check bool "explicitly no readable active edition" true
-          (List.assoc_opt "current_revision" (Json.to_assoc row) = Some `Null)) rows) calls;
+          (List.assoc_opt "current_revision" (Json.to_assoc row) = Some `Null)) rows) calls
+  | Sources ->
     let observed, local_id, save = source_fixture () in
     let chosen = scene ~matches:1 [current observed] in
-    let claims = [select [1]; narrate "출처에 이견이 있습니다." [1]; supported] in
+    let claims = [select [1]; narrate "오전 출항이 기록됐습니다." [1]; supported] in
     let observe expected =
       let receipt, sent = request 200 chosen claims in
       let verify items =
@@ -856,5 +860,25 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
     ignore (request 409 chosen [select [1]]);
     on_response := (function 3 -> save ~disputed:false () | _ -> ());
     ignore (request 409 chosen claims);
-    on_response := ignore
+    on_response := ignore;
+    (* Neither ledger changes. A new grant makes a dispute visible,
+       then revoking it after review must still stop publication. *)
+    let share = guide_readers () in
+    save ~owner:guide ~disputed:true ();
+    observe "unresolved";
+    on_response := (function 1 -> share Authz_keeper_event.Shared_pool | _ -> ());
+    ignore (request 409 chosen [select [1]]);
+    on_response := ignore;
+    observe "in_conflict";
+    on_response := (function 3 -> share Authz_keeper_event.Owner_only | _ -> ());
+    ignore (request 409 chosen claims);
+    on_response := ignore;
+    observe "unresolved";
+    (* An unreadable file must not turn a prior receipt into a grant. *)
+    save ~disputed:false ();
+    let directory = Masc.Workspace_memory_ledger.directory ~base_path in
+    on_response := (function
+      | 2 -> Fs_compat.save_file (Filename.concat directory "ledger.json") "{broken"
+      | _ -> ());
+    ignore (request 409 chosen [select [1]; narrate "오전 출항입니다." [1]])
 ;;

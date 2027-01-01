@@ -442,13 +442,14 @@ let requested_draft body =
   | _ -> Error "expected schedules"
 ;;
 
-let output_options (outputs, keepers) =
+let output_options ((outputs : Server_workflow_outputs.choices), keepers) =
   let row (choice : Server_workflow_outputs.choice) =
     `Assoc [ "installation_id", `String choice.lane.declaration_id
            ; "output", `String choice.lane.output
            ; "run_id", `String choice.run_id; "enabled", `Bool choice.enabled ]
   in
-  `Assoc [ "ok", `Bool true; "outputs", `List (List.map row outputs)
+  `Assoc [ "ok", `Bool true; "outputs", `List (List.map row outputs.available)
+         ; "unreadable", `Int outputs.unreadable
          ; "keepers", `List (List.map (fun name -> `String name) keepers) ]
 ;;
 

@@ -67,11 +67,15 @@ export function WorkflowPanel() {
   const file = useRef<HTMLInputElement>(null)
   const editor = useRef<HTMLTextAreaElement>(null)
   const replacement = useRef<HTMLDivElement>(null)
+  const composing = useRef<HTMLDivElement>(null)
+  const scheduleButton = useRef<HTMLButtonElement>(null)
+  const outputButton = useRef<HTMLButtonElement>(null)
   const review = useRef<HTMLDivElement>(null)
   const source = draft.value
   const changed = source.text !== source.original
   const busy = step.kind === 'read' || step.kind === 'draft' || step.kind === 'saving' || step.kind === 'compare'
   const locked = busy || step.kind === 'replace'
+  const drafting = !!composer && step.kind !== 'replace'
   const rows = 'rows' in step ? step.rows : []
   const available = rows.filter(canBeSaved)
   const chosen = available.filter(row => selected.has(settingKey(row)))
@@ -82,13 +86,20 @@ export function WorkflowPanel() {
 
   useEffect(() => () => request.current?.abort(), [])
   useEffect(() => {
-    if (step.kind === 'replace') {
+    if (!drafting) return
+    composing.current?.focus({ preventScroll: true })
+    composing.current?.scrollIntoView?.({ block: 'start' })
+  }, [drafting])
+  useEffect(() => {
+    if (drafting) {
+      if (step.kind === 'error') composing.current?.querySelector('[role="alert"]')?.scrollIntoView?.({ block: 'center' })
+    } else if (step.kind === 'replace') {
       replacement.current?.focus()
     } else if (step.kind === 'review' || step.kind === 'error' || step.kind === 'result') {
       review.current?.focus({ preventScroll: true })
       review.current?.scrollIntoView?.({ block: 'nearest' })
     }
-  }, [step.kind])
+  }, [drafting, step.kind])
 
   function start(kind: 'read' | 'draft' | 'compare' | 'saving') {
     request.current?.abort()
@@ -128,6 +139,13 @@ export function WorkflowPanel() {
       name: '현재 서버에서 불러온 설정', original: toml, text: toml,
       notes: omitted ? [...warnings, `개인 소유 항목 ${omitted}개는 제외했습니다.`] : warnings,
     })
+  }
+
+  function closeComposer() {
+    const opener = composer?.kind === 'output' ? outputButton : scheduleButton
+    setComposer(null)
+    setStep({ kind: 'edit' })
+    requestAnimationFrame(() => opener.current?.focus())
   }
 
   async function compose() {
@@ -208,41 +226,46 @@ export function WorkflowPanel() {
 
   return html`
     <section className="wf-panel" data-testid="workflow-panel">
-      <div className="wf-box">
-        <h3>1　편집할 설정</h3>
-        <p>서버에서 선택한 항목을 불러오거나 파일을 여세요. 아래 편집기에 바로 붙여넣어도 됩니다.</p>
-        <div className="wf-options">
-          ${WORKFLOW_ITEMS.map(item => html`
-            <label key=${item}><input type="checkbox" value=${item} checked=${items.has(item)} disabled=${locked}
-              onChange=${() => setItems(before => toggled(before, item))} /> ${itemLabel(item)}</label>`)}
-        </div>
-        <div className="wf-actions">
-          <button type="button" className="btn-primary" onClick=${load} disabled=${locked || !items.size}
-            data-testid="workflow-load">${step.kind === 'read' ? '불러오는 중…' : '현재 설정 불러오기'}</button>
-          <input ref=${file} type="file" accept=".toml,application/toml,text/plain" hidden disabled=${locked}
-            data-testid="workflow-file" onChange=${pick} />
-          <button type="button" className="btn-ghost" disabled=${locked} onClick=${() => file.current?.click()}>파일 열기</button>
-          ${!composer && html`
-            <button type="button" className="btn-ghost" disabled=${locked} onClick=${compose}
-              data-testid="workflow-compose">반복 예약으로 배선 만들기</button>
-            <button type="button" className="btn-ghost" disabled=${locked} onClick=${composeOutput}
-              data-testid="workflow-output">Add-on 출력을 패치로 넘기기</button>`}
-        </div>
-        ${composer?.kind === 'schedules' && html`
-          <${WorkflowScheduleDraft} schedules=${composer.rows} locked=${locked} create=${create} close=${() => setComposer(null)} />`}
-        ${composer?.kind === 'output' && html`
-          <${WorkflowOutputDraft} options=${composer.options} locked=${locked} create=${createOutput} close=${() => setComposer(null)} />`}
-        ${step.kind === 'replace' && html`
-          <div className="wf-alert" role="alert" ref=${replacement} tabIndex=${-1}>
-            <p>${step.next.name ? `편집 중인 내용을 지우고 ${step.next.name} 내용을 여시겠어요?` : '편집 중인 내용을 지울까요?'}</p>
-            <div className="wf-actions">
-              <button type="button" className="btn-ghost" onClick=${() => setStep({ kind: 'edit' })}>계속 편집</button>
-              <button type="button" className="btn-primary" onClick=${() => openDocument(step.next)}>${step.next.name ? '새 내용으로 교체' : '지우기'}</button>
-            </div>
+      ${!composer && html`
+        <div className="wf-box">
+          <h3>1　편집할 설정</h3>
+          <p>서버에서 선택한 항목을 불러오거나 파일을 여세요. 아래 편집기에 바로 붙여넣어도 됩니다.</p>
+          <div className="wf-options">
+            ${WORKFLOW_ITEMS.map(item => html`
+              <label key=${item}><input type="checkbox" value=${item} checked=${items.has(item)} disabled=${locked}
+                onChange=${() => setItems(before => toggled(before, item))} /> ${itemLabel(item)}</label>`)}
           </div>
-        `}
-      </div>
-      <div className="wf-box">
+          <div className="wf-actions">
+            <button type="button" className="btn-primary" onClick=${load} disabled=${locked || !items.size}
+              data-testid="workflow-load">${step.kind === 'read' ? '불러오는 중…' : '현재 설정 불러오기'}</button>
+            <input ref=${file} type="file" accept=".toml,application/toml,text/plain" hidden disabled=${locked}
+              data-testid="workflow-file" onChange=${pick} />
+            <button type="button" className="btn-ghost" disabled=${locked} onClick=${() => file.current?.click()}>파일 열기</button>
+            <button type="button" ref=${scheduleButton} className="btn-ghost" disabled=${locked} onClick=${compose}
+              data-testid="workflow-compose">반복 예약으로 배선 만들기</button>
+            <button type="button" ref=${outputButton} className="btn-ghost" disabled=${locked} onClick=${composeOutput}
+              data-testid="workflow-output">Add-on 출력을 패치로 넘기기</button>
+          </div>
+        </div>`}
+      ${composer && html`
+        <div className="wf-box" hidden=${!drafting} ref=${composing} tabIndex=${-1}>
+          ${composer.kind === 'schedules' && html`
+            <${WorkflowScheduleDraft} schedules=${composer.rows} locked=${locked} create=${create}
+              error=${step.kind === 'error' ? step.message : null} close=${closeComposer} />`}
+          ${composer.kind === 'output' && html`
+            <${WorkflowOutputDraft} options=${composer.options} locked=${locked} create=${createOutput}
+              error=${step.kind === 'error' ? step.message : null} close=${closeComposer} />`}
+        </div>`}
+      ${step.kind === 'replace' && html`
+        <div className="wf-box wf-alert" role="alert" ref=${replacement} tabIndex=${-1}>
+          <p>${step.next.name ? `편집 중인 내용을 지우고 ${step.next.name} 내용을 여시겠어요?` : '편집 중인 내용을 지울까요?'}</p>
+          <div className="wf-actions">
+            <button type="button" className="btn-ghost" onClick=${() => setStep({ kind: 'edit' })}>계속 편집</button>
+            <button type="button" className="btn-primary" onClick=${() => openDocument(step.next)}>${step.next.name ? '새 내용으로 교체' : '지우기'}</button>
+          </div>
+        </div>
+      `}
+      <div className="wf-box" hidden=${drafting}>
         <div className="wf-title">
           <h3><label htmlFor="workflow-toml">2　워크플로 TOML</label></h3>
           <div className="wf-actions">
@@ -278,40 +301,44 @@ export function WorkflowPanel() {
           placeholder="version = 1" disabled=${locked} value=${source.text}
           onInput=${(ev: SyntheticEvent<HTMLTextAreaElement>) => edit({ ...source, text: ev.currentTarget.value })} />
       </div>
-      <div ref=${review} className="wf-box wf-review set-import-wrap" tabIndex=${-1}>
-        <h3>3　변경 검토</h3>
-        ${step.kind === 'error' && html`<div role="alert" className="ap-error">${step.message}</div>`}
-        ${step.kind === 'compare' && html`<p role="status">서버 저장본과 비교하고 있습니다.</p>`}
-        ${step.kind === 'edit' && html`<p>비교하면 항목별 차이와 저장할 수 없는 이유를 확인할 수 있습니다.</p>`}
-        ${'rows' in step && html`
-          ${step.kind === 'review' && available.length > 0 && html`
-            <p>저장할 항목을 고르세요. 켜진 패치는 바로 동작하며, 항목마다 저장 결과가 다를 수 있습니다.</p>
-            <label><input type="checkbox" checked=${chosen.length === available.length}
-              onChange=${() => setSelected(new Set(chosen.length === available.length ? [] : available.map(settingKey)))}
-              data-testid="workflow-all" /> 저장 가능한 항목 모두 선택</label>
+      ${!composer && step.kind !== 'replace' && html`
+        <div ref=${review} className="wf-box wf-review set-import-wrap" tabIndex=${-1}>
+          <h3>3　변경 검토</h3>
+          ${step.kind === 'error' && html`<div role="alert" className="ap-error">${step.message}</div>`}
+          ${step.kind === 'compare' && html`<p role="status">서버 저장본과 비교하고 있습니다.</p>`}
+          ${step.kind === 'edit' && html`<p>비교하면 항목별 차이와 저장할 수 없는 이유를 확인할 수 있습니다.</p>`}
+          ${'rows' in step && html`
+            ${step.kind === 'review' && available.length > 0 && html`
+              <p>저장할 항목을 고르세요. 켜진 패치는 바로 동작하며, 항목마다 저장 결과가 다를 수 있습니다.</p>
+              <label><input type="checkbox" checked=${chosen.length === available.length}
+                onChange=${() => setSelected(new Set(chosen.length === available.length ? [] : available.map(settingKey)))}
+                data-testid="workflow-all" /> 저장 가능한 항목 모두 선택</label>
+            `}
+            ${step.kind === 'result' && html`
+              <p role="status" data-testid="workflow-result">반영 확인 ${saved}개 · 미반영 또는 확인 필요 ${outcomes.size - saved}개</p>
+            `}
+            <${WorkflowRows} rows=${rows} choice=${{
+              chosen: selected, outcomes, locked: step.kind !== 'review',
+              choose: (key: string) => setSelected(before => toggled(before, key)),
+            }} />
           `}
-          ${step.kind === 'result' && html`
-            <p role="status" data-testid="workflow-result">반영 확인 ${saved}개 · 미반영 또는 확인 필요 ${outcomes.size - saved}개</p>
-          `}
-          <${WorkflowRows} rows=${rows} choice=${{
-            chosen: selected, outcomes, locked: step.kind !== 'review',
-            choose: (key: string) => setSelected(before => toggled(before, key)),
-          }} />
-        `}
-      </div>
-      <div className="wf-dock">
-        <span role="status">${step.kind === 'review'
-          ? `변경 ${available.length}개 중 ${chosen.length}개 선택${enabled ? ` · 저장 후 켜짐 ${enabled}개` : ''}${operator ? ` · 운영자 권한 ${operator}개` : ''}`
-          : step.kind === 'result'
-            ? `반영 확인 ${saved}개${outcomes.size > saved ? ` · 확인 필요 ${outcomes.size - saved}개` : ''}`
-            : step.kind === 'draft' ? '초안 만드는 중…' : changed ? '편집 중' : '서버 저장 전'}</span>
-        <div className="wf-actions">
-          <button type="button" className="btn-ghost" disabled=${locked || !source.text.trim()} onClick=${compare}
-            data-testid="workflow-compare">${step.kind === 'compare' ? '비교 중…' : 'rows' in step ? '다시 비교' : '변경 비교'}</button>
-          <button type="button" className="btn-primary" disabled=${step.kind !== 'review' || !chosen.length}
-            data-testid="workflow-apply" onClick=${save}>${step.kind === 'saving' ? '저장 중…' : '선택 저장'}</button>
         </div>
-      </div>
+        <div className="wf-dock">
+          <span role="status">${step.kind === 'review'
+            ? `변경 ${available.length}개 중 ${chosen.length}개 선택${enabled ? ` · 저장 후 켜짐 ${enabled}개` : ''}${operator ? ` · 운영자 권한 ${operator}개` : ''}`
+            : step.kind === 'result'
+              ? `반영 확인 ${saved}개${outcomes.size > saved ? ` · 확인 필요 ${outcomes.size - saved}개` : ''}`
+              : changed ? '편집 중' : '서버 저장 전'}</span>
+          <div className="wf-actions">
+            <button type="button" className=${step.kind === 'review' || step.kind === 'saving' ? 'btn-ghost' : 'btn-primary'}
+              disabled=${locked || !source.text.trim()} onClick=${compare}
+              data-testid="workflow-compare">${step.kind === 'compare' ? '비교 중…' : 'rows' in step ? '다시 비교' : '변경 비교'}</button>
+            ${(step.kind === 'review' || step.kind === 'saving') && html`
+              <button type="button" className="btn-primary" disabled=${locked || !chosen.length}
+                data-testid="workflow-apply" onClick=${save}>${step.kind === 'saving' ? '저장 중…' : '선택 저장'}</button>`}
+          </div>
+        </div>
+      `}
     </section>
   `
 }

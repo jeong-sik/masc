@@ -14,6 +14,7 @@
   font-size: var(--fs-13);
   line-height: 1.6;
 }
+.wf-box[hidden] { display: none; }
 .wf-box h3 {
   color: var(--fg-1);
   font-size: var(--fs-14);
@@ -105,11 +106,15 @@
 
 .wf-compose {
   min-width: 0;
-  padding-block-start: var(--sp-2);
-  border-top: 1px solid var(--line-quiet);
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
+}
+.wf-compose .wf-dock > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  max-height: 3.2em;
+  overflow-y: auto;
 }
 .wf-compose h4 { color: var(--fg-1); font-size: inherit; margin: 0; }
 .wf-compose label {

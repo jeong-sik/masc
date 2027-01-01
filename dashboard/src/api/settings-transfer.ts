@@ -363,6 +363,7 @@ export interface WorkflowOutput {
 }
 
 export interface OutputOptions {
+  readonly unreadable: number
   readonly outputs: readonly WorkflowOutput[]
   readonly keepers: readonly string[]
 }
@@ -381,6 +382,10 @@ export function workflowOutputOptions(signal: AbortSignal) {
       signal,
       decode: (raw) => {
         if (!isRecord(raw) || raw.ok !== true) throw new Error('Expected installed outputs')
+        const unreadable = raw.unreadable === undefined ? 0 : raw.unreadable
+        if (typeof unreadable !== 'number' || !Number.isSafeInteger(unreadable) || unreadable < 0) {
+          throw new Error('Expected a count of unavailable outputs')
+        }
         const outputs = decodeList(raw.outputs, 'assigned outputs', row => {
           if (!isRecord(row) || typeof row.enabled !== 'boolean') throw new Error('Expected a model assignment')
           return {
@@ -395,7 +400,7 @@ export function workflowOutputOptions(signal: AbortSignal) {
         if (new Set(keys).size !== outputs.length || new Set(keepers).size !== keepers.length) {
           throw new Error('Repeated output or host')
         }
-        return { outputs, keepers }
+        return { outputs, keepers, unreadable }
       },
     },
   )

@@ -49,23 +49,39 @@ type choice =
   ; enabled : bool
   }
 
+type choices = { available : choice list; unreadable : int }
+
 let choices ~config =
   let* source = read ~config in
   let rack = Walks.read ~config ~patches:(lazy (Store.active_patches ~config)) in
-  let option_of_job (job : Edit.job) =
-    match job.owner with
-    | Schema.Builtin _ -> Ok None
-    | Addon lane ->
+  (* Check each installation once per request. An ambiguous owner withholds
+     every output of that installation, including its names, from a draft. *)
+  let rec collect checked acc = function
+    | [] -> Ok { acc with available = List.rev acc.available }
+    | ({ Edit.owner = Schema.Builtin _; _ } : Edit.job) :: rest -> collect checked acc rest
+    | { Edit.owner = Schema.Addon lane; enabled; _ } :: rest ->
       let* declaration = Walks.find_declaration rack lane in
       match declaration with
       | Some d when d.enabled ->
-        let+ visible = Store.shared_addon ~purpose:Store.Listing ~config
-            ~installation_id:lane.declaration_id in
-        if visible then Some { lane; run_id = d.run_id; enabled = job.enabled } else None
-      | Some _ | None -> Ok None
+        let installation_id = lane.declaration_id in
+        let visible, checked =
+          match List.assoc_opt installation_id checked with
+          | Some result -> result, checked
+          | None ->
+            let result = Store.shared_addon ~purpose:Store.Listing ~config ~installation_id in
+            result, (installation_id, result) :: checked
+        in
+        let next = match visible with
+          | Ok true ->
+            let item = { lane; run_id = d.run_id; enabled } in
+            { acc with available = item :: acc.available }
+          | Ok false -> acc
+          | Error _ -> { acc with unreadable = acc.unreadable + 1 }
+        in
+        collect checked next rest
+      | Some _ | None -> collect checked acc rest
   in
-  let+ rows = Masc_result_list.map option_of_job (Edit.stated_jobs source.config) in
-  List.filter_map Fun.id rows
+  collect [] { available = []; unreadable = 0 } (Edit.stated_jobs source.config)
 ;;
 
 let mentions rules lane =

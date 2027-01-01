@@ -69,8 +69,16 @@ const plan = [
   })),
 ].map(row => ({ ...row, notes: [], changes: [] }))
 
-async function visibleDock(page) {
-  const state = await page.getByTestId('workflow-apply').evaluate(button => {
+async function visibleDock(page, action) {
+  const primary = page.getByTestId('workflow-' + action)
+  await primary.waitFor()
+  assert.equal(await page.locator('.wf-panel .wf-dock:visible').count(), 1)
+  if (action.startsWith('generate')) {
+    assert.equal(await page.getByTestId('workflow-compare').count(), 0)
+    assert.ok(await primary.isEnabled())
+  }
+  if (action !== 'apply') assert.equal(await page.getByTestId('workflow-apply').count(), 0)
+  const state = await primary.evaluate(button => {
     const rect = button.getBoundingClientRect()
     const root = document.querySelector('.wf-panel')
     return {
@@ -93,7 +101,7 @@ export async function checkWorkflowToml({ page, origin, size, capture }) {
     const answer = {
       export: { toml: original, schedules, omitted: 0, lock_warnings: [] },
       draft: { toml: prepared },
-      'output-options': { outputs: [{ ...target, output: 'author', enabled: true }, target], keepers: ['examiner'] },
+      'output-options': { unreadable: 1, outputs: [{ ...target, output: 'author', enabled: true }, target], keepers: ['examiner'] },
       'output-draft': { toml: handoff },
       preview: { rows: plan, patches: [{ name: 'office-start.toml', enabled: true, operator_authority: false, cables: 2 }] },
       apply: { rows: plan.map(({ name, item }, i) => ({ name, item, outcome: { kind: i === 2 ? 'conflict' : 'written' } })) },
@@ -117,7 +125,7 @@ export async function checkWorkflowToml({ page, origin, size, capture }) {
   assert.ok(await mode.locator('option[value="carry"]').isDisabled())
   await mode.selectOption('at_tick')
   await composer.evaluate(el => el.scrollIntoView({ block: 'center' }))
-  await visibleDock(page)
+  await visibleDock(page, 'generate')
   await capture(page, size + '-workflow-selection')
   await action('generate').click()
   await composer.waitFor({ state: 'hidden' })
@@ -127,7 +135,7 @@ export async function checkWorkflowToml({ page, origin, size, capture }) {
   const doc = parse(source)
   assert.equal(parse(doc.patches['office-start']).cables.length, 2)
   assert.equal(doc.schedules.length, 2)
-  await visibleDock(page)
+  await visibleDock(page, 'compare')
   await capture(page, size + '-workflow-file')
   await action('compare').click()
   await action('all').waitFor()
@@ -135,37 +143,41 @@ export async function checkWorkflowToml({ page, origin, size, capture }) {
   assert.ok(await action('apply').isDisabled())
   await action('all').check()
   await action('text').fill(source + '\n# reviewed')
-  assert.ok(await action('apply').isDisabled())
+  await visibleDock(page, 'compare')
+  assert.equal(await action('apply').count(), 0)
   await action('compare').click()
   await action('all').check()
-  await visibleDock(page)
+  await visibleDock(page, 'apply')
   await capture(page, size + '-workflow-review')
   if (size === 'phone') {
     await resizeDashboard(page, { width: 320, height: 720 })
-    await visibleDock(page)
+    await visibleDock(page, 'apply')
     await capture(page, 'phone-workflow-narrow')
   }
   await action('apply').click()
   await action('result').waitFor()
-  assert.ok(await action('apply').isDisabled())
+  assert.equal(await action('apply').count(), 0)
   assert.equal(await page.locator('[data-outcome="conflict"]').count(), 1)
   assert.equal(await page.locator('[data-outcome="written"]').count(), 2)
   assert.deepEqual(requests.map(r => r.action), ['export', 'export', 'draft', 'preview', 'preview', 'apply'])
   assert.deepEqual(requests.at(-1).body, {
     toml: source + '\n# reviewed', selected: plan.map(({ item, name, seen }) => ({ item, name, seen })),
   })
-  await visibleDock(page)
+  await visibleDock(page, 'compare')
   await capture(page, size + '-workflow-outcome')
 
   await action('output').click()
   const outputs = action('output-form')
+  await outputs.getByText(/소유자를 확인할 수 없는 출력 1개/).waitFor()
   await outputs.getByRole('radio', { name: /grade/ }).check()
   await outputs.getByLabel('새 패치 ID').fill('quiz-review')
   await outputs.getByLabel('실행 지시').fill(instructions)
   assert.ok(await action('generate-output').isDisabled())
   await outputs.getByLabel('실행 담당 Keeper').selectOption('examiner')
-  await outputs.evaluate(el => el.scrollIntoView({ block: 'center' }))
-  await visibleDock(page)
+  await outputs.getByLabel('실행 지시').focus()
+  await visibleDock(page, 'generate-output')
+  await outputs.evaluate(el => el.scrollIntoView({ block: 'end' }))
+  await visibleDock(page, 'generate-output')
   await capture(page, size + '-workflow-output')
   await action('generate-output').click()
   const replace = page.getByRole('button', { name: '새 내용으로 교체' })
@@ -178,6 +190,6 @@ export async function checkWorkflowToml({ page, origin, size, capture }) {
     action: 'output-draft', body: { ...target, patch: 'quiz-review', keeper: 'examiner', instructions },
   })
   assert.equal(requests.filter(row => row.action === 'apply').length, 1)
-  assert.ok(await action('apply').isDisabled())
-  await visibleDock(page)
+  assert.equal(await action('apply').count(), 0)
+  await visibleDock(page, 'compare')
 }

@@ -183,6 +183,13 @@ button.db-strap {
   padding-inline: var(--sp-3);
 }
 
+/* A wheel cannot move this row sideways, so for a mouse the sentences take as many rows as they need. */
+@media (hover: hover) and (pointer: fine) {
+  .db-ready-lines {
+    flex-wrap: wrap;
+  }
+}
+
 /* ── Words, and handing in ── */
 
 .db-say {

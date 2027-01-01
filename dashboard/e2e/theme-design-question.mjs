@@ -119,6 +119,27 @@ async function swipeToTheEnd(page, row) {
   }
 }
 
+/** A window on a desktop that is so narrow that the board lays itself out as on a phone. */
+async function inNarrowWindow(page, look) {
+  const wide = page.viewportSize()
+  await resizeDashboard(page, { width: 420, height: wide.height })
+  try {
+    await look()
+  } finally {
+    await resizeDashboard(page, wide)
+  }
+}
+
+/** With a mouse that has only a wheel, what lies beyond the edge of a row is out of reach. */
+async function wrapsForMouse(row) {
+  const { beyond, rows } = await row.evaluate(node => ({
+    beyond: node.scrollWidth - node.clientWidth,
+    rows: new Set([...node.children].map(child => child.offsetTop)).size,
+  }))
+  assert.equal(beyond, 0, 'No button may lie beyond the edge of the row')
+  assert(rows > 1, 'The window must be too narrow for one row')
+}
+
 // Only Chromium exposes a touch-drag session. In the other engines,
 // follow the native tab order and check the last target before tapping.
 async function reachLastSentence(page, row, sentences) {
@@ -243,6 +264,17 @@ export async function checkDesignQuestion({ page, origin, size, capture, sheets 
     await press(named('요소 속성'))
     await press(named('그만두기'))
     await bigger.waitFor({ state: 'detached' })
+    if (size === 'desktop') {
+      await inNarrowWindow(page, async () => {
+        await drawn.click()
+        await bigger.waitFor()
+        await settled(board.locator('.db-pin-editor'))
+        await keep('place-narrow')
+        await wrapsForMouse(board.locator('.db-ready'))
+        await press(named('그만두기'))
+        await bigger.waitFor({ state: 'detached' })
+      })
+    }
 
     // A word at the lower end of the view is not lost under what opens about it.
     const lower = { x: 40 * lies.scale, y: 500 * lies.scale }
@@ -279,6 +311,14 @@ export async function checkDesignQuestion({ page, origin, size, capture, sheets 
     assert(await inSight(handIn), 'A no must leave the button that hands it in within the window')
     assert(await wholeLabel(scale), 'The name of a reason must not be cut off')
     await keep('none')
+    if (size === 'desktop') {
+      await inNarrowWindow(page, async () => {
+        await settled(hand)
+        await keep('none-narrow')
+        await wrapsForMouse(row)
+        assert(await inSight(handIn), 'The sentences must leave the button that hands them in within a narrow window')
+      })
+    }
 
     // With two sentences the words need more room.
     await press(scale)

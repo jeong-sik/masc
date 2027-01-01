@@ -324,6 +324,13 @@
     /* One that lies over the row takes the lower edge of the words. */
     scrollbar-width: none;
   }
+
+  /* A wheel cannot move such a row sideways, so for a mouse they take as many rows as they need. */
+  @media (hover: hover) and (pointer: fine) {
+    .db-pin-editor .db-ready {
+      flex-wrap: wrap;
+    }
+  }
 }
 
 /* ── The button on the drafts ── */

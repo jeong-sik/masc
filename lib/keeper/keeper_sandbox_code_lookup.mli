@@ -88,9 +88,18 @@ val search :
 (** Whole words equal to [name], taken literally. Hidden and ignored files
     are not searched, as [Grep] does not search them. *)
 
+(** Ctags' TypeScript parser also tags imports as aliases. A pattern
+    containing an assignment can guide which lines to read first. Both
+    alias cases require a source line before reporting a definition. *)
+type evidence =
+  | Tagged
+  | Alias_assignment
+  | Alias_candidate
+
 type tag =
   { name : string
   ; line : int
+  ; evidence : evidence
   }
 
 (** What Ctags made of one file it came to. *)
@@ -103,6 +112,9 @@ type tagged =
   ; cut : bool  (** The output reached {!tags_max_bytes}. *)
   ; ending : ending
   }
+
+val line_max_bytes : int
+(** Long source lines can be cut at this byte count in a window. *)
 
 val tags_max_bytes : int
 

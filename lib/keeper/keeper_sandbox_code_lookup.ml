@@ -362,9 +362,18 @@ let search ~run ~timeout_sec ~root ~path ~name =
   Ok { place; hits; cut = String.length rows > search_max_bytes; ending }
 ;;
 
+(** Ctags' TypeScript parser also tags imports as aliases. A pattern
+    containing an assignment can guide which lines to read first. Both
+    alias cases require a source line before reporting a definition. *)
+type evidence =
+  | Tagged
+  | Alias_assignment
+  | Alias_candidate
+
 type tag =
   { name : string
   ; line : int
+  ; evidence : evidence
   }
 
 type tags =
@@ -380,14 +389,13 @@ type tagged =
 (* A file Ctags read has a tag of its own, beside its definitions. *)
 type row =
   | Definition of tag
-  | Mention
   | The_file
 
-(* The line Ctags writes as [/^line$/], and whether it is all there: a line
-   that was cut ends in [/] alone. *)
+(* A line cut by Ctags ends in [/] instead of [$/]. This is only a
+   hint for the order in which to read the actual lines. *)
 let line_of_pattern pattern =
   let opens = "/^" in
-  if not (String.starts_with ~prefix:opens pattern)
+  if not (String.starts_with ~prefix:opens pattern && String.ends_with ~suffix:"/" pattern)
   then None
   else (
     let whole = String.ends_with ~suffix:"$/" pattern in
@@ -406,87 +414,41 @@ let line_of_pattern pattern =
           unescape (at + 1))
     in
     unescape from;
-    Some (Buffer.contents line, whole))
+    Some (Buffer.contents line))
 ;;
 
-(* The names and the signs of a line of TypeScript, without its comments. *)
-let typescript_words line =
-  let length = String.length line in
-  let in_name = function
-    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '$' | '\128' .. '\255' -> true
-    | _ -> false
-  in
-  let rec end_of_name at = if at < length && in_name line.[at] then end_of_name (at + 1) else at in
-  let followed_by next at = at + 1 < length && line.[at + 1] = next in
-  let rec words acc at =
-    if at >= length
-    then List.rev acc
-    else (
-      match line.[at] with
-      | ' ' | '\t' | '\r' -> words acc (at + 1)
-      | '/' when followed_by '/' at -> List.rev acc
-      | '/' when followed_by '*' at ->
-        (match String_util.find_substring ~pos:(at + 2) line "*/" with
-         | Some close -> words acc (close + 2)
-         | None -> List.rev acc)
-      | c when in_name c ->
-        let stop = end_of_name at in
-        words (String.sub line at (stop - at) :: acc) stop
-      | c -> words (String.make 1 c :: acc) (at + 1))
-  in
-  words [] 0
-;;
-
-(* Ctags' TypeScript parser gives a type alias for every name after [type],
-   also in [import { type T }], and for the words that follow it there. An
-   alias is defined where [type T] goes on to its parameters or to what it
-   stands for. Where the line ends at the name, that is on the next line, or
-   the name is the last of a list: a list has something before [type], or
-   sets it in. *)
-let defines_type_alias ~name ~pattern =
-  match line_of_pattern pattern with
-  | None -> true
-  | Some (line, whole) ->
-    let set_in = line <> "" && (line.[0] = ' ' || line.[0] = '\t') in
-    let rec defined before = function
-      | "type" :: named :: after when String.equal named name ->
-        (match after with
-         | ("=" | "<") :: _ -> true
-         | [] ->
-           whole
-           && (match before with
-               | None -> not set_in
-               | Some word -> List.mem word [ "export"; "declare" ])
-         | _ :: _ -> defined (Some named) after)
-      | word :: after -> defined (Some word) after
-      | [] -> false
-    in
-    defined None (typescript_words line)
-;;
-
-let row_of_tag json tag =
+let evidence json ~name =
   match
     ( Json_util.assoc_member_opt "language" json
-    , Json_util.assoc_member_opt "kind" json
-    , Json_util.assoc_member_opt "pattern" json )
+    , Json_util.assoc_member_opt "kind" json )
   with
-  | Some (`String "TypeScript"), Some (`String "alias"), Some (`String pattern)
-    when not (defines_type_alias ~name:tag.name ~pattern) -> Mention
-  | _ -> Definition tag
+  | Some (`String "TypeScript"), Some (`String "alias") ->
+    (match Json_util.assoc_member_opt "pattern" json with
+     | Some (`String pattern) ->
+       (match line_of_pattern pattern with
+        | Some line when Keeper_typescript_alias.has_assignment ~name ~line ~following:[] ->
+          Alias_assignment
+        | Some _ | None -> Alias_candidate)
+     | _ -> Alias_candidate)
+  | (None | Some `Null), Some (`String "alias")
+  | Some (`String "TypeScript"), (None | Some `Null) -> Alias_candidate
+  | _ -> Tagged
 ;;
 
 let parse_row row =
   match Yojson.Safe.from_string row with
   | exception Yojson.Json_error _ -> None
-  | json ->
+  | json when Json_util.assoc_member_opt "_type" json = Some (`String "tag") ->
     (match
        ( Json_util.assoc_member_opt "extras" json
        , Json_util.assoc_member_opt "name" json
        , Json_util.assoc_member_opt "line" json )
      with
      | Some (`String "inputFile"), _, _ -> Some The_file
-     | _, Some (`String name), Some (`Int line) -> Some (row_of_tag json { name; line })
+     | _, Some (`String name), Some (`Int line) when name <> "" && line > 0 ->
+       Some (Definition { name; line; evidence = evidence json ~name })
      | _ -> None)
+  | _ -> None
 ;;
 
 (* One file's rows. A row that does not read leaves the file unread: its
@@ -498,7 +460,6 @@ let tags_of_rows rows =
       (match parse_row row with
        | Some The_file -> read ~known:true acc rest
        | Some (Definition tag) -> read ~known (tag :: acc) rest
-       | Some Mention -> read ~known acc rest
        | None -> Not_read)
   in
   read ~known:false [] rows

@@ -52,7 +52,27 @@ let compare_files a b =
 type definition =
   { file : string
   ; line : int
+  ; evidence : Lookup.evidence
   }
+
+let confirmed_alias ~name text =
+  (* Do not bridge a cut between the name and a following assignment.
+     Bound outline excerpts by the same limit as search windows. *)
+  let rec excerpt = function
+    | [] -> []
+    | line :: _ when String.length line >= Lookup.line_max_bytes ->
+      [ String.sub line 0 Lookup.line_max_bytes ]
+    | line :: rest -> line :: excerpt rest
+  in
+  match excerpt text with
+  | [] -> false
+  | line :: following -> Keeper_typescript_alias.has_assignment ~name ~line ~following
+;;
+
+let priority = function
+  | Lookup.Tagged | Alias_assignment -> true
+  | Alias_candidate -> false
+;;
 
 let indent text =
   let rec count at =
@@ -240,7 +260,7 @@ let comment_before ~file ~level before =
 let first_line_around line = max 1 (line - lines_around)
 
 (* What is written at a definition: the declaration, and the comment. *)
-let written { file; line } lines =
+let written { file; line; _ } lines =
   let at = line - first_line_around line in
   let before = List.take at lines
   and from = List.drop at lines in
@@ -286,6 +306,7 @@ let place_name (place : Lookup.place) =
 ;;
 
 module By_file = Map.Make (String)
+module Int_map = Map.Make (Int)
 
 (* How the definitions were told apart from the rest. *)
 type told_apart =
@@ -338,14 +359,25 @@ let tell_apart ~run ~remaining_sec ~root ~path ~symbol ~lines_of files =
              match (tags : Lookup.tags) with
              | Lookup.Not_read -> []
              | Lookup.Tags tags ->
-               let tagged =
-                 List.filter_map
-                   (fun (tag : Lookup.tag) ->
-                      if String.equal tag.name symbol then Some tag.line else None)
+               let evidence_at =
+                 List.fold_left
+                   (fun found (tag : Lookup.tag) ->
+                      if not (String.equal tag.name symbol) then found
+                      else
+                        Int_map.update tag.line
+                          (function
+                            | Some Lookup.Tagged -> Some Lookup.Tagged
+                            | Some Lookup.Alias_assignment when tag.evidence = Lookup.Alias_candidate ->
+                              Some Lookup.Alias_assignment
+                            | Some (Alias_assignment | Alias_candidate) | None -> Some tag.evidence)
+                          found)
+                   Int_map.empty
                    tags
                in
-               List.filter (fun line -> List.mem line tagged) (lines_of file)
-               |> List.map (fun line -> { file; line }))
+               List.filter_map
+                 (fun line ->
+                    Option.map (fun evidence -> { file; line; evidence }) (Int_map.find_opt line evidence_at))
+                 (lines_of file))
           read
       in
       let not_read =
@@ -400,45 +432,106 @@ let tell_apart ~run ~remaining_sec ~root ~path ~symbol ~lines_of files =
       { definitions; notes })
 ;;
 
-let definition_lines ~run ~remaining_sec ~root ~path ~place shown =
+(* Stay within the search output budget even for full windows of long
+   lines. Each line has a newline and each window a NUL terminator. *)
+let windows_per_batch =
+  let most = ((2 * lines_around) + 1) * (Lookup.line_max_bytes + 1) + 1 in
+  max 1 (Lookup.search_max_bytes / most)
+;;
+
+let read_batch ~run ~remaining_sec ~root ~path batch =
   let windows =
     List.map
-      (fun { file; line } ->
+      (fun { file; line; _ } ->
          { Lookup.file; first = first_line_around line; last = line + lines_around })
-      shown
+      batch
   in
   let timeout_sec = remaining_sec () in
-  let texts, notes =
-    let without detail =
-      ( List.map (fun _ -> []) shown
-      , [ "The lines of the definitions could not be read: " ^ detail ] )
+  if timeout_sec < Lookup.shortest_run_sec then Error "time ran out."
+  else
+    Lookup.windows ~run ~timeout_sec ~root ~path windows
+    |> Result.map_error (function
+      | Keeper_sandbox_tree_read.Refused refusal -> later_refusal refusal
+      | Keeper_sandbox_tree_read.Not_running detail | Keeper_sandbox_tree_read.Unreadable detail ->
+        detail ^ ".")
+;;
+
+let definition_lines ~place (definition, text) =
+  let where = Printf.sprintf "%s:%d" (from_root place definition.file) definition.line in
+  match written definition text with
+  | None -> [ where ]
+  | Some (text, None) -> [ where ^ " " ^ text ]
+  | Some (text, Some comment) -> [ where ^ " " ^ text; "    " ^ comment ]
+;;
+
+let alias_notes = function
+  | 0 -> []
+  | n ->
+    [ Printf.sprintf
+        "No assignment was confirmed for %s in the source excerpts. These can include imports or declarations outside the excerpts."
+        (count n "TypeScript alias tag")
+    ]
+;;
+
+let checked_source ~symbol (found, missing, rejected) candidate text =
+  match candidate.evidence with
+  | Lookup.Tagged -> (candidate, text) :: found, missing, rejected
+  | Alias_assignment | Alias_candidate ->
+    (match List.drop (candidate.line - first_line_around candidate.line) text with
+     | [] -> found, missing + 1, rejected
+     | from when confirmed_alias ~name:symbol from -> (candidate, text) :: found, missing, rejected
+     | _ :: _ -> found, missing, rejected + 1)
+;;
+
+(* One name can be imported in every file. The size of a source read
+   does not shrink to one when only one display slot remains. *)
+let read_definitions ~run ~remaining_sec ~root ~path ~place ~symbol candidates =
+  let first, pending = List.partition (fun d -> priority d.evidence) candidates in
+  let finish (found, missing, rejected) remaining notes =
+    (* Ordinary tags identify definitions even if the source is missing.
+       For aliases the tag alone only identifies another use. *)
+    let tagged =
+      List.filter_map
+        (fun d ->
+           match d.evidence with
+           | Lookup.Tagged -> Some (d, [])
+           | Alias_assignment | Alias_candidate -> None)
+        remaining
     in
-    if shown = []
-    then [], []
-    else if timeout_sec < Lookup.shortest_run_sec
-    then without "time ran out."
+    let unchecked = missing + List.length remaining - List.length tagged in
+    let notes =
+      if unchecked = 0 then notes
+      else
+        Printf.sprintf
+          "The source was not checked for %s with possible TypeScript aliases. Those hits remain among the other places."
+          (count unchecked "line")
+        :: notes
+    in
+    let known = List.rev_append found tagged in
+    let shown = List.take definitions_shown known in
+    ( List.map fst known
+    , List.concat_map (definition_lines ~place) shown
+    , List.length known - List.length shown
+    , notes @ alias_notes rejected )
+  in
+  let rec fill limit left ((found, _, _) as seen) rest =
+    if left = 0 || rest = [] || List.length found >= definitions_shown
+    then finish seen rest []
     else (
-      match Lookup.windows ~run ~timeout_sec ~root ~path windows with
-      | Ok texts -> texts, []
-      | Error (Keeper_sandbox_tree_read.Refused refusal) -> without (later_refusal refusal)
-      | Error (Keeper_sandbox_tree_read.Not_running detail | Keeper_sandbox_tree_read.Unreadable detail)
-        -> without (detail ^ "."))
+      let batch = List.take (min left limit) rest in
+      match read_batch ~run ~remaining_sec ~root ~path batch with
+      | Error detail -> finish seen rest [ "A batch of source excerpts could not be read: " ^ detail ]
+      | Ok texts ->
+        let seen = List.fold_left2 (checked_source ~symbol) seen batch texts in
+        let read = List.length batch in
+        fill windows_per_batch (left - read) seen (List.drop read rest))
   in
-  let lines =
-    List.concat
-      (List.map2
-         (fun definition text ->
-            let where =
-              Printf.sprintf "%s:%d" (from_root place definition.file) definition.line
-            in
-            match written definition text with
-            | None -> [ where ]
-            | Some (text, None) -> [ where ^ " " ^ text ]
-            | Some (text, Some comment) -> [ where ^ " " ^ text; "    " ^ comment ])
-         shown
-         texts)
+  (* Avoid reading extra context when six likely definitions will do. *)
+  let initial =
+    if List.length first >= definitions_shown then min definitions_shown windows_per_batch
+    else windows_per_batch
   in
-  lines, notes
+  fill initial files_told_apart ([], 0, 0) (first @ pending)
 ;;
 
 let other_lines ~place ~at_least others =
@@ -516,12 +609,15 @@ let by_name ~run ~budget_sec ~root ~path ~symbol =
     in
     let files = By_file.bindings by_file |> List.map fst |> List.sort compare_files in
     let lines_of file = Option.value (By_file.find_opt file by_file) ~default:[] in
-    let { definitions; notes } =
+    let { definitions = candidates; notes } =
       tell_apart ~run ~remaining_sec ~root ~path ~symbol ~lines_of files
+    in
+    let definitions, lines, more, line_notes =
+      read_definitions ~run ~remaining_sec ~root ~path ~place ~symbol candidates
     in
     let defined =
       List.fold_left
-        (fun defined { file; line } ->
+        (fun defined { file; line; _ } ->
            By_file.update
              file
              (fun lines -> Some (line :: Option.value lines ~default:[]))
@@ -529,9 +625,6 @@ let by_name ~run ~budget_sec ~root ~path ~symbol =
         By_file.empty
         definitions
     in
-    let shown = List.take definitions_shown definitions in
-    let lines, line_notes = definition_lines ~run ~remaining_sec ~root ~path ~place shown in
-    let more = List.length definitions - List.length shown in
     let others =
       By_file.bindings by_file
       |> List.filter_map (fun (file, lines) ->
@@ -571,6 +664,18 @@ let outline ~run ~budget_sec ~root ~path =
     in
     (* Ctags also names what the file does not: an OCaml file's own module,
        a function without a name. Those names are not on their line. *)
+    let supported (tag : Lookup.tag) =
+      match tag.evidence with
+      | Lookup.Tagged -> true
+      | Alias_assignment | Alias_candidate ->
+        let first = tag.line - 1 in
+        first >= 0 && first < Array.length source
+        && confirmed_alias ~name:tag.name
+             (Array.sub source first (min (lines_around + 1) (Array.length source - first))
+              |> Array.to_list)
+    in
+    let visible, rejected = List.partition supported tags in
+    let notes = alias_notes (List.length rejected) in
     let entries =
       List.filter_map
         (fun (tag : Lookup.tag) ->
@@ -579,7 +684,7 @@ let outline ~run ~budget_sec ~root ~path =
            | Some written when String_util.contains_substring written tag.name ->
              Some (tag.line, cut ~max_bytes:declaration_max_bytes written)
            | Some _ -> None)
-        tags
+        visible
       |> List.sort_uniq compare
     in
     let rec fit acc size = function
@@ -592,12 +697,13 @@ let outline ~run ~budget_sec ~root ~path =
         else fit (row :: acc) size rest
     in
     (match entries with
-     | [] -> Ok (Printf.sprintf "Ctags found no definition in %s." file)
+     | [] when notes = [] -> Ok (Printf.sprintf "Ctags found no definition in %s." file)
+     | [] -> Ok (answer (file :: notes))
      | _ :: _ ->
-       let rows, left_out = fit [] 0 entries in
+       let rows, left_out = fit [] (String.length (answer (file :: notes))) entries in
        Ok
          (answer
-            ((file :: rows)
+            ((file :: notes @ rows)
              @
              if left_out > 0
              then

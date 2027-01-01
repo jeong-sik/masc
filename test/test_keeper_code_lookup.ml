@@ -211,7 +211,7 @@ let test_no_text_asks_nothing_more () =
 (* Nothing found so far is not nothing there. *)
 (* Ctags gives TypeScript's type names wherever [type] stands before them. *)
 let test_a_listed_type_is_not_a_definition () =
-  let answer ?(cut = false) line =
+  let answer ?(cut = false) ?(pattern = true) ?(following = []) ?source line =
     let escaped =
       String.to_seq line
       |> Seq.concat_map (function
@@ -220,14 +220,18 @@ let test_a_listed_type_is_not_a_definition () =
       |> String.of_seq
     in
     let row =
-      `Assoc
+      let fields =
         [ "_type", `String "tag"
         ; "name", `String "alpha"
-        ; "pattern", `String ("/^" ^ escaped ^ if cut then "/" else "$/")
         ; "language", `String "TypeScript"
         ; "line", `Int 1
         ; "kind", `String "alias"
         ]
+      in
+      `Assoc
+        (if pattern
+         then ("pattern", `String ("/^" ^ escaped ^ if cut then "/" else "$/")) :: fields
+         else fields)
       |> Yojson.Safe.to_string
     in
     let run, _ =
@@ -239,7 +243,7 @@ let test_a_listed_type_is_not_a_definition () =
              ^ "\n"
              ^ row
              ^ "\n=\n")
-        ; finished (folder ^ window [ line ])
+        ; finished (folder ^ window (Option.value source ~default:line :: following))
         ]
     in
     by_name run
@@ -253,10 +257,17 @@ let test_a_listed_type_is_not_a_definition () =
     ; "export type alphabet = string; export type alpha = string"
     ; "/* type alphabet */ export type alpha = string"
     ; "/* prototype alpha */ export type alpha = string"
-      (* What it stands for is on the next line. *)
-    ; "export type alpha"
-    ; "type alpha // see below"
+    ; "type alpha<T extends (s: string) => Array<string>> = T"
     ];
+  List.iter
+    (fun line -> says (answer ~following:[ "    = string" ] line) "repo/a.ts:1 ")
+    [ "export type alpha"; "type alpha // see below"; "  type alpha" ];
+  says (answer ~pattern:false "type alpha = string") "repo/a.ts:1 ";
+  says (answer ~pattern:false "type alpha" ~following:[ "} from './a'" ]) "repo/a.ts: 1";
+  says (answer "type alpha" ~following:[ "export type alpha = string" ]) "repo/a.ts: 1";
+  says
+    (answer ~source:"import type alpha from './changed'" "export type alpha = string")
+    "repo/a.ts: 1";
   let listed ?cut line = says (answer ?cut line) "repo/a.ts: 1" in
   List.iter
     (fun line -> listed line)
@@ -266,6 +277,10 @@ let test_a_listed_type_is_not_a_definition () =
     ; "  type alpha"
     ; "import { beta, type alpha"
     ; "  type alpha as beta,"
+    ; "const text = 'type alpha = string'"
+    ; "import { type alpha } from './type alpha = string'"
+    ; "type alpha /* not a definition = */"
+    ; "type alpha<T extends { p: '>' }>"
     ; "export type Alphas = readonly alpha[]"
     ];
   listed ~cut:true "export type alpha"
@@ -388,6 +403,187 @@ let test_an_outline_is_what_the_lines_say () =
       (String.split_on_char '\n' text)
 ;;
 
+let test_aliases_use_source_in_the_outline () =
+  let ts = repo ^ "/types.ts" in
+  let tag line name =
+    Yojson.Safe.to_string
+      (`Assoc
+         [ "_type", `String "tag"
+         ; "kind", `String "alias"
+         ; "language", `String "TypeScript"
+         ; "line", `Int line
+         ; "name", `String name
+         ])
+  in
+  let tags =
+    String.concat
+      "\n"
+      [ {|{"_type": "tag", "name": "types.ts", "line": 1, "extras": "inputFile"}|}
+      ; tag 2 "alpha"
+      ; tag 4 "beta"
+      ; tag 6 "gamma"
+      ; tag 17 "beyond"
+      ; "=\n"
+      ]
+  in
+  let source = "import {\ntype alpha\n} from './words'\n  type beta\n  = number\nconst word = 'type gamma = number'\n" in
+  let read source =
+    let run, _ = sandbox [ finished (ts ^ "\000f\000" ^ tags ^ "\000" ^ source) ] in
+    match Answer.outline ~run ~budget_sec ~root ~path:ts with
+    | Error _ -> Alcotest.fail "the sandbox supplied a readable outline"
+    | Ok text -> text
+  in
+  let text = read source in
+  says text "type beta";
+  says text "3 TypeScript alias tags";
+  List.iter (silent_on text) [ "alpha"; "gamma"; "beyond" ];
+  let cut = read "import {\ntype alpha\n} from './words'\nexport type beta<\n" in
+  says cut "4 TypeScript alias tags";
+  silent_on cut "Ctags found no definition";
+  silent_on cut "type beta"
+;;
+
+let test_uncertain_aliases_cannot_displace_a_declaration () =
+  let tagged ~line ~pattern =
+    let row =
+      Yojson.Safe.to_string
+        (`Assoc
+           [ "_type", `String "tag"
+           ; "kind", `String "alias"
+           ; "language", `String "TypeScript"
+           ; "pattern", `String pattern
+           ; "line", `Int line
+           ; "name", `String "alpha"
+           ])
+    in
+    {|{"_type":"tag","extras":"inputFile","name":"file","line":1}|} ^ "\n" ^ row ^ "\n=\n"
+  in
+  let lookup ?refuse_at ?(served = ref 0) sources =
+    let run, _ =
+      sandbox
+        [ finished (found (List.map (fun (path, _) -> path, 1) sources))
+        ; finished
+            (folder
+             ^ String.concat ""
+                 (List.map
+                    (fun (_, (first, _)) -> tagged ~line:1 ~pattern:("/^" ^ first ^ "$/"))
+                    sources))
+        ]
+    in
+    let calls = ref 0 and asked = ref [] in
+    let run ~timeout_sec argv =
+      incr calls;
+      if !calls < 3 then run ~timeout_sec argv
+      else (
+        let rec read = function
+          | [] -> []
+          | file :: _first :: _last :: rest ->
+            let base = Filename.basename file in
+            let first, following = List.assoc base sources in
+            let here = window (first :: following) in
+            asked := base :: !asked;
+            here :: read rest
+          | [ _ ] | [ _; _ ] -> Alcotest.fail "each source window needs a file and bounds"
+        in
+        let windows = read (List.drop 6 argv) in
+        if refuse_at = Some (!calls - 2)
+        then refused Lookup.Path_missing
+        else (
+          served := !served + List.length windows;
+          finished (folder ^ String.concat "" windows)))
+    in
+    let answer = by_name run in
+    answer, List.rev !asked, !calls
+  in
+  let uses =
+    List.init 8 (fun i -> Printf.sprintf "a%d.ts" i, ("type alpha", [ "} from './z'" ]))
+  in
+  let paths = List.map fst uses in
+  let named source = uses @ [ "z.ts", source ] in
+  let text, asked, calls = lookup (named ("export type alpha = number", [])) in
+  Alcotest.(check int) "one source read for nine candidates" 3 calls;
+  Alcotest.(check (list string)) "read likely definitions first" ("z.ts" :: paths) asked;
+  says text "repo/z.ts:1 export type alpha";
+  says text "repo/a0.ts: 1";
+  let many = named ("export type alpha<", [ " T extends string"; "> = T[]" ]) in
+  let text, asked, calls = lookup many in
+  Alcotest.(check int) "a single batch includes the multiline definition" 3 calls;
+  Alcotest.(check (list string)) "each candidate is asked once" (paths @ [ "z.ts" ]) asked;
+  says text "repo/z.ts:1 export type alpha";
+  says text "8 other lines";
+  says text "8 TypeScript alias tags";
+  let failed, _, calls = lookup ~refuse_at:1 many in
+  Alcotest.(check int) "stop after the first refusal" 3 calls;
+  says failed "9 other lines";
+  says failed "9 lines with possible TypeScript aliases";
+  silent_on failed "No assignment was confirmed";
+  says failed "place changed";
+  let declarations = List.map (fun path -> path, ("type alpha = number", [])) paths in
+  let text, asked, calls = lookup declarations in
+  Alcotest.(check int) "stop at six confirmed definitions" 3 calls;
+  Alcotest.(check (list string)) "no read for undisplayed candidates" (List.take 6 paths) asked;
+  says text "2 lines with possible TypeScript aliases";
+  let imports =
+    List.init 147 (fun i -> Printf.sprintf "u%03d.ts" i, ("type alpha", [ "} from './z'" ]))
+  in
+  let six = List.take 5 declarations @ imports @ [ "z.ts", ("export type alpha", [ " = string" ]) ] in
+  let text, asked, calls = lookup six in
+  Alcotest.(check bool) "at most four source reads with only one display slot left" true (calls - 2 <= 4);
+  Alcotest.(check (list string)) "still reads each candidate once" (List.map fst six) asked;
+  says text "repo/z.ts:1 export type alpha";
+  says text "147 other lines";
+  let served = ref 0 in
+  let partial, _, calls = lookup ~served ~refuse_at:2 six in
+  Alcotest.(check int) "no further source reads after a failed second batch" 4 calls;
+  says partial "repo/a0.ts:1 type alpha";
+  says partial "148 other lines";
+  says partial "place changed";
+  says partial (Printf.sprintf "%d lines with possible TypeScript aliases" (List.length six - !served));
+  says partial (Printf.sprintf "%d TypeScript alias tags" (!served - 5));
+  silent_on partial "repo/z.ts:1 ";
+  let unshown = List.init 8 (fun i -> Printf.sprintf "d%d.ts" i, ("type alpha", [ " = string" ])) in
+  let text, _, calls = lookup unshown in
+  Alcotest.(check int) "one source read confirms all eight aliases" 3 calls;
+  says text "repo/d5.ts:1 type alpha";
+  silent_on text "repo/d6.ts:1 type alpha";
+  says text "and 2 definitions more";
+  says text "It appears nowhere else."
+;;
+
+let test_many_alias_hits_in_one_file_are_bounded () =
+  let n = Answer.files_told_apart + 7 in
+  let lines = List.init n (fun i -> i + 1) in
+  let row line =
+    Printf.sprintf
+      {|{"_type":"tag","name":"alpha","kind":"alias","language":"TypeScript","line":%d}|}
+      line
+  in
+  let tags =
+    {|{"_type":"tag","extras":"inputFile","name":"many.ts","line":1}|}
+    ^ "\n" ^ String.concat "\n" (List.map row lines) ^ "\n=\n"
+  in
+  let run, initial =
+    sandbox
+      [ finished (found (List.map (fun line -> "many.ts", line) lines))
+      ; finished (folder ^ tags)
+      ]
+  in
+  let windows = ref 0 in
+  let run ~timeout_sec argv =
+    if List.length !initial < 2 then run ~timeout_sec argv
+    else (
+      let count = List.length (List.drop 6 argv) / 3 in
+      windows := !windows + count;
+      (* The file disappeared after Ctags saw it. No excerpt was read. *)
+      finished (folder ^ String.make count '\000'))
+  in
+  let text = by_name run in
+  Alcotest.(check int) "a bounded number of windows" Answer.files_told_apart !windows;
+  says text (Printf.sprintf "%d lines with possible TypeScript aliases" n);
+  says text (Printf.sprintf "%d other lines" n);
+  silent_on text "No assignment was confirmed"
+;;
+
 let test_an_outline_needs_ctags () =
   let without, _ = sandbox [ refused Lookup.Ctags_missing ] in
   (match outline without with
@@ -415,6 +611,9 @@ let () =
         ; case "an unrecognised definition is not denied" test_an_unrecognised_definition_is_not_denied
         ; case "no text asks nothing more" test_no_text_asks_nothing_more
         ; case "a listed type is not a definition" test_a_listed_type_is_not_a_definition
+        ; case "alias declarations precede unresolved candidates" test_uncertain_aliases_cannot_displace_a_declaration
+        ; case "a single file cannot exhaust source reads" test_many_alias_hits_in_one_file_are_bounded
+        ; case "aliases in a file outline need source" test_aliases_use_source_in_the_outline
         ; case "a stopped search does not deny" test_a_stopped_search_does_not_deny
         ; case "many files are told apart in part" test_many_files_are_told_apart_in_part
         ; case "a cut search gives a lower bound" test_a_cut_search_gives_a_lower_bound

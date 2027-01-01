@@ -48,6 +48,7 @@ type open_activity = Response_open of open_response | Tool_open of open_tool
 type preparation_phase = Task_preparation | World_preparation | Context_preparation | Prompt_preparation
   | Tool_preparation | Skill_preparation
   | Lane_inputs_preparation | Workspace_memory_preparation | Wiki_preparation
+  | Addon_start_wait
 type preparation_outcome = Prepared | Rejected | Raised | Cancelled
 type preparation_state =
   | Preparation_active

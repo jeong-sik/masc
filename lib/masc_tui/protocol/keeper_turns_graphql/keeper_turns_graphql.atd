@@ -46,6 +46,7 @@ type keeper_turn_preparation_phase = [
   | Phase_lane_inputs <json name="LANE_INPUTS">
   | Phase_workspace_memory <json name="WORKSPACE_MEMORY">
   | Phase_wiki <json name="WIKI">
+  | Phase_addon_start_wait <json name="ADDON_START_WAIT">
 ] <ocaml repr="classic">
 
 type keeper_turn_preparation_state = [

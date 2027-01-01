@@ -201,7 +201,7 @@ function mapRelayTurnActivity(
 }
 
 function mapRelayPreparationPhase(
-  raw: 'TASK' | 'WORLD' | 'CONTEXT' | 'PROMPT' | 'TOOLS' | 'SKILLS' | 'LANE_INPUTS' | 'WORKSPACE_MEMORY' | 'WIKI' | '%future added value',
+  raw: 'TASK' | 'WORLD' | 'CONTEXT' | 'PROMPT' | 'TOOLS' | 'SKILLS' | 'LANE_INPUTS' | 'WORKSPACE_MEMORY' | 'WIKI' | 'ADDON_START_WAIT' | '%future added value',
 ): Result<string, ApiError> {
   switch (raw) {
     case 'TASK':
@@ -216,6 +216,8 @@ function mapRelayPreparationPhase(
       return ok('tools')
     case 'SKILLS':
       return ok('skills')
+    case 'ADDON_START_WAIT':
+      return ok('addon_start_wait')
     case 'LANE_INPUTS':
       return ok('lane_inputs')
     case 'WORKSPACE_MEMORY':

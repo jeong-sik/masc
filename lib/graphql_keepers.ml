@@ -1603,6 +1603,7 @@ let make_turn_types () =
         ; Schema.enum_value "WORKSPACE_MEMORY"
             ~value:Preview.Workspace_memory_preparation
         ; Schema.enum_value "WIKI" ~value:Preview.Wiki_preparation
+        ; Schema.enum_value "ADDON_START_WAIT" ~value:Preview.Addon_start_wait
         ]
   in
   let preparation_state_enum =

@@ -214,6 +214,15 @@ describe('what a running turn is doing', () => {
     const sentence = () => progress()?.textContent?.replace(/\s+/g, ' ').trim()
     const step = { phase: 'workspace_memory', turn_ref: null, started_at_unix: now - 4, state: 'active', finished_at_unix: null, elapsed_ns: null }
 
+    const wait = { ...step, phase: 'addon_start_wait' }
+    send(wait)
+    await waitFor(() => expect(sentence()).toMatch(/^작업 중 · Add-on 시작 대기 중 · [45]s · Keeper 턴$/))
+    send({ ...wait, state: 'prepared', finished_at_unix: now - 1, elapsed_ns: '3000000000' })
+    await waitFor(() => expect(sentence()).toBe('작업 중 · Add-on 대기 종료 · Keeper 턴'))
+    send({ ...wait, state: 'cancelled', finished_at_unix: now, elapsed_ns: '4000000000' })
+    await waitFor(() => expect(sentence()).toBe('Add-on 대기 취소 · Keeper 턴'))
+    expect(progress()?.getAttribute('data-tone')).toBe('bad')
+
     send(step)
     await waitFor(() => expect(sentence()).toMatch(/^작업 중 · 준비 중 · 공유 기억 · [45]s · Keeper 턴$/))
     expect(progress()?.getAttribute('data-tone')).toBe('info')

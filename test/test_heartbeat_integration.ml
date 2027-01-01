@@ -1793,13 +1793,35 @@ let test_direct_admission_at_a_server_start () =
       let keeper_turn_id =
         Keeper_turn_allocation.allocate ~config ~keeper_name |> require "allocate"
       in
-      let admit () =
-        Keeper_direct_turn_start.admit ~ctx ~keeper_turn_id ~operation_id keeper_name
+      let admit interrupt_token () =
+        Keeper_turn_preview_owner.with_owner ~interrupt_token
+          ~observation:(Keeper_turn_preview_owner.create_turn_observation ()) (fun () ->
+            Keeper_direct_turn_start.admit ~ctx ~keeper_turn_id ~operation_id keeper_name)
       in
-      (match Eio.Time.with_timeout ctx.clock 0.1 (fun () -> Ok (admit ())) with
-       | Error `Timeout -> ()
-       | Ok _ -> fail "direct admission finished while a readable Add-on was starting");
-      let admission = Eio.Fiber.fork_promise ~sw:ctx.sw admit in
+      let scope interrupt_token =
+        Option.bind (Keeper_turn_preview.current_for_turn ~base_path ~keeper_name ~interrupt_token)
+          (fun preview -> preview.preparation)
+      in
+      let await_wait interrupt_token =
+        let rec wait () =
+          match scope interrupt_token with
+          | Some { phase = Addon_start_wait; state = Preparation_active; _ } -> ()
+          | _ -> Eio.Time.sleep ctx.clock first_cycle_poll_interval_sec; wait ()
+        in
+        Eio.Time.with_timeout_exn ctx.clock first_cycle_deadline_sec wait
+      in
+      let cancelled = Keeper_interrupt_token.fresh () in
+      Eio.Fiber.first
+        (fun () -> ignore (admit cancelled ()); fail "admitted before startup settled")
+        (fun () -> await_wait cancelled);
+      check bool "cancellation retires the observed wait" true
+        (match scope cancelled with
+         | Some { phase = Addon_start_wait; state = Preparation_finished { outcome = Cancelled; _ }; _ } -> true
+         | _ -> false);
+      let current = Keeper_interrupt_token.fresh () in
+      let admission = Eio.Fiber.fork_promise ~sw:ctx.sw (admit current) in
+      await_wait current;
+      check bool "the previous slot cannot see this wait" true (Option.is_none (scope cancelled));
       Keeper_keepalive_signal.wakeup_keeper ~base_path keeper_name;
       Eio.Time.with_timeout_exn ctx.clock first_cycle_deadline_sec (fun () ->
         let rec wake_received () =
@@ -1815,6 +1837,10 @@ let test_direct_admission_at_a_server_start () =
         !end_start ();
         match Eio.Promise.await_exn admission with
         | Ok start ->
+          check bool "a settled worker ends the wait" true
+            (match scope current with
+             | Some { phase = Addon_start_wait; state = Preparation_finished { outcome = Prepared; _ }; _ } -> true
+             | _ -> false);
           check bool "the same request passed admission after the worker settled" true
             (Keeper_chat_operation.Operation_id.equal operation_id start.operation.operation_id)
         | Error (Keeper_request_outcome.Turn_failed { failure; _ }) ->

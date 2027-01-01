@@ -29,5 +29,7 @@ val admit :
 (** [admit ~ctx ~keeper_turn_id ~operation_id keeper_name] takes up the claimed
     operation. During server start it waits for this Keeper's Add-ons within
     the same bound as its heartbeat, then reads the current turn resources.
+    Only an actual wait opens a live [Addon_start_wait] on this operation.
+    Its end does not certify that every worker started.
     An operation that stalled with nothing saved starts from its
     admitted input like any other. [Error] ends the request. *)

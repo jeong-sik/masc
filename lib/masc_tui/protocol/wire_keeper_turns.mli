@@ -74,6 +74,7 @@ type turn_preparation_phase =
   | Prep_lane_inputs
   | Prep_workspace_memory
   | Prep_wiki
+  | Prep_addon_start_wait
 
 type turn_preparation_state =
   | Prep_active

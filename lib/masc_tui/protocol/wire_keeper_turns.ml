@@ -70,6 +70,7 @@ type turn_preparation_phase =
   | Prep_lane_inputs
   | Prep_workspace_memory
   | Prep_wiki
+  | Prep_addon_start_wait
 
 type turn_preparation_state =
   | Prep_active
@@ -235,6 +236,7 @@ let turn_preparation_phase_of_string raw =
   | "lane_inputs" -> Some Prep_lane_inputs
   | "workspace_memory" -> Some Prep_workspace_memory
   | "wiki" -> Some Prep_wiki
+  | "addon_start_wait" -> Some Prep_addon_start_wait
   | _ -> None
 
 let turn_preparation_state_of_string raw =
@@ -278,6 +280,7 @@ let turn_preparation_phase_tag = function
   | Prep_lane_inputs -> 6
   | Prep_workspace_memory -> 7
   | Prep_wiki -> 8
+  | Prep_addon_start_wait -> 9
 
 let equal_turn_preparation_phase a b =
   Int.equal (turn_preparation_phase_tag a) (turn_preparation_phase_tag b)
@@ -525,6 +528,7 @@ let turn_preparation_phase_of_gql = function
   | Keeper_turns_graphql_t.Phase_lane_inputs -> Prep_lane_inputs
   | Keeper_turns_graphql_t.Phase_workspace_memory -> Prep_workspace_memory
   | Keeper_turns_graphql_t.Phase_wiki -> Prep_wiki
+  | Keeper_turns_graphql_t.Phase_addon_start_wait -> Prep_addon_start_wait
 
 let turn_preparation_state_of_gql = function
   | Keeper_turns_graphql_t.State_active -> Prep_active

@@ -12,6 +12,7 @@ from air import AirEngine
 from hub import BroadcastHub
 from inputs import Refusal, require_enum, require_int, require_str
 from models import TrackSource, apple_song_id, keeper_track, plain, slug, spotify_track_uri, video_id
+from panel_inbox import first_reply_window
 import reserve_desk
 from search import AutomaticFiles, ComparisonPool, Gaps, TrackSearcher, Unregistered, _probe_duration_sync
 from song_choices import unified_song_choices
@@ -222,6 +223,10 @@ def _presenter_result(air: AirEngine, hub: BroadcastHub, actor: str | None, revi
     station = _check_result(air, actor, channel_id, revision, now)
     if not actor:
         return result
+    # A private invitation can arrive during a catalogue lookup. Check at
+    # return, and put the clock before a potentially long page of tracks.
+    if window := first_reply_window(air, actor, channel_id, now):
+        result = {"first_reply_window": window, **result}
     ch = station.channel(channel_id)
     context = air.scripts.music_context(ch, actor, now) if "comparison" in result else None
     if context:

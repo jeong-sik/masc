@@ -2184,6 +2184,16 @@ the first outstanding host draft for the current programme, or null. It
 includes the revision, review state and recording ID. Only the author sees
 this summary in their shift. A request for changes stays attached to that draft.
 
+While the presenter is holding the next reviewed question for your first
+answer, `radio_search` on that channel and the question in your ordinary
+`radio_inbox` can show `first_reply_window`. Its `hold_limit_at` and whole
+`remaining_seconds` come from the current playout clock. The hold can end
+early at a cut without suitable filler. A song already playing can also
+outlast the hold. Read the invitation in your inbox before answering or
+declining. The search result carries no question or guest identity. After
+submission, use `reply_script` for review. Delivery-scoped invitations keep
+the same revision as time passes.
+
 Before writing the next line, check `my_active_shift.last_script_edit` in
 `radio_status`. A guest sees their own `last_script_edit` on a question in
 `radio_inbox` with history enabled. The optional object pairs the last

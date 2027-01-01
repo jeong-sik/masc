@@ -772,6 +772,73 @@ class GuestAnswers(ScriptDeskCase):
         self.assertEqual((await self.next_daily_item())["audio_file"], "station-theme.mp3")
         self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
 
+    async def guest_search(self, actor="guest-c", channel="main", **options):
+        return await self.call(actor, "radio_search", channel=channel, source="catalog",
+                               query=self.track["title"], **options)
+
+    async def test_only_the_invited_guest_sees_the_first_reply_clock_on_this_channel(self):
+        ask = await self.review_invitation()
+        self.review_window(opening=180, review=900)
+        limit = self.now + 180
+        self.now += 17.626
+        page = await self.guest_search()
+        self.assertEqual(page["first_reply_window"], {"hold_limit_at": limit, "remaining_seconds": 162})
+        for private in ("ask_id", "thread_id", "question", "host_text"):
+            self.assertNotIn(ask[private], str(page))
+        for other in ("host-a", "host-b"):
+            self.assertNotIn("first_reply_window", await self.guest_search(actor=other))
+        self.assertNotIn("first_reply_window", await self.guest_search(channel="cinema"))
+        self.assertNotIn("first_reply_window", self.air.public_on_air("main"))
+        self.air.wired_outputs.remove("panel-guest-c")
+        self.assertNotIn("first_reply_window", await self.guest_search())
+        self.air.wired_outputs.add("panel-guest-c")
+        self.now += 103.2
+        pair = await self.guest_search(compare_with="하늘")
+        self.assertIn("comparison", pair)
+        clock = pair["first_reply_window"]
+        self.assertEqual(clock, {"hold_limit_at": limit, "remaining_seconds": 59})
+        invitation, = (await self.call("guest-c", "radio_inbox", include_history=False))["questions"]
+        self.assertEqual(invitation["first_reply_window"], clock)
+        await self.answer_draft(ask)
+        self.assertNotIn("first_reply_window", await self.guest_search())
+        submitted, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertNotIn("first_reply_window", submitted)
+        self.assertEqual(submitted["reply_script"]["state"], "in_review")
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "open")
+
+    async def test_search_finishes_after_the_hold_without_creating_more_time(self):
+        ask = await self.review_invitation()
+        self.review_window(opening=180, review=900)
+        _, grant = self.reserve_invitation(ask)
+        before = await self.call("guest-c", "radio_inbox", grant=grant)
+        self.assertNotIn("first_reply_window", before["question"])
+        self.now += 144.765
+        current, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertEqual(current["first_reply_window"]["remaining_seconds"], 35)
+        second = await self.call("guest-c", "radio_inbox", grant=grant)
+        self.assertEqual(second["question_revision"], before["question_revision"])
+        lookup = self.worker.search.search
+
+        async def finish_late(*args, **kwargs):
+            rows = await lookup(*args, **kwargs)
+            self.now += 36
+            return rows
+
+        with patch.object(self.worker.search, "search", new=finish_late):
+            page = await self.guest_search()
+        self.assertNotIn("first_reply_window", page)
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "open")
+        await self.next_daily_item()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+
+    async def test_search_does_not_call_an_unreviewed_invitation_a_first_draft(self):
+        await self.review_invitation(ad_lib=True)
+        self.review_window(opening=180)
+        self.assertNotIn("first_reply_window", await self.guest_search())
+        question, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertNotIn("first_reply_window", question)
+
     async def test_review_window_does_not_delay_an_already_approved_pair(self):
         ask = await self.review_invitation()
         self.review_window()

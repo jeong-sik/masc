@@ -1617,6 +1617,12 @@ let reading entry =
     state
 ;;
 
+let windows entry =
+  match reading entry with
+  | Reported (first, rest) -> first :: rest
+  | Reported_no_windows _ | Not_reported_since_start -> []
+;;
+
 (* The mutex owns publication of immutable per-scope observations. Like
    {!Runtime_quota_window}, nothing inside the lock suspends. *)
 module Scopes = Runtime_quota_window.Scope_table
@@ -1686,9 +1692,7 @@ let publish_limits ~scope ~now ~origin ~source ~before after =
       | Every_model_group_must_be_spent -> changed_pools ~now before after
       | One_spent_window_refuses | Every_window_must_be_spent -> []
     in
-    (* A limit kept for a model group that this answer leaves out holds that
-       group only, so the account is judged without it. *)
-    let held = Observations.newest_snapshot source after.observations in
+    let held = List.filter (fun (r : recorded) -> r.source = source) (windows after) in
     (match scope_room ~coverage ~now held, origin with
      | Spent_until resets_at, (Read_at _ | Pushed | Restored) ->
        Runtime_quota_window.note_read_spent_until_at ~now ~scope ~resets_at

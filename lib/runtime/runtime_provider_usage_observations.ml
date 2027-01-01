@@ -113,40 +113,6 @@ let precedes_claude_overage_rejection ~observed_at source (window : window) obse
       | Credit_retracted -> false)
 ;;
 
-(* An answer that lists fewer model groups than the one before it, and no limit
-   of this group, says nothing of the group. A limit of it that was seen spent
-   stays until the reset it stated. A limit missing from a group the answer does
-   list is gone: the provider turned it off. *)
-let of_left_out_group ~observed_at ~reported observations (held : recorded) =
-  match held.window.model_group with
-  | None -> false
-  | Some group ->
-    let lists_fewer (window : window) =
-      match window.model_group with
-      | Some listed -> listed.count < group.count
-      | None -> false
-    in
-    let is_reported held_key =
-      List.exists (fun window -> Window_key.compare held_key (key window) = 0) reported
-    in
-    let group_is_listed =
-      Window_map.exists
-        (fun other_key (other : recorded) ->
-           other.source = held.source
-           && Float.equal other.observed_at held.observed_at
-           && other.window.model_group = Some group
-           && is_reported other_key)
-        observations.windows
-    in
-    List.exists lists_fewer reported
-    && (not group_is_listed)
-    && Runtime_provider_usage_limits.gates_model_calls held.window
-    && Runtime_provider_usage_limits.window_is_spent held.window
-    && (match Runtime_provider_usage_limits.reset_for_routing held.window.resets_at with
-        | Some reset -> Float.compare (Float.of_int reset) observed_at > 0
-        | None -> false)
-;;
-
 let apply_report ~observed_at (report : report) observations =
   let shape = report_shape report.source in
   match shape, report.windows with
@@ -207,10 +173,7 @@ let apply_report ~observed_at (report : report) observations =
                     && not
                          (List.exists
                             (fun window -> Window_key.compare held_key (key window) = 0)
-                            reported_windows)
-                    && not
-                         (of_left_out_group ~observed_at ~reported:reported_windows
-                            observations held)))
+                            reported_windows)))
                observations.windows
            in
            ( false
@@ -252,16 +215,6 @@ let recorded_windows observations =
   |> List.filter_map (fun (_, (held : recorded)) ->
        if is_retraction held.window then None else Some held)
 ;;
-
-let newest_snapshot source observations =
-  match Source_map.find_opt source observations.snapshots with
-  | None -> []
-  | Some at ->
-    List.filter
-      (fun (held : recorded) -> held.source = source && Float.equal held.observed_at at)
-      (recorded_windows observations)
-;;
-
 let state observations =
   match recorded_windows observations with
   | first :: rest -> Reported (first, rest)

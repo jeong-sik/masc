@@ -427,9 +427,7 @@ val scope_room : coverage:gate_coverage -> now:float -> recorded list -> scope_r
 
 val record : scope:Runtime_quota_window.scope -> observed_at:float -> report -> unit
 (** HTTP and Antigravity reads are complete snapshots: windows omitted by a
-    newer report from the same source are removed. A spent limit of an
-    Antigravity model group that the newer report leaves out altogether stays
-    until its reset and holds only that group. Claude/Codex events and
+    newer report from the same source are removed. Claude/Codex events and
     Codex reads allow absent windows, so they merge only stated values.
     An older or equal observation cannot replace a window or restore one
     removed by a newer complete report. Empty complete reports retain their

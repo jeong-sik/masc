@@ -3340,9 +3340,9 @@ let test_room_counts_from_when_the_read_was_sent () =
       , true )
     ; ( "an answer that repeats a reading from before it"
       , (fun ~scope ->
-          (* A newer source row, so the report itself is accepted. *)
+          (* A limit of its own: an older reading of a held one is dropped. *)
           Usage.record_read ~scope ~asked_at:answered ~observed_at:(room_now -. 1.)
-            (report_of Usage.Muse_usage_read [ weekly open_ ]))
+            (report_of Usage.Muse_usage_read [ gating open_ ]))
       , true )
     ; ( "a report that does not say when it was asked for"
       , (fun ~scope -> Usage.record ~scope ~observed_at:answered room)

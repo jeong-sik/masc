@@ -150,6 +150,22 @@ let disabled db =
   Alcotest.check instruction "no send" Laws.Keep_waiting review.action;
   Alcotest.(check (option string)) "stopped" (Some Signal.superseded) (read db alert.id).stopped
 
+let programme db =
+  let line = Signal.programme_ended in
+  let posted = ok (Database.transaction db (fun writer ->
+    Radio_store.Signals.post writer ~binding:line Signal.Laws.Newsroom_brief
+      [ "source", `String Signal.programme; "reason", `String line; "channel", `String "main" ]
+      ~key:"over" ~returns:(fun _ -> None) ~at ())) in
+  let alert = read db posted.id in
+  let review wired =
+    let reserve =
+      Desk.reserve (desk ~wired db ~warn:unexpected_warning) ~config ~desks:no_desks ~heartbeat:None in
+    let review = ok (Database.transaction db (fun writer -> reserve writer alert ~at)) in
+    review.publish ();
+    review.action in
+  Alcotest.check instruction "whoever is on the air by now" Laws.Send (review [ line ]);
+  Alcotest.check instruction "no output is left to carry it" Laws.Keep_waiting (review outputs)
+
 let publication db =
   let alert = post db ~key:"damaged" [ "source", `String "unknown" ] in
   let warned = ref 0 in

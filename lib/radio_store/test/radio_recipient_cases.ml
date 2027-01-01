@@ -63,6 +63,26 @@ let preparation db =
     notice.id
   | [] | _ :: _ :: _ -> Alcotest.fail "expected one private handover request"
 
+let ending db =
+  let config = station ~next:"sangsu" ~elsewhere:"desk" in
+  let outputs = Signal.programme_ended :: connected in
+  let returns = ok (Lines.returns config ~outputs) in
+  let tick at =
+    let (_ : bool) = ok (Database.transaction db (fun writer ->
+      let* place, _ = Presenters.enter writer config (main config) ~now:at in
+      let* ctx = context config place at in
+      Cues.publish writer ctx ~current:true ~outputs ~returns)) in
+    ok (Signals.due db ~busy:[] ~early:false ~most:10 ~now:at)
+    |> List.filter (fun (notice : Signal.kept) -> String.equal notice.binding Signal.programme_ended) in
+  let slots notices = List.map (fun (notice : Signal.kept) ->
+    ok (Radio_store.Fields.need Radio_store.Fields.as_whole "slot_start" notice.payload),
+    ok (Radio_store.Fields.need Radio_store.Fields.as_whole "slot_end" notice.payload)) notices in
+  let same = Alcotest.(check (list (pair int int))) in
+  same "on the air" [] (slots (tick 100.));
+  same "until the last second" [] (slots (tick 3599.));
+  same "its time is over" [ 0, 3600 ] (slots (tick 3600.));
+  same "one notice for one programme" [ 0, 3600 ] (slots (tick 3601.))
+
 let recheck id db =
   let decide ?(outputs = connected) ?(next = "sangsu") ?(elsewhere = "desk")
       ?(busy = []) label expected =

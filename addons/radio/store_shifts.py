@@ -411,6 +411,15 @@ class ShiftsStoreMixin(StoreSession):
                     self._end_shift_lines(row["id"])
             return cur.rowcount
 
+    def ended_programmes(self, channel: str, at: float) -> list[dict]:
+        """The shifts completed at this instant that the clock had on the air."""
+        rows = self.db.execute(
+            """SELECT * FROM shifts WHERE channel=? AND status='completed' AND updated_at=?
+                 AND EXISTS (SELECT 1 FROM shift_airtime a WHERE a.shift_id=shifts.id)
+               ORDER BY slot_start""", (slug(channel, "channel"), at),
+        )
+        return [dict(row) for row in rows]
+
     def record_shift_break(self, channel: str, slot_start: int, now: float, *, segment_id: str) -> None:
         cid = slug(channel, "channel")
         with self.transaction():

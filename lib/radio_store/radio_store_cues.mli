@@ -22,7 +22,8 @@ val remaining_minutes : Radio_store_clock.context -> int
 val publish :
   Radio_store_database.writing -> Radio_store_clock.context -> current:bool -> outputs:string list ->
   returns:(string -> string option) -> (bool, string) result
-(** Record the preparation, opening and closing that fall due now.
+(** Record the preparation, opening and closing that fall due now, and the
+    programmes that this tick ended.
     Even a late first tick preserves the opening alongside the closing.
     [current] means the last configuration loaded successfully.
     A true result wakes the sender only after the transaction commits. *)

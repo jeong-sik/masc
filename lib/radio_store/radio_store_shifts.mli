@@ -61,6 +61,9 @@ val coming : Radio_store_database.t -> channel:string -> now:float -> (kept list
 
 val outstanding : Radio_store_database.t -> now:float -> (kept list, string) result
 
+val ended : Radio_store_database.t -> channel:string -> at:float -> (kept list, string) result
+(** The shifts completed at this instant that the clock had on the air. *)
+
 val on_duty : Radio_store_database.t -> host:string -> now:float -> (kept option, string) result
 
 val on_air_channels : Radio_store_database.t -> (string list, string) result

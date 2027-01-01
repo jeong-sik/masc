@@ -9,7 +9,7 @@ val calendar : string
 
 type microphone = { host : string; starts : int; ends : int; items : string list option }
 type notice = Review of string list | Silence of string
-type owner = Outside | Planning | Calendar | Reserve | Submission
+type owner = Outside | Planning | Calendar | Reserve | Submission | Programme
 type t = Other of owner | To_presenter of string * microphone | To_editor of string * string * notice
 
 val read : Radio_store.Signal.kept -> (t, string) result

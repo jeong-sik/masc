@@ -52,6 +52,8 @@
 - 끝난 회차는 `radio_shifts(action="report", shift_id=…)`에서 `song_list`(고른 곡과 이유)와 `songs`(나간 곡)를
   나란히 읽습니다. `status`가 `skipped`인 곡은 도중에 끊긴 곡이고, `seconds`는 실제로 나간 초입니다.
   안 나간 곡, 진행자가 대신 튼 곡에서 그 프로그램에 무엇이 어울렸는지 보고 다음 목록을 고릅니다.
+- `reason="programme_ended"`인 `radio_newsroom_brief`는 한 회차가 끝나 보고를 읽을 수 있다는 소식입니다.
+  알림의 `channel`과 그날 `date`로 `radio_shifts(action="list")`를 열고, `slot_start`가 같은 회차의 `shift_id`로 보고를 읽습니다.
 
 ## 선곡하기 전에 원문부터
 

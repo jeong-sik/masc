@@ -9,6 +9,7 @@ import logging
 import reserve_desk
 from editorial import awaiting_refresh, editorial_current
 from models import (
+    PROGRAMME_ENDED,
     REQUEST_RECEIVED,
     AskState,
     ChannelConfig,
@@ -175,6 +176,17 @@ class AirSignalsMixin:
         # Reinstalling without an output cannot authorize a retry on a different one.
         return True if sig["return_binding"] in self.wired_outputs else None
 
+    def _tell_programme_ended(self, channel: str, now: float) -> None:
+        if PROGRAMME_ENDED not in self.wired_outputs:
+            return
+        for shift in self.store.ended_programmes(channel, now):
+            self.store.enqueue_signal(
+                binding=PROGRAMME_ENDED, kind=SignalKind.NEWSROOM_BRIEF,
+                payload={"source": "programme", "reason": PROGRAMME_ENDED, "channel": channel,
+                         "slot_start": shift["slot_start"], "slot_end": shift["slot_end"], "shift_id": shift["id"]},
+                dedup_key=f"{PROGRAMME_ENDED}:{shift['id']}", now=now,
+            )
+
     def _requests_binding(self, host: str | None) -> str:
         if host and self._host_binding(host) != "cue":
             return self._host_binding(host)
@@ -223,6 +235,9 @@ class AirSignalsMixin:
             ch = next((c for c in st.channels if c.id == payload.get("channel") and c.enabled), None)
             if not ch:
                 return False
+            if payload.get("source") == "programme":
+                # It ended, whoever is on the air by now.
+                return sig["binding"] == PROGRAMME_ENDED and PROGRAMME_ENDED in self.wired_outputs
             if payload.get("source") == "editorial":
                 return editorial_current(self, st, ch, sig["binding"], payload, now)
             if payload.get("source") == "music":

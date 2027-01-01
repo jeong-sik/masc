@@ -27,6 +27,14 @@ val request_received : string
 (** Every listener request goes out here too, whoever is on air. The station
     does not choose who hears it. That is up to the cables. *)
 
+val programme : string
+(** The source of the news about a whole programme. *)
+
+val programme_ended : string
+(** The output, and the reason, for a programme whose time is over. The station
+    does not choose who hears it or what they make of it. That is up to the
+    cables. *)
+
 val presenter_line : outputs:string list -> Laws.notice -> string option -> (string, string) result
 (** The first line for this notice and presenter. An empty list means
     Patchbay has not reported the installed outputs yet. *)

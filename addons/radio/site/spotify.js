@@ -206,6 +206,7 @@
       else hold.observe(own, data);
       playing = sounding;
       if (!sounding) return;
+      own.sounded = true;
       window.clearTimeout(own.silence);
       setManual(false);
     }
@@ -298,6 +299,8 @@
       play, stop, observeExit,
       isPlaying: () => playing,
       isManual: () => manual,
+      // Stays true when the recording ends before its slot does.
+      hasSounded: () => Boolean(request?.sounded),
       onDesktop: () => desktop !== null,
       isUncertain: () => Boolean(desktop?.uncertain),
       // A machine that may be playing keeps its recording while it is on air.

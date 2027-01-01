@@ -471,14 +471,22 @@ needs it.
 
 The YouTube player sits below the listening controls. It can start automatically
 when the tab is visible and more than half the player is in view. In the
-background, the receiver can go straight to another connected copy or a
-station feature authorized for this song. This applies to every player choice
+background, the receiver goes straight to another connected copy of the same
+recording and otherwise waits for the view. This applies to every player choice
 except YouTube, including when the service you picked cannot play the song.
 A request restricted to the original
 recording keeps that restriction. If you picked YouTube, bring the player into
 view. After a tab switch the receiver checks the current broadcast position,
 lets an authorized feature finish, and can join the song if it is still on air.
 Speech continues on the station clock.
+
+Chromium browsers load no sound for a Spotify card that opens while the page
+is hidden or fully covered by other windows, and each song opens its own card.
+A song that starts then plays on a connected player that has the same
+recording, such as Apple Music, even if you picked Spotify. That player
+finishes the song, and Spotify returns with the next one that starts while the
+page shows. A card that already sounded keeps its song. With no such player
+the song waits for the page to show.
 See the [YouTube player requirements](https://developers.google.com/youtube/terms/required-minimum-functionality)
 and [background playback policy](https://developers.google.com/youtube/terms/developer-policies).
 

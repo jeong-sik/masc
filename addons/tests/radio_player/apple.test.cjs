@@ -4,7 +4,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const {
   flush, mount, receiver, song, track, declaredVideo, spotify, apple, viewReceiver, onScreenSong,
-  introducedAt, songAt, original, withOriginal, checkingSong, announcedSong, timedReceiver, ordinary,
+  introducedAt, songAt, original, withOriginal, checkingSong, announcedSong, timedReceiver, ordinary, withPromos,
 } = require("./fixture.cjs");
 
 async function appleReceiver(kit) {
@@ -1454,7 +1454,7 @@ function appleBrowser(t) {
   }
   return {
     asks,
-    async open({ preferred, tune = true, locks = shared } = {}) {
+    async open({ preferred, tune = true, locks = shared, card } = {}) {
       const heard = {}, calls = [], urls = [];
       const tab = { calls, urls, primary: true, tell: name => heard[name]?.(), kit: {
         isAuthorized: true, isPlaying: false, playbackState: 0,
@@ -1471,7 +1471,7 @@ function appleBrowser(t) {
         stop() { this.playbackState = 4; this.isPlaying = false; },
       } };
       const r = viewReceiver(t, { tune, timers: {
-        navigator: { locks },
+        navigator: { locks }, SpotifyCard: card,
         ...(preferred && { localStorage: { getItem: key => key === "masc.radio.player.v1" ? preferred : null, setItem() {} } }),
         fetch: async url => {
           urls.push(String(url));
@@ -1754,4 +1754,107 @@ test("coming back to the tab tries a failed Apple Music song again", async t => 
   r.radio.sync(ordinary(148, { id: "am-fail-1", duration: 200, elapsed: 52, track: { source: "apple_music", apple_song: "603", seconds: 200 } }));
   await flush(); await flush(); await flush();
   assert.equal(attempts, 2);
+});
+
+// Spotify's card in the page. `report` is what the latest card says it plays.
+function spotifyCards() {
+  let tell;
+  return {
+    card: {
+      createController(_mount, { uri }, done) {
+        done({
+          play() {}, pause() {}, seek() {},
+          addListener(event, fn) {
+            if (event === "ready") fn();
+            if (event === "playback_update") {
+              tell = state => fn({ data: { playingURI: uri, isPaused: false, duration: 180000, ...state } });
+            }
+          },
+        });
+      },
+    },
+    report: state => tell(state),
+  };
+}
+
+const onBoth = (id, elapsed, appleSong, seconds = 180) => {
+  const data = track(id, {
+    source: "spotify", spotify_id: id.repeat(22), seconds: 180,
+    alternatives: [{ source: "apple_music", apple_song: appleSong, seconds }],
+  });
+  Object.assign(data.playing, { elapsed, duration: 180, remaining: 180 - elapsed });
+  data.channel = { id: "main" };
+  return data;
+};
+
+test("a song that starts behind other windows plays on Apple Music, and Spotify is back with the next one", async t => {
+  const { card, report } = spotifyCards();
+  const tab = await appleBrowser(t).open({ preferred: "spotify", card });
+  const cards = () => tab.spotifyFrame.children.map(frame => frame.src.match(/track\/(\w)/)[1]);
+  tab.radio.sync(onBoth("A", 10, "111"));
+  await settle();
+  report({ position: 10000 });
+  // A card that already sounds keeps the song when another window covers it.
+  tab.hide();
+  tab.advance(10);
+  tab.radio.sync(onBoth("A", 20, "111"));
+  await settle();
+  assert.deepEqual(cards(), ["A"]);
+  assert.deepEqual(tab.calls, []);
+  // The browser would hold back the sound of the next song's card.
+  tab.radio.sync(onBoth("B", 5, "222"));
+  await settle();
+  assert.deepEqual(cards(), []);
+  assert.deepEqual(tab.calls, ["222", 5]);
+  assert.equal(tab.playing(), true);
+  // The song stays where it sounds after the page shows again.
+  tab.show();
+  tab.advance(10);
+  tab.radio.sync(onBoth("B", 15, "222"));
+  await settle();
+  assert.deepEqual(cards(), []);
+  assert.deepEqual(tab.calls, ["222", 5]);
+  assert.equal(tab.playing(), true);
+  tab.radio.sync(onBoth("C", 2, "333"));
+  await settle();
+  assert.deepEqual(cards(), ["C"]);
+  assert.equal(tab.playing(), false);
+});
+
+test("a Spotify card covered before its first sound gives the song to Apple Music", async t => {
+  const { card } = spotifyCards();
+  const tab = await appleBrowser(t).open({ preferred: "spotify", card });
+  tab.radio.sync(onBoth("A", 10, "111"));
+  await settle();
+  assert.equal(tab.spotifyFrame.children.length, 1);
+  tab.hide();
+  tab.advance(5);
+  tab.radio.sync(onBoth("A", 15, "111"));
+  await settle();
+  assert.equal(tab.spotifyFrame.children.length, 0);
+  assert.deepEqual(tab.calls, ["111", 15]);
+});
+
+test("a shorter Spotify recording that ended behind other windows does not start a longer one's last seconds", async t => {
+  const { card, report } = spotifyCards();
+  const tab = await appleBrowser(t).open({ preferred: "spotify", card });
+  tab.radio.sync(onBoth("A", 10, "111", 200));
+  await settle();
+  report({ position: 10000, duration: 165000 });
+  tab.hide();
+  tab.advance(156);
+  report({ position: 165000, duration: 165000, isPaused: true });
+  tab.radio.sync(onBoth("A", 166, "111", 200));
+  await settle();
+  assert.deepEqual(tab.calls, []);
+});
+
+test("without Apple Music a covered Spotify song waits for the page instead of becoming a station song", async t => {
+  const r = viewReceiver(t);
+  r.listening.select("spotify");
+  r.hide();
+  r.radio.sync(withPromos(78, { track: { spotify_id: "A".repeat(22) } }));
+  await flush();
+  assert.equal(r.spotifyFrame.children.length, 1);
+  assert.deepEqual(r.audio.plays, []);
 });

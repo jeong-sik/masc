@@ -2624,6 +2624,7 @@
       const route = listening?.choose(effectiveSeg, {
         channel: activeChannelId,
         videoVisible,
+        pageVisible: () => document.visibilityState !== "hidden",
         deferredVideo: retry?.deferred,
         idleBackup: retry?.idleBackup,
         continuity: onAir.continuity === true,
@@ -2633,6 +2634,7 @@
         announced,
         playingRoute: sameSong && ((playing && !force) || keepStation) ? activeRoute : null,
         pausedRoute: paused ? activeRoute : null,
+        heardRoute: sameSong && !force && spotify.hasSounded() ? activeRoute : null,
         apple: apple.isReady() && (!apple.isElsewhere() || listening?.preferred === "apple_music"),
         checkApple: apple.mayCheck(seg?.id),
         soloist: canUseDesktop(),

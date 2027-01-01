@@ -336,6 +336,14 @@
     return preferred !== "youtube" && !ready.pausedRoute && ready.videoVisible?.() === false;
   }
 
+  // A browser loads no sound for another service's card that opens in a page
+  // nobody can see. The card stays silent until the page shows again. One that
+  // already sounded for this song plays on.
+  function isHeldBack(item, ready) {
+    return item?.connected === false && ready.pageVisible?.() === false
+      && ![ready.playingRoute, ready.pausedRoute, ready.heardRoute].includes(item.key);
+  }
+
   function autoRank(item) {
     if (!item.connected) return 4;
     if (item.provider === "apple_music") return 0;
@@ -524,14 +532,19 @@
     }
     let choices = options(seg, ready);
     // Occlusion and scrolling are not playback failures. Switch away from YouTube
-    // only for a real connected same-song provider or an Apple grant probe;
+    // or a silent card only for a real connected same-song provider or an Apple grant probe;
     // never hijack to a station substitute or promo while waiting for view.
-    if (choices[0]?.provider === "youtube" && skipVideo(ready)) {
+    if ((choices[0]?.provider === "youtube" && skipVideo(ready)) || isHeldBack(choices[0], ready)) {
       const audio = choices.filter(c => c.provider !== "youtube"
         && !c.substitute && !c.promo && !c.signal
         && (c.connected || c.checkApple));
       if (audio.length) choices = audio;
     }
+    // The player that took the song behind other windows finishes it. The
+    // listener's own service returns with the next song.
+    const carrying = !pendingSelection && choices[0]?.connected === false
+      && choices.find(c => c.connected && c.key === ready.playingRoute);
+    if (carrying) choices = [carrying, ...choices.filter(c => c !== carrying)];
     if (awaitingBackup && ready.playingRoute === awaitingBackup) awaitingBackup = null;
     if (awaitingBackup && choices.some(c => c.key !== awaitingBackup && !c.checking && !c.waiting)) {
       unavailable.add(awaitingBackup);

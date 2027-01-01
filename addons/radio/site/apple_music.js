@@ -80,7 +80,8 @@
     async function find(seg, refused = null) {
       if (!seg?.track || seg.kind !== "track" || !seg.id || !canPlay()) return null;
       const preferred = window.RadioListening?.preferred || "auto";
-      if (preferred !== "auto" && preferred !== "apple_music") return null;
+      // For a listener who chose Spotify, Apple Music plays behind other windows.
+      if (!["auto", "apple_music", "spotify"].includes(preferred)) return null;
       const shop = storefront();
       const key = refused ? `${seg.id}:${shop}:alt:${refused}` : `${seg.id}:${shop}`;
       if (answers.has(key)) return answers.get(key);

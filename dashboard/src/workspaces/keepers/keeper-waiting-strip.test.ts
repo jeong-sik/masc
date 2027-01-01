@@ -1,17 +1,12 @@
 import { html } from '../../lib/html'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { apiGet, apiMutate } from '../../core/transport'
-import { err, ok } from '../../lib/result'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { fetchKeeperWaitingInventoryApi } from './keeper-waiting-inventory-api'
 import { compactWaitingPreviewText, groupMembers, groupWaitingRows, KeeperWaitingStrip } from './keeper-waiting-strip'
 import type { KeeperWaitingInventoryData, KeeperWaitingRow } from './types'
-
-vi.mock(import('../../core/transport'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  apiGet: vi.fn(),
-  apiMutate: vi.fn(),
-}))
 
 function row(
   source: string,
@@ -234,7 +229,7 @@ describe('KeeperWaitingStrip', () => {
 describe('taking events out of the queue', () => {
   const queued = (id: string) => ({ source_ref: id.repeat(64), source_incarnation: '7' })
   const waitingMessage = {
-    source: 'event_queue_pending', waiting_on: 'connector_attention', what: '외부 메시지 도착', next_action: 'none',
+    keeper_name: 'sangsu', source: 'event_queue_pending', waiting_on: 'connector_attention', what: '외부 메시지 도착', next_action: 'none',
     since: 1, due_at: null,
   }
   let host: HTMLDivElement | null = null
@@ -245,11 +240,36 @@ describe('taking events out of the queue', () => {
     host = null
   }
 
+  beforeEach(() => {
+    resetAuthStateForTests()
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'test' })
+  })
+
   afterEach(() => {
     unmount()
-    vi.mocked(apiGet).mockReset()
-    vi.mocked(apiMutate).mockReset()
+    resetShellStateForTests()
+    resetAuthStateForTests()
+    vi.unstubAllGlobals()
   })
+
+  type Operation = { action: string; source_ref: string; source_incarnation: string; operator_operation_id: string }
+  function receipt({ action, source_ref, source_incarnation, operator_operation_id }: Operation) {
+    return {
+      schema: 'keeper_event_queue.operator.result.v1', ok: true, keeper_name: 'sangsu',
+      operation: { action, source_ref, source_incarnation, operator_operation_id },
+      result: { status: 'applied', transition_id: 'transition-' + source_ref },
+      audit: { recorded: true },
+    }
+  }
+  function serve(reply: (op: Operation, count: number) => Response | Promise<Response> = op => Response.json(receipt(op))) {
+    const sent: [string | undefined, string, Operation][] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const op = JSON.parse(String(init?.body)) as Operation
+      sent.push([init?.method, String(input), op])
+      return reply(op, sent.length)
+    }))
+    return sent
+  }
 
   function mount(rows: readonly KeeperWaitingRow[], cancel?: { isTurnRunning: boolean; onDone: () => void }) {
     unmount()
@@ -258,7 +278,7 @@ describe('taking events out of the queue', () => {
     render(html`
       <${KeeperWaitingStrip}
         inventory=${inventory(rows)}
-        cancel=${cancel && { keeperName: 'sangsu', ...cancel }}
+        cancel=${cancel && { keeperName: 'sangsu', refreshing: false, ...cancel }}
       />
     `, { container: host })
     return [...host.querySelectorAll('button')]
@@ -266,8 +286,7 @@ describe('taking events out of the queue', () => {
 
   /** The rows as the server's answer gives them. */
   async function read(rows: readonly unknown[]): Promise<readonly KeeperWaitingRow[]> {
-    vi.mocked(apiGet).mockImplementation(async (_path, opts) =>
-      ok(opts!.decode!({ rows, total_row_count: rows.length, oldest_age_seconds: null }, 200)) as never)
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ rows, total_row_count: rows.length, oldest_age_seconds: null })))
     const answer = await fetchKeeperWaitingInventoryApi('sangsu')
     if (!answer.ok) throw new Error(answer.error.message)
     return answer.value.rows
@@ -278,25 +297,25 @@ describe('taking events out of the queue', () => {
       { ...waitingMessage, detail: { ...queued('a'), group_count: 2, group_members: [queued('a'), queued('b')] } },
       { ...waitingMessage, source: 'schedule_waiting', waiting_on: 'keeper_wake', what: '예약', detail: {} },
     ])
-    vi.mocked(apiMutate).mockResolvedValue(ok({}) as never)
+    const sent = serve()
     const onDone = vi.fn()
     const buttons = mount(rows, { isTurnRunning: false, onDone })
     expect(buttons).toHaveLength(1)
     fireEvent.click(buttons[0]!)
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(apiMutate).mock.calls.map(([method, path, body]) => [method, path, body])).toEqual(
+    expect(sent).toEqual(
       [queued('a'), queued('b')].map((event) => [
         'POST',
         '/api/v1/keepers/sangsu/events/operator',
         expect.objectContaining({ schema: 'keeper_event_queue.operator.request.v2', action: 'cancel', ...event }),
       ]),
     )
-    const ids = vi.mocked(apiMutate).mock.calls.map(([, , body]) => (body as { operator_operation_id: string }).operator_operation_id)
+    const ids = sent.map(([, , body]) => body.operator_operation_id)
     expect(new Set(ids).size).toBe(2)
   })
 
   it('takes out one of two different messages and leaves the other', async () => {
-    vi.mocked(apiMutate).mockResolvedValue(ok({}) as never)
+    const sent = serve()
     const onDone = vi.fn()
     const buttons = mount([
       row('event_queue_pending', 'workspace_message', 'mother의 메시지', 1, { events: [queued('a')] }),
@@ -304,13 +323,11 @@ describe('taking events out of the queue', () => {
     ], { isTurnRunning: false, onDone })
     fireEvent.click(buttons.find((button) => button.getAttribute('aria-label')?.startsWith('sister'))!)
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(apiMutate).mock.calls.map(([, , body]) => body)).toEqual([expect.objectContaining(queued('b'))])
+    expect(sent.map(([, , body]) => body)).toEqual([expect.objectContaining(queued('b'))])
   })
 
   it('stops at a refusal, says why and reads the list again', async () => {
-    vi.mocked(apiMutate).mockResolvedValue(
-      err({ kind: 'conflict_cas', status: 409, code: null, message: 'keeper owner is busy', retryable: false }) as never,
-    )
+    const sent = serve(() => Response.json({ error: 'keeper owner is busy' }, { status: 409 }))
     const onDone = vi.fn()
     const [button] = mount(
       [row('event_queue_pending', 'message', '새 메시지', 1, { events: [queued('a'), queued('b')] })],
@@ -318,9 +335,96 @@ describe('taking events out of the queue', () => {
     )
     fireEvent.click(button!)
     await waitFor(() => expect(host!.querySelector('[role=alert]')?.textContent).toContain('keeper owner is busy'))
-    expect(apiMutate).toHaveBeenCalledTimes(1)
+    expect(sent).toHaveLength(1)
     expect(onDone).toHaveBeenCalledTimes(1)
-    expect(button!.disabled).toBe(false)
+  })
+
+  const three = () => [
+    row('event_queue_pending', 'message', '새 메시지', 1,
+      { events: [queued('a'), queued('b'), queued('c')] }),
+  ]
+
+  it.each([
+    ['another Keeper', { keeper_name: 'other', detail: queued('a') }],
+    ['a bad member', { detail: { ...queued('a'), group_count: 2, group_members: [queued('a'), {}] } }],
+    ['a missing member', { detail: { ...queued('a'), group_count: 2, group_members: [queued('a')] } }],
+    ['no member list', { detail: { ...queued('a'), group_count: 3 } }],
+    ['a duplicated member', { detail: { ...queued('a'), group_count: 2, group_members: [queued('a'), queued('a')] } }],
+    ['no selected member', { detail: { ...queued('a'), group_count: 2, group_members: [queued('b'), queued('c')] } }],
+    ['a rounded revision', { detail: { ...queued('a'), source_incarnation: Number('9223372036854775807') } }],
+    ['a nondecimal revision', { detail: { ...queued('a'), source_incarnation: '0x10' } }],
+    ['an overflowing revision', { detail: { ...queued('a'), source_incarnation: '9223372036854775808' } }],
+    ['a padded source', { detail: { ...queued('a'), source_ref: ' ' + queued('a').source_ref } }],
+  ] as const)('rejects a list containing %s before offering cancellation', async (_why, override) => {
+    await expect(read([{ ...waitingMessage, ...override }])).rejects.toThrow()
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the full revision and proceeds after an exact replay receipt', async () => {
+    const event = { ...queued('a'), source_incarnation: '9223372036854775807' }
+    const rows = await read([{ ...waitingMessage, detail: { ...event, group_count: 2, group_members: [event, queued('b')] } }])
+    const sent = serve(op => {
+      const body = receipt(op)
+      return Response.json({ ...body, result: { ...body.result, status: 'already_applied' } })
+    })
+    const onDone = vi.fn()
+    const [button] = mount(rows, { isTurnRunning: false, onDone })
+    fireEvent.click(button!)
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
+    expect(sent.map(([, , body]) => body.source_incarnation)).toEqual([event.source_incarnation, '7'])
+    expect(shellToasts.value.at(-1)?.message).toContain('이전에 적용된 요청 2건을 다시 확인했습니다.')
+  })
+
+  it.each([
+    'missing', 'accepted', 'keeper', 'operation', 'action', 'source', 'incarnation',
+    'transition', 'failed', 'projection', 'audit', 'connection',
+  ])('stops at a partial or unconfirmed %s and never resends a committed prefix', async why => {
+    const sent = serve((op, count) => {
+      const body = receipt(op)
+      if (count !== 2) return Response.json(body)
+      switch (why) {
+        case 'connection': throw new TypeError('connection closed')
+        case 'missing': return Response.json({})
+        case 'accepted': return Response.json(body, { status: 202 })
+        case 'keeper': body.keeper_name = 'another'; break
+        case 'operation': body.operation.operator_operation_id = 'another'; break
+        case 'action': body.operation.action = 'transfer'; break
+        case 'source': body.operation.source_ref = queued('a').source_ref; break
+        case 'incarnation': body.operation.source_incarnation = '6'; break
+        case 'transition': body.result.transition_id = ''; break
+        case 'failed': body.ok = false; break
+        case 'projection': body.result.status = 'committed_followup_failed'; break
+        case 'audit': body.audit.recorded = false; break
+      }
+      return Response.json(body)
+    })
+    const onDone = vi.fn()
+    const [button] = mount(three(), { isTurnRunning: false, onDone })
+    fireEvent.click(button!)
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
+    expect(sent.map(([, , body]) => body.source_ref)).toEqual([queued('a').source_ref, queued('b').source_ref])
+    const message = host!.querySelector('[role="alert"]')?.textContent
+    expect(message).toContain(why === 'projection' ? '후속 처리' : why === 'audit' ? '감사 기록' : '결과를 확인하지 못했습니다')
+    expect(message).toContain('나머지 1건')
+  })
+
+  it.each(['unmount', 'session', 'turn'] as const)('does not send the next cancellation after %s', async cause => {
+    let answer!: () => void
+    const sent = serve(op => new Promise<Response>(resolve => {
+      answer = () => resolve(Response.json(receipt(op)))
+    }))
+    const onDone = vi.fn()
+    const rows = three()
+    const [button] = mount(rows, { isTurnRunning: false, onDone })
+    fireEvent.click(button!)
+    await waitFor(() => expect(sent).toHaveLength(1))
+    if (cause === 'unmount') unmount()
+    else if (cause === 'session') act(() => { bumpSessionEpoch() })
+    else render(html`<${KeeperWaitingStrip} inventory=${inventory(rows)}
+      cancel=${{ keeperName: 'sangsu', refreshing: false, isTurnRunning: true, onDone }} />`, { container: host! })
+    await act(async () => { answer() })
+    expect(sent).toHaveLength(1)
+    expect(onDone).toHaveBeenCalledTimes(cause === 'turn' ? 1 : 0)
   })
 
   it('offers nothing to one who may not, and waits while a turn runs', () => {

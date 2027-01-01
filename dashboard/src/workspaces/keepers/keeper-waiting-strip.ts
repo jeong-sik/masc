@@ -7,7 +7,9 @@
  * name the server step that consumes the row, not something the operator does.
  */
 
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { pushShellToast } from '../../shell/shell-state'
 import { html } from '../../lib/html'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { formatElapsedCompact, formatWaitingSourceLabel } from './chat-blocks'
@@ -113,11 +115,23 @@ export function KeeperWaitingStrip(props: {
   readonly cancel?: {
     readonly keeperName: string
     readonly isTurnRunning: boolean
+    readonly refreshing: boolean
     readonly onDone: () => void
   }
 }) {
   const [cancelling, setCancelling] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  const epoch = sessionEpoch.value
+  const flight = useRef<{ interrupted: boolean } | null>(null)
+  const target = props.cancel?.keeperName
+  useLayoutEffect(() => {
+    setProblem(null)
+    setCancelling(null)
+    return () => { flight.current = null }
+  }, [epoch, target])
+  useLayoutEffect(() => {
+    if (props.cancel?.isTurnRunning && flight.current) flight.current.interrupted = true
+  }, [props.cancel?.isTurnRunning])
   useNowSecondsTicker()
   const nowUnix = nowSecondsSignal.value
   const { inventory } = props
@@ -149,16 +163,55 @@ export function KeeperWaitingStrip(props: {
     line: string,
     events: readonly QueuedEvent[],
   ) => {
+    if (flight.current || !isEpochCurrent(epoch) || props.cancel?.isTurnRunning || props.cancel?.refreshing) return
+    const attempt = { interrupted: false }
+    flight.current = attempt
+    const current = () => flight.current === attempt && isEpochCurrent(epoch)
+    let replayed = 0
+    const replays = () => replayed ? ` 이전에 적용된 요청 ${replayed}건을 다시 확인했습니다.` : ''
+    const stop = (index: number, reason: string) => {
+      const remaining = events.length - index
+      const message = reason + (remaining ? ` 나머지 ${remaining}건은 요청하지 않았습니다.` : '') + replays()
+      setProblem(message)
+      // The last row can vanish as soon as the list is read back.
+      pushShellToast(message, 'error')
+    }
     setCancelling(line)
     setProblem(null)
-    for (const event of events) {
-      const cancelled = await cancelQueuedEvent(keeperName, event)
-      if (cancelled.ok) continue
-      setProblem(`취소하지 못했습니다: ${cancelled.error.message}`)
-      break
+    try {
+      for (const [index, event] of events.entries()) {
+        if (!current()) return
+        if (attempt.interrupted) {
+          stop(index, '턴이 시작돼 취소를 멈췄습니다.')
+          return
+        }
+        const cancelled = await cancelQueuedEvent(keeperName, event)
+        if (!current()) return
+        if (!cancelled.ok || cancelled.value === null) {
+          const refused = !cancelled.ok && cancelled.error.status !== null
+            && cancelled.error.status >= 400 && cancelled.error.status < 500 && cancelled.error.status !== 408
+          const why = refused ? '취소하지 못했습니다: ' + cancelled.error.message
+            : '취소 결과를 확인하지 못했습니다. 다시 요청하기 전에 대기 목록을 확인하세요.'
+          stop(index + 1, (index ? `${index}건 취소 후 ` : '') + why)
+          return
+        }
+        const { status, audited } = cancelled.value
+        if (status === 'already_applied') replayed++
+        const followedUp = status !== 'committed_followup_failed'
+        if (!followedUp || !audited) {
+          const missing = [!followedUp && '후속 처리', !audited && '감사 기록'].filter(Boolean).join(' 및 ')
+          stop(index + 1, `${index + 1}건의 취소가 적용됐지만 ${missing} 완료를 확인하지 못했습니다.`)
+          return
+        }
+      }
+      if (replayed) pushShellToast(replays().trim(), 'info')
+    } finally {
+      if (current()) {
+        onDone()
+        flight.current = null
+        setCancelling(null)
+      }
     }
-    setCancelling(null)
-    onDone()
   }
   /** Takes out every event that a line stands for. */
   const cancelButton = (line: string, name: string, events: readonly QueuedEvent[]) => {
@@ -171,10 +224,10 @@ export function KeeperWaitingStrip(props: {
         className="kp-btn-danger kp-queue-btn kp-waiting-cancel"
         aria-label=${`${name} ${label}`}
         title=${cancel.isTurnRunning ? '턴이 끝난 뒤에 취소할 수 있습니다.' : undefined}
-        disabled=${cancel.isTurnRunning || cancelling !== null}
+        disabled=${cancel.isTurnRunning || cancelling !== null || cancel.refreshing}
         onClick=${() => void cancelEvents(cancel, line, events)}
       >
-        ${cancelling === line ? '취소 중…' : label}
+        ${cancelling === line ? '취소 중…' : cancel.refreshing ? '목록 확인 중…' : label}
       </button>
     `
   }
@@ -206,6 +259,8 @@ export function KeeperWaitingStrip(props: {
           const members = groupMembers(group)
           const shown = members.slice(0, GROUP_MEMBER_LIMIT)
           const single = group.rows.length === 1 ? group.rows[0]! : null
+          const allEvents = unlisted === 0 && group.rows.every(row => row.events.length > 0)
+            ? group.rows.flatMap(row => row.events) : []
           return html`
             <div
               key=${group.key}
@@ -220,7 +275,7 @@ export function KeeperWaitingStrip(props: {
                 ${(group.sharedWhat !== null || group.rows.length === 1) && html`<span className="kp-waiting-what">${groupLabel(group)}</span>`}
                 ${group.rows.length > 1 && html`<span className="kp-waiting-count">${group.rows.length}건</span>`}
                 ${age && html`<span className="kp-waiting-age">${age}</span>`}
-                ${cancelButton(group.key, groupLabel(group), group.rows.flatMap((row) => row.events))}
+                ${cancelButton(group.key, groupLabel(group), allEvents)}
               </div>
               ${single && single.detail_lines.map((line, index) => html`
                 <div className="kp-block-status" key=${`detail:${index}`}>${line}</div>

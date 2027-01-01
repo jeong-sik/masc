@@ -4,6 +4,9 @@ module Http = Http_server_eio
 
 val route : string -> string option
 
+(** A successful reply carries the parsed [operation] address alongside
+    its transition [result] and the independent [audit] result. A committed
+    transition can require follow-up even when the HTTP status is 200. *)
 val handle_post :
   Mcp_server.server_state ->
   actor:string ->

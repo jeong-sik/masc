@@ -243,7 +243,7 @@ jobs:
           set -euo pipefail
           ret=0
           for test in reserve reserve_desk reserve_recovery timed_notices programme_music day_plan; do
-            "$RUNNER_TEMP/radio/bin/python" -I scripts/ci/run_tests_without_skips.py "addons/tests/test_radio_${test}.py" 2>&1 | tee "$RUNNER_TEMP/proof/$test.log" || ret=1
+            PYTHONPATH="$PWD/addons/tests" "$RUNNER_TEMP/radio/bin/python" -B scripts/ci/run_tests_without_skips.py "addons/tests/test_radio_${test}.py" 2>&1 | tee "$RUNNER_TEMP/proof/$test.log" || ret=1
           done
           exit "$ret"
       - name: Save the schedule and decisions

@@ -969,6 +969,10 @@ To go from `v0.95.1` to `v0.96.0`, follow
 [the ordered upgrade guide (Korean)](guides/upgrade-0.95-to-0.96.ko.md).
 For the step from `v0.96.0` to `v0.97.0`, see
 [its guide (Korean)](guides/upgrade-0.96-to-0.97.ko.md).
+For the step from `v0.97.0` to `v0.98.0`, see
+[its guide (Korean)](guides/upgrade-0.97-to-0.98.ko.md). Back up the workspace
+state before that step: `v0.97.0` cannot start on some records that `v0.98.0`
+writes.
 
 Before upgrading to a build that reads `[system_one]`, check the
 [decision settings](#moving-decision-settings-to-system-one) in

@@ -133,6 +133,7 @@ on:
           - radio-current-weather
           - radio-duet-proof
           - radio-tea-proof
+          - radio-title-at-cut
           - radio-playback-shell
           - radio-programme
           - radio-feature
@@ -335,6 +336,63 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: radio-tea-proof-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+  radio-title-at-cut:
+    if: inputs.target == 'radio-title-at-cut'
+    name: Check programme titles in the two clocks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Record the station and listening page revisions
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          mkdir "$RUNNER_TEMP/proof" "$RUNNER_TEMP/parent"
+          git rev-parse HEAD HEAD^ | tee "$RUNNER_TEMP/proof/versions.txt"
+          git -C driver rev-parse HEAD | tee -a "$RUNNER_TEMP/proof/versions.txt"
+      - name: Compare the old and new pictures in one browser
+        run: |
+          set -euo pipefail
+          git archive HEAD^ addons | tar -x -C "$RUNNER_TEMP/parent"
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          node --test --test-concurrency=1 addons/tests/radio_player/studio_scenes.test.cjs
+          if [ -z "$(fc-list :lang=ko)" ]; then
+            mkdir -p "$HOME/.local/share/fonts"
+            curl -fLsS --retry 2 --max-time 55 https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/OTF/Korean/NotoSansCJKkr-Regular.otf -o "$HOME/.local/share/fonts/Korean.otf"
+            fc-cache "$HOME/.local/share/fonts"
+          fi
+          fc-list :lang=ko
+          cd dashboard
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium
+          node ../driver/scripts/ci/radio_endurance/hold_title.cjs "$RUNNER_TEMP/proof" "$RUNNER_TEMP/parent"
+          cd ..
+          "$RUNNER_TEMP/radio/bin/python" -B -I -m unittest discover -s addons/tests -p test_radio_studio.py
+      - name: Collect offline listening checks and fixture screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: radio-title-at-cut-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

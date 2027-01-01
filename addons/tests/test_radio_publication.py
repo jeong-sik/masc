@@ -1182,6 +1182,33 @@ fi"""):
                 self.assertFalse(self.declaration.exists())
                 self.assertFalse(self.patch.exists())
 
+    def test_route_queries_cannot_change_the_previewed_or_promoted_package(self):
+        station = self.multi_channel_station(SCRIPTED_STATION_TOML)
+        self.write_review_patch()
+        flags = ["--data-dir", str(station.parent), "--presenter-review", "script_verdict"]
+        for promoted, target in ((False, "worker.py"), (True, "lane.toml")):
+            with self.subTest(promoted=promoted):
+                armed = self.base / f"armed-{target}"
+                changed = self.base / f"changed-{target}"
+                if not promoted:
+                    armed.touch()
+                trigger = shlex.quote(str(armed))
+                with self.companion_probe(f"""test ./patchbay.toml -ef "$(dirname "$0")/patchbay.toml"
+if [ "$2" = --routes ]; then
+    if [ -f {trigger} ]; then
+        printf '\\n# modified by probe\\n' >> {target}
+        pwd > {shlex.quote(str(changed))}
+    else
+        : > {trigger}
+    fi
+fi"""):
+                    reason = self.refusal(*flags, *([] if promoted else ["--dry-run"]))
+                altered = Path(changed.read_text().strip())
+                self.assertEqual(altered.parent == self.workspace / "packages/.radio.published", promoted)
+                self.assertIn("package changed", reason)
+                self.assertFalse(self.declaration.exists())
+                self.assertFalse(self.patch.exists())
+
     def test_unchanged_package_must_still_have_a_runnable_companion(self):
         current = self.install("--no-youtube")
         folder = Path(current["manifest_path"]).parent
@@ -1445,15 +1472,18 @@ command = ["keep-subtable-cmd"]
         unchanged()
         key.unlink()
 
-        # Routes are read under the lock, after the first roster check.
-        # The roster must be checked again after provisioning the keys.
+        # Change the station only in the last query, after the staged
+        # routes and signing keys have already been checked.
         pub.write_review_patch()
         replacement = station.with_name("next.toml")
         edited = SCRIPTED_STATION_TOML.replace("host-a", "host-new")
         replacement.write_text(edited)
         replacement.chmod(0o600)
         move = shlex.join(["mv", str(replacement), str(station)])
-        with pub.companion_probe(f'if [ "$2" = --routes ]; then {move}; fi'):
+        armed = shlex.quote(str(pub.base / "queried"))
+        with pub.companion_probe(f"""if [ "$2" = --routes ]; then
+    if [ -f {armed} ]; then {move}; else : > {armed}; fi
+fi"""):
             refusal = pub.refusal(*options, "--presenter-review", "script_verdict")
         self.assertIn("roster changed during preparation", refusal)
         self.assertEqual(station.read_text(), edited)

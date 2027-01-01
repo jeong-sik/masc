@@ -100,6 +100,21 @@ let promote ~staging ~releases ~digest =
       | () -> Unix.fsync target; Unix.fsync from
       | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ()))
 
+(* A routes query runs the packaged worker, which can affect more than
+   its own executable. Validate both the bytes it saw and the roster on
+   return. Invitation review runs no subprocess. *)
+let review_routes ~programs ~(options : Options.t) ~package ~digest ~replacing =
+  let* routes = Programs.with_checked programs (fun () -> Plan.review_routes ~options ~package ~replacing) in
+  let* () = match options.presenter_review with
+    | Invitation -> Ok ()
+    | Patch ->
+      let* actual = Source.digest package in
+      if String.equal actual digest then Ok ()
+      else Error "Radio package changed while checking review routes. Preview again." in
+  let* station = Options.station_text options in
+  if String.equal station options.station then Ok routes
+  else Error "The station roster changed during preparation. Preview again."
+
 let prepare ~random ~scratch ~staging ~(options : Options.t) ~digest ~routes ~replacing ~bindings () =
   let home = options.location in
   let workspace = home.workspace and installation = home.installation in
@@ -114,12 +129,9 @@ let prepare ~random ~scratch ~staging ~(options : Options.t) ~digest ~routes ~re
       else (promote ~staging ~releases ~digest; Ok ()) in
   let* programs = check ~options ~package ~digest in
   let* () = Keys.provision ~random ~scratch ~workspace ~installation ~bindings in
-  let* station = Options.station_text options in
-  if not (String.equal station options.station) then Error "The station roster changed during preparation. Preview again."
-  else
-    let* current = Programs.with_checked programs (fun () -> Plan.review_routes ~options ~package ~replacing) in
-    if Yojson.Safe.equal routes current then Ok ()
-    else Error "The presenter review patch changed during preparation. Preview again."
+  let* current = review_routes ~programs ~options ~package ~digest ~replacing in
+  if Yojson.Safe.equal routes current then Ok ()
+  else Error "The presenter review patch changed during preparation. Preview again."
 
 let retire ~(options : Options.t) ~digest ~upgrade ~dry_run =
   if dry_run then Ok None
@@ -165,7 +177,7 @@ let transact ~root ~random ~scratch ~(options : Options.t) ~previous ~dry_run ~p
     let* station = Options.station_text options in
     if not (String.equal station options.station) then Error "Station configuration changed while planning. Preview again."
     else
-      let* routes = Programs.with_checked programs (fun () -> Plan.review_routes ~options ~package:staging ~replacing) in
+      let* routes = review_routes ~programs ~options ~package:staging ~digest ~replacing in
       let prepare = prepare ~random ~scratch ~staging ~options ~digest ~routes ~replacing ~bindings:plan.bindings in
       let* receipt = Publish.publish_pair ~declaration ~patch ~old_declaration ~old_patch ~next_declaration
           ~next_patch:plan.patch ~dry_run ~publish ~upgrade_from ~review_routes:routes ~prepare in

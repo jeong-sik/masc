@@ -66,7 +66,7 @@ let previous ~declaration ~installed ~releases =
 
 let invoke ~package ~input args =
   let program = Programs.worker ~package in
-  let* status, output, diagnostic = Process.run ~input (program :: "radio-patchbay" :: args) in
+  let* status, output, diagnostic = Process.run ~cwd:package ~input (program :: "radio-patchbay" :: args) in
   match status with
   | Unix.WEXITED 0 -> Json.of_string output
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->

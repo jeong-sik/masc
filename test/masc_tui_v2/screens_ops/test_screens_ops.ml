@@ -1001,6 +1001,67 @@ let render_to_grid ~cols ~rows fn =
 
 (* --- Tests --- *)
 
+let test_keeper_files_retains_the_answer_and_the_failure () =
+  let module Files = Keeper_changes_store in
+  let cols = 110 and keeper = "alpha" and folder = "checkout-87" in
+  let failed reason previous =
+    let failure = Observed.failure ~reason ~retryable:true ~at:now_mono in
+    Observed.settle (Observed.answer_failed failure) previous in
+  let answer data =
+    Observed.settle (Observed.answer ~observed_at:now_mono data) Observed.unreported in
+  let scan : Wire_keeper_git_changes.work_folders =
+    { complete = true; folders = [ { path = folder; head = Branch "branch-21" } ] } in
+  let clean : Wire_keeper_git_changes.folder_changes =
+    { root = folder; uncommitted = { files = []; total = 0; withheld = 0 };
+      committed = Since_unknown } in
+  let changed : Wire_keeper_git_changes.folder_changes =
+    { clean with uncommitted = {
+        files = [ { path = folder ^ "/target-85.ml"; change = Tracked Modified } ];
+        total = 1; withheld = 0 } } in
+  let exercise lang =
+    let model = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows:24 ~lang () in
+    let theme = Ops_common.theme_of_model model in
+    let paint ?(rows = 14) ?(delta = 0) checkouts changes =
+      let state =
+        { Files.empty with
+          checkouts = Files.String_map.singleton keeper { Files.slot = checkouts; generation = 1 };
+          changes = Files.Folder_map.singleton { Files.Folder_key.keeper; folder }
+            { Files.slot = changes; generation = 1 };
+          max_generation = 1 } in
+      let opened, _ = Files.toggle_folder ~keeper ~folder state in
+      let keeper_changes = Files.move_selection ~keeper ~delta opened in
+      let model = { model with keeper_changes } in
+      render_to_grid ~cols ~rows (fun ~cache:_ ~rect grid ->
+          Keeper_files_view.render_files_tab grid ~rect ~theme ~model ~name:keeper)
+    in
+    let reports grid reason =
+      let critical = Color.of_rgb (Theme.status_color theme Theme.Status_critical) in
+      List.exists (fun y ->
+          contains_sub ~needle:reason (grid_row_text grid ~y)
+          && List.exists (fun x ->
+              Color.equal (Cell_grid.get grid ~x ~y).style.fg critical)
+               (List.init cols Fun.id))
+        (List.init (Cell_grid.rows grid) Fun.id) in
+    let no_folders = answer { scan with folders = [] } in
+    let gone = paint (failed "failure-608" no_folders) Observed.unreported in
+    Alcotest.(check bool) "old empty checkout scan exposes the new failure" true
+      (reports gone "failure-608");
+    let old_clean = paint (answer scan) (failed "failure-217" (answer clean)) in
+    Alcotest.(check bool) "clean working tree cannot hide a failed refresh" true
+      (reports old_clean "failure-217");
+    let previous = failed "failure-102" (answer scan) in
+    let small = paint ~rows:2 ~delta:1 previous (answer changed) in
+    Alcotest.(check bool) "scan failure remains visible over scrolled rows" true
+      (reports small "failure-102");
+    Alcotest.(check bool) "selection remains on the file under the warning" true
+      (contains_sub ~needle:"target-85.ml" (grid_all_text small));
+    let recovered = paint ~rows:2 ~delta:1 (answer scan) (answer changed) in
+    Alcotest.(check bool) "successful refresh clears the failure" false
+      (reports recovered "failure-102");
+    Alcotest.(check bool) "selection is still visible after recovery" true
+      (contains_sub ~needle:"target-85.ml" (grid_all_text recovered)) in
+  List.iter exercise [ Say.Lang_ko; Say.Lang_en ]
+
 let test_keeper_dive_all_tabs () =
   let viewports = [ (140, 40); (90, 28) ] in
   let langs = [ Say.Lang_ko; Say.Lang_en ] in
@@ -4635,6 +4696,8 @@ let () =
             test_keeper_cadence_by_next_due;
           Alcotest.test_case "roster priority sort and narrow noise suppression"
             `Quick test_roster_priority_sort_and_columns;
+          Alcotest.test_case "Keeper Files keeps the last read and its failure together"
+            `Quick test_keeper_files_retains_the_answer_and_the_failure;
           Alcotest.test_case "all Keeper Dive tabs (KO/EN)"
             `Quick test_keeper_dive_all_tabs;
           Alcotest.test_case "scope-mismatched Memory/Config & Field_secret masking"

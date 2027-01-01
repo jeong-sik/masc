@@ -65,7 +65,30 @@ type display_row =
       path_label : string;
     }
 
-let build_rows ~(model : Model.t) ~(theme : Theme.t) ~name
+let failure_note ~lang failure =
+  match Observed.refusal_notice failure with
+  | Some notice -> Theme.Status_attention, Say.resolve lang notice
+  | None -> Theme.Status_critical, Ops_common.scrub_secrets_in_text failure.reason
+
+(* The store deliberately retains rows, even a complete empty list, when
+   a refresh fails. An old empty result cannot describe today's checkout. *)
+let previous_notice (model : Model.t) = function
+  | Observed.Value { reading = Read_failed failure; _ } ->
+      let tone, detail = failure_note ~lang:model.lang failure in
+      Some (tone,
+        Ops_common.say model ~ko:"새로고침 실패 · 이전 조회" ~en:"Refresh failed · last read"
+        ^ " · " ^ detail)
+  | Observed.Value { reading = Reading _; _ } ->
+      Some (Theme.Status_active,
+        Ops_common.say model ~ko:"새로고침 중 · 이전 조회" ~en:"Refreshing · last read")
+  | Observed.Value { freshness = Stale; reading = Idle; _ } ->
+      Some (Theme.Status_attention,
+        Ops_common.say model ~ko:"이전 조회 · r로 새로고침" ~en:"Last read · r to refresh")
+  | Observed.Value { freshness = Fresh; reading = Idle; _ }
+  | Observed.Loading _ | Observed.Failed _ | Observed.Absent | Observed.Unreported ->
+      None
+
+let build_rows ~(model : Model.t) ~(theme : Theme.t) ~name ~prior_scan
     (wf : Wire_keeper_git_changes.work_folders) =
   let lang = model.lang in
   let say = Ops_common.say model in
@@ -117,12 +140,11 @@ let build_rows ~(model : Model.t) ~(theme : Theme.t) ~name
         else folder.path
       in
       let head_text, head_tone = head_label ~lang folder.head in
+      let head_tone = if prior_scan then Theme.Status_attention else head_tone in
       push (Folder_row { sel_idx; opened; path_label; head_text; head_tone });
       if opened then
-        match
-          Keeper_changes_store.changes_for ~keeper:name ~folder:folder.path
-            model.keeper_changes
-        with
+        match Keeper_changes_store.changes_for ~keeper:name ~folder:folder.path
+                model.keeper_changes with
         | Observed.Loading _ | Observed.Unreported ->
             push
               (Note
@@ -139,23 +161,34 @@ let build_rows ~(model : Model.t) ~(theme : Theme.t) ~name
                    ^ say ~ko:"이 폴더에 Git 저장소가 없습니다"
                        ~en:"No git repository in this folder" ))
         | Observed.Failed failure ->
-            let tone, msg =
-              match Observed.refusal_notice failure with
-              | Some notice -> (Theme.Status_attention, Say.resolve lang notice)
-              | None ->
-                  ( Theme.Status_critical
-                  , Ops_common.scrub_secrets_in_text failure.reason )
-            in
+            let tone, msg = failure_note ~lang failure in
             push
               (Note
                  ( Theme.status_color theme tone
                  , Attr.none
                  , "  " ^ Glyph.to_utf8 Glyph.Live_failing ^ " " ^ msg ))
-        | Observed.Value { data = fc; _ } -> (
+        | Observed.Value { data = fc; _ } as answer -> (
+            let notice = previous_notice model answer in
+            Option.iter
+              (fun (tone, label) ->
+                push (Note (Theme.status_color theme tone, Attr.bold, "  " ^ label)))
+              notice;
+            let previous = Option.is_some notice || prior_scan in
+            let mark label =
+              if previous then say ~ko:"이전" ~en:"Prior" ^ " · " ^ label else label
+            in
+            let file_row badge tone path =
+              push (File_row {
+                  sel_idx = next_sel ();
+                  badge = pad_badge ~width:badge_w badge;
+                  badge_tone = if previous then Theme.Status_attention else tone;
+                  path_label = mark (relative_to_root ~root:fc.root path);
+                })
+            in
             push
               (Hairline
                  (Printf.sprintf "%s (%d)"
-                    (say ~ko:"커밋하지 않음" ~en:"Uncommitted")
+                    (mark (say ~ko:"커밋하지 않음" ~en:"Uncommitted"))
                     fc.uncommitted.total));
             if
               fc.uncommitted.files = [] && fc.uncommitted.total = 0
@@ -165,7 +198,9 @@ let build_rows ~(model : Model.t) ~(theme : Theme.t) ~name
                 (Note
                    ( theme.text_muted
                    , Attr.italic
-                   , "    " ^ say ~ko:"변경 없음" ~en:"None" ))
+                   , "    " ^ (if previous then say ~ko:"이전 조회에선 변경이 없었습니다"
+                                ~en:"No changes at last read"
+                              else say ~ko:"변경 없음" ~en:"None") ))
             else
               List.iter
                 (fun (file :
@@ -174,15 +209,7 @@ let build_rows ~(model : Model.t) ~(theme : Theme.t) ~name
                   let badge_raw, badge_tone =
                     uncommitted_kind_badge ~lang file.change
                   in
-                  let sel_idx = next_sel () in
-                  push
-                    (File_row
-                       {
-                         sel_idx;
-                         badge = pad_badge ~width:badge_w badge_raw;
-                         badge_tone;
-                         path_label = relative_to_root ~root:fc.root file.path;
-                       }))
+                  file_row badge_raw badge_tone file.path)
                 fc.uncommitted.files;
             push_truncation_notes
               ~listed:(List.length fc.uncommitted.files)
@@ -221,7 +248,7 @@ let build_rows ~(model : Model.t) ~(theme : Theme.t) ~name
                 push
                   (Hairline
                      (Printf.sprintf "%s %s@%s (%d)"
-                        (say ~ko:"분기 이후 커밋" ~en:"Committed since")
+                        (mark (say ~ko:"분기 이후 커밋" ~en:"Committed since"))
                         default_branch (short_hash fork) changes.total));
                 if
                   changes.files = [] && changes.total = 0
@@ -231,7 +258,9 @@ let build_rows ~(model : Model.t) ~(theme : Theme.t) ~name
                     (Note
                        ( theme.text_muted
                        , Attr.italic
-                       , "    " ^ say ~ko:"커밋된 변경 없음" ~en:"None" ))
+                       , "    " ^ (if previous then say ~ko:"이전 조회에선 커밋된 변경이 없었습니다"
+                                      ~en:"No committed changes at last read"
+                                    else say ~ko:"커밋된 변경 없음" ~en:"None") ))
                 else
                   List.iter
                     (fun (file :
@@ -240,16 +269,7 @@ let build_rows ~(model : Model.t) ~(theme : Theme.t) ~name
                       let badge_raw, badge_tone =
                         change_kind_badge ~lang file.change
                       in
-                      let sel_idx = next_sel () in
-                      push
-                        (File_row
-                           {
-                             sel_idx;
-                             badge = pad_badge ~width:badge_w badge_raw;
-                             badge_tone;
-                             path_label =
-                               relative_to_root ~root:fc.root file.path;
-                           }))
+                      file_row badge_raw badge_tone file.path)
                     changes.files;
                 push_truncation_notes ~listed:(List.length changes.files)
                   ~total:changes.total ~withheld:changes.withheld))
@@ -268,10 +288,26 @@ let render_files_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
       let checkouts =
         Keeper_changes_store.checkouts_for ~keeper:name model.keeper_changes
       in
+      let notice = previous_notice model checkouts in
+      let prior_scan = Option.is_some notice in
+      let inner =
+        match notice with
+        | None -> inner
+        | Some (tone, label) ->
+            let scope = Ops_common.say model ~ko:"작업 폴더" ~en:"Checkouts" in
+            ignore
+              (Ops_common.put_line ~clip:inner grid ~x:inner.x ~y:inner.y ~max_w:inner.w
+                 ~style:(Typography.status ~bg ~bold:true theme tone)
+                 (scope ^ " · " ^ label));
+            Rect.inset ~top:1 inner
+      in
+      if not (Rect.is_empty inner) then
       match
         Keeper_changes_store.checkouts_view_state ~keeper:name
           model.keeper_changes
       with
+      | Keeper_changes_store.Checkouts_empty_complete
+      | Keeper_changes_store.Checkouts_empty_incomplete when prior_scan -> ()
       | Keeper_changes_store.Checkouts_pending
       | Keeper_changes_store.Checkouts_absent
       | Keeper_changes_store.Checkouts_failed _
@@ -297,7 +333,7 @@ let render_files_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
             (Ops_common.put_line ~clip:inner grid ~x:inner.x ~y:inner.y
                ~max_w:inner.w ~style msg)
       | Keeper_changes_store.Checkouts_listed wf ->
-          let rows = build_rows ~model ~theme ~name wf in
+          let rows = build_rows ~model ~theme ~name ~prior_scan wf in
           let selected =
             Keeper_changes_store.selected_index_for ~keeper:name
               model.keeper_changes

@@ -1,4 +1,3 @@
-open Tool_args
 open Result.Syntax
 
 include Operator_control_action
@@ -340,32 +339,32 @@ let confirm_json ?actor ~keeper_caller (ctx : _ context) args :
     (Yojson.Safe.t, confirm_error) result =
   let req result = Result.map_error (fun message -> Request_rejected message) result in
   let actor, actor_source = resolved_actor ?actor ctx in
-  let* decision =
-    match get_string_opt args "decision" with
-    | None -> Ok Confirm
-    | Some raw -> (
-        let normalized = String.lowercase_ascii (String.trim raw) in
-        match normalized with
-        | "" | "confirm" -> Ok Confirm
-        | "deny" -> Ok Deny
-        | _ ->
-            Error
-              (Request_rejected
-                 (Printf.sprintf
-                    "decision must be \"confirm\" or \"deny\" (got: %S)" raw)))
+  let values key =
+    match args with
+    | `Assoc fields -> List.filter_map (fun (name, value) ->
+        if String.equal name key then Some value else None) fields
+    | _ -> []
   in
-  match get_string_opt args "confirm_token" with
-  | None -> Error (Request_rejected "confirm_token is required")
-  | Some confirm_token -> (
-      match
-        raw_pending_confirms ctx.config
-        |> List.find_opt (fun entry ->
-               String.equal entry.confirm_token confirm_token)
-      with
+  let* decision =
+    match values "decision" with
+    | [] -> Ok Confirm
+    | [`String "confirm"] -> Ok Confirm
+    | [`String "deny"] -> Ok Deny
+    | [`String raw] ->
+        Error (Request_rejected
+          (Printf.sprintf "decision must be \"confirm\" or \"deny\" (got: %S)" raw))
+    | _ -> Error (Request_rejected "decision must be one confirm or deny")
+  in
+  match values "confirm_token" with
+  | [`String confirm_token] when String.trim confirm_token <> "" -> (
+      let* entries = raw_pending_confirms_result ctx.config |> req in
+      match List.find_opt (fun entry ->
+        String.equal entry.confirm_token confirm_token) entries with
       | None -> Error (Request_rejected "pending confirmation not found")
       | Some entry when pending_confirm_expired entry ->
           let* action_type, target_type = log_entry_fields entry |> req in
-          let* () = remove_pending_confirm ctx.config confirm_token |> req in
+          (* Prune only entries that are still expired under the lock. *)
+          let* _ = read_pending_confirms_result ctx.config |> req in
           append_action_log ctx.config
             {
               trace_id = entry.trace_id;
@@ -412,7 +411,7 @@ let confirm_json ?actor ~keeper_caller (ctx : _ context) args :
           match decision with
           | Deny -> (
             let* action_type, target_type = log_entry_fields entry |> req in
-            let* () = remove_pending_confirm ctx.config confirm_token |> req in
+            let* () = consume_pending_confirm ctx.config entry |> req in
             append_action_log ctx.config
               {
                 trace_id = entry.trace_id;
@@ -469,7 +468,7 @@ let confirm_json ?actor ~keeper_caller (ctx : _ context) args :
                   | Keeper_access.Unjudged (_ : Authz_zone.uncertain) ->
                     Authorization_unread message)
             in
-            let* () = remove_pending_confirm ctx.config confirm_token |> req in
+            let* () = consume_pending_confirm ctx.config entry |> req in
             let sender_origin =
               match entry.actor_source, actor_source with
               | Workspace_hooks.Browser_admin, Workspace_hooks.Browser_admin ->
@@ -518,3 +517,4 @@ let confirm_json ?actor ~keeper_caller (ctx : _ context) args :
                | ActionOk -> Tool_args.ok_assoc fields
                | ActionDeferred -> `Assoc (("status", `String "deferred") :: fields)
                | ActionError -> Tool_args.error_assoc fields)))
+  | _ -> Error (Request_rejected "confirm_token is required exactly once")

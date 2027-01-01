@@ -53,6 +53,7 @@ let other = Some "other"
 
 let suggested row action start =
   let call = Json.member "suggested_call" row in
+  Alcotest.(check string) "newsroom tool" "radio_newsroom" (text "tool" call);
   Alcotest.(check string) "assigned channel" "main" (text "channel" call);
   Alcotest.(check string) "action" action (text "action" call);
   Alcotest.(check int) "the offered time" start (number "slot_start" call)
@@ -63,6 +64,9 @@ let plans db =
   let before = changes db in
   let page = accepted (plan ~start db config editor) in
   Alcotest.(check int) "next broadcast day" start (number "slot_start" page);
+  List.iter2 (fun row at -> suggested row "brief" at) (shows page) [ start; start + next_start ];
+  refused "no_programme" (plan ~start:(start + next_start) db config editor);
+  refused "no_programme" (plan ~start:(number "slot_end" page) db config editor);
   let editions page = List.map (text "edition") (shows page) in
   let keys = editions page in
   Alcotest.(check int) "two distinct editions" 2 (List.length (List.sort_uniq String.compare keys));
@@ -150,12 +154,17 @@ let editions db =
     | _ -> Alcotest.fail "both programmes belong to tomorrow" in
   save db config first (draft Briefs.Unchanged);
   Alcotest.(check int) "one unprepared edition" 1 (missing ());
+  let remaining = List.filter (fun row -> Json.member "suggested_call" row <> `Null) (rows ()) in
+  suggested (only remaining) "brief" second;
   save db config first Briefs.Take_back;
   save db config second (draft Briefs.Unchanged);
   let done_rows = rows () in
   Alcotest.(check (list string)) "each show keeps its own decision" [ "withdrawn"; "prepared" ]
     (List.map (text "status") done_rows);
-  List.iter (fun row -> Alcotest.(check bool) "no pending edition key" true (Json.member "edition" row = `Null)) done_rows;
+  List.iter (fun row ->
+    Alcotest.(check bool) "no pending edition key" true (Json.member "edition" row = `Null);
+    Alcotest.(check bool) "no further brief requested" true (Json.member "suggested_call" row = `Null))
+    done_rows;
   Alcotest.(check bool) "the plan needs no further work" true (List.is_empty (work db config editor).plans)
 
 let research db =

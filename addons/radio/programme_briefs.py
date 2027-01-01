@@ -24,6 +24,10 @@ if TYPE_CHECKING:
 ACTIONS = ("brief", "prepare", "withdraw_brief", "day_plan")
 
 
+def _brief_call(channel: str, start: int) -> dict:
+    return {"tool": "radio_newsroom", "action": "brief", "channel": channel, "slot_start": start}
+
+
 @dataclass(frozen=True)
 class Occurrence:
     channel: str
@@ -173,12 +177,20 @@ class ProgrammeBriefs:
         if actor is not None and (actor != ch.brief_editor or not st.is_newsroom(actor)):
             raise Refusal("unauthorized_host", "Only the channel's assigned production editor can read this plan")
         day = self._next_day(st, ch, self.air.clock())
-        if not day or ("slot_start" in args and require_int(args["slot_start"], "slot_start") != day[0]):
+        if not day:
             raise Refusal("no_programme", "Read the next production day for an assigned channel")
+        if "slot_start" in args and require_int(args["slot_start"], "slot_start") != day[0]:
+            raise Refusal("no_programme", "day_plan covers only the next production day. "
+                          "Use the day notice's start or omit slot_start for a fresh plan. "
+                          "Use brief with the show's own start.")
         start, end, _ = day
+        shows = list(self._day_shows(st, ch, day))
+        for show in shows:
+            if show["status"] == "missing":
+                show["suggested_call"] = _brief_call(ch.id, show["slot_start"])
         return {"channel": ch.id, "date": datetime.fromtimestamp(start, st.tz()).date().isoformat(),
                 "timezone": st.timezone, "slot_start": start, "slot_end": end,
-                "shows": list(self._day_shows(st, ch, day)), "untrusted_content": True}
+                "shows": shows, "untrusted_content": True}
 
     def my_day_plans(self, actor: str | None, st: StationConfig, now: float) -> list[dict]:
         """A receipt stops another wake. Only the current briefs settle the work."""
@@ -447,8 +459,7 @@ class ProgrammeBriefs:
             _, note = self._latest(slot)
             work.append({
                 "state": "working" if (note or {}).get("music_research") else "assigned",
-                "suggested_call": {"tool": "radio_newsroom", "action": "brief",
-                                   "channel": slot.channel, "slot_start": slot.start},
+                "suggested_call": _brief_call(slot.channel, slot.start),
             })
         return work
 

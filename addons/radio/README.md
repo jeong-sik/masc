@@ -3164,7 +3164,10 @@ The assigned editor or operator opens `radio_newsroom(action="day_plan",
 channel=…, slot_start=…)`. Use the day's start from the notice or omit it for
 a fresh lookup. After a time zone change, omit the old start and recheck dates
 in existing copy even when the show kept its start time.
-For each `missing` row, open `brief` using **the show's** start.
+The plan covers only the next station day. Supplying a different start
+returns `no_programme`. Channel arguments use the station's channel ID.
+For each `missing` row, its `suggested_call` opens `brief` with the channel
+ID and **the show's** start. This read rechecks access and the current show.
 Leave `prepared` and `withdrawn` rows alone. File a text-only `prepare` with
 that row's `edition`, channel, show start, fresh `brief_revision` and body.
 Reopen the plan on a stale response. This path checks the assignment, date

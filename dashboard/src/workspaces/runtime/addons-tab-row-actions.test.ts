@@ -23,6 +23,11 @@ const receipt = (req: RequestBody, state: string) => Response.json({
   ...req, incarnation: req.expected_incarnation, state, result: state === 'confirmed' ? { count: 1 } : null,
 })
 
+const absent = (req: RequestBody) => ({
+  error: 'unknown action request', code: 'lane_action_not_recorded',
+  instance_id: req.instance_id, incarnation: req.expected_incarnation, request_id: req.request_id,
+})
+
 const text = { type: 'string', minLength: 1 }
 const rack = {
   configuration: { directory: '/ws/.masc/lane-addons', complete: true, issues: [], declarations: [] },
@@ -155,7 +160,7 @@ describe('a row action in the Add-ons tab', () => {
   it('recovers a POST that never arrived with one request ID, but never retries on a status read', async () => {
     let lost = true
     const { posts, lookups, instance, send } = host((method, req) => {
-      if (method === 'GET') return Response.json({ error: 'unknown action request' }, { status: 400 })
+      if (method === 'GET') return Response.json(absent(req), { status: 404 })
       if (lost) { lost = false; throw new TypeError('offline') }
       return receipt(req, 'queued')
     })
@@ -167,6 +172,47 @@ describe('a row action in the Add-ons tab', () => {
     await act(async () => { expect((await send()).kind).toBe('accepted') })
     expect(posts).toEqual([posts[0], posts[0]])
     expect(lookups).toEqual([posts[0]!.request_id, posts[0]!.request_id])
+  })
+
+  it('keeps the original request through ambiguous and mismatched status reads', async () => {
+    const notFound = (body: unknown) => Response.json(body, { status: 404 })
+    const confirmed = (req: RequestBody) => ({ ...req, incarnation: req.expected_incarnation, state: 'confirmed', result: { count: 1 } })
+    const ambiguous: ((req: RequestBody) => Response)[] = [
+      () => Response.json({ error: 'storage failed' }, { status: 400 }),
+      req => Response.json(absent(req), { status: 400 }),
+      () => notFound({ error: 'not found' }),
+      req => notFound({ ...absent(req), instance_id: 'other' }),
+      req => notFound({ ...absent(req), incarnation: 'other' }),
+      req => notFound({ ...absent(req), request_id: 'other' }),
+      req => notFound({ ...absent(req), state: 'confirmed' }),
+      req => new Response(`{"code":"read_failed",${JSON.stringify(absent(req)).slice(1)}`,
+        { status: 404, headers: { 'Content-Type': 'application/json' } }),
+      req => Response.json(confirmed(req), { status: 202 }),
+      req => Response.json({ ...confirmed(req), ok: false }),
+    ]
+    const pending = [...ambiguous]
+    const { posts, lookups, send } = host((method, req) => {
+      if (method === 'POST') throw new TypeError('lost post')
+      return pending.shift()?.(req) ?? Response.json(confirmed(req))
+    })
+    expect((await send()).kind).toBe('unconfirmed')
+    const requestId = posts[0]!.request_id
+    for (let step = 0; step < ambiguous.length; step++) {
+      expect(await send()).toEqual({ kind: 'unconfirmed', requestId })
+      expect(posts).toHaveLength(1)
+      expect(lookups.at(-1)).toBe(requestId)
+    }
+    expect(await send()).toMatchObject({ kind: 'accepted', requestId, recovered: true })
+    expect(posts).toHaveLength(1)
+  })
+
+  it('never resubmits a queued action on a later missing receipt', async () => {
+    const { posts, send } = host((method, req) => method === 'POST'
+      ? receipt(req, 'queued')
+      : Response.json(absent(req), { status: 404 }))
+    expect((await send()).kind).toBe('accepted')
+    expect((await send()).kind).toBe('unconfirmed')
+    expect(posts).toHaveLength(1)
   })
 
   it('requires explicit confirmation to stop tracking an unknown outcome before a new request', async () => {

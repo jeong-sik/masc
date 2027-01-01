@@ -269,12 +269,6 @@ let retained_action_unlocked m ~instance_id ~request_id =
                  Error "the receipt table moved a settled receipt") in
       (match recovered with None -> Ok (Some receipt)
        | Some receipt -> let* () = save_action_unlocked m receipt in Ok (Some receipt))
-let action_status m args =
-  let* instance_id = Lane_addon_operation.request_result (Lane_addon_json.text args "instance_id") in let* request_id = Lane_addon_operation.request_result (Lane_addon_json.text args "request_id") in
-  Eio.Mutex.use_ro m.Lane_addon_instance.action_mutex (fun () ->
-    let* receipt = Lane_addon_operation.runtime_result (retained_action_unlocked m ~instance_id ~request_id) in
-    match receipt with None -> Error (Lane_addon_operation.Request_rejected "unknown action request")
-    | Some receipt -> Ok (Lane_addon_action.to_json receipt))
 type action_reading =
   | Action_held of Lane_addon_action.receipt
   | No_action_held

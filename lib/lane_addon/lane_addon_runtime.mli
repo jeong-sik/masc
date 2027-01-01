@@ -8,6 +8,15 @@ val register_delivery_handler :
     keeper_name:Keeper_id.Keeper_name.t -> prompt:string ->
     (Yojson.Safe.t, string) result) -> unit
 
+val lookup_action :
+  access:Lane_addon_sources.access -> keeper_caller:Keeper_access.caller ->
+  config:Workspace.config -> instance_id:string -> request_id:string ->
+  (Yojson.Safe.t option * string, Lane_addon_operation.error) result
+(** The receipt and the installation that owns it, under the same private read
+    check as [Action_status]. [None] only after reading the instance binding
+    after an absent receipt. Neither a missing binding nor a read failure
+    establishes absence. A racing submission can still arrive under this id. *)
+
 val dispatch : ?caller:string -> ?access:Lane_addon_sources.access ->
   keeper_caller:Keeper_access.caller ->
   ?judged_keeper:Keeper_id.Keeper_name.t ->

@@ -218,6 +218,22 @@ let signed_in_as (logins : logins) login =
 let route_revision (provider : Runtime_schema.provider) =
   let text s = `String s in
   let optional = function None -> `Null | Some value -> text value in
+  (* Keep the actual argument boundaries. Two commands with the same printed
+     words need not start the same ACP client. *)
+  let acp =
+    match provider.acp with
+    | None -> `Null
+    | Some { driver; args; strip_env; skills_dirs; mode; contributor_mode } ->
+      let items values = `List (List.map text values) in
+      `List
+        [ text (Runtime_acp_driver.driver_to_string driver)
+        ; items args
+        ; items (List.sort_uniq String.compare strip_env)
+        ; items skills_dirs
+        ; optional mode
+        ; text (Runtime_acp_driver.contributor_mode_to_string contributor_mode)
+        ]
+  in
   let transport =
     match provider.transport with
     | Http endpoint -> `List [ text "http"; text endpoint ]
@@ -232,6 +248,7 @@ let route_revision (provider : Runtime_schema.provider) =
     ; transport
     ; optional provider.request_path
     ; optional provider.account_home
+    ; acp
     ]
   |> Yojson.Safe.to_string
   |> Agent_core_sha256.hex

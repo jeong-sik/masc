@@ -886,6 +886,39 @@ request-path = %S|}
     (String.equal original (http ~endpoint:"http://127.0.0.1:8/v1" path))
 ;;
 
+let test_acp_route () =
+  let route ~args ~strip =
+    let text =
+      settings_text
+      ^ Printf.sprintf
+          {|
+[providers.muse]
+protocol = "acp"
+driver = "muse_code"
+command = "/usr/bin/true"
+args = [%s]
+strip-env = [%S]
+|}
+          args strip
+    in
+    with_settings ~text
+    @@ fun ~config ~config_path:_ ->
+    let accounts =
+      settings config
+      |> member "services"
+      |> to_list
+      |> List.concat_map (fun service -> service |> member "accounts" |> to_list)
+    in
+    `List accounts |> named "muse" |> member "routeRevision" |> to_string
+  in
+  let args = {|"--profile", "one"|} and strip = "EXAMPLE_A" in
+  let original = route ~args ~strip in
+  check bool "argument boundaries on the same executable" false
+    (String.equal original (route ~args:{|"--profile one"|} ~strip));
+  check bool "removed environment names are part of the route" false
+    (String.equal original (route ~args ~strip:"EXAMPLE_B"))
+;;
+
 let test_what_the_file_says_of_accounts_and_models () =
   with_settings
   @@ fun ~config ~config_path:_ ->
@@ -2181,6 +2214,7 @@ let () =
             "a narrow spare is not gone on into"
             `Quick
             test_a_narrow_spare_is_not_gone_on_into
+        ; test_case "ACP arguments identify a route" `Quick test_acp_route
         ; test_case "a model route follows the endpoint and path" `Quick test_the_route_of_an_account
         ; test_case
             "what the file says of accounts and models"

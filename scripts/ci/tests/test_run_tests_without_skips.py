@@ -25,9 +25,9 @@ SUITE = textwrap.dedent('''
 
 
 class ManualRadioTests(unittest.TestCase):
-    """Exercise both selection steps with the same source identity as the job."""
+    """Run the job's selection and execution steps on a temporary checkout."""
 
-    def test_dispatch_accepts_one_tracked_standalone_test_at_the_requested_commit(self) -> None:
+    def test_dispatch_validates_the_whole_selection_then_isolates_each_file(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
@@ -39,41 +39,73 @@ class ManualRadioTests(unittest.TestCase):
         tests = root / "addons/tests"
         tests.mkdir(parents=True)
         name = "test_radio_shift_log.py"
-        for path in (name, "test_radio_worker.py", "test_radio_store_in_ocaml.py", "test_other.py"):
+        other = "test_radio_schedule.py"
+        skipped = "test_radio_skip.py"
+        for path in ("test_radio_worker.py", "test_radio_store_in_ocaml.py", "test_other.py"):
             (tests / path).write_text(SUITE)
+        for path in (name, other, skipped):
+            (tests / path).write_text(textwrap.dedent('''
+                import unittest
+                from pathlib import Path
+
+                class Selection(unittest.TestCase):
+                    def test_run(self):
+                        self.assertFalse(hasattr(unittest, "earlier_radio_file"))
+                        unittest.earlier_radio_file = __name__
+                        with Path("ran").open("a") as log:
+                            print(Path(__file__).name, file=log)
+                        if __name__ == "test_radio_skip":
+                            self.skipTest("missing tool")
+            '''))
         (tests / "test_radio_link.py").symlink_to(name)
         manifest = root / "scripts/ci/radio-pr.json"
         manifest.parent.mkdir(parents=True)
         manifest.write_text('{"programs":["addons/tests/test_radio_worker.py"]}')
-        git("add", "addons/tests", "scripts/ci/radio-pr.json")
+        (manifest.parent / RUNNER.name).write_bytes(RUNNER.read_bytes())
+        git("add", "addons/tests", "scripts/ci/radio-pr.json", "scripts/ci/" + RUNNER.name)
         git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
         head = git("rev-parse", "HEAD")
         (tests / "test_radio_untracked.py").write_text(SUITE)
 
         def command(step: str) -> str:
-            body = WORKFLOW.read_text().split(f"      - name: {step}\n", 1)[1]
-            return textwrap.dedent(body.split("        run: |\n", 1)[1].split("\n      - ", 1)[0])
+            lines = WORKFLOW.read_text().splitlines()
+            index = lines.index(f"      - name: {step}")
+            first = lines.index("        run: |", index + 1) + 1
+            block = []
+            for line in lines[first:]:
+                if line and not line.startswith("          "):
+                    break
+                block.append(line)
+            return textwrap.dedent("\n".join(block))
 
-        selection = "\n".join([
-            command("Require a commit and one radio test filename"),
-            command("Check the selected radio source and test"),
+        python = root / "radio-venv/bin/python"
+        python.parent.mkdir(parents=True)
+        python.symlink_to(sys.executable)
+        run = "\n".join([
+            command("Require a commit and radio test filenames"),
+            command("Check the selected radio source and files"),
+            command("Run the selected radio tests without skips"),
         ])
-        for sha, filename in (
-            (head, name), ("main", name), ("f" * 40, name), (head, ""),
-            (head, "../tests/" + name), (head, name + "\n"), (head, "test_other.py"),
-            (head, "test_radio_link.py"), (head, "test_radio_worker.py"),
-            (head, "test_radio_store_in_ocaml.py"), (head, "test_radio_untracked.py"),
+        ran = root / "ran"
+        for sha, filename, expected, success in (
+            (head, name, [name], True), (head, f"{name},{other}", [name, other], True),
+            (head, f"{skipped},{other}", [skipped, other], False),
+            ("main", name, [], False), ("f" * 40, name, [], False), (head, "", [], False),
+            (head, "../tests/" + name, [], False), (head, name + "\n", [], False),
+            (head, "test_other.py", [], False), (head, "test_radio_link.py", [], False),
+            (head, "test_radio_worker.py", [], False), (head, "test_radio_store_in_ocaml.py", [], False),
+            (head, "test_radio_untracked.py", [], False), (head, f"{name},{name}", [], False),
+            (head, f"{name},", [], False), (head, f"{name},test_radio_worker.py", [], False),
+            (head, f"{name},test_radio_link.py", [], False), (head, f"{name},../{other}", [], False),
         ):
             with self.subTest(sha=sha, filename=filename):
+                ran.unlink(missing_ok=True)
                 result = subprocess.run(
-                    ["bash", "-euc", selection], cwd=root, capture_output=True, text=True, check=False,
-                    env={**env, "SOURCE_SHA": sha, "RADIO_TEST": filename},
+                    ["bash", "-euc", run], cwd=root, capture_output=True, text=True, check=False,
+                    env={**env, "RUNNER_TEMP": str(root), "SOURCE_SHA": sha, "RADIO_TEST": filename},
                 )
-                if (sha, filename) == (head, name):
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn(f"addons/tests/{name} at {head}", result.stdout)
-                else:
-                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                self.assertEqual(ran.read_text().splitlines() if ran.exists() else [], expected)
 
 
 class RunnerTests(unittest.TestCase):

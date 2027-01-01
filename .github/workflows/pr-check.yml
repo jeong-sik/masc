@@ -4,17 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       radio-source-sha:
-        description: Exact commit for one standalone radio test (full lowercase SHA)
+        description: Exact commit for standalone radio tests (full lowercase SHA)
         required: false
         default: ''
         type: string
       radio-python-test:
-        description: Python test filename in addons/tests, for example test_radio_shift_log.py
+        description: One filename in addons/tests or a comma-separated list, for example test_radio_shift_log.py
         required: false
         default: ''
         type: string
       radio-audio-tools:
-        description: Supply ffmpeg and ffprobe to the selected radio test
+        description: Supply ffmpeg and ffprobe to the selected radio tests
         required: false
         default: false
         type: boolean
@@ -87,36 +87,43 @@ jobs:
       SOURCE_SHA: ${{ inputs.radio-source-sha }}
       RADIO_TEST: ${{ inputs.radio-python-test }}
     steps:
-      - name: Require a commit and one radio test filename
+      - name: Require a commit and radio test filenames
         shell: bash
         run: |
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Use a full lowercase radio source SHA' >&2; exit 1; }
-          [[ "$RADIO_TEST" =~ ^test_radio_[a-z0-9_]+\.py$ && "$RADIO_TEST" != *_in_ocaml.py ]] ||
-            { echo 'Choose one standalone test_radio_*.py filename' >&2; exit 1; }
+          [[ "$RADIO_TEST" =~ ^test_radio_[a-z0-9_]+\.py(,test_radio_[a-z0-9_]+\.py)*$ ]] ||
+            { echo 'Choose standalone test_radio_*.py filenames separated by commas' >&2; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.radio-source-sha }}
           persist-credentials: false
-      - name: Check the selected radio source and test
+      - name: Check the selected radio source and files
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          file="addons/tests/$RADIO_TEST"
-          [[ "$(git ls-tree --format='%(objectmode)' HEAD -- "$file")" =~ ^100(644|755)$ ]] ||
-            { echo 'Choose a tracked regular test file' >&2; exit 1; }
-          jq -e --arg file "$file" '.programs | type == "array" and (index($file) == null)' \
-            scripts/ci/radio-pr.json >/dev/null ||
-            { echo 'Use the PR workflow for tests that require compiled programs' >&2; exit 1; }
-          printf 'Testing %s at %s\n' "$file" "$SOURCE_SHA"
-      - name: Install audio tools for the selected radio test
+          jq -e --arg names "$RADIO_TEST" '
+            .programs as $programs | ($names | split(",")) as $tests |
+            if ($tests | length) != ($tests | unique | length) then error("Duplicate radio test")
+            elif ($programs | type) != "array" then error("Expected a programs list")
+            else all($tests[]; . as $name | (endswith("_in_ocaml.py") | not)
+                     and ($programs | index("addons/tests/" + $name) == null)) end
+          ' scripts/ci/radio-pr.json >/dev/null ||
+            { echo 'Choose distinct standalone tests. Use the PR workflow for compiled programs.' >&2; exit 1; }
+          IFS=, read -r -a tests <<< "$RADIO_TEST"
+          for name in "${tests[@]}"; do
+            file="addons/tests/$name"
+            [[ "$(git ls-tree --format='%(objectmode)' HEAD -- "$file")" =~ ^100(644|755)$ ]] ||
+              { echo "$file must be a tracked regular test file" >&2; exit 1; }
+          done
+      - name: Install audio tools for the selected radio tests
         if: inputs.radio-audio-tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg
           ffmpeg -version
           ffprobe -version
-      - name: Run the selected test without skips
+      - name: Prepare the radio test environment
         shell: bash
         run: |
           set -euo pipefail
@@ -124,7 +131,19 @@ jobs:
           python="$RUNNER_TEMP/radio-venv/bin/python"
           "$python" -m pip install --quiet --disable-pip-version-check \
             --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
-          "$python" -I scripts/ci/run_tests_without_skips.py "addons/tests/$RADIO_TEST"
+      - name: Run the selected radio tests without skips
+        shell: bash
+        run: |
+          set -euo pipefail
+          IFS=, read -r -a tests <<< "$RADIO_TEST"
+          failed=0
+          for name in "${tests[@]}"; do
+            file="addons/tests/$name"
+            printf '::group::Testing %s at %s\n' "$file" "$SOURCE_SHA"
+            "$RUNNER_TEMP/radio-venv/bin/python" -I scripts/ci/run_tests_without_skips.py "$file" || failed=1
+            echo '::endgroup::'
+          done
+          exit "$failed"
 
   tui-graphql:
     if: inputs.tui-graphql-source-sha != ''

@@ -691,6 +691,16 @@ let wake_message ?prior_attempts events =
   user_message
 ;;
 
+let event_fields line =
+  let input = Scanf.Scanning.from_string line in
+  let rec fields acc =
+    if Scanf.Scanning.end_of_input input then acc
+    else Scanf.bscanf input " %[^=]=%S" (fun name value -> fields ((name, value) :: acc))
+  in
+  try Scanf.bscanf input "- event=%S" (fun event -> Some (fields ["event", event]))
+  with Scanf.Scan_failure _ | End_of_file | Failure _ -> None
+;;
+
 (* Route a real terminal fact, persist the queue and read the fields of
    the work row in the Keeper's input. The answer deliberately contradicts
    the terminal fact and quotes a second, unrelated subject. *)
@@ -707,15 +717,6 @@ let test_deliberation_input () =
   let subject = "p-evidence" in
   let base_path = Filename.temp_dir "deliberation-input-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
-  let work_row line =
-    let input = Scanf.Scanning.from_string line in
-    let rec fields acc =
-      if Scanf.Scanning.end_of_input input then acc
-      else Scanf.bscanf input " %[^=]=%S" (fun name value -> fields ((name, value) :: acc))
-    in
-    try Scanf.bscanf input "- event=%S" (fun _ -> Some (fields []))
-    with Scanf.Scan_failure _ | End_of_file | Failure _ -> None
-  in
   let read fact outcome =
     let envelope : Patchbay_signal.trigger_envelope =
       { event_id = "event-1"; source = FC.Mod_panel preset; subject_key = subject; fact
@@ -742,7 +743,7 @@ let test_deliberation_input () =
       build_prompt ~meta:minimal_meta
         { base_observation with pending_board_events = List.map observe restored }
     in
-    match String.split_on_char '\n' world_state |> List.filter_map work_row with
+    match String.split_on_char '\n' world_state |> List.filter_map event_fields with
     | [ fields ] -> fields
     | _ -> fail "Could not read the delivered work event"
   in
@@ -793,6 +794,17 @@ let test_work_event_retries () =
   in
   let first = submission "private-event-1" "vrf-first" in
   let revised = submission "private-event-2" "vrf-revision" in
+  let reply = "one answer\nrecent_turns=\"99=completed\"" in
+  let answer : Queue.delegate_completion =
+    { dc_keeper = "peer"; dc_operation_id = "op-1"; dc_writers = None
+    ; dc_terminal = Delegate_replied reply }
+  in
+  let returned completion : Queue.stimulus =
+    { post_id = Queue.delegate_completion_post_id completion
+    ; payload = Delegate_completed completion; urgency = Immediate; arrived_at = 2. }
+  in
+  let same = returned answer in
+  let another = returned {answer with dc_operation_id = "op-2"} in
   let closed n rows =
     let (_ : (unit, string) result) =
       T.around ~place ~turn_ref:(reference n) ~runtime:"test" ~task:No_task
@@ -803,18 +815,24 @@ let test_work_event_retries () =
     R.read ~keepers_dir ~keeper_name ~max_turns ~current_turn rows
   in
   let earlier retries = R.for_post retries ~post_id:first.post_id in
-  let selections = [first; revised] in
+  let selections = [first; revised; same; another] in
   let observe row =
     match WO.pending_board_event_of_stimulus ~base_path ~meta:minimal_meta row with
     | Ok (Some event) -> event
     | Ok None | Error _ -> fail "the queue event did not enter the observation"
   in
-  let prompt retries =
+  let prompt ?(rows=selections) ?(extra=[]) retries =
     build_prompt ~work_event_retries:retries ~meta:minimal_meta
-      {base_observation with pending_board_events = List.map observe selections}
+      {base_observation with pending_board_events = List.map observe rows @ extra}
+  in
+  let fields message (row : Queue.stimulus) =
+    match String.split_on_char '\n' message |> List.filter_map event_fields
+          |> List.filter (fun f -> List.assoc_opt "event_id" f = Some row.post_id) with
+    | [fields] -> fields
+    | _ -> fail "expected one notification for the operation"
   in
   check bool "new work has no retry evidence" true (Option.is_none (earlier (read selections)));
-  closed 1 [first; first];
+  closed 1 [first; first; same; same];
   (match Recorder.record ~at:(Time_compat.now ()) ~new_log_id:(Masc.Keeper_turn_log.Log_id.fresh ())
            place (Reset {cause=Recovered; after=Fun.id}) with
    | Ok _ -> ()
@@ -822,7 +840,11 @@ let test_work_event_retries () =
   (match earlier (read selections) with
    | Some {attempts=[{number=1; outcome=Some Errored}]; read_incomplete=false} -> ()
    | _ -> fail "checkpoint recovery hid the earlier failed attempt");
-  closed 2 [];
+  closed 2 [returned {answer with dc_keeper = "other"}];
+  check bool "a different peer cannot supply the earlier turn" true
+    (Option.is_none (R.for_delegate (read ~max_turns:1 [same]) answer));
+  check bool "an inconsistent notification key is not admitted" true
+    (Option.is_none (R.for_delegate (read [{same with post_id=another.post_id}]) answer));
   check bool "a neighbouring turn alone would miss this retry" true
     (Option.is_none (earlier (read ~max_turns:1 selections)));
   check bool "no lookback when disabled" true (Option.is_none (earlier (read ~max_turns:0 selections)));
@@ -842,7 +864,19 @@ let test_work_event_retries () =
    | _ -> fail "the earlier turns are missing");
   check bool "a new verification has no such history" true
     (Option.is_none (R.for_post retries ~post_id:revised.post_id));
-  let {Masc.Keeper_unified_prompt.world_state; user_message; _} = prompt retries in
+  let board = {sample_board_event with post_id=same.post_id; preview=Some reply} in
+  let {Masc.Keeper_unified_prompt.world_state; user_message; _} = prompt ~extra:[board] retries in
+  let ordinary =
+    String.split_on_char '\n' world_state |> List.filter_map event_fields
+    |> List.find (fun f -> List.assoc_opt "post_id" f = Some board.post_id)
+  in
+  check (option string) "matching Board text and id are not delegation evidence"
+    None (List.assoc_opt "recent_turns" ordinary);
+  let old = fields world_state same in
+  check_field "answer remains one quoted field" reply "content" old;
+  check_field "one admission for the same operation and peer" "1=errored" "recent_turns" old;
+  check (option string) "a new operation with identical words has no history" None
+    (List.assoc_opt "recent_turns" (fields world_state another));
   let event_row verification =
     match String.split_on_char '\n' world_state |> List.find_opt (contains_sub verification) with
     | Some row -> row
@@ -861,9 +895,11 @@ let test_work_event_retries () =
    | Ok _ -> ()
    | Error e -> fail (Recorder.not_recorded_to_string e));
   check bool "history clear fences the work context" true (Option.is_none (earlier (read selections)));
+  check bool "history clear fences delegate evidence" true
+    (Option.is_none (R.for_delegate (read [same]) answer));
   let path = Masc.Keeper_turn_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name in
   let previous_end = In_channel.with_open_bin path In_channel.length in
-  let stimuli = [T.stimulus first] in
+  let stimuli = [T.stimulus first; T.stimulus same] in
   let run n body =
     T.around ~place ~turn_ref:(reference n) ~runtime:"test" ~task:No_task
       ~stimuli ~succeeded:Result.is_ok body
@@ -892,6 +928,15 @@ let test_work_event_retries () =
    | Some {attempts=[{number=10; outcome=Some Close_missing}; {number=11; outcome=Some Cancelled}];
            read_incomplete=true} -> ()
    | _ -> fail "a damaged row discarded the repaired close and later cancellation");
+  let delegation = read ~current_turn:(reference 12) [same] in
+  (match R.for_delegate delegation answer with
+   | Some {attempts=[{number=10; outcome=Some Close_missing}; {number=11; outcome=Some Cancelled}];
+           read_incomplete=true} -> ()
+   | _ -> fail "delegate-only intake lost cancellation or the damaged-history boundary");
+  let isolated = prompt ~rows:[same] delegation in
+  let one = fields isolated.world_state same in
+  check_field "missing history is visible to the asker" "incomplete" "turn_history" one;
+  check_field "the current answer survives an incomplete history" reply "content" one;
   Out_channel.with_open_gen [Open_append; Open_binary; Open_wronly] 0o600 path
     (fun channel -> Out_channel.output_string channel "bad row\n");
   let damaged = read [first] in

@@ -1359,6 +1359,8 @@ let work_retry_fields (history : Keeper_work_event_retries.evidence) =
   @ (if history.read_incomplete then ["turn_history", "incomplete"] else [])
 ;;
 
+let retry_explanation () = render_fragment Prompt_names.keeper_world_work_events_retries [] ^ "\n"
+
 (* Events patchbay cables delivered. A row is the event's one sentence, and
    an end that came with words adds them: what a deliberation concluded, or
    the reason a check ended with. The row's post id is not shown: it is the
@@ -1397,8 +1399,9 @@ let format_work_event_observations ~retries
       events
   in
   match rows with
-  | [] -> None
+  | [] -> None, false
   | _ ->
+    let explains_retries = List.exists snd rows in
     Some
       (render_fragment
          Prompt_names.keeper_world_work_events_heading
@@ -1406,11 +1409,10 @@ let format_work_event_observations ~retries
        ^ "\n"
        ^ render_fragment Prompt_names.keeper_world_work_events_intro []
        ^ "\n"
-       ^ (if List.exists snd rows
-          then render_fragment Prompt_names.keeper_world_work_events_retries [] ^ "\n"
-          else "")
+       ^ (if explains_retries then retry_explanation () else "")
        ^ String.concat "" (List.map fst rows)
        ^ "\n")
+    , explains_retries
 ;;
 
 (* What arrived with the webhooks among these events. Their rows stay in the
@@ -1462,55 +1464,62 @@ let claimable_task_render_budget_rows = 10
 
 let take n xs = List.filteri (fun i _ -> i < n) xs
 
-let render_board_observations
+let render_board_observations ~retries ~explained
       (events : Keeper_world_observation.pending_board_event list)
   : string
   =
   (* Only a Board text counts toward the budget: its row names the ids that
      read it again. A delegated answer, a connector message and a fork result
      have no such read that always answers, so they stay whole. *)
-  let _, rows =
+  let _, rows, has_retries =
     List.fold_left
-      (fun (used, rows) (event : Keeper_world_observation.pending_board_event) ->
-         let row = format_board_event_text event in
+      (fun (used, rows, seen) (event : Keeper_world_observation.pending_board_event) ->
          match event.event_kind, event.preview with
+         | Delegate_completed answer, _ ->
+           let history = Keeper_work_event_retries.for_delegate retries answer in
+           let prior = Option.fold ~none:[] ~some:work_retry_fields history in
+           let row = format_prompt_row (board_event_fields event @ prior) in
+           used, row :: rows, seen || Option.is_some history
          | (Board_post_created _ | Board_post_updated _ | Board_comment_added _), Some content ->
+           let row = format_board_event_text event in
            let used_with_row = used + String.length row in
            if used_with_row <= quoted_texts_max_bytes
-           then used_with_row, row :: rows
+           then used_with_row, row :: rows, seen
            else
              ( used
              , format_prompt_row
                  (board_event_fields { event with preview = None }
                   @ [ "content_bytes", string_of_int (String.length content) ])
-               :: rows )
+               :: rows
+             , seen )
          | (Board_post_created _ | Board_post_updated _ | Board_comment_added _), None
-         | ( ( Board_reaction_changed _ | Board_vote_cast _ | Delegate_completed _
+         | ( ( Board_reaction_changed _ | Board_vote_cast _
              | Ask_answered_row _ | Fork_completed _
              | Schedule_due _ | External_attention _ | Completion_authority_rejected _
              | Task_outcome _ | Task_cancelled _ | Work_event _ )
-           , _ ) -> used, row :: rows)
-      (0, [])
+           , _ ) -> used, format_board_event_text event :: rows, seen)
+      (0, [], false)
       events
   in
   render_fragment Prompt_names.keeper_world_board_activity_intro []
   ^ "\n"
+  ^ (if has_retries && not explained then retry_explanation () else "")
   ^ String.concat "\n" (List.rev rows)
 ;;
 
-let board_activity events =
+let board_activity ~retries ~explained events =
   match events with
   | [] -> None
   | _ :: _ ->
     Some (render_fragment Prompt_names.keeper_world_board_activity_heading
             ["count", string_of_int (List.length events)] ^ "\n"
-          ^ render_board_observations events ^ "\n\n")
+          ^ render_board_observations ~retries ~explained events ^ "\n\n")
 ;;
 
 (* Keep the current event, its receipt and route whole. Only a typed fork
    event can contribute an optional preceding result. A Board post with
    lookalike content is ordinary text. *)
-let board_references events =
+let board_references ~render events =
   let reduce preview =
     let member = Yojson.Safe.Util.member in
     match Yojson.Safe.from_string preview with
@@ -1539,7 +1548,7 @@ let board_references events =
       | Delegate_completed _ | Ask_answered_row _ | Schedule_due _ | External_attention _
       | Completion_authority_rejected _
       | Task_outcome _ | Task_cancelled _ | Work_event _),_ -> event) events in
-  if !changed then Option.map Keeper_context_layers.prepare_content (board_activity events)
+  if !changed then Option.map Keeper_context_layers.prepare_content (render events)
   else None
 ;;
 
@@ -2215,6 +2224,10 @@ let prepare_prompt
   let autonomous_trigger = autonomous_trigger_lines ~decision:turn_decision in
   let board_events = List.filter Keeper_world_observation.is_board_context_event
       observation.pending_board_events in
+  let work_events, explained =
+    format_work_event_observations ~retries:work_event_retries observation.pending_board_events
+  in
+  let render_board = board_activity ~retries:work_event_retries ~explained in
   let rejections =
     format_completion_authority_rejection_observations observation.pending_board_events
   in
@@ -2478,8 +2491,7 @@ let prepare_prompt
     (* 6c. Events patchbay cables delivered to this Keeper, and the ends of
        the checks it started: one sentence a row about the Work, and beside
        the end of a deliberation or of a check the words it ended with. *)
-    | Keeper_context_layers.Work_events ->
-      format_work_event_observations ~retries:work_event_retries observation.pending_board_events
+    | Keeper_context_layers.Work_events -> work_events
     (* Pending message rows are rendered once in exact source order as
        row-level [Head_and_rows] in [prepared_of] below so resumed sessions
        omit already-held mention rows (RFC §3.4). *)
@@ -2508,7 +2520,7 @@ let prepare_prompt
     (* 10. Board activity — reactive trigger. All authors and post kinds share
        one neutral observation renderer. Exact mention remains routing context;
        it never promotes Board content to instruction authority. *)
-    | Keeper_context_layers.Board_activity -> board_activity board_events
+    | Keeper_context_layers.Board_activity -> render_board board_events
     (* 11. Fleet messages — rendered row-wise via [prepare_rows] in
        [prepared_of] below (RFC §4.2) so resumed sessions omit broadcasts
        already held in the window. *)
@@ -2579,7 +2591,7 @@ let prepare_prompt
        :: (scheduled_requests @ answered_asks @ webhooks_received
            @ [ Keeper_wake_reply_delivery.render ~origin_channel ]))
   in
-  { common_layers; board_with_references=board_references board_events; frame; user_message
+  { common_layers; board_with_references=board_references ~render:render_board board_events; frame; user_message
   ; own_recent_actions=observation.own_recent_actions; workspace_memory; wiki_contents; shared_storage }
 ;;
 

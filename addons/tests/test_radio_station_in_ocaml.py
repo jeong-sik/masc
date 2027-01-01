@@ -17,11 +17,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from zoneinfo import ZoneInfo
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
+import test_radio_publication as publication  # noqa: E402
 from models import ChannelConfig, SlotFormat, StationConfig  # noqa: E402
 
 PROGRAM = "masc-addon-worker"
@@ -502,6 +505,82 @@ class RadioRoutes(unittest.TestCase):
         self.patches.rename(self.root / "disabled")
         self.patches.write_text(PRIVATE)
         self.routes(refused=True)
+
+
+class PublishedReview(unittest.TestCase):
+    """Publish in a private checkout and speak MCP to that immutable package."""
+    git = publication.PublishTests.git
+    install = publication.PublishTests.install
+    refusal = publication.PublishTests.refusal
+    upgrade = publication.PublishTests.upgrade
+
+    def setUp(self):
+        publication.PublishTests.setUp(self)
+        self.companion = shutil.which(PROGRAM)
+        self.assertIsNotNone(self.companion)
+        self.command[self.command.index("--patchbay-worker") + 1] = self.companion
+        self.patch.parent.mkdir(parents=True, mode=0o700)
+        self.judge = self.patch.with_name("evening.toml")
+        station = self.base / "station"
+        station.mkdir(mode=0o700)
+        settings = station / "station.toml"
+        settings.write_text("""
+[station]
+script_delivery = "scripted"
+timezone = "UTC"
+[participants]
+hosts = ["host-a"]
+[[channels]]
+id = "main"
+name = "Main"
+default_host = "host-a"
+""", encoding="utf-8")
+        settings.chmod(0o600)
+        self.flags = ["--data-dir", str(station), "--no-youtube", "--presenter-review", "script_verdict"]
+
+    def test_publish_id_covers_the_walk_and_the_worker_uses_the_selected_output(self):
+        self.install(*self.flags, "--dry-run", refused=True)
+        self.judge.write_text(judge_patch((JACK, JUDGE)))
+        old = self.install(*self.flags, "--dry-run")
+        self.assertEqual([r["keeper"] for r in old["presenter_routes"]], ["reader"])
+        self.judge.write_text(judge_patch((JACK, "walk:backup.in.run")))
+        self.install(*self.flags, "--publish", old["publish_id"], refused=True)
+        self.assertFalse(self.declaration.exists())
+        preview = self.install(*self.flags, "--dry-run")
+        self.assertNotEqual(preview["publish_id"], old["publish_id"])
+        self.assertEqual([r["keeper"] for r in preview["presenter_routes"]], ["second-reader"])
+        receipt = self.install(*self.flags, "--publish", preview["publish_id"])
+        self.assertEqual(receipt["presenter_routes"], preview["presenter_routes"])
+        installed = Path(receipt["manifest_path"])
+        manifest = tomllib.loads(installed.read_text(encoding="utf-8"))
+        before = self.judge.read_bytes(), self.patch.read_bytes()
+        self.upgrade()
+        self.assertEqual((self.judge.read_bytes(), self.patch.read_bytes()), before)
+        state = self.base / "state"
+        values = {"{state_dir}": str(state), "{max_reply_bytes}": str(manifest["resources"]["max_reply_bytes"])}
+        command = [values.get(arg, arg) for arg in manifest["command"]]
+        script = "오늘은 오래된 극장의 마지막 상영을 이야기합니다."
+        # Do not advertise a connected host for signal delivery. The test reads
+        # and settles requests on the private controller connection only.
+        tools = [
+            ("lane_call", {"tool": "radio_speak", "caller": {"kind": "keeper", "name": "host-a"},
+                           "arguments": {"text": script, "consent": True, "channel": "main"}}),
+            ("lane_host_requests", {}),
+        ]
+        commands = "".join(json.dumps({"jsonrpc": "2.0", "id": index, "method": "tools/call",
+                                       "params": {"name": name, "arguments": arguments}}) + "\n"
+                           for index, (name, arguments) in enumerate(tools))
+        run = subprocess.run(command, cwd=installed.parent, env=self.env, capture_output=True, text=True,
+                             input=commands, timeout=ANSWER_SECONDS, check=True)
+        draft, page = [json.loads(line)["result"] for line in run.stdout.splitlines()]
+        self.assertFalse(draft["isError"], draft)
+        self.assertFalse(page["isError"], page)
+        first = draft["structuredContent"]
+        self.assertIsNone(first["delivery"])
+        question, = page["structuredContent"]["requests"]
+        self.assertEqual(question["request_id"], f"{first['script_id']}-1-1")
+        self.assertEqual(question["output"], "script_verdict")
+        self.assertEqual(json.loads(question["messages"][0]["text"])["draft"]["copy"]["text"], script)
 
 
 if __name__ == "__main__":

@@ -3521,10 +3521,15 @@ before publishing. Adoption of an existing directory requires atomic name
 exchange on macOS or Linux. If this step fails, the new declaration is
 already active. Keep other installers stopped and rerun the publisher. Keep the declaration and patch as regular files.
 
-Two programs judge for the station, and the package carries a copy of each.
-Build them from the commit you publish. The installer compares the names they
-answer with the package, but it cannot tell which commit a program came from.
-GitHub Actions builds both for a Mac with Apple silicon:
+The publisher copies `masc-addon-worker` from the MASC installation into the
+immutable station package. It checks the radio protocol and includes the
+executable bytes in the package digest. Pass `--patchbay-worker PATH` to
+select a particular build. Both private host calls and signed signals use
+that copy. The station still owns its clock, outbox reservations and retries.
+
+Build the optional clock and recording programs from the commit you publish.
+The installer checks their keys and radio source IDs. GitHub Actions builds
+both for a Mac with Apple silicon.
 
 ```bash
 commit=$(git rev-parse origin/main)
@@ -3545,6 +3550,7 @@ operator's private workspace for subsequent updates.
 
 ```bash
 set -- \
+  --patchbay-worker "$(command -v masc-addon-worker)" \
   --decide "$PWD/radio-programs/masc-radio-decide" \
   --recording "$PWD/radio-programs/masc-radio-recording" \
   --base-path /path/to/masc-workspace \
@@ -3598,9 +3604,39 @@ The package declares the question `script_verdict`. It leaves from the jack
 that jack answers it. The template `config/patch-templates/preset-radio-script-judge`
 connects one.
 
-The station on air, which runs in Python, does not ask this question yet. Keep the
-`script_review` cable to your editors until the station runs in OCaml. Both cables
-can stay connected: each script is reviewed once.
+1. In Patchbay, copy the template to an operator patch. Set its `keeper` to
+   the independent editor. Set the two IDs in the source jack to the station's
+   run ID and installation ID. Save and enable it. Keep `script_review` for
+   bulletins, guest replies and invitations that have already been issued.
+2. Use the same installation options as before. Include `--data-dir` with
+   `station.toml` and add `--presenter-review script_verdict` to the preview.
+   Without this option new copy goes to the invitation desk.
+3. Inspect `presenter_routes` in the preview. The station checks enabled
+   patches through the same parser and walk search as MASC. A gate can still
+   close when a question arrives. Confirm the actual delivery in Patchbay.
+   A change to a listed patch invalidates the preview. Publish its ID with
+   the same options between programmes.
+
+```bash
+masc-addon-worker radio-patchbay --routes --config-root "$BASE/.masc/config" --installation radio
+python3 scripts/install-radio.py "$@" --presenter-review script_verdict --dry-run
+```
+
+The station commits the handoff with the new presenter revision. It fetches
+cited articles outside the write transaction and checks the programme,
+revision and permissions again before keeping the question. `radio_scripts`
+shows the requested round, question ID, times and outcome under `judgment`.
+`delivery` describes a separate notice. A missing notice says nothing about
+the judgment. Editing the patch changes who can receive the next question.
+
+After a restart the host can list the original question again. If the host
+cannot obtain a judgment, the author can change the words or submit the same
+words for another round. A late answer cannot approve that new round.
+Recording checks the exact approval and follows submission order.
+Withdrawing a script closes its question and removes the question text.
+To return new presenter copy to invitations, publish with
+`--presenter-review script_review`. Keep the judge connected until earlier
+questions have been answered or their authors cancel them.
 
 - The walk judges with the instructions and the models of the Keeper that its
   `keeper` names. Name a Keeper who writes scripts, and that Keeper approves their
@@ -3616,8 +3652,9 @@ can stay connected: each script is reviewed once.
   and the script keeps waiting.
 - An approval counts when it gives a reason, when it confirms every source of the
   script, and when the station could fetch the text of each of them.
-- With a table `[runtime.addon_exact_lanes.radio.script_verdict]` in `runtime.toml`,
-  the models of that table answer and the jack stays silent.
+- The publisher refuses patch review when `runtime.toml` has a
+  `[runtime.addon_exact_lanes.radio.script_verdict]` table, including a disabled
+  table. The host gives an explicit model table priority over cable routing.
 
 ### Run the station independently of MASC
 

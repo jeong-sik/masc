@@ -49,6 +49,27 @@ describe('study modes', () => {
       { action: { ...action, mode: 'mixed' } }, { result: null }]) {
       expect(readStudyReceipt({ ...body, ...patch }, request)).toEqual({ kind: 'unknown' })
     }
+    for (const result of [
+      { review: 'empty', session_id: 's' }, { review: 'empty', request_id: 'another' },
+      { session_id: 's' }, { session_id: 's', review: 'unknown' }, { review: 'asked' },
+      { session_id: ' s ', review: 'asked' }, { review: 'asked', session_id: 's', request_id: 'another' },
+      { review: 'asked', session_id: 's', reason: 'refused' }, { review: 'empty', ok: false },
+    ]) {
+      expect(readStudyReceipt({ ...body, result }, request)).toEqual({ kind: 'unknown' })
+    }
+    for (const state of ['queued', 'running', 'failed_before_effect']) {
+      expect(readStudyReceipt({ ...body, state }, request)).toEqual({ kind: 'unknown' })
+    }
+    const compose = { ...action, mode: 'mixed' }
+    const reading = { ...request, action: compose }
+    const answered = { ...body, action: compose, result: { session_id: 'round' } }
+    expect(readStudyReceipt(answered, reading)).toEqual({ kind: 'started', session: 'round' })
+    for (const patch of [
+      { error: 'failed' }, { ok: false }, { result: { ...answered.result, request_id: 'other' } },
+      { result: { ...answered.result, review: 'asked' } }, { result: { ...answered.result, review: 'empty' } },
+    ]) {
+      expect(readStudyReceipt({ ...answered, ...patch }, reading)).toEqual({ kind: 'unknown' })
+    }
     expect(readStudyReceipt({ ...body, result: { session_id: 's', review: 'asked' } }, request))
       .toEqual({ kind: 'started', session: 's' })
     expect(readStudyReceipt({ ...body, state: 'failed_before_effect', detail: 'outcome reported by the package', result: { reason: 'disabled', request_id: request.id } }, request))

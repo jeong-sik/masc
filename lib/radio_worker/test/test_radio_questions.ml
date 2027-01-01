@@ -167,6 +167,7 @@ let prepare ?(rights = Radio_store.Excerpt.none) ?reload ?(clock = now)
     | Some read when not !first -> read ()
     | Some _ | None -> first := false; Ok (station, rights) in
   Intake.prepare db ~load ~now:clock ~max_reply_bytes:roomy ~fetch
+  |> Result.map (function Questions.Ready -> () | Preparing -> Alcotest.fail "no asynchronous reader")
 
 let question db id =
   let request = List.find (fun entry -> String.equal (id_of entry) id) (List.concat (pages db)) in
@@ -188,8 +189,9 @@ let intake state =
     Alcotest.(check bool) "the material is untrusted" true Json.(member "untrusted_content" body |> to_bool);
     pages db) in
   opened state (fun db ->
-    ok (Intake.prepare db ~load:(fun () -> Alcotest.fail "a kept question needs no station file")
-          ~now:(fun () -> 300.) ~max_reply_bytes:roomy ~fetch:(fun _ -> Alcotest.fail "source fetched twice"));
+    let state = ok (Intake.prepare db ~load:(fun () -> Alcotest.fail "a kept question needs no station file")
+          ~now:(fun () -> 300.) ~max_reply_bytes:roomy ~fetch:(fun _ -> Alcotest.fail "source fetched twice")) in
+    Alcotest.(check bool) "no source read remains" true (state = Questions.Ready);
     Alcotest.(check bool) "restart keeps the original words and time" true (pages db = first);
     file db "later" plain;
     ok (prepare db);
@@ -343,14 +345,27 @@ let excerpt state =
       (accepted db "intro-1-1" (approval ~excerpt:id ()));
     ended "the approval stands" (Some "approve") (ending db "intro-1-1"))
 
+let preparing_page state =
+  opened state (fun db ->
+    let asked = ask db "just-fits" words in
+    let limit = Reply.bytes (call db List_requests []) in
+    let request fields =
+      Questions.answer ~prepare:(fun () -> Ok Questions.Preparing) ~may_send:(fun _ -> Ok true)
+        db ~now ~max_reply_bytes:limit List_requests (`Assoc fields) in
+    let head = request [] in
+    Alcotest.(check bool) "the flag is within the byte budget" true (Reply.bytes head <= limit);
+    Alcotest.(check bool) "the question still fits a normal page" true
+      (Json.member "requests" (read head) = `List [] && Json.member "preparing" (read head) = `Bool true);
+    ended "the temporary overhead did not refuse the question" None (ending db asked.request_id);
+    let tail = read (request ["after", `String "before"]) in
+    Alcotest.(check bool) "no preparation signal on a continuation" true (Json.member "preparing" tail = `Null);
+    listed "available once ready" [[asked.request_id]] (ids (pages ~most:limit db)))
+
 let busy_reader state =
   Eio_main.run (fun env ->
     Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
       opened state (fun db ->
-        file db "first" plain;
-        ok (prepare db);
         file db "waiting" cited;
-        file ~channel:"other" db "second" plain;
         let seen = ref 0 in
         let active, started = Eio.Promise.create () in
         let release, resume = Eio.Promise.create () in
@@ -368,18 +383,25 @@ let busy_reader state =
           let prepare () = Intake.prepare ~reader db ~load ~now ~max_reply_bytes:roomy ~fetch in
           let may_send = Intake.may_send db ~load ~now in
           let host = Questions.answer ~prepare ~may_send db ~now ~max_reply_bytes:roomy in
-          let visible () = read (host List_requests (`Assoc [])) |> Json.member "requests"
-                           |> Json.to_list |> List.map id_of in
-          Alcotest.(check (list string)) "existing and later questions" ["first-1-1"; "second-1-1"] (visible ());
+          let visible ~preparing =
+            let reply = read (host List_requests (`Assoc [])) in
+            Alcotest.(check bool) "a new head is requested exactly while reading" true
+              (Json.member "preparing" reply = (if preparing then `Bool true else `Null));
+            Json.member "requests" reply |> Json.to_list |> List.map id_of in
+          let check = Alcotest.(check (list string)) in
+          check "an empty page asks for maintenance" [] (visible ~preparing:true);
           Eio.Promise.await active;
+          file db "first" plain;
+          file ~channel:"other" db "second" plain;
+          check "other questions remain available" ["first-1-1"; "second-1-1"] (visible ~preparing:true);
           let response = read (host Take_result
               (`Assoc ["request_id", `String "first-1-1"; "result", approval ()])) in
           Alcotest.(check bool) "other answers are durable during a read" true
             Json.(member "accepted" response |> to_bool);
-          Alcotest.(check (list string)) "another page while blocked" ["second-1-1"] (visible ());
+          check "another page while blocked" ["second-1-1"] (visible ~preparing:true);
           Eio.Promise.resolve resume ();
           Eio.Promise.await rechecking;
-          listed "after the writer commits" [["second-1-1"; "waiting-1-1"]] (ids (pages db));
+          check "after the writer commits" ["second-1-1"; "waiting-1-1"] (visible ~preparing:false);
           Alcotest.(check int) "one read despite another page" 1 !seen;
           ended "settled while waiting" (Some "approve") (ending db "first-1-1")))))
 
@@ -388,7 +410,7 @@ let host_preparation state =
     file db "missing" (ok (Copy.of_string {|{"text":"From the interview","excerpt_id":"gone"}|}));
     file ~channel:"other" db "elsewhere" plain;
     let calls = ref 0 in
-    let start () = incr calls; prepare db in
+    let start () = incr calls; Result.map (fun () -> Questions.Ready) (prepare db) in
     let may_send = Intake.may_send db ~load:(fun () -> Ok (station, Radio_store.Excerpt.none)) ~now in
     let host = Questions.answer ~prepare:start ~may_send db ~now ~max_reply_bytes:roomy in
     let rejected (reply : Mcp_protocol.Mcp_types.tool_result) =
@@ -413,6 +435,7 @@ let () =
   Alcotest.run "radio questions"
     [ "host", [
         Alcotest.test_case "every question is listed once" `Quick (in_a_folder every_question);
+        Alcotest.test_case "preparation cannot refuse a retained request" `Quick (in_a_folder preparing_page);
         Alcotest.test_case "a question that no answer can hold" `Quick (in_a_folder smaller_answers);
         Alcotest.test_case "an answer is kept once" `Quick (in_a_folder answers) ];
       "intake", [

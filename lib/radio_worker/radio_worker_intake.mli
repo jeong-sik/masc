@@ -25,7 +25,7 @@ val prepare :
   load:(unit -> (Radio_station.Config.t * Radio_store.Excerpt.rights, string) result) ->
   now:(unit -> float) ->
   max_reply_bytes:int -> fetch:(string -> (Radio_store.Script_question.page, string) result) ->
-  (unit, string) result
+  (Radio_worker_questions.preparation, string) result
 (** Prepare the requested rounds of current presenters. They can be judged
     in any order. The recording desk enforces the order of the programme.
 
@@ -35,8 +35,9 @@ val prepare :
 
     [fetch] reads the cited page on behalf of the station outside any
     transaction. Given a [reader], the host never waits on the network.
-    The question becomes visible on a later page once the source is read
-    and this revision is checked again. Without a reader the caller waits.
+    While a read is queued or active, [Preparing] asks the host for a
+    fresh listing on its next maintenance pass. Without a reader the
+    caller waits.
     A read error is the station's reason for having no source text.
     A station that cannot confirm permission supplies [Excerpt.none].
 

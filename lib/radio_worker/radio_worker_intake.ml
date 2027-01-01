@@ -191,4 +191,10 @@ let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
       (match prior with
        | Error _ -> prior
        | Ok () -> Error (explain r why)) in
-  List.fold_left prepare_one (Ok ()) requests
+  let result = List.fold_left prepare_one (Ok ()) requests in
+  match reader with
+  | Some desk when Hashtbl.length desk.queued <> 0 ->
+    (* An error on one script must not strand another script's reader. *)
+    Result.iter_error desk.report result;
+    Ok Questions.Preparing
+  | Some _ | None -> Result.map (fun () -> Questions.Ready) result

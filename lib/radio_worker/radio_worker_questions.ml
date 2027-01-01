@@ -7,6 +7,7 @@ module Verdict = Radio_store.Script_verdict
 open Result.Syntax
 
 type tool = List_requests | Take_result
+type preparation = Ready | Preparing
 
 let tool = function
   | "lane_host_requests" -> Some List_requests
@@ -14,10 +15,13 @@ let tool = function
   | _ -> None
 
 (* The host reads the structured answer only. Its text does not repeat it. *)
-let page requests = Reply.text ~structured:(`Assoc [ "requests", `List requests ]) ~is_error:false "Questions to the patch"
+let page state requests =
+  let fields = match state with Ready -> [] | Preparing -> ["preparing", `Bool true] in
+  Reply.text ~structured:(`Assoc (("requests", `List requests) :: fields)) ~is_error:false "Questions to the patch"
 let accepted known = Reply.text ~structured:(`Assoc [ "accepted", `Bool known ]) ~is_error:false "Answer of the patch"
 
-let empty_page = Reply.bytes (page [])
+let empty_page = Reply.bytes (page Ready [])
+let preparing_page = Reply.bytes (page Preparing [])
 let size request = String.length (Yojson.Safe.to_string request)
 let fits ~max_reply_bytes size = empty_page + size <= max_reply_bytes
 let carries ~max_reply_bytes request = fits ~max_reply_bytes (size request)
@@ -48,17 +52,24 @@ let list_requests db ~prepare ~may_send ~now ~max_reply_bytes fields =
   let* after = match List.assoc_opt "after" fields with
     | None -> Ok None
     | Some value -> Result.map Option.some (Fields.as_text "after" value) in
-  let prepared = match after with None -> prepare () | Some _ -> Ok () in
+  let prepared = match after with None -> prepare () | Some _ -> Ok Ready in
   let* waiting, checked = waiting db ~may_send in
   let listed, too_large = List.partition (fun one -> fits ~max_reply_bytes one.size) waiting in
   let* () = match too_large with
     | [] -> Ok ()
     | _ :: _ -> Result.map ignore (settle db ~now (List.map (fun one -> one.id, refused_for_its_size) too_large)) in
-  let+ () = match listed with [] -> Result.bind prepared (fun () -> checked) | _ :: _ -> Ok () in
+  let+ state = match prepared, listed with
+    | Ok Preparing, _ -> Ok Preparing
+    | Ok Ready, [] -> Result.map (fun () -> Ready) checked
+    | Error why, [] -> Error why
+    | (Ok Ready | Error _), _ :: _ -> Ok Ready in
+  (* The extra field only consumes room on this page. Never settle a
+     question as oversized if it fits once the reader has finished. *)
+  let overhead = match state with Ready -> empty_page | Preparing -> preparing_page in
   let ids =
-    Laws.page (fun one other -> String.compare one other < 0) max_reply_bytes empty_page after
+    Laws.page (fun one other -> String.compare one other < 0) max_reply_bytes overhead after
       (List.map (fun one -> one.id, one.size) listed) in
-  page (List.filter_map (fun one -> if List.mem one.id ids then Some one.request else None) listed)
+  page state (List.filter_map (fun one -> if List.mem one.id ids then Some one.request else None) listed)
 
 let take_result db ~now fields =
   let* () = Fields.only [ "request_id"; "result" ] fields in
@@ -67,7 +78,7 @@ let take_result db ~now fields =
   let+ settled = settle db ~now [ id, result ] in
   accepted (List.exists Option.is_some settled)
 
-let answer ?(prepare = fun () -> Ok ()) ~may_send db ~now ~max_reply_bytes tool arguments =
+let answer ?(prepare = fun () -> Ok Ready) ~may_send db ~now ~max_reply_bytes tool arguments =
   let answered () = match tool with
     | List_requests -> Fields.as_object (list_requests db ~prepare ~may_send ~now ~max_reply_bytes) "lane_host_requests" arguments
     | Take_result -> Fields.as_object (take_result db ~now) "lane_host_result" arguments in

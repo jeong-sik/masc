@@ -49,6 +49,7 @@ export function wirePermissionSets(...sets: readonly Fields[]): Fields {
   return {
     permission_sets: sets,
     member_permissions: ['CanReadState', 'CanVote'],
+    read_only: { permission: 'CanReadState', effect: 'read_state' },
     effects: ['invoke_model', 'read_state'],
   }
 }

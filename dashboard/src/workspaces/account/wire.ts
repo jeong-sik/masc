@@ -795,6 +795,7 @@ export interface PermissionSetList {
   readonly worldAccess: Readonly<Record<InviteRole, WorldAccess | null>>
   /** Every permission the Member role holds. */
   readonly memberPermissions: readonly string[]
+  readonly readOnly: { readonly permission: string; readonly effect: string } | null
   /** Every effect a scope can name. */
   readonly effects: readonly string[]
 }
@@ -864,13 +865,13 @@ export function serializePermissionSetDraft(draft: PermissionSetDraft): Permissi
 
 function decodeStringList(raw: unknown, what: string): readonly string[] {
   if (!Array.isArray(raw)) throw new Error(`Invalid permission set ${what}`)
-  const out: string[] = []
+  const unique = new Set<string>()
   for (const item of raw) {
     const text = nonEmptyString(item)
-    if (!text) throw new Error(`Invalid permission set ${what} entry`)
-    out.push(text)
+    if (!text || unique.has(text)) throw new Error(`Invalid permission set ${what} entry`)
+    unique.add(text)
   }
-  return out
+  return [...unique]
 }
 
 export function decodePermissionSetsList(raw: unknown): PermissionSetList {
@@ -893,7 +894,7 @@ export function decodePermissionSetsList(raw: unknown): PermissionSetList {
     const createdAtMs = safeTimestampMs(row.created_at_ms)
     const revisedAtMs = safeTimestampMs(row.revised_at_ms)
     if (
-      !id
+      !isAuthzId(id)
       || !name
       || openInvitations === null
       || openRegistrations === null
@@ -911,8 +912,8 @@ export function decodePermissionSetsList(raw: unknown): PermissionSetList {
       worldAccess: decodeWorldAccess(row.world_access),
       permissions: decodeStringList(row.permissions, 'permissions'),
       scope: {
-        runtimes: decodeReach(row.scope.runtimes),
-        allowedEffects: decodeReach(row.scope.allowed_effects),
+        runtimes: row.scope.runtimes === 'all' ? 'all' : decodeStringList(row.scope.runtimes, 'runtimes'),
+        allowedEffects: row.scope.allowed_effects === 'all' ? 'all' : decodeStringList(row.scope.allowed_effects, 'effects'),
       },
       holders: decodeStringList(row.holders, 'holders'),
       openInvitations,
@@ -922,19 +923,26 @@ export function decodePermissionSetsList(raw: unknown): PermissionSetList {
       revocationPending: row.revocation_pending,
     })
   }
+  const memberPermissions = decodeStringList(raw.member_permissions, 'member_permissions')
+  const effects = decodeStringList(raw.effects, 'effects')
+  const preset = isRecord(raw.read_only) ? raw.read_only : null
+  const permission = nonEmptyString(preset?.permission)
+  const effect = nonEmptyString(preset?.effect)
   const previews = isRecord(raw.world_access) ? raw.world_access : null
   return {
     sets: out,
     worldAccess: { member: decodeWorldAccess(previews?.member), admin: decodeWorldAccess(previews?.admin) },
-    memberPermissions: decodeStringList(raw.member_permissions, 'member_permissions'),
-    effects: decodeStringList(raw.effects, 'effects'),
+    memberPermissions,
+    effects,
+    readOnly: preset && Object.keys(preset).length === 2 && permission && effect
+      && memberPermissions.includes(permission) && effects.includes(effect) ? { permission, effect } : null,
   }
 }
 
 export function decodeCreatedPermissionSet(raw: unknown): string {
   if (!isRecord(raw)) throw new Error('Invalid created permission set payload')
   const id = nonEmptyString(raw.permission_set_id)
-  if (!id) throw new Error('Created permission set missing permission_set_id')
+  if (!isAuthzId(id) || Object.keys(raw).length !== 1) throw new Error('Created permission set missing permission_set_id')
   return id
 }
 
@@ -953,7 +961,13 @@ export function createPermissionSet(
     'POST',
     '/api/v1/auth/permission-sets',
     serializePermissionSetDraft(draft),
-    { fetchImpl, decode: decodeCreatedPermissionSet },
+    {
+      fetchImpl,
+      decode(raw, status) {
+        if (status !== 200) throw new Error('권한 묶음 생성 결과를 확인하지 못했습니다.')
+        return decodeCreatedPermissionSet(raw)
+      },
+    },
   )
 }
 
@@ -966,7 +980,7 @@ export async function revisePermissionSet(
     'PUT',
     `/api/v1/auth/permission-sets/${encodeURIComponent(id)}`,
     serializePermissionSetDraft(draft),
-    { fetchImpl },
+    { fetchImpl, decode: decodeNoContent },
   )
   if (res.ok) bumpPermissionRevision()
   return res
@@ -980,7 +994,7 @@ export async function deletePermissionSet(
     'DELETE',
     `/api/v1/auth/permission-sets/${encodeURIComponent(id)}`,
     undefined,
-    { fetchImpl },
+    { fetchImpl, decode: decodeNoContent },
   )
   if (res.ok) bumpPermissionRevision()
   return res

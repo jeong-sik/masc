@@ -51,14 +51,17 @@ val permission_set_status : Authz_permission_set_state.refusal -> Login_routes.s
 val named : Authz_state.t -> Authz_types.Permission_set_id.t option -> Yojson.Safe.t
 
 (** [GET /api/v1/auth/permission-sets]. A 200
-    [{"permission_sets": [...], "world_access": {...}, "member_permissions": [...], "effects": [...]}].
+    [{"permission_sets": [...], "world_access": {...}, "member_permissions": [...], "effects": [...], "read_only": ...}].
     The collection's [world_access] previews {!World_access.for_browser}
     for an active [member] without a set and an [admin]. Each set's
     [world_access] previews an active Member holding that set as of this
     read. These answers do not reserve permissions for a later sign-in.
     [member_permissions] is every permission the Member role holds and
     [effects] is every effect a scope can name, both as the labels {!create}
-    takes and [effects] in the ascending order it asks for. [permission_sets]
+    takes and [effects] in the ascending order it asks for. [read_only]
+    names the [permission] and [effect] for the read-only preset from
+    these two lists, or is [null] when the role cannot read state. The
+    preset leaves the chosen runtime selection alone. [permission_sets]
     has one object per existing permission set in the order of the ids. Each entry
     carries [permission_set_id], [name], [permissions] (canonical
     {!Masc_domain.permission_to_string} labels), [scope]

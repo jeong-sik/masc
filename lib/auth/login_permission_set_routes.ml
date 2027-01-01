@@ -295,11 +295,25 @@ let entry state ~at_ms (permission_set_id, (set : Pss.permission_set)) =
 
 (* The names an Admin picks from. They come from the types, so a screen needs
    no list of its own to fall behind. *)
+let member_rights = Masc_domain.permissions_for_role Masc_domain.Worker
+
 let member_permissions : Yojson.Safe.t =
   `List
     (List.map
        (fun permission -> `String (Masc_domain.permission_to_string permission))
-       (Masc_domain.permissions_for_role Masc_domain.Worker))
+       member_rights)
+;;
+
+let read_only : Yojson.Safe.t =
+  let module Effect = Authz_types.Effect in
+  let permission = Masc_domain.CanReadState in
+  if List.mem permission member_rights && List.mem Effect.Read_state Effect.all
+  then
+    `Assoc
+      [ "permission", `String (Masc_domain.permission_to_string permission)
+      ; "effect", `String (Effect.to_string Effect.Read_state)
+      ]
+  else `Null
 ;;
 
 let effects : Yojson.Safe.t =
@@ -335,6 +349,7 @@ let list (t : R.t) request =
          ; "world_access", world_access
          ; "member_permissions", member_permissions
          ; "effects", effects
+         ; "read_only", read_only
          ])
 ;;
 

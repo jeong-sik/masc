@@ -4,7 +4,7 @@ import { h } from '../../lib/html'
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
-import { resetShellStateForTests, viewportWidth } from '../../shell/shell-state'
+import { resetShellStateForTests, shellToasts, viewportWidth } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { ROUTE } from '../../routes/paths'
 import { resolveRoute } from '../../routes/router'
@@ -120,6 +120,11 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
     expect(decoded.sets[0]?.scope.allowedEffects).toEqual(['read_state'])
     expect(decoded.memberPermissions).toEqual(wire.member_permissions)
     expect(decoded.effects).toEqual(wire.effects)
+    expect(decoded.readOnly).toEqual(wire.read_only)
+    expect(() => decodePermissionSetsList({ ...wire, effects: ['read_state', 'read_state'] })).toThrow()
+    expect(() => decodePermissionSetsList(wirePermissionSets(
+      wirePermissionSet('bad', { permissions: ['CanReadState', 'CanReadState'] }),
+    ))).toThrow()
     expect(() => decodePermissionSetsList({ permission_sets: [] })).toThrow(/member_permissions/)
     expect(decodeCreatedPermissionSet({ permission_set_id: 'ps-2' })).toBe('ps-2')
 
@@ -187,6 +192,7 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
       expect(container.querySelector('[data-permission-set-id="ps-new"]')).not.toBeNull()
     })
     const postCall = sent.find((c) => c.method === 'POST' && c.url === '/api/v1/auth/permission-sets')
+    expect(shellToasts.value.at(-1)?.tone).toBe('success')
     expect(postCall?.body).toBe(
       '{"name":"관측 전용","permissions":["CanReadState"],"scope":{"runtimes":"all","allowed_effects":["read_state"]}}',
     )
@@ -202,6 +208,8 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
       expect(container.querySelector('[data-permission-set-id="ps-free"]')?.textContent).toContain('수정된 묶음')
     })
 
+    expect(shellToasts.value.filter(toast => toast.tone === 'success')).toHaveLength(2)
+
     // Delete unheld ps-free with two-step confirmation.
     fireEvent.click(container.querySelector('[data-permission-set-id="ps-free"] [data-action="open-delete-permission-set"]')!)
     fireEvent.click(container.querySelector('[data-permission-set-id="ps-free"] [data-action="confirm-delete-permission-set"]')!)
@@ -209,6 +217,133 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
     await waitFor(() => {
       expect(container.querySelector('[data-permission-set-id="ps-free"]')).toBeNull()
     })
+    expect(shellToasts.value.filter(toast => toast.tone === 'success')).toHaveLength(3)
+  })
+
+  const preset = () => container.querySelector<HTMLButtonElement>('[data-action="preset-read-only"]')!
+  const save = () => container.querySelector<HTMLButtonElement>('[data-action="save-permission-set"]')!
+  const setName = (name: string) => fireEvent.input(container.querySelector('[data-field="permission-set-name"]')!, {
+    target: { value: name },
+  })
+  const submit = () => fireEvent.submit(container.querySelector('[data-testid="permission-set-form"]')!)
+  const click = (action: string) => fireEvent.click(container.querySelector(`[data-action="${action}"]`)!)
+  const mount = async () => {
+    act(() => { render(h(PermissionSetsTab, {}), { container }) })
+    await waitFor(() => expect(save()?.disabled).toBe(false))
+  }
+
+  it.each([
+    undefined,
+    { permission: 'unlisted', effect: 'read_state' },
+    { permission: 'CanReadState', effect: 'unlisted' },
+  ])('keeps manual choices without inventing a read-only preset (%o)', async read_only => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResp({ ...wirePermissionSets(), read_only })))
+    await mount()
+    expect(preset().disabled).toBe(true)
+    fireEvent.click(preset())
+    expect(container.querySelector<HTMLInputElement>('[data-permission="CanVote"]')?.checked).toBe(true)
+    expect(save().disabled).toBe(false)
+  })
+
+  it('uses the preset offered in this catalogue, not the labels of another server', async () => {
+    const posted: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posted.push(JSON.parse(String(init.body)))
+        return jsonResp({ error: 'taken' }, 409)
+      }
+      return jsonResp({
+        permission_sets: [], member_permissions: ['ReadHere', 'DoMore'], effects: ['look', 'change'],
+        read_only: { permission: 'ReadHere', effect: 'look' },
+      })
+    }))
+    await mount()
+    fireEvent.click(preset())
+    setName('observe')
+    await act(async () => { submit() })
+    expect(posted).toEqual([{ name: 'observe', permissions: ['ReadHere'], scope: { runtimes: 'all', allowed_effects: ['look'] } }])
+  })
+
+  it.each([
+    ['accepted', 202, {}],
+    ['another effect', 200, { scope: { runtimes: 'all', allowed_effects: [] } }],
+    ['pending change', 200, { revocation_pending: true }],
+    ['more permissions', 200, { permissions: ['CanReadState', 'CanVote'] }],
+  ] as const)('checks the newly named record before claiming creation (%s)', async (_what, status, changes) => {
+    const methods: string[] = []
+    let made = false
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      methods.push(init?.method ?? 'GET')
+      if (init?.method === 'POST') {
+        made = true
+        return jsonResp({ permission_set_id: 'ps-new' }, status)
+      }
+      return jsonResp(made ? wirePermissionSets(wirePermissionSet('ps-new', {
+        name: 'observer', permissions: ['CanReadState'], scope: { runtimes: 'all', allowed_effects: ['read_state'] },
+        ...changes,
+      })) : wirePermissionSets())
+    }))
+    await mount()
+    fireEvent.click(preset())
+    setName('observer')
+    await act(async () => { submit(); submit() })
+    await waitFor(() => expect(container.querySelector('[data-permission-set-id="ps-new"]')).not.toBeNull())
+    expect(shellToasts.value).toHaveLength(0)
+    expect(container.querySelector('[role="alert"]')).not.toBeNull()
+    expect(container.querySelector<HTMLInputElement>('[data-field="permission-set-name"]')?.value).toBe('observer')
+    expect(methods).toEqual(['GET', 'POST', 'GET'])
+  })
+
+  it.each(['revise', 'delete'] as const)('rechecks a provisional %s but blocks another write until the list is readable', async action => {
+    const methods: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      methods.push(init?.method ?? 'GET')
+      if (init?.method === 'PUT' || init?.method === 'DELETE') return jsonResp({ ok: true }, 202)
+      if (methods.length === 3) return jsonResp({ error: 'offline' }, 503)
+      return jsonResp(wirePermissionSets(wirePermissionSet('ps-existing')))
+    }))
+    await mount()
+    if (action === 'revise') {
+      click('edit-permission-set')
+      setName('new name')
+      await act(async () => { submit() })
+    } else {
+      click('open-delete-permission-set')
+      await act(async () => { click('confirm-delete-permission-set') })
+      expect(container.querySelector('[data-action="confirm-delete-permission-set"]')).toBeNull()
+    }
+    await waitFor(() => expect(container.textContent).toContain('offline'))
+    expect(shellToasts.value).toHaveLength(0)
+    expect(save().disabled).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('[data-action="open-delete-permission-set"]')?.disabled).toBe(true)
+    await act(async () => { submit() })
+    expect(methods).toEqual(['GET', action === 'revise' ? 'PUT' : 'DELETE', 'GET'])
+    fireEvent.click(container.querySelector('.refresh-btn')!)
+    await waitFor(() => expect(save().disabled).toBe(false))
+  })
+
+  it('withdraws an old delete confirmation and stops an old edit when the definition changed at the same millisecond', async () => {
+    const methods: string[] = []
+    let current = wirePermissionSet('ps-old')
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      methods.push(init?.method ?? 'GET')
+      return jsonResp(wirePermissionSets(current))
+    }))
+    await mount()
+    click('edit-permission-set')
+    setName('my edit')
+    click('open-delete-permission-set')
+    expect(container.querySelector('[data-action="confirm-delete-permission-set"]')).not.toBeNull()
+    current = wirePermissionSet('ps-old', { permissions: ['CanVote'] })
+    fireEvent.click(container.querySelector('.refresh-btn')!)
+    await waitFor(() => expect(container.querySelector('[data-action="confirm-delete-permission-set"]')).toBeNull())
+    await waitFor(() => expect(container.querySelector('[data-action="edit-permission-set"]')).not.toBeNull())
+    expect(save().disabled).toBe(true)
+    await act(async () => { submit() })
+    expect(methods).toEqual(['GET', 'GET'])
+    click('edit-permission-set')
+    expect(save().disabled).toBe(false)
+    expect(container.querySelector<HTMLInputElement>('[data-permission="CanVote"]')?.checked).toBe(true)
   })
 
   it('offers the permissions and effects the server names, one this screen has no word for included', async () => {

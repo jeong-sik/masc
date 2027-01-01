@@ -1074,6 +1074,32 @@ default_host = "host-a"
         desk.record_approved("main", self.now)
         self.assertEqual(self.voice.calls, [("host-a", revised)])
 
+    async def test_the_author_reads_the_retrieval_failure_for_this_round_only(self):
+        words = "도서관 반납 안내를 준비했습니다."
+        first = await self.file(words)
+        script = first["script_id"]
+        question, = await self.waiting()
+        # Keep this boundary hermetic. The native intake tests supply a
+        # failing reader. Here we consume its persisted per-source record.
+        url = "https://library.example/returns"
+        reason = "The publisher did not return a page"
+        with self.store.transaction():
+            self.store.db.execute("UPDATE radio_script_verdicts SET sources_json=? WHERE request_id=?",
+                                  (json.dumps([{"url": url, "not_fetched": reason}]), question["request_id"]))
+        missing = [{"url": url, "reason": reason}]
+        for who in ("host-a", None):
+            read = await self.call(who, "radio_scripts", script_id=script)
+            self.assertEqual(read["judgment"]["sources_not_fetched"], missing)
+        await self.call("host-b", "radio_scripts", script_id=script, rejected=True)
+        self.assertTrue(await self.bring(question["request_id"], status="invalid_output"))
+        listing = await self.call("host-a", "radio_scripts", channel="main")
+        self.assertEqual(listing["scripts"][0]["judgment"]["sources_not_fetched"], missing)
+        await self.file(words)
+        again, = await self.waiting()
+        self.assertNotEqual(again["request_id"], question["request_id"])
+        read = await self.call("host-a", "radio_scripts", script_id=script)
+        self.assertEqual(read["judgment"]["sources_not_fetched"], [])
+
     async def test_return_to_invitations_finishes_the_old_request_but_never_opens_another_round(self):
         words = "고드름이 녹는 소리부터 들어보죠."
         first = await self.file(words)

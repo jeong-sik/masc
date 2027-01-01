@@ -595,7 +595,7 @@ class ScriptDesk:
         row = self._opening_report(channel, thread)
         return bool(row and row["started_at"] is None and not row["report"])
 
-    def _summary(self, row: dict) -> dict:
+    def _summary(self, row: dict, *, show_sources: bool = False) -> dict:
         out = {key: row[key] for key in (
             "script_id", "revision", "author", "channel", "state",
             "voice_segment_id", "track_segment_id", "cancellation_reason",
@@ -605,6 +605,15 @@ class ScriptDesk:
             # Show the actual handoff, question and outcome. A delivery
             # receipt refers only to a separate notice sent to the author.
             out["judgment"] = dict(request)
+            if show_sources and request["request_id"] is not None:
+                missing = self.db.execute(
+                    """SELECT json_extract(source.value, '$.url') AS url,
+                              json_extract(source.value, '$.not_fetched') AS reason
+                         FROM radio_script_verdicts q, json_each(q.sources_json) source
+                        WHERE q.request_id=? AND json_type(source.value, '$.not_fetched')='text'
+                        ORDER BY source.key""", (request["request_id"],),
+                )
+                out["judgment"]["sources_not_fetched"] = [dict(source) for source in missing]
         copy = json.loads(row["copy_json"])
         out["track_id"] = copy["track_id"]
         if reply := copy.get("panel_reply"):
@@ -891,7 +900,8 @@ class ScriptDesk:
                     if previous := self.previous_exchange(row["author"], row["channel"], copy):
                         copy["previous_exchange"] = previous
                 history.append(item)
-            detail = {**self._summary(row), "programme": json.loads(row["context_json"]),
+            detail = {**self._summary(row, show_sources=actor in (None, row["author"])),
+                      "programme": json.loads(row["context_json"]),
                       "history": history, "untrusted_content": True}
             if history and history[-1]["revision"] > 1:
                 detail["next_before_revision"] = history[-1]["revision"]
@@ -1009,7 +1019,7 @@ class ScriptDesk:
         for row in rows:
             if not include_closed and not self._current(row, self.air.clock()):
                 continue
-            items.append(self._summary(row))
+            items.append(self._summary(row, show_sources=True))
             if len(items) == 50:
                 break
         result = {"scripts": items, "count": len(items),

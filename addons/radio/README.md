@@ -3628,6 +3628,10 @@ The station commits the handoff with the new presenter revision. It fetches
 cited articles outside the write transaction and checks the programme,
 revision and permissions again before keeping the question. `radio_scripts`
 shows the requested round, question ID, times and outcome under `judgment`.
+For a prepared question, the author and operator can inspect
+`judgment.sources_not_fetched` for this round's original URLs and failure
+reasons. The station checks excerpt rights again on every page. If rights
+are withdrawn, the host cannot retrieve that excerpt on a later page.
 `delivery` describes a separate notice. A missing notice says nothing about
 the judgment. Editing the patch changes who can receive the next question.
 
@@ -3658,9 +3662,13 @@ Submitting the same words cannot open a new round on the old patch.
   and the script keeps waiting.
 - An approval counts when it gives a reason, when it confirms every source of the
   script, and when the station could fetch the text of each of them.
-- The publisher refuses patch review when `runtime.toml` has a
+- The package declares `route = "patch"` on this exact output. The publisher
+  refuses patch review when `runtime.toml` has a
   `[runtime.addon_exact_lanes.radio.script_verdict]` table, including a disabled
-  table. The host gives an explicit model table priority over cable routing.
+  table. The host checks the live registry on dispatch. A conflicting table
+  returns `not_allowed` before any model call. A previously recorded direct
+  model answer cannot authorize a recording. Use a server that understands
+  this route before publishing the package.
 
 ### Run the station independently of MASC
 

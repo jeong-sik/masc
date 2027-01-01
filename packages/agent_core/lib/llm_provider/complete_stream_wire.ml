@@ -123,8 +123,11 @@ let ollama_line t line =
 
 let anthropic_payload t ~event_type data =
   let reading = ref None in
-  let observe_usage json =
-    let next, delta = Usage.anthropic_event t.usage json in
+  let observe_usage ~start json =
+    (* Replayed message_start must have its original meaning even if
+       subsequent deltas introduced counters absent from the prelude. *)
+    let previous = if start then Usage.empty else t.usage in
+    let next, delta = Usage.anthropic_event previous json in
     reading := Some (json, next);
     delta
   in

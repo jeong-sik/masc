@@ -94,7 +94,10 @@ let overlay_delta_usage (current : Types.delta_usage option) (delta : Types.delt
       if delta.cache_snapshot then reported else latest reported previous
     in
     Some
-      { input_tokens = latest delta.input_tokens previous.input_tokens
+      { input_tokens =
+          (if delta.input_snapshot then delta.input_tokens
+           else latest delta.input_tokens previous.input_tokens)
+      ; input_snapshot = delta.input_snapshot || previous.input_snapshot
       ; output_tokens = latest delta.output_tokens previous.output_tokens
       ; cache_snapshot = delta.cache_snapshot || previous.cache_snapshot
       ; cache_creation_input_tokens =
@@ -479,19 +482,33 @@ let inline_content_replay state answer ~content ~response_replay =
 (* Terminal api_usage still has integer counters. Keep that existing partial
    report limitation at this boundary rather than seeding the stream with a
    fabricated measurement. The optional-counter API migration must remove it. *)
-let terminal_usage (usage : Types.delta_usage) : Types.api_usage =
-  { input_tokens = Option.value usage.input_tokens ~default:0
-  ; output_tokens = Option.value usage.output_tokens ~default:0
-  ; cache_creation_input_tokens = Option.value usage.cache_creation_input_tokens ~default:0
-  ; cache_read_input_tokens = Option.value usage.cache_read_input_tokens ~default:0
-  ; cost_usd = usage.cost_usd
-  }
+let input_withdrawn (usage : Types.delta_usage) =
+  usage.input_snapshot && Option.is_none usage.input_tokens
+;;
+
+let terminal_usage (usage : Types.delta_usage) : Types.api_usage option =
+  if input_withdrawn usage then None
+  else Some
+      { input_tokens = Option.value usage.input_tokens ~default:0
+      ; output_tokens = Option.value usage.output_tokens ~default:0
+      ; cache_creation_input_tokens = Option.value usage.cache_creation_input_tokens ~default:0
+      ; cache_read_input_tokens = Option.value usage.cache_read_input_tokens ~default:0
+      ; cost_usd = usage.cost_usd
+      }
 ;;
 
 let telemetry state ~model ~response_replay ~inline_content_replay =
   let usage = Option.value state.usage ~default:Types.empty_delta_usage in
+  let reported_token_usage =
+    if usage.input_snapshot then
+      Some { Types.reported_input_tokens = usage.input_tokens
+           ; reported_output_tokens = usage.output_tokens }
+    else None
+  in
   { Types.default_inference_telemetry with
-    response_replay
+    reported_token_usage
+  ; invalid_cache_partition = input_withdrawn usage
+  ; response_replay
   ; inline_content_replay
   ; reasoning_tokens = usage.reasoning_tokens
   ; cache_write_lifetime = usage.cache_write_lifetime
@@ -526,7 +543,7 @@ let complete state stop_reason =
       Stop_reason_wire.reconcile stop_reason ~has_tool_blocks:(answer.tool_calls > 0)
   ; content
   ; unreadable_tool_uses = answer.unreadable_tool_uses
-  ; usage = Option.map terminal_usage state.usage
+  ; usage = Option.bind state.usage terminal_usage
   ; telemetry = Some (telemetry state ~model ~response_replay ~inline_content_replay)
   }
 ;;

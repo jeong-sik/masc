@@ -51,7 +51,7 @@ module For_testing : sig
 
   val request_context_of_request_input
     :  Runtime_claude_turn.request_input
-    -> Runtime_observation.request_context
+    -> Runtime_observation.request_context option
 
   val answer_of_turn : Runtime_claude_turn.turn_result -> Keeper_official_client_finish.answer
 end

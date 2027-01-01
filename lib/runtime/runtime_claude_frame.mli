@@ -63,14 +63,16 @@ val turn_usage_of_fields :
 
 val new_assistant_usage : unit -> Runtime_claude_turn.assistant_usage
 
+type assistant_input
+
 val observe_assistant_usage :
   Runtime_claude_turn.assistant_usage -> message_id:string option ->
-  Runtime_claude_turn.request_input option -> unit
+  assistant_input -> unit
 
 val parse_assistant :
   expected_session_id:string -> tools:Runtime_claude_turn.dynamic_tool list ->
   (string * Yojson.Safe.t) list ->
-  (assistant_scope * assistant_origin * string * string * (int * assistant_block) list * string option * Runtime_claude_turn.request_input option, Runtime_claude_error.error) result
+  (assistant_scope * assistant_origin * string * string * (int * assistant_block) list * string option * assistant_input, Runtime_claude_error.error) result
 
 val native_tool_results :
   expected_session_id:string -> (string * Yojson.Safe.t) list ->

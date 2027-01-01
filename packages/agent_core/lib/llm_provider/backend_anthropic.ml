@@ -117,7 +117,7 @@ let observe_input_transformations json =
    + input_tokens (platform.claude.com/docs prompt-caching, checked
    2026-08-17). {!Types.api_usage.input_tokens} is the canonical inclusive
    prompt total, so every parse of this wire shape must build through this
-   constructor. *)
+   checked addition. *)
 type cache_creation_breakdown = Provider_http_codec.Cache_usage.cache_creation_breakdown =
   { total_input_tokens : int option
   ; ephemeral_5m_input_tokens : int option
@@ -128,21 +128,32 @@ type cache_creation_breakdown = Provider_http_codec.Cache_usage.cache_creation_b
 
 let parse_cache_creation_usage = Provider_http_codec.Cache_usage.anthropic_creation
 
+type wire_usage = Provider_http_codec.Token_usage.anthropic_wire_usage =
+  | Usage_unreported
+  | Input_rejected
+  | Input_reported of
+      { exclusive_input_tokens : int
+      ; output_tokens : int option
+      ; cache : Types.reported_cache_usage
+      }
+
+let wire_usage = Provider_http_codec.Token_usage.anthropic_wire_usage
+let inclusive_input = Provider_http_codec.Cache_usage.anthropic_input
+
 let usage_of_wire_counts
       ~input_tokens
       ~output_tokens
       ~cache_creation_input_tokens
       ~cache_read_input_tokens
-  : api_usage
+  : api_usage option
   =
-  { input_tokens =
-      Provider_http_codec.Cache_usage.anthropic_input ~exclusive:input_tokens
-        ~creation:cache_creation_input_tokens ~read:cache_read_input_tokens
-  ; output_tokens
-  ; cache_creation_input_tokens
-  ; cache_read_input_tokens
-  ; cost_usd = None
-  }
+  if output_tokens < 0 then None
+  else
+    inclusive_input ~exclusive:input_tokens
+      ~creation:cache_creation_input_tokens ~read:cache_read_input_tokens
+    |> Option.map (fun input_tokens ->
+      { input_tokens; output_tokens; cache_creation_input_tokens
+      ; cache_read_input_tokens; cost_usd = None })
 ;;
 
 (** Parse Anthropic API response JSON into {!api_response}. *)
@@ -165,33 +176,18 @@ let parse_response json =
     in
     loop [] content_list
   in
-  let u = json |> member "usage" in
-  let cache_breakdown = parse_cache_creation_usage u in
-  let raw_cache_creation, raw_cache_read =
-    if u = `Null
-    then None, None
-    else
-      ( cache_breakdown.total_input_tokens
-      , Provider_http_codec.Cache_usage.anthropic_read u )
-  in
+  let module Usage = Provider_http_codec.Token_usage in
+  let observed, counters = Usage.anthropic_event Usage.empty json in
   let usage =
-    if u = `Null
-    then None
-    else (
-      let input_tokens = u |> member "input_tokens" |> to_int in
-      let output_tokens = u |> member "output_tokens" |> to_int in
-      let cache_creation_input_tokens =
-        Option.value raw_cache_creation ~default:0
-      in
-      let cache_read_input_tokens =
-        Option.value raw_cache_read ~default:0
-      in
+    match counters.input_tokens, counters.output_tokens with
+    | Some input_tokens, Some output_tokens ->
       Some
-        (usage_of_wire_counts
-           ~input_tokens
-           ~output_tokens
-           ~cache_creation_input_tokens
-           ~cache_read_input_tokens))
+        { input_tokens; output_tokens
+        ; cache_creation_input_tokens = Option.value counters.cache_creation_input_tokens ~default:0
+        ; cache_read_input_tokens = Option.value counters.cache_read_input_tokens ~default:0
+        ; cost_usd = None
+        }
+    | None, _ | Some _, None -> None
   in
   let has_tool_blocks =
     List.exists
@@ -211,26 +207,10 @@ let parse_response json =
   let stop_reason =
     stop_reason_of_string stop_reason_str |> Stop_reason_wire.reconcile ~has_tool_blocks
   in
-  let telemetry =
-    let base =
-      Types.with_reported_cache_usage
-        ~cache_creation_input_tokens:raw_cache_creation
-        ~cache_read_input_tokens:raw_cache_read
-        (Some (Types.with_reported_model ~model None))
-    in
-    { base with
-      Types.cache_write_lifetime = cache_breakdown.inferred_write_lifetime
-    ; cache_write_breakdown = cache_breakdown.cache_write_breakdown
+  Usage.attach Provider_http_codec.anthropic_messages observed
+    { id; model; unreadable_tool_uses = []; stop_reason; content; usage
+    ; telemetry = Some (Types.with_reported_model ~model None)
     }
-  in
-  { id
-  ; model
-  ; unreadable_tool_uses = []
-  ; stop_reason
-  ; content
-  ; usage
-  ; telemetry = Some telemetry
-  }
 ;;
 
 let effort_for_config (config : Provider_config.t) =

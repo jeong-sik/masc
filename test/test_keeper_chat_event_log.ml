@@ -34,6 +34,7 @@ let delta_usage_partial : Agent_core.Types.delta_usage =
   ; cost_usd = None
   ; reasoning_tokens = Some 42
   ; cache_write_lifetime = Some One_hour
+  ; input_snapshot = true
   ; cache_snapshot = true
   ; gateway_spend = None
   ; cache_write_breakdown =
@@ -235,6 +236,7 @@ let test_codec_round_trip_all_constructors () =
     Alcotest.(check (float 1e-9)) "live/durable delta encoder reports the charge" charge amount;
     match L.keeper_chat_event_of_json encoded with
     | Ok (E.Agent_core_stream_message_delta {usage=Some usage; _}) ->
+        Alcotest.(check bool) "journal keeps the input update scope" true usage.input_snapshot;
         Alcotest.(check bool) "journal keeps the cache update scope" true usage.cache_snapshot;
         Alcotest.(check bool) "lifetime survives the journal" true
           (usage.cache_write_lifetime = delta_usage_partial.cache_write_lifetime);

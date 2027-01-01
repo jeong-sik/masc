@@ -69,7 +69,7 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
       ~provider_kind
       body
   =
-  let project json response =
+  let attach_and_project json response =
     let module Usage = Provider_http_codec.Token_usage in
     let observed = Usage.observe http_codec Usage.empty json in
     project json (Usage.attach http_codec observed response)
@@ -83,13 +83,15 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
     | Provider_http_codec.Anthropic_messages ->
       let json = Json_util.from_string_bounded_exn body in
       Backend_anthropic.observe_input_transformations json;
+      (* The Messages parser attaches its checked inclusive reading even
+         for callers outside this transport. *)
       without_observation (Ok (project json (Backend_anthropic.parse_response json)))
     | Provider_http_codec.Ollama_chat ->
       without_observation
         (match Backend_ollama.parse_ollama_response_with_json ~content_inline_reasoning body with
          | Ok (json, response) ->
            Generation_dispatch.terminal generation_dispatch ~evidence:body;
-           Ok (project json response)
+           Ok (attach_and_project json response)
          | Error (Backend_ollama.Provider_error { detail; error_type }) ->
            Error
              (Http_error.ProviderFailure
@@ -104,7 +106,7 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
         else None
       in
       (match Backend_openai_responses.parse_response_with_json ?on_terminal body with
-       | Ok (json, { response; lifecycle }) -> Ok (project json response, Some lifecycle)
+       | Ok (json, { response; lifecycle }) -> Ok (attach_and_project json response, Some lifecycle)
        | Error { detail = message; lifecycle } ->
          Error
            ( Http_error.HttpError
@@ -116,7 +118,7 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
         | Error detail -> Error (Backend_openai_parse.Unreadable_response detail)
         | Ok json ->
           Backend_openai_parse.parse_openai_response_result_json ~content_inline_reasoning json
-          |> Result.map (project json)
+          |> Result.map (attach_and_project json)
       in
       without_observation (match parsed with
        | Ok value -> Ok value
@@ -169,10 +171,10 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
          Error (Http_error.empty_completion_error ~stop_reason:empty.stop_reason))
     | Provider_http_codec.Gemini_generate_content ->
       let json = Json_util.from_string_bounded_exn body in
-      without_observation (Ok (project json (Backend_gemini.parse_response json)))
+      without_observation (Ok (attach_and_project json (Backend_gemini.parse_response json)))
     | Provider_http_codec.Glm_chat ->
       without_observation (match Backend_glm.parse_response_with_json ~content_inline_reasoning body with
-       | Ok (json, response) -> Ok (project json response)
+       | Ok (json, response) -> Ok (attach_and_project json response)
        | Error (Backend_openai_parse.Empty_completion empty) ->
          Error (Http_error.empty_completion_error ~stop_reason:empty.stop_reason)
        (* glm reports its own errors through [check_glm_error_json] (raised as

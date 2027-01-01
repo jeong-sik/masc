@@ -183,23 +183,22 @@ let claude_stream_callback ?on_client_event ?receipts ~keeper_name ~raw_trace_ru
   (* The result frame's uuid is the response identity the completion hook
      also writes for a Claude Code turn; the session is the conversation. *)
   let report_usage ~session_id ~turn_id ~model usage =
-    Option.iter
-      (fun report ->
-         report
-           { Keeper_client_usage_report.official_turn = turn_count
-           ; response_id = turn_id
-           ; model
-           ; conversation_id = session_id
-           ; position
-           ; usage_scope = Runtime_usage_scope.Turn_total
-           ; count =
-               Keeper_client_usage_report.Running_count
-                 (Keeper_client_usage_report.counts_of_usage
-                    (api_usage_of_turn_usage usage)
-                    ~reported:(reported_cache_usage_of_turn_usage usage))
-           ; vendor_total_tokens = None
-           })
-      on_usage_report
+    match on_usage_report, api_usage_of_turn_usage usage with
+    | Some report, Some measured ->
+      report
+        { Keeper_client_usage_report.official_turn = turn_count
+        ; response_id = turn_id
+        ; model
+        ; conversation_id = session_id
+        ; position
+        ; usage_scope = Runtime_usage_scope.Turn_total
+        ; count =
+            Keeper_client_usage_report.Running_count
+              (Keeper_client_usage_report.counts_of_usage measured
+                 ~reported:(reported_cache_usage_of_turn_usage usage))
+        ; vendor_total_tokens = None
+        }
+    | None, _ | Some _, None -> ()
   in
   let emit event = Option.iter (fun callback -> callback event) on_event in
   let tell event = Option.iter (fun report -> report event) on_client_event in
@@ -755,44 +754,48 @@ let guard_pre_dispatch_phase ~phase (failure : Session_store.failure)
    of the newest request only. Preserve each reported component even when
    the other is missing. *)
 let request_context_of_request_input (input : Runtime_claude_turn.request_input)
-  : Runtime_observation.request_context
+  : Runtime_observation.request_context option
   =
-  { input_tokens =
-      input.input_tokens + input.cache_creation_input_tokens + input.cache_read_input_tokens
-  ; cache =
-      (match
-         ( input.reported_cache_creation_input_tokens
-         , input.reported_cache_read_input_tokens )
-       with
-       | None, None -> None
-       | cache_creation_input_tokens, cache_read_input_tokens ->
-         Some { cache_creation_input_tokens; cache_read_input_tokens })
-  ; output_tokens = None (* an assistant frame's output is a streaming snapshot *)
-  ; provenance = Turn_input_provenance.Measured_request
-  }
+  Agent_core.Llm_provider.Backend_anthropic.inclusive_input
+    ~exclusive:input.input_tokens ~creation:input.cache_creation_input_tokens
+    ~read:input.cache_read_input_tokens
+  |> Option.map (fun input_tokens ->
+    { Runtime_observation.input_tokens
+    ; cache =
+        (match input.reported_cache_creation_input_tokens, input.reported_cache_read_input_tokens with
+         | None, None -> None
+         | cache_creation_input_tokens, cache_read_input_tokens ->
+           Some { cache_creation_input_tokens; cache_read_input_tokens })
+    ; output_tokens = None (* an assistant frame's output is a streaming snapshot *)
+    ; provenance = Turn_input_provenance.Measured_request
+    })
 ;;
 
 let answer_of_turn
       ({ session_id; turn_id; model; text; resumed; usage; _ } : Runtime_claude_turn.turn_result)
   : Finish.answer
   =
+  let measured =
+    Option.bind usage.turn_total (fun total ->
+      Option.map (fun u -> u, reported_cache_usage_of_turn_usage total)
+        (api_usage_of_turn_usage total))
+  in
   { id = turn_id
   ; model
   ; session_id
   ; resumed
   ; stop_reason = EndTurn
   ; content = Finish.content ~text ~images:[]
-  ; usage = Option.map api_usage_of_turn_usage usage.turn_total
-  ; cache = Option.map reported_cache_usage_of_turn_usage usage.turn_total
+  ; usage = Option.map fst measured
+  ; cache = Option.map snd measured
   ; usage_scope =
-      (match usage.turn_total with
+      (match measured with
        | Some _ -> Runtime_usage_scope.Turn_total
        | None -> Runtime_usage_scope.Usage_scope_unavailable)
-  ; request_context = Option.map request_context_of_request_input usage.latest_request_input
+  ; request_context = Option.bind usage.latest_request_input request_context_of_request_input
   ; opening_request =
-      Option.map
-        (fun first -> Runtime_observation.Client_request (request_context_of_request_input first))
-        usage.first_request_input
+      Option.bind usage.first_request_input request_context_of_request_input
+      |> Option.map (fun first -> Runtime_observation.Client_request first)
   ; context_window = None
   }
 ;;
@@ -1472,7 +1475,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
             |> Result.map_error internal_error
         in
         Finish.stopped finish ~model ~session_id ~turn_id
-          ~request_context:(Option.map request_context_of_request_input latest_request_input)
+          ~request_context:(Option.bind latest_request_input request_context_of_request_input)
           ~settle:(fun () -> settle_session ~session_id ~turn_id)
           stop
       | Ready | Start _ | Active _ | Recovery_required _ | Settled _ ->

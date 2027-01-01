@@ -211,6 +211,7 @@ let test_constructor_adds_cache_components () =
       ~output_tokens:7
       ~cache_creation_input_tokens:10
       ~cache_read_input_tokens:20
+    |> Option.get
   in
   check_usage "constructor" u ~wire_input:100 ~creation:10 ~read:20
 ;;

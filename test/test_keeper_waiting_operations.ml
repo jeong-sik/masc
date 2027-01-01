@@ -226,7 +226,38 @@ let test_request_carriers () =
   Alcotest.(check (option string)) "the event stays outside" (Some "arrival-673")
     mixed.extra_outside_context;
   Alcotest.(check bool) "the event still records its writer" false
-    (List.is_empty mixed.input_writers)
+    (List.is_empty mixed.input_writers);
+  (* After tools, the queue and the observed share still occupy one host
+     block. The previous event must not become part of the reading. *)
+  let started = Mtime_clock.now () in
+  let meter = Keeper_turn_meter.observe (Keeper_turn_meter.start ~started)
+      ~model:"model-fixture"
+      (Some { input_tokens = 100_000; output_tokens = 1;
+              cache_read_input_tokens = Some 99_999; cache_creation_input_tokens = Some 1;
+              cost_usd = None }) in
+  let line = Keeper_turn_meter.render meter ~now:started in
+  let blocks =
+    Keeper_run_tools_hooks.request_readings tracker ~usage_line:(Some line)
+      ~checkpoint_owner:Runtime_execution.Masc_agent_core ~request_only_context:true
+      ~post_tool_round:true ~arrived:(fun () -> None)
+      ~read:(fun () -> projection 2) ~on_unavailable:unexpected
+  in
+  let next = Keeper_run_prompt.request_context
+      ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Masc_agent_core ~system ~post_tool_round:true
+      ~previous_assembly:(Some mixed.assembly) ~dynamic_context_partition:None
+      ~existing_extra_system_context:None ~memory_block:None ~blocks in
+  let meters = List.filter (fun (id, _) -> Prompt_block_id.equal id Prompt_block_id.Meter)
+      next.assembly.blocks in
+  (match meters, Waiting.render (waiting 2) with
+   | [_, text], Some notice ->
+     Alcotest.(check string) "one queue reading and one metered request" (notice ^ "\n" ^ line) text;
+     Alcotest.(check (option string)) "host context contains just this reading" (Some text)
+       next.extra_system_context
+   | _ -> Alcotest.fail "expected one host meter");
+  Alcotest.(check bool) "a follow-up never replaces the initial capture" true
+    (Option.is_none next.captured);
+  Alcotest.(check bool) "host readings have no outside writer" true
+    (List.is_empty next.input_writers && Option.is_none next.extra_outside_context)
 ;;
 
 let test_unreadable_retry_confirms_no_count () =

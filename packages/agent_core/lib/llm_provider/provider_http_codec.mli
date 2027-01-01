@@ -70,7 +70,8 @@ module Cache_usage : sig
     }
   val anthropic_creation : Yojson.Safe.t -> cache_creation_breakdown
   val anthropic_read : Yojson.Safe.t -> int option
-  val anthropic_input : exclusive:int -> creation:int -> read:int -> int
+  val anthropic_input : exclusive:int -> creation:int -> read:int -> int option
+  (** Only a complete representable sum is an inclusive denominator. *)
 end
 
 (** Timing groups belong to a single provider reading. A usage count on
@@ -106,12 +107,23 @@ module Token_usage : sig
 
   val empty : observation
 
-  (** Observe one decoded response or usage-bearing stream frame. Cumulative
-      Anthropic deltas retain the last valid counter until a new nonnegative
-      reading (including zero) replaces it. Both lifetime buckets must be
-      refreshed before they supersede an older explicit total. A total and
-      breakdown reported together both reach pricing, which can reject
-      a contradiction. *)
+  type anthropic_wire_usage =
+    | Usage_unreported
+    | Input_rejected
+    | Input_reported of
+        { exclusive_input_tokens : int
+        ; output_tokens : int option
+        ; cache : Types.reported_cache_usage
+        }
+
+  val anthropic_wire_usage : Yojson.Safe.t -> anthropic_wire_usage
+  (** One Messages or CLI envelope. Keep the exclusive count only when
+      adding its reported cache components gives a representable total. *)
+
+  (** Observe one decoded response or usage-bearing stream frame. Omitted
+      cumulative counters preserve earlier evidence. A rejected update
+      withholds the inclusive input until the affected field is repaired.
+      A flat total and its lifetime allocation are distinct observations. *)
   val observe : t -> observation -> Yojson.Safe.t -> observation
 
   (** Incrementally normalize the fields published to a stream consumer

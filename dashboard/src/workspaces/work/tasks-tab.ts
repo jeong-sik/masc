@@ -463,7 +463,7 @@ export function TasksTab(props: TasksTabProps) {
   const [deletingTask, setDeletingTask] = useState<TaskItem | null>(null)
   const [feedback, setFeedback] = useState<{ kind: 'err' | 'warn'; message: string } | null>(null)
   // Backlog copy failures appear only in the reply. Finishing one task cannot clear another's warning.
-  const [leftBehind, setLeftBehind] = useState<ReadonlyMap<string, readonly string[]>>(new Map())
+  const [deletionReceipts, setDeletionReceipts] = useState<ReadonlyMap<string, readonly string[]>>(new Map())
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -473,7 +473,7 @@ export function TasksTab(props: TasksTabProps) {
     setBusyAction(null)
     setDeletingTask(null)
     setDeleteAskedFor(null)
-    setLeftBehind(new Map())
+    setDeletionReceipts(new Map())
     setFeedback(null)
   }, [epoch])
 
@@ -579,8 +579,9 @@ export function TasksTab(props: TasksTabProps) {
   deletionTarget.current = !canAdminTask || selectedTaskArchived ? null
     : selectedTask ? { id: selectedTask.id, operation: 'delete' }
     : inspectedDeletion !== null ? { id: inspectedDeletion, operation: 'cleanup' } : null
-  const cleanupUnconfirmed = mutationOutbox.reconcilingEntries.value.some(entry =>
-    entry.domain === 'task' && entry.actionKind === 'task_delete' && entry.targetId === unlistedTaskId)
+  const cleanupUnconfirmed = mutationOutbox.entries.value.some(entry =>
+    (entry.state.kind === 'in_flight' || entry.state.kind === 'reconciling')
+    && entry.domain === 'task' && entry.actionKind === 'task_delete' && entry.targetId === unlistedTaskId)
   const selectedTaskKey = selectedTask?.id ?? null
   const visibleVerificationRead = taskVerificationRead?.taskId === selectedTaskKey
     && taskVerificationRead.epoch === epoch ? taskVerificationRead : null
@@ -976,12 +977,7 @@ export function TasksTab(props: TasksTabProps) {
     }
     if (current()) setFeedback(null)
     const { status, unfinished } = res.value
-    if (mountedRef.current) setLeftBehind(previous => {
-      const next = new Map(previous)
-      if (status === 'cleanup_failed') next.set(taskId, unfinished)
-      else next.delete(taskId)
-      return next
-    })
+    if (mountedRef.current) setDeletionReceipts(previous => new Map(previous).set(taskId, unfinished))
     if (status === 'deleted') {
       pushShellToast(`Task ${taskId} 삭제 완료`, 'success')
     } else if (status === 'already_absent') {
@@ -1634,7 +1630,7 @@ export function TasksTab(props: TasksTabProps) {
                 taskId=${unlistedTaskId}
                 observation=${inspectionObs}
                 onRetry=${() => void loadTaskInspection(unlistedTaskId, 'manual')}
-                unfinished=${canAdminTask ? leftBehind.get(unlistedTaskId) ?? [] : []}
+                unfinished=${canAdminTask ? deletionReceipts.get(unlistedTaskId) ?? null : null}
                 cleanupUnconfirmed=${canAdminTask && cleanupUnconfirmed}
                 onFinishCleanup=${canAdminTask && inspectedDeletion === unlistedTaskId ? () => void handleDeleteTask(unlistedTaskId, 'cleanup') : null}
                 busy=${busyAction !== null}

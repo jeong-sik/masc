@@ -5626,7 +5626,24 @@ describe('workspaces/work', () => {
     expect(adminActions).toContain('Cancel Task')
   })
 
-  it.each(['confirmed', 'another task'])('Tasks reads the linked task again after a deletion reply for %s', async receipt => {
+  it('does not report a successful recovery write from a domain receipt after opening a fresh page', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const fetchMock = taskLinkFetch(() => taskInspectionResponse('task-past', 'deletion_recorded', {
+      requestedAt: '2026-12-01T00:00:00Z', cleanup: 'VERIFIED',
+    }))
+    globalThis.fetch = fetchMock as typeof fetch
+    render(
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-past" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    await flushUi(6)
+    const notice = container.querySelector('[data-testid="task-deletion-recorded"]')
+    expect(notice?.textContent).toContain('이 조회에는 복구 사본 결과가 없습니다')
+    expect(detailButtonNames()).toContain('뒤처리 다시 하기')
+    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/delete')).toEqual([])
+  })
+
+  it.each(['confirmed', 'another task', 'lost then refused'])('Tasks reads the linked task again after a deletion reply for %s', async receipt => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     let deleted = false
     let posts = 0
@@ -5642,6 +5659,10 @@ describe('workspaces/work', () => {
         if (!url.startsWith('/api/v1/dashboard/tasks/delete')) return undefined
         posts++
         deleted = true
+        if (receipt === 'lost then refused') {
+          if (posts === 1) throw new TypeError('reply lost after the backlog commit')
+          if (posts === 2) return jsonResponse({ error: 'workspace_changed' }, 409)
+        }
         return jsonResponse({
           ok: true, task_id: receipt === 'another task' && posts === 1 ? 'other' : 'task-past',
           task_deleted: true, workspace: deleteWorkspace, status: posts === 1 ? 'deleted' : 'already_absent', errors: [],
@@ -5679,13 +5700,20 @@ describe('workspaces/work', () => {
     const notice = () => container.querySelector('.md-detail [data-testid="task-deletion-recorded"]')
     expect(notice()).not.toBeNull()
     expect(posts).toBe(1)
-    if (receipt === 'another task') {
+    if (receipt !== 'confirmed') {
       expect(shellToasts.value.some(toast => toast.message.includes('task-past 삭제 완료'))).toBe(false)
       expect(mutationOutbox.isTargetReconciling('task', 'task-past')).toBe(true)
       expect(notice()?.textContent).toContain('뒤처리 결과 미확인')
       press(notice(), '뒤처리 다시 하기')
+      if (receipt === 'lost then refused') {
+        await flushUi(12)
+        expect(posts).toBe(2)
+        expect(mutationOutbox.isTargetReconciling('task', 'task-past')).toBe(true)
+        expect(notice()?.textContent).toContain('뒤처리 결과 미확인')
+        press(notice(), '뒤처리 다시 하기')
+      }
       await vi.waitFor(() => expect(notice()?.textContent).toContain('뒤처리 끝남'))
-      expect(posts).toBe(2)
+      expect(posts).toBe(receipt === 'lost then refused' ? 3 : 2)
       expect(mutationOutbox.isTargetReconciling('task', 'task-past')).toBe(false)
     } else {
       expect(shellToasts.value.some(toast => toast.message.includes('task-past 삭제 완료'))).toBe(true)

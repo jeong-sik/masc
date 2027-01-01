@@ -41,7 +41,12 @@ export function deleteTask(
     entry.domain === 'task' && entry.actionKind === 'task_delete' && entry.targetId === taskId
     && entry.payloadDigest === digestPayload(payload))
   return runOutboxMutation(
-    { domain: 'task', actionKind: 'task_delete', targetId: taskId, payload, confirmRetry },
+    {
+      domain: 'task', actionKind: 'task_delete', targetId: taskId, payload, confirmRetry,
+      // A refusal answers only this retry. It cannot settle the original
+      // removal, even when its domain cleanup appears in the backlog.
+      ...(confirmRetry ? { classifyError: () => 'reconciling' as const } : {}),
+    },
     () => apiMutate('POST', '/api/v1/dashboard/tasks/delete', payload, { decode: deletionReceipt(taskId, workspace) }),
   )
 }

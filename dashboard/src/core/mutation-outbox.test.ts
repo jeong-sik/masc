@@ -592,11 +592,11 @@ describe('core/mutation-outbox', () => {
     expect(linked.ok).toBe(false)
     expect(mutationOutbox.entryForTarget('task', 't-2')?.state.kind).toBe('rejected')
 
-    const deleted = await deleteTask('t-3')
+    const deleted = await deleteTask('t-3', ws)
     expect(deleted.ok).toBe(false)
     expect(mutationOutbox.isTargetReconciling('task', 't-3')).toBe(true)
     // Re-calling deleteTask without reconciling must NOT send a 2nd network call
-    const blockedDelete = await deleteTask('t-3')
+    const blockedDelete = await deleteTask('t-3', ws)
     expect(blockedDelete.ok).toBe(false)
     expect(fetchMock.mock.calls.filter(([u]) => String(u) === '/api/v1/dashboard/tasks/delete')).toHaveLength(1)
 

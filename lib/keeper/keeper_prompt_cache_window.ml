@@ -57,6 +57,18 @@ let client_first (resolution : Usage.t) opening =
   if contains total first then Some first else None
 ;;
 
+let check_counter_writes ~(observation : Usage.sample option) ~(total : counts) boundary =
+  match boundary with
+  | Discontinuous | Unverified -> boundary
+  | Aligned first ->
+    match observation with
+    | None -> Unverified
+    | Some sample ->
+      match sample.cache_creation_input_tokens, total.write, first.write with
+      | None, None, None | Some _, Some _, Some _ -> boundary
+      | _ -> Unverified
+;;
+
 let write_difference total part =
   match total, part with
   | Some total, Some part -> Some (total - part)
@@ -67,11 +79,8 @@ let write_difference total part =
    interruption. Only the response that supplied the final counter can
    show where its own requests began. An echoed cursor is not a request. *)
 let opening_boundary ~(base : counts) ~output ~(total : counts) ~outputs (first : Runtime.counter_request) next =
-  let write_matches written =
-    match base.write, written with
-    | Some expected, Some value -> expected = value
-    | None, _ | _, None -> true
-  in
+  (* Missing writes throughout are normal for a client that reports
+     only cache reads. A partial counter cannot certify a request. *)
   let candidate (frame : Runtime.counter_request) =
     match of_request frame.request, frame.request.output_tokens with
     | Some measured, Some produced
@@ -79,17 +88,25 @@ let opening_boundary ~(base : counts) ~output ~(total : counts) ~outputs (first 
            && frame.at_input - measured.input = base.input
            && frame.at_read - measured.read = base.read
            && frame.at_output - produced = output
-           && write_matches (write_difference frame.at_write measured.write)
-           && contains total measured -> Aligned measured
+           && contains total measured ->
+      (match base.write, frame.at_write, measured.write with
+       | None, None, None -> Aligned measured
+       | Some before, Some at, Some written ->
+         if at - written = before then Aligned measured else Discontinuous
+       | _ -> Unverified)
     | Some _, Some _ -> Discontinuous
     | None, _ | _, None -> Unverified
   in
   if first.at_input = base.input && first.at_read = base.read then
     match of_request first.request, first.request.output_tokens, next with
     | Some previous, Some produced, Some frame
-      when first.at_output = output && write_matches first.at_write
-           && produced >= 0 && produced <= output && contains base previous ->
-      candidate frame
+      when first.at_output = output && produced >= 0 && produced <= output
+           && contains base previous ->
+      (match base.write, first.at_write, previous.write with
+       | Some before, Some at, Some _ ->
+         if before = at then candidate frame else Discontinuous
+       | None, None, None -> candidate frame
+       | _ -> Unverified)
     | Some _, Some _, Some _ -> Discontinuous
     | None, _, _ | _, None, _ | _, _, None -> Unverified
   else candidate first
@@ -114,8 +131,10 @@ let counter_boundary ~starting_cursor (winner : Spend.resolved) opening =
            && String.equal winner.reading.response_id response_id
            && String.trim response_id <> "" && String.trim conversation_id <> ""
            && output >= 0 ->
-      let boundary = opening_boundary ~base ~output ~total ~outputs:delta.output_tokens
-          first next_distinct in
+      let boundary =
+        opening_boundary ~base ~output ~total ~outputs:delta.output_tokens first next_distinct
+        |> check_counter_writes ~observation:r.observation ~total
+      in
       (* A single missing response, replayed under the current turn id,
          can reconcile arithmetically. On resume the prior settlement
          must independently certify the starting cursor. *)
@@ -128,7 +147,7 @@ let counter_boundary ~starting_cursor (winner : Spend.resolved) opening =
          let* saved = of_sample prior.cumulative in
          if saved.input = base.input && saved.read = base.read
             && prior.cumulative.output_tokens = output
-            && Option.for_all (fun write -> saved.write = Some write) base.write
+            && Option.equal Int.equal saved.write base.write
          then Some boundary else None)
     | (Conversation_counter _ | Per_request | Turn_total | Unavailable),
       (None | Some (Client_request _ | Counter_request _)) -> None

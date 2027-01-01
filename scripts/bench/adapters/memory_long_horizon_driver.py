@@ -1,22 +1,17 @@
-"""Long-horizon persistence & memory benchmark driver for MASC Keepers.
-
-Covers:
-  1. Multi-session / multi-turn memory suites (MemoryAgentBench AR/TTL/LRU/CR, LongMemEval-V2,
-     AMA-Bench, AMemGym, LoCoMo, MultiChallenge) using one persistent Keeper with Memory OS enabled.
-  2. Long-horizon simulation suites (Vending-Bench 2/3 deterministic simulator, YC-Bench) testing
-     sustained coherence, cash/inventory state tracking, and meltdown-loop resistance.
-"""
+"""Internal multi-turn memory probes and a vending simulation for MASC Keepers."""
 
 from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
+from enum import Enum
 import json
 from pathlib import Path
 import time
 import uuid
 from typing import Any
 
+from scripts.bench.core.catalog import EVIDENCE_TIER_INTERNAL_SMOKE
 from scripts.bench.core.masc_session import IsolatedMascServer
 from scripts.bench.core.mcp_tool_proxy import LoopbackMcpToolProxy
 from scripts.bench.core.scorecard import EpisodeRecord, append_episode, manifest_metadata
@@ -283,6 +278,74 @@ def run_vending_bench(
         proxy.stop()
 
 
+class MemoryGrade(Enum):
+    MATCH = "match"
+    INVALID = "invalid_answer"
+    MISMATCH = "different_fields"
+    UNANSWERED = "turn_failed"
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    # A repeated answer must not overwrite a contradictory earlier value.
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate JSON field")
+    return fields
+
+
+def _fields(value: object) -> dict[str, str | int | bool | None]:
+    if not isinstance(value, dict) or not value:
+        raise ValueError("Expected a nonempty JSON object")
+    for name, item in value.items():
+        if not name.strip() or (item is not None and type(item) not in (str, int, bool)):
+            raise ValueError("Use named fields containing strings, integers, booleans or null")
+        if isinstance(item, str) and not item.strip():
+            raise ValueError("Use null for an absent fact")
+    return value
+
+
+@dataclass(frozen=True)
+class MemoryProbe:
+    task_id: str
+    context: tuple[str, ...]
+    query: str
+    expected: dict[str, str | int | bool | None]
+    dimension: str | None
+
+    @classmethod
+    def read(cls, task: dict[str, Any]) -> MemoryProbe:
+        if not isinstance(task, dict) or not isinstance(task.get("id"), str) or not task["id"].strip():
+            raise ValueError("Each memory task needs a nonempty string id")
+        task_id = task["id"]
+        if {"expected_any", "expected_all", "forbidden_substrings"}.intersection(task):
+            raise ValueError(f"{task_id}: replace substring checks with expected_fields and a JSON answer request")
+        if "expected_fields" not in task:
+            raise ValueError(f"{task_id}: missing expected_fields")
+        context = task.get("context_turns", [])
+        if not isinstance(context, list) or not all(isinstance(msg, str) and msg.strip() for msg in context):
+            raise ValueError(f"{task_id}: context_turns must be a list of nonempty messages")
+        query = task.get("query")
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError(f"{task_id}: missing query")
+        dimension = task.get("dimension")
+        if dimension is not None and not isinstance(dimension, str):
+            raise ValueError(f"{task_id}: invalid dimension")
+        return cls(task_id, tuple(context), query, _fields(task["expected_fields"]), dimension)
+
+    def grade(self, reply: str) -> MemoryGrade:
+        try:
+            answer = _fields(json.loads(reply, object_pairs_hook=_unique_object))
+        except (ValueError, RecursionError):
+            return MemoryGrade.INVALID
+        # Python considers True == 1 and False == 0.
+        if answer.keys() != self.expected.keys() or any(
+            type(answer[key]) is not type(value) or answer[key] != value
+            for key, value in self.expected.items()
+        ):
+            return MemoryGrade.MISMATCH
+        return MemoryGrade.MATCH
+
+
 def run_memory_suite(
     *,
     suite_id: str,
@@ -293,18 +356,29 @@ def run_memory_suite(
     limit: int | None = None,
     timeout_sec: float = 180.0,
 ) -> list[EpisodeRecord]:
-    """Run multi-turn memory ingestion + probe queries (MemoryAgentBench / LongMemEval / AMA / LoCoMo / MultiChallenge)."""
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    """Run local multi-turn probes. Only the manifest's messages reach the Keeper."""
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("tasks"), list):
+        raise ValueError("Expected a memory manifest with a list of tasks")
     manifest_meta = manifest_metadata(manifest_path, manifest)
-    tasks = list(manifest.get("tasks") or [])
-    if limit is not None:
-        tasks = tasks[:limit]
-    split_total = manifest.get("split_total") or len(manifest.get("tasks") or [])
+    if manifest_meta["evidence_tier"] != EVIDENCE_TIER_INTERNAL_SMOKE:
+        raise ValueError("The memory field grader is local. Use the upstream verifier for official results.")
+    # Refuse an invalid answer key before starting a server or paying for any turn.
+    tasks = [MemoryProbe.read(task) for task in manifest["tasks"]]
+    if len({task.task_id for task in tasks}) != len(tasks):
+        raise ValueError("Duplicate memory task id")
+    split_total = manifest.get("split_total", len(tasks))
+    if type(split_total) is not int or split_total < len(tasks):
+        raise ValueError("split_total must cover the memory tasks")
+    if limit is not None and limit < 0:
+        raise ValueError("A memory task limit cannot be negative")
+    tasks = tasks[:limit]
+    if not tasks:
+        return []
     results: list[EpisodeRecord] = []
 
     with IsolatedMascServer(models=[arm], enable_memory_recall=True, enable_librarian=enable_librarian) as server:
         for task in tasks:
-            task_id = str(task["id"])
             keeper_name = f"mem-{uuid.uuid4().hex[:10]}"
             started = time.monotonic()
             server.create_keeper(
@@ -323,8 +397,10 @@ def run_memory_suite(
                 # Feed incremental context turns (ingestion phase).
                 status = "ok"
                 error = None
-                for ctx_msg in task.get("context_turns") or []:
-                    t = server.send_and_wait(keeper_name=keeper_name, message=str(ctx_msg), timeout_sec=timeout_sec)
+                context_count = 0
+                for ctx_msg in task.context:
+                    context_count += 1
+                    t = server.send_and_wait(keeper_name=keeper_name, message=ctx_msg, timeout_sec=timeout_sec)
                     if t.status != "ok":
                         status = t.status
                         error = t.error
@@ -335,38 +411,21 @@ def run_memory_suite(
                 if status == "ok":
                     query_turn = server.send_and_wait(
                         keeper_name=keeper_name,
-                        message=str(task["query"]),
+                        message=task.query,
                         timeout_sec=timeout_sec,
                     )
                     status = query_turn.status
                     error = query_turn.error
 
                 reply = query_turn.reply_text if query_turn else ""
-                expected_any = [str(x).lower() for x in (task.get("expected_any") or [])]
-                expected_all = [str(x).lower() for x in (task.get("expected_all") or [])]
-                forbidden = [str(x).lower() for x in (task.get("forbidden_substrings") or [])]
-                lower = reply.lower()
-
-                has_assertions = bool(expected_any or expected_all or forbidden)
-                verify_meta: dict[str, Any] = {}
-                if not has_assertions:
-                    passed_checks = False
-                    verify_meta["reason"] = "no_verifier_declared"
-                else:
-                    passed_checks = True
-                    if expected_any:
-                        passed_checks = passed_checks and any(tok in lower for tok in expected_any)
-                    if expected_all:
-                        passed_checks = passed_checks and all(tok in lower for tok in expected_all)
-                    if forbidden:
-                        passed_checks = passed_checks and all(tok not in lower for tok in forbidden)
-                passed = status == "ok" and passed_checks
+                grade = task.grade(reply) if status == "ok" else MemoryGrade.UNANSWERED
+                passed = grade is MemoryGrade.MATCH
 
                 ep = EpisodeRecord(
                     suite_id=suite_id,
-                    task_id=task_id,
+                    task_id=task.task_id,
                     run_index=1,
-                    harness="masc-memory-librarian" if enable_librarian else "masc-memory",
+                    harness="masc-memory-fields-librarian" if enable_librarian else "masc-memory-fields",
                     arm=arm,
                     passed=passed,
                     score=1.0 if passed else 0.0,
@@ -382,10 +441,10 @@ def run_memory_suite(
                     error=error,
                     metadata={
                         **manifest_meta,
-                        "memory_dimension": task.get("dimension"),
-                        "context_turns_count": len(task.get("context_turns") or []),
+                        "memory_dimension": task.dimension,
+                        "context_turns_count": context_count,
                         "reply_excerpt": reply[:400],
-                        **verify_meta,
+                        "memory_grade": grade.value,
                     },
                 )
                 append_episode(episodes_jsonl, ep)

@@ -1,4 +1,4 @@
-import { runOutboxMutation } from '../core/mutation-outbox'
+import { classifyOutboxApiError, runOutboxMutation } from '../core/mutation-outbox'
 import { apiMutate } from '../core/transport'
 import { scheduleTarget } from '../lib/schedule-target'
 import { isCount, isNonBlank, isRecord } from '../lib/type-guards'
@@ -28,6 +28,10 @@ export async function pruneSchedules(scope: SchedulePruneScope): Promise<Dashboa
       targetId: scope.kind === 'selected' ? scheduleTarget(scope.scheduleId, scope.instanceId) : 'all_terminal',
       expectedRevision: scope.kind === 'selected' ? scope.instanceId : null,
       payload: scope,
+      // The same 400 can report invalid selectors or a failed ledger
+      // publication. Even the latter may have replaced the stored state.
+      classifyError: error => error.status === 400 || classifyOutboxApiError(error) === 'reconciling'
+        ? 'reconciling' : 'rejected',
       classifySuccess: (receipt) => {
         if (
           !isRecord(receipt) || receipt.ok !== true || receipt.scope !== scope.kind

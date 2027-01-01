@@ -60,7 +60,8 @@ it('requires a new observation of the same live instance for an uncertain cancel
   }))
   const initial = await loadSchedulePage(active, 'manual')
   if (initial?.kind !== 'value' || initial.data.state !== 'available') throw new Error('missing page')
-  const cancel = () => writeSchedule('cancel', initial.data.rows[0]!, { reason })
+  const original = initial.data.rows[0]!
+  const cancel = () => writeSchedule('cancel', original, { reason })
   expect((await cancel()).ok).toBe(false)
   await loadSchedulePage(active, 'mount')
   expect(reads).toHaveLength(1)
@@ -82,7 +83,7 @@ it('requires a new observation of the same live instance for an uncertain cancel
   expect(writes).toBe(3)
 })
 
-it('separates selected history from the whole ledger, even for a schedule named all_terminal', async () => {
+it.each([202, 400])('rechecks selected and whole history independently after HTTP %i, even for a schedule named all_terminal', async status => {
   const scopes: string[] = []
   let answer = gqlScheduledAutomationPageData([])
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -90,10 +91,11 @@ it('separates selected history from the whole ledger, even for a schedule named 
     const query = new URL(String(input), 'http://localhost').searchParams
     const one = query.has('schedule_id')
     scopes.push(one ? 'one' : 'all')
+    if (scopes.length <= 2 && status === 400) return Response.json({ error: 'ledger write failed' }, { status })
     return Response.json({
       ok: true, scope: one ? 'selected' : 'all_terminal', pruned_count: 1, pruned_wake_count: 0,
       ...(one && { schedule_id: selected.scheduleId, schedule_instance_id: selected.instanceId }),
-    }, { status: scopes.length <= 2 ? 202 : 200 })
+    }, { status: scopes.length <= 2 ? status : 200 })
   }))
   await expect(pruneSchedules(all)).rejects.toThrow()
   await expect(pruneSchedules(selected)).rejects.toThrow()

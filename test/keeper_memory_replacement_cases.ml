@@ -250,6 +250,8 @@ let cases ~keeper ~original ~run =
         post ~tool:"keeper_memory_retract" "wrong-tool" request output;
         check int "different operation" 409 (status (url "wrong-tool"));
         check int "no retained call" 404 (status (url "absent"));
+        add_call ~config ~keeper:"another-keeper" ~ref_:source "change" request output;
+        expect "change" "committed";
         post "change" request output;
         check int "no first-row wins" 409 (status (url "change")))
   ; case "reobserving an existing successor still accounts for every dependent"

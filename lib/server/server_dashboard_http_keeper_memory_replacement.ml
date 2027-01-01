@@ -37,8 +37,10 @@ let parse req =
 ;;
 
 let write_tool name =
+  (* The execution predates the current model's visibility and schema
+     checks. Match the operation's registered names, never today's menu. *)
   match Keeper_tool_descriptor.find_id "keeper.memory.write" with
-  | Some descriptor -> List.mem name (Keeper_tool_descriptor.keeper_model_names descriptor)
+  | Some descriptor -> List.mem name (Keeper_tool_descriptor.registered_names descriptor)
   | None -> false
 ;;
 

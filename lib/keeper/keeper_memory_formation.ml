@@ -433,16 +433,20 @@ let fold_commits ~keepers_dir ~keeper_id ~init ~f ~finish =
       Ok (Some (Original_start, None, snapshot, revision), state)
     (* A checkpoint with no predecessor can be the oldest retained
        baseline. It cannot supply an edit or repair an internal gap. *)
-    | None, Row.Committed { action = Checkpoint; seq; basis; after; revision;
-                           added = []; removed = []; touched = []; sources = []; _ }
-      when seq > 0 && equal_digest basis after ->
-      Ok (Some (Retained_checkpoint seq, Some seq, after, revision), state)
+    | None, Row.Committed c ->
+      (match c.action with
+       | Checkpoint when c.seq > 0 && equal_digest c.basis c.after
+                         && List.is_empty c.added && List.is_empty c.removed
+                         && List.is_empty c.touched && List.is_empty c.sources ->
+         Ok (Some (Retained_checkpoint c.seq, Some c.seq, c.after, c.revision), state)
+       | Direct | Read _ | Make_room _ | Synthesize _ | Adopt | Skip | Checkpoint ->
+         Error Journal_unreadable)
     | Some (beginning, seq, after, revision), Row.Committed commit ->
       let same_bytes = equal_digest commit.basis commit.after in
       if continues ~seq ~after ~revision commit ~same_bytes
       then Ok (Some (beginning, Some commit.seq, commit.after, commit.revision), f state commit ~live ~same_bytes)
       else Error Journal_unreadable
-    | Some _, Started _ | None, Committed _ -> Error Journal_unreadable
+    | Some _, Started _ -> Error Journal_unreadable
   in
   let first = List.fold_left (step ~live:None) (Ok (None, init)) archived in
   let rec fold_live cursor logs rows =

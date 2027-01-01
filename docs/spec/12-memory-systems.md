@@ -355,8 +355,10 @@ does not fetch external result bodies or rerun tools.
 
 **Following an ordinary replacement.** From the selected tool call an
 authorized reader can ask `GET /api/v1/keepers/:name/memory-replacement`
-for one `turn_ref` and `execution_id`. The reader checks uniqueness in the
-workspace ledger, the Keeper, turn and operation. A complete success receipt
+for one `turn_ref` and `execution_id`. The execution must be unique for
+that Keeper across the workspace's retained tool ledger. The reader checks
+the recorded turn and registered operation independently of which tools
+the current model can call. A complete success receipt
 can survive a shortened request. A contradictory request, unsuccessful write,
 unchanged retry or recheck cannot establish a new replacement. An unknown
 receipt stays unknown. A retained working summary says nothing about which

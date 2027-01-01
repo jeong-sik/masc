@@ -96,18 +96,19 @@ class AirSignalsMixin:
         if (not self.store.has_host_return(host) or sig["binding"] not in self.wired_outputs
                 or sig["return_binding"] not in self.wired_outputs):
             return None
+        return True if self.free_to_prepare_shift(ch, host, now) else None
+
+    def free_to_prepare_shift(self, ch: ChannelConfig, host: str, now: float) -> bool:
         # A preparation cue can wait. Do not steer away from a live contribution.
         playing = self.store.current_segment(ch.id)
         if ((playing and playing["speaker"] == host and playing["ends_at"] and now < playing["ends_at"])
-                or host in self._unavailable_for_relief(st, now, ch.id)):
-            return None
+                or host in self._unavailable_for_relief(self.config.station, now, ch.id)):
+            return False
         # Acceptance closes the invitation before the recorded reply starts.
         # Other channels are covered above. Keep this guest's own turn, too.
-        if any(line["is_panel"] and line["speaker"] == host
-               and self._matches_programme(line, ch, self._programme_key(ch, now), now)
-               for line in self.store.queued_ownership(ch.id)):
-            return None
-        return True
+        return not any(line["is_panel"] and line["speaker"] == host
+                       and self._matches_programme(line, ch, self._programme_key(ch, now), now)
+                       for line in self.store.queued_ownership(ch.id))
 
     def return_ready(self, sig: dict, payload: dict, now: float) -> bool | None:
         """True for the current recipient, False for stale work, None while waiting."""

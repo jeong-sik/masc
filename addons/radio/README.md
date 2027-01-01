@@ -2105,6 +2105,16 @@ expected at that start, with an accepted substitute or null for an open slot.
 can be null until a booking exists. Previewing a slot neither reserves it nor
 confirms anyone's attendance. Recheck the active show and booth at the cut.
 
+During handover, `discussion=true` can give the assigned presenter a shorter
+`channel.next_show` with the times, title, host and a `suggested_call` to read
+the working copy. It appears when the next slot has a brief or song list.
+A different incoming presenter busy with a live contribution can finish it
+first. A presenter staying on can use the same preview at the closing cue.
+At the start of the new show the shorter view gives the presenter
+`channel.active_shift.previous_show_handover` until the first presenter
+check-in. It omits the previous panel recap. A late return can still read
+the handover in full status.
+
 The preview and `radio_shifts` use the same local programme boundaries.
 If the clock skips the start, the slot begins at the first instant after the
 jump. A wholly skipped slot is absent from the list and cannot be booked.

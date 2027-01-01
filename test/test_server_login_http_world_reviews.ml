@@ -33,7 +33,7 @@ let add_claim t router owner =
     Masc.World_memory_facts.put ~base_path:t.base ~now:(Ptime.to_float_s start_instant)
       ~actor:keeper ~fact_id:"wf-harbour" ~claim:"The pier opens at noon"
       ~category:Masc.Keeper_memory_os_types.Fact ~facets:[] ~scope:"workspace"
-      ~provenance:(Proposed_by { keeper_id = keeper; source_fact_ids = [] }) ~lifecycle:Working
+      ~provenance:(Proposed_by { keeper_id = keeper; source_fact_ids = []; board_threads = [] }) ~lifecycle:Working
   with
   | Ok fact -> fact.updated_seq
   | Error error -> Alcotest.fail (Masc.World_memory_db.error_to_string error)

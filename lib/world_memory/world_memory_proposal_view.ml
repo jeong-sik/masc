@@ -29,7 +29,7 @@ let selected ~base_path ~reads_keeper ledger proposals =
     Sources.index ledger ~fact:fst ~disposition:snd (Ledger.dispositions ledger)
   in
   let requested =
-    List.concat_map (fun ({ keeper_id; source_fact_ids } : proposal) ->
+    List.concat_map (fun ({ keeper_id; source_fact_ids; _ } : proposal) ->
       List.filter_map (fun id ->
         Option.map (fun _ -> keeper_id, id) (lookup ~keeper_id id)) source_fact_ids)
       proposals
@@ -63,7 +63,7 @@ let compare_sources ~base_path ~reads_keeper view (fact : world_fact) =
       in
       ledger, find, sources
   in
-  let proposer ({ keeper_id; source_fact_ids } : proposal) =
+  let proposer ({ keeper_id; source_fact_ids; _ } : proposal) =
     let members = List.filter_map (find ~keeper_id) source_fact_ids in
     let complete = members <> [] && List.compare_lengths members source_fact_ids = 0 in
     { keeper_id; complete; members }

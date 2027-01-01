@@ -211,7 +211,10 @@ let replace db ~now ~actor ~by facts =
 let join db ~now ~actor ~keeper_id ~shared_claim (item : World_memory_write.promotion) =
   let { World_memory_write.scope; claim; facets } = item.content in
   let { World_memory_write.source_fact_ids; category; receipt; content = _; replaces = _ } = item in
-  let proposal = { keeper_id; source_fact_ids } in
+  let board_threads =
+    Option.bind receipt (fun proof -> proof.board_threads) |> Option.to_list
+  in
+  let proposal = { keeper_id; source_fact_ids; board_threads } in
   let promotion = { World_memory_fact_history.keeper_id; receipt } in
   let shared =
     if is_private_scope scope then None else shared_claim ~keeper_id ~source_fact_ids

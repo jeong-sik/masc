@@ -17,7 +17,7 @@ let keeper_name = "reader"
 let publish base_path ?(scope = "workspace") ?(lifecycle = World.Working) ?sources owner now claim =
   let fact_id = World.fact_id_of_claim ~scope:(World.scope_of_string scope |> require) ~claim in
   let source_fact_ids = Option.value sources ~default:[owner ^ "-source"] in
-  let provenance = World.Proposed_by { keeper_id = owner; source_fact_ids } in
+  let provenance = World.Proposed_by { keeper_id = owner; source_fact_ids; board_threads = [] } in
   let fact =
     Masc.World_memory_facts.put ~base_path ~now ~actor:owner ~fact_id ~scope ~claim
       ~category:Fact ~facets:[] ~provenance ~lifecycle |> world

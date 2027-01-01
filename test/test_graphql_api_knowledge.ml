@@ -147,7 +147,7 @@ let test_current_world_proposal_sources () =
   in
   Ledger.save ~base_path ledger |> ok_or_fail "store classifications";
   let fact_id = "wf-harbour" in
-  let proposal keeper_id : World.proposal = { keeper_id; source_fact_ids = [ Types.memory_id observed ] } in
+  let proposal keeper_id : World.proposal = { keeper_id; source_fact_ids = [ Types.memory_id observed ]; board_threads = [] } in
   let put ~scope provenance =
     Masc.World_memory_facts.put ~base_path ~now:20. ~actor:"east" ~fact_id
       ~claim:"Check the harbour before entering" ~category:Types.Fact ~facets:[] ~scope
@@ -368,7 +368,7 @@ let test_world_memory_query () =
           ~facets:[ "ops"; "runtime" ] ~scope:scope_str
           ~provenance:
             (Masc.World_memory_types.Proposed_by
-               { keeper_id = "wm-fixture-keeper"; source_fact_ids = [ "local-secret-1" ] })
+               { keeper_id = "wm-fixture-keeper"; source_fact_ids = [ "local-secret-1" ]; board_threads = [] })
           ~lifecycle:Masc.World_memory_types.Canonical));
   let claim2 = "Primary port is 8935 with TLS" in
   let f2 = Masc.World_memory_types.fact_id_of_claim ~scope ~claim:claim2 in
@@ -380,7 +380,7 @@ let test_world_memory_query () =
           ~facets:[ "ops" ] ~scope:scope_str
           ~provenance:
             (Masc.World_memory_types.Proposed_by
-               { keeper_id = "helen"; source_fact_ids = [ "local-secret-2" ] })
+               { keeper_id = "helen"; source_fact_ids = [ "local-secret-2" ]; board_threads = [] })
           ~lifecycle:Masc.World_memory_types.Working));
   ignore
     (unwrap_store "add edge"

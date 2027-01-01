@@ -1798,7 +1798,7 @@ let write_world_claim ~(config : Workspace.config) ~keeper claim =
          ~category:Masc.Keeper_memory_os_types.Fact ~facets:[]
          ~provenance:
            (Masc.World_memory_types.Proposed_by
-              { keeper_id = keeper; source_fact_ids = [] })
+              { keeper_id = keeper; source_fact_ids = []; board_threads = [] })
          ~lifecycle:Masc.World_memory_types.Working)
   in
   fact.fact_id

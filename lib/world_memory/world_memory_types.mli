@@ -55,6 +55,8 @@ val edge_kind_of_string : string -> edge_kind option
 type proposal =
   { keeper_id : string
   ; source_fact_ids : string list
+  ; board_threads : World_memory_origins.t list
+    (** Private source groups from complete proposals, not a count of votes. *)
   }
 
 (** Who proposed a fact. [Proposed_by_keepers] holds two or more proposals,
@@ -80,6 +82,9 @@ val validate_provenance : provenance -> (unit, string) result
 
 val string_list_of_json : Yojson.Safe.t -> (string list, string) result
 val provenance_to_json : provenance -> Yojson.Safe.t
+val stored_provenance : provenance -> Yojson.Safe.t
+(** Durable representation including private source groups. Public reads
+    use [provenance_to_json]. *)
 val provenance_of_json : Yojson.Safe.t -> (provenance, string) result
 
 type scope =

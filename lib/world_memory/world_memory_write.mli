@@ -50,5 +50,5 @@ val promotions :
 
 val reached :
   provenance -> corroborated:bool -> lifecycle
-(** A single proposer may have corroboration from the shared ledger.
-    Multiple distinct proposers are encoded by [Proposed_by_keepers]. *)
+(** Agreement and independent evidence are separate. Only two different
+    proposers with disjoint complete source groups can establish [Canonical]. *)

@@ -79,7 +79,7 @@ let store = function
 let put ~base_path ~fact_id claim =
   World_memory_facts.put ~base_path ~now:100. ~actor:"alpha" ~fact_id ~claim
     ~category:Keeper_memory_os_types.Fact ~facets:[] ~scope:"workspace"
-    ~provenance:(Proposed_by { keeper_id = "alpha"; source_fact_ids = [] })
+    ~provenance:(Proposed_by { keeper_id = "alpha"; source_fact_ids = []; board_threads = [] })
     ~lifecycle:Working |> store
 ;;
 

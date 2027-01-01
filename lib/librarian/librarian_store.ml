@@ -449,11 +449,12 @@ let stamp_promotions location question (line : Log.commit) =
           let id = Keeper_memory_os_types.memory_id fact in
           let fact = if Hashtbl.mem by_id id then None else Some fact in
           Hashtbl.replace by_id id fact) shown.facts;
+        let find id = Option.join (Hashtbl.find_opt by_id id) in
         let find_sources ids =
           let open Option.Syntax in
           List.fold_right (fun memory_id rest ->
             let* sources = rest in
-            let* fact = Option.join (Hashtbl.find_opt by_id memory_id) in
+            let* fact = find memory_id in
             let+ fact_version = Keeper_memory_os_fact_version.of_fact fact in
             (memory_id, fact_version) :: sources)
             ids (Some [])
@@ -489,6 +490,7 @@ let stamp_promotions location question (line : Log.commit) =
                  ; journal_after = line.after
                  ; effect_index
                  ; sources
+                 ; board_threads = World_memory_origins.trace ~find promotion.source_fact_ids
                  } : Librarian_lifecycle.world_promotion_receipt)
             | Some [] | None -> None
           in

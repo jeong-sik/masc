@@ -36,8 +36,9 @@ val apply
     A workspace promotion that names a shared claim joins that claim's fact
     (§3.1): the fact shows the latest text, names every proposer, and
     supersedes the active facts proposed earlier whose sources name the same
-    claim. It is [Canonical] once two Keepers proposed it and [Consolidated]
-    while the claim is [corroborated]; it never steps down. Without an
+    claim. Agreement among Keepers or ledger corroboration can reach
+    [Consolidated]. [Canonical] requires two proposers whose complete
+    observations have disjoint roots. A fact never steps down. Without an
     explicit common claim the promotion keeps the World identity of its
     scope and exact text. It cannot add support to a ledger claim by matching
     the wording that claim currently displays. A terminal ([Superseded] or

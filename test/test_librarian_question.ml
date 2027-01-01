@@ -729,7 +729,7 @@ let world_index ?(scope = Masc.World_memory_types.Shared "workspace") claims =
   let canonical i claim : W.world_fact =
     { fact_id = W.fact_id_of_claim ~scope ~claim
     ; claim; category = Fact; facets = []; scope
-    ; provenance = Proposed_by { keeper_id = "writer"; source_fact_ids = [ "original" ] }
+    ; provenance = Proposed_by { keeper_id = "writer"; source_fact_ids = [ "original" ]; board_threads = [] }
     ; lifecycle = Canonical; revision = 1; created_seq = i + 1; updated_seq = i + 1
     }
   in

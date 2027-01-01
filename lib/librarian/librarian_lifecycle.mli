@@ -39,6 +39,8 @@ type world_promotion_receipt =
   ; journal_after : Agent_core.Checkpoint_objects.digest
   ; effect_index : int
   ; sources : world_promotion_source list
+  ; board_threads : World_memory_origins.t option
+    (** Complete source lineage in the question snapshot, if available. *)
   }
 (** The exact question snapshot and original accepted journal effect.
     [effect_index] is zero-based within that commit's promotion effects. *)

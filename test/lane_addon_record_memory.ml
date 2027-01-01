@@ -11,7 +11,7 @@ let facet = "local-facet"
 let actor = "operator-recording-the-claim"
 
 let proposal keeper_id : Masc.World_memory_types.proposal =
-  { keeper_id; source_fact_ids = [source] }
+  { keeper_id; source_fact_ids = [source]; board_threads = [] }
 
 let write ?(scope = "workspace") ?(provenance = Masc.World_memory_types.Proposed_by (proposal proposer))
     (config : Masc.Workspace.config) at fact_id claim =

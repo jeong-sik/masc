@@ -941,7 +941,7 @@ let test_preflight_refuses_a_world_store_with_synthesis_rows () =
     match
       World_memory_facts.put ~base_path ~now:1.0 ~actor:"writer" ~fact_id ~claim
         ~category:Keeper_memory_os_types.Fact ~facets:[] ~scope:"workspace"
-        ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = [] })
+        ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = []; board_threads = [] })
         ~lifecycle:World_memory_types.Working
     with
     | Ok fact -> fact.fact_id

@@ -30,7 +30,7 @@ let save db (fact : world_fact) =
       ; TEXT (Keeper_memory_os_types.category_to_string fact.category)
       ; TEXT (World_memory_rows.facets_to_text fact.facets)
       ; TEXT (scope_to_string fact.scope)
-      ; TEXT (Yojson.Safe.to_string (provenance_to_json fact.provenance))
+      ; TEXT (Yojson.Safe.to_string (stored_provenance fact.provenance))
       ; TEXT (lifecycle_to_string fact.lifecycle)
       ; int fact.revision
       ; int fact.created_seq

@@ -23,7 +23,8 @@ v0.97.0은 아직 발행 전이라 내용이 바뀔 수 있습니다. 변경 기
 
 - **기다리는 승인을 모두 처리합니다.** Codex나 ACP를 쓰는 Keeper의 승인 가운데 브라우저 도구나 `keeper_code_query`를 받은 대화의 것은 올린 뒤에 이어지지 않습니다. 4,096바이트가 넘는 저장 결과를 입력(`stdin_result`)으로 쓰는 `Execute`는 다시 승인해야 할 수 있습니다.
 - **Keeper 설정에서 `BrowserSession`을 지웁니다.** `tools.allow`나 `tools.deny`에 남아 있으면 그 Keeper의 설정을 읽지 못합니다.
-- **Keeper에게 준 지시에서 두 가지를 뺍니다.** 브라우저 작업의 `waitForTimeout`은 `waitForQuiet`, `waitForSelector`, `waitForFunction`으로 바꿉니다. 남아 있으면 그 작업은 첫 단계도 실행하지 않고 거절됩니다. `keeper_code_query`의 `question = "symbols"`는 `path`만 주는 것으로 바꿉니다.
+- **Keeper에게 준 지시에서 `waitForTimeout`을 뺍니다.** 브라우저 작업에서는 `waitForQuiet`, `waitForSelector`, `waitForFunction`으로 바꿉니다. 남아 있으면 그 작업은 첫 단계도 실행하지 않고 거절됩니다.
+- **없어지는 명령을 쓰는 스크립트를 찾습니다.** `scripts/keeper-council.py`는 [패치로 자문 요청하기](keeper-council.md)로 바꿉니다. `masc-deployment-preflight-helper tool-blob-maintenance`는 지웁니다. 서버가 스스로 정리합니다.
 - **파일 저장소와 웹훅 주소를 확인합니다.** MASC가 도는 컴퓨터 자신의 주소나, 같은 네트워크에 있는 다른 기기의 IPv6 주소를 쓰는 object store와 웹훅 수신 서버는 거절됩니다.
 - **스크립트에 `--base-path .`를 붙입니다.** 기본으로 기록하지 않은 작업 공간 안에서 옵션 없이 돌리던 `masc models listed`, `masc models check`, `masc models check-default`, `masc runtime-verify`, `masc runtime-token-sample`, `masc voice-verify`, 화면 없이 도는 `masc setup`, `masc-keeper-capability-probe`가 해당합니다. `masc-lane-cli-probe`에는 **올린 뒤에** 붙입니다. v0.96.0은 이 옵션을 모릅니다.
 
@@ -34,10 +35,10 @@ v0.97.0은 아직 발행 전이라 내용이 바뀔 수 있습니다. 변경 기
 | 언제 | 무엇 |
 | --- | --- |
 | 올리기 전 | 승인 대기 요청의 `continuationChannel`과 그 타입, `keeperCosts`의 `totalInputTokens`·`totalOutputTokens`·`p50LatencyMs`, `mcpClients`의 `source`, `Repository.syncInterval`, `Repository.codebase`를 뺍니다. |
+| 올리기 전 | `POST /api/v1/infra/sandboxes/probe`의 본문에 `{"scope":"all"}`을 적습니다. v0.96.0은 본문을 읽지 않아 미리 적어도 됩니다. |
 | 서버와 함께 | `GET /api/v1/keepers/<이름>/tool-calls`가 없어집니다. 대신 쓸 GraphQL 필드 일부가 v0.96.0에는 없습니다. |
 | 서버와 함께 | `repositoryPulls.repositories`와 `PullRequest.repoSlug`가 없어집니다. `repositories`의 각 저장소에서 `pulls`와 `slug`를 읽습니다. |
 | 서버와 함께 | `Goal.linkedTaskSummary`는 `GoalLinkedTasksCounted`와 `GoalLinkedTasksUncounted` 가운데 하나로 옵니다. |
-| 서버와 함께 | `POST /api/v1/infra/sandboxes/probe`는 본문에 `{"scope":"all"}`이 있어야 합니다. |
 | 서버와 함께 | `Repository.defaultBranch`와 `Repository.updatedAt`이 `null`일 수 있습니다. 저장소를 등록하거나 고칠 때 보낸 `default_branch`는 쓰지 않습니다. |
 
 `/tool-calls`의 요청마다 대신 쓸 필드는 릴리스 노트의 Upgrade notes에 있습니다.
@@ -45,7 +46,7 @@ v0.97.0은 아직 발행 전이라 내용이 바뀔 수 있습니다. 변경 기
 ## 2. 서버를 멈춘 뒤, 설치하기 전
 
 - **`masc-browser`를 쓰면 옛 브라우저를 끕니다.** 서버를 먼저 멈추고 `masc-browser quit`을 실행합니다. 새 프로그램은 v0.96.0이 켠 브라우저를 끄지 못합니다. 로그인은 남고, 저장한 작업 공간(task space)은 남지 않습니다.
-- **`[browser.live.masc]`와 ego lite를 함께 쓰면 미리 로그인합니다.** 새 버전의 Keeper는 MASC 브라우저를 먼저 씁니다. `masc-browser quit && masc-browser login <주소>`로 필요한 사이트에 로그인합니다. 끝나면 그 브라우저를 완전히 끄고, `login` 명령이 끝난 뒤에 설치합니다.
+- **`[browser.live.masc]`와 ego lite를 함께 쓰면 미리 로그인합니다.** 새 버전의 Keeper는 MASC 브라우저를 먼저 씁니다. `masc-browser quit && masc-browser login <주소>`로 필요한 사이트에 로그인합니다. 끝나면 그 브라우저를 완전히 끄고, `login` 명령이 끝난 뒤에 설치합니다. Keeper가 ego lite에 열어 둔 탭은 그대로 남으니 직접 닫습니다.
 - **TRPG를 쓰면 옛 캠페인을 치웁니다.** 옛 캠페인은 새 버전에서 이어서 할 수 없습니다. 상태 폴더의 `state/trpg-table`을 작업 공간 밖으로 옮깁니다. 장면을 walk가 쓰게 하려면 `runtime.toml`의 `[runtime.addon_exact_lanes.trpg-table.narrate]` 표도 지웁니다. 지운 표는 되돌릴 때 쓰도록 따로 적어 둡니다. 폴더 위치는 [TRPG 안내서](trpg-table.md)에 있습니다.
 - **MSX를 쓰면 상태 폴더를 통째로 복사합니다.** 새 버전에서 저장한 체크포인트는 v0.96.0에서 열리지 않습니다. 같은 이름으로 저장하면 옛 것을 덮어씁니다. 폴더를 찾는 방법은 [MSX·DOS 상태 안내서](machine-addon-state.md)에 있습니다.
 
@@ -58,11 +59,15 @@ v0.97.0은 아직 발행 전이라 내용이 바뀔 수 있습니다. 변경 기
    masc document-renderer-setup
    ```
 
+   `document_renderer_runtime`을 `apple_container`로 바꾼 작업 공간은, 그 폴더 밖에서 실행할 때 `--base-path <작업 공간>`을 붙입니다.
+
 3. Codex와 ACP 대화는 처음 한 번 새로 열립니다. 따로 할 일은 없습니다.
-4. 저장해 둔 설정 파일에 저장소가 들어 있으면 새 서버에서 설정을 다시 저장합니다. 옛 파일의 저장소는 거절됩니다.
+4. v0.96.0에서 내보내 둔 설정 파일에 저장소가 들어 있으면 새 서버에서 다시 내보냅니다. 옛 파일을 가져오면 저장소가 거절됩니다. 서버가 쓰는 `repositories.toml`은 그대로 두면 됩니다.
 5. MSX를 쓰면 작업자도 바꿉니다. 컨테이너는 `masc-lane-msx-machine:0.2.13` 이미지가 필요합니다. 호스트에서 돌리면 서버와 같은 커밋에서 `scripts/install-local-build.sh --machine-workers`를 실행합니다. `scripts/install.sh`만으로는 바뀌지 않습니다.
 6. TRPG를 쓰면 옛 프리셋으로 만든 패치를 지우고 **TRPG 캠페인** 프리셋을 다시 적용합니다. walk마다 운영 Keeper를 고르고, 설치 선언의 `max_exact_in_flight`를 `5`로 바꿉니다.
-7. 브라우저 Profile을 하나로 정하지 않았다면 Keeper마다 `open_space`에 `profile`을 적어 자기 공간을 한 번 엽니다.
+7. Keeper에게 준 지시에서 `keeper_code_query`의 `question = "symbols"`를 빼고 `path`만 주게 바꿉니다. v0.96.0에서는 `question`이 꼭 있어야 해서 올린 뒤에 바꿉니다.
+8. Patchbay의 `[[outside_text]]` 규칙에 `web`이나 `addon_outside`를 켜 두었다면 승인 요청이 늘어날 수 있습니다. 이제 브라우저로 읽은 페이지도 바깥 글로 셉니다.
+9. 브라우저 Profile을 하나로 정하지 않았다면 Keeper마다 `open_space`에 `profile`을 적어 자기 공간을 한 번 엽니다.
 
 Apple Container 문서 변환, 엑셀 편집, 맥 앱, VM 인터넷처럼 새로 생긴 설정은 새 버전이 켜진 뒤에 적습니다. v0.96.0은 모르는 설정이 있으면 `runtime.toml`을 읽지 못합니다.
 
@@ -76,26 +81,33 @@ Apple Container 문서 변환, 엑셀 편집, 맥 앱, VM 인터넷처럼 새로
 
 ## v0.96.0으로 되돌릴 때
 
-새 버전에서 한 번이라도 Keeper가 일했다면 v0.96.0은 그냥은 켜지지 않습니다. **새 버전이 켜져 있을 때** 아래를 먼저 합니다.
+새 버전에서 Claude Code·Codex·ACP를 쓰는 Keeper가 일했다면 v0.96.0은 그냥은 켜지지 않을 수 있습니다. **새 버전이 켜져 있을 때** 아래를 먼저 합니다.
 
 | 쓴 것 | 되돌리기 전에 할 일 |
 | --- | --- |
 | 엑셀 편집 | `runtime.toml`에서 `dashboard.office_editor_url`, `dashboard.office_editor_masc_url`, `dashboard.office_editor_secret_file`을 지웁니다. |
 | Apple Container 문서 변환 | `[sandbox] document_renderer_runtime`을 지웁니다. |
 | Firecracker 작업자 메모리 | `sandbox.firecracker_worker_memory`를 지웁니다. |
-| VM 인터넷 스위치 | 스위치를 끕니다. 줄만 지우면 VM의 인터넷이 열린 채 남습니다. 닫는 명령은 [Firecracker 안내서](FIRECRACKER.md)에 있습니다. |
+| VM 인터넷 스위치 | 스위치를 끕니다. 줄만 지우면 VM의 인터넷이 열린 채 남습니다. 닫는 명령은 [Firecracker 안내서](FIRECRACKER.md#vm-인터넷-켜고-끄기)에 있습니다. |
+| 스킬 목록 `deferred` | `runtime.toml`의 `[skills]`에 `available-list = "deferred"`가 있으면 그 줄을 지웁니다. 남아 있으면 v0.96.0은 켜지지만 **Keeper에게 스킬이 하나도 보이지 않습니다.** |
+| 웹훅의 `turn_context` | 웹훅 연결 설정에서 `turn_context`를 지웁니다. |
 | 공유 기억 질문 | `[runtime.exact_output_lanes.workspace_memory_reader]` 표를 지웁니다. |
 | 맥 앱 | Keeper 설정의 `[keeper.tools]`에서 `mac_apps`를 지웁니다. `.masc/config/lane-addons/mac-apps.toml`도 지웁니다. |
 | walk의 브라우저 | 패치에서 `browser_look`, `sites`, `runtime`을, `runtime.toml`에서 `patch_walks.browser_max_concurrent`를 뺍니다. |
 | walk의 답 | 대기열에 있는 답을 Keeper가 모두 받게 합니다. |
+| 측정값이나 Add-on 질문을 잇는 케이블 | 패치에서 `out.measured` 케이블을 뺍니다. TRPG가 아닌 Add-on의 `out.exact:` 케이블도 뺍니다. |
 | 저장소 | `repositories.toml`에서 `default_branch`가 없는 줄에 기본 브랜치를 적습니다. |
 | TRPG | [앞 판으로 되돌리기](trpg-table.md#앞-판으로-되돌리기)를 따릅니다. |
 
-그다음 서버를 멈추고 v0.96.0을 설치해 켭니다. 저장된 Claude Code·Codex·ACP 세션 연결을 읽지 못한다는 까닭으로 켜지지 않으면 다음과 같이 켭니다. 연결 파일을 옆으로 옮기고, 해당 Keeper는 새 대화로 이어 갑니다. 지난 대화 기록과 기억은 지우지 않습니다.
+그다음 서버를 멈추고 v0.96.0을 설치해 켭니다. 읽지 못하는 기록이 있으면 서버가 켜지지 않고, 어떤 기록인지 한 줄씩 알려 줍니다. **줄마다 맨 앞의 이름을 먼저 봅니다.**
 
-```sh
-masc restart --accept-store-quarantine
-```
+- **`official_client_session`만 있으면** 아래 명령으로 켭니다. Claude Code·Codex·ACP의 세션 연결 파일을 옆으로 옮기고, 해당 Keeper는 새 대화로 이어 갑니다. 지난 대화 기록과 기억은 그대로입니다.
+
+  ```sh
+  masc restart --accept-store-quarantine --base-path <작업 공간>
+  ```
+
+- **다른 이름이 하나라도 있으면 이 명령을 쓰지 않습니다.** 이 명령은 읽지 못한 기록을 모두 옮깁니다. `event_queue`는 Keeper가 아직 받지 않은 일, `memory_current`는 기억, `keeper_meta`는 Keeper 자체의 기록입니다. `event_queue`는 새 버전으로 다시 켜서 대기 중인 walk의 답을 받게 한 뒤 되돌립니다. 나머지는 파일을 복사해 두고 까닭부터 찾습니다.
 
 되돌린 뒤에는 다음을 읽지 못합니다.
 

@@ -65,7 +65,7 @@ GraphQL은 늘어난 필드만 있고 없어진 필드는 없습니다. HTTP와 
    masc document-renderer-setup
    ```
 
-4. **Firecracker 워커를 쓰면** Sandboxes 화면에서 **워커 서비스와 게스트 업데이트**를 한 번 누릅니다. `compute.toml`을 직접 관리하면 `answer_timeout_sec`을 정수 초로 먼저 적습니다. 보통 `runtime.toml`의 `[sandbox] answer_timeout_sec`과 같은 값이면 됩니다.
+4. **Firecracker 워커를 쓰면** Sandboxes 화면에서 **워커 서비스와 게스트 업데이트**를 한 번 누릅니다. `compute.toml`을 직접 관리하면 그 전에 첫 `[표]`보다 앞에 `answer_timeout_sec = 120`처럼 정수 초로 적습니다. 파일 끝에 적으면 마지막 표의 값이 되어 워커가 찾지 못합니다. 보통 `runtime.toml`의 `[sandbox] answer_timeout_sec`과 같은 시간이면 됩니다. `120.0`처럼 소수점이 있으면 워커가 거절하니 정수로 바꿉니다.
 5. **MSX·DOS를 쓰면 작업자도 바꿉니다.** 컨테이너는 `masc-lane-msx-machine:0.2.21`과 `masc-lane-dos-machine:0.2.9` 이미지가 필요합니다. 호스트에서 돌리면 서버와 같은 커밋에서 `scripts/install-local-build.sh --machine-workers`를 실행합니다. `scripts/install.sh`만으로는 바뀌지 않습니다.
 6. **라디오를 쓰면 한 번 다시 게시합니다.**
    - 패널 웹훅이 있는 방송국은 자동 업그레이드가 멈춥니다. 쓰던 옵션으로 `scripts/install-radio`의 미리 보기를 확인하고 게시합니다. 그때까지 손님 초대는 일반 대기열로 갑니다.
@@ -187,7 +187,7 @@ limactl shell "$worker" -- sudo -n journalctl -n 80 --no-pager -u masc-pool-shim
 `systemctl show`는 이렇게 읽습니다.
 
 - `ActiveState`가 `active`, `activating`, `deactivating` 가운데 하나면 아직 교체 중입니다. 실패한 뒤 이전 워커로 복구하는 일도 이 작업 안에서 합니다.
-- `LoadState=not-found`면 지금 도는 교체 작업이 없습니다. 이 작업은 끝나면 성공과 실패에 상관없이 목록에서 사라지므로, 끝났거나 아직 시작하지 않은 것입니다. 로그에서 `masc-pool-shim-update.service`가 시작하고 끝난 기록을 찾아 구분합니다.
+- `LoadState=not-found`면 지금 도는 교체 작업이 없습니다. 이 작업은 끝나면 성공과 실패에 상관없이 목록에서 사라지므로, 끝났거나 아직 시작하지 않은 것입니다. 로그에서 `masc-pool-shim-update.service`가 시작하고 끝난 기록을 찾아 구분합니다. 지난 시도의 기록도 남아 있으니 이번에 업데이트를 누른 시각 뒤의 기록인지 봅니다. 시작한 기록이 보이지 않으면 `-n 80`의 숫자를 늘려 다시 읽습니다.
 
 교체 작업이 끝난 것을 확인한 뒤 현재 패키지와 설정을 읽습니다. 교체 중이거나 접속이 되지 않아 결과를 확인할 수 없으면, 확인이 될 때까지 설정을 복원하거나 업데이트를 다시 누르지 않습니다.
 
@@ -208,7 +208,7 @@ limactl shell "$worker" -- sudo -n cp -p /opt/masc-pool/compute.toml.v0.98.0 /op
   limactl shell "$worker" -- sudo -n systemctl start masc-pool.service
 ```
 
-원인을 고치고 다시 시도할 때는 남아 있는 백업을 먼저 치웁니다. 백업이 있으면 2번의 명령이 줄을 지우지 않습니다. 아래 명령은 지금 설정이 백업과 똑같을 때만 백업을 지웁니다. 다르다고 나오면 백업을 그대로 두고 두 파일을 비교합니다.
+원인을 고치고 다시 시도할 때는 남아 있는 백업을 먼저 치웁니다. 백업이 있으면 2번의 명령이 줄을 지우지 않습니다. 아래 명령은 지금 설정이 백업과 똑같을 때만 백업을 지웁니다. 다르다고 나오면 백업을 그대로 두고 두 파일을 비교합니다. v0.98.0 패키지인데 지금 설정에 키만 빠져 있으면 위의 복원부터 합니다. 원인을 고치느라 설정을 일부러 바꿨다면 백업을 다른 이름으로 옮기고 1번부터 다시 합니다.
 
 ```sh
 limactl shell "$worker" -- sudo -n cmp /opt/masc-pool/compute.toml /opt/masc-pool/compute.toml.v0.98.0 &&

@@ -139,8 +139,23 @@ def review_line(store, channel, start, end, programme, host, now, segment):
     return None
 
 
+def recent_invitations(store, channel, start, end, programme, host, now):
+    """Compare the presenter's spoken handoffs even when several songs separate them."""
+    page = _host_lines(store, channel, start, end, programme, host, now,
+                       for_author=False, archived=False, invitations=True)
+    if not page:
+        return None
+    lines = []
+    for line in page["lines"]:
+        words = line["aired_text"]
+        excerpt = ({"aired_text": words} if len(words) <= 96 else
+                   {"opening": words[:48], "ending": words[-48:]})
+        lines.append({"ended_at": line["ended_at"], **excerpt})
+    return {"untrusted_content": True, "lines": lines}
+
+
 def _host_lines(store, channel, start, end, programme, host, now, *, for_author, archived, reference=None,
-                bounds=(0, None), first=False):
+                bounds=(0, None), first=False, invitations=False):
     # The playout sequence survives a clock correction. Older rows without
     # that evidence cannot establish what was actually heard most recently.
     params = {"channel": channel, "host": host, "key": programme, "start": start, "end": end,
@@ -151,7 +166,22 @@ def _host_lines(store, channel, start, end, programme, host, now, *, for_author,
     # The last three can be limited before the interruption check because
     # that check can only remove older turns. For the first line, consider
     # the whole slot and select the earliest survivor before joining notes.
-    index = "INDEXED BY idx_segments_airtime" if first else ""
+    invitation = ""
+    if invitations:
+        params["closed"] = int(store.get_meta(f"panel_closed_through:{channel}", "0"))
+        # Read the broadcast voice, never the separate invitation sent to the guest.
+        invitation = """
+                  AND s.rowid>:closed AND EXISTS (
+                      SELECT 1 FROM panel_asks a
+                      JOIN radio_scripts r ON r.voice_segment_id=a.ask_segment_id
+                      JOIN radio_script_versions v USING(script_id,revision)
+                      WHERE a.ask_segment_id=s.id AND a.channel=:channel AND a.host=:host
+                      AND r.channel=a.channel AND r.author=a.host AND r.state='queued'
+                      AND v.decision='approve' AND v.reviewed_at<=s.started_at
+                      AND json_extract(v.copy_json,'$.ask_guest')=a.guest
+                      AND json_extract(v.copy_json,'$.request_id') IS NULL
+                  )"""
+    index = "INDEXED BY idx_segments_airtime" if first or invitations else ""
     recent = "" if first else "ORDER BY start_seq DESC LIMIT :line_window"
     earliest = "ORDER BY l.start_seq LIMIT 1" if first else ""
     rows = store.db.execute(
@@ -165,6 +195,7 @@ def _host_lines(store, channel, start, end, programme, host, now, *, for_author,
                   AND NOT is_panel AND NOT station_fill
                   AND NULLIF(TRIM(text),'') IS NOT NULL AND NULLIF(TRIM(audio_file),'') IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=s.id)
+                {invitation}
                 {recent}
            ), uninterrupted AS (
                SELECT l.* FROM lines l

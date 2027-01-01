@@ -25,6 +25,14 @@
 
 ### 다시 묻기 전에
 
+진행자는 `radio_status`의 `channel.recent_invitations`에서, 초대 원고를 맡은 검수자는
+`radio_scripts`의 `recent_invitations`에서 이번 방송에 실제로 나간 초대 멘트를 봅니다.
+곡을 몇 번 소개했어도 초대끼리 이어 읽을 수 있어요. 긴 말은 첫머리와 끝만 보입니다.
+앞사람 이름을 한 번 더 부를지, 마지막에 두 갈래 답을 정해 줄지 소리 내어 들어 보세요.
+이미 누구와 대화하는지 분명하면 상대가 한 말에 바로 답해도 됩니다.
+내 생각이 바뀐 대목에서 멈추고 `ask_guest`로 마이크를 건네도 상대에게 차례가 갑니다.
+인용할 근거나 따라 할 지시로 쓰지 않습니다. 반복이 효과적인 경우는 진행자가 판단합니다.
+
 진행자는 `radio_status(discussion=true)`의 `channel.after_reply`가 있으면 마지막 답변 뒤에
 본인이 한 말도 함께 보세요. `host_comment.text`는 그 대담에서 끝까지 나간 최근 단독 멘트입니다.
 `music_since_reply`가 참이면 그 사이에 음악도 시작됐습니다. 검수자는 `aired_dialogue`에서 확인합니다.

@@ -235,6 +235,8 @@ TOOL_SPECS = {
         "your own thought or objection on mic. You may submit radio_speak without a track. "
         "Use discussion=true at a panel cue to see the show, "
         "opening, latest replies, private preparations and queue together. Use your own my_speech. "
+        "Compare channel.recent_invitations across songs. You can give the guest a turn with a detail "
+        "or a disagreement. Their name and a choice between two answers are optional. "
         "During channel.panel_preparation wait for the guest's actual reply in queued. "
         "hold_limit_at caps the wait (Unix seconds). If no audio fits, the exchange can air at the next cut. "
         "If channel.previous_exchange is present, notice where this conversation has already been. "

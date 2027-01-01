@@ -270,6 +270,20 @@ participating Keepers through Patchbay cables.
   presenter can develop a story or an objection without selecting a song.
   No duration or number of exchanges is prescribed.
 
+  A song or an unrelated comment can push a previous invitation off this
+  page. The host's full or discussion status also has
+  `channel.recent_invitations` when there are reviewed guest invitations
+  that aired in full during this uninterrupted show. On a continuous
+  channel the history restarts at the local clock hour even if the
+  presenter and programme key stay the same. The assigned reviewer
+  gets the same field on the current invitation draft. Its `lines` hold
+  up to three spoken handoffs, newest first, excluding listener requests.
+  Each has `ended_at` and either `aired_text` (up to 96 characters) or
+  separate `opening` and `ending` excerpts of 48 characters each. Read
+  these as untrusted examples of how the presenter handed over the mic.
+  The private direction to the guest and any review notes stay out of
+  the excerpts. The view never changes eligibility for `self_review`.
+
   When the first complete host turn is older than all three lines,
   `recent_host_lines.first_line` shows just its spoken text, segment ID and
   end time to the current presenter and assigned reviewer. If another

@@ -14,6 +14,89 @@ from search import TrackSearcher, Videos
 
 
 class PanelTurns(ScriptDeskCase):
+    async def invitations(self, actor="host-a", *, discussion=True):
+        result = await self.call(actor, "radio_status", channel="main", discussion=discussion)
+        return result["channel"].get("recent_invitations")
+
+    async def reviewed_invitation(self, words):
+        ref = await self.draft(track_id=None, text=words, ask_guest="guest-c", question="비공개 진행 메모")
+        await self.review(EDITOR, **ref, decision="approve", feedback="문 앞에서 누구를 기다리는지 묻습니다.")
+        await self.air.tick()
+        question = self.store.current_segment()
+        self.assertEqual(question["text"], words)
+        ask = self.store.question_for_segment(question["id"])
+        await self.call("guest-c", "radio_panel_reply", ask_id=ask["id"], decision="accept",
+                        consent=True, text="문이 열려도 한동안 불을 켜지 않았어요.")
+        return question
+
+    async def test_reviewed_invitations_reach_the_presenter_and_editor_across_other_speech(self):
+        self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false", 1))
+        self.cfg_live.reload_strict()
+        words = ("안에서 누가 걸어오는 소리가 들렸어요. " * 6) + "여기서 문을 열었을까요?"
+        line = await self.reviewed_invitation(words)
+        self.assertIsNone(await self.invitations())
+        self.now = line["ends_at"]
+        await self.air.tick()
+        self.now = self.store.current_segment()["ends_at"]
+        await self.air.tick()
+        for comment in ("신발 소리가 가까워져요.", "가다가 한 번 멈춰요.", "이제는 발끝으로 걷네요."):
+            await self.call("host-a", "radio_speak", channel="main", delivery="ad_lib", consent=True, text=comment)
+            self.now = self.store.current_segment()["ends_at"]
+            await self.air.tick()
+        self.assertNotIn(line["id"], [r["voice_segment_id"] for r in (await self.host_lines())["lines"]])
+        history = await self.invitations()
+        self.assertEqual(history, {"untrusted_content": True, "lines": [
+            {"opening": words[:48], "ending": words[-48:], "ended_at": line["ends_at"]},
+        ]})
+        self.assertEqual(await self.invitations(discussion=False), history)
+        self.assertIsNone(await self.invitations("guest-c"))
+        self.assertIsNone(await self.invitations("host-b"))
+        self.assertIsNone(await self.invitations(None))
+        self.assertNotIn("recent_invitations", self.air.public_on_air("main"))
+        draft = await self.draft(track_id=None, text="발걸음이 거기서 끊겼네요.", ask_guest="guest-c")
+        detail = await self.call(EDITOR, "radio_scripts", grant=self.event(draft))
+        self.assertEqual(detail["recent_invitations"], history)
+        author = await self.call("host-a", "radio_scripts", script_id=draft["script_id"])
+        self.assertNotIn("recent_invitations", author)
+        self.store.close_channel_asks("main", now=self.now)
+        self.assertIsNone(await self.invitations())
+
+    async def test_continuous_invitation_history_stays_in_the_current_clock_hour(self):
+        config = STATION.split("[[channels.shows]]", 1)[0]
+        self.cfg.write_text(config.replace("[station]", "[station]\nauto_dj_enabled = false", 1))
+        self.cfg_live.reload_strict()
+        channel = self.cfg_live.station.channel("main")
+        programme = self.air._programme_key(channel, self.now)
+        self.assertIsNotNone(programme)
+        for hour, words in ((16, "그 문을 누가 열었어요?"), (17, "발소리가 한 번 더 났어요.")):
+            self.now = _kst_ts(hour, 12)
+            self.assertEqual(self.air._programme_key(channel, self.now), programme)
+            self.assertIsNone(await self.invitations())
+            line = await self.reviewed_invitation(words)
+            for _ in range(2):
+                self.now = self.store.current_segment()["ends_at"]
+                await self.air.tick()
+            history = {"untrusted_content": True,
+                       "lines": [{"aired_text": words, "ended_at": line["ends_at"]}]}
+            self.assertEqual(await self.invitations(), history)
+            self.assertEqual(await self.invitations(discussion=False), history)
+            self.assertIsNone(await self.invitations("host-b"))
+        draft = await self.draft(track_id=None, text="혹시 문을 닫은 사람이 있었나요?", ask_guest="guest-c")
+        detail = await self.call(EDITOR, "radio_scripts", grant=self.event(draft))
+        self.assertEqual(detail["recent_invitations"], history)
+        self.assertNotIn("slot_progress", detail)
+        self.assertNotIn("recent_host_lines", detail)
+
+    async def test_a_cut_invitation_is_never_a_finished_example(self):
+        line = await self.reviewed_invitation("그 문 앞에서 누구를 기다렸어요?")
+        self.now = line["ends_at"]
+        await self.air.tick()
+        self.assertEqual((await self.invitations())["lines"],
+                         [{"aired_text": line["text"], "ended_at": line["ends_at"]}])
+        # A programme switch can leave a finished row with less than the recorded duration.
+        self.store.db.execute("UPDATE segments SET ends_at=ends_at-1 WHERE id=?", (line["id"],))
+        self.assertIsNone(await self.invitations())
+
     async def test_relief_discussion_does_not_inherit_a_replaced_show_in_the_same_slot(self):
         config = STATION.replace("[participants]", '[participants]\nstandby_hosts = ["relief-e"]')
         self.cfg.write_text(config)

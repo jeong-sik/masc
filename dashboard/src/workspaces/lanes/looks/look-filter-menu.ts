@@ -94,7 +94,7 @@ function options({ flows, roster: listing, tasks, goals }: Sources) {
   }
   const linked = new Set<string>()
   if (snapshot !== null) {
-    for (const ids of cableGoals(snapshot, keepers).values()) for (const id of ids) if (id !== null) linked.add(id)
+    for (const ids of cableGoals(snapshot, keepers).values()) for (const id of ids) if (typeof id === 'string') linked.add(id)
   }
   for (const task of tasks.kind === 'value' ? tasks.data.tasks : []) {
     const held = heldGoal(task)

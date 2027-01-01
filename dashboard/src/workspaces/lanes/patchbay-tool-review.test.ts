@@ -111,7 +111,7 @@ describe('the settings of a tool-review cable', () => {
       cable=${cable} locked=${false} walks=${[]} judges=${judges} tools=${[]} writers=${[]}
       effects=${['posts_elsewhere', 'writes_outside', 'runs_code']}
       slackChannels=${undefined} channelNames=${new Map()}
-      gateChoices=${{ groups: [], goalFilterIds: [], goalTitleById: new Map() }}
+      gateChoices=${{ groups: [], refusedGroups: [], goalFilterIds: [], goalTitleById: new Map() }}
       groupNameById=${new Map()} utilById=${new Map()} nowSec=${0} passages=${null} walkthroughTarget=${null}
       onChange=${onChange} onPreview=${vi.fn()} onUnplug=${vi.fn()} onClose=${vi.fn()}
     />`)

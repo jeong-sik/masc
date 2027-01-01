@@ -281,7 +281,7 @@ let refusal_detail = function
   | Await_members -> "group membership is uncertain"
   | Await_owner -> "whose Keeper or patch it is could not be read"
   | Await_gate -> "a gate could not be decided"
-  | Await_goal_links -> "the Task Goal links could not be read"
+  | Await_goal_links -> "a required Task or group Goal link could not be read"
   | Keeper_retryable detail | Settled detail -> detail
 
 (* What executing one effect came to: every refusal explicitly classifies

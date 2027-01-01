@@ -56,7 +56,7 @@ let restore toml cables =
               let filter = Signal.Filter_slack_mentions { writers; allow } in
               attach (By_id.remove c.id ids) ({ c with filter } :: acc) rest
             | Filter_any | Filter_writers _ | Filter_channels _ | Filter_effects _
-            | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ ->
+            | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_group_goals _ | Filter_has_ref _ ->
               attach ids (c :: acc) rest
         in
         attach ids [] cables

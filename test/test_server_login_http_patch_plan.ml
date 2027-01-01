@@ -584,15 +584,19 @@ let group_members () =
   in
   let members group = if F.equal_module_addr (F.Mod_group group) team then ["build"; "design"; "lead"] else [] in
   let read () = Ok {Plan.index = `Assoc []; at; schedules = []; members; finished_goals = []} in
-  let named names =
+  let named ?(condition="any") names =
     match connection "domain:tasks.out.task_submitted" "group:team.in.dispatch_one" with
-    | `Assoc fields -> `Assoc (("members", names) :: List.remove_assoc "members" fields)
+    | `Assoc fields -> `Assoc (("members", names) :: ("when", `String condition) ::
+        List.remove_assoc "when" (List.remove_assoc "members" fields))
     | _ -> Alcotest.fail "a connection is an object"
   in
   let turn ~prompt:_ ~tools =
     expect "a name the group does not have" false (propose tools [named (`List [`String "build"; `String "stranger"])]);
     expect "a name that is not text" false (propose tools [named (`List [`Int 1])]);
-    expect "two of its members" true (propose tools [named (`List [`String "build"; `String "design"])]);
+    expect "a filter cannot name a group outside the catalog" false
+      (propose tools [named ~condition:"group_goals:hidden" `Null]);
+    expect "two of its members following the team's goals" true
+      (propose tools [named ~condition:"group_goals:team" (`List [`String "build"; `String "design"])]);
     Ok "done"
   in
   let initial = get_ok (P.parse_toml ~id:patch_id draft) in
@@ -600,9 +604,10 @@ let group_members () =
   | Plan.Proposed {proposal; _} ->
       Alcotest.(check bool) "the proposal carries the two names" true
         (List.exists (fun (c : Patchbay_signal.cable) ->
-             match c.to_members with
-             | These_members names -> List.equal String.equal ["build"; "design"] names
-             | Every_member -> false)
+             match c.to_members, c.filter with
+             | These_members names, Filter_group_goals id ->
+                 F.equal_module_addr (F.Mod_group id) team && List.equal String.equal ["build"; "design"] names
+             | _ -> false)
            proposal.draft.cables)
   | _ -> Alcotest.fail "expected a proposal"
 

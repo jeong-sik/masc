@@ -31,6 +31,7 @@ import {
   patchbayChanged,
   setUpRack,
   startEditing,
+  storedWithCable,
 } from './patchbay-rack.test-fixture'
 import { makeFixtureSnapshot } from './patchbay-snapshot.test-fixture'
 
@@ -848,6 +849,33 @@ describe('보기 and 편집', () => {
     await press('pb-jack-keeper:music-keeper.in.inbox')
     expect(onRack('pb-jack-keeper:music-keeper.in.inbox')?.dataset.wired).toBe('true')
     expect(onRack('pb-all-modules')?.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('can clear focus after a group removes the last listed Goal without editing its cable', async () => {
+    const base = storedWithCable()
+    const patch = base.patches[0]!
+    const route = { ...patch.cables[0]!, whenFilter: 'group_goals:builders' }
+    const wire = () => onRack(`patchbay-cable-${route.id}`)
+    const first = {
+      ...base, groups: base.groups.filter(g => g.id === 'builders'),
+      patches: [{ ...patch, cables: [route] }], goalThroughput: { linkedGoalIds: [] },
+    }
+    const empty = { ...first, groups: first.groups.map(g => ({ ...g, goals: [] })) }
+    const { send, transport } = await mountListening(first, { current: empty })
+    await startEditing(container)
+    await press('pb-filter-menu-btn')
+    await press('pb-goal-chip-g-alpha')
+    await waitFor(() => expect(wire()).not.toBeNull())
+
+    await send(patchbayChanged())
+    await waitFor(() => expect(wire()).toBeNull())
+    expect(onRack('pb-goal-chip-g-alpha')).toBeNull()
+    const reset = within(container).getByRole('button', { name: '모든 목표' })
+    await act(async () => { fireEvent.click(reset) })
+    expect(document.activeElement).toBe(onRack('pb-filter-menu-btn'))
+    await waitFor(() => expect(wire()).not.toBeNull())
+    expect(leavePage()).toBe(false)
+    expect(transport.savePatch).not.toHaveBeenCalled()
   })
 
   it('searches goals by title and ID, keeps both ends of matching wires and recovers an empty selection', async () => {

@@ -186,7 +186,7 @@ let utility_id_of (addr : FC.module_addr) =
    outgoing cables down the walk once. Each cable enters the walk at most
    once, so the walk is linear in the patch's utilities and cables.
 
-   A saved patch closes no utility loop: [Patchbay_signal.validate_graph]
+   A saved patch closes no utility loop: [Patchbay_producer.validate_graph]
    refuses one, and the engine leaves out every patch whose cables close
    one. A draft may still hold a loop. The walk then answers [true] for a
    loop a ringing cable feeds; the engine would ring nothing in that

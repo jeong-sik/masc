@@ -741,6 +741,9 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   }
   const saves = []
   const newer = { ...office, name: '서버에서 바꾼 결과 전달', revision: 'e'.repeat(64) }
+  // The setup wizard first exercises a workspace with no groups. Add
+  // one through a real refresh while an operator has a cable draft open.
+  let readerGoals = null
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const req = route.request()
     const { op, vars } = parseGraphqlRequest(req.url(), { body: req.postData() }) ?? {}
@@ -781,6 +784,11 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
       offer(outJack('domain:verifier', 'verdict_stopped'), 'VERDICT', rejected),
     ]
     json.data.patchbay.goalThroughput.linkedGoalIds = ['office-ledger', 'office-documents', 'review-chain']
+    if (readerGoals !== null) json.data.patchbay.groups.push({
+      id: 'readers', name: '문서 검토팀', description: '', instructions: '',
+      goals: readerGoals, requiredIdentities: [], members: [], outJacks: [], checks: [],
+      checkRuns: { __typename: 'PatchbayCheckRunsListing', unreadableRows: 0, endVerified: true, runs: [] },
+    })
     return route.fulfill({ response, json })
   })
   if (size === 'phone') await resizeDashboard(page, { width: 320, height: 720 })
@@ -886,6 +894,64 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await settings.getByTestId('pb-cable-excl').waitFor()
   await filter.selectOption('has_ref:verification')
   assert.equal(await filter.inputValue(), 'has_ref:verification')
+  const refresh = page.locator('.ln-hero-actions').getByRole('button', { name: '새로고침', exact: true })
+  const refreshReaders = async goals => {
+    readerGoals = goals
+    const kept = page.getByTestId('pb-draft-refreshed')
+    assert.equal(await kept.count(), 0, 'Another edit must clear the previous refresh receipt')
+    await refresh.click()
+    await kept.waitFor()
+  }
+  await refreshReaders(['office-documents', 'review-chain'])
+  await filter.selectOption('group_goals:readers')
+  assert.equal(await filter.inputValue(), 'group_goals:readers')
+  const selection = settings.getByLabel('선택한 목표')
+  const selectedIds = () => selection.locator('dd').evaluateAll(nodes => nodes.map(node => node.title))
+  assert.deepEqual(await selectedIds(), readerGoals)
+  await selection.scrollIntoViewIfNeeded()
+  assert.ok(await selection.evaluate(el => el.scrollWidth <= el.clientWidth), 'Group goals must wrap inside the inspector')
+  await capture(page, size + '-rack-follow-group-goals')
+  await refreshReaders(['office-ledger'])
+  await selection.getByTitle('office-ledger', { exact: true }).waitFor()
+  assert.deepEqual(await selectedIds(), readerGoals)
+  // A second read without an intervening edit must still update the live region.
+  const bar = page.getByTestId('pb-draft-bar')
+  const notice = bar.getByRole('status').filter({ has: page.getByTestId('pb-draft-refreshed') })
+  const firstNotice = await notice.innerText()
+  readerGoals = ['review-chain']
+  await refresh.click()
+  await selection.getByTitle('review-chain', { exact: true }).waitFor()
+  assert.deepEqual(await selectedIds(), readerGoals)
+  assert.notEqual(await notice.innerText(), firstNotice)
+  assert.equal(await filter.inputValue(), 'group_goals:readers')
+  await filter.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await checkDraftBar(bar, size, 'refreshed goals')
+  await capture(page, size + '-rack-refreshed-group-goals')
+  // A shared sender (hold) or recipient (handoff) must not spread the
+  // draft's Goal to an unrelated wire. Clearing focus restores both.
+  await settings.getByRole('button', { name: '설정 닫기', exact: true }).click()
+  const handoff = page.getByTestId('patchbay-cable-handoff')
+  const hold = page.getByTestId('patchbay-cable-hold')
+  await handoff.waitFor({ state: 'attached' })
+  await hold.waitFor({ state: 'attached' })
+  await page.getByTestId('pb-filter-menu-btn').click()
+  const reviewGoal = page.getByTestId('pb-goal-chip-review-chain')
+  await reviewGoal.click()
+  await handoff.waitFor({ state: 'detached' })
+  await hold.waitFor({ state: 'detached' })
+  await reviewGoal.press('Escape')
+  await reviewGoal.waitFor({ state: 'detached' })
+  const focusedCable = page.getByTestId('patchbay-cable-submit')
+  await focusedCable.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture(page, size + '-rack-focused-group-goal')
+  await page.getByTestId('pb-filter-menu-btn').click()
+  const allGoals = page.getByRole('button', { name: '모든 목표', exact: true })
+  await allGoals.click()
+  await allGoals.press('Escape')
+  await handoff.waitFor({ state: 'attached' })
+  await hold.waitFor({ state: 'attached' })
+  await route(1).click()
+  assert.equal(await filter.inputValue(), 'group_goals:readers')
   await filter.selectOption('any')
   await settings.getByRole('button', { name: '설정 닫기', exact: true }).click()
   assert.ok(await page.getByTestId('patchbay-save-btn').isDisabled(), 'Restoring the two filters should restore the saved draft')
@@ -943,11 +1009,10 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   const currentJump = page.getByRole('button', { name: '선택한 연결 보기' })
   assert.ok(await currentJump.evaluate(button => button.previousElementSibling?.getAttribute('aria-current') === 'true'),
     'A collapsed list must keep the settings jump with the selected route')
-  await checkDraftBar(page.getByTestId('pb-draft-bar'), size, 'added connection')
+  await checkDraftBar(bar, size, 'added connection')
   const save = page.getByTestId('patchbay-save-btn')
   assert(await save.isEnabled(), 'Connecting the receiver did not edit the draft')
   await save.click()
-  const bar = page.getByTestId('pb-draft-bar')
   const compare = bar.getByRole('button', { name: '저장본 비교' })
   await compare.waitFor()
   assert.equal(saves.length, 1)

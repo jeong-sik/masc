@@ -37,7 +37,7 @@ let canonical_filter (filter : Signal.cable_filter) : Signal.cable_filter =
   | Filter_channels (These_channels ids) ->
     Filter_channels (These_channels (List.sort String.compare ids))
   | (Filter_channels Every_channel | Filter_any | Filter_verdict _
-    | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _) as other -> other
+    | Filter_tool_name _ | Filter_goal_id _ | Filter_group_goals _ | Filter_has_ref _) as other -> other
 
 let canonical_members = function
   | Signal.Every_member -> Signal.Every_member

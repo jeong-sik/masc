@@ -49,8 +49,7 @@ type not_delivered =
   | Addon_not_live  (** The add-on has no live instance. *)
   | Addon_ambiguous  (** The add-on has more than one live instance. *)
   | Goal_links_unread
-      (** The cable's filter asks for a Goal pointer, and the event's
-          producer did not read which Goals its Task is linked to. *)
+      (** The cable needs a Task or group Goal link that was not read. *)
   | No_group_member  (** The cable goes into a group that has no member it reaches. *)
   | Self_running_loop
       (** The event followed a turn with nobody choosing it, and this

@@ -223,6 +223,9 @@ type cable_filter =
   | Filter_verdict of verdict
   | Filter_tool_name of string
   | Filter_goal_id of string
+  | Filter_group_goals of Patchbay_first_class.slug
+      (** Any Goal pointer in the group's current [goals] declaration.
+          Membership of the event's author or recipient is irrelevant. *)
   | Filter_has_ref of Patchbay_first_class.payload_ref_kind
 
 val connector_selection : cable_filter -> Outside_text_laws.connector_selection
@@ -304,7 +307,16 @@ val heard_at :
   Patchbay_first_class.module_addr list
 (** Ordered deduplicated module addresses where [trigger_envelope] is heard. *)
 
-val filter_matches_envelope : cable_filter -> trigger_envelope -> bool
+type group_goals =
+  | Declared_goals of string list
+  | Group_absent
+  | Group_goals_unread
+(** A confirmed absence or an empty declaration selects no event. A read
+    failure cannot decide a match. No supplied lookup means unread. *)
+
+val filter_matches_envelope :
+  ?group_goals:(Patchbay_first_class.slug -> group_goals) ->
+  cable_filter -> trigger_envelope -> bool
 
 (** Whether an event's producer read the Goals its Task is linked to. A
     producer that could not read them sends the event with no Goal pointer
@@ -318,14 +330,14 @@ type filter_reading =
   | Filter_passes
   | Filter_stops
   | Filter_needs_goal_links
-      (** The filter asks for a Goal pointer, the event carries none that
-          passes it, and its producer did not read the Task's Goal links: the
-          pointer the filter asks for may be missing. *)
+      (** The event's Task links or the filter's group declaration could
+          not be read, and the missing information can affect the result. *)
 
 val read_filter :
+  ?group_goals:(Patchbay_first_class.slug -> group_goals) ->
   goal_links:goal_links -> cable_filter -> trigger_envelope -> filter_reading
-(** {!filter_matches_envelope}, with the events the filter cannot decide told
-    apart from the events it stops. *)
+(** {!filter_matches_envelope}, distinguishing undecided events from events
+    the filter stops. The lookup reads the snapshot of this routing step. *)
 
 val envelope_revision_digest : trigger_envelope -> string
 (** Deterministic, length-prefixed digest representing the committed revisions
@@ -382,7 +394,7 @@ type validation_error =
 
 val validation_error_to_string : validation_error -> string
 
-val validate_graph :
+type graph_check =
   patch_id:string ->
   utilities:(Patchbay_first_class.slug * utility_spec) list ->
   walks:Patchbay_first_class.slug list ->
@@ -395,3 +407,10 @@ val validate_graph :
     {!Patchbay_first_class}'s; this function adds the cable id and the filter.
     Cycles across patches are {!Patchbay_first_class.validate_turnless_cycles}
     over {!patch_edges} of every enabled patch. *)
+
+val validate_graph :
+  event_references:(Patchbay_first_class.out_jack -> Patchbay_first_class.payload_ref_kind list) ->
+  graph_check
+(** Supply the observed source contract to avoid a dependency from the
+    signal types back to their producers. Use {!Patchbay_producer.validate_graph}
+    to check a patch. *)

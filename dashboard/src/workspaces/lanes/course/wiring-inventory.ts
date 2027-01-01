@@ -53,7 +53,8 @@ function wiring(patch: PatchbayPatch) {
     const to = parseInJack(cable.toJack)
     if (!from || !to) return null
     uses.add(cable.wake)
-    if (parseFilterExpr(cable.whenFilter).kind === 'goal') uses.add('goal')
+    const { kind } = parseFilterExpr(cable.whenFilter)
+    if (kind === 'goal' || kind === 'group_goals') uses.add('goal')
     // An absent condition parses as the constant true. An unreadable one has no leaves.
     const conditions = gateLeaves(cable.gate)
     if (!conditions.length) return null

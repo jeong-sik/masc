@@ -158,6 +158,7 @@ let offered catalog (c : Signal.cable) =
     in
     let* () = match c.filter with
       | Filter_goal_id id -> Result.map ignore (require_module catalog (FC.Mod_goal (Specific_goal id)))
+      | Filter_group_goals group -> Result.map ignore (require_module catalog (FC.Mod_group group))
       | Filter_tool_name name -> Result.map ignore (require_module catalog (FC.Mod_tool name))
       | Filter_any | Filter_has_ref _ | Filter_verdict _ | Filter_channels _
       | Filter_writers _ | Filter_slack_mentions _ | Filter_effects _ -> Ok ()
@@ -321,7 +322,7 @@ let cable_schema sources = all_fields [
   "from", string_schema; "to", string_schema;
   "members", `Assoc ["type", `List [`String "array"; `String "null"]; "items", string_schema;
                      "description", `String "For a cable into a group: the Keepers of the group it reaches. The group's input then chooses among these alone. Use null for every member, and for a cable into anything else."];
-  "when", `Assoc ["type", `String "string"; "description", `String "Patchbay filter such as any, has_ref:task or has_ref:goal"];
+  "when", `Assoc ["type", `String "string"; "description", `String "Patchbay filter such as any, has_ref:task or has_ref:goal. On an output carrying Goal references, use goal:<id> for one Goal or group_goals:<group-id> to follow an offered group's current Goals."];
   "wake", `Assoc ["type", `String "string";
                   "enum", `List (List.map (fun name -> `String name) FC.wake_mode_names)];
   "exclude_actor", `Assoc ["type", `String "boolean"];

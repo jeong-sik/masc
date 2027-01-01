@@ -216,6 +216,10 @@ let parse_simple_filter raw =
         Result.map
           (fun () -> Patchbay_signal.Filter_goal_id gid)
           (check_goal_id ~what:"filter" gid)
+    | Some ("group_goals", name) ->
+        Patchbay_first_class.validate_slug name
+        |> Result.map (fun id -> Patchbay_signal.Filter_group_goals id)
+        |> Result.map_error (fun reason -> "invalid group in Goal filter: " ^ reason)
     | Some ("has_ref", kind_raw) -> (
         match Patchbay_first_class.payload_ref_kind_of_string kind_raw with
         | Some kind -> Ok (Patchbay_signal.Filter_has_ref kind)
@@ -238,7 +242,7 @@ let parse_filter raw =
       | Ok (Filter_writers writers) when Outside_text_laws.mem_standing writers Guest ->
           add (Some writers)
       | Ok (Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _
-           | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _)
+           | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_group_goals _ | Filter_has_ref _)
       | Error _ -> Error "Slack mentions require a writer selection including guest"
 
 let writer_filter writers =
@@ -257,6 +261,8 @@ let filter_to_string = function
       "verdict:" ^ Patchbay_signal.verdict_to_string v
   | Patchbay_signal.Filter_tool_name name -> "tool:" ^ name
   | Patchbay_signal.Filter_goal_id gid -> "goal:" ^ gid
+  | Patchbay_signal.Filter_group_goals group ->
+      "group_goals:" ^ Patchbay_first_class.slug_to_string group
   | Patchbay_signal.Filter_has_ref kind ->
       "has_ref:" ^ Patchbay_first_class.payload_ref_kind_to_string kind
 
@@ -1287,7 +1293,7 @@ let parse_submission ~id content =
                       let* () = Patchbay_panel_wiring.check ~utilities ~cables ~placed
                         |> Result.map_error (fun msg -> Invalid_schema msg) in
                       let* () =
-                        Patchbay_signal.validate_graph ~patch_id:valid_id
+                        Patchbay_producer.validate_graph ~patch_id:valid_id
                           ~utilities ~walks:(walk_ids walks) ~cables
                         |> Result.map_error (fun errs -> Invalid_graph errs)
                       in
@@ -2269,7 +2275,7 @@ let oversized_slack_selection (c : Patchbay_signal.cable) =
   | Filter_slack_mentions { allow; _ } -> not (Patchbay_slack_mentions.within_id_limit allow)
   | Filter_channels channels -> not (Patchbay_channel_filter.within_id_limit channels)
   | Filter_any | Filter_writers _ | Filter_effects _ | Filter_verdict _ | Filter_tool_name _
-  | Filter_goal_id _ | Filter_has_ref _ -> false
+  | Filter_goal_id _ | Filter_group_goals _ | Filter_has_ref _ -> false
 
 (* An operator can always stop a previously accepted oversized selection
    without editing it. Do not let that exception admit a new selection,
@@ -2317,7 +2323,7 @@ let checked_for_save ~render ~config_root ~caller ~existing ~group_members
                         name))
             | None ->
             match
-              Patchbay_signal.validate_graph ~patch_id:valid_id
+              Patchbay_producer.validate_graph ~patch_id:valid_id
                 ~utilities:doc.utilities ~walks:(walk_ids doc.walks)
                 ~cables:doc.cables
             with

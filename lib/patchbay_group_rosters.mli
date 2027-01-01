@@ -49,13 +49,14 @@ val unplaced_status : base_path:string -> string -> Patchbay_engine.member_statu
 
 val owner_standing_in : Runtime_account_access.reading -> string -> Patchbay_loop_laws.Recipients.standing
 
+type group_index
+
 type members_unread = {
   groups_dir : string option;
       (* Why the groups directory was not listed. *)
   keepers_dir : string option;
-  groups_read : Patchbay_first_class.slug list;
-      (* The groups whose file was read. *)
-  group_files : (Patchbay_first_class.slug * string) list;
+  groups : group_index;
+      (* The declaration index used to resolve membership in this same pass. *)
   aliases : string list;
       (* Refused claims with no file of their own. Check past delivery
          without counting a second seat or inventing a sender. *)
@@ -68,6 +69,10 @@ type members_unread = {
 val read_group_members : owner_of:(String.t -> Runtime_account_access.engine_keeper_admission) -> base_path:string -> config_root:string -> (Patchbay_first_class.slug * string list) list * members_unread
 
 val group_scan : members_unread -> Patchbay_first_class.slug -> string Patchbay_loop_laws.Roles.roster
+
+val group_goals : members_unread -> Patchbay_first_class.slug -> Patchbay_signal.group_goals
+(** The group's references from the same directory scan as membership.
+    Unread Keeper declarations do not obscure a readable group file. *)
 
 val members_unread_of : members_unread -> Patchbay_first_class.slug -> string option
 

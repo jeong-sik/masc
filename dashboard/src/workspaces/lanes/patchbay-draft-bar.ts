@@ -14,6 +14,7 @@ interface Props {
   readonly draft: PatchbayPatch
   readonly stored: PatchbayPatch | null
   readonly isNew: boolean
+  readonly refreshCount: number
   readonly save: SaveButtonProps
   readonly review: ReactNode
   readonly groups: ReadonlyMap<string, string>
@@ -57,7 +58,7 @@ function draftSummary(draft: PatchbayPatch, stored: PatchbayPatch | null, isNew:
   }
 }
 
-export function DraftBar({ draft, stored, isNew, save, review, groups, utilities, undo, feedback, recovery }: Props) {
+export function DraftBar({ draft, stored, isNew, refreshCount, save, review, groups, utilities, undo, feedback, recovery }: Props) {
   const bar = useRef<HTMLElement>(null)
   const { counts, detail, connections } = useMemo(() => draftSummary(draft, stored, isNew), [draft, stored, isNew])
   const removed = undo && receiverLabel(undo.cable, groups, utilities)
@@ -101,6 +102,7 @@ export function DraftBar({ draft, stored, isNew, save, review, groups, utilities
           </span>
         </div>
         <div className="pb-draft-summary" role="status" aria-atomic="true">
+          ${refreshCount > 0 && html`<span data-testid="pb-draft-refreshed">목록 갱신 ${refreshCount}회 · 편집 유지</span>`}
           <span className="pb-draft-counts">${counts}</span>
           ${targets.length > 0 && html`<strong className="pb-draft-receivers" title=${targets.join(', ')}
             data-testid="pb-draft-receivers">${targets.join(', ')}</strong>`}

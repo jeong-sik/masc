@@ -23,9 +23,9 @@ import {
   type ParsedModuleAddr,
   type PatchbayDomainSource,
 } from '../lib/patchbay-address'
-import { gateLeaves, gateText, parseGate, type Gate } from './patchbay-gate'
+import { gateText, parseGate, type Gate } from './patchbay-gate'
 import { isUndeliveredFault, undeliveredText, type CableUndeliveredReason } from '../lib/patchbay-delivery'
-import { PATCH_SLUG_MAX_LEN } from '../lib/patchbay-slug'
+import { PATCH_SLUG_MAX_LEN, validatePatchSlug } from '../lib/patchbay-slug'
 import { GOAL_PHASE_COPY } from '../lib/copy'
 import { formatDurationCompound } from '../lib/format-time'
 
@@ -169,6 +169,18 @@ export interface PatchbayRefusedFile {
   readonly idOrFile: string
   readonly reason: string
   readonly detail: string | null
+}
+
+/** The group list and the read that produced it travel together. A draft can be
+ * restored before the first snapshot. No refusal list is available until then. */
+export interface PatchbayGoalGroups {
+  readonly groups: readonly PatchbayGroup[]
+  readonly refusedGroups: readonly PatchbayRefusedFile[] | undefined
+}
+
+/** A missing entry is conclusive only when the directory and this group's file could be read. */
+export function groupFileUnread(refused: PatchbayGoalGroups['refusedGroups'], id: string): boolean {
+  return refused === undefined || refused.some(file => file.reason === 'dir_error' || file.idOrFile === id)
 }
 
 /** Why a guest's message opens no turn of a Keeper, by the patches as they stand now. */
@@ -571,7 +583,12 @@ export interface PatchbayAddonPort {
   readonly outJacks: readonly PatchbayOutJack[]
 }
 
-export type SignalFilter = Exclude<ParsedFilterKind, 'any' | 'custom'>
+/** One Goal ID field can be tested against one ID or a group's current set. */
+export type SignalFilter = Exclude<ParsedFilterKind, 'any' | 'custom' | 'group_goals'>
+
+export function signalFieldForFilter(kind: SignalFilter | 'group_goals'): SignalFilter {
+  return kind === 'group_goals' ? 'goal' : kind
+}
 
 export interface SignalFields {
   readonly canNameActor: boolean
@@ -1948,80 +1965,6 @@ export function extractJackModuleKey(jack: string): string | null {
   return null
 }
 
-/**
- * Filter visible cables & highlighted module addresses when focusing a single Goal.
- */
-export function filterPatchByGoal(
-  patch: PatchbayPatch | null,
-  groups: readonly PatchbayGroup[],
-  goalId: string | null,
-): {
-  readonly activeGroupIds: ReadonlySet<string>
-  readonly activeModuleKeys: ReadonlySet<string> | null
-  readonly visibleCables: readonly PatchbayCable[]
-} {
-  if (goalId === null) {
-    return {
-      activeGroupIds: new Set(groups.map((g) => g.id)),
-      activeModuleKeys: null,
-      visibleCables: patch?.cables ?? [],
-    }
-  }
-
-  const groupIds = new Set<string>()
-  const moduleKeys = new Set<string>()
-  for (const g of groups) {
-    if (g.goals.includes(goalId)) {
-      groupIds.add(g.id)
-      moduleKeys.add(moduleAddrKey({ kind: 'group', id: g.id }))
-      for (const m of g.members) moduleKeys.add(moduleAddrKey({ kind: 'keeper', name: m.name }))
-    }
-  }
-
-  const cables = patch?.cables ?? []
-  const goalKey = moduleAddrKey({ kind: 'goal', id: goalId })
-  const filtersOnGoal = (cable: PatchbayCable) => {
-    const filter = parseFilterExpr(cable.whenFilter)
-    return filter.kind === 'goal' && filter.value === goalId
-  }
-  // Fixed-point expansion across cables connected to matching groups/goal filters.
-  let changed = true
-  while (changed) {
-    changed = false
-    for (const cable of cables) {
-      const srcKey = extractJackModuleKey(cable.fromJack)
-      const dstKey = extractJackModuleKey(cable.toJack)
-      const touchesGoal =
-        srcKey === goalKey
-        || filtersOnGoal(cable)
-        || gateLeaves(cable.gate).some((leaf) => leaf.kind === 'goal_phase' && leaf.goalId === goalId)
-        || (srcKey !== null && moduleKeys.has(srcKey))
-        || (dstKey !== null && moduleKeys.has(dstKey))
-      if (!touchesGoal) continue
-      if (srcKey !== null && !moduleKeys.has(srcKey)) {
-        moduleKeys.add(srcKey)
-        changed = true
-      }
-      if (dstKey !== null && !moduleKeys.has(dstKey)) {
-        moduleKeys.add(dstKey)
-        changed = true
-      }
-    }
-  }
-
-  const visibleCables = cables.filter((cable) => {
-    const srcKey = extractJackModuleKey(cable.fromJack)
-    const dstKey = extractJackModuleKey(cable.toJack)
-    return (
-      filtersOnGoal(cable)
-      || (srcKey !== null && moduleKeys.has(srcKey))
-      || (dstKey !== null && moduleKeys.has(dstKey))
-    )
-  })
-
-  return { activeGroupIds: groupIds, activeModuleKeys: moduleKeys, visibleCables }
-}
-
 /** Preview and opening must use the same free id, including the seed for a generated cover. */
 export function templateDraftId(template: PatchbayTemplate, takenIds: Iterable<string>): string {
   const taken = [...takenIds]
@@ -2147,6 +2090,7 @@ export function humanFilterLabel(filter: string, channelNames?: ChannelNames): s
     case 'verdict_approved': return '승인 판정만'
     case 'verdict_rejected': return '반려 판정만'
     case 'goal': return value ? `목표 ${value} 범위` : filter
+    case 'group_goals': return `${value} 그룹이 참조하는 목표`
     case 'tool': return value ? `도구 ${value}만` : filter
     case 'custom':
       if (isEffectFilter(filter)) return effectFilterLabel(filter)
@@ -2884,6 +2828,7 @@ export type ParsedFilterKind =
   | ReferenceFilter
   | 'tool'
   | 'goal'
+  | 'group_goals'
   | 'custom'
 
 export interface ParsedFilterExpr {
@@ -2891,6 +2836,8 @@ export interface ParsedFilterExpr {
   readonly value: string
   readonly raw: string
 }
+
+const groupGoalsPrefix = 'group_goals:'
 
 export function parseFilterExpr(raw: string): ParsedFilterExpr {
   const trimmed = raw.trim()
@@ -2911,6 +2858,10 @@ export function parseFilterExpr(raw: string): ParsedFilterExpr {
       if (trimmed.startsWith('goal:')) {
         return { kind: 'goal', value: trimmed.slice('goal:'.length).trim(), raw: trimmed }
       }
+      if (trimmed.startsWith(groupGoalsPrefix)) {
+        const id = trimmed.slice(groupGoalsPrefix.length)
+        if (validatePatchSlug(id)) return { kind: 'group_goals', value: id, raw: trimmed }
+      }
       return { kind: 'custom', value: trimmed, raw: trimmed }
   }
 }
@@ -2929,6 +2880,8 @@ export function encodeFilterExpr(expr: ParsedFilterExpr): string | null {
       return expr.value.trim().length > 0 ? `tool:${expr.value.trim()}` : null
     case 'goal':
       return expr.value.trim().length > 0 ? `goal:${expr.value.trim()}` : null
+    case 'group_goals':
+      return validatePatchSlug(expr.value) ? groupGoalsPrefix + expr.value : null
     case 'custom':
       return expr.raw.trim() || null
   }

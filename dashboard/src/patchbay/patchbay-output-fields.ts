@@ -1,7 +1,7 @@
 /** Read the selected output's server contract. A gate or switch forwards
  * its inputs, so its fields follow the current draft, including unsaved edits. */
 import {
-  parseFilterExpr, parseInJack, parseOutJack, parseSwitchBranches,
+  parseFilterExpr, parseInJack, parseOutJack, parseSwitchBranches, signalFieldForFilter,
   type LocalOutput, type ParsedOutJack, type PatchbayPatch, type PatchbaySnapshot, type SignalFields,
 } from './patchbay-model'
 
@@ -24,7 +24,7 @@ function localOutput({ owner, port }: ParsedOutJack): LocalOutput | null {
 function through(fields: SignalFields, filter: string): SignalFields | null {
   const { kind, value } = parseFilterExpr(filter)
   if (kind === 'any') return fields
-  if (kind === 'custom' || !fields.filters.includes(kind)) return null
+  if (kind === 'custom' || !fields.filters.includes(signalFieldForFilter(kind))) return null
   if (kind === 'tool') {
     if (fields.tools && !fields.tools.includes(value)) return null
     return { ...fields, tools: [value] }

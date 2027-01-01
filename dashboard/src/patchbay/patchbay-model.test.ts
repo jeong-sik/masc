@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { validatePatchSlug } from '../lib/patchbay-slug'
 import { moduleAddrKey, parseModuleAddr } from '../lib/patchbay-address'
+import { filterPatchByGoal } from './patchbay-goal-links'
 import {
   buildFlowSummaryChips,
   canConnectJacks,
@@ -12,7 +13,6 @@ import {
   encodeFilterExpr,
   encodeGateExpr,
   evaluateGateState,
-  filterPatchByGoal,
   formatLastActivityKo,
   formatRelativeTimeKo,
   GOAL_PHASE_OPTIONS,
@@ -691,6 +691,51 @@ describe('patchbay-model', () => {
     )
   })
 
+  it('scopes measurements to the selected group even when another group shares the same output and receiver', () => {
+    const snap = makePatchFixture()
+    const original = snap.patches[0]!
+    const route = (group: string) => ({
+      ...original.cables[0]!, id: group, fromJack: 'domain:goals.out.measured',
+      toJack: 'keeper:analyst.in.inbox', whenFilter: 'group_goals:' + group,
+    })
+    const unrelated = {
+      ...route('other'), fromJack: 'goal:other.out.measured', whenFilter: 'any',
+    }
+    const patch = { ...original, utilities: [], cables: [route('builders'), route('reviewers'), unrelated] }
+    const read = { groups: snap.groups, refusedGroups: [] }
+    const visible = (id: string) => filterPatchByGoal(patch, read, id).visibleCables.map(c => c.id)
+    expect(visible('g-alpha')).toEqual(['builders', 'reviewers'])
+    expect(visible('g-beta')).toEqual(['reviewers'])
+    expect(visible('other')).toEqual(['other'])
+    expect(visible('g-missing')).toEqual([])
+    const remaining = snap.groups.filter(group => group.id !== 'reviewers')
+    expect(filterPatchByGoal(patch, { groups: remaining, refusedGroups: [] }, 'g-beta').visibleCables).toEqual([])
+    const beforeRead = filterPatchByGoal(patch, { groups: [], refusedGroups: undefined }, 'g-beta')
+    expect(beforeRead.visibleCables.map(c => c.id)).toEqual(['builders', 'reviewers'])
+    const refused = {
+      groups: remaining, refusedGroups: [{ idOrFile: 'reviewers', reason: 'invalid_toml', detail: null }],
+    }
+    const unread = filterPatchByGoal(patch, refused, 'g-beta')
+    expect(unread.visibleCables.map(c => c.id)).toEqual(['reviewers'])
+    expect(unread.activeModuleKeys?.has('group:reviewers')).toBe(false)
+    expect(unread.activeModuleKeys?.has('domain:goals')).toBe(false)
+
+    const incoming = { ...route('reviewers'), toJack: 'utility:split.in.trigger' }
+    const forward = { ...route('pass'), fromJack: 'utility:split.out.branch:maybe', whenFilter: 'any' }
+    const restricted = { ...forward, id: 'restricted', fromJack: 'utility:split.out.branch:scoped' }
+    const other = { ...forward, id: 'unrelated', fromJack: 'domain:tasks.out.task_created' }
+    const split = {
+      ...patch, cables: [forward, restricted, other, incoming],
+      utilities: [{ id: 'split', kind: 'SWITCH', gate: null, branches: ['maybe=any', 'scoped=group_goals:builders'] }],
+    } satisfies PatchbayPatch
+    const pending = filterPatchByGoal(split, refused, 'g-beta')
+    expect(pending.visibleCables).toEqual([forward, incoming])
+    const recovered = filterPatchByGoal(split, read, 'g-beta')
+    expect(recovered.visibleCables).toEqual([forward, incoming])
+    expect(recovered.activeModuleKeys?.has('keeper:analyst')).toBe(true)
+    expect(recovered.activeModuleKeys?.has('domain:tasks')).toBe(false)
+  })
+
   it('classifies signal kinds, evaluates gate expressions, and filters cables by focused Goal', () => {
     const snap = makePatchFixture()
     const patch = snap.patches[0]!
@@ -707,8 +752,8 @@ describe('patchbay-model', () => {
       }),
     ).toBe('open')
 
-    const scoped = filterPatchByGoal(patch, snap.groups, 'g-beta')
-    expect(scoped.activeGroupIds.has('reviewers')).toBe(true)
+    const scoped = filterPatchByGoal(patch, { groups: snap.groups, refusedGroups: [] }, 'g-beta')
+    expect(scoped.activeModuleKeys?.has('group:reviewers')).toBe(true)
     expect(scoped.visibleCables.some((c) => c.id === 'gate-to-review')).toBe(true)
   })
 })

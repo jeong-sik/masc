@@ -556,6 +556,7 @@ type 'result routing_step =
   ?source_unread:(Patchbay_first_class.slug -> string -> bool) ->
   ?keeper_absent:(string -> bool) ->
   ?group_scan:(Patchbay_first_class.slug -> string Patchbay_loop_laws.Roles.roster) ->
+  ?group_goals:(Patchbay_first_class.slug -> Patchbay_signal.group_goals) ->
   ?goal_links:Patchbay_signal.goal_links ->
   Patchbay_signal.trigger_envelope ->
   'result
@@ -570,7 +571,7 @@ type reach =
   | Walk_cables of { patch_id : string; cable_ids : string list }
 
 let mismatch : Patchbay_signal.cable_filter -> skip_reason = function
-  | Filter_goal_id _ -> Goal_mismatch
+  | Filter_goal_id _ | Filter_group_goals _ -> Goal_mismatch
   | Filter_tool_name _ -> Tool_mismatch
   | Filter_has_ref _ -> Reference_missing
   | Filter_any | Filter_writers _ | Filter_slack_mentions _
@@ -587,9 +588,10 @@ let route ~reach ~collect ~patches ~rosters ~owner_of_subject ~eval_gate
     ?(group_scan = fun gid ->
       if List.exists (fun r -> Patchbay_first_class.equal_slug r.group_id gid) rosters
       then Roles.Listed else Roles.Absent)
-    ?(goal_links = Patchbay_signal.Goal_links_read)
+    ?group_goals ?(goal_links = Patchbay_signal.Goal_links_read)
     (envelope : Patchbay_signal.trigger_envelope) =
   let explain, finish = collect () in
+  let read_filter = Patchbay_signal.read_filter ?group_goals ~goal_links in
   (* One verdict per patch and Keeper: whether the patch's row reaches the
      Keeper, waits for a reading, or is withheld, and whether it vouches for
      the turn. *)
@@ -773,7 +775,7 @@ let route ~reach ~collect ~patches ~rosters ~owner_of_subject ~eval_gate
         (match trace with None -> () | Some report -> report cable.id Actor_excluded);
         Cable.Filtered)
       else
-        match Patchbay_signal.read_filter ~goal_links cable.filter env with
+        match read_filter cable.filter env with
         | Filter_stops ->
             (match trace with None -> () | Some report -> report cable.id (mismatch cable.filter));
             Cable.Filtered
@@ -807,7 +809,7 @@ let route ~reach ~collect ~patches ~rosters ~owner_of_subject ~eval_gate
              && reaches (Capacity.require path condition) Patchbay_first_class.Out_utility_fire
          | Some (_, `Switch branches) ->
              List.exists (fun (branch, filter) ->
-               Patchbay_signal.read_filter ~goal_links filter env <> Filter_stops
+               read_filter filter env <> Filter_stops
                && reaches path (Patchbay_first_class.Out_switch_branch branch)) branches
          | Some (_, `Panel_seat _) | None -> false)
     | Mod_addon _ | Mod_panel _ | Mod_walk _ -> Capacity.direct path
@@ -1110,7 +1112,7 @@ let route ~reach ~collect ~patches ~rosters ~owner_of_subject ~eval_gate
                     List.map
                       (fun ((branch : string), when_) ->
                         ( branch,
-                          Patchbay_signal.read_filter ~goal_links when_ env ))
+                          read_filter when_ env ))
                       branches
                   in
                   let some_branch wanted =

@@ -42,8 +42,8 @@ let flush config =
   | Ok () -> ()
   | Error detail -> fail ("flush: " ^ detail)
 
-let create config =
-  match Goal_store.upsert_goal_with_events config ~actor:(Row.Person "planner") ~title:"Ring the jack"
+let create ?(title = "Ring the jack") config =
+  match Goal_store.upsert_goal_with_events config ~actor:(Row.Person "planner") ~title
           ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"p" () with
   | Ok (goal, _, _) -> flush config; goal.id
   | Error error -> fail (Goal_store.write_error_to_string error)
@@ -114,15 +114,18 @@ let ledger_end config =
 
 let goal_addr goal_id = FC.module_addr_to_string (FC.Mod_goal (FC.Specific_goal goal_id))
 
-let write_patch config ~goal_id ~(port : FC.out_port) =
+let write_cable config ~source ~(port : FC.out_port) ~condition =
   write_text (Filename.concat (Filename.concat (config_root config) "patches") "goal.toml")
     (Printf.sprintf
        "[patch]\nname = \"Goal\"\ndescription = \"\"\nenabled = true\noperator_authority = false\n\n\
         [[cables]]\nid = \"c-goal\"\nfrom = \"%s.out.%s\"\nto = \"%s.in.%s\"\n\
-        wake = \"%s\"\nwhen = \"any\"\nexclude_actor = false\n"
-       (goal_addr goal_id) (FC.out_port_to_string port)
+        wake = \"%s\"\nwhen = \"%s\"\nexclude_actor = false\n"
+       source (FC.out_port_to_string port)
        (FC.module_addr_to_string (FC.Mod_keeper "alpha")) (FC.in_port_to_string FC.In_keeper_inbox)
-       (FC.wake_mode_to_string FC.Wake_now))
+       (FC.wake_mode_to_string FC.Wake_now) condition)
+
+let write_patch config ~goal_id ~port =
+  write_cable config ~source:(goal_addr goal_id) ~port ~condition:"any"
 
 let catch_up config =
   match Producer.catch_up ~config () with
@@ -158,10 +161,10 @@ let goal_revision (envelope : Patchbay_signal.trigger_envelope) =
     pointer.revision_digest
   | [] | _ :: _ :: _ -> fail "a Goal event carries one goal pointer"
 
-(* The patchbay rows waiting in Keeper alpha's event queue. *)
-let queued_count (config : Workspace.config) =
+(* The patchbay rows waiting in a Keeper's event queue. *)
+let queued_count ?(keeper_name = "alpha") (config : Workspace.config) =
   List.length
-    (Masc_test_deps.queued_patchbay_events ~base_path:config.base_path ~keeper_name:"alpha")
+    (Masc_test_deps.queued_patchbay_events ~base_path:config.base_path ~keeper_name)
 
 let producer_json config =
   match read_text (producer_path config) with
@@ -331,18 +334,20 @@ let test_a_row_without_its_line_break_waits () = with_workspace (fun _ config ->
     (fun out -> output_string out "\n");
   check (list string) "the completed row rings" [ resumed.event_id ] (event_ids (catch_up config)))
 
-let test_measurement_changes_reach_the_cable_once () = with_workspace (fun _ config ->
-  let goal_id = create config in
-  ignore (catch_up config);
-  write_patch config ~goal_id ~port:FC.Out_goal_measured;
+let report_measurement config goal_id actor observed_value evidence =
   let criterion_revision =
     match Goal_store.find_goal config ~goal_id with
     | Goal_store.Goal_found goal -> goal.criterion_revision
     | Goal_store.Goal_absent | Goal_store.Store_unavailable _ -> fail "missing goal" in
-  let report actor observed_value evidence =
-    match Goal_measurement.record config ~goal_id ~criterion_revision ~actor ~observed_value ~evidence with
-    | Ok receipt -> receipt.measurement
-    | Error error -> fail (Goal_measurement.error_to_string error) in
+  match Goal_measurement.record config ~goal_id ~criterion_revision ~actor ~observed_value ~evidence with
+  | Ok receipt -> receipt.measurement
+  | Error error -> fail (Goal_measurement.error_to_string error)
+
+let test_measurement_changes_reach_the_cable_once () = with_workspace (fun _ config ->
+  let goal_id = create config in
+  ignore (catch_up config);
+  write_patch config ~goal_id ~port:FC.Out_goal_measured;
+  let report = report_measurement config goal_id in
   let first = report (Row.Keeper "analyst") "initial" "note:source one" in
   let repeated = report (Row.Keeper "analyst") "initial" "note:source one" in
   check bool "a separate ledger row was committed" false (String.equal first.id repeated.id);
@@ -365,6 +370,80 @@ let test_measurement_changes_reach_the_cable_once () = with_workspace (fun _ con
   move config goal_id ~by:(Row.Person "planner") Goal_phase.Public_action.Pause paused;
   check (list string) "a phase does not ring the measurement cable" [] (event_ids (catch_up config));
   check int "the receiving keeper has one event per change" 3 (queued_count config))
+
+let readers config =
+  let config_root = config_root config in
+  let id = match FC.validate_slug "readers" with Ok id -> id | Error reason -> fail reason in
+  let path = Keeper_group_config.group_file_path ~config_root ~id in
+  let set_goals goals =
+    match Keeper_group_config.save_atomic ~config_root
+      { id; name = "Readers"; description = ""; instructions = ""; goals;
+        required_identities = []; checks = [] } with
+    | Ok () -> ()
+    | Error reason -> fail reason in
+  path, set_goals
+
+let test_measurements_follow_the_declared_group_goals () = with_workspace (fun _ config ->
+  let first = create ~title:"First series" config in
+  let second = create ~title:"Second series" config in
+  ignore (catch_up config);
+  let path, set_goals = readers config in
+  let measure goal value =
+    (report_measurement config goal (Row.Keeper "analyst") value "note:observed").id in
+  set_goals [first];
+  write_cable config ~source:(FC.module_addr_to_string (FC.Mod_goal FC.All_goals))
+    ~port:FC.Out_goal_measured ~condition:"group_goals:readers";
+  let a = measure first "1" in
+  ignore (measure second "1");
+  check (list string) "only the declared goal is routed" [a] (event_ids (catch_up config));
+  set_goals [second];
+  ignore (measure first "2");
+  let b = measure second "2" in
+  check (list string) "same cable after replacing the goal" [b] (event_ids (catch_up config));
+  set_goals [];
+  ignore (measure second "3");
+  check (list string) "no goals never means all goals" [] (event_ids (catch_up config));
+  Unix.unlink path;
+  ignore (measure first "3");
+  check (list string) "a removed group stops matching" [] (event_ids (catch_up config));
+  let before = cursor_in config in
+  write_text path "[group\n";
+  let pending = measure second "4" in
+  check (list string) "no delivery while the group is unreadable" [] (event_ids (catch_up config));
+  check cursor_testable "the unreadable group holds the row" before (cursor_in config);
+  set_goals [first; second];
+  check (list string) "only the pending row is retried" [pending] (event_ids (catch_up config));
+  check (list string) "an already delivered row stays delivered" [] (event_ids (catch_up config));
+  check int "only the three matching events reached the inbox" 3 (queued_count config))
+
+let test_group_retry_keeps_other_deliveries () = with_workspace (fun _ config ->
+  Masc_test_deps.declare_fixture_keeper ~base_path:config.base_path ~sandbox_profile:None "audit";
+  let goal_id = create config in
+  ignore (catch_up config);
+  let path, set_goals = readers config in
+  write_text path "[group\n";
+  write_text (Filename.concat (config_root config) "patches/measurements.toml")
+    (Printf.sprintf {|[patch]
+name = "Measure"
+enabled = true
+[[cables]]
+id = "watch"
+from = "domain:goals.out.measured"
+to = "keeper:alpha.in.inbox"
+when = "group_goals:readers"
+[[cables]]
+id = "audit"
+from = "%s.out.measured"
+to = "keeper:audit.in.inbox"
+|} (goal_addr goal_id));
+  ignore (report_measurement config goal_id (Row.Person "planner") "change" "note:observed");
+  ignore (catch_up config);
+  check int "the selected cable waits" 0 (queued_count config);
+  check int "the fixed cable delivers" 1 (queued_count ~keeper_name:"audit" config);
+  set_goals [goal_id];
+  ignore (catch_up config);
+  check int "the selected cable recovers" 1 (queued_count config);
+  check int "the fixed recipient keeps one copy" 1 (queued_count ~keeper_name:"audit" config))
 
 (* A superseded review judged a criterion the Goal no longer has, so it
    rings nothing; the review after it rings. *)
@@ -654,6 +733,8 @@ let () =
             test_the_file_takes_back_every_id_the_ledger_writes
         ; test_case "a row without its line break waits" `Quick test_a_row_without_its_line_break_waits
         ; test_case "measurement changes reach the cable once" `Quick test_measurement_changes_reach_the_cable_once
+        ; test_case "measurements follow group edits and retry unreadable declarations" `Quick
+            test_measurements_follow_the_declared_group_goals
         ; test_case "a superseded review does not ring" `Quick test_a_superseded_review_does_not_ring
         ; test_case "a review after a criterion edit rings on one cable" `Quick
             test_a_review_after_a_criterion_edit_rings_on_one_cable
@@ -676,7 +757,9 @@ let () =
     ; ( "Task inputs",
         [ test_case "an earlier pending Task retains its engine checkpoint" `Quick test_earlier_task_outbox_hash ] )
     ; ( "routing recovery",
-        [ test_case "invalid TOML does not hold a healthy Goal cable" `Quick test_invalid_patch_does_not_hold_readable_goal ] )
+        [ test_case "invalid TOML does not hold a healthy Goal cable" `Quick test_invalid_patch_does_not_hold_readable_goal
+        ; test_case "retrying a group selection preserves independent deliveries" `Quick
+            test_group_retry_keeps_other_deliveries ] )
     ; ( "start",
         [ test_case "a goal write wakes the started producer" `Quick
             test_a_goal_write_wakes_the_started_producer

@@ -53,6 +53,50 @@ describe('plugging cables on the rack', () => {
     ])
   })
 
+  it('saves one group selector on the all-goals measurement output', async () => {
+    const base = storedWithCable()
+    const patch = base.patches[0]!
+    const from = 'domain:goals.out.measured'
+    const line = { ...patch.cables[0]!, fromJack: from, toJack: 'keeper:b-1.in.inbox' }
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...base,
+      groups: base.groups.map(g => g.id === 'builders' ? { ...g, goals: ['g-alpha', 'g-beta'] } : g),
+      outJacks: [...base.outJacks, { jack: from, produced: true, exampleInput: 'goal', signalCases: [events.goal] }],
+      patches: [{ ...patch, cables: [line] }],
+    }, { savedCalls })
+    await startEditing(container)
+    const rack = within(container)
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-flow-chip-1')) })
+    const when = rack.getByTestId<HTMLSelectElement>('pb-cable-when-kind')
+    await act(async () => { fireEvent.change(when, { target: { value: 'group_goals:builders' } }) })
+    expect(when.value).toBe('group_goals:builders')
+    expect(savedCalls).toEqual([])
+    await act(async () => { fireEvent.click(saveButton()) })
+    await waitFor(() => expect(savedCalls).toHaveLength(1))
+    expect(parseToml(savedCalls[0]!.toml).cables).toMatchObject([
+      { from, to: line.toJack, when: 'group_goals:builders' },
+    ])
+  })
+
+  it('preserves the selector when the group disappears and a wake setting is edited', async () => {
+    const base = storedWithCable()
+    const patch = base.patches[0]!
+    const whenFilter = 'group_goals:absent'
+    const line = { ...patch.cables[0]!, whenFilter, toJack: 'keeper:b-1.in.inbox' }
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...base, patches: [{ ...patch, cables: [line] }] }, { savedCalls })
+    await startEditing(container)
+    const rack = within(container)
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-flow-chip-1')) })
+    const field = rack.getByTestId<HTMLSelectElement>('pb-cable-when-kind')
+    expect(field.value).toBe(whenFilter)
+    expect(field.selectedOptions[0]?.disabled).toBe(true)
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-wake-CARRY')) })
+    await act(async () => { fireEvent.click(saveButton()) })
+    await waitFor(() => expect(savedCalls).toHaveLength(1))
+    expect(parseToml(savedCalls[0]!.toml).cables).toMatchObject([{ when: whenFilter, wake: 'carry' }])
+  })
+
   it('starts two wires to the same group with different author settings and saves those settings', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     await mountRack(blankRackSnapshot(), { savedCalls })
@@ -122,7 +166,7 @@ describe('plugging cables on the rack', () => {
     await act(async () => { fireEvent.click(rack.getByTestId('pb-flow-chip-1')) })
     const when = rack.getByTestId<HTMLSelectElement>('pb-cable-when-kind')
     expect(rack.queryByTestId('pb-cable-excl')).toBeNull()
-    for (const value of ['goal:g-beta', 'has_ref:task', 'has_ref:goal', 'has_ref:verification',
+    for (const value of ['goal:g-beta', 'group_goals:builders', 'has_ref:task', 'has_ref:goal', 'has_ref:verification',
       'tool:masc_transition', 'verdict:approved', 'verdict:rejected']) {
       await act(async () => { fireEvent.change(when, { target: { value } }) })
       expect(saveButton().disabled).toBe(true)

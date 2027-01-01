@@ -78,13 +78,13 @@ import { SplitFromCable, ToolWiring, type StartToolSplit } from './patchbay-tool
 import type { ToolConnection } from '../../patchbay/patchbay-tool-branch'
 import { ModelSeats } from './patchbay-model-seats'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
+import { filterPatchByGoal } from '../../patchbay/patchbay-goal-links'
 import {
   buildFlowSummaryChips,
   cableDelivery,
   cableSignature,
   describeCableFlow,
   extractJackModuleKey,
-  filterPatchByGoal,
   formatCableRecordKo,
   judgesToolCalls,
   isPanelSeat,
@@ -538,16 +538,17 @@ export function PatchbayRack(input: PatchbayRackProps) {
     groups,
     previewOnlyGroupIds,
   })
-  const gateChoices = { groups, goalFilterIds, goalTitleById }
+  const refusedGroups = snapshot?.refusedGroups
+  const gateChoices = { groups, goalFilterIds, goalTitleById, refusedGroups }
   const slackChannels = useSlackAppChannels(cables)
   const channelNamesFor = useMemo(() => slackChannelNames(slackChannels), [slackChannels])
 
   const goalScope = useMemo(() => {
-    const scoped = filterPatchByGoal(draft === null ? null : { ...draft, cables }, groups, view.focusedGoalId)
+    const scoped = filterPatchByGoal(draft === null ? null : { ...draft, cables }, { groups, refusedGroups }, view.focusedGoalId)
     return connected
       ? { ...scoped, visibleCables: connectionsInCategory(scoped.visibleCables, view.category) }
       : scoped
-  }, [draft, cables, groups, view.focusedGoalId, connected, view.category])
+  }, [draft, cables, groups, refusedGroups, view.focusedGoalId, connected, view.category])
   const { visibleCables } = goalScope
   const flowChips = useMemo(
     () => buildFlowSummaryChips(visibleCables, groups, utilities),
@@ -1996,7 +1997,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       </div>
 
       ${showDraftBar && draft && save && html`
-        <${DraftBar} draft=${draft} stored=${stored} isNew=${desk.isNew} save=${save} review=${review}
+        <${DraftBar} draft=${draft} stored=${stored} isNew=${desk.isNew} refreshCount=${landing.refreshCount} save=${save} review=${review}
           groups=${groupNameById} utilities=${utilById} undo=${undo} recovery=${recovery} feedback=${atSave && alert} />
       `}
       ${forms.creatingKeeper && html`

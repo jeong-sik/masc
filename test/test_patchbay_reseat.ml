@@ -371,6 +371,19 @@ let test_occupant_already_mounted_is_kept_once () =
     "mounted keeps the first of the two" [ "keeper:alice"; "keeper:reader" ] (mounted next);
   Alcotest.(check (list (list string))) "the bay names it once" [ [ "keeper:alice" ] ] (pinned next)
 
+let test_group_goal_seats () =
+  let doc =
+    patch_of
+      ("\n[[utilities]]\nid = \"split\"\nkind = \"switch\"\nbranches = [\"work=group_goals:editors\"]\n"
+       ^ cable ~when_:"group_goals:readers" "in" "domain:goals.out.measured" "utility:split.in.trigger"
+       ^ cable "out" "utility:split.out.branch:work" "keeper:lead.in.inbox") in
+  let names doc = List.map FC.slug_to_string (Patchbay_reseat.named_groups doc) in
+  Alcotest.(check (list string)) "filters alone name both seats" ["editors"; "readers"] (names doc);
+  let next = reseated ~seat:"group:readers" ~occupant:"group:builders" doc
+    |> reseated ~seat:"group:editors" ~occupant:"group:reviewers" in
+  Alcotest.(check (list string)) "both the cable and switch follow the occupants"
+    ["builders"; "reviewers"] (names next)
+
 let test_goal_and_tool_names_follow () =
   let doc =
     patch_of
@@ -394,7 +407,8 @@ let test_goal_and_tool_names_follow () =
 let () =
   Alcotest.run "patchbay_reseat"
     [ ( "reseat"
-      , [ Alcotest.test_case "a Keeper takes a Keeper's seat" `Quick
+      , [ Alcotest.test_case "filters name group seats" `Quick test_group_goal_seats
+        ; Alcotest.test_case "a Keeper takes a Keeper's seat" `Quick
             test_keeper_takes_a_keeper_seat
         ; Alcotest.test_case "a group takes a group's seat and the gates that name it"
             `Quick test_group_takes_a_group_seat_and_its_gates

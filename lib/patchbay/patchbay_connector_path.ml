@@ -90,7 +90,7 @@ let read ~scan ~keeper_name ~writer side =
       | Some ((Patchbay_signal.Filter_writers _ | Filter_slack_mentions _) as filter) ->
           Patchbay_signal.selects_writer filter writer
       | Some (Filter_any | Filter_channels _ | Filter_effects _ | Filter_verdict _
-             | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _)
+             | Filter_tool_name _ | Filter_goal_id _ | Filter_group_goals _ | Filter_has_ref _)
       | None -> true
     in
     selected &&
@@ -119,7 +119,7 @@ let takes_channel ~channel_id = function
         Some channels
       else None
   | Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_effects _ | Filter_verdict _
-  | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ ->
+  | Filter_tool_name _ | Filter_goal_id _ | Filter_group_goals _ | Filter_has_ref _ ->
       None
 
 let read_owner_mention ~config_root ~keeper_name ~channel_id =

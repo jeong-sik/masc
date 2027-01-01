@@ -6,7 +6,7 @@ import {
   qualificationRank,
   type MemberQualification,
 } from './patchbay-group-qualification'
-import type { PatchbayGroup, PatchbayRefusedFile, PatchbayTemplateGroup } from '../../patchbay/patchbay-model'
+import { groupFileUnread, type PatchbayGroup, type PatchbayRefusedFile, type PatchbayTemplateGroup } from '../../patchbay/patchbay-model'
 
 // The server moves one Keeper to one group. Only explicit changes may become
 // writes. Existing members, including assignments from a partial save, stay put.
@@ -36,7 +36,7 @@ export function presetRoster(
   // action may replace its configuration, even when no Keepers move.
   const missing = groups.filter(group => !existing.has(group.id))
   const unread = missing.filter(group =>
-    refused.some(file => file.reason === 'dir_error' || file.idOrFile === group.id))
+    groupFileUnread(refused, group.id))
   const creating = unread.length ? [] : missing
   // Applying uses a group the workspace has as it is, whatever the template says,
   // so its row shows the stored description and asks for the stored services.

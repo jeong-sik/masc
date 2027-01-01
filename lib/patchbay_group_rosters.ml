@@ -114,6 +114,9 @@ let unplaced_status ~base_path keeper_name =
   member_standing ~base_path keeper_name
     ~about_to_open:(fun (_ : Keeper_registry.registry_entry) -> false)
 
+type group_index =
+  (Patchbay_first_class.slug, (Keeper_group_config.t, Keeper_group_config.read_error) result) Hashtbl.t
+
 let group_table_of (scan : Keeper_group_config.directory_scan) =
   let tbl = Hashtbl.create (max 4 (List.length scan.groups)) in
   let valid_ids =
@@ -159,9 +162,7 @@ type members_unread = {
   groups_dir : string option;
       (* Why the groups directory was not listed. *)
   keepers_dir : string option;
-  groups_read : Patchbay_first_class.slug list;
-      (* The groups whose file was read. *)
-  group_files : (Patchbay_first_class.slug * string) list;
+  groups : group_index;
   aliases : string list;
       (* Refused claims with no file of their own. Check past delivery
          without counting a second seat or inventing a sender. *)
@@ -239,21 +240,11 @@ let read_group_members ~owner_of ~base_path ~config_root :
           |> List.sort String.compare ))
       valid_ids
   in
-  let group_files =
-    List.filter_map
-      (fun (gid, res) ->
-        match res with
-        | Ok (_ : Keeper_group_config.t) -> None
-        | Error error ->
-            Some (gid, Keeper_group_config.read_error_to_string error))
-      scan.groups
-  in
   ( members,
     {
       groups_dir = scan.dir_error;
       keepers_dir;
-      groups_read = valid_ids;
-      group_files;
+      groups = group_table;
       aliases;
       memberships;
       declarations = List.rev declarations;
@@ -267,50 +258,62 @@ let load_group_members ~base_path ~config_root =
             (Runtime_account_access.read_once ()))
        ~base_path ~config_root)
 
-(* Only a failed roster scan obscures the entire group. A declaration
-   that could not be read is considered separately, after each cable's
-   exclusions. An absent group cannot acquire members from that list. *)
-let roster_error (unread : members_unread) group_id =
+(* The same table resolved Keeper memberships above. Missing files are
+   conclusive only after a successful directory listing. *)
+let group_declaration (unread : members_unread) group_id =
   match unread.groups_dir with
-  | Some detail ->
-      Some (Printf.sprintf "the groups directory was not listed: %s" detail)
+  | Some detail -> Error ("the groups directory was not listed: " ^ detail)
   | None ->
-      let same = Patchbay_first_class.equal_slug group_id in
-      match List.find_opt (fun (gid, _) -> same gid) unread.group_files with
-      | Some (_, detail) -> Some (Printf.sprintf "the group's file was not read: %s" detail)
-      | None -> if List.exists same unread.groups_read then unread.keepers_dir else None
+      match Hashtbl.find_opt unread.groups group_id with
+      | None -> Ok None
+      | Some (Ok group) -> Ok (Some group)
+      | Some (Error error) ->
+          Error ("the group's file was not read: " ^ Keeper_group_config.read_error_to_string error)
+
+let group_goals unread group_id =
+  match group_declaration unread group_id with
+  | Error _ -> Patchbay_signal.Group_goals_unread
+  | Ok None -> Patchbay_signal.Group_absent
+  | Ok (Some group) -> Patchbay_signal.Declared_goals group.goals
+
+(* A failed Keeper scan obscures membership, never the group's own Goals.
+   A single unread declaration is considered after each cable's exclusions. *)
+type roster = Absent | Listed | Unread of string
+
+let roster unread group_id =
+  match group_declaration unread group_id with
+  | Error detail -> Unread detail
+  | Ok None -> Absent
+  | Ok (Some _) ->
+      match unread.keepers_dir with None -> Listed | Some detail -> Unread detail
 
 (* A directory error in the groups tree hides definitions, not the
-   identities in the Keeper tree. Count only files naming this group
-   and those whose own declaration is unread. *)
+   identities in the Keeper tree. Count only files naming this group. *)
 let group_scan (unread : members_unread) gid =
   let module Roles = Patchbay_loop_laws.Roles in
-  let same = Patchbay_first_class.equal_slug gid in
-  match roster_error unread gid with
-  | None -> if List.exists same unread.groups_read then Roles.Listed else Roles.Absent
-  | Some _ when Option.is_some unread.keepers_dir -> Roles.Unlisted
-  | Some _ ->
+  match roster unread gid with
+  | Listed -> Roles.Listed
+  | Absent -> Roles.Absent
+  | Unread _ when Option.is_some unread.keepers_dir -> Roles.Unlisted
+  | Unread _ ->
       Roles.Pending (List.filter_map (fun (name, id) ->
-        if same id then Some name else None) unread.memberships)
+        if Patchbay_first_class.equal_slug gid id then Some name else None) unread.memberships)
 
 let members_unread_of (unread : members_unread) group_id =
-  match roster_error unread group_id with
-  | Some _ as error -> error
-  | None ->
-      if List.exists (Patchbay_first_class.equal_slug group_id) unread.groups_read then
-        match unread.declarations with
-        | (name, detail) :: _ ->
-            Some (Printf.sprintf "the declaration of keeper %s was not read: %s" name detail)
-        | [] -> None
-      else None
+  match roster unread group_id with
+  | Unread detail -> Some detail
+  | Absent -> None
+  | Listed ->
+      match unread.declarations with
+      | (name, detail) :: _ ->
+          Some (Printf.sprintf "the declaration of keeper %s was not read: %s" name detail)
+      | [] -> None
 
 (* The signal's own hearing rule selected this Keeper and this group.
    A declaration for somebody else cannot make this output possible. *)
 let source_unread ~owner_of unread group keeper =
   let same = Patchbay_first_class.equal_slug group in
-  let may_exist =
-    Option.is_some unread.groups_dir || List.exists same unread.groups_read
-    || List.exists (fun (id, _) -> same id) unread.group_files in
+  let may_exist = Option.is_some unread.groups_dir || Hashtbl.mem unread.groups group in
   may_exist &&
     (List.mem_assoc keeper unread.declarations
      || (Option.is_some unread.keepers_dir && engine_admits (owner_of keeper))

@@ -126,13 +126,18 @@ export interface CableStripProps {
 function SelectedGoals({ cable, gateChoices }: Pick<CableStripProps, 'cable' | 'gateChoices'>) {
   const filter = parseFilterExpr(cable.whenFilter)
   const filterId = filter.kind === 'goal' ? filter.value : ''
+  const group = filter.kind === 'group_goals' ? gateChoices.groups.find(g => g.id === filter.value) : undefined
   const gateId = parseGateExpr(cable.gate).goalId
-  if (!filterId && !gateId) return null
+  if (!filterId && !gateId && !group) return null
   const goal = (label: string, id: string) => html`
     <dt>${label}</dt><dd title=${id}>${gateChoices.goalTitleById.get(id) || id}</dd>
   `
   return html`
     <dl className="pb-cable-goals" aria-label="선택한 목표">
+      ${group && html`<dt>${group.name || group.id} · 현재 목표</dt>
+        ${group.goals.length ? group.goals.map(id => html`
+          <dd key=${id} title=${id}>${gateChoices.goalTitleById.get(id) || id}</dd>
+        `) : html`<dd>없음</dd>`}`}
       ${filterId && goal(filterId === gateId ? '필터와 통과 조건의 목표' : '필터 목표', filterId)}
       ${gateId && gateId !== filterId && goal('통과 조건 목표', gateId)}
     </dl>

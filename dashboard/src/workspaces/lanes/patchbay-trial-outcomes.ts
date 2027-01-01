@@ -10,7 +10,7 @@ export const outcomes: Record<PlanEffect['kind'], string> = {
   walk: '검토 요청 대상',
   gate_shut: '통과 조건이 닫혀 멈춤',
   gate_unread: '통과 조건을 확인할 수 없음',
-  links_unread: 'Goal 연결을 확인할 수 없음',
+  links_unread: '작업 또는 그룹의 목표 연결을 확인할 수 없음',
   no_member: '받을 그룹 구성원 없음',
   quorum_short: '배정할 수 있는 인원 부족',
   unread: '전달에 필요한 정보 확인 불가',

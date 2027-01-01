@@ -59,6 +59,11 @@ def named_slot(args) -> tuple[str, int]:
             require_int(args["slot_start"], "slot_start", minimum=0, maximum=253402128000))
 
 
+def song_order(songs):
+    """Only the ordered editorial choices belong to the revision and the time of selection."""
+    return [(s["track_id"], s["reason"], s["chosen_by"]) for s in songs]
+
+
 def brief_key(channel, programme, language, host, booking):
     # A stricter review can retire a pending question. It must not erase
     # the team's working copy or repeat a completed or declined commission.
@@ -449,8 +454,7 @@ class ProgrammeBriefs:
 
     def _revision(self, slot, version, st, now, songs):
         # A list edit replaces every row without writing a new programme_brief.
-        # Include the team's choices in order, never transient playback eligibility.
-        choices = [(s["track_id"], s["reason"], s["chosen_by"]) for s in songs]
+        choices = song_order(songs)
         selected = [choices] if choices else []
         # A transfer, withdrawal, or start of playout retires the pre-show
         # assignment. Keep the team's work but require a fresh read.

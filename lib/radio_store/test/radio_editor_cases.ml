@@ -99,6 +99,35 @@ let save ?(author = None) db config start edit =
 
 let draft sources = Briefs.Write { words = "Opening note"; songs_first = None; sources; excerpt = None }
 
+let save_again db =
+  let module Songs = Radio_store.Show_songs in
+  let config = station () in
+  let id, _ = Radio_card_cases.add db 1 in
+  let track = ok (Radio_station.Track.of_string id) in
+  let revision () =
+    let page = accepted (Command.read db (fun file ->
+      Shows.open_to_edit file config ~channel:"main" ~start:next_start ~outputs ~actor:editor ~now)) in
+    page.revision in
+  let choose at reason available =
+    let choice = `Assoc [ "track_id", `String id; "reason", `String reason ] in
+    let request = accepted (Songs.request (`Assoc
+      [ "action", `String "choose_songs"; "channel", `String "main"; "slot_start", `Int next_start;
+        "brief_revision", `String (revision ()); "songs", `List [choice] ])) in
+    let changed = ref false in
+    let ready _ _ ~channel:_ ~now:_ = Ok available in
+    let page = accepted (Songs.invoke db ~load:(fun () -> Ok config) ~outputs ~ready ~actor:editor
+      ~now:(fun () -> at) ~fits:(fun _ -> true) ~mark_effect:(fun () -> changed := true) request) in
+    let row = only (Json.to_list (Json.member "song_list" page)) in
+    let saved = only (ok (Database.rows db "SELECT chosen_at FROM show_songs" []
+      (fun row -> Addon_database.real_at row 0))) in
+    !changed, saved, Json.to_bool (Json.member "plays_without_a_presenter" row) in
+  let check = Alcotest.(check (triple bool (float 0.) bool)) in
+  check "first save" (true, now, false) (choose now "Opening" []);
+  check "availability changes without a second write" (false, now, true)
+    (choose (now +. 8.) "Opening" [track]);
+  check "a different reason starts a new comparison" (true, now +. 9., true)
+    (choose (now +. 9.) "Reprise" [track])
+
 let in_progress () =
   let page = `Assoc [ "artist", `String "Sample"; "title", `String "Catalogue entry";
                       "publisher", `String "Archive"; "url", `String "https://example.org/item";

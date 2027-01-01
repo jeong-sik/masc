@@ -107,6 +107,11 @@ let choices db ~author songs =
           ~none:(Command.Failed "the recording disappeared from the catalogue") in
       { song; artist = details.de_artist; title = details.de_title; author }) songs
 
+let same_choice left right =
+  String.equal left.song.id right.song.id
+  && String.equal left.song.reason right.song.reason
+  && String.equal left.author right.author
+
 let replace writer (slot : Briefs.slot) ~at choices =
   let* (_ : int) =
     Database.change writer "DELETE FROM show_songs WHERE channel = ? AND slot_start = ?"
@@ -131,11 +136,13 @@ let invoke db ~load ~outputs ~ready ~actor ~now ~fits ~mark_effect request =
       Command.refused "stale_brief" "Read the current brief and its song list before editing"
     else
       let* chosen = choices db ~author:(Option.value actor ~default:"operator") request.songs in
+      let* previous = Command.failed (selection db work.show.slot) in
       let* rows = Command.failed (describe db station ~channel ~ready ~now chosen) in
       let page = `Assoc [ "channel", `String channel; "slot_start", `Int request.start;
                           "programme", `String work.show.programme.sh_about.title;
                           "song_list", `List rows ] in
       if not (fits page) then Command.refused "response_too_large" "The song list would not fit in one reply"
+      else if List.equal same_choice previous chosen then Ok page
       else begin
         mark_effect ();
         let+ () = Command.failed (replace writer work.show.slot ~at:now chosen) in

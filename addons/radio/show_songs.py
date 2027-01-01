@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from inputs import Refusal, fields, require_str
 from models import ChannelConfig, TrackSource, plain
-from programme_briefs import Occurrence, named_slot, occurrence
+from programme_briefs import Occurrence, named_slot, occurrence, song_order
 from radio_mcp import closed
 
 if TYPE_CHECKING:
@@ -82,13 +82,16 @@ class ShowSongs:
                        if song.track_id not in known or known[song.track_id]["source"] not in SOURCES]
             if unknown:
                 raise Refusal("unavailable_recording", f"radio_search did not return {', '.join(unknown)}")
-            mark_effect()
-            store.db.execute("DELETE FROM show_songs WHERE channel=? AND slot_start=?", (channel, start))
-            store.db.executemany(
-                """INSERT INTO show_songs(channel, slot_start, position, slot_end, programme,
-                                          track_id, reason, chosen_by, chosen_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                [(channel, start, position, slot.end, slot.key, song.track_id, song.reason, actor or "operator", now)
-                 for position, song in enumerate(wanted)])
+            order = [(song.track_id, song.reason, actor or "operator") for song in wanted]
+            # A repeat save must not move the comparison past an already aired recording.
+            if song_order(self.of(slot)) != order:
+                mark_effect()
+                store.db.execute("DELETE FROM show_songs WHERE channel=? AND slot_start=?", (channel, start))
+                store.db.executemany(
+                    """INSERT INTO show_songs(channel, slot_start, position, slot_end, programme,
+                                              track_id, reason, chosen_by, chosen_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    [(channel, start, position, slot.end, slot.key, *choice, now)
+                     for position, choice in enumerate(order)])
             return {"channel": channel, "slot_start": start, "programme": slot.title,
                     "song_list": self.for_the_editor(slot, now)}

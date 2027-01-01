@@ -20,6 +20,7 @@ type prompt =
 
 type ended =
   | Answered of Runtime_acp_client.prompt_result
+  | Local_limit of Runtime_acp_driver.message_over_limit
   | Failed of Runtime_acp_error.error
   | Stopped of
       { stop : Tool.host_stop
@@ -106,8 +107,10 @@ let send
       (Stopped
          { stop; answer = Result.to_option reply; resumable = put_down reply && can_be_kept stop })
   | Came_back (at, Ok answer), None -> ended ~at (Answered answer)
-  | Came_back (_, Error (Runtime_acp_error.Message_over_client_limit _ as error)), None ->
-    (* A local projection refusal has no provider response time. *)
-    Failed error
-  | Came_back (at, Error error), None -> ended ~at (Failed error)
+  | Came_back (at, Error error), None ->
+    (match error with
+     | Message_over_client_limit over -> Local_limit over
+     | Invalid_config _ | Login_missing | Spawn_refused _ | Protocol_error _ | Timeout _
+     | Process_exited _ | Client_closed | Rpc_error _ | Host_turn_failed _ ->
+       ended ~at (Failed error))
 ;;

@@ -947,8 +947,7 @@ let run_without_lifecycle
           Option.map Keeper_client_tool_outbox.close_delivery_frontier result_producer
         in
         Ok (prompted (Answered { answer; compacted; rollover; delivered }))
-      | Exchange.Failed (Runtime_acp_error.Message_over_client_limit over) ->
-        Error (prompt_over_client_limit over)
+      | Exchange.Local_limit over -> Error (prompt_over_client_limit over)
       | Exchange.Failed error ->
         if (not host.pooled)
            || Keeper_acp_error.should_evict_persistent_child_on_error error

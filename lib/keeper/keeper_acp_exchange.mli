@@ -20,6 +20,9 @@ type prompt =
 
 type ended =
   | Answered of Runtime_acp_client.prompt_result
+  | Local_limit of Runtime_acp_driver.message_over_limit
+      (** The chosen prompt would be truncated. No write began and no
+          provider response time was recorded. *)
   | Failed of Runtime_acp_error.error
   | Stopped of
       { stop : Runtime_official_client_tool.host_stop

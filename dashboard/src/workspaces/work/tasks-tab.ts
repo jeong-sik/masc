@@ -517,6 +517,7 @@ export function TasksTab(props: TasksTabProps) {
   const [verifRefreshTick, setVerifRefreshTick] = useState(0)
   const [verdictReasonByReq, setVerdictReasonByReq] = useState<Readonly<Record<string, string>>>({})
 
+  const reviewedSubmission = useRef<VerificationRequestItem | null>(null)
   const selectedTaskKeyRef = useRef<string | null>(null)
 
   useWorkTaskSources(!props.readsOwnedByWorkspace)
@@ -620,6 +621,8 @@ export function TasksTab(props: TasksTabProps) {
     }
   }
 
+  reviewedSubmission.current = visibleVerificationRead?.kind === 'ready' && awaitingRows.length === 1
+    ? awaitingRows[0] ?? null : null
   selectedTaskKeyRef.current = selectedTaskKey
 
   useEffect(() => {
@@ -728,7 +731,15 @@ export function TasksTab(props: TasksTabProps) {
     setFeedback(null)
     let res: Awaited<ReturnType<typeof submitVerdict>>
     try {
-      res = await submitVerdict(req.taskId, req.requestId, verdict, reason)
+      const workspace = await readWorkspacePrecondition()
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || !canManageWorkspaceContent(authSession.peek())
+        || pendingVerdictTargets().has(target) || selectedTaskKeyRef.current !== req.taskId
+        || reviewedSubmission.current !== req) return
+      if (!workspace.ok) {
+        setFeedback({ kind: 'err', message: workspace.error.message })
+        return
+      }
+      res = await submitVerdict(req.taskId, req.requestId, verdict, reason, workspace.value)
     } finally {
       if (isEpochCurrent(startEpoch)) {
         actionBusyRef.current = false

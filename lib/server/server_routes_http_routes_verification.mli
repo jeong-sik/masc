@@ -60,6 +60,12 @@ module For_testing : sig
     config:Workspace.config -> operator_id:string -> Yojson.Safe.t ->
     (Yojson.Safe.t, Masc_domain.masc_error) result
 
+  (** Applies the optional workspace precondition before committing. The
+      receipt identifies the matched workspace when the client specified it. *)
+  val commit_operator_verdict_json :
+    config:Workspace.config -> operator_id:string -> Yojson.Safe.t ->
+    Httpun.Status.t * Yojson.Safe.t
+
   val parse_operator_verdict_json :
     Yojson.Safe.t -> (operator_verdict_request, string) result
 

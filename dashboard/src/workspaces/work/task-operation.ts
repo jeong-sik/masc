@@ -1,5 +1,6 @@
 import { classifyOutboxApiError, runOutboxMutation } from '../../core/mutation-outbox'
 import { apiMutate, type ApiError } from '../../core/transport'
+import { sameJson } from '../../lib/json-equality'
 import { expectWireRecord } from '../../lib/wire-decode'
 import { verdictTarget } from './verification-verdict'
 import type { ExpectedWorkspace } from './types'
@@ -18,10 +19,10 @@ function taskReceipt(raw: unknown, status: number, taskId: string) {
 }
 
 export function submitVerdict(
-  taskId: string, verificationId: string, verdict: Verdict, reason: string,
+  taskId: string, verificationId: string, verdict: Verdict, reason: string, workspace: ExpectedWorkspace,
 ) {
   const body = {
-    task_id: taskId, verification_id: verificationId, verdict,
+    task_id: taskId, verification_id: verificationId, verdict, expected_workspace: workspace,
     ...(verdict === 'reject' && { reason }),
   }
   return runOutboxMutation(
@@ -35,7 +36,8 @@ export function submitVerdict(
       apiMutate('POST', '/api/v1/verification/verdict', body, {
         decode(raw, status) {
           const row = taskReceipt(raw, status, taskId)
-          if (row.verification_id !== verificationId || row.verdict !== verdict || row.noop !== false) {
+          if (row.verification_id !== verificationId || row.verdict !== verdict || row.noop !== false
+            || !sameJson(row.workspace, workspace)) {
             throw new Error('읽은 제출본에 해당 판정이 기록됐는지 확인할 수 없습니다.')
           }
           return verdict

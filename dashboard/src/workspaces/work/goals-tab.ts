@@ -746,7 +746,16 @@ export function GoalsTab(props: GoalsTabProps) {
     setActionFeedback(null)
     let res: Awaited<ReturnType<typeof submitVerdict>>
     try {
-      res = await submitVerdict(req.taskId, req.requestId, verdict, reason)
+      const workspace = await readWorkspacePrecondition()
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || !canManageWorkspaceContent(authSession.peek())
+        || pendingVerdictTargets().has(target) || selectedGoalRef.current !== targetGoal.id
+        || resourceCache.peek(goalListKey) !== goalsRecorded
+        || resourceCache.peek(verificationListKey) !== verificationObservation) return
+      if (!workspace.ok) {
+        setActionFeedback({ kind: 'err', message: workspace.error.message })
+        return
+      }
+      res = await submitVerdict(req.taskId, req.requestId, verdict, reason, workspace.value)
     } finally {
       if (isEpochCurrent(startEpoch)) {
         actionBusyRef.current = false

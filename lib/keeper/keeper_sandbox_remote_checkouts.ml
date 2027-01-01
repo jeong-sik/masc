@@ -386,8 +386,8 @@ let run_probe ?read_authority ~timeout_sec ~(config : Workspace.config)
       let root = Keeper_sandbox_remote.workspace_root endpoint in
       let runner = Keeper_sandbox_remote.runner ~timeout_sec:budgets.payload_sec endpoint in
       let catalog_arg = catalog_to_json_arg catalog in
-      (* The probe takes both budgets from here so the endpoint walk and the
-         host walk in [Keeper_playground_checkouts] stop at the same numbers. *)
+      (* The probe takes both budgets from here so an inspection and the host
+         walk in [Keeper_playground_checkouts] stop at the same numbers. *)
       let argv = probe_argv ~catalog_arg ~mode ~budgets in
       (* Matched rather than collapsed with [status_tuple]: that helper turns
          a transport failure into a non-zero status (the timeout status or

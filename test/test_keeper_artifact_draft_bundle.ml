@@ -4,13 +4,11 @@ let member = Yojson.Safe.Util.member
 let with_base f =
   let path = Filename.temp_file "keeper_draft_bundle" "" in Sys.remove path; Unix.mkdir path 0o700;
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree path) (fun () -> f (Unix.realpath path))
-let invoke (tool : Agent_core.Tool.t) input =
+let run_tool_raw (tool : Agent_core.Tool.t) input =
   let invocation = Agent_core.Tool_contract.Invocation.create ~tool_use_id:(Random_id.uuid_v7 ()) ~turn:0
       ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1; execution_mode = Agent_core.Tool_contract.Serial }
       ~completion:(Agent_core.Tool.completion tool) in
-  tool.handler (Agent_core.Tool.Execution_env.create ~invocation ()) input
-let run_tool_raw tool input =
-  match invoke tool input with
+  match tool.handler (Agent_core.Tool.Execution_env.create ~invocation ()) input with
   | Ok output -> output.Agent_core.Llm_provider.Types.content
   | Error error -> Alcotest.fail error.Agent_core.Llm_provider.Types.message
 let run_tool tool input = Yojson.Safe.from_string (run_tool_raw tool input)
@@ -122,31 +120,53 @@ let test_discovery_bundle () =
 let test_revision_links () =
   with_bundle (fun ~base_path named ->
     let publish = named "keeper_artifact_publish" and draft = named "keeper_artifact_draft" in
-    let run tool args = run_tool tool args |> member "structured_content" in
+    let receipt tool args =
+      match Tool_output.artifact_result_envelope_of_json (run_tool tool args) with
+      | Tool_output.Decoded_artifact_result_envelope { structured_content; _ } -> structured_content
+      | Tool_output.Not_artifact_result_envelope -> Alcotest.fail "missing publication receipt"
+      | Tool_output.Invalid_artifact_result_envelope { detail } -> Alcotest.fail detail in
     let report fields =
       `Assoc (["title", `String "Progress"; "summary", `String "Report";
                "format", `String "markdown"; "content", `String "# Progress\n"] @ fields) in
-    let first = run publish (report ["task_id", `String "task-1"; "goal_id", `String "goal-1"]) in
+    let first = receipt publish (report ["task_id", `String "task-1"; "goal_id", `String "goal-1"]) in
     let id = member "artifact" first |> member "id" |> Yojson.Safe.Util.to_string in
-    let read () = run draft (member "read_latest" first) in
+    let read () = receipt draft (member "read_latest" first) in
     let revise source links =
       report (Yojson.Safe.Util.to_assoc (member "publish_fields" source) @ links) in
-    let expect_refused args =
-      match invoke publish args with
-      | Error _ -> ()
-      | Ok _ -> Alcotest.fail "invalid revision was accepted" in
+    (* Check the typed reason before the model projection folds policy
+       refusals and publication conflicts into the same error class. *)
+    let refusal args =
+      let schema = Keeper_runtime_schemas_toml.artifact_publish in
+      match Tool_input_validation.validate ~schema:schema.input_schema ~name:schema.name ~args () with
+      | Error rejection -> `Input rejection.violation
+      | Ok args ->
+        let exec = Keeper_artifact_publish.handle ~base_path ~public_base:None
+            ~author:"other-editor" ~args in
+        match exec.disposition with
+        | Tool_result.Failed reason -> `Publish reason
+        | Tool_result.Completed () | Tool_result.Deferred () -> Alcotest.fail "invalid revision was accepted" in
     let original = read () in
-    expect_refused (report ["artifact_id", `String id; "expected_revision", `Int 1]);
-    expect_refused (revise original ["task_id", `Bool false]);
-    expect_refused (revise original ["task_id", `String " "]);
-    ignore (run publish (revise original ["task_id", `Null]));
-    expect_refused (revise original ["goal_id", `Null]);
-    ignore (run publish (revise (read ()) ["task_id", `String "task-2"; "goal_id", `Null]));
-    let opened = run draft (`Assoc ["action", `String "open"; "artifact_id", `String id;
-                                   "revision", `Int 3]) in
+    (match refusal (report ["artifact_id", `String id; "expected_revision", `Int 1]) with
+     | `Input (Tool_input_validation.Unsupported_fields { fields = ["artifact_id"] }) -> ()
+     | _ -> Alcotest.fail "the read-only field should be refused before dispatch");
+    (match refusal (revise original ["task_id", `Bool false]) with
+     | `Input (Tool_input_validation.Field_errors
+         [{ path = "/task_id"; expected = Agent_core.Tool_input_validation.Expected_types _; _ }]) -> ()
+     | _ -> Alcotest.fail "a boolean should fail the Task type check");
+    (match refusal (revise original ["task_id", `String " "]) with
+     | `Publish Tool_result.Policy_rejection -> ()
+     | _ -> Alcotest.fail "a blank link should fail the publication policy");
+    ignore (receipt publish (revise original ["task_id", `Null]));
+    (match refusal (revise original ["goal_id", `Null]) with
+     | `Publish Tool_result.Workflow_rejection -> ()
+     | _ -> Alcotest.fail "a stale revision should reach the store and conflict");
+    ignore (receipt publish (revise (read ()) ["task_id", `String "task-2"; "goal_id", `Null]));
+    (* This text-only draft has no file references. Its view arrives inline. *)
+    let opened = run_tool draft (`Assoc ["action", `String "open"; "artifact_id", `String id;
+                                        "revision", `Int 3]) in
     let publish_draft fields =
-      run draft (`Assoc (["action", `String "publish"; "target", member "target" opened;
-                         "draft_revision", member "rev" opened] @ fields)) in
+      receipt draft (`Assoc (["action", `String "publish"; "target", member "target" opened;
+                             "draft_revision", member "rev" opened] @ fields)) in
     ignore (publish_draft ["goal_id", `String "goal-2"]);
     ignore (publish_draft ["task_id", `Null]);
     let recovered = publish_draft ["task_id", `Null; "recover_publication", `Int 5] in

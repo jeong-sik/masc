@@ -118,12 +118,13 @@ function words(f: Fields, key: string): readonly string[] {
   return expectStringElements(array(f, key), key, 'study')
 }
 
-function studyNoteOf(fields: Fields): Feedback['studyNote'] {
+function studyNoteOf(fields: Fields, sources: Feedback['sources']): Feedback['studyNote'] {
   if (fields.study_note === undefined) return null
   const note = child(fields, 'study_note')
   const topic = text(note, 'topic')
   const summary = text(note, 'summary')
   if (!topic.trim() || !summary.trim()) throw new Error('출제 당시 노트의 주제나 본문이 비었습니다.')
+  if (!sources.length || sources.some(source => !source.quote.trim())) throw new Error('출제 당시 노트의 인용이 비었습니다.')
   return { topic, summary }
 }
 
@@ -166,6 +167,10 @@ function feedback(row: Fields, kind: 'answer' | 'review'): Feedback {
     const same = ids.length === selected.size && ids.every((id) => selected.has(id))
     if ((verdict === 'correct' && !same) || (verdict === 'incorrect' && same)) teachKey = false
   }
+  const sources = array(f, 'sources').map((value) => {
+    const source = record(value)
+    return { kind: text(source, 'kind'), pin: text(source, 'pin'), source: text(source, 'source_id'), quote: text(source, 'quote') }
+  })
   return {
     item: text(f, 'item_id'), topic: text(f, 'topic'), prompt: text(question, 'prompt'),
     choices: [...choices.values()], at: number(row, 'observed_at'),
@@ -174,12 +179,9 @@ function feedback(row: Fields, kind: 'answer' | 'review'): Feedback {
     judgmentId: last === undefined ? null : text(record(last), 'request_id'),
     rationale: last === undefined ? null : text(record(last), 'rationale'),
     explanation: !teachKey || f.explanation === undefined ? null : text(f, 'explanation'),
-    studyNote: teachKey ? studyNoteOf(f) : null,
+    studyNote: teachKey ? studyNoteOf(f, sources) : null,
     grading: kind === 'review' ? null : gradingOf(f.grading),
-    sources: array(f, 'sources').map((value) => {
-      const source = record(value)
-      return { kind: text(source, 'kind'), pin: text(source, 'pin'), source: text(source, 'source_id'), quote: text(source, 'quote') }
-    }),
+    sources,
   }
 }
 

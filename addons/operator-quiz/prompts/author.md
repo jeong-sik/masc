@@ -16,9 +16,11 @@ If none support a fair question, return no questions.
 - Use a short header and a self-contained prompt. Keep the answer, quotes
   and reasoning out of the prompt and header. Make wrong choices plausible
   misunderstandings of this note.
-- The key or rubric must follow from the note's quotes. In `explanation`
-  teach why the evidence supports that answer and one consequence for the
-  operator. Only the answered question shows the explanation.
+- Check each correct choice and each rubric point against the exact quotes
+  visible in the open book. A claim made only in the summary cannot count
+  toward a grade. Do not require a missing condition, date or exception.
+  In `explanation` teach why the evidence supports that answer and one
+  consequence for the operator. Only the answered question shows the explanation.
 - For `quick` use only `single`. For `explain` use only `text`. For `mixed`
   choose the most useful formats. `single` has one correct choice, `multi`
   has all correct choices in its key. Both have at least two choices with

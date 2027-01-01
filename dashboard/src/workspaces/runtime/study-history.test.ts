@@ -11,12 +11,16 @@ afterEach(cleanup)
 
 it('finds an original note, then hides it until recall without another submission', async () => {
   const note = { topic: 'Handover', summary: 'Pin the receipt.\n\nKeep <original> text.' }
-  const withNotes = (study_note: unknown) => rows.map(row =>
+  const withNotes = (study_note: unknown, extra: Record<string, unknown> = {}) => rows.map(row =>
     'fields' in row && isRecord(row.fields) && row.fields.item_id === 'keepers'
-      ? { ...row, fields: { ...row.fields, study_note } } : row)
+      ? { ...row, fields: { ...row.fields, study_note, ...extra } } : row)
   for (const invalid of ['raw', { ...note, topic: ' ' }, { ...note, summary: null }]) {
     expect(() => readStudyRows(withNotes(invalid), address)).toThrow()
   }
+  expect(() => readStudyRows(withNotes(note, { sources: [] }), address)).toThrow()
+  expect(() => readStudyRows(withNotes(note, { sources: [
+    { kind: 'wiki_page', pin: 'x@1', source_id: 'wiki', quote: ' ' },
+  ] }), address)).toThrow()
   const data = readStudyRows(withNotes(note), address)
   const view = render(html`<${StudyFeedback} data=${data} askId=${null} onLeave=${vi.fn()} />`)
   const search = view.getByRole('searchbox', { name: '풀이 검색' })

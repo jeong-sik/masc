@@ -93,8 +93,9 @@ let measures fields =
 let citation fields =
   let* source_id = required_nonblank_string fields "source_id" in
   let* pin = required_nonblank_string fields "pin" in
-  let* quote = required_nonblank_string fields "quote" in
-  Ok { source_id; pin; quote }
+  let* quote = required_string_field fields "quote" in
+  if String.trim quote = "" then Error "empty study citation"
+  else Ok { source_id; pin; quote }
 
 let verdict = function
   | "correct" -> Some Correct
@@ -141,9 +142,10 @@ let study_note fields =
   match note with
   | None -> Ok None
   | Some note ->
-      let* topic = required_nonblank_string note "topic" in
-      let* summary = required_nonblank_string note "summary" in
-      Ok (Some { topic; summary })
+      let* topic = required_string_field note "topic" in
+      let* summary = required_string_field note "summary" in
+      if String.trim topic = "" || String.trim summary = "" then Error "incomplete study note"
+      else Ok (Some { topic; summary })
 
 let card ~field ~row fields =
   let* observed_at = required_finite_float row "observed_at" in
@@ -204,6 +206,9 @@ let card ~field ~row fields =
   in
   let* sources = required_list_field fields "sources" in
   let* sources = decode_list "sources" citation sources in
+  let* () = match study_note, sources with
+    | Some _, [] -> Error "missing study note citations"
+    | Some _, _ :: _ | None, _ -> Ok () in
   let choices = List.map (fun (choice : Wire_approvals.ask_choice) -> choice.label) choices in
   Ok { item_id; observed_at; judgment_id; topic; prompt; choices; response; expected;
        verdict; grading_problem; rationale; explanation; study_note; sources }

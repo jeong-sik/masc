@@ -24,6 +24,11 @@ Organize the evidence into short, self-contained study notes in `language`.
   kind, source_id and pin exactly. Choose short verbatim quotes from the
   record's title or text, preserving all bytes and spacing. Include enough
   evidence for a reader to reason from the note without outside knowledge.
+- Before returning a note, set the full records aside and check each claim
+  against just the quoted words. If a condition, date, exception or effect
+  depends on the next sentence, quote that sentence too or drop the claim.
+  A file name or a change to a preview alone cannot establish what an
+  exported file contains. Keep a claim only when its evidence travels with it.
 - Prefer decisions and their rationale, merged changes, release notes,
   observed failures and design trade-offs. Distinguish plans from shipped
   work. Attribute World Memory claims to their revision. When evidence

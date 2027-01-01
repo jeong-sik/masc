@@ -3780,6 +3780,22 @@ wiring, creates any missing signing keys and promotes the package. It
 records the interpreter path for the current broadcast worker without
 starting that interpreter during publication.
 
+When both the station patch and its declaration change, the publisher
+saves a private recovery record under the configuration directory before
+replacing the patch. The declaration commits the change. If publication
+stops between the two renames, repeat the command with the same options
+and `--publish` ID. Under the configuration lock the publisher restores the
+prior patch, or withdraws the new file on a first installation, before
+computing the plan again. Automatic upgrades do this before their preview.
+After the declaration changes, recovery keeps the new pair. The previous
+ID has been consumed and a further change needs a new preview.
+
+An explicit `--dry-run` reports a pending recovery and leaves both files
+alone. If someone edited either file in the meantime or the record is
+damaged, publication stops. Keep the record and compare both files with
+the intended wiring before intervening. Recovery covers process interruption.
+Readers can still see the two renames separately.
+
 Publish from the local `main` branch at the current remote `origin/main`
 commit. The installer verifies the shipped files, the manifest template,
 the shared protocol, the entry script and the source ID helper against

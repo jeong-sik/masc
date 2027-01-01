@@ -56,8 +56,12 @@ let plan files revision =
     "[patch]\nname = \"방송국 %c\"\nenabled = true\noperator_authority = true\n" revision) in
   { package; manifest; next_declaration; next_patch; routes = `List [] }
 
+let recover files ~dry_run =
+  Publish.recover ~declaration:files.declaration ~patch:files.patch ~dry_run
+
 let submit ?(dry_run = false) ?publish ?upgrade_from ?(prepare = fun () -> Ok ()) ?(retire = true)
-    files next =
+    ?observe files next =
+  let* () = recover files ~dry_run in
   let* old_declaration = Publish.installed_text files.declaration in
   let* old_patch = Publish.installed_text files.patch in
   Publish.with_publication_lock ~config_dir:files.config ~dry_run (fun () ->
@@ -67,7 +71,10 @@ let submit ?(dry_run = false) ?publish ?upgrade_from ?(prepare = fun () -> Ok ()
       let* _ = Publish.ensure_safe_subdir ~parent:files.releases ~name:next.package in
       if not (exists next.manifest) then put next.manifest "command = [\"station\"]\n";
       prepare () in
-    let* receipt = Publish.publish_pair ~declaration:files.declaration ~patch:files.patch
+    let publish_pair = match observe with
+      | None -> Publish.publish_pair
+      | Some observe -> Publish.For_testing.publish_pair ~observe in
+    let* receipt = publish_pair ~declaration:files.declaration ~patch:files.patch
       ~old_declaration ~old_patch ~next_declaration:next.next_declaration ~next_patch:next.next_patch
       ~dry_run ~publish ~upgrade_from ~review_routes:next.routes ~prepare:stage in
     let+ () = if dry_run || not retire then Ok () else Publish.retire_branch_staging ~public:files.public in
@@ -194,6 +201,123 @@ let test_rollback files =
     same_file files.patch original;
     same_file files.declaration declaration;
     absent broken.declaration)
+
+(* Only the forked publisher holds the lock or an in-memory copy of the
+   transaction. Kill it at the synced boundary, without running finalizers. *)
+let interrupt files next point =
+  let publish = preview files next in
+  match Unix.fork () with
+  | 0 ->
+    let observe at = if at = point then Unix.kill (Unix.getpid ()) Sys.sigkill in
+    (try ignore (submit ~publish ~observe files next); Unix._exit 90
+     with _ -> Unix._exit 91)
+  | pid ->
+    (match snd (Unix.waitpid [] pid) with
+     | Unix.WSIGNALED s when s = Sys.sigkill -> ()
+     | _ -> Alcotest.fail "Publisher never reached the requested interruption");
+    refused (Publish.require_settled ~declaration:files.declaration);
+    refused (submit ~dry_run:true files next);
+    refused (Publish.require_settled ~declaration:files.declaration);
+    publish
+
+let test_first_interruption files =
+  let next = plan files 'a' in
+  let publish = interrupt files next `Patch in
+  absent files.declaration;
+  same_file files.patch (Option.get next.next_patch);
+  let prepare () = absent files.patch; absent files.declaration; Ok () in
+  ignore (ok (submit ~prepare ~publish files next));
+  same_file files.declaration next.next_declaration;
+  same_file files.patch (Option.get next.next_patch);
+  ok (Publish.require_settled ~declaration:files.declaration)
+
+let test_retry files =
+  install files;
+  let original = bytes files.declaration and next = plan files 'b' in
+  (* Quoting the original patch makes the private record larger than
+     one public configuration file. Preserve the complete source text. *)
+  let prior = bytes files.patch ^ "# " ^ String.make (270 * 1024) '"' ^ "\n" in
+  put files.patch prior;
+  let publish = interrupt files next `Patch in
+  same_file files.declaration original;
+  same_file files.patch (Option.get next.next_patch);
+  let prepare () = same_file files.declaration original; same_file files.patch prior; Ok () in
+  let receipt = ok (submit ~prepare ~publish files next) in
+  Alcotest.(check string) "same approved ID" publish receipt.publish_id;
+  same_file files.declaration next.next_declaration;
+  same_file files.patch (Option.get next.next_patch);
+  ok (Publish.require_settled ~declaration:files.declaration)
+
+let test_edges files =
+  install files;
+  let next = plan files 'b' in
+  let identities () = inode files.declaration, inode files.patch in
+  let keep expected =
+    ok (recover files ~dry_run:false);
+    ok (recover files ~dry_run:false);
+    ok (Publish.require_settled ~declaration:files.declaration);
+    Alcotest.(check (pair int int)) "no replacement" expected (identities ()) in
+  let old = identities () in
+  ignore (interrupt files next `Prepared);
+  keep old;
+  let stale = interrupt files next `Declaration in
+  same_file files.declaration next.next_declaration;
+  same_file files.patch (Option.get next.next_patch);
+  let current = identities () in
+  keep current;
+  refused (submit ~publish:stale files next);
+  Alcotest.(check (pair int int)) "committed state survives" current (identities ())
+
+let test_edit_after_interruption files =
+  install files;
+  let next = plan files 'b' in
+  let publish = interrupt files next `Patch in
+  let editor = files.workspace / "editor.toml" in
+  put editor (bytes files.patch);
+  let id = inode editor in
+  Unix.rename editor files.patch;
+  refused (submit ~publish files next);
+  Alcotest.(check int) "identical editor replacement kept" id (inode files.patch);
+  let edited = bytes files.patch ^ "# A new cable.\n" in
+  put files.patch edited;
+  refused (recover files ~dry_run:false);
+  same_file files.patch edited;
+  same_file files.declaration (plan files 'a').next_declaration;
+  refused (Publish.require_settled ~declaration:files.declaration)
+
+let test_changed_declaration files =
+  install files;
+  let next = plan files 'b' in
+  let publish = interrupt files next `Patch in
+  let disabled = "enabled = false\n" ^ bytes files.declaration in
+  put files.declaration disabled;
+  refused (submit ~publish files next);
+  same_file files.patch (Option.get next.next_patch);
+  same_file files.declaration disabled;
+  refused (Publish.require_settled ~declaration:files.declaration)
+
+let test_damaged_record files =
+  install files;
+  let next = plan files 'b' in
+  let publish = interrupt files next `Patch in
+  let record = match Array.to_list (Sys.readdir files.config)
+      |> List.map (Filename.concat files.config)
+      |> List.filter (fun p -> (Unix.lstat p).st_kind = Unix.S_REG) with
+    | [path] -> path
+    | _ -> Alcotest.fail "Expected one private recovery record" in
+  Alcotest.(check int) "owner only" 0o600 (Unix.lstat record).st_perm;
+  let saved = bytes record in
+  put record "{}";
+  refused (submit ~publish files next);
+  same_file record "{}";
+  let outside = files.workspace / "outside" in
+  put outside saved;
+  Unix.unlink record;
+  Unix.symlink outside record;
+  refused (submit ~publish files next);
+  same_file outside saved;
+  same_file files.patch (Option.get next.next_patch);
+  same_file files.declaration (plan files 'a').next_declaration
 
 let test_declaration_sync files =
   install files;
@@ -324,6 +448,13 @@ let () =
       case "absent patch and customized binding" test_operator_choices;
       case "failed activation removes or restores only the patch just written" test_rollback;
       case "a visible declaration keeps its patch after sync trouble" test_declaration_sync ];
+    "interruption", [
+      case "first activation withdraws its own patch before retry" test_first_interruption;
+      case "the original publication ID works after patch replacement" test_retry;
+      case "stopping before and after the two renames is idempotent" test_edges;
+      case "a later patch edit wins even with the same bytes" test_edit_after_interruption;
+      case "a later declaration edit prevents recovery" test_changed_declaration;
+      case "a damaged record or symlink blocks recovery" test_damaged_record ];
     "workspace", [
       case "separate clock ownership" test_clock;
       case "exclusive directory lock" test_lock;

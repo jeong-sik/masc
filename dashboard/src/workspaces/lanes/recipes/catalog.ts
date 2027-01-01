@@ -131,6 +131,9 @@ export interface Recipe {
   readonly proof: string
   /** Editable starting points. A study keeps the plan its author chose. */
   readonly measure?: {
+    readonly design?: 'observed' | 'random'
+    readonly baseline?: string
+    readonly candidate?: string
     readonly population: string
     readonly metric: string
     readonly unit: string
@@ -1690,6 +1693,7 @@ const cases: readonly Recipe[] = [
     stop: '기간이 끝나지 않았거나 공시 정정 및 비용 반영을 확인하지 못하면 성과 판정을 보류',
     proof: '공시 판본, 사전 가설과 반증 기록, 모의 수익률과 비교 지수의 계산 근거',
     measure: {
+      design: 'observed', baseline: '기준 지수', candidate: '모의 포트폴리오',
       population: '같은 기간과 통화로 평가한 각 모의 포트폴리오 및 기준 지수',
       metric: '누적 총수익률', unit: '%', differenceUnit: '%p', prefer: 'higher',
       horizon: '사전에 정한 공시 기준일부터 같은 종료일까지',

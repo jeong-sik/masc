@@ -67,6 +67,7 @@ export const stages: Record<Fact['state'], string> = {
 export const qualities = { clear: '문제 없음', harm: '문제 발생', unknown: '평가 전' } as const
 
 const decode = S.decodeUnknownResult(ledger, { onExcessProperty: 'error' })
+const duplicate = (origin: Origin) => err(`${origins[origin]}에 같은 업무 ID가 있습니다. 기존 업무에서 근거를 추가하세요.`)
 
 export function readStudy(raw: unknown, recipe: string): Result<Study, string> {
   const result = decode(raw)
@@ -79,11 +80,12 @@ export function readStudy(raw: unknown, recipe: string): Result<Study, string> {
   if (study.plan.baseline === study.plan.candidate) return err('비교할 두 집단에 서로 다른 이름을 붙이세요.')
   const ids = new Set<string>()
   for (const row of study.entries) {
-    if (ids.has(row.id)) return err('같은 업무 ID가 있습니다. 기존 업무에서 근거를 추가하세요.')
-    ids.add(row.id)
+    const key = JSON.stringify([row.origin, row.id])
+    if (ids.has(key)) return duplicate(row.origin)
+    ids.add(key)
     let lastAt = row.registeredAt
     for (const fact of row.history) {
-      if (fact.at < lastAt) return err('등록 시각과 근거의 기록 순서를 확인하세요.')
+      if (Date.parse(fact.at) < Date.parse(lastAt)) return err(`${row.id}의 근거가 이전 기록(${lastAt})보다 이릅니다. 기기 시계와 파일의 기록 순서를 확인하세요.`)
       lastAt = fact.at
     }
   }
@@ -95,11 +97,16 @@ export function startStudy(recipe: string, settings: Plan) {
 }
 
 export function enroll(study: Study, id: string, origin: Origin, observed: Arm | null): Result<Study, string> {
-  if (study.entries.some(row => row.id === id)) return err('같은 업무 ID가 있습니다. 기존 업무에서 근거를 추가하세요.')
+  if (study.entries.some(row => row.origin === origin && row.id === id)) return duplicate(origin)
   // Each new work item gets one fair coin flip, never one per event or per revision.
-  const arm = study.plan.design === 'random'
-    ? crypto.getRandomValues(new Uint8Array(1))[0]! % 2 === 0 ? 'baseline' : 'candidate'
-    : observed
+  let arm = observed
+  if (study.plan.design === 'random') {
+    try {
+      arm = crypto.getRandomValues(new Uint8Array(1))[0]! % 2 === 0 ? 'baseline' : 'candidate'
+    } catch {
+      return err('이 환경에서는 무작위 배정을 할 수 없어 등록하지 않았습니다.')
+    }
+  }
   if (!arm) return err('관찰한 집단을 골라 주세요.')
   const row: Entry = { id, origin, arm, registeredAt: new Date().toISOString(), history: [] }
   return readStudy({ ...study, entries: [...study.entries, row] }, study.recipe)
@@ -111,6 +118,31 @@ export function appendFact(study: Study, row: Entry, next: Fact): Result<Study, 
     ...study,
     entries: study.entries.map(item => item === row ? { ...item, history: [...item.history, next] } : item),
   }, study.recipe)
+}
+
+// A later retraction invalidates the measurement. It does not undo a known
+// quality issue. Only another explicit assessment can correct that judgement.
+export function assessedQuality(row: Entry) {
+  for (let i = row.history.length - 1; i >= 0; i--) {
+    const fact = row.history[i]!
+    if ('quality' in fact && fact.quality !== 'unknown') return fact.quality
+  }
+  return 'unknown'
+}
+
+// Compensate for rounding when adding observations of different magnitudes.
+// Never display an overflow as a measurement.
+function average(values: number[]) {
+  if (!values.length) return null
+  let sum = 0
+  let correction = 0
+  for (const value of values) {
+    const next = sum + value
+    correction += Math.abs(sum) >= Math.abs(value) ? (sum - next) + value : (value - next) + sum
+    sum = next
+  }
+  const result = (sum + correction) / values.length
+  return Number.isFinite(result) ? result : null
 }
 
 export function results(entries: readonly Entry[], arm: Arm) {
@@ -129,17 +161,17 @@ export function results(entries: readonly Entry[], arm: Arm) {
       cost += latest.cost
       priced++
     }
+    const quality = assessedQuality(row)
+    if (quality !== 'unknown') checked++
+    if (quality === 'harm') harm++
     if (!('value' in latest)) continue
     if (latest.state !== 'assessed') decided++
     if (latest.state === 'accepted') accepted++
-    if (latest.quality !== 'unknown') checked++
-    if (latest.quality === 'harm') harm++
     if (latest.value !== null) values.push(latest.value)
   }
-  const avg = values.length ? values.reduce((sum, x) => sum + x / values.length, 0) : null
   return {
     total: cohort.length, accepted, decided, checked, harm, measured: values.length, priced,
-    mean: avg !== null && Number.isFinite(avg) ? avg : null,
+    mean: average(values),
     cost: priced > 0 && priced === cohort.length && Number.isFinite(cost) ? cost : null,
   }
 }

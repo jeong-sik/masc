@@ -33,13 +33,13 @@ function mount() {
     if (arm) input('관찰한 집단', arm)
     submit('업무 등록')
   }
-  const observe = (revision: string, state: string, value?: string, cost?: string) => {
+  const observe = (revision: string, state: string, value?: string, cost?: string, quality = 'clear') => {
     input('새 상태', state)
     input('대상 판본', revision)
     input('근거 참조', 'receipt-' + revision)
     if (value !== undefined) {
       input('사람의 검토와 재작업 시간 (분)', value)
-      input('품질 확인', 'clear')
+      input('품질 확인', quality)
     }
     if (cost !== undefined) input('누적 비용 (원)', cost)
     submit('근거 기록')
@@ -77,6 +77,66 @@ it('keeps assignment across revisions and in-app navigation, isolates the next s
   expect(page.getByRole('form', { name: '비교 계획' })).toBeTruthy()
   expect(store.current('55')).toBeUndefined()
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it('draws once per work item within each origin and shows the next editable field after a change', () => {
+  const { page, register, submit, file, observe } = mount()
+  submit('비교 계획')
+  expect(document.activeElement).toBe(page.getByLabelText('업무 ID'))
+  const random = vi.spyOn(crypto, 'getRandomValues')
+    .mockReturnValueOnce(Uint8Array.of(0)).mockReturnValueOnce(Uint8Array.of(255))
+    .mockImplementationOnce(() => { throw new Error('unavailable') })
+  register('session', null)
+  observe('first', 'executed')
+  expect(document.activeElement).toBe(page.getByLabelText('새 상태'))
+  expect(page.getByText(/실행 근거를 추가했습니다/)).toBeTruthy()
+  register('session', null)
+  expect(page.getByRole('alert').textContent).toContain('운영에 같은 업무 ID')
+  register('session', null, 'practice')
+  expect(random).toHaveBeenCalledTimes(2)
+  expect(file().entries.map(r => [r.origin, r.arm, r.history.length])).toEqual([
+    ['live', 'baseline', 1], ['practice', 'candidate', 0],
+  ])
+  register('incomplete', null)
+  expect(page.getByRole('alert').textContent).toContain('무작위 배정')
+  expect(file().entries).toHaveLength(2)
+})
+
+it('keeps known harm across rework, withdrawal and unassessed changes until explicitly corrected', () => {
+  const { page, press, register, observe, submit } = mount()
+  press('과거 기록 비교')
+  submit('비교 계획')
+  register('case', 'candidate')
+  const quality = () => within(page.getByRole('region', { name: '추가 지원' }))
+    .getByText('문제 발생 / 평가').nextElementSibling!.textContent
+  observe('first', 'accepted', '8', '12345678', 'harm')
+  expect(quality()).toContain('1 / 1')
+  expect(page.getAllByText(/12,345,678 원/).length).toBeGreaterThan(0)
+  for (const state of ['rework', 'revoked', 'executed']) {
+    observe(state, state)
+    expect(quality()).toContain('1 / 1')
+    expect(page.getByText('측정 0 / 등록 1건')).toBeTruthy()
+  }
+  observe('new', 'assessed', '10', undefined, 'unknown')
+  expect(quality()).toContain('1 / 1')
+  observe('corrected', 'assessed', '10')
+  expect(quality()).toContain('0 / 1')
+})
+
+it.each([3, 0.1])('does not claim a difference for unequal sample sizes at %s', async value => {
+  const { page, press, register, observe, file, submit, upload } = mount()
+  press('과거 기록 비교')
+  submit('비교 계획')
+  register('first', 'baseline')
+  observe('result', 'assessed', String(value))
+  const sample = file()
+  const entries = Array.from({ length: 10 }, (_, i) => ({
+    ...sample.entries[0], id: 'case-' + i, arm: i < 3 ? 'baseline' : 'candidate',
+  }))
+  press('비교 닫기')
+  press('이 탭의 비교 기록 지우기')
+  upload(async () => JSON.stringify({ ...sample, entries }))
+  expect(await page.findByText(/두 집단의 평균이 같습니다/)).toBeTruthy()
 })
 
 it('retains missing cases, separates simulations and withdraws a superseded measurement from the comparison', async () => {
@@ -145,7 +205,8 @@ it('rejects foreign, duplicated and mislabelled imports and forgets pending read
 it('uses the chosen metric and separates a completed simulation from real adoption and measured costs', () => {
   const { page, press, input, submit, register, file } = mount()
   act(() => { navigate(patchbayStudyPath('101')) })
-  press('과거 기록 비교')
+  expect(page.getByRole('button', { name: '과거 기록 비교' }).getAttribute('aria-pressed')).toBe('true')
+  expect(page.getByDisplayValue('기준 지수')).toBeTruthy()
   input('기준 집단', '지수')
   input('비교 집단', '가설')
   submit('비교 계획')

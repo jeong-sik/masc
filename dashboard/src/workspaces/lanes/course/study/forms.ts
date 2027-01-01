@@ -3,7 +3,7 @@ import { html } from '../../../../lib/html'
 import type { Result } from '../../../../lib/result'
 import type { Recipe } from '../../recipes/catalog'
 import {
-  appendFact, enroll, origins, qualities, stages, startStudy,
+  appendFact, assessedQuality, enroll, origins, qualities, stages, startStudy,
   type Arm, type Entry, type Fact, type Origin, type Plan, type Study,
 } from './ledger'
 
@@ -22,8 +22,8 @@ function choices<T extends string>(options: Record<T, string>) {
 }
 
 export function PlanForm({ recipe, write, reading }: { recipe: Recipe; write: Write; reading: boolean }) {
-  const [design, select] = useState<Plan['design']>('random')
   const example = recipe.measure
+  const [design, select] = useState<Plan['design']>(example?.design ?? 'random')
   const submit = (e: Submit) => {
     const field = read(e)
     const prefer = field('prefer')
@@ -49,8 +49,8 @@ export function PlanForm({ recipe, write, reading }: { recipe: Recipe; write: Wr
         : '이미 관찰한 집단을 직접 고릅니다. 비교 대상에도 같은 지원이 있었을 수 있습니다.'}</p>
       <label>포함할 업무와 단위<input name="population" required defaultValue=${example?.population ?? recipe.when} /></label>
       <div className="pc-controls">
-        <label>기준 집단<input name="baseline" required defaultValue="기존 절차" /></label>
-        <label>비교 집단<input name="candidate" required defaultValue="추가 지원" /></label>
+        <label>기준 집단<input name="baseline" required defaultValue=${example?.baseline ?? '기존 절차'} /></label>
+        <label>비교 집단<input name="candidate" required defaultValue=${example?.candidate ?? '추가 지원'} /></label>
       </div>
       <div className="pc-controls">
         <label>측정 항목<input name="metric" required defaultValue=${example?.metric ?? '사람이 직접 처리한 시간'} /></label>
@@ -120,9 +120,9 @@ export function Evidence({ study, row, write }: { study: Study; row: Entry; writ
   return html`
     <form className="pc-box pc-stack" aria-label="근거 기록" onSubmit=${submit}>
       <h3>${row.id} · ${study.plan[row.arm]}</h3>
-      <small>${origins[row.origin]} · ${latest ? stages[latest.state] : '등록됨'} · 근거 ${row.history.length}건</small>
+      <small>${origins[row.origin]} · ${latest ? stages[latest.state] : '등록됨'} · 근거 ${row.history.length}건 · 품질 ${qualities[assessedQuality(row)]}</small>
       <div className="pc-controls">
-        <label>새 상태<select required value=${state} onChange=${(e: Pick) =>
+        <label>새 상태<select name="state" required value=${state} onChange=${(e: Pick) =>
           select((Object.keys(stages) as Fact['state'][]).find(x => x === e.currentTarget.value) ?? '')}>
           <option value="" disabled>확인한 단계 선택</option>${choices(stages)}
         </select></label>
@@ -136,7 +136,7 @@ export function Evidence({ study, row, write }: { study: Study; row: Entry; writ
         `}
         <label>누적 비용 (${study.plan.costUnit})<input type="number" step="any" min="0" name="cost" placeholder="미확인" /></label>
       </div>
-      <small>채택 여부를 모른 채 측정을 마쳤다면 ‘기간 관찰 완료’를 고르세요. 마지막 기록만 집계합니다. 정정할 때도 측정값과 누적 비용을 적으세요. 비우면 미확인으로 바뀝니다.</small>
+      <small>채택 여부를 모른 채 측정을 마쳤다면 ‘기간 관찰 완료’를 고르세요. 측정값과 비용은 마지막 기록을 씁니다. 비우면 미확인으로 바뀝니다. 품질은 새로 평가할 때까지 직전 평가가 유지됩니다.</small>
       <button className="pb-btn pb-btn--primary" type="submit">근거 추가</button>
     </form>
   `

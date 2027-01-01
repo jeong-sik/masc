@@ -42,6 +42,27 @@ function Records({ study, write, close }: {
   const row = rows.find(item => item.id === id) ?? rows[0]
   const choose = (item: Entry) => { focus(item.origin); pick(item.id) }
   const [notice, note] = useState<{ study: Study; message: string } | null>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const nextField = useRef<'id' | 'state' | null>('id')
+  useLayoutEffect(() => {
+    if (!nextField.current) return
+    panel.current?.querySelector<HTMLElement>(`[name="${nextField.current}"]`)?.focus()
+    nextField.current = null
+  }, [study])
+  const record = (result: Result<Study, string>) => {
+    if (result.ok) {
+      const added = result.value.entries.length > entries.length
+      const saved = added ? result.value.entries.at(-1) : result.value.entries.find(entry =>
+        entry.id === row?.id && entry.origin === origin)
+      if (saved) {
+        nextField.current = 'state'
+        const last = saved.history.at(-1)
+        const action = last ? `${stages[last.state]} 근거를 추가했습니다. 총 ${saved.history.length}건` : '등록했습니다.'
+        note({ study: result.value, message: `${origins[saved.origin]} · ${saved.id} · ${plan[saved.arm]} · ${action}` })
+      }
+    }
+    write(result)
+  }
   const download = () => {
     try {
       downloadStudy(study)
@@ -51,7 +72,7 @@ function Records({ study, write, close }: {
     }
   }
   return html`
-    <div className="pc-stack">
+    <div className="pc-stack" ref=${panel}>
       <section className="pc-box pc-stack">
         <h3>${plan.design === 'random' ? '사전 무작위 배정' : '과거 기록 비교'} · ${entries.length}건 등록</h3>
         <p>${plan.population}</p>
@@ -64,14 +85,14 @@ function Records({ study, write, close }: {
           ` : html`<button type="button" className="pb-btn" onClick=${() => confirm(true)}>비교 닫기</button>`}
         </div>
         ${closing && html`<p>파일에 저장하지 않은 배정과 근거를 잃게 됩니다. 내보낸 파일은 남습니다.</p>`}
-        ${notice?.study === study && html`<small role="status">${notice.message}</small>`}
+        <small role="status">${notice?.study === study ? notice.message : '비교 기록이 열렸습니다. 이 탭에서 작성할 수 있습니다.'}</small>
       </section>
       <section className="pc-box pc-stack">
         <h3>측정할 업무 추가</h3>
         <p>${plan.design === 'random'
           ? '결과를 보기 전에 등록하고 배정된 절차를 따르세요. 배정은 배선을 바꾸거나 실행하지 않습니다.'
           : '관찰한 사실에 맞게 두 집단 중 하나를 선택합니다.'}</p>
-        <${Register} study=${study} write=${write} selected=${choose} />
+        <${Register} study=${study} write=${record} selected=${choose} />
       </section>
       <div className="pc-actions" role="group" aria-label="입력별 집계">
         ${(Object.keys(origins) as Origin[]).map(key => html`
@@ -89,7 +110,7 @@ function Records({ study, write, close }: {
                 return html`<option key=${item.id} value=${item.id}>${item.id} · ${plan[item.arm]} · ${last ? stages[last.state] : '등록됨'}</option>`
               })}
             </select></label>
-            <${Evidence} key=${JSON.stringify([row.id, row.history.length])} study=${study} row=${row} write=${write} />
+            <${Evidence} key=${JSON.stringify([origin, row.id, row.history.length])} study=${study} row=${row} write=${record} />
             <${History} study=${study} row=${row} />
           ` : html`<p className="pc-box">${origins[origin]} 업무가 없습니다. 입력 구분별로 따로 집계합니다.</p>`}
         </div>

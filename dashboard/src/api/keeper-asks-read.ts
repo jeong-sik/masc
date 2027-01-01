@@ -17,6 +17,7 @@ import type { KeeperAskResolutionQuery } from '../__generated__/KeeperAskResolut
 import { fetchRelaySnapshot, type FetchRelayQueryOptions, type FetchRelaySnapshotOptions } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
+import { isKeeperRequestId } from '../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString } from '../lib/json-coerce'
 import { decodeFailed } from '../core/transport'
 
@@ -185,7 +186,7 @@ function isOpenAskResolution(resolution: RelayOpenAskRow['resolution']): boolean
 
 /** The server treats identifiers as opaque. Never redirect an answer by trimming one. */
 function uniqueAskPart(value: string, seen: Set<string>): boolean {
-  if (!asNonEmptyString(value) || seen.has(value)) return false
+  if (!isKeeperRequestId(value) || seen.has(value)) return false
   seen.add(value)
   return true
 }

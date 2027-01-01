@@ -39,6 +39,17 @@ describe('Keeper Ask receipts', () => {
     expect(posts).toEqual([['/api/v1/keepers/ask-answer', 'POST', { name: 'writer', ask_id: 'a1', answers }]])
   })
 
+  it('sends and checks the original Ask, question and choice IDs including Unicode spaces', async () => {
+    const posts = serve({})
+    const askId = '\u00a0'
+    const submitted = [
+      { question_id: '\u00a0', response: { kind: 'chose', choice_ids: ['\u00a0'] } },
+      { question_id: ' one ', response: { kind: 'skipped' } },
+    ] as const
+    expect((await recordKeeperAnswer({ ...target, askId }, submitted)).ok).toBe(true)
+    expect(posts).toEqual([['/api/v1/keepers/ask-answer', 'POST', { name: target.keeper, ask_id: askId, answers: submitted }]])
+  })
+
   it('does not send an answer without a signed-in actor', async () => {
     const posts = serve({})
     resetAuthStateForTests()

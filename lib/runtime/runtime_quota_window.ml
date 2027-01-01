@@ -91,9 +91,10 @@ type observed =
   ; rests_until : float
   }
 
-(* What was stated of a payment and what was stated of a usage window stand
-   side by side: newer usage takes back the second and says nothing of the
-   first. The statement that ends last is first, and it rests the scope. *)
+(* Statements that newer evidence can take back one without the other stand
+   side by side: of a payment and of a usage window, and a nearer reset stated
+   after a farther one. The statement that ends last is first, and it rests
+   the scope. *)
 type window =
   | Until of stated * stated list
   | Observed of observed
@@ -158,8 +159,10 @@ let unanswered = [ refused_calls; spent_reads ]
    decides the rest, which room and an answered small request leave alone. *)
 module Settled = Runtime_scope_answers.Make (Scope)
 
-(* Whether [noted_at] is before the end of the stated window [scope] holds,
-   which then explains a refusal without a reset. *)
+(* Whether [noted_at] is before the end of the stated window [scope] holds. The
+   window then explains an undated refusal, which is kept but neither rests the
+   scope nor shows: newer evidence can take the window back and leave the
+   refusal to stand for itself. *)
 let inside_stated scope noted_at =
   match latest scope with
   | Some (Until (first, _)) -> not (eligible noted_at first.resets_at)
@@ -172,11 +175,13 @@ let leave_unanswered scope (observed : observed) =
     | Usage_read -> spent_reads
   in
   if Settled.after_answer scope observed.noted_at
-     && not (inside_stated scope observed.noted_at)
   then
     match Unanswered.find_opt facts scope with
     | Some held when not (eligible observed.noted_at held.noted_at) -> ()
     | Some _ | None -> Unanswered.replace facts scope observed
+
+let held_unanswered scope =
+  List.filter_map (fun facts -> Unanswered.find_opt facts scope) unanswered
 
 let explain_unanswered ~through scope =
   List.iter
@@ -191,13 +196,16 @@ let settle ~through scope =
   Settled.remember scope through;
   explain_unanswered ~through scope
 
-(* A stated window that ran to its end still explains the undated refusals
-   from before it that arrive once another entry has taken its place. The
-   boundary is inclusive, the reset is exclusive. *)
+(* What was noted without a reset by [through] neither rests the scope nor
+   shows from now on, also when it arrives later. *)
+let explain ~through scope =
+  Answers.remember scope through;
+  settle ~through scope
+
+(* A stated window that ran to its end explains the undated refusals from
+   before it. The boundary is inclusive, the reset is exclusive. *)
 let ran_out scope resets_at =
-  if Float.is_finite resets_at then (
-    Answers.remember scope (Float.pred resets_at);
-    Settled.remember scope (Float.pred resets_at))
+  if Float.is_finite resets_at then explain ~through:(Float.pred resets_at) scope
 
 (* The entry that still rests [scope] at [now]. A read changes nothing: a view
    also asks who answers at a later time, and that question must not end a rest
@@ -238,19 +246,18 @@ let stated_window (statements : stated list) =
   | [] -> None
   | first :: rest -> Some (Until (first, rest))
 
-(* Of two statements about the same thing the longer one stands, dated by the
-   newer of the two: what came between them ends neither. *)
+(* Each reset keeps the moment it was stated, so evidence from between two
+   statements takes back only the older. A statement is dropped once another
+   about the same thing is at least as new and lasts at least as long. *)
 let with_statement (stated : stated) held =
-  let same, other =
-    List.partition
-      (fun (held : stated) -> Bool.equal (of_usage held.cause) (of_usage stated.cause))
-      held
+  let covers (a : stated) (b : stated) =
+    Bool.equal (of_usage a.cause) (of_usage b.cause)
+    && Float.compare a.noted_at b.noted_at >= 0
+    && Float.compare a.resets_at b.resets_at >= 0
   in
-  let longer (a : stated) (b : stated) =
-    let stands = if Float.compare b.resets_at a.resets_at >= 0 then b else a in
-    { stands with noted_at = Float.max a.noted_at b.noted_at }
-  in
-  other @ [ List.fold_left longer stated same ]
+  if List.exists (fun held -> covers held stated) held
+  then held
+  else stated :: List.filter (fun held -> not (covers stated held)) held
 
 (* Takes back what newer evidence answers, and says whether anything went. *)
 let drop_taken_back scope held =
@@ -265,16 +272,14 @@ let drop_taken_back scope held =
 let note_until ~now ~scope ~cause ~resets_at =
   let stated : stated = { resets_at; noted_at = now; cause } in
   Stdlib.Mutex.protect mu (fun () ->
-    if not (taken_back scope stated) then (
-      if Float.is_finite resets_at then
-        explain_unanswered ~through:(Float.pred resets_at) scope;
+    if not (taken_back scope stated) then
       match latest scope with
       | Some (Observed { noted_at; _ }) when Float.compare resets_at noted_at <= 0 ->
         ran_out scope resets_at
       | Some (Until (first, rest)) ->
         Option.iter (install scope) (stated_window (with_statement stated (first :: rest)))
       (* A stated reset is more than an observation, so it replaces one. *)
-      | Some (Observed _) | None -> install scope (Until (stated, []))));
+      | Some (Observed _) | None -> install scope (Until (stated, [])));
   Runtime_candidate_backpressure.notify_rest_recorded ()
 
 let note_exhausted_at ~now ~scope ~source ~resets_at =
@@ -289,6 +294,34 @@ let note_read_spent_until_at ~now ~scope ~resets_at =
 
 let note_read_spent_until ~scope ~resets_at =
   note_read_spent_until_at ~now:(Unix.gettimeofday ()) ~scope ~resets_at
+
+(* Lets an observation rest the scope unless something says more. Callers hold
+   [mu]. *)
+let rest_on_observation scope (observed : observed) =
+  let now = observed.noted_at in
+  match latest scope, observed.cause with
+  | _, _ when not (Answers.after_answer scope now) -> ()
+  (* A stated window still ahead says more; do not weaken it. *)
+  | Some (Until ({ resets_at; _ }, _)), (Refused _ | Usage_read)
+    when not (eligible now resets_at) -> ()
+  | Some (Observed { noted_at; _ }), (Refused _ | Usage_read)
+    when not (eligible now noted_at) -> ()
+  (* A read already answered the question a refusal asks, until its rest
+     ends. *)
+  | Some (Observed { cause = Usage_read; rests_until; _ }), Refused _
+    when not (eligible now rests_until) -> ()
+  | Some (Until ({ resets_at; _ }, _)), (Refused _ | Usage_read) ->
+    ran_out scope resets_at;
+    install scope (Observed observed)
+  | (Some (Observed _) | None), (Refused _ | Usage_read) ->
+    install scope (Observed observed)
+
+(* Once a stated window is taken back, what it covered stands for itself.
+   Callers hold [mu] and have settled what the newer evidence answers. *)
+let rest_on_what_is_left scope =
+  held_unanswered scope
+  |> List.sort (fun (a : observed) (b : observed) -> Float.compare a.noted_at b.noted_at)
+  |> List.iter (rest_on_observation scope)
 
 let note_observed_at ~now ~scope cause =
   (* NDT-OK: the wall clock is the default moment an observation is noted,
@@ -308,23 +341,10 @@ let note_observed_at ~now ~scope cause =
   in
   Stdlib.Mutex.protect mu (fun () ->
     if not (out_of_date ()) then (
-      leave_unanswered scope observed;
-      match latest scope, cause with
-      | _, _ when not (Answers.after_answer scope now) -> ()
-      (* A stated window still ahead says more; do not weaken it. *)
-      | Some (Until ({ resets_at; _ }, _)), (Refused _ | Usage_read)
-        when not (eligible now resets_at) -> ()
-      | Some (Observed { noted_at; _ }), (Refused _ | Usage_read)
-        when not (eligible now noted_at) -> ()
-      (* A read already answered the question a refusal asks, until its rest
-         ends. *)
-      | Some (Observed { cause = Usage_read; rests_until; _ }), Refused _
-        when not (eligible now rests_until) -> ()
-      | Some (Until ({ resets_at; _ }, _)), (Refused _ | Usage_read) ->
-        ran_out scope resets_at;
-        install scope (Observed observed)
-      | (Some (Observed _) | None), (Refused _ | Usage_read) ->
-        install scope (Observed observed)));
+      (* An expired stated window gives way first, and settles what it
+         explained before this observation is kept. *)
+      rest_on_observation scope observed;
+      leave_unanswered scope observed));
   Runtime_candidate_backpressure.notify_rest_recorded ()
 
 (* Real provider paths keep the wall clock; a caller that already holds the
@@ -340,30 +360,37 @@ let note_observed_exhausted_at ~now ~scope ~source =
   note_observed_at ~now ~scope (Refused source)
 
 (* A provider can open a window before the reset it stated. Room found by a
-   read takes back what was said of a usage window before the read was asked
-   for. A spent read explains the calls refused until its rest ended, and room
-   takes back both. A call refused after that rest asked again, and this read
-   may be the one it prompted, so room does not explain it. *)
+   read takes back the usage windows stated before the read was asked for. A
+   call refused without a reset under such a window then rests the scope for
+   its own time, whichever of the three arrived first. Past that time a refusal
+   for the quota has nothing more to say, but one for a payment still shows: an
+   account out of credits can have room in every usage window.
+
+   A spent read without a reset is taken back with the calls refused until its
+   rest ended, which it explains. A call refused after that rest asked again,
+   and this read may be the one it prompted. *)
 let note_read_room_left_at ~asked_at ~scope =
+  let before_it noted_at = Float.compare noted_at asked_at < 0 in
   Stdlib.Mutex.protect mu (fun () ->
     room_from scope asked_at;
     let ended =
       match live_entry ~scope ~now:asked_at with
       | Some (Until (first, rest)) -> drop_taken_back scope (first :: rest)
-      | Some (Observed { cause = Usage_read; noted_at; _ }) ->
-        let older = Float.compare noted_at asked_at < 0 in
-        if older then forget scope;
-        older
-      | Some (Observed { cause = Refused _; _ }) | None -> false
+      | Some (Observed { cause = Usage_read; noted_at; _ }) when before_it noted_at ->
+        forget scope;
+        true
+      | Some (Observed { cause = Refused _ | Usage_read; _ }) | None -> false
     in
+    (match Unanswered.find_opt spent_reads scope with
+     | Some { noted_at; rests_until; _ } when before_it noted_at ->
+       explain ~through:(Float.min asked_at (Float.pred rests_until)) scope
+     | Some _ | None -> ());
     if ended then (
-      Answers.remember scope asked_at;
-      settle ~through:asked_at scope)
-    else
-      match Unanswered.find_opt spent_reads scope with
-      | Some { noted_at; rests_until; _ } when Float.compare noted_at asked_at < 0 ->
-        settle ~through:(Float.min asked_at (Float.pred rests_until)) scope
-      | Some _ | None -> ());
+      rest_on_what_is_left scope;
+      match Unanswered.find_opt refused_calls scope with
+      | Some { cause; noted_at; _ } when of_usage cause && before_it noted_at ->
+        Unanswered.remove refused_calls scope
+      | Some _ | None -> ()));
   Runtime_candidate_backpressure.notify_rest_recorded ()
 
 let rests_on_usage ~scope ~now =
@@ -379,8 +406,7 @@ let rests_on_usage ~scope ~now =
 
 (* Callers hold [mu]. *)
 let succeeded_at ~answered_at scope =
-  Answers.remember scope answered_at;
-  settle ~through:answered_at scope;
+  explain ~through:answered_at scope;
   match latest scope with
   (* A call that got through without saying when it was sent clears an
      observation only. It may be older than the time a window stated. *)
@@ -400,10 +426,13 @@ let note_answered_at ~started_at ~answered_at ~scope =
        Code and Codex report their windows during a turn, so a call sent
        before that says nothing of what the account does now. *)
     served_from scope started_at;
-    (match live_entry ~scope ~now:answered_at with
-     | Some (Until (first, rest)) -> ignore (drop_taken_back scope (first :: rest) : bool)
-     | Some (Observed _) | None -> ());
-    succeeded_at ~answered_at scope);
+    let ended =
+      match live_entry ~scope ~now:answered_at with
+      | Some (Until (first, rest)) -> drop_taken_back scope (first :: rest)
+      | Some (Observed _) | None -> false
+    in
+    succeeded_at ~answered_at scope;
+    if ended then rest_on_what_is_left scope);
   Runtime_candidate_backpressure.notify_rest_recorded ()
 
 type payment_observation = scope * window
@@ -469,7 +498,9 @@ let read ~scope ~now =
   let entry, left =
     Stdlib.Mutex.protect mu (fun () ->
       ( live_entry ~scope ~now
-      , List.filter_map (fun facts -> Unanswered.find_opt facts scope) unanswered ))
+      , List.filter
+          (fun (observed : observed) -> not (inside_stated scope observed.noted_at))
+          (held_unanswered scope) ))
   in
   { spent = Option.map (project_window spent_of) entry
   ; unanswered = List.map (fun (observed : observed) -> observed.cause, observed.noted_at) left

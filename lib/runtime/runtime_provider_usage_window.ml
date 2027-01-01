@@ -473,8 +473,8 @@ type codex_read =
 let decode_codex_rate_limits_read response =
   let path = "account/rateLimits/read" in
   let* fields = fields_at ~path response in
-  let* usage_allowed = optional_as bool_at ~path "ordinaryUsageAllowed" fields in
-  let* windows =
+  let* stated_allowed = optional_as bool_at ~path "ordinaryUsageAllowed" fields in
+  let* windows, usage_allowed =
     match List.assoc_opt "rateLimitsByLimitId" fields with
     | Some (`Assoc buckets) ->
       let path = member_path path "rateLimitsByLimitId" in
@@ -484,10 +484,12 @@ let decode_codex_rate_limits_read response =
              codex_snapshot ~keyed_by:key ~path:(member_path path key) snapshot)
           buckets
       in
-      Ok (List.concat per_bucket)
+      Ok (List.concat per_bucket, stated_allowed)
     | None | Some `Null ->
       let* snapshot = required ~path "rateLimits" fields in
-      codex_snapshot ~path:(member_path path "rateLimits") snapshot
+      let* windows = codex_snapshot ~path:(member_path path "rateLimits") snapshot in
+      (* One limit out of several says nothing of the others. *)
+      Ok (windows, None)
     | Some _ ->
       Error
         (Wrong_type

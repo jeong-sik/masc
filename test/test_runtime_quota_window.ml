@@ -244,10 +244,10 @@ let test_what_ends_a_stated_window_early () =
       , Some resets_at )
     ; ( "room from before a refusal that stated a nearer reset"
       , (fun () -> quota 0.; quota ~until:near 5.; room 4.)
-      , Some resets_at )
+      , Some near )
     ; ( "an older refusal with a farther reset does not date the newer one back"
       , (fun () -> quota 5.; quota ~until:far 2.; room 4.)
-      , Some far )
+      , Some resets_at )
     ; "a refusal from before the room that arrives late", (fun () -> quota 0.; room 6.; quota 3.), None
     ; ( "a spent read from before the room that arrives late"
       , (fun () -> read_spent 0.; room 6.; read_spent 3.)
@@ -271,32 +271,83 @@ let test_what_ends_a_stated_window_early () =
     ]
 ;;
 
-(* A stated reset turns away undated refusals until its time. Once the account
-   has opened early, a refusal counts again, or an account that was spent a
-   second time would be called on every turn until the old reset. *)
-let test_a_refusal_counts_after_an_early_opening () =
-  let noted = 1_000. and resets_at = 500_000. in
-  let opened = noted +. 10. in
+let rec every_order = function
+  | [] -> [ [] ]
+  | events ->
+    List.concat_map
+      (fun ((name, _) as event) ->
+         List.filter (fun (other, _) -> not (String.equal other name)) events
+         |> every_order
+         |> List.map (fun later -> event :: later))
+      events
+;;
+
+(* Calls and usage reads overlap, so what they say can reach the store in any
+   order. What happened decides the rest, not what was noted first. *)
+let test_the_order_of_arrival_does_not_matter () =
+  let scope = provider_scope "any-order" in
+  let cap = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () in
+  let far = 500_000. and near = 400_000. in
+  let asked_at = 1_020. and answered_at = 1_022. in
+  let stated ~resets_at now =
+    ( Printf.sprintf "reset %.0f stated at %.0f" resets_at now
+    , fun () ->
+        Q.note_exhausted_at ~now ~scope ~source:Q.Provider_quota_refused ~resets_at ) in
+  let refused source now =
+    ( Printf.sprintf "refused without a reset at %.0f" now
+    , fun () -> Q.note_observed_exhausted_at ~now ~scope ~source ) in
+  let room = "room", fun () -> Q.note_read_room_left_at ~asked_at ~scope in
+  let answer = "answer", fun () -> Q.note_answered_at ~started_at:asked_at ~answered_at ~scope in
+  let check_orders title events expected =
+    List.iter
+      (fun events ->
+         reset ();
+         List.iter (fun (_, note) -> note ()) events;
+         Alcotest.(check bool)
+           (title ^ ": " ^ String.concat ", " (List.map fst events))
+           true
+           (Q.rest ~scope ~now:1_030. = expected))
+      (every_order events)
+  in
+  let until at = Some (Q.Observed_until (at +. cap)) in
   List.iter
-    (fun (label, open_early) ->
-      List.iter
-        (fun (when_, at, rests) ->
-          reset ();
-          let scope = provider_scope "spent-twice" in
-          Q.note_read_spent_until_at ~now:noted ~scope ~resets_at;
-          open_early scope;
-          Q.note_observed_exhausted_at ~now:at ~scope ~source:Q.Provider_quota_refused;
-          Alcotest.(check bool) (label ^ ": " ^ when_) rests
-            (Q.is_exhausted ~scope ~now:(opened +. 1.));
-          Alcotest.(check int) (label ^ ": " ^ when_ ^ ", as a view shows it")
-            (if rests then 1 else 0)
-            (List.length (Q.read ~scope ~now:(opened +. 1.)).Q.unanswered))
-        [ "a refusal after it", opened +. 1., true
-        ; "a refusal before it that arrived late", opened -. 1., false
-        ])
-    [ "room", (fun scope -> Q.note_read_room_left_at ~asked_at:opened ~scope)
-    ; ( "answer"
-      , fun scope -> Q.note_answered_at ~started_at:(noted +. 1.) ~answered_at:opened ~scope )
+    (fun source ->
+       let of_source at = [ stated ~resets_at:far 1_010.; refused source at ] in
+       check_orders "refused before the read was sent" (room :: of_source 1_015.) (until 1_015.);
+       check_orders "refused while the read was under way" (room :: of_source 1_025.)
+         (until 1_025.);
+       check_orders "refused before the answered call" (answer :: of_source 1_015.) None;
+       check_orders "refused after the answered call" (answer :: of_source 1_025.) (until 1_025.))
+    [ Q.Provider_quota_refused; Q.Payment_refused ];
+  List.iter
+    (fun evidence ->
+       check_orders "a nearer reset stated after the evidence"
+         [ stated ~resets_at:far 1_010.; evidence; stated ~resets_at:near 1_025. ]
+         (Some (Q.Reset_stated near)))
+    [ room; answer ]
+;;
+
+(* A window a read took back no longer explains what was refused under it. Once
+   its own rest is over, a refusal for the quota says nothing more, but the
+   account may still be out of credits. *)
+let test_what_shows_after_an_early_opening () =
+  let scope = provider_scope "opened" in
+  let noted = 1_000. and resets_at = 500_000. in
+  List.iter
+    (fun (label, source, expected) ->
+       reset ();
+       Q.note_observed_exhausted_at ~now:noted ~scope ~source;
+       Q.note_read_spent_until_at ~now:(noted +. 1.) ~scope ~resets_at;
+       let opened = noted +. 86_400. in
+       Alcotest.(check int) (label ^ ": the window explains it") 0
+         (List.length (Q.read ~scope ~now:opened).Q.unanswered);
+       Q.note_read_room_left_at ~asked_at:opened ~scope;
+       let reading = Q.read ~scope ~now:opened in
+       Alcotest.(check bool) (label ^ ": nothing rests the account") true
+         (Option.is_none reading.Q.spent);
+       Alcotest.(check bool) label true (reading.Q.unanswered = expected))
+    [ "a refusal for the quota", Q.Provider_quota_refused, []
+    ; "a refusal for a payment", Q.Payment_refused, [ Q.Refused Q.Payment_refused, noted ]
     ]
 ;;
 
@@ -594,8 +645,10 @@ let () =
             test_a_stated_window_outranks_an_observation
         ; Alcotest.test_case "what ends a stated window early" `Quick
             test_what_ends_a_stated_window_early
-        ; Alcotest.test_case "a refusal counts after an early opening" `Quick
-            test_a_refusal_counts_after_an_early_opening
+        ; Alcotest.test_case "the order of arrival does not matter" `Quick
+            test_the_order_of_arrival_does_not_matter
+        ; Alcotest.test_case "what shows after an early opening" `Quick
+            test_what_shows_after_an_early_opening
         ; Alcotest.test_case
             "a passed window gives way to a later observation"
             `Quick

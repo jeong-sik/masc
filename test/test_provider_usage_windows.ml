@@ -3255,6 +3255,18 @@ let test_codex_read_with_room_ends_a_stated_rest () =
     ; "usage is not allowed", answer ~allowed:(`Bool false) [ limit "codex" 1 ], true
     ; "the backend does not know", answer ~allowed:`Null [ limit "codex" 1 ], true
     ; "an older client does not say", answer [ limit "codex" 1 ], true
+    ; ( "the answer lists one limit instead of all"
+      , (match
+           Usage.decode_codex_rate_limits_read
+             (`Assoc
+                 [ "ordinaryUsageAllowed", `Bool true
+                 ; "rateLimits", snd (limit "codex" 1)
+                 ; "rateLimitsByLimitId", `Null
+                 ])
+         with
+         | Ok read -> read
+         | Error error -> fail (Usage.decode_error_to_string error))
+      , true )
     ]
 ;;
 

@@ -206,8 +206,9 @@ type codex_read =
   { report : report
   ; usage_allowed : bool option
     (** [ordinaryUsageAllowed]: whether the backend lets the account use what
-        its plan includes. [None] when the answer does not say. Codex's schema
-        tells clients not to infer it from percentages or reset times. *)
+        its plan includes. [None] when the answer does not say, or lists one limit
+        instead of all of them. Codex's schema tells clients not to infer it
+        from percentages or reset times. *)
   }
 
 val decode_codex_rate_limits_read : Yojson.Safe.t -> (codex_read, decode_error) result
@@ -484,7 +485,9 @@ val restore :
     still ahead of [now] rest the scope until it. A spent window without a
     stated reset rests nothing here, since that rest is measured from the
     moment of observation. Sources {!record} never rests a scope for
-    (Claude Code events, Codex) only get their windows back. *)
+    (Claude Code events, Codex) only get their windows back. The history does
+    not hold calls that were answered, so a rest that only an answer had ended
+    comes back, until the next read finds room or a call is answered. *)
 
 val set_record_observer :
   (scope:Runtime_quota_window.scope -> observed_at:float -> report -> unit) -> unit

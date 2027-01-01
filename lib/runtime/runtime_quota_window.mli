@@ -60,11 +60,11 @@ type cause =
 
 val note_exhausted : scope:scope -> source:refusal -> resets_at:float -> unit
 (** Remember that a refusal of kind [source] stated [scope] is exhausted until
-    [resets_at] (Unix epoch seconds).  A later [resets_at] for the same
-    scope extends the window and takes its cause; an earlier one is ignored
-    so a stale retry hint cannot shorten a window a fresher response already
-    established. What is stated of a payment and what is stated of a usage
-    window are kept apart; the one that ends last rests the scope.
+    [resets_at] (Unix epoch seconds). The statement that ends last rests the
+    scope and gives its cause, so a stale retry hint cannot shorten a window a
+    fresher response already established. A nearer reset stated later, and one
+    of a payment beside one of a usage window, are kept as well: each ends by
+    evidence newer than itself.
 
     The window ends before [resets_at] when something newer says the account
     serves: {!note_read_room_left_at} or {!note_answered_at}. A statement
@@ -113,7 +113,9 @@ val note_read_room_left_at : asked_at:float -> scope:scope -> unit
     {!note_read_spent_until}, and a {!note_read_without_reset}. A provider can
     open a window before the reset it stated. A payment refusal that stated a
     reset, and a refusal that stated none, keep their rest: an account out of
-    credits can have room in every usage window.
+    credits can have room in every usage window. A refusal without a reset that
+    came under a window taken back here rests the scope from its own moment.
+    Once that is over, a payment refusal stays [unanswered] in {!read}.
 
     If an earlier read found the window spent, that read no longer holds. It
     also explained every call refused before its rest ended, even one refused
@@ -209,10 +211,12 @@ type reading =
             the account said, so these outlive the rest. One ends when
             - the account answers a call, or the smallest request, after it
               ({!note_succeeded_at}, {!note_small_request_answered});
-            - the provider states a reset later than it. The stated window
-              then explains every undated refusal from before that reset, an
-              HTTP 402 included;
+            - the provider states a reset later than it and that window runs
+              to its end. The stated window explains every undated refusal from
+              before that reset, an HTTP 402 included, so none shows while it
+              lasts either;
             - a later usage read finds room, for what the spent read explains
+              and for a quota refusal under a stated window the room ends
               ({!note_read_room_left_at}).
 
             A refusal reported late, from before one of these, is not left. *)

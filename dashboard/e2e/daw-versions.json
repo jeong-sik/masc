@@ -1,0 +1,62 @@
+{
+  "base": "ea024641f0c6434bed861aaf1553ca9dd4054a3f",
+  "head": "9cd802a6e788288667edd3deef929a7a66814ada",
+  "files": {
+    "studio-web/note-index.mjs": {
+      "base": "0922781221faa83af09bff857101d7d3f791a3be",
+      "change": "4ca1a039e7cd25725b47b9dfcef41af804f804a0",
+      "table": [
+        [
+          80,
+          0,
+          "const blockSize = 32"
+        ],
+        [
+          24,
+          34
+        ],
+        [
+          19,
+          1
+        ],
+        [
+          13,
+          5,
+          "    index = new Map()",
+          "    for (let i = 0; i < notes.length; i++) index.set(notes[i].id, i)"
+        ],
+        [
+          3,
+          6
+        ]
+      ]
+    },
+    "studio-web/studio.mjs": {
+      "base": "503b8d92b718c6eebf7ce74dbf07eeb8ba7b3ea8",
+      "change": "3d1ad77bb77e5b1b723ea8c4d6ca7f1be2987c41",
+      "table": [
+        [
+          3618,
+          1
+        ],
+        [
+          2320,
+          1
+        ],
+        [
+          2278,
+          1
+        ],
+        [
+          377,
+          1
+        ],
+        [
+          31,
+          1,
+          "import { noteById, noteCandidates, notesFor, noteInView, replaceNoteValues } from './note-index.mjs'"
+        ]
+      ]
+    }
+  }
+}

@@ -13,6 +13,7 @@
  ; Sqlite3 here has no READONLY open (Masc_sqlite3, #36195).
  (flags (:standard -open Masc_sqlite3))
  (libraries
+  cmarkit
   digestif
   eio
   eio.unix

@@ -9,6 +9,7 @@
   masc
   masc.lane_addon_call_context
   masc.madeof_worker
+  masc.string_util
   mcp_protocol
   mcp_protocol.eio
   unix

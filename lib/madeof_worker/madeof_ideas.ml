@@ -8,28 +8,94 @@ type sheet = { text : string; ids : string list }
 (* A question carries the whole sheet, and it has to fit into one reply. *)
 let most_bytes = 256 * 1024
 
-let bare cell =
-  String.of_seq (Seq.filter (function '*' | '`' | ' ' | '\t' -> false | _ -> true) (String.to_seq cell))
+module Inline = Cmarkit.Inline
+module Block = Cmarkit.Block
 
-let first_cell line = match String.split_on_char '|' (String.trim line) with
-  | "" :: cell :: _ :: _ -> Some (bare cell)
+(* Accept a number on its own, optionally wrapped in emphasis or code.
+   Do not assemble an identifier by deleting punctuation or interior spaces. *)
+let rec fact_number = function
+  | Inline.Text (id, _) -> Some id
+  | Inline.Code_span (code, _) -> Some (Inline.Code_span.code code)
+  | Inline.Emphasis (em, _) | Inline.Strong_emphasis (em, _) -> fact_number (Inline.Emphasis.inline em)
+  | Inline.Inlines ([ one ], _) -> fact_number one
   | _ -> None
 
-let is_rule cell = String.contains cell '-' && String.for_all (function '-' | ':' -> true | _ -> false) cell
+let nonblank value = Result.is_ok (Argument_shape.read Argument_shape.text "fact" (`String value))
 
-(* The row above a rule names the columns. *)
-let rec ids_of = function
-  | Some _ :: (Some below :: _ as rest) when is_rule below -> ids_of rest
-  | Some cell :: rest when not (String.equal cell "" || is_rule cell) -> cell :: ids_of rest
-  | (Some _ | None) :: rest -> ids_of rest
-  | [] -> []
+let has_words (cell, _) =
+  Inline.to_plain_text ~break_on_soft:false cell
+  |> List.exists (List.exists nonblank)
+
+let spellings text cell id =
+  (* Either the number as read, or exactly what was written in its cell.
+     For example F2 and **F2** name the same row, but F*2 does not. *)
+  let loc = Cmarkit.Meta.textloc (Inline.meta cell) in
+  if Cmarkit.Textloc.is_none loc || Cmarkit.Textloc.is_empty loc then [ id ]
+  else
+    let first = Cmarkit.Textloc.first_byte loc and last = Cmarkit.Textloc.last_byte loc in
+    let source = String.trim (String.sub text first (last - first + 1)) in
+    if String.equal source id then [ id ] else [ id; source ]
+
+module Number_map = Map.Make (String)
+
+(* A table may not interrupt a paragraph. A missing closing pipe can
+   therefore turn the rest of the table into prose. Only Cmarkit can
+   admit a row. Check that it accounted for every apparent row too. *)
+let fact_rows text =
+  let lines =
+    String_util.replace_substring ~needle:"\r\n" ~by:"\n" text
+    |> String.map (function '\r' -> '\n' | c -> c)
+    |> String.split_on_char '\n'
+  in
+  let rows = Array.of_list (List.map (fun line ->
+      if String.starts_with ~prefix:"|" (String.trim line) then
+        Error "is outside a table. Leave a blank line after prose and put | at both ends of every row"
+      else Ok []) lines) in
+  let mark meta result =
+    let loc = Cmarkit.Meta.textloc meta in
+    let first = fst (Cmarkit.Textloc.first_line loc) and last = fst (Cmarkit.Textloc.last_line loc) in
+    Array.fill rows (first - 1) (last - first + 1) result
+  in
+  let row ((kind, meta), _) = match kind with
+    | `Header _ | `Sep _ -> mark meta (Ok [])
+    | `Data ((cell, _) :: others) when List.exists has_words others ->
+      (match fact_number cell with
+       | Some id when nonblank id -> mark meta (Ok (spellings text cell (String.trim id)))
+       | Some _ | None -> mark meta (Error "needs a plain fact number, optionally in emphasis or inline code"))
+    | `Data _ -> mark meta (Error "needs content after the fact number")
+  in
+  let block _folder () = function
+    | Block.Ext_table (table, _) -> List.iter row (Block.Table.rows table); Cmarkit.Folder.ret ()
+    | Block.Code_block (_, meta) | Block.Ext_math_block (_, meta) -> mark meta (Ok []); Cmarkit.Folder.ret ()
+    | _ -> Cmarkit.Folder.default
+  in
+  Cmarkit.Doc.of_string ~strict:false ~locs:true text |> Cmarkit.Folder.fold_doc (Cmarkit.Folder.make ~block ()) ();
+  rows
+
+let fact_numbers text =
+  let rows = fact_rows text in
+  let rec visit i seen ids =
+    if i = Array.length rows then Ok (List.rev ids) else
+    let line = i + 1 in
+    match rows.(i) with
+    | Error why -> Error (Printf.sprintf "line %d %s" line why)
+    | Ok names ->
+      match List.find_map (fun name ->
+          Option.map (fun prior -> name, prior) (Number_map.find_opt name seen)) names with
+      | Some (name, prior) ->
+        Error (Printf.sprintf "line %d repeats fact number “%s” from line %d" line name prior)
+      | None ->
+        let seen = List.fold_left (fun seen name -> Number_map.add name line seen) seen names in
+        visit line seen (List.rev_append names ids) in
+  visit 0 Number_map.empty []
 
 let sheet text =
   if String.length text > most_bytes then Error (Printf.sprintf "must have at most %d bytes" most_bytes)
   else if not (String_util.is_valid_utf8 text) then Error "must be UTF-8 text"
-  else match ids_of (List.map first_cell (String.split_on_char '\n' text)) with
-    | [] -> Error "must have a Markdown table whose first column numbers the facts"
-    | ids -> Ok { text; ids }
+  else match fact_numbers text with
+    | Error why -> Error why
+    | Ok [] -> Error "must have a Markdown table with a numbered fact"
+    | Ok ids -> Ok { text; ids }
 
 (* -- Answers. -- *)
 
@@ -55,7 +121,7 @@ type ranking = { order : Laws.slot list; notes : (Laws.slot * note) list }
 type answer = (idea, ranking, string) Laws.news
 
 let facts_of { ids; _ } = checked (fun named ->
-    match Laws.unknown_fact (fun one id -> String.equal (bare one) id) ids named with
+    match Laws.unknown_fact String.equal ids (List.map String.trim named) with
     | None -> Ok named
     | Some one ->
       Error (Printf.sprintf "has %s, which the sheet does not have. It has %s" one (String.concat ", " ids)))

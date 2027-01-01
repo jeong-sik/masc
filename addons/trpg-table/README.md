@@ -76,12 +76,15 @@ that the scene does not offer, another shape, or none at all. The seat holds
 back that round, and the declaration says why. So a round never waits for a
 seat that has been answered for.
 
-A model that answers out of shape is asked once more, with the reason: for each
-scene, for the epilogue and for the next story. The operator is asked about a
-second such answer to the same scene, and about a narration that no model
-answered or that is too long to keep: they have it asked again or end the
-campaign. A next story waits for them in the same cases: `next_last_refused` on
-the table's row says why, and the `then` action asks again. The log holds the
+A model that answers out of shape is asked once more, with the reason, when that
+is the first thing to go wrong with a scene, the epilogue or a next story. The
+operator is asked about every later answer that cannot be used, also when what
+went wrong before was something else. They are asked at once when no model
+answered, when the model did not take the request (`input_refused`), when its
+answer was cut at the output limit (`output_limit_reached`) and when a narration
+is too long to keep. They have the scene asked for again or end the campaign. A
+next story waits for them in the same cases: `next_last_refused` on the table's
+row says why, and the `then` action asks again. The log holds the
 table's own second request for a next story as a `then_set` on the line of the
 `next_refused`.
 

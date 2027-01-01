@@ -364,6 +364,30 @@ let by_answers_alone folder =
   write flow "the operator stops it there" (T.Flow.follows flow Campaigns.Stop ~at:71.0);
   asks "nothing is asked any more" [] flow
 
+(* The rounds, up to the one that decides the campaign. *)
+let rec decided folder at =
+  let flow = table folder in
+  match (last flow).turns.decided, listed flow with
+  | Some _, _ -> flow, at
+  | None, _ when at > 60.0 -> Alcotest.fail "the campaign is not decided"
+  | None, [] -> Alcotest.fail "nothing is asked and the campaign is not decided"
+  | None, request :: _ ->
+    Alcotest.(check bool) (output request ^ " is taken") true
+      (delivers flow (id request) (an_answer (last flow) request ~at) ~at);
+    decided folder (at +. 1.0)
+
+let an_epilogue_out_of_shape folder =
+  opens (table folder);
+  let flow, at = decided folder 2.0 in
+  let first = asked flow "narrate" in
+  brings flow "narrate" unreadable ~at;
+  let again = asked (table folder) "narrate" in
+  Alcotest.(check bool) "asked for once more, by another name" false (String.equal (id first) (id again));
+  Alcotest.(check string) "told why its answer was refused" (Option.get (last flow).stall).reason
+    (text (get "refused" (told again)));
+  brings flow "narrate" playable ~at:(at +. 1.0);
+  asks "a scene in its place is the operator's to decide about" [ "ask" ] (table folder)
+
 (* -- The story of the next campaign. -- *)
 
 (* A campaign that is over, and another is to follow. *)
@@ -463,6 +487,7 @@ let () =
       case "a scene that offers a choice twice" (asked_once_more same_twice);
       case "a scene that the host could not read" (asked_once_more unreadable);
       case "one answer out of shape in each scene" once_more_in_each_scene;
+      case "an epilogue out of shape" an_epilogue_out_of_shape;
       case "a scene that nobody told" nobody_told;
       case "a scene that no reply could show" without_room;
       case "a picture that could not be refused" without_room_for_a_refusal;

@@ -449,6 +449,8 @@ context. For a single-model llama.cpp server it reads `/props`. Setup leaves out
 models without a reported window and those that cannot use tools. When tool
 support is unknown, the terminal lets you declare it explicitly if you know the
 model supports tool calls. The default and `setup --connect` leave it out.
+When the optional `/props` page refuses the read but the current model list
+provides a window, setup shows the HTTP status and can use the listed window.
 Leaving out one model keeps the other choices. Setup asks the first model of
 each account and every additional model you described in this save. A template
 that cannot take tools rules a model out. A template that can take tools or a

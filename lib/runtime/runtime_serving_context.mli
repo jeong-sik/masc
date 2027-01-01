@@ -1,6 +1,13 @@
 (** Observe the selected local model's serving window, never its architectural
     maximum. Only [load=true] may preload the selected Ollama model. *)
-type source = Running_model | Configured_model | Serving_endpoint | Not_reported
+type source =
+  | Running_model
+  | Configured_model
+  | Serving_endpoint
+  | Not_reported
+  | Props_unavailable of int
+      (** HTTP status of the optional properties page. The current model list
+          named the model and a window. No serving window has been observed. *)
 type observation = {
   model : string;
   context : int option;
@@ -16,5 +23,6 @@ type observation = {
 val observe : sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
   Runtime_model_discovery.connection -> model:string -> load:bool ->
   (Yojson.Safe.t, Runtime_model_discovery.error) result
-(** Reports the resolved [protocol] together with the serving observations so
-    consumers need not infer the protocol from a service's name. *)
+(** Reports the resolved [protocol] together with the serving observations.
+    For OpenAI-compatible servers the selected model must appear exactly once.
+    Server-wide template and window information is used only for a single model. *)

@@ -212,12 +212,40 @@ class ServingContext(unittest.TestCase):
                 self.assertEqual([json.loads(line)['context'] for line in result.stdout.splitlines()],
                                  [None] if returned == 0 else [])
 
+    def test_the_optional_props_page_does_not_erase_a_valid_listing(self):
+        for status in (401, 403, 405, 500):
+            with self.subTest(status=status):
+                models = dict(data=[dict(id='selected-model', context_length=8192)])
+                self.respond = lambda path: ((200, {}, models) if path == '/models' else (status, {}, {}))
+                result = self.serving_context('openai_compatible')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                observed = json.loads(result.stdout)
+                self.assertEqual(observed['props_http_status'], status)
+                self.assertEqual(observed['context_source'], 'props_unavailable')
+                self.assertIsNone(observed['context'])
+                self.assertIsNone(observed['tools'])
+
     def test_llama_router_context_is_not_assigned_to_a_different_model(self):
         self.respond = lambda path: (200, {}, dict(data=[dict(id='one'), dict(id='two')]))
         result = self.serving_context('llama_cpp', model='one')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIsNone(json.loads(result.stdout)['context'])
         self.assertEqual([path for path, _ in self.calls], ['/models'])
+
+    def test_router_reports_tools_only_for_the_unique_selected_model(self):
+        for ids in ([], ['other'], ['one', 'one'], ['other', 'one']):
+            with self.subTest(models=ids):
+                self.calls.clear()
+                rows = [dict(id=name, supported_parameters=['tools'] if name == 'one' else []) for name in ids]
+                self.respond = lambda path: (200, {}, dict(data=rows))
+                result = self.serving_context('openai_compatible', model='one')
+                if ids.count('one') == 1:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIs(json.loads(result.stdout)['tools'], True)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, '')
+                self.assertEqual([path for path, _ in self.calls], ['/models'])
 
     def test_llama_single_served_model_reads_its_actual_n_ctx(self):
         self.respond = lambda path: (200, {}, dict(data=[dict(id='selected-model')]) if path == '/models'

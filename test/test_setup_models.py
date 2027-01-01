@@ -673,16 +673,39 @@ class OwnServer(Screen):
         self.assertEqual(len(self.calls('runtime-serving-context')), 1)
         self.assertEqual(self.asked(), [])
 
-    def test_a_template_can_rule_out_tools_even_when_the_listing_has_a_window(self):
-        self.workspace(served=[dict(model='tiny', window=32768, takes_tools=None)],
-                       serving={'context': None, 'tools': False})
-        step = SETUP.ModelStep(self.masc, self.root, PORT)
-        step.look()
-        with typing(self, ['http://127.0.0.1:8080/v1'], ['']), self.assertRaises(SETUP.Refused):
-            step.own_server()
-        [account] = self.calls('models', 'connect')
-        self.assertEqual(account['changes'], [])
-        self.assertEqual(self.asked(), [])
+    def test_own_server_with_no_eligible_model_keeps_other_accounts(self):
+        for listed in (None, True, False):
+            with self.subTest(listed=listed):
+                self.workspace(found=[login('claude-code')],
+                               served=[dict(model='tiny', window=32768, takes_tools=listed)],
+                               serving={'context': None, 'tools': False})
+                self.connect('1,2', '5', 'http://127.0.0.1:8080/v1', secrets=[''])
+                server, other = self.calls('models', 'connect')
+                self.assertEqual(server['changes'], [])
+                self.assertEqual(other['accounts'], OWN_LOGINS[:1])
+                self.assertEqual(other['changes'], [set_order(CLAUDE), SET_DEFAULT])
+                self.assertEqual(self.asked(), [[(CLAUDE['model'], 'claude-code')]])
+                self.assertEqual(len(self.calls('runtime-serving-context')), 0 if listed is False else 1)
+
+    def test_a_private_props_page_still_allows_a_manual_declaration(self):
+        self.workspace(served=[dict(model='tiny', window=8192, takes_tools=None)],
+                       serving=dict(context=None, tools=None, context_source='props_unavailable', props_http_status=401))
+        shown = self.connect('5', 'http://127.0.0.1:8080/v1', '2', secrets=[''])
+        self.assertIn('HTTP 401', shown)
+        _, order = self.calls('models', 'connect')
+        [saved] = [change for change in order['changes'] if change['change'] == 'describe_model']
+        self.assertEqual(saved['max_context'], 8192)
+        self.assertIs(saved['tools_support'], True)
+        self.assertEqual(self.asked(), [[('tiny', 'own-server')]])
+
+    def test_the_serving_window_takes_precedence_over_an_advertised_maximum(self):
+        self.workspace(served=[dict(model='tiny', window=65536, takes_tools=True)],
+                       serving={'context': 16384, 'tools': None})
+        self.connect('5', 'http://127.0.0.1:8080/v1', secrets=[''])
+        _, order = self.calls('models', 'connect')
+        [saved] = [change for change in order['changes'] if change['change'] == 'describe_model']
+        self.assertIs(saved['tools_support'], True)
+        self.assertEqual(saved['max_context'], 16384)
 
     def test_its_model_is_described_once_the_server_is_connected(self):
         self.workspace(served=[{'model': 'embed', 'window': 512, 'takes_tools': False},

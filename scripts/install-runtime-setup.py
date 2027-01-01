@@ -695,7 +695,7 @@ def serving_context(binary, kind, address, model, key=None):
     code, lines, said = run_masc([str(binary), 'runtime-serving-context', '--model', model, '--load'],
                                  request=json.dumps(connection), waiting=lambda: 'Loading ' + model)
     if code:
-        raise Refused(model + ' could not be loaded. ' + said)
+        raise ModelLeftOut(model + ' could not be loaded. ' + said)
     try:
         observed = json.loads(''.join(lines), object_pairs_hook=model_object)
         context, tools = observed['context'], observed['tools']
@@ -703,11 +703,19 @@ def serving_context(binary, kind, address, model, key=None):
             'openai_compatible': ('serving_endpoint',),
             'ollama': ('running_model', 'configured_model'),
         }[observed['protocol']]
+        source = observed['context_source']
+        status = observed.get('props_http_status')
+        unavailable = (source == 'props_unavailable' and observed['protocol'] == 'openai_compatible'
+                       and type(status) is int and 300 <= status <= 599)
         if (observed['model'] != model or 'error' in observed
+                or ('props_http_status' in observed) != unavailable
                 or (tools is not None and type(tools) is not bool)
-                or (context is None and observed['context_source'] != 'not_reported')
-                or (context is not None and (not positive_integer(context) or observed['context_source'] not in sources))):
+                or (context is None and source != 'not_reported' and not unavailable)
+                or (context is not None and (not positive_integer(context) or source not in sources))):
             raise ValueError('unconfirmed model capabilities')
+        if unavailable:
+            print(paint('! ', 'warn') + f'Optional /props returned HTTP {status}. Only the model listing is available.',
+                  file=sys.stderr)
         return context, tools
     except (KeyError, TypeError, ValueError):
         raise SetupError('MASC could not confirm the selected model and its capabilities.')
@@ -994,16 +1002,17 @@ class ModelStep:
             account = self.selected_server(name, address)
         models = with_tools(models)
         if not models:
-            raise Refused(account['label'] + ' lists no model that uses tools.')
+            raise ModelLeftOut(account['label'] + ' is connected but lists no model that can use tools.')
         row = models[0] if len(models) == 1 else models[pick(
             'Which model of ' + account['label'] + ' do Keepers call?', [row['model'] for row in models])[0]]
         context, tools = row['window'], row['takes_tools']
-        if context is None or tools is None:
-            window, observed = serving_context(self.binary, 'openai_compatible', account['address'], row['model'], key)
-            if window is not None:
-                context = window
-            if observed is not None:
-                tools = observed
+        # A listing can advertise tools even when the active template cannot
+        # take them. Read the serving endpoint for this model in either case.
+        window, observed = serving_context(self.binary, 'openai_compatible', account['address'], row['model'], key)
+        if window is not None:
+            context = window
+        if observed is not None:
+            tools = observed
         return self.described(account['service'], row['model'], context, tools,
                               way=None, account=account['name'], interactive=True)
 

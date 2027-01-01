@@ -1,5 +1,5 @@
 module Discovery = Runtime_model_discovery
-type source = Running_model | Configured_model | Serving_endpoint | Not_reported
+type source = Running_model | Configured_model | Serving_endpoint | Not_reported | Props_unavailable of int
 type observation = {
   model : string;
   context : int option;
@@ -100,13 +100,21 @@ let observe_with ~get ~post (connection : Discovery.connection) ~model ~load =
     Ok {model; context; source; tools; supports_image_input}
   | Openai ->
     let* models = Discovery.discover_with ~get connection in
-    match models with
-    | [served] when served.id = model ->
+    let selected = List.filter (fun (served : Discovery.model) -> served.id = model) models in
+    match models, selected with
+    | _, ([] | _ :: _ :: _) -> Error Discovery.Invalid_response
+    | ([] | _ :: _ :: _), [served] ->
+      (* A router's /props cannot identify which model the settings belong to. *)
+      Ok { model; context=None; source=Not_reported; tools=served.tools;
+           supports_image_input=served.supports_image_input }
+    | [_], [served] ->
       let root = if String.ends_with ~suffix:"/v1" base_path then
         String.sub base_path 0 (String.length base_path - 3) else base_path in
-      let* context, tools = match get ~url:(Uri.to_string (Uri.with_path base (root ^ "/props"))) with
+      let* context, tools, source = match get ~url:(Uri.to_string (Uri.with_path base (root ^ "/props"))) with
         (* Of the servers with this protocol, llama.cpp alone has the page. *)
-        | Error (Discovery.Http_error 404) -> Ok (None, served.tools)
+        | Error (Discovery.Http_error 404) -> Ok (None, served.tools, Not_reported)
+        | Error (Discovery.Http_error status) when Option.is_some served.context ->
+          Ok (None, served.tools, Props_unavailable status)
         | Error (Discovery.(Http_error _ | Invalid_connection | Credential_unavailable | Request_failed
                            | Invalid_response | Repeated_page) as error) -> Error error
         | Ok props ->
@@ -117,18 +125,22 @@ let observe_with ~get ~post (connection : Discovery.connection) ~model ~load =
           | Some settings ->
             let* settings = fields_of_object settings in
             optional_context (List.assoc_opt "n_ctx" settings) in
-          Ok (context, tools) in
-      Ok {model; context; source=(if context = None then Not_reported else Serving_endpoint); tools;
+          Ok (context, tools, if context = None then Not_reported else Serving_endpoint) in
+      Ok {model; context; source; tools;
           supports_image_input=served.supports_image_input}
-    | _ -> Ok {model; context=None; source=Not_reported; tools=None; supports_image_input=None}
 let to_json ~protocol observation =
   let optional f = function None -> `Null | Some value -> f value in
-  `Assoc ["model", `String observation.model; "protocol", `String protocol;
+  let source, status = match observation.source with
+    | Running_model -> "running_model", []
+    | Configured_model -> "configured_model", []
+    | Serving_endpoint -> "serving_endpoint", []
+    | Not_reported -> "not_reported", []
+    | Props_unavailable code -> "props_unavailable", ["props_http_status", `Int code] in
+  `Assoc (["model", `String observation.model; "protocol", `String protocol;
     "context", optional (fun value -> `Int value) observation.context;
     "tools", optional (fun value -> `Bool value) observation.tools;
     "supports_image_input", optional (fun value -> `Bool value) observation.supports_image_input;
-    "context_source", `String (match observation.source with Running_model -> "running_model"
-      | Configured_model -> "configured_model" | Serving_endpoint -> "serving_endpoint" | Not_reported -> "not_reported")]
+    "context_source", `String source] @ status)
 let observe ~sw ~net connection ~model ~load =
   let* key = Discovery.resolve_credential connection in
   let* kind, protocol = match connection.protocol with

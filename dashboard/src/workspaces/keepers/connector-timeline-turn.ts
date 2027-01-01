@@ -1,32 +1,13 @@
-import { useId, type ReactNode } from 'react'
-import { ChevronRight, Repeat2 } from 'lucide-react'
+import { Fragment, useId, useMemo, type ReactNode } from 'react'
+import { ChevronRight, Repeat2, Users } from 'lucide-react'
 import { html } from '../../lib/html'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { ServiceMark } from './connector-timeline-event'
 import { clock } from './connector-timeline-labels'
-import type { TimelineCall } from './connector-timeline-model'
 import type { ApprovalGroup, TurnGroup, WebhookGroup } from './connector-timeline-turns'
 import { TimelineStamp } from './connector-timeline-selection'
+import { operations, windowSummary, type Operation, type TimeWindow, type WindowColumns } from './connector-timeline-windows'
 import './connector-timeline-turn.css'
-
-interface Operation {
-  readonly key: string
-  readonly providerId: string
-  readonly service: string
-  readonly operation: string
-  readonly count: number
-}
-
-function operations(rows: readonly TimelineCall[]): Operation[] {
-  const byKey = new Map<string, Operation>()
-  for (const row of rows) {
-    const key = JSON.stringify([row.connection.providerId, row.operation])
-    const seen = byKey.get(key)
-    byKey.set(key, seen ? { ...seen, count: seen.count + 1 }
-      : { key, providerId: row.connection.providerId, service: row.connection.providerLabel, operation: row.operation, count: 1 })
-  }
-  return [...byKey.values()]
-}
 
 /** One Keeper turn's connector calls behind a single line: what it called and
  *  how often, how many repeat an earlier turn's call, and how many failed.
@@ -72,6 +53,71 @@ export function TurnRow({ group, names, repeats, open, toggle, children }: {
     </div>
     ${open && html`<div id=${callsId} className="ct-turn-calls">${children}</div>`}
   </div>`
+}
+
+// A folded line has room for a few portraits and fewer names; the rest are counted.
+const shownPortraits = 4
+const shownNames = 2
+const times = ({ operation, count }: Operation) => operation + ' ' + count.toLocaleString()
+const columnCount = ({ services, others }: WindowColumns) => ({ '--ct-window-columns': services.length + Number(others) })
+
+/** The names of the columns the folded lines count in. Each line says them
+ *  again to a screen reader, and shows their marks where the columns do not fit. */
+export function WindowHead({ columns }: { readonly columns: WindowColumns }) {
+  return html`<div className="ct-window-head" aria-hidden="true" style=${columnCount(columns)}>
+    <span>시간</span>
+    ${columns.services.map(({ providerId, service }) => html`<span key=${providerId} className="ct-window-count">
+      <${ServiceMark} id=${providerId} label=${service} /><bdi>${service}</bdi></span>`)}
+    ${columns.others && html`<span className="ct-window-count">그 외</span>`}
+    <span>Keeper</span>
+  </div>`
+}
+
+function WindowCount({ service, count, children }: { readonly service: string; readonly count: number; readonly children?: ReactNode }) {
+  return count === 0 ? html`<span className="ct-window-count" data-empty="true" aria-hidden="true">–</span>`
+    : html`<span className="ct-window-count" title=${service}>${children}<span className="sr-only">${service} </span><b>${count.toLocaleString()}</b></span>`
+}
+
+/** One stretch of the clock behind a single line: how many records went through
+ *  each service, who acted, and how many calls failed or questions still wait.
+ *  Opened, it first says what each Keeper did; the lines themselves follow. */
+export function WindowRow({ span, columns, names, open, toggle }: {
+  readonly span: TimeWindow; readonly columns: WindowColumns; readonly names?: ReadonlyMap<string, string>
+  readonly open: boolean; readonly toggle: () => void
+}) {
+  const { counts, others, keepers, failed, waiting } = useMemo(() => windowSummary(span, columns), [span, columns])
+  const nameOf = (keeper: string | null) => keeper === null ? '공용' : names?.get(keeper) ?? keeper
+  const portrait = (keeper: string | null) => keeper === null
+    ? html`<span className="ct-window-shared" role="img" aria-label="공용"><${Users} size=${14} aria-hidden="true" /></span>`
+    : html`<${KeeperBadge} id=${keeper} name=${nameOf(keeper)} portrait size="sm" variant="sigil" />`
+  const unnamed = keepers.length - shownNames
+  return html`<${Fragment}>
+    <button type="button" className="ct-window" aria-expanded=${open} onClick=${toggle} style=${columnCount(columns)}>
+      <span className="ct-window-range"><${ChevronRight} size=${16} aria-hidden="true" />${span.range}</span>
+      <span className="ct-window-counts">
+        ${columns.services.map(({ providerId, service }, i) => html`<${WindowCount} key=${providerId} service=${service} count=${counts[i] ?? 0}>
+          <${ServiceMark} id=${providerId} label=${service} /><//>`)}
+        ${columns.others && html`<${WindowCount} service="그 외" count=${others}><span className="ct-window-others" aria-hidden="true">그 외</span><//>`}
+      </span>
+      <span className="ct-window-keepers">
+        ${keepers.slice(0, shownPortraits).map(({ keeper }) => html`<${Fragment} key=${keeper ?? ''}>${portrait(keeper)}<//>`)}
+        ${keepers.length > shownPortraits && html`<span className="ct-window-rest">+${keepers.length - shownPortraits}</span>`}
+        <span>${keepers.slice(0, shownNames).map(({ keeper }) => nameOf(keeper)).join(', ')}${unnamed > 0 && ' 외 ' + unnamed}</span>
+      </span>
+      <span className="ct-window-state">
+        ${failed > 0 && html`<span data-state="failed">실패 ${failed.toLocaleString()}</span>`}
+        ${waiting > 0 && html`<span data-state="waiting">응답 대기 ${waiting.toLocaleString()}</span>`}
+        <span>${span.rows.length.toLocaleString()}건</span>
+      </span>
+    </button>
+    ${open && html`<ul className="ct-window-did" aria-label="Keeper별로 한 일">
+      ${keepers.map(({ keeper, did }) => html`<li key=${keeper ?? ''}>
+        <strong>${portrait(keeper)}<bdi>${nameOf(keeper)}</bdi></strong>
+        <span>${did.map(([first, ...more]) => first && html`<span key=${first.providerId} title=${first.service}>
+          <${ServiceMark} id=${first.providerId} label=${first.service} />${[first, ...more].map(times).join(', ')}</span>`)}</span>
+      </li>`)}
+    </ul>`}
+  <//>`
 }
 
 export function ActivityGroupRow({ group, names, open, toggle, children }: {

@@ -22,7 +22,7 @@ export interface TimelineAccounts {
 const intervals = { second: 1, minute: 60, ten_minutes: 600, hour: 3600 } as const
 // These format already-local clock coordinates without applying the zone twice.
 const dayFormat = new Intl.DateTimeFormat('ko-KR', { timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })
-const minuteFormat = new Intl.DateTimeFormat('ko-KR', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+export const minuteFormat = new Intl.DateTimeFormat('ko-KR', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 const secondFormat = new Intl.DateTimeFormat('ko-KR', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 
 type Column = { id: string; label: string; keeper?: string; provider?: string; personal?: boolean }
@@ -48,10 +48,10 @@ function columnFor(row: TimelineRow, mode: ColumnMode, accounts?: TimelineAccoun
 
 // Keep the clock label separate from elapsed time. The first half of a
 // local hour can be skipped, and a fall-back can repeat the same label.
-function coordinate(instant: Date | null, scale: TimeScale) {
+export function coordinate(instant: Date | null, seconds: number) {
   if (!instant) return { start: null, wall: null, offset: null }
   const offset = instant.getTimezoneOffset()
-  const unit = intervals[scale] * 1000
+  const unit = seconds * 1000
   const wall = Math.floor((instant.getTime() - offset * 60_000) / unit) * unit
   return { start: wall + offset * 60_000, wall, offset }
 }
@@ -99,7 +99,7 @@ export function timelineColumns(rows: readonly TimelineRow[], mode: ColumnMode, 
   for (const row of rows) {
     const column = byId.get(columnFor(row, mode, accounts).id)!
     column.count++
-    const point = coordinate(row.instant, scale)
+    const point = coordinate(row.instant, intervals[scale])
     let tick = ticks.at(-1)
     if (!tick || tick.wall !== point.wall || tick.offset !== point.offset) {
       tick = { ...point, day: row.day, cells: new Map() }
@@ -112,7 +112,7 @@ export function timelineColumns(rows: readonly TimelineRow[], mode: ColumnMode, 
   }
   const last = ticks.at(-1)
   const next = all[rows.length]
-  const following = next && coordinate(next.instant, scale)
+  const following = next && coordinate(next.instant, intervals[scale])
   const partial = !!last && !!following && last.wall === following.wall && last.offset === following.offset
   return { columns, ticks, partial, showOffsets: offsets.size > 1 }
 }

@@ -1,4 +1,5 @@
 import { turnNumber } from '../../lib/turn-ref'
+import type { TimeWindow } from './connector-timeline-windows'
 import { newestFirst, type TimelineCall, type TimelineReceipt, type TimelineRow } from './connector-timeline-model'
 
 // One Keeper turn often calls the same connectors several times within a few
@@ -70,7 +71,10 @@ const conversationKey = (row: TimelineReceipt) => 'chat:' + row.id
 
 // A turn can contain an already expanded call. An adjacent conversation
 // can contain several previously open runs. A named thread has its own ID.
-export function expansionKeys(group: StreamGroup) {
+export function expansionKeys(group: StreamGroup | TimeWindow): string[] {
+  // A line being read stays in sight when its stretch folds around it.
+  if (group.kind === 'window') return [group.id, ...group.rows.map(row => row.id),
+    ...group.items.flatMap(item => item.kind === 'row' ? [] : expansionKeys(item))]
   if (group.kind === 'webhooks') return [group.id]
   if (group.kind === 'turn') return [group.id, ...group.rows.map(row => row.id)]
   if (group.kind === 'approvals') return [group.id, ...group.rows.map(row => 'approvals:' + row.id)]

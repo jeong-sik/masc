@@ -152,6 +152,39 @@ let accounts_for copy sources =
 let name (kept : Script.kept) ~round = Printf.sprintf "%s-%d-%d" kept.script.sc_id kept.script.sc_revision round
 let widest_request kept text = request ~request_id:(name kept ~round:max_int) text
 
+type recording_consent = Invitation of string | Patch of string
+
+let same_consent one other = match one, other with
+  | Invitation a, Invitation b | Patch a, Patch b -> String.equal a b
+  | Invitation _, Patch _ | Patch _, Invitation _ -> false
+
+(* A requested round already takes the place of the preceding one, even
+   before the station has gathered the sources and sent its question. *)
+let recording_consent db (kept : Script.kept) =
+  match kept.version.review with
+  | Some review when Laws.to_record kept.script ->
+    let+ latest = Database.rows db
+        "SELECT round, request_id, outcome, settled_at FROM radio_script_patch_rounds \
+         WHERE script_id = ? AND revision = ? ORDER BY round DESC LIMIT 1"
+        [ Db.text kept.script.sc_id; Db.number kept.script.sc_revision ] (fun row ->
+          let* round = Db.number_at row 0 in
+          let* request = Db.text_or_null_at row 1 in
+          let* outcome = Db.text_or_null_at row 2 in
+          let+ settled = Column.real_or_null_at row 3 in
+          round, request, outcome, settled) in
+    let writer = Option.map (fun (story : Copy.story) -> story.author) (Copy.story kept.version.copy) in
+    (match kept.version.event, latest with
+     | Some event, [] when not (Json.is_blank event) && Laws.independent kept.script.sc_author writer review.by ->
+       Some (Invitation event)
+     | None, [ (round, Some id, Some outcome, Some at) ]
+       (* [settle] writes the verdict and the review at the same instant. *)
+       when Script.is_presenters kept && round > 0 && String.equal id (name kept ~round)
+            && String.equal outcome (outcome_to_string (Ruled Laws.Approve))
+            && Float.equal at review.decided_at ->
+       Some (Patch id)
+     | Some _, _ | None, [] | None, _ :: _ -> None)
+  | None | Some _ -> Ok None
+
 let add db (kept : Script.kept) ~round ({ text; sources } : question) ~at =
   let script = kept.script.sc_id and revision = kept.script.sc_revision in
   let request_id = name kept ~round in

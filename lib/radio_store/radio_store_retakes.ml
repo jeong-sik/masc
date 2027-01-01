@@ -5,6 +5,7 @@ module Laws = Radio_retakes_laws
 module Mode = Radio_store_mode
 module Script = Radio_store_script
 module Scripts = Radio_scripts_laws
+module Verdict = Radio_store_script_verdict
 
 open Result.Syntax
 
@@ -26,7 +27,12 @@ type t = {
   mutable slots : slot Slots.t;
 }
 
-type attempt = { owner : t; copy : Script.kept; mutable ended : bool }
+type attempt = {
+  owner : t;
+  copy : Script.kept;
+  consent : Verdict.recording_consent;
+  mutable ended : bool;
+}
 type outcome = Settled | Retry of string
 
 let create db = { db; guard = Mutex.create (); slots = Slots.empty }
@@ -56,16 +62,22 @@ let decide t change =
 let due slot ~live ~first ~at (kept : Script.kept) =
   Laws.due slot.stage live first (Scripts.to_record kept.script) slot.due at
 
+let rec approvals db ids = function
+  | [] -> Ok ids
+  | row :: rest ->
+    let* consent = Verdict.recording_consent db row in
+    let ids = match consent with Some _ -> Slots.add (key row) () ids | None -> ids in
+    approvals db ids rest
+
 let candidates t ~channels ~now =
   Database.serialized t.db (fun () ->
-    let* live, pending = Database.snapshot t.db (fun db ->
+    let* live, pending, approved = Database.snapshot t.db (fun db ->
       let* live = Mode.on_air db in
-      let+ pending = Script.outstanding db () in
-      live, pending) in
+      let* pending = Script.outstanding db () in
+      let+ approved = approvals db Slots.empty pending in
+      live, pending, approved) in
     let+ at = Instant.exact "recording clock" (now ()) in
     let scripts = List.map (fun (row : Script.kept) -> row.script) (Script.listeners_first pending) in
-    let approved = List.fold_left (fun ids (row : Script.kept) ->
-        if Scripts.to_record row.script then Slots.add (key row) () ids else ids) Slots.empty pending in
     let slots = Mutex.protect t.guard (fun () ->
       t.slots <- Slots.filter (fun id row -> row.stage <> Idle || Slots.mem id approved) t.slots;
       t.slots) in
@@ -75,31 +87,33 @@ let candidates t ~channels ~now =
       let slot = Option.value (Slots.find_opt (key row) slots) ~default:idle in
       due slot ~live ~first ~at row) pending)
 
-(* A candidate may have waited while the previous invitation was
-   replaced. Match the decision and the copy, not just the script id. *)
-let unchanged db (original : Script.kept) =
+(* The same words and decision may have acquired a different invitation
+   or patch round while the reader was busy. *)
+let standing db (original : Script.kept) =
   let* found = Script.find db original.script.sc_id in
   match found with
   | Some kept when kept.script = original.script && kept.version = original.version &&
                    String.equal kept.channel original.channel && Scripts.to_record kept.script ->
-    Script.at_the_head db kept
-  | None | Some _ -> Ok false
+    let* first = Script.at_the_head db kept in
+    let+ consent = Verdict.recording_consent db kept in
+    first, consent
+  | None | Some _ -> Ok (false, None)
 
 let claim t ~now copy =
   Database.serialized t.db (fun () ->
-    let* live, first = Database.snapshot t.db (fun db ->
+    let* live, (first, consent) = Database.snapshot t.db (fun db ->
       let* live = Mode.on_air db in
-      let+ first = unchanged db copy in
-      live, first) in
+      let+ checked = standing db copy in
+      live, checked) in
     let+ at = Instant.exact "recording start" (now ()) in
     let id = key copy in
     Mutex.protect t.guard (fun () ->
       let slot = get t id in
-      if not (due slot ~live ~first ~at copy) then None
-      else begin
+      match consent with
+      | Some consent when due slot ~live ~first ~at copy ->
         put t id { slot with stage = Recording };
-        Some { owner = t; copy; ended = false }
-      end))
+        Some { owner = t; copy; consent; ended = false }
+      | None | Some _ -> None))
 
 let current attempt db =
   let t = attempt.owner in
@@ -107,7 +121,8 @@ let current attempt db =
   else
     Database.serialized db (fun () ->
       let* live = Mode.on_air db in
-      let+ same = if live then unchanged db attempt.copy else Ok false in
+      let+ first, consent = if live then standing db attempt.copy else Ok (false, None) in
+      let same = first && Option.fold ~none:false ~some:(Verdict.same_consent attempt.consent) consent in
       Mutex.protect t.guard (fun () ->
         not attempt.ended && Laws.may_finish (get t (key attempt.copy)).stage same))
 

@@ -176,9 +176,8 @@ class Request(socketserver.StreamRequestHandler):
         caller = Caller(self.connection)
         with workspaces.lease(owner, spec, server.jobs, server.backend, caller,
                               terminal_generation=generation) as guest:
-            with workspaces.asking(owner, server.backend.silence_sec) as left:
-                with_guest(guest["vsock"], server.backend.identity, caller, self.grant,
-                           starting=False, within=left)
+            workspaces.ask(owner, server.backend.silence_sec, lambda left: with_guest(
+                guest["vsock"], server.backend.identity, caller, self.grant, starting=False, within=left))
             delay = time.monotonic() - started
             logging.info("Workspace %s generation %s channel ready in %.3fs", owner, guest["generation"], delay)
             # Operator time holds capacity but it is neither a Keeper

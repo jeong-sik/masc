@@ -934,12 +934,17 @@ class WorkspaceTest(unittest.TestCase):
         # It did not manage the sync, so it is not asked for another save.
         self.assertEqual(self.backend.saves, {"1": False})
 
+    def still_clock(self):
+        """Its one item is the time in seconds, and only a test moves it."""
+        clock = [int(time.monotonic()) + 1]
+        self.enterContext(mock.patch.object(compute_workspaces, "time", SimpleNamespace(monotonic=lambda: clock[0])))
+        return clock
+
     def silent_first_guest(self, *, client_stays):
         """Generation 1 says nothing, later ones answer. A client stays [client_stays] seconds.
 
         Returns how long each request had for the hello, and the clock that all this passes on."""
-        clock = [int(time.monotonic()) + 1]
-        self.enterContext(mock.patch.object(compute_workspaces, "time", SimpleNamespace(monotonic=lambda: clock[0])))
+        clock = self.still_clock()
         answering = workspace_ssh.with_guest
         waits = []
 
@@ -984,6 +989,52 @@ class WorkspaceTest(unittest.TestCase):
         # The silent one was not asked for anything more.
         self.assertFalse(self.backend.flush_started.is_set())
         self.assertEqual(self.backend.saves, {"1": False})
+
+    def test_a_guest_that_answers_one_request_stays_for_the_other(self):
+        self.warm_guest().close()
+        allocations = self.jobs.workspaces.allocations
+        until(lambda: allocations["alpha"].idle is not None)
+        clock = self.still_clock()
+        answering = workspace_ssh.with_guest
+        awake, overdue = Event(), Event()
+        self.addCleanup(awake.set)
+        self.addCleanup(overdue.set)
+        waits = []
+
+        def greet(*args, within, **kwargs):
+            waits.append(within)
+            match len(waits):
+                case 1:  # leaves before the hello
+                    clock[0] += 24
+                    raise Cancelled()
+                case 2:
+                    awake.wait(8)
+                case 3:  # gets no hello in the time that was left when it came
+                    overdue.wait(8)
+                    clock[0] += within
+                    raise GuestHandshakeTimeout("no hello")
+            return answering(*args, within=within, **kwargs)
+
+        self.enterContext(mock.patch.object(workspace_ssh, "with_guest", greet))
+        with self.assertLogs(level="WARNING"):
+            left = self.request("alpha")
+            until(lambda: waits)
+            left.close()
+            until(lambda: allocations["alpha"].idle is not None)
+        first = self.request("alpha")
+        until(lambda: len(waits) == 2)
+        second = self.request("alpha")
+        until(lambda: len(waits) == 3)
+        silence = allocations["alpha"].silence
+        awake.set()
+        self.borrow(first)
+        until(lambda: silence.waiting == 1)
+        overdue.set()
+        self.borrow(second)
+        # Since the first one's hello, 6 of the 30 seconds have passed.
+        self.assertEqual(waits, [30, 6, 6, 24])
+        self.assertEqual(self.backend.generations, [("alpha", "2g")])
+        self.assertFalse(self.backend.released)
 
     def test_a_guest_that_served_another_channel_meanwhile_is_asked_to_save(self):
         first = self.warm_guest()

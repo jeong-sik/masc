@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
@@ -13,7 +13,8 @@ import time
 from typing import Protocol
 
 from boot_plan import Refusal
-from compute_guest import Cancellation, Cancelled, GuestTransportError, Profile, WorkspaceSyncFailed
+from compute_guest import (Cancellation, Cancelled, GuestHandshakeTimeout, GuestTransportError, Profile,
+                           WorkspaceSyncFailed)
 from workspace_history import History
 
 
@@ -225,20 +226,31 @@ class Workspaces:
                 if entry.phase == Phase.READY and entry.guest is not None
             }
 
-    @contextmanager
-    def asking(self, name: str, limit: float) -> Iterator[float]:
-        """Yield what is left of [limit] for the guest to say hello. Leaving without
-        an exception means that it did. A lease pins the allocation until return."""
+    def ask(self, name: str, limit: float, greet: Callable[[float], None]):
+        """Have [greet] wait for the guest's hello, for as long as it is given. It gives
+        up once requests have waited [limit] in all since the guest last answered
+        any of them. A lease pins the allocation until return."""
         with self.changed:
             silence = self.allocations[name].silence
             silence.enter()
-            left = limit - silence.so_far()
+        heard = False
         try:
-            yield left
+            while not heard:
+                with self.changed:
+                    left = limit - silence.so_far()
+                try:
+                    greet(left)
+                    heard = True
+                except GuestHandshakeTimeout:
+                    with self.changed:
+                        # Another request can have heard from it meanwhile.
+                        if silence.so_far() >= limit:
+                            raise
         finally:
             with self.changed:
                 silence.leave()
-        self.heard(name)
+                if heard:
+                    silence.end()
 
     def heard(self, name: str):
         with self.changed:

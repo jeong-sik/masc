@@ -236,12 +236,72 @@ type held_keys = { hold_id : string option; saved_from : int; renewed : Mtime.t 
 let hold_lifetime = Mtime.Span.(30 * s)
 let named_hold = Eio.Condition.create ()
 
+let entry_json e : Yojson.Safe.t =
+  `Assoc
+    [ ("step", `Int e.at_step); ("who", `String e.who); ("key", `String e.key_name) ]
+;;
+
+(* The inputs of one machine. A game played for weeks has tens of thousands of
+   them and every call writes an autosave that holds them all, so the JSON text
+   of an input is made once, when the input is made. *)
+module Inputs : sig
+  type t
+
+  val of_oldest_first : entry list -> t
+  val add : t -> entry -> unit
+  val newest_first : t -> entry list
+  val count : t -> int
+
+  val add_json : Buffer.t -> t -> unit
+  (** The JSON array of the inputs, oldest first. *)
+end = struct
+  type t =
+    { mutable entries : entry list
+    ; mutable count : int
+    ; items : Buffer.t
+    }
+
+  let add t e =
+    if t.count > 0 then Buffer.add_char t.items ',';
+    Buffer.add_string t.items (Yojson.Safe.to_string (entry_json e));
+    t.entries <- e :: t.entries;
+    t.count <- t.count + 1
+  ;;
+
+  let of_oldest_first entries =
+    let t = { entries = []; count = 0; items = Buffer.create 4096 } in
+    List.iter (add t) entries;
+    t
+  ;;
+
+  let newest_first t = t.entries
+  let count t = t.count
+
+  let add_json text t =
+    Buffer.add_char text '[';
+    Buffer.add_buffer text t.items;
+    Buffer.add_char text ']'
+  ;;
+end
+
+(* The screen as pixels, and the two summaries an observation has of them. *)
+type picture = {
+  dims : int * int;
+  pixels : string;
+  lit_cells : int;
+  luminance_map : string;
+}
+
 type machine = {
   m : Dos_machine.t;
+  mutable picture : picture option;
+      (* The screen as it stands, once something asked for it. An answer, its
+         PNG and the observation that follows all show the same screen. Only
+         [run_counted] and [move_mouse] can change it, and both drop this. *)
   mutable steps : int;
   program : string;
   ledger_path : string;
-  mutable entries : entry list;  (* newest first *)
+  inputs : Inputs.t;
   saves_dir : string;
   checkpoint_dir : string;
       (* Where this machine's autosave goes: the directory [save] and
@@ -304,7 +364,7 @@ let mark_change () = Machine_live_publication.publish_change changes ~incarnatio
 let current_publication () = Machine_live_publication.current changes
 
 (* A short spectator feed of what a Keeper did to this Lane -- one line per
-   call -- not the replay ledger on [machine.entries], which only presses
+   call -- not the replay ledger on [machine.inputs], which only presses
    belong to and which a checkpoint replays for continuity.
 
    Read lock-free, like [current_publication]: [with_control]/[with_machine] hold
@@ -700,8 +760,8 @@ let with_control ~who f =
    not written yet reads as black, never as an exception. *)
 let luminance r g b = (r * 30 + g * 59 + b * 11) / 100
 
-let frame_summaries m =
-  let width, height = Dos_machine.frame_dims m in
+let draw m =
+  let ((width, height) as dims) = Dos_machine.frame_dims m in
   let rgb = Dos_machine.frame_rgb m in
   let byte i = if i < String.length rgb then Char.code rgb.[i] else 0 in
   let nonblack = ref 0 in
@@ -726,7 +786,16 @@ let frame_summaries m =
     done;
     Buffer.add_char b '\n'
   done;
-  (cols, rows, !nonblack, Buffer.contents b)
+  { dims; pixels = rgb; lit_cells = !nonblack; luminance_map = Buffer.contents b }
+;;
+
+let picture_of st =
+  match st.picture with
+  | Some picture -> picture
+  | None ->
+    let picture = draw st.m in
+    st.picture <- Some picture;
+    picture
 ;;
 
 (* The name the program's saves are kept under: masc_dos_load keeps them in
@@ -736,8 +805,7 @@ let saves_name_of st = Filename.basename st.saves_dir
 let observe st =
   let m = st.m in
   let cpu = Dos_machine.cpu_of m in
-  let width, height = Dos_machine.frame_dims m in
-  let _cols, _rows, nonblack, ascii = frame_summaries m in
+  let { dims = width, height; lit_cells; luminance_map; pixels = _ } = picture_of st in
   {
     steps = st.steps;
     video_mode = Dos_machine.video_mode m;
@@ -753,8 +821,8 @@ let observe st =
     watches_keys = Dos_machine.watches_keys m;
     ticks = Dos_machine.tick_count m;
     screen_text = Dos_machine.screen_text_utf8 m;
-    frame_nonblack = nonblack;
-    frame_ascii = ascii;
+    frame_nonblack = lit_cells;
+    frame_ascii = luminance_map;
     program = Some st.program;
     saves_name = Some (saves_name_of st);
     controller = st.controller;
@@ -763,11 +831,6 @@ let observe st =
 ;;
 
 (* ---------- ledger ---------- *)
-
-let entry_json e : Yojson.Safe.t =
-  `Assoc
-    [ ("step", `Int e.at_step); ("who", `String e.who); ("key", `String e.key_name) ]
-;;
 
 (* The file first, then the list, and the input goes in only after [Ok]. So an
    input that the file did not take -- a full disk, a mode changed under the
@@ -796,7 +859,7 @@ let append_entry st e =
         | exception Sys_error message -> Error (message, whole_lines))
   with
   | Ok () ->
-    st.entries <- e :: st.entries;
+    Inputs.add st.inputs e;
     Ok ()
   | Error (message, whole_lines) ->
     (match Unix.LargeFile.truncate st.ledger_path whole_lines with
@@ -818,6 +881,12 @@ let clamp_steps steps =
   else Ok steps
 ;;
 
+(* The cursor is drawn into the screen where the mouse is set. *)
+let move_mouse st ~x ~y ~buttons =
+  st.picture <- None;
+  Dos_machine.set_mouse st.m ~x ~y ~buttons
+;;
+
 (* [run_until] calls [stop] once per completed machine step, including idle
    wait clocks. Preserve that execution clock for the input ledger and its
    deterministic timing. The report separately counts guest instructions.
@@ -828,6 +897,7 @@ let clamp_steps steps =
    between two runs; one that only the earlier run named goes up as the later
    one begins. So a call leaves no key down for anyone else's. *)
 let run_counted st ~down ~max_steps ~stop =
+  st.picture <- None;
   Dos_machine.hold_keys st.m down;
   let completed = ref 0 in
   match
@@ -998,14 +1068,26 @@ let keep_writes st =
    nothing reads an old one. *)
 let checkpoint_format = 1
 
-let checkpoint_meta st ~who : Yojson.Safe.t =
-  `Assoc
+let checkpoint_meta st ~who =
+  let text = Buffer.create 4096 in
+  let field name =
+    Buffer.add_char text (if Buffer.length text = 0 then '{' else ',');
+    Buffer.add_string text (Yojson.Safe.to_string (`String name));
+    Buffer.add_char text ':'
+  in
+  List.iter
+    (fun (name, (value : Yojson.Safe.t)) ->
+      field name;
+      Buffer.add_string text (Yojson.Safe.to_string value))
     [ ("program", `String st.program)
     ; ("saves", `String (Filename.basename st.saves_dir))
     ; ("steps", `Int st.steps)
     ; ("saved_by", `String who)
-    ; ("ledger", `List (List.rev_map entry_json st.entries))
-    ]
+    ];
+  field "ledger";
+  Inputs.add_json text st.inputs;
+  Buffer.add_char text '}';
+  Buffer.contents text
 ;;
 
 (* Writes the machine to [slot] under the lock the caller already holds. [save]
@@ -1496,7 +1578,8 @@ let commit_load ~who prepared ~announce =
         failed (operation ^ " " ^ path ^ ": " ^ Unix.error_message error)
       | exception (Eio.Io _ as exn) -> failed (Printexc.to_string exn)
       | () ->
-        let st = {m; steps=0; program=prepared.load_program; ledger_path; entries=[];
+        let st = {m; steps=0; program=prepared.load_program; ledger_path; picture=None;
+          inputs=Inputs.of_oldest_first [];
           saves_dir=prepared.load_saves_dir; checkpoint_dir=prepared.load_checkpoint_dir; kept;
           controller=pad_after_install ~who; incarnation=Random_id.uuid_v7 ();
           notes=Saves.first_notes None; held=None; sound} in
@@ -1601,8 +1684,8 @@ let screen () = with_machine (fun st -> Ok (observe st))
 type frame = { width : int; height : int; rgb : string; watches_keys : bool }
 
 let frame_of st =
-  let width, height = Dos_machine.frame_dims st.m in
-  { width; height; rgb = Dos_machine.frame_rgb st.m; watches_keys = Dos_machine.watches_keys st.m }
+  let { dims = width, height; pixels; lit_cells = _; luminance_map = _ } = picture_of st in
+  { width; height; rgb = pixels; watches_keys = Dos_machine.watches_keys st.m }
 ;;
 
 let capture () =
@@ -1624,8 +1707,8 @@ let capture_with_identity () =
       { incarnation = st.incarnation
       ; observation = observe st
       ; frame = frame_of st
-      ; input_count = List.length st.entries
-      ; input_ledger = st.entries
+      ; input_count = Inputs.count st.inputs
+      ; input_ledger = Inputs.newest_first st.inputs
       })
 ;;
 
@@ -1958,7 +2041,7 @@ let click ~who ~x ~y ~buttons ~steps =
             Unreadable (message ^ ", so nothing was clicked"))
         in
         note_activity ~who (Printf.sprintf "click (%d,%d)" x y);
-        Dos_machine.set_mouse st.m ~x ~y ~buttons;
+        move_mouse st ~x ~y ~buttons;
         if buttons = 0 then begin
           let ran = advance st ~budget ~stop:At_rest in
           ran_then_kept st ~who ran
@@ -1966,7 +2049,7 @@ let click ~who ~x ~y ~buttons ~steps =
         else begin
           let half = max 1 (budget / 2) in
           let down = advance st ~budget:half ~stop:Next_key in
-          Dos_machine.set_mouse st.m ~x ~y ~buttons:0;
+          move_mouse st ~x ~y ~buttons:0;
           let up = advance st ~budget:(budget - down.steps_run) ~stop:At_rest in
           ran_then_kept st ~who
             { steps_run = down.steps_run + up.steps_run
@@ -2068,7 +2151,7 @@ type restore_payload = {
   restore_sound : recorder;
   restore_kept : (string, string) Hashtbl.t;
   restore_meta : restored_meta;
-  restore_entries : entry list;
+  restore_inputs : Inputs.t;
   restore_staged_ledger : string;
   restore_ledger_path : string;
   restore_saves_dir : string;
@@ -2125,7 +2208,7 @@ let prepare_restore ~dir ~slot ~previous_autosave ~ledger_dir ~saves_dir_of =
   let kept = kept_of_mounted m in
   let lines = String.concat ""
       (List.map (fun e -> Yojson.Safe.to_string (entry_json e) ^ "\n") meta.saved_ledger) in
-  let entries = List.rev meta.saved_ledger in
+  let inputs = Inputs.of_oldest_first meta.saved_ledger in
   let saves_dir = saves_dir_of meta.saved_saves in
   try
     Fs_compat.mkdir_p ledger_dir;
@@ -2138,7 +2221,7 @@ let prepare_restore ~dir ~slot ~previous_autosave ~ledger_dir ~saves_dir_of =
         output_string channel lines;
         close_out channel;
         let prepared = Atomic.make (Some {
-          restore_machine=m;restore_sound=sound;restore_kept=kept;restore_meta=meta;restore_entries=entries;
+          restore_machine=m;restore_sound=sound;restore_kept=kept;restore_meta=meta;restore_inputs=inputs;
           restore_staged_ledger=temporary;restore_ledger_path=Filename.concat ledger_dir "ledger.jsonl";
           restore_saves_dir=saves_dir;restore_checkpoint_dir=dir;restore_slot=classified;
           restore_consent=previous_autosave;
@@ -2186,7 +2269,8 @@ let commit_admitted ~controller ~by prepared ~announce =
         | None ->
         let meta = owned.restore_meta in
         let st = {m=owned.restore_machine; steps=meta.saved_steps; program=meta.saved_program;
-          ledger_path=owned.restore_ledger_path; entries=owned.restore_entries;
+          ledger_path=owned.restore_ledger_path; picture=None;
+          inputs=owned.restore_inputs;
           saves_dir=owned.restore_saves_dir;checkpoint_dir=owned.restore_checkpoint_dir;
           kept=owned.restore_kept;controller;
           incarnation=Random_id.uuid_v7 ();
@@ -2349,5 +2433,5 @@ let ledger () =
   locked (fun () ->
     match !state with
     | None -> []
-    | Some st -> List.rev st.entries)
+    | Some st -> List.rev (Inputs.newest_first st.inputs))
 ;;

@@ -137,7 +137,7 @@ let compression_of_byte = function
 ;;
 
 let encode (h : header) ~meta ~machine_bytes =
-  let body = sized (Yojson.Safe.to_string meta) ^ machine_bytes in
+  let body = sized meta ^ machine_bytes in
   let compression, stored =
     match Compression_codec.compress body with
     | Compression_codec.Compressed payload -> (Zstd, payload)

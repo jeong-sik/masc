@@ -33,7 +33,7 @@ let machine_bytes = String.concat "" (List.init 4096 (fun i -> string_of_int (i 
 let meta = `Assoc [ ("steps", `Int 42) ]
 
 let write_ok dir s h =
-  match C.write ~dir (slot s) h ~meta ~machine_bytes with
+  match C.write ~dir (slot s) h ~meta:(Yojson.Safe.to_string meta) ~machine_bytes with
   | Ok () -> ()
   | Error message -> fail message
 ;;
@@ -118,7 +118,8 @@ let test_replace_is_atomic () =
     Sys.mkdir blocked 0o755;
     Sys.mkdir (file blocked "slot") 0o755;
     check bool "the write reports it" true
-      (Result.is_error (C.write ~dir:blocked (slot "slot") (header ()) ~meta ~machine_bytes));
+      (Result.is_error (C.write ~dir:blocked (slot "slot") (header ())
+           ~meta:(Yojson.Safe.to_string meta) ~machine_bytes));
     check (list string) "and leaves no temporary file" [ "slot.ckpt" ]
       (Array.to_list (Sys.readdir blocked)))
 ;;

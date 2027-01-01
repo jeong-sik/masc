@@ -66,9 +66,13 @@ val path : dir:string -> slot -> string
 (** [dir/<slot>.ckpt]. *)
 
 val write :
-  dir:string -> slot -> header -> meta:Yojson.Safe.t -> machine_bytes:string ->
+  dir:string -> slot -> header -> meta:string -> machine_bytes:string ->
   (unit, string) result
-(** Replaces the slot atomically: the file is written beside its target,
+(** [meta] is JSON text: a caller whose meta is mostly a history that only grows
+    keeps that text instead of making it again for every checkpoint. What does
+    not parse is {!Corrupt} when it is read.
+
+    Replaces the slot atomically: the file is written beside its target,
     fsynced, and renamed over it. A reader sees the old checkpoint or the new
     one, never half of one, and a crash after [Ok] cannot leave an empty or
     partial file in the slot, because the bytes were fsynced before the

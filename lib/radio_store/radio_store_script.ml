@@ -203,7 +203,10 @@ let listeners_first there =
   let requested = List.filter_map (fun kept ->
       if Laws.keeps_place kept.script && song kept && asked kept then Some kept.script.sc_programme else None) there in
   let gives_way kept =
-    song kept && not (asked kept) && not (has_its_turn kept) && List.mem kept.script.sc_programme requested in
+    let copy = kept.version.copy in
+    song kept && not (asked kept) && not (has_its_turn kept)
+    && Option.is_none (Copy.thread copy) && Option.is_none (Copy.follows copy)
+    && List.mem kept.script.sc_programme requested in
   let after, before = List.partition gives_way there in
   before @ after
 

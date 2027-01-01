@@ -107,7 +107,8 @@ class AirLiveActionsMixin:
 
     def _check_presenter_opening(self, ch: ChannelConfig, now: float, *, duration: float | None = 0.0,
                                  handoff: bool = False, requested_seconds: float = 0.0,
-                                 approved: bool = False, reclaim: str | None = None):
+                                 approved: bool = False, reclaim: str | None = None,
+                                 thread_id: str | None = None):
         if not ch.shows or self.store.mode() != PlaybackMode.LIVE:
             return
         # The public deck hides an ended recording before the next tick.
@@ -147,9 +148,12 @@ class AirLiveActionsMixin:
             # inspect the queue when it could change the answer.
             key = self._programme_key(ch, now)
             skipped = set()
+            # Apply the same conversation boundary used at playout. Everything
+            # from this introduction onwards will air after the new request.
+            before = self.store.first_yielding_intro(ch.id) if requested_seconds and thread_id is None else None
             with self.store.playout_queue(ch.id) as queue:
                 for item in queue:
-                    if start > latest:
+                    if start > latest or item["id"] == before:
                         break
                     if item["id"] in skipped:
                         continue
@@ -539,7 +543,7 @@ class AirLiveActionsMixin:
             self._check_presenter_opening(
                 current, at, duration=duration, handoff=track is not None or clean_guest is not None,
                 requested_seconds=track["seconds"] if track and req_row else 0.0,
-                approved=approval is not None, reclaim=reclaimable(),
+                approved=approval is not None, reclaim=reclaimable(), thread_id=effective_thread_id,
             )
 
         check_inputs(ch, ts)

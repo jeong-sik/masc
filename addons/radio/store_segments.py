@@ -125,15 +125,23 @@ class SegmentsStoreMixin(StoreSession):
             (json.dumps(ids),),
         )}
 
-    _REQUESTED_SONG = """EXISTS (
-        SELECT 1 FROM listener_requests r WHERE r.reply_segment_id=s.id AND r.status='pending')"""
+    # A link continues to identify the song after the request closes. Older
+    # approvals recorded the link only in the script's current revision.
+    _REQUESTED_SONG = """(EXISTS (
+        SELECT 1 FROM listener_requests r WHERE r.reply_segment_id=s.id AND r.channel=s.channel)
+        OR EXISTS (
+        SELECT 1 FROM radio_scripts d JOIN radio_script_versions v USING(script_id, revision)
+          JOIN listener_requests r ON r.id=json_extract(v.copy_json, '$.request_id')
+         WHERE d.track_segment_id=s.id AND d.channel=s.channel AND r.channel=s.channel
+           AND r.status='pending' AND r.reply_segment_id IS NULL))"""
 
     def queued_song(self, channel: str, *, station_songs: bool = True, requested_only: bool = False,
                     excluding: Sequence[str] = ()) -> bool:
         where, args = self._queued(channel, excluding)
         return self.db.execute(
             f"""SELECT 1 FROM segments s {where} AND s.kind=?
-                   AND (? OR NOT {self._STATION_SONG}) AND (NOT ? OR {self._REQUESTED_SONG}) LIMIT 1""",
+                   AND (? OR NOT {self._STATION_SONG})
+                   AND (NOT ? OR {self._REQUESTED_SONG}) LIMIT 1""",
             (*args, SegmentKind.TRACK, station_songs, requested_only),
         ).fetchone() is not None
 
@@ -210,31 +218,48 @@ class SegmentsStoreMixin(StoreSession):
             with self.playout_queue(cid) as segments:
                 yield ids, segments
 
-    # A listener's song takes the place of the presenter's first own pick that has
-    # not begun. A song whose introduction is on air comes next. A song that ends a
-    # conversation stays with it, and so does an introduction about the song before it.
-    # Nothing moves across a conversation that is already queued.
+    # Only a reviewed introduction tells us whether it relies on the previous
+    # recording. A live introduction, a conversation and a back announcement
+    # keep their original places. The next conversation limits who can pass.
+    _YIELDING_PICKS = """
+        SELECT i.rowid AS place, i.id,
+               (SELECT MIN(c.rowid) FROM segments c
+                 WHERE c.channel = i.channel AND c.status = 'queued'
+                   AND c.thread_id IS NOT NULL AND c.rowid > i.rowid) AS next_thread
+          FROM segments i
+          JOIN radio_scripts d ON d.voice_segment_id = i.id
+          JOIN radio_script_versions v USING(script_id, revision)
+          JOIN segments t ON t.id = d.track_segment_id AND t.channel = i.channel
+         WHERE i.channel = ? AND i.status = 'queued' AND t.status = 'queued'
+           AND i.thread_id IS NULL AND t.thread_id IS NULL
+           AND json_extract(v.copy_json, '$.request_id') IS NULL
+           AND json_extract(v.copy_json, '$.previous_segment_id') IS NULL
+    """
+
+    def first_yielding_intro(self, channel: str) -> str | None:
+        """The insertion point for a new request outside a conversation."""
+        row = self.db.execute(
+            f"SELECT id FROM ({self._YIELDING_PICKS}) WHERE next_thread IS NULL ORDER BY place LIMIT 1",
+            (channel,),
+        ).fetchone()
+        return row["id"] if row else None
+
+    # An introduction that has begun commits us to the requested song, even
+    # if the presenter cancels the pick that originally yielded its place.
     _REQUESTS_FIRST = f"""
-        WITH waiting(song, head, requested) AS (
-            SELECT s.rowid, COALESCE(i.rowid, s.rowid), {_REQUESTED_SONG}
+        WITH picks AS ({_YIELDING_PICKS}),
+        requests(song, head, announced) AS (
+            SELECT s.rowid, COALESCE(i.rowid, s.rowid), i.started_at IS NOT NULL
               FROM segments s
               LEFT JOIN track_intros p ON p.track_segment_id = s.id
               LEFT JOIN segments i ON i.id = p.intro_segment_id
              WHERE s.channel = ? AND s.status = 'queued' AND s.kind = 'track'
-               AND s.speaker IS NOT 'station' AND s.thread_id IS NULL
-               AND (i.id IS NULL OR i.status = 'queued')
-               AND NOT EXISTS (
-                   SELECT 1 FROM radio_scripts d JOIN radio_script_versions v USING(script_id, revision)
-                    WHERE d.voice_segment_id = i.id
-                      AND json_extract(v.copy_json, '$.previous_segment_id') IS NOT NULL)
-        ), moved(song, head, place) AS (
-            SELECT asked.song, asked.head, MIN(pick.head)
-              FROM waiting asked JOIN waiting pick ON NOT pick.requested AND pick.head < asked.head
-             WHERE asked.requested AND NOT EXISTS (
-                   SELECT 1 FROM segments c
-                    WHERE c.channel = ? AND c.status = 'queued' AND c.thread_id IS NOT NULL
-                      AND c.rowid > pick.head AND c.rowid < asked.head)
-             GROUP BY asked.song
+               AND s.thread_id IS NULL AND i.thread_id IS NULL AND {_REQUESTED_SONG}
+        ), moved(song, head, announced, place) AS (
+            SELECT r.song, r.head, r.announced, MIN(p.place)
+              FROM requests r LEFT JOIN picks p ON p.place < r.head
+               AND (p.next_thread IS NULL OR r.head < p.next_thread)
+             GROUP BY r.song, r.head, r.announced
         )"""
 
     def _ordered_queue(self, channel: str, *, limit: int | None = None, offset: int = 0,
@@ -267,6 +292,7 @@ class SegmentsStoreMixin(StoreSession):
                 AND (q.ends_at IS NULL OR s.created_at <= q.ends_at)
             WHERE s.channel = ? AND s.status = ? {subset}
             ORDER BY (s.id = (SELECT value FROM meta WHERE key=?)) DESC,
+                     COALESCE(m.announced, 0) DESC,
                      COALESCE(m.place, q.rowid, s.rowid), m.place IS NULL, s.rowid
             {page}
             """,

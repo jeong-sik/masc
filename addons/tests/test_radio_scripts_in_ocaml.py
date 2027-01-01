@@ -267,7 +267,7 @@ class Station(news.Station, panel.Station):
                         [row["script_id"] for row in presenters]]
             case ["line", str() as programme]:
                 rows = store.db.execute(
-                    """SELECT s.script_id, s.state, v.copy_json, v.decision, v.review_event_id
+                    """SELECT s.script_id, s.programme, s.state, v.copy_json, v.decision, v.review_event_id
                        FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
                        WHERE s.programme=? AND (s.state='in_review' OR s.state='changes_requested'
                                                 AND v.decision IS NOT NULL) ORDER BY s.rowid""", (programme,)).fetchall()

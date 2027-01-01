@@ -256,20 +256,23 @@ class ScriptDesk:
         if len(rows) < 2:
             return rows
         copies = {row["script_id"]: json.loads(row["copy_json"]) for row in rows}
-        if not any(copy["track_id"] and copy["request_id"] for copy in copies.values()):
+        requests = {row["programme"] for row in rows
+                    if (copy := copies[row["script_id"]]).get("track_id") and copy.get("request_id") is not None}
+        if not requests:
             return rows
 
         def gives_way(row: Row) -> bool:
             copy = copies[row["script_id"]]
             has_its_turn = row["state"] == State.REVIEW and (row["review_event_id"] or row["decision"])
-            return bool(copy["track_id"] and not copy["request_id"] and not has_its_turn)
+            return bool(row["programme"] in requests and copy.get("track_id") and copy.get("request_id") is None
+                        and not copy.get("thread_id") and not copy.get("previous_segment_id") and not has_its_turn)
 
         return sorted(rows, key=gives_way)
 
     def _first(self, programme: str, *, editor: bool = False) -> str | None:
         """Recordings take their turn in this order. The editor has a separate line."""
         rows = self.db.execute(
-            """SELECT s.script_id, s.state, v.copy_json, v.decision, v.review_event_id,
+            """SELECT s.script_id, s.programme, s.state, v.copy_json, v.decision, v.review_event_id,
                       EXISTS (SELECT 1 FROM radio_script_patch_rounds p
                               WHERE p.script_id=s.script_id AND p.revision=s.revision) AS with_patch
                FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
@@ -1339,7 +1342,7 @@ class ScriptDesk:
                     raise ValueError("The channel is outside its programme")
                 self.air._check_music_turn(ch, key, now)
                 if station.limits_song_repeats or (station.one_song_ahead and self.store.mode() == PlaybackMode.LIVE):
-                    self.check_unreserved(channel, track["id"], now, for_request=bool(copy["request_id"]))
+                    self.check_unreserved(channel, track["id"], now, for_request=copy["request_id"] is not None)
             if (source := copy.get("newsroom")) and "id" in source:
                 if not self._news_item(source, script_id):
                     raise ValueError("This newsroom item is already closed")
@@ -1626,7 +1629,8 @@ class ScriptDesk:
             return True
         rows = self.db.execute(
             """SELECT s.state, v.decision FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
-               WHERE s.channel=? AND s.state IN (?,?) AND json_extract(v.copy_json, '$.track_id') IS NOT NULL
+               WHERE s.channel=? AND (s.state=? OR (s.state=? AND v.decision IS NOT NULL))
+                 AND json_extract(v.copy_json, '$.track_id') IS NOT NULL
                  AND s.script_id IS NOT ? AND (NOT ? OR json_extract(v.copy_json, '$.request_id') IS NOT NULL)""",
             (channel, State.REVIEW, State.CHANGES, replacing_script, for_request),
         )

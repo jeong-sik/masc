@@ -1,8 +1,11 @@
 """Listener requests, the recording a script names and its substitute."""
 
 import json
+from pathlib import Path
+import sys
 import tomllib
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radio_fixture import _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, WORDS, ScriptDeskCase
 from test_radio_web import _load_script

@@ -132,10 +132,6 @@ val perform_action :
   Lane_addon_instance.manager -> Lane_addon_instance.entry -> Lane_addon_instance.connection ->
   Lane_addon_instance.queued_action -> unit
 
-val action_status :
-  Lane_addon_instance.manager -> (string * Yojson.Safe.t) list ->
-  (Yojson.Safe.t, Lane_addon_operation.error) result
-
 val enqueue_action :
   ?caller:string -> Lane_addon_instance.manager -> (string * Yojson.Safe.t) list ->
   (Yojson.Safe.t, Lane_addon_operation.error) result

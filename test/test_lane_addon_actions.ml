@@ -180,6 +180,52 @@ let test_an_unreadable_binding_fails_the_reading () = with_fixture (fun clock fi
   check bool "a binding that cannot be read fails the reading" true (Result.is_error damaged);
   detach clock fixture id)
 
+let test_action_absence_is_scoped_to_a_readable_instance () = with_fixture (fun clock fixture ->
+  let id = attach clock fixture ~acting:true and request_id = "retry-under-the-original-id" in
+  let query = ["instance_id",id; "request_id",request_id] in
+  let read fields =
+    Server_routes_http_routes_lane_addons.action_status_response ~config:fixture.config
+      ~access:Lane_addon_sources.Operator_configuration ~keeper_caller:Keeper_access.Operator_keeper_turn fields in
+  let store = Store.of_config fixture.config in
+  let file = Filename.concat (Store.root store) (Store.binding_path id) in
+  let original = In_channel.with_open_bin file In_channel.input_all in
+  let restore () = Out_channel.with_open_bin file (fun channel -> output_string channel original) in
+  check bool "duplicate address is not a missing action" true (Result.is_error (read (("request_id", "other") :: query)));
+  check bool "a missing instance is not a missing action" true
+    (Result.is_error (read ["instance_id","absent"; "request_id",request_id]));
+  Fun.protect ~finally:restore (fun () ->
+    Sys.remove file;
+    check bool "a live worker without its binding cannot confirm absence" true (Result.is_error (read query));
+    Out_channel.with_open_bin file (fun channel -> output_string channel "{unreadable");
+    check bool "a broken binding cannot confirm absence" true (Result.is_error (read query)));
+  (match read (List.rev query) with
+   | Ok (`Not_found, body) ->
+       check string "missing receipt" "lane_action_not_recorded" (text "code" body);
+       check string "instance" id (text "instance_id" body);
+       check string "incarnation" id (text "incarnation" body);
+       check string "request" request_id (text "request_id" body)
+   | Ok _ | Error _ -> fail "a readable binding without this receipt should yield an addressed refusal");
+  check int "status never executes an action" 0 !(fixture.calls);
+  ignore (act fixture id request_id (`Int 1) |> unwrap);
+  let expected = await_state clock fixture id request_id "confirmed" in
+  (match read query with
+   | Ok (`OK, found) -> check bool "same receipt as the tool" true (Yojson.Safe.equal expected found)
+   | Ok _ | Error _ -> fail "the recorded action was not returned");
+  check int "status did not dispatch again" 1 !(fixture.calls);
+  detach clock fixture id;
+  Runtime.For_testing.reset ();
+  let retained = In_channel.with_open_bin file In_channel.input_all |> Yojson.Safe.from_string |> Yojson.Safe.Util.to_assoc in
+  let private_record = obj (("visibility", Lane_addon_visibility.(visibility_to_json Operator_only))
+      :: List.remove_assoc "visibility" retained) in
+  unwrap (Store.save_binding store ~instance_id:id private_record);
+  let another = ["instance_id",id; "request_id","not-taken"] in
+  check bool "operator can still check retained history" true (Result.is_ok (read another));
+  List.iter (fun fields ->
+    check bool "a private owner hides both the action and its absence" true
+      (Result.is_error (Server_routes_http_routes_lane_addons.action_status_response ~config:fixture.config
+        ~access:Lane_addon_sources.Unauthenticated ~keeper_caller:Keeper_access.Unresolved_turn fields)))
+    [query; another])
+
 let test_private_read_does_not_publish_an_observation () = with_fixture (fun clock fixture ->
   let marker = "io.github.jeong-sik/masc.observation-effect" in
   let reply = ref (obj []) in
@@ -1453,6 +1499,8 @@ let () = run "Lane action workflow" ["canonical request identity",[
   test_case "an observation beside queued actions runs once after them" `Quick test_observation_requested_beside_queued_actions_runs_once_after_them;
   test_case "orphan receipts recover without replay" `Quick test_orphan_receipts_are_not_replayed;
   test_case "an unreadable binding fails the reading" `Quick test_an_unreadable_binding_fails_the_reading;
+  test_case "only a readable binding can establish action absence over HTTP" `Quick
+    test_action_absence_is_scoped_to_a_readable_instance;
   test_case "a settled request is announced once its receipt is terminal" `Quick
     test_a_settled_request_is_announced_once_its_receipt_is_terminal;
   test_case "post-rename sync failure preserves observed result" `Quick test_result_survives_failed_parent_sync]]

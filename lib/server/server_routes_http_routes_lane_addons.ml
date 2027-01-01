@@ -251,23 +251,28 @@ let get_slice = (fun state request reqd ->
           state Lane_addon_operation.Slice args in
       respond request reqd result)
 
-let get_action = (fun state request reqd ->
-    let caller, access = read_context request in
-      let result =
-        let fields = query_fields request |> List.sort (fun (a, _) (b, _) -> String.compare a b) in
-        let* args = match fields with
-          | ["instance_id", instance_id; "request_id", request_id]
-              when String.trim instance_id <> "" && String.trim request_id <> "" ->
-              Ok (`Assoc ["instance_id", `String instance_id; "request_id", `String request_id])
-          | _ -> Error (Lane_addon_operation.Request_rejected "action status requires exactly instance_id and request_id") in
-        dispatch
-          ?caller
-          ~access
-          ~keeper_caller:(Server_auth_context.keeper_caller ())
-          state
-          Lane_addon_operation.Action_status
-          args in
-      respond request reqd result)
+let action_status_response ~config ~access ~keeper_caller fields =
+  match List.sort (fun (a, _) (b, _) -> String.compare a b) fields with
+  | ["instance_id", instance_id; "request_id", request_id]
+      when String.trim instance_id <> "" && String.trim request_id <> "" ->
+      let+ receipt, _ = Lane_addon_runtime.lookup_action ~config ~access ~keeper_caller ~instance_id ~request_id in
+      (match receipt with
+       | Some value -> `OK, value
+       | None ->
+           Server_refusal.make ~fields:["instance_id", `String instance_id; "incarnation", `String instance_id;
+                                        "request_id", `String request_id]
+             Server_refusal.Code.(Lane_addon Action_not_recorded)
+             "No action was recorded for this worker and request. Reuse the same request id if submitting again."
+           |> Server_refusal.to_status_and_json)
+  | _ -> Error (Lane_addon_operation.Request_rejected "action status requires exactly instance_id and request_id")
+
+let get_action state request reqd =
+  let _, access = read_context request in
+  match action_status_response ~config:(Mcp_server.workspace_config state) ~access
+          ~keeper_caller:(Server_auth_context.keeper_caller ()) (query_fields request) with
+  | Ok (status, value) ->
+      respond_no_store_json_value ~status ~cors:(admitted_cors_headers request) request reqd value
+  | Error error -> respond request reqd (Error error)
 
 (* Use the source binding's kind table so a new kind must say whether it has a
    current screen before the live route can decode it. *)

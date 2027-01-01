@@ -3,6 +3,13 @@
 val add_routes : sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> Http_server_eio.Router.t -> Http_server_eio.Router.t
 
 val decode_body : string -> (Yojson.Safe.t, string) result
+val action_status_response :
+  config:Workspace.config -> access:Lane_addon_sources.access -> keeper_caller:Keeper_access.caller ->
+  (string * string) list ->
+  (Httpun.Status.t * Yojson.Safe.t, Lane_addon_operation.error) result
+(** Only an authorized, successful read of a binding after a missing receipt
+    returns [lane_action_not_recorded], with all three request coordinates. *)
+
 type operator_request =
   | Describe_worker of { instance_id : string; expected_incarnation : string }
   | Invoke_worker of { instance_id : string; expected_incarnation : string; arguments : Yojson.Safe.t }

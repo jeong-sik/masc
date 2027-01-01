@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { signal } from '@preact/signals-react'
-import { apiGet, apiMutate, authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core'
+import { apiReadOnce, apiMutate, authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core'
 import { canWriteWorkspaceContent, resolveWorkspaceUrl, workspaceTargets } from '../../core/auth'
 import { html } from '../../lib/html'
 import { isNonBlank, isRecord } from '../../lib/type-guards'
@@ -24,13 +24,32 @@ export type ActionResult =
   | { readonly kind: 'unconfirmed'; readonly requestId: string }
   | { readonly kind: 'dropped' }
 
+function actionResponse(raw: unknown, status: number): unknown {
+  if (status !== 200 || !isRecord(raw) || 'error' in raw || 'error_code' in raw
+    || ('ok' in raw && raw.ok !== true) || ('success' in raw && raw.success !== true)) {
+    throw new Error('동작 요청의 응답을 확인할 수 없습니다.')
+  }
+  return raw
+}
+
 export async function postAction(address: Address, action: Input): Promise<ActionResult> {
-  const result = await apiMutate<unknown>('POST', path, { ...address, action })
+  const result = await apiMutate<unknown>('POST', path, { ...address, action }, { decode: actionResponse })
   if (result.ok) return { kind: 'accepted', requestId: address.request_id, receipt: result.value }
   if (['unauthorized', 'forbidden', 'csrf_rejected', 'validation', 'not_found', 'conflict_cas'].includes(result.error.kind)) {
     return { kind: 'refused', reason: result.error.message }
   }
   return { kind: 'unconfirmed', requestId: address.request_id }
+}
+
+/** The status route checks the binding *after* the receipt lookup. A generic
+ * 400, a missing worker or an unreadable store never proves non-admission. */
+function notRecorded(status: number | null, body: unknown, address: Address): boolean {
+  return status === 404 && isRecord(body) && isNonBlank(body.error)
+    && body.code === 'lane_action_not_recorded'
+    && body.instance_id === address.instance_id
+    && body.incarnation === address.expected_incarnation
+    && body.request_id === address.request_id
+    && !('state' in body || 'result' in body || 'action' in body || 'ok' in body || 'success' in body)
 }
 
 interface Ticket {
@@ -171,17 +190,17 @@ function makeBook(key: string) {
     put({ ...ticket, busy: true })
     const { instance_id, request_id } = ticket.address
     const query = new URLSearchParams({ instance_id, request_id })
-    const result = await apiGet<unknown>(`${path}?${query}`, { cache: 'no-store' })
+    const result = await apiReadOnce<unknown>({
+      method: 'GET', path: `${path}?${query}`, cache: 'no-store', uniqueJson: true,
+    }, { decode: actionResponse })
     if (result.ok) {
       const reply = await answer(ticket, result.value)
       return reply.kind === 'accepted' ? { ...reply, recovered: true } : reply
     }
-    // GET and refresh are always read-only. Only a repeat submission on
-    // the original worker can recover a POST that never reached the host.
-    // HTTP 400 also covers a runtime read failure. This is never proof of
-    // absence. Admission under the same id decides whether to return the
-    // retained receipt, refuse, or accept a request for the first time.
-    if (result.error.status === 400 && retry && !ticket.state && current() && retry.allowed()) {
+    // A repeat submission is explicit. An earlier POST can still arrive,
+    // so admission must arbitrate both requests under the original id.
+    if (retry && !ticket.state && notRecorded(result.error.status, result.error.body, ticket.address)
+      && current() && retry.allowed()) {
       return submit(ticket, retry.action, true)
     }
     const prefix = result.error.status ? `HTTP ${result.error.status} · ` : ''
@@ -260,6 +279,6 @@ export function ActionReceipts({ instance, inspect }: {
         onClick=${() => inspect(ticket.address.request_id, ticket.receipt!)}>영수증 보기</button>`}
     </div>`)}
     ${book.entries.value.some(t => !finished(t)) && html`<p className="la-instructions">
-      같은 내용을 다시 보내면 이전 결과를 먼저 확인합니다. 접수 응답이 없고 조회가 거절되면 같은 워커에 기존 ID로 접수를 다시 요청합니다.</p>`}
+      같은 내용을 다시 보내면 이전 결과를 먼저 확인합니다. 서버가 해당 워커에 요청 기록이 없다고 확인해야 기존 ID로 다시 접수합니다.</p>`}
   </section>`
 }

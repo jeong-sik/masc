@@ -552,7 +552,8 @@ export function apiRequest<T>(opts: ApiRequestOptions<T>): Promise<Result<T, Api
 }
 
 type IndependentRead =
-  | { method: 'GET'; path: string; cache: 'no-store' }
+  // A receipt read that may authorize another POST cannot accept duplicate JSON keys.
+  | { method: 'GET'; path: string; cache: 'no-store'; uniqueJson?: true }
   | { method: 'POST'; path: string; body: unknown; cache?: RequestCache }
 
 type Transfer<T> = ApiRequestOptions<T> & (
@@ -918,10 +919,12 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
         const contentType = response.headers.get('content-type') ?? ''
         try {
           const json = contentType.includes('application/json') || contentType === ''
+          const requireUnique = opts.kind === 'mutation' || opts.kind === 'logout'
+            || (opts.kind === 'independent-read' && opts.method === 'GET' && opts.uniqueJson)
           const bodyRead = response.ok && readMutationBody
             ? readMutationBody(response, attemptController.signal)
             : !json ? response.text()
-            : opts.kind === 'mutation' || opts.kind === 'logout' ? readWriteJson(response)
+            : requireUnique ? readWriteJson(response)
             : response.json()
           parsedBody = await Promise.race([
             bodyRead,

@@ -75,6 +75,29 @@ let attach_visibility_multi_account m ~access ~keeper_caller binding =
     in
     Ok (merge current restriction)) (Ok Lane_addon_visibility.Shared) sources
 
+let authorized_installation m ~access ~keeper_caller ~scope id =
+  let* visibility, installation = match Hashtbl.find_opt m.Lane_addon_instance.entries id with
+    | Some e -> Ok (e.Lane_addon_instance.visibility, Lane_addon_instance.installation_name e)
+    | None ->
+        let* binding = Lane_addon_inventory.persisted_binding m id in
+        Ok (binding.Lane_addon_retained_binding.read_visibility,
+          Lane_addon_instance.name_installation ~instance_id:id binding.Lane_addon_retained_binding.binding_owner) in
+  let+ () = Lane_addon_visibility.require_visibility_for_caller
+    ~access ~keeper_caller ~scope visibility in
+  installation
+
+let lookup_action ~access ~keeper_caller ~config ~instance_id ~request_id =
+  Eio_context.run_on_owner_domain (fun () ->
+    let m = Lane_addon_instance.manager config in
+    let* installation = authorized_installation m ~access ~keeper_caller
+        ~scope:Keeper_access_scope.Private_read instance_id in
+    let* reading = Lane_addon_operation.runtime_result
+        (Lane_addon_action_dispatch.retained_action ~config ~instance_id ~request_id) in
+    match reading with
+    | Lane_addon_action_dispatch.Action_held receipt -> Ok (Some (Lane_addon_action.to_json receipt), installation)
+    | No_action_held -> Ok (None, installation)
+    | No_instance_record -> Error (Lane_addon_operation.Request_rejected "Lane action history unavailable"))
+
 let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~keeper_caller ?judged_keeper ~config ~operation json = Eio_context.run_on_owner_domain (fun () ->
   let reader = { Lane_addon_visibility.access; keeper_caller } in
   let* args = Lane_addon_operation.request_result (Lane_addon_json.object_ json) in
@@ -102,30 +125,30 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
   let m = Lane_addon_instance.manager config in
   (* A durable delivery retry must authorize its saved caller before this
      lookup: its original source binding may already be gone. *)
-  let* named =
+  let* () =
     match
       match operation with
       | Lane_addon_operation.List_live | Lane_addon_operation.Inspect | Lane_addon_operation.Inspect_live | Lane_addon_operation.Slice | Lane_addon_operation.Attach | Lane_addon_operation.Evidence -> None
-      | Lane_addon_operation.Observe | Lane_addon_operation.Action_status -> Some Keeper_access_scope.Private_read
+      | Lane_addon_operation.Action_status -> None (* [lookup_action] authorizes the read and returns its attribution. *)
+      | Lane_addon_operation.Observe -> Some Keeper_access_scope.Private_read
       | Lane_addon_operation.Detach | Lane_addon_operation.Restart | Lane_addon_operation.Act -> Some Keeper_access_scope.Private_mutate
       | Lane_addon_operation.Retain -> Some Keeper_access_scope.Operator_admin
     with
-    | None -> Ok []
+    | None -> Ok ()
     | Some scope ->
         let* id = Lane_addon_operation.request_result (Lane_addon_json.text args "instance_id") in
-        let* visibility, installation = match Hashtbl.find_opt m.Lane_addon_instance.entries id with
-          | Some e -> Ok (e.Lane_addon_instance.visibility, Lane_addon_instance.installation_name e)
-          | None ->
-              let* binding = Lane_addon_inventory.persisted_binding m id in
-              Ok (binding.Lane_addon_retained_binding.read_visibility,
-                Lane_addon_instance.name_installation ~instance_id:id binding.Lane_addon_retained_binding.binding_owner) in
-        let* () = Lane_addon_visibility.require_visibility_for_caller
-          ~access ~keeper_caller ~scope visibility in
-        Ok [installation] in
+        let+ _ = authorized_installation m ~access ~keeper_caller ~scope id in
+        () in
   let unattributed answer = Result.map (fun data -> data, []) answer in
   match operation with
   | Lane_addon_operation.Act -> unattributed (Lane_addon_action_dispatch.enqueue_action ?caller m args)
-  | Lane_addon_operation.Action_status -> Result.map (fun receipt -> receipt, named) (Lane_addon_action_dispatch.action_status m args)
+  | Lane_addon_operation.Action_status ->
+      let* instance_id = Lane_addon_operation.request_result (Lane_addon_json.text args "instance_id") in
+      let* request_id = Lane_addon_operation.request_result (Lane_addon_json.text args "request_id") in
+      let* receipt, installation = lookup_action ~access ~keeper_caller ~config ~instance_id ~request_id in
+      (match receipt with
+       | Some value -> Ok (value, [installation])
+       | None -> Error (Lane_addon_operation.Request_rejected "unknown action request"))
   | Lane_addon_operation.List_live -> Ok (Lane_addon_snapshot.live_listing m ~reader)
   | Lane_addon_operation.Inspect ->
       let* shown = match List.assoc_opt "instance_id" args with

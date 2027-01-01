@@ -124,6 +124,7 @@ module Code : sig
     | Repository_missing
 
   type lane_addon =
+    | Action_not_recorded
     | Invalid_machine_stream
     | Machine_observation_unavailable
     | Machine_mark_superseded

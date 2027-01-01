@@ -403,6 +403,104 @@ let test_selected_do_not_consume_search_depth () =
   ignore (run ~ledger:Ledger.empty ~for_second:[] first (sourced "pilot" "east.md" first.claim)
             (sourced "pilot" "west.md" first.claim))
 
+let query (source : Ledger.pending_fact) = Ledger.fact_keeper_id source.fact, source.claim
+
+let observations =
+  [ "berth", "계류 허용", "야간 계류 허용",
+      "항구의 계류 시설을 점검한 다음 도심 통행 허용 시간을 별도로 검토합니다"
+  ; "repair", "DB 복구", "DB 복구 완료",
+      "DB 서버 용량을 점검하고 프린터 복구는 다음 주에 다시 시도합니다"
+  ; "twice", "계류", "계류장 점검, 계류장 보수", "계류장 점검, 주차장 보수"
+  ; "connect", "접속", "본사 접속, 지사 접속", "본사 접속, 지사 점검"
+  ; "ferry", "결항 사유", "결항 사유는 강한 동풍과 높은 파도입니다", "결항 사유"
+  ; "hours", "출입 시간", "부두의 출입 시간은 아침 7시부터 오후 5시까지입니다", "출입 시간"
+  ; "cause", "CI 실패", "어제 CI 실패 원인은 저장 공간 부족으로 확인했습니다", "CI 실패 현황"
+  ; "recover", "복구 절차", "복구 절차는 배포를 중지하고 직전 버전으로 돌아가는 것입니다", "복구 절차 목록"
+  ]
+
+(* Reuse the 8 requested sources declared in the first trial. Reverse
+   the whole input to test order sensitivity. Every target and distractor
+   is identified by its ledger key, not by words in its contents. *)
+let wider_choice inventory single =
+  let module I = Masc.Keeper_memory_search_index in
+  let module Limits = Masc.World_memory_search in
+  let subjects = List.map (fun (_, q, _, _) -> pending "requester" q) observations in
+  let targets = List.map (fun (name, _, good, _) -> pending ("source-" ^ name) good) observations in
+  let rivals = List.map (fun (name, _, _, other) -> pending ("peer-" ^ name) other) observations in
+  let cases = List.combine observations targets in
+  let base = subjects @ targets @ rivals in
+  let exercise condition order current =
+    let texts = List.map query current and queries = List.map query subjects in
+    let n = List.length current in
+    let revised = match I.rank_many_excluding_owners ~queries ~texts ~max_results:n with
+      | Ok (rows, _) -> rows
+      | Error err -> Alcotest.fail (I.error_to_string err) in
+    let sources = Array.of_list current in
+    let decode hits = List.map (fun (i, _) -> sources.(i)) hits in
+    let indexed = List.map decode revised in
+    let check_page depth =
+      let batch = get (Request.prepare ~search:(originals depth subjects)
+        ~size:(Request.Up_to (List.length subjects)) ~current ~ledger:Ledger.empty ~pending:subjects
+        ~previous_claims:Ledger.Fact_map.empty ~render ~frame:max_int
+        ~measure:(fun b -> Ok (String.length b.rendered_prompt))) in
+      if batch.selected <> subjects then Alcotest.fail "changed subject identities";
+      let raw = batch.input |> member "facts" |> to_list in
+      let by_id = Hashtbl.create (List.length raw) in
+      List.iter (fun fact ->
+        let text name = Yojson.Safe.Util.to_string (member name fact) in
+        Hashtbl.add by_id (text "id") (text "keeper", text "claim")) raw;
+      let read id = Hashtbl.find by_id (Yojson.Safe.Util.to_string id) in
+      List.iter2 (fun (r : Request.row) record ->
+        if read (member "id" record) <> query r.fact
+           || List.map read (member "neighbors" record |> to_list) <> List.map query r.neighbors
+        then Alcotest.fail "serialized model input changed identity or order")
+        batch.rows (member "new_facts" batch.input |> to_list);
+      List.iter2 (fun full (row : Request.row) ->
+        if row.neighbors <> List.take depth full || row.omitted_neighbors <> 0 then
+          Alcotest.fail "different candidates or frame cut";
+        match row.search_depth with
+        | Some d when d.per_query = depth && d.has_more = (List.length full > depth) -> ()
+        | None | Some _ -> Alcotest.fail "depth differs from actual eligible pool")
+        indexed batch.rows
+    in
+    List.iter check_page [1; Limits.default_limit; Limits.max_limit];
+    List.iter2 (fun ((name, _, _, _), (wanted : Ledger.pending_fact)) after ->
+      let rank = match List.find_index (fun (r : Ledger.pending_fact) ->
+          Ledger.compare_fact_ref wanted.fact r.fact = 0) (decode after) with
+        | None -> 0
+        | Some i -> i + 1 in
+      Printf.eprintf "REPEAT_TRIAL,%s,%d,%s,%s,%d,%d,%d,%d\n%!"
+        condition n order name (List.length after) rank Limits.default_limit Limits.max_limit)
+      cases revised
+  in
+  let expanded rows = base @ List.take (4000 - List.length base) rows in
+  List.iter (fun (condition, current) ->
+      exercise condition "forward" current; exercise condition "reversed" (List.rev current))
+    ["WIDER", base; "WIDER", expanded inventory; "ONCE", expanded single]
+;;
+
+let depth_control () =
+  let topic = [|"계류 허용"; "DB 복구"; "계류"; "접속"; "결항 사유"; "출입 시간"; "CI 실패"; "복구 절차"|] in
+  let writer i = Printf.sprintf "keeper%d" (i mod 25) in
+  let mask words =
+    let bytes = String.length words and out = Buffer.create (String.length words) in
+    let rec copy i =
+      if i < bytes then (
+        let cp = String.get_utf_8_uchar words i in
+        Buffer.add_char out (if words.[i] = ' ' then ' ' else 'z');
+        copy (i + Uchar.utf_decode_length cp))
+    in
+    copy 0;
+    Buffer.contents out
+  in
+  let build replacement = List.init 4000 (fun i ->
+      let words = topic.(i mod Array.length topic) in
+      let extra = if i mod 3 = 0 then replacement words else "관련 내역과 기한을 보고합니다." in
+      pending (writer i) (Printf.sprintf "F%04d %02d %s %s" i (i mod 97) words extra)) in
+  let inventory = build Fun.id in
+  wider_choice inventory (build mask)
+;;
+
 (* The planner asks for just one source. A frequent short word used to
    outrank even the exact equipment identifier in this six-row corpus. *)
 let test_a_common_word_does_not_take_the_one_neighbor () =
@@ -857,6 +955,7 @@ let () =
   Alcotest.run "Workspace memory request"
     [ "request shape", [Alcotest.test_case "each fact and entry is listed once" `Quick
                          test_each_fact_and_entry_is_listed_once
+                       ; Alcotest.test_case "replicate the repeated topics" `Quick depth_control
                        ; Alcotest.test_case "no change is silent" `Quick
                          test_no_change_does_not_render_or_search
                        ; Alcotest.test_case "alternate wording finds sources across a frame cut" `Quick

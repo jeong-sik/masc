@@ -1,0 +1,27 @@
+# A12 changes only the source jack. All examples stay disabled after restart.
+[patch]
+name = "Jack grammar fixture"
+enabled = false
+operator_authority = false
+
+[cable]
+id = "probe"
+to = "keeper:fixture.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[accepted.schedule-tick]
+from = "schedule:probe.out.tick"
+label = "비활성 예약 연결"
+
+[accepted.group-submission]
+from = "group:app-builders.out.task_submitted"
+label = "그룹의 작업 제출 연결"
+
+[refused]
+removed-0 = "schedule:probe.out.failed"
+removed-1 = "connector:probe.out.received"
+removed-2 = "domain:candle.out.paid"
+removed-3 = "domain:artifacts.out.published"
+removed-4 = "group:app-builders.out.artifact_published"

@@ -1,16 +1,18 @@
 import { useState, type SyntheticEvent } from 'react'
 import type { OutputDraft, OutputOptions, WorkflowOutput } from '../../api/settings-transfer'
 import { html } from '../../lib/html'
+import { WorkflowDraftDock } from './workflow-draft-dock'
 import { PATCH_SLUG_MAX_LEN, validatePatchSlug } from '../../lib/patchbay-slug'
 
 interface Props {
   readonly options: OutputOptions
   readonly locked: boolean
+  readonly error: string | null
   readonly create: (selection: OutputDraft) => void
   readonly close: () => void
 }
 
-export function WorkflowOutputDraft({ options: { outputs, keepers }, locked, create, close }: Props) {
+export function WorkflowOutputDraft({ options: { outputs, keepers }, locked, error, create, close }: Props) {
   const [target, setTarget] = useState<WorkflowOutput | null>(null)
   const [keeper, setKeeper] = useState('')
   const [patch, setPatch] = useState('')
@@ -21,10 +23,7 @@ export function WorkflowOutputDraft({ options: { outputs, keepers }, locked, cre
 
   return html`
     <div className="wf-compose" data-testid="workflow-output-form">
-      <div className="wf-title">
-        <h4>Add-on 출력을 패치로 넘기기</h4>
-        <button type="button" className="btn-ghost" onClick=${close} disabled=${locked}>닫기</button>
-      </div>
+      <h4>Add-on 출력을 패치로 넘기기</h4>
       ${!outputs.length ? html`<p>현재 켜진 Add-on 중 모델 배정이 있는 출력이 없습니다.</p>`
         : !keepers.length ? html`<p>실행을 맡길 수 있는 운영자 Keeper가 없습니다.</p>` : html`
         <p>모델 대신 실행 절차가 답할 출력을 하나 고르세요. 지금은 초안만 만듭니다.</p>
@@ -60,11 +59,12 @@ export function WorkflowOutputDraft({ options: { outputs, keepers }, locked, cre
             onInput=${(ev: SyntheticEvent<HTMLTextAreaElement>) => setInstructions(ev.currentTarget.value)} />
         </label>
         <p>새 패치는 운영자 권한을 사용합니다. 담당자의 모델 설정을 따르며 도구와 기억은 사용하지 않습니다.</p>
-        <div className="wf-actions">
-          <button type="button" className="btn-primary" data-testid="workflow-generate-output"
-            disabled=${locked || !selection} onClick=${() => selection && create(selection)}>TOML 초안 만들기</button>
-        </div>
       `}
+      <${WorkflowDraftDock} action="generate-output" locked=${locked} close=${close} error=${error}
+        status=${!outputs.length ? '전환할 출력 없음' : !keepers.length ? '실행 담당자 없음'
+          : !target ? '출력을 고르세요' : !keeper ? '실행 담당자를 고르세요' : !valid ? '새 패치 ID를 입력하세요'
+          : !instructions.trim() ? '실행 지시를 입력하세요' : `${target.output} → ${keeper}`}
+        submit=${selection ? () => create(selection) : null} />
     </div>
   `
 }

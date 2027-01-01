@@ -91,7 +91,7 @@ describe('워크플로 TOML', () => {
     expect(order()).toContain('패치 1개 → 패치베이 예약 1개')
     expect(container.querySelector('.wf-dock')?.textContent).toContain('운영자 권한 1개')
     input(revised + '# changed')
-    expect(button('apply').disabled).toBe(true)
+    expect(ui().queryByTestId('workflow-apply')).toBeNull()
     expect(ui().queryByTestId('workflow-all')).toBeNull()
     press('load')
     fireEvent.click(await ui().findByText('계속 편집'))
@@ -135,6 +135,8 @@ describe('워크플로 TOML', () => {
     input('version = 1\n# keep')
     press('output')
     const panel = within(await ui().findByTestId('workflow-output-form'))
+    expect(ui().queryByTestId('workflow-compare')).toBeNull()
+    expect(ui().queryByTestId('workflow-apply')).toBeNull()
     expect(panel.getAllByRole('radio').every(r => !(r as HTMLInputElement).checked)).toBe(true)
     fireEvent.click(panel.getByRole('radio', { name: /grade/ }))
     expect(panel.getByText(/지금은 꺼진 출력/)).toBeTruthy()
@@ -143,16 +145,40 @@ describe('워크플로 TOML', () => {
     fireEvent.input(panel.getByLabelText('실행 지시'), { target: { value: instructions } })
     expect(button('generate-output').disabled).toBe(true)
     fireEvent.change(panel.getByLabelText('실행 담당 Keeper'), { target: { value: 'assistant' } })
+    expect(panel.getByRole('status').textContent).toContain('grade → assistant')
     press('generate-output')
     await ui().findByText('계속 편집')
     expect(editor().value).toBe('version = 1\n# keep')
     fireEvent.click(ui().getByText('새 내용으로 교체'))
     expect(editor().value).toBe(source)
-    expect(button('apply').disabled).toBe(true)
+    expect(ui().queryByTestId('workflow-apply')).toBeNull()
     expect(requests).toEqual([
       { path: 'output-options', body: {} },
       { path: 'output-draft', body: { ...selected, patch: 'check-answer', keeper: 'assistant', instructions } },
     ])
+  })
+
+  it('keeps the draft on a refused request, lets the operator resume it, and restores the earlier file on close', async () => {
+    input('version = 1\n# existing document')
+    press('compose')
+    const panel = within(await ui().findByTestId('workflow-composer'))
+    expect(ui().queryByTestId('workflow-compare')).toBeNull()
+    expect(ui().queryByTestId('workflow-apply')).toBeNull()
+    fireEvent.click(panel.getByRole('checkbox', { name: /a\.m\./ }))
+    fireEvent.input(panel.getByLabelText('새 패치 ID'), { target: { value: 'brief' } })
+    answers.draft = () => new Response(null, { status: 409 })
+    press('generate')
+    await panel.findByRole('alert')
+    expect(button('generate').disabled).toBe(false)
+    expect((panel.getByLabelText('새 패치 ID') as HTMLInputElement).value).toBe('brief')
+    answers.draft = () => response({ ok: true, toml: revised })
+    press('generate')
+    fireEvent.click(await ui().findByText('계속 편집'))
+    expect((panel.getByRole('checkbox', { name: /a\.m\./ }) as HTMLInputElement).checked).toBe(true)
+    fireEvent.click(panel.getByRole('button', { name: '닫기' }))
+    expect(editor().value).toBe('version = 1\n# existing document')
+    expect(button('compare').disabled).toBe(false)
+    expect(requests.map(r => r.path)).toEqual(['export', 'draft', 'draft'])
   })
 
   it('does not let a duplicate model name choose between different runs', async () => {
@@ -173,7 +199,7 @@ describe('워크플로 TOML', () => {
     input(revised)
     press('compare')
     await ui().findByRole('alert')
-    expect(button('apply').disabled).toBe(true)
+    expect(ui().queryByTestId('workflow-apply')).toBeNull()
     expect(ui().queryByTestId('workflow-all')).toBeNull()
   })
 
@@ -199,7 +225,7 @@ describe('워크플로 TOML', () => {
         { id: a.id, keeper: a.keeper }, { id: b.id, keeper: b.keeper },
       ] } },
     ])
-    expect(button('apply').disabled).toBe(true)
+    expect(ui().queryByTestId('workflow-apply')).toBeNull()
   })
 
   it('sends only chosen changes with the original comparison and never retries a conflict by itself', async () => {
@@ -215,7 +241,7 @@ describe('워크플로 TOML', () => {
     expect(container.querySelector('[data-outcome="written"]')).toBeTruthy()
     expect(container.querySelector('[data-outcome="conflict"]')).toBeTruthy()
     expect(container.querySelector('.wf-dock')?.textContent).toContain('확인 필요 1개')
-    expect(button('apply').disabled).toBe(true)
+    expect(ui().queryByTestId('workflow-apply')).toBeNull()
     press('compare')
     await ui().findByTestId('workflow-all')
     expect(button('apply').disabled).toBe(true)
@@ -233,7 +259,7 @@ describe('워크플로 TOML', () => {
       press('apply')
       await ui().findByText(/다시 비교하세요/)
       expect(ui().queryByTestId('workflow-result')).toBeNull()
-      expect(button('apply').disabled).toBe(true)
+      expect(ui().queryByTestId('workflow-apply')).toBeNull()
       expect(requests.at(-1)?.body).toEqual({ toml: revised, selected: [wake] })
     }
   })

@@ -1,5 +1,6 @@
 import { useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
+import { WorkflowDraftDock } from './workflow-draft-dock'
 import { PATCH_SLUG_MAX_LEN, validatePatchSlug } from '../../lib/patchbay-slug'
 import { WAKE_OPTIONS } from '../../patchbay/patchbay-model'
 import type { DraftWake, WorkflowSchedule } from '../../api/settings-transfer'
@@ -9,6 +10,7 @@ import { toggled } from './toggled'
 interface Props {
   readonly schedules: readonly WorkflowSchedule[]
   readonly locked: boolean
+  readonly error: string | null
   readonly create: (patch: string, wake: DraftWake, rows: readonly WorkflowSchedule[]) => void
   readonly close: () => void
 }
@@ -16,7 +18,7 @@ interface Props {
 const modes = WAKE_OPTIONS.filter(option => option.mode !== 'STEER')
 
 /** The server emits the cable addresses. No inference from a schedule title, id, or Keeper naming pattern. */
-export function WorkflowScheduleDraft({ schedules, locked, create, close }: Props) {
+export function WorkflowScheduleDraft({ schedules, locked, error, create, close }: Props) {
   const [patch, setPatch] = useState('')
   const [query, setQuery] = useState('')
   const [wake, setWake] = useState<DraftWake>('now')
@@ -31,6 +33,9 @@ export function WorkflowScheduleDraft({ schedules, locked, create, close }: Prop
   const valid = validatePatchSlug(patch)
   const allowed = !needsReply || wake !== 'carry'
 
+  const status = !queue.length ? '대기열 예약 없음' : !picked.length ? '반복 예약을 고르세요'
+    : `예약 ${picked.length}개${hidden ? ` · 검색 밖 ${hidden}개 포함` : ''}${!allowed ? ' · 전달 시점 확인' : !valid ? ' · 새 패치 ID 필요' : ''}`
+
   function chooseShown() {
     const next = new Set(selected)
     for (const row of shown) {
@@ -42,10 +47,7 @@ export function WorkflowScheduleDraft({ schedules, locked, create, close }: Prop
 
   return html`
     <div className="wf-compose" data-testid="workflow-composer">
-      <div className="wf-title">
-        <h4>반복 예약으로 배선 만들기</h4>
-        <button type="button" className="btn-ghost" onClick=${close} disabled=${locked}>닫기</button>
-      </div>
+      <h4>반복 예약으로 배선 만들기</h4>
       <p>대기열로 직접 보내는 예약 ${queue.length}개 · 이미 연결된 예약 ${schedules.length - queue.length}개</p>
       ${queue.length === 0 ? html`<p>옮길 수 있는 반복 예약이 없습니다.</p>` : html`
         <input type="search" value=${query} placeholder="Keeper, 예약 ID, 반복 시각 검색" aria-label="예약 검색" disabled=${locked}
@@ -53,7 +55,6 @@ export function WorkflowScheduleDraft({ schedules, locked, create, close }: Prop
         <div className="wf-title">
           <label><input type="checkbox" checked=${all} onChange=${chooseShown} disabled=${locked || !shown.length} />
             보이는 ${shown.length}개 선택</label>
-          <span role="status">${picked.length}개 선택${hidden > 0 && ` · 검색 밖 ${hidden}개 포함`}</span>
         </div>
         <div className="wf-targets" role="group" aria-label="배선할 반복 예약">
           ${!shown.length && html`<p>일치하는 예약이 없습니다.</p>`}
@@ -87,12 +88,10 @@ export function WorkflowScheduleDraft({ schedules, locked, create, close }: Prop
         ${patch && !valid && html`<p className="wf-alert">영문 소문자나 숫자를 쓰고, 단어 사이는 하이픈 하나로 이으세요.</p>`}
         ${needsReply && html`<p className=${allowed ? 'wf-sub' : 'wf-alert'}>원래 대화에 답할 예약은 즉시 깨움 또는 주기마다 모아서를 선택하세요.</p>`}
         <p>선택한 예약과 새 패치만 편집기에 넣습니다. 비교한 뒤 저장할 때까지 서버는 바뀌지 않습니다.</p>
-        <div className="wf-actions">
-          <button type="button" className="btn-primary" data-testid="workflow-generate"
-            disabled=${locked || !picked.length || !valid || !allowed}
-            onClick=${() => create(patch, wake, picked)}>TOML 초안 만들기</button>
-        </div>
       `}
+      <${WorkflowDraftDock} action="generate" locked=${locked} close=${close} error=${error}
+        status=${status}
+        submit=${picked.length && valid && allowed ? () => create(patch, wake, picked) : null} />
     </div>
   `
 }

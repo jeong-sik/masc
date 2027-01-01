@@ -123,7 +123,10 @@ let why_nothing settings choice =
     | Line (Written _) :: _ ->
         Say.make ~ko:"목록에 없는 모델입니다. 방향키로 제공자를 고르거나 모델 앞에 제공자 ID를 입력하세요."
           ~en:"Unlisted model. Choose a service with the arrow keys or type its ID before the model."
-    | (Line (Listed _ | Offered _) | More _) :: _ ->
+    | More _ :: _ ->
+        Say.make ~ko:"방향키로 목록을 조회할 계정이나 사용할 제공자를 선택하세요."
+          ~en:"Use the arrow keys to choose an account to query or a service to call."
+    | Line (Listed _ | Offered _) :: _ ->
         Say.make ~ko:"방향키로 사용할 모델을 고르거나 정확한 모델 ID를 입력하세요."
           ~en:"Choose a model with the arrow keys or enter its full ID."
 

@@ -412,9 +412,8 @@ let cursor ~items t =
   match t.focus with
   | First_match -> (
       match items with
-      | [] -> None
-      | More _ :: _ -> Some 0
-      | Line _ :: _ -> if String.trim t.query = "" then Some 0 else exact_choice t items)
+      | Line _ :: _ when String.trim t.query = "" -> Some 0
+      | [] | More _ :: _ | Line _ :: _ -> exact_choice t items)
   | On_line index -> Some index
   | Finish_order | No_selection | Listing_expired -> None
 
@@ -548,9 +547,15 @@ let follow ~(before : Wire_models.t) ~(after : Wire_models.t) t =
   in
   let t = if changed then retire_listings t else t in
   match under_cursor before t with
+  | None when t.focus = First_match -> { t with focus = No_selection }
   | None -> t
   | Some (Line (Written _ as line)) when changed && not (is_present t line) ->
       { t with focus = No_selection; question = None }
+  | Some (Line line) when t.focus = First_match && String.trim t.query <> "" -> (
+      let same = is_model ~service:(service_of line).name ~model:(model_of line) in
+      match under_cursor after t with
+      | Some item when same item -> t
+      | Some _ | None -> { t with focus = No_selection; question = None })
   | Some (Line (Offered _ | Listed _ | Written _) | More _ as item) -> on_same after item t
 
 let nothing_said = { window = ""; tools = None; images = None }
@@ -725,7 +730,10 @@ let stop_asking t = { t with question = None }
 let with_listing settings ~account listing t =
   let now = under_cursor settings t in
   let t = { t with listings = (account, listing) :: List.remove_assoc account t.listings } in
-  Option.fold ~none:t ~some:(fun item -> on_same settings item t) now
+  match now with
+  | None when t.focus = First_match -> { t with focus = No_selection }
+  | None -> t
+  | Some item -> on_same settings item t
 
 let ask_account settings ~(request : Wire_model_listing.request) =
   with_listing settings ~account:request.account (Asked request)

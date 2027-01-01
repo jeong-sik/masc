@@ -240,7 +240,17 @@ let test_a_search_hit_is_not_the_name () =
         { service with offers = { first with model = "nova" } :: service.offers }
     | _ :: _ | [] -> service
   in
-  let settings = { settings with services = List.map add settings.services } in
+  let both = { settings with revision = "r2"; services = List.map add settings.services } in
+  let one =
+    { settings with revision = "r3";
+      services = List.map (fun (s : service) -> if s.name = "codex" then add s else s) settings.services }
+  in
+  let named settings = fst (press (letters "+nova") (on_order "main" settings)) in
+  let unchosen label store = Alcotest.check sent label [] (snd (press [ enter ] store)) in
+  unchosen "a refresh does not choose for an ambiguous name" (read one (named both));
+  unchosen "another offer now matches the full name" (read both (named one));
+  unchosen "a lost choice stays lost when the file returns" (read one (read both (named one)));
+  let settings = { both with revision = settings.revision } in
   let choose name = press (letters ("+" ^ name) @ [ enter ]) (on_order "main" settings) in
   List.iter
     (fun name -> Alcotest.check sent "an incomplete or shared name needs a choice" [] (snd (choose name)))

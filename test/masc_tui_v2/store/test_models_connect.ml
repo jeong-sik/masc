@@ -1363,7 +1363,8 @@ let under_cursor store =
   | None -> Alcotest.fail "the cursor is on a line"
 
 (* Somebody looks for a model the catalog does not know. *)
-let asked () = press (letters "+x-ai/grok-9" @ [ enter ]) (on (Order "main"))
+let named () = fst (press (letters "+x-ai/grok-9") (on (Order "main")))
+let asked () = press [ down; enter ] (named ())
 let waiting account store =
   match List.assoc_opt account (choice store).listings with
   | Some (Asked request) -> request
@@ -1375,6 +1376,11 @@ let answers result store =
   told (Models_joining.listed ~request result) store
 
 let test_a_server_is_asked () =
+  Alcotest.check requests "typing a model does not choose the first account" []
+    (snd (press [ enter ] (named ())));
+  let second, sent = press [ down; down; enter ] (named ()) in
+  let other = waiting "workshop" second in
+  Alcotest.check requests "the second server can be chosen" [ List_models other ] sent;
   let store, sent = asked () in
   let request = waiting "openrouter-home" store in
   Alcotest.check requests "the server of an account is asked" [ List_models request ] sent;

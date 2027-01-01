@@ -148,10 +148,27 @@ const pushText = (value: unknown) => ({ data: { text: () => JSON.stringify(value
 const wait = { source: 'asks', path: '/work/inbox/ask-1', title: 'Question from keeper-a', body: 'Which way?' }
 const waitData = (path: string) => ({ kind: 'wait', source: 'asks', path })
 
+const emitted = [
+  'index-DUG36ASk.js',
+  'styles-a1b2c3d4.css',
+  'inter.12345678.woff2',
+  'gothic-500-dOoJkt-d.woff2',
+  'logo-Ab_Cd-12.svg',
+  'small-BLeoQ2N-.webp',
+  'hero-98765432.webp',
+  'thumb-a1b2c3d4e5.png',
+  'codec-abcdef12.wasm',
+  'lowercase-abcdefgh.js',
+  'index-AbCd1234.js',
+  'chunk-AbCd1234.js',
+  'private-AbCd1234.js',
+]
+
 let swModule: typeof import('./service-worker')
 
 beforeAll(async () => {
   vi.stubGlobal('self', scope)
+  vi.stubGlobal('__MASC_SW_BUILD_ASSETS__', emitted.map(file => 'assets/' + file))
   swModule = await import('./service-worker')
 })
 
@@ -349,6 +366,8 @@ describe('the dashboard service worker', () => {
       ['Unhashed static font in fonts/', `${ORIGIN}/dashboard/assets/fonts/JetBrainsMono-400-latin.woff2`, {}],
       ['Unhashed static font at assets root', `${ORIGIN}/dashboard/assets/JetBrainsMono-400-latin.woff2`, {}],
       ['Unhashed static font latinext at assets root', `${ORIGIN}/dashboard/assets/JetBrainsMono-400-latinext.woff2`, {}],
+      ['An old chunk with a plausible suffix', `${ORIGIN}/dashboard/assets/old-AbCd1234.js`, {}],
+      ['An unlisted font with a long name', `${ORIGIN}/dashboard/assets/inter-98765432.woff2`, {}],
       ['Unhashed script asset', `${ORIGIN}/dashboard/assets/app.js`, {}],
       ['HTML under assets/', `${ORIGIN}/dashboard/assets/page-AbCd1234.html`, {}],
       ['Hashed asset with query string', `${ORIGIN}/dashboard/assets/index-AbCd1234.js?token=abc`, {}],
@@ -373,18 +392,8 @@ describe('the dashboard service worker', () => {
     })
   })
 
-  describe('hashed asset Cache-First under /dashboard/assets/', () => {
-    it.each([
-      'index-DUG36ASk.js',
-      'styles-a1b2c3d4.css',
-      'inter.12345678.woff2',
-      'gothic-500-dOoJkt-d.woff2',
-      'logo-Ab_Cd-12.svg',
-      'small-BLeoQ2N-.webp',
-      'hero-98765432.webp',
-      'thumb-a1b2c3d4e5.png',
-      'codec-abcdef12.wasm',
-    ])('serves %s Cache-First in masc-assets-<version> and caches via waitUntil only for ok basic responses', async (file) => {
+  describe('build asset Cache-First under /dashboard/assets/', () => {
+    it.each(emitted)('serves %s Cache-First in masc-assets-<version> and caches via waitUntil only for ok basic responses', async (file) => {
       vi.stubGlobal('__MASC_SW_CACHE_VERSION__', 'build42')
       const mem = createMemoryCaches()
       vi.stubGlobal('caches', mem.storage)
@@ -449,7 +458,7 @@ describe('the dashboard service worker', () => {
       ['200 redirected basic (auth/login redirect)', { status: 200, type: 'basic' as ResponseType, redirected: true, headers: { 'Content-Type': 'application/javascript' } }],
       ['200 text/html fallback', { status: 200, type: 'basic' as ResponseType, headers: { 'Content-Type': 'text/html; charset=utf-8' } }],
       ['200 Cache-Control: no-store', { status: 200, type: 'basic' as ResponseType, headers: { 'Content-Type': 'application/javascript', 'Cache-Control': 'private, no-store' } }],
-    ])('does not cache %s responses for hashed assets', async (_label, opts) => {
+    ])('does not cache %s responses for build assets', async (_label, opts) => {
       vi.stubGlobal('__MASC_SW_CACHE_VERSION__', 'build99')
       const mem = createMemoryCaches()
       vi.stubGlobal('caches', mem.storage)

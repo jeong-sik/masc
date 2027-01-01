@@ -3,12 +3,12 @@
  *
  * Responsibilities & strict CSP/security invariants:
  * - Shows pushed operator waits and opens their Inbox item on click.
- * - Caches ONLY same-origin `GET` content-hashed static assets under
+ * - Caches ONLY same-origin `GET` static assets emitted by this build under
  *   `/dashboard/assets/` in `masc-assets-${__MASC_SW_CACHE_VERSION__}`
  *   (Cache-First, caching only `response.ok && response.type === 'basic'`).
  * - NEVER caches `/api/*`, `/graphql`, `/auth/*`, `/mcp`, `/shared/*`,
  *   `/health/*`, SSE streams, non-GET requests, cross-origin requests,
- *   unhashed assets, `sw.js`, `manifest.webmanifest`, or `/dashboard/` HTML
+ *   public files outside the build list, `sw.js`, `manifest.webmanifest`, or `/dashboard/` HTML
  *   (which carries `Cache-Control: no-store` and a per-request CSP nonce).
  * - Handles `navigate` requests under `/dashboard/` strictly Network-First,
  *   returning a self-contained inline 503 offline/reconnecting page ONLY when
@@ -27,13 +27,16 @@ import { clickPlan, pushNoticePlan, pushNoticeTag, readPushedWait } from './push
 
 declare const self: ServiceWorkerGlobalScope
 declare const __MASC_SW_CACHE_VERSION__: string | undefined
+declare const __MASC_SW_BUILD_ASSETS__: readonly string[] | undefined
 
 const WINDOWS = { type: 'window', includeUncontrolled: true } as const satisfies ClientQueryOptions
 
 export const ASSET_CACHE_PREFIX = 'masc-assets-'
-const HASHED_ASSET_EXT_PATTERN = /\.(js|css|woff2|svg|webp|png|wasm)$/
-const VITE_HASH_8_PATTERN = /^[A-Za-z0-9_-]{8}$/
-const LONG_HASH_SEGMENT_PATTERN = /[.-]([A-Za-z0-9_]{8,})$/
+// No build list means network-only, even for a hash-shaped name.
+const BUILD_ASSETS = new Set(
+  (typeof __MASC_SW_BUILD_ASSETS__ === 'undefined' ? [] : __MASC_SW_BUILD_ASSETS__)
+    .map(file => DASHBOARD_WORKER_SCOPE + file),
+)
 
 const DASHBOARD_PATH = DASHBOARD_WORKER_SCOPE.slice(0, -1)
 const DASHBOARD_ASSETS_PREFIX = `${DASHBOARD_WORKER_SCOPE}assets/`
@@ -43,7 +46,7 @@ const DASHBOARD_ROOT_BYPASS = new Set([
 ])
 const BYPASS_PATH_PREFIXES = ['/api', '/graphql', '/auth', '/mcp', '/shared', '/health'] as const
 
-export type FetchRouteKind = 'hashed_asset' | 'dashboard_navigate' | 'bypass'
+export type FetchRouteKind = 'build_asset' | 'dashboard_navigate' | 'bypass'
 
 export function resolveAssetCacheName(): string {
   const version =
@@ -55,39 +58,6 @@ export function resolveAssetCacheName(): string {
 
 function matchesPathPrefix(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`)
-}
-
-/**
- * Matches only Vite content-hashed build outputs emitted directly under
- * `/dashboard/assets/`, rejecting unhashed public files (`icons/apple-touch-icon.png`,
- * `fonts/JetBrainsMono-400-latin.woff2`, plain hyphenated names, etc.).
- */
-export function isHashedDashboardAssetPath(pathname: string): boolean {
-  if (!pathname.startsWith(DASHBOARD_ASSETS_PREFIX)) return false
-  const relative = pathname.slice(DASHBOARD_ASSETS_PREFIX.length)
-  if (relative.length === 0 || relative.includes('/')) return false
-  if (!HASHED_ASSET_EXT_PATTERN.test(relative)) return false
-
-  const stem = relative.slice(0, relative.lastIndexOf('.'))
-  if (stem.length >= 10) {
-    const delimiter = stem[stem.length - 9]
-    const tail8 = stem.slice(-8)
-    if (
-      (delimiter === '-' || delimiter === '.')
-      && VITE_HASH_8_PATTERN.test(tail8)
-      && (/[A-Z]/.test(tail8) || (/^[0-9a-f]{8}$/.test(tail8) && /[0-9]/.test(tail8)))
-    ) {
-      return true
-    }
-  }
-
-  const longMatch = LONG_HASH_SEGMENT_PATTERN.exec(stem)
-  if (longMatch !== null) {
-    const token = longMatch[1]!
-    if (/[A-Z]/.test(token) || /[0-9]/.test(token)) return true
-  }
-
-  return false
 }
 
 export function classifyFetchRequest(request: Request, origin: string): FetchRouteKind {
@@ -120,8 +90,8 @@ export function classifyFetchRequest(request: Request, origin: string): FetchRou
     return 'bypass'
   }
 
-  if (url.search === '' && isHashedDashboardAssetPath(pathname)) {
-    return 'hashed_asset'
+  if (url.search === '' && pathname.startsWith(DASHBOARD_ASSETS_PREFIX) && BUILD_ASSETS.has(pathname)) {
+    return 'build_asset'
   }
 
   return 'bypass'
@@ -296,7 +266,7 @@ function isCacheableAssetResponse(response: Response): boolean {
   return true
 }
 
-async function handleHashedAsset(
+async function handleBuildAsset(
   request: Request,
   waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<Response> {
@@ -365,8 +335,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const origin = self.location?.origin ?? ''
   const route = classifyFetchRequest(event.request, origin)
-  if (route === 'hashed_asset') {
-    event.respondWith(handleHashedAsset(event.request, (promise) => event.waitUntil(promise)))
+  if (route === 'build_asset') {
+    event.respondWith(handleBuildAsset(event.request, (promise) => event.waitUntil(promise)))
   } else if (route === 'dashboard_navigate') {
     event.respondWith(handleDashboardNavigate(event.request))
   }

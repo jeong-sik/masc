@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { runInNewContext } from 'node:vm'
 import { build, type Rollup } from 'vite'
 import { afterEach, describe, expect, it } from 'vitest'
 import type * as MascCharts from './lib/artifact-masc-charts'
@@ -35,6 +36,30 @@ function manifestEntriesByName(
 function dashboardHrefForManifestEntry(entry: ManifestEntry): string {
   if (!entry.file) throw new Error('manifest entry has no file')
   return `/dashboard/${entry.file}`
+}
+
+// Run the classic script that this build ships. Public files and a
+// plausible path from a different build must stay with the browser.
+function workerFetch(outDir: string) {
+  const origin = 'https://masc.example'
+  const listeners = new Map<string, (event: unknown) => void>()
+  const self = {
+    location: { origin },
+    addEventListener: (name: string, listener: (event: unknown) => void) => listeners.set(name, listener),
+  }
+  const fetch = async (request: { url: string }) => new Response(request.url)
+  runInNewContext(readFileSync(join(outDir, 'sw.js'), 'utf8'), { self, URL, Response, fetch })
+  const handle = listeners.get('fetch')
+  if (!handle) throw new Error('the built service worker did not register for fetches')
+  return (name: string) => {
+    const url = new URL(name, origin).href
+    let handled: Promise<Response> | undefined
+    handle({
+      request: { url, method: 'GET', mode: 'same-origin' },
+      respondWith: (reply: Promise<Response>) => { handled = reply },
+    })
+    return handled
+  }
 }
 
 function staticChunkClosure(
@@ -146,6 +171,18 @@ describe('dashboard production bundle preloads', () => {
     expect(chunks.some(chunk => chunk.code.includes(JSON.stringify(identity.source_identity)))).toBe(true)
     const entryChunk = chunks.find(chunk => chunk.isEntry && chunk.facadeModuleId?.endsWith('/index.html'))
     if (!entryChunk) throw new Error('dashboard entry chunk missing')
+    const fromWorker = workerFetch(outDir)
+    const built = outputs.flatMap(output => output.output)
+      .filter(item => item.fileName.startsWith('assets/') && /\.(js|css|wasm)$/.test(item.fileName))
+    expect(built.some(item => item.fileName === entryChunk.fileName)).toBe(true)
+    const missed = []
+    for (const { fileName } of built) {
+      const response = await fromWorker('/dashboard/' + encodeURI(fileName))
+      if (!response?.ok) missed.push(fileName)
+    }
+    expect(missed).toEqual([])
+    expect(fromWorker('/dashboard/assets/not-emitted-AbC12345.js')).toBeUndefined()
+    expect(fromWorker('/dashboard/assets/icons/icon-192.png')).toBeUndefined()
     // A runtime helper bundled with a React class can make vendor load that
     // class before React.Component exists. Check the emitted import graph.
     const runtime = chunks.find(chunk => chunk.fileName === vendorEntry.file)

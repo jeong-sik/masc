@@ -13,12 +13,18 @@ type closing_save = Laws.Settlement.closing_save =
 (* What the turn has saved to its history so far. *)
 type saves = closing_save Laws.saved
 
+type client_reply =
+  | No_client_line
+  | Settled_client
+  | Answered_retry of Keeper_checkpoint_ref.t
+
 type t =
   { place : Recorder.place
   ; turn_ref : Ids.Turn_ref.t
   ; admitted : Writer.admitted
   ; saves : saves Atomic.t
   ; resumable : bool Atomic.t
+  ; client_reply : client_reply Atomic.t
   }
 
 (* A cold writer answers its first view request with [Booting]. Let its
@@ -55,6 +61,12 @@ let note_open_save turn =
 ;;
 
 let note_resumable_operation turn = Atomic.set turn.resumable true
+
+let note_settled_client turn = Atomic.set turn.client_reply Settled_client
+
+let note_answered_retry turn expected =
+  ignore (Atomic.compare_and_set turn.client_reply Settled_client (Answered_retry expected) : bool)
+;;
 
 type exit = Laws.Settlement.exit =
   | Returned_ok
@@ -205,6 +217,7 @@ let admit ~place ~turn_ref ~runtime ~task ~stimuli =
   ; admitted
   ; saves = Atomic.make Laws.Nothing_saved
   ; resumable = Atomic.make false
+  ; client_reply = Atomic.make No_client_line
   }
 ;;
 
@@ -225,7 +238,7 @@ let exit_label = function
    A save that fails leaves the messages open for the next save that closes.
    It is logged and counted, and [Failed] is what the turn's line is labelled
    by. *)
-let close_what_the_turn_left_open turn exit =
+let close_messages turn exit close =
   let not_closed detail =
     Log.Keeper.error
       ~keeper_name:turn.place.keeper_name
@@ -239,7 +252,7 @@ let close_what_the_turn_left_open turn exit =
       ();
     Some Failed
   in
-  match Closing.close_open turn.place with
+  match close turn.place with
   (* Another writer closed or replaced them under the turn. *)
   | Closing.Nothing_open -> None
   | Closing.Closed_open { messages } ->
@@ -289,9 +302,23 @@ let finish turn exit =
   Eio.Cancel.protect
   @@ fun () ->
   let saves = Atomic.get turn.saves in
-  match Laws.close_at_exit saves (Atomic.get turn.resumable) with
-  | Finish_with outcome -> write_end turn exit outcome
-  | Seal_exit -> write_end turn exit (close_what_the_turn_left_open turn exit)
+  let resumable = Atomic.get turn.resumable in
+  let closing =
+    match Laws.close_at_exit saves resumable with
+    | Seal_exit -> close_messages turn exit Closing.close_open
+    | Finish_with (Some _ as outcome) -> outcome
+    | Finish_with None ->
+      (* A settled official client writes its own answer, without a
+         closing Agent Core save. It can close just the instruction its
+         retry admitted. Other open input still belongs to its owner. *)
+      match Atomic.get turn.client_reply with
+      | Answered_retry expected
+        when exit = Returned_ok && resumable && saves = Laws.Nothing_saved
+             && turn.admitted <> Writer.Not_recorded ->
+        close_messages turn exit (Closing.close_retry_input ~expected)
+      | No_client_line | Settled_client | Answered_retry _ -> None
+  in
+  write_end turn exit closing
 ;;
 
 (* Use the manifest's classification, including owner shutdown,

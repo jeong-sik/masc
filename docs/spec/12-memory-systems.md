@@ -160,6 +160,21 @@ never an instruction to the Librarian. A direct message may also appear in
 conversation history; its typed observation is the same evidence with
 provenance attached, not a second occurrence supporting a repeated pattern.
 
+A direct operation that resumes after another scope can add one recovery
+instruction to the stored history. The instruction carries its operation
+ID in host metadata. If the checkpoint was saved and the retry has yet
+to be consumed, a second admission can identify its own last instruction
+without adding another one. Unmarked recovery text grants no ownership.
+If an official client finishes that retry with a visible answer, the
+turn can close this input without appending the client answer to the
+checkpoint. It must have a recorded
+admission, a settled client ledger entry, a successful final reply and
+the same installed checkpoint with only that instruction open. A different
+head, additional open messages, or a turn that can still need the input
+leaves the messages open. Closing names the input in the turn log for
+the Memory writer. It does not advance the writer's read position. The
+client ledger still carries the answer across a change of runtime.
+
 In a reading question `closed_at` dates the unit boundary. A message that
 arrived earlier can enter that unit as `unattributed`. Its `recorded_at`
 comes from the chat row's `ts`, external admission's `received_at` or

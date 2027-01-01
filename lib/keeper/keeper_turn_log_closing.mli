@@ -33,4 +33,9 @@ type t =
     installed only while the canonical still holds the head that was read. *)
 val close_open : Keeper_turn_log_recorder.place -> t
 
+(** Only for the exact checkpoint the runtime retry installed with its
+    recovery instruction last. [Nothing_open] also covers another
+    head or a batch containing other open messages. *)
+val close_retry_input : expected:Keeper_checkpoint_ref.t -> Keeper_turn_log_recorder.place -> t
+
 val not_closed_to_string : not_closed -> string

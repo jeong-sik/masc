@@ -9,6 +9,12 @@
 type admission
 val installed : admission -> Keeper_turn_history.installed
 (** The history the turn goes on from, as {!load} stored it. *)
+
+val recovery_input : admission -> Keeper_checkpoint_ref.t option
+(** The installed checkpoint if it ends in this operation's recovery
+    instruction, including a second load before {!consume}. Only an
+    instruction marked by the operation can qualify on a second load. *)
+
 val lane : admission -> Keeper_walk_order.deferred_runtime_lane
 val load : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
   session_dir:string -> session_id:string -> from:(unit -> int) -> (admission option, string) result

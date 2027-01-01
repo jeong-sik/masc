@@ -19,7 +19,9 @@
     was stale or failed, the turn of an operation that can resume from its
     checkpoint ({!note_resumable_operation}), and a turn that said no save.
     The last includes an official-client turn that stored the tool calls it
-    rejected ({!Keeper_official_client_host.persist_pre_tool_rejects}). *)
+    rejected ({!Keeper_official_client_host.persist_pre_tool_rejects}).
+    A recorded, completed client reply to a runtime retry can supply one
+    closing save for the input the retry itself added ({!note_answered_retry}). *)
 
 (** A turn taken up. It carries whether its [Opened] is in the log. *)
 type t
@@ -78,6 +80,16 @@ val note_open_save : t -> unit
     A lane that restarts its cycle starts a new turn with a new input and
     says nothing here. *)
 val note_resumable_operation : t -> unit
+
+val note_settled_client : t -> unit
+(** The turn's settled official-client session was recorded in the
+    client-turn ledger, so its answer remains available to the bridge. *)
+
+val note_answered_retry : t -> Keeper_checkpoint_ref.t -> unit
+(** Pass the installed reference ending in this runtime retry's own
+    recovery instruction, only for its final visible reply. Without a
+    recorded client session, a successful turn exit and exactly that
+    single open input, the turn makes no extra save. *)
 
 (** How the turn's body ended. *)
 type exit =

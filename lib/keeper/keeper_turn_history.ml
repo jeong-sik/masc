@@ -255,9 +255,12 @@ let install_over_snapshot ~keeper_name ~session_dir ~boundary snapshot checkpoin
   save_over_snapshot ~keeper_name ~session_dir ~boundary snapshot checkpoint
   |> Store.require_confirmed_installation
   |> Result.map (fun reference ->
-    match with_checkpoint (snapshot_history snapshot) checkpoint with
-    | Full checkpoint -> Installed_whole checkpoint
-    | Tail tail -> Installed_end { tail; reference })
+    let installed =
+      match with_checkpoint (snapshot_history snapshot) checkpoint with
+      | Full checkpoint -> Installed_whole checkpoint
+      | Tail tail -> Installed_end { tail; reference }
+    in
+    installed, reference)
 
 type reread_error =
   | Installed_unread of Store.checkpoint_ref_load_error

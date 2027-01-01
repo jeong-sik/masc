@@ -7,11 +7,13 @@ module Continued = Keeper_continued_history
 
 type admission =
   { installed : Keeper_turn_history.installed
+  ; recovery_input : Keeper_checkpoint_ref.t option
   ; observed : Semantic.runtime_retry
   ; lane : Keeper_walk_order.deferred_runtime_lane
   }
 
 let installed admission = admission.installed
+let recovery_input admission = admission.recovery_input
 let lane admission = admission.lane
 let owner_result result = Result.map_error Owner.command_error_to_string result
 
@@ -156,6 +158,25 @@ let rec retry_wait ~keeper_name ~dispatch_snapshot ~lane ~now ~observed =
         | Keeper_walk_rest.Walk_head_serving _ -> None in
       update_wait ~not_before
 
+(* The checkpoint installation and the Owner's consumption of the retry
+   are separate writes. If the first one survives alone, the restored
+   scope is already active. Recognise its instruction by its stored owner,
+   never by parsing the prompt. The turn still checks the installed head
+   and the single open message before closing. *)
+let recovery_key = "masc.direct_runtime_retry"
+
+let rec ends_in_recovery ~operation_id (messages : Agent_core.Types.message list) =
+  match messages with
+  | [] -> false
+  | [message] ->
+    message.origin = Recovery_instruction && message.role = User
+    && (match message.metadata with
+        | [key, `String id] ->
+          String.equal key recovery_key
+          && String.equal id (Keeper_chat_operation.Operation_id.to_string operation_id)
+        | _ -> false)
+  | _ :: rest -> ends_in_recovery ~operation_id rest
+
 let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id ~from =
   let* pending = Owner.direct_runtime_retry ~base_path ~keeper_name ~operation_id |> owner_result in
   match pending with
@@ -188,8 +209,8 @@ let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id ~from =
        later turns even if this retry can no longer run. Check before reading
        the old input or installing it in the current conversation. *)
     let* _ = restore_retry ~keeper_name observed in
-    let* adds =
-      if continued.Continued.scope_was_active then Ok []
+    let* instruction =
+      if continued.Continued.scope_was_active then Ok None
       else
         let* operation = Owner.exact_operation ~base_path ~keeper_name operation_id |> owner_result in
         (match Option.bind operation (fun operation -> operation.Keeper_chat_operation.input) with
@@ -200,20 +221,27 @@ let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id ~from =
            let original_request = match instructions with
              | None -> decoded.message
              | Some instructions -> decoded.message ^ "\n\nOriginal turn instructions:\n" ^ instructions in
-           let resume = Agent_core.Types.make_message ~origin:Recovery_instruction ~role:User [Text (Printf.sprintf
+           let id = Keeper_chat_operation.Operation_id.to_string operation_id in
+           let resume = Agent_core.Types.make_message ~origin:Recovery_instruction ~role:User
+             ~metadata:[recovery_key, `String id] [Text (Printf.sprintf
              "Resume the original direct operation %s below. The preceding history includes its completed tool effects and newer shared work. Preserve those results and continue only the remaining work; do not repeat completed writes, Board posts, or peer requests.\nOriginal admitted input:\n%s"
-             (Keeper_chat_operation.Operation_id.to_string operation_id)
-             original_request)] in
-           Ok [resume]) in
-    let* installed = Continued.install ~keeper_name ~session_dir ~adds continued
+             id original_request)] in
+           Ok (Some resume)) in
+    let* installed, reference =
+      Continued.install_with_reference ~keeper_name ~session_dir
+        ~adds:(Option.to_list instruction) continued
       |> Result.map_error (fun _ -> "current-history direct runtime admission is not durably confirmed") in
+    let recovery_input =
+      if Option.is_some instruction || ends_in_recovery ~operation_id continued.checkpoint.messages
+      then Some reference
+      else None in
     (* Reading the input and installing the checkpoint can yield. Resolve
        from the durable retry again so a new assignment owns the dispatch. *)
     let* dispatch_retry = restore_retry ~keeper_name observed in
     let lane = restored_lane dispatch_retry
       |> Keeper_walk_order.resumed_runtime_lane ~keeper_name
            ~spill:(Runtime.spill_of_keeper ~keeper_name) ~now:(Time_compat.now ()) in
-    Ok (Some {installed; observed; lane})
+    Ok (Some {installed; recovery_input; observed; lane})
 
 let consume ~base_path ~keeper_name ~operation_id admission =
   Owner.resume_direct_runtime_retry ~base_path ~keeper_name ~operation_id

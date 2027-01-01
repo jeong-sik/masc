@@ -238,7 +238,8 @@ type installed =
 
 val installed_history : installed -> t
 
-(** {!save_over_snapshot}, confirmed durable, and the history it stored.
+(** {!save_over_snapshot}, confirmed durable, with the installed history
+    and its exact reference, including for a whole read.
     [Error] is the installation when it is not confirmed. *)
 val install_over_snapshot :
   keeper_name:string ->
@@ -246,7 +247,7 @@ val install_over_snapshot :
   boundary:Agent_core.Checkpoint_objects.boundary ->
   snapshot ->
   Agent_core.Checkpoint.t ->
-  (installed, Keeper_checkpoint_store.checkpoint_installation) result
+  (installed * Keeper_checkpoint_ref.t, Keeper_checkpoint_store.checkpoint_installation) result
 
 type reread_error =
   | Installed_unread of Keeper_checkpoint_store.checkpoint_ref_load_error

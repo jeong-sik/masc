@@ -33,11 +33,12 @@ let record_client_turn
       ~keeper_name:meta.name
       { Keeper_turn_bridge.turn_ref; session = settled_session }
   with
-  | Ok () -> ()
+  | Ok () -> Option.is_some settled_session
   | Error detail ->
     let turn_id = Ids.Turn_ref.absolute_turn turn_ref in
     Log.Keeper.warn ~keeper_name:meta.name ~turn_id
-      "official-client turn ledger line not written turn=%d: %s" turn_id detail
+      "official-client turn ledger line not written turn=%d: %s" turn_id detail;
+    false
 ;;
 
 let record_errored_official_turn
@@ -47,7 +48,7 @@ let record_errored_official_turn
       ~session
       ~tool_observations
   =
-  record_client_turn ~config ~meta ~turn_ref ~settled_session:None;
+  ignore (record_client_turn ~config ~meta ~turn_ref ~settled_session:None : bool);
   persist_tool_observations ~meta ~turn_ref ~session tool_observations;
   Keeper_agent_run_post_turn_memory.completed_history_changed
     ~config ~keeper_name:meta.name
@@ -390,8 +391,9 @@ let finalize
   (match run.checkpoint_owner with
    | Runtime_execution.Official_client ->
      persist_tool_observations ~meta ~turn_ref ~session tool_calls;
-     record_client_turn ~config ~meta ~turn_ref
-       ~settled_session:(settled_session run.official_client_settlement)
+     if record_client_turn ~config ~meta ~turn_ref
+          ~settled_session:(settled_session run.official_client_settlement)
+     then Keeper_turn_log_turn.note_settled_client turn_log
    | Runtime_execution.Masc_agent_core -> ());
   Keeper_agent_run_post_turn_memory.run
     ~config

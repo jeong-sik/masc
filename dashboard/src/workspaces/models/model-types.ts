@@ -52,14 +52,6 @@ export type StepUse = ChainRef['kind'] | SeatName
 /** What calls a model: an order, an internal job, or a media seat. */
 export type Caller = ChainRef | { readonly kind: 'seat'; readonly seat: SeatName }
 
-/** The services a caller goes through as the settings have it, in its order. */
-export function servicesOf(settings: ModelSettings, caller: Caller): readonly string[] {
-  const steps = caller.kind === 'seat'
-    ? settings.media.flatMap(({ seat, step }) => (step && seatName(seat) === caller.seat ? [step] : []))
-    : stepsOf(settings, caller) ?? []
-  return steps.map(({ service }) => service)
-}
-
 export const useOf = (caller: Caller): StepUse => (caller.kind === 'seat' ? caller.seat : caller.kind)
 
 /** A candidate can be selected for further questions even when the account

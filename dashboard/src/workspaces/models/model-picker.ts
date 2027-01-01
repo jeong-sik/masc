@@ -59,15 +59,13 @@ function noListWords(stored: ModelSettings, { listing }: MoreRow): readonly stri
 export interface ModelPickerProps {
   /** Everything the model is wanted for. The list is narrowed to those that can do it. */
   readonly uses: readonly StepUse[]
-  /** The services that are called there already, in their order. A name nobody lists is most likely of one of them. */
-  readonly calls: readonly string[]
   /** Whether a size typed after a model whose own is known goes for the order it is put in. */
   readonly takesLimit?: boolean
   readonly isPicked: (service: string, model: string) => boolean
   readonly onPick: (ref: ModelRef, wanted: Wanted) => void
 }
 
-export function ModelPicker({ uses, calls, takesLimit = false, isPicked, onPick }: ModelPickerProps) {
+export function ModelPicker({ uses, takesLimit = false, isPicked, onPick }: ModelPickerProps) {
   const { stored, now, isBlocked, fileChanged } = useModels()
   const [query, setQuery] = useState('')
   /**
@@ -81,12 +79,12 @@ export function ModelPicker({ uses, calls, takesLimit = false, isPicked, onPick 
   const { listings, askForModels } = useListings(isBlocked ? null : stored.revision, fileChanged)
   const services = useMemo(() => indexModels(stored.services, listings), [stored.services, listings])
   const typed = readTyped(services, query)
-  const groups = groupsFor(stored, now, services, { typed, uses, takesLimit }, calls)
+  const groups = groupsFor(stored, now, services, { typed, uses, takesLimit })
   const rows = groups.flatMap((group) => group.rows)
   const unfit = unfitServices(services, typed.name, uses)
   // The row that asks an account gives way to what was found there.
   const current = active === null
-    ? rows.findIndex((row) => row.kind === 'model' && isPicked(row.service, row.model))
+    ? rows.findIndex((row) => query.trim() === '' && row.kind === 'model' && isPicked(row.service, row.model))
     : rows.findIndex((row) => row.id === active || (row.kind === 'model' && row.after === active))
   /** What the accounts said that were asked, the same thing once. A list has only its options read out, so it is told outside of it. */
   const told = [...new Set(groups.flatMap((group) => [...group.rows.flatMap((row) => (row.kind === 'more' ? noListWords(stored, row) : [])), group.note ?? []].flat()))]
@@ -159,7 +157,12 @@ export function ModelPicker({ uses, calls, takesLimit = false, isPicked, onPick 
           onChange=${(event: SyntheticEvent<HTMLInputElement>) => {
             const next = event.currentTarget.value
             setQuery(next)
-            setActive(groupsFor(stored, now, services, { typed: readTyped(services, next), uses, takesLimit }, calls).flatMap((group) => group.rows).find((row) => row.kind === 'model')?.id ?? null)
+            const search = { typed: readTyped(services, next), uses, takesLimit }
+            // A manual name identifies no service, even if a similar model is already in the order.
+            const match = groupsFor(stored, now, services, search)
+              .flatMap((group) => group.rows)
+              .find((row) => row.kind === 'model' && !row.isTyped)
+            setActive(match?.id ?? null)
           }}
           onKeyDown=${onKeyDown}
         />
@@ -189,7 +192,9 @@ export function ModelPicker({ uses, calls, takesLimit = false, isPicked, onPick 
                     aria-selected=${picked ? 'true' : 'false'}
                     data-active=${at === current ? 'true' : undefined}
                     data-more=${row.kind === 'more' ? 'true' : undefined}
-                    onPointerMove=${() => { if (at !== current) setActive(row.id) }}
+                    onPointerMove=${() => {
+                      if (at !== current) setActive(row.kind === 'model' && row.isTyped ? null : row.id)
+                    }}
                     onClick=${() => press(row)}
                   >${row.kind === 'more' ? html`<${MoreWords} row=${row} />` : html`<${ModelWords} row=${row} isPicked=${picked} />`}</div>
                   ${noList.map((line) => html`<p key=${line} className="mdl-options-none">${line}</p>`)}

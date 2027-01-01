@@ -103,7 +103,7 @@ function bothSay(one: ListedModel, other: ListedModel): ListedModel {
   const both = (a: boolean | null, b: boolean | null) => (a === false || b === false ? false : a === null || b === null ? null : true)
   return {
     model: one.model,
-    window: one.window === null || other.window === null ? one.window ?? other.window : Math.min(one.window, other.window),
+    window: one.window === null || other.window === null ? null : Math.min(one.window, other.window),
     takesTools: both(one.takesTools, other.takesTools),
     takesImages: both(one.takesImages, other.takesImages),
     efforts: effortsOfBoth(one.efforts, other.efforts),
@@ -272,12 +272,6 @@ export const unfitServices = (services: readonly ServiceIndex[], model: string, 
     return offer !== undefined && !serves(offer, uses) && partlyFit(index, model, uses) === null ? [index.service] : []
   })
 
-/** What stands before the first dash of a name. The models of one maker mostly share it. */
-const family = (model: string): string | undefined => model.split('-', 1)[0]
-
-const hasKinOf = ({ offers, sayings }: ServiceIndex, model: string): boolean =>
-  [...offers.keys(), ...sayings.keys()].some((name) => family(name) === family(model))
-
 /** What was typed, read with the longest name that finds a model. */
 export function readTyped(services: readonly ServiceIndex[], text: string): Typed {
   const [whole, ...shorter] = readings(text)
@@ -312,15 +306,14 @@ function notTakenWords(settings: ModelSettings, { typed }: Search, row: ModelRow
 }
 
 /**
- * The models that match, and at the end the typed name itself through each service that does not list it: it may still
- * take it. The first of those is what Enter chooses: a service of `calls` that has others of its family, any other of
- * `calls`, and only then the rest.
+ * A name missing from the catalogue and account listings can be entered
+ * through a service chosen by the person. Keep the configured service order.
  *
  * In place of a model that does not take what was typed after its name nothing else is offered, as Enter would choose
  * it. When that model was named in full, this goes for those with a longer name too.
  */
 export function groupsFor(
-  settings: ModelSettings, now: number, services: readonly ServiceIndex[], search: Search, calls: readonly string[] = [],
+  settings: ModelSettings, now: number, services: readonly ServiceIndex[], search: Search,
 ): readonly Group[] {
   const { typed } = search
   const listed = [
@@ -336,16 +329,19 @@ export function groupsFor(
     const isGone = !left.some(({ rows }) => rows.some(({ kind }) => kind === 'model'))
     return isGone ? [{ id: NOT_TAKEN, head: null, rows: [], note: notTakenWords(settings, search, first) }, ...left] : left
   }
-  const kin = services.filter((index) => hasKinOf(index, typed.name)).map(({ service }) => service.name)
-  const near = [...calls.filter((name) => kin.includes(name)), ...calls, ...kin, ...services.map(({ service }) => service.name)]
   const others = typed.name.length < 2 || /\s/.test(typed.name) ? [] : services
     .filter((index) => !known(index, typed.name))
     .map(({ service }) => service)
-    .sort((one, other) => near.indexOf(one.name) - near.indexOf(other.name))
     .map(({ name, label }): ModelRow => ({
       kind: 'model', id: `?${name}`, label: say(`${label} 제공자로`, `Through ${label}`), service: name, model: typed.name, window: null,
       wanted: wantedOf(search, null), isTyped: true, after: null,
     }))
     .filter((row) => takesWanted(settings, search, row))
-  return others.length === 0 ? left : [...left, { id: '', head: say('목록에 없는 이름으로 호출하기', 'Call it by this name'), rows: others, note: null }]
+  if (others.length === 0) return left
+  const hasMatch = left.some((group) => group.rows.some((row) => row.kind === 'model'))
+  const note = hasMatch ? null : say(
+    '목록에 없는 모델입니다. 사용할 제공자를 클릭하거나 방향키로 고른 뒤 Enter를 누르세요.',
+    'This model is unlisted. Click a service or select one with the arrow keys and press Enter.',
+  )
+  return [...left, { id: '', head: say('목록에 없는 이름으로 호출하기', 'Call it by this name'), rows: others, note }]
 }

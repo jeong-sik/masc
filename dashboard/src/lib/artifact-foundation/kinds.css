@@ -84,12 +84,17 @@
 .masc-doc:has(.masc-sheet) { max-width: 1160px; }
 
 .masc-sheet {
-  max-height: 72vh;
   overflow: auto;
   background: var(--bg-1);
   color: var(--fg-1);
   border: 1px solid var(--line-2);
 }
+
+/* Twenty rows fit a laptop screen with their header and total. A frame around them
+   would hide the last one or two under the total, where nobody looks for more.
+   Rows are counted in each group, so a table with more than one keeps its frame.
+   Paper does not scroll. */
+@media screen { .masc-sheet:has(tbody > tr:nth-child(21), tbody ~ tbody) { max-height: 72vh; } }
 
 :where(.masc-sheet) table {
   /* As wide as its words, up to the width of a cell; the frame scrolls. */

@@ -169,6 +169,34 @@ describe('the steps of a lesson', () => {
   })
 })
 
+describe('a sheet', () => {
+  const ROW = '<tr><td>1</td></tr>'
+  const heightsOn = (medium: 'screen' | 'print', groups: readonly number[]) => {
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync(KIND_CSS)
+    const frame = document.createElement('div')
+    frame.className = 'masc-sheet'
+    frame.innerHTML = `<table>${groups.map(rows => `<tbody>${ROW.repeat(rows)}</tbody>`).join('')}<tfoot>${ROW}</tfoot></table>`
+    return Array.from(sheet.cssRules)
+      .flatMap(rule => rule instanceof CSSMediaRule && rule.media.mediaText === medium ? Array.from(rule.cssRules) : [rule])
+      .flatMap(rule => rule instanceof CSSStyleRule && frame.matches(rule.selectorText) ? [rule.style.getPropertyValue('max-height')] : [])
+      .filter(height => height !== '')
+  }
+
+  // The total stays at the bottom of a frame that scrolls. Around a short table it
+  // covers the last row, and nothing tells the reader that there is one more.
+  it('scrolls in a frame only when its rows do not fit a screen', () => {
+    expect(heightsOn('screen', [14])).toEqual([])
+    expect(heightsOn('screen', [60])).toHaveLength(1)
+    expect(heightsOn('screen', [15, 15, 15, 15])).toHaveLength(1)
+  })
+
+  // Paper does not scroll: rows past the frame would print over the words below it.
+  it('has no height on paper', () => {
+    expect(heightsOn('print', [60])).toEqual(['none'])
+  })
+})
+
 describe('readArtifactFoundationTheme', () => {
   it('keeps the preset brightness when a preview only receives the preset', () => {
     const target = document.documentElement

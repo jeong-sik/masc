@@ -1,6 +1,7 @@
 open Masc_tui_core
 
 let handle_workspace_mismatch ~now ~expected ~observed ~message (m : Model.t) =
+  let m = Update_session.suspend_verification_reason m in
   let m =
     {
       m with

@@ -373,6 +373,12 @@ let decision_needs_refresh = function
   | Msg.Http_error { status; _ } -> status = 408 || status = 409 || status >= 500
   | Msg.Workspace_mismatch _ -> false
 
+let refresh_verdict ~epoch work =
+  let work = Work_store.invalidate_verifications work |> Work_store.invalidate_planning in
+  work,
+  [ Cmd.Http_get { epoch; req = View_fetches.verification_requests_read work };
+    Cmd.Http_get { epoch; req = Cmd.Get_planning } ]
+
 let work_mutation ?(level = Model.Toast_success) ~now
     ~(label : Say.t)
     ~(attention_id : string option)
@@ -453,12 +459,7 @@ let work_mutation ?(level = Model.Toast_success) ~now
             ( Work_store.invalidate_gate work,
               [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_gate_pending } ] )
         | Some (Work_store.Decision_verification_approved | Work_store.Decision_verification_rejected) ->
-            let work =
-              Work_store.invalidate_verifications work |> Work_store.invalidate_planning
-            in
-            work,
-            [ Cmd.Http_get { epoch = m.epoch; req = View_fetches.verification_requests_read work };
-              Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_planning } ]
+            refresh_verdict ~epoch:m.epoch work
         | Some
             ( Work_store.Decision_ask_answered
             | Work_store.Decision_tool_approved
@@ -496,6 +497,15 @@ let work_mutation ?(level = Model.Toast_success) ~now
       in
       let failed = { failed with ask_modal } in
       (match decision_kind with
+       | Some (Work_store.Decision_verification_approved | Work_store.Decision_verification_rejected)
+         when decision_needs_refresh err && Rbac.can_admin failed.auth_session ->
+           let work, reads = refresh_verdict ~epoch:failed.epoch failed.work in
+           let notice =
+             Say.make ~ko:"검증 판정 결과 미확인. 다시 보내기 전에 Task와 검증 요청을 확인해 주세요."
+               ~en:"Verdict unconfirmed. Check the Task and submission before sending again."
+           in
+           let failed = Model.with_toast ~now ~level:Model.Toast_warning notice { failed with work } in
+           failed, cmds @ reads
        | Some Work_store.Decision_ask_answered when decision_needs_refresh err ->
            let work = { failed.work with asks = Observed.invalidate failed.work.asks } in
            ( { failed with work }

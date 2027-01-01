@@ -29,6 +29,10 @@ val revert_runtime_token_to_default :
     fresh epoch bump, disallowed/personal state purge, SSE drain, and [/health]
     re-probe. *)
 
+val suspend_verification_reason : Model.t -> Model.t
+(** Hide an unsent rejection during a handshake. Only the same signed-in
+    owner can recover its fields, still bound to the original submission. *)
+
 val apply_auth_session_transition :
   now:Clock.Mono.t ->
   next_session:Rbac.auth_session ->

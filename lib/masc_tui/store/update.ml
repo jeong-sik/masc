@@ -230,7 +230,7 @@ let apply_server_health ~now (m : Model.t)
     (result : (Wire_common.server_health, Msg.startup_probe_error) result) =
   match result with
   | Ok health ->
-      let m = Update_session.forget_local_start m in
+      let m = Update_session.forget_local_start m |> Update_session.suspend_verification_reason in
       let workspace =
         match health.scope with
         | Wire_common.Public_health -> None

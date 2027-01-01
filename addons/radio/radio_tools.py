@@ -219,6 +219,8 @@ TOOL_SPECS = {
         "On scheduled shows, optional channel.next_break.timed_notice.seconds_after_track is room after this "
         "song before an ad or campaign window. programme_end.seconds_after_track is room until handover. "
         "Allow for the introduction and transitions. Zero leaves less than a second. "
+        "With one standalone voice queued, next_break.after_solo.seconds_before_notice counts the room "
+        "after that recording. If your thought needs another line, check priority before submitting it for review. "
         "A missing preview does not promise free airtime. "
         "On a scheduled show channel.slot_progress counts tracks_started since slot_start, including automatic "
         "picks, as of this read. It cannot predict airtime. Leave the current clock and uncertain song order "

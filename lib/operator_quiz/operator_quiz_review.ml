@@ -63,4 +63,4 @@ let plan store sessions ~session_id ~scopes ~questions =
     let scopes = match targets with
       | [] -> scopes (* The no-op receipt has no session to teach or grade. *)
       | _ :: _ -> List.filter (fun (id, _) -> Sources.mem id used) scopes in
-    Ok { Study.mode = Study.Review targets; scopes }
+    Ok { Study.mode = Study.Review targets; scopes; file_versions = Study.All_versions }

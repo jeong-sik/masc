@@ -131,7 +131,7 @@ let verify_opening store sessions ~action_request_id ~session_id ~questions ~mod
       | Opening _ | Dispute _ | Grade _ | Failure _ | Other -> find (event :: prior) rest in
   find [] events
 
-let compose store ~action_request_id ~questions ~mode ~scopes ~grants ~language ~opened_at =
+let compose store ~action_request_id ~questions ~mode ~scopes ~file_versions ~grants ~language ~opened_at =
   let session_id = Bodies.session_id_of action_request_id in
   let* events, sessions = Store.snapshot store in
   let opened event = match line event with
@@ -151,7 +151,7 @@ let compose store ~action_request_id ~questions ~mode ~scopes ~grants ~language 
       | Study.Read { format; initial_window_hours } ->
         let* due = grades_due scopes sessions in
         let* grades = Masc_result_list.map (request_due store sessions) due in
-        let study = { Study.mode = Study.Read { format; initial_window_hours }; scopes } in
+        let study = { Study.mode = Study.Read { format; initial_window_hours }; scopes; file_versions } in
         Ok (grants, study, List.concat grades) in
     let opening = { Event.Session_opened.session_id; action_request_id; questions; grants; language; opened_at } in
     let* () = Store.append store (Event.Study_requested (opening, study) :: again) in

@@ -1,5 +1,5 @@
 id = "operator-quiz"
-revision = "0.10.1"
+revision = "0.11.0"
 title = "Operator quiz"
 ui_category = "memory_judgment"
 runtime = "host_process"
@@ -42,6 +42,8 @@ binding_schema = '''{
       "description": "Always empty: questions come from the records the quiz reads through binding.records."},
     "language": {"type": "string", "minLength": 1,
       "description": "The language every question is written in, such as ko"},
+    "repository_file_versions": {"type": "string", "enum": ["all", "last_read"],
+      "description": "For new notes, keep all repository file versions (default) or only the last body read per source and path in this round. Earlier versions remain in storage."},
     "timezone": {"type": "string", "format": "iana-time-zone", "minLength": 1,
       "description": "The operator's IANA time zone, such as Asia/Seoul. A later local day in it is what makes a re-ask count for R."},
     "records": {

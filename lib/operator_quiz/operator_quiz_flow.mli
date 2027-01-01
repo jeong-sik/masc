@@ -51,6 +51,12 @@ val load_grade :
 val language_of_binding : (string * Yojson.Safe.t) list -> (string, [> Addon_records.Errors.invalid_binding ]) result
 (** [binding.language], a string that is not blank. *)
 
+val file_versions_of_binding :
+  (string * Yojson.Safe.t) list ->
+  (Operator_quiz_parts.Study.file_versions, [> Addon_records.Errors.invalid_binding ]) result
+(** [binding.repository_file_versions] affects the note writer's input
+    only. It neither grants a source nor changes its read cursor. *)
+
 val no_sources : (string * Yojson.Safe.t) list -> (unit, [> Addon_records.Errors.invalid_binding ]) result
 (** This package follows no other installation's output: [binding.sources]
     is an empty array, and [binding.since], which only a followed lesson

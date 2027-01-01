@@ -128,6 +128,7 @@ let observe ?id worker args =
   let binding_error result = Result.map_error Addon_records.Errors.message result in
   let* scopes = binding_error (Addon_records.Grant.scopes_of_binding binding) in
   let* _ = binding_error (Flow.language_of_binding binding) in
+  let* _ = binding_error (Flow.file_versions_of_binding binding) in
   let* zone = timezone binding in
   let* () = match field args "sources" with
     | `List _ -> Ok ()

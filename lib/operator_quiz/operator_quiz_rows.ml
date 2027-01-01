@@ -32,6 +32,10 @@ let attempt_states (session : Session.t) =
 
 let sources (sources : Source.t list) = `List (List.map Source.to_json sources)
 
+let repository (grant : Addon_records.Grant.t) = match grant.kind with
+  | Repository _ -> true
+  | Board | Wiki | Github_pulls | Artifacts | Tasks | Goals | World_memory -> false
+
 let session_row (session : Session.t) scope =
   let* states = attempt_states session in
   let still_open = List.length (List.filter (fun (_, state) ->
@@ -61,7 +65,12 @@ let session_row (session : Session.t) scope =
       "answered_at", (match answer with Some answer -> `Float answer.answered_at | None -> `Null) ] in
   let fields = match session.study with
     | None -> fields
-    | Some study -> ("mode", `String (Study.name study.mode)) :: fields in
+    | Some study ->
+      let fields = ("mode", `String (Study.name study.mode)) :: fields in
+      match study.mode with
+      | Study.Read _ when List.exists repository session.grants ->
+        Study.file_versions_field study.file_versions :: fields
+      | Read _ | Review _ -> fields in
   let title = match session.state with
     | Session.Writing ->
       (match List.rev session.requests with

@@ -371,7 +371,10 @@ val press :
     [1 <= hold_frames <= step_frames <= max_frames_per_call]. A key the matrix
     has no place for is refused before anything is pressed.
 
-    A press puts keys down only inside its own call. If recording an edge
+    A press puts keys down only inside its own call. No frame runs between two
+    calls, so a key down to the end of one ([hold_frames] = [step_frames]) and
+    down again in the very next stays down for the game: that is how a hold
+    outlasts a call. Another caller's frames in between let it go. If recording an edge
     fails -- the ledger file will not open or will not take the write -- the
     keys the call put down are released and the result is
     [Error (Effect_unknown _)]; the edge that was not written is not in

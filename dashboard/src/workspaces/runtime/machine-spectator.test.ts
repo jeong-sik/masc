@@ -7,6 +7,7 @@ import { authSession, currentSessionEpoch, registerWorkspaceTargets } from '../.
 import { setObserverSseInstanceId } from '../../core/observer'
 import { OBSERVER_IDLE_TIMEOUT_HEADER, OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import type { KeyMove } from './machine-held-keys'
 import { MachineSpectator, machineKey, machineStreamSources, type MachineStreamSource } from './machine-spectator'
 
 const observerFrames = vi.hoisted(() => new Set<(frame: { data: unknown }) => void>())
@@ -395,7 +396,8 @@ it('requires reopening if the server refuses the expected workspace', async () =
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
-it.each(machineStreamSources)('sends $id input to the workspace showing the stream', async (machine) => {
+it('sends DOS input to the workspace showing the stream', async () => {
+  const machine = machineStreamSources[0]
   registerWorkspaceTargets([{ id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' }])
   const stream = machineStream()
   setObserverSseInstanceId(fixtureInstance)
@@ -426,13 +428,128 @@ it.each(machineStreamSources)('sends $id input to the workspace showing the stre
   }))
   await waitFor(() => expect(view.container.textContent).toContain('return 실패: 다른 사람이 조작 중입니다'))
 
-  if (machine.id === 'dos') {
-    fireEvent.click(view.getByText('컨트롤러 놓기'))
-    expect(fetchMock).toHaveBeenNthCalledWith(4, '/ws/alpha/api/v1/dos/pass', expect.objectContaining({
-      method: 'POST', body: JSON.stringify({}),
-    }))
-    await waitFor(() => expect(view.container.textContent).toContain('컨트롤러 놓기 전달됨'))
+  fireEvent.click(view.getByText('컨트롤러 놓기'))
+  expect(fetchMock).toHaveBeenNthCalledWith(4, '/ws/alpha/api/v1/dos/pass', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({}),
+  }))
+  await waitFor(() => expect(view.container.textContent).toContain('컨트롤러 놓기 전달됨'))
+})
+
+// An MSX on screen that answers every press at once, unless [answers] holds it. Time moves only in [pass].
+async function liveMsx() {
+  vi.useFakeTimers()
+  registerWorkspaceTargets([{ id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' }])
+  const machine = machineStreamSources[1]
+  const stream = machineStream()
+  setObserverSseInstanceId(fixtureInstance)
+  stream.push('machine_frame', frame(machine, red, 1))
+  const moves: KeyMove[] = []
+  let answer = Promise.resolve()
+  const answers = {
+    release: () => {},
+    hold: () => { answer = new Promise(resolve => { answers.release = resolve }) },
   }
+  stubFetch(async (input, init) => {
+    if (String(input) !== '/ws/alpha/api/v1/msx/press') return stream.response
+    moves.push(JSON.parse(String(init?.body)) as KeyMove)
+    await answer
+    return Response.json({ ok: true })
+  })
+  capturePixels()
+  const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
+  // In small steps, so an answer is read at the time it came.
+  const pass = (ms: number) => act(async () => {
+    for (let at = 0; at < ms; at += 10) await vi.advanceTimersByTimeAsync(10)
+  })
+  await pass(50)
+  const canvas = view.getByLabelText(machine.label + ' 실시간 화면')
+  // The frames a key was down in, and whether the last call let it go.
+  const held = () => moves.reduce((sum, move) => sum + move.hold_frames, 0)
+  const isUp = () => { const last = moves.at(-1); return last !== undefined && last.frames > last.hold_frames }
+  return { view, canvas, stream, moves, pass, held, isUp, answers }
+}
+
+it('keeps an MSX key down for as long as a person holds it', async () => {
+  const { view, canvas, moves, pass, held, isUp } = await liveMsx()
+  const right = { key: 'ArrowRight', code: 'ArrowRight' }
+  fireEvent.keyDown(canvas, right)
+  await pass(500)
+  fireEvent.keyDown(canvas, { ...right, repeat: true })
+  await pass(500)
+  expect(moves.every(move => move.keys.join() === 'right' && move.hold_frames === move.frames)).toBe(true)
+  expect(view.container.textContent).toContain('right 누르는 중')
+
+  fireEvent.keyUp(canvas, right)
+  await pass(50)
+  expect(isUp()).toBe(true)
+  expect(held()).toBeGreaterThanOrEqual(57)
+  expect(held()).toBeLessThanOrEqual(63)
+  expect(view.container.textContent).toContain('right 전달됨')
+  const sent = moves.length
+  await pass(1_000)
+  expect(moves).toHaveLength(sent)
+})
+
+it('holds an MSX key button while the pointer is down, and taps it once from the keyboard', async () => {
+  const { view, moves, pass, held, isUp } = await liveMsx()
+  const button = view.getByRole('button', { name: '→' })
+  fireEvent.pointerDown(button, { button: 0 })
+  await pass(500)
+  fireEvent.pointerUp(button, { button: 0 })
+  fireEvent.click(button, { detail: 1 })
+  await pass(50)
+  expect(isUp()).toBe(true)
+  expect(held()).toBeGreaterThanOrEqual(27)
+  expect(held()).toBeLessThanOrEqual(33)
+
+  const sent = moves.length
+  fireEvent.click(button)
+  await pass(1_000)
+  expect(moves.slice(sent)).toEqual([{ keys: ['right'], hold_frames: 5, frames: 15 }])
+})
+
+const keyUpUnseen: ReadonlyArray<readonly [when: string, happen: (canvas: HTMLElement) => void]> = [
+  ['the window loses the keyboard', () => { fireEvent.blur(window) }],
+  ['the focus leaves the screen', (canvas) => { fireEvent.blur(canvas) }],
+  ['Command goes down', (canvas) => { fireEvent.keyDown(canvas, { key: 'Meta', code: 'MetaLeft', metaKey: true }) }],
+]
+
+it('does not say an MSX key is still held after it was taken back', async () => {
+  const { view, canvas, pass, answers } = await liveMsx()
+  answers.hold()
+  fireEvent.keyDown(canvas, { key: 'ArrowRight', code: 'ArrowRight' })
+  await pass(100)
+  fireEvent.keyDown(canvas, { key: ' ', code: 'Space' })
+  fireEvent.click(view.getByRole('button', { name: '기다리는 입력 지우기' }))
+  answers.release()
+  await pass(50)
+  expect(view.container.textContent).toContain('right 전달됨')
+  expect(view.container.textContent).not.toContain('누르는 중')
+})
+
+it.each(keyUpUnseen)('lets an MSX key go when %s', async (_, happen) => {
+  const { canvas, moves, pass, isUp } = await liveMsx()
+  fireEvent.keyDown(canvas, { key: 'ArrowRight', code: 'ArrowRight' })
+  await pass(200)
+  expect(isUp()).toBe(false)
+  happen(canvas)
+  await pass(50)
+  expect(isUp()).toBe(true)
+  const sent = moves.length
+  await pass(1_000)
+  expect(moves).toHaveLength(sent)
+})
+
+it('does not hold an MSX key on into the machine that replaced the one it was for', async () => {
+  const { view, canvas, stream, moves, pass } = await liveMsx()
+  fireEvent.keyDown(canvas, { key: 'ArrowRight', code: 'ArrowRight' })
+  await pass(200)
+  stream.push('machine_frame', { ...frame(machineStreamSources[1], green, 1), incarnation: 'worker-2' })
+  await pass(50)
+  const sent = moves.length
+  await pass(1_000)
+  expect(moves).toHaveLength(sent)
+  expect(view.container.textContent).toContain('이전 입력을 멈췄습니다')
 })
 
 async function liveDos(answers: Array<Response | Promise<Response>>) {

@@ -62,10 +62,17 @@ function blankGuitar(title) {
 
 // The buttons for Keepers appear once a song can be shared with one.
 const bare = studio => 'export * from ' + studio
-const withKeepers = studio => `export * from ${studio}
+const withKeepers = (studio, chat) => `export * from ${studio}
   import { mountStudio as mount } from ${studio}
+  import { checkRecipient, questionBody } from ${chat}
+  window.studioQuestions = []
   export const mountStudio = (host, bridge) => mount(host, { ...bridge,
-    arrangements: { action: async () => ({ items: [], next_offset: null }), notify: async () => {} },
+    arrangements: { action: async () => ({ items: [], next_offset: null }), notify: async () => {},
+      async question(input, options) {
+        await checkRecipient(input, options, options.signal)
+        window.studioQuestions.push(questionBody(input))
+        return '선택한 구간을 확인했습니다.'
+      } },
     keeperAccess: { list: async () => ({ items: ['music-sensei'], next_offset: null }), set: async () => {} } })`
 
 // Only the library, metadata and the workspace SoundFont response are local
@@ -74,7 +81,7 @@ const withKeepers = studio => `export * from ${studio}
 export async function checkStudioPage(parent, options) {
   await studioSession(parent, options)
   await studioSession(parent, options, checkInteraction)
-  await studioSession(parent, options, checkGuitarKeys)
+  await studioSession(parent, { ...options, keepers: true }, checkGuitarKeys)
   await studioSession(parent, { ...options, keepers: true }, checkLesson)
 }
 
@@ -114,8 +121,10 @@ async function studioSession(parent, { prefix, url, serveScore, directory, keepe
       if (path === 'capabilities') return route.fulfill({ json: {
         protocol: 1, installed: true, revision, lanes: [lane],
       } })
-      if (path === 'assets/' + revision + '/studio.mjs')
-        return route.fulfill({ contentType: 'text/javascript', body: (keepers ? withKeepers : bare)(JSON.stringify(url + 'studio-web/studio.mjs')) })
+      if (path === 'assets/' + revision + '/studio.mjs') {
+        const moduleUrl = name => JSON.stringify(url + 'studio-web/' + name + '.mjs')
+        return route.fulfill({ contentType: 'text/javascript', body: (keepers ? withKeepers : bare)(moduleUrl('studio'), moduleUrl('score-chat')) })
+      }
       if (path === 'assets/' + revision + '/studio.css')
         return route.fulfill({ contentType: 'text/css', body: '@import "' + url + 'studio-web/studio.css";' })
       if (path.startsWith('instruments/')) {
@@ -144,6 +153,8 @@ async function studioSession(parent, { prefix, url, serveScore, directory, keepe
           projects.set(next.id, next)
           return reply(next)
         }
+        if (command.op === 'record-diagnostic' && command.event === 'project_save' &&
+            command.outcome === 'ok' && command.reason === 'saved') return reply({ recorded: true })
         if (command.op === 'open' && saved) return reply(saved)
         // Asked when a song with unsaved changes is opened again.
         if (command.op === 'revision' && saved) return reply({ revision: saved.revision })

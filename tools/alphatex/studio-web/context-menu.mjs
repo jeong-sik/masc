@@ -66,6 +66,7 @@ const bars = [
   [
     entry('반복해서 듣기', '[data-tool=loop]', shift + 'L'),
     entry('A/B 비교', '[data-edit=compare]'),
+    entry('Keeper에게 묻기…', '[data-edit=ask]', 'K'),
     entry('Keeper 변주…', '[data-edit=varyMenu]'),
     entry('Keeper에게 편곡 요청…', '[data-el=arrangePanel]', '', { unless: '[data-edit=varyMenu]', run: 'arrange' }),
     entry('이 마디의 음 고르기', '[data-tool=pick]'),

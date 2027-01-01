@@ -17,6 +17,7 @@ const semitones = by => by === 0 ? '같은 조' : Math.abs(by) + '반음 ' + (by
 export function scoreEditBar(host, actions) {
   host.innerHTML = `
     <output data-edit="scope" aria-label="고른 자리"></output>
+    <button type="button" data-edit="ask" aria-keyshortcuts="K" title="고른 마디에 관해 질문 쓰기 (K)" hidden>Keeper에게 묻기 K</button>
     <span data-edit="hint">음을 누르면 길이와 높이를, 빈 곳이나 마디 번호를 누르면 마디를 여기서 바꿉니다.</span>
     <span data-edit="original">원본 연주는 그대로 두고 사본에서 고칩니다.</span>
     <button data-tool="convert" title="모든 트랙의 MIDI 연주를 새 곡으로 열고 원본을 남깁니다">편집용 MIDI 사본 만들기</button>
@@ -130,6 +131,8 @@ export function scoreEditBar(host, actions) {
   on('remove', () => actions.bars({ kind: 'delete' }))
   on('compare', actions.compare)
   on('toBars', actions.editBar)
+  // Let the question keep focus, including after a pointer click.
+  ui.ask.onclick = () => { close(); actions.ask() }
   on('convert', actions.convert)
   ui.unit.append(...units.map(unit => new Option(String(unit), String(unit))))
   ui.meterChoices.append(...meters.map(text => {
@@ -251,6 +254,7 @@ export function scoreEditBar(host, actions) {
     writeLabel(ui.scope, notes ? '음 ' + picked.size + '개' : bars
       ? (range.firstBar === range.lastBar ? range.firstBar : range.firstBar + '–' + range.lastBar) + '마디' : '')
     updateControl(ui.scope, { hidden: !notes && !bars })
+    updateControl(ui.ask, { hidden: !bars || !next.canAsk })
     updateControl(ui.hint, { hidden: notes || bars || !writable })
     updateControl(ui.original, { hidden: writable })
     updateControl(ui.convert, { hidden: canStructure || notes && writable })

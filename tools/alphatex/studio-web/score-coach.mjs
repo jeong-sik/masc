@@ -5,6 +5,7 @@ import { updateControl, writeLabel } from './studio-labels.mjs'
 
 const prompts = [
   ['다음 음', '지금 프레이즈에서 다음 마디로 이어질 음을 고르고, 어떤 느낌으로 연결되는지 설명해 줘.'],
+  ['기타 운지', '저장된 줄과 프렛을 보고 손을 많이 옮기는 곳과 더 편한 운지를 짚어 줘. 정해진 운지와 제안을 구분해 줘.'],
   ['긴장과 해결', '길게 끌면 부딪힐 음과 그 이유를 짚어 줘. 그 음을 살릴 해결 방법도 있을까?'],
   ['다른 장르', '이 구간에 어울리는 장르와 의외의 장르를 하나씩 골라 리듬과 악기 배치를 비교해 줘.'],
   ['뜻밖의 전개', '이 모티프의 특징 하나는 남기고, 다음 섹션을 낯설게 여는 방법을 제안해 줘.'],
@@ -17,7 +18,9 @@ export function scoreCoach(host, bridge) {
       <div class="ms-coach-tools">
         <label>초대한 Keeper <select data-coach="keeper"></select></label>
         <button type="button" data-coach="refresh">명단 새로고침</button>
+        <button type="button" data-coach="manage" hidden>초대 관리…</button>
         <span>악보 읽기만 요청합니다. 초대할 때 준 편집 권한은 그대로입니다.</span>
+        <button type="button" data-coach="back" aria-keyshortcuts="Escape" hidden>편집으로 돌아가기 Esc</button>
       </div>
       <ol aria-label="이 구간의 대화" data-coach="log" aria-live="polite"></ol>
       <div class="ms-coach-tools" data-coach="prompts"></div>
@@ -28,6 +31,7 @@ export function scoreCoach(host, bridge) {
       <form>
         <textarea data-coach="input" rows="2" aria-label="선택 구간에 관해 질문하기" required
           placeholder="여기서 후렴으로 넘어갈 때, 어느 음을 길게 잡으면 좋을까?"></textarea>
+        <button type="button" data-coach="save" aria-keyshortcuts="Meta+S Control+S" hidden>곡 저장</button>
         <button type="submit" data-coach="send" class="ms-primary" title="Ctrl 또는 ⌘ + Enter">질문 보내기</button>
       </form>
       <div class="ms-coach-tools"><span data-coach="status" role="status"></span>
@@ -39,14 +43,14 @@ export function scoreCoach(host, bridge) {
   const available = !!(bridge.access?.list && bridge.arrangements?.question && bridge.revision)
   const conversation = sectionConversation(bridge, draw)
   const draftFor = questionDrafts()
-  let target, project, revision, selectionKey, dirty, busy, read, rosterError, parent, destroyed = false
-  const enabled = () => !!(available && target && ui.keeper.value && !host.hidden && !dirty && !busy && !read &&
-    !conversation.listening() && !destroyed && bridge.active())
+  let target, project, revision, selectionKey, dirty, busy, read, rosterError, saveError, parent, destroyed = false
+  const canOpen = () => !!(available && target && !host.hidden && !destroyed && !busy && bridge.active())
+  const enabled = () => !!(canOpen() && ui.keeper.value && !dirty && !read && !conversation.listening())
 
   function hint(pending) {
     if (!available) return '이 작업실에는 Keeper 연결이 없습니다.'
     if (!target) return '악보에서 질문할 마디를 선택하세요.'
-    if (dirty) return '선택 구간을 저장한 뒤 질문을 보낼 수 있습니다.'
+    if (dirty) return saveError || '곡을 저장한 뒤 질문을 보낼 수 있습니다. 저장해도 질문은 자동으로 보내지 않습니다.'
     if (read) return '초대한 Keeper를 확인하고 있습니다.'
     if (rosterError) return rosterError
     if (!ui.keeper.options.length) return '‘Keeper와 작업’에서 이 곡에 초대한 뒤 명단을 새로고침하세요.'
@@ -60,6 +64,9 @@ export function scoreCoach(host, bridge) {
     const pending = conversation.listening()
     updateControl(ui.keeper, { disabled: !!read || !ui.keeper.options.length })
     updateControl(ui.refresh, { disabled: !available || !!read || !!pending })
+    updateControl(ui.save, { hidden: !available || !target || !dirty || !bridge.saveScore, disabled: !!busy })
+    updateControl(ui.manage, { hidden: !available || !bridge.manageAccess, disabled: !!busy || !!pending })
+    updateControl(ui.back, { hidden: !bridge.returnToEditor, disabled: !!busy })
     updateControl(ui.send, { disabled: !enabled() || !ui.input.value.trim() })
     updateControl(ui.stop, { hidden: !pending })
     const message = hint(pending)
@@ -176,6 +183,37 @@ export function scoreCoach(host, bridge) {
     controls()
   }
 
+  // Opening a passage leaves the draft for this recipient intact. Only
+  // an explicit submit below can start a conversation.
+  function open() {
+    if (!canOpen()) return false
+    host.open = true
+    ui.input.focus({ preventScroll: true })
+    host.scrollIntoView?.({ block: 'nearest' })
+    ui.input.scrollIntoView?.({ block: 'nearest' })
+    return true
+  }
+  function back() {
+    if (busy || !bridge.returnToEditor) return
+    host.open = false
+    bridge.returnToEditor()
+  }
+  async function save() {
+    if (!canOpen() || !dirty || !bridge.saveScore) return
+    const before = project
+    saveError = ''
+    let failure
+    try { failure = await bridge.saveScore(ui.input) }
+    catch (error) { failure = error.message }
+    if (destroyed || project !== before || !bridge.active()) return
+    if (failure && dirty) {
+      saveError = failure
+      controls()
+    }
+  }
+  ui.back.onclick = back
+  ui.manage.onclick = () => bridge.manageAccess?.()
+  ui.save.onclick = () => void save()
   for (const [label, text] of prompts) {
     const button = document.createElement('button')
     button.type = 'button'
@@ -194,9 +232,18 @@ export function scoreCoach(host, bridge) {
   ui.detach.onclick = () => { cite(); ui.input.focus() }
   ui.input.oninput = () => controls()
   ui.input.onkeydown = event => {
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing) {
+    if (event.isComposing || event.altKey || event.shiftKey) return
+    if (!event.metaKey && !event.ctrlKey) {
+      if (event.key === 'Escape' && bridge.returnToEditor) {
+        event.preventDefault()
+        if (!event.repeat) back()
+      }
+    } else if (event.key === 'Enter') {
       event.preventDefault()
-      if (!ui.send.disabled) form.requestSubmit()
+      if (!event.repeat && !ui.send.disabled) form.requestSubmit()
+    } else if ((event.key.toLowerCase() === 's' || event.code === 'KeyS') && bridge.saveScore) {
+      event.preventDefault()
+      if (!event.repeat) void save()
     }
   }
   ui.stop.onclick = () => { conversation.disconnect(); draw() }
@@ -211,6 +258,7 @@ export function scoreCoach(host, bridge) {
       const moved = switched || selection?.key !== selectionKey || next?.part_id !== target?.part_id ||
         next?.start_tick !== target?.start_tick || next?.end_tick !== target?.end_tick
       const newVersion = switched || revision !== song?.revision
+      if (moved || newVersion || !edited) saveError = ''
       const wasHidden = host.hidden
       updateControl(host, { hidden: !visible || !song || !track })
       const changed = moved || newVersion || dirty !== edited || busy !== working || wasHidden !== host.hidden
@@ -237,7 +285,7 @@ export function scoreCoach(host, bridge) {
       if (changed) choose()
       if ((wasHidden || newVersion) && !host.hidden && host.open) void refresh()
     },
-    ask,
+    ask, open, canOpen,
     destroy() {
       destroyed = true
       read?.abort()

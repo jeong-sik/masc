@@ -31,13 +31,23 @@ function holdBelow(row) {
 }
 
 export function scoreWorkspace(ui, bridge, actions) {
-  const surface = scoreSurface(ui.paper, actions, ui.properties)
-  const tools = scoreTools(ui.scoreTools, actions), editBar = scoreEditBar(ui.editTools, actions)
-  const releaseBelow = holdBelow(ui.editRow)
   const coach = scoreCoach(ui.coach, {
     ...bridge, access: bridge.keeperAccess, arrange: actions.arrange,
+    saveScore: actions.saveScore, returnToEditor: actions.returnToEditor,
+    manageAccess: bridge.keeperAccess?.set && (() => {
+      if (ui.keeperMenu.hidden) return
+      ui.keeperMenu.open = true
+      ui.keeperMenu.querySelector('input')?.focus()
+    }),
     revision: (id, signal) => bridge.command({ op: 'revision', id }, signal),
   })
+  const surface = scoreSurface(ui.paper, actions, ui.properties)
+  function ask() {
+    if (current?.view === 'score' && (surface.dragging() || !surface.finishNumber())) return
+    if (!coach.open()) actions.message('곡에 있는 마디를 고른 뒤 질문을 작성하세요.')
+  }
+  const tools = scoreTools(ui.scoreTools, actions), editBar = scoreEditBar(ui.editTools, { ...actions, ask })
+  const releaseBelow = holdBelow(ui.editRow)
   const compose = compositionPanel(ui.composition, {
     selectMeasure({ startTick }) { actions.pickAt({ ids: [], startTick, tick: startTick }) },
     listenScale: actions.listenScale,
@@ -86,7 +96,9 @@ export function scoreWorkspace(ui, bridge, actions) {
       ...(playing && { entry: null, picked: new Set() }) })
   }
   function draw(state) {
-    coach.update(state ?? {})
+    // An empty measure opened after the song is not in its saved revision.
+    const beyond = state?.range && state.range.endTick > state.songEnd
+    coach.update(beyond ? { ...state, range: undefined } : state ?? {})
     sounding = undefined
     if (!state?.track) {
       current = null
@@ -102,7 +114,7 @@ export function scoreWorkspace(ui, bridge, actions) {
     const canSetSection = !song.id.startsWith('native-') && (song.kind !== 'cubase' || state.isPart)
     const canStructure = canSetSection && ['phrase', 'midi', 'dawproject'].includes(song.kind)
     const fretboard = scoreFretboard(sheet, track, current?.fretboard)
-    current = { ...state, canSetSection, canStructure, fretboard, instrument: fretboard.instrument,
+    current = { ...state, canAsk: coach.canOpen(), canSetSection, canStructure, fretboard, instrument: fretboard.instrument,
       sections: sheet?.sections ?? emptySections, values: [...ui.snap.options] }
     tools(current)
     editBar.draw(current)
@@ -121,6 +133,6 @@ export function scoreWorkspace(ui, bridge, actions) {
     sounding = selectionBar(current.song, tick, current.horizon)
     if (sounding) harmony({ ...sounding, firstBar: sounding.bar, lastBar: sounding.bar }, tick, true)
   }
-  return { draw, position, seen: surface.seen, show: surface.show, stringOf: surface.stringOf, keepTyped: surface.keepTyped, openScales: scales.open, stopScales: scales.stop, openMeter: editBar.openMeter,
+  return { draw, position, ask, seen: surface.seen, show: surface.show, stringOf: surface.stringOf, keepTyped: surface.keepTyped, openScales: scales.open, stopScales: scales.stop, openMeter: editBar.openMeter,
     destroy() { releaseBelow(); scales.close(); compose.destroy(); coach.destroy(); surface.destroy() } }
 }

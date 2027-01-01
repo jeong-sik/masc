@@ -727,7 +727,7 @@ export function scoreSurface(host, actions, inspector) {
     return host.hidden ? undefined : page?.fingers.get(id)?.string
   }
   return {
-    draw, position, seen, show, stringOf, keepTyped, dragging: () => !!drag,
+    draw, position, seen, show, stringOf, keepTyped, finishNumber, dragging: () => !!drag,
     destroy() {
       if (drawing) cancel()
       stopWatchingWidth()

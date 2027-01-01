@@ -1263,7 +1263,7 @@ let rec watch_holds ~sleep =
   (* No periodic scan. A renewal can only push the deadline out. The
      wake-up always reads the current machine, never a captured player. *)
   let delay = Eio.Condition.loop_no_mutex named_hold (fun () ->
-    Eio_unix.run_in_systhread ~label:"dos-hold" (fun () -> expire_hold ~now:Mtime_clock.now)) in
+    Fs_compat.Systhread_host.run ~label:"dos-hold" (fun () -> expire_hold ~now:Mtime_clock.now)) in
   sleep delay;
   watch_holds ~sleep
 ;;

@@ -15,9 +15,10 @@
     machine-step allowance; callers inspect the resulting screen before
     choosing another input.
 
-    {b Keys are a queue, not a matrix.} DOS reads the keyboard through a
-    BIOS ring buffer, so there is no hold or release — a key is put in the
-    ring and the guest takes it out. {!press} therefore names no hold time.
+    {!press} queues individual keystrokes in the BIOS ring buffer.
+    {!press_timed} keeps keys down for a specified number of guest frames.
+    The worker can also release a named hold when the viewer stops renewing
+    it. This cleanup advances no guest time.
 
     Every key is appended to a ledger as (step, who, key). The execution
     clock retains idle intervals between inputs. The guest reads the emulated

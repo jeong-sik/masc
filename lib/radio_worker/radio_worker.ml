@@ -4,6 +4,7 @@ module Config = Radio_station.Config
 module Configure = Radio_worker_configure
 module Fields = Json_decode_fields
 module Hours = Radio_store.Listener_hours
+module Intake = Radio_worker_intake
 module Laws = Radio_worker_laws
 module Press = Radio_newsroom.Press
 module Programmes = Radio_store.Programmes

@@ -1,0 +1,123 @@
+module Clock = Radio_store.Clock
+module Config = Radio_station.Config
+module Copy = Radio_store.Copy
+module Database = Radio_store.Database
+module Db = Addon_database
+module Laws = Radio_scripts_laws
+module Programme = Radio_store.Script_programme
+module Question = Radio_store.Script_question
+module Questions = Radio_worker_questions
+module Script = Radio_store.Script
+module Shows = Radio_store.Shows
+module Verdict = Radio_store.Script_verdict
+
+open Result.Syntax
+
+type request = { id : string; revision : int; round : int }
+type submission = First | Again
+
+(* Registration belongs to the transaction that took the presenter's words.
+   A script in review, even one without an editor invitation, is no request. *)
+let pending db only =
+  let scope, values = match only with
+    | None -> "", []
+    | Some r ->
+      " AND p.script_id = ? AND p.revision = ? AND p.round = ?",
+      [ Db.text r.id; Db.number r.revision; Db.number r.round ] in
+  Database.rows db
+    ("SELECT p.script_id, p.revision, p.round FROM radio_script_patch_requests p \
+      JOIN radio_scripts s USING(script_id, revision) JOIN radio_script_versions v USING(script_id, revision) \
+      WHERE v.review_event_id IS NULL AND v.decision IS NULL AND s.state IN ('in_review', 'changes_requested') \
+      AND NOT EXISTS (SELECT 1 FROM radio_script_verdicts q WHERE q.script_id = p.script_id \
+                      AND q.revision = p.revision AND q.round = p.round)" ^ scope ^ " ORDER BY s.rowid, p.round")
+    values (fun row ->
+      let* id = Db.text_at row 0 in
+      let* revision = Db.number_at row 1 in
+      let+ round = Db.number_at row 2 in
+      { id; revision; round })
+
+(* The recording desk orders the readings. The patch may answer the
+   second script while it still considers the first. *)
+let submission db r (kept : Script.kept) =
+  let+ rounds = Verdict.of_script db r.id ~revision:r.revision in
+  match rounds with
+  | [] -> if r.round = 1 && Laws.awaits_ruling kept.script then Some First else None
+  | { round; outcome = Some (Verdict.Unjudged _, _); _ } :: _ ->
+    if r.round = round + 1 && Laws.unjudged kept.script then Some Again else None
+  | { outcome = None | Some ((Verdict.Ruled _ | Verdict.Dropped), _); _ } :: _ -> None
+
+let programme db ~station ~at (kept : Script.kept) =
+  let* station = Radio_store.Channels.on_air db station in
+  let channel (ch : Config.channel) = String.equal ch.id kept.channel in
+  match List.find_opt channel station.channels with
+  | None -> Ok None
+  | Some ch ->
+    let* ctx = Clock.inspect db station ch ~at in
+    (* Registration selects the patch. No editor lines need to be reported
+       to check the presenter's assignment to this programme. *)
+    let* assigned = Programme.assigned db ctx ~outputs:[] ~reader:false kept.script.sc_author in
+    if not assigned then Ok None
+    else
+      let+ current = Programme.of_context ctx in
+      if String.equal current.id kept.script.sc_programme then Some ctx else None
+
+let current db ~load ~now r =
+  let* registered = pending db (Some r) in
+  let* script = if List.is_empty registered then Ok None else Script.find db r.id in
+  match script with
+  | Some kept when Script.is_presenters kept ->
+    let* next = submission db r kept in
+    (match next with
+     | None -> Ok None
+     | Some how ->
+       let* station, rights = load () in
+       let+ context = programme db ~station ~at:(now ()) kept in
+       Option.map (fun ctx -> kept, ctx, how, rights) context)
+  | Some _ | None -> Ok None
+
+let passage db (ctx : Clock.context) ~rights (kept : Script.kept) id =
+  let* show = Shows.prepared db ctx.station ctx.place ~current:true ~host:kept.script.sc_author in
+  let* found = match show with
+    | None -> Ok None
+    | Some prepared -> Shows.cited prepared ~rights id in
+  match found with
+  | Some _ -> Ok found
+  | None -> Error "The cited excerpt is no longer available for this programme"
+
+let prepare ?rights ?reload db ~station ~now ~max_reply_bytes ~fetch =
+  let* requests = pending db None in
+  let initial () = Ok (station, rights) in
+  let reload () = match reload with
+    | None -> initial ()
+    | Some read ->
+      let+ station, rights = read () in
+      station, Some rights in
+  let one r =
+    let* before = Database.snapshot db (fun reading -> current reading ~load:initial ~now r) in
+    match before with
+    | None -> Ok ()
+    | Some (original, _, _, _) ->
+      let source = Option.map (fun url -> url, fetch url) (Copy.source original.version.copy) in
+      Database.transaction db (fun writer ->
+        let reading = Database.reading writer in
+        let* after = current reading ~load:reload ~now r in
+        match after with
+        | Some (kept, ctx, how, rights) when kept.script = original.script && kept.version = original.version ->
+          let fetched url = match source with
+            | Some (address, page) when String.equal address url -> page
+            | Some _ | None -> Error "The cited address changed" in
+          let desk = { Question.previous = Radio_store.Review_turns.previous reading;
+                       passage = passage reading ctx ~rights; fetched; fits = Questions.carries ~max_reply_bytes } in
+          let* question = Question.write reading ctx desk kept in
+          let ask = match how with First -> Verdict.ask | Again -> Verdict.ask_again in
+          let* asked = ask writer kept question ~at:ctx.at in
+          if asked.round = r.round then Ok () else Error "The station asked about a different round"
+        | Some _ | None -> Ok ()) in
+  let prepare_one prior r =
+    match one r with
+    | Ok () -> prior
+    | Error why ->
+      (match prior with
+       | Error _ -> prior
+       | Ok () -> Error (Printf.sprintf "Script %s revision %d round %d: %s" r.id r.revision r.round why)) in
+  List.fold_left prepare_one (Ok ()) requests

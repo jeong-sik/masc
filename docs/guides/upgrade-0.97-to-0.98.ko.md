@@ -133,20 +133,18 @@ GraphQL은 늘어난 필드만 있고 없어진 필드는 없습니다. HTTP와 
 
 ### Keeper 메타 고치기
 
-서버가 멈춘 상태에서 합니다. 먼저 고칠 파일을 찾습니다.
+서버가 멈춘 상태에서 합니다. `committed_rows`가 있는 파일만 골라 원본을 복사해 두고, `usage_cursor`를 그 안의 `positions` 값으로 바꿉니다. 고친 파일 이름이 나옵니다. 그 밖의 파일은 건드리지 않습니다.
 
 ```sh
+backup=<백업할 곳>/keeper-meta
+mkdir -p "$backup"
 cd <작업 공간>/.masc/keepers
-for f in *.json; do
-  jq -e '(.usage_cursor | type) == "object" and (.usage_cursor | has("committed_rows"))' "$f" >/dev/null && echo "$f"
+for f in ./*.json; do
+  jq -e '(.usage_cursor | type) == "object" and (.usage_cursor | has("committed_rows"))' "$f" >/dev/null || continue
+  cp -p "$f" "$backup/" &&
+    jq '.usage_cursor |= .positions' "$f" > "$f.new" &&
+    cat "$f.new" > "$f" && rm "$f.new" && echo "$f"
 done
 ```
 
-나온 파일마다 원본을 복사해 두고, `usage_cursor`를 그 안의 `positions` 값으로 바꿉니다. 그 밖의 파일은 건드리지 않습니다.
-
-```sh
-cp -p "$f" "<백업할 곳>/$f"
-jq '.usage_cursor |= .positions' "<백업할 곳>/$f" > "$f"
-```
-
-`validate-stores`에서 `keeper meta`의 `refused`가 0이 되는지 확인합니다. 만들어 낸 메타로 시험했을 때 v0.97.0이 고친 파일을 읽었습니다. 지운 행이 비용 기록에 아직 들어가지 않았다면 마지막 실행의 사용량이 비용 합계에서 빠집니다.
+`<백업할 곳>`은 전체 경로로 적습니다. `validate-stores`에서 `keeper meta`의 `refused`가 0이 되는지 확인합니다. 만들어 낸 메타로 시험했을 때 v0.97.0이 고친 파일을 읽었습니다. 지운 행이 비용 기록에 아직 들어가지 않았다면 마지막 실행의 사용량이 비용 합계에서 빠집니다.

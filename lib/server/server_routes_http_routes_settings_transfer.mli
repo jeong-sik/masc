@@ -14,6 +14,8 @@
 
     - POST [/api/v1/settings/workflow/export] with [{"items": [...]}]: editable
       operator workflow TOML without schedule messages or return channels.
+    - POST [/api/v1/settings/workflow/draft] with [patch], [wake] and
+      [schedules] of [{id, keeper}]: a new patch and its recurring wakes.
     - POST [/api/v1/settings/workflow/preview] with [{"toml": "..."}] and
       [/api/v1/settings/workflow/apply] with the same TOML and [selected].
 

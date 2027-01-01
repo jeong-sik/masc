@@ -1,12 +1,26 @@
 (** Schedule routing in an operator workflow. The delivery field is read
     from and written to the schedule store. The patch owns the wake mode. *)
 
+type choice =
+  { schedule : Server_workflow_toml.schedule
+  ; has_reply : bool
+  }
+
 val export
   :  config:Workspace.config
   -> keeper_caller:Keeper_access.caller
-  -> (Server_workflow_toml.schedule list, string) result
+  -> (choice list, string) result
 (** Only the existing recurring wakes that the caller can read and that
     do not belong to a person's Keeper. *)
+
+val check_draft
+  :  config:Workspace.config
+  -> keeper_caller:Keeper_access.caller
+  -> Server_workflow_toml.schedule list
+  -> Patchbay_toml.patch_doc
+  -> (unit, string) result
+(** A new patch must wire a current queue wake and must not double up an
+    active cable. Use the same delivery checks as preview. *)
 
 val plan
   :  config:Workspace.config

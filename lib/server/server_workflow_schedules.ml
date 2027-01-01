@@ -5,15 +5,19 @@ module D = Schedule_domain
 module P = Schedule_payload_projection
 module Patch = Patchbay_toml
 module FC = Patchbay_first_class
-module Signal = Patchbay_signal
+module Engine = Patchbay_engine
 module Name = Settings_bundle.Document_name
 open Result.Syntax
+
+type choice =
+  { schedule : W.schedule
+  ; has_reply : bool
+  }
 
 type current =
   { request : D.schedule_request
   ; route : W.schedule
   ; has_reply : bool
-  ; urgency : string option
   }
 
 let read (request : D.schedule_request) =
@@ -27,7 +31,7 @@ let read (request : D.schedule_request) =
     let* urgency = P.body_optional_string view "urgency" in
     let current delivery =
       Some { request; route = { W.id = request.schedule_id; keeper; delivery }
-           ; has_reply = Option.is_some reply; urgency }
+           ; has_reply = Option.is_some reply }
     in
     (match Keeper_access.operator_edits_definition ~keeper with
      | Error Keeper_access.Persons_keeper -> Ok None
@@ -35,7 +39,13 @@ let read (request : D.schedule_request) =
        Error (Keeper_access.definition_refusal_to_string ~keeper err)
      | Ok () ->
        match route with
-       | P.Queue_route -> Ok (current W.Queue)
+       | P.Queue_route ->
+         let+ priority =
+           match urgency with
+           | None -> Ok None
+           | Some raw -> Result.map Option.some (Schedule_supported_kinds.keeper_wake_urgency_of_string raw)
+         in
+         current (W.Queue priority)
        | P.Patchbay_route -> Ok (current W.Patchbay)
        | P.Receipt_route _ -> Ok None)
 ;;
@@ -63,7 +73,7 @@ let read_current ~config ~keeper_caller =
 
 let export ~config ~keeper_caller =
   let+ rows = read_current ~config ~keeper_caller in
-  List.map (fun row -> row.route) rows
+  List.map (fun row -> { schedule = row.route; has_reply = row.has_reply }) rows
 ;;
 
 (* Compare only this wake's effective inputs. A renamed unrelated cable is
@@ -93,47 +103,43 @@ let projected ~config bundle =
     Ok (incoming @ List.filter (fun p -> not (replaced p)) current)
 ;;
 
-let match_cables (route : W.schedule) (patch : Patch.patch_doc) =
-  match patch.authority with
-  | Patch.Owned _ -> []
-  | Shared | Operator_authority ->
-    if not patch.enabled then [] else
-    List.filter_map (fun (c : Signal.cable) ->
-      if FC.equal_module_addr c.from_jack.owner (FC.Mod_schedule route.id)
-         && FC.equal_out_port c.from_jack.port FC.Out_schedule_tick
-         && Signal.accepts_schedule_tick ~keeper_name:route.keeper c.to_jack
-      then Some (patch.id, c)
-      else None) patch.cables
-;;
-
-(* A new hand-off from the queue needs a known working path. An active
-   gate can close later; do not assume it will be open at the due time. *)
+(* Ask the same pure engine that decides a due occurrence. During a
+   handoff, require a usable path even with gates shut. A draft with two
+   possible timings should not silently choose one at the time of save. *)
 let handoff ~has_reply (route : W.schedule) patches =
   let* patches = patches in
-  let* patch, cable =
-    match List.concat_map (match_cables route) patches with
-    | [] ->
-      let from = FC.out_jack_to_string { owner = FC.Mod_schedule route.id; port = FC.Out_schedule_tick } in
-      Error (Printf.sprintf "%s → %s · 활성 패치에서 해당 Keeper의 받은함으로 연결하세요." from route.keeper)
-    | [ one ] -> Ok one
-    | _ :: _ :: _ -> Error "같은 예약과 받은함을 잇는 선이 여러 개입니다. 전환할 선 하나를 남기세요."
+  let patches = List.filter (fun (p : Patch.patch_doc) ->
+    p.enabled && match p.authority with Owned _ -> false | Shared | Operator_authority -> true)
+    patches
   in
-  let unconditional =
-    match cable.filter with
-    | Signal.Filter_any -> true
-    | Filter_has_ref kind -> kind = FC.Schedule_occurrence_ref
-    | Filter_writers _ | Filter_channels _ | Filter_effects _ | Filter_slack_mentions _
-    | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ -> false
+  let envelope =
+    Patchbay_producer.envelope
+      (Schedule_due { schedule_id = route.id; occurrence_id = "workflow-preview"
+                    ; keeper_name = route.keeper; message = "" })
   in
-  if not unconditional || Option.is_some cable.gate
-  then Error "전환할 때는 예약 회차가 통과하는 선을 사용하세요. 추가 조건은 전환 후 검토하세요."
-  else
-    match cable.wake with
-    | FC.Wake_steer -> Error "예약은 진행 중인 턴으로 보낼 수 없습니다."
-    | Wake_carry when has_reply ->
-      Error "원래 대화에 답할 예약입니다. 즉시 깨움 또는 주기마다 모아서를 고르세요."
-    | Wake_now | Wake_at_tick | Wake_carry ->
-      Ok (patch, cable.id, FC.wake_mode_to_string cable.wake)
+  let run gates =
+    Engine.step_trigger ~patches ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None)
+      ~eval_gate:(fun ~assuming:_ _ -> gates) envelope
+    |> List.find_map (function
+      | Engine.Wake_keeper { keeper_name; wake; patch_id; cable_id; also_via; _ }
+        when String.equal keeper_name route.keeper ->
+        Some (patch_id, cable_id, wake, also_via)
+      | Engine.Wake_keeper _ | Withheld_from_keeper _ | Withheld_goal_links_unread _
+      | Withheld_delivery_unread _ | Withheld_no_member _ | Withheld_loop _
+      | Withheld_quorum_short _ | Withheld_gate_unread _ | Withheld_gate_shut _
+      | Passed_on _ | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_panel_deliberate _
+      | Trigger_patch_walk _ -> None)
+  in
+  match run Gate_shuts with
+  | None ->
+    let from = FC.out_jack_to_string { owner = FC.Mod_schedule route.id; port = FC.Out_schedule_tick } in
+    Error (Printf.sprintf "%s → %s · 활성 패치에서 추가 조건 없이 받은함으로 이어지는 선이 필요합니다."
+             from route.keeper)
+  | Some (_, _, FC.Wake_carry, _) when has_reply ->
+    Error "원래 대화에 답할 예약입니다. 즉시 깨움 또는 주기마다 모아서를 고르세요."
+  | Some (patch, cable, wake, []) as clear when run Gate_opens = clear ->
+    Ok (patch, cable, FC.wake_mode_to_string wake)
+  | Some _ -> Error "같은 예약과 받은함을 잇는 선이 여러 개입니다. 전환할 선 하나를 남기세요."
 ;;
 
 type change =
@@ -141,6 +147,13 @@ type change =
   ; standing : Plan.standing
   ; payload : Yojson.Safe.t option
   }
+
+let same_delivery existing requested =
+  match existing, requested with
+  | W.Patchbay, W.Patchbay | Queue _, Queue None -> true
+  | Queue current, Queue priority -> current = priority
+  | Queue _, Patchbay | Patchbay, Queue _ -> false
+;;
 
 let compare_route ~keeper_caller ~patches current (route : W.schedule) =
   let stored = current.route in
@@ -150,7 +163,7 @@ let compare_route ~keeper_caller ~patches current (route : W.schedule) =
     |> Result.map_error Keeper_access.refusal_to_string in
   if not (String.equal stored.keeper route.keeper)
   then Error "예약 담당자가 다릅니다. 현재 예약에서 담당자를 먼저 확인하세요."
-  else if stored.delivery = route.delivery then
+  else if same_delivery stored.delivery route.delivery then
     Ok { standing = Plan.Same; seen = Plan.digest request.schedule_instance_id; payload = None }
   else
     let* () =
@@ -161,21 +174,26 @@ let compare_route ~keeper_caller ~patches current (route : W.schedule) =
     in
     let* destination, path =
       match route.delivery with
-      | W.Queue -> Ok (`Queue, [])
+      | W.Queue priority -> Ok (`Queue priority, [])
       | W.Patchbay ->
         let+ patch, cable, wake = handoff ~has_reply:current.has_reply route (Lazy.force patches) in
         `Patchbay, [ patch; cable; wake ]
     in
     let+ payload = P.reroute_recurring_wake request ~destination in
-    let label r = W.delivery_name r in
+    let label delivery =
+      W.delivery_name delivery ^
+      Option.fold ~none:"" ~some:(fun u -> " · 긴급도 " ^ u) (W.urgency_name delivery)
+    in
     let seen =
-      request.schedule_instance_id :: stored.keeper :: label stored.delivery :: label route.delivery :: path
+      let fields delivery =
+        [ W.delivery_name delivery; Option.value ~default:"" (W.urgency_name delivery) ]
+      in
+      [ request.schedule_instance_id; stored.keeper ] @ fields stored.delivery @ fields route.delivery @ path
       |> List.map (fun field -> `String field)
       |> fun fields -> Plan.digest (Yojson.Safe.to_string (`List fields))
     in
     let diff =
-      Printf.sprintf "%s\n- %s%s\n+ %s%s%s" route.keeper (label stored.delivery)
-        (Option.fold ~none:"" ~some:(fun u -> " · 긴급도 " ^ u ^ " 해제") current.urgency)
+      Printf.sprintf "%s\n- %s\n+ %s%s%s" route.keeper (label stored.delivery)
         (label route.delivery) (if path = [] then "" else " · " ^ String.concat " → " path)
         (if current.has_reply then "\n원래 대화에 답장 유지" else "")
     in
@@ -186,6 +204,21 @@ let find rows id =
   match List.find_opt (fun row -> String.equal row.route.id id) rows with
   | Some current -> Ok current
   | None -> Error "이 계정으로 변경할 수 있는 반복 Keeper 예약을 찾지 못했습니다."
+;;
+
+let check_draft ~config ~keeper_caller routes patch =
+  let* rows = read_current ~config ~keeper_caller in
+  let* stored = active_patches ~config in
+  let patches = lazy (Ok (patch :: stored)) in
+  Masc_result_list.iter (fun (route : W.schedule) ->
+    let eligible =
+      let* current = find rows route.id in
+      let* change = compare_route ~keeper_caller ~patches current route in
+      match change.payload with
+      | Some _ -> Ok ()
+      | None -> Error "이미 패치베이로 전달하는 예약입니다. 현재 설정을 다시 불러오세요."
+    in
+    Result.map_error (fun error -> route.id ^ " · " ^ error) eligible) routes
 ;;
 
 let plan ~config ~keeper_caller (file : W.t) =
@@ -232,7 +265,10 @@ let write ~config current payload =
 ;;
 
 let apply ~config ~agent ~keeper_caller routes chosen =
-  let rows = read_current ~config ~keeper_caller in
+  let rows =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+      (fun () -> read_current ~config ~keeper_caller)
+  in
   let one (selection : Apply.chosen) =
     let update current route =
       let patches = lazy (active_patches ~config) in
@@ -253,9 +289,9 @@ let apply ~config ~agent ~keeper_caller routes chosen =
       in
       let* rows = rows in
       let* current = find rows route.id in
-      if route.delivery = W.Queue || route.delivery = current.route.delivery
-      then Ok (update current route)
-      else
+      match route.delivery with
+      | W.Queue _ -> Ok (update current route)
+      | W.Patchbay ->
         let config_root = Patchbay_patch_store.config_root_of config in
         Patchbay_patch_files.with_lock ~config_root (fun () -> update current route)
     in

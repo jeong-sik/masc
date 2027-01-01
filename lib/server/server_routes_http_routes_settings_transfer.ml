@@ -414,6 +414,39 @@ let workflow_file = function
   | _ -> Error "toml must be a string"
 ;;
 
+let requested_draft body =
+  let* field = requested_object [ "patch"; "wake"; "schedules" ] body in
+  let text = function
+    | `String s when not (String.equal (String.trim s) "") -> Ok s
+    | _ -> Error "expected a non-empty name"
+  in
+  let target row =
+    let* fields = Json_decode_fields.object_fields ~context:"schedule"
+        ~required:[ "id"; "keeper" ] row in
+    let* id = text (List.assoc "id" fields) in
+    let+ keeper = text (List.assoc "keeper" fields) in
+    id, keeper
+  in
+  let* patch_id = text (field "patch") in
+  let* mode = text (field "wake") in
+  let* wake =
+    Patchbay_first_class.wake_mode_of_string mode |> Option.to_result ~none:"unknown wake mode"
+  in
+  match field "schedules" with
+  | `List names ->
+    let+ targets = Masc_result_list.map target names in
+    patch_id, wake, targets
+  | _ -> Error "expected schedules"
+;;
+
+let workflow_choice (c : Server_workflow_schedules.choice) =
+  `Assoc [ "id", `String c.schedule.id; "keeper", `String c.schedule.keeper
+         ; "delivery", `String (Server_workflow_toml.delivery_name c.schedule.delivery)
+         ; "has_reply", `Bool c.has_reply
+         ; "urgency", Option.fold ~none:`Null ~some:(fun u -> `String u)
+             (Server_workflow_toml.urgency_name c.schedule.delivery) ]
+;;
+
 let workflow_routes router =
   let module Workflow = Server_workflow_settings in
   let route path handle router =
@@ -427,6 +460,7 @@ let workflow_routes router =
   let bad result = Result.map_error (fun reason -> `Bad_request, reason) result in
   let exported (file : Workflow.exported) =
     `Assoc [ "ok", `Bool true; "toml", `String file.toml; "omitted", `Int file.omitted
+           ; "schedules", `List (List.map workflow_choice file.choices)
            ; "lock_warnings", `List (List.map (fun w -> `String w) file.lock_warnings) ]
   in
   router
@@ -435,6 +469,11 @@ let workflow_routes router =
       let* items = requested_items body |> bad in
       let+ file = Workflow.export ~config ~keeper_caller items |> bad in
       exported, file))
+  |> route "/api/v1/settings/workflow/draft" (fun reqd ~config ~agent:_ ~keeper_caller body ->
+    respond reqd (fun () ->
+      let* patch_id, wake, targets = requested_draft body |> bad in
+      let+ toml = Workflow.draft ~config ~keeper_caller ~patch_id ~wake targets |> bad in
+      (fun text -> `Assoc [ "ok", `Bool true; "toml", `String text ]), toml))
   |> route "/api/v1/settings/workflow/preview" (fun reqd ~config ~agent:_ ~keeper_caller body ->
     respond reqd (fun () ->
       let* field = requested_object [ "toml" ] body |> bad in

@@ -906,7 +906,7 @@ let test_settings_transfer_routes () =
     check int "a Worker reads no settings file" 403
       (dispatch ~method_ ~headers:worker ~body router path).status)
     [ "GET", items; "POST", export; "POST", preview; "POST", apply
-    ; "POST", workflow "export"; "POST", workflow "preview"; "POST", workflow "apply"
+    ; "POST", workflow "export"; "POST", workflow "draft"; "POST", workflow "preview"; "POST", workflow "apply"
     ; "POST", secrets "export"; "POST", secrets "preview"; "POST", secrets "apply" ];
   let uncached label response =
     check bool label true (List.mem ("cache-control", "no-store") response.headers) in
@@ -918,6 +918,12 @@ let test_settings_transfer_routes () =
     (Yojson.Safe.from_string listed.body |> member "items" |> to_list
      |> List.map (fun row -> row |> member "item" |> to_string));
   let post_to path body = dispatch ~method_:"POST" ~headers:admin_post ~body router path in
+  let unknown_target =
+    post_to (workflow "draft")
+      {|{"patch":"morning","wake":"now","schedules":[{"id":"missing","keeper":"alpha"}]}|}
+  in
+  check int "a draft needs an actual schedule" 400 unknown_target.status;
+  uncached "draft replies are uncached" unknown_target;
   let post = post_to export in
   let exported = post body in
   check int "Admin export" 200 exported.status;

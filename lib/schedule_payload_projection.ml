@@ -538,7 +538,10 @@ let reroute_recurring_wake request ~destination =
        let other = remove_all_assoc "delivery" view.body in
        let delivery, other =
          match destination with
-         | `Queue -> "queue", other
+         | `Queue None -> "queue", other
+         | `Queue (Some urgency) ->
+           let value = Schedule_supported_kinds.keeper_wake_urgency_to_string urgency in
+           "queue", ("urgency", `String value) :: remove_all_assoc "urgency" other
          | `Patchbay -> "patchbay", remove_all_assoc "urgency" other
        in
        let payload =

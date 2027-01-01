@@ -1826,6 +1826,8 @@ let test_workflow_rejects_ambiguous_files () =
     | Ok _ -> Alcotest.fail "invalid workflow admitted")
     [ schedule_file ~delivery:"unknown" ()
     ; schedule_file () ^ "urgnecy = 3\n"
+    ; schedule_file () ^ "urgency = 'normal'\n"
+    ; schedule_file ~delivery:"queue" () ^ "urgency = 'missing'\n"
     ; schedule_file () ^ "\n[[schedules]]\nid = 'daily'\nkeeper = 'beta'\ndelivery = 'queue'\n"
     ; "version = 1\n[patches]\n'../outside' = 'payload'\n"
     ; "version = 1\n[[subscriptions]]\nkeeper_name = 'alpha'\nwake = 'true'\n"
@@ -1868,6 +1870,76 @@ let with_workflow_wake f =
         f place config request read_current)))
 ;;
 
+let test_workflow_draft () =
+  with_workflow_wake (fun place config before read_current ->
+    let keeper_caller = Masc.Keeper_access.Operator_keeper_turn in
+    schedule_wake place ~id:"reports.0800" ~recurrence:(Schedule_domain.Interval { interval_sec = 3600 });
+    let exported = Workflow.export ~config ~keeper_caller [Item.Schedules] |> ok "current choices" in
+    let receipts =
+      List.filter_map (fun (c : Server_workflow_schedules.choice) ->
+        if c.has_reply then Some c.schedule.id else None) exported.choices
+    in
+    Alcotest.(check (list string)) "the composer knows only which schedule needs a reply" ["daily"] receipts;
+    let draft ?(id = "office") ?(wake = Patchbay_first_class.Wake_now) targets =
+      Workflow.draft ~config ~keeper_caller ~patch_id:id ~wake targets in
+    let daily = "daily", "alpha" and report = "reports.0800", "alpha" in
+    let refuses label result =
+      match result with Error _ -> () | Ok _ -> Alcotest.fail label
+    in
+    refuses "an empty draft" (draft []);
+    refuses "an invalid id" (draft ~id:"../outside" [daily]);
+    refuses "the wrong Keeper" (draft ["daily", "beta"]);
+    refuses "repeat" (draft [daily; daily]);
+    refuses "carry would lose the return route" (draft ~wake:Wake_carry [daily]);
+    ignore (draft ~wake:Wake_carry [report] |> ok "carry without a reply");
+    let source = draft ~wake:Wake_at_tick [daily; report] |> ok "make a draft" in
+    let file = workflow_file source in
+    let plan = workflow_preview config file in
+    Alcotest.(check (list string)) "one patch for both schedules" ["add";"change";"change"]
+      (List.map standing_word plan);
+    Alcotest.(check string) "a draft writes nothing" before.schedule_instance_id
+      (read_current ()).schedule_instance_id;
+    let patch = find_row plan Item.Patches in
+    Alcotest.(check (list string)) "the patch can be saved separately" ["written"]
+      (List.map outcome_word (workflow_apply config file [patch]));
+    refuses "new patch never overwrites existing one" (draft [daily]);
+    refuses "new patch never shadows another cable" (draft ~id:"other" [daily]);
+    let routes = List.filter (fun (r : Plan.row) -> r.item = Item.Schedules) plan in
+    Alcotest.(check (list string)) "both routes now use their own actual tick" ["written";"written"]
+      (List.map outcome_word (workflow_apply config file routes));
+    refuses "a saved route is no longer offered" (draft ~id:"another" [daily])))
+;;
+
+let test_workflow_rechecks_saved_cable () =
+  with_workflow_wake (fun place config before read_current ->
+    let text = schedule_file () ^ daily_cable "now" in
+    let file = workflow_file text in
+    let row = find_row (workflow_preview config file) Item.Schedules in
+    let revision =
+      workflow_file (schedule_file () ^ daily_cable "at_tick") in
+    let other_patch = find_row (workflow_preview config revision) Item.Patches in
+    Alcotest.(check (list string)) "a second editor chose to batch" ["written"]
+      (List.map outcome_word (workflow_apply config revision [other_patch]));
+    Alcotest.(check (list string)) "the changed wake needs its own comparison" ["conflict"]
+      (List.map outcome_word (workflow_apply config file [row]));
+    Alcotest.(check string) "no stale change" before.schedule_instance_id
+      (read_current ()).schedule_instance_id;
+    put place.config_root "patches/all.toml" {|
+[patch]
+name = "All events"
+enabled = true
+[[cables]]
+id = "all"
+from = "schedule:daily.out.all"
+to = "keeper:alpha.in.inbox"
+wake = "now"
+when = "any"
+|};
+    match (find_row (workflow_preview config file) Item.Schedules).standing with
+    | Plan.Refused _ -> ()
+    | Plan.Same | Plan.Change _ | Plan.Add -> Alcotest.fail "the second active path was missed")
+;;
+
 let test_workflow_change_delivery () =
   with_workflow_wake (fun place config before read_current ->
     schedule_wake place ~id:"once" ~recurrence:Schedule_domain.One_shot;
@@ -1876,7 +1948,7 @@ let test_workflow_change_delivery () =
         [ Item.Schedules ] |> ok "export schedule routing" in
     let exported = workflow_file original.toml in
     (match exported.schedules with
-     | [{ id = "daily"; keeper = "alpha"; delivery = Workflow_file.Queue }] -> ()
+     | [{ id = "daily"; keeper = "alpha"; delivery = Workflow_file.Queue (Some Keeper_wake_normal) }] -> ()
      | _ -> Alcotest.fail "recurring queue wake not exported or one-shot exposed");
     List.iter (fun text ->
       match (find_row (rows text) Item.Schedules).standing with
@@ -1921,6 +1993,8 @@ let test_workflow_change_delivery () =
     Alcotest.(check (list string)) "restore queue" ["written"]
       (List.map outcome_word (workflow_apply config exported restore));
     Alcotest.(check bool) "back to queue" true (Payload.route_of_payload (value (read_current ())) = Ok Payload.Queue_route);
+    Alcotest.(check bool) "back to the original priority" true
+      (field before "urgency" = field (read_current ()) "urgency");
     Alcotest.(check (list string)) "even an A to B to A invalidates the old comparison" ["conflict"]
       (List.map outcome_word (workflow_apply config file [route])))
 ;;
@@ -1931,6 +2005,8 @@ let () =
     [ ( "workflow TOML"
       , [ Alcotest.test_case "documents and a subscription" `Quick test_workflow_documents
         ; Alcotest.test_case "reject ambiguous inputs" `Quick test_workflow_rejects_ambiguous_files
+        ; Alcotest.test_case "generate an editable draft without writing" `Quick test_workflow_draft
+        ; Alcotest.test_case "a route uses the reviewed cable" `Quick test_workflow_rechecks_saved_cable
         ; Alcotest.test_case "reroute and restore a recurring Keeper wake" `Quick test_workflow_change_delivery
         ] )
     ; ( "export"

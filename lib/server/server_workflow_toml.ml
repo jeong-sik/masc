@@ -4,7 +4,9 @@ module Subscription = Lane_addon_subscription
 module Names = Set.Make (String)
 open Result.Syntax
 
-type delivery = Queue | Patchbay
+type delivery =
+  | Queue of Schedule_supported_kinds.keeper_wake_urgency option
+  | Patchbay
 
 type schedule =
   { id : string
@@ -17,7 +19,11 @@ type t =
   ; schedules : schedule list
   }
 
-let delivery_name = function Queue -> "queue" | Patchbay -> "patchbay"
+let delivery_name = function Queue _ -> "queue" | Patchbay -> "patchbay"
+let urgency_name = function
+  | Queue urgency -> Option.map Schedule_supported_kinds.keeper_wake_urgency_to_string urgency
+  | Patchbay -> None
+;;
 
 let named = [ Item.Groups; Item.Keepers; Item.Patches; Item.Lane_addons ]
 let document_items = named @ [ Item.Lane_subscriptions ]
@@ -64,7 +70,7 @@ let rows fields name decode =
 
 let schedule row =
   let* fields = Json_decode_fields.object_fields ~context:"schedule"
-      ~required:[ "id"; "keeper"; "delivery" ] row in
+      ~required:[ "id"; "keeper"; "delivery" ] ~optional:[ "urgency" ] row in
   let field key =
     match List.assoc_opt key fields with
     | Some (`String s) when not (String.equal (String.trim s) "") -> Ok s
@@ -74,9 +80,14 @@ let schedule row =
   let* keeper = field "keeper" in
   let* raw = field "delivery" in
   let* delivery =
-    match raw with
-    | "patchbay" -> Ok Patchbay
-    | "queue" -> Ok Queue
+    match raw, List.assoc_opt "urgency" fields with
+    | "patchbay", None -> Ok Patchbay
+    | "patchbay", Some _ -> Error "패치베이에서는 선이 전달 시점을 정합니다. urgency를 지우세요."
+    | "queue", None -> Ok (Queue None)
+    | "queue", Some (`String value) ->
+      let+ urgency = Schedule_supported_kinds.keeper_wake_urgency_of_string value in
+      Queue (Some urgency)
+    | "queue", Some _ -> Error "urgency must be text"
     | _ -> Error "delivery must be patchbay or queue"
   in
   Ok { id; keeper; delivery }
@@ -117,6 +128,16 @@ let named_section fields item =
     item, documents
 ;;
 
+let make sections schedules =
+  let* () = unique_schedules schedules in
+  if sections = [] && schedules = [] then Error "the workflow contains no settings"
+  else
+    let origin = { Bundle.masc_version = (Build_identity.current ()).Build_identity.release_version
+                 ; base_path = ""; config_root = "" } in
+    let+ documents = Bundle.make ~origin ~left_out:[] sections |> Result.map_error Bundle.error_to_string in
+    { documents; schedules }
+;;
+
 let parse source =
   let* normalized = Otoml_strings.normalize_editor_source source in
   let* doc = Otoml.Parser.from_string_result normalized in
@@ -135,16 +156,10 @@ let parse source =
       then Ok () else Error "expected version = 1"
   in
   let* schedules = rows fields "schedules" schedule in
-  let* () = unique_schedules schedules in
   let* subscriptions = rows fields "subscriptions" subscription in
   let* sections = Masc_result_list.map (named_section fields) named in
   let sections = List.filter (fun (_, docs) -> docs <> []) ((Item.Lane_subscriptions, subscriptions) :: sections) in
-  if sections = [] && schedules = [] then Error "the workflow contains no settings"
-  else
-    let origin = { Bundle.masc_version = (Build_identity.current ()).Build_identity.release_version
-                 ; base_path = ""; config_root = "" } in
-    let+ documents = Bundle.make ~origin ~left_out:[] sections |> Result.map_error Bundle.error_to_string in
-    { documents; schedules }
+  make sections schedules
 ;;
 
 let quote = Otoml_strings.quote
@@ -154,7 +169,7 @@ let quote = Otoml_strings.quote
 let source_value s =
   let rec has_delimiter i =
     i + 2 < String.length s
-    && (String.equal (String.sub s i 3) "'''" || has_delimiter (i + 1))
+    && ((s.[i] = '\'' && s.[i + 1] = '\'' && s.[i + 2] = '\'') || has_delimiter (i + 1))
   in
   if String.ends_with ~suffix:"'" s || String.contains s '\r' || has_delimiter 0
      || String.exists (fun c -> (Char.code c < 32 && c <> '\t' && c <> '\n') || Char.code c = 127) s
@@ -197,7 +212,8 @@ let render { documents; schedules } =
   in
   List.iter (fun s ->
     emit "\n[[schedules]]\nid = %s\nkeeper = %s\ndelivery = %s\n"
-      (quote s.id) (quote s.keeper) (quote (delivery_name s.delivery)))
+      (quote s.id) (quote s.keeper) (quote (delivery_name s.delivery));
+    Option.iter (fun value -> emit "urgency = %s\n" (quote value)) (urgency_name s.delivery))
     schedules;
   Ok (Buffer.contents out)
 ;;

@@ -5,6 +5,7 @@ type exported =
   { toml : string
   ; lock_warnings : string list
   ; omitted : int
+  ; choices : Server_workflow_schedules.choice list
   }
 
 val export
@@ -12,6 +13,16 @@ val export
   -> keeper_caller:Keeper_access.caller
   -> Settings_item.t list
   -> (exported, string) result
+
+val draft
+  :  config:Workspace.config
+  -> keeper_caller:Keeper_access.caller
+  -> patch_id:string
+  -> wake:Patchbay_first_class.wake_mode
+  -> (string * string) list
+  -> (string, string) result
+(** Pairs of schedule id and Keeper from the read. Generate ordinary,
+    editable TOML for a new patch and those queue wakes. No writes. *)
 
 val preview
   :  config:Workspace.config

@@ -144,10 +144,11 @@ val body_keeper_wake_route : payload_view -> (keeper_wake_route, string) result
 
 val reroute_recurring_wake
   :  Schedule_domain.schedule_request
-  -> destination:[ `Queue | `Patchbay ]
+  -> destination:[ `Queue of Schedule_supported_kinds.keeper_wake_urgency option | `Patchbay ]
   -> (Yojson.Safe.t, string) result
 (** Keep the original message, title and reply address. A Patchbay cable
     supplies its own timing, so an explicit queue urgency no longer applies.
+    [`Queue None] leaves the queue urgency alone.
     One-shot requests, receipts and Lane actions cannot be changed here. *)
 val body_result_delivery :
   payload_view -> (Keeper_continuation_channel.t option, string) result

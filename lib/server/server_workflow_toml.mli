@@ -1,7 +1,9 @@
 (** One editable operator workflow. The file is an input to preview and
     apply, never a second store or a file watched by the scheduler. *)
 
-type delivery = Queue | Patchbay
+type delivery =
+  | Queue of Schedule_supported_kinds.keeper_wake_urgency option
+  | Patchbay
 
 type schedule =
   { id : string
@@ -17,6 +19,13 @@ type t =
     names existing recurring wakes to route without copying messages, reply
     addresses, actors, or the schedule ledger into the file. *)
 
+val make
+  :  (Settings_item.t * (string * string) list) list
+  -> schedule list
+  -> (t, string) result
+(** The parsed file and a generated draft share the same checks on names
+    and duplicates. Document names include the extension. *)
+
 val parse : string -> (t, string) result
 (** Rejects unknown fields, repeated documents or schedules, and an empty
     file. The stores validate the actual documents on preview and again
@@ -30,3 +39,4 @@ val render : t -> (string, string) result
     and any keys named like workflow fields survive an edit. *)
 
 val delivery_name : delivery -> string
+val urgency_name : delivery -> string option

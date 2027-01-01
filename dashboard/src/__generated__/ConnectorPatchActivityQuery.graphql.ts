@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<71a2b3f074e2bf9093d27f93f48aac77>>
- * @relayHash dcf975fa23609b90531de86e94e924ea
+ * @generated SignedSource<<b3ecbc1787c2a343a28479a033988405>>
+ * @relayHash 3d78c7621545fe41e3a5a1a3d2212c09
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 57a1a6ac6ea0a296f83368c110c3ac7dc36740417bd2ca18e5022d8e99569bf8
+// @relayRequestID fe7a7589a82e32e195feaac72c8f9bf4c57c6843cb5e29b2a39c77cc556a5d45
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PatchbayUndeliveredReason = "ADDON_AMBIGUOUS" | "ADDON_NOT_LIVE" | "GATE_SHUT" | "GATE_UNREAD" | "GOAL_LINKS_UNREAD" | "GROUP_MEMBERS_UNREAD" | "KEEPER_ABSENT" | "KEEPER_OWNER_UNREAD" | "NO_GROUP_MEMBER" | "NO_POINTER" | "OPERATOR_PATCH_REQUIRED" | "OWNER_MISMATCH" | "PATCH_OWNER_INACTIVE" | "QUORUM_SHORT" | "RECEIVER_REFUSED" | "SELF_RUNNING_LOOP" | "WRITER_FILTERED" | "%future added value";
@@ -41,6 +41,7 @@ export type ConnectorPatchActivityQuery$data = {
       }>;
       readonly id: string;
       readonly name: string;
+      readonly revision: string;
     }>;
     readonly refusedPatches: ReadonlyArray<{
       readonly idOrFile: string;
@@ -141,6 +142,13 @@ v2 = [
             "args": null,
             "kind": "ScalarField",
             "name": "name",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "revision",
             "storageKey": null
           },
           {
@@ -263,16 +271,16 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "dcf975fa23609b90531de86e94e924ea",
-    "id": "57a1a6ac6ea0a296f83368c110c3ac7dc36740417bd2ca18e5022d8e99569bf8",
+    "cacheID": "3d78c7621545fe41e3a5a1a3d2212c09",
+    "id": "fe7a7589a82e32e195feaac72c8f9bf4c57c6843cb5e29b2a39c77cc556a5d45",
     "metadata": {},
     "name": "ConnectorPatchActivityQuery",
     "operationKind": "query",
-    "text": "query ConnectorPatchActivityQuery {\n  patchbay {\n    refusedPatches {\n      idOrFile\n    }\n    passageRecord {\n      readError\n      unreadQueues\n      oldestAt\n      unreadableLineCount\n    }\n    patches {\n      id\n      name\n      cables {\n        id\n        fromJack\n        toJack\n        lastFiredAt\n        passage {\n          undelivered {\n            reason\n            count\n            lastAt\n          }\n          waiting {\n            rowCount\n            oldestAt\n          }\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query ConnectorPatchActivityQuery {\n  patchbay {\n    refusedPatches {\n      idOrFile\n    }\n    passageRecord {\n      readError\n      unreadQueues\n      oldestAt\n      unreadableLineCount\n    }\n    patches {\n      id\n      name\n      revision\n      cables {\n        id\n        fromJack\n        toJack\n        lastFiredAt\n        passage {\n          undelivered {\n            reason\n            count\n            lastAt\n          }\n          waiting {\n            rowCount\n            oldestAt\n          }\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "ab4a6a1f006706fb8ac0a2f5825d3a6e";
+(node as any).hash = "e6f289945a7386633040b34cbaaa5e18";
 
 export default node;

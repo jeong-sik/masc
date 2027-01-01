@@ -689,6 +689,7 @@ data class KeeperChatStreamRequest(
     @SerialName("message") val message: String? = null,
     @SerialName("user_blocks") val userBlocks: List<@Serializable(with = WireJsonElementSerializer::class) JsonElement>? = null,
     @SerialName("turn_instructions") val turnInstructions: String? = null,
+    @SerialName("reply_mode") val replyMode: String? = null,
     @SerialName("surface_context") val surfaceContext: @Serializable(with = WireJsonElementSerializer::class) JsonElement? = null,
     @SerialName("channel") val channel: String? = null,
     @SerialName("channel_user_id") val channelUserId: String? = null,

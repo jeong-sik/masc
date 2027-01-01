@@ -43,7 +43,7 @@ let stream_payload_exn
        | Error detail -> fail detail)
   ; message
   ; user_blocks
-  ; turn_instructions
+  ; guidance = Keeper_chat_operation_payload.Ordinary turn_instructions
   ; surface_context
   ; channel
   ; channel_user_id

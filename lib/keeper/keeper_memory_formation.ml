@@ -399,16 +399,28 @@ let read_journal ~keepers_dir ~keeper_id =
   | Private_file_failed _ | Private_file_failed_with_cleanup_failure _ -> Error Journal_unreadable
 ;;
 
-let fold_commits ~keepers_dir ~keeper_id ~init ~f =
+type beginning = Original_start | Retained_checkpoint of int
+
+let fold_commits ~keepers_dir ~keeper_id ~init ~f ~finish =
   let open Result.Syntax in
   let* archived, live = read_journal ~keepers_dir ~keeper_id in
+  let module Reader = Keeper_memory_snapshot_read in
+  let project image bytes = Reader.ordinary_projection image, Digest.digest_of_bytes bytes in
   let* current, digest =
-    match Keeper_memory_os_current.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id with
+    match Reader.read ~keepers_dir ~keeper_id ~project with
     | Ok (Some image) -> Ok image
     | Ok None -> Error Snapshot_not_retained
     | Error _ -> Error Journal_unreadable
   in
   let module Evidence = Librarian_history_effects in
+  (* A writer appends the journal before publishing its snapshot. An
+     intervening write can also leave our copy behind. Inventory checks
+     only make sense for the exact bytes named by this tail. *)
+  let* () =
+    match List.rev live with
+    | last :: _ when equal_digest (Librarian_log.snapshot_after last) digest -> Ok ()
+    | [] | _ :: _ -> Error Snapshot_not_retained
+  in
   let* projected =
     match Evidence.project ~current (List.rev_map Evidence.entry live) with
     | Some rows -> Ok rows
@@ -418,27 +430,35 @@ let fold_commits ~keepers_dir ~keeper_id ~init ~f =
     let* previous, state = cursor in
     match previous, row with
     | None, Row.Started { snapshot; revision } ->
-      Ok (Some (None, snapshot, revision), state)
-    | Some (seq, after, revision), Row.Committed commit ->
+      Ok (Some (Original_start, None, snapshot, revision), state)
+    (* A checkpoint with no predecessor can be the oldest retained
+       baseline. It cannot supply an edit or repair an internal gap. *)
+    | None, Row.Committed { action = Checkpoint; seq; basis; after; revision;
+                           added = []; removed = []; touched = []; sources = []; _ }
+      when seq > 0 && equal_digest basis after ->
+      Ok (Some (Retained_checkpoint seq, Some seq, after, revision), state)
+    | Some (beginning, seq, after, revision), Row.Committed commit ->
       let same_bytes = equal_digest commit.basis commit.after in
       if continues ~seq ~after ~revision commit ~same_bytes
-      then Ok (Some (Some commit.seq, commit.after, commit.revision), f state commit ~live ~same_bytes)
+      then Ok (Some (beginning, Some commit.seq, commit.after, commit.revision), f state commit ~live ~same_bytes)
       else Error Journal_unreadable
     | Some _, Started _ | None, Committed _ -> Error Journal_unreadable
   in
   let first = List.fold_left (step ~live:None) (Ok (None, init)) archived in
-  let rec finish cursor logs rows =
+  let rec fold_live cursor logs rows =
     match logs, rows with
     | [], [] -> cursor
     | line :: logs, row :: rows ->
       let live = match line with Librarian_log.Started _ -> None | Committed c -> Some c in
-      finish (step ~live cursor row) logs rows
+      fold_live (step ~live cursor row) logs rows
     | [], _ :: _ | _ :: _, [] -> Error Journal_unreadable
   in
-  let* previous, result = finish first live projected in
+  let* previous, result = fold_live first live projected in
   match previous with
-  | Some (_, after, revision)
-    when Int.equal current.revision revision && equal_digest after (digest ()) -> Ok result
+  | Some (beginning, _, after, revision)
+    when Int.equal current.revision revision && equal_digest after digest ->
+    let held id = List.exists (fun fact -> String.equal (Memory.memory_id fact) id) current.facts in
+    Ok (finish beginning ~held result)
   | None | Some _ -> Error Snapshot_not_retained
 ;;
 

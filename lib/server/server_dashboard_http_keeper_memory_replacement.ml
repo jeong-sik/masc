@@ -84,13 +84,17 @@ let journal_json history =
   match history with
   | History.Conflict -> status "conflict" []
   | Unavailable -> status "unavailable" []
-  | Linked {evidence; matched_seq; through_seq; through_revision; moves; removed_at} ->
+  | Linked {beginning; evidence; matched_seq; through_seq; through_revision; moves; removed_at} ->
+    let checkpoint =
+      match beginning with Original_start -> `Null | Retained_checkpoint seq -> integer seq
+    in
     let move (m : History.move) =
       let relation = match m.relation with Revision -> "revision" | Merge -> "merge" in
       `Assoc ["seq", integer m.seq; "relation", text relation; "target", text m.target]
     in
     status (match evidence with Direct -> "direct" | Compacted -> "compacted")
-      [ "matched_seq", integer matched_seq
+      [ "from_checkpoint", checkpoint
+      ; "matched_seq", integer matched_seq
       ; "through_seq", integer through_seq
       ; "through_revision", integer through_revision
       ; "moves", `List (List.map move moves)
@@ -107,22 +111,26 @@ let capture_json (r : Receipt.replacement) later index turn_ref =
     | Some { Capture.ie_ordinary_memory_ids = None; _ } -> status "unobserved"
     | Some { Capture.ie_ordinary_memory_ids = Some ids; _ } ->
       let contains id = List.mem id ids in
+      let matches moves =
+        `List (List.filter_map
+          (fun (m : History.move) -> if contains m.target then Some (integer m.seq) else None)
+          moves)
+      in
       `Assoc [ "status", text "observed"
              ; "before", `Bool (contains r.before)
              ; "after", `Bool (contains r.after)
-             ; "later", `List (List.filter_map
-                   (fun (m : History.move) -> if contains m.target then Some (integer m.seq) else None)
-                   later) ]
+             ; "later", optional matches later ]
 ;;
 
 let subsequent ~config ~keeper r history (page : Turns.page) =
   let refs = List.map (fun (t : Turns.turn) -> t.turn_ref) page.turns in
   let index = Capture.index_for_turns ~config ~keeper refs in
   let later = match history with
-    | History.Linked h -> h.moves
-    | Conflict | Unavailable -> [] in
+    | History.Linked h -> Some h.moves
+    | Conflict | Unavailable -> None in
   let turn (t : Turns.turn) =
     `Assoc [ "turn_ref", text (Ids.Turn_ref.to_string t.turn_ref); "runtime", text t.runtime
+           ; "distance", integer t.distance
            ; "outcome", optional outcome t.outcome
            ; "assembly", capture_json r later index t.turn_ref ]
   in

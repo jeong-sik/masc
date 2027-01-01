@@ -15,10 +15,10 @@ type 'k path =
 | Ended of 'k * 'k list
 | Conflict
 
-(** val advance : ('a1 -> 'a1 -> bool) -> 'a1 path -> 'a1 event -> 'a1 path **)
+(** val advance :
+    ('a1 -> 'a1 -> bool) -> 'a1 path -> 'a1 event -> 'a1 path **)
 
-let advance eqb p e =
-  match e with
+let advance eqb p = function
   | Anchor (original, successor) ->
     (match p with
      | Waiting ->

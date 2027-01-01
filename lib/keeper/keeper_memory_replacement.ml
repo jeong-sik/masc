@@ -16,6 +16,7 @@ type history =
   | Conflict
   | Linked of
       { evidence : evidence
+      ; beginning : Keeper_memory_formation.beginning
       ; matched_seq : int
       ; through_seq : int
       ; through_revision : int
@@ -58,8 +59,10 @@ let written (c : Row.commit) id =
   List.filter (String.equal id) (List.map Memory.memory_id c.added @ c.touched)
 ;;
 
-(* Follow a named edge only if the destination is present in the same
-   edit. A later addition with the same bytes cannot supply the edge. *)
+(* A room merge into an existing claim can credit no new observation.
+   Such a target has neither an addition nor a touch. Its continued
+   presence is witnessed by the final image or by a subsequent removal.
+   A later addition cannot supply that witness. *)
 let change (c : Row.commit) ~same_bytes current : string Laws.change =
   let removed = List.filter (fun (id, _) -> String.equal current id) c.removed in
   match removed with
@@ -71,10 +74,14 @@ let change (c : Row.commit) ~same_bytes current : string Laws.change =
   | [_] when same_bytes || not (List.is_empty (written c current)) -> Invalid
   | [_, Removed] -> Removed
   | [_, (Revised_into target | Merged_into target)] ->
-    if Memory.is_ordinary_memory_id target && not (List.mem_assoc target c.removed)
-       && List.compare_length_with (written c target) 1 = 0
-    then Move target
-    else Invalid
+    if not (Memory.is_ordinary_memory_id target) || List.mem_assoc target c.removed
+    then Invalid
+    else
+      match written c target, c.action with
+      | [_], (Direct | Read _ | Make_room _ | Synthesize _)
+      | [], (Read _ | Make_room _ | Synthesize _) -> Move target
+      | [], Direct | _ :: _ :: _, (Direct | Read _ | Make_room _ | Synthesize _)
+      | _, (Adopt | Skip | Checkpoint) -> Invalid
 ;;
 
 type scan =
@@ -120,16 +127,24 @@ let inspect ~turn_ref ~turn_log (r : Receipt.replacement) s (c : Row.commit) ~li
       next
 ;;
 
+let conclude beginning ~held (s : scan) : history =
+  if s.gap then Unavailable
+  else if s.inconsistent then Conflict
+  else
+    match s.path, s.matched, s.tail with
+    | Conflict, _, _ -> Conflict
+    | Waiting, _, _ -> Unavailable
+    | Following (current, _), _, _ when not (held current) -> Conflict
+    | (Following _ | Ended _), Some (matched_seq, evidence), Some (through_seq, through_revision) ->
+      Linked { beginning; evidence; matched_seq; through_seq; through_revision;
+               moves = List.rev s.moves_rev; removed_at = s.removed_at }
+    | (Following _ | Ended _), None, _ | (Following _ | Ended _), Some _, None -> Unavailable
+;;
+
 let read ~keepers_dir ~keeper_id ~turn_ref ~turn_log receipt =
   match Keeper_memory_formation.fold_commits ~keepers_dir ~keeper_id ~init:start
-          ~f:(inspect ~turn_ref ~turn_log receipt) with
+          ~f:(inspect ~turn_ref ~turn_log receipt) ~finish:conclude with
   | Error Fact_version_unproved -> Conflict
   | Error (Snapshot_ambiguous | Snapshot_not_retained | Journal_unreadable) -> Unavailable
-  | Ok { gap = true; _ } -> Unavailable
-  | Ok { path = Conflict; _ } | Ok { inconsistent = true; _ } -> Conflict
-  | Ok { path = (Following _ | Ended _); matched = Some (matched_seq, evidence);
-         tail = Some (through_seq, through_revision); moves_rev; removed_at; _ } ->
-    Linked { evidence; matched_seq; through_seq; through_revision;
-             moves = List.rev moves_rev; removed_at }
-  | Ok _ -> Unavailable
+  | Ok history -> history
 ;;

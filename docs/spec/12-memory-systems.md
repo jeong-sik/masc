@@ -372,9 +372,14 @@ Keep the following observations separate.
 * Start from one matching change in a continuous journal. Follow explicit
   revisions and merges through the last observed commit. Stop at removal,
   even if the same bytes return. A second match, a fork or a cycle defeats
-  the link. A gap leaves history unconfirmed. A merge does not certify that
-  the new claim means the same thing.
-* Read subsequent starts in Keeper turn log order. A cancelled or overlapping
+  the link. The oldest retained row may be a checkpoint with unchanged
+  bytes and no ordinary edits. Report this lower bound. A missing referenced
+  segment, internal gap or snapshot that moved during the read leaves
+  history unconfirmed. An existing merge target can remain untouched.
+  Check the end of a surviving path against the observed snapshot.
+  A merge does not certify that the new claim means the same thing.
+* Count subsequent starts from N+1 in Keeper turn log order. Continue that
+  count across a change of trace, runtime or page. A cancelled or overlapping
   turn is visible. A reset or a broken order ends the range. A continuation
   uses the returned `cursor` for the same execution and the same turn log
   generation, with the next opening and the initial end fixed. A replaced
@@ -382,7 +387,9 @@ Keep the following observations separate.
   An ordinary ID in a captured input identifies text assembled for that turn.
   It does not identify a particular lifetime of that ID, prove delivery to
   a model or show that a decision improved. Missing capture and an observed
-  input without the ID are different. A task outcome stays unknown without
+  input without the ID are different. In an observed assembly, `later` is
+  null when the journal path is unconfirmed. Only a verified path can
+  yield an empty list of matches. A task outcome stays unknown without
   independent evidence. Readers may open a subsequent turn's own tool
   records to distinguish requests targeting the replacement from requests
   citing it as a premise. Neither establishes use of that particular version.

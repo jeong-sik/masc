@@ -20,18 +20,21 @@ function appearance(assembly: Turn['assembly']) {
     case 'unobserved': return '개별 ID 기록 없음'
     case 'observed': {
       const ids = [assembly.before && '교체 전', assembly.after && '교체 직후',
-        ...assembly.later.map(seq => `후속 변경 #${seq}`)].filter(Boolean)
-      return ids.length ? `${ids.join(' · ')} ID 포함` : '관련 ID 없음'
+        ...(assembly.later ?? []).map(seq => `후속 변경 #${seq}`)].filter(Boolean)
+      const matched = ids.length ? `${ids.join(' · ')} ID 포함` : null
+      if (assembly.later === null) return `${matched ?? '교체 전·직후 ID 없음'} · 이후 변경 ID 미확인`
+      return matched ?? '관련 ID 없음'
     }
   }
 }
 
 function Journal({ value }: { value: Replacement }) {
   const j = value.journal
-  if (j.status === 'conflict') return html`<p role="status">원장 기록이 서로 맞지 않아 이후 변경을 연결하지 않았습니다.</p>`
+  if (j.status === 'conflict') return html`<p role="status">하나의 변경 경로를 확인할 수 없습니다. 이전 ID로 되돌아온 경우에도 추적을 멈춥니다.</p>`
   if (!('moves' in j)) return html`<p>연속된 원장을 확인할 수 없습니다. 저장 영수증만 확인했습니다.</p>`
   return html`<div className="km-replacement-journal">
     <p>${j.status === 'direct' ? '직접 기록 일치' : '압축 이력에서 이동 확인'} · 원장 #${j.matched_seq}부터 #${j.through_seq}까지</p>
+    ${j.from_checkpoint !== null && html`<p>체크포인트 #${j.from_checkpoint} 이전 이력은 확인할 수 없습니다.</p>`}
     <p className="kp-roster-sub">${j.status === 'direct'
       ? '작성 주체와 대화 추적 ID가 일치합니다. 원장에는 실행 ID가 없습니다.'
       : '압축 이력에는 작성 주체와 실행 ID가 남지 않습니다.'}</p>
@@ -83,21 +86,21 @@ function Page({ source, cursor, nextPage }: {
   return html`<section className="km-replacement" aria-label="교체 이력">
     <div>
       <strong>${source.memoryId === value.before ? '선택한 기억의 교체 저장 확인' : '교체 저장 확인'} · 개정 ${value.revision}</strong>
-      <p>${value.disposition === 'inserted' ? '새 기억을 추가했습니다.' : '이미 있던 기억을 다시 확인했습니다.'}
-        ${value.invalidated > 0 && `근거가 사라져 파생 기억 ${value.invalidated}건도 삭제됐습니다.`}</p>
+        <p>${value.disposition === 'inserted' ? '새 기억을 추가했습니다.' : '이미 있던 기억을 다시 확인했습니다.'}</p>
+        ${value.invalidated > 0 && html`<p>근거가 사라져 파생 기억 ${value.invalidated}건도 삭제됐습니다.</p>`}
       <p className="kp-roster-sub">${value.summary_retained === null ? '별도 요약의 보존 여부는 미확인입니다.'
         : value.summary_retained ? '별도 요약이 남았습니다. 이전 내용이 남았는지는 알 수 없습니다.' : '교체 당시 별도 요약은 비어 있었습니다.'}</p>
     </div>
     <${Journal} value=${value} />
     <div>
       <strong>후속 턴의 첫 입력 조립본</strong>
-      ${page.source_found && html`<p>교체 요청 턴 · ${endLabel(page.source_outcome)}</p>`}
+      ${page.source_found && html`<p>N · 교체 요청 턴 · ${endLabel(page.source_outcome)}</p>`}
       ${page.turns.length > 0 && html`
         <p className="kp-roster-sub">한 턴을 여러 번 준비했다면 마지막 조립본을 봅니다. 같은 ID가 있어도 판본, 모델 전달, 판단에 미친 영향은 알 수 없습니다.</p>
         <ol aria-label="교체 이후 시작된 턴">
           ${page.turns.map(t => html`<li key=${t.turn_ref}>
             <div className="km-turn-appearance">
-              <span>${t.turn_ref.slice(t.turn_ref.lastIndexOf('#') + 1)}턴 · ${t.runtime || '런타임 미상'}</span>
+              <span>N+${t.distance} · ${t.runtime || '런타임 미상'}</span>
               <span>${endLabel(t.outcome)}</span>
               <span>${appearance(t.assembly)}</span>
             </div>

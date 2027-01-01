@@ -5,6 +5,7 @@ module Seen = Set_util.StringSet
 
 type turn =
   { turn_ref : Ids.Turn_ref.t
+  ; distance : int
   ; runtime : string
   ; outcome : Keeper_turn_log.outcome option
   }
@@ -61,6 +62,7 @@ type window =
   ; seen : Seen.t
   ; origin_at : int option
   ; origin_end : Log.outcome option
+  ; admitted : int
   ; accepting : bool
   ; remaining : int
   ; rows : (int * turn) list
@@ -70,7 +72,7 @@ type window =
 let empty coverage = { generation = None; origin = None; turns = []; coverage }
 
 let initial cursor =
-  { position = Between_turns; seen = Seen.empty; origin_at = None; origin_end = None
+  { position = Between_turns; seen = Seen.empty; origin_at = None; origin_end = None; admitted = 0
   ; accepting = Option.is_none cursor; remaining = Keeper_prompt_capture.default_index_limit
   ; rows = []; boundary = Complete }
 ;;
@@ -85,11 +87,12 @@ let start_turn ~turn_ref ~cursor ~key s at opened runtime =
     if is_origin then { s with origin_at = Some at }
     else if Option.is_none s.origin_at || s.boundary <> Complete then s
     else
+      let s = {s with admitted = s.admitted + 1} in
       let accepting = s.accepting || cursor = Some (key at opened) in
       if not accepting then s
       else if s.remaining = 0 then { s with boundary = More (key at opened) }
       else
-        let entry = { turn_ref = opened; runtime; outcome = None } in
+        let entry = { turn_ref = opened; distance = s.admitted; runtime; outcome = None } in
         { s with accepting; remaining = s.remaining - 1; rows = (at, entry) :: s.rows }
 ;;
 
@@ -124,9 +127,12 @@ let collect ~reader ~turn_ref ~cursor ~key ~fence =
                   | Own_after_reset _) -> { s with boundary = Gap }
           | Ok position -> observe ~turn_ref ~cursor ~key {s with position} row.at line
       in
-      match next.boundary with
-      | Gap | Overlap | Ambiguous -> Scan.Stop (Ok next)
-      | Complete | Missing | Reset | More _ ->
+      match s.boundary, next.boundary with
+      (* A later gap must not hide the readable admissions on pages in
+         between. Only the page reaching the gap reports it. *)
+      | (More _ | Reset), (Gap | Overlap) -> Scan.Stop (Ok s)
+      | _, (Gap | Overlap | Ambiguous) -> Scan.Stop (Ok next)
+      | _, (Complete | Missing | Reset | More _) ->
         if Int.equal row.past fence then Scan.Stop (Ok next) else Scan.Continue next
   in
   let from = String.length reader.Store.prefix in

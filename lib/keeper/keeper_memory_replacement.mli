@@ -14,6 +14,7 @@ type history =
   | Conflict
   | Linked of
       { evidence : evidence
+      ; beginning : Keeper_memory_formation.beginning
       ; matched_seq : int
       ; through_seq : int
       ; through_revision : int

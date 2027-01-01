@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import { html } from '../../lib/html'
 import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { bumpPermissionRevision } from '../../core/transport'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { KeeperMemoryTab } from './keeper-memory-tab'
@@ -485,15 +486,15 @@ function replacementPage(turnRef: string, executionId: string) {
     keeper: 'test', turn_ref: turnRef, execution_id: executionId, cursor: null, outcome: 'committed',
     revision: 3, disposition: 'inserted', before: a, after: b, invalidated: 1, summary_retained: true,
     journal: {
-      status: 'compacted', matched_seq: 5, through_seq: 12, through_revision: 9, removed_at: 11,
+      status: 'compacted', from_checkpoint: 2, matched_seq: 5, through_seq: 12, through_revision: 9, removed_at: 11,
       moves: [{ seq: 8, relation: 'merge', target: 'sha256:' + 'c'.repeat(64) }],
     },
     subsequent: {
       coverage: 'complete', next: null, source_found: true, source_outcome: 'cancelled',
       turns: [
-        { turn_ref: 'runtime-b#1', runtime: 'codex', outcome: 'errored',
+        { turn_ref: 'runtime-b#1', distance: 1, runtime: 'codex', outcome: 'errored',
           assembly: { status: 'observed', before: false, after: true, later: [] } },
-        { turn_ref: 'runtime-c#1', runtime: 'claude', outcome: 'completed', assembly: { status: 'missing' } },
+        { turn_ref: 'runtime-c#1', distance: 2, runtime: 'claude', outcome: 'completed', assembly: { status: 'missing' } },
       ],
     },
   }
@@ -668,4 +669,45 @@ it('pages within a write and checks a later target only in the requested turn', 
   fireEvent.click(view.getByRole('button', { name: '이전 턴 보기' }))
   await view.findByText(/교체 직후 ID 포함/)
   expect(pages).toEqual([null, 'next:page', null])
+  act(() => { bumpPermissionRevision() })
+  await waitFor(() => expect(view.queryByRole('region', { name: '교체 이력' })).toBeNull())
+  expect(view.getByRole('button', { name: '기억 도구 기록 보기' })).toBeTruthy()
+  expect(tools).toEqual([original, 'runtime-c#1'])
+})
+
+it('keeps a receipt readable across a journal gap and rejects an impossible later ID', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  const turnRef = 'origin#9'
+  let inconsistent = true
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin)
+    if (url.pathname.endsWith('/memory-replacement')) {
+      const page = replacementPage(turnRef, 'write')
+      return Response.json({ ...page, journal: { status: 'unavailable' },
+        subsequent: { ...page.subsequent, coverage: 'gap', turns: [
+          { turn_ref: 'later#8', distance: 1, runtime: 'native', outcome: null,
+            assembly: { status: 'observed', before: false, after: false, later: inconsistent ? [8] : null } },
+        ] },
+      })
+    }
+    const read = toolCallsRead(input, init)!
+    return toolCallsReply(read, { from: 90, until: 110, calls: [
+      { turnRef, tool: 'keeper_memory_write', executionId: 'write', input: { supersedes: a } },
+    ] })
+  }))
+  const view = render(html`<${MemoryTurnTools} keeper="test" turnRef=${turnRef} memoryId=${a} />`)
+  fireEvent.click(view.getByRole('button', { name: '기억 도구 기록 보기' }))
+  fireEvent.click(await view.findByRole('button', { name: '교체 이후 보기' }))
+  const retry = await view.findByRole('button', { name: '교체 이력 다시 불러오기' })
+  expect(view.queryByRole('region', { name: '교체 이력' })).toBeNull()
+  inconsistent = false
+  fireEvent.click(retry)
+  const history = await view.findByRole('region', { name: '교체 이력' })
+  expect(history.textContent).toContain('교체 저장 확인')
+  expect(history.textContent).toContain('기록이 끊겨')
+  expect(history.textContent).not.toContain('직접 기록 일치')
+  expect(history.textContent).not.toContain('마지막 턴까지')
+  expect(history.textContent).not.toContain('조립본 없음')
+  expect(history.textContent).not.toContain('관련 ID 없음')
+  expect(history.textContent).toContain('이후 변경 ID 미확인')
 })

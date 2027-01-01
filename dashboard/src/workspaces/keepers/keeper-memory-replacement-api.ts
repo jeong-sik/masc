@@ -17,13 +17,15 @@ const Seq = Schema.NonNegativeInt
 const Assembly = Schema.Union(
   Schema.Struct({ status: Schema.Literal('missing', 'unobserved', 'unavailable') }),
   Schema.Struct({
-    status: Schema.Literal('observed'), before: Schema.Boolean, after: Schema.Boolean, later: Schema.Array(Seq),
+    status: Schema.Literal('observed'), before: Schema.Boolean, after: Schema.Boolean,
+    later: Schema.NullOr(Schema.Array(Seq)),
   }),
 )
 const Journal = Schema.Union(
   Schema.Struct({ status: Schema.Literal('conflict', 'unavailable') }),
   Schema.Struct({
-    status: Schema.Literal('direct', 'compacted'), matched_seq: Seq, through_seq: Seq, through_revision: Seq,
+    status: Schema.Literal('direct', 'compacted'), from_checkpoint: Schema.NullOr(Seq),
+    matched_seq: Seq, through_seq: Seq, through_revision: Seq,
     moves: Schema.Array(Schema.Struct({ seq: Seq, target: Id, relation: Schema.Literal('revision', 'merge') })),
     removed_at: Schema.NullOr(Seq),
   }),
@@ -32,7 +34,8 @@ const Subsequent = Schema.Struct({
   coverage: Schema.Literal('complete', 'more', 'gap', 'reset', 'overlap', 'missing', 'ambiguous'),
   next: Cursor, source_found: Schema.Boolean, source_outcome: End,
   turns: Schema.Array(Schema.Struct({
-    turn_ref: Schema.NonEmptyString, runtime: Schema.String, outcome: End, assembly: Assembly,
+    turn_ref: Schema.NonEmptyString, distance: Schema.NonNegativeInt, runtime: Schema.String,
+    outcome: End, assembly: Assembly,
   })),
 })
 const coordinate = {
@@ -69,6 +72,8 @@ function decode(raw: unknown, location: WriteLocation, cursor: string | null) {
   const named = new Set<number>()
   if ('moves' in journal) {
     let seq = journal.matched_seq
+    requireEvidence(journal.from_checkpoint === null || (Number.isSafeInteger(journal.from_checkpoint)
+      && journal.from_checkpoint > 0 && journal.from_checkpoint < seq))
     requireEvidence(Number.isSafeInteger(seq) && seq > 0 && Number.isSafeInteger(journal.through_seq)
       && Number.isSafeInteger(journal.through_revision) && journal.through_revision >= value.revision)
     const ids = new Set([value.before, value.after])
@@ -90,11 +95,16 @@ function decode(raw: unknown, location: WriteLocation, cursor: string | null) {
     requireEvidence(!['missing', 'ambiguous'].includes(page.coverage))
   }
   const seen = new Set([value.turn_ref])
-  for (const { turn_ref, assembly } of page.turns) {
+  let previous = cursor === null ? 0 : null
+  for (const { turn_ref, distance, assembly } of page.turns) {
     requireEvidence(canonicalTurnRef(turn_ref) && !seen.has(turn_ref))
+    requireEvidence(Number.isSafeInteger(distance) && distance > 0 && (previous === null || distance === previous + 1))
+    previous = distance
     seen.add(turn_ref)
     if (assembly.status === 'observed') {
-      requireEvidence(assembly.later.every(seq => named.has(seq)) && new Set(assembly.later).size === assembly.later.length)
+      const { later } = assembly
+      requireEvidence((later !== null) === ('moves' in journal))
+      if (later !== null) requireEvidence(later.every(seq => named.has(seq)) && new Set(later).size === later.length)
     }
   }
   return value

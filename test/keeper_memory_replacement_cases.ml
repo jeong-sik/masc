@@ -94,21 +94,64 @@ let capture ~config ~keeper ref_ claims =
         ~existing_extra_system_context:None ~blocks)
 ;;
 
-let compact (config : Workspace.config) keeper =
+let boot (config : Workspace.config) keeper =
   let memory_dir = (Keeper_memory_writers.binding ~base_path:config.base_path).keepers_dir in
   let turns_dir = Workspace.keepers_runtime_dir config in
+  required (Librarian_store.boot ~memory_dir ~turns_dir ~keeper_id:keeper ~at:(Time_compat.now ()))
+;;
+
+let compact config keeper =
+  let store = boot config keeper in
+  ignore (required (Librarian_store.compact_log store ~at:(Time_compat.now ())) : Librarian_store.t * int)
+;;
+
+let room_merge config keeper =
+  let module Journal = Librarian_store in
+  let store = boot config keeper in
+  let lane : Librarian_memory_lane.question_side =
+    { prompt = "fixture"; answer_schemas = {range = `Null; item_alone = `Null; room = `Null}
+    ; max_output_tokens = 1024 }
+  in
+  let trace = "room" in
+  let memory = Journal.memory store in
+  let room = Librarian_question.make_room ~lane ~from:(Journal.tail store) ~memory
+      ~promoted:(Some []) ~trace () in
+  let ref_ = fst (List.find (fun (_, key) -> String.equal key (id second)) room.question.memory) in
   let at = Time_compat.now () in
-  let store = required (Librarian_store.boot ~memory_dir ~turns_dir ~keeper_id:keeper ~at) in
-  ignore (required (Librarian_store.compact_log store ~at) : Librarian_store.t * int)
+  let into : Librarian_answer.new_fact =
+    { claim = third; category = Fact; basis = Observed Transcript; from_units = [] } in
+  let plan = Librarian_plan.of_answer ~keeper ~shown:(Room {memory = room.question.memory; shared = []})
+      ~facts:memory.facts ~removed_since:[] ~at ~trace_id:trace
+      { question = room.question.id; ops = [Merge {refs = [ref_]; into}]; working_state = Keep } in
+  match Journal.commit_room store ~at ~question:room.question ~slot:"fixture.librarian" plan with
+  | Committed {line; _} ->
+    check bool "existing destination received no observation" true
+      (List.is_empty line.effects.touched && List.is_empty line.effects.added)
+  | Recovery_required _ | Stopped _ | Not_a_snapshot _ -> fail "room merge did not commit"
 ;;
 
 let setup ~keeper ~original config =
   let trace = "trace-" ^ keeper in
   let source = turn trace 7 in
-  let request = args ~before:original second in
+  (* The writer trims the claim. The ledger receives the original arguments
+     and must bound the input without shortening the success receipt. *)
+  let request = args ~before:original
+      (String.make (Keeper_tool_call_row.max_output_len + 1) ' ' ^ second) in
   let output = write config keeper trace request in
-  let post = add_call ~config ~keeper ~ref_:source in
-  post "change" (`String "{shortened input") output;
+  let module Calls = Keeper_tool_call_log in
+  Calls.init ~base_path:config.Workspace.base_path ();
+  Fun.protect ~finally:Calls.reset_for_testing (fun () ->
+    let record execution output_text =
+      Calls.log_call ~keeper_name:keeper ~agent_name:keeper ~turn_kind:Direct
+        ~tool_name:"keeper_memory_write" ~tool_use_id:"provider-use" ~turn:0 ~planned_index:0
+        ~execution_id:(Ids.Execution_id.of_string execution)
+        ~keeper_turn_id:(Ids.Turn_ref.absolute_turn source) ~trace_id:trace ~session_id:trace
+        ~tool_observation:{ attribution = Agent_observation.Pathless; turn_ref = source; declared_progress = None }
+        ~input:request ~output_text ~result_bytes:(String.length output_text)
+        ~duration_ms:1. ~wire_outcome:Tool_result.Ok ~disposition:(Completed ()) ()
+    in
+    record "change" output;
+    record "long-result" (output ^ String.make Keeper_tool_call_row.max_output_len ' '));
   source, request, output
 ;;
 
@@ -162,6 +205,7 @@ let cases ~keeper ~original ~run =
          | [one; two; three] ->
            check string "admission order across a trace change" (Ids.Turn_ref.to_string next) (word "turn_ref" one);
            check string "runtime preserved" "codex" (word "runtime" one);
+           check int "cancellation and failures count as admissions" 2 (number "distance" two);
            check string "failure stays visible" "errored" (word "outcome" one);
            check bool "superseded preparation excluded" false (Json.to_bool (field "before" (field "assembly" one)));
            check bool "newest preparation contains replacement" true (Json.to_bool (field "after" (field "assembly" one)));
@@ -182,6 +226,7 @@ let cases ~keeper ~original ~run =
         let post = add_call ~config ~keeper ~ref_:source in
         let url = path keeper source in
         let expect execution result = check string execution result (word "outcome" (read (url execution))) in
+        expect "long-result" "unconfirmed";
         post "original" request output;
         expect "original" "committed";
         post "other-claim" (args ~before:original third) output;
@@ -265,6 +310,66 @@ let cases ~keeper ~original ~run =
         check string "same revision with another trace" "conflict" (word "status" (history other "other"));
         ignore (write config keeper (Ids.Turn_ref.trace_id source) (args ~before:second original) : string);
         check string "A to B to A" "conflict" (word "status" (history source "change")))
+  ; case "a room merge can name a held destination without adding or touching it"
+      (fun config read _ ->
+        let source, _, _ = setup ~keeper ~original config in
+        ignore (write config keeper (Ids.Turn_ref.trace_id source) (args third) : string);
+        room_merge config keeper;
+        let check_link () =
+          let journal = field "journal" (read (path keeper source "change")) in
+          match Json.to_list (field "moves" journal) with
+          | [merge] ->
+            check string "retained successor" (id third) (word "target" merge);
+            check string "merge is not a new direct correction" "merge" (word "relation" merge)
+          | _ -> fail "expected the held successor"
+        in
+        check_link ();
+        compact config keeper;
+        check_link ())
+  ; case "a snapshot sampled before or after the copied journal is temporarily unavailable"
+      (fun config read _ ->
+        let source, _, _ = setup ~keeper ~original config in
+        let keepers_dir = (Keeper_memory_writers.binding ~base_path:config.base_path).keepers_dir in
+        let log = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper in
+        let image = Keeper_memory_os_current.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper in
+        let load path = In_channel.with_open_bin path In_channel.input_all in
+        let save path data = required (Fs_compat.save_file_atomic_strict path data) in
+        let older_log = load log and older_image = load image in
+        ignore (write config keeper (Ids.Turn_ref.trace_id source) (args ~before:second third) : string);
+        let newer_log = load log and newer_image = load image in
+        let status () = word "status" (field "journal" (read (path keeper source "change"))) in
+        save image older_image;
+        check string "append before snapshot publication" "unavailable" (status ());
+        save image newer_image;
+        save log older_log;
+        check string "write after journal copy" "unavailable" (status ());
+        save log newer_log;
+        check string "consistent pair recovers" "direct" (status ()))
+  ; case "an inherited checkpoint can start the retained suffix, but cannot bridge a gap"
+      (fun config read _ ->
+        let source, _, _ = setup ~keeper ~original config in
+        let keepers_dir = (Keeper_memory_writers.binding ~base_path:config.base_path).keepers_dir in
+        let journal = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper in
+        let edit =
+          match required (Librarian_log_store.read_tail journal) with
+          | Written {last = Committed commit; _} -> commit
+          | Written {last = Started _; _} | Nothing_written -> fail "replacement was not recorded"
+        in
+        let prefix : Librarian_log.commit =
+          { edit with seq = edit.seq - 1; revision = edit.revision - 1; after = edit.basis
+          ; cause = Checkpoint { compacted_lines = 1; archived_entries = 0; formation_segment = None }
+          ; effects = Librarian_effects.empty }
+        in
+        let install first =
+          let line commit = Yojson.Safe.to_string (Librarian_log_codec.to_json (Committed commit)) ^ "\n" in
+          required (Fs_compat.save_file_atomic_strict journal (line first ^ line edit));
+          field "journal" (read (path keeper source "change"))
+        in
+        let retained = install prefix in
+        check string "a later edit remains verifiable" "direct" (word "status" retained);
+        check int "the reader reports its lower bound" prefix.seq (number "from_checkpoint" retained);
+        check string "the cut cannot hide an omitted edit" "unavailable"
+          (word "status" (install {prefix with seq = prefix.seq - 1})))
   ; case "an invalid admission order or missing journal cannot become negative evidence"
       (fun config read _ ->
         let source, _, _ = setup ~keeper ~original config in
@@ -296,9 +401,17 @@ let cases ~keeper ~original ~run =
         admit (turn "history" (limit + 2));
         let last = page next in
         check string "reached original end" "complete" (word "coverage" last);
+        check (list int) "distance includes preceding pages" [limit + 1]
+          (List.map (number "distance") (Json.to_list (field "turns" last)));
         check (list string) "exclude concurrent append" [Ids.Turn_ref.to_string (turn "history" (limit + 1))]
           (List.map (word "turn_ref") (Json.to_list (field "turns" last)));
         let log = Keeper_turn_log_finished.path ~config ~keeper_name:keeper in
+        Out_channel.with_open_gen [Open_wronly; Open_append; Open_binary] 0o600 log
+          (fun file -> output_string file "{broken}\n");
+        let until_gap = page (url ^ "&cursor=" ^ Uri.pct_encode (word "next" (page url))) in
+        check string "only the last page reports the broken row" "gap" (word "coverage" until_gap);
+        check (list int) "every readable turn before a later gap" [limit + 1; limit + 2]
+          (List.map (number "distance") (Json.to_list (field "turns" until_gap)));
         let bytes = In_channel.with_open_bin log In_channel.input_all in
         let start = Option.get (required (Store.read_start log)) in
         let new_start = Keeper_turn_log_codec.to_json

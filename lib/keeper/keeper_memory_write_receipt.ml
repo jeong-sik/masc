@@ -209,10 +209,10 @@ let decode ~succeeded ~input fields =
     | _ -> None)
   else
     match get Key.ok, get Key.error_kind, get Key.effect_disposition with
-    | Some (`Bool false), Some (`String kind), Some (`String effect)
+    | Some (`Bool false), Some (`String kind), Some (`String wire_effect)
       when not (String.equal kind "") && not (has Key.superseded_memory_id)
            && not (has Key.rows_written)
-           && Tool_result.failure_effect_disposition_of_string effect = Some Proven_pre_effect ->
+           && Tool_result.failure_effect_disposition_of_string wire_effect = Some Tool_result.Proven_pre_effect ->
       Some Refused
     | _ -> None
 ;;

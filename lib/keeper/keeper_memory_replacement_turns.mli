@@ -4,6 +4,7 @@
 
 type turn =
   { turn_ref : Ids.Turn_ref.t
+  ; distance : int (** Admission count since the source, across all pages and runtimes. *)
   ; runtime : string
   ; outcome : Keeper_turn_log.outcome option
   }

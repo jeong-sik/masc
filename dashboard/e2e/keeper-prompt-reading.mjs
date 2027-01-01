@@ -520,12 +520,12 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
       keeper, turn_ref, execution_id, cursor: null, outcome: 'committed', before: id,
       after: 'sha256:' + createHash('sha256').update('다음 주부터 관측 장소가 바뀝니다.').digest('hex'),
       revision: 6, disposition: 'inserted', invalidated: 1, summary_retained: true,
-      journal: { status: 'direct', matched_seq: 11, through_seq: 15, through_revision: 9,
+      journal: { status: 'direct', from_checkpoint: null, matched_seq: 11, through_seq: 15, through_revision: 9,
         moves: [{ seq: 12, relation: 'merge', target: 'sha256:' + 'c'.repeat(64) }], removed_at: 14 },
       subsequent: { coverage: 'complete', next: null, source_found: true, source_outcome: 'completed',
         turns: [
-          { turn_ref: 'trace-two#1', runtime: 'Claude Code', outcome: 'cancelled', assembly: { status: 'missing' } },
-          { turn_ref: 'trace-three#1', runtime: 'Codex', outcome: 'completed',
+          { turn_ref: 'trace-two#1', distance: 1, runtime: 'Claude Code', outcome: 'cancelled', assembly: { status: 'missing' } },
+          { turn_ref: 'trace-three#1', distance: 2, runtime: 'Codex', outcome: 'completed',
             assembly: { status: 'observed', before: false, after: false, later: [12] } },
         ] },
     } })

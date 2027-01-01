@@ -64,7 +64,7 @@ uv pip install --python artifacts/benchmarks/.venv/bin/python \
 
 ## Memory answers
 
-[`memory_smoke_manifest.json`](fixtures/memory_smoke_manifest.json) v2 asks the
+[`memory_smoke_manifest.json`](fixtures/memory_smoke_manifest.json) v3 asks the
 same question in two different histories for each of four cases. Each task
 uses a fresh Keeper. The full conversation can be available when it answers.
 A pass establishes agreement with the requested fields on that turn. It
@@ -86,12 +86,32 @@ starting a server, including when `--limit` selects a smaller run.
 }
 ```
 
-The complete answer must be one nonempty object with distinct keys.
-Order and JSON formatting may vary. Each field must have the expected
+The complete answer must be one nonempty JSON object with distinct keys.
+Key order and whitespace may vary. Markdown fences or surrounding prose
+make an answer invalid. Each field must have the expected
 type and value, including case in strings. Use a nonblank string, an
 integer, a boolean or `null`. An absent field differs from an explicit
 `null`. The episode's `memory_grade` distinguishes a match, different
 fields, an invalid answer and a failed turn.
+
+Use an optional `pair_id` on two tasks that ask exactly the same question
+and request the same field names. They must have different histories and
+different expected answers. The ID is local to the grader. Unpaired tasks
+still count toward individual grades.
+
+The CLI prints the individual result and one JSON summary per invocation.
+In `grades`, `different_fields` includes wrong values, missing or extra fields
+and mismatched types. `invalid_answer` includes unparseable output and
+duplicate keys. `turn_failed` counts unsuccessful context or question turns
+once per task. Under `pairs`, `tested` counts pairs with both tasks attempted.
+Each contributes to `both_passed`, `one_passed` or `neither_passed`. A run
+that repeats the first history's answer for both histories can pass 4 of
+8 tasks in the fixture while passing both sides of 0 of 4 pairs.
+
+When `--limit` leaves one member untested, `partial` counts that pair
+separately. Pairs with no attempted tasks are absent. The episode file
+keeps `memory_pair_id` and `memory_run_id` so a later invocation cannot
+complete an earlier pair. Use `memory_run_summary` on one run's rows.
 
 The scorecard keeps these runs in `masc-memory-fields` and
 `masc-memory-fields-librarian` cohorts so they stay separate from v1.

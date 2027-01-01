@@ -9,6 +9,7 @@ import contextlib
 import contextvars
 import dataclasses
 import importlib
+import io
 import json
 import os
 from pathlib import Path
@@ -30,7 +31,12 @@ import zipfile
 from scripts.bench.adapters.agentbeats_purple_agent import build_agent_card, extract_a2a_text
 from scripts.bench.adapters.inspect_masc_solver import _bridge_inspect_tools
 from scripts.bench.adapters.mcp_benchmark_driver import run_mcp_suite
-from scripts.bench.adapters.memory_long_horizon_driver import VendingMachineSim, run_memory_suite
+from scripts.bench.adapters.memory_long_horizon_driver import (
+    VendingMachineSim,
+    main as memory_main,
+    memory_run_summary,
+    run_memory_suite,
+)
 from scripts.bench.adapters.multi_keeper_orchestrator import (
     ContainerRunner,
     _make_git_worktree_proxy,
@@ -2289,9 +2295,9 @@ class TestReviewP2Fixes(unittest.TestCase):
         manifest = Path(__file__).resolve().parents[1] / "fixtures" / "memory_smoke_manifest.json"
         tasks = json.loads(manifest.read_text(encoding="utf-8"))["tasks"]
         # The same question can have different answers in two Keeper histories.
-        by_query = {}
+        by_pair = {}
         for task in tasks:
-            by_query.setdefault(task["query"], []).append(task["expected_fields"])
+            by_pair.setdefault(task["pair_id"], []).append(task)
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
             "scripts.bench.adapters.memory_long_horizon_driver.IsolatedMascServer"
@@ -2303,7 +2309,7 @@ class TestReviewP2Fixes(unittest.TestCase):
                 messages, turns = [], []
                 for task in tasks:
                     own = task["expected_fields"]
-                    other, = [fields for fields in by_query[task["query"]] if fields != own]
+                    other, = [t["expected_fields"] for t in by_pair[task["pair_id"]] if t["id"] != task["id"]]
                     messages.extend([*task["context_turns"], task["query"]])
                     for _ in task["context_turns"]:
                         turns.append(KeeperTurnResult("keeper", "ingest", "ok", "noted", 1))
@@ -2317,6 +2323,9 @@ class TestReviewP2Fixes(unittest.TestCase):
                     episodes_jsonl=path, enable_librarian=librarian,
                 )
                 self.assertEqual([ep.passed for ep in eps], [not swap] * len(tasks))
+                paired = memory_run_summary(eps)["pairs"]
+                self.assertEqual(paired["tested"], len(by_pair))
+                self.assertEqual(paired["neither_passed" if swap else "both_passed"], len(by_pair))
                 self.assertEqual([call.kwargs["message"] for call in server.send_and_wait.call_args_list], messages)
                 self.assertEqual(server.shutdown_keeper.call_count, len(tasks))
                 for ep in eps:
@@ -2324,9 +2333,46 @@ class TestReviewP2Fixes(unittest.TestCase):
                     self.assertEqual(resolve_episode_evidence_tier(ep), EVIDENCE_TIER_INTERNAL_SMOKE)
             history = load_episodes(path)
             self.assertEqual(len(history), len(tasks) * 4)
+            with self.assertRaises(ValueError):
+                memory_run_summary([history[0], history[len(tasks) + 1]])
+            with self.assertRaises(ValueError):
+                memory_run_summary([history[0], history[0]])
             legacy = dataclasses.replace(history[0], harness="masc-memory")
             cohorts = build_scorecard([legacy, *history], campaign_id="memory")["cohorts"]
             self.assertEqual(sorted(c["passed"] for c in cohorts), [1, len(tasks), len(tasks)])
+
+    def test_memory_cli_fixed_answers_never_pass_both_histories(self) -> None:
+        manifest = Path(__file__).resolve().parents[1] / "fixtures" / "memory_smoke_manifest.json"
+        tasks = json.loads(manifest.read_text(encoding="utf-8"))["tasks"]
+        fixed, turns = {}, []
+        for task in tasks:
+            answer = fixed.setdefault(task["pair_id"], task["expected_fields"])
+            for _ in task["context_turns"]:
+                turns.append(KeeperTurnResult("keeper", "ingest", "ok", "noted", 1))
+            turns.append(KeeperTurnResult("keeper", "answer", "ok", json.dumps(answer), 1))
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+            "scripts.bench.adapters.memory_long_horizon_driver.IsolatedMascServer"
+        ) as start:
+            server = start.return_value.__enter__.return_value
+            server.masc_commit_sha = "abc123"
+            path = Path(tmp) / "episodes.jsonl"
+
+            def run(*args: str) -> dict:
+                server.send_and_wait.side_effect = turns
+                argv = ["memory", "--suite", "longmemeval-v2", "--manifest", str(manifest),
+                        "--arm", "fixture", "--episodes", str(path), *args]
+                with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()) as out:
+                    memory_main()
+                return json.loads(out.getvalue().splitlines()[-1])
+
+            complete = run()
+            self.assertEqual(complete, memory_run_summary(load_episodes(path)))
+            self.assertEqual(complete["grades"]["match"], len(fixed))
+            self.assertEqual(complete["pairs"]["both_passed"], 0)
+            self.assertEqual(complete["pairs"]["one_passed"], len(fixed))
+            limited = run("--limit", "1")
+            self.assertEqual(limited["pairs"]["tested"], 0)
+            self.assertEqual(limited["pairs"]["partial"], 1)
 
     def test_memory_driver_rejects_accidental_matches_and_keeps_turn_failures(self) -> None:
         key = {"max_records": 64, "enabled": False, "port": None, "owner": "Minji"}
@@ -2343,6 +2389,7 @@ class TestReviewP2Fixes(unittest.TestCase):
             '{"max_records": 250, ' + valid[1:],
             valid + " but the current limit is 250",
             valid + valid,
+            "```json\n" + valid + "\n```",
             "not",
         ]
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
@@ -2364,6 +2411,8 @@ class TestReviewP2Fixes(unittest.TestCase):
             self.assertFalse(any(ep.passed or ep.score for ep in eps))
             self.assertEqual([ep.status for ep in eps[-2:]], ["timeout", "transport_error"])
             self.assertEqual(eps[-1].metadata["context_turns_count"], 1)
+            self.assertEqual(memory_run_summary(eps)["grades"]["turn_failed"], 2)
+            self.assertEqual(memory_run_summary(eps)["pairs"]["tested"], 0)
             self.assertEqual({ep.metadata["memory_grade"] for ep in eps},
                              {"turn_failed", "invalid_answer", "different_fields"})
 
@@ -2382,6 +2431,15 @@ class TestReviewP2Fixes(unittest.TestCase):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     run_memory_suite(suite_id="longmemeval-v2", manifest_path=manifest, arm="fixture",
                                      episodes_jsonl=results)
+            left = {**first, "pair_id": "p", "context_turns": ["first"]}
+            right = {**left, "id": "second", "context_turns": ["second"], "expected_fields": {"answer": 2}}
+            for other in [[], [{**right, "query": "different"}], [{**right, "context_turns": ["first"]}],
+                          [{**right, "expected_fields": first["expected_fields"]}],
+                          [{**right, "expected_fields": {"another": 2}}], [right, {**right, "id": "third"}]]:
+                manifest.write_text(json.dumps({"tasks": [left, *other]}), encoding="utf-8")
+                with self.subTest(other=other), self.assertRaises(ValueError):
+                    run_memory_suite(suite_id="longmemeval-v2", manifest_path=manifest, arm="fixture",
+                                     episodes_jsonl=results, limit=1)
             for raw in [json.dumps({"tasks": [first, first]}), json.dumps({"tasks": [first], "split_total": 0}),
                         json.dumps({"tasks": [first], "evidence_tier": "official_external"}),
                         '{"tasks":[{"id":"x","query":"q","expected_fields":{"n":10,"n":1}}]}']:

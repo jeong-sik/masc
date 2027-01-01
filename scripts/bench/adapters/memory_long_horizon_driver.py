@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from enum import Enum
 import json
@@ -311,6 +312,7 @@ class MemoryProbe:
     query: str
     expected: dict[str, str | int | bool | None]
     dimension: str | None
+    pair_id: str | None
 
     @classmethod
     def read(cls, task: dict[str, Any]) -> MemoryProbe:
@@ -330,20 +332,70 @@ class MemoryProbe:
         dimension = task.get("dimension")
         if dimension is not None and not isinstance(dimension, str):
             raise ValueError(f"{task_id}: invalid dimension")
-        return cls(task_id, tuple(context), query, _fields(task["expected_fields"]), dimension)
+        pair_id = task.get("pair_id")
+        if pair_id is not None and (not isinstance(pair_id, str) or not pair_id.strip()):
+            raise ValueError(f"{task_id}: pair_id must be a nonempty string")
+        return cls(task_id, tuple(context), query, _fields(task["expected_fields"]), dimension, pair_id)
 
     def grade(self, reply: str) -> MemoryGrade:
         try:
             answer = _fields(json.loads(reply, object_pairs_hook=_unique_object))
         except (ValueError, RecursionError):
             return MemoryGrade.INVALID
+        return MemoryGrade.MATCH if self.accepts(answer) else MemoryGrade.MISMATCH
+
+    def accepts(self, answer: dict[str, str | int | bool | None]) -> bool:
         # Python considers True == 1 and False == 0.
-        if answer.keys() != self.expected.keys() or any(
-            type(answer[key]) is not type(value) or answer[key] != value
+        return answer.keys() == self.expected.keys() and all(
+            type(answer[key]) is type(value) and answer[key] == value
             for key, value in self.expected.items()
-        ):
-            return MemoryGrade.MISMATCH
-        return MemoryGrade.MATCH
+        )
+
+
+def _validate_pairs(tasks: list[MemoryProbe]) -> None:
+    pairs: dict[str, list[MemoryProbe]] = defaultdict(list)
+    for task in tasks:
+        if task.pair_id is not None:
+            pairs[task.pair_id].append(task)
+    for pair_id, members in pairs.items():
+        if len(members) != 2:
+            raise ValueError(f"{pair_id}: a memory pair needs exactly two tasks")
+        left, right = members
+        if left.query != right.query or left.expected.keys() != right.expected.keys():
+            raise ValueError(f"{pair_id}: both tasks must ask the same question and request the same fields")
+        if left.context == right.context or left.accepts(right.expected):
+            raise ValueError(f"{pair_id}: a pair needs different histories and different answers")
+
+
+def memory_run_summary(episodes: list[EpisodeRecord]) -> dict[str, dict[str, int]]:
+    """Summarize one invocation. A limited run can leave one side untested."""
+    if any(not ep.metadata.get("memory_run_id") for ep in episodes):
+        raise ValueError("A memory summary requires a run id on each result")
+    if len({ep.metadata["memory_run_id"] for ep in episodes}) > 1:
+        raise ValueError("Keep memory runs separate")
+    if len({ep.task_id for ep in episodes}) != len(episodes):
+        raise ValueError("Duplicate memory task result")
+    grades: Counter[MemoryGrade] = Counter()
+    pairs: dict[str, list[bool]] = defaultdict(list)
+    for ep in episodes:
+        grade = MemoryGrade(ep.metadata["memory_grade"])
+        grades[grade] += 1
+        pair_id = ep.metadata.get("memory_pair_id")
+        if pair_id is not None:
+            pairs[pair_id].append(grade is MemoryGrade.MATCH)
+    if any(len(results) > 2 for results in pairs.values()):
+        raise ValueError("Too many results for one memory pair")
+    matches = Counter(sum(results) for results in pairs.values() if len(results) == 2)
+    return {
+        "grades": {grade.value: grades[grade] for grade in MemoryGrade},
+        "pairs": {
+            "tested": matches.total(),
+            "both_passed": matches[2],
+            "one_passed": matches[1],
+            "neither_passed": matches[0],
+            "partial": len(pairs) - matches.total(),
+        },
+    }
 
 
 def run_memory_suite(
@@ -367,6 +419,7 @@ def run_memory_suite(
     tasks = [MemoryProbe.read(task) for task in manifest["tasks"]]
     if len({task.task_id for task in tasks}) != len(tasks):
         raise ValueError("Duplicate memory task id")
+    _validate_pairs(tasks)
     split_total = manifest.get("split_total", len(tasks))
     if type(split_total) is not int or split_total < len(tasks):
         raise ValueError("split_total must cover the memory tasks")
@@ -376,6 +429,7 @@ def run_memory_suite(
     if not tasks:
         return []
     results: list[EpisodeRecord] = []
+    run_id = uuid.uuid4().hex
 
     with IsolatedMascServer(models=[arm], enable_memory_recall=True, enable_librarian=enable_librarian) as server:
         for task in tasks:
@@ -441,6 +495,8 @@ def run_memory_suite(
                     error=error,
                     metadata={
                         **manifest_meta,
+                        "memory_run_id": run_id,
+                        "memory_pair_id": task.pair_id,
                         "memory_dimension": task.dimension,
                         "context_turns_count": context_count,
                         "reply_excerpt": reply[:400],
@@ -491,8 +547,10 @@ def main() -> None:
             enable_librarian=args.librarian,
             limit=args.limit,
         )
-        passed = sum(1 for e in eps if e.passed)
+        summary = memory_run_summary(eps)
+        passed = summary["grades"][MemoryGrade.MATCH.value]
         print(f"[{args.suite}] {passed}/{len(eps)} passed")
+        print(json.dumps(summary))
 
 
 if __name__ == "__main__":

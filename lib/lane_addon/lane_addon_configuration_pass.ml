@@ -47,9 +47,17 @@ let configuration_notices_changed previous (current : Lane_addon_instance.config
   | None -> true
   | Some (before : Lane_addon_instance.configuration_reading) ->
       before.Lane_addon_instance.issues <> current.Lane_addon_instance.issues
+(* Whether a worker already has the ports that the declared webhooks use. That
+   is all a worker depends on in them: the host reads a connection's key,
+   identity and address from the current declaration for each delivery. *)
+let has_declared_webhook_ports (e : Lane_addon_instance.entry) (d : Lane_addon_config.declaration) =
+  List.equal String.equal e.webhook_outputs (Lane_webhook_config.inbound_output_ids d.webhooks)
+  && List.equal String.equal e.webhook_actions (Lane_webhook_config.outbound_action_ids d.webhooks)
+
 (* Publishing another copy of the same native package changes the resolved
    directory in the declaration revision. Never extend the old lifetime
-   across a change of authority, binding, or execution contract. *)
+   across a change of authority, binding, webhook ports, or execution
+   contract. *)
 let retirement_for_update (e : Lane_addon_instance.entry)
     (d : Lane_addon_config.declaration) ~visibility ~reads_as =
   (* If publication was rolled back before the worker answered, admission
@@ -65,7 +73,7 @@ let retirement_for_update (e : Lane_addon_instance.entry)
       && e.running && e.started && Option.is_none e.restart_request
       && e.run_id = d.run_id && e.visibility = visibility
       && Lane_addon_operator_authority.same_access e.source_access reads_as
-      && e.webhook_outputs = [] && e.webhook_actions = [] && d.webhooks = []
+      && has_declared_webhook_ports e d
       && not e.package.shared_storage && Yojson.Safe.equal e.binding d.binding
       && same_execution_package { e.package with directory = d.package.directory } d.package ->
       Lane_addon_instance.Package_refresh
@@ -442,8 +450,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                     (match e.Lane_addon_instance.configuration with
                      | Some applied when applied.Lane_addon_retained_binding.revision = d.revision && e.Lane_addon_instance.running && not e.Lane_addon_instance.stopping
                          && Lane_addon_operator_authority.same_access e.Lane_addon_instance.source_access authority.Lane_addon_operator_authority.reads_as
-                         && List.equal String.equal e.Lane_addon_instance.webhook_outputs (Lane_webhook_config.inbound_output_ids d.webhooks)
-                         && List.equal String.equal e.Lane_addon_instance.webhook_actions (Lane_webhook_config.outbound_action_ids d.webhooks) ->
+                         && has_declared_webhook_ports e d ->
                          let keep () =
                            (* The count is outside the revision: the next pass of this
                               worker reads it. *)

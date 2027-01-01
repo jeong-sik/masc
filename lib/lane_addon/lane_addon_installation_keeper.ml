@@ -108,6 +108,24 @@ let installation_keeper_owner_for_provision ~config ~installation_id =
   | Some owner,(Some _ | None) | None,Some owner -> Ok (Some owner)
   | None,None -> Ok None
 
+(* Whether the installation's one worker stands for its declaration at this
+   revision. A worker that finishes its calls in a package refresh stands for
+   the declaration it makes way for: that pass found nothing changed but the
+   package's directory, and each later pass closes the calls if it finds more. *)
+let stands_for_revision m (e : Lane_addon_instance.entry) ~installation_id ~configuration_revision =
+  match e.export_activity with
+  | Finishing_calls _ ->
+      Option.fold m.Lane_addon_instance.configuration_status ~none:false
+        ~some:(fun (reading : Lane_addon_instance.configuration_reading) ->
+          List.exists (fun (d : Lane_addon_config.declaration) ->
+            String.equal d.id installation_id && String.equal d.revision configuration_revision)
+            reading.snapshot.declarations)
+  | Taking_calls _ | Calls_closed ->
+      (match e.configuration with
+       | Some owner -> String.equal owner.Lane_addon_retained_binding.revision configuration_revision
+       | None -> false)
+      && Lifecycle.project e.state <> Detached && Lifecycle.project e.state <> Detaching
+
 let installation_keeper_owner_at_revision ~config ~installation_id ~run_id ~configuration_revision =
   if not (Eio_guard.is_ready ()) then Error "webhook installation runtime is unavailable" else
   Eio_context.run_on_owner_domain (fun () ->
@@ -117,9 +135,8 @@ let installation_keeper_owner_at_revision ~config ~installation_id ~run_id ~conf
         | Some owner -> String.equal owner.Lane_addon_retained_binding.id installation_id
         | None -> false) with
       | [entry] ->
-        (match entry.Lane_addon_instance.configuration with
-         | Some owner when String.equal owner.Lane_addon_retained_binding.revision configuration_revision && String.equal entry.Lane_addon_instance.run_id run_id
-             && Lifecycle.project entry.Lane_addon_instance.state <> Detached && Lifecycle.project entry.Lane_addon_instance.state <> Detaching ->
-             Ok (keeper_of_visibility entry.Lane_addon_instance.visibility)
-         | Some _ | None -> Error "webhook installation revision is not active")
+        if String.equal entry.Lane_addon_instance.run_id run_id
+           && stands_for_revision m entry ~installation_id ~configuration_revision
+        then Ok (keeper_of_visibility entry.Lane_addon_instance.visibility)
+        else Error "webhook installation revision is not active"
       | [] | _::_ -> Error "webhook installation is absent or ambiguous"))

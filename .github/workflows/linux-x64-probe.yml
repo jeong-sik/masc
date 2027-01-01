@@ -114,6 +114,7 @@ on:
           - radio-receiver-sound
           - radio-compare-receiver
           - radio-current-weather
+          - radio-playback-shell
           - radio-programme
           - radio-feature
           - radio-dialogue
@@ -200,6 +201,53 @@ permissions:
   contents: read
 
 jobs:
+  radio-playback-shell:
+    if: inputs.target == 'radio-playback-shell'
+    name: Play offline chapters at three viewport widths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Record the station and listening page revisions
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          mkdir "$RUNNER_TEMP/proof" "$RUNNER_TEMP/parent"
+          git rev-parse HEAD HEAD^ | tee "$RUNNER_TEMP/proof/versions.txt"
+          git -C driver rev-parse HEAD | tee -a "$RUNNER_TEMP/proof/versions.txt"
+      - name: Listen, pause, seek and continue across three offline recordings
+        run: |
+          set -euo pipefail
+          sudo timeout 180 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=25 -qq update || true
+          sudo timeout 240 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk
+          cd dashboard
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          node ../driver/scripts/ci/radio_endurance/studio_read.cjs "$RUNNER_TEMP/proof"
+      - name: Collect offline listening checks and fixture screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: player-pages-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
   radio-current-weather:
     if: inputs.target == 'radio-current-weather'
     name: Read the current Korean observation from the same KMA bulletin

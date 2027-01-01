@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -138,3 +139,99 @@ style = "경쾌하게"
         self.settings.write_text(self.settings.read_text() + 'pipeline = "some:factory"\n')
         with self.assertRaises(ValueError):
             self.driver()
+
+
+class DramaTests(unittest.TestCase):
+    """Drama 3 fills most of a Mac's memory, so these follow when it is in memory and when it is not."""
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "config.json").write_text('{"model_type":"fish_drama3"}')
+        (root / "choi.wav").touch()
+        self.settings = root / "models.toml"
+        self.toml = """
+[local]
+version = "v1"
+backend = "drama3"
+weights = "."
+idle_seconds = 600
+room_gb = 24
+[local.presets.choi]
+reference = "choi.wav"
+transcript = "숫자가 지난달과 다릅니다."
+style = "반쯤 빈정거리며"
+"""
+        self.model = Mock()
+        self.model.generate.return_value = [SimpleNamespace(audio=b"pcm", sample_rate=44100)]
+        self.load_model = self.enterContext(patch("voice_drama.load_model", return_value=self.model))
+        self.spare = self.enterContext(patch("voice_drama.spare_gb", return_value=40))
+        self.freed = self.enterContext(patch("voice_drama.free_cache"))
+        self.timers = []
+
+        class Timer(threading.Thread):
+            def __init__(timer, seconds, work):
+                super().__init__(target=work)
+                timer.seconds, timer.cancelled = seconds, False
+                self.timers.append(timer)
+
+            def start(timer):
+                """The test decides when the idle time is over."""
+
+            def cancel(timer):
+                timer.cancelled = True
+
+            def expire(timer):
+                threading.Thread.start(timer)
+                timer.join()
+
+        self.enterContext(patch("voice_drama.threading.Timer", Timer))
+
+    def driver(self, text=None):
+        self.settings.write_text(text or self.toml)
+        return Driver.load(self.settings, "local", LocalVoiceEngine("드라마", {"choi": "최교수"}, "v1", 180))
+
+    def line(self, render, driver):
+        with patch("voice_server.collect", side_effect=list):
+            return render(driver.presets["choi"], "알 길이 없어요.", "ko")
+
+    def test_a_voice_needs_its_recording_and_the_words_in_it(self):
+        for gone in ('reference = "choi.wav"\n', 'transcript = "숫자가 지난달과 다릅니다."\n',
+                     "idle_seconds = 600\n", "room_gb = 24\n"):
+            with self.subTest(gone=gone), self.assertRaises(ValueError):
+                self.driver(self.toml.replace(gone, ""))
+
+    def test_one_loaded_model_speaks_every_line_until_it_is_left_unused(self):
+        driver = self.driver()
+        with patch("voice_server.collect", side_effect=list):
+            render = load_driver(driver)
+        self.load_model.assert_not_called()
+        self.assertEqual(self.line(render, driver), [(b"pcm", 44100)])
+        request = self.model.generate.call_args.kwargs
+        self.assertEqual(request["text"], "[반쯤 빈정거리며] 알 길이 없어요.")
+        self.assertEqual(request["ref_text"], "숫자가 지난달과 다릅니다.")
+        self.line(render, driver)
+        self.load_model.assert_called_once()
+        first, second = self.timers
+        self.assertTrue(first.cancelled)
+        self.assertEqual(second.seconds, 600)
+        # The first line's timer had already fired and was waiting for the second line to end.
+        first.expire()
+        self.freed.assert_not_called()
+        second.expire()
+        self.freed.assert_called_once()
+        self.line(render, driver)
+        self.assertEqual(self.load_model.call_count, 2)
+
+    def test_without_room_the_line_is_refused_and_the_next_one_tries_again(self):
+        driver = self.driver()
+        with patch("voice_server.collect", side_effect=list):
+            render = load_driver(driver)
+        self.spare.return_value = 10
+        with self.assertRaises(ValueError):
+            self.line(render, driver)
+        self.load_model.assert_not_called()
+        self.spare.return_value = 30
+        self.assertEqual(self.line(render, driver), [(b"pcm", 44100)])
+        # A model that is already in memory needs no more room.
+        self.spare.return_value = 1
+        self.assertEqual(self.line(render, driver), [(b"pcm", 44100)])

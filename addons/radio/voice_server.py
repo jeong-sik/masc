@@ -32,6 +32,7 @@ PRESET_KEYS = {
     "raon": {"reference"},
     "voxtream3": {"reference"},
     "meari": {"reference"},
+    "drama3": {"reference", "transcript", "style"},
 }
 
 
@@ -49,6 +50,7 @@ class Preset:
     speaker: str
     style: str | None = None
     reference: Path | None = None
+    transcript: str | None = None
 
 
 @dataclass(frozen=True)
@@ -58,6 +60,8 @@ class Driver:
     presets: dict[str, Preset]
     device: str | None = None
     auxiliary: Path | None = None
+    idle_seconds: int | None = None
+    room_gb: int | None = None
 
     @classmethod
     def load(cls, path: Path, model: str, registration: LocalVoiceEngine) -> "Driver":
@@ -67,7 +71,8 @@ class Driver:
         backend = entry.get("backend")
         if not isinstance(backend, str) or backend not in PRESET_KEYS:
             raise ValueError("Unknown local voice backend")
-        extra = {"raon": {"device"}, "voxtream3": {"config_dir"}, "meari": {"vocoder_dir"}}
+        extra = {"raon": {"device"}, "voxtream3": {"config_dir"}, "meari": {"vocoder_dir"},
+                 "drama3": {"idle_seconds", "room_gb"}}
         if set(entry) - {"backend", "version", "weights", "presets"} - extra.get(backend, set()):
             raise ValueError("Unsupported settings for this backend")
         root = path.parent
@@ -77,6 +82,9 @@ class Driver:
             raise ValueError("Select the Raon device explicitly")
         aux = {"voxtream3": "config_dir", "meari": "vocoder_dir"}.get(backend)
         auxiliary = local_path(root, entry.get(aux), directory=True) if aux else None
+        idle_seconds, room_gb = entry.get("idle_seconds"), entry.get("room_gb")
+        if backend == "drama3" and not all(type(v) is int and v > 0 for v in (idle_seconds, room_gb)):
+            raise ValueError("Say how long Drama 3 stays in memory unused and how much memory it needs")
         overrides = entry.get("presets", {})
         if not isinstance(overrides, dict) or not overrides.keys() <= registration.voices.keys():
             raise ValueError("Register the engine's presets in station.toml")
@@ -88,14 +96,17 @@ class Driver:
             speaker = handle(options.get("speaker", key))
             style = spoken(options["style"], 480) if "style" in options else None
             reference = local_path(root, options["reference"], directory=False) if "reference" in options else None
+            transcript = spoken(options["transcript"], 480) if "transcript" in options else None
             if backend == "voxcpm2" and not style:
                 raise ValueError("Describe each VoxCPM2 voice with style")
             if backend in ("voxtream3", "meari") and not reference:
                 raise ValueError("A permitted reference is required for this voice")
             if backend == "raon" and key != "default" and not reference:
                 raise ValueError("Provide reference audio for a named Raon voice")
-            presets[key] = Preset(speaker, style, reference)
-        return cls(backend, weights, presets, device, auxiliary)
+            if backend == "drama3" and not (reference and transcript):
+                raise ValueError("Drama 3 needs a permitted reference and the words spoken in it")
+            presets[key] = Preset(speaker, style, reference, transcript)
+        return cls(backend, weights, presets, device, auxiliary, idle_seconds, room_gb)
 
 
 def pcm(samples, rate: int) -> tuple[int, bytes]:
@@ -250,6 +261,9 @@ def load_driver(driver: Driver, factory: str | None = None):
     if driver.backend == "voxtream3":
         from voice_voxtream import load_voxtream
         return load_voxtream(driver, collect)
+    if driver.backend == "drama3":
+        from voice_drama import load_drama
+        return load_drama(driver, collect)
     raise ValueError("Unknown local backend")
 
 

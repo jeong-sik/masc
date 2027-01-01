@@ -1385,20 +1385,3 @@ type tool_schema = {
   description: string;
   input_schema: Yojson.Safe.t;
 }
-
-(** Structured result for claim_next scheduling (avoids brittle string parsing).
-    Defined here so that both Workspace_task_schedule (producer) and consumers
-    (tool_task, orchestrator) can reference the type without
-    triggering warning 34 from [include] re-export. *)
-type claim_next_result =
-  | Claim_next_claimed of {
-      task_id : string;
-      title : string;
-      priority : int;
-      description : string;
-      contract : task_contract option;
-      released_rejection_verification_id : string option;
-      message : string;
-    }
-  | Claim_next_no_unclaimed
-  | Claim_next_error of string

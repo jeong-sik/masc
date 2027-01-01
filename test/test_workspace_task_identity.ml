@@ -225,7 +225,7 @@ let test_one_target_among_unrelated_duplicates () =
        | D.Todo | D.Claimed _ | D.AwaitingVerification _ | D.Done _ | D.Cancelled _ ->
          Alcotest.fail "auto-claim did not start the selected row")
     | D.Claim_next_no_unclaimed -> Alcotest.fail "unique claim was hidden"
-    | D.Claim_next_error detail -> Alcotest.fail detail)
+    | D.Claim_next_error detail -> Alcotest.fail (D.masc_error_to_string detail))
 ;;
 
 let test_interleaved_verdict () =

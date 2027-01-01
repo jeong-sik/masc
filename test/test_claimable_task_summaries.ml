@@ -591,7 +591,7 @@ let test_rows_are_goal_first_and_the_claim_order_is_unchanged () =
     | Workspace.Claim_next_claimed { task_id; _ } ->
       check string "a claim without a task id picks the oldest P1" old_p1 task_id
     | Workspace.Claim_next_no_unclaimed -> fail "expected a claim, got none"
-    | Workspace.Claim_next_error detail -> fail detail)
+    | Workspace.Claim_next_error detail -> fail (Masc_domain.masc_error_to_string detail))
 ;;
 
 let corrupt_goal_links config =

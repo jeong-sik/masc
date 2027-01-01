@@ -6,6 +6,13 @@ include Tool_task_handlers
 
 module Workspace = Workspace_core
 
+let invalid_request ~tool_name ~start_time message =
+  Tool_result.make_err ~tool_name ~start_time
+    ~class_:Tool_result.Workflow_rejection
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    ~data:(`String message) message
+;;
+
 let workflow_rejection_result
       ~tool_name
       ~start_time
@@ -24,6 +31,7 @@ let workflow_rejection_result
   Tool_result.make_err
     ~tool_name
     ~class_:Tool_result.Workflow_rejection
+    ~effect_disposition:Tool_result.Proven_pre_effect
     ~start_time
     ~data
     (Yojson.Safe.to_string data)
@@ -49,9 +57,7 @@ let handle_transition ~tool_name ~start_time ctx args =
     let names = String.concat ", " (List.map fst unknown) in
     (* schema-rejection — operator passed an unknown
        argument name. [Workflow_rejection]. *)
-    Tool_result.error
-      ~failure_class:Tool_result.Workflow_rejection
-      ~tool_name ~start_time
+    invalid_request ~tool_name ~start_time
       (Printf.sprintf "Unknown argument(s): %s. Valid: %s"
         names (String.concat ", " transition_known_args))
   else
@@ -73,17 +79,13 @@ let handle_transition ~tool_name ~start_time ctx args =
   let action_raw = get_string args "action" "" in
   if String.equal action_raw "" then
     (* required-field violation. [Workflow_rejection]. *)
-    Tool_result.error
-      ~failure_class:Tool_result.Workflow_rejection
-      ~tool_name ~start_time
+    invalid_request ~tool_name ~start_time
       (Printf.sprintf "action is required (%s)" (String.concat ", " Masc_domain.valid_task_action_strings))
   else
   match Masc_domain.task_action_of_string action_raw with
   | Error msg ->
       (* Caller passed an unknown action enum value. *)
-      Tool_result.error
-        ~failure_class:Tool_result.Workflow_rejection
-        ~tool_name ~start_time msg
+      invalid_request ~tool_name ~start_time msg
   | Ok action ->
   let action_s = Masc_domain.task_action_to_string action in
   let notes = get_string args "notes" "" in
@@ -108,9 +110,7 @@ let handle_transition ~tool_name ~start_time ctx args =
   | Error error ->
       (* handoff_context parse error — caller passed
          malformed payload. *)
-      Tool_result.error
-        ~failure_class:Tool_result.Workflow_rejection
-        ~tool_name ~start_time error
+      invalid_request ~tool_name ~start_time error
   | Ok handoff_context ->
   (* [now () -. 60.0] used to stand in whenever the status carried no usable
      start: Todo, Done, Cancelled, an unparseable timestamp, or no task at all.
@@ -247,7 +247,8 @@ let handle_transition ~tool_name ~start_time ctx args =
     | Error (Masc_domain.Task (Masc_domain.Task_error.TransitionRejected rejection)) ->
       let data = Tool_task_transition_rejection.payload rejection in
       Tool_result.make_err ~tool_name ~start_time
-        ~class_:Tool_result.Workflow_rejection ~data (Yojson.Safe.to_string data)
+        ~class_:Tool_result.Workflow_rejection ~effect_disposition:Tool_result.Proven_pre_effect
+        ~data (Yojson.Safe.to_string data)
     | Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState message)) ->
       invalid_state_response message
     | Error (Masc_domain.Task (Masc_domain.Task_error.BacklogVersionConflict { expected; actual })) ->
@@ -260,7 +261,8 @@ let handle_transition ~tool_name ~start_time ctx args =
           ~actual
       in
       Tool_result.make_err ~tool_name ~start_time
-        ~class_:Tool_result.Workflow_rejection ~data (Yojson.Safe.to_string data)
+        ~class_:Tool_result.Workflow_rejection ~effect_disposition:Tool_result.Proven_pre_effect
+        ~data (Yojson.Safe.to_string data)
     | (Error (Masc_error.Task (Masc_error.Task_error.NotFound _ | (Masc_error.Task_error.AlreadyClaimed _ | (Masc_error.Task_error.InvalidId _ | Masc_error.Task_error.VerificationSuperseded _)))) | Error (Masc_error.Agent _ | (Masc_error.Auth _ | Masc_error.System _)) | Ok _) as result -> result_to_response ~tool_name ~start_time result
   in
   match result with
@@ -487,9 +489,7 @@ let dispatch_internal ~read_review ?created_by ctx ~name ~args =
                (`Assoc [ "task_id", `String task_id ]))
         | Error reason ->
           Some
-            (Tool_result.error
-               ~failure_class:Tool_result.Workflow_rejection
-               ~tool_name:name
+            (invalid_request ~tool_name:name
                ~start_time:start
                reason))
      | _ -> None)

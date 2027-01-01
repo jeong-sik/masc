@@ -5,7 +5,7 @@ let claim_next config ~agent_name =
   match Workspace.claim_next_r config ~agent_name () with
   | Workspace.Claim_next_claimed { task_id; _ } -> Some task_id
   | Workspace.Claim_next_no_unclaimed -> None
-  | Workspace.Claim_next_error detail -> Alcotest.fail detail
+  | Workspace.Claim_next_error detail -> Alcotest.fail (Masc_domain.masc_error_to_string detail)
 ;;
 
 let test_claim_next_follows_priority () =

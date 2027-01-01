@@ -257,4 +257,4 @@ type claim_next_result = Masc_domain.claim_next_result =
       message : string;
     }
   | Claim_next_no_unclaimed
-  | Claim_next_error of string
+  | Claim_next_error of Masc_domain.masc_error

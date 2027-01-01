@@ -1928,6 +1928,76 @@ let test_release_sources_reach_the_next_owner () =
        check string "successor reads the original author's attribution" owner.name
          (visible |> U.member "updated_by" |> U.to_string))
 
+let test_failed_task_writes_keep_their_failure_class () =
+  let base_path = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  let config = Masc.Workspace.default_config base_path in
+  ignore (Masc.Workspace.init config ~agent_name:(Some "operator"));
+  let meta = keeper_meta () in
+  ignore (Masc_test_deps.add_task config ~title:"Recoverable" ~priority:1 ~description:"");
+  let ctx : Masc.Task.Tool.context = { config; agent_name = meta.name; sw = None } in
+  let primary = Masc.Workspace.backlog_path config in
+  let saved = Fs_compat.load_file primary in
+  let specific id = `Assoc [ "task_id", `String id ] in
+  let call ~name ~args =
+    match Masc.Task.Tool.dispatch ~read_review:Masc.Verifier_review_publication.read_confirmed
+            ctx ~name ~args with
+    | Some result -> result
+    | None -> failf "task dispatch missed %s" name
+  in
+  let failed_tool ~class_ ~phase name args =
+    match call ~name ~args with
+    | Tool_result.Failed failure ->
+      check bool (name ^ " failure class") true (failure.class_ = class_);
+      check bool (name ^ " write evidence") true (failure.effect_disposition = phase)
+    | Tool_result.Completed _ | Tool_result.Deferred _ ->
+      failf "expected failed %s" name
+  in
+  let failed_keeper ~class_ ~phase name args =
+    let execution = Task.handle_keeper_task_tool_with_outcome ~config ~meta ~name ~args in
+    check bool (name ^ " Keeper failure") true
+      (execution.disposition = Tool_result.Failed class_);
+    check bool (name ^ " Keeper write evidence") true
+      (execution.failure_effect_disposition = phase);
+    check string (name ^ " is not progress") "Error"
+      U.(Yojson.Safe.from_string execution.raw_output
+         |> member "typed_outcome" |> member "kind" |> to_string)
+  in
+  let claim ~class_ ~phase args =
+    failed_tool ~class_ ~phase "keeper_task_claim" args;
+    failed_keeper ~class_ ~phase "keeper_task_claim" args
+  in
+  let transition action =
+    `Assoc [ "task_id", `String "task-001"; "action", `String action ]
+  in
+  claim ~class_:Tool_result.Workflow_rejection ~phase:Tool_result.Proven_pre_effect
+    (specific "task-999");
+  let release id =
+    `Assoc [ "task_id", `String id; "summary", `String "handoff" ]
+  in
+  failed_keeper ~class_:Tool_result.Workflow_rejection ~phase:Tool_result.Proven_pre_effect
+    "keeper_task_release" (release "task-999");
+  check string "refusals did not change the task" saved (Fs_compat.load_file primary);
+  Fs_compat.save_file primary "{";
+  (match Workspace_backlog.read_backlog_observation_with_source_r config with
+   | Ok { recovered_from = Some _; observed_backlog = { tasks = [ task ]; _ } } ->
+     check bool "recovery still shows Todo" true (task.task_status = Masc_domain.Todo)
+   | Ok _ -> fail "expected a readable recovery copy"
+   | Error msg -> fail msg);
+  let class_ = Tool_result.Runtime_failure and phase = Tool_result.Effect_outcome_unknown in
+  List.iter (claim ~class_ ~phase) [ `Assoc []; specific "task-001" ];
+  failed_tool ~class_ ~phase "masc_transition" (transition "claim");
+  failed_keeper ~class_ ~phase "keeper_task_release" (release "task-001");
+  check string "no mutation from recovery" "{" (Fs_compat.load_file primary);
+  Fs_compat.save_file primary saved;
+  check bool "the same task can be claimed after repairing the primary" true
+    (Tool_result.is_success (call ~name:"keeper_task_claim" ~args:(specific "task-001")));
+  match Masc.Workspace.get_tasks_raw config with
+  | [ { task_status = Masc_domain.Claimed { assignee; _ }; _ } ] ->
+    check string "the repaired workspace has the owner" meta.name assignee
+  | _ -> fail "expected a persisted claim"
+;;
+
 let test_keeper_task_claim_handler_and_tool_task_forbid_silent_fallback () =
   let base_path = temp_dir () in
   Fun.protect
@@ -2125,6 +2195,8 @@ let () =
             `Quick test_done_without_notes_stays_absent
         ; test_case "malformed notes fail before workspace mutation" `Quick
             test_done_rejects_malformed_notes
+        ; test_case "a recovered backlog cannot authorize a task write" `Quick
+            test_failed_task_writes_keep_their_failure_class
         ; test_case "keeper_task_claim forbids silent auto-claim fallback on malformed args" `Quick
             test_keeper_task_claim_handler_and_tool_task_forbid_silent_fallback
         ] )

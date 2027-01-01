@@ -546,7 +546,7 @@ let test_uncertain_aliases_cannot_displace_a_declaration () =
   Alcotest.(check int) "one source read confirms all eight aliases" 3 calls;
   says text "repo/d5.ts:1 type alpha";
   silent_on text "repo/d6.ts:1 type alpha";
-  says text "and 2 more definitions";
+  says text "and 2 definitions more";
   says text "It appears nowhere else."
 ;;
 

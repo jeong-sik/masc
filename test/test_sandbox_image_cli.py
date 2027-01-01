@@ -17,7 +17,8 @@ BINARY = str(Path(sys.argv.pop(1)).resolve())
 
 
 class SandboxImageCliTest(unittest.TestCase):
-    def exercise(self, runtime, expected_command, failure=False, custom_docker=False, inspect_exit=1):
+    def exercise(self, runtime, expected_command, failure=False, custom_docker=False, inspect_exit=1,
+                 base_path='workspace'):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shared = root / 'shared'
@@ -47,9 +48,15 @@ sys.exit(int(os.environ['TEST_EXIT']))
             args = [BINARY, 'sandbox-image', '--tag', 'fixture:requested']
             if runtime:
                 args.extend(['--runtime', runtime])
+            if runtime == 'apple_container':
+                config = root / 'workspace/.masc/config'
+                config.mkdir(parents=True)
+                (config / 'runtime.toml').write_text('[sandbox]\nmicrovm_dns = "192.0.2.53"\n')
+                args.extend(['--base-path', str(root / base_path)])
             result = subprocess.run(args, env=env, text=True, capture_output=True)
-            if inspect_exit != 1:
-                # The store answered "present" or did not answer: nothing is built.
+            if inspect_exit != 1 or base_path != 'workspace':
+                # The store answered "present" or did not answer, or the
+                # workspace is not there: nothing is built.
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertFalse(receipt.exists(), 'a build ran after the store refused it')
                 return result.stderr
@@ -65,6 +72,8 @@ sys.exit(int(os.environ['TEST_EXIT']))
             self.assertIn('masc.sandbox.recipe=base', labels)
             if runtime == 'apple_container':
                 self.assertIn('-f', data['args'])
+                # The VM that builds finds its packages through the workspace's nameserver.
+                self.assertEqual(data['args'][data['args'].index('--dns') + 1], '192.0.2.53')
                 # The commands of a Codex Keeper with every built-in tool write in
                 # the shared temporary folder itself, and what they put in the
                 # context would be in the image.
@@ -73,6 +82,7 @@ sys.exit(int(os.environ['TEST_EXIT']))
                 self.assertFalse(context.exists())
             else:
                 self.assertEqual(data['args'][-1], '-')
+                self.assertNotIn('--dns', data['args'])
             recipe = subprocess.run([BINARY, 'sandbox-image', '--print'], env=env,
                                     text=True, capture_output=True, check=True).stdout
             self.assertEqual(data['recipe'], recipe)
@@ -109,6 +119,10 @@ sys.exit(int(os.environ['TEST_EXIT']))
     def test_a_store_that_does_not_answer_builds_nothing(self):
         stderr = self.exercise('apple_container', 'container', inspect_exit=3)
         self.assertIn('could not ask the image store', stderr)
+
+    def test_a_mistyped_workspace_builds_nothing(self):
+        stderr = self.exercise('apple_container', 'container', base_path='workspcae')
+        self.assertIn('workspcae', stderr)
 
 
 class SandboxImageCatalogCliTest(unittest.TestCase):

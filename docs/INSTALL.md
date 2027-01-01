@@ -774,6 +774,12 @@ masc sandbox-image --runtime apple_container
 masc sandbox-image --runtime nerdctl_kata
 ```
 
+Apple Container builds in a VM of its own. The build gives that VM the nameserver
+Keeper VMs get: `microvm_dns` under `[sandbox]` in the workspace's `runtime.toml`,
+else this Mac's first resolver. Name the workspace with `--base-path` when it is
+neither the current folder nor the recorded default. When there is no address a VM
+can reach, the command builds nothing and says which setting to fill in.
+
 Firecracker uses an imported kernel and root disk. Run `masc-firecracker image import` and `masc sandbox-image promote --runtime firecracker` before setup as described in the [Firecracker guide](guides/FIRECRACKER.md).
 
 Each container build gets its own tag, `masc-sandbox-base:<UTC minute>-<input hash>`,

@@ -29,6 +29,13 @@ val requested_workspace_published : Workspace_root.choice Term.t
     process works in it. The answer says who chose the folder the command reads
     its settings from. *)
 
+val apply_settings : string option -> (unit, string) result
+(** Apply the runtime.toml of the workspace this [--base-path] leads to, for a
+    command that can run without one: then nothing is set and the values this
+    build ships apply. [Error] for a file the loader refuses, and for a folder
+    named with [--base-path] that is no workspace: its settings were asked
+    for. *)
+
 val selected_base_path : string option -> string option
 (** The root {!base_path_or_new} would answer for this [--base-path]. *)
 

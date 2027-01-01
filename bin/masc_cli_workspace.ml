@@ -60,6 +60,24 @@ let base_path_or_new =
     | Error (Workspace_root.No_workspace _ | Workspace_root.Unanchored _ as error) ->
       `Error (false, Workspace_root.error_message error)) $ requested_base_path))
 
+let apply_settings requested =
+  let observation = Workspace_root.observe ~flag:requested () in
+  match Workspace_root.resolve observation with
+  | Ok workspace when observation.Workspace_root.is_workspace workspace.Workspace_root.root ->
+    Workspace_root.adopt workspace;
+    (match Keeper_runtime_config.load_and_apply ~base_path:workspace.Workspace_root.root with
+     | Ok (_ : int) -> Ok ()
+     | Error failure -> Error (Keeper_runtime_config.load_failure_to_string failure))
+  | Ok workspace ->
+    Error
+      (Printf.sprintf
+         "%s is not a workspace: it holds no .masc/config. Check the path, or leave out \
+          --base-path to use the workspace of the current folder or the recorded one."
+         workspace.Workspace_root.root)
+  | Error (Workspace_root.No_workspace _) -> Ok ()
+  | Error (Workspace_root.Not_created _ | Workspace_root.Unanchored _ as error) ->
+    Error (Workspace_root.error_message error)
+
 let selected_base_path requested =
   match Workspace_root.resolve_current ~flag:requested with
   | Ok workspace | Error (Workspace_root.Not_created workspace) ->

@@ -21,6 +21,7 @@ let run_every_step base_path port ~open_browser ~models_later sandbox =
        else Masc_cli_setup.Asked (fun () -> Masc_cli_models.last_check ~base_path ~port))
     ~prepare_image:(fun ~backend ~config_root ->
       Masc_cli_sandbox_image.sandbox_image_ensure_exit ~config_root
+        ~settings:(fun () -> Masc_cli_workspace.apply_settings (Some base_path))
         (Masc.Sandbox_readiness.microvm_backend backend))
     ~login:(fun () -> ensure_local_operator_login ~base_path ~port)
     ~load_models:(fun ~config_root -> Masc_cli_models.load_saved ~config_root ~base_path ~port)

@@ -351,14 +351,13 @@ class Requests(ScriptDeskCase):
         self.assertIsNone(self.store.get_segment(item["voice_segment_id"])["started_at"])
         self.assertEqual(self.store.check_listener_request(rid, "main", self.track["id"])["status"], "pending")
 
-    async def test_projected_legacy_approval_does_not_reserve_an_unplayable_pair(self):
+    async def test_an_approved_pair_that_no_longer_fits_returns_its_request(self):
         self.now = _kst_ts(23, 59) + 60 - self.track["seconds"] - 18
         for words in ("First line.", "Next line."):
             await self.call("host-a", "radio_speak", text=words, consent=True, delivery="ad_lib")
         rid = self.request()
         ref = await self.draft(request_id=rid)
         accepted = await self.review(EDITOR, **ref, decision="approve")
-        self.store.db.execute("UPDATE listener_requests SET reply_segment_id=NULL WHERE id=?", (rid,))
         self.now = self.store.current_segment("main")["ends_at"] + 0.5
         await self.air.tick()
         short = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
@@ -373,34 +372,21 @@ class Requests(ScriptDeskCase):
         self.assertEqual(self.store.get_segment(accepted["track_segment_id"])["status"], "cancelled")
         self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
 
-    async def test_infer_only_one_queued_reply_and_only_for_an_unlinked_request(self):
+    async def test_a_withdrawn_reply_returns_its_request_to_the_inbox(self):
         await self.call("host-a", "radio_play", channel="main", track_id=self.track["id"])
         rid = self.store.add_listener_request(listener_name="L", query_text="Question", now=self.now)["id"]
-        first = await self.draft(text="Here is the first answer.", track_id=None, request_id=rid)
-        linked = (await self.review(EDITOR, **first, decision="approve"))["voice_segment_id"]
-        second = await self.draft(text="Here is another answer.", track_id=None)
-        other = (await self.review(EDITOR, **second, decision="approve"))["voice_segment_id"]
-        # Restore an older queue in which two approved scripts claim the same request.
-        self.store.db.execute(
-            """UPDATE radio_script_versions SET copy_json=json_set(copy_json, '$.request_id', ?)
-               WHERE script_id=? AND revision=?""", (rid, second["script_id"], second["revision"]),
-        )
+        ref = await self.draft(text="Here is the first answer.", track_id=None, request_id=rid)
+        reply = (await self.review(EDITOR, **ref, decision="approve"))["voice_segment_id"]
 
         def inbox():
             row, = self.store.list_listener_requests(channel="main")
             return self.store.count_pending_requests("main"), row["queued_segment_id"]
 
-        self.assertEqual(inbox(), (0, linked))
-        self.store.db.execute("UPDATE listener_requests SET reply_segment_id=NULL WHERE id=?", (rid,))
+        self.assertEqual(inbox(), (0, reply))
+        self.air.scripts.cancel_unplayed(reply, "withdrawn", self.now)
         self.assertEqual(inbox(), (1, None))
-        self.store.attach_listener_request(rid, self.store.get_segment(linked))
-        self.air.scripts.cancel_unplayed(linked, "withdrawn", self.now)
-        self.assertEqual(inbox(), (1, None))
-        self.assertEqual(self.store.get_listener_request(rid)["reply_segment_id"], linked)
-        self.store.db.execute("UPDATE listener_requests SET reply_segment_id=NULL WHERE id=?", (rid,))
-        self.assertEqual(inbox(), (0, other))
 
-    async def test_unlinked_script_reserves_the_song_until_playout_after_restart(self):
+    async def test_a_request_script_reserves_the_song_until_playout_after_restart(self):
         second = self.next_song_policy()
         await self.call("host-a", "radio_play", channel="main", track_id=second)
         rid = self.request()
@@ -411,7 +397,6 @@ class Requests(ScriptDeskCase):
 
         self.assertEqual(needs_reply(), {rid})
         approved = await self.review(EDITOR, **ref, decision="approve")
-        self.store.db.execute("UPDATE listener_requests SET reply_segment_id=NULL WHERE id=?", (rid,))
         self.open_worker()
         self.air.reconcile_on_boot()
 
@@ -424,7 +409,6 @@ class Requests(ScriptDeskCase):
             self.assertTrue(channel["next_break"]["request_holds_fill"])
             inbox = await self.call("host-a", "radio_requests", channel="main")
             self.assertEqual(inbox["requests"][0]["queued_segment_id"], approved["track_segment_id"])
-            self.assertIsNone(self.store.get_listener_request(rid)["reply_segment_id"])
 
         await cue("ready")
         self.now = self.store.current_segment()["ends_at"]
@@ -435,15 +419,13 @@ class Requests(ScriptDeskCase):
         self.assertEqual(self.store.get_listener_request(rid)["status"], "played")
         self.assertFalse(self.air.next_break(self.cfg_live.station.channel("main"), self.now)["request_holds_fill"])
 
-    async def test_restored_request_without_a_segment_link_needs_the_full_recording(self):
+    async def test_restored_request_needs_the_full_recording(self):
         end = _kst_ts(23, 59) + 60
         self.now = end - self.track["seconds"] - 6
         rid = self.request()
         ref = await self.draft(request_id=rid)
         await self.review(EDITOR, **ref, decision="approve")
         song, = self.store.queued_segments("main")
-        # Older workers attached this request only when the song started.
-        self.store.db.execute("UPDATE listener_requests SET reply_segment_id=NULL WHERE id=?", (rid,))
         self.open_worker()
         self.air.reconcile_on_boot()
         self.assertEqual(self.store.count_pending_requests("main"), 0)

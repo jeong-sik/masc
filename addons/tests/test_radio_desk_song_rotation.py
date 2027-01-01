@@ -663,22 +663,6 @@ class SongRotation(ScriptDeskCase):
         self.assertEqual(self.queue(), [answer["track_segment"]["id"],
                                         pick["voice_segment_id"], pick["track_segment_id"]])
 
-    async def test_an_older_approved_request_without_a_reply_link_keeps_its_place(self):
-        second = self.next_song_policy()
-        await self.call("host-a", "radio_speak", channel="main", text="먼저 소식입니다.", consent=True,
-                        delivery="ad_lib")
-        rid = self.request()
-        ref = await self.draft(request_id=rid)
-        earlier = await self.review(EDITOR, **ref, decision="approve")
-        self.store.db.execute("UPDATE listener_requests SET reply_segment_id=NULL WHERE id=?", (rid,))
-        later = self.store.add_listener_request(listener_name="other", query_text="구름", track_id=second,
-                                                now=self.now)["id"]
-        result = await self.call("host-a", "radio_play", channel="main", track_id=second,
-                                 request_id=later, rejected=True)
-        self.assertEqual(result["code"], "next_song_reserved")
-        self.assertEqual(self.queue(), [earlier["voice_segment_id"], earlier["track_segment_id"]])
-        self.assertEqual(self.store.get_listener_request(later)["status"], "pending")
-
     async def test_a_listener_song_does_not_part_a_back_announcement_from_its_song(self):
         second = self.next_song_policy()
         third = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,

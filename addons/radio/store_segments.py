@@ -22,6 +22,17 @@ from models import (
 from reading_clock import ReadingEnd
 from store_session import StoreSession
 
+# What the stored copy of a script (alias v) says about its song. The desk orders drafts
+# by these two rules and the playout queue follows the same ones.
+LISTENERS_SONG = """(json_extract(v.copy_json, '$.track_id') IS NOT NULL
+    AND json_extract(v.copy_json, '$.request_id') IS NOT NULL)"""
+# The presenter's own pick. One that belongs to a conversation or talks about the song
+# before it keeps its place.
+YIELDING_PICK = """(json_extract(v.copy_json, '$.track_id') IS NOT NULL
+    AND json_extract(v.copy_json, '$.request_id') IS NULL
+    AND json_extract(v.copy_json, '$.thread_id') IS NULL
+    AND json_extract(v.copy_json, '$.previous_segment_id') IS NULL)"""
+
 
 class SegmentsStoreMixin(StoreSession):
     # ---- Segments (Per-Channel Timeline) ----
@@ -125,15 +136,9 @@ class SegmentsStoreMixin(StoreSession):
             (json.dumps(ids),),
         )}
 
-    # A link continues to identify the song after the request closes. Older
-    # approvals recorded the link only in the script's current revision.
-    _REQUESTED_SONG = """(EXISTS (
-        SELECT 1 FROM listener_requests r WHERE r.reply_segment_id=s.id AND r.channel=s.channel)
-        OR EXISTS (
-        SELECT 1 FROM radio_scripts d JOIN radio_script_versions v USING(script_id, revision)
-          JOIN listener_requests r ON r.id=json_extract(v.copy_json, '$.request_id')
-         WHERE d.track_segment_id=s.id AND d.channel=s.channel AND r.channel=s.channel
-           AND r.status='pending' AND r.reply_segment_id IS NULL))"""
+    # The link continues to identify the song after the request closes.
+    _REQUESTED_SONG = """EXISTS (
+        SELECT 1 FROM listener_requests r WHERE r.reply_segment_id=s.id AND r.channel=s.channel)"""
 
     def queued_song(self, channel: str, *, station_songs: bool = True, requested_only: bool = False,
                     excluding: Sequence[str] = ()) -> bool:
@@ -219,21 +224,19 @@ class SegmentsStoreMixin(StoreSession):
                 yield ids, segments
 
     # Only a reviewed introduction tells us whether it relies on the previous
-    # recording. A live introduction, a conversation and a back announcement
-    # keep their original places. The next conversation limits who can pass.
-    _YIELDING_PICKS = """
+    # recording. A live introduction and a queued conversation keep their
+    # original places. The next conversation limits who can pass.
+    _YIELDING_PICKS = f"""
         SELECT i.rowid AS place, i.id,
                (SELECT MIN(c.rowid) FROM segments c
-                 WHERE c.channel = i.channel AND c.status = 'queued'
+                 WHERE c.channel = i.channel AND c.status = '{SegmentStatus.QUEUED.value}'
                    AND c.thread_id IS NOT NULL AND c.rowid > i.rowid) AS next_thread
           FROM segments i
           JOIN radio_scripts d ON d.voice_segment_id = i.id
           JOIN radio_script_versions v USING(script_id, revision)
           JOIN segments t ON t.id = d.track_segment_id AND t.channel = i.channel
-         WHERE i.channel = ? AND i.status = 'queued' AND t.status = 'queued'
-           AND i.thread_id IS NULL AND t.thread_id IS NULL
-           AND json_extract(v.copy_json, '$.request_id') IS NULL
-           AND json_extract(v.copy_json, '$.previous_segment_id') IS NULL
+         WHERE i.channel = ? AND i.status = '{SegmentStatus.QUEUED.value}' AND t.status = '{SegmentStatus.QUEUED.value}'
+           AND i.thread_id IS NULL AND t.thread_id IS NULL AND {YIELDING_PICK}
     """
 
     def first_yielding_intro(self, channel: str) -> str | None:
@@ -253,7 +256,7 @@ class SegmentsStoreMixin(StoreSession):
               FROM segments s
               LEFT JOIN track_intros p ON p.track_segment_id = s.id
               LEFT JOIN segments i ON i.id = p.intro_segment_id
-             WHERE s.channel = ? AND s.status = 'queued' AND s.kind = 'track'
+             WHERE s.channel = ? AND s.status = '{SegmentStatus.QUEUED.value}' AND s.kind = '{SegmentKind.TRACK.value}'
                AND s.thread_id IS NULL AND i.thread_id IS NULL AND {_REQUESTED_SONG}
         ), moved(song, head, announced, place) AS (
             SELECT r.song, r.head, r.announced, MIN(p.place)

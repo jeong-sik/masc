@@ -40,6 +40,7 @@ from patchbay_signal import event_id
 from shift_log import aired_dialogue, on_air_today, recent_host_lines, review_line, set_aside_recording
 from song_rotation import expand, used_in_rotation
 from store import UnreadReview
+from store_segments import LISTENERS_SONG, YIELDING_PICK
 
 if TYPE_CHECKING:
     from sqlite3 import Row
@@ -247,32 +248,31 @@ class ScriptDesk:
                ORDER BY round DESC LIMIT 1""", (row["script_id"], row["revision"]),
         ).fetchone()
 
-    @staticmethod
-    def _in_line(rows: list[Row]) -> list[Row]:
+    def _in_line(self, rows: list[Row]) -> list[Row]:
         """A listener's song goes before the presenter's own pick, unless that pick already has its turn.
 
         An editor has it, or it is approved and its recording is due.
         """
         if len(rows) < 2:
             return rows
-        copies = {row["script_id"]: json.loads(row["copy_json"]) for row in rows}
-        requests = {row["programme"] for row in rows
-                    if (copy := copies[row["script_id"]]).get("track_id") and copy.get("request_id") is not None}
-        if not requests:
-            return rows
+        songs = {row["script_id"]: row for row in self.db.execute(
+            f"""SELECT s.script_id, {LISTENERS_SONG} AS requested, {YIELDING_PICK} AS yields
+                FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
+                WHERE s.script_id IN (SELECT value FROM json_each(?))""",
+            (json.dumps([row["script_id"] for row in rows]),),
+        )}
+        requests = {row["programme"] for row in rows if songs[row["script_id"]]["requested"]}
 
         def gives_way(row: Row) -> bool:
-            copy = copies[row["script_id"]]
             has_its_turn = row["state"] == State.REVIEW and (row["review_event_id"] or row["decision"])
-            return bool(row["programme"] in requests and copy.get("track_id") and copy.get("request_id") is None
-                        and not copy.get("thread_id") and not copy.get("previous_segment_id") and not has_its_turn)
+            return bool(songs[row["script_id"]]["yields"] and row["programme"] in requests and not has_its_turn)
 
         return sorted(rows, key=gives_way)
 
     def _first(self, programme: str, *, editor: bool = False) -> str | None:
         """Recordings take their turn in this order. The editor has a separate line."""
         rows = self.db.execute(
-            """SELECT s.script_id, s.programme, s.state, v.copy_json, v.decision, v.review_event_id,
+            """SELECT s.script_id, s.programme, s.state, v.decision, v.review_event_id,
                       EXISTS (SELECT 1 FROM radio_script_patch_rounds p
                               WHERE p.script_id=s.script_id AND p.revision=s.revision) AS with_patch
                FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)

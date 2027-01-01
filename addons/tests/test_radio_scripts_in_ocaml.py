@@ -297,6 +297,8 @@ class Station(news.Station, panel.Station):
             case ["next song kept", str() as channel, but, bool() as stand_in, bool() as for_request]:
                 return self.bare.next_song_reserved(channel, replacing_script=panel.optional(but), for_fill=stand_in,
                                                     for_request=for_request)
+            case ["queued song", str() as channel, bool() as station_songs, bool() as for_request]:
+                return store.queued_song(channel, station_songs=station_songs, requested_only=for_request)
             case ["script of story", str() as story]:
                 row = desk._news_reservation(story)
                 return row and row["script_id"]
@@ -649,6 +651,14 @@ class Work(panel.Work):
                          ["run", f"INSERT INTO track_intros VALUES({sql(song)}, {sql(voice)})"]]
         offered = rng.choice((False, False, None, self.offer())) if song else False
         requests.append(["recorded", name, revision, voice, song, offered, self.now()])
+        if song:
+            if request_id := copy.get("request_id"):
+                requests.append(["run", "INSERT INTO listener_requests(id, channel, listener_name, query_text, "
+                                        "reply_segment_id, created_at, updated_at) "
+                                        f"VALUES({sql(str(request_id))}, {sql(channel)}, '청취자', '신청', {sql(song)}, 0, 0) "
+                                        "ON CONFLICT(id) DO UPDATE SET channel = excluded.channel, "
+                                        "reply_segment_id = excluded.reply_segment_id"])
+            requests += self.songs_in_the_queue(channel)
         if isinstance(reply, dict):
             requests.append(["decide", reply["ask_id"], [
                 "answers", voice, reply["callout_guest"], reply["share_for_review"]], self.now()])
@@ -917,6 +927,10 @@ class Work(panel.Work):
                 ["all scripts", rng.choice((None, channel)), rng.choice(authors),
                  rng.choice((None, self.script_name())), rng.choice((3, 50))]]
 
+    def songs_in_the_queue(self, channel: str) -> list[Request]:
+        return [["queued song", channel, station_songs, for_request]
+                for station_songs in (False, True) for for_request in (False, True)]
+
     def looks_at_the_reserves(self, channel: str) -> list[Request]:
         rng = self.rng
         there = self.script("json_type(v.copy_json, '$.newsroom.id') = 'text'")
@@ -930,7 +944,7 @@ class Work(panel.Work):
                  since, rng.random() < 0.3],
                 ["next song kept", channel, rng.choice((None, self.script_name())), rng.random() < 0.5,
                  rng.random() < 0.5],
-                ["script of story", story], ["questions waiting"],
+                *self.songs_in_the_queue(channel), ["script of story", story], ["questions waiting"],
                 ["script of piece", self.piece_name("kind IN ('voice', 'track')")],
                 ["news waits", channel, rng.choice((None, "ben.b", "ann"))]]
 

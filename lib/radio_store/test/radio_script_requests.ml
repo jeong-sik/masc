@@ -164,6 +164,8 @@ let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
     let* author = or_nothing author in
     let* there = Script.outstanding db ?channel ?programme ?author () in
     Ok (`List [ ids there; ids (List.filter Script.is_presenters there) ])
+  | `List [ `String "queued song"; `String channel; `Bool station_songs; `Bool for_request ] ->
+    Result.map (fun queued -> `Bool queued) (Script.queued_song db ~channel ~station_songs ~for_request)
   | `List [ `String "line"; `String programme ] -> Result.map ids (Script.in_line db ~programme ())
   | `List [ `String "script channels" ] -> Result.map sorted (Script.channels db)
   | `List [ `String "to record"; `String channel ] -> Result.map ids (Script.to_record db ~channel)

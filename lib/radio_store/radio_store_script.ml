@@ -357,22 +357,17 @@ let next_song_kept db ~channel ?but ~stand_in ~for_request () =
       if waiting then Ok true else held rest in
   Result.bind (outstanding db ~channel ()) held
 
-(* Include live recordings made without a script, as well as the old script
-   link used before the request itself recorded its reply segment. *)
 let queued_song db ~channel ~station_songs ~for_request =
   let* rows =
     Database.rows db
       "SELECT EXISTS (SELECT 1 FROM segments s \
-       WHERE s.channel=? AND s.status='queued' AND s.kind='track' \
+       WHERE s.channel=? AND s.status=? AND s.kind=? \
          AND (? OR NOT EXISTS (SELECT 1 FROM station_plays p WHERE p.category='reserve' AND \
            p.segment_id=COALESCE((SELECT i.intro_segment_id FROM track_intros i WHERE i.track_segment_id=s.id),s.id))) \
          AND (NOT ? OR EXISTS (SELECT 1 FROM listener_requests r \
-                                 WHERE r.reply_segment_id=s.id AND r.channel=s.channel) \
-              OR EXISTS (SELECT 1 FROM radio_scripts d JOIN radio_script_versions v USING(script_id, revision) \
-                         JOIN listener_requests r ON r.id=json_extract(v.copy_json,'$.request_id') \
-                         WHERE d.track_segment_id=s.id AND d.channel=s.channel AND r.channel=s.channel \
-                           AND r.status='pending' AND r.reply_segment_id IS NULL)))"
-      [ Db.text channel; Column.flag station_songs; Column.flag for_request ]
+                                 WHERE r.reply_segment_id=s.id AND r.channel=s.channel)))"
+      [ Db.text channel; Db.text (Piece.status_to_string Queued); Db.text (Piece.sort_to_string Track);
+        Column.flag station_songs; Column.flag for_request ]
       (fun row -> Column.flag_at row 0) in
   Db.only rows
 

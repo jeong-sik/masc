@@ -123,8 +123,8 @@ val promised : kept -> (string * Radio_store_piece.kept) option
 
 val queued_song :
   Radio_store_database.t -> channel:string -> station_songs:bool -> for_request:bool -> (bool, string) result
-(** Whether a recording in the live queue reserves the next slot. A request
-    only waits for another request, including one recorded in a legacy script. *)
+(** Whether a recording in the live queue reserves the next slot, with or
+    without a script. A request only waits for another request. *)
 
 val next_song_kept :
   Radio_store_database.t -> channel:string -> ?but:string -> stand_in:bool -> for_request:bool -> unit ->

@@ -1,6 +1,6 @@
 open Masc
 
-module Runtime = Keeper_librarian_runtime
+module Librarian_runtime = Keeper_librarian_runtime
 module Librarian = Keeper_librarian
 module Runs = Exact_lane_run_registry
 module Fixture = Exact_output_fixture
@@ -88,7 +88,7 @@ let test_cancel ?(observer_checks = true) ?(closed_pool = false) ~base_path ~reg
     Eio.Cancel.sub (fun cc ->
       Eio.Promise.resolve set_cancel_context cc;
       try
-        Runtime.run_best_effort ~base_path ~keepers_dir ~keeper_id input
+        Librarian_runtime.run_best_effort ~base_path ~keepers_dir ~keeper_id input
       with Eio.Cancel.Cancelled _ as exn ->
         runtime_cancelled := true;
         raise exn)) in
@@ -139,7 +139,43 @@ module Queue = Keeper_chat_operation_queue
 let ok = function Ok v -> v | Error detail -> Alcotest.fail detail
 let stored = function Ok v -> v | Error e -> Alcotest.fail (Store.error_to_string e)
 
-type replacement_case = While_queued | Before_http | Still_running | Event_remains | Unreadable
+type replacement_case =
+  | While_queued
+  | Before_http
+  | Still_running
+  | Event_remains
+  | Unreadable
+  | Review_wait
+  | Review_reply
+  | Review_retry
+
+let review_fixture ~sw ~net ~clock case =
+  let resume, release = Eio.Promise.create () in
+  let reviewer = Fixture.start_server ~sw ~net ~clock
+      ~on_request_before_reply:(fun () -> Eio.Promise.await resume)
+      (Fixture.Reply_with (fun index _ ->
+        if case = Review_retry && index = 0 then `Service_unavailable, "{}"
+        else `OK,
+          {|{"model":"review","answers":{"meaning_preservation":{"type":"choice","choice":"faithful",
+            "probabilities":{"faithful":1,"needs_revision":0,"insufficient_evidence":0},"confidence":1}}}|})) in
+  let policy = Masc_test_deps.shipped_system_one () in
+  let policy = match case with
+    | While_queued | Before_http | Still_running | Event_remains | Unreadable ->
+      { policy with context_review = false }
+    | Review_wait | Review_reply | Review_retry ->
+      let route : Runtime_schema.system_one_route =
+        if case = Review_wait then Model_order "claude-sonnet-5"
+        else
+          let first =
+            { Runtime_schema.endpoint = reviewer.base_url ^ "/decision"
+            ; api_key_env = "CONTEXT_REVIEW_TEST_KEY"
+            ; model = "review" } in
+          Decision_servers (first, [ { first with model = "reserve" } ])
+      in
+      { policy with lane_enabled = true; context_review = true; excluded_keepers = [];
+                    routes = [ Context_review, route ] }
+  in
+  policy, reviewer, release
 
 let test_replacement ~base_path ~registry case () =
   let open Alcotest in
@@ -154,6 +190,9 @@ let test_replacement ~base_path ~registry case () =
     | Before_http -> "replacement-http"
     | Still_running -> "replacement-running"
     | Event_remains -> "replacement-event"
+    | Review_wait -> "replacement-review-wait"
+    | Review_reply -> "replacement-review-reply"
+    | Review_retry -> "replacement-review-retry"
     | Unreadable -> "replacement-unreadable" in
   let base_path = Filename.concat base_path keeper_id in
   Fs_compat.mkdir_p base_path;
@@ -164,11 +203,12 @@ let test_replacement ~base_path ~registry case () =
       (`Assoc ["name", `String keeper_id; "trace_id", `String ("trace-" ^ keeper_id)]) |> ok in
   Keeper_meta_store.replace_snapshot config meta |> ok;
   ignore (Keeper_registry.For_testing.register ~base_path keeper_id meta);
-  let events = match case with
-    | Event_remains | Before_http ->
+  let with_event = case = Event_remains || case = Before_http in
+  let events =
+    if with_event then
       Keeper_event_queue.enqueue Keeper_event_queue.empty
         { post_id = "wake"; urgency = Normal; arrived_at = 1.; payload = Bootstrap }
-    | While_queued | Still_running | Unreadable -> Keeper_event_queue.empty in
+    else Keeper_event_queue.empty in
   let persist = Keeper_event_queue_persistence.persist ~base_path ~keeper_name:keeper_id in
   persist events;
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
@@ -179,16 +219,15 @@ let test_replacement ~base_path ~registry case () =
   Fun.protect ~finally:(fun () -> ignore (Store.close store)) @@ fun () ->
   let submit name =
     let operation_id = Keeper_chat_operation.Operation_id.of_string name |> ok in
-    ignore (Queue.submit store ~now:1. ~operation_id ~source:(`Assoc ["kind", `String "dashboard"])
-      ~input:(`Assoc ["message", `String "check the plan"]) |> stored);
-    operation_id in
-  let original = submit "original" in
+    let result = Queue.submit store ~now:1. ~operation_id ~source:(`Assoc ["kind", `String "dashboard"])
+      ~input:(`Assoc ["message", `String "check the plan"]) |> stored in
+    match result with
+    | Queue.Accepted op | Existing op -> operation_id, Keeper_librarian_context.source_of_chat op in
+  let original, _ = submit "original" in
   ignore (Queue.claim_next store ~now:2. |> stored);
   let working_context = Keeper_librarian_context_io.capture ~base_path ~keepers_dir ~keeper_name:keeper_id in
   check bool "capture reads the queues" true (working_context.unavailable = []);
-  let sources = match case with
-    | Event_remains | Before_http -> [`String "s1"; `String "s2"]
-    | While_queued | Still_running | Unreadable -> [`String "s1"] in
+  let sources = if with_event then [`String "s1"; `String "s2"] else [`String "s1"] in
   let input : Librarian.input =
     { turn_ref = Ids.Turn_ref.make ~trace_id:keeper_id ~absolute_turn:1
     ; goal_context = Librarian.No_task
@@ -199,15 +238,21 @@ let test_replacement ~base_path ~registry case () =
     `Assoc [ Librarian.wire_field_working_contexts,
       `List [`Assoc ["merge_contexts", `List []; "sources", `List sources;
                     "context", `String "The plan needs review."; "next_steps", `List []]] ] in
+  let review = case = Review_wait || case = Review_reply || case = Review_retry in
   let server = Fixture.start_server ~sw ~net ~clock
-      (Fixture.Reply_with (fun _ _ -> `Internal_server_error, "{}")) in
+      (if review then Fixture.Reply (Fixture.openai_response answer)
+       else Fixture.Reply_with (fun _ _ -> `Internal_server_error, "{}")) in
   let cli = Fixture.cli_primary_runtime in
   let http = "replacement-fixture" in
   ignore (Fixture.publish_registry ~lane_id:"librarian_exact"
-    ~slot_ids:(match case with Before_http | While_queued -> [http] | Still_running | Event_remains | Unreadable -> [])
+    ~slot_ids:(if review || case = Before_http || case = While_queued then [http] else [])
     ~official_clients:[cli]
     (Fixture.resolver_snapshot ~source:keeper_id [{ Fixture.id = http; base_url = server.base_url }])
     : Runtime_exact_output_registry.t);
+  let policy, reviewer, release = review_fixture ~sw ~net ~clock case in
+  Masc_test_deps.with_process_env "CONTEXT_REVIEW_TEST_KEY" (Some "synthetic") @@ fun () ->
+  Masc_test_deps.with_system_one_policy policy @@ fun () ->
+  Fun.protect ~finally:Lane.For_testing.reset @@ fun () ->
   let client_ran = ref false and wrote = ref false in
   let cli_runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ =
     client_ran := true;
@@ -215,25 +260,38 @@ let test_replacement ~base_path ~registry case () =
   Lane.init ~sw;
   let launch, begin_pass = Eio.Promise.create () in
   let next, started_next = Eio.Promise.create () in
+  let retired = match case with
+    | While_queued | Before_http | Review_wait | Review_reply | Review_retry -> true
+    | Still_running | Event_remains | Unreadable -> false in
   let enqueue work = Lane.submit ~base_path ~keeper_name:keeper_id work in
   let run () =
     Eio.Promise.await launch;
-    Runtime.run_best_effort ~cli_runner ~base_path ~keepers_dir ~keeper_id
+    Librarian_runtime.run_best_effort ~cli_runner ~base_path ~keepers_dir ~keeper_id
       ~on_context_committed:(fun _ -> wrote := true) input in
   let replace () =
     (* The second question has identical prose but a distinct execution. *)
     if case <> Still_running then
       ignore (Keeper_chat_operation_settlement.succeed_running store ~now:3.
         ~operation_id:original ~outcome_ref:"answered" |> stored);
-    ignore (submit "another");
+    let _, another = submit "another" in
     if case = Before_http then persist Keeper_event_queue.empty;
     if case = Unreadable then Sys.rename path (path ^ ".away");
-    ignore (enqueue (fun () -> Eio.Promise.resolve started_next ())) in
+    ignore (enqueue (fun () ->
+      let fresh =
+        if not retired then None else
+        let input = Keeper_librarian_context_io.capture ~base_path ~keepers_dir ~keeper_name:keeper_id in
+        Some (input.unavailable = [] &&
+              match input.sources with
+              | [ source ] -> String.equal source.reference another.reference
+              | [] | _ :: _ :: _ -> false)
+      in
+      Eio.Promise.resolve started_next fresh)) in
   let await_next () =
-    Fixture.await_within_fixture_budget ~clock ~failure:"successor never ran" next in
+    let fresh = Fixture.await_within_fixture_budget ~clock ~failure:"successor never ran" next in
+    if retired then check (option bool) "successor captured only the new question" (Some true) fresh in
   (match case with
-   | While_queued ->
-     let runtime = Masc.Runtime.get_runtime_by_id cli |> Option.get in
+   | While_queued | Review_wait ->
+     let runtime = Runtime.get_runtime_by_id cli |> Option.get in
      let seats = Exact_lane_slots.account_scheduler runtime |> Option.get in
      let rec busy remaining f =
        if remaining = 0 then f ()
@@ -247,27 +305,46 @@ let test_replacement ~base_path ~registry case () =
        replace ();
        await_next ();
        check int "the new pass starts before the seat frees" 0 (Seats.snapshot seats).queue_length)
+   | Review_reply | Review_retry ->
+     ignore (enqueue run);
+     Eio.Promise.resolve begin_pass ();
+     Fixture.await_within_fixture_budget ~clock ~failure:"review never reached the server"
+       reviewer.first_request_arrived;
+     replace ();
+     Eio.Promise.resolve release ();
+     await_next ();
+     check int "the sent review finishes without asking a reserve" 1 (Fixture.post_count reviewer)
    | Before_http | Still_running | Event_remains | Unreadable ->
      ignore (enqueue run);
      replace ();
      Eio.Promise.resolve begin_pass ();
      await_next ());
-  let retired = match case with
-    | While_queued | Before_http -> true
-    | Still_running | Event_remains | Unreadable -> false in
   check bool "only confirmed departures skip the client" (not retired) !client_ran;
-  check int "only the earlier failed HTTP attempt reached the provider"
-    (if case = While_queued then 1 else 0) (Fixture.post_count server);
-  if retired then check bool "no context committed for the old input" false !wrote;
+  check int "only the dispatched draft reaches the provider"
+    (if case = While_queued || review then 1 else 0) (Fixture.post_count server);
+  if retired then (
+    check bool "no context committed for the old input" false !wrote;
+    check bool "no old draft is visible on disk" true
+      (Keeper_librarian_context.read ~keepers_dir ~keeper_id = Ok None));
   let history = Runs.replay (Filename.concat (Filename.dirname base_path) Runs.storage_filename) in
-  let recorded r = List.filter (fun (v : Runs.run) -> v.actor = keeper_id) (Runs.list_runs r) in
+  let recorded r = List.filter_map (fun (v : Runs.run) ->
+    if v.actor = keeper_id then Runs.get r ~run_id:v.run_id else None) (Runs.list_runs r) in
   let actual = recorded registry in
   check bool "live and replayed run agree" true (actual = recorded history);
   match actual with
-  | [{ status = Runs.Completed { outcome; selected_slot; output; _ }; _ }] ->
+  | [{ status = Runs.Completed { outcome; selected_slot; output; usage; _ }; _ }] ->
     if retired then (
       check bool "superseded pass ended without a provider failure" true (outcome = Runs.Cancelled);
-      check (option string) "preserve any prior call" (if case = While_queued then Some http else None) selected_slot;
+      check (option string) "preserve any prior call"
+        (if case = While_queued || review then Some http else None) selected_slot;
+      if review then (
+        let open Yojson.Safe.Util in
+        check bool "preserve usage of the completed draft" true (Option.is_some usage);
+        check string "the review evidence survives withdrawal"
+          (if case = Review_reply then "judged" else "withdrawn")
+          (member "context_review" output |> member "status" |> to_string);
+        check string "the writer never attempts the old version" "not_attempted"
+          (member "context_write" output |> member "status" |> to_string));
       check string "the receipt identifies a withdrawal" "sources_departed"
         Yojson.Safe.Util.(member "reason" output |> to_string))
     else check bool "a newer wake alone cannot retire a question" true (outcome = Runs.Succeeded)
@@ -303,6 +380,12 @@ let () =
             (test_replacement ~base_path ~registry While_queued)
         ; Alcotest.test_case "inputs left before HTTP dispatch" `Quick
             (test_replacement ~base_path ~registry Before_http)
+        ; Alcotest.test_case "a queued review releases its place without losing draft usage" `Quick
+            (test_replacement ~base_path ~registry Review_wait)
+        ; Alcotest.test_case "a late faithful review cannot publish a superseded context" `Quick
+            (test_replacement ~base_path ~registry Review_reply)
+        ; Alcotest.test_case "withdrawal after a review error stops the reserve server" `Quick
+            (test_replacement ~base_path ~registry Review_retry)
         ; Alcotest.test_case "the captured question still runs" `Quick
             (test_replacement ~base_path ~registry Still_running)
         ; Alcotest.test_case "an original queue event remains after the question ends" `Quick

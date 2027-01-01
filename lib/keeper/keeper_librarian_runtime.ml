@@ -345,6 +345,16 @@ let run_best_effort
                run_id
                (Exact_lane_run_registry.completion_error_to_string error)
          in
+         let retire selected_slot =
+           (* Keep dispatched calls, usage, and any review receipt. Only
+              the successor may settle the newly captured inputs. *)
+           complete
+             ?selected_slot
+             ?usage:!observed_usage
+             Exact_lane_run_registry.Cancelled
+             (`Assoc [ "reason", `String "sources_departed" ]);
+           Eio.Fiber.check ()
+         in
          (try
             let result =
               let open Result.Syntax in
@@ -382,35 +392,58 @@ let run_best_effort
                   |> Result.map_error (fun error -> Lane_failed error))
               in
               let selected_slot = served_slot_id served_slot in
-              let context_review =
-                Keeper_librarian_context_review.run
-                  ~observe:(fun observation -> observed_context_review := Some observation)
-                  ~clock
-                  ~keeper_id
-                  ~input:inp.working_context
-                  ~proposed
-                  ()
+              let finished = Ok (`Finished (exact_output, selected_slot)) in
+              let retired = Ok (`Retired selected_slot) in
+              let withdrawal =
+                Option.map
+                  (fun (watch : Keeper_memory_lane.replacement) ->
+                    { System_one_order.requested = watch.superseded; await = watch.await })
+                  replacement
               in
-              (match Keeper_librarian_context_review.withholding_kind context_review with
+              let departed () =
+                Option.exists (fun job -> job.System_one_order.requested ()) withdrawal
+              in
+              let module Review = Keeper_librarian_context_review in
+              let disposition =
+                if departed () then Review.Withdrawn
+                else
+                  Review.run
+                    ?withdrawal
+                    ~observe:(fun observation -> observed_context_review := Some observation)
+                    ~clock
+                    ~keeper_id
+                    ~input:inp.working_context
+                    ~proposed
+                    ()
+                  |> Review.withholding_kind
+              in
+              (match disposition with
+               | Withdrawn -> retired
+               | (Needs_revision | Review_failed _) when departed () -> retired
                | Needs_revision ->
                  context_write := Withheld;
                  Log.Keeper.info
                    ~keeper_name:keeper_id
                    "working context withheld by review: pockets=%d"
-                   (List.length proposed)
+                   (List.length proposed);
+                 finished
                | Review_failed reason ->
                  context_write := Withheld;
                  Log.Keeper.warn
                    ~keeper_name:keeper_id
                    "working context withheld fail-closed (%s): pockets=%d"
                    reason
-                   (List.length proposed)
+                   (List.length proposed);
+                 finished
                | Not_withheld ->
                  context_write := Outcome_unconfirmed;
                  (try
                     match
                       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                        Keeper_librarian_context.commit
+                        (* A sent question can finish long after its inputs.
+                           Recheck on the writer, including its pool wait. *)
+                        if departed () then None else
+                        Some (Keeper_librarian_context.commit
                           ~keepers_dir
                           ~keeper_id
                           ~expected_version:
@@ -430,9 +463,12 @@ let run_best_effort
                                (fun (s : Keeper_librarian_context.source) ->
                                   List.mem s.reference references)
                                inp.working_context.sources)
-                          proposed)
+                          proposed))
                     with
-                    | Ok working ->
+                    | None ->
+                      context_write := Not_attempted;
+                      retired
+                    | Some (Ok working) ->
                       context_write := Committed (Keeper_librarian_context.version working);
                       on_context_committed (Keeper_librarian_context.version working);
                       (match
@@ -456,24 +492,27 @@ let run_best_effort
                          Log.Keeper.warn
                            ~keeper_name:keeper_id
                            "working context reference publication failed: %s"
-                           detail)
-                    | Error detail ->
+                           detail);
+                      finished
+                    | Some (Error detail) ->
                       context_write := Write_failed detail;
                       Log.Keeper.warn
                         ~keeper_name:keeper_id
                         "working context not committed; original intake continues: %s"
-                        detail
+                        detail;
+                      finished
                   with
                   | Eio.Cancel.Cancelled _ as exn -> raise exn
                   | exn ->
                     Log.Keeper.warn
                       ~keeper_name:keeper_id
                       "working context commit failed independently of memory: %s"
-                      (Printexc.to_string exn)));
-              Ok (exact_output, selected_slot)
+                      (Printexc.to_string exn);
+                    finished))
             in
             match result with
-            | Ok (exact_output, selected_slot) ->
+            | Ok (`Retired selected_slot) -> retire (Some selected_slot)
+            | Ok (`Finished (exact_output, selected_slot)) ->
               complete
                 ~selected_slot
                 ?usage:!observed_usage
@@ -484,14 +523,8 @@ let run_best_effort
                    ]);
               Eio.Fiber.check ()
             | Error (Lane_failed error) when Keeper_librarian_walk.withdrawn error ->
-              (* The successor owns the next capture and any empty-queue
-                 settlement. Retain prior visits but write no stale answer. *)
-              complete
-                ?selected_slot:(Keeper_librarian_walk.selected_slot error)
-                Exact_lane_run_registry.Cancelled
-                (`Assoc [ "reason", `String "sources_departed" ]);
-              Eio.Fiber.check ()
-            | Error error ->
+              retire (Keeper_librarian_walk.selected_slot error)
+            | Error ((Lane_failed _ | Prompt_render_failed _) as error) ->
               let evidence = extraction_failure_evidence error in
               Option.iter on_cli_input_limit evidence.measured_cli_capacity;
               let detail = extraction_error_to_string error in

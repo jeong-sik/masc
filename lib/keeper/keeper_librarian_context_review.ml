@@ -28,6 +28,7 @@ type request = { destinations : System_one_client.destination_id list; state : Y
 type result =
   | Judged of { receipt : System_one_client.evaluated; verdict : verdict }
   | Invalid_answer of { receipt : System_one_client.evaluated; detail : string }
+  | Stopped of System_one_client.failure
   | Failed of System_one_client.failure
 type skip_reason = No_contexts | Unavailable of System_one_config.unavailable_reason
   | Invalid_question of string
@@ -105,6 +106,7 @@ let observation_to_yojson = function
     let fields = match result with
       | Judged {receipt; verdict} -> ["status", `String "judged"; "verdict", `String (label verdict); "response", receipt_json receipt]
       | Invalid_answer {receipt; detail} -> ["status", `String "invalid_answer"; "detail", `String detail; "response", receipt_json receipt]
+      | Stopped failure -> ["status", `String "withdrawn"; "failure", System_one_client.failure_to_yojson failure]
       | Failed failure -> ["status", `String "failed"; "failure", System_one_client.failure_to_yojson failure]
     in `Assoc (fields @
       [ "elapsed_s", `Float elapsed_s
@@ -113,6 +115,7 @@ let observation_to_yojson = function
 
 type withholding_kind =
   | Not_withheld
+  | Withdrawn
   | Needs_revision
   | Review_failed of string
 
@@ -121,6 +124,7 @@ let withholding_kind = function
   | Complete { result = Judged { verdict = Faithful | Insufficient_evidence; _ }; _ } ->
     Not_withheld
   | Checking _ -> Review_failed "review incomplete"
+  | Complete { result = Stopped _; _ } -> Withdrawn
   | Complete { result = Judged { verdict = Needs_revision; _ }; _ } -> Needs_revision
   | Complete { result = Invalid_answer { detail; _ }; _ } ->
     Review_failed ("invalid review answer: " ^ detail)
@@ -128,7 +132,7 @@ let withholding_kind = function
     Review_failed
       ("review failed: " ^ Yojson.Safe.to_string (System_one_client.failure_to_yojson failure))
 
-let run ?(observe = fun _ -> ()) ~clock ~keeper_id ~input ~proposed () =
+let run ?withdrawal ?(observe = fun _ -> ()) ~clock ~keeper_id ~input ~proposed () =
   let finish observation = observe observation; observation in
   if proposed = [] then finish (Skipped No_contexts) else
   let policy = System_one_config.current () in
@@ -145,7 +149,7 @@ let run ?(observe = fun _ -> ()) ~clock ~keeper_id ~input ~proposed () =
     let now () = Eio.Time.now clock in
     let started = now () in
     let ask destinations =
-      System_one_client.evaluate ~clock ~destinations
+      System_one_client.evaluate ?withdrawal ~clock ~destinations
         ~state:request.state ~questions:[question_id, request.question] ()
     in
     let reviewed, resumed_after_settings_change =
@@ -162,7 +166,13 @@ let run ?(observe = fun _ -> ()) ~clock ~keeper_id ~input ~proposed () =
     match reviewed with
       | Error failure when System_one_client.withdrawn_before_dispatch failure ->
         finish (Skipped (Unavailable Policy_changed))
-      | Error failure -> complete (Failed failure)
+      | Error failure ->
+        let stopped (attempt : System_one_client.attempt) =
+          attempt.refusal = System_one_client.Not_dispatched Request_withdrawn
+        in
+        if List.exists stopped (System_one_client.attempts failure)
+        then complete (Stopped failure)
+        else complete (Failed failure)
       | Ok receipt ->
         let decoded = match receipt.response.answers with
           | [id, answer] when String.equal id question_id -> Decision.decode_choice choices answer

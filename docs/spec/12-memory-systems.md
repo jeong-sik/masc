@@ -187,6 +187,10 @@ the separate working-context pass. See `Lane_run_identity.keeps_run_records`.
 When another working-context pass is queued for the same Keeper, the
 current pass checks its original event revisions and chat execution
 identities while waiting for capacity and before each outgoing call.
+The same check covers draft generation, the optional context review
+(including any reserve destination), and the final write. A dispatched
+review finishes normally. Its receipt and the draft usage remain visible
+even when the draft is no longer eligible for publication.
 If both queues can be read and every captured source has left, it releases
 its place and records `cancelled` with output reason `sources_departed`.
 Any earlier model attempts stay in the run record. A running question

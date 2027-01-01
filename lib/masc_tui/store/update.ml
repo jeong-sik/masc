@@ -226,11 +226,26 @@ let apply_resize ~now (m : Model.t) ~cols ~rows =
       else (next, [])
   | (Some _ | None), (Some _ | None) -> (next, [])
 
+(* A mismatch suspends streams until this probe finishes. There is no
+   automatic follow-up for a failed health request outside server startup. *)
+let after_failed_probe ~now (m : Model.t) =
+  match m.server_identity.mismatch_state with
+  | Model.Mismatch_none when Option.is_none m.held_verification_reason
+                             || Rbac.is_authenticated m.auth_session -> m
+  | Model.Mismatch_none | Model.Mismatch_recovering | Model.Mismatch_halted ->
+      let server_identity =
+        { m.server_identity with mismatch_state = Model.Mismatch_halted }
+      in
+      { m with server_identity }
+      |> Model.with_toast ~now ~level:Model.Toast_warning
+           (Say.make ~ko:"작업공간 재연결에 실패했습니다. r 키로 다시 연결하세요."
+              ~en:"Workspace reconnect failed. Press r to retry.")
+
 let apply_server_health ~now (m : Model.t)
     (result : (Wire_common.server_health, Msg.startup_probe_error) result) =
   match result with
   | Ok health ->
-      let m = Update_session.forget_local_start m in
+      let m = Update_session.forget_local_start m |> Update_session.suspend_verification_reason in
       let workspace =
         match health.scope with
         | Wire_common.Public_health -> None
@@ -354,7 +369,7 @@ let apply_server_health ~now (m : Model.t)
                ~context:(Say.make ~ko:"서버 헬스 확인" ~en:"Server health check") err m
            in
            (match m.server_starting with
-            | None when not (Msg.is_authorization_zone_uncertain err) -> (recorded, cmds)
+            | None when not (Msg.is_authorization_zone_uncertain err) -> (after_failed_probe ~now recorded, cmds)
             | None | Some _ ->
                 let next_session =
                   Rbac.Auth_unavailable { reason = Msg.http_error_detail err }
@@ -478,6 +493,9 @@ let step_raw ~now (m : Model.t) = function
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_health };
           Cmd.Voice_cmd Cmd.Probe_capabilities;
         ] )
+  | (Msg.Paste_text _ | Msg.Mouse_event _)
+    when Option.is_some m.held_verification_reason && Option.is_none m.nav.overlay ->
+      m, []
   | Msg.Key_event ev ->
       Update_key.apply_key_event ~now (Mouse_selection.clear_mouse_selection m) ev
   | Msg.Paste_text text ->
@@ -1650,6 +1668,7 @@ let step_unguarded ~now (m : Model.t) msg =
     else { m with freshness = { m.freshness with last_mono } }
   in
   let next0, cmds = step_raw ~now m msg in
+  let next0, cmds = Update_session.restore_verification_if_visible next0 cmds in
   let next0, scene_cmds = Memory_scene_view.reconcile ~now ~before:m next0 in
   let next0, poll_cmds = (match msg with
     | Msg.Tick _ -> Memory_scene_view.tick ~now next0

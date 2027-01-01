@@ -273,6 +273,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                req =
                  Cmd.Post_verification_verdict
                    {
+                     expected_workspace = { base_path = "/repo"; masc_root = "/repo/.masc" };
                      verification_id = "ver-100";
                      verdict = Wire_verification.Verdict_approve;
                      _;
@@ -301,12 +302,39 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
        (Some (Nav.Inline_action Nav.Schedule_form)));
 
   (* Verification_inspector: [a] approve, [x] -> Verification_reject modal -> submit, [Space] JSON *)
+  let operator : Wire_common.auth_whoami =
+    { principal = { kind = Rbac.Human; id = "reviewer-1" }; role = Rbac.Admin;
+      binding = { kind = Rbac.Session; id = "review-session" } }
+  in
+  let reconnect (m : Model.t) health who =
+    let probing, reads =
+      Update.step ~now:t1 m (Msg.Server_health_result { epoch = m.epoch; result = Ok health })
+    in
+    Alcotest.(check bool) "the reason is hidden until identity confirmation" true
+      (Option.is_none probing.inline_modal);
+    let connected, effects =
+      Update.step ~now:t2 probing
+        (Msg.Http_reply { epoch = probing.epoch; reply = Msg.Reply_auth_whoami (Ok who) })
+    in
+    Alcotest.(check bool) "reconnecting never sends a decision" false
+      (has_cmd (function Cmd.Http_post _ -> true | _ -> false) (reads @ effects));
+    connected
+  in
+  let original = { (sample_health ()) with scope = Wire_common.Full_health ws_id } in
+  let connected = reconnect (Model.initial ()) original operator in
   let m_vdive =
     {
-      m_work with
+      connected with
+      work = m_work.work;
       nav = { m_work.nav with inspector = Some (Nav.Verification_inspector "ver-100") };
     }
   in
+  let unnamed = { m_vdive with server_identity = { m_vdive.server_identity with workspace = None } } in
+  let _, approval = step unnamed (char_key "a") in
+  let rejected, _ = step unnamed (char_key "x") in
+  Alcotest.(check bool) "neither key can decide an unnamed workspace" true
+    (not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) approval)
+     && Option.is_none rejected.inline_modal);
   let _, cmds_vapp = step m_vdive (char_key "a") in
   Alcotest.(check bool) "Verification_inspector [a] emits Verdict_approve" true
     (has_cmd
@@ -316,6 +344,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                req =
                  Cmd.Post_verification_verdict
                    {
+                     expected_workspace = { base_path = "/repo"; masc_root = "/repo/.masc" };
                      verification_id = "ver-100";
                      verdict = Wire_verification.Verdict_approve;
                      _;
@@ -328,8 +357,180 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   let m_vrej, _ = step m_vdive (char_key "x") in
   Alcotest.(check bool) "Verification_inspector [x] opens Verification_reject modal" true
     (Option.equal Nav.equal_overlay m_vrej.nav.overlay
-       (Some (Nav.Inline_action (Nav.Verification_reject "ver-100"))));
+       (Some (Nav.Inline_action (Nav.Verification_reject
+          { task_id = "task-100"; verification_id = "ver-100";
+            workspace_base_path = "/repo"; workspace_masc_root = "/repo/.masc" }))));
   let m_vrej_typed, _ = step m_vrej (char_key "b") in
+  let check_kept (m : Model.t) =
+    match m.inline_modal with
+    | None -> Alcotest.fail "the unsent reason was lost"
+    | Some modal ->
+        Alcotest.(check string) "the original reason is still visible" "b"
+          (Modal_form.modal_field_value ~key:"reason" modal);
+        Alcotest.(check bool) "the original form is open and explains the refusal" true
+          (Option.equal Nav.equal_overlay m.nav.overlay m_vrej.nav.overlay
+           && Option.is_some modal.error && not modal.submitting)
+  in
+  let refuse_move (m : Model.t) =
+    let after, cmds = step m (key Keymap.Input.Enter) in
+    Alcotest.(check bool) "changed target never submits" false
+      (has_cmd (function Cmd.Http_post _ -> true | _ -> false) cmds);
+    check_kept after
+  in
+  let while_probing, _ =
+    Update.step ~now:t1 m_vrej_typed
+      (Msg.Server_health_result { epoch = m_vrej_typed.epoch; result = Ok original })
+  in
+  let now = Clock.Mono.after_s t1 10. in
+  let through_help opening overlay closing who =
+    let keypress m ev = Update.step ~now m (Msg.Key_event ev) in
+    let protected, writes =
+      List.fold_left (fun (m, acc) msg ->
+        let m, effects = Update.step ~now m msg in
+        m, effects @ acc)
+        (while_probing, [])
+        [ Msg.Key_event (char_key "1"); Msg.Key_event (char_key "a");
+          Msg.Paste_text "private comment"; Msg.Key_event (key Keymap.Input.Enter) ]
+    in
+    Alcotest.(check bool) "a slow probe does not send input to the workspace" true
+      (Option.is_none protected.inline_modal && Option.is_none protected.nav.overlay
+       && Nav.equal_workspace protected.nav.workspace Nav.Work
+       && Option.equal Nav.equal_inspector protected.nav.inspector while_probing.nav.inspector
+       && not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) writes));
+    let looking, _ = keypress protected opening in
+    let in_front m = Option.equal Nav.equal_overlay (Some overlay) m.Model.nav.overlay in
+    Alcotest.(check bool) "can open the requested overlay during the probe" true (in_front looking);
+    let identified, _ =
+      Update.step ~now looking
+        (Msg.Http_reply { epoch = looking.epoch; reply = Msg.Reply_auth_whoami (Ok who) })
+    in
+    Alcotest.(check bool) "the probe cannot close someone else's overlay" true
+      (in_front identified && Option.is_none identified.inline_modal);
+    let shown, commands = keypress identified closing in
+    Alcotest.(check bool) "closing an overlay never submits the suspended form" false
+      (has_cmd (function Cmd.Http_post _ -> true | _ -> false) commands);
+    shown
+  in
+  let from_help = through_help (char_key "?") Nav.Help (char_key "?") operator in
+  check_kept from_help;
+  refuse_move from_help;
+  let from_palette =
+    through_help (char_key ~ctrl:true "k") Nav.Palette (key Keymap.Input.Escape) operator
+  in
+  check_kept from_palette;
+  let unrelated =
+    through_help (char_key "?") Nav.Help (char_key "?")
+      { operator with principal = { operator.principal with id = "reviewer-2" } }
+  in
+  Alcotest.(check bool) "closing help cannot reveal the previous owner's input" true
+    (Option.is_none unrelated.inline_modal && Option.is_none unrelated.held_verification_reason);
+  let moved = reconnect m_vrej_typed (sample_health ()) operator in
+  Alcotest.(check bool) "the old list was cleared on a fresh epoch" true
+    (not (Epoch.equal m_vrej_typed.epoch moved.epoch)
+     && Work_store.verifications_list moved.work = []);
+  check_kept moved;
+  refuse_move moved;
+  (* An identically named submission in the new workspace cannot claim the draft. *)
+  refuse_move { moved with work = m_work.work };
+  let mismatch = Msg.Workspace_mismatch {
+    expected_instance = Some "inst-9"; observed_instance = Some "inst-2";
+    observed_workspace_sha256 = Some "ws-sha-2"; message = "workspace changed" }
+  in
+  let hidden, recovery =
+    Update.step ~now:t1 m_vrej_typed
+      (Msg.Server_health_result { epoch = m_vrej_typed.epoch;
+        result = Error (Msg.startup_probe_error mismatch) })
+  in
+  Alcotest.(check bool) "automatic reconnect hides the form before asking about the server" true
+    (Option.is_none hidden.inline_modal && Option.is_none hidden.nav.overlay
+     && has_get_health recovery
+     && not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) recovery));
+  let timed_out, effects =
+    let failure = Msg.startup_probe_error (Msg.Transport Health.Timeout) in
+    Update.step ~now hidden
+      (Msg.Server_health_result { epoch = hidden.epoch; result = Error failure })
+  in
+  Alcotest.(check bool) "a failed handshake stops for an explicit retry without sending" true
+    (timed_out.server_identity.mismatch_state = Model.Mismatch_halted
+     && Option.is_none timed_out.inline_modal && Option.is_some timed_out.held_verification_reason
+     && Option.exists (fun (toast : Model.toast) -> toast.level = Model.Toast_warning) timed_out.toast
+     && not (has_get_health effects)
+     && not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) effects));
+  let retry, commands =
+    Update.step ~now timed_out (Msg.Key_event (char_key "r"))
+  in
+  Alcotest.(check bool) "refresh retries only the handshake, under a new epoch" true
+    (retry.server_identity.mismatch_state = Model.Mismatch_recovering
+     && not (Epoch.equal timed_out.epoch retry.epoch)
+     && has_get_health commands
+     && not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) commands));
+  let waiting, redundant = Update.step ~now retry (Msg.Key_event (char_key "r")) in
+  Alcotest.(check bool) "a repeated press does not start a second handshake" false
+    (has_get_health redundant);
+  let obsolete, _ =
+    Update.step ~now waiting (Msg.Server_health_result { epoch = timed_out.epoch; result = Ok original })
+  in
+  Alcotest.(check bool) "late health cannot restore a reason without identity" true
+    (Option.is_none obsolete.inline_modal && Option.is_some obsolete.held_verification_reason);
+  let recovered = reconnect obsolete original operator in
+  check_kept recovered;
+  refuse_move recovered;
+  let restored = reconnect hidden (sample_health ()) operator in
+  check_kept restored;
+  refuse_move restored;
+  let third = { original with scope = Wire_common.Full_health
+    { ws_id with base_path = "/third"; masc_root = "/third/.masc" } } in
+  let another = reconnect restored third operator in
+  check_kept another;
+  refuse_move another;
+  let returned = reconnect another original operator in
+  check_kept returned;
+  refuse_move returned;
+  let fresh, _ =
+    let reply = Msg.Reply_verifications { view = `Pending;
+      generation = returned.work.verification_generation;
+      result = Ok { requests = [ver1]; coverage = awaiting_coverage } } in
+    Update.step ~now:t2 returned (Msg.Http_reply { epoch = returned.epoch; reply })
+  in
+  let _, sent = step fresh (key Keymap.Input.Enter) in
+  Alcotest.(check bool) "only the refreshed original submission can receive that reason" true
+    (has_cmd (function
+      | Cmd.Http_post { req = Cmd.Post_verification_verdict
+          { verification_id = "ver-100"; task_id = "task-100";
+            expected_workspace = { base_path = "/repo"; masc_root = "/repo/.masc" };
+            verdict = Wire_verification.Verdict_reject { reason = "b" }; _ }; _ } -> true
+      | _ -> false) sent);
+  List.iter (fun who ->
+    let next = reconnect hidden (sample_health ()) who in
+    Alcotest.(check bool) "another identity, role or session cannot see the reason" true
+      (Option.is_none next.inline_modal && Option.is_none next.held_verification_reason
+       && not (Option.equal Nav.equal_overlay next.nav.overlay m_vrej.nav.overlay)))
+    [ { operator with principal = { operator.principal with id = "reviewer-2" } };
+      { operator with role = Rbac.Worker };
+      { operator with binding = { operator.binding with id = "session-2" } } ];
+  List.iter (fun workspace ->
+    refuse_move { m_vrej_typed with server_identity =
+      { m_vrej_typed.server_identity with workspace } })
+    [None; Some {ws_id with base_path = "/other"}; Some {ws_id with masc_root = "/new/.masc"}];
+  refuse_move { m_vrej_typed with work =
+    Work_store.apply_verifications ~coverage:awaiting_coverage ~observed_at:t0
+      [{ ver1 with task_id = "task-b" }] m_vrej_typed.work };
+  List.iter (fun error ->
+    let reply = Msg.Reply_work_mutation {
+      label = Say.literal "rejected"; attention_id = None; keeper = None;
+      decision_kind = Some Work_store.Decision_verification_rejected;
+      target_id = Some "ver-100"; result = Error error;
+    } in
+    let failed, reads =
+      Update.step ~now:t1 m_vdive (Msg.Http_reply { epoch = m_vdive.epoch; reply })
+    in
+    Alcotest.(check bool) "an unconfirmed verdict warns and rereads without repeating the write" true
+      (Option.exists (fun (toast : Model.toast) -> toast.level = Model.Toast_warning) failed.toast
+       && Result.is_error (Work_store.verification_read_allows_verdict failed.work)
+       && has_cmd (function Cmd.Http_get {req = Cmd.Get_verifications _; _} -> true | _ -> false) reads
+       && has_cmd (function Cmd.Http_get {req = Cmd.Get_planning; _} -> true | _ -> false) reads
+       && not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) reads)))
+    [ Msg.Decode_error "Unexpected HTTP status"; Msg.Transport Health.Timeout ];
   let m_vrej_done, cmds_vrej = step m_vrej_typed (key Keymap.Input.Enter) in
   Alcotest.(check bool) "Verification_reject submit emits Verdict_reject" true
     (has_cmd
@@ -339,6 +540,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                req =
                  Cmd.Post_verification_verdict
                    {
+                     expected_workspace = { base_path = "/repo"; masc_root = "/repo/.masc" };
                      verification_id = "ver-100";
                      verdict = Wire_verification.Verdict_reject _;
                      _;

@@ -4,7 +4,7 @@
 module Form = Update_submit_form
 
 val reject_gate : Form.t -> string -> Form.sent
-val reject_verification : Form.t -> string -> Form.sent
+val reject_verification : Form.t -> Masc_tui_core.Nav.verification_target -> Form.sent
 val overrule_harness : Form.t -> notes_hash:string -> append:bool -> Form.sent
 val create_task : Form.t -> Form.sent
 val change_task : Form.t -> task_id:string -> Form.sent

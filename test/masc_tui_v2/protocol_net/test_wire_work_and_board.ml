@@ -330,12 +330,13 @@ let test_wire_work () =
             (read ~offset:6 `Pending (pending ~total:5 ())) : Wire_verification.verification_snapshot);
   let verdict_json =
     Wire_verification.encode_verification_verdict ~task_id:"task-10"
+      ~expected_workspace:{ base_path = "/repo"; masc_root = "/repo/.masc" }
       ~verification_id:"ver-99"
       ~verdict:(Wire_verification.Verdict_reject { reason = "missing test" })
       ~notes:(Some "please add")
   in
   Alcotest.(check (list string)) "verdict allowlist"
-    [ "notes"; "reason"; "task_id"; "verdict"; "verification_id" ]
+    [ "expected_workspace"; "notes"; "reason"; "task_id"; "verdict"; "verification_id" ]
     (assoc_keys verdict_json);
   Alcotest.(check string) "verdict reject" "reject"
     (expect_ok "verdict" (Wire_common.required_nonblank_string verdict_json "verdict"));

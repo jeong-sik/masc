@@ -146,7 +146,11 @@ let read_verifications ~now ids (m : Model.t) =
 
 (* Work > Pipeline with the keys on the card of the waiting verifications. *)
 let on_the_verification_card ids (m : Model.t) =
+  let workspace : Wire_common.workspace_identity =
+    { instance_id = None; base_path = "/repo"; masc_root = "/repo/.masc"; workspace_sha256 = None }
+  in
   { m with
+    server_identity = { m.server_identity with workspace = Some workspace };
     nav = { m.nav with workspace = Nav.Work; pane_index = 1 };
     work =
       m.work

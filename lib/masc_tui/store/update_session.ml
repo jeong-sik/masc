@@ -368,7 +368,7 @@ let forget_owner (m : Model.t) =
   in
   let runtime = { m.runtime with addon_pending_actions = []; addon_action_visit = None;
                      addon_last_action_receipt = Observed.unreported; addon_operator_preview = None } in
-  { m with drafts; chat_origin = None; runtime }, commands
+  { m with drafts; chat_origin = None; held_verification_reason = None; runtime }, commands
 
 let purge_session_scoped_state (m : Model.t) : Model.t =
   let viewer = Some (Nav.System_gate Nav.Media_viewer) in
@@ -431,6 +431,7 @@ let purge_session_scoped_state (m : Model.t) : Model.t =
   {
     m with
     direct_attempt = None;
+    held_verification_reason = None;
     fleet;
     work;
     knowledge;
@@ -650,10 +651,89 @@ let finish_auth_transition ~server_starting ~now ~(next_session : Rbac.auth_sess
     (next, sync_cmd :: View_fetches.bootstrap_fetches next)
   else ({ m with auth_session = next_session }, [])
 
+(* Retain only the input fields and the identity which typed them. No
+   active form is visible while the server is proving who is connected.
+   The target is never inferred from the most recent workspace. *)
+let suspend_verification_reason (m : Model.t) =
+  (match m.inline_modal with
+   | Some { kind = (Nav.Verification_reject target as kind); submitting = false;
+            fields; active_field; _ }
+     when Rbac.is_authenticated m.auth_session
+          && Rbac_policy.can_access_inline_action m.auth_session kind
+          && Option.equal Nav.equal_overlay m.nav.overlay (Some (Nav.Inline_action kind)) ->
+       let held_verification_reason = Some {
+         Model.reason_owner = m.auth_session;
+         reason_target = target;
+         reason_fields = fields;
+         reason_active = active_field;
+         reason_cursor = m.nav.modal_edit_cursor;
+       } in
+       let nav = { m.nav with overlay = None; return_overlay = None; modal_edit_cursor = 0 } in
+       { m with nav; inline_modal = None; held_verification_reason }
+       |> Model.with_toast ~now:m.freshness.last_mono ~level:Model.Toast_info
+            (Say.make ~ko:"계정을 확인하는 동안 반려 사유 입력이 잠시 멈춥니다."
+               ~en:"Editing the reason is paused while checking your identity.")
+   | _ -> m) [@warning "-4"]
+
+let resume_verification_reason (held : Model.held_verification_reason) (m : Model.t) commands =
+  let kind = Nav.Verification_reject held.reason_target in
+  let verified =
+    Rbac.is_authenticated m.auth_session
+    && not (Rbac.session_identity_changed ~prev:held.reason_owner ~next:m.auth_session)
+    && Rbac_policy.can_access_inline_action m.auth_session kind
+  in
+  match m.server_identity.workspace with
+  | Some _ when verified && (Option.is_some m.nav.overlay || Option.is_some m.inline_modal) ->
+      { m with held_verification_reason = Some held }, commands
+  | Some ws when verified ->
+      let m = { m with held_verification_reason = None } in
+      let original =
+        Work_decisions.same_verification_workspace held.reason_target
+          ~base_path:ws.base_path ~masc_root:ws.masc_root
+      in
+      let message =
+        if original then
+          Say.make ~ko:"다시 연결했습니다. 최신 검증 요청을 확인한 뒤 반려해 주세요."
+            ~en:"Reconnected. Check the current submission before rejecting it."
+        else Work_decisions.verification_workspace_changed
+      in
+      let modal =
+        { (Modal_form.inline_modal_for kind) with fields = held.reason_fields;
+          active_field = held.reason_active; error = Some (Say.resolve m.lang message) }
+      in
+      let nav =
+        { m.nav with overlay = Some (Nav.Inline_action kind); modal_edit_cursor = held.reason_cursor }
+      in
+      let m = { m with nav; inline_modal = Some modal } in
+      if not original then m, commands
+      else
+        (* Only a fresh pending row can re-enable submission on return.
+           Replace a bootstrap read of the all-requests view, if present. *)
+        let work =
+          match m.work.verification_view with
+          | `All -> Work_store.toggle_verification_view m.work
+          | `Pending -> Work_store.invalidate_verifications m.work
+        in
+        let others =
+          List.filter
+            ((function Cmd.Http_get { req = Cmd.Get_verifications _; _ } -> false | _ -> true)
+             [@warning "-4"]) commands
+        in
+        { m with work },
+        others @ [ Cmd.Http_get { epoch = m.epoch; req = View_fetches.verification_requests_read work } ]
+  | Some _ | None -> { m with held_verification_reason = None }, commands
+
+let restore_verification_if_visible (m : Model.t) commands =
+  match m.held_verification_reason with
+  | Some held when Rbac.is_authenticated m.auth_session
+                   && Option.is_none m.nav.overlay && Option.is_none m.inline_modal ->
+      resume_verification_reason held m commands
+  | Some _ | None -> m, commands
+
 (* Health may already have replaced a signed-in session with Probing_identity.
    Resolve who owns the drafts before any bootstrap read can use an operation id. *)
 let transition_auth_session ~server_starting ~now ~next_session (m : Model.t) =
-  let m, stop =
+  let m, stop, resume =
     match next_session with
     | Rbac.Signed_out _ ->
         (* A probe can hide the previous login from [finish_auth_transition].
@@ -661,8 +741,9 @@ let transition_auth_session ~server_starting ~now ~next_session (m : Model.t) =
         let after_probe =
           Option.is_some m.chat_origin && not (Rbac.is_authenticated m.auth_session)
         in
-        forget_owner (if after_probe then { m with epoch = Epoch.next m.epoch } else m)
-    | Rbac.Auth_unavailable _ | Rbac.Probing_health | Rbac.Probing_identity _ -> m, []
+        let m, stop = forget_owner (if after_probe then { m with epoch = Epoch.next m.epoch } else m) in
+        m, stop, None
+    | Rbac.Auth_unavailable _ | Rbac.Probing_health | Rbac.Probing_identity _ -> m, [], None
     | Rbac.Signed_in _ ->
         let here =
           Option.map
@@ -676,6 +757,8 @@ let transition_auth_session ~server_starting ~now ~next_session (m : Model.t) =
           | Some (prev, workspace) ->
               workspace <> here || Rbac.session_identity_changed ~prev ~next:next_session
         in
+        let m = if moved then suspend_verification_reason m else m in
+        let resume = m.held_verification_reason in
         let m, stop =
           if not moved then m, []
           else
@@ -686,9 +769,14 @@ let transition_auth_session ~server_starting ~now ~next_session (m : Model.t) =
             else
               purge_session_scoped_state { m with epoch = Epoch.next m.epoch }, stop
         in
-        { m with chat_origin = Some (next_session, here) }, stop
+        { m with chat_origin = Some (next_session, here) }, stop, resume
   in
   let next, commands = finish_auth_transition ~server_starting ~now ~next_session m in
+  let next, commands =
+    match resume with
+    | None -> next, commands
+    | Some held -> resume_verification_reason held next commands
+  in
   next, stop @ commands
 
 let apply_auth_session_transition = transition_auth_session ~server_starting:None

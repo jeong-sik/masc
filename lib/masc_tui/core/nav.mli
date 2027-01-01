@@ -117,10 +117,17 @@ type goal_measure_target = {
   workspace_masc_root : string;
 }
 
+type verification_target = {
+  task_id : string;
+  verification_id : string;
+  workspace_base_path : string;
+  workspace_masc_root : string;
+}
+
 type inline_action_kind =
   | Btw_query
   | Gate_reject of string
-  | Verification_reject of string
+  | Verification_reject of verification_target
   | Harness_overrule of string
   | Task_cancel of string
   | Goal_drop of string

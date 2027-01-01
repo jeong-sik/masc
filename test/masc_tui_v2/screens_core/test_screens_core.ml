@@ -1398,7 +1398,8 @@ let test_all_7_overlays () =
             [
               Nav.Btw_query;
               Nav.Gate_reject "gate-1";
-              Nav.Verification_reject "ver-1";
+              Nav.Verification_reject { task_id = "task-1"; verification_id = "ver-1";
+                 workspace_base_path = "/repo"; workspace_masc_root = "/repo/.masc" };
               Nav.Task_cancel "task-3898";
               Nav.Goal_drop "goal-1";
               Nav.Schedule_form;

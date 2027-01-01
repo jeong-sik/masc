@@ -141,8 +141,12 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   | Post_goal_confirmation { goal_id; proof; submission_id } ->
       let result = read (Wire_goal_confirmation.decode_confirmed proof) in
       say (Reply_goal_confirmation_sent { goal_id; submission_id; result })
-  | Post_verification_verdict { task_id; verification_id; verdict; _ } -> (
-      let send () = read (Wire_verification.decode_verification_verdict ~task_id ~verification_id ~verdict) in
+  | Post_verification_verdict { expected_workspace; task_id; verification_id; verdict; _ } -> (
+      let send () =
+        Executor_http.post_and_decode ~expected_status:200 ~wait t ~path ~body
+          ~decode:(Wire_verification.decode_verification_verdict ~expected_workspace
+                     ~task_id ~verification_id ~verdict)
+      in
       let decided = decided ~target_id:verification_id ~send in
       match verdict with
       | Verdict_approve ->

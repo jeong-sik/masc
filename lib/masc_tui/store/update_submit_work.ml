@@ -33,18 +33,30 @@ let reject_gate (form : Form.t) id =
     (Cmd.Post_gate_resolution
        { id; via; approved = false; reason = Some (Form.text form "reason") })
 
-let reject_verification (form : Form.t) verification_id =
+let reject_verification (form : Form.t) (target : Nav.verification_target) =
+  let verification_id = target.verification_id in
+  let say = Say.resolve form.m.lang in
+  let* () =
+    Form.require
+      (Option.exists
+         (fun (ws : Wire_common.expected_workspace) ->
+           Work_decisions.same_verification_workspace target
+             ~base_path:ws.base_path ~masc_root:ws.masc_root)
+         (Model.expected_workspace_of form.m))
+      (say Work_decisions.verification_workspace_changed)
+  in
   let* v =
     Work_store.verifications_list form.m.work
     |> List.find_opt (fun (v : Wire_verification.verification_request) ->
-        String.equal v.request_id verification_id)
+        String.equal v.request_id verification_id && String.equal v.task_id target.task_id)
     |> Option.to_result
          ~none:
-           (Printf.sprintf "Verification request %s not found" verification_id)
+           (say (Say.make ~ko:"검증 대상이 달라졌습니다. 요청을 다시 확인해 주세요."
+                   ~en:"The verification target changed. Review the request again."))
   in
-  let* () =
+  let* expected_workspace =
     Work_decisions.check_verification_verdict_precondition form.m v
-    |> Result.map_error (Say.resolve form.m.lang)
+    |> Result.map_error say
   in
   Form.close_and_post form
     (Say.make
@@ -52,6 +64,7 @@ let reject_verification (form : Form.t) verification_id =
        ~en:("Submitting verification rejection: " ^ v.task_title))
     (Cmd.Post_verification_verdict
        {
+         expected_workspace;
          task_id = v.task_id;
          verification_id;
          verdict =

@@ -572,7 +572,8 @@ let test_axis_b_overlay_isolation_matrix () =
       ("Overlay/Modal/BtwSubmitting", with_modal ~submitting:true Nav.Btw_query);
       ("Overlay/Modal/GateReject", with_modal (Nav.Gate_reject "gate-1"));
       ( "Overlay/Modal/VerifReject"
-      , with_modal (Nav.Verification_reject "task-1") );
+      , with_modal (Nav.Verification_reject { task_id = "task-1"; verification_id = "ver-1";
+                 workspace_base_path = "/repo"; workspace_masc_root = "/repo/.masc" }) );
       ("Overlay/Modal/TaskCancel", with_modal (Nav.Task_cancel "task-1"));
       ("Overlay/Modal/ScheduleForm", with_modal Nav.Schedule_form);
       ("Overlay/Modal/ConnectorForm", with_modal Nav.Connector_form);

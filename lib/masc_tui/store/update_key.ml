@@ -80,6 +80,18 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
   let norm = Keymap.normalize_key_event ev in
   match Update_key_arms.settle ~now m norm with
   | Update_key_arms.Cancelled m -> (m, [])
+  | Update_key_arms.Goes_on m when Option.is_some m.held_verification_reason
+                                     && Option.is_none m.nav.overlay ->
+      (* A slow handshake can outlast the ordinary burst-of-typing guard.
+         Never deliver the next letter or Enter to the workspace below. *)
+      let allowed =
+        match m.server_identity.mismatch_state with
+        | Model.Mismatch_halted -> [ Keymap.Refresh; Keymap.Quit_app; Keymap.Open_help ]
+        | Model.Mismatch_none | Model.Mismatch_recovering ->
+            [ Keymap.Quit_app; Keymap.Open_help; Keymap.Open_palette ]
+      in
+      Update_key_dispatch.run_only allowed
+        ~scope_chain:[ Keymap.Unfocused_nav; Keymap.Global ] ~now m norm
   | Update_key_arms.Goes_on m ->
       if Model.is_too_small_viewport m.viewport then
         Update_key_dispatch.quit_only ~now m norm

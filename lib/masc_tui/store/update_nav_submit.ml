@@ -17,7 +17,7 @@ let submit ~append (form : Form.t) =
         (Chat_submit.start_btw_query ~now:form.now
            ~prompt:(Form.text form "prompt") form.m)
   | Nav.Gate_reject id -> Work.reject_gate form id
-  | Nav.Verification_reject id -> Work.reject_verification form id
+  | Nav.Verification_reject target -> Work.reject_verification form target
   | Nav.Harness_overrule notes_hash -> Work.overrule_harness form ~notes_hash ~append
   | Nav.Task_create_form -> Work.create_task form
   | Nav.Task_transition_form { task_id } -> Work.change_task form ~task_id

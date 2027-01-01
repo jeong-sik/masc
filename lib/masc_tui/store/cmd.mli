@@ -290,6 +290,7 @@ type post_request =
       proof : Wire_goal_confirmation.proof;
     }
   | Post_verification_verdict of {
+      expected_workspace : Wire_common.expected_workspace;
       task_id : string;
       verification_id : string;
       verdict : Wire_verification.operator_verdict;

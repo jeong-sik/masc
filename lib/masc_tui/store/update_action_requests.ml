@@ -53,6 +53,7 @@ let refresh ~now (m : Model.t) =
     | Model.Mismatch_none | Model.Mismatch_recovering -> false
   in
   if needs_handshake then
+    let m = Update_session.suspend_verification_reason m in
     let next_epoch = Epoch.next m.epoch in
     let server_identity =
       {

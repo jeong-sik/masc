@@ -198,6 +198,14 @@ type goal_proof_read =
   | Reading_goal_proof of int
   | Goal_standing of Wire_goal_confirmation.standing
 
+type held_verification_reason = {
+  reason_owner : Rbac.auth_session;
+  reason_target : Nav.verification_target;
+  reason_fields : modal_form_field list;
+  reason_active : int;
+  reason_cursor : int;
+}
+
 type inline_modal_state = {
   kind : Nav.inline_action_kind;
   fields : modal_form_field list;
@@ -384,6 +392,7 @@ type t = {
   palette : palette_state;
   global_search : Global_search_store.t;
   inline_modal : inline_modal_state option;
+  held_verification_reason : held_verification_reason option;
   direct_attempt : direct_attempt option;
   (** The author's single outstanding Direct post survives closing the
       editor. A refused first send restores the editable fields once. *)

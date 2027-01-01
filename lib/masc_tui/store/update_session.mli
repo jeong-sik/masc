@@ -29,6 +29,14 @@ val revert_runtime_token_to_default :
     fresh epoch bump, disallowed/personal state purge, SSE drain, and [/health]
     re-probe. *)
 
+val suspend_verification_reason : Model.t -> Model.t
+(** Hide an unsent rejection during a handshake. Only the same signed-in
+    owner can recover its fields, still bound to the original submission. *)
+
+val restore_verification_if_visible : Model.t -> Cmd.t list -> Model.t * Cmd.t list
+(** A verified owner may still be looking at another overlay when the
+    probe finishes. Reopen the draft as soon as the overlay closes. *)
+
 val apply_auth_session_transition :
   now:Clock.Mono.t ->
   next_session:Rbac.auth_session ->
@@ -37,7 +45,9 @@ val apply_auth_session_transition :
 (** Transition [model.auth_session] to [next_session], handling initial auth
     completion, [Nav.Auth_gate] entry on auth loss, and in-place privilege
     demotion / identity-switch cleanup (epoch bump, modal/editor teardown,
-    restricted cache purge, and SSE stream resync). *)
+    restricted cache purge, and SSE stream resync). A successful workspace
+    move with the same verified identity and binding retains an open unsent
+    rejection reason on its original target with a review notice. *)
 
 
 val maybe_recheck_auth : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list

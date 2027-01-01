@@ -214,13 +214,23 @@ let schedule_history ~now
             ~source:Health.Source_client_http ~ko:"회차 원장 조회"
             ~en:"Schedule run history fetch" err m))
 
-let asks ~now
+let asks ~now ~generation
     (result : (Wire_approvals.ask_row list, Msg.http_error) result)
     (m : Model.t) =
-  match result with
+  if not (Int.equal generation m.attention.ask_reads.generation) then
+    match result with
+    | Ok _ -> m, []
+    | Error err ->
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"질문 목록 조회" ~en:"Asks fetch" err m
+  else match result with
   | Ok asks ->
       let work = Work_store.apply_asks ~observed_at:now asks m.work in
-      (Model.rebuild_attention { m with work }, [])
+      let attention =
+        if Observed.is_stale work.asks then m.attention
+        else { m.attention with ask_reads = Attention.confirmed_read m.attention.ask_reads }
+      in
+      (Model.rebuild_attention { m with work; attention }, [])
   | Error err ->
       Update_reply_failure.read_err_reply ~now
         ~fail:
@@ -230,15 +240,25 @@ let asks ~now
         ~source:Health.Source_client_http ~ko:"질문 목록 조회"
         ~en:"Asks fetch" err m
 
-let tool_approvals ~now
+let tool_approvals ~now ~generation
     (result : (Wire_approvals.held_tool_approval list, Msg.http_error) result)
     (m : Model.t) =
-  match result with
+  if not (Int.equal generation m.attention.tool_reads.generation) then
+    match result with
+    | Ok _ -> m, []
+    | Error err ->
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"도구 승인 대기 조회" ~en:"Tool approvals fetch" err m
+  else match result with
   | Ok approvals ->
       let work =
         Work_store.apply_tool_approvals ~observed_at:now approvals m.work
       in
-      (Model.rebuild_attention { m with work }, [])
+      let attention =
+        if Observed.is_stale work.tool_approvals then m.attention
+        else { m.attention with tool_reads = Attention.confirmed_read m.attention.tool_reads }
+      in
+      (Model.rebuild_attention { m with work; attention }, [])
   | Error err ->
       Update_reply_failure.read_err_reply ~now
         ~fail:
@@ -373,6 +393,28 @@ let decision_needs_refresh = function
   | Msg.Http_error { status; _ } -> status = 408 || status = 409 || status >= 500
   | Msg.Workspace_mismatch _ -> false
 
+(* Retire the old reservation as well as its replies. Otherwise an earlier
+   notice can mark the first post-decision read stale, or its pending GET
+   can block the read that needs to observe the write. *)
+let refresh_asks ~check (m : Model.t) cmds =
+  let attention =
+    { m.attention with ask_reads = Attention.after_decision ~check m.attention.ask_reads }
+  in
+  let work = { m.work with asks = Observed.settle Observed.answer_not_ready m.work.asks } in
+  let next = { m with attention; work } in
+  next, Cmd.Http_get { epoch = m.epoch; req = View_fetches.asks_read next } :: cmds
+
+let refresh_tools ~check (m : Model.t) cmds =
+  let attention =
+    { m.attention with tool_reads = Attention.after_decision ~check m.attention.tool_reads }
+  in
+  let work =
+    { m.work with
+      tool_approvals = Observed.settle Observed.answer_not_ready m.work.tool_approvals }
+  in
+  let next = { m with attention; work } in
+  next, Cmd.Http_get { epoch = m.epoch; req = View_fetches.tool_approvals_read next } :: cmds
+
 let refresh_verdict ~epoch work =
   let work = Work_store.invalidate_verifications work |> Work_store.invalidate_planning in
   work,
@@ -481,7 +523,9 @@ let work_mutation ?(level = Model.Toast_success) ~now
         { m with nav; ask_modal; attention; work }
         |> Model.with_toast ~now ~level label
       in
-      (next, follow_cmds)
+      if decision_kind = Some Work_store.Decision_ask_answered then
+        refresh_asks ~check:None next follow_cmds
+      else next, follow_cmds
   | Error err ->
       let context = Say.make ~ko:"결정 기록 확인" ~en:"Check decision recording" in
       let failed, cmds =
@@ -515,11 +559,9 @@ let work_mutation ?(level = Model.Toast_success) ~now
            in
            let failed = Model.with_toast ~now ~level:Model.Toast_warning notice { failed with work } in
            failed, cmds @ reads
-       | Some Work_store.Decision_ask_answered when decision_needs_refresh err ->
-           let work = { failed.work with asks = Observed.invalidate failed.work.asks } in
-           ( { failed with work }
-           , Cmd.Http_get { epoch = failed.epoch;
-                            req = Cmd.Get_asks { keeper = None; include_resolved = false } } :: cmds )
+       | Some Work_store.Decision_ask_answered
+         when decision_needs_refresh err && Rbac.is_authenticated failed.auth_session ->
+           refresh_asks ~check:attention_id failed cmds
        | None
        | Some (Decision_ask_answered | Decision_tool_approved | Decision_tool_denied
               | Decision_gate_approved | Decision_gate_rejected | Decision_goal_confirmed
@@ -627,7 +669,8 @@ let tool_approval ~now
           Attention.advance_after_resolution ~query:attention_query
             ~resolved_id:attention_id m.attention
         in
-        ({ m with attention; work } |> Model.with_toast ~now ~level label, [])
+        let next = Model.with_toast ~now ~level label { m with attention; work } in
+        refresh_tools ~check:None next []
       in
       match outcome with
       | Wire_approvals.Tool_approval_settled ->
@@ -650,8 +693,6 @@ let tool_approval ~now
               m with
               attention = Attention.clear_in_flight ~id:attention_id m.attention;
             }
-            |> on_work (fun (x : Work_store.t) ->
-                   { x with tool_approvals = Observed.invalidate x.tool_approvals })
             |> Model.with_toast ~now ~level:Model.Toast_warning
                  (Say.make
                     ~ko:("기다리는 호출이 없어 " ^ noun_ko ^ "이 적용되지 않았습니다")
@@ -659,7 +700,7 @@ let tool_approval ~now
                       ("No call was waiting, so the " ^ noun_en
                      ^ " was not applied"))
           in
-          (next, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_tool_approvals } ]))
+          refresh_tools ~check:(Some attention_id) next [])
   | Error err ->
       let context =
         match decision with
@@ -669,8 +710,7 @@ let tool_approval ~now
       in
       let failed, cmds = fail_decision_post ~now ~attention_id:(Some attention_id) ~context err m in
       if decision_needs_refresh err && Rbac.is_authenticated failed.auth_session then
-        let work = { failed.work with tool_approvals = Observed.invalidate failed.work.tool_approvals } in
-        { failed with work }, Cmd.Http_get { epoch = failed.epoch; req = Cmd.Get_tool_approvals } :: cmds
+        refresh_tools ~check:(Some attention_id) failed cmds
       else failed, cmds
 
 let harness_health_started (since_ns : Clock.Mono.t) (m : Model.t) =

@@ -1,6 +1,9 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+let asks_read (m : Model.t) = Cmd.Get_asks m.attention.ask_reads.generation
+let tool_approvals_read (m : Model.t) = Cmd.Get_tool_approvals m.attention.tool_reads.generation
+
 (* Every read of the personal rows goes through these two. A session that may
    not read them gets a view that says why, instead of a GET the RBAC filter
    would drop and leave the view reading forever. *)
@@ -1192,8 +1195,8 @@ let fetches_for_workspace ~force (m : Model.t) =
            Cmd.Get_world_memory
       |> add_if
            (needs_fetch ~force m.work.asks)
-           (Cmd.Get_asks { keeper = None; include_resolved = false })
-      |> add_if (needs_fetch ~force m.work.tool_approvals) Cmd.Get_tool_approvals
+           (asks_read m)
+      |> add_if (needs_fetch ~force m.work.tool_approvals) (tool_approvals_read m)
       |> add_if (needs_fetch ~force m.work.gate_pending) Cmd.Get_gate_pending
       |> add_if (needs_planning ~force m) Cmd.Get_planning
       |> add_if
@@ -1250,10 +1253,10 @@ let fetches_for_workspace ~force (m : Model.t) =
           []
           |> add_if
                (needs_fetch ~force m.work.asks)
-               (Cmd.Get_asks { keeper = None; include_resolved = false })
+               (asks_read m)
           |> add_if
                (needs_fetch ~force m.work.tool_approvals)
-               Cmd.Get_tool_approvals
+               (tool_approvals_read m)
           |> add_if
                (needs_fetch ~force m.work.gate_snapshot
                || needs_fetch ~force m.work.gate_pending)
@@ -1864,10 +1867,10 @@ let fetches_for_workspace ~force (m : Model.t) =
 
 (* The reads the rail's attention count is built from
    ([Model.rebuild_attention]). The rail is drawn on every screen. *)
-let attention_reads =
+let attention_reads m =
   [
-    Cmd.Get_asks { keeper = None; include_resolved = false };
-    Cmd.Get_tool_approvals;
+    asks_read m;
+    tool_approvals_read m;
     Cmd.Get_gate_pending;
     Cmd.Get_planning;
   ]
@@ -2026,7 +2029,7 @@ let board_reads_for_new_filter ~(before : Model.t) (m : Model.t) =
         | _ -> false) [@warning "-4"])
       (fetches_for_current_view m)
 
-let fetches_for_whole_screen m = plan_view ~force:true ~also:attention_reads m
+let fetches_for_whole_screen m = plan_view ~force:true ~also:(attention_reads m) m
 
 (* The sidebar's Keepers, the rail's disk warning and the project's name are on
    every screen too. *)
@@ -2034,7 +2037,7 @@ let fetches_after_lost_notices m =
   plan_view ~force:true
     ~also:
       (Cmd.Get_dashboard_shell :: Cmd.Get_keepers_roster :: Cmd.Get_sandboxes
-       :: (attention_reads @ unsettled_message_reads m))
+       :: (attention_reads m @ unsettled_message_reads m))
     m
 
 let overlay_fetches (m : Model.t) =
@@ -2209,8 +2212,8 @@ let bootstrap_fetches (m : Model.t) =
       Cmd.Get_tui_preferences (Preference_writes.generation m.config.preference_writes);
       Cmd.Get_dashboard_shell;
       Cmd.Get_keepers_roster;
-      Cmd.Get_asks { keeper = None; include_resolved = false };
-      Cmd.Get_tool_approvals;
+      asks_read m;
+      tool_approvals_read m;
       Cmd.Get_gate_pending;
       Cmd.Get_planning;
       Cmd.Get_schedules { cursor = None };

@@ -115,9 +115,12 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_schedule_page { generation; _ }
   | Cmd.Get_schedule_history { generation; _ } ->
       scoped (Printf.sprintf "#schedule-%d" generation)
+  (* A decision's readback must not join a read that predates the write. *)
+  | Cmd.Get_asks generation | Cmd.Get_tool_approvals generation ->
+      scoped (Printf.sprintf "#decision=%d" generation)
   | Cmd.Get_tool_series _
-  | Cmd.Get_planning | Cmd.Get_verifications _ | Cmd.Get_asks _
-  | Cmd.Get_tool_approvals | Cmd.Get_gate_pending | Cmd.Get_artifacts _
+  | Cmd.Get_planning | Cmd.Get_verifications _
+  | Cmd.Get_gate_pending | Cmd.Get_artifacts _
   | Cmd.Get_workspace_file _ ->
       scoped ""
   | Cmd.Get_harness_correction { submission_id; _ } ->

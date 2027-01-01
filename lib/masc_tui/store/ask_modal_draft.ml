@@ -110,7 +110,8 @@ let ask_modal_build_answers (m : Model.t) (modal : Model.ask_modal) =
 
 let keeper_ask_status (m : Model.t) (ask : Wire_approvals.ask_row) : Model.ask_live_status =
   let attn_id = Attention.ask_id ~keeper:ask.keeper ~ask_id:ask.ask_id in
-  if Attention.is_in_flight ~id:attn_id m.Model.attention then Model.Ask_live_in_flight
+  if Attention.is_checking ~id:attn_id m.attention then Model.Ask_live_closed
+  else if Attention.is_in_flight ~id:attn_id m.attention then Model.Ask_live_in_flight
   else
     let open_in_attention =
       List.exists

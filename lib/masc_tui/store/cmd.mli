@@ -44,8 +44,9 @@ type get_request =
   | Get_schedules of { cursor : string option }
   | Get_schedule_page of Wire_schedules.schedule_page_query
   | Get_schedule_history of Wire_schedules.schedule_history_query
-  | Get_asks of { keeper : string option; include_resolved : bool }
-  | Get_tool_approvals
+  (* Read generations are local to each global list. *)
+  | Get_asks of int
+  | Get_tool_approvals of int
   | Get_gate_pending
   | Get_shop_receipts of { target : Wire_wardrobe.target; generation : int; before_seq : int option }
   | Get_memory_scene of Wire_wardrobe.scene_request

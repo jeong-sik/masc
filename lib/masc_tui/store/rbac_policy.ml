@@ -115,7 +115,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_keeper_memory_health _
   | Cmd.Get_verifications _
   | Cmd.Get_asks _
-  | Cmd.Get_tool_approvals
+  | Cmd.Get_tool_approvals _
   | Cmd.Get_gate_pending
   | Cmd.Get_tool_approval_modes
   | Cmd.Get_gate_tool_events _
@@ -981,12 +981,12 @@ let actionable_approval_item (m : Model.t) =
       match
         Attention.current_filtered_item ~query:m.work.filter_query m.attention
       with
-      | Some e when not (Attention.is_in_flight ~id:e.id m.attention) -> Some e
+      | Some e when not (Attention.busy ~id:e.id m.attention) -> Some e
       | Some _ | None -> None
     else None
   else if on_pulse_attention m then
     match Attention.current_filtered_item ~query:"" m.attention with
-    | Some e when not (Attention.is_in_flight ~id:e.id m.attention) -> Some e
+    | Some e when not (Attention.busy ~id:e.id m.attention) -> Some e
     | Some _ | None -> None
   else Fast_approval_strip.fast_approval_strip_item m
 

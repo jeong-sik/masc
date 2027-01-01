@@ -112,14 +112,14 @@ let test_three_channel_separation () =
   let m8, _ =
     Update.step ~now:t1 m7
       (Msg.Http_reply
-         { epoch = m7.epoch; reply = Msg.Reply_asks (Ok [ sample_ask () ]) })
+         { epoch = m7.epoch; reply = Msg.Reply_asks (0, Ok [ sample_ask () ]) })
   in
   let m9, _ =
     Update.step ~now:t1 m8
       (Msg.Http_reply
          {
            epoch = m8.epoch;
-           reply = Msg.Reply_tool_approvals (Ok [ sample_tool_approval () ]);
+           reply = Msg.Reply_tool_approvals (0, Ok [ sample_tool_approval () ]);
          })
   in
   Alcotest.(check int) "3 attention items" 3 (Attention.count m9.attention);
@@ -260,6 +260,15 @@ let test_three_channel_separation () =
     (Attention.count (Model.rebuild_attention m12).attention);
   Alcotest.(check int) "recent 24h decision recorded" 1
     (List.length m12.work.recent_decisions_24h);
+  let delayed m reply =
+    fst (Update.step ~now:t2 m (Msg.Http_reply { epoch = m12.epoch; reply }))
+  in
+  let old_asks = Msg.Reply_asks (0, Ok [ sample_ask () ]) in
+  let delayed_asks = delayed m12 old_asks in
+  Alcotest.(check int) "a list started before the answer cannot restore it" 2
+    (Attention.count delayed_asks.attention);
+  Alcotest.(check bool) "the old list cannot settle the answer's read" true
+    (Observed.is_stale delayed_asks.work.asks);
   (* The fast approval of tool:ap-1 is still in flight. Its answer decides
      whether the item is resolved. *)
   let tool_result result =
@@ -316,12 +325,23 @@ let test_three_channel_separation () =
     true
     (List.exists
        (function
-         | Cmd.Http_get { req = Cmd.Get_tool_approvals; _ } -> true
+         | Cmd.Http_get { req = Cmd.Get_tool_approvals 1; _ } -> true
          | _ -> false)
        cmds_unclaimed);
   let m_settled, _ =
     Update.step ~now:t2 m12 (tool_reply Wire_approvals.Tool_approval_settled)
   in
+  let old_tools = Msg.Reply_tool_approvals (0, Ok [ sample_tool_approval () ]) in
+  let delayed_tools = delayed (delayed m_settled old_tools) old_asks in
+  Alcotest.(check int) "old reads cannot restore either of two confirmed decisions" 1
+    (Attention.count delayed_tools.attention);
+  let current = delayed m_settled (Msg.Reply_tool_approvals (1, Ok [])) in
+  let late_error =
+    delayed current (Msg.Reply_tool_approvals (0, Error (Msg.Transport Health.Timeout)))
+  in
+  Alcotest.(check bool) "an old failure cannot spoil the newer list" true
+    (not (Observed.is_stale late_error.work.tool_approvals)
+     && Option.is_none (Observed.read_failure late_error.work.tool_approvals));
   Alcotest.(check int) "a settled approval resolves the item" 1
     (Attention.count m_settled.attention);
   Alcotest.(check int) "a settled call stays settled when the queue is rebuilt" 1
@@ -435,9 +455,9 @@ let test_exact_settlement_releases_last_attention_selection () =
                        work = Work_store.set_tab Nav.Work_inbox m.work } in
   let reply (m : Model.t) response =
     fst (Update.step ~now:t1 m (Msg.Http_reply { epoch = m.epoch; reply = response })) in
-  let inventory ids m =
+  let inventory ids (m : Model.t) =
     let rows = List.map (fun id -> sample_tool_approval ~id ()) ids in
-    reply m (Msg.Reply_tool_approvals (Ok rows)) in
+    reply m (Msg.Reply_tool_approvals (m.attention.tool_reads.generation, Ok rows)) in
   let settle m =
     reply m (Msg.Reply_tool_approval { keeper = "alpha"; approval_id = "A";
       attention_id = (Attention.tool_id ~keeper:"alpha" ~tool_call_id:"tc-1" ~approval_id:"A"); decision = Wire_approvals.Tool_approve;
@@ -453,6 +473,9 @@ let test_exact_settlement_releases_last_attention_selection () =
   let selected = select 0 (inventory ["A"] inbox) in
   let pending, sent = approve selected in
   Alcotest.(check (list string)) "submit the explicitly selected last approval" ["A"] sent;
+  let returned = inventory ["A"] (inventory [] pending) in
+  Alcotest.(check (list string)) "absence and reappearance cannot release an outstanding POST"
+    [] (snd (approve returned));
   let updated = inventory ["B"] (settle pending) in
   Alcotest.(check (list string)) "after its exact receipt the next arrival can be approved"
     ["B"] (snd (approve updated));
@@ -465,6 +488,25 @@ let test_exact_settlement_releases_last_attention_selection () =
   let settled = settle chosen in
   Alcotest.(check (list string)) "a late receipt preserves a newer manual selection"
     ["C"] (snd (approve settled));
+  let unseen id (m : Model.t) =
+    reply m (Msg.Reply_tool_approval {
+      keeper = "alpha"; approval_id = id;
+      attention_id = Attention.tool_id ~keeper:"alpha" ~tool_call_id:"tc-1" ~approval_id:id;
+      decision = Wire_approvals.Tool_approve;
+      result = Ok Wire_approvals.Tool_approval_no_waiting_call })
+  in
+  let first = select 0 (inventory ["A"; "B"] inbox) |> approve |> fst |> unseen "A" in
+  let next, sent = approve (select 1 first) in
+  Alcotest.(check (list string)) "an unclaimed call does not block another call" ["B"] sent;
+  let both = unseen "B" next in
+  let held = List.map (fun id -> sample_tool_approval ~id ()) ["A"; "B"] in
+  let late = reply both (Msg.Reply_tool_approvals (1, Ok held)) in
+  List.iter (fun index ->
+    Alcotest.(check (list string)) "a read between two decisions releases neither" []
+      (snd (approve (select index late)))) [0; 1];
+  let latest = inventory ["B"] late in
+  Alcotest.(check (list string)) "the new list reports which call still waits" ["B"]
+    (snd (approve (select 0 latest)));
   let manual = { selected with attention = Attention.set_auto_advance false selected.attention } in
   let still_manual = inventory ["B"] (settle (fst (approve manual))) in
   Alcotest.(check (list string)) "manual advance never arms another approval after settlement"
@@ -1275,8 +1317,8 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
       (not (Epoch.equal m.epoch m_locked.epoch));
     Alcotest.(check int) (label ^ ": attention in_flight_ids cleared") 0
       (List.length m.attention.in_flight_ids);
-    Alcotest.(check bool) (label ^ ": tool approval actionable again") true
-      (Option.is_some (Attention.top_fast_path m.attention));
+    Alcotest.(check bool) (label ^ ": a lost POST reply is not permission to resend") true
+      (Option.is_none (Attention.top_fast_path m.attention));
     (if expect_modals_closed then begin
        Alcotest.(check bool) (label ^ ": inline_modal closed") true
          (Option.is_none m.inline_modal);
@@ -1361,6 +1403,13 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
   check_locks_cleared ~label:"Offline refresh" ~expect_modals_closed:false
     m_ref cmds_ref;
 
+  let reconnected, _ =
+    Update.step ~now:(Clock.Mono.after_s t0 1.) m_ref
+      (Msg.Http_reply { epoch = m_ref.epoch; reply =
+         Msg.Reply_tool_approvals (m_ref.attention.tool_reads.generation, Ok [ sample_tool_approval ]) })
+  in
+  Alcotest.(check bool) "a current list can release a still-waiting approval" true
+    (Option.is_some (Attention.top_fast_path reconnected.attention));
   (* P1-7: Micro teleport_blocked opens visible overlay without mutating hidden workspace *)
   let m_micro_tool =
     let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:100 ~rows:20 () in

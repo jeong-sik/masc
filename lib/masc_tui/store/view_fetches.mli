@@ -4,6 +4,9 @@
     Skips already-fresh [Observed.Value] slices unless [force = true], ensuring
     zero idle polling. *)
 
+val asks_read : Model.t -> Cmd.get_request
+val tool_approvals_read : Model.t -> Cmd.get_request
+
 val fetches_for_current_view : ?force:bool -> Model.t -> Cmd.t list
 
 val board_reads_for_new_filter : before:Model.t -> Model.t -> Cmd.t list

@@ -470,8 +470,8 @@ type http_reply =
       Wire_schedules.schedule_page_query * (Wire_schedules.schedule_page, http_error) result
   | Reply_schedule_history of
       Wire_schedules.schedule_history_query * (Wire_schedules.schedule_history, http_error) result
-  | Reply_asks of (Wire_approvals.ask_row list, http_error) result
-  | Reply_tool_approvals of
+  | Reply_asks of int * (Wire_approvals.ask_row list, http_error) result
+  | Reply_tool_approvals of int *
       (Wire_approvals.held_tool_approval list, http_error) result
   | Reply_shop_receipts of { target : Wire_wardrobe.target; generation : int; before_seq : int option; result : (Wire_wardrobe.receipt_page, http_error) result }
   | Reply_memory_scene of Wire_wardrobe.scene_request * (Wire_wardrobe.scene_status, http_error) result

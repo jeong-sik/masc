@@ -50,6 +50,10 @@ let m_with_asks asks =
   }
   |> Model.rebuild_attention
 
+let questions generation result (m : Model.t) =
+  fst (Update.step ~now:t0 m
+    (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_asks (generation, result) }))
+
 let test_part1_ask_modal_and_honest_surfaces () =
   let single_ask = mk_single_ask () in
   let m0 = m_with_asks [ single_ask ] in
@@ -297,12 +301,30 @@ let test_part1_ask_modal_and_honest_surfaces () =
                   ]
             | Error _ -> false)
      | None -> false);
-  (* Retrying Ctrl+Enter after error resends exact preserved drafts and Ok closes modal *)
-  let m_retry, cmds_retry =
-    step m_all_err (mk_key ~ctrl:true Keymap.Input.Enter)
+  let retry m = step m (mk_key ~ctrl:true Keymap.Input.Enter) in
+  let waiting = Ok [ mq_ask ] in
+  let old = questions 0 waiting m_all_err in
+  let failed = questions 1 (Error (Msg.Transport Health.Timeout)) old in
+  let check_blocked label m =
+    Alcotest.(check bool) label true (Option.is_none (find_ask_post (snd (retry m))))
   in
-  Alcotest.(check bool) "Retry after error emits Post_ask_answer again" true
-    (Option.is_some (find_ask_post cmds_retry));
+  check_blocked "no immediate retry on a timeout" m_all_err;
+  check_blocked "an old list does not release the question" old;
+  let noticed, _ =
+    Update.step ~now:t0 old
+      (Msg.Sse_event
+        { epoch = old.epoch; event = Msg.Sse_observer_delivery
+            { cursor = Some 1; decoded = Wire_observer.Event (Wire_observer.Approval_changed
+                (Wire_observer.Keeper_asks_changed { keeper = "alpha" })) } })
+  in
+  check_blocked "a notice during readback keeps its response stale" (questions 1 waiting noticed);
+  check_blocked "a failed list does not release the question" failed;
+  check_blocked "a list without the question closes it" (questions 1 (Ok []) failed);
+  let changed = { mq_ask with viewer_can_answer = false } in
+  check_blocked "permission was lost in the meantime" (questions 1 (Ok [ changed ]) failed);
+  let m_retry, cmds_retry = retry (questions 1 waiting failed) in
+  Alcotest.(check bool) "after a fresh list retry sends the same preserved answers" true
+    (Option.is_some (find_ask_post cmds_retry) && find_ask_post cmds_retry = find_ask_post cmds_all);
   let m_retry_ok, _ =
     Update.step ~now:t0 m_retry
       (Msg.Http_reply
@@ -570,7 +592,8 @@ let test_answers_outlive_their_window () =
     ; ( "an answer that failed after its window closed"
       , fun m ->
           press m [ ctrl_enter; escape ]
-          |> ask_answer_reply (Error (Msg.Transport Health.Timeout)) )
+          |> ask_answer_reply (Error (Msg.Transport Health.Timeout))
+          |> questions 1 (Ok [ mk_multi_question_ask () ]) )
     ]
 
 let test_answers_go_when_they_are_over () =

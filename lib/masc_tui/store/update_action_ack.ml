@@ -76,9 +76,9 @@ let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
    GET goes out: the same slots [Update]'s step reserves for these GETs. *)
 let invalidate_reread_work_slot (work : Work_store.t) (cmd : Cmd.t) =
   (match cmd with
-   | Cmd.Http_get { req = Cmd.Get_asks { keeper = None; include_resolved = false }; _ } ->
+   | Cmd.Http_get { req = Cmd.Get_asks _; _ } ->
        { work with asks = Observed.invalidate work.asks }
-   | Cmd.Http_get { req = Cmd.Get_tool_approvals; _ } ->
+   | Cmd.Http_get { req = Cmd.Get_tool_approvals _; _ } ->
        { work with tool_approvals = Observed.invalidate work.tool_approvals }
    | Cmd.Http_get { req = Cmd.Get_gate_pending; _ } -> Work_store.invalidate_gate work
    | Cmd.Http_get { req = Cmd.Get_planning; _ } -> Work_store.invalidate_planning work

@@ -17,6 +17,8 @@ type entry = {
   created_at_unix : float option;
 }
 
+type reads = { generation : int; checking : string list }
+
 type t = {
   items : entry list;
   selected_id : string option;
@@ -24,7 +26,21 @@ type t = {
   triage_scroll_offset : int;
   auto_advance : bool;
   in_flight_ids : string list;
+  ask_reads : reads;
+  tool_reads : reads;
 }
+
+let initial_reads = { generation = 0; checking = [] }
+
+let after_decision ~check reads =
+  let checking =
+    match check with
+    | Some id -> id :: List.filter (fun other -> not (String.equal id other)) reads.checking
+    | None -> reads.checking
+  in
+  { generation = reads.generation + 1; checking }
+
+let confirmed_read reads = { reads with checking = [] }
 
 let empty =
   {
@@ -34,6 +50,8 @@ let empty =
     triage_scroll_offset = 0;
     auto_advance = true;
     in_flight_ids = [];
+    ask_reads = initial_reads;
+    tool_reads = initial_reads;
   }
 
 let urgency_rank = function
@@ -194,13 +212,9 @@ let rebuild ~asks ~tool_approvals ~gate_pending ~goals t =
     @ List.filter_map entry_of_goal goals
   in
   let items = sort_and_dedup raw in
-  let present_ids = List.map (fun (e : entry) -> e.id) items in
-  let in_flight_ids =
-    List.filter
-      (fun id -> List.exists (String.equal id) present_ids)
-      t.in_flight_ids
-  in
-  reanchor_unfiltered items { t with in_flight_ids }
+  (* The snapshot can temporarily omit a row while its POST is pending.
+     Only a write response or an epoch change can release the submission. *)
+  reanchor_unfiltered items t
 
 let remove_by_id id t =
   let items =
@@ -213,6 +227,12 @@ let remove_by_id id t =
 
 let is_in_flight ~id t = List.exists (String.equal id) t.in_flight_ids
 
+let is_checking ~id t =
+  List.exists (String.equal id) t.ask_reads.checking
+  || List.exists (String.equal id) t.tool_reads.checking
+
+let busy ~id t = is_in_flight ~id t || is_checking ~id t
+
 let mark_in_flight ~id t =
   if is_in_flight ~id t then t
   else { t with in_flight_ids = id :: t.in_flight_ids }
@@ -224,10 +244,19 @@ let clear_in_flight ~id t =
       List.filter (fun x -> not (String.equal x id)) t.in_flight_ids;
   }
 
-let clear_all_in_flight t =
+let detach_epoch t =
+  let wait reads id = { reads with checking = id :: reads.checking } in
+  let pending next (entry : entry) =
+    if not (is_in_flight ~id:entry.id t) then next
+    else
+      match entry.payload with
+      | Payload_ask _ -> { next with ask_reads = wait next.ask_reads entry.id }
+      | Payload_tool_approval _ -> { next with tool_reads = wait next.tool_reads entry.id }
+      | Payload_gate _ | Payload_goal_confirmation _ -> next
+  in
   match t.in_flight_ids with
   | [] -> t
-  | _ :: _ -> { t with in_flight_ids = [] }
+  | _ :: _ -> List.fold_left pending { t with in_flight_ids = [] } t.items
 
 let filtered_items ~query t =
   let q = String.trim query in
@@ -246,7 +275,7 @@ let filtered_items ~query t =
 
 let top_fast_path ?(query = "") ?(eligible = fun _ -> true) t =
   List.find_opt
-    (fun (e : entry) -> not (is_in_flight ~id:e.id t) && eligible e)
+    (fun (e : entry) -> not (busy ~id:e.id t) && eligible e)
     (filtered_items ~query t)
 
 let selected_index_in_filtered ~query t = selected_index (filtered_items ~query t) t
@@ -291,13 +320,13 @@ let advance_past_in_flight ?(query = "") t =
     | None -> t
     | Some cur_idx -> (
         match List.nth_opt xs cur_idx with
-        | Some cur when is_in_flight ~id:cur.id t -> (
+        | Some cur when busy ~id:cur.id t -> (
             let rec find_next offset =
               if offset >= len then None
               else
                 let idx = (cur_idx + offset) mod len in
                 match List.nth_opt xs idx with
-                | Some e when not (is_in_flight ~id:e.id t) -> Some idx
+                | Some e when not (busy ~id:e.id t) -> Some idx
                 | Some _ | None -> find_next (offset + 1)
             in
             match find_next 1 with

@@ -952,6 +952,8 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                 let tag, tok = attention_tag e.kind in
                 let inflight =
                   if Attention.is_in_flight ~id:e.id model.attention then " …"
+                  else if Attention.is_checking ~id:e.id model.attention then
+                    Say.resolve model.lang (Say.make ~ko:" (재확인 필요)" ~en:" (refresh required)")
                   else ""
                 in
                 let age_s =

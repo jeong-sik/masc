@@ -1128,7 +1128,7 @@ let apply_agent_core (m : Model.t) (ev : Wire_observer.agent_core_event) =
       ( { m with infra; work = { m.work with asks = Observed.invalidate m.work.asks } }
       , [
           get_cmd m.epoch
-            (Cmd.Get_asks { keeper = None; include_resolved = false });
+            (View_fetches.asks_read m);
         ] )
   | Wire_observer.Telemetry
   | Wire_observer.Turn_started
@@ -1521,7 +1521,7 @@ let apply_observer_event ~now (m : Model.t) = function
                 tool_approvals = Observed.invalidate next.work.tool_approvals;
               }
             in
-            ({ next with work }, [ get_cmd next.epoch Cmd.Get_tool_approvals ])
+            ({ next with work }, [ get_cmd next.epoch (View_fetches.tool_approvals_read next) ])
         | Wire_chat_stream.Chunk_tool_approval_event { refresh_approvals = false; _ }
         | Wire_chat_stream.Chunk_tool_end { execution_id = None; _ }
         | Wire_chat_stream.Chunk_accepted
@@ -1577,7 +1577,7 @@ let apply_observer_event ~now (m : Model.t) = function
           ( { m with
               work =
                 { m.work with tool_approvals = Observed.invalidate m.work.tool_approvals } },
-            [ get_cmd m.epoch Cmd.Get_tool_approvals ] )
+            [ get_cmd m.epoch (View_fetches.tool_approvals_read m) ] )
       | Wire_observer.Tool_approval_mode_changed _ ->
           let work =
             {
@@ -1592,7 +1592,7 @@ let apply_observer_event ~now (m : Model.t) = function
           ( { m with work = { m.work with asks = Observed.invalidate m.work.asks } }
           , [
               get_cmd m.epoch
-                (Cmd.Get_asks { keeper = None; include_resolved = false });
+                (View_fetches.asks_read m);
             ] ))
   | Wire_observer.Gate_connector_changed _ -> reread_connectors m
   | Wire_observer.Keeper_event_queue_changed _ ->
@@ -2084,7 +2084,7 @@ let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?position ~chunk
             tool_approvals = Observed.invalidate next.work.tool_approvals;
           }
         in
-        ({ next with work }, cmds @ [ get_cmd next.epoch Cmd.Get_tool_approvals ])
+        ({ next with work }, cmds @ [ get_cmd next.epoch (View_fetches.tool_approvals_read next) ])
     | Wire_chat_stream.Chunk_accepted { interactive_outcome; _ } ->
         let next =
           match steer_outcome_notice interactive_outcome with

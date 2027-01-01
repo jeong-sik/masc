@@ -83,10 +83,11 @@ let first_screen () =
 
 (* Requests of one kind that came at the same time wait in the order of their
    ids. *)
-let with_tools approvals m =
-  reply ~now:loaded_at m (Msg.Reply_tool_approvals (Ok approvals))
+let with_tools approvals (m : Model.t) =
+  reply ~now:loaded_at m (Msg.Reply_tool_approvals (m.attention.tool_reads.generation, Ok approvals))
 
-let with_asks asks m = reply ~now:loaded_at m (Msg.Reply_asks (Ok asks))
+let with_asks asks (m : Model.t) =
+  reply ~now:loaded_at m (Msg.Reply_asks (m.attention.ask_reads.generation, Ok asks))
 let with_questions ids = with_asks (List.map question ids)
 
 let with_gates ?(via = Some Wire_gate.Dashboard_gate) ids m =
@@ -363,8 +364,21 @@ let test_a_held_key_does_not_answer_a_request_that_comes_back () =
      | Some { level = Model.Toast_error; _ } -> true
      | Some { level = Model.Toast_info | Model.Toast_success | Model.Toast_warning; _ }
      | None -> false);
-  check_sent "a new press" [ "approve r1" ]
-    (snd (press_at [ 10.0 ] (char_key "Y") refused))
+  let listed = reply ~now:(at 0.3) came_back
+      (Msg.Reply_tool_approvals (1, Ok [ tool_approval "r1" ])) in
+  check_sent "even after a fresh list the held key cannot decide again" []
+    (snd (press_at (repeats 0.5) (char_key "Y") listed));
+  let old = reply ~now:(at 6.0) refused (Msg.Reply_tool_approvals (0, Ok [ tool_approval "r1" ])) in
+  let failed = reply ~now:(at 7.0) old
+      (Msg.Reply_tool_approvals (1, Error (Msg.Transport Health.Timeout))) in
+  check_sent "a new press after a late list cannot repeat a write" []
+    (snd (press_at [ 10.0 ] (char_key "Y") old));
+  check_sent "a failed read cannot rearm the call" []
+    (snd (press_at [ 10.0 ] (char_key "Y") failed));
+  let again = reply ~now:(at 11.0) failed
+      (Msg.Reply_tool_approvals (1, Ok [ tool_approval "r1" ])) in
+  check_sent "a fresh list and a new press" [ "approve r1" ]
+    (snd (press_at [ 20.0 ] (char_key "Y") again))
 
 (* ---------- Presses of their own ---------- *)
 
@@ -446,7 +460,7 @@ let test_a_request_that_comes_up_by_itself_is_not_answered_at_once () =
   let after =
     reply ~now:(at 0.0) before
       (Msg.Reply_tool_approvals
-         (Ok [ tool_approval ~asked_at:10.0 "older"; tool_approval "r1" ]))
+         (0, Ok [ tool_approval ~asked_at:10.0 "older"; tool_approval "r1" ]))
   in
   check_sent "without the arrival" [ "approve r1" ]
     (snd (press_at [ too_early ] (char_key "Y") before));
@@ -476,12 +490,12 @@ let test_an_open_form_is_not_held_by_what_passes_under_it () =
   let written, _ = press_at [ 2.0 ] (char_key "x") form in
   let covered =
     reply ~now:(at 3.0) written
-      (Msg.Reply_tool_approvals (Ok [ tool_approval "r9" ]))
+      (Msg.Reply_tool_approvals (0, Ok [ tool_approval "r9" ]))
   in
   check_in_front "another request came up under the form"
     (in_front (Row (Some (G.Tool_approval { keeper = "alpha"; tool_call_id = "call-r9"; approval_id = "r9" }))))
     covered;
-  let passed = reply ~now:(at 3.4) covered (Msg.Reply_tool_approvals (Ok [])) in
+  let passed = reply ~now:(at 3.4) covered (Msg.Reply_tool_approvals (0, Ok [])) in
   check_sent "the form names its request" [ "deny g1" ]
     (snd (press_at [ 3.5 ] enter passed))
 

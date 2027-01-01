@@ -705,10 +705,10 @@ let held_row_digests ~held section =
 (* How many rows at the start of [rows] continue the rows the session holds:
    the length of the longest run that ends what it holds and starts [rows].
    That is how the window moves, one turn at a time at its end. A row the
-   renderer wrote again in place -- its task relation changes when the keeper
-   selects another task -- breaks the run, and the session's copy of that
-   turn would contradict the new one, so the run is then 0 and the section
-   goes out whole. *)
+   renderer wrote again in place -- a delegation's row gains the notice that
+   arrived for it -- breaks the run, and the session's copy of that turn
+   would contradict the new one, so the run is then 0 and the section goes
+   out whole. *)
 let held_run ~held_digests rows =
   let digests = List.map (fun row -> row.row_held.Session_store.sha256) rows in
   let rec longest = function

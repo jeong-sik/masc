@@ -409,10 +409,30 @@ class Book:
                     "entertainment": "연예", "local": "지역"}
         cards, rows = [], []
         for row in air:
-            if not row["words"] or not row["report"]:
+            if not row["words"]:
+                continue
+            channel, at = row["channel"], self.when(row["started_at"])
+            if wire := row.get("wire"):
+                if not wire["matched"]:
+                    cards.append(card(channel, at, "뉴스 출처 확인 필요", "원문 연결 미확인",
+                                      paragraph("발언 확인", "같은 채널과 시각의 발언표를 확인하세요.")))
+                    rows.append([channel, "뉴스 출처 확인 필요", at, "", "", "", ""])
+                    continue
+                date = self.when(wire["published_at"], "%Y-%m-%d %H:%M:%S")
+                changed = self.when(wire["changed_at"], "%Y-%m-%d %H:%M:%S")
+                state = "뉴스 송출 · 변경 감지" if changed else "뉴스 송출"
+                url = source(wire["url"])
+                body = paragraph("방송 당시 제목", wire["title"]) + paragraph("송출한 발언", row["words"])
+                if changed:
+                    body += paragraph("피드 변경 감지", changed + "에 제목이나 발행 시각의 차이를 확인했습니다. "
+                                      "다시 인용하기 전에 원문을 확인하세요.")
+                body += link(url, "발행처 기사")
+                cards.append(card(channel, at, wire["publisher"], f"{state} · 피드 시각 {date}", body))
+                rows.append([channel, state, at, wire["publisher"], date, wire["title"], url])
+                continue
+            if not row["report"]:
                 continue
             report = json.loads(row["report"])
-            channel, at = row["channel"], self.when(row["started_at"])
             url = source(report.get("url"))
             body = paragraph("송출한 발언", row["words"]) + paragraph("검수한 보도 요지", report.get("fact"))
             body += link(url, "근거 보기")
@@ -427,7 +447,8 @@ class Book:
             body = paragraph("자료 유효 시각", self.when(row["expires_at"], "%m.%d %H:%M")) + link(url, "발행처 기사")
             cards.append(card(channel, section, row["title"], f'{row["publisher"]} · {date} · {state}', body))
             rows.append([channel, state, "", row["publisher"], date, row["title"], url])
-        self.section("news", "오늘의 안건", "원문과 취재 날짜를 대조하세요. 취재 후보와 추천 기사에는 아직 방송하지 않은 자료가 포함됩니다.",
+        self.section("news", "오늘의 안건", "뉴스 송출은 끝까지 읽은 보도입니다. 보도일에는 피드에 기록된 시각을 적었습니다. "
+                     "취재 후보와 추천 기사에는 아직 방송하지 않은 자료가 포함됩니다.",
                      cards, ("채널", "구분", "발언 시각", "매체", "보도일", "제목 또는 요지", "출처"), rows)
 
     def presenter_return(self, reply, line):

@@ -17,7 +17,7 @@ import stat
 import tempfile
 from zoneinfo import ZoneInfo
 
-from daily_page import Publication, SongStarts, render, render_preview
+from daily_page import Publication, SongStarts, render, render_preview, source
 from models import (SegmentStatus, StationConfig, directory, identity, programme_identity, programme_window,
                     read_private_file)
 from news_wire import FEEDS, active_sources
@@ -155,7 +155,8 @@ async def capture(air, now: float, *, tomorrow=False) -> Edition:
 # Only airtime credits describe what played. Do not recover a missing credit
 # from mutable search metadata or export private paths, requests or receipts.
 _AIR = """
-    SELECT s.start_seq, s.channel, s.kind, s.status, s.speaker_name, s.title, s.started_at, s.ends_at, s.station_fill, s.is_panel,
+    SELECT s.id AS air_id, s.start_seq, s.channel, s.kind, s.status, s.speaker_name, s.title, s.started_at, s.ends_at,
+           s.station_fill, s.is_panel,
            CASE WHEN s.status='finished' AND s.ends_at<=:cut AND s.kind='voice'
                      AND s.duration>0 AND s.ends_at>=s.started_at+s.duration THEN s.text END words,
            c.artist, c.title song, t.source, t.url, s.track_id, p.category, t.isrc catalogue_isrc,
@@ -253,9 +254,44 @@ _REVIEWS = """
 """
 
 
-def ledger(db, edition: Edition, *, observed=None) -> tuple[list[dict], list[dict]]:
+def _aired_wires(db, start, end, cut):
+    """The original credit follows a full read even if its feed has since expired or changed."""
+    # Most headlines never acquire a segment. Seek only those with an airtime link.
+    rows = db.execute(
+        """SELECT s.id, n.title, w.publisher, w.url, w.published_at,
+                  n.channel=s.channel AND w.channel=s.channel AND s.title=w.publisher
+                  AND s.text=n.spoken_text AND w.published_at<=w.verified_at
+                  AND w.verified_at<=s.started_at AND s.started_at<w.expires_at
+                  AND NOT EXISTS (SELECT 1 FROM newsroom_items other WHERE other.aired_segment_id=s.id
+                                  AND other.id<>n.id AND other.status='aired') AS matched,
+                  CASE WHEN c.corrected_at<=:cut THEN c.corrected_at END AS changed_at
+             FROM newsroom_items n INDEXED BY idx_newsroom_seg
+             CROSS JOIN segments s ON s.id=n.aired_segment_id
+             LEFT JOIN news_sources w ON w.item_id=n.id
+             LEFT JOIN news_air_corrections c ON c.item_id=n.id
+            WHERE n.aired_segment_id IS NOT NULL AND n.status='aired' AND n.kind='bulletin' AND n.author='station-wire'
+              AND s.started_at>=:start AND s.started_at<:end AND s.ends_at<=:cut
+              AND s.status='finished' AND s.kind='voice' AND s.is_panel=0 AND s.text IS NOT NULL
+              AND s.duration>0 AND s.ends_at>=s.started_at+s.duration""",
+        {"start": start, "end": end, "cut": cut},
+    )
+    wires = {}
+    for row in rows:
+        # Report the missing link without attributing a different story to this line.
+        if not row["matched"] or not source(row["url"]):
+            wires[row["id"]] = {"matched": False}
+        else:
+            wires[row["id"]] = {k: row[k] for k in ("matched", "title", "publisher", "url", "published_at", "changed_at")}
+    return wires
+
+
+def ledger(db, edition: Edition, *, observed=None, wires=None) -> tuple[list[dict], list[dict]]:
     bounds = {"day": edition.start, "end": edition.end, "cut": observed or edition.at}
+    if wires is None:
+        wires = _aired_wires(db, edition.start, edition.end, bounds["cut"])
     air = [dict(row) for row in db.execute(_AIR, bounds)]
+    for row in air:
+        row["wire"] = wires.get(row.pop("air_id"))
     # A line belongs to its start date even if its voice ends after midnight.
     # A review received the following day is shown on that following day.
     reviews = [dict(row) for row in db.execute(_REVIEWS, bounds)]
@@ -453,7 +489,7 @@ def _reply_waits(db, start, end, channels):
         yield channel, opened, first, finish
 
 
-def _signature(db, day, start, end, *, reply_waits=None):
+def _signature(db, day, start, end, *, reply_waits=None, wires=None):
     # A clock correction can open and close a broadcast day entirely
     # between two refreshes. Start sequence and brief versions advance
     # independently of the wall clock.
@@ -487,6 +523,10 @@ def _signature(db, day, start, end, *, reply_waits=None):
         reply_waits = tuple(_reply_waits(db, start, end, _panel_channels(db)))
     if reply_waits:
         stamp = identity(stamp, "reply-waits", reply_waits)
+    if wires is None:
+        wires = _aired_wires(db, start, end, end)
+    if wires:
+        stamp = identity(stamp, "aired-wires", wires)
     return [start, end, recalls, stamp]
 
 
@@ -553,18 +593,20 @@ def publish(home: Path, database: Path, edition: Edition, *, current: bool, obse
         edition = _save_context(directory(root / ".editions"), edition)
     days = sorted((p.stem for p in root.iterdir() if re.fullmatch(r"\d{4}-\d{2}-\d{2}\.html", p.name)
                    and not p.is_symlink() and p.is_file() and p.stem < edition.day), reverse=True)
-    # Recheck both consent and the newest brief in a fresh read transaction
-    # after compression. A withdrawal can arrive while the page is rendering.
+    # Recheck consent, edition changes and briefs after compression.
+    cut = observed or edition.at
     for _ in range(2):
         with reader(database) as db:
             book, versions = _programme_notes(db, edition, home)
             book = replace(book, carry=tuple(_carry_in(db, edition)),
                            reply_waits=tuple(_reply_waits(db, edition.start, edition.end, _panel_channels(db))))
-            signature = _signature(db, edition.day, edition.start, edition.end, reply_waits=book.reply_waits)
-            air, reviews = ledger(db, edition, observed=observed)
+            wires = _aired_wires(db, edition.start, edition.end, cut)
+            signature = _signature(db, edition.day, edition.start, edition.end, reply_waits=book.reply_waits, wires=wires)
+            air, reviews = ledger(db, edition, observed=observed, wires=wires)
         page: Publication = render(book, air, reviews, days)
         with reader(database) as db:
             if (signature[2] == _recalls(db, edition.start, edition.end)
+                    and wires == _aired_wires(db, edition.start, edition.end, cut)
                     and versions == _programme_notes(db, edition, home)[1]):
                 break
     else:
@@ -593,7 +635,8 @@ def _close_days(home: Path, database: Path, today: Edition):
                 continue
             prior = closed.get(path.stem)
             waits = tuple(_reply_waits(db, prior[0], prior[1], channels)) if prior else ()
-            if not prior or prior != _signature(db, path.stem, prior[0], prior[1], reply_waits=waits):
+            wires = _aired_wires(db, prior[0], prior[1], today.at) if prior else {}
+            if not prior or prior != _signature(db, path.stem, prior[0], prior[1], reply_waits=waits, wires=wires):
                 due.append(path)
     for path in sorted(due):
         try:

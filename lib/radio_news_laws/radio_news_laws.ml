@@ -376,9 +376,11 @@ let rewrites on_air complete l title =
        else if l.sd_held
             then reissues on_air complete l
             else if on_air then Confirm else Ignore
-  else if existsb ((=) title) l.sd_former
-       then Repeat
-       else if aired l.sd_state then Correct else reissues on_air complete l
+  else if aired l.sd_state
+       then Correct
+       else if existsb ((=) title) l.sd_former
+            then Repeat
+            else reissues on_air complete l
 
 (** val revises :
     bool -> bool -> standing -> int list -> copy list -> verdict **)
@@ -394,8 +396,8 @@ let revises on_air complete l times live =
 (** val usable : int -> standing -> bool **)
 
 let usable now l =
-  (&&) ((||) ((||) l.sd_held (is_open l.sd_state)) (aired l.sd_state))
-    ((<) now l.sd_until)
+  (||) (aired l.sd_state)
+    ((&&) ((||) l.sd_held (is_open l.sd_state)) ((<) now l.sd_until))
 
 (** val reconciles :
     int -> bool -> bool -> known -> int list -> copy list -> verdict **)
@@ -420,8 +422,14 @@ let reconciles now on_air complete k times live =
 (** val judges : int -> bool -> bool -> known -> copy list -> verdict **)
 
 let judges now on_air complete k copies =
+  let heard =
+    match k with
+    | Unknown -> false
+    | First_disputed _ -> false
+    | Known l -> aired l.sd_state
+  in
   reconciles now on_air complete k (map (fun c -> c.cp_published) copies)
-    (filter (current now) copies)
+    (filter (fun c -> (||) heard (current now c)) copies)
 
 (** val earlier : int -> int -> int **)
 

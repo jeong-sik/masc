@@ -173,6 +173,53 @@ class NewsInOcaml(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name).resolve()
 
+    def test_after_expiry_only_aired_news_remembers_the_first_changed_copy(self) -> None:
+        self.check_changed_copy("A new day")
+
+    def test_after_airing_a_previous_headline_is_also_a_change(self) -> None:
+        self.check_changed_copy("Original headline")
+
+    def check_changed_copy(self, changed: str) -> None:
+        ours, theirs = self.folder / "ocaml", self.folder / "python"
+        work = Work(random.Random(1))
+        piece, insert = work.piece("main")
+        expiry = DAWN + LASTS["yna"]
+
+        def edition(name, story, title, at, published=DAWN):
+            return ["copies", name, "main", PAGE + story, [work.exact("yna", title, published)],
+                    at, at < expiry, True]
+
+        requests = [
+            edition("before", "first", "Original headline", DAWN),
+            edition("news", "first", "One day", DAWN),
+            edition("behind", "first", "Original headline", DAWN),
+            edition("unused", "other", "One day", DAWN),
+            insert, ["decide", "news", "queued", "ann", piece, "읽을 말", DAWN + 1],
+            ["read out", "news", "읽을 말", DAWN + 2], ["airs", piece, DAWN + 3],
+            edition("lag", "first", "One  day", expiry),
+            edition("late", "other", "A new day", expiry + 1),
+            edition("changed", "first", changed, expiry + 2),
+            edition("same", "first", changed, expiry + 2.5),
+            edition("dated", "first", "One day", expiry + 3, DAWN - 1),
+            ["find story", "news"], ["leads", "main", expiry + 4, None, 5],
+        ]
+        station = Station(theirs)
+        try:
+            expected = [station.answer(step) for step in requests]
+            self.assertTrue(all("ok" in reply for reply in expected), expected)
+            self.assertEqual(expected[2]["ok"], [False, True, []])
+            self.assertEqual(expected[-5]["ok"], [False, False, []])
+            self.assertEqual(expected[-4]["ok"], [False, False, []])
+            self.assertEqual(expected[-2]["ok"]["state"], "aired")
+            self.assertEqual(expected[-2]["ok"]["title"], "One day")
+            self.assertEqual(expected[-1], {"ok": []})
+            rows = station.store.db.execute("SELECT item_id, corrected_at FROM news_air_corrections")
+            self.assertEqual([tuple(row) for row in rows], [("news", expiry + 2)])
+        finally:
+            station.store.close()
+        self.assertEqual(records.ask(ours, requests), expected)
+        self.assertEqual(records.rows(ours / "radio.sqlite3"), records.rows(theirs / "radio.sqlite3"))
+
     def test_the_same_work_leaves_the_same_stories(self) -> None:
         rng = random.Random(63_100)
         done: dict[str, int] = {}

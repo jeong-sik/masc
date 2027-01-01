@@ -345,10 +345,10 @@ Definition rewrites (on_air complete : bool) (l : standing) (title : string)
        else if sd_held l
             then reissues on_air complete l
             else if on_air then Confirm else Ignore
-  else if existsb (String.eqb title) (sd_former l)
-       then Repeat
-       else if aired (sd_state l)
-            then Correct
+  else if aired (sd_state l)
+       then Correct
+       else if existsb (String.eqb title) (sd_former l)
+            then Repeat
             else reissues on_air complete l.
 
 Definition revises (on_air complete : bool) (l : standing) (times : list nat)
@@ -361,9 +361,11 @@ Definition revises (on_air complete : bool) (l : standing) (times : list nat)
       else if aired (sd_state l) then Correct else Hold (negb (sd_held l))
   end.
 
+(** A finished reading can still acquire a correction after its deadline.
+    The deadline continues to bind the desk and all disputed leads. *)
 Definition usable (now : nat) (l : standing) : bool :=
-  (sd_held l || is_open (sd_state l) || aired (sd_state l))
-  && (now <? sd_until l).
+  aired (sd_state l) ||
+  ((sd_held l || is_open (sd_state l)) && (now <? sd_until l)).
 
 (** What the copies of one address mean. [on_air]: a programme is on.
     [complete]: every feed of the channel answered. *)
@@ -390,8 +392,12 @@ Definition reconciles (now : nat) (on_air complete : bool) (k : known)
 
 Definition judges (now : nat) (on_air complete : bool) (k : known)
     (copies : list copy) : verdict :=
+  let heard := match k with
+               | Known l => aired (sd_state l)
+               | Unknown | First_disputed _ => false
+               end in
   reconciles now on_air complete k (map cp_published copies)
-    (filter (current now) copies).
+    (filter (fun c => heard || current now c) copies).
 
 Definition earlier (a b : nat) : nat := if a <=? b then a else b.
 
@@ -715,29 +721,67 @@ Proof.
       apply in_map; assumption.
   - intros c d Hc Hd Ec Ed.
     assert (Tc : cp_title c = title)
-      by (apply (one_headline _ _ Hh); apply filter_In; split; assumption).
+      by (apply (one_headline _ _ Hh); apply filter_In; split; [exact Hc |];
+          apply Bool.orb_true_iff; right; exact Ec).
     assert (Td : cp_title d = title)
-      by (apply (one_headline _ _ Hh); apply filter_In; split; assumption).
+      by (apply (one_headline _ _ Hh); apply filter_In; split; [exact Hd |];
+          apply Bool.orb_true_iff; right; exact Ed).
     rewrite Tc, Td. reflexivity.
+Qed.
+
+(** All observed copies count for an aired report, even when both the
+    original and the new copies are too old to put on the air. *)
+Theorem an_aired_story_checks_every_copy : forall now on_air complete l copies,
+  sd_state l = Aired ->
+  judges now on_air complete (Known l) copies =
+  revises on_air complete l (map cp_published copies) copies.
+Proof.
+  intros now on_air complete l copies H.
+  unfold judges. cbv beta iota zeta. rewrite H.
+  assert (All : filter (fun c => aired Aired || current now c) copies = copies).
+  { induction copies as [| c rest IH]; [reflexivity |].
+    cbn [filter aired orb]. f_equal. exact IH. }
+  rewrite All. unfold reconciles, usable. rewrite H. reflexivity.
+Qed.
+
+(** The recorded edition is the comparison point. Even a feed reverting
+    to a headline replaced before broadcast must leave a discrepancy. *)
+Theorem a_changed_copy_marks_the_aired_story : forall now on_air complete l copies c,
+  sd_state l = Aired -> In c copies ->
+  (cp_title c <> sd_title l \/ cp_published c <> sd_published l) ->
+  judges now on_air complete (Known l) copies = Correct.
+Proof.
+  intros now on_air complete l copies c Ha Hc Hdiff.
+  rewrite (an_aired_story_checks_every_copy _ _ _ _ _ Ha).
+  unfold revises.
+  destruct (agreed (sd_published l :: map cp_published copies) copies) as [title |] eqn:E.
+  - apply agreement in E. destruct E as [Hi Hh].
+    unfold rewrites. rewrite Ha.
+    destruct (String.eqb title (sd_title l)) eqn:Et; [| reflexivity].
+    apply String.eqb_eq in Et. exfalso. destruct Hdiff as [Ht | Hp].
+    + apply Ht. rewrite (one_headline _ _ Hh c Hc). exact Et.
+    + apply Hp. apply (one_instant _ Hi).
+      * right. apply in_map. exact Hc.
+      * left. reflexivity.
+  - assert (Has : nobody copies = false).
+    { destruct copies; [destruct Hc | reflexivity]. }
+    rewrite Has, Bool.andb_false_r, Ha. reflexivity.
 Qed.
 
 (** What listeners heard is not taken back, only marked as corrected. *)
 Theorem an_aired_story_stays : forall now on_air complete l times live,
   sd_state l = Aired ->
   In (reconciles now on_air complete (Known l) times live)
-    [Ignore; Repeat; Correct].
+    [Ignore; Correct].
 Proof.
   intros now on_air complete l times live H. unfold reconciles.
   destruct (usable now l); [| left; reflexivity]. unfold revises.
   destruct (agreed (sd_published l :: times) live) as [title |].
   - unfold rewrites. rewrite H.
-    destruct (String.eqb title (sd_title l)); [left; reflexivity |].
-    destruct (existsb (String.eqb title) (sd_former l)).
-    + right. left. reflexivity.
-    + right. right. left. reflexivity.
+    destruct (String.eqb title (sd_title l)); [left | right; left]; reflexivity.
   - destruct (same_instant (sd_published l :: times) && nobody live);
       [left; reflexivity |].
-    rewrite H. right. right. left. reflexivity.
+    rewrite H. right. left. reflexivity.
 Qed.
 
 (** The desk closed it, or its time is over. *)
@@ -784,11 +828,11 @@ Proof.
           solve [reflexivity | discriminate H].
       * intros c Hc. left. rewrite <- Et.
         exact (one_headline _ _ Hh c Hc).
-    + destruct (existsb (String.eqb title) (sd_former l)) eqn:Ef;
+    + destruct (aired (sd_state l)); [discriminate H |].
+      destruct (existsb (String.eqb title) (sd_former l)) eqn:Ef;
         [discriminate H |].
       split.
-      * destruct (aired (sd_state l)); [discriminate H |].
-        destruct on_air, complete; solve [reflexivity | discriminate H].
+      * destruct on_air, complete; solve [reflexivity | discriminate H].
       * intros c Hc. right. rewrite (one_headline _ _ Hh c Hc). exact Ef.
   - destruct (same_instant (sd_published l :: times) && nobody live);
       [discriminate H |].

@@ -339,7 +339,8 @@ shim 을 다시 빌드한다(아래 「직접 빌드」). 릴리즈 shim(sidecar
 이때 옛 sidecar 는 지운다. 옛 바이트의 sha256 이라서, 남기면 서버가 새 shim 을
 `microvm_shim_hash_mismatch` 로 거절한다. 신원이 이미 같은 shim 은 sidecar 와 함께 그대로 둔다.
 단 그 sidecar 가 shim 의 sha256 을 적고 있지 않으면 sidecar 를 지운다(손으로 shim 만 바꿔 넣은 경우).
-microVM Keeper 를 돌리지 않는 workspace 는 shim 이 필요 없다. 다시 빌드할 수 없으면(Docker 없음)
+microVM Keeper 를 돌리지 않는 workspace 는 shim 이 필요 없다. 다시 빌드할 수 없으면
+(Mac 에 Apple Container, Linux 에 Docker 가 없음)
 `masc-exec-shim` 을 지우고 설치한다.
 checkout 에서 고친 서버·shim 을 microVM 에 배포할 때는
 `scripts/install-local-build.sh` 를 돌린다. 위에 적은 대로 신원이 다른 shim 을 다시 빌드한다.
@@ -417,7 +418,7 @@ checkout 에서 shim 을 빌드한다. `install-local-build.sh` 는
 작업 공간 shim 의 신원이 다르면 sidecar 가 있든 없든 아래 빌드를 대신 한다. 아키텍처는 옛 shim 의
 ELF 헤더에서 읽는다. 옛 shim 은 옆에 `masc-exec-shim.previous` 로 남는다. 이 파일은
 마지막으로 바꾼 shim 하나만 담고, 다음 빌드가 덮어쓴다.
-빌드가 실패하면(Docker 가 꺼져 있을 때 등) 아무것도 설치하지 않고 아래 명령을 알려 준다.
+빌드가 실패하면(Mac 의 Apple Container 나 Linux 의 Docker 가 꺼져 있을 때 등) 아무것도 설치하지 않고 아래 명령을 알려 준다.
 설치한 뒤 `masc restart` 전까지는 아직 도는 옛 서버가 새 shim 을 거절한다. 그래서
 설치하고 바로 재시작한다. 재시작 전에 되돌리려면 `masc-exec-shim.previous` 를
 `masc-exec-shim` 으로 옮긴다. 옛 shim 이 릴리즈 shim 이었다면 sidecar 는 이미 지워져서
@@ -439,10 +440,9 @@ chmod +x "$shim_dir/masc-exec-shim"
 rm -f "$shim_dir/masc-exec-shim.sha256"
 ```
 
-Docker 없이 Apple container 로 빌드할 때: 빌드 컨테이너에 `--dns` 를
-줘야 opam 이 패키지를 받고, `/out` 바인드 마운트는 게스트 안에서 root
-소유라 호스트 쪽에서 `chmod 777` 을 먼저 한다. opam 버전 핀은 이미지의
-스위치와 어긋나 실패(exit 40)하므로 핀 없이 설치한다.
+Mac 에서 빌드용 이미지를 처음 만들 때는 빌드용 VM 이 인터넷에서 패키지를 받는다.
+이 VM 이 이름을 찾지 못하면 `--dns <IP>` 를 붙인다. `install-local-build.sh` 는
+`[sandbox] microvm_dns` 의 주소를 넘긴다.
 
 ## 전환 절차 (공유 마운트 → 볼륨)
 

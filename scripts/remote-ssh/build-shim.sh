@@ -126,9 +126,11 @@ chmod a+rwx "$repo_root/$OUT_DIR"
 case "$(uname -s)" in
   Darwin)
     engine=container
-    # Each container is a VM of its own there, with 1 GB unless a size is
-    # named. Dune runs a compiler per CPU in it.
-    run_options=(--memory 4g)
+    # A container is a VM of its own there, with 1 GB unless a size is named,
+    # and the one that prepares images has 2 GB. The first runs Dune with a
+    # compiler per CPU, the second builds the OCaml compiler.
+    vm_memory=4g
+    run_options=(--memory "$vm_memory")
     ;;
   *)
     engine=docker
@@ -154,6 +156,7 @@ prepare_builder() {
     "${build[@]}" - < "$builder_recipe"
     return
   fi
+  build+=(--memory "$vm_memory")
   if [ -n "$DNS" ]; then build+=(--dns "$DNS"); fi
   # Apple Container takes a directory. The recipe copies nothing from it, so
   # it holds the recipe alone.

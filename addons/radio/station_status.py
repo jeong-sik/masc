@@ -9,7 +9,7 @@ from hub import BroadcastHub
 from inputs import Refusal, require_int, require_str
 from listener_tally import SECONDS_PER_HOUR, HourRange, hour_start
 from models import (
-    BreakState, ChannelConfig, Delivery, SegmentKind, ShiftStatus, StationConfig, keeper_segment,
+    BreakState, ChannelConfig, Delivery, PlaybackMode, SegmentKind, ShiftStatus, StationConfig, keeper_segment,
 )
 from news_wire import active_sources, sources_for_channel
 from newsroom import editor_pick
@@ -476,6 +476,19 @@ def status_payload(
     )}
     if "music_reserve" in status["channel"]:
         focus["music_reserve"] = status["channel"]["music_reserve"]
+    # A presenter staying on for the next programme gets a closing cue
+    # but no separate shift_prepare. Recheck the booking on every read.
+    closing = (status["station"]["mode"] == PlaybackMode.LIVE and show is not None
+               and 0 < slot_end - now <= st.handover_seconds and my_shift is not None
+               and my_shift["channel"] == ch.id and my_shift["status"] == ShiftStatus.ON_AIR)
+    if (closing and next_show and next_show["start"] == slot_end and next_show["host"] == actor
+            and next_show["booking_status"] not in (ShiftStatus.ON_AIR, ShiftStatus.COMPLETED)
+            and ("preparation" in next_show or "song_list" in next_show)):
+        focus["next_show"] = {
+            **{k: next_show[k] for k in ("title", "host", "start", "end")},
+            "suggested_call": {"tool": "radio_newsroom", "action": "brief",
+                               "channel": ch.id, "slot_start": next_show["start"]},
+        }
     focus["preparable_panelists"] = (
         air.preparable_panelists(ch, active_host, now) if controls_queue and active_host else []
     )

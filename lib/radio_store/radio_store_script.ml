@@ -215,9 +215,8 @@ let at_the_head db kept =
 
 let asked_of_a_patch db ~programme =
   Database.rows db
-    "SELECT s.script_id FROM radio_scripts s WHERE s.programme = ? AND ( \
-       EXISTS (SELECT 1 FROM radio_script_patch_requests p WHERE p.script_id = s.script_id AND p.revision = s.revision) \
-       OR EXISTS (SELECT 1 FROM radio_script_verdicts q WHERE q.script_id = s.script_id AND q.revision = s.revision))"
+    "SELECT s.script_id FROM radio_scripts s WHERE s.programme = ? AND EXISTS \
+       (SELECT 1 FROM radio_script_patch_rounds p WHERE p.script_id = s.script_id AND p.revision = s.revision)"
     [ Db.text programme ] (fun row -> Db.text_at row 0)
 
 (* A handoff takes the copy out of the editor's line immediately, even

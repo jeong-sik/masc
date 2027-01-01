@@ -247,10 +247,9 @@ class ScriptDesk:
     def _patch_request(self, row: dict | Row) -> Row | None:
         """A submitted round can be waiting for the station to prepare its question."""
         return self.db.execute(
-            """SELECT p.round, p.requested_at, q.request_id, q.asked_at, q.outcome, q.settled_at
-               FROM radio_script_patch_requests p LEFT JOIN radio_script_verdicts q
-               USING(script_id, revision, round) WHERE p.script_id=? AND p.revision=?
-               ORDER BY p.round DESC LIMIT 1""", (row["script_id"], row["revision"]),
+            """SELECT round, requested_at, request_id, asked_at, outcome, settled_at
+               FROM radio_script_patch_rounds WHERE script_id=? AND revision=?
+               ORDER BY round DESC LIMIT 1""", (row["script_id"], row["revision"]),
         ).fetchone()
 
     def _first(self, programme: str, *, editor: bool = False) -> str | None:
@@ -258,7 +257,7 @@ class ScriptDesk:
         row = self.db.execute(
             """SELECT s.script_id FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.programme=? AND (s.state=? OR (s.state=? AND v.decision IS NOT NULL))
-                 AND (NOT ? OR NOT EXISTS (SELECT 1 FROM radio_script_patch_requests p
+                 AND (NOT ? OR NOT EXISTS (SELECT 1 FROM radio_script_patch_rounds p
                                           WHERE p.script_id=s.script_id AND p.revision=s.revision))
                ORDER BY s.rowid LIMIT 1""", (programme, State.REVIEW, State.CHANGES, editor),
         ).fetchone()

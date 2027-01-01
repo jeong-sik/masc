@@ -563,6 +563,18 @@ CREATE TABLE radio_script_verdicts (
 
 CREATE INDEX idx_script_verdicts_open ON radio_script_verdicts(asked_at) WHERE settled_at IS NULL;
 
+-- This station can also open a file in which the native submission desk
+-- asked directly. Such a round has an asked_at but no separate handoff.
+CREATE VIEW radio_script_patch_rounds AS
+SELECT p.script_id, p.revision, p.round, p.requested_at, q.request_id, q.asked_at, q.outcome, q.settled_at
+  FROM radio_script_patch_requests p LEFT JOIN radio_script_verdicts q USING(script_id, revision, round)
+UNION ALL
+SELECT q.script_id, q.revision, q.round, NULL, q.request_id, q.asked_at, q.outcome, q.settled_at
+  FROM radio_script_verdicts q WHERE NOT EXISTS (
+    SELECT 1 FROM radio_script_patch_requests p
+    WHERE p.script_id=q.script_id AND p.revision=q.revision AND p.round=q.round
+);
+
 CREATE TABLE shift_reflections (
     shift_id TEXT PRIMARY KEY,
     host TEXT NOT NULL,

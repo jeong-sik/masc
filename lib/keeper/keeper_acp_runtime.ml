@@ -196,6 +196,7 @@ type prompted =
   { session_id : string
   ; model : string
   ; transmitted : Open_session.input
+  ; acknowledge_projection : unit -> unit
   ; tool_calls : Yojson.Safe.t
   ; ended : ended
   }
@@ -551,10 +552,12 @@ let run_without_lifecycle
       in
       (* A notice or handoff can make only the resume too large. Keep its
          address decision separate in case the host needs a fresh start. *)
-      let delivery =
+      let render held =
         Keeper_acp_prompt.resume ~keeper_name ~driver:config.driver ~carrier:results.resume_carrier
           ~held ~system_notice ~goal { prepared with messages }
       in
+      let delivery = render held in
+      let resend () = match held with [] -> delivery | _ :: _ -> render [] in
       let otherwise : Open_session.otherwise =
         if is_gate_continuation
         then Fail
@@ -566,7 +569,7 @@ let run_without_lifecycle
                   ~input_limit
             }
       in
-      Open_session.Resume { session_id; delivery; otherwise }
+      Open_session.Resume { session_id; delivery; resend; otherwise }
   in
   let effective_effort =
     Runtime_acp_driver.resolve_effective_effort
@@ -703,6 +706,12 @@ let run_without_lifecycle
     Claim.fails_as claim (Keeper_acp_error.session_failure_of_acp_error error);
     Keeper_acp_error.acp_error_to_core_error error
   in
+  let prompt_over_client_limit over =
+    (* Both the prepared delta and a replacement chosen under the writer
+       lock can hit the local limit. Neither request reached the agent. *)
+    ignore (reduce_previous () : bool);
+    over_client_limit over
+  in
   let open_with ~use_meta_append range =
     Start_range.open_with start_turn ~reduce_previous ~use_meta_append range
     |> Result.map_error (function
@@ -762,7 +771,7 @@ let run_without_lifecycle
           let* range = Start_range.choose start_turn ~prefer_handoff:false in
           open_with ~use_meta_append range
       in
-      let* { Open_session.session; input = transmitted } =
+      let* { Open_session.session; input = transmitted; refresh } =
         Open_session.open_session
           { host
           ; settings = session_settings
@@ -794,9 +803,7 @@ let run_without_lifecycle
         Runtime_acp_profile.check_message_bytes
           config.driver
           ~message_bytes:(Runtime_acp_client.prompt_text_bytes prompt_blocks)
-        |> Result.map_error (fun over ->
-          ignore (reduce_previous () : bool);
-          over_client_limit over)
+        |> Result.map_error prompt_over_client_limit
       in
       let allowed_tool_names =
         List.map (fun (tool : Host.dynamic_tool) -> tool.name) dynamic_tools
@@ -836,12 +843,15 @@ let run_without_lifecycle
       let record_input () =
         results.record_delivery model_input;
         on_transmitted_model_input model_input in
-      (* Under Native_full, built-in CLI tools can perform side effects outside
-         MASC's host handlers before a crash or timeout, so fence same-turn
-         retry immediately prior to dispatch. *)
-      (match native_posture with
-       | Runtime_native_tools.Native_full -> Effect_cell.unobserved effect_cell
-       | Runtime_native_tools.Native_none | Runtime_native_tools.Native_read -> ());
+      (* The native host can act once a prompt write starts, even if the
+         write subsequently fails. Admission and revalidation happen first.
+         Never clear evidence of an earlier attempt on a local refusal. *)
+      let begin_prompt_write () =
+        (match native_posture with
+         | Runtime_native_tools.Native_full -> Effect_cell.unobserved effect_cell
+         | Runtime_native_tools.Native_none | Runtime_native_tools.Native_read -> ());
+        on_prompt_write_start ()
+      in
       let permission_policy =
         Runtime_acp_permission.permission_policy_of_posture
           ~mcp_server_name:(Runtime_official_client_mcp_http.server_name entry.bridge)
@@ -851,10 +861,22 @@ let run_without_lifecycle
       in
       let baseline_at_start = Session.baseline session in
       let compaction_reading = Session.compaction_reading ~baseline_at_start in
+      let projected = ref (transmitted, Runtime_acp_compaction.empty) in
+      let project_context observed =
+        match refresh observed with
+        | None ->
+          projected := (transmitted, observed);
+          None
+        | Some delivery ->
+          projected := (Open_session.Delta delivery, observed);
+          Some (blocks_of_prompt delivery.prompt)
+      in
       let prompted ended =
+        let transmitted, compaction_at_projection = !projected in
         { session_id
         ; model = effective_model
         ; transmitted
+        ; acknowledge_projection = (fun () -> Session.settled_projection session compaction_at_projection)
         ; tool_calls = stream.observed_tool_calls ()
         ; ended
         }
@@ -865,11 +887,12 @@ let run_without_lifecycle
           ; session_id
           ; blocks = prompt_blocks
           ; prior_context_used = Session.prior_context_used baseline_at_start
+          ; project_context
           ; tools = dynamic_tools
           ; permission_policy
           ; stream
           ; before_send
-          ; on_prompt_write_start
+          ; on_prompt_write_start = begin_prompt_write
           ; on_sent = record_input
           }
       with
@@ -924,6 +947,7 @@ let run_without_lifecycle
           Option.map Keeper_client_tool_outbox.close_delivery_frontier result_producer
         in
         Ok (prompted (Answered { answer; compacted; rollover; delivered }))
+      | Exchange.Local_limit over -> Error (prompt_over_client_limit over)
       | Exchange.Failed error ->
         if (not host.pooled)
            || Keeper_acp_error.should_evict_persistent_child_on_error error
@@ -967,7 +991,7 @@ let run_without_lifecycle
   in
   (* The exact range and receipt form sent by a fresh session can differ
      from the planned start or resume. Compaction invalidates either set. *)
-  let settle ~session_id ~turn_id ~transmitted ~clear () =
+  let settle { session_id; transmitted; acknowledge_projection; _ } ~turn_id ~clear () =
     let held_context =
       if clear
       then []
@@ -979,20 +1003,20 @@ let run_without_lifecycle
             ?composed_context message.messages)
     in
     let+ settled = Claim.settle ~holding:held_context claim ~session_id ~turn_id in
-    Option.iter on_session_settled settled
+    Option.iter (fun record -> acknowledge_projection (); on_session_settled record) settled
   in
   let clear_spent_rollover_marker () =
     if planned_fresh_rollover || force_fresh_retry
     then Keeper_acp_rollover.clear_rollover_marker ~base_path ~keeper_id:keeper_name
   in
-  let settle_stopped { session_id; model; transmitted; tool_calls; ended = _ } ~turn_id stop compaction =
+  let settle_stopped ({ session_id; model; tool_calls; _ } as prompted) ~turn_id stop compaction =
     let+ result =
       Finish.stopped finish ~model ~session_id ~turn_id ~request_context:None
         ~settle:(fun () ->
           (* The same rule as an answered turn: a compaction the stopped prompt
              saw, or one masc cannot rule out, clears held_context. *)
           let clear = Session.settlement_clears_held ~keeper_name ~session_id compaction in
-          let+ () = settle ~session_id ~turn_id ~transmitted ~clear () in
+          let+ () = settle prompted ~turn_id ~clear () in
           clear_spent_rollover_marker ())
         stop
     in
@@ -1006,7 +1030,7 @@ let run_without_lifecycle
     result
   in
   let settle_answered
-        { session_id; model; transmitted; tool_calls; ended = _ }
+        ({ session_id; model; transmitted; tool_calls; _ } as prompted)
         ~turn_id
         ~compacted
         ~(rollover : Keeper_acp_rollover.rollover option)
@@ -1037,7 +1061,7 @@ let run_without_lifecycle
         ~client_session:(Runtime_observation.Acp_session (delivery_of_input transmitted))
         ~source:(Runtime_acp_driver.execution_label config.driver)
         ~settle:
-          (settle ~session_id ~turn_id ~transmitted ~clear:(compacted || Option.is_some rollover))
+          (settle prompted ~turn_id ~clear:(compacted || Option.is_some rollover))
         { id = turn_id
         ; model
         ; session_id

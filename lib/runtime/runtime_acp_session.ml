@@ -60,7 +60,8 @@ let session_close_timeout_s = 1.5
 let close_session t ~session_id =
   let timeout_s = session_close_timeout_s in
   Runtime_acp_connection.with_state_lock t (fun () ->
-    Hashtbl.remove t.Runtime_acp_connection.session_context session_id);
+    Hashtbl.remove t.Runtime_acp_connection.session_context session_id;
+    Hashtbl.remove t.session_compactions session_id);
   let method_name = "session/close" in
   let params = `Assoc [ "sessionId", `String session_id ] in
   Runtime_acp_connection.rpc_call_with_wait
@@ -572,6 +573,9 @@ let attach_existing_session
       ()
   =
   let* effort = session_effort t effort in
+  (* Register before the first replay frame, including a load after a
+     refused resume. Neither attempt can clear an observed boundary. *)
+  ignore (Runtime_acp_connection.session_compactions t ~session_id);
   Runtime_acp_connection.register_stderr_secrets t mcp_server;
   let extra_dir_fields = extra_dir_fields_for_client t additional_directories in
   let params =
@@ -604,8 +608,17 @@ let attach_existing_session
   let decoder =
     { Runtime_acp_protocol.decode =
         (fun json ->
-           let id = Option.value (Runtime_acp_protocol.json_string_opt "sessionId" json) ~default:session_id in
-           Ok (json, Runtime_acp_session_update.session_fields ~session_id:id json))
+           (* ACP v1 permits a bare acknowledgement (null or {}). An
+              explicit id must agree with the replay and next prompt. *)
+           let json = match json with `Null -> `Assoc [] | value -> value in
+           match json with
+           | `Assoc fields ->
+             (match List.filter (fun (key, _) -> String.equal key "sessionId") fields with
+              | [] -> Ok (json, Runtime_acp_session_update.session_fields ~session_id json)
+              | [ _, `String id ] when String.equal id session_id ->
+                Ok (json, Runtime_acp_session_update.session_fields ~session_id json)
+              | _ -> Error "ACP reply does not identify the requested session")
+           | _ -> Error "expected a session attachment result object")
     }
   in
   let* reattached, raw_info =

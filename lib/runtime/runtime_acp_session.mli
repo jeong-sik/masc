@@ -40,7 +40,9 @@ val load_session
 (** Load an existing ACP session. Load and resume preserve the last
     reported model independently of the latest option menu. A model
     explicitly cleared by the session drops the observation. A current
-    model in the response takes precedence over replayed events. *)
+    model in the response takes precedence over replayed events. Both
+    [null] and [{}] acknowledge the requested session. A supplied
+    [sessionId] must match that request. *)
 
 val resume_session
   :  Runtime_acp_connection.t

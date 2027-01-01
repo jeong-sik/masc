@@ -11,4 +11,5 @@ Extract Inlined Constant option_map => "Stdlib.Option.map".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "runtime_context_laws.ml" declared effective requested tighter admits_spare.
+Extraction "runtime_context_laws.ml" declared effective requested tighter admits_spare
+  combine_compaction refresh_required.

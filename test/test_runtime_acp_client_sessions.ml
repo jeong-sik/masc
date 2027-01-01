@@ -835,15 +835,22 @@ let test_prompt_writer_boundary () =
          observed_start := Some (Runtime_acp_connection.last_activity client).last;
          events := "started" :: !events
        in
-       let ask ?before_send () =
+       let ask ?before_send ?project_context () =
          Runtime_acp_client.prompt client ~session_id
            ~blocks:[ Runtime_acp_protocol.Text_block "ping" ]
-           ?before_send ~on_prompt_write_start:started
+           ?before_send ?project_context ~on_prompt_write_start:started
            ~on_prompt_sent:(fun () -> events := "complete" :: !events) ()
        in
        check bool "local authorization refused" true
-         (Result.is_error (ask ~before_send:(fun () -> Error "fixture refused") ()));
+         (Result.is_error (ask ~before_send:(fun () -> Error "fixture refused")
+           ~project_context:(fun _ -> fail "projection before admission") ()));
        check (list string) "refused authorization predates both write events" [] !events;
+       let invalid _ =
+         Some [ Runtime_acp_protocol.Image_block { mime_type = "image/png"; base64_data = "" } ]
+       in
+       check bool "the replacement is subject to the same image validation" true
+         (Result.is_error (ask ~project_context:invalid ()));
+       check (list string) "an invalid replacement sends neither candidate" [] !events;
        check bool "the following prompt can be sent without an authorization hook"
          true (Result.is_ok (ask ()));
        check bool "an in-progress write is not marked sent" true

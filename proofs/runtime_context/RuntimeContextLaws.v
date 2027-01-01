@@ -199,3 +199,69 @@ Qed.
 Theorem request_monotone n m limit :
   n <= m -> snd (requested n limit) <= snd (requested m limit).
 Proof. destruct limit; cbn; lia. Qed.
+
+(** Window continuity is independent of its size. A completion wins over
+    every other observation. Otherwise retain the first unresolved cause.
+    Absence of a signal does not itself attest any resident row. *)
+Inductive compaction (A : Type) :=
+| No_compaction_observed
+| Compacted
+| Compaction_unknown (reason : A).
+
+Arguments No_compaction_observed {A}.
+Arguments Compacted {A}.
+Arguments Compaction_unknown {A} _.
+
+Definition combine_compaction {A} (first second : compaction A) :=
+  match first with
+  | No_compaction_observed => second
+  | Compacted => first
+  | Compaction_unknown _ =>
+      match second with
+      | No_compaction_observed => first
+      | Compacted => second
+      | Compaction_unknown _ => first
+      end
+  end.
+
+Definition refresh_required {A} (reading : compaction A) :=
+  match reading with
+  | No_compaction_observed => false
+  | Compacted => true
+  | Compaction_unknown _ => true
+  end.
+
+Section Compaction.
+Context {A : Type}.
+
+Theorem grouping_preserves_evidence (x y z : compaction A) :
+  combine_compaction x (combine_compaction y z) =
+  combine_compaction (combine_compaction x y) z.
+Proof. destruct x, y, z; reflexivity. Qed.
+
+Definition observations (xs : list (compaction A)) :=
+  fold_right combine_compaction No_compaction_observed xs.
+
+Theorem completion_exactly xs :
+  observations xs = Compacted <-> In Compacted xs.
+Proof.
+  induction xs as [|x xs IH].
+  - cbn [observations fold_right In]. split; [discriminate|contradiction].
+  - change (combine_compaction x (observations xs) = Compacted <->
+            x = Compacted \/ In Compacted xs).
+    rewrite <- IH. destruct x, (observations xs); cbn [combine_compaction]; intuition congruence.
+Qed.
+
+Theorem refresh_exactly xs :
+  refresh_required (observations xs) = false <->
+  Forall (fun x => x = No_compaction_observed) xs.
+Proof.
+  induction xs as [|x xs IH].
+  - split; [intros; constructor|intros; reflexivity].
+  - change (refresh_required (combine_compaction x (observations xs)) = false <->
+            Forall (fun x => x = No_compaction_observed) (x :: xs)).
+    rewrite Forall_cons_iff, <- IH.
+    destruct x, (observations xs); cbn [combine_compaction refresh_required]; intuition congruence.
+Qed.
+
+End Compaction.

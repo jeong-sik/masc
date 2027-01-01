@@ -18,6 +18,7 @@ let prior_context_used = function
 type t =
   { mutable info : Runtime_acp_protocol.session_info
   ; mutable baseline : baseline
+  ; mutable projected : Runtime_acp_compaction.t
   }
 
 type binding =
@@ -45,7 +46,7 @@ let close_current slot ~close =
 ;;
 
 let attach slot info baseline =
-  let session = { info; baseline } in
+  let session = { info; baseline; projected = Runtime_acp_compaction.empty } in
   slot := Open session;
   session
 ;;
@@ -70,6 +71,13 @@ let resume slot (info : Runtime_acp_protocol.session_info) =
 
 let info session = session.info
 let baseline session = session.baseline
+
+let refresh_required session observed =
+  Runtime_acp_compaction.since ~unconfirmed:() ~previous:session.projected observed
+  |> Runtime_context_laws.refresh_required
+;;
+
+let settled_projection session observed = session.projected <- observed
 
 let observe_latest session latest =
   match session.baseline, latest with
@@ -120,16 +128,17 @@ let compaction_reading ~baseline_at_start = function
    whole World State again: the host compacted the session during the turn, or
    masc cannot rule it out. *)
 let settlement_clears_held ~keeper_name ~session_id = function
-  | Prompt_compaction Runtime_acp_client.No_compaction_observed -> false
-  | Prompt_compaction Runtime_acp_client.Compacted -> true
-  | Prompt_compaction (Runtime_acp_client.Compaction_unknown unknown) ->
-    Log.Keeper.warn
-      ~keeper_name
-      "ACP session %s may have compacted; the next turn sends the whole World State \
-       again: %s"
-      session_id
-      (Runtime_acp_client.compaction_unknown_to_string unknown);
-    true
+  | Prompt_compaction reading ->
+    (match reading with
+     | No_compaction_observed | Compacted -> ()
+     | Compaction_unknown unknown ->
+       Log.Keeper.warn
+         ~keeper_name
+         "ACP session %s may have compacted; the next turn sends the whole World State \
+          again: %s"
+         session_id
+         (Runtime_acp_client.compaction_unknown_to_string unknown));
+    Runtime_context_laws.refresh_required reading
   | No_prompt_compaction ->
     Log.Keeper.warn
       ~keeper_name

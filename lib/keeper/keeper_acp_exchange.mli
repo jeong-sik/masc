@@ -7,6 +7,7 @@ type prompt =
   ; prior_context_used : int option
       (** What the session held before this prompt, to compare its first count
           with. *)
+  ; project_context : Runtime_acp_compaction.t -> Runtime_acp_protocol.prompt_block list option
   ; tools : Keeper_official_client_host.dynamic_tool list
   ; permission_policy : Runtime_acp_permission.permission_policy
   ; stream : Keeper_acp_stream.stream_projection
@@ -19,6 +20,9 @@ type prompt =
 
 type ended =
   | Answered of Runtime_acp_client.prompt_result
+  | Local_limit of Runtime_acp_driver.message_over_limit
+      (** The chosen prompt would be truncated. No write began and no
+          provider response time was recorded. *)
   | Failed of Runtime_acp_error.error
   | Stopped of
       { stop : Runtime_official_client_tool.host_stop

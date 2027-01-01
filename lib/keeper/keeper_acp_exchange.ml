@@ -9,6 +9,7 @@ type prompt =
   ; session_id : string
   ; blocks : Runtime_acp_protocol.prompt_block list
   ; prior_context_used : int option
+  ; project_context : Runtime_acp_compaction.t -> Runtime_acp_protocol.prompt_block list option
   ; tools : Keeper_official_client_host.dynamic_tool list
   ; permission_policy : Runtime_acp_permission.permission_policy
   ; stream : Keeper_acp_stream.stream_projection
@@ -19,6 +20,7 @@ type prompt =
 
 type ended =
   | Answered of Runtime_acp_client.prompt_result
+  | Local_limit of Runtime_acp_driver.message_over_limit
   | Failed of Runtime_acp_error.error
   | Stopped of
       { stop : Tool.host_stop
@@ -50,7 +52,7 @@ type first =
 let send
       ~clock
       ~response_clock
-      { host; session_id; blocks; prior_context_used; tools; permission_policy; stream
+      { host; session_id; blocks; prior_context_used; project_context; tools; permission_policy; stream
       ; before_send; on_prompt_write_start; on_sent
       }
   =
@@ -71,6 +73,7 @@ let send
         ~permission_policy
         ~on_event:(fun event -> if Option.is_none !stopped then stream.on_acp_event event)
         ?prior_context_used
+        ~project_context
         ()
     in
     Came_back (Time_compat.now (), reply)
@@ -104,5 +107,10 @@ let send
       (Stopped
          { stop; answer = Result.to_option reply; resumable = put_down reply && can_be_kept stop })
   | Came_back (at, Ok answer), None -> ended ~at (Answered answer)
-  | Came_back (at, Error error), None -> ended ~at (Failed error)
+  | Came_back (at, Error error), None ->
+    (match error with
+     | Message_over_client_limit over -> Local_limit over
+     | Invalid_config _ | Login_missing | Spawn_refused _ | Protocol_error _ | Timeout _
+     | Process_exited _ | Client_closed | Rpc_error _ | Host_turn_failed _ ->
+       ended ~at (Failed error))
 ;;

@@ -78,6 +78,7 @@ type t =
   ; session_context : (string, session_context) Hashtbl.t
     (* The newest [usage_update] of each session, kept whether or not a prompt
        is waiting: Kimi Code sends it after the prompt's response. *)
+  ; session_compactions : (string, Runtime_acp_compaction.t) Hashtbl.t
   ; mutable cached_available_modes : string list
   ; mutable cached_available_models : string list
   ; mutable cached_config_options : Runtime_acp_protocol.config_option list
@@ -108,6 +109,11 @@ val is_alive : t -> bool
     prompt's {!Runtime_acp_usage.usage} can miss the count this still has. [None] until the
     session sends a positive [used], and after {!Runtime_acp_session.close_session}. *)
 val latest_session_context : t -> session_id:string -> session_context option
+
+val session_compactions : t -> session_id:string -> Runtime_acp_compaction.t
+(** Start following this session if necessary, and snapshot the observations
+    so far, including replay and late updates. Reading consumes nothing.
+    Closing the session drops its state. *)
 
 val stderr_tail : t -> string
 (** Recent child stderr output, UTF-8-safe bounded and redacted with
@@ -174,12 +180,16 @@ val log_host_error : t -> Runtime_acp_error.error -> unit
 
 val rpc_call_with_wait :
   ?before_send:(unit -> (unit, string) result) -> ?on_write_start:(unit -> unit) ->
+  ?refresh_params:(unit -> (Yojson.Safe.t option, Runtime_acp_error.error) result) ->
   ?on_sent:(unit -> unit) ->
   ?on_write_unknown:(unit -> unit) ->
   ?on_result:(Yojson.Safe.t -> unit) -> t -> method_name:string -> params:Yojson.Safe.t ->
   decoder:'a Runtime_acp_protocol.json_decoder ->
   wait:(rpc_response Eio.Promise.t -> (rpc_response, Runtime_acp_error.error) result) ->
   ('a, Runtime_acp_error.error) result
+(** [refresh_params] may replace the prepared params after [before_send]
+    admits the request, under the same writer lock. An error sends nothing
+    and runs neither [on_write_start] nor [on_sent]. *)
 
 val rpc_call_decoded :
   ?before_send:(unit -> (unit, string) result) -> ?on_result:(Yojson.Safe.t -> unit) -> t ->

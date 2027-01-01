@@ -78,3 +78,28 @@ let tighter size current next =
 let admits_spare floor = function
 | Some n -> (<=) floor n
 | None -> false
+
+type 'a compaction =
+| No_compaction_observed
+| Compacted
+| Compaction_unknown of 'a
+
+(** val combine_compaction :
+    'a1 compaction -> 'a1 compaction -> 'a1 compaction **)
+
+let combine_compaction first second =
+  match first with
+  | No_compaction_observed -> second
+  | Compacted -> first
+  | Compaction_unknown _ ->
+    (match second with
+     | No_compaction_observed -> first
+     | Compacted -> second
+     | Compaction_unknown _ -> first)
+
+(** val refresh_required : 'a1 compaction -> bool **)
+
+let refresh_required = function
+| No_compaction_observed -> false
+| Compacted -> true
+| Compaction_unknown _ -> true

@@ -18,6 +18,9 @@ Print Assumptions lowest_is_present.
 Print Assumptions lowest_is_bound.
 Print Assumptions spare_exactly.
 Print Assumptions request_monotone.
+Print Assumptions grouping_preserves_evidence.
+Print Assumptions completion_exactly.
+Print Assumptions refresh_exactly.
 
 From MascRuntimeContext Require Import Composition.
 

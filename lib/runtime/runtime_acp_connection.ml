@@ -92,6 +92,7 @@ type t =
   ; session_context : (string, session_context) Hashtbl.t
     (* The newest [usage_update] of each session, kept whether or not a prompt
        is waiting: Kimi Code sends it after the prompt's response. *)
+  ; session_compactions : (string, Runtime_acp_compaction.t) Hashtbl.t
   ; mutable cached_available_modes : string list
   ; mutable cached_available_models : string list
   ; mutable cached_config_options : Runtime_acp_protocol.config_option list
@@ -148,6 +149,15 @@ let is_alive t = Atomic.get t.alive && not (Atomic.get t.closed)
 
 let latest_session_context t ~session_id =
   with_state_lock t (fun () -> Hashtbl.find_opt t.session_context session_id)
+;;
+
+let session_compactions t ~session_id =
+  with_state_lock t (fun () ->
+    match Hashtbl.find_opt t.session_compactions session_id with
+    | Some state -> state
+    | None ->
+      Hashtbl.add t.session_compactions session_id Runtime_acp_compaction.empty;
+      Runtime_acp_compaction.empty)
 ;;
 
 let utf8_safe_suffix ~max_bytes s =
@@ -262,9 +272,9 @@ let append_stderr t chunk =
 
 let wire_line json = Runtime_acp_protocol.wire_text (Yojson.Safe.to_string json)
 
-let send_json ?before_send ?on_write_start ?request_method t json =
+let send_frame ?before_send ?on_write_start ?request_method ?refresh_frame t json =
   let line = wire_line json in
-  let write () =
+  let write line () =
     if Atomic.get t.closed
     then Error Runtime_acp_error.Client_closed
     else (
@@ -300,24 +310,39 @@ let send_json ?before_send ?on_write_start ?request_method t json =
              ; stderr_tail = stderr_tail t
              ; last_activity = None
              })) in
-  match before_send with
-  | None -> Eio.Mutex.use_rw ~protect:true t.write_mutex write
-  | Some check ->
+  match before_send, refresh_frame with
+  | None, None -> Eio.Mutex.use_rw ~protect:true t.write_mutex (write line)
+  | Some _, _ | None, Some _ ->
     (* Waiting for permission is cancellable. Only a failure inside the
        frame write can leave a partial line and disable the writer. *)
     let admit () =
       if Atomic.get t.closed then Error Runtime_acp_error.Client_closed
       else
-        let* () = check () |> Result.map_error (fun detail -> Runtime_acp_error.Invalid_config detail) in
+        let* () =
+          match before_send with
+          | None -> Ok ()
+          | Some check -> check () |> Result.map_error (fun detail -> Runtime_acp_error.Invalid_config detail)
+        in
+        let* frame =
+          match refresh_frame with
+          | None -> Ok None
+          | Some refresh ->
+            Eio.Fiber.check ();
+            refresh ()
+        in
         Eio.Fiber.check ();
-        Ok () in
+        Ok (match frame with None -> line | Some updated -> wire_line updated) in
     match Eio.Mutex.use_rw ~protect:false t.write_mutex (fun () ->
       match admit () with
       | exception exn -> Error (exn, Printexc.get_raw_backtrace ())
       | Error _ as denied -> Ok denied
-      | Ok () -> Ok (Eio.Cancel.protect write)) with
+      | Ok final_line -> Ok (Eio.Cancel.protect (write final_line))) with
     | Ok outcome -> outcome
     | Error (exn, bt) -> Printexc.raise_with_backtrace exn bt
+;;
+
+let send_json ?before_send ?on_write_start ?request_method t json =
+  send_frame ?before_send ?on_write_start ?request_method t json
 ;;
 
 let end_all_pending t response =
@@ -583,6 +608,15 @@ let dispatch_incoming_message t msg =
         ?merged_wire
         params
     in
+    (* An update can be part of a load or arrive between prompts. Only
+       follow sessions we opened. Compaction chunks are never text deltas. *)
+    (match req_session_id, Runtime_acp_compaction.decode ~kind:update_kind ~parsed:event_opt update with
+     | Some sid, Some event ->
+       with_state_lock t (fun () ->
+         Option.iter (fun state ->
+           Hashtbl.replace t.session_compactions sid (Runtime_acp_compaction.observe state event))
+           (Hashtbl.find_opt t.session_compactions sid))
+     | None, _ | Some _, None -> ());
     (* Stamp ANY session-matched [session/update] frame, including non-event
        replay frames such as [user_message_chunk], [plan], and
        [available_commands_update]: session/load reads the stamp as liveness,
@@ -656,6 +690,7 @@ let rpc_call_with_wait
       (type a)
       ?before_send
       ?on_write_start
+      ?refresh_params
       ?on_sent
       ?on_write_unknown
       ?on_result
@@ -677,7 +712,7 @@ let rpc_call_with_wait
         Hashtbl.replace t.pending id (resolver, on_result);
         id)
     in
-    let request =
+    let request params =
       `Assoc
         [ "jsonrpc", `String "2.0"
         ; "id", `Int id
@@ -697,7 +732,10 @@ let rpc_call_with_wait
            })
     in
     let remove_pending () = with_state_lock t (fun () -> Hashtbl.remove t.pending id) in
-    match send_json ?before_send ?on_write_start ~request_method:method_name t request with
+    let refresh_frame =
+      Option.map (fun refresh () -> Result.map (Option.map request) (refresh ())) refresh_params
+    in
+    match send_frame ?before_send ?on_write_start ?refresh_frame ~request_method:method_name t (request params) with
     | exception exn ->
       let bt = Printexc.get_raw_backtrace () in
       remove_pending ();

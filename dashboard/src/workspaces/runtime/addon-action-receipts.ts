@@ -7,6 +7,7 @@ import { isNonBlank, isRecord } from '../../lib/type-guards'
 import { randomUuid } from '../../lib/uuid'
 import { configurationOf } from './addon-rack'
 import { sameAction } from './addon-workshop-contract'
+import { actionResponse, admissionDenied } from './lane-action-response'
 import type { LaneAddonInstanceRow } from './types'
 
 const path = '/api/v1/lane-addons/actions'
@@ -24,18 +25,10 @@ export type ActionResult =
   | { readonly kind: 'unconfirmed'; readonly requestId: string }
   | { readonly kind: 'dropped' }
 
-function actionResponse(raw: unknown, status: number): unknown {
-  if (status !== 200 || !isRecord(raw) || 'error' in raw || 'error_code' in raw
-    || ('ok' in raw && raw.ok !== true) || ('success' in raw && raw.success !== true)) {
-    throw new Error('동작 요청의 응답을 확인할 수 없습니다.')
-  }
-  return raw
-}
-
 export async function postAction(address: Address, action: Input): Promise<ActionResult> {
   const result = await apiMutate<unknown>('POST', path, { ...address, action }, { decode: actionResponse })
   if (result.ok) return { kind: 'accepted', requestId: address.request_id, receipt: result.value }
-  if (['unauthorized', 'forbidden', 'csrf_rejected', 'validation', 'not_found', 'conflict_cas'].includes(result.error.kind)) {
+  if (admissionDenied(result.error)) {
     return { kind: 'refused', reason: result.error.message }
   }
   return { kind: 'unconfirmed', requestId: address.request_id }
@@ -115,11 +108,19 @@ async function readReceipt(ticket: Ticket, value: unknown): Promise<Receipt | un
   if (!isRecord(value) || value.instance_id !== instance_id || value.request_id !== request_id
     || value.incarnation !== expected_incarnation || !isRecord(value.action)) return
   if (ticket.action && !sameAction(value.action, ticket.action)) return
-  if (!ticket.action && ticket.fingerprint && await fingerprint(request_id, value.action) !== ticket.fingerprint) return
-  const { state, action } = value
+  if (!ticket.action && (!ticket.fingerprint || await fingerprint(request_id, value.action) !== ticket.fingerprint)) return
+  const { state, action, result } = value
+  if (result != null && (!isRecord(result) || ('request_id' in result && result.request_id !== request_id))) return
+  if (ticket.state === 'outcome_unknown' && state !== 'confirmed' && state !== 'outcome_unknown') return
   switch (state) {
-    case 'confirmed': return isRecord(value.result) ? { ...value, state, action } : undefined
-    case 'failed_before_effect': case 'outcome_unknown': case 'queued': case 'running': return { ...value, state, action }
+    // The package defines its own result. Confirmation establishes execution
+    // only. Applications such as Study must still check their domain result.
+    case 'confirmed': return isRecord(result) ? { ...value, state, action } : undefined
+    case 'failed_before_effect':
+      if (isRecord(result) && (result.success === true || result.ok === true)) return
+      return { ...value, state, action }
+    case 'outcome_unknown': return { ...value, state, action }
+    case 'queued': case 'running': return result == null ? { ...value, state, action } : undefined
     default: return
   }
 }

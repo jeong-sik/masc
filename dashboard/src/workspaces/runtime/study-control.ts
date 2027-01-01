@@ -4,6 +4,7 @@ import { decodeStudyLanes } from '../../api/addon-asks'
 import { readLaneAddonAsks } from './addon-asks-read'
 import { fetchLaneAddonActionStatusRelay } from './lane-addons-relay'
 import { sameJson } from '../../lib/json-equality'
+import { actionReply, refusalResult } from './lane-action-response'
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { ShellPart } from '../../shell/shell-part'
@@ -66,7 +67,7 @@ type Answer =
 export function readStudyReceipt(raw: unknown, request: Request): Answer {
   const unknown = { kind: 'unknown' } as const
   const plan = storedPlan(request.action)
-  if (!plan || !isRecord(raw) || raw.instance_id !== request.instance || raw.incarnation !== request.incarnation
+  if (!plan || !actionReply(raw) || raw.instance_id !== request.instance || raw.incarnation !== request.incarnation
     || !request.id.trim() || raw.request_id !== request.id || !sameJson(raw.action, request.action)) return unknown
   const result = isRecord(raw.result) ? raw.result : null
   if (raw.result != null && (!result || ('request_id' in result && result.request_id !== request.id))) return unknown
@@ -74,15 +75,13 @@ export function readStudyReceipt(raw: unknown, request: Request): Answer {
     case 'queued': case 'running': return result == null ? { kind: 'pending' } : unknown
     case 'outcome_unknown': return { kind: 'outcome_unknown' }
     case 'failed_before_effect':
-      if (result && ('session_id' in result || 'review' in result)) return unknown
+      if (result && !refusalResult(result, { request_id: request.id })) return unknown
       return { kind: 'failed', detail: typeof result?.reason === 'string' && result.reason.trim() ? result.reason
         : typeof raw.detail === 'string' && raw.detail.trim() ? raw.detail : '출제 요청을 시작하지 못했습니다.' }
     case 'confirmed': {
       // Operator_quiz_worker_state.compose has three outcomes. A review
       // with nothing due never opens a session, even on a replay.
-      if (!result || ('ok' in raw && raw.ok !== true) || ('success' in raw && raw.success !== true)
-        || raw.error != null || raw.error_code != null
-        || Object.keys(result).some(key => key !== 'session_id' && key !== 'review' && key !== 'request_id')) return unknown
+      if (!result || Object.keys(result).some(key => key !== 'session_id' && key !== 'review' && key !== 'request_id')) return unknown
       if (plan.mode === 'review') {
         if (result.review === 'empty') return 'session_id' in result ? unknown : { kind: 'empty' }
         if (result.review !== 'asked') return unknown

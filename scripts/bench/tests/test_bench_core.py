@@ -297,9 +297,42 @@ class TestCatalogAndScorecard(unittest.TestCase):
                 tier({"smoke_fixture": invalid, "evidence_tier": "official_external"})
         with self.assertRaisesRegex(ValueError, "my-tasks.json"):
             tier({"evidence_tier": "official"})
-        for invalid in ("  ", 1, []):
+        for invalid in ("", "  ", 1, []):
             with self.assertRaises(ValueError):
                 tier({"dataset_revision": invalid})
+
+    def test_unversioned_history_stays_separate_from_versioned_results(self) -> None:
+        record = dict(suite_id="cooperbench", task_id="shared", run_index=1, harness="masc", arm="a:b",
+                      passed=True, score=1.0, status="ok")
+        legacy = dict(record, dataset_revision="")
+        with self.assertRaises(ValueError):
+            EpisodeRecord.from_dict(legacy)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "episodes.jsonl"
+            rows = [legacy, dict(record, run_index=2), dict(record, run_index=3, dataset_revision=None),
+                    dict(record, dataset_revision="v2", passed=False, score=0.0)]
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            original = path.read_bytes()
+            episodes = load_episodes(path)
+            self.assertIsNone(episodes[0].dataset_revision)
+            cohorts = build_scorecard(episodes, campaign_id="history")["cohorts"]
+            self.assertCountEqual(
+                [(c["dataset_revisions"], c["scored_episodes"], c["passed"]) for c in cohorts],
+                [([], 3, 3), (["v2"], 1, 0)],
+            )
+            self.assertEqual(path.read_bytes(), original)
+
+    def test_invalid_stored_episode_points_to_its_physical_line(self) -> None:
+        valid = dict(suite_id="cooperbench", task_id="shared", run_index=1, harness="masc", arm="a:b",
+                     passed=True, score=1.0, status="ok")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "episodes.jsonl"
+            for bad in (dict(valid, dataset_revision="  "), dict(valid, dataset_revision=5), {}, [], None):
+                with self.subTest(bad=bad):
+                    path.write_text(json.dumps(valid) + "\n\n" + json.dumps(bad) + "\n", encoding="utf-8")
+                    with self.assertRaises(ValueError) as failure:
+                        load_episodes(path)
+                    self.assertIn(f"{path}:3:", str(failure.exception))
 
     def test_manifest_declarations_survive_renames_but_do_not_transfer_to_unverified_inputs(self) -> None:
         recorded = manifest_metadata(Path("tasks.json"), {"evidence_tier": "official_external"})

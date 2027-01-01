@@ -1163,8 +1163,7 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
         const tile = Array.from(root.querySelectorAll<HTMLElement>('.kp-wall-tile')).find(
           (el) => el.dataset.keeper === targetName,
         )
-        const composer = tile?.querySelector<HTMLElement>('textarea:not(:disabled)')
-        ;(composer ?? tile)?.focus({ preventScroll: true })
+        tile?.focus({ preventScroll: true })
       })
       return true
     },

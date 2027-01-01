@@ -1567,7 +1567,7 @@ describe('KeeperSplitWall & SplitWallTile', () => {
     expect(Number(view.getByTestId('keeper-split-wall').getAttribute('data-stream-cap'))).toBe(2)
   })
 
-  it('supports Alt+1..4 keyboard slot focus via shortcut-dispatcher (blocked in modals/PTY) and degrades cleanly to a single-slot switcher on mobile', () => {
+  it('supports Alt+1..4 keyboard slot focus via shortcut-dispatcher (chains across slots, respects editable/modal/IME) and degrades cleanly to a single-slot switcher on mobile', async () => {
     const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
     const keepers = ['alpha', 'beta', 'gamma', 'delta'].map((name) => makeRosterKeeper({ name }))
 
@@ -1586,10 +1586,25 @@ describe('KeeperSplitWall & SplitWallTile', () => {
       />
     `)
 
-    // Alt+3 focuses & promotes slot 3 ('gamma')
-    fireEvent.keyDown(window, { key: '3', code: 'Digit3', altKey: true })
+    // Alt+2 focuses the slot 2 container itself (NOT the inner textarea), so Alt+3 chains directly from activeElement
+    fireEvent.keyDown(window, { key: '2', code: 'Digit2', altKey: true })
+    await waitFor(() => expect(document.activeElement).toBe(view.getByTestId('split-wall-tile-beta')))
+    expect(document.activeElement?.tagName).not.toBe('TEXTAREA')
+    expect(view.getByTestId('split-wall-tile-beta').getAttribute('data-focused')).toBe('true')
+
+    // Chaining Alt+3 directly on document.activeElement promotes & focuses slot 3 ('gamma')
+    fireEvent.keyDown(document.activeElement!, { key: '3', code: 'Digit3', altKey: true })
+    await waitFor(() => expect(document.activeElement).toBe(view.getByTestId('split-wall-tile-gamma')))
     expect(view.getByTestId('split-wall-tile-gamma').getAttribute('data-focused')).toBe('true')
     expect(view.getByTestId('split-wall-tile-gamma').getAttribute('data-stream-mode')).toBe('live')
+
+    // Inside a focused chat textarea, Alt+4 is NOT hijacked by slot switching
+    const gammaInput = within(view.getByTestId('split-wall-tile-gamma')).getByLabelText('gamma 빠른 메시지 입력') as HTMLTextAreaElement
+    gammaInput.focus()
+    fireEvent.keyDown(gammaInput, { key: '4', code: 'Digit4', altKey: true })
+    expect(view.getByTestId('split-wall-tile-gamma').getAttribute('data-focused')).toBe('true')
+    expect(document.activeElement).toBe(gammaInput)
+    gammaInput.blur()
 
     // IME composition must NEVER trigger Alt+4 slot switch
     fireEvent.keyDown(window, { key: '4', code: 'Digit4', altKey: true, isComposing: true })

@@ -947,7 +947,7 @@ it('keeps an unfinished question when a prompt is declined and separates drafts 
 it('parks the question and replies on Escape without sending or quoting again on return', async () => {
   const access = { list: async () => ({ items: ['keys'], next_offset: null }) }
   const question = vi.fn(async (request: { text: string }) => request.text + ' 답변')
-  const { field, key } = await editor({ ...source, ticks: 3840 }, undefined, { question }, undefined, access)
+  const { field, key, roll } = await editor({ ...source, ticks: 3840 }, undefined, { question }, undefined, access)
   const chat = field('document').querySelector<HTMLDetailsElement>('[data-el=coach]')!
   const input = chat.querySelector('textarea')!
   const tools = field('scoreTools')
@@ -957,7 +957,8 @@ it('parks the question and replies on Escape without sending or quoting again on
     tools.querySelector<HTMLInputElement>('[data-tool=until]')!.value = String(bar)
     tools.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   }
-  chat.open = true
+  key('k', { cancelable: true })
+  expect(document.activeElement).toBe(input)
   await vi.waitFor(() => expect(chat.querySelector('select')!.value).toBe('keys'))
   input.value = '첫 마디'
   input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -965,6 +966,9 @@ it('parks the question and replies on Escape without sending or quoting again on
   await vi.waitFor(() => expect(chat.querySelector('li p + p')?.textContent).toBe('첫 마디 답변'))
   chat.querySelector<HTMLButtonElement>('[data-follow]')!.click()
   input.value = '다음 구간은?'
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  expect(document.activeElement).toBe(roll)
+  expect(input.value).toBe('다음 구간은?')
   key('Escape')
   expect(input.value).toBe('')
   expect(send.disabled).toBe(true)

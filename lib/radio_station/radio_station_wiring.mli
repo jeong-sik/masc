@@ -25,6 +25,10 @@ val shared : policy -> string list
 
 type t
 
+val offered : policy -> outputs:string list -> policy
+(** Before packages recorded their roster, a shared webhook could
+    exist only for an output that the old manifest declared. *)
+
 val plan :
   policy:policy -> installation:string -> roster:roster -> review_to:string list -> steer:bool -> (t, string) result
 (** [review_to] contains destination jacks. [steer] adds one private

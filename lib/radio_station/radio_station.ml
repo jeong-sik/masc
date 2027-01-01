@@ -11,3 +11,4 @@ module Lineup = Radio_station_lineup
 module Inspect = Radio_station_inspect
 module Publication = Radio_station_publication
 module Wiring = Radio_station_wiring
+module Installation = Radio_station_installation

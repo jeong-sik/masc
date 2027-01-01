@@ -107,6 +107,9 @@ let policy ~wake text =
 
 let shared policy = policy.shared_outputs
 
+let offered policy ~outputs =
+  { policy with shared_outputs = List.filter (fun name -> List.mem name outputs) (shared policy) }
+
 let distinct names =
   let rec collect seen acc = function
     | [] -> List.rev acc

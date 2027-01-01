@@ -17,6 +17,10 @@ related: ["every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs"]
 배선과 초대 권한은 배포할 패키지의 `radio-patchbay --plan`에서 계산한다.
 `Radio_install.Publish`가 선언과 패치 두 파일을 게시하고
 `Radio_install.Retention`이 수동 게시 뒤 보존할 패키지를 확인한다.
+이전 설치기는 기본 설정과 별도 설정의 패키지를 같은 경로에 놓았다.
+새 패키지의 `radio-retention.toml`에는 선언 파일 절대 경로의 SHA-256이 들어간다.
+이 기록이 현재 선언과 일치하고 패키지 전체의 해시를 다시 확인한 경우에만 정리한다.
+기록이 없는 패키지는 다른 설정이 여전히 가리킬 수 있어 그대로 둔다.
 아래의 `install-radio.py`는 당시 동작을 설명하기 위한 옛 경로다.
 실행 예시는 [방송국 설치 안내](../../addons/radio/README.md)에 있다.
 

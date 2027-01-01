@@ -228,57 +228,104 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.declaration.read_text(encoding="utf-8"), ordinary)
         self.assertEqual(self.patch.read_bytes(), before)
 
+    def publish_version(self, port: int, *root: str, keep=1) -> Path:
+        args = [*root, "--web-port", str(port), "--keep-releases", str(keep)]
+        preview = self.install(*args, "--dry-run")
+        result = self.install(*args, "--publish", preview["publish_id"])
+        self.assertEqual(result["gc"]["errors"], [])
+        manifest = Path(result["manifest_path"])
+        os.utime(manifest.parent, (port, port))
+        return manifest
+
+    def earlier_package(self, declaration: Path, manifest: Path, omitted: tuple[str, ...]) -> Path:
+        """Recreate the former shared store and its content-addressed package."""
+        package = manifest.parent
+        for name in omitted:
+            (package / name).unlink()
+        digest = hashlib.sha256()
+        for file in sorted(package.rglob("*")):
+            if file.is_file():
+                relative = file.relative_to(package).as_posix().encode()
+                digest.update(relative + b"\0" + hashlib.sha256(file.read_bytes()).hexdigest().encode() + b"\n")
+        shared = self.workspace / "packages/.radio.published"
+        moved = package.rename(shared / digest.hexdigest()) / manifest.name
+        source = declaration.read_text()
+        original = tomllib.loads(source)
+        self.assertEqual(original["manifest_path"], str(manifest))
+        line = f"manifest_path = {json.dumps(str(moved))}\n"
+        declaration.write_text("".join(
+            line if row.partition("=")[0].strip() == "manifest_path" else row
+            for row in source.splitlines(keepends=True)))
+        self.assertEqual(tomllib.loads(declaration.read_text()), {**original, "manifest_path": str(moved)})
+        return moved
+
     def test_cli_dry_run_does_not_prune_and_publish_prunes(self):
         packages = self.workspace / "packages"
         published = packages / ".radio.published"
-        receiver = self.workspace / "station-data" / "public-receiver" / "releases"
-        for folder, filename in ((published, "lane.toml"), (receiver, "public_receiver.py")):
-            folder.mkdir(parents=True, mode=0o700)
-            for seed in range(1, 5):
-                subdir = folder / f"{seed:064x}"
-                subdir.mkdir(mode=0o700)
-                (subdir / filename).write_text(f"# release {seed}\n")
-                os.utime(subdir, (1_700_000_000 + seed,) * 2)
-        (packages / "radio").symlink_to(published.name)
+        data_dir = self.workspace / "station-data"
+        data_dir.mkdir(mode=0o700)
+        (data_dir / "station.toml").write_text('[participants]\nhosts = ["dj"]\n')
+        seed = [self.publish_version(port, "--data-dir", str(data_dir), keep=4).parent.name
+                for port in range(19001, 19005)]
+        receiver = data_dir / "public-receiver" / "releases"
+        receiver.mkdir(parents=True, mode=0o700)
+        for number in range(1, 5):
+            subdir = receiver / f"{number:064x}"
+            subdir.mkdir(mode=0o700)
+            (subdir / "public_receiver.py").write_text(f"# release {number}\n")
+            os.utime(subdir, (1_700_000_000 + number,) * 2)
         previous = packages / ".radio.previous"
         previous.mkdir(mode=0o700)
-        data_dir = receiver.parents[1]
-        (data_dir / "station.toml").write_text('[participants]\nhosts = ["dj"]\n')
         args = ["--data-dir", str(data_dir), "--keep-releases"]
         for count in ("0", "-1", "True", "False", "1.5"):
             with self.subTest(count=count):
                 self.install(*args, count, refused=True)
-        self.install(*args, "2", "--dry-run")
+        preview = self.install(*args, "2", "--dry-run")
         self.assertTrue(previous.is_dir())
-        for folder in (published, receiver):
-            self.assertEqual({p.name for p in folder.iterdir()}, {f"{i:064x}" for i in range(1, 5)})
-        summary = self.install(*args, "2")
+        self.assertEqual({p.name for p in published.iterdir()}, set(seed))
+        self.assertEqual({p.name for p in receiver.iterdir()}, {f"{i:064x}" for i in range(1, 5)})
+        summary = self.install(*args, "2", "--publish", preview["publish_id"])
         self.assertTrue(summary["gc"]["previous_archive_removed"])
         self.assertFalse(previous.exists())
-        self.assertEqual({p.name for p in published.iterdir()}, {f"{4:064x}", summary["digest"]})
+        self.assertEqual({p.name for p in published.iterdir()}, {seed[-1], summary["digest"]})
         self.assertEqual({p.name for p in receiver.iterdir()}, {f"{3:064x}", f"{4:064x}"})
 
-    def test_retention_cannot_retire_another_configuration_of_the_same_station(self):
-        def publish(port, *root):
-            args = [*root, "--web-port", str(port), "--keep-releases", "1"]
-            preview = self.install(*args, "--dry-run")
-            result = self.install(*args, "--publish", preview["publish_id"])
-            self.assertEqual(result["gc"]["errors"], [])
-            manifest = Path(result["manifest_path"])
-            os.utime(manifest.parent, (port, port))
-            return manifest
+    def test_shared_package_of_an_older_custom_declaration_survives_primary_retention(self):
+        primary = self.publish_version(19001)
+        other = self.base / "outside" / "alternate-config"
+        custom = self.publish_version(19002, "--config-dir", str(other))
+        declaration = other / "lane-addons" / "radio.toml"
+        legacy = self.earlier_package(declaration, custom, ("radio-retention.toml",))
+        self.assertEqual(legacy.parents[1], primary.parents[1])
+        os.utime(legacy.parent, (1, 1))
+        prior = declaration.read_bytes(), legacy.stat().st_ino, legacy.read_bytes()
+        public = self.workspace / "packages" / "radio"
+        self.assertTrue((public / legacy.parent.name / "lane.toml").samefile(legacy))
+        # Use the other station's original options. Its immutable directory
+        # still belongs to the old installation even if every option matches.
+        second = self.publish_version(19002)
+        self.assertFalse(primary.exists())
+        self.assertNotEqual(second, legacy)
+        latest = self.publish_version(19003)
+        self.assertFalse(second.exists())
+        self.assertTrue(latest.is_file())
+        self.assertEqual((declaration.read_bytes(), legacy.stat().st_ino, legacy.read_bytes()), prior)
+        self.assertEqual(Path(tomllib.loads(declaration.read_text())["manifest_path"]).resolve(strict=True), legacy)
+        self.assertFalse((legacy.parent / "radio-retention.toml").exists())
+        self.assertTrue((public / legacy.parent.name / "lane.toml").samefile(legacy))
 
+    def test_retention_cannot_retire_another_configuration_of_the_same_station(self):
         other = ["--config-dir", str(self.base / "studio-config")]
-        first = publish(19000)
+        first = self.publish_version(19000)
         main_link = self.workspace / "packages/radio"
         target = main_link.resolve(strict=True)
-        custom = publish(19001, *other)
+        custom = self.publish_version(19001, *other)
         self.assertNotEqual(first.parent.parent, custom.parent.parent)
         self.assertTrue(first.is_file())
-        latest = publish(19002)
+        latest = self.publish_version(19002)
         self.assertFalse(first.exists())
         self.assertTrue(custom.is_file())
-        updated = publish(19003, *other)
+        updated = self.publish_version(19003, *other)
         self.assertFalse(custom.exists())
         self.assertEqual(main_link.resolve(strict=True), target)
         for cfg, active in ((self.workspace / "config", latest), (Path(other[1]), updated)):
@@ -1385,16 +1432,8 @@ fi"""):
         # Reproduce the installed layout before packages carried a wiring
         # policy and roster. Use its on-disk digest contract as an independent
         # input to the new publisher, with all other package bytes intact.
-        old = first.parent
-        for name in ("patchbay.toml", "radio-ports.toml", "recording-approval.sql"):
-            (old / name).unlink()
-        digest = hashlib.sha256()
-        for file in sorted(old.rglob("*")):
-            if file.is_file():
-                relative = file.relative_to(old).as_posix().encode()
-                digest.update(relative + b"\0" + hashlib.sha256(file.read_bytes()).hexdigest().encode() + b"\n")
-        moved = old.rename(old.with_name(digest.hexdigest())) / first.name
-        self.declaration.write_text(self.declaration.read_text().replace(str(first), str(moved)))
+        omitted = ("patchbay.toml", "radio-ports.toml", "radio-retention.toml", "recording-approval.sql")
+        moved = self.earlier_package(self.declaration, first, omitted)
         original = tomllib.loads(self.declaration.read_text())
         self.assertEqual(original["manifest_path"], str(moved))
         cables = self.patch.read_bytes()
@@ -1405,7 +1444,7 @@ fi"""):
         self.assertNotEqual(moved, second)
         self.assertEqual(updated["webhooks"], original["webhooks"])
         self.assertEqual(self.patch.read_bytes(), cables)
-        for name in ("patchbay.toml", "radio-ports.toml", "recording-approval.sql"):
+        for name in omitted:
             self.assertFalse((moved.parent / name).exists())
             self.assertTrue((second.parent / name).is_file())
         commands = [tomllib.loads(manifest.read_text())["command"] for manifest in (moved, second)]

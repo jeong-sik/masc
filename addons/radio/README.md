@@ -3816,8 +3816,16 @@ separate store. Its path is `packages/.<id>.published.<scope>`, where
 `scope` is the SHA-256 of the absolute declaration path. This keeps
 `--keep-releases` local to that configuration. Only the default configuration
 manages the shared public link, previous archive and receiver releases.
-Republish older custom configurations before pruning their former shared
-store. Use the reported `manifest_path` to locate each active package.
+Use the reported `manifest_path` to locate each active package.
+
+Earlier publishers kept packages for all configurations together. A custom
+configuration outside this workspace may still point into that store.
+Each new package includes `radio-retention.toml` in its digest. Only packages
+whose record names the current declaration path by SHA-256 count towards
+`--keep-releases`. Before removing an older candidate the publisher checks
+its complete package digest. An unmarked release stays in place, even after
+the default station is published again with identical options. The public
+receiver can keep using its existing `--packages` directory.
 
 The publisher copies `masc-addon-worker` from the MASC installation into the
 immutable station package. It asks that copy for the publication plan,

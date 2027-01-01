@@ -220,8 +220,8 @@ jobs:
           git archive HEAD^ addons | tar -x -C "$RUNNER_TEMP/parent"
           python3 -m venv "$RUNNER_TEMP/radio"
           "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
-          sudo timeout 180 apt-get -o Acquire::Retries=2 -qq update || true
-          sudo timeout 240 apt-get -o Acquire::Retries=2 -qq install -y --no-install-recommends ffmpeg espeak-ng
+          sudo timeout 90 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -qq update || true
+          sudo timeout 240 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -o Acquire::https::Timeout=25 -qq install -y --no-install-recommends ffmpeg espeak-ng
           measure_receiver() {
             (cd "$1" && "$RUNNER_TEMP/radio/bin/python" -B -I "$GITHUB_WORKSPACE/driver/scripts/ci/radio_endurance/receiver_clock.py" "$2" "$RUNNER_TEMP/proof")
           }

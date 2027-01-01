@@ -25,6 +25,15 @@ def recording(home):
     seconds=probe_audio_duration("ffmpeg",track)
     assert seconds > 3
     meta={"version":2,"clips":[dict(kind="bumper",title="TEST",notice=title,seconds=seconds,music_after=None,sha256=name)]}
+    # The library requires both classes. The negative control is five seconds of
+    # silence tagged as the introduction+music class; it must NOT be selected.
+    silent=home/"control.mp3"
+    subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-f","lavfi","-i","anullsrc=channel_layout=mono:sample_rate=44100",
+                    "-t","5","-c:a","libmp3lame","-b:a","128k",str(silent)],check=True)
+    checksum=hashlib.sha256(silent.read_bytes()).hexdigest()
+    meta["clips"].append(dict(kind="original",title="silence control",notice="Control",music_after=1,
+                      sha256=checksum,seconds=probe_audio_duration("ffmpeg",silent)))
+    silent.rename(home/"station-breaks"/(checksum+".mp3"))
     (home/"station-breaks.json").write_text(json.dumps(meta,ensure_ascii=False))
     return body, seconds
 
@@ -32,7 +41,7 @@ async def observe(home):
     mp3,seconds=recording(home)
     from receiver_breaks import Reserve
     masters=Reserve.load(home,ffmpeg=shutil.which('ffmpeg'))
-    assert len(masters.clips)==1 and masters.audio(masters.clips[0])==mp3
+    assert len(masters.clips)==2 and masters.audio(next(c for c in masters.clips if c.music_after is None))==mp3
     print("Checked station master",len(mp3),seconds,flush=True)
     packages=home/".radio.published"
     old,new=packages/("a"*64),packages/("c"*64)

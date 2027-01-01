@@ -20,9 +20,11 @@ let value item =
     | "text", value -> Option.map (fun text -> Edit.Text text) (Table.text_of value)
     | _ -> None in
   match List.map given (List.remove_assoc "key" item.fields) with
-  | [ Some (Edit.Number number) ] when not (Edit.exact number) ->
-    Table.error "%s is outside the dashboard's safe integer range (-9007199254740991 to 9007199254740991)" key
-  | [ Some value ] -> Ok (key, value)
+  | [ Some value ] ->
+    (match value with
+     | Edit.Number number when not (Edit.exact number) ->
+       Table.error "%s is outside the dashboard's safe integer range (-9007199254740991 to 9007199254740991)" key
+     | Edit.Number _ | Edit.Flag _ | Edit.Text _ -> Ok (key, value))
   | _ -> Table.error "%s must have one of a boolean, an integer and a text" key
 
 let said item =

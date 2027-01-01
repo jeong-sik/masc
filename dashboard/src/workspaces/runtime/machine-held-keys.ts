@@ -41,6 +41,8 @@ const CALL_FRAMES = 300
 // The same keys down from [from] until [to]; null while they still are.
 type Stretch = {
   readonly keys: readonly string[]
+  // Pointer controls and non-text keys can form even a very short chord.
+  readonly typing: boolean
   // The keys that were down just before it.
   readonly after: readonly string[]
   readonly from: number
@@ -55,16 +57,15 @@ type Stretch = {
 const framesIn = (ms: number) => Math.round(ms / FRAME_MS)
 const clamp = (low: number, value: number, high: number) => Math.min(high, Math.max(low, value))
 
-// A direction down together with another key for a moment still means both: a
-// run that ends in a jump, a turn through the diagonal.
-const DIRECTIONS: ReadonlySet<string> = new Set(['up', 'down', 'left', 'right'])
+// Only overlapping keystrokes from a keyboard can be fast typing. A
+// button is a control even when its label also names a printable key.
+const typingKey = (key: string) => key.length === 1 || key === 'space' || key === 'return' || key === 'backspace'
 
 // Fast typing presses the next key before the last one is up. The two were
 // together for too short to be meant, and only the newer one is still down.
-function isTypedOver({ sent, keys, after, from }: Stretch, to: number, still: readonly string[]): boolean {
+function isTypedOver({ sent, typing, keys, after, from }: Stretch, to: number, still: readonly string[]): boolean {
   const pressed = keys.filter(key => !after.includes(key))
-  return !sent && after.length > 0 && still.length > 0 && framesIn(to - from) < SEEN_FRAMES
-    && !keys.some(key => DIRECTIONS.has(key))
+  return typing && !sent && after.length > 0 && still.length > 0 && framesIn(to - from) < SEEN_FRAMES
     && pressed.length === still.length && pressed.every(key => still.includes(key))
 }
 
@@ -138,7 +139,8 @@ export class HeldKeys {
   }
 
   private change(at: number): void {
-    const keys = [...new Set([...this.held.values()].map(one => one.key))]
+    const held = [...this.held.values()]
+    const keys = [...new Set(held.map(one => one.key))]
     const last = this.stretches.at(-1)
     const after = last !== undefined && last.to === null ? last.keys : []
     if (last !== undefined && last.to === null) {
@@ -152,7 +154,8 @@ export class HeldKeys {
       }
     }
     if (keys.length === 0) return
-    this.stretches.push({ keys, after, from: at, to: null, released: false, sent: false, paid: at })
+    const typing = held.every(({ hand, key }) => hand === 'keyboard' && typingKey(key))
+    this.stretches.push({ keys, typing, after, from: at, to: null, released: false, sent: false, paid: at })
   }
 
   // The next piece of keys that are still down.

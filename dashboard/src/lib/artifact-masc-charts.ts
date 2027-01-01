@@ -397,15 +397,6 @@ function isWideCodePoint(cp: number): boolean {
   )
 }
 
-function visualWidthUnits(text: string): number {
-  let units = 0
-  for (const ch of text) {
-    const cp = ch.codePointAt(0) ?? 0
-    units += isWideCodePoint(cp) ? 2 : 1
-  }
-  return units
-}
-
 /** Errs above what Helvetica draws: a name given too little room loses its first letter. */
 export function estimateTextWidthPx(text: string, fontSize: number): number {
   let px = 0
@@ -428,21 +419,6 @@ export function estimateTextWidthPx(text: string, fontSize: number): number {
   return px
 }
 
-function truncateToVisualWidth(text: string, maxUnits: number): string {
-  const budget = Math.max(2, maxUnits)
-  if (visualWidthUnits(text) <= budget) return text
-  const limit = Math.max(1, budget - 1)
-  let units = 0
-  let out = ''
-  for (const ch of text) {
-    const w = isWideCodePoint(ch.codePointAt(0) ?? 0) ? 2 : 1
-    if (units + w > limit) break
-    out += ch
-    units += w
-  }
-  return `${out || Array.from(text)[0]!}…`
-}
-
 /** The text as far as it fits into the room, both in the units of the drawing. */
 function fitToWidth(text: string, fontSize: number, room: number): string {
   if (estimateTextWidthPx(text, fontSize) <= room) return text
@@ -463,6 +439,63 @@ function fitEndToWidth(text: string, fontSize: number, room: number): string {
     out = `${ch}${out}`
   }
   return `…${out}`
+}
+
+/** How a name without room is cut, and whether another name reads the same after that. */
+interface NameCut {
+  readonly fit: (name: string, fontSize: number, room: number) => string
+  readonly alsoFits: (cut: string, other: string) => boolean
+}
+
+/** `12/…` fits both `12/16` and `12/17`. */
+const KEEP_BEGINNING: NameCut = {
+  fit: fitToWidth,
+  alsoFits: (cut, other) => other.startsWith(cut.slice(0, -'…'.length)),
+}
+
+/** `…A` and `…B` for names that differ only at their end. */
+const KEEP_END: NameCut = {
+  fit: fitEndToWidth,
+  alsoFits: (cut, other) => other.endsWith(cut.slice('…'.length)),
+}
+
+/** Whether a cut name could as well be another one. */
+function readsAsAnother(name: string, text: string, names: readonly string[], cut: NameCut): boolean {
+  return text !== name && names.some((other) => other !== name && cut.alsoFits(text, other))
+}
+
+/**
+ * Names that all stand in the drawing, each as far as its room goes. Where a beginning no
+ * longer tells which name it is, they keep their ends.
+ */
+function cutNames(
+  names: readonly string[],
+  fontSize: number,
+  roomOf: (index: number) => number,
+): readonly string[] {
+  const keep = (cut: NameCut) => names.map((name, index) => cut.fit(name, fontSize, roomOf(index)))
+  const beginnings = keep(KEEP_BEGINNING)
+  return beginnings.some((text, index) => readsAsAnother(names[index]!, text, names, KEEP_BEGINNING))
+    ? keep(KEEP_END)
+    : beginnings
+}
+
+/** The name on two lines that both fit: cut at a space, or else between two letters of a script that breaks anywhere. */
+function onTwoLines(name: string, fontSize: number, room: number): readonly string[] | null {
+  // Two lines hold twice the room, and the break takes the place of a space.
+  if (estimateTextWidthPx(name, fontSize) > 2 * room + estimateTextWidthPx(' ', fontSize)) return null
+  const letters = Array.from(name)
+  const isWide = (letter: string) => isWideCodePoint(letter.codePointAt(0)!)
+  const evenest = (mayBreak: (before: string, after: string) => boolean) =>
+    letters
+      .flatMap((after, at) => {
+        if (at === 0 || !mayBreak(letters[at - 1]!, after)) return []
+        const lines = [letters.slice(0, at).join('').trim(), letters.slice(at).join('').trim()]
+        return [{ lines, widest: Math.max(...lines.map((line) => estimateTextWidthPx(line, fontSize))) }]
+      })
+      .filter(({ widest }) => widest <= room)
+      .sort((a, b) => a.widest - b.widest)[0]?.lines
+  return evenest((_, after) => after === ' ') ?? evenest((before, after) => isWide(before) && isWide(after)) ?? null
 }
 
 interface AxisScale {
@@ -552,11 +585,12 @@ function layoutSeriesLegend(
   if (series.length <= 1) {
     return { items: [], rowCount: 0, height: 0 }
   }
+  const labels = cutNames(series.map(({ name }) => name), 11, () => maxX - xStart - 15)
   const items: LegendItemLayout[] = []
   let cursorX = xStart
   let row = 0
   for (let i = 0; i < series.length; i += 1) {
-    const label = truncateToVisualWidth(series[i]!.name, 20)
+    const label = labels[i]!
     const itemWidth = 10 + 5 + Math.ceil(estimateTextWidthPx(label, 11)) + 16
     if (cursorX > xStart && cursorX + itemWidth > maxX) {
       row += 1
@@ -669,7 +703,7 @@ function axisMargin(tickWidth: number, width: number): number {
   return Math.max(width === NARROW ? 32 : 56, Math.min(140, Math.ceil(tickWidth) + 16))
 }
 
-/** Four letters of a category name. */
+/** Four letters, the least that a cut name keeps. */
 const LEAST_LABEL_PX = 30
 
 /** The last name always shows, and no other name stands closer to it than the rest do. */
@@ -678,6 +712,7 @@ function showsCategoryLabel(index: number, count: number, stride: number): boole
 }
 
 const CATEGORY_NAME_SIZE = 11
+const CATEGORY_LINE_STEP = 12
 
 interface CategoryNames {
   readonly names: readonly string[]
@@ -691,32 +726,14 @@ interface CategoryNames {
 
 interface PlacedName {
   readonly name: string
-  readonly text: string
+  readonly lines: readonly string[]
   readonly start: number
   readonly end: number
 }
 
-/** How a name without room is cut, and whether another name reads the same after that. */
-interface NameCut {
-  readonly fit: (name: string, fontSize: number, room: number) => string
-  readonly alsoFits: (cut: string, other: string) => boolean
-}
-
-/** `12/…` fits both `12/16` and `12/17`. */
-const KEEP_BEGINNING: NameCut = {
-  fit: fitToWidth,
-  alsoFits: (cut, other) => other.startsWith(cut.slice(0, -'…'.length)),
-}
-
-/** `…A` and `…B` for names that differ only at their end. */
-const KEEP_END: NameCut = {
-  fit: fitEndToWidth,
-  alsoFits: (cut, other) => other.endsWith(cut.slice('…'.length)),
-}
-
 /**
  * Which categories get a name in the drawing, how much of it, and where. No name leaves
- * the drawing or touches the next one. When a cut name no longer tells which one it is,
+ * the drawing or touches the next one. A name too long for one line stands on two. When a cut name no longer tells which one it is,
  * fewer stand there with more room each. Where that would leave one name for the whole
  * chart, the names keep their ends instead.
  */
@@ -731,7 +748,7 @@ function placeCutNames(
   { names, centerOf, step, leastStride, width }: CategoryNames,
   cut: NameCut,
 ): readonly PlacedName[] {
-  for (let stride = Math.max(leastStride, Math.ceil(LEAST_LABEL_PX / step)); ; stride += 1) {
+  for (let stride = leastStride; ; stride += 1) {
     // One unit stays free between two names.
     const room = step * stride - 1
     const place = (roomAt: (center: number) => number): PlacedName[] =>
@@ -739,9 +756,10 @@ function placeCutNames(
         if (!showsCategoryLabel(index, names.length, stride)) return []
         const center = centerOf(index)
         const text = cut.fit(name, CATEGORY_NAME_SIZE, roomAt(center))
-        const length = estimateTextWidthPx(text, CATEGORY_NAME_SIZE)
+        const lines = (text === name ? null : onTwoLines(name, CATEGORY_NAME_SIZE, roomAt(center))) ?? [text]
+        const length = Math.max(...lines.map((line) => estimateTextWidthPx(line, CATEGORY_NAME_SIZE)))
         const start = Math.max(0, Math.min(width - length, center - length / 2))
-        return [{ name, text, start, end: start + length }]
+        return [{ name, lines, start, end: start + length }]
       })
     // A name at the edge moves inside. Where that reaches the next name, it keeps to the
     // side of its own category that the edge leaves.
@@ -752,26 +770,33 @@ function placeCutNames(
     // Alone, the last name stays whatever is left of it. A stride as long as the row
     // comes to that, so this ends.
     const unclear = placed.some(
-      ({ name, text }) => text !== name && names.some((other) => other !== name && cut.alsoFits(text, other)),
+      ({ name, lines }) =>
+        lines.length === 1 &&
+        lines[0] !== name &&
+        (step * stride < LEAST_LABEL_PX || readsAsAnother(name, lines[0]!, names, cut)),
     )
     if (placed.length === 1 || !unclear) return placed
   }
 }
 
-function appendCategoryNames(doc: Document, svg: SVGElement, y: number, categories: CategoryNames): void {
-  for (const { name, text, start, end } of placeCategoryNames(categories)) {
-    const labelEl = createSvgEl(
-      doc,
-      'text',
-      {
-        x: ((start + end) / 2).toFixed(1),
-        y: y.toFixed(1),
-        'text-anchor': 'middle',
-        fill: 'var(--fg-2)',
-        'font-size': CATEGORY_NAME_SIZE,
-      },
-      text,
-    )
+/** `firstLineAt` says where a name of that many lines begins. */
+function appendCategoryNames(
+  doc: Document,
+  svg: SVGElement,
+  firstLineAt: (lineCount: number) => number,
+  categories: CategoryNames,
+): void {
+  for (const { name, lines, start, end } of placeCategoryNames(categories)) {
+    const x = ((start + end) / 2).toFixed(1)
+    const labelEl = createSvgEl(doc, 'text', {
+      'text-anchor': 'middle',
+      fill: 'var(--fg-2)',
+      'font-size': CATEGORY_NAME_SIZE,
+    })
+    lines.forEach((line, index) => {
+      const y = (firstLineAt(lines.length) + index * CATEGORY_LINE_STEP).toFixed(1)
+      labelEl.appendChild(createSvgEl(doc, 'tspan', { x, y }, line))
+    })
     appendTitle(doc, labelEl, name)
     svg.appendChild(labelEl)
   }
@@ -837,7 +862,7 @@ function renderColumnChart(doc: Document, svg: SVGElement, data: MascChartData, 
     }
   }
 
-  appendCategoryNames(doc, svg, height - 18, {
+  appendCategoryNames(doc, svg, () => height - 18, {
     names: data.categories,
     centerOf: (c) => marginLeft + slotW * (c + 0.5),
     step: slotW,
@@ -857,6 +882,7 @@ function renderBarChart(doc: Document, svg: SVGElement, data: MascChartData, wid
   const namesAbove = width === NARROW
   const longestName = Math.max(...data.categories.map((cat) => estimateTextWidthPx(cat, BAR_NAME_SIZE)))
   const nameRoom = namesAbove ? width - 24 : Math.min(MOST_NAME_ROOM, Math.ceil(longestName))
+  const barNames = cutNames(data.categories, BAR_NAME_SIZE, () => nameRoom)
   const marginLeft = namesAbove ? 12 : nameRoom + 14
   const marginBottom = 30
 
@@ -950,7 +976,7 @@ function renderBarChart(doc: Document, svg: SVGElement, data: MascChartData, wid
         fill: 'var(--fg-2)',
         'font-size': BAR_NAME_SIZE,
       },
-      fitToWidth(cat, BAR_NAME_SIZE, nameRoom),
+      barNames[c]!,
     )
     appendTitle(doc, labelEl, cat)
     svg.appendChild(labelEl)
@@ -1036,7 +1062,7 @@ function renderLineChart(doc: Document, svg: SVGElement, data: MascChartData, wi
       ? marginLeft + plotW / 2
       : marginLeft + (idx / (catCount - 1)) * plotW
 
-  appendCategoryNames(doc, svg, height - 18, {
+  appendCategoryNames(doc, svg, () => height - 18, {
     names: data.categories,
     centerOf: xOfIndex,
     step: plotW / catCount,
@@ -1186,7 +1212,7 @@ function renderStackedChart(doc: Document, svg: SVGElement, data: MascChartData,
     }
   }
 
-  appendCategoryNames(doc, svg, height - 18, {
+  appendCategoryNames(doc, svg, () => height - 18, {
     names: data.categories,
     centerOf: (c) => marginLeft + slotW * (c + 0.5),
     step: slotW,
@@ -1240,7 +1266,7 @@ function renderHeatmap(doc: Document, svg: SVGElement, data: MascChartData, widt
   })
   svg.appendChild(keyLabel(keyX + HEAT_STEPS.length * (swatch + gap) + 6, formatDataValueNumber(high, written)))
 
-  appendCategoryNames(doc, svg, marginTop - 8, {
+  appendCategoryNames(doc, svg, (lineCount) => marginTop - 8 - (lineCount - 1) * CATEGORY_LINE_STEP, {
     names: data.series.map((ser) => ser.name),
     centerOf: (s) => marginLeft + cellW * (s + 0.5),
     step: cellW,
@@ -1248,6 +1274,7 @@ function renderHeatmap(doc: Document, svg: SVGElement, data: MascChartData, widt
     width,
   })
 
+  const rowNames = cutNames(data.categories, 11.5, () => rowLabelRoom)
   for (let c = 0; c < data.categories.length; c += 1) {
     const cat = data.categories[c]!
     const y = marginTop + rowH * c
@@ -1255,7 +1282,7 @@ function renderHeatmap(doc: Document, svg: SVGElement, data: MascChartData, widt
       doc,
       'text',
       { x: marginLeft - 8, y: y + rowH / 2 + 4, 'text-anchor': 'end', fill: 'var(--fg-2)', 'font-size': 11.5 },
-      estimateTextWidthPx(cat, 11.5) <= rowLabelRoom ? cat : truncateToVisualWidth(cat, Math.floor(rowLabelRoom / 6)),
+      rowNames[c]!,
     )
     appendTitle(doc, rowLabel, cat)
     svg.appendChild(rowLabel)
@@ -1418,10 +1445,19 @@ function renderPieChart(doc: Document, svg: SVGElement, data: MascChartData, wid
 
   const legendX = legendBelow ? 12 : 278
   const legendStartY = legendBelow ? 236 : Math.max(24, (height - legendHeight) / 2 + 12)
+  const legendEnd = legendBelow ? width - 12 : 620
+  const shares = slices.map(({ value, decimals }) => {
+    const pct = total > 0 ? ((value / total) * 100).toFixed(1) : '0.0'
+    return `${formatDataValueNumber(value, decimals)} (${pct}%)`
+  })
+  const sliceNames = cutNames(
+    slices.map(({ label }) => label),
+    12,
+    (i) => legendEnd - estimateTextWidthPx(shares[i]!, 11.5) - 10 - (legendX + 18),
+  )
   for (let i = 0; i < slices.length; i += 1) {
     const slice = slices[i]!
     const y = legendStartY + i * rowHeight
-    const pct = total > 0 ? ((slice.value / total) * 100).toFixed(1) : '0.0'
 
     svg.appendChild(
       createSvgEl(doc, 'rect', {
@@ -1442,7 +1478,7 @@ function renderPieChart(doc: Document, svg: SVGElement, data: MascChartData, wid
         fill: 'var(--fg-1)',
         'font-size': 12,
       },
-      truncateToVisualWidth(slice.label, 22),
+      sliceNames[i]!,
     )
     appendTitle(doc, nameEl, slice.label)
     svg.appendChild(nameEl)
@@ -1452,14 +1488,14 @@ function renderPieChart(doc: Document, svg: SVGElement, data: MascChartData, wid
         doc,
         'text',
         {
-          x: legendBelow ? width - 12 : 620,
+          x: legendEnd,
           y,
           'text-anchor': 'end',
           fill: 'var(--fg-2)',
           'font-size': 11.5,
           style: 'font-variant-numeric: tabular-nums;',
         },
-        `${formatDataValueNumber(slice.value, slice.decimals)} (${pct}%)`,
+        shares[i]!,
       ),
     )
   }

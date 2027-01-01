@@ -159,6 +159,8 @@ describe('names under a narrow chart', () => {
   const KINDS = ['column', 'stacked', 'line', 'area', 'heatmap'] as const
   const days = (count: number, day: (n: number) => string): Row[] => Array.from({ length: count }, (_, i) => [day(i + 1), 3 + i])
 
+  const spaceless = (text: string) => text.replaceAll(' ', '')
+
   /** Each name that stands there: the whole of it, what is drawn, and where it begins and ends. */
   function names(kind: string, rows: readonly Row[]) {
     // A heatmap names its columns, the other charts their rows.
@@ -168,10 +170,14 @@ describe('names under a narrow chart', () => {
       const whole = String(name)
       const el = Array.from(svg.querySelectorAll('text')).find((text) => text.querySelector('title')?.textContent === whole)
       if (!el) return []
-      const said = el.firstChild!.textContent!
-      const half = estimateTextWidthPx(said, Number(el.getAttribute('font-size'))) / 2
-      const middle = Number(el.getAttribute('x'))
-      return [{ whole, said, start: middle - half, end: middle + half }]
+      const lines = Array.from(el.querySelectorAll('tspan'))
+      const texts = lines.map((line) => line.textContent!)
+      // A break takes the place of a space, and a name on two lines has lost no letter.
+      const said = spaceless(texts.join('')) === spaceless(whole) ? whole : texts.join('')
+      const half = Math.max(...texts.map((text) => estimateTextWidthPx(text, Number(el.getAttribute('font-size'))))) / 2
+      const middle = Number(lines[0]!.getAttribute('x'))
+      const baselines = lines.map((line) => Number(line.getAttribute('y')))
+      return [{ whole, said, texts, baselines, start: middle - half, end: middle + half }]
     })
   }
 
@@ -211,6 +217,35 @@ describe('names under a narrow chart', () => {
     }
   })
 
+  it('puts a name on two lines before it cuts it', () => {
+    const teams = ['KB스타즈', '하나은행', '우리은행', 'BNK 썸', '삼성생명', '신한은행']
+    const shown = names('column', teams.map((team, i): Row => [team, 3 + i]))
+    expect(shown.map(({ said }) => said)).toEqual(teams)
+    expect(shown.find(({ whole }) => whole === '하나은행')!.texts).toEqual(['하나', '은행'])
+  })
+
+  it('breaks a name at its space where both halves fit', () => {
+    const shown = names('line', ['12-05 15:17Z', '12-06 06:39Z', '12-06 18:39Z', '12-07 05:01Z'].map((time, i): Row => [time, 3 + i]))
+    expect(shown.map(({ texts }) => texts)).toEqual([['12-05', '15:17Z'], ['12-06', '06:39Z'], ['12-06', '18:39Z'], ['12-07', '05:01Z']])
+  })
+
+  it.each(['column', 'heatmap'])('keeps both lines of a name off the %s drawing and inside the picture', (kind) => {
+    const long = ['하나은행', '우리은행', '삼성생명', '신한은행', '국민은행', '농협은행', '기업은행', '수협은행'].map((team, i): Row => [team, 3 + i])
+    const table = [['팀', '점수'], ...long]
+    const svg = draw(kind, kind === 'heatmap' ? table[0]!.map((_, i) => table.map((row) => row[i]!)) : table, 'narrow')!
+    const height = Number(svg.getAttribute('viewBox')!.split(' ')[3])
+    const marks = Array.from(svg.querySelectorAll('rect')).filter((rect) => rect.querySelector('title'))
+    const top = Math.min(...marks.map((rect) => Number(rect.getAttribute('y'))))
+    const bottom = Math.max(...marks.map((rect) => Number(rect.getAttribute('y')) + Number(rect.getAttribute('height'))))
+    const baselines = names(kind, long).flatMap((name) => name.baselines)
+    expect(new Set(baselines).size).toBe(2)
+    for (const y of baselines) {
+      if (kind === 'heatmap') expect(y).toBeLessThan(top)
+      else expect(y - 11).toBeGreaterThan(bottom)
+      expect(y).toBeLessThan(height)
+    }
+  })
+
   it('cuts long names only as long as they still differ', () => {
     const shown = names('column', [['서울특별시 어린이집', 3], ['부산광역시 어린이집', 5], ['제주특별자치도 어린이집', 4], ['세종특별자치시 어린이집', 2]])
     expect(shown).toHaveLength(4)
@@ -236,5 +271,35 @@ describe('names under a narrow chart', () => {
 
   it('draws a chart whose rows all have the same name', () => {
     expect(names('column', [['같은 이름의 긴 항목', 3], ['같은 이름의 긴 항목', 5], ['같은 이름의 긴 항목', 4]])).toHaveLength(3)
+  })
+})
+
+describe('names beside their colour', () => {
+  const said = (el: Element) => Array.from(el.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join('')
+  const legend = (svg: SVGElement) => Array.from(svg.querySelectorAll('.masc-chart-legend text'))
+  const lines = (...names: string[]) => [['글자 수', ...names], ['0', ...names.map((_, i) => 4 + i)], ['1', ...names.map((_, i) => 3 + i)]]
+
+  it.each(['preview', 'narrow'] as const)('stand whole where the %s drawing has the room', (width) => {
+    const names = ['글자당 비트 (훈련 1장)', '글자당 비트 (훈련 1·2장)', '말뭉치에 없던 연결 비율(%)']
+    expect(legend(draw('line', lines(...names), width)!).map(said)).toEqual(names)
+  })
+
+  it('stay apart and inside the drawing when a row is too short for them', () => {
+    const begin = '어린이집 원장 선생님이 지난 한 달 동안 답한 설문에서 고른 점수의 평균'
+    const shown = legend(draw('line', lines(`${begin} 서울`, `${begin} 부산`), 'narrow')!)
+    expect(new Set(shown.map(said)).size).toBe(2)
+    for (const el of shown) {
+      expect(Number(el.getAttribute('x')) + estimateTextWidthPx(said(el), 11)).toBeLessThanOrEqual(320)
+    }
+  })
+
+  it.each(['preview', 'narrow'] as const)('end before the number of a %s ring', (width) => {
+    const long = '지난 한 달 동안 한 번이라도 들어온 적이 있는 어린이집 원장 선생님의 수를 모두 더한 값'
+    const svg = draw('pie', [['무엇', '수'], [long, 1234567], ['그 밖', 89]], width)!
+    const name = Array.from(svg.querySelectorAll('text')).find((text) => text.querySelector('title')?.textContent === long)!
+    const number = Array.from(svg.querySelectorAll('text')).find((text) => text.getAttribute('text-anchor') === 'end' && text.getAttribute('y') === name.getAttribute('y'))!
+    const nameEnd = Number(name.getAttribute('x')) + estimateTextWidthPx(said(name), 12)
+    const numberStart = Number(number.getAttribute('x')) - estimateTextWidthPx(said(number), 11.5)
+    expect(nameEnd).toBeLessThan(numberStart)
   })
 })

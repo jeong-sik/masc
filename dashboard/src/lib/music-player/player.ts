@@ -53,9 +53,14 @@ interface Shared {
 /** One for the page. It rests while no player needs it, and the listener's click wakes it. */
 let shared: Shared | null = null
 
-// Give the device time to initialise while the score is open. There is
-// no gain node, worklet, instrument or running player until a play request.
-let standby: { owner: MusicPlayer; context: AudioContext } | null = null
+// The suspended context can register the processor. Its node, output and
+// instruments belong to a play request, which alone may resume the device.
+interface Standby {
+  readonly owner: MusicPlayer
+  readonly context: AudioContext
+  module?: Promise<void>
+}
+let standby: Standby | null = null
 
 // The song is made in larger pieces so that a busy moment of the computer is not heard.
 const newContext = () => new AudioContext({ latencyHint: 'playback' })
@@ -87,15 +92,36 @@ function discardUnused(owner: MusicPlayer): void {
   if (standby?.owner === owner) discard(standby.context)
 }
 
+async function registerPlayer(context: AudioContext): Promise<void> {
+  await context.audioWorklet.addModule(workletUrl)
+}
+
+function preparePlayer(prepared: Standby): void {
+  const { context } = prepared
+  if (standby !== prepared || context.state !== 'suspended' || (typeof document !== 'undefined' && document.hidden)) return
+  const module = registerPlayer(context)
+  prepared.module = module
+  void module.catch((error: unknown) => {
+    // A player that already claimed this context observes the same promise
+    // in room(). Otherwise let the first click start with a fresh context.
+    if (standby !== prepared) return
+    discard(context)
+    console.warn('[music] Could not prepare the audio thread', error)
+  })
+  // Reuse the page's single in-flight download. A failed load clears it.
+  void arithmeticProgram().catch((error: unknown) => console.warn('[music] Could not prepare sound arithmetic', error))
+}
+
 function prepareContext(owner: MusicPlayer): void {
   if (shared || standby || (typeof document !== 'undefined' && document.hidden)) return
   if (typeof AudioContext === 'undefined' || typeof AudioWorkletNode === 'undefined' || 'missing' in program) return
   try {
     const context = newContext()
-    standby = { owner, context }
+    const prepared = { owner, context }
+    standby = prepared
     // A browser may already be starting the device. Only a later gesture
     // can resume it. A failed preparation must not break that gesture.
-    void context.suspend().catch((error: unknown) => {
+    void context.suspend().then(() => preparePlayer(prepared), (error: unknown) => {
       // Playback or unmount can take ownership before suspend settles.
       if (standby?.context !== context) return
       discard(context)
@@ -112,12 +138,13 @@ function room() {
   if (typeof AudioWorkletNode === 'undefined') {
     throw new Error('이 주소에서는 브라우저가 재생을 허락하지 않습니다. localhost나 https:// 주소로 열어 주세요.')
   }
-  const context = standby && standby.context.state !== 'closed' ? standby.context : newContext()
+  const prepared = standby?.context.state === 'closed' ? null : standby
+  const context = prepared?.context ?? newContext()
   standby = null
-  const module = context.audioWorklet.addModule(workletUrl).catch((error: unknown) => {
+  const module = (prepared?.module ?? registerPlayer(context)).catch((error: unknown) => {
     // A context does not ask again for a file that it could not read. The next click makes a new one.
-    shared = null
-    void context.close()
+    if (shared?.context === context) shared = null
+    void context.close().catch((reason: unknown) => console.warn('[music] Could not close the failed audio context', reason))
     throw error
   })
   const level = context.createGain()

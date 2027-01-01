@@ -223,7 +223,7 @@ it.each(['gateway timeout', 'gone in timeline', 'gone in inbox'])('holds the oth
 it('routes connector timeline ask answers through mutationOutbox and shares reconciling locks with Inbox', async () => {
   authSession.value = makeSignedInSession()
   let askPostCalls = 0
-  let nextAskPostSucceeds = false
+  let nextAskPost: 'uncertain' | 'refused' | 'success' = 'uncertain'
   let asksReadFail = false
   const askRow = {
     id: 'ask-node-1',
@@ -261,7 +261,10 @@ it('routes connector timeline ask answers through mutationOutbox and shares reco
     }
     if (url.pathname === '/api/v1/keepers/ask-answer') {
       askPostCalls += 1
-      if (!nextAskPostSucceeds) {
+      if (nextAskPost === 'refused') {
+        return Response.json({ ask_id: 'ask-99', recorded: false, error: 'unavailable' }, { status: 500 })
+      }
+      if (nextAskPost === 'uncertain') {
         return Response.json({ error: 'upstream lost' }, { status: 502 })
       }
       return Response.json(answerReceipt(JSON.parse(String(init?.body))))
@@ -306,7 +309,7 @@ it('routes connector timeline ask answers through mutationOutbox and shares reco
   expect(askPostCalls).toBe(2)
   // The timeline read covers only studio, not another Keeper's namesake.
   asksReadFail = false
-  nextAskPostSucceeds = true
+  nextAskPost = 'refused'
   fireEvent.click(refresh())
   await ready()
   expect(mutationOutbox.isTargetReconciling('approval', askTarget({ keeper: 'studio', askId: 'ask-99' }))).toBe(false)
@@ -315,8 +318,16 @@ it('routes connector timeline ask answers through mutationOutbox and shares reco
   expect(askPostCalls).toBe(2)
 
   fireEvent.click(view.getByRole('button', { name: '답변 보내기' }))
-  await waitFor(() => expect(view.getByRole('status').textContent).toContain('답변이 기록되었습니다'))
+  await waitFor(() => expect(view.getByRole('status').textContent).toContain('답변 제출 실패'))
+  await ready()
   expect(askPostCalls).toBe(3)
+  expect(view.getByRole('textbox')).toHaveProperty('value', '진행합니다')
+  expect(mutationOutbox.isTargetReconciling('approval', askTarget({ keeper: 'studio', askId: 'ask-99' }))).toBe(false)
+
+  nextAskPost = 'success'
+  fireEvent.click(view.getByRole('button', { name: '답변 보내기' }))
+  await waitFor(() => expect(view.getByRole('status').textContent).toContain('답변이 기록되었습니다'))
+  expect(askPostCalls).toBe(4)
 })
 
 it('only reopens a pending Gate row in this Keeper selection and never a mode from queue reads', async () => {

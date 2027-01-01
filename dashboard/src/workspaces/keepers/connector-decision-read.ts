@@ -241,8 +241,10 @@ async function send({ decision, keeper, requestId }: TimelineDecision, submissio
       case 'withdrawn': return { ok: false, message: '철회된 질문입니다.' }
       case 'keeper_shutting_down': return { ok: false, message: 'Keeper 종료 중으로 기록되지 않았습니다.' }
       case 'recording_unconfirmed': return unconfirmed
-      case null: return result.error.status === 400 || result.error.status === 403
-        ? { ok: false, message: '답변을 기록하지 못했습니다. 입력과 권한을 확인해 주세요.' } : unconfirmed
+      case null:
+        return { ok: false, message: result.error.status === 400 || result.error.status === 403
+          ? '답변을 기록하지 못했습니다. 입력과 권한을 확인해 주세요.'
+          : `답변 제출 실패: ${result.error.message}` }
     }
   }
   if (decision.kind === 'approval' && submission.kind === 'approval') {

@@ -292,10 +292,19 @@ async function readDocument(page, main) {
   const action = card.locator('.masc-action')
   const heading = card.locator('h2')
   await action.waitFor(wait)
-  const frame = await (await iframe.elementHandle()).contentFrame()
-  // A theme change replaces srcdoc. Read each state in the document where
-  // its token and pointer state are current, without retaining a node across frames.
-  const readSurface = async (fill, over) => {
+  // A theme change replaces the frame. Take the one whose page was given this fill.
+  const frameWith = async fill => {
+    const shown = await page.waitForFunction(fill => {
+      const node = document.querySelector('.kn-artifact-frame')
+      return node?.srcdoc.includes(`--cta-bg: ${fill};`) && node
+    }, fill, wait)
+    try {
+      return await shown.asElement().contentFrame()
+    } finally {
+      await shown.dispose()
+    }
+  }
+  const readSurface = async (frame, fill, over) => {
     const result = await frame.waitForFunction(({ fill, over }) => {
       const link = document.querySelector('.masc-action')
       if (!link || link.matches(':hover') !== over) return false
@@ -334,21 +343,22 @@ async function readDocument(page, main) {
     // In full Chromium a jump straight to the parent can leave the
     // sandbox's last hovered element active. Cross the link's edge
     // inside its own document, including on a touch-capable viewport.
+    const frame = await frameWith(fill)
     await heading.hover(wait)
-    const actual = await readSurface(fill, false)
+    const actual = await readSurface(frame, fill, false)
     assert.notEqual(actual.action, 'rgba(0, 0, 0, 0)')
     assert.notEqual(actual.text, actual.action)
     assert.notEqual(actual.texture, 'none')
     assert.notEqual(actual.shadow, 'none')
     assert.deepEqual(actual, surface, 'The sandboxed card and action render the selected colours and shadow')
     await action.hover(wait)
-    const hovered = await readSurface(fill, true)
+    const hovered = await readSurface(frame, fill, true)
     assert.notEqual(hover, surface.action)
     assert.deepEqual(hovered, { ...surface, action: hover })
     await heading.hover(wait)
-    assert.deepEqual(await readSurface(fill, false), surface, 'Leaving the link restores the selected fill')
+    assert.deepEqual(await readSurface(frame, fill, false), surface, 'Leaving the link restores the selected fill')
     await page.locator('.dl-trigger').hover(wait)
-    assert.deepEqual(await readSurface(fill, false), surface, 'Returning to the dashboard keeps the selected fill')
+    assert.deepEqual(await readSurface(frame, fill, false), surface, 'Returning to the dashboard keeps the selected fill')
     return { ...actual, hover: hovered.action }
   }
 }
@@ -392,7 +402,7 @@ const additionalViews = [
   },
   {
     id: 'document', workspace: 'knowledge', path: entityPath(ROUTE.knowledgeArtifacts, documentId),
-    selector: '.kn-artifact-frame', open: readDocument,
+    selector: '.kn-artifact-frame', framed: true, open: readDocument,
   },
 ]
 
@@ -614,7 +624,8 @@ async function checkView(page, choose, view, result, index, screenshot) {
     await choose(id)
     const sample = await measure(target, original)
     assert.equal(sample.selected, id)
-    assert(sample.retained, selector + ' was replaced while switching to ' + id)
+    // A framed page is drawn again for each theme, in a frame of its own.
+    if (!view.framed) assert(sample.retained, selector + ' was replaced while switching to ' + id)
     assert(sample.visible, selector + ' is off-screen or covered by ' + sample.hit)
     assert(sample.inherits, selector + ' lost the dashboard foreground')
     if (edit) assert.equal(await target.inputValue(wait), draft)

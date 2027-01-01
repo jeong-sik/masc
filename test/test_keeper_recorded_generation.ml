@@ -214,6 +214,7 @@ let record ~keeper_name { trace_id; number; _ } observed : Turn_record.t =
   ; trace_id
   ; absolute_turn = number
   ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:number
+  ; prompt_link = Prompt_capture_link.Legacy_prompt_link
   ; blocks = []
   ; input_components = None
   ; tool_surface_ref = None

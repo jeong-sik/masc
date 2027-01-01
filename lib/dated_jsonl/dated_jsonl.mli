@@ -403,6 +403,14 @@ val newest_selected
     store. Make it once, where the selection is defined, and keep it. [name]
     labels its reads in [masc_dated_jsonl_fact_reads_total]. *)
 
+val fold_parsed_rows :
+  name:string -> init:'a -> f:('a -> Yojson.Safe.t -> 'a) -> 'a fact
+(** A projection over the retained JSON rows, oldest first. Malformed
+    lines contribute no JSON. The initial read uses a strict snapshot.
+    An append extends a kept projection through the same pure fold step.
+    Use one fact per projection. The accumulator must be immutable, and
+    should retain only the compact facts a reader needs. *)
+
 val read_fact : t -> 'a fact -> ('a, read_error) Fact_cell.filled
 (** The fact's value for the store. When the store keeps it, no file is read
     and no system call is made for a directory that exists

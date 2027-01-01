@@ -81,6 +81,7 @@ let seen t ~runtime_profile ~reported_run : Turn_record.t =
   ; trace_id = t.trace_id
   ; absolute_turn = t.absolute_turn
   ; turn_ref = Ids.Turn_ref.make ~trace_id:t.trace_id ~absolute_turn:t.absolute_turn
+  ; prompt_link = Requests.prompt_link t.requests ~runtime_profile
   ; blocks = Requests.prompt_blocks t.requests
   ; input_components = None
   ; runtime_profile

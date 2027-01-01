@@ -774,6 +774,7 @@ let filled_turn_record ~keeper ~trace_id ~input_tokens ~input_provenance : Turn_
   ; trace_id
   ; absolute_turn = 7
   ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:7
+  ; prompt_link = Prompt_capture_link.Legacy_prompt_link
   ; blocks = []
   ; input_components = None
   ; tool_surface_ref = None

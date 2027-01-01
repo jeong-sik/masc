@@ -35,6 +35,10 @@ val single_query_param :
     [Ok (Some value)] when it occurs once (decoding [+] and percent-escapes),
     and [Error (`Duplicate key)] when it occurs more than once. *)
 
+val accepts_input_prompt_link : Httpun.Request.t -> bool
+(** Turn records and provider manifests can expose their preparation
+    receipt to an explicitly opted-in reader. This changes no permissions. *)
+
 val int_param : name:string -> string option -> (int option, string) result
 (** [int_param ~name raw] reads a query value as decimal digits with an
     optional leading [-]. An absent value is [Ok None]; one that does not

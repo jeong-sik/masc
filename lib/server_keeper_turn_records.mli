@@ -9,6 +9,15 @@ val read :
   limit:int ->
   (Turn_record.t list * int, Dated_jsonl.read_error) result
 
+val client_encoder :
+  store:Dated_jsonl.t ->
+  include_prompt_link:bool ->
+  (Turn_record.t -> Yojson.Safe.t)
+(** Construct once for the rows in a response. Only the opt-in projection
+    checks the receipt against the whole retained store. [prompt_capture_issue]
+    distinguishes a duplicate from unavailable proof. The original record,
+    its independent usage and the default client projection stay intact. *)
+
 type exact_error =
   | Store_read_failed of Dated_jsonl.read_error
   | Invalid_target_record of string

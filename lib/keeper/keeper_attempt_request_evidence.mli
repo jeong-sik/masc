@@ -11,6 +11,8 @@ type attribution =
         settles on a different runtime, and the record keeps both so a reader
         compares instead of assuming. *)
   ; schema_observation_scope : Schema_observation.scope option
+  ; prompt_id : Agent_core_sha256.t option
+    (** The receipt frozen with these blocks when the request was handed off. *)
   ; prompt_blocks : Turn_record.prompt_block list
   ; provider_content :
       ( Agent_core.Types.message list

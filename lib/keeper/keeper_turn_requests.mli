@@ -85,6 +85,10 @@ val attribution : t -> Keeper_agent_prompt_metrics.ctx_attribution
 val input_components : t -> Turn_record.input_component list option
 (** {!attribution}, as a turn record keeps it. *)
 
+val prompt_link : t -> runtime_profile:string -> Prompt_capture_link.t
+(** Receipt at the final handoff or serialization in this runtime attempt.
+    A newer draft and a different attempt cannot supply it. *)
+
 val prompt_blocks : t -> Turn_record.prompt_block list
 (** The blocks the last request carried, or the ones prepared for it when none
     is known to have gone out. *)

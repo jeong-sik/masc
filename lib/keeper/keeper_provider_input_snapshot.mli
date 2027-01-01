@@ -76,7 +76,7 @@ val world_recall_fact_to_json :
 
 (** A receipt attaches the first-round prompt from this attempt to its
     subsequent provider serializations, including post-tool requests. *)
-type prompt_link =
+type prompt_link = Prompt_capture_link.t =
   | Legacy_prompt_link
   | No_prompt_receipt
   | Prompt_receipt of Agent_core_sha256.t

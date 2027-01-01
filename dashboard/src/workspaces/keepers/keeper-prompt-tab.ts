@@ -59,7 +59,9 @@ import {
 } from '../../api/dashboard-turn-records'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { TurnCachePanel } from './turn-cache-panel'
-import { captureReading, describeCachePoint, promptCacheReading } from './prompt-cache-reading'
+import {
+  captureReading, describeCachePoint, preparationUsage, selectPromptRecord, TURN_RECORD_ORIGIN, type RecordLink,
+} from './prompt-cache-reading'
 import {
   keeperTurnRecordsCacheKey,
   turnCacheHitPromptBadgeTone,
@@ -145,6 +147,7 @@ interface TimelineTurn {
   readonly ts: number
   readonly indexEntry: PromptCaptureIndexEntry | null
   readonly turnRow: TurnRecordRow | null
+  readonly recordLink: RecordLink
   readonly recordsAvailable: boolean
   readonly prevCapturedRef: string | null
   readonly turnDiffCounts: TurnDiffCounts | null
@@ -174,7 +177,10 @@ const diffKey = (keeper: string, from: PromptCaptureIndexEntry | null, to: Promp
 // and another attempt can prepare the very same turn again.
 function providerKey(keeper: string, turn: TimelineTurn | null) {
   if (!turn) return `keeper:${keeper}:provider-input`
-  const version = turn.turnRow ? `record:${turn.turnRow.record.ts}` : `prepared:${turn.ts}`
+  const record = turn.turnRow?.record
+  const version = record
+    ? `record:${record.ts}:${record.prompt_capture_id === null ? 'unsaved' : record.prompt_capture_id ?? 'legacy'}`
+    : `prepared:${turn.ts}`
   return `keeper:${keeper}:provider-input:${turn.turnRef}@${version}:${captureVersion(turn.indexEntry)}`
 }
 
@@ -222,23 +228,23 @@ function buildTimeline(
   indexEntries: readonly PromptCaptureIndexEntry[],
   records: TurnRecordsResponse | null,
 ): readonly TimelineTurn[] {
-  const byRef = new Map<string, { indexEntry: PromptCaptureIndexEntry | null; turnRow: TurnRecordRow | null }>()
+  const byRef = new Map<string, { indexEntry: PromptCaptureIndexEntry | null; rows: TurnRecordRow[] }>()
   for (const entry of indexEntries) {
-    byRef.set(entry.turn_ref, { indexEntry: entry, turnRow: null })
+    byRef.set(entry.turn_ref, { indexEntry: entry, rows: [] })
   }
   for (const row of records?.entries ?? []) {
     const existing = byRef.get(row.record.turn_ref)
-    if (existing) {
-      // A retry can prepare the same turn again before its new record arrives.
-      if (existing.indexEntry === null || row.record.ts >= existing.indexEntry.captured_at) existing.turnRow = row
-    } else byRef.set(row.record.turn_ref, { indexEntry: null, turnRow: row })
+    if (existing) existing.rows.push(row)
+    else byRef.set(row.record.turn_ref, { indexEntry: null, rows: [row] })
   }
   const ordered = [...byRef.entries()]
-    .map(([turnRef, pair]) => {
-      const traceId = pair.indexEntry?.trace_id ?? pair.turnRow!.record.trace_id
-      const absoluteTurn = pair.indexEntry?.absolute_turn ?? pair.turnRow!.record.absolute_turn
-      const ts = pair.indexEntry?.captured_at ?? pair.turnRow!.record.ts
-      return { turnRef, traceId, absoluteTurn, ts, ...pair }
+    .map(([turnRef, { indexEntry, rows }]) => {
+      const { row: turnRow, link: recordLink } = selectPromptRecord(indexEntry, rows)
+      const identity = indexEntry ?? turnRow?.record ?? rows[rows.length - 1]!.record
+      const traceId = identity.trace_id
+      const absoluteTurn = identity.absolute_turn
+      const ts = indexEntry?.captured_at ?? (turnRow ?? rows[rows.length - 1]!).record.ts
+      return { turnRef, traceId, absoluteTurn, ts, indexEntry, turnRow, recordLink }
     })
     .sort((a, b) => (a.ts !== b.ts ? a.ts - b.ts : a.absoluteTurn - b.absoluteTurn))
 
@@ -281,10 +287,10 @@ function buildTimeline(
 function timelineUsage(keeper: string, turn: TimelineTurn) {
   const record = turn.turnRow?.record ?? null
   const index = turn.indexEntry
-  if (!turn.recordsAvailable || !index) return promptCacheReading(record, undefined)
+  if (!turn.recordsAvailable || !index) return preparationUsage(record, turn.recordLink, undefined)
   const result = resourceCache.peek<PromptCapture>(captureKey(keeper, index))
   const body = result?.kind === 'value' ? result.data : null
-  return promptCacheReading(record, captureReading(index, body))
+  return preparationUsage(record, turn.recordLink, captureReading(index, body))
 }
 
 function formatShortTime(tsSec: number): string {
@@ -489,6 +495,9 @@ function TurnTimeline({
                   </data>
                 `}
                 ${latency !== undefined && html`<span>${Math.round(latency)}ms</span>`}
+                ${record && t.recordLink === 'turn' && html`
+                  <span className="kpt-badge" data-tone="unchanged" title=${TURN_RECORD_ORIGIN}>턴 기준</span>
+                `}
                 ${known && t.indexEntry === null && html`<span className="kpt-badge" data-tone="unchanged">목록에 캡처 없음</span>`}
               </div>
               <div className="kpt-turn-meta">
@@ -572,6 +581,7 @@ function TurnContextStrip({ turn, keeper, comparison }: {
               : html`<span>${USAGE_SCOPE_LABELS[record.usage_scope]} · 점유율 미상</span>`}
             <span>출력 ${record.output_tokens?.toLocaleString('en-US') ?? '미상'} tok</span>
             ${record.request_latency_ms !== undefined && html`<span>지연 ${Math.round(record.request_latency_ms)}ms</span>`}
+            ${turn.recordLink === 'turn' && html`<span data-testid="keeper-record-origin">${TURN_RECORD_ORIGIN}</span>`}
             ${record.selected_model && html`<span className="mono">${record.selected_model}</span>`}
           </div>
         </div>

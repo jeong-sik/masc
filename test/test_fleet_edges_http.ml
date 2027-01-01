@@ -77,6 +77,7 @@ let turn config ?causal_origin ~at keeper n =
   let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:n in
   let record : Turn_record.t =
     { execution_ids = []; keeper; agent_name = keeper; turn_kind = Turn_record.Direct
+    ; prompt_link = Prompt_capture_link.Legacy_prompt_link
     ; trace_id; absolute_turn = n; turn_ref; blocks = []; input_components = None
     ; runtime_profile = "test"; selected_model = None; finish_reason = None
     ; tool_surface_ref = None; context_window = None; provider_context_window = None

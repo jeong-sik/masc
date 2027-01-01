@@ -173,6 +173,7 @@ let attribute t ~runtime_id ~prompt_blocks ~tools provider_content =
   <- Evidence.observe_attribution
        { runtime_profile = runtime_id
        ; schema_observation_scope = Schema_observation.current_scope ()
+       ; prompt_id = t.accumulator.issued_prompt_id
        ; prompt_blocks
        ; provider_content
        ; tools
@@ -406,6 +407,23 @@ let input_components t =
          segments)
 ;;
 
+let prompt_link t ~runtime_profile =
+  let receipt =
+    match t.runtime_attempt with
+    | Some attempt when String.equal attempt.runtime_id runtime_profile ->
+      (match attempt.checkpoint_owner with
+       | Runtime_execution.Masc_agent_core ->
+         Option.bind (Evidence.wire_evidence t.evidence) (fun wire ->
+           wire.wire_prompt_id)
+       | Runtime_execution.Official_client ->
+         Option.bind (Evidence.attribution t.evidence) (fun sent ->
+           if String.equal sent.runtime_profile runtime_profile then sent.prompt_id
+           else None))
+    | Some _ | None -> None
+  in
+  Prompt_capture_link.of_receipt receipt
+;;
+
 let prompt_blocks t =
   match Evidence.attribution t.evidence with
   | Some attribution -> attribution.prompt_blocks
@@ -488,10 +506,7 @@ let save_input t visible_reply =
     let reservation = Acc.take_response_capture t.accumulator in
     let saved =
       in_scope wire_schema_observation_scope (fun () ->
-        let prompt_link = match wire_prompt_id with
-          | Some id -> Keeper_provider_input_snapshot.Prompt_receipt id
-          | None -> Keeper_provider_input_snapshot.No_prompt_receipt
-        in
+        let prompt_link = Prompt_capture_link.of_receipt wire_prompt_id in
         Keeper_provider_input_snapshot.write_with_reservation ~prompt_link reservation
           ~config:t.config
           ~keeper:t.keeper_name

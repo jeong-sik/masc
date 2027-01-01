@@ -145,6 +145,7 @@ let make_turn_record ~keeper ~trace_id ~absolute_turn () : Turn_record.t =
   ; trace_id
   ; absolute_turn
   ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn
+  ; prompt_link = Prompt_capture_link.Legacy_prompt_link
   ; blocks =
       [ { Turn_record.block = Prompt_block_id.Keeper_instructions
         ; bytes = 4
@@ -382,7 +383,11 @@ let test_populated_unified_read_and_no_response_cache () =
   let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn in
   let turn_ref_str = Ids.Turn_ref.to_string turn_ref in
   seed_persisted_keeper ~base_path ~config keeper;
-  let record = make_turn_record ~keeper ~trace_id ~absolute_turn () in
+  let receipt = Agent_core_sha256.digest_string "prompt preparation" in
+  let record =
+    { (make_turn_record ~keeper ~trace_id ~absolute_turn ()) with
+      prompt_link = Prompt_capture_link.Prompt_receipt receipt }
+  in
   Dated_jsonl.append
     (Keeper_types_support.keeper_turn_record_store config keeper)
     (Turn_record.to_json record);
@@ -410,7 +415,6 @@ let test_populated_unified_read_and_no_response_cache () =
           ; _meta = None
           })
   in
-  let receipt = Agent_core_sha256.digest_string "prompt preparation" in
   ignore
     (Snapshot.write_with_reservation ~prompt_link:(Snapshot.Prompt_receipt receipt) None
        ~config ~keeper ~trace_id ~absolute_turn
@@ -498,7 +502,7 @@ let test_populated_unified_read_and_no_response_cache () =
     (mf_json |> member "parts" |> to_list |> List.length);
   Alcotest.(check bool) "legacy clients still see their exact manifest shape" false
     (List.mem_assoc "prompt_capture_id" (to_assoc mf_json));
-  let manifest_at path =
+  let manifest_at ?issue path =
     let sources = Masc_test_graphql.sources ~reads_keeper:(String.equal keeper) () in
     let sources = { sources with include_input_prompt_link =
         Server_routes_http_pages.accepts_input_prompt_link (Httpun.Request.create `GET path) } in
@@ -506,10 +510,33 @@ let test_populated_unified_read_and_no_response_cache () =
     let response = Graphql_api.handle_query_http ~config ~caller ~sources
         ~allow_mutations:false ~variables_json:vars ~query:full_diagnostics_query ()
       |> Masc_test_graphql.response_of_http in
-    Yojson.Safe.from_string response.body |> member "data" |> member "keeperTurnDiagnostics"
-    |> member "providerInputManifest" |> member "manifestJson" |> to_string
+    let diagnostics = Yojson.Safe.from_string response.body
+        |> member "data" |> member "keeperTurnDiagnostics" in
+    let record_json = diagnostics |> member "turnRecord" |> member "recordJson"
+        |> to_string |> Yojson.Safe.from_string in
+    Alcotest.(check (option string)) "receipt uniqueness across all retained turns"
+      issue (record_json |> member "prompt_capture_issue" |> to_string_option);
+    if sources.include_input_prompt_link then
+      Alcotest.(check string) "turn and provider use the same preparation"
+        (Agent_core_sha256.to_hex receipt)
+        (record_json |> member "prompt_capture_id" |> to_string)
+    else
+      Alcotest.(check bool) "old clients keep the closed turn record" false
+        (List.mem_assoc "prompt_capture_id" (to_assoc record_json));
+    diagnostics |> member "providerInputManifest" |> member "manifestJson" |> to_string
     |> Yojson.Safe.from_string
   in
+  let exact_record suffix =
+    let path = "/turn-records?turn_ref=" ^ Uri.pct_encode turn_ref_str ^ suffix in
+    match Server_dashboard_http_keeper_turn_reads.keeper_turn_record_lookup_response
+            ~config ~keeper_name:keeper (Httpun.Request.create `GET path) with
+    | Some (`OK, page) -> page |> member "entries" |> index 0 |> member "record"
+    | _ -> Alcotest.fail "an exact request must read the stored turn"
+  in
+  Alcotest.(check bool) "REST legacy shape" false
+    (List.mem_assoc "prompt_capture_id" (to_assoc (exact_record "")));
+  Alcotest.(check string) "REST preparation" (Agent_core_sha256.to_hex receipt)
+    (exact_record "&keeperInputPreparation=promptCaptureId" |> member "prompt_capture_id" |> to_string);
   let opted = manifest_at "/graphql?keeperInputPreparation=promptCaptureId" in
   Alcotest.(check string) "preparation from the archive" (Agent_core_sha256.to_hex receipt)
     (opted |> member "prompt_capture_id" |> to_string);
@@ -538,7 +565,31 @@ let test_populated_unified_read_and_no_response_cache () =
   ignore (exec_ok ~config ~variables_json:vars full_diagnostics_query);
   let hits_after = Graphql_response_cache.For_testing.response_cache_hit_count () in
   Alcotest.(check int) "keeperTurnDiagnostics excluded from response cache"
-    hits_before hits_after
+    hits_before hits_after;
+  (* Two different closing requests claim the same receipt. Check the
+     boundary of a recent page, then push both rows off that page. *)
+  let store = Keeper_types_support.keeper_turn_record_store config keeper in
+  let retry = { record with usage = { record.usage with cache_read_input_tokens = Some 100 } } in
+  Dated_jsonl.append store (Turn_record.to_json retry);
+  let newest () =
+    match Server_keeper_turn_records.read ~store ~limit:1 with
+    | Ok ([newest], 0) -> newest
+    | _ -> Alcotest.fail "expected one recent row"
+  in
+  let projected = Server_keeper_turn_records.client_encoder
+      ~store ~include_prompt_link:true (newest ()) in
+  Alcotest.(check string) "the other claim lies outside the recent page"
+    "duplicate" (projected |> member "prompt_capture_issue" |> to_string);
+  Dated_jsonl.append store (Turn_record.to_json
+    (make_turn_record ~keeper ~trace_id ~absolute_turn:(absolute_turn + 1) ()));
+  Alcotest.(check int) "the selected turn is no longer recent" (absolute_turn + 1)
+    (newest ()).absolute_turn;
+  ignore (manifest_at ~issue:"duplicate" "/graphql?keeperInputPreparation=promptCaptureId");
+  let historical = exact_record "&keeperInputPreparation=promptCaptureId" in
+  Alcotest.(check string) "REST exact lookup reports the same duplicate" "duplicate"
+    (historical |> member "prompt_capture_issue" |> to_string);
+  Alcotest.(check bool) "the legacy response never receives an unknown key" false
+    (List.mem_assoc "prompt_capture_issue" (to_assoc (exact_record "")))
 ;;
 
 (* ------------------------------------------------------------------------- *)

@@ -11,6 +11,7 @@ let keeper_turn_record_lookup_response ~config ~keeper_name req =
   in
   let error status code detail = Some (status, Server_refusal.json ~code detail) in
   let lookup turn_ref =
+    let include_prompt_link = Server_utils.accepts_input_prompt_link req in
     let reading =
       Eio_guard.with_named_switch "keeper-exact-turn-record" (fun () ->
         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
@@ -19,7 +20,9 @@ let keeper_turn_record_lookup_response ~config ~keeper_name req =
               ~keeper:keeper_name Dated_jsonl.Store.Keeper.Turn_records
           in
           let store = Dated_jsonl.open_store location in
-          Server_keeper_turn_records.read_exact ~store ~keeper:keeper_name ~turn_ref))
+          let encode = Server_keeper_turn_records.client_encoder ~store ~include_prompt_link in
+          Server_keeper_turn_records.read_exact ~store ~keeper:keeper_name ~turn_ref
+          |> Result.map (fun (record, skipped) -> Option.map encode record, skipped)))
     in
     match reading with
     | Error error_detail ->
@@ -41,7 +44,7 @@ let keeper_turn_record_lookup_response ~config ~keeper_name req =
              ; "source", `String "turn_record"
              ; "entries", `List
                  [ `Assoc
-                     [ "record", Turn_record.to_json record
+                     [ "record", record
                      ; "diff_vs_prev", `Null
                      ] ]
              ])
@@ -113,6 +116,7 @@ let handle_records_get state req reqd name =
       Http.Response.json_value ~status:`Bad_request (`Assoc [ "error", `String detail ]) reqd
     | Ok limit ->
     let limit = limit |> max 1 |> min Limits.trajectory_max_limit in
+    let include_prompt_link = Server_utils.accepts_input_prompt_link req in
     let config = Mcp_server.workspace_config state in
     let turn_record_freshness_slo_s =
       Env_config_keeper.KeeperKeepalive.interval_sec ()
@@ -132,6 +136,7 @@ let handle_records_get state req reqd name =
         match Server_keeper_turn_records.read ~store ~limit with
         | Error error -> Error error
         | Ok (records, skipped_rows) ->
+          let encode = Server_keeper_turn_records.client_encoder ~store ~include_prompt_link in
           let block_json = Turn_record.prompt_block_to_json in
           let entries =
             Turn_record.entries_with_diffs records
@@ -155,7 +160,7 @@ let handle_records_get state req reqd name =
                    | None -> `Null
                  in
                  `Assoc
-                   [ ("record", Turn_record.to_json record)
+                   [ ("record", encode record)
                    ; ("diff_vs_prev", diff_vs_prev)
                    ])
           in

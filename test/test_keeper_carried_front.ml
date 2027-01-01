@@ -330,6 +330,7 @@ let recorded ?(trace = "trace-1") ?(runtime = "glm") ?(refused = false) ~turn
   ; trace_id = trace
   ; absolute_turn = turn
   ; turn_ref = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:turn
+  ; prompt_link = Prompt_capture_link.Legacy_prompt_link
   ; blocks = []
   ; input_components = None
   ; tool_surface_ref = None

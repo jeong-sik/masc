@@ -57,6 +57,23 @@ function writerPayload(record: Record<string, unknown>) {
 }
 
 describe('keeper turn record response', () => {
+  it('distinguishes an absent, unavailable and issued preparation and rejects malformed IDs', () => {
+    const read = (link: Record<string, unknown>) =>
+      decodeTurnRecordsResponse(writerPayload({ ...writerRows[0]!, ...link }))?.entries[0]?.record
+    expect(read({})).not.toHaveProperty('prompt_capture_id')
+    expect(read({ prompt_capture_id: null })?.prompt_capture_id).toBeNull()
+    const id = 'a'.repeat(64)
+    expect(read({ prompt_capture_id: id })?.prompt_capture_id).toBe(id)
+    for (const issue of ['duplicate', 'unverified']) {
+      expect(read({ prompt_capture_id: id, prompt_capture_issue: issue })?.prompt_capture_issue).toBe(issue)
+      expect(read({ prompt_capture_issue: issue })).toBeUndefined()
+    }
+    expect(read({ prompt_capture_id: id, prompt_capture_issue: false })).toBeUndefined()
+    for (const value of ['', id.toUpperCase(), id.slice(1), 0, false, {}, [id]]) {
+      expect(read({ prompt_capture_id: value })).toBeUndefined()
+    }
+  })
+
   it('accepts exactly the usage scopes covered by the shared writer fixture', () => {
     // The OCaml codec test pins this fixture to the generated Runtime_usage_scope.all.
     expect(new Set(TURN_USAGE_SCOPES)).toEqual(new Set(writerRows.map(row => row.usage_scope)))

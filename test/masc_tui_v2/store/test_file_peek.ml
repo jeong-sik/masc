@@ -317,6 +317,7 @@ let test_turn_calls_after_a_refusal () =
   let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn in
   let record : Turn_record.t =
     { keeper; trace_id; absolute_turn; turn_ref; agent_name = keeper; turn_kind = Direct;
+      prompt_link = Prompt_capture_link.Legacy_prompt_link;
       execution_ids = [ Ids.Execution_id.of_string "exec-2" ]; ts = 2.; blocks = [];
       input_components = None; runtime_profile = "test"; selected_model = None;
       finish_reason = None; tool_surface_ref = None; context_window = None;

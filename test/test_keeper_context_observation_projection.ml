@@ -38,6 +38,7 @@ let sample_record
   ; trace_id = sample_trace
   ; absolute_turn
   ; turn_ref = Ids.Turn_ref.make ~trace_id:sample_trace ~absolute_turn
+  ; prompt_link = Prompt_capture_link.Legacy_prompt_link
   ; blocks =
       [ { Turn_record.block = Prompt_block_id.Keeper_instructions
         ; bytes = 4

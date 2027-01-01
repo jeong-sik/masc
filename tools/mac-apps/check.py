@@ -27,10 +27,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 from stage import (
-    ARROW_RIGHT, BLUE, GREEN, HERE, KEY_X, RED, Answer, Colour, Diary, Report, Row, Spot, Stage, Worker, build_apps,
-    choose, click, click_by_hand, hide, in_the_dock, is_plain, middle_of, on_the_screen, open_by_hand, place, pointer,
-    press, put_pointer, put_up_cover, row_in, rows_in, runs, seconds_since_a_hand, slide_by_hand, step, switch_by_hand,
-    ticket_of, type_by_hand, wait_for, write,
+    ALERTS, ARROW_RIGHT, BLUE, GREEN, HERE, KEY_X, RED, Answer, Colour, Diary, Report, Row, Spot, Stage, Worker,
+    build_apps, choose, click, click_by_hand, hide, in_the_dock, is_plain, middle_of, on_the_screen, open_by_hand, place,
+    pointer, press, put_pointer, put_up_cover, row_in, rows_in, runs, seconds_since_a_hand, slide_by_hand, step,
+    switch_by_hand, ticket_of, type_by_hand, wait_for, write,
 )
 
 Scenario = Callable[[Stage], None]
@@ -71,7 +71,9 @@ def behind(scenario: Scenario) -> Scenario:
     def checked(s: Stage) -> None:
         before = pointer()
         scenario(s)
-        moves = s.cover.rows("came to the front", "went to the back")
+        # A question of macOS takes the front for itself.
+        has_been_asked = any(by == ALERTS for by, _, _ in s.covers())
+        moves = [] if has_been_asked else s.cover.rows("came to the front", "went to the back")
         s.expect(not moves, "the app in front stays there", moves)
         s.expect(not s.cover.rows("another space"), "no other space comes", s.cover.rows("another space"))
         s.expect(not s.cover.rows("input"), "it gets no input", s.cover.rows("input"))

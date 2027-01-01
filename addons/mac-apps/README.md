@@ -202,11 +202,11 @@ run goes on. A new password can be as long as the old one. The worker empties su
 first, and sees the new one come in.
 
 After the keys for a page the worker compares the whole field with what it should hold. The
-step fails when the old text is still there. A terminal in a page hands every key to its
-shell, and its field stays empty. There the worker compares pictures of the window from
-before and after the keys. When more than a caret has changed, the run goes on, and the
-answer says that the field does not show the text. When nothing has, the step fails. A page
-at rest draws nothing, so there it fails, too, and the answer says why.
+step fails when the field still holds what it did before, holds nothing, or no longer says
+what it holds. A terminal in a page hands every key to its shell, and its field stays empty.
+So does a field that makes nothing of its keys. The Keeper sees in the picture which of the
+two it is, and the next run goes on from there. A page at rest draws nothing, and then the
+answer says so.
 
 An app that has just opened something can be busy with it, as a chat with a long history
 is, and answers nobody in that time. A look, and the last one of a run, wait some seconds

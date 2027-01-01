@@ -56,7 +56,6 @@ let doubt (doubt : Doubt.t) : Yojson.Safe.t =
     | Unanswered -> "unanswered", []
     | Unheard_by_its_page -> "unheard_by_its_page", []
     | Caret_unsaid -> "caret_unsaid", []
-    | Insertion_unsaid -> "insertion_unsaid", []
     | Value_unsaid -> "value_unsaid", []
     | Value_hidden -> "value_hidden", []
     | Holds now -> "holds", [ "text", `String (Words.cut_at Words.longest_name now) ]

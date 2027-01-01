@@ -35,10 +35,9 @@ describe('macRun', () => {
 
   it('says what an input could not confirm, and goes on to the next step', () => {
     const reasons = [
-      ['value_hidden', '가려서'], ['value_unsaid', '읽지 못했습니다'], ['insertion_unsaid', '글이 들어갔는지'],
+      ['keyboard.type', 'value_hidden', '가려서'], ['fill', 'value_unsaid', '읽지 못했습니다'],
     ] as const
-    for (const [reason, message] of reasons) {
-      const kind = reason === 'insertion_unsaid' ? 'keyboard.type' : 'fill'
+    for (const [kind, reason, message] of reasons) {
       const input = { window: 12, steps: [{ kind, element: 3, text: 'A' }, { kind: 'keyboard.press', key: 'Enter' }] }
       const run = read(input, answerOf([], {
         completed: [{ index: 0, kind, doubt: { kind: reason } }, { index: 1, kind: 'keyboard.press' }],

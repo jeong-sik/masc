@@ -5,13 +5,11 @@ open Mac_apps.Mac_port
 module Make (Mac : S) : sig
   type run := Aim.Make(Mac).t
 
-  val text : run -> Eye.Make(Mac).t -> ?besides:Eye.Squares.t -> string -> (Aim.done_, string) result
+  val text : run -> string -> (Aim.done_, string) result
   (** Where the caret is. It is an error when nothing shows of the text. An app that says it
       has taken one as a whole can still put it in later, so its field gets keys only the
-      next time. A field of a page that stays empty can have handed the keys on, as that of
-      a terminal does, and its window looks different then, other than in the parts that
-      move all the time ([besides]). That is a doubt, and so is a page that shows something
-      other than the text with its surroundings. *)
+      next time. A page that shows something other than the text with its surroundings is a
+      doubt. *)
 
   val key : run -> Keys.t -> called:string -> times:int -> (Aim.done_, string) result
   (** Where the page is at rest, the item of the menu bar that shows a shortcut stands

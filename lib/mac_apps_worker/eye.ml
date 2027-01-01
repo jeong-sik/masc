@@ -146,14 +146,9 @@ module Make (Mac : S) = struct
 
   let glimpse eye window = grey eye window ~points_in_a_pixel
 
-  let from_now look ~is_other =
-    let look () = Result.to_option (look ()) in
-    Option.map (fun before () -> Option.fold (look ()) ~none:false ~some:(is_other before)) (look ())
-
-  let changes eye window = from_now (fun () -> grey eye window ~points_in_a_pixel:1.) ~is_other:differ
-
-  let moves eye ?besides window =
-    from_now (fun () -> glimpse eye window) ~is_other:(fun before now -> Option.is_some (movement ?besides before now))
+  let changes eye window =
+    let look () = Result.to_option (grey eye window ~points_in_a_pixel:1.) in
+    Option.map (fun before () -> Option.fold (look ()) ~none:false ~some:(differ before)) (look ())
 
   let keep eye windows =
     Mutex.protect eye.lock (fun () ->

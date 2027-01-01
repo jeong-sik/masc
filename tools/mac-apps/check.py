@@ -1364,7 +1364,7 @@ def shown_over_the_app_in_front(s: Stage) -> Answer:
 
 
 def a_run_goes_on_where_a_field_does_not_show_its_text(s: Stage) -> None:
-    """It hides a password, and a terminal shows its command somewhere else. Nothing is sent when it got no key."""
+    """It hides a password. A terminal shows its command somewhere else, and the Keeper looks at it before the Enter."""
     with electron(s) as diary:
         look = shown_over_the_app_in_front(s)
         secret, send = look.number('secure text field "Secret"'), click(look.number('button "Send"'))
@@ -1378,8 +1378,11 @@ def a_run_goes_on_where_a_field_does_not_show_its_text(s: Stage) -> None:
         s.expect([row.get("holds", "Send") for row in rows[-2:]] == ["kept 1", "Send"],
                  "and the one that is typed over the last of them", rows[-8:])
         command = click(look.number('text area "Shell"')), write("ls -l"), press("Enter")
-        s.went_well(s.worker.run(look.window, *command))
-        s.expect([row["holds"] for row in diary.rows("command")] == ["ls -l"], "the terminal gets its command once",
+        unsure = s.worker.run(look.window, *command)
+        s.expect(unsure.failure is not None and not diary.rows("command"), "no Enter goes to a field that stays empty",
+                 [unsure.failure, diary.rows("key", "command")])
+        s.went_well(s.worker.run(look.window, press("Enter")))
+        s.expect([row["holds"] for row in diary.rows("command")] == ["ls -l"], "the next run sends the command, once",
                  diary.rows("key", "command"))
         deaf = s.worker.run(look.window, click(look.number('text field "Deaf"')), write("ls -l"), send)
         s.expect(deaf.failure is not None and diary.names("pressed").count("Send") == 3,

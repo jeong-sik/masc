@@ -3,7 +3,6 @@ type t =
   | Unanswered
   | Unheard_by_its_page
   | Caret_unsaid
-  | Insertion_unsaid
   | Value_unsaid
   | Value_hidden
   | Holds of string
@@ -21,7 +20,6 @@ let words = function
     "the page may not have heard of it, as when its button to send stays off: click the field, press Meta+a and type \
      instead"
   | Caret_unsaid -> "the app does not say where the caret is"
-  | Insertion_unsaid -> "the input was sent but the insertion could not be confirmed. Check before typing again"
   | Value_unsaid -> "the resulting value could not be read. Check the field before repeating the input"
   | Value_hidden -> "the field hides its value. The text could not be verified"
   | Holds now -> "it now holds " ^ Words.name now

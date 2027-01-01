@@ -2186,7 +2186,8 @@ let a_fill_that_leaves_no_trace_stops_the_run () =
       check (list string) "nothing is pressed" [] pressed)
     [ false, Text "old", Text "old", "Rye"; false, Text "old", Text "", "Rye"; false, Text "old", Nothing, "Rye";
       false, Text "old", Unread, "Rye"; false, Unread, Unread, "Rye"; false, Text "old", Text "old", "";
-      true, Text "", Text "", "Rye"; true, Text "ab", Text "ab", "Rye"; true, Text "old", Text "old", "Rye" ]
+      true, Text "", Text "", "Rye"; true, Text "ab", Text "ab", "Rye"; true, Text "old", Text "old", "Rye";
+      true, Unread, Text "old", "Rye" ]
 
 (* Nothing can show of it the second time, and the field takes the next text as it did before. *)
 let a_field_can_be_emptied_twice () =
@@ -2208,6 +2209,22 @@ let a_password_takes_the_place_of_one_as_long () =
                      click [ on (number_of told "button \"New\"") ] ]);
   check string "the field has the new one" "s3cret" (held secret);
   check (list string) "and the run goes on" [ "New" ] !S.pressed
+
+(* It keeps the old one, and nobody can read in between that it does. *)
+let a_password_that_was_not_seen_to_go_is_not_sent () =
+  List.iter (fun in_between ->
+      let module S = Scene () in
+      let secret = S.field "old" (at 720. 250. 100. 20.) and writes = ref 0 in
+      set secret "AXSubrole" (Text "AXSecureTextField");
+      secret.takes <- [ "AXValue" ];
+      secret.keeps <- Some (fun name _ ->
+          incr writes;
+          set secret name (if !writes = 1 then in_between else Text "old"));
+      add S.window secret;
+      let told = S.look 1 in
+      stops_at 0 (S.run [ step "fill" [ on (number_of told "secure text field"); "text", `String "Rye" ];
+                          click [ on (number_of told "button \"New\"") ] ]);
+      check (list string) "nothing is pressed" [] !S.pressed) [ Nothing; Unread ]
 
 let fill_replaces_what_is_there () =
   let module S = Scene () in
@@ -2573,37 +2590,24 @@ let a_text_over_the_same_one_can_be_sent () =
   no_doubt ran;
   check (list string) "it goes out" [ "Rye" ] !P.sent
 
-(* It hands each key to its shell, which writes it somewhere else in the page, and its field stays empty. So does any
-   other field that gets no keys, and nothing shows then but a caret that blinks, beside something that never rests. *)
-let a_terminal_in_a_page_gets_its_command () =
-  List.iter (fun is_a_terminal ->
-      let module P = Page () in
-      P.has ~rich:false "";
-      let typed = ref "" and commands = ref [] in
-      if is_a_terminal then
-        P.Mac.on_key := (fun ~code ~text _ ->
-            if text <> "" then typed := !typed ^ text
-            else if code = P.Keys.line_break.code then commands := !typed :: !commands)
-      else P.Mac.on_key := (fun ~code:_ ~text:_ _ -> commands := "" :: !commands);
-      P.Mac.grey := (fun _ x y ->
-          let behind_them = 2 * String.length !typed in
-          let blinks = Float.rem !P.Mac.time 1. > 0.5 in
-          if x > 160 then P.moving ()
-          else if y = 50 && (x < behind_them || (x = behind_them && blinks)) then 'z' else 'g');
-      let ran = P.run [ click [ P.draft_in (P.look ()) ]; write "ls"; press "Enter" ] in
-      if is_a_terminal then begin
-        went_well ran;
-        check (list string) "once" [ "ls" ] !commands;
-        check bool "the Keeper hears that the field does not show it" true
-          (member "doubt" (List.nth (rows "completed" ran) 1) = `Assoc [ "kind", `String "insertion_unsaid" ])
-      end else begin
-        stops_at 1 ran;
-        check int "only the letters have gone out" 2 (List.length !commands)
-      end) [ true; false ]
+(* It hands each key to its shell, which writes it somewhere else in the page, and its field stays empty. A list beside
+   a field that makes nothing of its keys can change as much, so only the Keeper can tell that the text is there. *)
+let a_field_that_stays_empty_gets_no_enter () =
+  let module P = Page () in
+  P.has ~rich:false "";
+  let typed = ref "" and commands = ref [] in
+  P.Mac.on_key := (fun ~code ~text _ ->
+      if code = P.Keys.line_break.code then commands := !typed :: !commands else typed := !typed ^ text);
+  P.Mac.grey := (fun _ x _ -> if x < 20 * String.length !typed then '\255' else '\000');
+  let enter = press "Enter" in
+  stops_at 1 (P.run [ click [ P.draft_in (P.look ()) ]; write "ls"; enter ]);
+  check Alcotest.(pair string (list string)) "the letters go out, and no Enter" ("ls", []) (!typed, !commands);
+  went_well (P.run [ enter ]);
+  check (list string) "the Keeper has seen them, and goes on from there" [ "ls" ] !commands
 
 (* Whether the text went in, or the field lost what it had, nobody can tell. *)
 let a_field_that_tells_no_more_what_it_holds_gets_no_enter () =
-  List.iter (fun before ->
+  List.iter (fun (before, after) ->
       let module P = Page () in
       P.has ~rich:false before;
       let draft = P.draft_in (P.look ()) in
@@ -2611,18 +2615,25 @@ let a_field_that_tells_no_more_what_it_holds_gets_no_enter () =
       P.Mac.on_key := (fun ~code ~text:_ _ ->
           if code = P.Keys.line_break.code then incr enters;
           P.Mac.on_ask := ignore;
-          set P.draft "AXValue" Nothing);
+          P.Mac.after 0.2 (fun () -> set P.draft "AXValue" after));
       stops_at 1 (P.run [ click [ draft ]; write "Rye"; press "Enter" ]);
-      check int "the page gets no Enter" 0 !enters) [ ""; "Oat" ]
+      check int "the page gets no Enter" 0 !enters) [ "", Nothing; "Oat", Nothing; "", Unread; "Oat", Unread ]
 
-(* A page tells how many letters it hides, and where its caret is. The new password can be as long as the old one. *)
+(* A page tells how many letters it hides, and where its caret is. A password looks the same as another that is as long,
+   and as itself. What is chosen cannot always be read, and the caret has not moved because of that. *)
 let a_password_that_a_page_has_not_got_is_not_sent () =
-  List.iter (fun (before, gets_letters) ->
+  List.iter (fun (before, gets_letters, tells_caret) ->
       let module P = Page () in
       set P.draft "AXSubrole" (Text "AXSecureTextField");
       P.has ~rich:false before;
       let takes = !P.Mac.on_key in
-      P.Mac.on_key := (fun ~code ~text held -> if gets_letters || text = "" then takes ~code ~text held);
+      P.Mac.on_key := (fun ~code ~text held ->
+          if gets_letters || text = "" then takes ~code ~text held;
+          if text <> "" && not tells_caret then begin
+            P.Mac.on_ask := ignore;
+            P.Mac.after 0.2 (fun () ->
+                List.iter (fun name -> set P.draft name Unread) [ "AXSelectedText"; "AXSelectedTextRange" ])
+          end);
       let told = P.look () in
       let send = click [ on (number_of told "button \"Send\"") ] in
       let secret = on (number_of told "secure text field \"Draft\"") in
@@ -2633,7 +2644,7 @@ let a_password_that_a_page_has_not_got_is_not_sent () =
           (member "doubt" (List.nth (rows "completed" ran) 2) = `Assoc [ "kind", `String "value_hidden" ])
       end else stops_at 2 ran;
       check (list string) "what is sent" (if gets_letters then [ "s3cret" ] else []) !P.sent)
-    [ "", true; "", false; "secret", true; "secret", false ]
+    [ "", true, true; "", false, true; "s3cret", true, true; "s3cret", false, true; "s3cret", false, false ]
 
 (* After a rich editor was cleared, Electron, Safari and Chrome showed a
    lone newline. Typing replaced it with the new text, with no trailing
@@ -4518,6 +4529,7 @@ let () =
       case "a fill that leaves no trace stops the run" a_fill_that_leaves_no_trace_stops_the_run;
       case "a field can be emptied twice" a_field_can_be_emptied_twice;
       case "a password takes the place of one as long" a_password_takes_the_place_of_one_as_long;
+      case "a password that was not seen to go is not sent" a_password_that_was_not_seen_to_go_is_not_sent;
       case "fill replaces what is there" fill_replaces_what_is_there;
       case "a page sends what was written" a_page_sends_what_was_written;
       case "a rich text that no key writes is left alone" a_rich_text_that_no_key_writes_is_left_alone;
@@ -4531,7 +4543,7 @@ let () =
       case "Safari in another space gets every line" safari_in_another_space_gets_every_line;
       case "a page that misses keys cannot send the old draft" a_page_that_misses_keys_cannot_send_the_old_draft;
       case "a text over the same one can be sent" a_text_over_the_same_one_can_be_sent;
-      case "a terminal in a page gets its command" a_terminal_in_a_page_gets_its_command;
+      case "a field that stays empty gets no Enter" a_field_that_stays_empty_gets_no_enter;
       case "a field that tells no more what it holds gets no Enter"
         a_field_that_tells_no_more_what_it_holds_gets_no_enter;
       case "a password that a page has not got is not sent" a_password_that_a_page_has_not_got_is_not_sent;

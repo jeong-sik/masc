@@ -3814,6 +3814,24 @@ let check_keeper_turns_preview_roundtrip phase expected =
     Preview.with_preparation ~writer:(Some prep_writer) ~turn_ref:None
       ~phase (fun () -> Preview.snapshot prep_writer)
   in
+  let stream_preview = Preview.to_json prep_snap in
+  let update =
+    `Assoc [ "owner_key", `String (String.make 64 'a'); "preview", stream_preview ]
+  in
+  (match Wire_keeper_turns.decode_turn_preview_update update with
+   | Ok { preview = { preparation = Some p; _ }; _ } ->
+     Alcotest.(check bool) "the stream and snapshot agree on the phase" true
+       (Wire_keeper_turns.equal_turn_preparation_phase p.phase expected)
+   | Ok _ -> Alcotest.fail "missing stream preparation"
+   | Error detail -> Alcotest.fail detail);
+  (match phase with
+   | Preview.Addon_start_wait ->
+     let open Yojson.Safe.Util in
+     Alcotest.(check string) "old readers still see the preparing activity" "preparing"
+       (stream_preview |> member "activity" |> to_string);
+     Alcotest.(check bool) "old stream readers never decode an unsupported phase" true
+       (member "preparation" stream_preview = `Null)
+   | _ -> ());
   let envelope =
     `Assoc
       [

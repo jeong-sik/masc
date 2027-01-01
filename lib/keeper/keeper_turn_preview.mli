@@ -264,7 +264,9 @@ val to_json : t -> Yojson.Safe.t
     before the first: the runtime an attempt was dispatched to, or the one whose
     failure was recorded last, a candidate the walk refused before dispatch
     included. A reader that names the account and model a turn runs on reads it
-    here, not from [status_text]. *)
+    here, not from [status_text]. An Add-on wait has [activity] preparing,
+    [preparation] null and its detail in [startup_preparation]. Readers with
+    the original closed preparation vocabulary can still read the preview. *)
 
 val preparation_of_json : Yojson.Safe.t -> (preparation, string) result
 (** Strict inverse for the preparation object in [to_json]. Unknown states,

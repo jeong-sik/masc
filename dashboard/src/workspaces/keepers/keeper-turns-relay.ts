@@ -92,7 +92,7 @@ export const keeperTurnsRelayQuery = graphql`
               lastFailure
               updatedAtUnix
               revision
-              preparation {
+              preparation(includeAddonStartWait: true) {
                 phase
                 startedAtUnix
                 state

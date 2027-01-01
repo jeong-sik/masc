@@ -897,6 +897,70 @@ let test_keeper_turns_filtering_and_owner_states () =
         (r |> member "waiting" = `Null))
     (degraded |> member "keepers" |> to_list)
 
+let test_startup_wait_requires_opt_in () =
+  with_workspace @@ fun ~base_path ~config ->
+  let keeper_name = "alpha" in
+  seed_persisted_keeper ~base_path ~config keeper_name;
+  seed_persisted_keeper ~base_path ~config "beta";
+  with_pending_confirm_read_result (Ok []) @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  (match Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config with
+   | Ok _ -> ()
+   | Error e -> Alcotest.fail (Keeper_owner_registry.install_error_to_string e));
+  let owner = match Keeper_owner_registry.get ~base_path ~keeper_name with
+    | Ok owner -> owner
+    | Error e -> Alcotest.fail (Keeper_owner_registry.lookup_error_to_string e)
+  in
+  let read () =
+    exec_ok ~config ~reads_keeper:(fun _ -> true)
+      {|{ keeperTurns { keepers { ... on KeeperTurnReady {
+        keeperName
+        turn { preview {
+          activity
+          preparation { phase state }
+          original: preparation(includeAddonStartWait: false) { phase state }
+          detailed: preparation(includeAddonStartWait: true) { phase state }
+        } }
+      } } } }|}
+  in
+  let inspect phase =
+    let writer = Keeper_turn_preview.reset ~base_path ~keeper_name ~execution_scope:None
+        ~turn_ref:None ~now:1. ~redaction:Keeper_secret_redaction.empty in
+    Keeper_turn_preview.with_preparation ~writer:(Some writer) ~turn_ref:None ~phase read
+  in
+  let wait, context =
+    match Keeper_owner.run_autonomous_turn owner (fun () ->
+      let wait = inspect Addon_start_wait in
+      wait, inspect Context_preparation) with
+    | Ok (`Ran pair) -> pair
+    | Ok (`Busy _ | `Interrupted) | Error _ -> Alcotest.fail "could not hold a turn"
+  in
+  let open Yojson.Safe.Util in
+  let preview json =
+    Alcotest.(check (list string)) "both selections are readable" [] (error_messages json);
+    match json |> member "data" |> member "keeperTurns" |> member "keepers" |> to_list with
+    | [a; b] ->
+      Alcotest.(check string) "unrelated Keeper is still present" "beta"
+        (b |> member "keeperName" |> to_string);
+      a |> member "turn" |> member "preview"
+    | _ -> Alcotest.fail "expected both Keepers"
+  in
+  let wait = preview wait in
+  Alcotest.(check string) "current activity remains visible" "PREPARING"
+    (wait |> member "activity" |> to_string);
+  List.iter (fun key ->
+    Alcotest.(check bool) "no new phase without opt-in" true (member key wait = `Null))
+    ["preparation"; "original"];
+  Alcotest.(check string) "opt-in gets the real phase" "ADDON_START_WAIT"
+    (wait |> member "detailed" |> member "phase" |> to_string);
+  Alcotest.(check string) "opt-in gets the real state" "ACTIVE"
+    (wait |> member "detailed" |> member "state" |> to_string);
+  let context = preview context in
+  List.iter (fun key ->
+    Alcotest.(check string) "ordinary phases reach both versions" "CONTEXT"
+      (context |> member key |> member "phase" |> to_string))
+    ["preparation"; "original"; "detailed"]
+
 (* An operation whose roots are all Keeper queries is resolved, down to
    [activeTurn], on a pool domain, and the answer is the one the caller's domain
    gives. One more root of another kind keeps the whole operation on the
@@ -1880,6 +1944,8 @@ let () =
         ; Alcotest.test_case
             "Query.keepers context observation (observedAt, absoluteTurn, provenance)"
             `Quick test_keeper_context_observation_measured_estimated_and_missing
+        ; Alcotest.test_case "Query.keeperTurns only sends the Add-on wait phase on request"
+            `Quick test_startup_wait_requires_opt_in
         ; Alcotest.test_case "Query.keeperTurns reads_keeper filter and owner states"
             `Quick test_keeper_turns_filtering_and_owner_states
         ; Alcotest.test_case "Keeper queries execute on the pool"

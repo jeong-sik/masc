@@ -4593,7 +4593,7 @@ type KeeperTurnPreview {
   lastFailure: String
   updatedAtUnix: Float!
   revision: Int!
-  preparation: KeeperTurnPreparation
+  preparation(includeAddonStartWait: Boolean): KeeperTurnPreparation
   workContext: KeeperTurnWorkContext
 }
 

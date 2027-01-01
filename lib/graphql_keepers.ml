@@ -1690,8 +1690,13 @@ let make_turn_types () =
             ~resolve:(fun _ (p : turn_preview_view) -> p.tpv_revision)
         ; Schema.field "preparation"
             ~typ:preparation_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : turn_preview_view) -> p.tpv_preparation)
+            (* Older clients decode a closed phase enum and would drop the
+               whole snapshot. They still receive the PREPARING activity. *)
+            ~args:Arg.[ arg "includeAddonStartWait" ~typ:bool ]
+            ~resolve:(fun _ (p : turn_preview_view) include_wait ->
+              match p.tpv_preparation, include_wait with
+              | Some { pv_phase = Preview.Addon_start_wait; _ }, (None | Some false) -> None
+              | preparation, _ -> preparation)
         ; Schema.field "workContext"
             ~typ:work_context_typ
             ~args:Arg.[]

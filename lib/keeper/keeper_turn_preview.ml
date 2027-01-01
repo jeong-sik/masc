@@ -1112,8 +1112,15 @@ let work_context_to_json { task_id; start_reasons } =
     ; "start_reasons", `List (List.map (fun reason -> `String reason) start_reasons)
     ]
 
-let to_json preview =
-  `Assoc ["status_text", `String (status_text preview);
+let to_json (preview : t) =
+  let preparation, startup =
+    match preview.preparation with
+    | Some ({ phase = Addon_start_wait; _ } as wait) ->
+      `Null, [ "startup_preparation", preparation_to_json wait ]
+    | Some step -> preparation_to_json step, []
+    | None -> `Null, []
+  in
+  `Assoc (["status_text", `String (status_text preview);
     "runtime_id", Option.fold ~none:`Null ~some:(fun id -> `String id) preview.runtime_id;
     "activity", activity_to_json preview.activity;
     "open_activities", `List (List.map open_activity_to_json preview.open_activities);
@@ -1124,6 +1131,6 @@ let to_json preview =
     "last_failure", (match preview.last_failure with None -> `Null | Some detail -> `String detail);
     "updated_at_unix", `Float preview.updated_at;
     "revision", `Int preview.revision;
-    "preparation",Option.fold ~none:`Null ~some:preparation_to_json preview.preparation;
+    "preparation", preparation;
     "execution_scope",Option.fold ~none:`Null ~some:Keeper_execution_scope_id.to_json preview.execution_scope;
-    "work_context",Option.fold ~none:`Null ~some:work_context_to_json preview.work_context]
+    "work_context",Option.fold ~none:`Null ~some:work_context_to_json preview.work_context] @ startup)

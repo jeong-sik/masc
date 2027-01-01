@@ -110,7 +110,7 @@ type keeper_turn_preview = {
   last_failure <json name="lastFailure"> : string nullable;
   updated_at_unix <json name="updatedAtUnix"> : float;
   revision : int;
-  preparation : keeper_turn_preparation nullable;
+  preparation <graphql args="includeAddonStartWait: true"> : keeper_turn_preparation nullable;
   work_context <json name="workContext"> : keeper_turn_work_context nullable;
 }
 

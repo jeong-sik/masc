@@ -455,12 +455,17 @@ let decode_turn_preview json =
     | Some _ | None -> Ok ()
   in
   let* prep_obj = optional_object_field json "preparation" in
+  let* startup = optional_object_field json "startup_preparation" in
   let* preparation =
-    match prep_obj with
-    | None -> Ok None
-    | Some pjson ->
+    match prep_obj, startup with
+    | None, None -> Ok None
+    | Some _, Some _ -> Error "conflicting preparation observations"
+    | Some pjson, None -> Result.map Option.some (decode_turn_preparation pjson)
+    | None, Some pjson ->
         let* p = decode_turn_preparation pjson in
-        Ok (Some p)
+        (match p.phase with
+         | Prep_addon_start_wait -> Ok (Some p)
+         | _ -> Error "unexpected startup preparation phase")
   in
   let* work_context = optional_object_field json "work_context" in
   let* work_context =

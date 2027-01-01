@@ -139,13 +139,16 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.assertEqual(len(set(self.songs(started))), len(self.songs(started)))
         self.assertTrue(set(self.songs(started)) <= set(ids))
 
-    async def test_songs_keep_playing_in_a_window_without_a_notice_for_this_channel(self):
-        self.use(timed_minutes=[0, 30])
-        await self.stock(*[200] * 18)
+    def bumper_on_cinema_only(self):
         bumper = next(c for c in self.air.breaks.short if c.rotation.kind == "bumper")
         elsewhere = StationClip(bumper.title, bumper.notice, bumper.filename, bumper.duration, None,
                                 Rotation("bumper", channels=("cinema",)))
         self.air.breaks = StationBreaks(self.store.audio_dir, [elsewhere, *self.air.breaks.music])
+
+    async def test_songs_keep_playing_in_a_window_without_a_notice_for_this_channel(self):
+        self.use(timed_minutes=[0, 30])
+        await self.stock(*[200] * 18)
+        self.bumper_on_cinema_only()
         started = await self.broadcast(_kst_ts(16, 50) + 86400)
         # The window from 16:30 to 16:38 has no notice to give, so songs go on inside it.
         songs = self.minutes([s for s in started if s["kind"] == SegmentKind.TRACK])
@@ -272,6 +275,125 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         finished = self.store.get_segment(song["id"])
         self.assertEqual(finished["status"], SegmentStatus.FINISHED)
         self.assertEqual(finished["ends_at"] - finished["started_at"], 146)
+
+    async def one_song_left(self, *, room=264.784, seconds=(158, 240, 251), resting_campaign=False):
+        if resting_campaign:
+            self.use(timed_minutes=[55], timed_window_seconds=300, timed_rest_seconds=3600)
+        else:
+            self.use(timed_minutes=[0, 30])
+        tracks = await self.stock(*seconds)
+        self.configure(after_seconds=1, min_seconds=135)
+        end = _kst_ts(23, 59) + 86400 + 60
+        if resting_campaign:
+            # The previous play began 220 seconds into the 22:55 window.
+            # The nine-second spot can return from 23:58:40 until midnight.
+            # A regular bumper on main would serve this slot immediately.
+            self.bumper_on_cinema_only()
+            self.campaign(55)
+            self.record_start(end - 3600 - 80, slot=end - 3600 - 300)
+        self.now = end - room - 6
+        await self.air.speak(actor="host-a", channel="main", delivery="ad_lib", consent=True,
+                             text="오늘 들은 노래에서 종소리가 가장 오래 남아요.")
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["speaker"], "host-a")
+        self.assertAlmostEqual(self.store.current_segment()["ends_at"], end - room, places=3)
+        choose = patch("reserve_music.secrets.choice", side_effect=lambda ids: tracks[0] if tracks[0] in ids else ids[0])
+        choose.start()
+        self.addCleanup(choose.stop)
+        return tracks, end
+
+    async def play_last_reserve(self, expected):
+        intro = await self.boundary()
+        self.assertEqual((intro["kind"], intro["speaker"]), ("voice", "station"))
+        song = await self.boundary()
+        self.assertEqual((song["track_id"], song["speaker"]), (expected, "station"))
+        await self.boundary()
+        result = self.store.get_segment(song["id"])
+        self.assertEqual(result["status"], SegmentStatus.FINISHED)
+        return result
+
+    async def test_one_reserve_left_uses_the_longer_pair_that_actually_fits(self):
+        (_, longer, _), end = await self.one_song_left()
+        await self.prepare_with_intro(13.74)
+        self.now += 2
+        await self.prepare()
+        song = await self.play_last_reserve(longer)
+        self.assertAlmostEqual(end - song["ends_at"], 11.044, places=3)
+
+    async def test_longer_take_cannot_displace_a_song_that_leaves_room_for_a_resting_campaign(self):
+        (short, _), end = await self.one_song_left(seconds=(158, 250), resting_campaign=True)
+        await self.prepare_with_intro(13.74)
+        song = await self.play_last_reserve(short)
+        self.assertAlmostEqual(end - song["ends_at"], 93.044, places=3)
+
+    async def test_longer_take_leaves_time_for_the_returning_campaign_to_air(self):
+        (_, longer), end = await self.one_song_left(seconds=(158, 240), resting_campaign=True)
+        await self.prepare_with_intro(13.74)
+        song = await self.play_last_reserve(longer)
+        campaign = self.store.current_segment()
+        self.assertEqual(campaign["audio_file"], "campaign.mp3")
+        self.assertEqual(campaign["started_at"], song["ends_at"])
+        self.assertLessEqual(campaign["ends_at"], end)
+
+    async def test_longer_recording_does_not_extend_the_original_or_get_retried_at_every_tick(self):
+        (short, _), _end = await self.one_song_left(seconds=(158, 244))
+        speech = self.voice.synthesize
+        lengths = []
+
+        async def measured(*args, **kwargs):
+            name, _ = await speech(*args, **kwargs)
+            lengths.append(14 if not lengths else 23)
+            return name, lengths[-1]
+
+        with patch.object(self.voice, "synthesize", new=measured):
+            await self.prepare()
+            self.now += 2
+            await self.prepare()
+        self.assertEqual(lengths, [14, 23])
+        await self.play_last_reserve(short)
+
+    async def test_a_presenter_draft_keeps_its_room_when_only_one_reserve_fits(self):
+        (short, *_), _end = await self.one_song_left()
+        await self.air.speak(actor="host-a", channel="main", delivery="scripted", consent=True,
+                             text="종소리가 그치면 마당에서 부르는 목소리가 남습니다.")
+        await self.prepare_with_intro(13.74)
+        await self.play_last_reserve(short)
+
+    async def test_a_choice_arriving_during_the_longer_take_keeps_the_existing_reserve(self):
+        (short, *_), _end = await self.one_song_left()
+        render = self.air.render_speech
+        drafts = []
+
+        async def during_voice(*args, **kwargs):
+            if self.air.reserve.hint(self.air, "main", self.now):
+                drafts.append(await self.air.speak(
+                    actor="host-a", channel="main", delivery="scripted", consent=True,
+                    text="종소리가 그친 뒤부터 아이들이 다시 얘기하네요."))
+            return await render(*args, **kwargs)
+
+        with patch.object(self.air, "render_speech", new=during_voice):
+            await self.prepare()
+        self.assertEqual(len(drafts), 1)
+        self.assertEqual(drafts[0]["state"], "in_review")
+        await self.play_last_reserve(short)
+
+    async def test_last_song_keeps_the_first_of_the_editors_selections(self):
+        tracks, _end = await self.one_song_left()
+        with patch.object(self.air.show_songs, "on_now", return_value=tuple(tracks)):
+            await self.prepare_with_intro(13.74)
+            await self.play_last_reserve(tracks[0])
+
+    async def test_the_end_of_the_next_booking_window_does_not_choose_a_longer_song(self):
+        # The same time left at half past is a booking deadline, not a handover.
+        (short, *_), _end = await self.one_song_left(room=1800 + 264.784)
+        self.campaign(30)
+        await self.prepare_with_intro(13.74)
+        await self.play_last_reserve(short)
+
+    async def test_having_room_for_two_songs_preserves_the_regular_draw(self):
+        (short, *_), _end = await self.one_song_left(room=430)
+        await self.prepare_with_intro(13.74)
+        await self.play_last_reserve(short)
 
     async def test_reserve_leaves_room_for_a_whole_presenter_pick_in_review(self):
         await self.play_around_review(warm=False)

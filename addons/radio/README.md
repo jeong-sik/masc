@@ -873,6 +873,19 @@ separates assignments, newsroom leads, review time, completed conversations,
 aired copy, song starts and credited introductions. A gap in the station log
 cannot establish what a listener heard through the independent receiver.
 
+**오늘의 안건** and `news.csv` pair each completed wire bulletin with its
+original publisher, headline, URL and feed timestamp. Match its start time to
+`spoken.csv` on the same channel. The feed timestamp can differ from the
+publication time printed on the article. An expired bulletin keeps its credit.
+A later disagreement over the headline or timestamp marks the entry
+**뉴스 송출 · 변경 감지** and reopens that date on the next update. Check
+the publisher before reusing the report. A feed change alone cannot tell
+which claim changed. The original words and credit stay on file. The station
+compares incoming feed copies even after a completed story expires. A return
+to an earlier headline also marks the aired edition. Repeated observations
+keep the first detection time and never rebook the story. **뉴스 출처 확인 필요** records only the channel
+and time when a completed wire read cannot be matched safely to its source.
+
 **방송별 준비** shows each presenter's or editor's latest ordered suggestions,
 who saved them and why. Tomorrow's page shows only that date's candidates.
 Today's ZIP includes `choices.csv`. For each candidate it counts starts of

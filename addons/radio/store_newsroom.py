@@ -99,6 +99,7 @@ class NewsroomSignalsStoreMixin(StoreSession):
         """Reconcile one URL before waking anyone. Return new item ID and conflict flag."""
         url = copies[0]["url"]
         times = {copy["published_at"] for copy in copies}
+        observed = copies
         copies = [c for c in copies if c["published_at"] <= now < c["expires_at"]]
         titles = {" ".join(copy["title"].split()) for copy in copies}
         with self.transaction():
@@ -113,10 +114,20 @@ class NewsroomSignalsStoreMixin(StoreSession):
             if current:
                 if not current["held"] and current["status"] not in ("pending", "approved", "queued", "aired"):
                     return None, False
+                times.add(current["published_at"])
+                if current["status"] == "aired":
+                    # Compare every copy with the aired edition, even when an expired
+                    # feed reverts to a headline the desk replaced before broadcast.
+                    aired = " ".join(current["title"].split())
+                    if len(times) != 1 or any(" ".join(c["title"].split()) != aired for c in observed):
+                        self.db.execute(
+                            "INSERT OR IGNORE INTO news_air_corrections(item_id, corrected_at) VALUES (?,?)",
+                            (current["item_id"], now),
+                        )
+                    return None, False
                 if current["expires_at"] <= now:
                     return None, False
-                times.add(current["published_at"])
-                if len(times) == 1 and not copies:
+                if len(times) == 1 and not titles:
                     return None, False
                 if len(times) == len(titles) == 1 and " ".join(current["title"].split()) not in titles:
                     retired = self.db.execute(
@@ -126,15 +137,6 @@ class NewsroomSignalsStoreMixin(StoreSession):
                     )
                     if titles.issubset({" ".join(r[0].split()) for r in retired}):
                         return None, True
-                if current["status"] == "aired":
-                    # A conflict can arrive between shows or during playout.
-                    # Remember it even if a lagging feed later returns old copy.
-                    if len(times) != 1 or titles != {" ".join(current["title"].split())}:
-                        self.db.execute(
-                            "INSERT OR IGNORE INTO news_air_corrections(item_id, corrected_at) VALUES (?,?)",
-                            (current["item_id"], now),
-                        )
-                    return None, False
             else:
                 initial = self.db.execute(
                     "SELECT published_at,withdrawn_at,sources_json FROM news_initial_conflicts WHERE channel=? AND url=?",

@@ -2,6 +2,7 @@
 import asyncio
 import csv
 from datetime import datetime
+from email.utils import formatdate
 from io import StringIO
 import json
 from pathlib import Path
@@ -16,6 +17,7 @@ import daily_studio
 import daily_page
 from daily_page import source
 from models import AskState, Delivery, SegmentKind, SegmentStatus, TrackSource
+from news_wire import refresh_news
 from script_desk import Verdict
 from station_breaks import Rotation, StationBreaks, StationClip
 
@@ -38,6 +40,142 @@ class DailyTests(NewsDeskCase):
     def csv(self, name, day=None):
         with ZipFile(self.output / ((day or self.day) + ".zip")) as f:
             return list(csv.reader(StringIO(f.read(name + ".csv").decode("utf-8-sig"))))
+
+    def aired_news(self, day=None):
+        return [r for r in self.csv("news", day)[1:] if r[1].startswith("뉴스 송출")]
+
+    async def test_news_credits_a_complete_read_of_the_approved_edition_after_expiry(self):
+        self.enable()
+        line = "오늘 저녁 공연은 일곱 시부터입니다."
+        item = self.store.get_newsroom_item(self.item)
+        draft = await self.air.air_newsroom_item(item=item, verified_source=True, actor="host-a", consent=True,
+                                                 spoken_text=line, delivery=Delivery.SCRIPTED)
+        await self.refresh()
+        self.assertFalse(self.aired_news())
+        desk = self.air.scripts
+        grant = desk._get(draft["script_id"])["review_event_id"]
+        await desk.review("news-ed", draft["script_id"], 1, Verdict.APPROVE, "원문 대조", None, grant,
+                          lambda: None, verified_source=True)
+        await self.air.tick()
+        current = self.store.current_segment()
+        self.assertEqual(current["text"], line)
+        await self.refresh()
+        self.assertFalse(self.aired_news())
+        self.clock.advance(8)
+        await self.air.tick()
+        self.clock.advance(600)
+        self.feeds.unlink()
+        await self.refresh()
+        wire, = self.aired_news()
+        date = datetime.fromtimestamp(self.published, self.cfg.station.tz())
+        self.assertEqual(wire, ["main", "뉴스 송출", "18:10:00", "Seoul", date.strftime("%Y-%m-%d %H:%M:%S"),
+                                item["title"], item["source"]["url"]])
+        self.assertIn(line, [r[5] for r in self.csv("spoken")[1:]])
+        with ZipFile(self.output / (self.day + ".zip")) as archive:
+            self.assertIn(item["source"]["url"], archive.read("index.html").decode())
+            self.assertNotIn(self.item.encode(), archive.read("index.html"))
+
+    async def test_a_different_feed_title_after_midnight_reopens_only_the_broadcast_date(self):
+        await self.check_late_headline(revert=False)
+
+    async def test_a_return_to_a_superseded_headline_also_marks_the_broadcast_once(self):
+        await self.check_late_headline(revert=True)
+
+    async def check_late_headline(self, *, revert):
+        self.enable()
+        self.station.write_text(self.schedule.replace("end_hour = 20", "end_hour = 24"))
+        self.cfg.reload_strict()
+        end = self.cfg.station.broadcast_day(self.clock())[1]
+        self.clock.advance(end - self.clock() - 40)
+        self.item = self.add_lead(2)
+        changed_title = "Concert postponed"
+        if revert:
+            first = self.store.get_newsroom_item(self.item)
+            changed_title = first["title"]
+            self.item = self.store.accept_lead("main", {**first["source"], "title": "New venue"}, self.clock())
+            self.assertIsNotNone(self.item)
+            self.assertNotEqual(first["id"], self.item)
+            # A lagged observation cannot replace a newer lead at the desk.
+            self.assertEqual(self.store.accept_news_copies(
+                "main", [{**first["source"], "title": changed_title}], self.clock()), (None, True))
+        self.recommend["item_id"] = self.item
+        item = self.store.get_newsroom_item(self.item)
+        self.assertNotEqual(item["title"], changed_title)
+        queued = await self.queue_behind_presenter()
+        await self.refresh()
+        self.assertFalse(self.aired_news())
+        for _ in range(2):
+            self.clock.advance(8)
+            await self.air.tick()
+        self.assertEqual(self.store.get_segment(queued["id"])["status"], "finished")
+        self.clock.advance(end - self.clock())
+        tomorrow = await self.refresh()
+        aired, = self.aired_news()
+        self.assertEqual(aired[1:3], ["뉴스 송출", "23:59:28"])
+        # The original and the newly observed RSS copy have both expired.
+        self.clock.advance(86400 - 45)
+        observed = self.clock()
+        self.assertGreater(observed, item["source"]["expires_at"])
+        self.assertGreater(observed, item["source"]["published_at"] + 86400)
+        date = formatdate(item["source"]["published_at"], usegmt=True)
+
+        async def changed(feed):
+            self.assertEqual(feed, "seoul")
+            return (f'<rss><channel><item><link>{item["source"]["url"]}</link>'
+                    f'<title>{changed_title}</title><pubDate>{date}</pubDate></item></channel></rss>').encode()
+
+        await refresh_news(self.air, self.root, changed)
+        with patch.object(daily_studio, "publish", wraps=daily_studio.publish) as publish:
+            await self.refresh()
+            self.assertEqual([c.args[2].day for c in publish.call_args_list if not c.kwargs["current"]], [self.day])
+        updated, = self.aired_news()
+        self.assertEqual(updated, [aired[0], "뉴스 송출 · 변경 감지", *aired[2:]])
+        self.assertEqual(updated[-2:], [item["title"], item["source"]["url"]])
+        self.assertFalse(self.aired_news(tomorrow.day))
+        frozen = self.store.get_newsroom_item(self.item)
+        self.assertEqual((frozen["status"], frozen["spoken_text"]), ("aired", queued["text"]))
+        self.clock.advance(1)
+        await refresh_news(self.air, self.root, changed)
+        self.assertEqual(self.store.get_newsroom_item(self.item), frozen)
+        self.assertFalse(self.store.unreported_leads("main", self.clock()))
+        correction, = self.store.db.execute("SELECT corrected_at FROM news_air_corrections").fetchall()
+        self.assertEqual(correction[0], observed)
+        with patch.object(daily_studio, "publish", wraps=daily_studio.publish) as publish:
+            await self.refresh()
+            self.assertEqual(publish.call_count, 1)
+            self.assertTrue(publish.call_args.kwargs["current"])
+
+    async def test_a_cut_or_an_unrelated_news_credit_cannot_document_a_broadcast(self):
+        self.enable()
+        queued = await self.queue_behind_presenter()
+        self.clock.advance(8)
+        await self.air.tick()
+        self.clock.advance(8)
+        await self.air.tick()
+        db = self.store.db
+        await self.refresh()
+        original, = self.aired_news()
+        for sql, key in [
+            ("UPDATE segments SET ends_at=started_at+duration-0.1 WHERE id=?", queued["id"]),
+            ("UPDATE news_sources SET verified_at=NULL WHERE item_id=?", self.item),
+            ("UPDATE news_sources SET channel='elsewhere' WHERE item_id=?", self.item),
+            ("UPDATE newsroom_items SET spoken_text='Different words' WHERE id=?", self.item),
+        ]:
+            with self.subTest(sql=sql):
+                before = self.store.get_segment(queued["id"])
+                saved = self.store.get_newsroom_item(self.item)
+                db.execute(sql, (key,))
+                await self.refresh()
+                self.assertFalse(self.aired_news())
+                missing = [r for r in self.csv("news")[1:] if r[1] == "뉴스 출처 확인 필요"]
+                self.assertEqual(missing, [] if key == queued["id"] else
+                                 [["main", "뉴스 출처 확인 필요", original[2], "", "", "", ""]])
+                db.execute("UPDATE segments SET ends_at=? WHERE id=?", (before["ends_at"], queued["id"]))
+                db.execute("UPDATE news_sources SET verified_at=?, channel=? WHERE item_id=?",
+                           (saved["source"]["verified_at"], saved["channel"], self.item))
+                db.execute("UPDATE newsroom_items SET spoken_text=? WHERE id=?", (saved["spoken_text"], self.item))
+        await self.refresh()
+        self.assertEqual(self.aired_news(), [original])
 
     async def prepare(self, words, *, slot=None):
         args = self.slot if slot is None else slot

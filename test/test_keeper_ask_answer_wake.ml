@@ -263,14 +263,20 @@ let test_a_recorded_answer_is_a_success () =
   let ask = ask_with [question ~id:"q1" ~header:"Route"
     ~choices:[choice ~id:"c1" ~label:"ship"; choice ~id:"c2" ~label:"wait"]] in
   let answers = answers_for ask ["q1", Keeper_ask.Chose {choice_ids = ["c2"]}] in
-  let status, body =
+  let response open_remaining =
     Server_routes_http_keeper_asks.ask_answer_response ~keeper_name:"alpha" ~ask_id:"ask-1"
-      ~actor:"test-operator" ~workspace:None ~answers ~open_remaining:0
+      ~actor:"test-operator" ~workspace:None ~answers ~open_remaining
   in
+  let status, zero = response (Some 0) in
+  check bool "a measured zero stays numeric" true
+    (status = `OK && Yojson.Safe.Util.member "open_remaining" zero = `Int 0);
+  let status, body = response None in
   check bool "success" true (status = `OK);
   (match body with
    | `Assoc fields ->
      check bool "recorded" true (List.assoc_opt "recorded" fields = Some (`Bool true));
+     check bool "an unavailable observation is explicit" true
+       (List.assoc_opt "open_remaining" fields = Some `Null);
      check bool "includes only the question IDs" true
        (List.assoc_opt "answered_question_ids" fields = Some (`List [`String "q1"]));
      check bool "no answer content" false (List.mem_assoc "answers" fields);

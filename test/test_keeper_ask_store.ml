@@ -81,6 +81,10 @@ let answering_closes_the_question_and_keeps_the_answer () =
   | Error e -> fail_with "answer" (Keeper_ask_store.answer_failure_to_string e));
   Alcotest.(check int) "no longer open" 0
     (Keeper_ask_store.open_ask_count ~base_path ~keeper_name:keeper);
+  Alcotest.(check (option int)) "a visible answer proves the queue is empty" (Some 0)
+    (Keeper_ask_store.observed_open_count ~base_path ~keeper_name:keeper ~ask_id:"ask-1" ~after:`Answered);
+  Alcotest.(check (option int)) "the same answer does not confirm a withdrawal" None
+    (Keeper_ask_store.observed_open_count ~base_path ~keeper_name:keeper ~ask_id:"ask-1" ~after:`Withdrawn);
   match Keeper_ask_store.settled ~base_path ~keeper_name:keeper ~ask_id:"ask-1" with
   | Some (Keeper_ask.Answered_by { answers = [ { response = Chose { choice_ids = [ id ] }; _ } ]; _ })
     ->
@@ -145,6 +149,8 @@ let a_withdrawn_question_refuses_answers () =
    with
   | Ok () -> ()
   | Error e -> fail_with "withdraw" (Keeper_ask_store.withdraw_failure_to_string e));
+  Alcotest.(check (option int)) "the current log includes the withdrawal" (Some 0)
+    (Keeper_ask_store.observed_open_count ~base_path ~keeper_name:keeper ~ask_id:"ask-1" ~after:`Withdrawn);
   Alcotest.(check int) "no longer open" 0
     (Keeper_ask_store.open_ask_count ~base_path ~keeper_name:keeper);
   match
@@ -224,12 +230,20 @@ let the_log_is_per_keeper () =
 
 let strict_reads_distinguish_missing_empty_and_damage () =
   let base_path = temp_dir () in
+  let observe ?(id = "ask-1") after =
+    Keeper_ask_store.observed_open_count ~base_path ~keeper_name:keeper ~ask_id:id ~after
+  in
+  Alcotest.(check (option int)) "no log cannot confirm the queue" None (observe `Asked);
   (match Keeper_ask_store.rows_result ~base_path ~keeper_name:keeper with
    | Ok Keeper_ask_store.Missing_log -> ()
    | Ok (Stored_rows _) | Error _ -> Alcotest.fail "missing log was not classified as missing");
   record base_path "ask-1";
   let path = Keeper_ask_store.log_path ~base_path ~keeper_name:keeper in
+  Alcotest.(check (option int)) "this question is open" (Some 1) (observe `Asked);
+  Alcotest.(check (option int)) "another id cannot prove a count" None (observe ~id:"other" `Asked);
+  Alcotest.(check (option int)) "a pre-answer view is insufficient" None (observe `Answered);
   let out = open_out path in close_out out;
+  Alcotest.(check (option int)) "the observed question was lost" None (observe `Asked);
   (match Keeper_ask_store.rows_result ~base_path ~keeper_name:keeper with
    | Ok (Keeper_ask_store.Stored_rows []) -> ()
    | Ok _ | Error _ -> Alcotest.fail "existing empty log was not classified as stored");
@@ -241,6 +255,7 @@ let strict_reads_distinguish_missing_empty_and_damage () =
    | Error (Keeper_ask_store.Log_decode_failed _) -> ()
    | Error error -> Alcotest.fail (Keeper_ask_store.read_error_to_string error)
    | Ok _ -> Alcotest.fail "damaged history authorized a complete fold");
+  Alcotest.(check (option int)) "a broken log cannot prove zero" None (observe `Asked);
   (match Keeper_ask_store.answer ~admit:(fun _ -> Ok ()) ~base_path ~keeper_name:keeper ~ask_id:"ask-1"
       ~submissions:[ "q1", Keeper_ask.Chose { choice_ids = [ "a" ] } ] ~responder ~now:1200. with
    | Error (Keeper_ask_store.Store_failed _) -> ()

@@ -93,6 +93,7 @@ val encode_ask_answer :
 val decode_ask_recorded :
   ask_id:string -> answer_count:int -> Yojson.Safe.t -> (unit, string) result
 (** A recorded submission names this question and the number of answers.
+    The separate open count may be explicitly unavailable (null).
     It makes no claim about a subsequent Keeper turn. *)
 
 val encode_tool_approval_decision :

@@ -52,7 +52,27 @@ let compare_files a b =
 type definition =
   { file : string
   ; line : int
+  ; evidence : Lookup.evidence
   }
+
+let confirmed_alias ~name text =
+  (* Do not bridge a cut between the name and a following assignment.
+     Bound outline excerpts by the same limit as search windows. *)
+  let rec excerpt = function
+    | [] -> []
+    | line :: _ when String.length line >= Lookup.line_max_bytes ->
+      [ String.sub line 0 Lookup.line_max_bytes ]
+    | line :: rest -> line :: excerpt rest
+  in
+  match excerpt text with
+  | [] -> false
+  | line :: following -> Keeper_typescript_alias.has_assignment ~name ~line ~following
+;;
+
+let priority = function
+  | Lookup.Tagged | Alias_assignment -> true
+  | Alias_candidate -> false
+;;
 
 let indent text =
   let rec count at =
@@ -240,7 +260,7 @@ let comment_before ~file ~level before =
 let first_line_around line = max 1 (line - lines_around)
 
 (* What is written at a definition: the declaration, and the comment. *)
-let written { file; line } lines =
+let written { file; line; _ } lines =
   let at = line - first_line_around line in
   let before = List.take at lines
   and from = List.drop at lines in
@@ -286,6 +306,7 @@ let place_name (place : Lookup.place) =
 ;;
 
 module By_file = Map.Make (String)
+module Int_map = Map.Make (Int)
 
 (* How the definitions were told apart from the rest. *)
 type told_apart =
@@ -338,14 +359,25 @@ let tell_apart ~run ~remaining_sec ~root ~path ~symbol ~lines_of files =
              match (tags : Lookup.tags) with
              | Lookup.Not_read -> []
              | Lookup.Tags tags ->
-               let tagged =
-                 List.filter_map
-                   (fun (tag : Lookup.tag) ->
-                      if String.equal tag.name symbol then Some tag.line else None)
+               let evidence_at =
+                 List.fold_left
+                   (fun found (tag : Lookup.tag) ->
+                      if not (String.equal tag.name symbol) then found
+                      else
+                        Int_map.update tag.line
+                          (function
+                            | Some Lookup.Tagged -> Some Lookup.Tagged
+                            | Some Lookup.Alias_assignment when tag.evidence = Lookup.Alias_candidate ->
+                              Some Lookup.Alias_assignment
+                            | Some (Alias_assignment | Alias_candidate) | None -> Some tag.evidence)
+                          found)
+                   Int_map.empty
                    tags
                in
-               List.filter (fun line -> List.mem line tagged) (lines_of file)
-               |> List.map (fun line -> { file; line }))
+               List.filter_map
+                 (fun line ->
+                    Option.map (fun evidence -> { file; line; evidence }) (Int_map.find_opt line evidence_at))
+                 (lines_of file))
           read
       in
       let not_read =
@@ -400,10 +432,10 @@ let tell_apart ~run ~remaining_sec ~root ~path ~symbol ~lines_of files =
       { definitions; notes })
 ;;
 
-let definition_lines ~run ~remaining_sec ~root ~path ~place shown =
+let definition_lines ~run ~remaining_sec ~root ~path ~place ~symbol shown =
   let windows =
     List.map
-      (fun { file; line } ->
+      (fun { file; line; _ } ->
          { Lookup.file; first = first_line_around line; last = line + lines_around })
       shown
   in
@@ -424,21 +456,27 @@ let definition_lines ~run ~remaining_sec ~root ~path ~place shown =
       | Error (Keeper_sandbox_tree_read.Not_running detail | Keeper_sandbox_tree_read.Unreadable detail)
         -> without (detail ^ "."))
   in
-  let lines =
-    List.concat
-      (List.map2
-         (fun definition text ->
-            let where =
-              Printf.sprintf "%s:%d" (from_root place definition.file) definition.line
-            in
-            match written definition text with
-            | None -> [ where ]
-            | Some (text, None) -> [ where ^ " " ^ text ]
-            | Some (text, Some comment) -> [ where ^ " " ^ text; "    " ^ comment ])
-         shown
-         texts)
+  let confirmed =
+    List.filter
+      (fun (definition, text) ->
+         match definition.evidence with
+         | Lookup.Tagged -> true
+         | Alias_assignment | Alias_candidate ->
+           let from = List.drop (definition.line - first_line_around definition.line) text in
+           confirmed_alias ~name:symbol from)
+      (List.combine shown texts)
   in
-  lines, notes
+  let lines =
+    List.concat_map
+      (fun (definition, text) ->
+         let where = Printf.sprintf "%s:%d" (from_root place definition.file) definition.line in
+         match written definition text with
+         | None -> [ where ]
+         | Some (text, None) -> [ where ^ " " ^ text ]
+         | Some (text, Some comment) -> [ where ^ " " ^ text; "    " ^ comment ])
+      confirmed
+  in
+  List.map fst confirmed, lines, notes
 ;;
 
 let other_lines ~place ~at_least others =
@@ -516,12 +554,34 @@ let by_name ~run ~budget_sec ~root ~path ~symbol =
     in
     let files = By_file.bindings by_file |> List.map fst |> List.sort compare_files in
     let lines_of file = Option.value (By_file.find_opt file by_file) ~default:[] in
-    let { definitions; notes } =
+    let { definitions = candidates; notes } =
       tell_apart ~run ~remaining_sec ~root ~path ~symbol ~lines_of files
     in
+    (* Imports may outnumber definitions by a wide margin. A Ctags
+       pattern only gives an alias priority in the bounded window read. *)
+    let first, pending = List.partition (fun d -> priority d.evidence) candidates in
+    let ordered = first @ pending in
+    let shown = List.take definitions_shown ordered in
+    let confirmed, lines, line_notes =
+      definition_lines ~run ~remaining_sec ~root ~path ~place ~symbol shown
+    in
+    let additional, unchecked =
+      List.partition
+        (fun d -> match d.evidence with Lookup.Tagged -> true | Alias_assignment | Alias_candidate -> false)
+        (List.drop definitions_shown ordered)
+    in
+    let notes =
+      if unchecked = [] then notes
+      else
+        Printf.sprintf
+          "The source was not checked for %s with possible TypeScript aliases. Those hits remain among the other places."
+          (count (List.length unchecked) "line")
+        :: notes
+    in
+    let definitions = confirmed @ additional in
     let defined =
       List.fold_left
-        (fun defined { file; line } ->
+        (fun defined { file; line; _ } ->
            By_file.update
              file
              (fun lines -> Some (line :: Option.value lines ~default:[]))
@@ -529,9 +589,7 @@ let by_name ~run ~budget_sec ~root ~path ~symbol =
         By_file.empty
         definitions
     in
-    let shown = List.take definitions_shown definitions in
-    let lines, line_notes = definition_lines ~run ~remaining_sec ~root ~path ~place shown in
-    let more = List.length definitions - List.length shown in
+    let more = List.length additional in
     let others =
       By_file.bindings by_file
       |> List.filter_map (fun (file, lines) ->
@@ -574,11 +632,23 @@ let outline ~run ~budget_sec ~root ~path =
     let entries =
       List.filter_map
         (fun (tag : Lookup.tag) ->
-           match written_at tag.line with
-           | None -> Some (tag.line, tag.name)
-           | Some written when String_util.contains_substring written tag.name ->
-             Some (tag.line, cut ~max_bytes:declaration_max_bytes written)
-           | Some _ -> None)
+           let supported =
+             match tag.evidence with
+             | Lookup.Tagged -> true
+             | Alias_assignment | Alias_candidate ->
+               let first = tag.line - 1 in
+               first >= 0 && first < Array.length source
+               && confirmed_alias ~name:tag.name
+                    (Array.sub source first (min (lines_around + 1) (Array.length source - first))
+                     |> Array.to_list)
+           in
+           if not supported then None
+           else
+             match written_at tag.line with
+             | None -> Some (tag.line, tag.name)
+             | Some written when String_util.contains_substring written tag.name ->
+               Some (tag.line, cut ~max_bytes:declaration_max_bytes written)
+             | Some _ -> None)
         tags
       |> List.sort_uniq compare
     in

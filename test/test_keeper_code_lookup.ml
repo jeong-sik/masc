@@ -211,7 +211,7 @@ let test_no_text_asks_nothing_more () =
 (* Nothing found so far is not nothing there. *)
 (* Ctags gives TypeScript's type names wherever [type] stands before them. *)
 let test_a_listed_type_is_not_a_definition () =
-  let answer ?(cut = false) line =
+  let answer ?(cut = false) ?(pattern = true) ?(following = []) ?source line =
     let escaped =
       String.to_seq line
       |> Seq.concat_map (function
@@ -220,14 +220,18 @@ let test_a_listed_type_is_not_a_definition () =
       |> String.of_seq
     in
     let row =
-      `Assoc
+      let fields =
         [ "_type", `String "tag"
         ; "name", `String "alpha"
-        ; "pattern", `String ("/^" ^ escaped ^ if cut then "/" else "$/")
         ; "language", `String "TypeScript"
         ; "line", `Int 1
         ; "kind", `String "alias"
         ]
+      in
+      `Assoc
+        (if pattern
+         then ("pattern", `String ("/^" ^ escaped ^ if cut then "/" else "$/")) :: fields
+         else fields)
       |> Yojson.Safe.to_string
     in
     let run, _ =
@@ -239,7 +243,7 @@ let test_a_listed_type_is_not_a_definition () =
              ^ "\n"
              ^ row
              ^ "\n=\n")
-        ; finished (folder ^ window [ line ])
+        ; finished (folder ^ window (Option.value source ~default:line :: following))
         ]
     in
     by_name run
@@ -253,10 +257,17 @@ let test_a_listed_type_is_not_a_definition () =
     ; "export type alphabet = string; export type alpha = string"
     ; "/* type alphabet */ export type alpha = string"
     ; "/* prototype alpha */ export type alpha = string"
-      (* What it stands for is on the next line. *)
-    ; "export type alpha"
-    ; "type alpha // see below"
+    ; "type alpha<T extends (s: string) => Array<string>> = T"
     ];
+  List.iter
+    (fun line -> says (answer ~following:[ "    = string" ] line) "repo/a.ts:1 ")
+    [ "export type alpha"; "type alpha // see below"; "  type alpha" ];
+  says (answer ~pattern:false "type alpha = string") "repo/a.ts:1 ";
+  says (answer ~pattern:false "type alpha" ~following:[ "} from './a'" ]) "repo/a.ts: 1";
+  says (answer "type alpha" ~following:[ "export type alpha = string" ]) "repo/a.ts: 1";
+  says
+    (answer ~source:"import type alpha from './changed'" "export type alpha = string")
+    "repo/a.ts: 1";
   let listed ?cut line = says (answer ?cut line) "repo/a.ts: 1" in
   List.iter
     (fun line -> listed line)
@@ -266,6 +277,10 @@ let test_a_listed_type_is_not_a_definition () =
     ; "  type alpha"
     ; "import { beta, type alpha"
     ; "  type alpha as beta,"
+    ; "const text = 'type alpha = string'"
+    ; "import { type alpha } from './type alpha = string'"
+    ; "type alpha /* not a definition = */"
+    ; "type alpha<T extends { p: '>' }>"
     ; "export type Alphas = readonly alpha[]"
     ];
   listed ~cut:true "export type alpha"
@@ -388,6 +403,87 @@ let test_an_outline_is_what_the_lines_say () =
       (String.split_on_char '\n' text)
 ;;
 
+let test_aliases_use_source_in_the_outline () =
+  let ts = repo ^ "/types.ts" in
+  let tag line name =
+    Yojson.Safe.to_string
+      (`Assoc
+         [ "_type", `String "tag"
+         ; "kind", `String "alias"
+         ; "language", `String "TypeScript"
+         ; "line", `Int line
+         ; "name", `String name
+         ])
+  in
+  let tags =
+    String.concat
+      "\n"
+      [ {|{"_type": "tag", "name": "types.ts", "line": 1, "extras": "inputFile"}|}
+      ; tag 2 "alpha"
+      ; tag 4 "beta"
+      ; tag 6 "gamma"
+      ; tag 17 "beyond"
+      ; "=\n"
+      ]
+  in
+  let source = "import {\ntype alpha\n} from './words'\n  type beta\n  = number\nconst word = 'type gamma = number'\n" in
+  let run, _ = sandbox [ finished (ts ^ "\000f\000" ^ tags ^ "\000" ^ source) ] in
+  match Answer.outline ~run ~budget_sec ~root ~path:ts with
+  | Error _ -> Alcotest.fail "the sandbox supplied a readable outline"
+  | Ok text ->
+    says text "type beta";
+    List.iter (silent_on text) [ "alpha"; "gamma"; "beyond" ]
+;;
+
+let test_uncertain_aliases_cannot_displace_a_declaration () =
+  let tagged ~line ~pattern =
+    let row =
+      Yojson.Safe.to_string
+        (`Assoc
+           [ "_type", `String "tag"
+           ; "kind", `String "alias"
+           ; "language", `String "TypeScript"
+           ; "pattern", `String pattern
+           ; "line", `Int line
+           ; "name", `String "alpha"
+           ])
+    in
+    {|{"_type":"tag","extras":"inputFile","name":"file","line":1}|} ^ "\n" ^ row ^ "\n=\n"
+  in
+  let uses = List.init 8 (fun i -> Printf.sprintf "a%d.ts" i) in
+  let paths = uses @ [ "z.ts" ] in
+  let run, _ =
+    sandbox
+      [ finished (found (List.map (fun path -> path, 1) paths))
+      ; finished
+          (folder
+           ^ String.concat "" (List.map (fun _ -> tagged ~line:1 ~pattern:"/^type alpha$/") uses)
+           ^ tagged ~line:1 ~pattern:"/^export type alpha = number$/")
+      ]
+  in
+  let calls = ref 0 in
+  let run ~timeout_sec argv =
+    incr calls;
+    if !calls < 3 then run ~timeout_sec argv
+    else (
+      let rec read = function
+        | [] -> []
+        | file :: _first :: _last :: rest ->
+          let text =
+            if Filename.basename file = "z.ts" then [ "export type alpha = number" ]
+            else [ "type alpha"; "} from './z'" ]
+          in
+          window text :: read rest
+        | [ _ ] | [ _; _ ] -> Alcotest.fail "each source window needs a file and bounds"
+      in
+      finished (folder ^ String.concat "" (read (List.drop 6 argv))))
+  in
+  let answer = by_name run in
+  Alcotest.(check int) "one search, one tag read and one source read" 3 !calls;
+  says answer "repo/z.ts:1 export type alpha";
+  says answer "repo/a0.ts: 1"
+;;
+
 let test_an_outline_needs_ctags () =
   let without, _ = sandbox [ refused Lookup.Ctags_missing ] in
   (match outline without with
@@ -415,6 +511,8 @@ let () =
         ; case "an unrecognised definition is not denied" test_an_unrecognised_definition_is_not_denied
         ; case "no text asks nothing more" test_no_text_asks_nothing_more
         ; case "a listed type is not a definition" test_a_listed_type_is_not_a_definition
+        ; case "alias declarations precede unresolved candidates" test_uncertain_aliases_cannot_displace_a_declaration
+        ; case "aliases in a file outline need source" test_aliases_use_source_in_the_outline
         ; case "a stopped search does not deny" test_a_stopped_search_does_not_deny
         ; case "many files are told apart in part" test_many_files_are_told_apart_in_part
         ; case "a cut search gives a lower bound" test_a_cut_search_gives_a_lower_bound

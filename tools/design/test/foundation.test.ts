@@ -7,6 +7,9 @@ import { toCss } from '../src/css.ts'
 import { needs, type Order, readFoundation } from '../src/foundation.ts'
 import { ground } from '../src/ground.ts'
 import { unnamed, unused } from '../src/names.ts'
+import { colourNames } from '../src/native/colour-names.ts'
+import { Said } from '../src/native/react-native/code.ts'
+import { theming } from '../src/native/react-native/theme.ts'
 import { at } from '../src/outline.ts'
 import { screenOf, settle } from '../src/values.ts'
 import { orderOf } from '../src/order.ts'
@@ -197,6 +200,34 @@ keep area(stain) <= 4%`)
   })
   // The page stands on its paper, in its ink and in the face of its text. A promise is about the stain.
   assert.deepEqual(unused(drawn, foundation), ['title.face', 'rule.width'])
+})
+
+test('app code names only exact unambiguous colours of the rendered scheme', () => {
+  const { values } = settled(`foundation ink
+colour
+  clay = #102030 | dark: #204060
+  peach = #102032
+  paper = #ffffff
+  salt = #ffffff
+  chalk = #ffffff
+  veil = #abcdef80
+`)
+  for (const palette of [values, new Map([...values].reverse())]) {
+    const light = colourNames(palette, false), night = colourNames(palette, true)
+    assert.equal(light.get('#102030'), 'clay')
+    assert.equal(light.get('#102030ff'), 'clay')
+    assert.equal(light.get('#abcdef80'), 'veil')
+    assert.equal(night.get('#204060'), 'clay')
+    assert.equal(night.get('#102030'), undefined)
+    assert.equal(night.get('#102032'), 'peach')
+    const { ink } = theming(new Map(), light)
+    assert.ok(ink('#102030') instanceof Said)
+    // A unique near match, a tie, a different alpha and repeated exact
+    // values all stay literal. Reordering the palette cannot pick a name.
+    for (const colour of ['#10202f', '#102031', '#abcdef81', '#ffffff', '#ffffffff'] as const) {
+      assert.equal(ink(colour), colour)
+    }
+  }
 })
 
 test('a colour survives the way to hex and back, and one outside the screen gives up chroma only', () => {

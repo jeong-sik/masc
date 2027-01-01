@@ -111,6 +111,7 @@ on:
           - radio-find-fit
           - radio-separate-clock
           - radio-presenter-clock
+          - radio-receiver-sound
           - radio-programme
           - radio-feature
           - radio-dialogue
@@ -197,6 +198,58 @@ permissions:
   contents: read
 
 jobs:
+  radio-receiver-sound:
+    if: inputs.target == 'radio-receiver-sound'
+    name: Measure virtual speaker output through six real public radio transitions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Capture real Chromium playback through an isolated monitor
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          mkdir "$RUNNER_TEMP/proof" "$RUNNER_TEMP/parent"
+          git rev-parse HEAD HEAD^ | tee "$RUNNER_TEMP/proof/versions.txt"
+          git -C driver rev-parse HEAD | tee -a "$RUNNER_TEMP/proof/versions.txt"
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends ffmpeg pulseaudio pulseaudio-utils fonts-noto-cjk
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          (cd dashboard && corepack enable && corepack prepare pnpm@12.26.0 --activate && pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium)
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          mkdir -m700 -p "$XDG_RUNTIME_DIR"
+          pulseaudio --start --exit-idle-time=-1
+          trap 'pulseaudio --kill || true' EXIT
+          pactl load-module module-null-sink sink_name=speaker rate=48000 channels=1
+          pactl set-default-sink speaker
+          pactl set-default-source speaker.monitor
+          export PULSE_SINK=speaker
+          pactl list short sinks | tee "$RUNNER_TEMP/proof/virtual.txt"
+          "$RUNNER_TEMP/radio/bin/python" -B -I driver/scripts/ci/radio_endurance/monitor_room.py "$RUNNER_TEMP/proof"
+      - name: Collect silent intervals and frame observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: virtual-air-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
   radio-presenter-clock:
     if: inputs.target == 'radio-presenter-clock'
     name: Compare presenter lookup and playout across three commits

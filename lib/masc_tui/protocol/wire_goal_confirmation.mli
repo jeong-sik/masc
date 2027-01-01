@@ -24,13 +24,14 @@ type standing =
 val read_path : node_id:string -> string
 (** [GET /graphql] path for the proof of the Goal with this Node id. *)
 
-val decode_standing : Yojson.Safe.t -> (standing, string) result
-(** A Goal the server does not have and a verification ledger it cannot read are
-    errors: neither says whether the Goal is proven. *)
+val decode_standing : node_id:string -> Yojson.Safe.t -> (standing, string) result
+(** A missing or different Node, an incomplete proof identity and an
+    unreadable ledger cannot establish the standing of this Goal. *)
 
 val confirm_body : proof -> Yojson.Safe.t
 (** [POST /graphql] body of [Mutation.confirmGoal], naming exactly this proof.
     The server refuses it when the Goal has another proof by then. *)
 
-val decode_confirmed : Yojson.Safe.t -> (unit, string) result
-(** The error is the server's own reason when it did not complete the Goal. *)
+val decode_confirmed : proof -> Yojson.Safe.t -> (unit, string) result
+(** Accept only this Goal in the completed phase with the same human-confirmed
+    proof. Preserve the server's own reason for a refusal. *)

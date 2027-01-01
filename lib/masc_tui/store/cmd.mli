@@ -240,7 +240,7 @@ type get_request =
   | Get_preset_show of { name : string }
   (* Wave 4 Layer 4: Exact Run Detail & Lane Add-ons *)
   | Get_exact_lane_run_detail of { run_id : string }
-  | Get_goal_confirmation of { goal_id : string; node_id : string }
+  | Get_goal_confirmation of { goal_id : string; node_id : string; read_id : int }
   | Get_lane_addon_declaration of { source_path : string; read_id : int }
   | Get_lane_addon_action_status of {
       submission_id : int;

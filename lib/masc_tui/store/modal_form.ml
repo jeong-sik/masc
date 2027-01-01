@@ -982,19 +982,19 @@ let inline_modal_for kind =
     Model.skill_preview_id = None;
     Model.addon_check_failed_for = None;
     Model.note_prefill_id = None;
-    Model.goal_standing = None;
+    Model.goal_standing = Model.No_goal_read;
     Model.prompt_as_read = None;
     Model.error = None;
   }
 
 let goal_proof_to_confirm (modal : Model.inline_modal_state) =
   match modal.goal_standing with
-  | Some
+  | Model.Goal_standing
       ( Wire_goal_confirmation.Proven proof
       | Wire_goal_confirmation.Confirmed_unfinished proof ) ->
       Some proof
-  | Some (Wire_goal_confirmation.Unproven | Wire_goal_confirmation.Not_waiting)
-  | None ->
+  | Model.Goal_standing (Wire_goal_confirmation.Unproven | Wire_goal_confirmation.Not_waiting)
+  | Model.No_goal_read | Model.Reading_goal_proof _ ->
       None
 
 let reviewing_board (modal : Model.inline_modal_state) =

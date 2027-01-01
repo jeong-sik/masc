@@ -130,12 +130,10 @@ type query_variables = {
   id <graphql scalar="ID"> : string;
 }
 
-type confirmed_goal = {
-  id : string;
-}
-
+(* The mutation answers with the standing of the Goal it actually confirmed.
+   Reuse the read's phase and ledger types to verify the same proof. *)
 type goal_confirmed = {
-  goal : confirmed_goal;
+  goal : goal;
 }
 
 type goal_confirmation_failed = {

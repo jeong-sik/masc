@@ -1431,13 +1431,19 @@ let sample_goal_proof (goal : Wire_goals.goal) : Wire_goal_confirmation.proof =
     evidence = "All 12 checks passed.";
   }
 
-let answer_goal_confirmation ~goal_id result (m : Model.t) =
+let goal_read (m : Model.t) =
+  match m.inline_modal with
+  | Some { goal_standing = Model.Reading_goal_proof read_id; _ } -> read_id
+  | _ -> Alcotest.fail "no proof read in flight"
+
+let answer_goal_confirmation ?read_id ~goal_id result (m : Model.t) =
+  let read_id = match read_id with Some id -> id | None -> goal_read m in
   fst
     (Update.step ~now:t1 m
        (Msg.Http_reply
           {
             epoch = m.epoch;
-            reply = Msg.Reply_goal_confirmation { goal_id; result };
+            reply = Msg.Reply_goal_confirmation { goal_id; read_id; result };
           }))
 
 let confirmations_after_enter (m : Model.t) =
@@ -1453,12 +1459,13 @@ let confirmations_after_enter (m : Model.t) =
 
 let test_goal_confirmation_reads_its_goal () =
   let goal = sample_goal () in
-  let _, cmds = open_goal_confirmation goal in
+  let reading, cmds = open_goal_confirmation goal in
   let reads =
     List.filter_map
       (function
         | Cmd.Http_get
-            { req = Cmd.Get_goal_confirmation { goal_id; node_id }; _ } ->
+            { req = Cmd.Get_goal_confirmation { goal_id; node_id; read_id }; _ } ->
+            Alcotest.(check int) "this opening owns the query" (goal_read reading) read_id;
             Some (goal_id, node_id)
         | _ -> None)
       cmds
@@ -1467,6 +1474,26 @@ let test_goal_confirmation_reads_its_goal () =
     "the dialog reads the proof of the Goal it opened on"
     [ (goal.id, goal.node_id) ]
     reads
+
+let test_goal_confirmation_ignores_earlier_read () =
+  let goal = sample_goal () in
+  let first, _ = open_goal_confirmation goal in
+  let closed, _ = Update.step ~now:t1 first (Msg.Key_event (key Keymap.Input.Escape)) in
+  let second, _ = Update.step ~now:t2 closed (Msg.Key_event (char_key "a")) in
+  let first_id = goal_read first and second_id = goal_read second in
+  Alcotest.(check bool) "reopening the same Goal starts another read" true (first_id <> second_id);
+  let proof = sample_goal_proof goal in
+  let offer read_id p model =
+    answer_goal_confirmation ~read_id ~goal_id:goal.id (Ok (Wire_goal_confirmation.Proven p)) model
+  in
+  let still_waiting = offer first_id proof second in
+  Alcotest.(check int) "Enter cannot confirm the old answer" 0
+    (List.length (snd (confirmations_after_enter still_waiting)));
+  let latest = { proof with request_id = "req-after-reopen" } in
+  let fresh = offer second_id latest still_waiting in
+  let after_duplicates = offer first_id proof (offer second_id proof fresh) in
+  Alcotest.(check bool) "only the accepted proof reaches the write" true
+    (snd (confirmations_after_enter after_duplicates) = [goal.id, latest])
 
 let test_goal_confirmation_waits_for_a_proof () =
   let goal = sample_goal () in
@@ -1580,6 +1607,8 @@ let suites =
             `Quick test_p0_actions_settings_safety_and_wired_cmds
       ; Alcotest.test_case "goal confirmation reads its goal" `Quick
             test_goal_confirmation_reads_its_goal
+      ; Alcotest.test_case "a reopened Goal ignores the previous proof" `Quick
+            test_goal_confirmation_ignores_earlier_read
       ; Alcotest.test_case "goal confirmation waits for a proof" `Quick
             test_goal_confirmation_waits_for_a_proof
       ; Alcotest.test_case "goal confirmation sends the proof shown" `Quick

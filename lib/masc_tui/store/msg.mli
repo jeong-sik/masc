@@ -904,6 +904,7 @@ type http_reply =
       result : (Wire_goal_transition.receipt, http_error) result;
     }
   | Reply_goal_confirmation of {
+      read_id : int;
       goal_id : string;
       result : (Wire_goal_confirmation.standing, http_error) result;
     }

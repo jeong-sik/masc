@@ -127,10 +127,14 @@ let test_goal_standing () =
   let check_standing ?phase label expected completion =
     Alcotest.(check bool) label true
       (expect_ok label
-         (Wire_goal_confirmation.decode_standing
+         (Wire_goal_confirmation.decode_standing ~node_id:goal_proof.goal_node_id
             (goal_completion_answer ?phase completion))
       = expected)
   in
+  let offered = goal_completion_answer (Printf.sprintf
+    {|{ "__typename": "GoalProofProven", "verdict": %s }|} goal_verdict_json) in
+  ignore (expect_err "the server answered for another Goal"
+    (Wire_goal_confirmation.decode_standing ~node_id:"node-goal-2" offered) : string);
   check_standing "a proof of the criterion the Goal has"
     (Wire_goal_confirmation.Proven goal_proof)
     (Printf.sprintf {|{ "__typename": "GoalProofProven", "verdict": %s }|}
@@ -168,7 +172,7 @@ let test_goal_standing () =
   List.iter
     (fun (label, answer) ->
       ignore
-        (expect_err label (Wire_goal_confirmation.decode_standing answer)
+        (expect_err label (Wire_goal_confirmation.decode_standing ~node_id:goal_proof.goal_node_id answer)
           : string))
     [
       ("the server has no such Goal", parse_json {|{ "data": { "node": null } }|});
@@ -195,16 +199,32 @@ let test_goal_confirmation_names_the_proof () =
   Alcotest.(check string) "the input holds the ids of the proof"
     {|{"criterionRevision":"rev-3","goalId":"node-goal-1","requestId":"req-1","verificationRunId":"run-1"}|}
     (Yojson.Safe.to_string (Yojson.Safe.sort input));
-  expect_ok "the Goal is completed"
-    (Wire_goal_confirmation.decode_confirmed
-       (parse_json
-          {|{ "data": { "confirmGoal": {
-                "__typename": "GoalConfirmed", "goal": { "id": "node-goal-1" }
-            } } }|}));
+  let reply ?(phase = "COMPLETED") ?(completion = "GoalHumanConfirmed") () =
+    parse_json (Printf.sprintf
+      {|{ "data": { "confirmGoal": {
+        "__typename": "GoalConfirmed", "goal": {
+          "id":"node-goal-1", "phase":{"kind":%S}, "verification":{
+            "__typename":"GoalVerificationRecord", "completion":{
+              "__typename":%S, "verdict":%s
+            }
+          }
+        }
+      } } }|} phase completion goal_verdict_json)
+  in
+  expect_ok "the Goal is completed" (Wire_goal_confirmation.decode_confirmed goal_proof (reply ()));
+  List.iter (fun (label, expected, answer) ->
+    ignore (expect_err label (Wire_goal_confirmation.decode_confirmed expected answer) : string))
+    [ "another Goal", {goal_proof with goal_node_id = "other"}, reply ()
+    ; "another request", {goal_proof with request_id = "req-2"}, reply ()
+    ; "another run", {goal_proof with verification_run_id = "run-2"}, reply ()
+    ; "another criterion", {goal_proof with criterion_revision = "rev-2"}, reply ()
+    ; "still waiting", goal_proof, reply ~phase:"AWAITING_CONFIRMATION" ()
+    ; "not confirmed", goal_proof, reply ~completion:"GoalProofProven" ()
+    ];
   let reason = "the Goal has another proof" in
   Alcotest.(check string) "a refusal answers the server's reason" reason
     (expect_err "a refusal"
-       (Wire_goal_confirmation.decode_confirmed
+       (Wire_goal_confirmation.decode_confirmed goal_proof
           (parse_json
              (Printf.sprintf
                 {|{ "data": { "confirmGoal": {

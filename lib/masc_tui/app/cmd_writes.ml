@@ -138,9 +138,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   | Post_goal_transition { request; modal_submission_id } ->
       let result = read (Wire_goal_transition.decode request) in
       say (Reply_goal_transition { goal_id = request.goal_id; modal_submission_id; result })
-  | Post_goal_confirmation { goal_id; _ } ->
+  | Post_goal_confirmation { goal_id; proof } ->
       decided Decision_goal_confirmed ~attention_id:("goal:" ^ goal_id) ~target_id:goal_id
-        ~send:(fun () -> read Wire_goal_confirmation.decode_confirmed)
+        ~send:(fun () -> read (Wire_goal_confirmation.decode_confirmed proof))
         (Say.make ~ko:"목표 완료 확정됨" ~en:"Goal confirmed")
   | Post_verification_verdict { task_id; verification_id; verdict; _ } -> (
       let send () = read (Wire_verification.decode_verification_verdict ~task_id ~verification_id ~verdict) in

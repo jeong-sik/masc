@@ -47,12 +47,21 @@ let proof_of ~goal_node_id (v : G.verdict) =
     evidence = evidence_reference v.evidence;
   }
 
-let decode_standing json =
+let read_proof ~goal_node_id verdict =
+  let proof = proof_of ~goal_node_id verdict in
+  if List.exists (fun value -> String.trim value = "")
+       [goal_node_id; proof.criterion_revision; proof.request_id; proof.verification_run_id]
+  then Error "the Goal proof has an incomplete identity"
+  else Ok proof
+
+let decode_standing ~node_id json =
   let* (root : G.query_root) =
     read_answer Goal_confirmation_graphql_j.query_root_of_string json
   in
   match root.node with
   | None -> Error "the server has no Goal with this id"
+  | Some (G.Goal { id; _ }) when String.trim id = "" || not (String.equal id node_id) ->
+      Error "the proof read did not answer for the requested Goal"
   | Some (G.Goal { phase = { kind }; id; verification }) -> (
       match (kind, verification) with
       | ( ( G.EXECUTING | G.VERIFYING | G.COMPLETED | G.DROPPED | G.PAUSED
@@ -64,9 +73,9 @@ let decode_standing json =
       | G.AWAITING_CONFIRMATION, G.GoalVerificationRecord { completion } -> (
           match completion with
           | G.GoalProofProven { verdict } ->
-              Ok (Proven (proof_of ~goal_node_id:id verdict))
+              Result.map (fun proof -> Proven proof) (read_proof ~goal_node_id:id verdict)
           | G.GoalHumanConfirmed { verdict } ->
-              Ok (Confirmed_unfinished (proof_of ~goal_node_id:id verdict))
+              Result.map (fun proof -> Confirmed_unfinished proof) (read_proof ~goal_node_id:id verdict)
           | G.GoalCompletionIdle _ | G.GoalProofPending _ | G.GoalProofRefuted _
           | G.GoalStaleCriterion _ ->
               Ok Unproven))
@@ -76,10 +85,29 @@ let confirm_body proof =
     ~criterion_revision:proof.criterion_revision ~goal_id:proof.goal_node_id
     ~request_id:proof.request_id ~verification_run_id:proof.verification_run_id
 
-let decode_confirmed json =
+let decode_confirmed proof json =
   let* (root : G.mutation_root) =
     read_answer Goal_confirmation_graphql_j.mutation_root_of_string json
   in
   match root.confirm_goal with
-  | G.GoalConfirmed _ -> Ok ()
+  | G.GoalConfirmed { goal = { id; phase; verification } } ->
+      let* verdict =
+        match phase.kind, verification with
+        | G.COMPLETED, G.GoalVerificationRecord { completion = G.GoalHumanConfirmed { verdict } } ->
+            Ok verdict
+        | G.COMPLETED, G.GoalVerificationRecord
+            { completion = (G.GoalCompletionIdle _ | G.GoalProofPending _ | G.GoalProofProven _
+                          | G.GoalProofRefuted _ | G.GoalStaleCriterion _) }
+        | G.COMPLETED, G.GoalVerificationLedgerError _
+        | ( (G.EXECUTING | G.VERIFYING | G.AWAITING_CONFIRMATION | G.DROPPED | G.PAUSED | G.BLOCKED),
+            (G.GoalVerificationLedgerError _ | G.GoalVerificationRecord _) ) ->
+            Error "the response did not confirm completion of the Goal"
+      in
+      let* observed = read_proof ~goal_node_id:id verdict in
+      if String.equal observed.goal_node_id proof.goal_node_id
+         && String.equal observed.criterion_revision proof.criterion_revision
+         && String.equal observed.request_id proof.request_id
+         && String.equal observed.verification_run_id proof.verification_run_id
+      then Ok ()
+      else Error "the confirmation answered for a different Goal or proof"
   | G.GoalConfirmationFailed { detail } -> Error detail

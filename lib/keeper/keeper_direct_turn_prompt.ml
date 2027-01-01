@@ -14,7 +14,8 @@ let recent_conversation ~config ~meta ~goes_on direct_message =
 ;;
 
 type t =
-  { skill_snapshot : Skill_catalog_snapshot.t
+  { turn_group : Keeper_declared_instructions.turn_group
+  ; skill_snapshot : Skill_catalog_snapshot.t
   ; tool_authority : Keeper_turn_tool_authority.t
   ; world_observation : Keeper_world_observation.world_observation
   ; write : unit -> Keeper_agent_run.turn_prompt
@@ -106,6 +107,9 @@ let observe
       ~phase:Keeper_turn_preview.Skill_preparation
       (fun () -> Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name)
   in
+  let turn_group =
+    Keeper_declared_instructions.for_turn ~base_path:config.base_path start.profile_defaults
+  in
   let active_goal_summaries =
     Keeper_unified_prompt.active_goal_summaries ~config ~keeper_name:meta.name
   in
@@ -121,6 +125,7 @@ let observe
   let write () : Keeper_agent_run.turn_prompt =
     let context =
       Keeper_direct_turn_context.prepare ~direct_input_source:(Some input_source)
+        ~group_goals:(Keeper_declared_instructions.goal_ids turn_group)
         ~active_goal_summaries ~current_task ~workspace_memory ~wiki_contents ~shared_storage
         ~lane_updates
         ~approval_authority_text:
@@ -144,5 +149,5 @@ let observe
              |> with_connector_memory ~config ~reply_route start access)
     }
   in
-  { skill_snapshot; tool_authority; world_observation; write }
+  { turn_group; skill_snapshot; tool_authority; world_observation; write }
 ;;

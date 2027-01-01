@@ -11,6 +11,23 @@ val group :
     be read, and for a stored value that is not a group id. The Keeper runs
     without it (RFC-keeper-group-is-a-config-file-that-names-its-goals D2). *)
 
+type turn_group = private { definition : Keeper_group_config.t option }
+(** The declaration read for a turn. A captured absence stays absent for
+    that turn, even if the group file appears during preparation. *)
+
+val for_turn :
+  base_path:string -> Keeper_types_profile.keeper_profile_defaults -> turn_group
+(** Read at most one group file. Both direct and autonomous turns retain
+    this snapshot across prompt preparation and dispatch. *)
+
+val goal_ids : turn_group -> string list
+
+type group_context =
+  | Standalone of Keeper_group_config.t option
+  | With_world of turn_group
+(** A standalone System (for example the creation checkpoint) carries the
+    group's references itself. A turn carries them with the Goal catalog. *)
+
 type t =
   { keeper : string  (** [keeper.instructions] of the declaration. *)
   ; group : string option

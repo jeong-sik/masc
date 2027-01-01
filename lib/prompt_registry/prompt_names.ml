@@ -146,6 +146,7 @@ let keeper_tags_instructions_close = "keeper.tags.instructions_close"
 let keeper_tags_group_open = "keeper.tags.group_open"
 let keeper_tags_group_close = "keeper.tags.group_close"
 let keeper_group_goals = "keeper.group_goals"
+let keeper_group_goal_scope = "keeper.group_goal_scope"
 let keeper_group_checks = "keeper.group_checks"
 let keeper_capability_probe = "keeper.capability_probe"
 let lane_cli_probe_librarian_system = "lane_cli_probe.librarian.system"
@@ -438,6 +439,7 @@ let keeper_world_completion_authority_heading =
 ;;
 
 let keeper_world_completion_authority_intro = "keeper.world.completion_authority.intro"
+let keeper_world_review_follow_up = "keeper.world.review_follow_up"
 let keeper_world_task_outcomes_heading = "keeper.world.task_outcomes.heading"
 let keeper_world_task_outcomes_intro = "keeper.world.task_outcomes.intro"
 let keeper_world_task_cancellations_heading = "keeper.world.task_cancellations.heading"

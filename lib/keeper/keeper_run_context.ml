@@ -75,7 +75,7 @@ let build_base_system_prompt
 
    One job on a worker: every slot of the System reads its file and takes the
    prompt registry's lock, and the whole text is hashed. *)
-let issue_system ~config ~profile_defaults ~(meta : keeper_meta) ~held
+let issue_system ~config ~profile_defaults ~turn_group ~(meta : keeper_meta) ~held
       (source : Keeper_turn_start.system_source) =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
@@ -104,10 +104,14 @@ let issue_system ~config ~profile_defaults ~(meta : keeper_meta) ~held
        |> Result.map (fun (system, held) ->
          Keeper_turn_system.with_current_norms current system, held)
      | Rendered_on lane ->
+       let group =
+         match turn_group with
+         | Some snapshot -> Keeper_declared_instructions.With_world snapshot
+         | None -> Standalone (Keeper_declared_instructions.group ~base_path profile_defaults)
+       in
        Keeper_turn_system.issue ~held ~lane
          ~render:
-           (Keeper_unified_prompt.render_system_prompt ~workspace_root ~meta ~profile_defaults
-              ~group:(Keeper_declared_instructions.group ~base_path profile_defaults))
+           (Keeper_unified_prompt.render_system_prompt ~workspace_root ~meta ~profile_defaults ~group)
          ~current ~status:projection.World_constitution_store.status ~at ~articles_at
        |> Result.map (fun (system, held) -> system, Some held))
     |> Result.map_error (fun error -> Constitution_unreadable error)
@@ -118,6 +122,7 @@ let prepare_run_context
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
       ~(profile_defaults : Keeper_types_profile.keeper_profile_defaults)
+      ?turn_group
       ~(base_dir : string)
       ~(runtime_id : string)
       ?model_choice
@@ -178,7 +183,7 @@ let prepare_run_context
     (* Prompt rendering raises [Invalid_argument] when a slot is missing or
        fails to render; that is a typed refusal here, not a crashed cycle. *)
     (try
-       issue_system ~config ~profile_defaults ~meta ~held start.system_source
+       issue_system ~config ~profile_defaults ~turn_group ~meta ~held start.system_source
        |> Result.map_error (fun error -> Base_prompt_unavailable error)
      with Invalid_argument detail -> Error (Prompt_unrenderable detail))
   in

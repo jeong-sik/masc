@@ -225,6 +225,9 @@ val keeper_group_goals : string
 (** The group's declared references, independent of current progress.
     Variable: [goal_ids]. *)
 
+val keeper_group_goal_scope : string
+(** Explains the group annotation without listing the same IDs again. *)
+
 val keeper_group_checks : string
 (** The line in the group block that names the group's checks and how a
     member starts one. Variable: [check_names]. *)
@@ -402,6 +405,10 @@ val keeper_world_scheduled_wake_redelivery_attempt : string
 val keeper_world_scheduled_wake_redelivery_older : string
 val keeper_world_completion_authority_heading : string
 val keeper_world_completion_authority_intro : string
+val keeper_world_review_follow_up : string
+(** Current ownership and resubmission instructions, carried with the
+    decision or with outstanding reviews after notification delivery. *)
+
 val keeper_world_task_outcomes_heading : string
 val keeper_world_task_outcomes_intro : string
 val keeper_world_task_cancellations_heading : string

@@ -63,8 +63,8 @@ let peer_input_source () =
     ~speaker:(Keeper_input_speaker.Person (Keeper_input_speaker.Keeper keeper_id))
     ~input_marker:(Lazy.force peer_marker)
 
-let prepare config =
-  Direct.prepare
+let prepare ?group_goals config =
+  Direct.prepare ?group_goals
     ~direct_input_source:None
     ~active_goal_summaries:(Prompt.active_goal_summaries ~config ~keeper_name:"direct-goal-wire")
     ~current_task:Keeper_world_observation_inputs.No_current_task
@@ -137,7 +137,19 @@ let run_case source () =
    | Measurement_unavailable -> Fs_compat.save_file (Goal_measurement.path config) "invalid JSON"
    | Goal_unavailable -> Fs_compat.save_file (Goal_store.goals_path config) "invalid JSON"
    | Current | Revised | Empty -> ());
-  let prepared = prepare config in
+  let group_goals =
+    match source, goal with
+    | Current, Some goal ->
+      (* An operator displays titles only. Keep their layout and supply
+         the omitted ID as data on that same group row. *)
+      let key = Prompt_names.keeper_world_active_goals_row in
+      (match Prompt_registry.set_override key "{{title}}" with
+       | Error detail -> fail detail
+       | Ok () -> Eio.Switch.on_release sw (fun () -> Prompt_registry.clear_prompt_override key));
+      [goal.id]
+    | Current, None | (Revised | Measurement_unavailable | Goal_unavailable | Empty), _ -> []
+  in
+  let prepared = prepare ~group_goals config in
   (* An interleaved preparation cannot replace an already captured turn. *)
   (match measurement with
    | Some observation -> check bool "original preparation retains its own observed value" true
@@ -196,8 +208,17 @@ let run_case source () =
   let carrier = String.concat "" (List.filter (contains ~needle:"[system context]") content) in
   (match source, goal, measurement with
    | Current, Some goal, Some observation ->
-     List.iter (fun needle -> check bool "receiver System sees the current Goal" true
-       (contains ~needle context)) [goal.id; goal.title];
+     let group_rows =
+       String.split_on_char '\n' context
+       |> List.filter_map (fun line ->
+            match Yojson.Safe.from_string line with
+            | (`Assoc _ as row) when Json.member "group_reference" row = `Bool true ->
+              Some (Json.member "goal_id" row |> Json.to_string,
+                    Json.member "row" row |> Json.to_string)
+            | _ | exception Yojson.Json_error _ -> None)
+     in
+     check (list (pair string string)) "receiver sees group membership on the current Goal"
+       [goal.id, goal.title] group_rows;
      List.iter (fun needle ->
        check bool "receiver carrier sees the criterion and the measurement provenance" true
          (contains ~needle carrier)) [goal.id; goal.criterion_revision; observation.id; reported_value;

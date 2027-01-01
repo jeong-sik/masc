@@ -12,12 +12,22 @@ val escape_json_tags : string -> string
 (** Escape a literal opening angle bracket in serialized JSON, so a value
     cannot close the surrounding tag and still round-trips through JSON. *)
 
+val group_goal_references : string list -> string option
+(** Group IDs for which this prompt gives no active row. [None] when
+    empty. An operator's earlier template without [goal_ids] keeps its
+    wording and the IDs follow as JSON, also in a standalone System. *)
+
+val group_goal_row : key:string -> (string * string) list -> string
+(** Render an active Goal through the same operator template as any other
+    Goal. Quote it as a group reference, retaining any data fields the
+    template omitted. *)
+
 val build_keeper_system_prompt :
   instructions:string ->
   ?keeper_name:string ->
   ?workspace_root:string ->
   ?constitution:string ->
-  ?group:Keeper_group_config.t ->
+  ?group:Keeper_declared_instructions.group_context ->
   unit ->
   string
 (** Repository identity and checkout freshness are obtained from the typed
@@ -29,10 +39,10 @@ val build_keeper_system_prompt :
     [group] in the group tags. The first three are the same for every keeper
     in a world, so the shared prefix stays maximal.
 
-    [group] is the group the keeper belongs to. The block carries the
-    declared Goal IDs, guidance and check names when present. The IDs are
-    references, not claims that the Goals are active or assigned. An empty
-    group renders nothing.
+    A standalone System carries the group's declared Goal IDs, guidance
+    and check names when present. A turn supplies the group snapshot
+    from {!Keeper_declared_instructions.for_turn}, because that turn's
+    Active Goals observation carries the IDs. An empty group renders nothing.
 
     [constitution] is the world's own articles, already rendered
     ({!World_constitution_render.articles}); an empty one renders nothing at

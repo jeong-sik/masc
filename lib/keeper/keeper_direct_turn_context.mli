@@ -5,6 +5,7 @@ type t
 
 val prepare :
   direct_input_source:Keeper_direct_input_source.t option ->
+  ?group_goals:string list ->
   active_goal_summaries:
     (Keeper_unified_prompt.goal_summary list, Goal_store.unavailable) result ->
   current_task:Keeper_world_observation_inputs.current_task_observation ->

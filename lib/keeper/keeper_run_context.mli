@@ -78,6 +78,7 @@ val prepare_run_context :
      config:Workspace.config
   -> meta:keeper_meta
   -> profile_defaults:Keeper_types_profile.keeper_profile_defaults
+  -> ?turn_group:Keeper_declared_instructions.turn_group
   -> base_dir:string
   -> runtime_id:string
   -> ?model_choice:Keeper_model_choice.t
@@ -85,7 +86,11 @@ val prepare_run_context :
   -> ?admitted:Keeper_turn_start.admitted
   -> unit
   -> (run_context, prepare_error) result
-(** [profile_defaults] is the immutable pre-dispatch snapshot. The history is
+(** [profile_defaults] is the immutable pre-dispatch snapshot. Pass the
+    [turn_group] that supplied the turn's Goal rows to render that same
+    group's instructions. Without a World projection the System carries
+    the references itself. Recorded Systems always keep their original text.
+    The history is
     read from disk ({!Keeper_turn_start.read}), or is [admitted]'s checkpoint
     for a direct continuation. A missing or superseded checkpoint starts fresh;
     every other load failure returns its typed error before prompt

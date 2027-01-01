@@ -14,7 +14,8 @@ val recent_conversation :
     the latest lines. A request from a connector gets none. *)
 
 type t =
-  { skill_snapshot : Skill_catalog_snapshot.t
+  { turn_group : Keeper_declared_instructions.turn_group
+  ; skill_snapshot : Skill_catalog_snapshot.t
   ; tool_authority : Keeper_turn_tool_authority.t
   ; world_observation : Keeper_world_observation.world_observation
   ; write : unit -> Keeper_agent_run.turn_prompt

@@ -136,6 +136,7 @@ type ctx =
   ; turn_ctx_cell : Keeper_tool_call_log.turn_ctx_cell
   ; observation : Keeper_world_observation.world_observation
   ; profile_defaults : Keeper_types_profile.keeper_profile_defaults
+  ; turn_group : Keeper_declared_instructions.turn_group
   ; publication_recovery :
       Keeper_publication_recovery_availability.turn_context
   ; skill_snapshot : Skill_catalog_snapshot.t
@@ -168,6 +169,7 @@ let run (ctx : ctx)
       ; base_dir
       ; build_turn_prompt
       ; profile_defaults
+      ; turn_group
       ; publication_recovery
       ; skill_snapshot
       ; tool_authority
@@ -268,6 +270,7 @@ let run (ctx : ctx)
                  ~meta:run_meta
                  ~publication_recovery
                  ~profile_defaults
+                 ~turn_group
                  ?continuation_channel
                  (* An autonomous turn has no chat message the server judged.
                     Its owner reads no writer; a resumed chat speaker's

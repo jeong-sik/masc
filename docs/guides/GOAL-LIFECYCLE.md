@@ -95,6 +95,14 @@ with a known offset and stores UTC. The start is inclusive and the end exclusive
 
 A Keeper can read the criterion revision with `masc_goal_list` and submit
 `masc_goal_measure` with one of `observed_value` (free text) or `window`.
+
+Each report replaces the latest reading for that Goal. If the procedure
+counts launches this week, recount all eligible launches through the stated
+cutoff. A single release dated before the week contributes nothing. Record
+that exclusion on its Task. Sending zero to the Goal would replace the whole
+week's reading. Leave a future period unmeasured until it begins and the
+procedure permits a reading.
+
 Here is a fictional daily reader count.
 
 ```json

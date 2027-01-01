@@ -82,8 +82,9 @@ let host_status_json (entry : Lane_addon_instance.entry) =
     | (Lane_addon_instance.Awaiting_operator | Lane_addon_instance.Source_unavailable _) as reason -> Some reason in
   `Assoc ["cycles", `Int status.cycles;
     "can_retry_binding", `Bool (Lane_addon_instance.can_retry_binding entry);
+    "preparing", `Bool status.preparing;
     "waiting_complete", `Bool (observed && entry.host_listing = Lane_addon_instance.From_start &&
-                                not status.omitted_waits && Option.is_none status.issue);
+                                not status.preparing && not status.omitted_waits && Option.is_none status.issue);
     "waiting", `List (List.filter_map (fun (request_id, reason) ->
       Option.map (host_wait_json request_id) (current reason)) status.waiting);
     "issue", Option.fold ~none:`Null ~some:host_issue_to_json status.Lane_addon_instance.issue]
@@ -506,6 +507,9 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
         if head_pending then Lane_addon_instance.host_event e Host_progress.Request;
         Some id, true in
   let next_page = ref None and repeat = ref false in
+  (* Only a new head can tell us whether the worker has finished making
+     requests. It may finish one with an id below the cursor of this walk. *)
+  let preparing = ref e.Lane_addon_instance.host_status.preparing in
   let rec pass ~pass_num =
     check_live ();
     (* One listing is what the worker answers in the package's
@@ -519,7 +523,12 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
     let pages_read = ref 0 in
     let rec page ~after =
       let* answer = read ~after in
-      let* requests = Lane_addon_host_request.page_of_json ~after answer |> refused in
+      let* requests = match after with
+        | Some _ -> Lane_addon_host_request.page_of_json ~after answer |> refused
+        | None ->
+            let+ head = Lane_addon_host_request.first_page_of_json answer |> refused in
+            preparing := head.preparing;
+            head.requests in
       Ok (match requests with
         | [] -> Lane_addon_host_walk.Done
         | first :: rest ->
@@ -555,7 +564,7 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
   (* Only a cycle that read the listing from its start to its end knows which
      requests are gone. *)
   (match window, !next_page, outcome with
-   | (From_start | Recheck_head _), None, Ok () when not e.Lane_addon_instance.stopping ->
+   | (From_start | Recheck_head _), None, Ok () when not !preparing && not e.Lane_addon_instance.stopping ->
        Lane_addon_exact_rings.keep_only e.Lane_addon_instance.exact_rings !listed_exact
    | (From_start | Recheck_head _ | Continue_after _ | Resume_tail _), (None | Some _), (Ok () | Error _) -> ());
   let in_order = List.sort (fun (left, _) (right, _) -> Int.compare left right) !ends |> List.map snd in
@@ -589,7 +598,8 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
     | Request_delivered | Request_waiting _ -> None) in_order in
   let previous = e.Lane_addon_instance.host_status.Lane_addon_instance.issue in
   let current = match outcome with Ok () -> request_issue | Error issue -> Some issue in
-  e.Lane_addon_instance.host_status <- { Lane_addon_instance.cycles = e.Lane_addon_instance.host_status.Lane_addon_instance.cycles + 1; waiting; omitted_waits; exact_waiting;
+  e.Lane_addon_instance.host_status <- { Lane_addon_instance.cycles = e.Lane_addon_instance.host_status.Lane_addon_instance.cycles + 1;
+    preparing = !preparing; waiting; omitted_waits; exact_waiting;
     observed_at = Some (Time_compat.now ()); issue = current; rechecked = Hashtbl.create 4 };
   log_host_issue_change e ~previous ~current;
   if Result.is_error outcome then e.Lane_addon_instance.host_listing <- From_start

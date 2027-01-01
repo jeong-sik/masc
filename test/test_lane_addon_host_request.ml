@@ -27,6 +27,24 @@ let test_a_page_rises_above_its_cursor () =
   let read ~after json = Result.map (List.map Host.request_id) (Host.page_of_json ~after json) in
   let pages = result (list string) string in
   check pages "the first page" (Ok [ "a"; "b" ]) (read ~after:None (page [ "a"; "b" ]));
+  let first json =
+    Result.map (fun (head : Host.first_page) -> head.preparing, List.map Host.request_id head.requests)
+      (Host.first_page_of_json json) in
+  let head = result (pair bool (list string)) string in
+  check head "existing pages are complete" (Ok (false, [])) (first (page []));
+  let ready = "requests", `List [ exact "a" ] and preparing = "preparing", `Bool true in
+  check head "a page can list a ready request while preparing another" (Ok (true, ["a"]))
+    (first (`Assoc [preparing; ready]));
+  check head "a worker can finish explicitly" (Ok (false, ["a"]))
+    (first (`Assoc [ready; "preparing", `Bool false]));
+  List.iter (fun fields ->
+    check bool "invalid head refused" true (Result.is_error (first (`Assoc fields))))
+    [[preparing]; [ready; preparing; preparing]; [ready; ready; preparing]; [ready; "preparing", `String "true"];
+     [ready; preparing; "extra", `Null]; [preparing; "requests", `List [exact "b"; exact "a"]]];
+  check bool "a single answer cannot request another pass" true
+    (Result.is_error (Host.listing_of_json (`Assoc [ready; preparing])));
+  check bool "a continuation cannot request another pass" true
+    (Result.is_error (Host.page_of_json ~after:(Some "0") (`Assoc [ready; preparing])));
   check pages "a page after a cursor" (Ok [ "c" ]) (read ~after:(Some "b") (page [ "c" ]));
   check pages "an empty page" (Ok []) (read ~after:(Some "c") (page []));
   check pages "byte order, not length" (Ok [ "9" ]) (read ~after:(Some "10") (page [ "9" ]));

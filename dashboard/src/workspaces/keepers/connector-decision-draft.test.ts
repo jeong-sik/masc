@@ -97,10 +97,13 @@ it('retains a Gate rejection draft across layouts, filters and ambiguous sends, 
   expect(submissions).toEqual(Array(2).fill({ id: 'req', decision: 'reject', reason: '수정 요청', remember_rule: false }))
 })
 
-it('routes connector timeline tool approvals through mutationOutbox and shares reconciling locks with Inbox/Shell', async () => {
+it.each(['gateway timeout', 'gone in timeline', 'gone in inbox'])('holds the other screen through a failed read (%s)', async scenario => {
   authSession.value = makeSignedInSession()
   let approvalPostCalls = 0
   let approvalsReadFail = false
+  let refreshes = 0
+  let failRead!: () => void
+  const paused = new Promise<void>(resolve => { failRead = resolve })
   let nextPostSucceeds = false
   const waitRow = {
     approvalId: 'ap-1',
@@ -138,10 +141,10 @@ it('routes connector timeline tool approvals through mutationOutbox and shares r
     }
     if (url.pathname === '/api/v1/keepers/tool-approval') {
       approvalPostCalls += 1
-      if (!nextPostSucceeds) {
+      if (!nextPostSucceeds && scenario === 'gateway timeout') {
         return Response.json({ error: 'gateway timeout' }, { status: 502 })
       }
-      return Response.json(toolReceipt(JSON.parse(String(init?.body))))
+      return Response.json(toolReceipt(JSON.parse(String(init?.body)), nextPostSucceeds ? 'settled' : 'gone'))
     }
     if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') {
       return Response.json({
@@ -149,7 +152,11 @@ it('routes connector timeline tool approvals through mutationOutbox and shares r
       })
     }
     if (url.searchParams.get('operationName') === 'KeeperToolApprovalsQuery') {
-      if (approvalsReadFail) return Response.json({ error: 'unavailable' }, { status: 503 })
+      if (approvalsReadFail) {
+        refreshes++
+        await paused
+        return Response.json({ error: 'unavailable' }, { status: 503 })
+      }
       return Response.json({ data: { keeperToolApprovals: [waitRow] } })
     }
     return Response.json({ data: {} })
@@ -161,32 +168,42 @@ it('routes connector timeline tool approvals through mutationOutbox and shares r
   const ready = () => waitFor(() => expect(refresh().hasAttribute('disabled')).toBe(false))
   await ready()
 
-  // Trigger an ambiguous 502 write while follow-up reads are also down -> stays reconciling.
+  const inbox = () => submitInboxToolApproval({
+    approvalId: waitRow.approvalId,
+    toolCallId: waitRow.toolCallId,
+    keeper: waitRow.keeperName,
+    tool: waitRow.tool,
+    argsPreview: waitRow.args,
+    question: waitRow.question,
+    because: null,
+    askedAt: waitRow.askedAt,
+    timeoutSec: waitRow.timeoutSec,
+    revision: `${waitRow.approvalId}:${waitRow.askedAt}`,
+    viewerCanAnswer: true,
+  }, 'deny')
   approvalsReadFail = true
-  fireEvent.click(approve())
-  await view.findByRole('status')
+  try {
+    if (scenario === 'gone in inbox') {
+      const result = await inbox()
+      expect(result).toMatchObject({ ok: false, message: expect.stringContaining('대기 중인 호출이 없어') })
+      await waitFor(() => expect(refreshes).toBeGreaterThan(0))
+      fireEvent.click(approve())
+      await view.findByRole('status')
+    } else {
+      fireEvent.click(approve())
+      const status = await view.findByRole('status')
+      if (scenario === 'gone in timeline') expect(status.textContent).toContain('대기 중인 호출이 없어')
+      await waitFor(() => expect(refreshes).toBeGreaterThan(0))
+      expect((await inbox()).ok).toBe(false)
+    }
+    expect(approvalPostCalls).toBe(1)
+    expect(mutationOutbox.isTargetReconciling('approval', targetId)).toBe(true)
+  } finally {
+    failRead()
+  }
   await ready()
-  expect(approvalPostCalls).toBe(1)
   expect(mutationOutbox.isTargetReconciling('approval', targetId)).toBe(true)
-
-  // Calling Inbox's submitInboxToolApproval for the exact same target MUST be blocked with 0 extra POSTs.
-  const inboxRes = await submitInboxToolApproval(
-    {
-      approvalId: waitRow.approvalId,
-      toolCallId: waitRow.toolCallId,
-      keeper: waitRow.keeperName,
-      tool: waitRow.tool,
-      argsPreview: waitRow.args,
-      question: waitRow.question,
-      because: null,
-      askedAt: waitRow.askedAt,
-      timeoutSec: waitRow.timeoutSec,
-      revision: `${waitRow.approvalId}:${waitRow.askedAt}`,
-      viewerCanAnswer: true,
-    },
-    'approve',
-  )
-  expect(inboxRes.ok).toBe(false)
+  expect((await inbox()).ok).toBe(false)
   expect(approvalPostCalls).toBe(1)
 
   // An authoritative post-write refresh reconciles the lock and permits an explicit retry.

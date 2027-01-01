@@ -112,7 +112,10 @@ export async function decideKeeperTool(
   return runOutboxMutation<ToolOutcome>({
     domain: 'approval', actionKind: 'tool_approval', targetId: toolDecisionTarget(item),
     expectedRevision: item.revision, payload: body,
-    classifyError: error => mayBeDecided(error) ? 'reconciling' : 'rejected',
+    // A gone waiter is a definite refusal. Its displayed revision still
+    // needs a new read before any surface can act on it again.
+    classifyError: error => mayBeDecided(error) || error.code === 'tool_approval_not_waiting'
+      ? 'reconciling' : 'rejected',
   }, async () => {
     const reply = await apiMutate<unknown>('POST', '/api/v1/keepers/tool-approval', body, {
       fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS,

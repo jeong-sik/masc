@@ -560,3 +560,6 @@ let recover_sources ~config =
 
 let current_keeper_safe () =
   try Dispatch_caller.current_keeper () with Effect.Unhandled _ -> None
+
+let current_turn_ref_safe () =
+  try Dispatch_caller.current_turn_ref () with Effect.Unhandled _ -> None

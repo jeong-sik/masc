@@ -194,8 +194,18 @@ let make_keeper_tool_handler
       validation_result
       |> record_result ~input ~returned:(Tool_result.message validation_result)
     in
-    (* The observers that record this call read the Keeper from here. *)
-    Dispatch_caller.with_keeper meta.name
+    (* The observers that record this call read the Keeper and outbound turn
+       lineage from here. *)
+    let call_turn_ref =
+      match Option.bind call_source_context Keeper_tool_call_log_context.source_turn_ref with
+      | Some _ as ref_opt -> ref_opt
+      | None -> Dispatch_caller.current_turn_ref ()
+    in
+    let call_causal_origin = Dispatch_caller.current_causal_origin () in
+    Dispatch_caller.with_keeper_turn
+      ~keeper:meta.name
+      ?turn_ref:call_turn_ref
+      ?causal_origin:call_causal_origin
     @@ fun () ->
     match prepare_input raw_input with
     | Error validation_result ->

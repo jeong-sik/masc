@@ -115,10 +115,11 @@ type exits = {
 }
 
 let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
-    ~rejection ~exits ~members_unread
+    ~rejection ?origin_turn_ref ~exits ~members_unread
     (effect_ : Patchbay_engine.dispatched_effect) : Patchbay_keeper_delivery.delivery_outcome =
   let line ~patch_id ~cable_id ~ends ~envelope ~receiver outcome =
     Patchbay_keeper_delivery.record_passage ~config ~now ~patch_id ~cable_id ~ends ~envelope ~receiver
+      ?origin_turn_ref
       (Patchbay_keeper_delivery.passage_outcome_of outcome);
     outcome
   in
@@ -137,7 +138,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
         ~keeper_name ~wake ~cable_id ~operator_authority
         ~record:
           (Patchbay_keeper_delivery.record_wake ~config ~now ~keeper_name ~wake ~patch_id ~cable_id
-             ~ends ~also_via ~envelope)
+             ~ends ~also_via ~envelope ?origin_turn_ref)
         envelope
   | Patchbay_engine.Withheld_from_keeper
       { keeper_name; patch_id; cable_id; ends; wake; envelope; held } ->
@@ -325,13 +326,13 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
    answers each effect with what became of it. A delivery that is cancelled
    leaves the lines already added as they are, so the screens are told on
    that way out too. *)
-let execute_effects ~config ~now ?happened_at ?outcome ~rejection ~exits
+let execute_effects ~config ~now ?happened_at ?outcome ~rejection ?origin_turn_ref ~exits
     ~members_unread ~announce effects =
   match
     List.fold_left
       (fun answered effect_ ->
         ( effect_,
-          execute_effect ~config ~now ?happened_at ?outcome ~rejection ~exits
+          execute_effect ~config ~now ?happened_at ?outcome ~rejection ?origin_turn_ref ~exits
             ~members_unread effect_ )
         :: answered)
       [] effects
@@ -805,7 +806,7 @@ let preview_draft ~(config : Workspace.config) ~reading ~caller ~source ~owner =
     else None
 
 let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
-    ?outcome ?rejection ?(via = Every_cable) ~subject_owner
+    ?outcome ?rejection ?origin_turn_ref ?(via = Every_cable) ~subject_owner
     (envelope : Patchbay_signal.trigger_envelope) : pass =
   let config_root = config_root_of config in
   let { enabled = enabled_patches; unread = patches_unread }, step =
@@ -846,6 +847,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
       let effects, receiver, members_unread = decide ~step ~enabled_patches ?goal_links envelope in
       let run effects =
         execute_effects ~config ~now ?happened_at ?outcome ~rejection
+          ?origin_turn_ref
           ~exits:{ addon = emit_for_addon ~config;
                    panel = emit_for_panel ~config;
                    walk = walk_exits ~config }
@@ -867,10 +869,10 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
 
 (* A pass for an event no source hands over again: it routes through the
    patches it read. *)
-and route ~config ?now ?happened_at ?goal_links ?outcome ~subject_owner
+and route ~config ?now ?happened_at ?goal_links ?outcome ?origin_turn_ref ~subject_owner
     envelope : (Patchbay_engine.dispatched_effect * Patchbay_keeper_delivery.delivery_outcome) list =
   let pass =
-    plan ~config ?now ?happened_at ?goal_links ?outcome ~subject_owner envelope
+    plan ~config ?now ?happened_at ?goal_links ?outcome ?origin_turn_ref ~subject_owner envelope
   in
   pass.run pass.effects
 
@@ -925,17 +927,17 @@ and walk_exits ~config : Patchbay_walk_host.exits =
       in
       Ok { patch; send; settled }
 
-let route_trigger ~config ?now ?goal_links ~subject_owner envelope =
-  List.map fst (route ~config ?now ?goal_links ~subject_owner envelope)
+let route_trigger ~config ?now ?goal_links ?origin_turn_ref ~subject_owner envelope =
+  List.map fst (route ~config ?now ?goal_links ?origin_turn_ref ~subject_owner envelope)
 
-let emit_trigger ~config ?now envelope =
-  route_trigger ~config ?now ~subject_owner:Owner_in_backlog envelope
+let emit_trigger ~config ?now ?origin_turn_ref envelope =
+  route_trigger ~config ?now ?origin_turn_ref ~subject_owner:Owner_in_backlog envelope
 
-let emit_best_effort ~label ~config ?now ?goal_links
+let emit_best_effort ~label ~config ?now ?goal_links ?origin_turn_ref
     ?(subject_owner = Owner_in_backlog) envelope =
   try
     let (_ : Patchbay_engine.dispatched_effect list) =
-      route_trigger ~config ?now ?goal_links ~subject_owner envelope
+      route_trigger ~config ?now ?goal_links ?origin_turn_ref ~subject_owner envelope
     in
     ()
   with

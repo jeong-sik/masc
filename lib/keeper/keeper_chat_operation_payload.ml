@@ -56,6 +56,7 @@ type decoded_source =
   ; user_row_origin : Keeper_chat_store.user_row_origin
   ; person_caller : person_caller option
   ; dashboard_sender : Authz_types.User_id.t option
+  ; origin_turn_ref : Ids.Turn_ref.t option
   }
 
 type decoded_input =
@@ -621,6 +622,7 @@ let source_of_json json =
             | `Plain -> []
             | `Attachments -> [ "connector_attachments" ]
             | `Choice -> [ "model_choice"; "question_message_id" ])
+      ~optional:[ "origin_turn_ref" ]
       json
   in
   let* submitted_by = string_field ~context fields "submitted_by" in
@@ -679,6 +681,15 @@ let source_of_json json =
       |> Result.map_error (fun error ->
         "Keeper chat operation source dashboard_sender: " ^ Authz_id.error_to_string error)
     | _ -> Error "Keeper chat operation source dashboard_sender must be a string or null"
+  in
+  let* origin_turn_ref =
+    match List.assoc_opt "origin_turn_ref" fields with
+    | None | Some `Null -> Ok None
+    | Some value ->
+      Ids.Turn_ref.of_yojson value
+      |> Result.map Option.some
+      |> Result.map_error (fun detail ->
+        "Keeper chat operation source origin_turn_ref: " ^ detail)
   in
   let* connector_attachments =
     if extension = `Attachments then
@@ -752,6 +763,7 @@ let source_of_json json =
     ; user_row_origin
     ; person_caller
     ; dashboard_sender
+    ; origin_turn_ref
     }
 ;;
 
@@ -772,6 +784,18 @@ let with_model_choice ~source { question_message_id; preferred } =
     in
     Result.map (fun _ -> encoded) (source_of_json encoded)
   | _ -> Error "Model choice requires an unmodified text message source"
+;;
+
+let with_origin_turn_ref ~source turn_ref =
+  match source with
+  | `Assoc fields ->
+    let encoded =
+      `Assoc
+        (("origin_turn_ref", Ids.Turn_ref.to_yojson turn_ref)
+         :: List.remove_assoc "origin_turn_ref" fields)
+    in
+    Result.map (fun _ -> encoded) (source_of_json encoded)
+  | _ -> Error "Origin turn_ref source must be an object"
 ;;
 
 let with_connector_attachments ~source attachments =

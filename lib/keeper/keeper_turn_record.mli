@@ -22,6 +22,7 @@ val create :
   trajectory:Trajectory.accumulator ->
   requests:Keeper_turn_requests.t ->
   raw_trace:Keeper_turn_raw_trace.t ->
+  causal_origin:Causal_origin.t option ->
   t
 (** [turn_budget] is the token ceiling that the turn's prompt was shaped to. It
     is the smallest over the lane's candidates, so it can be below the window

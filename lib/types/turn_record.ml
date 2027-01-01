@@ -153,6 +153,7 @@ type t =
   ; sampling : sampling
   ; usage : usage
   ; turn_output_tokens : int option
+  ; causal_origin : Causal_origin.t option
   ; ts : float
   }
 
@@ -318,6 +319,7 @@ let to_json (r : t) : Yojson.Safe.t =
         (fun v -> `String (Turn_input_provenance.to_string v))
         r.usage.input_provenance
     @ opt_field "turn_output_tokens" (fun v -> `Int v) r.turn_output_tokens
+    @ opt_field "causal_origin" Causal_origin.to_yojson r.causal_origin
     @ [ ("ts", `Float r.ts) ])
 
 open Result.Syntax
@@ -579,6 +581,7 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
             ; "usage_scope"
             ; "input_provenance"
             ; "turn_output_tokens"
+            ; "causal_origin"
             ]
           fields
       in
@@ -815,6 +818,12 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
         | Some _ -> Error "turn_record: input_provenance is not a string"
       in
       let* turn_output_tokens = opt_member "turn_output_tokens" fields as_int in
+      let* causal_origin =
+        opt_member "causal_origin" fields (fun name json ->
+          Causal_origin.of_yojson json
+          |> Result.map_error (fun detail ->
+               Printf.sprintf "turn_record: field %S: %s" name detail))
+      in
       let* ts_json = require "ts" fields in
       let* ts = as_float "ts" ts_json in
       Ok
@@ -853,6 +862,7 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
             ; input_provenance
             }
         ; turn_output_tokens = usable_count turn_output_tokens
+        ; causal_origin
         ; ts
         }
   | _ -> Error "turn_record: row is not an object"

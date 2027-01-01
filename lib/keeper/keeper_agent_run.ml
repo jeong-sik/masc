@@ -207,6 +207,7 @@ let run_turn
       ?on_gate_inputs_prepared
       ?on_gate_deferred
       ?on_checkpoint_stage
+      ?origin_turn_ref
       ()
   : Keeper_agent_result.turn_settlement
   =
@@ -752,12 +753,32 @@ let run_turn
       Keeper_turn_raw_trace.create ~config ~keeper_name:meta.name
         ~trace_id:meta.runtime.trace_id
     in
+    let verification_origin verification_id =
+      match Verification.load_request_opt config.base_path verification_id with
+      | Ok (Some req) -> req.Verification.origin_turn_ref
+      | Ok None | Error _ -> None
+    in
+    let causal_origin =
+      Keeper_causal_origin.of_turn
+        ?origin_turn_ref
+        ~verification_origin
+        ~opening
+        ~speaker
+        ~approval_admission
+        ()
+    in
     let turn_record =
       Keeper_turn_record.create ~config ~keeper_name:meta.name ~turn_kind ~trace_id
         ~absolute_turn:manifest_keeper_turn_id
         ~requested_runtime_id:runtime_id_string ~turn_budget:max_context ~temperature
         ~turn_ctx_cell ~trajectory ~requests ~raw_trace
+        ~causal_origin:(Some causal_origin)
     in
+    Dispatch_caller.with_keeper_turn
+      ~keeper:meta.name
+      ~turn_ref
+      ~causal_origin
+    @@ fun () ->
     Keeper_turn_record.leave_one turn_record (fun () ->
        (* Section 3: Dispatch — call Keeper_turn_driver.run_named / Agent.run. *)
        let turn_result =

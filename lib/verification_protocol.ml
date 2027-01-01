@@ -142,9 +142,21 @@ let write_submit_request ~(config : Workspace.config) ~assignee ~verification_id
       as impossible ->
       impossible
   in
+  let same_keeper =
+    match Dispatch_caller.current_keeper () with
+    | Some keeper -> String.equal keeper assignee
+    | None -> false
+  in
+  let origin_turn_ref =
+    if same_keeper then Dispatch_caller.current_turn_ref () else None
+  in
+  let causal_origin =
+    if same_keeper then Dispatch_caller.current_causal_origin () else None
+  in
   match
     Verification.create_request ~base_path:config.Workspace.base_path ~task_id:task.id
-      ~request_id:verification_id ~output ~criteria:spec.criteria ~worker:assignee ()
+      ~request_id:verification_id ~output ~criteria:spec.criteria ~worker:assignee
+      ?origin_turn_ref ?causal_origin ()
   with
   | Ok _ -> Ok ()
   | Error e ->

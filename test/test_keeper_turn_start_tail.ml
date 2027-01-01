@@ -552,6 +552,7 @@ let test_the_newest_answered_front_is_read_past =
         ; input_provenance = None
         }
     ; turn_output_tokens = None
+    ; causal_origin = None
     ; ts = 1_787_600_000.
     }
   in

@@ -714,6 +714,8 @@ let test_an_unreadable_image_body_is_named_in_the_review_record () =
         ; criteria = []
         ; worker = "omega"
         ; created_at = 42.0
+        ; origin_turn_ref = None
+        ; causal_origin = None
         }
       in
       let evidence_access : VS.submitted_evidence_access =

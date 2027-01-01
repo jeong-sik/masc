@@ -143,6 +143,7 @@ let write_turn_record ?(execution_ids = []) config ~absolute_turn ~turn_kind ~ra
         { temperature = None; top_p = None; max_tokens = None; enable_thinking = None }
     ; usage = Turn_record.usage_unavailable
     ; turn_output_tokens = None
+    ; causal_origin = None
     ; ts = Time_compat.now ()
     }
 ;;

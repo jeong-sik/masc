@@ -1217,6 +1217,7 @@ let test_keeper_context_observation_measured_estimated_and_missing () =
           ; input_provenance
           }
       ; turn_output_tokens = None
+      ; causal_origin = None
       ; ts = record_ts
       }
     in

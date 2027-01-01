@@ -254,6 +254,8 @@ let request_with ~output =
   ; criteria = [ "the cancel record is written from the produced status" ]
   ; worker = "worker-1"
   ; created_at = 1234.5
+  ; origin_turn_ref = None
+  ; causal_origin = None
   }
 ;;
 

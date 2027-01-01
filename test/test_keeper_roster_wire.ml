@@ -801,6 +801,7 @@ let filled_turn_record ~keeper ~trace_id ~input_tokens ~input_provenance : Turn_
       ; input_provenance = Some input_provenance
       }
   ; turn_output_tokens = None
+  ; causal_origin = None
   ; ts = fixed_now -. 60.0
   }
 

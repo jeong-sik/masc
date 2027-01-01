@@ -53,6 +53,7 @@ let test_patchbay_passage_names_its_source_record () =
         Patchbay_passage.Keeper
           { name = "desk"; wake = Patchbay_first_class.Wake_now }
     ; outcome = Patchbay_passage.Delivered { row_id = None }
+    ; origin_turn_ref = None
     }
   in
   ok_or_fail "append"

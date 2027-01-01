@@ -18,6 +18,7 @@
   media_reading_kind
   runtime_answerer
   runtime_response_identity
+  causal_origin
   turn_record
   message_list_change
   keeper_cache_outcome_reading

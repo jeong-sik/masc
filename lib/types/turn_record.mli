@@ -319,6 +319,11 @@ type t =
           [usage] there describes the newest request. [None] when the
           runtime reports no turn total apart from [usage]. Key
           [turn_output_tokens], omitted when [None]. *)
+  ; causal_origin : Causal_origin.t option
+      (** Closed causal trigger that opened this turn, persisted on normal,
+          failed, and exception-cut records alike. [None] on legacy rows
+          predating causal-origin capture or callers without origin evidence.
+          Key [causal_origin], omitted when [None]. *)
   ; ts : float
   }
 

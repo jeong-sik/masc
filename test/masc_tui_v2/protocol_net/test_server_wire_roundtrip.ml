@@ -2992,6 +2992,7 @@ let turn_record ~keeper ?(absolute_turn = 7) ?(input_tokens = Some 40_000)
         input_provenance;
       };
     turn_output_tokens = None;
+    causal_origin = None;
     ts = record_ts;
   }
 

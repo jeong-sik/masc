@@ -3,6 +3,8 @@ open Server_dashboard_http_keeper_runtime_lens_swimlane
 
 module Tools = Server_dashboard_http_keeper_runtime_lens_tools
 module Scan_summary = Server_dashboard_http_keeper_api_scan_summary
+module Reasoning_replay =
+  Server_dashboard_http_keeper_runtime_lens_reasoning_replay
 
 let selected_keeper_turn_id = Scan_summary.selected_keeper_turn_id
 let terminal_event_present_for_turn = Scan_summary.terminal_event_present_for_turn
@@ -55,6 +57,9 @@ let runtime_lens_json ~config ~keeper_name ~trace_id ?turn_id scan =
   let tools =
     Tools.read
       ~config ~keeper_name ~trace_id ~keeper_turn_id
+  in
+  let reasoning_replay =
+    Reasoning_replay.read ~config ~keeper_name ~trace_id ~scan:swimlane_scan
   in
   let gaps = gaps @ tools.gaps in
   let checkpoint_owner =
@@ -216,4 +221,5 @@ let runtime_lens_json ~config ~keeper_name ~trace_id ?turn_id scan =
         `List (Server_dashboard_http_keeper_runtime_lens_clock_groups.clock_group_jsons scan
                @ tools.groups) );
       ("gaps", `List (List.map runtime_lens_gap_json gaps));
+      ("reasoning_replay", Reasoning_replay.to_json reasoning_replay);
     ]

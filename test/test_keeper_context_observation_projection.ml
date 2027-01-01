@@ -76,6 +76,7 @@ let sample_record
       ; input_provenance
       }
   ; turn_output_tokens = None
+  ; causal_origin = None
   ; ts = 1_781_200_000.5
   }
 ;;

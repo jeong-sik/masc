@@ -3835,10 +3835,11 @@ older packages owned by that configuration, subject to `--keep-releases`.
 Everything below is for a first installation, for changed options and for a
 station with another name.
 
-If you use `scripts/install-radio`, first install MASC from the commit you
-intend to publish. The script runs `masc-addon-worker radio-install` from
-`PATH`. `command -v masc-addon-worker` shows the path. The publisher does
-not verify its own build against the checkout. `--patchbay-worker` selects
+If you use `scripts/install-radio`, put the worker built from the commit
+you intend to publish first on PATH. Check `command -v masc-addon-worker`
+before invoking the script. It calls `masc-addon-worker radio-install`.
+The publisher does not verify its own build against the checkout.
+`--patchbay-worker` selects
 the copy that goes into the station package. If installing MASC already
 upgraded the station, take a fresh preview before making further changes.
 
@@ -3896,16 +3897,37 @@ station keeps its public receiver directory. When republishing an older
 station with a separate `--config-dir`, [move its receiver to the directory
 in the receipt](#move-a-receiver-to-a-separate-configuration).
 
-The publisher copies `masc-addon-worker` from the MASC installation into the
-immutable station package. It asks that copy for the publication plan,
-checks the radio protocol and includes the
-executable bytes in the package digest. Pass `--patchbay-worker PATH` to
-select a particular build. Both private host calls and signed signals use
-that copy. The station still owns its clock, outbox reservations and retries.
+The publisher copies the worker selected by `--patchbay-worker PATH` into
+the immutable station package. If omitted, it searches PATH. It asks that
+copy for the publication plan, checks the radio protocol and includes the
+executable bytes in the package digest. Use the publisher itself for the
+copy. A protocol match alone does not identify the build. Both private host
+calls and signed signals use that copy. The station still owns its clock,
+outbox reservations and retries.
 
-Build the optional clock and recording programs from the commit you publish.
-The installer checks their keys and radio source IDs. GitHub Actions builds
-both for a Mac with Apple silicon.
+Build the publisher and both optional decision programs from the commit
+you publish. The installer checks the decision programs' keys and radio
+source IDs. The Apple silicon archive includes all three executables in
+`radio-programs`, plus `SOURCE-COMMIT` and `SHA256SUMS`. The workflow
+unpacks the archive and previews a station before uploading it.
+
+This build of the worker and its installed copy load Homebrew's
+`zstd`, `gmp` and `openssl@3` from `/opt/homebrew`. Install them with
+`brew install zstd gmp openssl@3` before the preview and keep them available
+on the station host. Use `otool -L radio-programs/masc-addon-worker` to
+inspect the paths. The standalone MASC release has its own library bundle.
+
+If you build locally instead, follow the [source prerequisites](../../docs/guides/build-from-source.md)
+through the opam dependencies. Build all three in the same checkout.
+
+```bash
+opam exec -- dune build bin/masc_addon_worker.exe bin/masc_radio_decide.exe bin/masc_radio_recording.exe
+```
+
+Use the three absolute paths under `_build/default/bin` for
+the publisher, `--patchbay-worker`, `--decide` and `--recording`.
+
+For the Apple silicon archive, start in the root of the checkout to publish.
 
 ```bash
 commit=$(git rev-parse origin/main)
@@ -3921,24 +3943,23 @@ gh run download "$run_id" --name "radio-programs-macos-$commit"
 tar -xzf radio-programs-macos.tar.gz
 ```
 
-The archive contains the clock and recording programs. To build the
-publisher, follow the [source build prerequisites](../../docs/guides/build-from-source.md)
-through the opam dependency installation. From the root of the checkout
-you intend to publish, run `opam exec -- dune build bin/masc_addon_worker.exe`.
-
-For a first installation or an update, use that build directly for the
-preview, the publication and the packaged copy. Keep the checkout and the
-build unchanged between commands. Save your station options in the
-operator's private workspace for subsequent updates.
+For both the first installation and later changes, check the archive against
+the checkout. Invoke the bundled publisher directly, even if an older
+worker is on PATH. Keep the station options in the operator's private
+workspace. Rebuild the arguments from the new archive on every update.
+Keep the checkout, programs and options unchanged until publication.
 
 ```bash
 checkout="$PWD"
-publisher="$checkout/_build/default/bin/masc_addon_worker.exe"
+package="$checkout/radio-programs"
+publisher="$package/masc-addon-worker"
 radio_base=/path/to/masc-workspace
+(cd "$package" && shasum -a 256 -c SHA256SUMS) || exit 1
+test "$(cat "$package/SOURCE-COMMIT")" = "$(git rev-parse HEAD)" || exit 1
 set -- \
   --patchbay-worker "$publisher" \
-  --decide "$checkout/radio-programs/masc-radio-decide" \
-  --recording "$checkout/radio-programs/masc-radio-recording" \
+  --decide "$package/masc-radio-decide" \
+  --recording "$package/masc-radio-recording" \
   --base-path "$radio_base" \
   --masc-port 8935 \
   --data-dir /path/to/radio-data \
@@ -4011,7 +4032,7 @@ connects one.
    with the same options between programmes.
 
 For the default station, continue in the shell used for the manual preview.
-In a new shell, repeat the assignments to `checkout`, `publisher` and
+In a new shell, repeat the assignments to `checkout`, `package`, `publisher` and
 `radio_base` and restore the station arguments with `set --` first.
 The example below adds `--presenter-review` once. If the option is already
 present, change its value to `script_verdict` and skip the `set --` line.

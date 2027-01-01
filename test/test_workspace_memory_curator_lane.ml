@@ -494,16 +494,22 @@ let refusal_delta operation coverage group =
   usage_delta operation MemoryModelHttpRefusals [ "coverage", coverage; "status_group", group ]
 ;;
 
-(* The first slot answers the wrong subject. The next finds an old claim
-   with different words. An oversized classification then renumbers both
-   subjects, without repeating the searches or applying either plan as data. *)
+(* One excessive row disqualifies the first slot's entire plan. The next
+   finds an old claim with different words. An oversized classification
+   then renumbers both subjects without repeating the searches. *)
 let test_cross_language_search_before_classification () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let dock = "야간 계류 허용" and light = "등대 수리" in
     let berth = "The harbor permits overnight berthing" and beacon = "Harbor beacon maintenance" in
-    (* Two expressions match both sources, but only for one subject. *)
+    (* The last word of a second phrase can cross the shared limit even
+       when each phrase fits on its own. Only the accepted plan pairs
+       the dock with the berth. *)
+    let repeated n =
+      String.concat "\u{3000}" (List.init n (fun _ -> "beacon"))
+    in
+    let all_but_one = repeated (World_memory_search.max_words - 1) in
     let fixtures = [dock, (berth, ["harbor mooring berthing"; "harbor permits"]);
-                    light, (beacon, ["beacon"])] in
+                    light, (beacon, [all_but_one; "beacon"])] in
     let seen = Atomic.make [] and retried = Atomic.make [] in
     let activity () =
       match Curator.Status.read ~base_path with
@@ -523,9 +529,9 @@ let test_cross_language_search_before_classification () =
       check string "a search does not report an assignment" "search"
         Yojson.Safe.Util.(visit () |> member "kind" |> to_string);
       Atomic.set seen (subjects :: Atomic.get seen);
-      `OK, F.openai_response (`Assoc [ "searches", `List [
-        `Assoc [ "fact_id", `String "not-a-subject"; "per_query", `Int 1; "alternatives", `List [] ]
-      ] ])
+      search_answer (fun subject ->
+        if member "statement" subject = `String dock then ["beacon"]
+        else [all_but_one; repeated 2]) subjects
     in
     let search subjects =
       check_http "candidate-1";
@@ -611,6 +617,8 @@ let test_cross_language_search_before_classification () =
       check int "each split publication gained a supporter on a different claim" 2
         (member "join_support_gains" history |> to_int);
       let work = work_history base_path in
+      check int "one combined word overrun, even after the next candidate recovered" 1
+        (work_count work "search_rejections" "alternative_words");
       check_walk work "search" (2, 0, 0);
       check_walk work "classify" (5, 0, 0);
       check int "each generation includes failed or rejected visits exactly once"
@@ -2243,7 +2251,16 @@ let test_exact_selection_after_split () =
     in
     match member "subjects" input with
     | `List subjects ->
-      ignore (require_rows "searches" subjects);
+      let fields = require_rows "searches" subjects in
+      let limits = member "limits_per_subject" input in
+      let bound key = member key limits |> Yojson.Safe.Util.to_int in
+      check int "the provider receives the query byte allowance"
+        World_memory_search.max_query_bytes (bound "alternative_bytes");
+      check int "the supplied word budget applies across all alternatives"
+        World_memory_search.max_words (bound "alternative_words");
+      check int "per-query depth cannot exceed the shared result allowance"
+        (bound "total_results")
+        (fields |> member "per_query" |> member "maximum" |> Yojson.Safe.Util.to_int);
       search_answer (fun _ -> []) subjects
     | `Null ->
       let rows = member "new_facts" input |> Yojson.Safe.Util.to_list in

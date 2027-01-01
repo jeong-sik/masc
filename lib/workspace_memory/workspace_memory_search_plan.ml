@@ -155,6 +155,26 @@ let resolve rows =
 
 let key = "searches"
 
+(* Array size and integer bounds alone cannot express the sums checked by
+   [resolve]. Give the writer the same live limits beside the fields it fills. *)
+let terms_shape =
+  Shape.many ~most:Limits.max_words Shape.text
+  |> Shape.told
+       (Printf.sprintf
+          "All phrases in this row together may use at most %d whitespace-separated words \
+           and %d UTF-8 bytes, counting repeats. Keep the most useful phrases that fit."
+          Limits.max_words Limits.max_query_bytes)
+;;
+
+let depth_shape =
+  Shape.whole ~least:1 ~most:Limits.max_limit
+  |> Shape.told
+       (Printf.sprintf
+          "Results per search. Multiply by the number of distinct searches including \
+           the original. The product must be at most %d for this row."
+          Limits.max_limit)
+;;
+
 let proposals ~selected =
   let open Shape in
   match selected with
@@ -163,8 +183,8 @@ let proposals ~selected =
     let size = List.length selected in
     let row = closed (
       let+ subject = need "fact_id" (one_of selected)
-      and+ per_query = need "per_query" (whole ~least:1 ~most:Limits.max_limit)
-      and+ terms = need "alternatives" (many ~most:Limits.max_words text) in
+      and+ per_query = need "per_query" depth_shape
+      and+ terms = need "alternatives" terms_shape in
       subject, per_query, terms)
     in
     closed (let+ rows = need key (many ~least:size ~most:size row) in resolve rows)

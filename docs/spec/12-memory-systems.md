@@ -720,8 +720,11 @@ shapes before resolving identities and aggregate allowances.
 
 One subject's alternative expressions together must fit the existing World
 search query bounds in bytes and words. The original and all alternatives
-share a single World search result allowance. The host checks the aggregate
-before searching. It retains the earliest position for each source as each
+share a single World search result allowance. The response schema gives
+the model these shared bounds beside `alternatives` and `per_query`.
+The host checks the full plan before searching. An overrun in one row
+rejects the candidate's entire answer. Another candidate can still provide
+a complete plan. The host retains the earliest position for each source as each
 search returns, without holding all the rankings at once.
 
 All supplied alternatives count toward the byte and word limits. The

@@ -34,7 +34,8 @@ import type {
   PulseKpiCard,
   PulseShellSnapshot,
 } from './types'
-import { ROUTE, entityPath, keeperPath } from '../../routes/paths'
+import { askTarget } from '../../api/keeper-ask-target'
+import { ROUTE, entityPath, inboxItemPath, keeperPath } from '../../routes/paths'
 import { formatDueAt } from '../keepers/keeper-status-sentence'
 import { TURN_SLOT_SECONDS } from '../keepers/turn-context'
 import type { KeeperTurnRead } from '../runtime/running-turns-view'
@@ -380,7 +381,7 @@ export function buildAttentionQueue(params: {
 
   for (const ask of asks) {
     items.push({
-      id: `ask:${ask.askId}`,
+      id: askTarget(ask),
       kind: 'ask',
       severity: 'warn',
       keeper: ask.keeper,
@@ -389,7 +390,7 @@ export function buildAttentionQueue(params: {
       sinceSec: ask.askedAt,
       expiresAtSec: null,
       cause: null,
-      route: ROUTE.workInbox,
+      route: inboxItemPath('keeper_ask', ask.askId, ask.keeper),
       raw: ask,
     })
   }

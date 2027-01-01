@@ -17,7 +17,7 @@ val http_refusal : Exact_lane_slot_observation.live -> status_group option
     failed, dispatched generation and its own non-success response.
     Pure projection. Reading it does not record or repeat the visit. *)
 
-val observe : operation -> (unit -> 'a) -> 'a
+val observe : ?on_dispatch:(unit -> unit) -> operation -> (unit -> 'a) -> 'a
 (** Scope to one producer's walk. Include earlier visits even when a later
     slot answers. A CLI dispatch invokes a local client. Only a complete
     report for that invocation supplies input and output. It supplies no
@@ -25,6 +25,9 @@ val observe : operation -> (unit -> 'a) -> 'a
     An HTTP output stop uses the provider's reported counts, never the
     configured reserve. A held CLI did not run. Only bounded
     labels and counts leave this scope.
+    [on_dispatch] hears each dispatched visit as these same receipts are
+    counted at the end of the walk, including visits with no usage report.
+    The observer must not block or raise.
     Results, exceptions and cancellation belong to the caller. *)
 
 val current_labels : unit -> (string * string) list

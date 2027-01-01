@@ -969,6 +969,29 @@ many assignments belong to multi-Keeper claims. The count cannot exceed
 the joins in groups ending the batch with multiple Keepers. A reader
 without the aggregate cannot infer it from assignment stages.
 
+The operator's `work_history` starts with the same owner as
+`assignment_history`. It keeps fixed counters in memory. A refresh
+reads both histories in one snapshot without updating either one.
+
+- `search` and `classify` each report `dispatched` from the visits counted
+  by `Memory_lane_usage` when a walk ends. A generation sent over HTTP
+  or an official client invocation counts even on failure or missing
+  usage. Measurement, skips and an unfinished walk contribute no visits.
+- When every offered seat is busy, one wait spans the offer across all
+  its queues. `granted` counts waits ending with a seat, including a seat
+  returned on a new provider hold. `stopped` counts waits ended by the
+  caller before a grant. `wait_ms` sums monotonic elapsed milliseconds
+  over those two outcomes. Immediate choices and open waits contribute
+  nothing. The current stage is reported separately.
+- `search_reuses` counts expansions taken from a withdrawn pass after
+  another input and authority check. Splitting a batch within a pass
+  does not enter this count. A reused plan can still lead to a refusal.
+- `withdrawals` groups retired passes by their single reason.
+  `input_checks` and `continuity_checks` count distinct failed checks per
+  pass, using the same labels as the last pass. Several checks may fail
+  together. One broken chain can stop a request without establishing
+  that an individual source changed.
+
 `drained` and `nothing_pending` describe the work found in the readable
 inventory. Either can accompany a partial read. The maintenance tick
 retries a partial read even if classification was off. Other reasons

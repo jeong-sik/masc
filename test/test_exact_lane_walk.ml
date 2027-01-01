@@ -63,11 +63,12 @@ let visit visited slot seat =
   | Stops -> Walk.Stop slot.id
 ;;
 
-let walk ?await_stop ?on_wait ?(now = Unix.gettimeofday) ?(on_failed = fun ~failed:_ -> Ok ())
+let walk ?await_stop ?on_wait ?on_wait_end ?(now = Unix.gettimeofday) ?(on_failed = fun ~failed:_ -> Ok ())
       ?(on_advance = fun ~failed:_ ~next:_ -> Ok ()) ?(on_pass = fun _ -> ()) visited slots =
   Walk.walk
     ?await_stop
     ?on_wait
+    ?on_wait_end
     ~now
     ~quota_scope_of:(fun slot -> slot.quota_scope)
     ~candidate_backpressure_of:(fun slot -> slot.backpressure)
@@ -397,6 +398,12 @@ let test_a_failure_is_heard_before_the_walk_waits () =
       [ "c1 failed"; "the busy seat freed"; "c1 to h1" ] !events
 ;;
 
+let record_wait results result ~elapsed_ms =
+  check bool "a completed wait has a finite duration" true
+    (Float.is_finite elapsed_ms && elapsed_ms >= 0.);
+  results := result :: !results
+;;
+
 let test_when_every_slot_is_full_the_first_seat_to_free_is_called () =
   Eio_main.run
   @@ fun _env ->
@@ -404,18 +411,21 @@ let test_when_every_slot_is_full_the_first_seat_to_free_is_called () =
   let cli = taken_elsewhere () in
   let visited = ref [] in
   let result = ref None in
+  let waits = ref [] in
   Eio.Fiber.both
     (fun () ->
        result
        := Some
-            (walk visited
+            (walk ~on_wait_end:(record_wait waits) visited
                [ make "h1" Walk.Http (seats_of http) Answers
                ; make "c1" Walk.Cli (seats_of cli) Answers
                ]))
     (fun () ->
        await_queued http;
        await_queued cli;
+       check bool "no result while both lines are pending" true (!waits = []);
        Slot_scheduler.release cli);
+  check bool "one wait across HTTP and CLI" true (!waits = [ Walk.Seat_granted ]);
   match !result with
   | None -> fail "the walk did not end"
   | Some result ->
@@ -437,12 +447,13 @@ let test_a_lane_ends_the_wait_for_a_seat () =
   let cli = taken_elsewhere () in
   let visited = ref [] in
   let over, end_question = Eio.Promise.create () in
+  let waits = ref [] in
   let result = ref None in
   Eio.Fiber.both
     (fun () ->
        result
        := Some
-            (walk
+            (walk ~on_wait_end:(record_wait waits)
                ~await_stop:(fun () ->
                  Eio.Promise.await over;
                  "answered elsewhere")
@@ -454,6 +465,7 @@ let test_a_lane_ends_the_wait_for_a_seat () =
        await_queued http;
        await_queued cli;
        Eio.Promise.resolve end_question ());
+  check bool "one withdrawal for both queues" true (!waits = [ Walk.Wait_stopped ]);
   (match !result with
    | Some (Walk.Stopped { slot; stop; passed }) ->
      check string "it stopped at the first slot it waited for" "h1" slot.id;
@@ -477,6 +489,7 @@ let test_a_free_seat_is_used_whatever_the_lane_awaits () =
       (walk
          ~await_stop:(fun () -> "answered elsewhere")
          ~on_wait:(fun _ -> fail "a free seat does not start a wait")
+         ~on_wait_end:(fun _ ~elapsed_ms:_ -> fail "an immediate grant has no wait")
          visited
          [ make "c1" Walk.Cli (seats_of free) Answers ])
   in
@@ -581,9 +594,12 @@ let test_grant_uses_the_provider_time_at_release () =
        else Quota.note_observed_exhausted ~scope ~source:Quota.Payment_refused);
       now := grant_at
     in
+    let waits = ref [] in
     Eio.Fiber.both
-      (fun () -> result := Some (walk ~now:(fun () -> !now) visited [ slot ]))
+      (fun () -> result := Some (walk ~on_wait_end:(record_wait waits) ~now:(fun () -> !now) visited [ slot ]))
       (fun () -> release_when_queued pool ~on_release ~ended:result);
+    check bool "the grant ended the wait even if the provider now holds it" true
+      (!waits = [ Walk.Seat_granted ]);
     check int "seat returned" 0 (active pool);
     check int "wait removed" 0 (queued pool);
     match !result with
@@ -1049,6 +1065,21 @@ let test_a_walk_cut_around_its_grant_returns_the_seat () =
   List.iter cut_after [ 0; 1; 2; 3; 4; 5 ]
 ;;
 
+let test_wait_observer_failure_releases_the_seat () =
+  Eio_main.run @@ fun _ ->
+  let exception Interrupted in
+  let busy = taken_elsewhere () and visited = ref [] in
+  Eio.Fiber.both
+    (fun () ->
+       check_raises "a failed observer interrupts the visit" Interrupted (fun () ->
+         ignore (walk ~on_wait_end:(fun _ ~elapsed_ms:_ -> raise Interrupted) visited
+                   [ make "busy" Walk.Http (seats_of busy) Answers ])))
+    (fun () -> await_queued busy; Slot_scheduler.release busy);
+  check visits "no dispatch" [] !visited;
+  check int "no retained permit" 0 (active busy);
+  check int "no retained waiter" 0 (queued busy)
+;;
+
 let () =
   run
     "exact_lane_walk"
@@ -1093,6 +1124,8 @@ let () =
             test_cancellation_returns_the_selected_seat
         ; test_case "a walk cut around its grant gives the seat back" `Quick
             test_a_walk_cut_around_its_grant_returns_the_seat
+        ; test_case "a failing wait observer gives the seat back" `Quick
+            test_wait_observer_failure_releases_the_seat
         ; test_case "a pass callback runs without a seat" `Quick
             test_a_pass_callback_runs_without_a_seat
         ; test_case

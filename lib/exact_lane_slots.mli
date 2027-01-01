@@ -168,7 +168,8 @@ type ('accepted, 'rejection, 'record_error, 'wait_end) walk_result =
     [on_failed] hears that a slot failed while others remain, and
     [on_advance] records the move once the next seat is held, as in
     {!Exact_lane_walk.walk}. [on_wait] reports its grouped seat observations
-    before queuing. [caller] determines both the admission class and
+    before queuing. [on_wait_end] reports the outcome and elapsed time
+    of each completed wait for the whole offer. [caller] determines both the admission class and
     the background flow for every HTTP or client queue in this walk.
     [await_stop] ends a wait for a seat there: the
     walk stops with [Wait_ended] of what it returned.
@@ -184,6 +185,7 @@ val walk
   -> ?cli_images:Official_client_oneshot.image_input list
   -> ?await_stop:(unit -> 'wait_end)
   -> ?on_wait:(t Exact_lane_walk.wait -> unit)
+  -> ?on_wait_end:(Exact_lane_walk.wait_end -> elapsed_ms:float -> unit)
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> clock:_ Eio.Time.clock
   -> base_dir:string

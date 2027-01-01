@@ -156,6 +156,11 @@ type assignment_history
     changes to the claim leave that observation intact. No facts, group
     identifiers or reader identities, no replay of earlier owners. *)
 
+type work_history
+(** Same lifetime as [assignment_history]. Completed waits, dispatched
+    visits at walk closure, search reuse and withdrawn passes. A wait for
+    several accounts still counts once. The active stage is separate. *)
+
 (** The last classification pass that ended, and when it ran. *)
 type pass =
   { started_at : float
@@ -181,6 +186,7 @@ module Status : sig
         (** From the operator's reconciliation until this pass ends.
             A queued wake never adds subjects to this observation. *)
     ; assignment_history : assignment_history
+    ; work_history : work_history
     ; last_pass : pass option  (** [None] before the first pass ends. *)
     }
 

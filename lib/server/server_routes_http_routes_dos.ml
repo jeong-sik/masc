@@ -60,7 +60,7 @@ let input_summary args =
         (List.filter_map (fun (key, value) ->
            match key, value with
            | "text", `String text -> Some (Printf.sprintf "text_bytes=%d" (String.length text))
-           | ("keys" | "to" | "steps"), value -> Some (key ^ "=" ^ Yojson.Safe.to_string value)
+           | ("keys" | "to" | "steps" | "hold_frames" | "frames" | "sequence"), value -> Some (key ^ "=" ^ Yojson.Safe.to_string value)
            | _ -> None) fields)
   | _ -> ""
 

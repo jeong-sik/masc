@@ -1,6 +1,6 @@
 ---
 name: dos-play
-description: Play the shared DOS machine with other Keepers — controller handoff, reading VGA screens through PNG images, choosing explicit input execution, the limits of settling observations, and where a game's own saves live.
+description: Play the shared DOS machine with other Keepers — controller handoff, reading VGA screens through PNG images, holding keys in action games, choosing explicit input execution, the limits of settling observations, and where a game's own saves live.
 ---
 
 # DOS play
@@ -52,8 +52,7 @@ call `masc_dos_screen` with `include_files: true` to read them.
 ## One answer, one call
 
 This section is for a game that stops and waits for you. In a game that keeps
-moving by itself, send one key with `until_ready: false` and a small `steps`
-instead (next section).
+moving by itself, hold keys for a time instead (next section).
 
 Nothing moves on the machine between calls, and every call costs you a response:
 in four recorded orders of `sangokushi-3`, sent one key per call, a response took
@@ -101,6 +100,41 @@ question, send `enter` alone; if the screen moved on, that menu takes the digit 
 itself; if nothing changed, it takes no digits. Expect the same from the game's
 other menus of that look. Leave `until_ready` at its default for an answer of
 several keys: `until_ready: false` sends only the first.
+
+## Holding keys in a game that keeps moving
+
+An action game looks at which keys are down and for how long: a character runs
+while the arrow is down and jumps farther with the jump key held. Give
+`masc_dos_press` a length for that. `watches_keys: true` in an answer says that the
+program reads keys going down and up itself, so it is such a game.
+
+- tap: `{"keys":["space"],"hold_frames":5,"frames":30}`. Down for 5/60 s, then
+  25/60 s more for the game to answer
+- hold: `{"keys":["right"],"hold_frames":60,"frames":70}` runs to the right for a
+  second and stops
+- together: `{"keys":["right","up"],"hold_frames":15,"frames":30}`, a jump to the
+  right. Every key in `keys` goes down and up at the same time
+- with a modifier: `{"keys":["shift","up"],"hold_frames":30,"frames":40}`. `shift`,
+  `ctrl` and `alt` can be held, alone or with other keys; many games fire, climb or
+  grab with one
+- longer than one call: make `hold_frames` equal to `frames` and send the same keys
+  again. No time passes between calls, so the game sees one long press. In such a
+  chain you can add a key: `["right"]` 30 of 30, then `["right","up"]` 15 of 15, is a
+  run that ends in a jump with the arrow never let go
+- let go: a call whose `frames` is larger than its `hold_frames`. Any other call that
+  moves the machine lets the keys go as it begins
+- quick taps: `{"keys":["left","left","up"],"hold_frames":5,"frames":12,"sequence":true}`
+  taps one after another, 12 frames for each, at most 300 in all
+
+Frames are 1/60 s of the machine's time, at most 300 in a call. The machine runs
+exactly that long and stands still until the next call, so you have all the time you
+need to look: add `include_frame: true` and keep each move short enough that what it
+did is on the picture. `settled` is always false here.
+
+A game that reads characters takes a timed press too. A key held for more than half
+a second then repeats about eleven times a second, as on a real keyboard. `shift`,
+`ctrl` and `alt` change nothing for it: it reads `c` for `["ctrl","c"]`, and a capital
+is its own key, `"A"`.
 
 ## Pressing and waiting
 
@@ -177,7 +211,9 @@ machine: never load over a game someone else is playing.
 
 After a `masc_dos_load`, `masc_dos_step`, `masc_dos_press`, `masc_dos_click`
 or `masc_dos_type` that ends with an answer, the machine is written to the
-fixed slot `autosave`, no call needed. Nothing is written when a call is
+fixed slot `autosave`, no call needed. A press that ends with its keys still down
+(`hold_frames` equal to `frames`) writes none; the call that lets them go does.
+Nothing is written when a call is
 refused (no machine, another holder, a bad argument), when the program hit a
 fault (that machine faults again on the next step), or when the program has
 exited. In those cases the previous autosave stays. If the write itself fails,

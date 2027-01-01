@@ -106,6 +106,19 @@ let hello_com =
    whole budget instead of settling on the first chunk. *)
 let spinner_com = "\xeb\xfe"
 
+(* Has its own INT 9 and shows every byte the keyboard sends, so its screen is
+   the history of keys going down and up. In code page 437 the space bar is "9"
+   going down and "╣" going up, x is "-" and "¡", and shift is "*" and "¬".
+
+   org 0x100: mov ax,2509h / mov dx,handler / int 21h / self: jmp self
+              handler: push ax / push es / push di / mov ax,0B800h / mov es,ax
+              in al,60h / mov di,cs:[at] / cld / stosb / inc di / mov cs:[at],di
+              mov al,20h / out 20h,al / pop di / pop es / pop ax / iret
+              at: dw 0 *)
+let key_watcher_com =
+  "\xb8\x09\x25\xba\x0a\x01\xcd\x21\xeb\xfe\x50\x06\x57\xb8\x00\xb8\x8e\xc0\xe4\x60\x2e\x8b\x3e\x29\x01\xfc\xaa\x47\x2e\x89\x3e\x29\x01\xb0\x20\xe6\x20\x5f\x07\x58\xcf\x00\x00"
+;;
+
 let rec mkdir_p dir =
   if not (Sys.file_exists dir) then begin
     mkdir_p (Filename.dirname dir);

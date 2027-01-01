@@ -388,7 +388,8 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
         | Some (mark, frame, clip) ->
             let+ screen = encode_screen frame in
             (["state", `String "changed";
-              "change_count", `Int mark.count; "incarnation", `String mark.incarnation], Some screen,
+              "change_count", `Int mark.count; "incarnation", `String mark.incarnation;
+              "watches_keys", `Bool frame.watches_keys], Some screen,
              Some (mark, clip))
       else
         match Machine.off_domain (fun () -> Dos_lane.live ~since:None) with
@@ -397,7 +398,8 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
         | Dos_lane.Changed (mark, frame) ->
             let+ screen = encode_screen frame in
             (["state", `String "changed";
-              "change_count", `Int mark.count; "incarnation", `String mark.incarnation], Some screen,
+              "change_count", `Int mark.count; "incarnation", `String mark.incarnation;
+              "watches_keys", `Bool frame.watches_keys], Some screen,
              None)
     in
     `Assoc (["source_kind", `String "dos_capture";

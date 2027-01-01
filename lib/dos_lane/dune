@@ -5,7 +5,7 @@
  (public_name masc.dos_lane)
  (libraries
   unix
-  eio
+  eio mtime mtime.clock.os
   ocaml-dos.dosmachine
   ocaml-dos.cpu86core
   ocaml-dos.core-identity
@@ -15,6 +15,7 @@
   masc.machine_pcm masc.machine_live_publication
   masc.machine_configuration
   masc.machine_checkpoint
+  masc.msx_play_laws
   (re_export masc.machine_pad_laws)
   (re_export masc.dos_save_laws)
   masc.fs_compat

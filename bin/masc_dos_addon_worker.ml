@@ -30,7 +30,10 @@ let () =
   Eio_main.run (fun env ->
     Dos_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
     Fun.protect ~finally:(fun () -> Dos_lane.install_activity_observer None) (fun () ->
-      Mcp_protocol_eio.Server.run
-        (Dos_addon_worker.create ~capture_sound:!capture_sound ~base_path ~max_reply_bytes ~slot_cap ())
-        ~stdin:(Eio.Stdenv.stdin env) ~stdout:(Eio.Stdenv.stdout env)
-        ~clock:(Eio.Stdenv.clock env) ()))
+      Eio.Switch.run (fun sw ->
+        let sleep = Eio.Time.Mono.sleep_span (Eio.Stdenv.mono_clock env) in
+        Eio.Fiber.fork_daemon ~sw (fun () -> Dos_lane.watch_holds ~sleep);
+        Mcp_protocol_eio.Server.run
+          (Dos_addon_worker.create ~capture_sound:!capture_sound ~base_path ~max_reply_bytes ~slot_cap ())
+          ~stdin:(Eio.Stdenv.stdin env) ~stdout:(Eio.Stdenv.stdout env)
+          ~clock:(Eio.Stdenv.clock env) ())))

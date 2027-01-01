@@ -760,6 +760,85 @@ let test_a_failed_autosave_does_not_fail_the_call () =
     check bool "and says why" true (member "reason" autosave <> None))
 ;;
 
+(* The step at which the autosave was written, read the way a caller does once
+   no machine is loaded. *)
+let steps_saved ~base_path =
+  eject ();
+  match member "steps" (autosave_field (dispatch ~base_path "masc_dos_screen" [])) with
+  | Some (`Int steps) -> steps
+  | _ -> fail "no autosave is offered"
+;;
+
+(* A person who holds a key sends calls that all end with it down. Whatever
+   ends that, the autosave has what the program did meanwhile. *)
+let hold ~base_path frames =
+  dispatch ~base_path "masc_dos_press"
+    [ ("keys", `List [ `String "x" ]); ("hold_frames", `Int frames); ("frames", `Int frames) ]
+;;
+
+let held_then ~base_path ends =
+  install_program ~base_path "keys.com" key_watcher_com;
+  boot ~base_path "keys.com";
+  let held = hold ~base_path 30 in
+  check bool "half a second of holding writes no autosave" true
+    (member "autosave" (Tool_result.data held) = None);
+  ends ();
+  check int "the autosave is where the hold ended" (int_field "steps" held) (steps_saved ~base_path)
+;;
+
+let test_a_controller_handed_on_saves_what_a_hold_did () =
+  with_workspace (fun base_path ->
+    held_then ~base_path (fun () ->
+      let passed = dispatch ~base_path "masc_dos_pass" [ ("to", `String "sun-quan") ] in
+      check bool "passed" true (is_completed passed)))
+;;
+
+let test_a_holder_who_left_has_what_a_hold_did_saved () =
+  with_workspace (fun base_path ->
+    held_then ~base_path (fun () ->
+      match Dos_lane.release_left ~holder:"dos-test" ~announce:ignore with
+      | Ok released -> check bool "released" true released
+      | Error error -> fail (Dos_lane.error_to_string error)))
+;;
+
+let test_a_missing_final_release () =
+  with_workspace (fun base_path ->
+    install_program ~base_path "keys.com" key_watcher_com;
+    boot ~base_path "keys.com";
+    let down () = dispatch ~base_path "masc_dos_press"
+      [ "keys", `List [ `String "x" ]; "hold_frames", `Int 5; "frames", `Int 5;
+        "hold_id", `String "window" ] in
+    let at instant = Dos_lane.expire_hold ~now:(fun () -> instant) in
+    let deadline () =
+      match at Mtime.min_stamp with
+      | Some remaining -> Mtime.of_uint64_ns (Mtime.Span.to_uint64_ns remaining)
+      | None -> fail "a named hold has no deadline"
+    in
+    ignore (down () : Tool_result.result);
+    let first = deadline () in
+    let latest = down () in
+    let renewed = deadline () in
+    check bool "the previous deadline cannot release the renewed press" true (Option.is_some (at first));
+    check bool "without a final POST the hold ends at its own deadline" true (Option.is_none (at renewed));
+    check bool "nothing remains to expire" true (Option.is_none (at Mtime.max_stamp));
+    let screen = dispatch ~base_path "masc_dos_screen" [] in
+    check int "no game time passed" (int_field "steps" latest) (int_field "steps" screen);
+    check int "the last piece is in the autosave" (int_field "steps" latest) (steps_saved ~base_path))
+;;
+
+let test_a_long_hold_is_saved_every_second () =
+  with_workspace (fun base_path ->
+    install_program ~base_path "keys.com" key_watcher_com;
+    boot ~base_path "keys.com";
+    let saved () = member "autosave" (Tool_result.data (hold ~base_path 40)) <> None in
+    let first = saved () in
+    let second = saved () in
+    let third = saved () in
+    let fourth = saved () in
+    check (list bool) "calls of two thirds of a second" [ false; true; false; true ]
+      [ first; second; third; fourth ])
+;;
+
 let test_no_machine_names_the_autosave_after_an_eject () =
   with_workspace (fun base_path ->
     install_program ~base_path "echo.com" echo_com;
@@ -1192,6 +1271,12 @@ let suites =
       ; test_case "an exited program keeps the last autosave" `Quick
             test_an_exited_program_does_not_replace_the_autosave
       ; test_case "no autosave to offer" `Quick test_no_autosave_offered_when_nothing_ever_ran
+      ; test_case "a hold before the controller is handed on" `Quick
+          test_a_controller_handed_on_saves_what_a_hold_did
+      ; test_case "a hold by somebody who left" `Quick
+          test_a_holder_who_left_has_what_a_hold_did_saved
+      ; test_case "a long hold" `Quick test_a_long_hold_is_saved_every_second
+      ; test_case "a lost final release" `Quick test_a_missing_final_release
       ; test_case "a failed autosave still returns the call" `Quick
             test_a_failed_autosave_does_not_fail_the_call
       ; test_case "no machine names the autosave" `Quick

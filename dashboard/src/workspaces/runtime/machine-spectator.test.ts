@@ -3,11 +3,12 @@
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { authSession, currentSessionEpoch, registerWorkspaceTargets } from '../../core/auth'
+import { authSession, bumpSessionEpoch, currentSessionEpoch, registerWorkspaceTargets } from '../../core/auth'
 import { setObserverSseInstanceId } from '../../core/observer'
 import { OBSERVER_IDLE_TIMEOUT_HEADER, OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import type { KeyMove } from './machine-held-keys'
+import { newKeyboard } from './machine-keyboard'
 import { MachineSpectator, machineKey, machineStreamSources, type MachineStreamSource } from './machine-spectator'
 
 const observerFrames = vi.hoisted(() => new Set<(frame: { data: unknown }) => void>())
@@ -436,24 +437,35 @@ it('sends DOS input to the workspace showing the stream', async () => {
 })
 
 // An MSX on screen that answers every press at once, unless [answers] holds it. Time moves only in [pass].
-async function liveMsx() {
+const liveMsx = () => liveHeld(machineStreamSources[1])
+
+// A machine whose program watches the keys.
+async function liveHeld(machine: MachineStreamSource) {
   vi.useFakeTimers()
   registerWorkspaceTargets([{ id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' }])
-  const machine = machineStreamSources[1]
   const stream = machineStream()
   setObserverSseInstanceId(fixtureInstance)
-  stream.push('machine_frame', frame(machine, red, 1))
-  const moves: KeyMove[] = []
+  const first = frame(machine, red, 1)
+  stream.push('machine_frame', machine.id === 'dos' ? { ...first, watches_keys: true } : first)
+  const moves: (KeyMove & { hold_id?: string })[] = []
   let answer = Promise.resolve()
+  let loseReply = false
   const answers = {
     release: () => {},
     hold: () => { answer = new Promise(resolve => { answers.release = resolve }) },
+    loseNext: () => { loseReply = true },
   }
   stubFetch(async (input, init) => {
-    if (String(input) !== '/ws/alpha/api/v1/msx/press') return stream.response
-    moves.push(JSON.parse(String(init?.body)) as KeyMove)
+    if (String(input) !== '/ws/alpha/api/v1/' + machine.id + '/press') return stream.response
+    const move = JSON.parse(String(init?.body)) as KeyMove
+    moves.push(move)
     await answer
-    return Response.json({ ok: true })
+    if (loseReply) {
+      loseReply = false
+      throw new Error('lost reply')
+    }
+    if (move.keys.length === 0) return Response.json({ ok: true, data: { autosave: { saved: true } } })
+    return machine.id === 'dos' ? dosTook(move.keys.length) : Response.json({ ok: true })
   })
   capturePixels()
   const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
@@ -488,6 +500,83 @@ it('keeps an MSX key down for as long as a person holds it', async () => {
   const sent = moves.length
   await pass(1_000)
   expect(moves).toHaveLength(sent)
+})
+
+it.each(['unmount', 'failed release'])('ends only a sent DOS hold after %s', async reason => {
+  const { view, canvas, moves, answers, pass } = await liveHeld(machineStreamSources[0])
+  const key = { key: 'ArrowRight', code: 'ArrowRight' }
+  answers.hold()
+  fireEvent.keyDown(canvas, key)
+  await pass(30)
+  expect(moves).toHaveLength(1)
+  const hold_id = moves[0]!.hold_id
+  expect(hold_id).toBeTruthy()
+  if (reason === 'unmount') {
+    view.unmount()
+    expect(moves).toHaveLength(1)
+    answers.release()
+  } else {
+    answers.release()
+    await pass(10)
+    answers.loseNext()
+    fireEvent.keyUp(canvas, key)
+  }
+  await pass(300)
+  expect(moves.at(-1)).toEqual({ keys: [], hold_id })
+  expect(moves).toHaveLength(reason === 'unmount' ? 2 : 3)
+})
+
+it.each(['offline', 'new session'])('leaves a named DOS hold to expire when cleanup cannot arrive (%s)', async reason => {
+  const { view, canvas, moves, answers, pass } = await liveHeld(machineStreamSources[0])
+  fireEvent.keyDown(canvas, { key: 'ArrowRight', code: 'ArrowRight' })
+  await pass(30)
+  const hold_id = moves[0]!.hold_id
+  expect(hold_id).toBeTruthy()
+  if (reason === 'offline') answers.loseNext()
+  else bumpSessionEpoch()
+  view.unmount()
+  await pass(300)
+  expect(moves.slice(1)).toEqual(reason === 'offline' ? [{ keys: [], hold_id }] : [])
+})
+
+it('holds a key for a DOS program that watches the keys, and types for one that waits for characters', async () => {
+  const dos = machineStreamSources[0]
+  const { view, canvas, stream, moves, pass, held, isUp } = await liveHeld(dos)
+  const right = { key: 'ArrowRight', code: 'ArrowRight' }
+  fireEvent.keyDown(canvas, right)
+  await pass(500)
+  expect(moves.every(move => move.keys.join() === 'right' && move.hold_frames === move.frames)).toBe(true)
+  expect(view.container.textContent).toContain('right 누르는 중')
+  fireEvent.keyUp(canvas, right)
+  await pass(50)
+  expect(isUp()).toBe(true)
+  expect(held()).toBeGreaterThanOrEqual(27)
+  expect(held()).toBeLessThanOrEqual(33)
+
+  // Shift is a key of its own there, alone and with another one.
+  const grabbing = moves.length
+  fireEvent.keyDown(canvas, { key: 'Shift', code: 'ShiftLeft', shiftKey: true })
+  await pass(300)
+  fireEvent.keyDown(canvas, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true })
+  await pass(300)
+  fireEvent.keyUp(canvas, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true })
+  fireEvent.keyUp(canvas, { key: 'Shift', code: 'ShiftLeft' })
+  await pass(50)
+  expect([...new Set(moves.slice(grabbing).map(move => move.keys.join('+')))]).toEqual(['shift', 'shift+up'])
+  expect(isUp()).toBe(true)
+  expect(view.getByRole('button', { name: 'Shift' })).toBeTruthy()
+
+  stream.push('machine_frame', { ...frame(dos, green, 2), watches_keys: false })
+  await pass(50)
+  const sent = moves.length
+  expect(view.queryByRole('button', { name: 'Shift' })).toBeNull()
+  fireEvent.keyDown(canvas, { key: 'Shift', code: 'ShiftLeft', shiftKey: true })
+  fireEvent.keyUp(canvas, { key: 'Shift', code: 'ShiftLeft' })
+  fireEvent.keyDown(canvas, { key: 'y', code: 'KeyY' })
+  await pass(500)
+  fireEvent.keyUp(canvas, { key: 'y', code: 'KeyY' })
+  await pass(50)
+  expect(moves.slice(sent)).toEqual([{ keys: ['y'] }])
 })
 
 it('holds an MSX key button while the pointer is down, and taps it once from the keyboard', async () => {
@@ -794,6 +883,21 @@ it('does not send the rest of a DOS call once the waiting keys were taken back',
   expect(pressed()).toEqual([['1'], ['2', '3', '4'], ['5']])
 })
 
+it('says both when a DOS key and letting the controller go after it fail', async () => {
+  let answer!: (response: Response) => void
+  const refused = (message: string) => Response.json({ ok: false, message }, { status: 400 })
+  const { view, canvas, fetchMock } = await liveDos([
+    new Promise<Response>((resolve) => { answer = resolve }),
+    refused('둘째 거절'),
+  ])
+  fireEvent.keyDown(canvas, { key: '1' })
+  fireEvent.click(view.getByText('컨트롤러 놓기'))
+  answer(refused('첫째 거절'))
+  await waitFor(() => expect(view.container.textContent).toContain('컨트롤러 놓기 실패'))
+  expect(view.container.textContent).toContain('1 실패')
+  expect(routes(fetchMock)).toEqual([['press', '{"keys":["1"]}'], ['pass', '{}']])
+})
+
 it('takes no DOS key while the controller is being let go, and takes the next one after', async () => {
   let answer!: (response: Response) => void
   const { view, canvas, fetchMock } = await liveDos([
@@ -802,7 +906,9 @@ it('takes no DOS key while the controller is being let go, and takes the next on
   ])
   fireEvent.click(view.getByText('컨트롤러 놓기'))
   fireEvent.keyDown(canvas, { key: '1' })
+  expect(view.container.textContent).toContain('보내지 않음: 1')
   fireEvent.click(view.getByRole('button', { name: '2' }))
+  expect(view.container.textContent).toContain('보내지 않음: 2')
   fireEvent.click(view.getByText('컨트롤러 놓기'))
   answer(Response.json({ ok: true }))
   await waitFor(() => expect(view.container.textContent).toContain('컨트롤러 놓기 전달됨'))
@@ -903,6 +1009,11 @@ it('leaves browser shortcuts and unknown keys alone', () => {
   expect(machineKey({ ...plain, key: ' ' })).toBe('space')
   expect(machineKey({ ...plain, key: 'Tab' })).toBeNull()
   expect(machineKey({ ...plain, key: 'r', metaKey: true })).toBeNull()
+  expect(machineKey({ ...plain, key: 'Alt', altKey: true })).toBeNull()
+  const { modifiers } = newKeyboard('msx')
+  expect(machineKey({ ...plain, key: 'Alt', altKey: true }, modifiers)).toBe('graph')
+  expect(machineKey({ ...plain, key: 'å', code: 'KeyA', altKey: true }, modifiers)).toBe('a')
+  expect(machineKey({ ...plain, key: 'ArrowLeft', code: 'ArrowLeft', ctrlKey: true }, modifiers)).toBe('left')
 })
 
 it('names a key an input method composed by where it sits on a US keyboard', () => {

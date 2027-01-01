@@ -1,5 +1,5 @@
-// What a person's hands did on the keys, turned into the press calls of the
-// shared MSX machine.
+// What a person's hands did on the keys, turned into the press calls of a
+// shared machine whose program watches the keys.
 //
 // The machine runs only inside a call, and a call lets its keys go when it
 // ends. No frame runs between two calls, so a key that is down to the end of
@@ -7,7 +7,7 @@
 // game. A key held here goes out as such a chain, each call as long as the
 // key was really down since the last one.
 
-/** The body of `POST /api/v1/msx/press`. */
+/** A press by time: the body of `POST /api/v1/msx/press` and `/api/v1/dos/press`. */
 export type KeyMove = {
   readonly keys: readonly string[]
   readonly hold_frames: number

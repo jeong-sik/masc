@@ -15,6 +15,7 @@ type observation = {
   exit_code : int;
   halted : bool;
   waiting_for_key : bool;
+  watches_keys : bool;
   ticks : int;
   screen_text : string;
   frame_nonblack : int;
@@ -163,7 +164,7 @@ type core = {
    one, so a SHA bumped alone turns that test red with the new digest in its
    message. Read the digest of a commit from its build:
    _build/default/lib/identity/dos_core_identity.ml. *)
-let pinned_core_source_digest = "17d36f9828b6651e8c8d1ccb4e6ee2f5"
+let pinned_core_source_digest = "2dd046bb69742b9d7d3803ca21b60a6a"
 
 let core =
   { source_digest = Dos_core_identity.source_digest
@@ -172,8 +173,9 @@ let core =
   }
 
 (* What the autosave at the end of a call did. [Not_attempted] is the value a
-   [ran] starts with, and the one a program that has exited keeps: there is
-   nothing left to resume. *)
+   [ran] starts with. A program that has exited keeps it, there is nothing left
+   to resume, and so does a call that goes on holding a key: the autosave is
+   less than a second of the machine's time behind it ([ran_and_goes_on]). *)
 type autosave =
   | Not_attempted
   | Autosaved
@@ -227,6 +229,13 @@ type sound_clip = { origin : int; first_sample : int; rate : int; pcm : string }
 
 type recorder = sound_clip Machine_pcm.t
 
+type held_keys = { hold_id : string option; saved_from : int; renewed : Mtime.t }
+
+(* A named press is a viewer lease. Its lifetime follows the dashboard
+   POST timeout, independent of the guest clock which is stopped at rest. *)
+let hold_lifetime = Mtime.Span.(30 * s)
+let named_hold = Eio.Condition.create ()
+
 type machine = {
   m : Dos_machine.t;
   mutable steps : int;
@@ -251,6 +260,8 @@ type machine = {
       (* What this machine knows about the autosave files and the resume mark.
          [Saves] decides from it what the next autosave may write over; only
          [carry_out] and an install change it. *)
+  mutable held : held_keys option;
+      (* Periodic saves advance [saved_from] without releasing the keys. *)
   sound : recorder;
       (* Made with the machine by [attach_observers]: a load, a restore and an
          eject each start a new incarnation, and none carries samples over. *)
@@ -495,7 +506,9 @@ let keep_previous_autosave ~dir =
    removes it. It is removed whenever the autosave stops holding what the
    machine is: a load or a restore of another slot installs a different
    machine, the program exits, an autosave fails, a run ends without one (a
-   guest fault, an exception), or the machine is ejected. The name has no
+   guest fault, an exception), or the machine is ejected. While a key is held
+   from call to call it stays, and the autosave under it is less than a second
+   of the machine's time old ([ran_and_goes_on]). The name has no
    checkpoint extension, so no listing of the directory shows it as a slot. *)
 let resume_mark_path ~dir = Filename.concat dir "autosave.current"
 
@@ -662,7 +675,10 @@ let with_control ~who f =
       let failed (got : Pad.reach) =
         st.controller <- pad_after got;
         match got with
-        | Broke_off -> leave ~dir:st.checkpoint_dir Saves.leave
+        | Broke_off ->
+          Dos_machine.hold_keys st.m [];
+          st.held <- None;
+          leave ~dir:st.checkpoint_dir Saves.leave
         | Not_begun | Answered -> None
       in
       match running st (fun () -> f st) with
@@ -734,6 +750,7 @@ let observe st =
     exit_code = Dos_machine.exit_code m;
     halted = Dos_machine.halted m;
     waiting_for_key = Dos_machine.kbd_waiting m;
+    watches_keys = Dos_machine.watches_keys m;
     ticks = Dos_machine.tick_count m;
     screen_text = Dos_machine.screen_text_utf8 m;
     frame_nonblack = nonblack;
@@ -804,13 +821,19 @@ let clamp_steps steps =
 (* [run_until] calls [stop] once per completed machine step, including idle
    wait clocks. Preserve that execution clock for the input ledger and its
    deterministic timing. The report separately counts guest instructions.
-   Keep the clock aligned after a fault, before returning its original trace. *)
-let run_counted st ~max_steps =
+   Keep the clock aligned after a fault, before returning its original trace.
+
+   Every run says which keys are down while it lasts. A key that is down in one
+   run and in the next never went up for the program, because no time passes
+   between two runs; one that only the earlier run named goes up as the later
+   one begins. So a call leaves no key down for anyone else's. *)
+let run_counted st ~down ~max_steps ~stop =
+  Dos_machine.hold_keys st.m down;
   let completed = ref 0 in
   match
-    Dos_machine.run_until st.m ~max_steps ~stop:(fun _ ->
+    Dos_machine.run_until st.m ~max_steps ~stop:(fun m ->
       incr completed;
-      false)
+      stop m)
   with
   | report ->
     st.steps <- st.steps + report.Dos_machine.machine_steps;
@@ -821,10 +844,13 @@ let run_counted st ~max_steps =
     Printexc.raise_with_backtrace fault backtrace
 ;;
 
-(* Runs the budget straight through, with nothing watching. *)
-let advance_blind st ~budget =
+let to_the_end _ = false
+
+(* Runs straight through to [stop] or the end of the budget, with nothing
+   watching. *)
+let advance_blind st ~down ~budget ~stop =
   let before = Dos_machine.input_requests st.m in
-  let report = run_counted st ~max_steps:budget in
+  let report = run_counted st ~down ~max_steps:budget ~stop in
   { steps_run = report.Dos_machine.machine_steps
   ; instructions_run = report.Dos_machine.instructions
   ; elapsed_cycles = report.Dos_machine.elapsed_cycles
@@ -865,7 +891,9 @@ let advance_watching st ~budget ~stops =
   let settled = ref false in
   while (not !settled) && !ran < budget && not (Dos_machine.exited m) do
     let asked_before = Dos_machine.input_requests m in
-    let report = run_counted st ~max_steps:(min settle_chunk (budget - !ran)) in
+    let report =
+      run_counted st ~down:[] ~max_steps:(min settle_chunk (budget - !ran)) ~stop:to_the_end
+    in
     ran := !ran + report.Dos_machine.machine_steps;
     instructions := !instructions + report.Dos_machine.instructions;
     cycles := !cycles + report.Dos_machine.elapsed_cycles;
@@ -886,7 +914,7 @@ let advance_watching st ~budget ~stops =
 
 let advance st ~budget ~stop =
   match stop with
-  | Budget_spent -> advance_blind st ~budget
+  | Budget_spent -> advance_blind st ~down:[] ~budget ~stop:to_the_end
   | Next_key ->
     let previous = ref (Dos_machine.screen_digest st.m) in
     advance_watching st ~budget ~stops:(fun ~asked ~complete:_ ~screen ->
@@ -1159,9 +1187,85 @@ let lookup_previous_autosave ~dir = lookup_slot ~dir autosave_prev_slot
    after the game's own saves, and the record is built from named results so
    the order is not left to the compiler. *)
 let ran_then_kept st ~who ran =
+  st.held <- None;
   let unsaved = ran.unsaved @ keep_writes st in
   let autosave = autosave_after st ~who in
   Ok (observe st, { ran with unsaved; autosave })
+;;
+
+let clock st = Cpu86.cycles (Dos_machine.cpu_of st.m)
+
+(* As [ran_then_kept] for a run from cycle [from] that ends with a key still
+   down. The next call goes on from there, several of them a second while a
+   person holds the key, and an autosave is megabytes: one is written for each
+   second of the machine's time, and by the call in which the key goes up. So
+   a holder who is never heard from again costs the autosave that second. *)
+let ran_and_goes_on st ~who ~hold_id ~from ran =
+  if Dos_machine.exited st.m then begin
+    Dos_machine.hold_keys st.m [];
+    ran_then_kept st ~who ran
+  end else begin
+    let since = match st.held with None -> from | Some held -> held.saved_from in
+    let now = clock st in
+    let due = now - since >= Dos_machine.cpu_hz st.m in
+    let unsaved = ran.unsaved @ keep_writes st in
+    let autosave = if due then autosave_after st ~who else Not_attempted in
+    st.held <- Some { hold_id; saved_from = if due then now else since; renewed = Mtime_clock.now () };
+    if Option.is_some hold_id then Eio.Condition.broadcast named_hold;
+    Ok (observe st, { ran with unsaved; autosave })
+  end
+;;
+
+let finish_hold st ~who =
+  Dos_machine.hold_keys st.m [];
+  st.held <- None;
+  autosave_after st ~who
+;;
+
+(* A handoff ends even a hold that was saved on the last cycle. *)
+let let_go st ~who =
+  if Option.is_some st.held then begin
+    let saved = finish_hold st ~who in
+    mark_change ();
+    match saved with
+    | Autosaved | Not_attempted -> ()
+    | Autosave_failed reason -> note_activity ~who ("autosave failed: " ^ reason)
+  end
+;;
+
+let release_hold ~who ~hold_id =
+  with_control ~who (fun st ->
+    match st.held with
+    | Some { hold_id = Some current; _ } when String.equal hold_id current ->
+      let autosave = finish_hold st ~who in
+      Ok (observe st,
+          { steps_run = 0; instructions_run = 0; elapsed_cycles = 0; settled = false
+          ; input_requests = 0; keys_pressed = 0; unsaved = []; autosave })
+    | Some _ | None -> Error (Invalid_request "this key hold is no longer active"))
+;;
+
+let expire_hold ~now =
+  locked (fun () ->
+    match !state with
+    | Some ({ held = Some { hold_id = Some _; renewed; _ }; controller = Some who; _ } as st) ->
+      let now = now () in
+      let deadline = Option.value (Mtime.add_span renewed hold_lifetime) ~default:Mtime.max_stamp in
+      if Mtime.is_earlier now ~than:deadline then Some (Mtime.span now deadline)
+      else begin
+        let_go st ~who;
+        note_activity ~who "released keys (viewer hold expired)";
+        None
+      end
+    | Some _ | None -> None)
+;;
+
+let rec watch_holds ~sleep =
+  (* No periodic scan. A renewal can only push the deadline out. The
+     wake-up always reads the current machine, never a captured player. *)
+  let delay = Eio.Condition.loop_no_mutex named_hold (fun () ->
+    Fs_compat.Systhread_host.run ~label:"dos-hold" (fun () -> expire_hold ~now:Mtime_clock.now)) in
+  sleep delay;
+  watch_holds ~sleep
 ;;
 
 (* The saves over inventory, matched the way DOS matches names. Preparation
@@ -1395,7 +1499,7 @@ let commit_load ~who prepared ~announce =
         let st = {m; steps=0; program=prepared.load_program; ledger_path; entries=[];
           saves_dir=prepared.load_saves_dir; checkpoint_dir=prepared.load_checkpoint_dir; kept;
           controller=pad_after_install ~who; incarnation=Random_id.uuid_v7 ();
-          notes=Saves.first_notes None; sound} in
+          notes=Saves.first_notes None; held=None; sound} in
         state := Some st;
         mark_change ();
         note_activity ~who (Printf.sprintf "load %s" prepared.load_program);
@@ -1465,6 +1569,7 @@ let pass ~who ~to_ ~announce =
     match refuse_other st ~who with
     | Error e -> Error e
     | Ok () ->
+      let_go st ~who;
       let ask : Pad.ask = match to_ with Some name -> Hand_to name | None -> Free_the_pad in
       st.controller <- Pad.after_call st.controller who ask Ran;
       note_activity ~who
@@ -1480,6 +1585,7 @@ let pass ~who ~to_ ~announce =
 let release_left ~holder ~announce =
   with_machine (fun st ->
     if Pad.holds st.controller holder then begin
+      let_go st ~who:holder;
       st.controller <- None;
       note_activity ~who:holder "released (idle)";
       announce ();
@@ -1492,12 +1598,16 @@ let check_key_name name = Result.map (fun (_ : int) -> ()) (Dos_machine.key_of_s
 
 let screen () = with_machine (fun st -> Ok (observe st))
 
-type frame = { width : int; height : int; rgb : string }
+type frame = { width : int; height : int; rgb : string; watches_keys : bool }
+
+let frame_of st =
+  let width, height = Dos_machine.frame_dims st.m in
+  { width; height; rgb = Dos_machine.frame_rgb st.m; watches_keys = Dos_machine.watches_keys st.m }
+;;
 
 let capture () =
   with_machine (fun st ->
-    let width, height = Dos_machine.frame_dims st.m in
-    Ok (observe st, { width; height; rgb = Dos_machine.frame_rgb st.m }))
+    Ok (observe st, frame_of st))
 ;;
 
 type identified_capture = {
@@ -1510,11 +1620,10 @@ type identified_capture = {
 
 let capture_with_identity () =
   with_machine (fun st ->
-    let width, height = Dos_machine.frame_dims st.m in
     Ok
       { incarnation = st.incarnation
       ; observation = observe st
-      ; frame = { width; height; rgb = Dos_machine.frame_rgb st.m }
+      ; frame = frame_of st
       ; input_count = List.length st.entries
       ; input_ledger = st.entries
       })
@@ -1537,9 +1646,7 @@ let live ~since =
       (match since with
        | Some seen when seen.count = mark.count
                         && String.equal seen.incarnation mark.incarnation -> Unchanged mark
-       | Some _ | None ->
-         let width, height = Dos_machine.frame_dims st.m in
-         Changed (mark, { width; height; rgb = Dos_machine.frame_rgb st.m })))
+       | Some _ | None -> Changed (mark, frame_of st)))
 ;;
 
 (* An observation: the mark, the pixels and the sound of the same machine
@@ -1551,14 +1658,13 @@ let live_with_sound () =
     | None -> None
     | Some st ->
       let mark = Machine_live_publication.mark changes ~incarnation:st.incarnation in
-      let width, height = Dos_machine.frame_dims st.m in
-      Some (mark, { width; height; rgb = Dos_machine.frame_rgb st.m }, seal_sound st ~count:mark.count))
+      Some (mark, frame_of st, seal_sound st ~count:mark.count))
 ;;
 
 let sound_samples clip = Machine_pcm.samples clip.pcm
 
 let sound_wav clip =
-  Machine_pcm.wav ~header:Dos_audio.wav_header ~rate:clip.rate clip.pcm
+  Machine_pcm.wav ~header:(Dos_audio.wav_header ~channels:Dos_audio.Mono) ~rate:clip.rate clip.pcm
 ;;
 
 let step ~who ~steps ~until_ready =
@@ -1627,6 +1733,9 @@ let press_resolved st ~who ~keys ~budget ~until_ready =
         match append_entry st { at_step = st.steps; who; key_name = name } with
         | Error message -> not_taken := Some message
         | Ok () ->
+          (* A timed press can have left this very key down. It goes up before
+             it is typed, not in the middle of the new stroke. *)
+          Dos_machine.hold_keys st.m [];
           Dos_machine.push_key st.m word;
           let ran = advance st ~budget:(min budget left) ~stop in
           total := !total + ran.steps_run;
@@ -1684,6 +1793,130 @@ let press_into ~saves_name ~who ~keys ~steps ~until_ready =
   with_control ~who (fun st ->
     let loaded = saves_name_of st in
     if String.equal loaded saves_name then press_on st ~who ~keys ~steps ~until_ready
+    else Error (Other_program { expected = saves_name; loaded }))
+;;
+
+(* ---------- keys by time ---------- *)
+
+(* What a key held for a while does, in the words of masc_msx_press. The rules
+   are proved for any kind of key (proofs/msx_play/MsxPlayLaws.v): every key
+   that goes down goes up again, and a refused call presses nothing. *)
+module Play = Msx_play_laws
+
+type timed = { hold_frames : int; frames : int; sequence : bool }
+
+let frames_per_second = 60
+let max_frames_per_call = 300
+
+let run_frames st ~down ~frames =
+  let cycles = frames * Dos_machine.cpu_hz st.m / frames_per_second in
+  let until = clock st + cycles in
+  (* A machine step takes at least one cycle, so the budget never ends a run early. *)
+  advance_blind st ~down ~budget:cycles ~stop:(fun _ -> clock st >= until)
+;;
+
+let why_not_timed { hold_frames; frames; sequence = _ } = function
+  | Play.No_keys -> "keys must name at least one key"
+  | Play.Hold_out_of_range ->
+    Printf.sprintf "hold_frames must be 1..%d, got %d" max_frames_per_call hold_frames
+  | Play.Frames_out_of_range ->
+    Printf.sprintf "frames must be 1..%d, got %d" max_frames_per_call frames
+  | Play.Held_longer_than_the_call ->
+    Printf.sprintf "hold_frames (%d) cannot exceed frames (%d)" hold_frames frames
+  | Play.No_such_key (name, _) -> Printf.sprintf "the keyboard has no key for %S" name
+;;
+
+(* One ledger line for the call, as a click has one. *)
+let timed_entry names { hold_frames; frames; sequence } =
+  Printf.sprintf "%s(%s,%d/%d)" (if sequence then "tap" else "hold") names hold_frames frames
+;;
+
+(* A key held for a while may be shift, ctrl or alt alone, which the BIOS ring
+   has no word for. *)
+let resolve_fingers names =
+  List.fold_right
+    (fun name resolved ->
+      let* finger =
+        Dos_machine.finger_of_string name
+        |> Result.map_error (fun message -> Invalid_request message)
+      in
+      Result.map (List.cons (name, finger)) resolved)
+    names (Ok [])
+;;
+
+let press_timed_on st ~who ~keys ~hold_id timed =
+  let* resolved = resolve_fingers keys in
+  let whole = if timed.sequence then timed.frames * List.length keys else timed.frames in
+  match
+    Play.press max_frames_per_call timed.sequence timed.hold_frames timed.frames
+      (fun _ -> true) resolved
+  with
+  | Play.Refused why -> Error (Invalid_request (why_not_timed timed why))
+  | Play.Do_all _ when whole > max_frames_per_call ->
+    Error
+      (Invalid_request
+         (Printf.sprintf "%d keys of %d frames are %d frames, and a call runs at most %d"
+            (List.length keys) timed.frames whole max_frames_per_call))
+  | Play.Do_all deeds ->
+    let names = String.concat (if timed.sequence then " " else "+") keys in
+    let* () =
+      append_entry st { at_step = st.steps; who; key_name = timed_entry names timed }
+      |> Result.map_error (fun message -> Unreadable (message ^ ", so nothing was pressed"))
+    in
+    note_activity ~who ("press " ^ names);
+    (* A chord held for the whole call stays down after it: the next call says
+       whether it goes on. *)
+    let goes_on = (not timed.sequence) && timed.hold_frames = timed.frames in
+    (* A new viewer or a sequence starts with a fresh key-down, even if the
+       preceding press happened to end with the same key. *)
+    (match st.held with
+     | Some held when timed.sequence || not (Option.equal String.equal held.hold_id hold_id) ->
+       Dos_machine.hold_keys st.m []
+     | Some _ | None -> ());
+    let from = clock st in
+    let (_ : Dos_keymap.finger list), ran =
+      List.fold_left
+        (fun (down, ran) deed ->
+          match deed with
+          | Play.Press (_, finger) -> down @ [ finger ], ran
+          | Play.Release (_, finger) -> List.filter (fun other -> other <> finger) down, ran
+          (* No time is left after a hold that fills its call. The keys let go
+             by then go up all the same, or two taps of one key would be one. *)
+          | Play.Run 0 ->
+            if not goes_on then Dos_machine.hold_keys st.m down;
+            down, ran
+          | Play.Run frames ->
+            let more = run_frames st ~down ~frames in
+            ( down
+            , { ran with
+                steps_run = ran.steps_run + more.steps_run
+              ; instructions_run = ran.instructions_run + more.instructions_run
+              ; elapsed_cycles = ran.elapsed_cycles + more.elapsed_cycles
+              ; input_requests = ran.input_requests + more.input_requests
+              } ))
+        ( []
+        , { steps_run = 0
+          ; instructions_run = 0
+          ; elapsed_cycles = 0
+          ; settled = false
+          ; input_requests = 0
+          ; keys_pressed = List.length keys
+          ; unsaved = []
+          ; autosave = Not_attempted
+          } )
+        deeds
+    in
+    if goes_on then ran_and_goes_on st ~who ~hold_id ~from ran
+    else ran_then_kept st ~who ran
+;;
+
+let press_timed ?hold_id ~who ~keys timed =
+  with_control ~who (fun st -> press_timed_on st ~who ~keys ~hold_id timed)
+
+let press_timed_into ?hold_id ~saves_name ~who ~keys timed =
+  with_control ~who (fun st ->
+    let loaded = saves_name_of st in
+    if String.equal loaded saves_name then press_timed_on st ~who ~keys ~hold_id timed
     else Error (Other_program { expected = saves_name; loaded }))
 ;;
 
@@ -1957,10 +2190,14 @@ let commit_admitted ~controller ~by prepared ~announce =
           saves_dir=owned.restore_saves_dir;checkpoint_dir=owned.restore_checkpoint_dir;
           kept=owned.restore_kept;controller;
           incarnation=Random_id.uuid_v7 ();
-          notes=Saves.first_notes (Some owned.restore_slot); sound=owned.restore_sound} in
+          notes=Saves.first_notes (Some owned.restore_slot); held=None;
+          sound=owned.restore_sound} in
         (* Read before anything changes: the core's readers can raise, and a
            machine must not be published, nor the mark removed, for a commit
            that then fails. *)
+        (* A saved hold belongs to the old viewer. Enqueue its releases
+           before accepting input on the restored machine. *)
+        Dos_machine.hold_keys st.m [];
         let observation = observe st in
         match leave ~dir (fun notes -> Saves.before_restore notes owned.restore_slot) with
         | Some message -> Error (refused_for_mark ~nothing_was:"restored" message)

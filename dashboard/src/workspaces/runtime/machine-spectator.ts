@@ -16,8 +16,9 @@ import {
   wavChannel, type ActionFeed, type MachineSound, type Seat, type WavClip,
 } from './machine-spectator-facts'
 import type { Hand, KeyMove } from './machine-held-keys'
-import { newKeyboard, pressResult, type TypedMove } from './machine-keyboard'
+import { pressResult, newKeyboard, type Modifier, type TypedMove } from './machine-keyboard'
 import { isRecord } from '../../lib/type-guards'
+import { randomUuid } from '../../lib/uuid'
 
 export const machineStreamSources = [
   { id: 'dos', label: 'DOS', addonId: 'dos-machine', captureKind: 'dos_capture' },
@@ -33,20 +34,24 @@ type Mark = { readonly count: number; readonly incarnation: string }
 
 type Frame =
   | { readonly kind: 'no_machine'; readonly feed: ActionFeed }
-  | { readonly kind: 'changed'; readonly feed: ActionFeed; readonly mark: Mark; readonly sound: MachineSound }
+  | {
+    readonly kind: 'changed'; readonly feed: ActionFeed; readonly mark: Mark; readonly sound: MachineSound
+    // Whether the program watches keys go down and up; null when the machine does not say.
+    readonly watchesKeys: boolean | null
+  }
 
 // A frame event names the screen's PNG blob and size; it carries no pixels.
 function decodeFrame(value: unknown, source: MachineStreamSource): Frame {
   if (isRecord(value) && value.source_kind === source.captureKind) {
     // The feed outlives an eject, so the watcher still sees who ejected.
     if (value.state === 'no_machine') return { kind: value.state, feed: decodeActionFeed(value.activity) }
-    const { state, change_count: count, incarnation, screen } = value
+    const { state, change_count: count, incarnation, screen, watches_keys: watches } = value
     if (state === 'changed' && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
       && typeof incarnation === 'string' && incarnation.length > 0 && isRecord(screen)
       && screen.format === 'png' && isRecord(screen.png)) {
       return {
         kind: state, feed: decodeActionFeed(value.activity), mark: { count, incarnation },
-        sound: decodeMachineSound(value.sound),
+        sound: decodeMachineSound(value.sound), watchesKeys: typeof watches === 'boolean' ? watches : null,
       }
     }
   }
@@ -180,8 +185,13 @@ function keyAtPosition(event: KeyDown): string | null {
 // (AZERTY's 「é」 on the 2 key, a dead key) and has no US key to stand for.
 const hangulJamo = /^[\u3131-\u318e]$/
 
-export function machineKey(event: KeyDown): string | null {
-  if (event.ctrlKey || event.metaKey || event.altKey) return null
+export function machineKey(event: KeyDown, modifiers: readonly Modifier[] = []): string | null {
+  if (event.metaKey) return null
+  const modifier = modifiers.find(({ name }) => name === event.key)
+  if (modifier !== undefined) return modifier.key
+  // Ctrl and Alt are shortcuts of the browser, or keys of the program's own.
+  // Together with one of them a key can arrive as another character.
+  if (event.ctrlKey || event.altKey) return modifiers.length === 0 ? null : keyAtPosition(event)
   const named = namedKeys[event.key]
   if (named !== undefined) return named
   if (/^[!-~]$/.test(event.key)) return event.key
@@ -219,6 +229,8 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const waiting = useRef<Input[]>([])
   const inputGeneration = useRef(0)
   const sendingInput = useRef<Input | null>(null)
+  const dosHold = useRef<string | null>(null)
+  const releaseAfterInput = useRef<string | null>(null)
   // Counts the times waiting inputs were dropped: a call on its way then may
   // not put its untaken keys back in line.
   const drops = useRef(0)
@@ -226,6 +238,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   // meanwhile would take the controller right back.
   const passing = useRef(false)
   const [keyboard] = useState(() => newKeyboard(source.id))
+  const [modifiers, setModifiers] = useState(keyboard.modifiers)
   const nextPiece = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [waitingCount, setWaitingCount] = useState(0)
   // If the focused button disappears, the next digit would otherwise
@@ -244,9 +257,29 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     setWaitingCount(behind.length)
     setInputStatus(behind.length === 0 ? line : line + ' · 다음 차례: ' + behind.join(' '))
   }
+  // Release only this viewer's last timed press. No game step, replay or
+  // controller handoff. A later press gets a new id even on the same machine.
+  const finishHold = async (id: string) => {
+    if (!isEpochCurrent(epoch)) return
+    const released = await apiMutate<unknown>('POST', '/api/v1/dos/press',
+      { keys: [], hold_id: id }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS }).catch(() => null)
+    if (!mounted.current || !isEpochCurrent(epoch) || dosHold.current !== null) return
+    const answer = released?.ok ? released.value : null
+    if (!isRecord(answer) || answer.ok !== true || !isRecord(answer.data)
+        || !isRecord(answer.data.autosave) || answer.data.autosave.saved !== true) {
+      setInputStatus(line => line + ' · 키 해제 후 저장 결과 미확인')
+    }
+  }
   const forgetKeys = () => {
     clearTimeout(nextPiece.current)
     keyboard.clear()
+    const id = dosHold.current
+    dosHold.current = null
+    if (id !== null) {
+      // An unmount can arrive before the worker has received the down event.
+      if (sendingInput.current !== null) releaseAfterInput.current = id
+      else void finishHold(id)
+    }
   }
   // The inputs behind one that did not go through are not sent: they were
   // made for the screen that input was meant to leave. They are named.
@@ -284,7 +317,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     const timed = 'hold_frames' in move
     return {
       kind: 'press', path: '/api/v1/' + source.id + '/press', body: move,
-      sent: move.keys.join(timed && !move.sequence ? '+' : ' '), held: timed && move.hold_frames === move.frames,
+      sent: move.keys.join(timed && !move.sequence ? '+' : ' '), held: timed && !move.sequence && move.hold_frames === move.frames,
       ready: live, settle: () => {},
     }
   }
@@ -312,6 +345,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     let outcome = ''
     // Keys of this run that failed, said again beside what came after them.
     let failed = ''
+    const afterFailed = (line: string) => failed === '' ? line : failed + ' · ' + line
     for (let input = takeInput(); input !== undefined; input = takeInput()) {
       if (!mounted.current || !isEpochCurrent(epoch)) {
         for (const left of [input, ...waiting.current]) left.settle()
@@ -321,7 +355,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       }
       if (!input.ready()) {
         waiting.current.unshift(input)
-        const line = (outcome === '' ? '' : outcome + ' · ') + '화면이 끊겨 입력을 멈췄습니다.'
+        const line = afterFailed((outcome === '' ? '' : outcome + ' · ') + '화면이 끊겨 입력을 멈췄습니다.')
         failed = isPass(input) ? dropWaiting(line) : dropKeys(line)
         continue
       }
@@ -331,8 +365,12 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       reportInput(sendingLine(input))
       let failure: string | null = null
       let answer: unknown
+      const timedDos = source.id === 'dos' && input.kind === 'press' && 'hold_frames' in input.body
+      if (timedDos && input.held) dosHold.current ??= randomUuid()
+      const body = timedDos && dosHold.current !== null
+        ? { ...input.body, hold_id: dosHold.current } : input.body
       try {
-        const result = await apiMutate<unknown>('POST', input.path, input.body, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+        const result = await apiMutate<unknown>('POST', input.path, body, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
         if (result.ok) answer = result.value
         else failure = result.error.message
       } catch (error) {
@@ -340,6 +378,9 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       } finally {
         sendingInput.current = null
         input.settle()
+        const id = releaseAfterInput.current
+        releaseAfterInput.current = null
+        if (id !== null) void finishHold(id)
       }
       if (!mounted.current || !isEpochCurrent(epoch) || generation !== inputGeneration.current) continue
       const stop = (reason: string) => dropKeys(failed === '' ? reason : failed + ' · ' + reason)
@@ -355,12 +396,13 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       let line = input.held && !keyboard.idle ? sendingLine(input) : input.sent + ' 전달됨'
       if (input.kind === 'press') {
         const { keys } = input.body
-        const receipt = pressResult(input.body, answer)
+        const receipt = pressResult(source.id, input.body, answer)
         if (receipt === null) {
           failed = stop(input.sent + ' 보냄 · 몇 개가 들어갔는지 확인하지 못했습니다')
           continue
         }
         const { taken, saveIssue } = receipt
+        if (!input.held) dosHold.current = null
         if (saveIssue !== null) {
           // A ledger write can stop a batch even when there is time left.
           // Name the unsent keys alongside the ones that already landed.
@@ -378,7 +420,8 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           else line += ' · 보내지 않음: ' + rest.sent
         }
       }
-      outcome = failed === '' ? line : failed + ' · ' + line
+      if (isPass(input)) dosHold.current = null
+      outcome = afterFailed(line)
       failed = ''
       reportInput(outcome)
     }
@@ -406,16 +449,23 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       drainSoon()
     })
   }
+  // Whether the machine takes [key] now. One it does not take while the
+  // controller is being let go is named, or it would vanish without a word.
+  const takes = (key: string) => {
+    if (!live()) return false
+    if (passing.current) reportInput('컨트롤러를 놓는 중이라 보내지 않음: ' + key)
+    return !passing.current
+  }
   // A button pressed without a pointer: its length says nothing.
   const tap = (key: string) => {
-    if (!live() || passing.current) return
+    if (!takes(key)) return
     const now = performance.now()
     keyboard.down('button', key, key, now)
     keyboard.up('button', key, now)
     drainSoon()
   }
   const keyDown = (hand: Hand, id: string, key: string) => {
-    if (!live() || passing.current) return
+    if (!takes(key)) return
     keyboard.down(hand, id, key, performance.now())
     drainSoon()
   }
@@ -699,6 +749,10 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           } else {
             if (incarnation !== null && incarnation !== frame.mark.incarnation) clearFrame()
             incarnation = frame.mark.incarnation
+            if (frame.watchesKeys !== null) {
+              keyboard.follow(frame.watchesKeys, performance.now())
+              setModifiers(keyboard.modifiers)
+            }
             const turn = ++publication
             const newest = () => current() && turn === publication
             void readPicture(source, signal).then((bitmap) => {
@@ -790,7 +844,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
             if (!live()) return
             // macOS reports no key that goes up while Command is down.
             if (event.metaKey) letGo('keyboard')
-            const key = machineKey(event)
+            const key = machineKey(event, keyboard.modifiers)
             if (key === null) return
             event.preventDefault()
             if (!event.repeat) keyDown('keyboard', event.code || event.key, key)
@@ -809,6 +863,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       ${hasFrame && html`
         <div role="group" aria-label=${source.label + ' 키 입력'} style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
           ${padKeys.map(([label, key]) => keyButton(label, key))}
+          ${modifiers.map(({ label, key }) => keyButton(label, key))}
           ${source.id === 'dos' && html`<button type="button" className="btn-ghost"
             onClick=${releaseController}>컨트롤러 놓기</button>`}
         </div>

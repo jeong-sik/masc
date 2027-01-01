@@ -346,6 +346,7 @@ let walk
       ?(cli_images = [])
       ?await_stop
       ?on_wait
+      ?on_wait_end
       ~net
       ~clock
       ~base_dir
@@ -385,6 +386,7 @@ let walk
     Exact_lane_walk.walk
       ?await_stop:(Option.map (fun await () -> Wait_ended (await ())) await_stop)
       ?on_wait
+      ?on_wait_end
       ?background_flow
       ~now:(fun () -> Eio.Time.now clock)
       ~quota_scope_of

@@ -228,8 +228,10 @@ let test_memory_capture_unwinds () =
     check int "no client started" 0 ran;
     raise Stop
   in
+  let dispatches = ref 0 in
   check_raises "the producer's exception reaches its caller" Stop
-    (fun () -> Memory_lane_usage.observe Make_room stop);
+    (fun () -> Memory_lane_usage.observe ~on_dispatch:(fun () -> incr dispatches) Make_room stop);
+  check int "a held or unserved client supplies no dispatch" 0 !dispatches;
   check (float 0.) "the provider hold is separate" 1. (count "held" -. held);
   check (float 0.) "both observed skips survive" 2. (visits () -. before);
   check (float 0.) "no usage was invented" reported (tokens ());

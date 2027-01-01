@@ -758,10 +758,11 @@ let check_memory_cli ~root ~runtime_id ~accept ~complete =
   let snapshot () = visits "reported", visits "unreported", tokens "input", tokens "output" in
   let reported, missing, input, output = snapshot () in
   let refused = http_refusals () in
+  let dispatches = ref 0 in
   let schema = `Assoc [ "type", `String "object" ] in
   let requirement = Exact.make_output_requirement ~schema ~minimum_guarantee:Json_syntax in
   in_eio_context (fun () ->
-    Memory.observe Read_range (fun () ->
+    Memory.observe ~on_dispatch:(fun () -> incr dispatches) Read_range (fun () ->
       match Capture.run_selected_cli ~base_dir:root ~runtime ~system_prompt:"" ~requirement
               ~prompt:"Return a decision" () with
       | Ok (`Assoc [ "ok", `Bool true ]) when accept ->
@@ -772,6 +773,7 @@ let check_memory_cli ~root ~runtime_id ~accept ~complete =
   let reported', missing', input', output' = snapshot () in
   check (float 0.) "client usage cannot identify a provider HTTP refusal" refused (http_refusals ());
   check int "one CLI invocation" 1 (reported' - reported + missing' - missing);
+  check int "the owner's receipt counts the client even without a usage report" 1 !dispatches;
   check int "only a complete client report counts" (Bool.to_int complete) (reported' - reported);
   let expect field before after spend =
     let value = if complete then Some (Option.value ~default:0 before + spend) else before in

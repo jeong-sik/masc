@@ -8,6 +8,7 @@ module Search = Workspace_memory_search_plan
 module Decision = Workspace_memory_decision
 module Log_store = Workspace_memory_log
 module Assignments = Server_workspace_memory_assignments
+module Effort = Server_workspace_memory_effort
 module Exact = Agent_core.Exact_output
 module Registry = Runtime_exact_output_registry
 module Slots = Exact_lane_slots
@@ -31,7 +32,8 @@ let compute work =
   Domain_pool_ref.submit_cpu_or_inline ~name:"workspace-curator-compute" work
 let raw_excerpt = Keeper_exact_flow_detail.raw_response_excerpt
 
-type withdrawal = Read_scope_changed | Pass_retired | Lane_changed | Input_committed of Inputs.losses
+type withdrawal = Effort.withdrawal =
+  | Read_scope_changed | Pass_retired | Lane_changed | Input_committed of Inputs.losses
 
 type callback_error = Superseded of withdrawal | Reader_unavailable of string
 
@@ -115,7 +117,7 @@ let stop_detail
 
 (* One walk over [slots], HTTP and CLI alike
    (RFC exact-lane-walks-one-slot-list). *)
-let walk_slots ~base_path ~check ~changed ~observe ~schema ~rendered_prompt ~validate slots =
+let walk_slots ~base_path ~check ~changed ~observe ~record ~schema ~rendered_prompt ~validate slots =
   match Eio_context.get_net_opt (), Eio_context.get_clock_opt () with
   | None, _ | _, None -> Error "server Eio net/clock context unavailable"
   | Some net, Some clock ->
@@ -133,6 +135,7 @@ let walk_slots ~base_path ~check ~changed ~observe ~schema ~rendered_prompt ~val
          ~codex_tools:`None
          ~await_stop
          ~on_wait:(fun wait -> observe (Waiting_for_slot (Exact_lane_walk.map_wait Slots.id wait)))
+         ~on_wait_end:(fun result ~elapsed_ms -> record (Effort.Wait_ended (result, elapsed_ms)))
          ~net
          ~clock
          ~base_dir:base_path
@@ -203,7 +206,7 @@ let heard one =
 type answer = Searches of Search.t | Assignments of Ledger.plan
 type ask_error = Interrupted of callback_error | Lane_unavailable of string
 
-let ask_step ~base_path ~check ~changed ~observe ~slots (batch : Request.batch) step =
+let ask_step ~base_path ~check ~changed ~observe ~record ~slots (batch : Request.batch) step =
   let contract shape wrap =
     let decode json = Argument_shape.read shape "workspace curator" json |> Result.map wrap in
     Argument_shape.schema shape, decode
@@ -221,8 +224,8 @@ let ask_step ~base_path ~check ~changed ~observe ~slots (batch : Request.batch) 
   let* () = ready () in
   observe Choosing_slot;
   let reply =
-    Memory_lane_usage.observe operation (fun () ->
-      walk_slots ~base_path ~check ~changed ~observe ~schema ~rendered_prompt
+    Memory_lane_usage.observe ~on_dispatch:(fun () -> record Effort.Dispatched) operation (fun () ->
+      walk_slots ~base_path ~check ~changed ~observe ~record ~schema ~rendered_prompt
         ~validate:(fun json -> decode json |> Result.map_error (fun _ -> Search.Invalid_plan))
         slots)
   in
@@ -438,6 +441,7 @@ type confirmations =
   | Confirmed of { totals : Assignments.t; batches : int; last : recorded_batch }
 
 type assignment_history = { since : float; confirmations : confirmations }
+type work_history = Effort.t
 
 let add_confirmation history last =
   let prior, batches = match history.confirmations with
@@ -494,6 +498,7 @@ type owner =
   ; mutable current_inventory : inventory option
   ; mutable current_progress : progress option
   ; mutable assignment_history : assignment_history
+  ; mutable work_history : work_history
   ; mutable last_pass : pass option
   ; mutable recorded : coverage
   ; in_flight_revisions : (string * Commits.store, int * Commits.rewrite option) Hashtbl.t
@@ -520,6 +525,10 @@ let withdrawal owner pass required = function
 let set_activity (owner : owner) activity =
   Stdlib.Mutex.protect owner.mutex (fun () -> owner.activity <- activity);
   owner.status_changed ()
+;;
+
+let record_work (owner : owner) update =
+  Stdlib.Mutex.protect owner.mutex (fun () -> owner.work_history <- update owner.work_history)
 ;;
 
 let run_reconciliation ~base_path keepers =
@@ -668,7 +677,9 @@ let run_step ~base_path ~owner ~check ~render ~ledger ~candidates batch step =
     let observe stage =
       set_activity owner (Walking_lane { since = Time_compat.now (); facts; visit; stage })
     in
-    let response = ask_step ~base_path ~check ~changed:owner.changed ~observe ~slots batch step in
+    let operation = match visit with Choosing_queries -> Effort.Search | Classifying _ -> Effort.Classify in
+    let record receipt = record_work owner (fun t -> Effort.record t operation receipt) in
+    let response = ask_step ~base_path ~check ~changed:owner.changed ~observe ~record ~slots batch step in
     (* Search failures say nothing about classification capacity. Never
        take this path for a cancellation or a lost read authority. *)
     let originals first rest =
@@ -872,7 +883,9 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable ~bases
            | None -> run_step ~base_path ~owner ~check ~render ~ledger ~candidates batch step
            | Some queries ->
              (match check () with
-              | Ok () -> Ok (Planned queries)
+              | Ok () ->
+                record_work owner Effort.reuse_search;
+                Ok (Planned queries)
               | Error (Superseded why) -> Ok (Retired why)
               | Error (Reader_unavailable detail) -> Error (Reading, detail))
          in
@@ -1010,6 +1023,9 @@ let run_pass ~base_path ~(owner : owner) ~woken_by =
       owner.current_inventory <- None;
       owner.current_progress <- None;
       let outcome = outcome owner.activity in
+      (match outcome with
+       | Ended (Withdrawn why) -> owner.work_history <- Effort.withdraw owner.work_history why
+       | Ended (Nothing_pending | Not_asked _ | Drained | Lane_silent | Host_failed _) | Raised _ -> ());
       (match outcome with
        | Ended (Withdrawn (Input_committed _)) -> ()
        | Ended (Withdrawn (Read_scope_changed | Pass_retired | Lane_changed)
@@ -1191,6 +1207,7 @@ module Status = struct
     ; current_inventory : inventory option
     ; current_progress : progress option
     ; assignment_history : assignment_history
+    ; work_history : work_history
     ; last_pass : pass option
     }
 
@@ -1212,6 +1229,7 @@ module Status = struct
                 ; current_inventory = owner.current_inventory
                 ; current_progress = owner.current_progress
                 ; assignment_history = owner.assignment_history
+                ; work_history = owner.work_history
                 ; last_pass = owner.last_pass
                 }))
            owner)
@@ -1359,34 +1377,6 @@ module Status = struct
     | Replacement_in_progress -> "replacing"
   ;;
 
-  let interruption = function
-    | Inputs.Read_unverified -> `String "read_unverified"
-    | Notice_without_proof -> `String "notice_without_proof"
-    | Disconnected_notices -> `String "disconnected_notices"
-    | Read_outside_chain -> `String "read_outside_chain"
-    | Predecessor_mismatch -> `String "predecessor_mismatch"
-  ;;
-
-  (* The set of failed checks already contains each distinct interruption
-     once. Older readers see one continuity check regardless of the count. *)
-  let input_checks (first, rest) =
-    let add loss (checks, breaks) =
-      let simple code = `String code :: checks, breaks in
-      match loss with
-      | Inputs.Subject_affected -> simple "subject"
-      | Neighbor_affected -> simple "neighbor"
-      | Conflict_unconfirmed -> simple "conflict"
-      | Previous_claims_unconfirmed -> simple "previous_claims"
-      | Source_bound_committed -> simple "source_bound"
-      | Continuity_unconfirmed why ->
-        let checks = if List.is_empty breaks then `String "continuity" :: checks else checks in
-        checks, interruption why :: breaks
-    in
-    let checks, breaks = List.fold_right add (first :: rest) ([], []) in
-    let details = if List.is_empty breaks then [] else ["continuity_checks", `List breaks] in
-    ("input_checks", `List checks) :: details
-  ;;
-
   let step_end_to_json = function
     | Nothing_pending -> `Assoc [ "kind", `String "nothing_pending" ]
     | Not_asked standing ->
@@ -1396,14 +1386,7 @@ module Status = struct
         ; "detail", `String (lane_standing_to_string standing)
         ]
     | Drained -> `Assoc [ "kind", `String "drained" ]
-    | Withdrawn why ->
-      let reason, detail = match why with
-        | Read_scope_changed -> "read_scope_changed", []
-        | Pass_retired -> "pass_retired", []
-        | Lane_changed -> "lane_changed", []
-        | Input_committed losses -> "input_committed", input_checks losses
-      in
-      `Assoc (("kind", `String "withdrawn") :: ("reason", `String reason) :: detail)
+    | Withdrawn why -> Effort.withdrawal_json why
     | Lane_silent -> `Assoc [ "kind", `String "lane_silent" ]
     | Host_failed (step, detail) ->
       `Assoc
@@ -1423,6 +1406,8 @@ module Status = struct
       ; "current_inventory", Json_encode.option inventory_json status.current_inventory
       ; "current_progress", Json_encode.option progress_json status.current_progress
       ; "assignment_history", assignment_history_json status.assignment_history
+      ; "work_history", Effort.to_json
+          ~since:(Masc_domain.iso8601_of_unix_seconds status.assignment_history.since) status.work_history
       ; ( "last_pass"
         , match status.last_pass with
           | None -> `Null
@@ -1532,6 +1517,7 @@ let start ~sw ~config =
     ; current_inventory = None
     ; current_progress = None
     ; assignment_history = { since = Time_compat.now (); confirmations = No_assignments }
+    ; work_history = Effort.empty
     ; last_pass = None
     ; recorded = complete
     ; in_flight_revisions = Hashtbl.create 8

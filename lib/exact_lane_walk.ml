@@ -22,6 +22,8 @@ let map_wait f wait =
   { wait with queues = List.map (fun (slots, snapshot) -> List.map f slots, snapshot) wait.queues }
 ;;
 
+type wait_end = Seat_granted | Wait_stopped
+
 type ('value, 'failure, 'stop) visit_end = ('value, 'failure, 'stop) Law.visit_end =
   | Answer of 'value
   | Advance of 'failure
@@ -156,7 +158,7 @@ type ('value, 'failure, 'stop) admission =
 
 (* The check and the move both run under the grant. A raise in either
    returns the seat just as a raise in the visit does. *)
-let visit_called ~stated_until ~visit ~on_advance ~last_failure choice =
+let visit_called ~after_grant ~visit ~on_advance ~last_failure choice =
   let next = choice.called.slot in
   let run () =
     match last_failure with
@@ -170,7 +172,7 @@ let visit_called ~stated_until ~visit ~on_advance ~last_failure choice =
   | None -> Step_ended (run ())
   | Some seat ->
     Fun.protect ~finally:(fun () -> Provider_admission.release_seat seat) (fun () ->
-      match stated_until next with
+      match after_grant next with
       | None -> Step_ended (run ())
       | Some until -> Held_after_wait until)
 ;;
@@ -178,6 +180,7 @@ let visit_called ~stated_until ~visit ~on_advance ~last_failure choice =
 let walk
       ?await_stop
       ?on_wait
+      ?on_wait_end
       ?background_flow
       ~now
       ~quota_scope_of
@@ -228,16 +231,25 @@ let walk
       in
       (* The admission callback runs exactly when the offer has no free
          seat, before queuing. The grant can come much later. *)
-      let waited = ref false in
+      let waiting_since = ref None in
       let before_wait queues =
-        waited := true;
-        Option.iter (fun report -> describe report queues) on_wait
+        Option.iter (fun report -> describe report queues) on_wait;
+        waiting_since := Some (Monotonic_deadline.start ())
       in
-      let stated_until slot =
-        if !waited then
+      let report_end result started =
+        Option.iter
+          (fun report -> report result ~elapsed_ms:(Monotonic_deadline.elapsed_ms started))
+          on_wait_end
+      in
+      (* Run the observer under the same release guard as the fresh
+         standing check, including when the grant is returned unused. *)
+      let after_grant slot =
+        match !waiting_since with
+        | None -> None
+        | Some started ->
+          report_end Seat_granted started;
           Runtime_candidate_standing.stated_until ~now:(now ())
             ~quota_scope_of ~candidate_backpressure_of slot
-        else None
       in
       let choice, stopped =
         match choose_or_stop ~seats ~on_wait:(Some before_wait) ~background_flow ~await_stop first rest with
@@ -256,9 +268,11 @@ let walk
       in
       let admission =
         match stopped with
-        | Some stop -> Step_ended (Stop stop)
+        | Some stop ->
+          Option.iter (report_end Wait_stopped) !waiting_since;
+          Step_ended (Stop stop)
         | None ->
-          (match visit_called ~stated_until ~visit ~on_advance ~last_failure choice with
+          (match visit_called ~after_grant ~visit ~on_advance ~last_failure choice with
            | admission -> admission
            | exception raised ->
              (* A visit that is cut ends the walk too. Nothing else tells the

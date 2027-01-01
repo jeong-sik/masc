@@ -408,6 +408,28 @@ let last_progress base_path =
 
 let assignment_history base_path = member "assignment_history" (operator_status base_path)
 
+let work_history base_path =
+  let status = operator_status base_path in
+  let history = member "work_history" status in
+  check bool "work and confirmed assignments belong to the same owner" true
+    (member "since" history = (member "assignment_history" status |> member "since"));
+  history
+;;
+
+let work_count history section field =
+  member section history |> member field |> Yojson.Safe.Util.to_int
+;;
+
+let wait_ms history operation =
+  member operation history |> member "wait_ms" |> Yojson.Safe.Util.to_number
+;;
+
+let check_walk history operation expected =
+  let count = work_count history operation in
+  check (triple int int int) (operation ^ " dispatches, grants and stopped waits") expected
+    (count "dispatched", count "granted", count "stopped")
+;;
+
 let check_outcomes label expected history =
   let open Yojson.Safe.Util in
   let row json =
@@ -564,6 +586,18 @@ let test_cross_language_search_before_classification () =
       check int "no invented replacement claims" 2 (List.length (Ledger.claims ledger));
       check_progress "two joins counted once across failed attempts, without new claims"
         (2, 2) (last_progress base_path);
+      let history = assignment_history base_path in
+      check_history "first publication and both split joins" (4, 3, Some 1) history;
+      check int "each split publication gained a supporter on a different claim" 2
+        (member "join_support_gains" history |> to_int);
+      let work = work_history base_path in
+      check_walk work "search" (2, 0, 0);
+      check_walk work "classify" (5, 0, 0);
+      check int "each generation includes failed or rejected visits exactly once"
+        (F.post_count first + F.post_count second)
+        (work_count work "search" "dispatched" + work_count work "classify" "dispatched");
+      check int "splitting the same request did not restore a retired plan" 0
+        (member "search_reuses" work |> to_int);
       let membership keeper claim =
         let id = Types.memory_id_of_claim claim in
         let source (fact, _) = match fact with
@@ -887,9 +921,16 @@ let test_withdraw_waiting_requests () =
       blocked (Curator.Classifying { other_sources = 0;
         coverage = { original_only = 0; omitted_neighbors = 0;
                      search_problems = Workspace_memory_search_plan.Problems.empty } });
+      check_walk (work_history base_path) "classify" (0, 0, 0);
       commit_facts ~base_path ~keeper_id:"pilot" []);
     check int "removing a subject leaves the queue" 0 (queue ());
     check int "no claim for a withdrawn fact" 0 (claim_count base_path);
+    let stopped = work_history base_path in
+    check_walk stopped "classify" (0, 0, 1);
+    check int "one retired pass despite its subsequent empty read" 1
+      (work_count stopped "withdrawals" "input_committed");
+    check bool "the real wait for the busy client was timed" true (wait_ms stopped "classify" > 0.);
+    check bool "refresh cannot recount an ended wait" true (stopped = work_history base_path);
     after_pass ~clock base_path free_lane;
     after_pass ~clock base_path (fun () -> commit_facts ~base_path ~keeper_id:"pilot" ["published"]);
     after_pass ~clock base_path busy_lane;
@@ -920,6 +961,13 @@ let test_withdraw_waiting_requests () =
       blocked Curator.Choosing_queries;
       free_lane ());
     check int "replacing the lane releases the search wait" 0 (queue ());
+    let work = work_history base_path in
+    check_walk work "classify" (2, 0, 1);
+    check_walk work "search" (1, 0, 5);
+    check int "three authority changes retired a pass each" 3
+      (work_count work "withdrawals" "read_scope_changed");
+    check int "authority read failure stopped the wait without a lane change" 1
+      (work_count work "withdrawals" "lane_changed");
     check (list (list string)) "only fresh classifications" [["published"]; ["new fact"]] (assigned ());
     check int "the replacement planned the lookup before classifying" 3 (F.post_count server);
     check int "no lost fact and no duplicate" 2 (claim_count base_path)
@@ -1367,11 +1415,27 @@ let test_ordinary_commits scenario () =
       match scenario with
       | `Continuous ->
         let batches = [[initial]; [fresh; queued; later]] in
+        let work = work_history base_path in
+        check_walk work "search" (2, 1, 0);
+        check_walk work "classify" (2, 0, 0);
+        check bool "the queued search was timed" true (wait_ms work "search" > 0.);
+        check bool "unrelated writes caused no retirement" true (member "withdrawals" work = `Assoc []);
         check (list (list string)) "each subject is planned once across the two reads" batches plans;
         check (list (list string)) "writes during the wait, search and classification all get a new pass"
           batches (assigned ());
         check int "all five facts reached the ledger" 5 (claim_count base_path)
-      | `Restored | `Gap | `Recovery ->
+      | (`Restored | `Gap | `Recovery) as interrupted ->
+        let work = work_history base_path in
+        check_walk work "search" (2, 0, 0);
+        check_walk work "classify" (1, 0, 0);
+        check int "the next successful pass leaves the withdrawal visible" 1
+          (work_count work "withdrawals" "input_committed");
+        let section, field = match interrupted with
+          | `Restored -> "input_checks", "subject"
+          | `Gap -> "continuity_checks", "predecessor_mismatch"
+          | `Recovery -> "continuity_checks", "notice_without_proof"
+        in
+        check int "the failed dependency is still known" 1 (work_count work section field);
         check (list (list string)) "the current subjects require a new plan"
           [[initial]; [initial; fresh]] plans;
         check (list (list string)) "no stale generation survives a broken chain" [[initial; fresh]] (assigned ());
@@ -1511,6 +1575,13 @@ let test_search_after_withdrawal scenario () =
       | `Invalid -> [subject; removed], 2
     in
     check int "only the uninterrupted, complete expansion survives" expected (Atomic.get searches);
+    let work = work_history base_path in
+    check_walk work "search" (expected, 0, 0);
+    check_walk work "classify" (2, 0, 0);
+    check int "one withdrawal even with multiple broken checks" 1
+      (work_count work "withdrawals" "input_committed");
+    check int "only the validated reuse counts" (if expected = 1 then 1 else 0)
+      (member "search_reuses" work |> Yojson.Safe.Util.to_int);
     check (list (list string)) "the classifier always decides again"
       [[subject]; [subject]] (assigned ());
     check (list (pair (list string) bool)) "fresh sources and correct fallback state"
@@ -3161,6 +3232,9 @@ let test_assignment_history () =
       (history = assignment_history base_path));
   run_owner (fun () ->
     check int "prior claims remain" 2 (claim_count base_path);
+    let work = work_history base_path in
+    check_walk work "search" (0, 0, 0);
+    check_walk work "classify" (0, 0, 0);
     check_history "a new owner starts without replay" (0, 0, None) (assignment_history base_path);
     check_outcomes "the new owner has no assignments" [] (assignment_history base_path))
 ;;

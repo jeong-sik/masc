@@ -244,6 +244,11 @@ let test_curator_status_follows_the_current_reader () =
         (observed |> member "assignment_history" |> member "confirmed" |> Yojson.Safe.Util.to_int);
       Alcotest.(check bool) "an empty history carries no unconfirmed outcome" true
         (observed |> member "assignment_history" |> member "outcomes" = `List []);
+      let work = member "work_history" observed in
+      Alcotest.(check bool) "an inventory failure withdrew no model request" true
+        (member "withdrawals" work = `Assoc []);
+      Alcotest.(check int) "the owner attempted no classification" 0
+        (work |> member "classify" |> member "dispatched" |> Yojson.Safe.Util.to_int);
       let outcome = observed |> member "last_pass" |> member "outcome" in
       let failure = member "classification" outcome in
       Alcotest.(check bool) "operator can diagnose the failed pass" true

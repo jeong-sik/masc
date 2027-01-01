@@ -44,6 +44,10 @@ type 'slot wait =
 val map_wait : ('a -> 'b) -> 'a wait -> 'b wait
 (** Keep only the slot information the reader needs. *)
 
+type wait_end = Seat_granted | Wait_stopped
+(** A grant can still be held on rechecking the provider deadline.
+    [Wait_stopped] means [await_stop] won with no seat. *)
+
 (** How one visit ended. *)
 type ('value, 'failure, 'stop) visit_end =
   | Answer of 'value  (** The slot answered and the lane accepted the value. *)
@@ -164,6 +168,11 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
 
     [on_wait] observes a step that found every offered seat busy. It
     runs before queuing, with no seat held, and must not block.
+    [on_wait_end] reports one result for that whole offer across all its
+    queues. Monotonic time runs from after [on_wait] until the choice
+    returns, before rechecking the provider or calling the slot. An
+    immediate choice, cancellation or exception has no wait result. The
+    observer must not block and may run while the seat is held.
 
     [await_stop], when given, runs beside each wait, for a lane whose
     question can end before a seat frees. When it returns, the walk leaves
@@ -190,6 +199,7 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
 val walk
   :  ?await_stop:(unit -> 'stop)
   -> ?on_wait:('slot wait -> unit)
+  -> ?on_wait_end:(wait_end -> elapsed_ms:float -> unit)
   -> ?background_flow:Llm_provider.Slot_scheduler.background_flow
   -> now:(unit -> float)
   -> quota_scope_of:('slot -> Runtime_quota_window.scope option)

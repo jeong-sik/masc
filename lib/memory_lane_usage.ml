@@ -110,7 +110,7 @@ let describe ({ visit; receipt } : Slot.live) =
 
 let http_refusal live = (describe live).refusal
 
-let record labels ({ visit; receipt } as live : Slot.live) =
+let record ~on_dispatch labels ({ visit; receipt } as live : Slot.live) =
   let { transport; outcome; refusal } = describe live in
   let add measure n =
     let name, detail = counter measure in
@@ -120,6 +120,7 @@ let record labels ({ visit; receipt } as live : Slot.live) =
   in
   let dispatched coverage =
     add coverage 1;
+    on_dispatch ();
     match refusal with
     | Some group ->
       let labels = labels @ [ snd (counter coverage); status_label group ] in
@@ -150,11 +151,11 @@ let current_labels () =
   Option.fold ~none:[] ~some:labels (Eio.Fiber.get scope)
 ;;
 
-let observe operation walk =
+let observe ?(on_dispatch = fun () -> ()) operation walk =
   let capture = Capture.create () in
   Fun.protect
     ~finally:(fun () ->
-      Option.iter (List.iter (record (labels operation))) (Capture.live_observations capture))
+      Option.iter (List.iter (record ~on_dispatch (labels operation))) (Capture.live_observations capture))
     (fun () -> Eio.Fiber.with_binding scope operation (fun () -> Capture.with_capture capture walk))
 ;;
 

@@ -780,8 +780,11 @@ Only the first search request of the next read can use them. The host
 rebuilds the complete question and compares its digest, ordered subject
 identities and each subject's writer-confirmed revision and snapshot digest.
 Every subject must still be present on its uninterrupted chain. The operator
-reader decisions, lane generation and slot order must agree. A changed
-group, file-bound subject, interrupted or offline writer, another write
+reader decisions, lane generation and slot order must agree. A Keeper's
+last comparison source can disappear from the inventory. When the set
+of owners changes, the host reconfirms earlier read decisions, including
+those for owners that left, and still checks the new read. A changed
+subject group, file-bound subject, interrupted or offline writer, another write
 before the fresh read is installed, prompt reset or lane change discards
 the expansion. The host checks the new read before using the terms.
 

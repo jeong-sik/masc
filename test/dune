@@ -4924,7 +4924,7 @@
 (test
  (name test_workspace_memory_request)
  (modules test_workspace_memory_request)
- (libraries alcotest  masc.agent_core.digest yojson masc masc.masc_core eio eio_main))
+ (libraries alcotest masc.agent_core masc.agent_core.digest yojson masc masc.masc_core eio eio_main))
 
 (test
  (name test_workspace_memory_capture)

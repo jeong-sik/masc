@@ -167,10 +167,10 @@ let tools ?under_pressure ~visit ~pool_state ~(config : Workspace.config)
       ~fits_ceiling:(Tool_projection.within_ceiling ~model_projection:result_projection)
       ~args:(`Assoc file) |> answer "Read" in
   let compete next =
-    (* Control when the deferred continuation runs without a lasting
-       Keeper or a wakeup. The child inherits the caller's fiber bindings
-       but only starts its own preflight after the parent scope closes. *)
-    let deferred () =
+    (* The child inherits the caller's fiber bindings. Exercise both
+       orders without a lasting Keeper or a wakeup: the parent leaves
+       before the child starts, or while the child is queued for a VM. *)
+    let deferred order =
       Eio.Switch.run @@ fun sw ->
       let start, go = Eio.Promise.create () in
       let pending = ref None in
@@ -179,13 +179,22 @@ let tools ?under_pressure ~visit ~pool_state ~(config : Workspace.config)
           Eio.Promise.await start;
           let factory = Keeper_sandbox_factory.create_for_switch ~sw ~config ~meta in
           run ~turn_sandbox_factory:(Some factory)));
+        (match order with
+         | `After_return -> ()
+         | `While_queued ->
+           Eio.Promise.resolve go ();
+           next ());
         Keeper_tool_execution.success_data (`Assoc ["ok", `Bool true])
       in
       ignore (Remote.with_workspace_dispatch (fun () -> execute ~defer ["cat"; path]));
       match !pending with
       | None -> failwith "Execute did not defer the command"
       | Some job ->
-        Eio.Promise.resolve go ();
+        (match order with
+         | `After_return -> Eio.Promise.resolve go ()
+         | `While_queued ->
+           let marker = Filename.concat config.base_path ".dispatcher-returned" in
+           Out_channel.with_open_text marker (fun _ -> ()));
         answer "deferred Execute" (Eio.Promise.await_exn job)
     in
     let query () =
@@ -211,11 +220,11 @@ let tools ?under_pressure ~visit ~pool_state ~(config : Workspace.config)
       (match tool with
        | `Execute -> verify (member "output" (execute ["cat"; path]))
        | `Read -> verify (member "content" (read ()))
-       | `Deferred -> verify (member "output" (deferred ()))
+       | `Deferred order -> verify (member "output" (deferred order))
        | `Code_query -> query ());
       let marker = Filename.concat config.base_path (Printf.sprintf ".checked-dispatch-%d" i) in
       Out_channel.with_open_text marker (fun _ -> ()))
-      [`Execute; `Execute; `Read; `Deferred; `Code_query]
+      [`Execute; `Execute; `Read; `Deferred `After_return; `Deferred `While_queued; `Code_query]
   in
   let run () =
     let written = Keeper_tool_filesystem_runtime.handle_file_write_with_outcome

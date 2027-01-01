@@ -150,7 +150,8 @@ def exercise_queue(ssh, overview, inventory, start_keeper):
         active = [(name, start(stack, name)) for name in ("dispatch-a", "dispatch-b")]
         for _, proc in active:
             granted(proc)
-        cases = ("Execute cold", "Execute refresh", "Read refresh", "deferred Execute", "keeper_code_query")
+        cases = ("Execute cold", "Execute refresh", "Read refresh", "deferred Execute",
+                 "overlapping Execute", "keeper_code_query")
         for index, label in enumerate(cases):
             assert overview()["capacity"]["busy"] == 2
             boots, probes, requests = counts()
@@ -161,6 +162,14 @@ def exercise_queue(ssh, overview, inventory, start_keeper):
             name = f"dispatch-next-{index}"
             later = start(stack, name)
             await_result(lambda: waiting() == 2)
+            if label == "overlapping Execute":
+                # Only now let the parent scope close. Both slots stay
+                # occupied until the child's handoff belongs to it alone.
+                keeper.stdin.write(b"r")
+                keeper.stdin.flush()
+                returned = base / ".dispatcher-returned"
+                await_result(lambda: returned.exists() or keeper.poll() is not None)
+                assert returned.is_file() and waiting() == 2 and keeper.poll() is None, label
             owner, first = active.pop(0)
             run(first, owner)
             granted(later)

@@ -123,6 +123,56 @@ it('keeps known harm across rework, withdrawal and unassessed changes until expl
   expect(quality()).toContain('0 / 1')
 })
 
+it('expires clean assessments on rework, retraction and change of revision, including after reimport', async () => {
+  const { page, submit, press, register, observe, file, upload } = mount()
+  press('과거 기록 비교')
+  submit('비교 계획')
+  register('case', 'candidate')
+  const pending = () => within(page.getByRole('region', { name: '추가 지원' }))
+    .getByText('품질 확인 필요').nextElementSibling!.textContent
+  for (const state of ['revoked', 'rework', 'unknown']) {
+    observe('a', 'accepted', '2')
+    observe('a', 'executed')
+    expect(pending()).toBe('0건')
+    observe('a', state)
+    observe('a', 'approved')
+    expect(pending()).toBe('1건')
+  }
+  observe('a', 'accepted', '3')
+  observe('b', 'approved')
+  expect(pending()).toBe('1건')
+  observe('a', 'approved')
+  expect(pending()).toBe('1건')
+  observe('a', 'assessed', '5')
+  expect(pending()).toBe('0건')
+  observe('a', 'assessed', '5', undefined, 'unknown')
+  expect(pending()).toBe('1건')
+  const snapshot = file()
+  press('비교 닫기')
+  press('이 탭의 비교 기록 지우기')
+  upload(async () => JSON.stringify(snapshot))
+  await page.findByRole('form', { name: '업무 등록' })
+  expect(pending()).toBe('1건')
+  expect(page.getByText(/품질을 확정할 수 없습니다/)).toBeTruthy()
+  expect(file()).toEqual(snapshot)
+})
+
+it('rounds the displayed means without rounding the records or ranking identical displays', () => {
+  const { page, submit, press, register, observe, file } = mount()
+  press('과거 기록 비교')
+  submit('비교 계획')
+  for (const value of ['1', '2', '2']) {
+    register('row-' + file().entries.length, 'baseline')
+    observe('same', 'assessed', value)
+  }
+  register('candidate', 'candidate')
+  observe('same', 'assessed', '1.66667')
+  const report = within(page.getByRole('region', { name: '집단별 비교' }))
+  expect(report.getAllByText('1.6667 분')).toHaveLength(2)
+  expect(report.getByText(/표시 정밀도에서 두 집단의 평균이 같습니다/)).toBeTruthy()
+  expect(file().entries.at(-1)?.history[0]).toMatchObject({ value: 1.66667 })
+})
+
 it.each([3, 0.1])('does not claim a difference for unequal sample sizes at %s', async value => {
   const { page, press, register, observe, file, submit, upload } = mount()
   press('과거 기록 비교')

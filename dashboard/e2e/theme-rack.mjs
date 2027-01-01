@@ -615,6 +615,9 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   }
   const saves = []
   const newer = { ...office, name: '서버에서 바꾼 결과 전달', revision: 'e'.repeat(64) }
+  // The setup wizard first exercises a workspace with no groups. Add
+  // one through a real refresh while an operator has a cable draft open.
+  let readerGoals = null
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const req = route.request()
     const { op, vars } = parseGraphqlRequest(req.url(), { body: req.postData() }) ?? {}
@@ -655,9 +658,9 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
       offer(outJack('domain:verifier', 'verdict_stopped'), 'VERDICT', rejected),
     ]
     json.data.patchbay.goalThroughput.linkedGoalIds = ['office-ledger', 'office-documents', 'review-chain']
-    json.data.patchbay.groups.push({
+    if (readerGoals !== null) json.data.patchbay.groups.push({
       id: 'readers', name: '문서 검토팀', description: '', instructions: '',
-      goals: ['office-documents', 'review-chain'], requiredIdentities: [], members: [], outJacks: [], checks: [],
+      goals: readerGoals, requiredIdentities: [], members: [], outJacks: [], checks: [],
       checkRuns: { __typename: 'PatchbayCheckRunsListing', unreadableRows: 0, endVerified: true, runs: [] },
     })
     return route.fulfill({ response, json })
@@ -765,12 +768,22 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await settings.getByTestId('pb-cable-excl').waitFor()
   await filter.selectOption('has_ref:verification')
   assert.equal(await filter.inputValue(), 'has_ref:verification')
+  const refresh = page.locator('.ln-hero-actions').getByRole('button', { name: '새로고침', exact: true })
+  readerGoals = ['office-documents', 'review-chain']
+  await refresh.click()
   await filter.selectOption('group_goals:readers')
   assert.equal(await filter.inputValue(), 'group_goals:readers')
   const selection = settings.getByLabel('선택한 목표')
+  const selectedIds = () => selection.locator('dd').evaluateAll(nodes => nodes.map(node => node.title))
+  assert.deepEqual(await selectedIds(), readerGoals)
   await selection.scrollIntoViewIfNeeded()
   assert.ok(await selection.evaluate(el => el.scrollWidth <= el.clientWidth), 'Group goals must wrap inside the inspector')
   await capture(page, size + '-rack-follow-group-goals')
+  readerGoals = ['office-ledger']
+  await refresh.click()
+  await selection.getByTitle('office-ledger', { exact: true }).waitFor()
+  assert.deepEqual(await selectedIds(), readerGoals)
+  assert.equal(await filter.inputValue(), 'group_goals:readers')
   await filter.selectOption('any')
   await settings.getByRole('button', { name: '설정 닫기', exact: true }).click()
   assert.ok(await page.getByTestId('patchbay-save-btn').isDisabled(), 'Restoring the two filters should restore the saved draft')

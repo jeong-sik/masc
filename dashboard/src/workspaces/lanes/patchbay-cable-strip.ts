@@ -135,7 +135,9 @@ function SelectedGoals({ cable, gateChoices }: Pick<CableStripProps, 'cable' | '
   return html`
     <dl className="pb-cable-goals" aria-label="선택한 목표">
       ${group && html`<dt>${group.name || group.id} · 현재 목표</dt>
-        <dd>${group.goals.map(id => gateChoices.goalTitleById.get(id) || id).join(' · ') || '없음'}</dd>`}
+        ${group.goals.length ? group.goals.map(id => html`
+          <dd key=${id} title=${id}>${gateChoices.goalTitleById.get(id) || id}</dd>
+        `) : html`<dd>없음</dd>`}`}
       ${filterId && goal(filterId === gateId ? '필터와 통과 조건의 목표' : '필터 목표', filterId)}
       ${gateId && gateId !== filterId && goal('통과 조건 목표', gateId)}
     </dl>

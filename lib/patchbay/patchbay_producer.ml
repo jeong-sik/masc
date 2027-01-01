@@ -1036,6 +1036,24 @@ let output_key ({ owner; port } : FC.out_jack) = (kind_of owner, at_witness port
 
 let signal_cases jack = fields_at (output_key jack)
 
+let event_references (jack : FC.out_jack) =
+  match jack.owner with
+  | FC.Mod_utility _ ->
+      (* Utilities forward the event that reaches them. They have no
+         independent producer and may be wired before their inputs. *)
+      FC.produced_ref_kinds jack.port
+  | FC.Mod_keeper _ | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier
+  | Mod_panel _ | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _ | Mod_walk _ ->
+      match signal_cases jack with
+      | [] -> []
+      | [ fields ] -> fields.references
+      | cases ->
+          List.filter (fun kind -> List.exists (fun fields ->
+              List.exists (FC.equal_payload_ref_kind kind) fields.references) cases)
+            FC.all_payload_ref_kinds
+
+let validate_graph = S.validate_graph ~event_references
+
 type local_output =
   | Panel_all
   | Panel_settled

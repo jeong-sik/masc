@@ -20,7 +20,7 @@ let test_signal_allows_group_feedback_cycle () =
           (Patchbay_signal.Filter_verdict Patchbay_signal.Verdict_rejected) ();
     ]
   in
-  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables with
+  match Patchbay_producer.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables with
   | Ok () -> ()
   | Error errs ->
       let msg =
@@ -50,7 +50,7 @@ let test_signal_rejects_utility_combinational_cycle () =
         ~to_port:Patchbay_first_class.In_utility_trigger ();
     ]
   in
-  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities ~walks:[] ~cables with
+  match Patchbay_producer.validate_graph ~patch_id:"p" ~utilities ~walks:[] ~cables with
   | Ok () -> Alcotest.fail "expected combinational cycle to be rejected"
   | Error errs ->
       let has_cycle =
@@ -97,7 +97,7 @@ let test_signal_rejects_bad_branches_quorum_and_refs () =
         ~filter:(Patchbay_signal.Filter_has_ref Patchbay_first_class.Task_ref) ();
     ]
   in
-  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities ~walks:[] ~cables with
+  match Patchbay_producer.validate_graph ~patch_id:"p" ~utilities ~walks:[] ~cables with
   | Ok () -> Alcotest.fail "expected validation errors"
   | Error errs ->
       let exists_err pred = List.exists pred errs in
@@ -135,6 +135,22 @@ let test_signal_rejects_a_filter_ref_the_source_never_produces () =
     Alcotest.(check bool) "a group filter requires a valid slug" true
       (Result.is_error (Patchbay_toml.parse_filter raw)))
     ["group_goals:"; "group_goals:two words"; "group_goals:one,two"];
+  let accepts from filter =
+    Result.is_ok (Patchbay_toml.parse_toml ~id:"receive"
+      (Printf.sprintf {|[patch]
+name = "Receive"
+[[cables]]
+id = "selected"
+from = "%s"
+to = "keeper:lead.in.inbox"
+when = "%s"
+|} from filter)) in
+  Alcotest.(check bool) "the all port of a Goal producer is eligible" true
+    (accepts "domain:goals.out.all" "group_goals:team");
+  Alcotest.(check bool) "the same port on a Board has no Goal pointer" false
+    (accepts "domain:board.out.all" "group_goals:team");
+  Alcotest.(check bool) "the previously valid port contract still reads" true
+    (accepts "keeper:alice.out.turn_closed" "goal:existing");
   let cables =
     [
       make_cable ~id:"bad-ref"
@@ -153,7 +169,7 @@ let test_signal_rejects_a_filter_ref_the_source_never_produces () =
         ~filter:(Patchbay_signal.Filter_group_goals (must_id "team")) ();
     ]
   in
-  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables with
+  match Patchbay_producer.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables with
   | Ok () -> Alcotest.fail "expected validation errors"
   | Error errs ->
       Alcotest.(check bool)
@@ -191,7 +207,7 @@ let test_an_exact_request_is_heard_on_its_own_jack_alone () =
       ("out.all", Patchbay_first_class.Out_all, false);
     ];
   let saved from_port =
-    Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[]
+    Patchbay_producer.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[]
       ~cables:
         [
           make_cable ~id:"ask" ~from_owner:addon ~from_port
@@ -394,7 +410,7 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
     ]
   in
   (match
-     Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables:turnless_addon_cables
+     Patchbay_producer.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables:turnless_addon_cables
    with
   | Ok () -> Alcotest.fail "expected turnless addon -> addon cycle to fail"
   | Error errs ->
@@ -426,7 +442,7 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
         ~to_port:(Patchbay_first_class.In_addon_act "publish_card") ();
     ]
   in
-  (match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables:valid_cables with
+  (match Patchbay_producer.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables:valid_cables with
   | Ok () -> ()
   | Error errs ->
       let msg =
@@ -477,7 +493,7 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
         ~filter:(Patchbay_signal.Filter_tool_name "other_tool") ();
     ]
   in
-  (match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables:invalid_cables with
+  (match Patchbay_producer.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables:invalid_cables with
   | Ok () -> Alcotest.fail "expected invalid tool/addon cables to fail"
   | Error errs ->
       let has pred = List.exists pred errs in
@@ -590,7 +606,7 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
         ~filter:(Patchbay_signal.Filter_goal_id "g-1") ();
     ]
   in
-  (match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables:goal_cables with
+  (match Patchbay_producer.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables:goal_cables with
   | Ok () -> ()
   | Error errs ->
       Alcotest.failf "expected goal-scoped cables valid, got: %s"
@@ -775,7 +791,7 @@ let test_signal_union_tarjan_scc () =
       edge "m4" "loop" "shared";
     ]
   in
-  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables:mb_cables with
+  match Patchbay_producer.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables:mb_cables with
   | Ok () -> Alcotest.fail "expected multi-branch cycle to be rejected"
   | Error errs ->
       Alcotest.(check bool)

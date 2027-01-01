@@ -703,6 +703,13 @@ describe('patchbay-model', () => {
     expect(visible('g-alpha')).toEqual(['builders', 'reviewers'])
     expect(visible('g-beta')).toEqual(['reviewers'])
     expect(visible('g-missing')).toEqual([])
+    const remaining = snap.groups.filter(group => group.id !== 'reviewers')
+    expect(filterPatchByGoal(patch, remaining, 'g-beta').visibleCables).toEqual([])
+    const unread = filterPatchByGoal(patch, remaining, 'g-beta',
+      [{ idOrFile: 'reviewers', reason: 'invalid_toml', detail: null }])
+    expect(unread.visibleCables.map(c => c.id)).toEqual(['reviewers'])
+    expect(unread.activeGroupIds.has('reviewers')).toBe(false)
+    expect(unread.activeModuleKeys?.has('domain:goals')).toBe(false)
   })
 
   it('classifies signal kinds, evaluates gate expressions, and filters cables by focused Goal', () => {

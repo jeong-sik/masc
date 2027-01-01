@@ -355,6 +355,11 @@ val signal_cases : Patchbay_first_class.out_jack -> signal_fields list
     Availability of a specific installation is separate. Host paths use their
     own writer, channel and effect rules. Utility outputs forward their inputs. *)
 
+val validate_graph : Patchbay_signal.graph_check
+(** The graph check for reading and saving a patch. Group Goal filters
+    require an actual event carrying a Goal on the selected source jack.
+    Existing filters retain their stored port contracts. *)
+
 type local_output =
   | Panel_all
   | Panel_settled

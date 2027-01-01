@@ -125,7 +125,7 @@ val parse_toml : id:string -> string -> (patch_doc, parse_error) result
     - [judge] on every cable from [out.tool_input] and on no other: the id of the
       judge that reads the calls ([""] is read, and the wiring laws refuse it);
     - {!needs_operator_authority} requires [operator_authority = true];
-    - static graph validity via {!Patchbay_signal.validate_graph}.
+    - static graph validity via {!Patchbay_producer.validate_graph}.
 
     The document may be a draft that names no owner yet, so it is read even
     when it is [Shared] and wires a Keeper's connector path. {!authorize_write}

@@ -854,18 +854,21 @@ let validate_utility (utility_id, (spec : utility_spec)) =
       | Ok () -> []
       | Error reason -> [ Invalid_switch_branches { utility_id; reason } ])
 
-let validate_filter_refs (cable : cable) =
+let validate_filter_refs ~event_references (cable : cable) =
+  (* Existing filters were saved against the wider port contract. Tightening
+     that contract on read could invalidate an entire stored patch. *)
+  let legacy kind = Some (kind, FC.produced_ref_kinds cable.from_jack.port) in
   let required =
     match cable.filter with
-    | Filter_has_ref kind -> Some kind
-    | Filter_goal_id _ | Filter_group_goals _ -> Some FC.Goal_ref
+    | Filter_has_ref kind -> legacy kind
+    | Filter_goal_id _ -> legacy FC.Goal_ref
+    | Filter_group_goals _ -> Some (FC.Goal_ref, event_references cable.from_jack)
     | Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _
     | Filter_verdict _ | Filter_tool_name _ -> None
   in
   match required with
   | None -> []
-  | Some required ->
-      let produced = FC.produced_ref_kinds cable.from_jack.port in
+  | Some (required, produced) ->
       if List.exists (FC.equal_payload_ref_kind required) produced then
         []
       else
@@ -993,7 +996,7 @@ let validate_tool_input_cable (cable : cable) =
   else if chooses_effects then [ Effects_on_another_jack { cable_id = cable.id } ]
   else []
 
-let validate_cable ~utilities ~walks (cable : cable) =
+let validate_cable ~event_references ~utilities ~walks (cable : cable) =
   let jack_errors = function
     | Ok () -> []
     | Error errors ->
@@ -1007,7 +1010,7 @@ let validate_cable ~utilities ~walks (cable : cable) =
   jack_errors (FC.validate_out_jack ~utilities ~walks cable.from_jack)
   @ jack_errors (FC.validate_in_jack ~utilities ~walks cable.to_jack)
   @ payload_errors
-  @ validate_filter_refs cable
+  @ validate_filter_refs ~event_references cable
   @ validate_tool_filter cable
   @ validate_connector_cable cable
   @ validate_owner_mention_cable cable
@@ -1032,7 +1035,14 @@ let duplicates ~equal ids =
   in
   loop [] [] ids
 
-let validate_graph ~patch_id ~utilities ~walks ~cables =
+type graph_check =
+  patch_id:string ->
+  utilities:(FC.slug * utility_spec) list ->
+  walks:FC.slug list ->
+  cables:cable list ->
+  (unit, validation_error list) result
+
+let validate_graph ~event_references ~patch_id ~utilities ~walks ~cables =
   let utility_errors =
     (duplicates ~equal:FC.equal_slug (List.map fst utilities)
     |> List.map (fun id -> Duplicate_utility_id (FC.slug_to_string id)))
@@ -1049,7 +1059,7 @@ let validate_graph ~patch_id ~utilities ~walks ~cables =
     List.map (fun (id, spec) -> (id, utility_kind_of_spec spec)) utilities
   in
   let cable_errors =
-    List.concat_map (validate_cable ~utilities:fc_utilities ~walks) cables
+    List.concat_map (validate_cable ~event_references ~utilities:fc_utilities ~walks) cables
   in
   let cycle_errors =
     match FC.validate_turnless_cycles [ patch_edges ~patch_id cables ] with

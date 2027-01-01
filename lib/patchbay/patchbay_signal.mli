@@ -394,7 +394,7 @@ type validation_error =
 
 val validation_error_to_string : validation_error -> string
 
-val validate_graph :
+type graph_check =
   patch_id:string ->
   utilities:(Patchbay_first_class.slug * utility_spec) list ->
   walks:Patchbay_first_class.slug list ->
@@ -407,3 +407,10 @@ val validate_graph :
     {!Patchbay_first_class}'s; this function adds the cable id and the filter.
     Cycles across patches are {!Patchbay_first_class.validate_turnless_cycles}
     over {!patch_edges} of every enabled patch. *)
+
+val validate_graph :
+  event_references:(Patchbay_first_class.out_jack -> Patchbay_first_class.payload_ref_kind list) ->
+  graph_check
+(** Supply the observed source contract to avoid a dependency from the
+    signal types back to their producers. Use {!Patchbay_producer.validate_graph}
+    to check a patch. *)

@@ -259,6 +259,25 @@ when = "goal:launch"
     (* No names leak from group delivery. A direct cable to the first
        Keeper and a group cable coalesce iff the group picked that Keeper. *)
     let peer = add_team ~base_path:t.base router writer keeper in
+    let measured = "domain:goals.out.measured" in
+    let watch_cable = cable "watch" measured ~extra:{|when = "group_goals:review"|} in
+    let watch = Plan.draft ^ watch_cable in
+    let rehearse () = fst (results (run ~goal_id:(`String goal) measured watch)) in
+    let outside = rehearse () in
+    check_paths "a group with no Goals sends no measurement" [] (paths outside);
+    check_skips "the filter explains why" ["watch", "goal_mismatch"] outside;
+    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
+    let id = get_ok (Patchbay_first_class.validate_slug "review") in
+    let review_group = match get_ok (Keeper_group_config.load_one ~config_root ~id) with
+      | Some group -> group
+      | None -> Alcotest.fail "missing rehearsal group" in
+    let set_goals goals =
+      get_ok (Keeper_group_config.save_atomic ~config_root {review_group with goals}) in
+    set_goals [goal];
+    check_paths "the same personal draft follows the group's updated Goals"
+      ["wake", ["watch"]] (paths (rehearse ()));
+    set_goals [];
+    check_paths "removing a Goal also changes the next rehearsal" [] (paths (rehearse ()));
     let team_request = "group:review.out.approval_requested" in
     let team_draft = Plan.draft ^ cable ~exclude:true "audit" team_request ~extra:{|when = "goal:launch"|} in
     status "a group approval requires the requester" 400 (run ~tool team_request team_draft).status;
@@ -292,7 +311,6 @@ exclude_actor = false
       paths primary
     in
     let one = ["wake", ["direct"; "owner"]] and two = ["wake", ["direct"]; "wake", ["owner"]] in
-    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
     Fs_compat.mkdir_p (Patchbay_toml.patches_dir ~config_root);
     let compare agent_name change =
       let row = match Masc.Patchbay_kept_sources.prepare_patchbay_task_source config change with
@@ -333,12 +351,18 @@ exclude_actor = false
       (Keeper_event_queue_persistence.durable_state_exists_result ~base_path:t.base ~keeper_name:keeper));
     Alcotest.(check bool) "no publication" false
       (Sys.file_exists (Patchbay_toml.patch_file_path ~config_root ~id:Plan.patch_id));
-    let saved = Plan.save_patch router writer (document true) in
+    let saved = Plan.save_patch router writer (document true ^ watch_cable) in
     status "an intervening save takes precedence" 409 (run task request).status;
     let checked, _ = results (run ~revision:(U.member "revision" saved)
       ~goal_id:(`String goal) task (document true)) in
     check_paths "rehearsing an existing revision" (paths linked_submission) (paths checked);
     let revision = U.member "revision" saved in
+    (* Re-read the same stored revision after editing only the group.
+       A save that widened the selector to any or froze its IDs would fail. *)
+    compare_paths ~revision measured (document true) ~before:[] ~after:[];
+    set_goals [goal];
+    compare_paths ~revision measured (document true) ~before:["wake", ["watch"]] ~after:[];
+    set_goals [];
     (* Keep the cable id and change its source. A removed source is still
        selectable; no wire may leak into the other version's decision. *)
     let rewired = Plan.draft ^ cable "route" rejected in

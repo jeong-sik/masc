@@ -1293,7 +1293,7 @@ let parse_submission ~id content =
                       let* () = Patchbay_panel_wiring.check ~utilities ~cables ~placed
                         |> Result.map_error (fun msg -> Invalid_schema msg) in
                       let* () =
-                        Patchbay_signal.validate_graph ~patch_id:valid_id
+                        Patchbay_producer.validate_graph ~patch_id:valid_id
                           ~utilities ~walks:(walk_ids walks) ~cables
                         |> Result.map_error (fun errs -> Invalid_graph errs)
                       in
@@ -2323,7 +2323,7 @@ let checked_for_save ~render ~config_root ~caller ~existing ~group_members
                         name))
             | None ->
             match
-              Patchbay_signal.validate_graph ~patch_id:valid_id
+              Patchbay_producer.validate_graph ~patch_id:valid_id
                 ~utilities:doc.utilities ~walks:(walk_ids doc.walks)
                 ~cables:doc.cables
             with

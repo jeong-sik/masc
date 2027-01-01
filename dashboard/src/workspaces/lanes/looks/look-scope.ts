@@ -3,7 +3,7 @@ import { keeperGroupName } from '../../../lib/keeper-group'
 import { receiverOf, senderOf, type ParsedModuleAddr } from '../../../lib/patchbay-address'
 import { gateLeaves } from '../../../patchbay/patchbay-gate'
 import {
-  cableGoalFilters, reaches, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
+  cableGoalFilters, reaches, unreadGroupGoals, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
 import type { SceneFlow, SceneKeeper } from '../../../flow-views/scene'
 import type { TaskItem } from '../../work/types'
@@ -12,7 +12,7 @@ import type { LookFilters } from './look-filters'
 type Person = { readonly name: string; readonly group?: string | null }
 
 /** A null entry means a signal with no Goal also uses this cable. Hiding all named Goals must leave it. */
-type SignalGoal = string | null
+type SignalGoal = string | null | typeof unreadGroupGoals
 
 /** Follow signals forward inside one patch. A Keeper or group can send unrelated events, so only
  * utility outputs without an explicit Goal forward what came in. Visit each utility once per Goal,
@@ -71,7 +71,7 @@ export function cableGoals(snapshot: PatchbaySnapshot, people: readonly Person[]
   for (const patch of snapshot.patches) {
     const routes = utilityRoutes()
     const gates = new Map(patch.utilities.map(u => [u.id, atGate(u.gate)]))
-    const selections = cableGoalFilters(patch, byGroup)
+    const selections = cableGoalFilters(patch, byGroup, snapshot.refusedGroups)
     const related = (end: ParsedModuleAddr | null) => end?.kind === 'utility' ? gates.get(end.id) ?? [] : fromGroup(end)
     for (const cable of patch.cables) {
       const from = senderOf(cable.fromJack), to = receiverOf(cable.toJack)
@@ -88,7 +88,7 @@ export function cableGoals(snapshot: PatchbaySnapshot, people: readonly Person[]
 export function selectionOf({ ids, mode }: LookFilters['goals']) {
   const selected = new Set<SignalGoal>(ids)
   return (related: readonly SignalGoal[]) => selected.size === 0 || (mode === 'only'
-    ? related.some(id => selected.has(id))
+    ? related.some(id => id === unreadGroupGoals || selected.has(id))
     : related.length === 0 || related.some(id => !selected.has(id)))
 }
 

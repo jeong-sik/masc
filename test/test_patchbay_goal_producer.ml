@@ -161,10 +161,10 @@ let goal_revision (envelope : Patchbay_signal.trigger_envelope) =
     pointer.revision_digest
   | [] | _ :: _ :: _ -> fail "a Goal event carries one goal pointer"
 
-(* The patchbay rows waiting in Keeper alpha's event queue. *)
-let queued_count (config : Workspace.config) =
+(* The patchbay rows waiting in a Keeper's event queue. *)
+let queued_count ?(keeper_name = "alpha") (config : Workspace.config) =
   List.length
-    (Masc_test_deps.queued_patchbay_events ~base_path:config.base_path ~keeper_name:"alpha")
+    (Masc_test_deps.queued_patchbay_events ~base_path:config.base_path ~keeper_name)
 
 let producer_json config =
   match read_text (producer_path config) with
@@ -371,10 +371,7 @@ let test_measurement_changes_reach_the_cable_once () = with_workspace (fun _ con
   check (list string) "a phase does not ring the measurement cable" [] (event_ids (catch_up config));
   check int "the receiving keeper has one event per change" 3 (queued_count config))
 
-let test_measurements_follow_the_declared_group_goals () = with_workspace (fun _ config ->
-  let first = create ~title:"First series" config in
-  let second = create ~title:"Second series" config in
-  ignore (catch_up config);
+let readers config =
   let config_root = config_root config in
   let id = match FC.validate_slug "readers" with Ok id -> id | Error reason -> fail reason in
   let path = Keeper_group_config.group_file_path ~config_root ~id in
@@ -384,6 +381,13 @@ let test_measurements_follow_the_declared_group_goals () = with_workspace (fun _
         required_identities = []; checks = [] } with
     | Ok () -> ()
     | Error reason -> fail reason in
+  path, set_goals
+
+let test_measurements_follow_the_declared_group_goals () = with_workspace (fun _ config ->
+  let first = create ~title:"First series" config in
+  let second = create ~title:"Second series" config in
+  ignore (catch_up config);
+  let path, set_goals = readers config in
   let measure goal value =
     (report_measurement config goal (Row.Keeper "analyst") value "note:observed").id in
   set_goals [first];
@@ -411,6 +415,35 @@ let test_measurements_follow_the_declared_group_goals () = with_workspace (fun _
   check (list string) "only the pending row is retried" [pending] (event_ids (catch_up config));
   check (list string) "an already delivered row stays delivered" [] (event_ids (catch_up config));
   check int "only the three matching events reached the inbox" 3 (queued_count config))
+
+let test_group_retry_keeps_other_deliveries () = with_workspace (fun _ config ->
+  Masc_test_deps.declare_fixture_keeper ~base_path:config.base_path ~sandbox_profile:None "audit";
+  let goal_id = create config in
+  ignore (catch_up config);
+  let path, set_goals = readers config in
+  write_text path "[group\n";
+  write_text (Filename.concat (config_root config) "patches/measurements.toml")
+    (Printf.sprintf {|[patch]
+name = "Measure"
+enabled = true
+[[cables]]
+id = "watch"
+from = "domain:goals.out.measured"
+to = "keeper:alpha.in.inbox"
+when = "group_goals:readers"
+[[cables]]
+id = "audit"
+from = "%s.out.measured"
+to = "keeper:audit.in.inbox"
+|} (goal_addr goal_id));
+  ignore (report_measurement config goal_id (Row.Person "planner") "change" "note:observed");
+  ignore (catch_up config);
+  check int "the selected cable waits" 0 (queued_count config);
+  check int "the fixed cable delivers" 1 (queued_count ~keeper_name:"audit" config);
+  set_goals [goal_id];
+  ignore (catch_up config);
+  check int "the selected cable recovers" 1 (queued_count config);
+  check int "the fixed recipient keeps one copy" 1 (queued_count ~keeper_name:"audit" config))
 
 (* A superseded review judged a criterion the Goal no longer has, so it
    rings nothing; the review after it rings. *)
@@ -724,7 +757,9 @@ let () =
     ; ( "Task inputs",
         [ test_case "an earlier pending Task retains its engine checkpoint" `Quick test_earlier_task_outbox_hash ] )
     ; ( "routing recovery",
-        [ test_case "invalid TOML does not hold a healthy Goal cable" `Quick test_invalid_patch_does_not_hold_readable_goal ] )
+        [ test_case "invalid TOML does not hold a healthy Goal cable" `Quick test_invalid_patch_does_not_hold_readable_goal
+        ; test_case "retrying a group selection preserves independent deliveries" `Quick
+            test_group_retry_keeps_other_deliveries ] )
     ; ( "start",
         [ test_case "a goal write wakes the started producer" `Quick
             test_a_goal_write_wakes_the_started_producer

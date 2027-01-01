@@ -397,16 +397,21 @@ describe('filtered pictures', () => {
       patch('branch', [busy(3, { fromJack: 'utility:split.out.branch:draft' })],
         { utilities: [{ id: 'split', kind: 'SWITCH', gate: null, branches: ['draft=group_goals:squad'] }] }),
     ]
-    const show = (goals: string[], id: string) => flowIds(read({
-      keepers, patches: patches(lines, { groups: [
-        { ...group('squad', 'Squad'), goals }, { ...group('leads', 'Leads'), goals: ['b'] },
-      ] }),
+    const show = (goals: string[] | null, id: string) => flowIds(read({
+      keepers, patches: patches(lines, {
+        groups: [
+          ...(goals === null ? [] : [{ ...group('squad', 'Squad'), goals }]),
+          { ...group('leads', 'Leads'), goals: ['b'] },
+        ],
+        refusedGroups: goals === null ? [{ idOrFile: 'squad', reason: 'invalid_toml', detail: null }] : [],
+      }),
       filters: { ...ALL_VISIBLE, goals: { mode: 'only', ids: [id] } },
     }))?.sort()
     expect(show(['a'], 'a')).toEqual(['branch', 'measure'])
     expect(show(['a'], 'b')).toEqual([])
     expect(show(['b'], 'a')).toEqual([])
     expect(show([], 'b')).toEqual([])
+    expect(show(null, 'a')).toEqual(['branch', 'measure'])
   })
 
   it('includes only the matching switch output and keeps the common input and other branches on hide', () => {

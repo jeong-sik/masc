@@ -542,11 +542,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const channelNamesFor = useMemo(() => slackChannelNames(slackChannels), [slackChannels])
 
   const goalScope = useMemo(() => {
-    const scoped = filterPatchByGoal(draft === null ? null : { ...draft, cables }, groups, view.focusedGoalId)
+    const scoped = filterPatchByGoal(draft === null ? null : { ...draft, cables }, groups, view.focusedGoalId, snapshot?.refusedGroups)
     return connected
       ? { ...scoped, visibleCables: connectionsInCategory(scoped.visibleCables, view.category) }
       : scoped
-  }, [draft, cables, groups, view.focusedGoalId, connected, view.category])
+  }, [draft, cables, groups, view.focusedGoalId, snapshot?.refusedGroups, connected, view.category])
   const { visibleCables } = goalScope
   const flowChips = useMemo(
     () => buildFlowSummaryChips(visibleCables, groups, utilities),

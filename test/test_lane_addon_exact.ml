@@ -48,7 +48,7 @@ let package : Types.package =
   ; directory = "/nonexistent"; skills_directory = None; action_tool = None
   ; state_storage = Types.Ephemeral; tool_invocation = Types.Direct; tool_callers = Types.Any_caller; replacement_check = None; tool_hooks = []; worker_service = Types.Mcp_tools; exported_tools = []; read_tools = []; outputs = []
   ; refresh_policy = Types.Every_hint; model_access = Types.Model_disabled
-  ; exact_outputs = [ { Types.name = "author"; description = None; schema; request_schema=Types.Package_schema_only } ]; operator_asks = false; web_search = false
+  ; exact_outputs = [ { Types.name = "author"; description = None; schema; route = Types.Lane_or_patch; request_schema = Types.Package_schema_only } ]; operator_asks = false; web_search = false
   ; shared_storage = false; host_request_listing = Types.One_answer
   ; binding_schema = None; presentation = Masc.Lane_addon_presentation.empty
   ; execution = Types.Container { runtime = Types.Docker; image = "unused"
@@ -305,11 +305,29 @@ let test_an_undeclared_output_is_not_allowed () =
     let restarted = Store.create ~root in
     check bool "a denied id cannot be reused for a permitted output" true
       (run_request restarted runner (request "r6") = Exact.Final Exact.Request_id_reused);
-    let allowed = {package with exact_outputs = [{Types.name="grade"; description = None;schema;request_schema=Types.Package_schema_only}]} in
+    let allowed = {package with exact_outputs = [{Types.name="grade"; description = None;schema;route = Types.Lane_or_patch; request_schema = Types.Package_schema_only}]} in
     check bool "the same denied request retains its final after permission changes" true
       (match require (Exact.run ~store:restarted ~declaration_id ~package:allowed ~runner (request ~output:"grade" "r6")) with
        | Exact.Final (Exact.Not_allowed _) -> true | _ -> false);
     check int "without a send" 0 !sends)
+
+let test_patch_only_does_not_send_to_a_lane_or_reuse_its_answer () =
+  with_root (fun root ->
+    let store = Store.create ~root in
+    let runner, sends, _ = counting_runner store (ref [Answer question; Answer question]) in
+    let output = { (List.hd package.exact_outputs) with route = Types.Patch_only } in
+    let patch_only original =
+      require (Exact.run ~store ~declaration_id ~package:{package with exact_outputs = [output]} ~runner original) in
+    let denied = function
+      | Exact.Final (Exact.Not_allowed _) -> true
+      | Exact.Final _ | Exact.Not_final _ -> false in
+    check bool "an admitted lane conflicts with this output" true (denied (patch_only (request "fresh")));
+    check int "the provider never received the input" 0 !sends;
+    let original = request "retained" in
+    check bool "the ordinary output can use its lane" true (answered_with question (run_request store runner original));
+    check bool "a retained lane answer cannot become a patch answer" true (denied (patch_only original));
+    check bool "the host keeps its original record" true (answered_with question (run_request store runner original));
+    check int "the output change does not repeat a call" 1 !sends)
 
 let test_selection_hides_but_preserves_a_retained_answer () =
   with_root (fun root ->
@@ -404,7 +422,7 @@ let test_a_retained_answer_is_checked_against_the_schema_declared_now () =
       { package with
         exact_outputs =
           [ { Types.name = "author"; description = None
-            ; request_schema=Types.Package_schema_only
+            ; route = Types.Lane_or_patch; request_schema = Types.Package_schema_only
             ; schema =
                 `Assoc
                   [ "type", `String "object"
@@ -1010,7 +1028,7 @@ let consumer_schema = `Assoc ["$schema",`String "https://json-schema.org/draft/2
   "properties",`Assoc ["question",`Assoc ["anyOf",`List [
     `Assoc ["type",`String "string"];`Assoc ["type",`String "null"]]]]]
 let consumer_package = {package with exact_outputs=[{
-  Types.name="author"; description = None;schema;request_schema=Types.Consumer_request_schema}]}
+  Types.name="author"; description = None;schema;route = Types.Lane_or_patch; request_schema = Types.Consumer_request_schema}]}
 let consumer_run store runner request = require (Exact.run ~store ~declaration_id
   ~package:consumer_package ~runner request)
 
@@ -1056,7 +1074,7 @@ let test_request_schema_is_provider_requirement_not_baseline_replacement () =
     check int "one call" 1 !sends)
 
 let accepts_consumer_value ?dialect ~property value =
-  let output = { Types.name = "author"; description = None; request_schema = Types.Consumer_request_schema;
+  let output = { Types.name = "author"; description = None; route = Types.Lane_or_patch; request_schema = Types.Consumer_request_schema;
     schema = `Assoc [ "type", `String "object"; "properties", `Assoc [];
                       "additionalProperties", `Bool true ] } in
   let version = match dialect with None -> [] | Some uri -> ["$schema", `String uri] in
@@ -1160,7 +1178,7 @@ let test_wide_consumer_limit_survives_proof_roundtrip () =
     let baseline = `Assoc ["type", `String "object"; "properties", `Assoc [];
                            "additionalProperties", `Bool true] in
     let output = { Types.name = "author"; description = None; schema = baseline;
-                   request_schema = Types.Consumer_request_schema } in
+                   route = Types.Lane_or_patch; request_schema = Types.Consumer_request_schema } in
     let package = { package with exact_outputs = [output] } in
     let schema = Yojson.Safe.from_string
       {|{"type":"object","properties":{
@@ -1873,6 +1891,7 @@ let () =
             test_an_exception_before_the_first_generation_dispatch_is_an_error
         ; test_case "an undeclared output is not allowed" `Quick test_an_undeclared_output_is_not_allowed
         ; test_case "selection hides but preserves a retained answer" `Quick test_selection_hides_but_preserves_a_retained_answer
+        ; test_case "a patch-only output cannot use a lane answer" `Quick test_patch_only_does_not_send_to_a_lane_or_reuse_its_answer
         ; test_case "a request in flight is not run twice" `Quick test_a_request_in_flight_is_not_run_twice
         ; test_case "a cancelled call leaves its attempt started" `Quick test_a_cancelled_call_leaves_its_attempt_started
         ; test_case "a call cut off before its dispatch is tried again" `Quick

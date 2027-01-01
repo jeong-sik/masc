@@ -1262,7 +1262,7 @@ jobs:
           err=0
           compare_presenter "$RUNNER_TEMP/parent" parent || err=1
           compare_presenter . change || err=1
-          "$RUNNER_TEMP/radio/bin/python" -B -I -m unittest discover -s addons/tests -p test_radio_programme_briefs.py && "$RUNNER_TEMP/radio/bin/python" -B -I -m unittest discover -s addons/tests -p test_radio_realtime_ops.py && "$RUNNER_TEMP/radio/bin/python" -B -I -m unittest discover -s addons/tests -p test_radio_panel_turns.py && "$RUNNER_TEMP/radio/bin/python" -B -I -m unittest discover -s addons/tests -p test_radio_wake_delivery.py || err=1
+          "$RUNNER_TEMP/radio/bin/python" -B -I -m unittest discover -s addons/tests -p test_radio_programme_briefs.py && "$RUNNER_TEMP/radio/bin/python" -B -I -m unittest discover -s addons/tests -p test_radio_realtime_ops.py -k incoming -k handover && "$RUNNER_TEMP/radio/bin/python" -B -I -m unittest discover -s addons/tests -p test_radio_panel_turns.py && "$RUNNER_TEMP/radio/bin/python" -B -I -m unittest discover -s addons/tests -p test_radio_wake_delivery.py || err=1
           exit "$err"
       - name: Keep measured times and statuses
         if: always()

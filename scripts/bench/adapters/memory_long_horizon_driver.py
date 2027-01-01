@@ -448,31 +448,24 @@ def run_memory_suite(
                 disable_web_tools=True,
             )
             try:
-                # Feed incremental context turns (ingestion phase).
-                status = "ok"
-                error = None
+                # One fresh Keeper per task. The last attempted operation owns
+                # the cumulative usage, including a failure during ingestion.
+                query_attempted = False
                 context_count = 0
-                for ctx_msg in task.context:
-                    context_count += 1
-                    t = server.send_and_wait(keeper_name=keeper_name, message=ctx_msg, timeout_sec=timeout_sec)
-                    if t.status != "ok":
-                        status = t.status
-                        error = t.error
+                for context_count, ctx_msg in enumerate(task.context, 1):
+                    turn = server.send_and_wait(keeper_name=keeper_name, message=ctx_msg, timeout_sec=timeout_sec)
+                    if turn.status != "ok":
                         break
-
-                # Ask evaluation query turn(s).
-                query_turn = None
-                if status == "ok":
-                    query_turn = server.send_and_wait(
+                else:
+                    query_attempted = True
+                    turn = server.send_and_wait(
                         keeper_name=keeper_name,
                         message=task.query,
                         timeout_sec=timeout_sec,
                     )
-                    status = query_turn.status
-                    error = query_turn.error
 
-                reply = query_turn.reply_text if query_turn else ""
-                grade = task.grade(reply) if status == "ok" else MemoryGrade.UNANSWERED
+                reply = turn.reply_text if query_attempted else ""
+                grade = task.grade(reply) if turn.status == "ok" else MemoryGrade.UNANSWERED
                 passed = grade is MemoryGrade.MATCH
 
                 ep = EpisodeRecord(
@@ -483,22 +476,23 @@ def run_memory_suite(
                     arm=arm,
                     passed=passed,
                     score=1.0 if passed else 0.0,
-                    status=status,
+                    status=turn.status,
                     duration_ms=int((time.monotonic() - started) * 1000),
-                    input_tokens=query_turn.input_tokens if query_turn else None,
-                    output_tokens=query_turn.output_tokens if query_turn else None,
-                    cost_usd=query_turn.cost_usd if query_turn else None,
-                    operation_id=query_turn.operation_id if query_turn else None,
+                    input_tokens=turn.input_tokens,
+                    output_tokens=turn.output_tokens,
+                    cost_usd=turn.cost_usd,
+                    operation_id=turn.operation_id,
                     masc_commit_sha=server.masc_commit_sha,
                     dataset_revision=manifest.get("dataset_revision"),
                     split_total=split_total,
-                    error=error,
+                    error=turn.error,
                     metadata={
                         **manifest_meta,
                         "memory_run_id": run_id,
                         "memory_pair_id": task.pair_id,
                         "memory_dimension": task.dimension,
                         "context_turns_count": context_count,
+                        "memory_query_attempted": query_attempted,
                         "reply_excerpt": reply[:400],
                         "memory_grade": grade.value,
                     },

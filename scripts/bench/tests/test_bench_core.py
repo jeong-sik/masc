@@ -1897,6 +1897,76 @@ finally:
                     self.assertEqual(res.error is None, status == "ok")
                     self.assertEqual(res.input_tokens, 50)
 
+    def test_unsettled_turn_has_no_final_usage(self) -> None:
+        with (
+            self._idle_server() as srv,
+            mock.patch.object(srv, "call_tool", return_value={"operation_id": "pending"}),
+            mock.patch.object(srv, "_read_keeper_usage", return_value=(50, 10, 0.01)) as snapshot,
+        ):
+            turn = srv.send_and_wait(keeper_name="k1", message="next", timeout_sec=0)
+            self.assertEqual((turn.operation_id, turn.status), ("pending", "timeout"))
+            self.assertEqual((turn.input_tokens, turn.output_tokens, turn.cost_usd), (None, None, None))
+            snapshot.assert_not_called()
+
+    def test_memory_cost_follows_the_last_operation_even_if_the_question_was_not_sent(self) -> None:
+        tasks = [
+            {"id": "context", "context_turns": ["one", "two", "three"]},
+            {"id": "answered", "context_turns": ["first"]},
+            {"id": "lost", "context_turns": ["only"]},
+        ]
+        for task in tasks:
+            task.update(query="report", expected_fields={"count": 64})
+
+        def answered(op: str, reply: str) -> dict[str, object]:
+            return {"operation_id": op, "state": "Succeeded", "completed_reply": {
+                "status": "available", "replies": [{"text": reply}],
+            }}
+
+        def usage(tokens: int, amount: float) -> dict[str, object]:
+            return {"metrics": {"accounted_usage": {
+                "input_tokens": tokens, "output_tokens": tokens // 10, "cost_usd": amount,
+            }}}
+
+        with (
+            self._idle_server() as srv,
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch("scripts.bench.adapters.memory_long_horizon_driver.IsolatedMascServer") as start,
+            mock.patch.object(srv, "call_tool", side_effect=[
+                {"operation_id": "a"}, answered("a", "noted"),
+                {"operation_id": "b"}, {"operation_id": "b", "state": "Failed", "failure_detail": "refused"},
+                {"operation_id": "c"}, answered("c", "noted"),
+                {"operation_id": "d"}, answered("d", '{"count": 64}'),
+                {"operation_id": "e"}, answered("e", "noted"),
+                {"operation_id": "f"}, answered("unrelated", '{"count": 64}'),
+            ]) as tools,
+            mock.patch.object(srv, "http_json", side_effect=[
+                usage(10, 0.01), usage(30, 0.03), usage(20, 0.02), usage(70, 0.07), usage(50, 0.05),
+            ]),
+        ):
+            session = start.return_value.__enter__.return_value
+            session.masc_commit_sha = "abc123"
+            session.send_and_wait.side_effect = srv.send_and_wait
+            manifest = Path(tmp) / "history.json"
+            manifest.write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
+            output = Path(tmp) / "episodes.jsonl"
+            run_memory_suite(suite_id="longmemeval-v2", manifest_path=manifest, arm="fixture", episodes_jsonl=output)
+            episodes = load_episodes(output)
+            sent = [c.args[1]["message"] for c in tools.call_args_list if c.args[0] == "masc_keeper_msg"]
+            self.assertEqual(sent, ["one", "two", "first", "report", "only", "report"])
+            self.assertEqual([e.metadata["memory_query_attempted"] for e in episodes], [False, True, True])
+            self.assertEqual([e.operation_id for e in episodes], ["b", "d", "f"])
+            self.assertEqual([e.passed for e in episodes], [False, True, False])
+            self.assertEqual([(e.input_tokens, e.output_tokens, e.cost_usd) for e in episodes],
+                             [(30, 3, 0.03), (70, 7, 0.07), (None, None, None)])
+            settled, = build_scorecard(episodes[:2], campaign_id="memory")["cohorts"]
+            self.assertEqual((settled["input_tokens"], settled["output_tokens"], settled["total_cost_usd"]),
+                             (100, 10, 0.10))
+            cohort, = build_scorecard(episodes, campaign_id="memory")["cohorts"]
+            self.assertEqual(cohort["known_cost_usd"], 0.10)
+            self.assertIsNone(cohort["total_cost_usd"])
+            self.assertIsNone(cohort["input_tokens"])
+            self.assertIsNone(cohort["output_tokens"])
+
     def test_openai_proxy_returns_the_calls_of_a_turn_without_text(self) -> None:
         # What masc_keeper_delegate_status answers for a turn that ran a tool and ended without a word.
         silent = {
@@ -2411,6 +2481,7 @@ class TestReviewP2Fixes(unittest.TestCase):
             self.assertFalse(any(ep.passed or ep.score for ep in eps))
             self.assertEqual([ep.status for ep in eps[-2:]], ["timeout", "transport_error"])
             self.assertEqual(eps[-1].metadata["context_turns_count"], 1)
+            self.assertEqual(eps[-1].metadata["reply_excerpt"], "")
             self.assertEqual(memory_run_summary(eps)["grades"]["turn_failed"], 2)
             self.assertEqual(memory_run_summary(eps)["pairs"]["tested"], 0)
             self.assertEqual({ep.metadata["memory_grade"] for ep in eps},

@@ -211,7 +211,6 @@ let test_delivery_condition () = with_declaration (fun ~base_path ~packages:_ ~d
 
 let test_turn_context_policy () =
   let condition slug = `Assoc ["/repository/full_name",`String slug;"/action",`String "opened"] in
-  let public = `String "github_public_pull_request" in
   let installation = `Assoc ["kind",`String "installation"] in
   let read ?(protocol="github_v1") ?(identity=installation) ?(outgoing=false)
       ?(delivery=condition "team/project") turn =
@@ -222,19 +221,21 @@ let test_turn_context_policy () =
     C.parse (`List [`Assoc (["id",`String "in";"secret_name",`String "signing";
                            "identity",identity;"protocol",`String protocol;"turn_context",turn] @ fields)]) in
   let rejected label value = check bool label true (Result.is_error value) in
-  rejected "a delivery may not select the host" (read ~delivery:(condition "example.com/x?url") public);
-  rejected "no implicit public lookup" (read ~protocol:"masc_v1" public);
   rejected "unknown readers" (read (`String "another_service"));
   rejected "no selected paths" (read (`List []));
   rejected "malformed pointer" (read (`List [`String "/id~2"]));
   rejected "duplicate pointer" (read (`List [`String "/id";`String "/id"]));
   rejected "outbound" (read ~outgoing:true (`List [`String "/id"]));
-  rejected "no action vocabulary" (read ~delivery:(`Assoc ["/repository/full_name",`String "team/project"]) public);
-  rejected "no destination from a personal key"
-    (read ~identity:(`Assoc ["kind",`String "keeper";"keeper",`String "person"]) public);
-  let parsed = List.hd (read public |> ok) in
-  check bool "installation inventory keeps its lookup"
-    true (Yojson.Safe.Util.member "turn_context" (C.to_json parsed) = public)
+  List.iter (fun public ->
+      rejected "a delivery may not select the host" (read ~delivery:(condition "example.com/x?url") public);
+      rejected "a GitHub delivery is required" (read ~protocol:"masc_v1" public);
+      rejected "no action vocabulary" (read ~delivery:(`Assoc ["/repository/full_name",`String "team/project"]) public);
+      rejected "no public PR facts from a personal key"
+        (read ~identity:(`Assoc ["kind",`String "keeper";"keeper",`String "person"]) public);
+      let parsed = List.hd (read public |> ok) in
+      check bool "installation inventory preserves the choice of lookup"
+        true (Yojson.Safe.Util.member "turn_context" (C.to_json parsed) = public))
+    [`String "github_public_pull_request_receipt"; `String "github_public_pull_request"]
 
 let test_integer_condition () =
   let module Condition = Lane_webhook_condition in

@@ -898,7 +898,37 @@ let check_github_reviews ~base_path ~target ~stranger ~change_context ~replace_k
   check bool "false remains boolean" false (member "/pull_request/draft" fields |> to_bool);
   check string "no free text from outside" "withheld"
     (member "/pull_request/title" fields |> member "status" |> to_string);
-  check string "absence is distinct" "missing" (member "/missing" fields |> member "status" |> to_string)
+  check string "absence is distinct" "missing" (member "/missing" fields |> member "status" |> to_string);
+  change_context {|turn_context="github_public_pull_request_receipt"|};
+  let assigned = observe "receipt-request" (payload "review_requested") in
+  let pushed = observe "receipt-push" (payload "synchronize") in
+  check bool "a receipt cannot be read from another Keeper's queue row" true
+    (Option.is_none (read forbidden stranger assigned));
+  check bool "a new choice does not reinterpret an earlier delivery" true
+    (Option.is_none (read forbidden target event));
+  let check_receipt intake event action head =
+    let facts = pull intake event in
+    check string "fixed repository" project (member "repository" facts |> to_string);
+    check int "PR number from the signed request" 8 (member "number" facts |> to_int);
+    check string "the delivery keeps its own action" action (member "action" facts |> to_string);
+    let received = member "received" facts in
+    check string "commit at delivery" head (member "head" received |> to_string);
+    check bool "draft at delivery" false (member "draft" received |> to_bool);
+    let current = member "current" facts in
+    check string "the Keeper knows it still needs a current read" "not_requested"
+      (member "status" current |> to_string);
+    check bool "no head from a previous observation" true (member "head" current = `Null);
+    check bool "PR prose stays behind the evidence tool" false
+      (String_util.contains_substring (Yojson.Safe.to_string facts) "UNTRUSTED") in
+  check_receipt forbidden assigned "review_requested" original;
+  check_receipt forbidden pushed "synchronize" advanced;
+  (* This batch has a current observation of the same PR from the public lookup. *)
+  check_receipt batch assigned "review_requested" original;
+  List.iter (fun delivery ->
+      check string "an ineligible receipt cannot identify a public PR" "invalid_source"
+        (pull forbidden delivery |> member "status" |> to_string))
+    [observe ~github_event:"pull_request_review" "receipt-header" (payload "opened");
+     observe "receipt-private" (payload ~is_private:true "opened")]
 
 let check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path =
   let installation,port,protocol_id = match protocol with

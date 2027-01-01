@@ -2,15 +2,20 @@ import { err, ok, type Result } from '../../lib/result'
 import { pointerText, readPointer, type WebhookCondition } from './webhook-condition'
 import type { WebhookProtocol } from './webhook-protocols'
 
-export type TurnContext = 'github_public_pull_request' | readonly string[]
+type PullContext = 'github_public_pull_request_receipt' | 'github_public_pull_request'
+export type TurnContext = PullContext | readonly string[]
 export type ContextDraft =
   | { kind: 'none'; paths?: string }
   | { kind: 'fields'; paths: string }
-  | { kind: 'github_public_pull_request'; paths?: string }
+  | { kind: PullContext; paths?: string }
+
+export function isPullContext(value: unknown): value is PullContext {
+  return value === 'github_public_pull_request_receipt' || value === 'github_public_pull_request'
+}
 
 export function decodeTurnContext(value: unknown, source: string): TurnContext | null {
   if (value === null || value === undefined) return null
-  if (value === 'github_public_pull_request') return value
+  if (isPullContext(value)) return value
   if (Array.isArray(value) && value.length > 0
     && value.every((p): p is string => typeof p === 'string' && readPointer(pointerText(p)) === p)
     && new Set(value).size === value.length) return value
@@ -19,14 +24,16 @@ export function decodeTurnContext(value: unknown, source: string): TurnContext |
 
 export function contextDraft(value: TurnContext | null | undefined): ContextDraft {
   if (!value) return { kind: 'none' }
-  if (value === 'github_public_pull_request') return { kind: value }
+  if (isPullContext(value)) return { kind: value }
   return { kind: 'fields', paths: value.map(pointerText).join('\n') }
 }
 
 export function contextLabel(value: TurnContext): string {
-  return value === 'github_public_pull_request'
-    ? '공개 GitHub PR · 수신 커밋과 최신 상태'
-    : value.map(pointerText).join(' · ')
+  switch (value) {
+    case 'github_public_pull_request_receipt': return '공개 GitHub PR · 수신 정보만'
+    case 'github_public_pull_request': return '공개 GitHub PR · 수신 커밋과 최신 상태'
+    default: return value.map(pointerText).join(' · ')
+  }
 }
 
 export function readTurnContext(
@@ -48,9 +55,10 @@ export function readTurnContext(
       }
       return paths.length ? ok(paths) : err('Keeper에게 보낼 경로를 하나 이상 적어 주세요.')
     }
+    case 'github_public_pull_request_receipt':
     case 'github_public_pull_request': {
       if (protocol !== 'github_v1' || identity !== 'installation') {
-        return err('공개 PR 조회는 GitHub 설치 공용 연결에서만 쓸 수 있습니다.')
+        return err('공개 PR 정보는 GitHub 설치 공용 연결에서만 쓸 수 있습니다.')
       }
       const slug = condition['/repository/full_name']
       const action = condition['/action']

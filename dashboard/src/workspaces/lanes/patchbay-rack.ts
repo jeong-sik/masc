@@ -25,6 +25,7 @@ import {
 import { authSession, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { canRestoreFocus } from '../../lib/focus-scope'
 import { html } from '../../lib/html'
+import { settingsPagePath } from '../settings/settings-page-titles'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import type { PatchbayPractice, PatchbayTriggersRequest } from '../../routes/paths'
 import { ShellPart } from '../../shell/shell-part'
@@ -1642,6 +1643,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
       `}
 
       ${showToml && draft !== null && html`
+        ${isAdmin && !inWalkthrough && preset === null && !owned && html`
+          <div><a href=${'#' + settingsPagePath('workflow')} target="_blank" rel="noopener">
+            저장된 패치와 반복 예약을 워크플로 TOML에서 편집 ↗</a></div>
+        `}
         <pre className="pb-toml-drawer mono" tabIndex=${0} role="region" aria-label="패치 TOML 미리보기" data-testid="patchbay-toml-preview">${renderPatchToml(draft)}</pre>
       `}
 

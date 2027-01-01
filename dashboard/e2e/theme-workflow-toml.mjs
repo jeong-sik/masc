@@ -1,0 +1,128 @@
+// An isolated operator session. All workflow requests, including apply,
+// terminate in this fixture. Nothing touches the host's configuration.
+import assert from 'node:assert/strict'
+import { parse } from 'smol-toml'
+import { resizeDashboard } from './theme-inspection.mjs'
+
+const schedules = [
+  { id: 'office-morning-brief', keeper: 'reports', urgency: 'normal', has_reply: true, delivery: 'queue' },
+  { id: 'office-ledger', keeper: 'ledger', urgency: null, has_reply: false, delivery: 'queue' },
+  { id: 'afternoon', keeper: 'reports', urgency: null, has_reply: false, delivery: 'patchbay' },
+]
+const original = 'version = 1\n' + schedules.map(s =>
+  `\n[[schedules]]\nid = "${s.id}"\nkeeper = "${s.keeper}"\ndelivery = "${s.delivery}"\n` +
+  (s.urgency ? `urgency = "${s.urgency}"\n` : '')).join('')
+const prepared = `version = 1
+
+[patches]
+"office-start" = '''
+[patch]
+name = "office-start"
+enabled = true
+${schedules.slice(0, 2).map((s, i) => `
+[[cables]]
+id = "tick-${i + 1}"
+from = "schedule:${s.id}.out.tick"
+to = "keeper:${s.keeper}.in.inbox"
+wake = "at_tick"
+when = "any"
+`).join('')}'''
+${schedules.slice(0, 2).map(s => `
+[[schedules]]
+id = "${s.id}"
+keeper = "${s.keeper}"
+delivery = "patchbay"
+`).join('')}`
+const plan = [
+  { item: 'patches', name: 'office-start.toml', seen: null, standing: { kind: 'add' } },
+  ...schedules.slice(0, 2).map((s, i) => ({
+    item: 'schedules', name: s.id, seen: String(i).repeat(64),
+    standing: { kind: 'change', diff: `${s.keeper}\n- queue\n+ patchbay · office-start → tick-${i + 1} → at_tick${s.has_reply ? '\n원래 대화에 답장 유지' : ''}` },
+  })),
+].map(row => ({ ...row, notes: [], changes: [] }))
+
+async function visibleDock(page) {
+  const state = await page.getByTestId('workflow-apply').evaluate(button => {
+    const rect = button.getBoundingClientRect()
+    const root = document.querySelector('.wf-panel')
+    return {
+      reachable: button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+      inside: rect.bottom <= innerHeight + 1 && rect.right <= innerWidth + 1,
+      fits: root.scrollWidth <= root.clientWidth + 1 && root.getBoundingClientRect().right <= innerWidth + 1,
+    }
+  })
+  assert.deepEqual(state, { reachable: true, inside: true, fits: true })
+}
+
+export async function checkWorkflowToml({ page, origin, size, capture }) {
+  const base = '/api/v1/settings/workflow/'
+  const requests = []
+  await page.route(url => url.origin === origin && url.pathname.startsWith(base), route => {
+    const request = route.request()
+    const action = new URL(request.url()).pathname.slice(base.length)
+    const body = request.postDataJSON()
+    requests.push({ action, body })
+    const answer = {
+      export: { toml: original, schedules, omitted: 0, lock_warnings: [] },
+      draft: { toml: prepared },
+      preview: { rows: plan },
+      apply: { rows: plan.map(({ name, item }, i) => ({ name, item, outcome: { kind: i === 2 ? 'conflict' : 'written' } })) },
+    }[action]
+    if (request.method() !== 'POST' || !answer) return route.abort()
+    return route.fulfill({ json: { ok: true, ...answer } })
+  })
+  const action = name => page.getByTestId('workflow-' + name)
+  await page.goto(origin + '/dashboard/#/settings?section=workflow')
+  await action('panel').waitFor()
+  assert.equal(requests.length, 0)
+  await action('load').click()
+  await page.getByText('현재 서버에서 불러온 설정', { exact: true }).waitFor()
+  assert.equal(await action('text').inputValue(), original)
+  await action('compose').click()
+  const composer = action('composer')
+  await composer.getByRole('searchbox').fill('office')
+  await composer.getByRole('checkbox', { name: '보이는 2개 선택' }).check()
+  await composer.getByLabel('새 패치 ID').fill('office-start')
+  const mode = composer.getByRole('combobox')
+  assert.ok(await mode.locator('option[value="carry"]').isDisabled())
+  await mode.selectOption('at_tick')
+  await composer.evaluate(el => el.scrollIntoView({ block: 'center' }))
+  await visibleDock(page)
+  await capture(page, size + '-workflow-selection')
+  await action('generate').click()
+  await composer.waitFor({ state: 'hidden' })
+  assert.deepEqual(requests.at(-1).body, { patch: 'office-start', wake: 'at_tick',
+    schedules: schedules.slice(0, 2).map(({ id, keeper }) => ({ id, keeper })) })
+  const source = await action('text').inputValue()
+  const doc = parse(source)
+  assert.equal(parse(doc.patches['office-start']).cables.length, 2)
+  assert.equal(doc.schedules.length, 2)
+  await visibleDock(page)
+  await capture(page, size + '-workflow-file')
+  await action('compare').click()
+  await action('all').waitFor()
+  assert.ok(await action('apply').isDisabled())
+  await action('all').check()
+  await action('text').fill(source + '\n# reviewed')
+  assert.ok(await action('apply').isDisabled())
+  await action('compare').click()
+  await action('all').check()
+  await visibleDock(page)
+  await capture(page, size + '-workflow-review')
+  if (size === 'phone') {
+    await resizeDashboard(page, { width: 320, height: 720 })
+    await visibleDock(page)
+    await capture(page, 'phone-workflow-narrow')
+  }
+  await action('apply').click()
+  await action('result').waitFor()
+  assert.ok(await action('apply').isDisabled())
+  assert.equal(await page.locator('[data-outcome="conflict"]').count(), 1)
+  assert.equal(await page.locator('[data-outcome="written"]').count(), 2)
+  assert.deepEqual(requests.map(r => r.action), ['export', 'export', 'draft', 'preview', 'preview', 'apply'])
+  assert.deepEqual(requests.at(-1).body, {
+    toml: source + '\n# reviewed', selected: plan.map(({ item, name, seen }) => ({ item, name, seen })),
+  })
+  await visibleDock(page)
+  await capture(page, size + '-workflow-outcome')
+}

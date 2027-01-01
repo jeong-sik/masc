@@ -1,0 +1,153 @@
+.wf-panel, .wf-box {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--sp-3);
+  overflow-wrap: anywhere;
+}
+.wf-box {
+  padding: var(--sp-4);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-xl);
+  background: var(--bg-1) var(--look-panel, none);
+  color: var(--fg-2);
+  font-size: var(--fs-13);
+  line-height: 1.6;
+}
+.wf-box h3 {
+  color: var(--fg-1);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  margin: 0;
+}
+.wf-box p { margin: 0; }
+.wf-actions, .wf-title, .wf-options, .wf-dock {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+.wf-title, .wf-dock { justify-content: space-between; }
+.wf-options { gap: var(--sp-1) var(--sp-4); }
+.wf-options label, .wf-review label {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 2rem;
+}
+.wf-panel :is(input[type=checkbox], summary, label:has(input:enabled)) { cursor: pointer; }
+.wf-panel :is(input[type=checkbox], .set-import-standing) { flex-shrink: 0; }
+.wf-panel summary { color: var(--fg-1); }
+.wf-panel details[open] > summary { margin-bottom: var(--sp-2); }
+.wf-panel details > p + p { margin-top: var(--sp-1); }
+.wf-panel textarea, .wf-route-change {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: var(--sp-3);
+  color: var(--fg-1);
+  background-color: var(--bg-0);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-lg);
+  font-size: var(--fs-13);
+  line-height: 1.6;
+  tab-size: 2;
+  white-space: pre-wrap;
+}
+.wf-panel textarea {
+  width: 100%;
+  height: clamp(13rem, 36dvh, 30rem);
+  resize: vertical;
+  overflow: auto;
+}
+.wf-sub { color: var(--fg-3); }
+.wf-panel .wf-alert {
+  border-inline-start: 3px solid var(--warn);
+  padding-inline-start: var(--sp-3);
+}
+.wf-alert .wf-actions { margin-top: var(--sp-2); }
+.wf-panel .set-import-row + .set-import-row {
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--line-quiet);
+}
+.wf-panel .set-import-head .mono {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wf-panel .set-import-row[data-standing=refused] .set-import-standing { color: var(--warn); }
+.wf-panel .set-import-row > details { min-width: 0; }
+.wf-panel .set-import-row pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ap-main:has(.wf-panel) { scroll-padding-bottom: 5rem; }
+.wf-dock {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--bg-2);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2);
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+}
+/* A separate pending runtime edit must never cover the workflow controls. */
+.set-page:has(.set-panel:not([hidden]) > .wf-panel) > .set-save-dock { position: static; }
+@media (max-width: 36rem) {
+  .wf-box { padding: var(--sp-3); }
+  .wf-panel :is(button, summary, label:has(input)) { min-height: 2.5rem; }
+  .wf-panel textarea { font-size: 1rem; }
+  .wf-dock { flex-direction: column; align-items: stretch; gap: var(--sp-1); }
+  .wf-dock button { flex: 1 1 auto; }
+  .ap-main:has(.wf-panel) { scroll-padding-bottom: 7rem; }
+}
+
+.wf-compose {
+  min-width: 0;
+  padding-block-start: var(--sp-2);
+  border-top: 1px solid var(--line-quiet);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.wf-compose h4 { color: var(--fg-1); font-size: inherit; margin: 0; }
+.wf-compose label {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 2rem;
+}
+.wf-compose :is(input[type=search], input[type=text], select) {
+  border-radius: var(--radius-md);
+  padding-inline: var(--sp-2);
+  min-width: 0;
+  min-height: 2.25rem;
+  border: 1px solid var(--line-quiet);
+  color: var(--fg-1);
+  background: var(--bg-0);
+  width: 100%;
+}
+.wf-targets {
+  padding: var(--sp-2);
+  min-width: 0;
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-lg);
+  max-height: clamp(9rem, 24dvh, 20rem);
+  overflow-y: auto;
+}
+.wf-targets label { padding: var(--sp-1) var(--sp-2); }
+.wf-targets label:has(input:checked) {
+  color: var(--fg-1);
+  background-color: var(--bg-2);
+}
+.wf-draft-fields label {
+  flex: 1 1 12rem;
+  align-items: stretch;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+@media (max-width: 36rem) {
+  .wf-compose :is(input[type=search], input[type=text], select) { font-size: 1rem; min-height: 2.75rem; }
+}

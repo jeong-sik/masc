@@ -302,3 +302,108 @@ export function applySettings(bundle: unknown, rows: readonly PlanRow[], signal?
     { decode: decodeApplied, signal },
   )
 }
+
+/** A same-workspace edit. Existing schedule messages and return channels never leave the server. */
+export const WORKFLOW_ITEMS = [
+  'patches', 'schedules', 'lane_subscriptions', 'lane_addons', 'groups', 'keepers',
+] as const satisfies readonly SettingsItem[]
+export type WorkflowItem = (typeof WORKFLOW_ITEMS)[number]
+
+export interface WorkflowSchedule {
+  readonly id: string
+  readonly keeper: string
+  readonly delivery: 'queue' | 'patchbay'
+  readonly urgency: string | null
+  readonly hasReply: boolean
+}
+
+export type DraftWake = 'now' | 'at_tick' | 'carry'
+
+interface WorkflowExport {
+  readonly schedules: readonly WorkflowSchedule[]
+  readonly toml: string
+  readonly omitted: number
+  readonly warnings: readonly string[]
+}
+
+function workflowSchedule(raw: unknown): WorkflowSchedule {
+  if (!isRecord(raw) || typeof raw.has_reply !== 'boolean'
+      || (raw.delivery !== 'queue' && raw.delivery !== 'patchbay')
+      || typeof raw.id !== 'string' || !raw.id.trim()) throw new Error('Expected a recurring wake')
+  return {
+    id: raw.id, keeper: decodeText(raw.keeper, 'Keeper'), delivery: raw.delivery,
+    hasReply: raw.has_reply, urgency: raw.urgency === null ? null : decodeText(raw.urgency, 'urgency'),
+  }
+}
+
+function workflowFile(raw: unknown): string {
+  if (!isRecord(raw) || raw.ok !== true || typeof raw.toml !== 'string' || !raw.toml.trim()) {
+    throw new Error('Expected a workflow file')
+  }
+  return raw.toml
+}
+
+export function draftWorkflow(patch: string, wake: DraftWake, targets: readonly WorkflowSchedule[], signal: AbortSignal) {
+  const schedules = targets.map(({ id, keeper }) => ({ id, keeper }))
+  return apiReadOnce<string>(
+    { method: 'POST', path: '/api/v1/settings/workflow/draft', body: { patch, wake, schedules }, cache: 'no-store' },
+    { decode: workflowFile, signal },
+  )
+}
+
+export function exportWorkflow(items: readonly WorkflowItem[], signal: AbortSignal) {
+  return apiReadOnce<WorkflowExport>(
+    { method: 'POST', path: '/api/v1/settings/workflow/export', body: { items }, cache: 'no-store' },
+    {
+      signal,
+      decode: (raw) => {
+        if (!isRecord(raw) || typeof raw.omitted !== 'number' || !Number.isSafeInteger(raw.omitted) || raw.omitted < 0) {
+          throw new Error('Expected a workflow file')
+        }
+        const schedules = decodeList(raw.schedules, 'recurring wakes', workflowSchedule)
+        if (new Set(schedules.map(row => row.id)).size !== schedules.length) throw new Error('Repeated schedule')
+        return {
+          toml: workflowFile(raw), omitted: raw.omitted, schedules,
+          warnings: decodeTexts(raw.lock_warnings, 'lock warnings'),
+        }
+      },
+    },
+  )
+}
+
+export function previewWorkflow(toml: string, signal: AbortSignal) {
+  return apiReadOnce<readonly PlanRow[]>(
+    { method: 'POST', path: '/api/v1/settings/workflow/preview', body: { toml }, cache: 'no-store' },
+    {
+      signal,
+      decode: (raw) => {
+        if (!isRecord(raw) || raw.ok !== true) throw new Error('Expected the workflow preview')
+        const rows = decodePlan(raw)
+        const names = new Set<string>()
+        for (const row of rows) {
+          const key = row.item + '/' + row.name
+          if (names.has(key) || !WORKFLOW_ITEMS.some(item => item === row.item)) throw new Error('Unexpected preview row')
+          names.add(key)
+        }
+        return rows
+      },
+    },
+  )
+}
+
+export function applyWorkflow(toml: string, rows: readonly PlanRow[], signal: AbortSignal) {
+  return apiMutate<readonly AppliedRow[]>(
+    'POST', '/api/v1/settings/workflow/apply',
+    { toml, selected: rows.map(({ item, name, seen }) => ({ item, name, seen })) },
+    { decode: (raw) => {
+      if (!isRecord(raw) || raw.ok !== true) throw new Error('Expected the workflow outcomes')
+      const outcomes = decodeApplied(raw)
+      const remaining = new Set(rows.map((row) => row.item + '/' + row.name))
+      for (const row of outcomes) {
+        if (!remaining.delete(row.item + '/' + row.name)) throw new Error('Unexpected workflow outcome')
+      }
+      if (remaining.size) throw new Error('Missing workflow outcome')
+      return outcomes
+    }, signal },
+  )
+}

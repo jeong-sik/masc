@@ -1481,7 +1481,7 @@ function appleBrowser(t) {
         },
         MusicKit: { configure: async () => tab.kit },
       } });
-      Object.assign(tab, r, { playing: () => tab.kit.isPlaying });
+      Object.assign(tab, r, { playing: () => tab.kit.isPlaying, watch: r.playing });
       tabs.push(tab);
       displace(tab);
       r.radio.setCapabilities({ apple_music: true });
@@ -1604,6 +1604,47 @@ test("a listener who prefers YouTube keeps a song that only Apple Music has", as
   await browser.open({ tune: false });
   await settle();
   assert.equal(first.playing(), true);
+});
+
+test("a listener who chose YouTube hears the song on Apple Music while nobody can see the video", async t => {
+  const tab = await appleBrowser(t).open({ preferred: "youtube" });
+  tab.radio.sync(appleSongAt(40));
+  await settle();
+  tab.watch(40);
+  assert.deepEqual(tab.loads, [40]);
+  assert.deepEqual(tab.calls, []);
+  tab.advance(5);
+  tab.hide();
+  await settle();
+  assert.ok(tab.stops.length);
+  assert.deepEqual(tab.calls, ["111", 45]);
+  assert.equal(tab.playing(), true);
+  // Apple Music finishes the song, and the next one is a video again.
+  tab.show();
+  tab.advance(5);
+  tab.radio.sync(appleSongAt(50));
+  await settle();
+  assert.deepEqual(tab.loads, [40]);
+  assert.equal(tab.playing(), true);
+  const next = appleSongAt(2);
+  next.playing.id = "next";
+  tab.radio.sync(next);
+  await settle();
+  assert.deepEqual(tab.loads, [40, 2]);
+  assert.equal(tab.playing(), false);
+});
+
+test("a covered YouTube listener hears a song whose Apple number only the station can find", async t => {
+  const tab = await appleBrowser(t).open({ preferred: "youtube", lookup: { apple_song: "777", seconds: 180 } });
+  const looked = () => tab.urls.filter(url => url.startsWith("/on-air/apple-song?")).length;
+  tab.radio.sync(appleSongAt(40, onScreenSong()));
+  await settle();
+  assert.equal(looked(), 0);
+  tab.hide();
+  await settle();
+  assert.equal(looked(), 1);
+  assert.deepEqual(tab.calls, ["777", 40]);
+  assert.equal(tab.playing(), true);
 });
 
 test("a tab that never pressed for Apple Music waits for the one that did", async t => {

@@ -63,7 +63,8 @@ let run = {
           Name an element by its number where you can: a step on one that is not what you were told any more stops. \
           fill replaces all that a field holds, and keyboard.type writes where the caret is. menu chooses from the \
           menu bar, or with element from a pop up button or a right click. After a step that opens another window, \
-          waitForWindow goes on in that one.\n\
+          waitForWindow goes on in that one. If open cannot confirm the file in the window, only waits and screenshots \
+          can follow. Check the file and call mac_run with the window number, without another open.\n\
           The apps are real: what a step sends or deletes is sent or deleted.";
   takes = closed (that (fun (window, front, steps) ->
       if Option.is_some window || Option.fold (List.nth_opt steps 0) ~none:false ~some:Steps.opens then

@@ -21,5 +21,7 @@ module Make (Mac : S) : sig
   (** The window that the app has or that comes up, or the one that shows the file,
       and what is to doubt about it. When macOS has to start or open something for
       it, [started] gets the pid as soon as there is one, and [meanwhile] is done over
-      and over until the window is there. *)
+      and over until the window is there. A title that only contains
+      a file name never confirms its identity. Equally likely windows
+      without a document path do not identify a target. *)
 end

@@ -339,20 +339,28 @@ module Make (Mac : S) = struct
     | Wait_for_window { title; most } -> alone (wait_for_window run ~title ~most)
     | Picture region -> take_picture run ~step:index region
 
-  (* A write may have taken effect. Keep its receipt and never follow it
-     with a submit or a second edit until the caller has seen the result.
-     A wait or a picture cannot on its own confirm the previous input. *)
-  let needs_input_check (doubt : Doubt.t option) = match doubt with
-    | Some (Doubt.Insertion_unsaid | Value_unsaid | Value_hidden | Hidden_empty | Holds _ | Unheard_by_its_page) -> true
-    | Some (Unheard_in_the_back | Unanswered | Caret_unsaid | Open_before | File_unsaid | At_rest | Moves _ | Old_picture)
-    | None -> false
+  (* A write may have taken effect or a file may be in a different
+     window. A wait or a picture alone cannot settle either question. *)
+  type check = Input | File
 
-  let before_input_review pending (step : Steps.t) =
+  let review_after pending index (doubt : Doubt.t option) = match doubt with
+    | Some (Doubt.Insertion_unsaid | Value_unsaid | Value_hidden | Hidden_empty | Holds _ | Unheard_by_its_page) ->
+      Some (index, Input)
+    | Some (Open_before | File_unsaid) -> Some (index, File)
+    | Some (Unheard_in_the_back | Unanswered | Caret_unsaid | At_rest | Moves _ | Old_picture)
+    | None -> pending
+
+  let before_action pending (step : Steps.t) =
     match pending, step with
     | None, _
     | Some _, (Steps.Wait _ | Wait_for_quiet _ | Wait_for_text _ | Wait_for_window _ | Picture _) -> Ok ()
-    | Some at, (Open _ | Click _ | Drag _ | Hover _ | Scroll _ | Fill _ | Type _ | Press _ | Menu _) ->
-      Error (Printf.sprintf "not sent. Check the input from step %d before continuing in another run" (at + 1))
+    | Some (at, what), (Open _ | Click _ | Drag _ | Hover _ | Scroll _ | Fill _ | Type _ | Press _ | Menu _) ->
+      let step = at + 1 in
+      let why = match what with
+        | Input -> Printf.sprintf "Check the input from step %d before continuing in another run" step
+        | File ->
+          Printf.sprintf "Check the file in the window from step %d. Continue with its window number in mac_run without another open" step in
+      Error ("not sent. " ^ why)
 
   let go run steps =
     let rec from index parts completed pending = function
@@ -360,7 +368,7 @@ module Make (Mac : S) = struct
       | step :: more ->
         let kind = Steps.kind step in
         let result =
-          let* () = before_input_review pending step in
+          let* () = before_action pending step in
           let* () = Session_of.in_time run.session in
           Session_of.behind_others run.session (fun () -> perform run ~index ~next:(List.nth_opt more 0) step) in
         match result with
@@ -369,7 +377,7 @@ module Make (Mac : S) = struct
           let doubted =
             Option.fold doubt ~none:"" ~some:(fun doubt -> " " ^ String.capitalize_ascii (Doubt.words doubt) ^ ".") in
           let line = Printf.sprintf "%d %s.%s" (index + 1) said doubted in
-          let pending = if needs_input_check doubt then Some index else pending in
+          let pending = review_after pending index doubt in
           from (index + 1) (List.rev_append shown (Part.Lines [ line ] :: parts))
             ({ index; kind; doubt; outcome } :: completed) pending more in
     let parts, completed, stop = from 0 [] [] None steps in

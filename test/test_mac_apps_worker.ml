@@ -3862,6 +3862,85 @@ let a_file_opens_in_the_window_that_shows_it () =
       None, Some ("Page 1", None), Some (1, false);
       Some another, Some ("Page 1", None), Some (5, false) ]
 
+let a_title_about_a_file_does_not_confirm_it () =
+  List.iter (fun already ->
+      let module S = Scene () in
+      S.Mac.on_disk := [ mail_on_disk ];
+      let opens () =
+        ignore (S.Mac.window S.mail ~number:201 ~title:"Opening rye.psd" S.frame [] : element) in
+      if already then opens ();
+      S.Mac.starts := (fun _ _ -> if not already then opens (); S.mail.pid);
+      let ran = S.run ~window:None [
+          step "open" [ "app", `String "Mail"; "file", `String "/b/rye.psd" ]; screenshot; press "Enter" ] in
+      stops_at 2 ran;
+      let doubt = member "doubt" (List.hd (rows "completed" ran)) in
+      check (option string) "what was known about the window"
+        (Some (if already then "open_before" else "file_unsaid"))
+        (Yojson.Safe.Util.to_string_option (member "kind" doubt));
+      let _, window, _, _ = drawn (List.hd ran.pictures) in
+      check int "the window can still be inspected" 201 window;
+      check int "no key goes to an unconfirmed file" 0 (List.length (S.keys ())))
+    [ true; false ]
+
+let a_file_window_is_judged_among_its_peers () =
+  List.iter (fun exact ->
+      let module S = Scene () in
+      S.Mac.on_disk := [ mail_on_disk ];
+      let show number title = ignore (S.Mac.window S.mail ~number ~title S.frame [] : element) in
+      show 200 "rye.psd — old";
+      show 201 "Copy of rye.psd";
+      show 202 "Timer";
+      let rec changes tick =
+        S.Mac.change 202 (fun window -> { window with title = string_of_int tick });
+        S.Mac.after 0.15 (fun () -> changes (tick + 1)) in
+      S.Mac.starts := (fun _ _ ->
+          if exact then changes 0;
+          show 203 (if exact then "rye.psd" else "rye.psd @ 100%");
+          S.mail.pid);
+      let ran = S.run ~window:None [ step "open" [ "app", `String "Mail"; "file", `String "/b/rye.psd" ] ] in
+      went_well ran;
+      let _, window, _, _ = drawn (last ran.pictures) in
+      check int "earlier titles do not hide the new window" 203 window;
+      check (list bool) "only the stable exact name is confirmed" [not exact] (doubts ran);
+      if exact then check bool "the other window's timer does not hold it up" true (!S.Mac.time < 3.))
+    [ false; true ]
+
+let an_exact_title_can_appear_after_the_app_starts_slowly () =
+  let module S = Scene () in
+  S.Mac.on_disk := [ mail_on_disk ];
+  S.Mac.starts := (fun _ _ ->
+      S.Mac.after 4. (fun () ->
+          ignore (S.Mac.window S.mail ~number:203 ~title:"rye.psd" S.frame [] : element));
+      S.mail.pid);
+  let ran = S.run ~window:None [
+      step "open" [ "app", `String "Mail"; "file", `String "/b/rye.psd" ]; press "Enter" ] in
+  went_well ran;
+  check bool "the opening is confirmed" false (List.hd (doubts ran));
+  let _, window, _, _ = drawn (last ran.pictures) in
+  check int "the stable file window is used" 203 window;
+  check int "the next key is sent once" 1 (List.length (S.keys ()))
+
+let windows_with_the_same_name_wait_for_the_document () =
+  List.iter (fun identifies ->
+      let module S = Scene () in
+      S.Mac.on_disk := [ mail_on_disk ];
+      S.Mac.starts := (fun _ _ ->
+          let show number = S.Mac.window S.mail ~number ~title:"rye.psd" S.frame [] in
+          let wanted = show 201 in
+          ignore (show 202 : element);
+          if identifies then S.Mac.after 4. (fun () -> set wanted "AXDocument" (Text "file:///b/rye.psd"));
+          S.mail.pid);
+      let ran = S.run ~window:None [ step "open" [ "app", `String "Mail"; "file", `String "/b/rye.psd" ] ] in
+      if not identifies then stops_at 0 ran
+      else begin
+        went_well ran;
+        no_doubt ran;
+        let _, window, _, _ = drawn (last ran.pictures) in
+        check int "the window that identified the document" 201 window;
+        check bool "not chosen from equal titles" true (!S.Mac.time >= 4.)
+      end)
+    [ false; true ]
+
 (* Finder says of no window which folder it shows, and gives it a name a moment after it has opened. *)
 let a_new_window_with_the_name_of_the_file_is_enough () =
   let module S = Scene () in
@@ -4282,6 +4361,10 @@ let () =
       case "an app is opened by any of its names" an_app_is_opened_by_any_of_its_names;
       case "an app with a window is not opened again" an_app_with_a_window_is_not_opened_again;
       case "an app that nobody can mean is not started" an_app_that_nobody_can_mean_is_not_started;
+      case "a title about a file cannot confirm the target" a_title_about_a_file_does_not_confirm_it;
+      case "a file window is judged among its peers" a_file_window_is_judged_among_its_peers;
+      case "an exact file title may appear after a slow start" an_exact_title_can_appear_after_the_app_starts_slowly;
+      case "windows with the same name wait for the document" windows_with_the_same_name_wait_for_the_document;
       case "a file opens in the window that shows it" a_file_opens_in_the_window_that_shows_it;
       case "a new window with the name of the file is enough" a_new_window_with_the_name_of_the_file_is_enough;
       case "a window that tells how far a file has opened is not its own"

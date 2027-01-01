@@ -306,7 +306,7 @@ export function applySettings(bundle: unknown, rows: readonly PlanRow[], signal?
 
 /** A same-workspace edit. Messages, return channels and the arguments of direct Add-on actions stay on the server. */
 export const WORKFLOW_ITEMS = [
-  'patches', 'schedules', 'lane_subscriptions', 'lane_addons', 'groups', 'keepers',
+  'patches', 'schedules', 'lane_subscriptions', 'lane_addons', 'runtime', 'groups', 'keepers',
 ] as const satisfies readonly SettingsItem[]
 export type WorkflowItem = (typeof WORKFLOW_ITEMS)[number]
 
@@ -377,11 +377,31 @@ export function exportWorkflow(items: readonly WorkflowItem[], signal: AbortSign
 
 interface WorkflowPatch {
   readonly enabled: boolean
+  readonly operatorAuthority: boolean
   readonly cables: number
 }
 
+export type WorkflowGroup = Exclude<WorkflowItem, 'schedules'> | 'queue_wakes' | 'patchbay_wakes' | 'addon_schedules'
+
 export interface WorkflowRow extends PlanRow {
+  readonly saveGroup: WorkflowGroup
   readonly patch?: WorkflowPatch
+}
+
+function workflowRow(raw: unknown): WorkflowRow {
+  if (!isRecord(raw)) throw new Error('Expected a workflow row')
+  const row = decodePlanRow(raw)
+  const item = WORKFLOW_ITEMS.find(key => key === row.item)
+  const saveGroup = raw.save_group
+  if (item === 'schedules') {
+    if (saveGroup !== 'queue_wakes' && saveGroup !== 'patchbay_wakes' && saveGroup !== 'addon_schedules') {
+      throw new Error('Expected a schedule destination')
+    }
+    return { ...row, saveGroup }
+  }
+  if (!item || saveGroup !== item) throw new Error('Unexpected workflow group')
+  if (item === 'runtime' && row.name !== 'runtime.addon_exact_lanes') throw new Error('Unexpected runtime settings')
+  return { ...row, saveGroup: item }
 }
 
 export function previewWorkflow(toml: string, signal: AbortSignal) {
@@ -393,19 +413,19 @@ export function previewWorkflow(toml: string, signal: AbortSignal) {
         if (!isRecord(raw) || raw.ok !== true) throw new Error('Expected the workflow preview')
         const patches = new Map<string, WorkflowPatch>()
         for (const entry of decodeList(raw.patches, 'patches', value => value)) {
-          if (!isRecord(entry) || typeof entry.enabled !== 'boolean'
+          if (!isRecord(entry) || typeof entry.enabled !== 'boolean' || typeof entry.operator_authority !== 'boolean'
               || typeof entry.cables !== 'number' || !Number.isSafeInteger(entry.cables) || entry.cables < 0) {
             throw new Error('Expected a patch summary')
           }
           const name = decodeText(entry.name, 'patch name')
           if (patches.has(name)) throw new Error('Repeated patch')
-          patches.set(name, { enabled: entry.enabled, cables: entry.cables })
+          patches.set(name, { enabled: entry.enabled, cables: entry.cables, operatorAuthority: entry.operator_authority })
         }
-        const rows = decodePlan(raw)
+        const rows = decodeList(raw.rows, 'workflow rows in save order', workflowRow)
         const names = new Set<string>()
         for (const row of rows) {
           const key = row.item + '/' + row.name
-          if (names.has(key) || !WORKFLOW_ITEMS.some(item => item === row.item)) throw new Error('Unexpected preview row')
+          if (names.has(key)) throw new Error('Repeated workflow row')
           names.add(key)
         }
         return rows.map(row => {

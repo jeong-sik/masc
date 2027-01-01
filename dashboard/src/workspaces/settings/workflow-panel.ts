@@ -6,7 +6,7 @@ import {
   WORKFLOW_ITEMS, applyWorkflow, draftWorkflow, exportWorkflow, previewWorkflow,
   type DraftWake, type Outcome, type WorkflowRow, type WorkflowItem, type WorkflowSchedule,
 } from '../../api/settings-transfer'
-import { SETTINGS_ITEM_LABEL } from './settings-item-label'
+import { SETTINGS_ITEM_LABEL, WORKFLOW_MODEL_LABEL } from './settings-item-label'
 import { canBeSaved, settingKey, wentWell, WorkflowRows } from './settings-import-panel'
 import { toggled } from './toggled'
 import { WorkflowScheduleDraft } from './workflow-schedule-draft'
@@ -46,7 +46,11 @@ function download(text: string) {
   URL.revokeObjectURL(url)
 }
 
-const itemLabel = (item: WorkflowItem) => item === 'schedules' ? '반복 예약의 전달 방식과 실행 주기' : SETTINGS_ITEM_LABEL[item]
+function itemLabel(item: WorkflowItem) {
+  if (item === 'schedules') return '반복 예약의 전달 방식과 실행 주기'
+  if (item === 'runtime') return WORKFLOW_MODEL_LABEL
+  return SETTINGS_ITEM_LABEL[item]
+}
 
 export function WorkflowPanel() {
   const [items, setItems] = useState<ReadonlySet<WorkflowItem>>(new Set<WorkflowItem>(['patches', 'schedules']))
@@ -66,6 +70,7 @@ export function WorkflowPanel() {
   const available = rows.filter(canBeSaved)
   const chosen = available.filter(row => selected.has(settingKey(row)))
   const enabled = chosen.filter(row => row.patch?.enabled).length
+  const operator = chosen.filter(row => row.patch?.operatorAuthority).length
   const outcomes = step.kind === 'result' ? step.outcomes : new Map<string, Outcome>()
   const saved = [...outcomes.values()].filter(wentWell).length
 
@@ -216,7 +221,7 @@ export function WorkflowPanel() {
               onClick=${() => download(source.text)}>TOML 내려받기</button>
           </div>
         </div>
-        <p>파일에 없는 항목은 그대로 둡니다. 패치·그룹·Keeper·Add-on은 선택한 문서 전체가 교체됩니다. 지시문이나 비공개 설정이 담길 수 있으니 공유에 주의하세요.</p>
+        <p>파일에 없는 항목은 그대로 둡니다. 패치·그룹·Keeper·Add-on 선언은 선택한 문서 전체가 교체됩니다. 지시문이나 비공개 설정이 담길 수 있으니 공유에 주의하세요.</p>
         <details>
           <summary>반복 예약을 배선으로 옮기는 방법</summary>
           <p>위에서 ‘반복 예약으로 배선 만들기’를 누르면 새 패치가 포함된 초안을 만들 수 있습니다. 직접 편집하려면 delivery를 "patchbay"로 바꾸고 urgency를 지운 다음, 활성 패치에
@@ -228,6 +233,13 @@ export function WorkflowPanel() {
           <p>‘현재 설정 불러오기’에서 반복 예약을 선택하세요. Keeper 예약은 [[schedules]], Add-on을 직접 실행하는 예약은 [[addon_schedules]]에서 recurrence 한 줄을 바꿉니다. 아래는 매일 오전 8시 30분 예시입니다.</p>
           <pre className="wf-route-change">recurrence = { kind = "daily", hour = 8, minute = 30, timezone = "Asia/Seoul" }</pre>
           <p>저장하면 새 시각부터 실행됩니다. interval은 저장 후 지정한 초가 지나면 처음 실행됩니다. 원래 실행할 작업과 담당자는 그대로입니다.</p>
+        </details>
+        <details>
+          <summary>Add-on 출력에 모델을 쓰거나 패치베이로 넘기기</summary>
+          <p>‘Add-on 출력별 모델 배정’을 불러오면 runtime.addon_exact_lanes 아래에서 출력마다 모델 순서와 응답 한도를 바꿀 수 있습니다. enabled = false는 해당 출력을 끕니다.</p>
+          <p>모델이 맡은 출력은 랙의 연결 목록에 표시되지 않습니다. Lane Add-on 선언에서 설치 ID와 run_id를 확인하세요. [patches]에 out.exact에서 실행 절차로 가는 선을 적으면 먼저 배선을 저장합니다.</p>
+          <p>해당 모델 표를 [[patchbay_outputs]]로 교체하고 installation_id, output, run_id를 넣으세요. 변경 비교에서 운영자 권한과 실행 담당자를 확인한 뒤 새 패치와 모델 배정을 함께 선택하세요.</p>
+          <p>파일에 적은 모델 배정과 전환을 한 번에 저장합니다. 다른 모델과 공급자 계정은 그대로 둡니다.</p>
         </details>
         ${source.name && html`<p className="wf-sub">${source.name}${changed && ' · 편집 중'}</p>`}
         ${source.notes.map((note, i) => html`<p key=${i} className="wf-alert">${note}</p>`)}
@@ -243,7 +255,7 @@ export function WorkflowPanel() {
         ${step.kind === 'edit' && html`<p>비교하면 항목별 차이와 저장할 수 없는 이유를 확인할 수 있습니다.</p>`}
         ${'rows' in step && html`
           ${step.kind === 'review' && available.length > 0 && html`
-            <p>저장할 항목을 고르세요. 대기열 예약 → 설정 문서 → 패치베이 예약 → Add-on 예약 순으로 저장합니다. 켜진 패치는 즉시 동작합니다. 실패한 항목은 따로 표시합니다.</p>
+            <p>저장할 항목을 고르세요. 켜진 패치는 바로 동작하며, 항목마다 저장 결과가 다를 수 있습니다.</p>
             <label><input type="checkbox" checked=${chosen.length === available.length}
               onChange=${() => setSelected(new Set(chosen.length === available.length ? [] : available.map(settingKey)))}
               data-testid="workflow-all" /> 저장 가능한 항목 모두 선택</label>
@@ -259,7 +271,7 @@ export function WorkflowPanel() {
       </div>
       <div className="wf-dock">
         <span role="status">${step.kind === 'review'
-          ? `변경 ${available.length}개 중 ${chosen.length}개 선택${enabled ? ` · 저장 후 켜짐 ${enabled}개` : ''}`
+          ? `변경 ${available.length}개 중 ${chosen.length}개 선택${enabled ? ` · 저장 후 켜짐 ${enabled}개` : ''}${operator ? ` · 운영자 권한 ${operator}개` : ''}`
           : step.kind === 'result'
             ? `반영 확인 ${saved}개${outcomes.size > saved ? ` · 확인 필요 ${outcomes.size - saved}개` : ''}`
             : step.kind === 'draft' ? '초안 만드는 중…' : changed ? '편집 중' : '서버 저장 전'}</span>

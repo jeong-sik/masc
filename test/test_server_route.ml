@@ -980,6 +980,7 @@ daily = '''
 [patch]
 name = "Morning"
 enabled = false
+operator_authority = true
 [[cables]]
 id = "start"
 from = "schedule:daily.out.tick"
@@ -990,10 +991,12 @@ when = "any"
 |} in
   let reviewed = post_workflow "preview" new_patch [] in
   check int "new patch preview" 200 reviewed.status;
+  check string "the name of the patch save group" "patches" (row reviewed |> member "save_group" |> to_string);
   (match Yojson.Safe.from_string reviewed.body |> member "patches" |> to_list with
    | [patch] ->
      check string "the patch that will be stored" "daily.toml" (patch |> member "name" |> to_string);
      check bool "still off" false (patch |> member "enabled" |> to_bool);
+     check bool "the authority is explicit even before activation" true (patch |> member "operator_authority" |> to_bool);
      check int "one cable" 1 (patch |> member "cables" |> to_int)
    | _ -> fail "a new patch needs one preview");
   let seen_workflow = row (post_workflow "preview" changed []) |> member "seen" in

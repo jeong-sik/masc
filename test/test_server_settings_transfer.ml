@@ -1876,6 +1876,233 @@ let with_workflow_wake f =
         f place config request read_current)))
 ;;
 
+let grade_table = "[runtime.addon_exact_lanes.observer.grade]\n"
+
+let grade_release =
+  "[[patchbay_outputs]]\ninstallation_id = 'observer'\noutput = 'grade'\nrun_id = 'world'\n"
+;;
+
+let with_workflow_models f =
+  with_place (fun place ->
+    Masc_test_deps.with_workspace place.base (fun () ->
+      let config = Masc.Workspace.default_config place.base in
+      let original =
+        runtime ^ "[runtime.services.fixture.models.fixture-model]\nmax-context = 8192\ntools-support = false\n"
+        ^ grade_table ^ "enabled = false\nmax_output_tokens = 2000\n"
+        ^ "[runtime.addon_exact_lanes.other.read]\nenabled = false\n"
+      in
+      let save = put place.config_root "runtime.toml" in
+      let contents () = read place.config_root "runtime.toml" in
+      save original;
+      let job output =
+        let settings = Runtime_toml.parse_string (contents ())
+            |> Result.map_error Runtime_config_file.runtime_parse_errors_to_string |> ok "saved runtime" in
+        List.find_opt (fun (j : Runtime_models_edit.job) ->
+          String.equal (Runtime_schema.exact_lane_key j.owner) output)
+          (Runtime_models_edit.stated_jobs settings)
+      in
+      let snapshot = Runtime_config_commit.For_testing.snapshot () in
+      Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
+        (fun () -> f place config contents save job)))
+;;
+
+let output_change config file =
+  let row = find_row (workflow_preview config file) Item.Runtime in
+  match row.standing with
+  | Plan.Change { diff } ->
+    Alcotest.(check bool) "no account context in the model diff" false
+      (String_util.contains_substring diff "fixture-key" || String_util.contains_substring diff "[providers.");
+    row
+  | Plan.Refused reason -> Alcotest.fail reason
+  | Plan.Add | Plan.Same -> Alcotest.fail "expected a change of Add-on model tables"
+;;
+
+let expect_model_save config file row =
+  match workflow_apply config file [row] with
+  | [ (applied : Apply.applied) ] ->
+    (match applied.outcome with
+     | Apply.Written -> ()
+     | Refused why | Unconfirmed why -> Alcotest.fail why
+     | Unchanged | Conflict -> Alcotest.fail (outcome_word applied))
+  | rows -> Alcotest.failf "expected one model save, got %d" (List.length rows)
+;;
+
+let test_workflow_owns_only_output_tables () =
+  List.iter (fun other ->
+    match Workflow_file.parse ("version = 1\n" ^ other) with
+    | Error _ -> ()
+    | Ok _ -> Alcotest.fail "workflow took a different runtime setting or a repeated job")
+    [ "[runtime]\ndefault = 'other'\n"; "[providers.new]\nendpoint = 'elsewhere'\n"
+    ; grade_release ^ grade_table ^ "enabled = true\n"; grade_release ^ grade_release
+    ; grade_release ^ "unrelated = true\n" ];
+  with_workflow_models (fun _ config contents save job ->
+    let exported = Workflow.export ~config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn [Item.Runtime]
+        |> ok "export only Add-on model tables" in
+    List.iter (fun key -> Alcotest.(check bool) ("private to runtime.toml " ^ key) false
+      (String_util.contains_substring exported.toml key)) ["fixture-key"; "[providers."; "runtime.orders"];
+    let file = workflow_file exported.toml in
+    Alcotest.(check int) "only the two model tables" 2 (List.length file.outputs);
+    Alcotest.(check string) "load again" "same" (standing_word (find_row (workflow_preview config file) Item.Runtime));
+    let change settings = workflow_file ("version = 1\n" ^ grade_table ^ settings) in
+    let bad = change "max_output_tokes = 4000\n" in
+    Alcotest.(check string) "the runtime parser rejects a misspelling" "refused"
+      (standing_word (find_row (workflow_preview config bad) Item.Runtime));
+    let edit = change "enabled = false\nmax_output_tokens = 4000\n" in
+    let old = contents () and other = job "other/read" in
+    let compared = output_change config edit in
+    Alcotest.(check string) "preview preserves the file" old (contents ());
+    save (old ^ "\n# concurrent edit\n");
+    Alcotest.(check (list string)) "an edit elsewhere invalidates the comparison" ["conflict"]
+      (List.map outcome_word (workflow_apply config edit [compared]));
+    expect_model_save config edit (output_change config edit);
+    Alcotest.(check bool) "the account and its order are untouched" true
+      (String.starts_with ~prefix:runtime (contents ()));
+    Alcotest.(check bool) "an absent job is not removed" true
+      (Option.is_some other && Option.equal Runtime_models_edit.equal_job other (job "other/read"));
+    match job "observer/grade" with
+    | Some { enabled = false; max_output_tokens = Some 4000; _ } -> ()
+    | _ -> Alcotest.fail "off must leave the job in the file")
+;;
+
+let test_workflow_personal_output () =
+  with_workflow_models (fun place config contents _save _job ->
+    Masc_test_rbac_fixture.with_fixture ~base_path:place.base @@ fun people ->
+    let original = contents () in
+    let edit = workflow_file ("version = 1\n" ^ grade_table ^ "enabled = false\nmax_output_tokens = 3000\n") in
+    let compared = output_change config edit in
+    let person = "kp-workflow-person" in
+    Masc_test_rbac_fixture.create_person_keeper people
+      ~owner:people.worker_user_id ~keeper_id:"workflow-person" ~engine_name:person;
+    let instance_id = "observer-instance" in
+    let binding =
+      let open Masc in
+      `Assoc
+        [ "instance_id", `String instance_id
+        ; "run_id", `String "world"
+        ; "observation_seq", `Int 0
+        ; "binding", `Assoc [ "sources", `List [] ]
+        ; "package", `Assoc [ "state_storage", `String "ephemeral"
+                            ; "resources", `Assoc [ "max_reply_bytes", `Int 4096 ] ]
+        ; "configuration", Lane_addon_retained_binding.configuration_owner_json
+            { id = "observer"; source_path = "observer.toml"; revision = "1" }
+        ; "visibility", Lane_addon_visibility.visibility_to_json (Keeper_only person)
+        ; "source_access", Lane_addon_sources.access_to_json Lane_addon_sources.Operator_configuration
+        ; "lifecycle", Lane_addon_lifecycle.state_to_json Lane_addon_lifecycle.Attached
+        ; "execution_authority", `Null
+        ; "resource", `Null ]
+    in
+    Masc.Lane_addon_retained_binding.check_retained_binding binding |> ok "valid private binding";
+    Masc.Lane_addon_store.save_binding (Masc.Lane_addon_store.of_config config) ~instance_id binding
+      |> ok "retain private binding";
+    let exported = Workflow.export ~config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn [Item.Runtime]
+        |> ok "export only shared jobs" in
+    let remaining = (workflow_file exported.toml).outputs in
+    Alcotest.(check (list string)) "only the unrelated assignment is visible" ["other"]
+      (List.map (fun (rule : Server_workflow_model_rules.t) -> rule.lane.declaration_id) remaining);
+    Alcotest.(check string) "rechecking names is refused" "refused"
+      (standing_word (find_row (workflow_preview config edit) Item.Runtime));
+    Alcotest.(check (list string)) "the original preview no longer permits a save" ["refused"]
+      (List.map outcome_word (workflow_apply config edit [compared]));
+    Alcotest.(check string) "kept the person's model" original (contents ()))
+;;
+
+let test_workflow_output_names_and_steps () =
+  with_workflow_models (fun _ config contents save _job ->
+    save (contents () ^ {|
+[runtime.addon_exact_lanes."fixture.v2".author]
+enabled = false
+steps = [{ service = "fixture", model = "fixture-model" }]
+[runtime.addon_exact_lanes."fixture.v2".grade]
+|});
+    let exported = Workflow.export ~config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn [Item.Runtime]
+        |> ok "export model steps" in
+    let file = workflow_file exported.toml in
+    let named = List.map (fun (r : Server_workflow_model_rules.t) ->
+      r.lane.declaration_id, r.lane.output) file.outputs in
+    Alcotest.(check bool) "keep the quoted id and the job using the default order" true
+      (List.mem ("fixture.v2", "author") named && List.mem ("fixture.v2", "grade") named);
+    let row = find_row (workflow_preview config file) Item.Runtime in
+    match row.standing with
+    | Plan.Same -> ()
+    | Refused reason -> Alcotest.fail reason
+    | Change { diff } -> Alcotest.fail diff
+    | Add -> Alcotest.fail "exported models do not add new jobs")
+;;
+
+let test_workflow_patchbay_output () =
+  with_workflow_models (fun place config contents _save job ->
+    Masc_test_rbac_fixture.with_fixture ~base_path:place.base ~operator_keepers:["alpha"] @@ fun _people ->
+    put place.config_root "keepers/alpha.toml" keeper;
+    put place.masc_root "grade.json"
+      {|{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}|};
+    put place.masc_root "package.toml"
+      (addon_package ^ Printf.sprintf
+        "[world]\nexact_protocol = %d\n[world.exact_outputs.grade]\nschema = 'grade.json'\n"
+        Masc.Lane_addon_types.exact_protocol);
+    put place.config_root "lane-addons/observer.toml" addon;
+    let file = workflow_file ("version = 1\n" ^ grade_release) in
+    let status file = standing_word (find_row (workflow_preview config file) Item.Runtime) in
+    Alcotest.(check string) "no receiver" "refused" (status file);
+    let patch ?(host = "alpha") instructions = Printf.sprintf {|
+[patch]
+name = "Judging"
+enabled = true
+operator_authority = true
+[[walks]]
+id = "grader"
+keeper = %S
+tools = []
+instructions = %S
+[[cables]]
+id = "grade"
+from = "addon:world/observer.out.exact:grade"
+to = "walk:grader.in.run"
+wake = "now"
+when = "any"
+|} host instructions in
+    let wire = put place.config_root "patches/judging.toml" in
+    let old = contents () in
+    let together = workflow_file ("version = 1\n" ^ grade_release ^
+        "[patches]\njudging = '''\n" ^ patch "Review." ^ "'''\n") in
+    let proposed = output_change config together in
+    Alcotest.(check (list string)) "the model table stays if the proposed patch was not saved" ["refused"]
+      (List.map outcome_word (workflow_apply config together [proposed]));
+    Alcotest.(check string) "partial selection kept the model" old (contents ());
+    let both = workflow_apply config together (List.rev (workflow_preview config together)) in
+    (match both with
+     | [ (p : Apply.applied); (m : Apply.applied) ] ->
+       Alcotest.(check bool) "the patch was committed before releasing the output" true
+         (p.chosen.item = Item.Patches && m.chosen.item = Item.Runtime)
+     | _ -> Alcotest.fail "the combined handoff needs two receipts");
+    List.iter (fun (row : Apply.applied) ->
+      match row.outcome with
+      | Written -> ()
+      | Refused detail | Unconfirmed detail -> Alcotest.fail detail
+      | Conflict | Unchanged -> Alcotest.fail (outcome_word row)) both;
+    Alcotest.(check bool) "releasing an output takes effect with a new patch" true
+      (Option.is_none (job "observer/grade"));
+    let restore = workflow_file ("version = 1\n" ^ grade_table ^ "enabled = false\n") in
+    expect_model_save config restore (output_change config restore);
+    let restored = contents () in
+    wire (patch ~host:"retired" "Review.");
+    Alcotest.(check string) "a wire to an unregistered host cannot take over" "refused" (status file);
+    wire (patch "Review.");
+    let compared = output_change config file in
+    wire (patch "Grade.");
+    Alcotest.(check (list string)) "a different walk needs a fresh comparison" ["conflict"]
+      (List.map outcome_word (workflow_apply config file [compared]));
+    Alcotest.(check string) "a stale handoff did not touch the runtime" restored (contents ());
+    expect_model_save config file (output_change config file);
+    Alcotest.(check bool) "only the exact model table is removed" true
+      (Option.is_none (job "observer/grade") && Option.is_some (job "other/read"));
+    let off = workflow_file "version = 1\n[patches]\njudging = '''\n[patch]\nname = 'Off'\nenabled = false\n'''\n" in
+    let edited_patch () = find_row (workflow_preview config off) Item.Patches in
+    Alcotest.(check string) "cannot drop the last receiver" "refused" (standing_word (edited_patch ()));
+    expect_model_save config restore (output_change config restore);
+    Alcotest.(check string) "with the output explicitly off the cable can be retired" "change"
+      (standing_word (edited_patch ())))
+;;
+
 let test_workflow_retime_wake () =
   with_workflow_wake (fun _place config before read_current ->
     let file = workflow_file
@@ -2210,6 +2437,9 @@ let test_workflow_preserves_a_live_path () =
     let rollback = workflow_file (returning ^ disconnect) in
     let plan = workflow_preview config rollback in
     let patch = find_row plan Item.Patches in
+    let order = Workflow.in_save_order rollback plan in
+    Alcotest.(check (list string)) "preview shows the return before disconnection"
+      ["queue_wakes"; "patches"] (List.map fst order);
     Alcotest.(check string) "both changes can be saved together" "change" (standing_word patch);
     let loose = workflow_file ("version = 1\n" ^ disconnect) in
     Alcotest.(check string) "a patch alone would strand the schedule" "refused"
@@ -2225,7 +2455,12 @@ let test_workflow_preserves_a_live_path () =
     let cable = Patchbay_toml.parse_stored ~id:"clock" held
         |> Result.map_error Patchbay_toml.parse_error_to_string |> ok "preserved patch" in
     Alcotest.(check bool) "still has its active cable" true (cable.enabled && cable.cables <> []);
-    outcomes "return first, then disconnect" ["written"; "written"] (apply rollback);
+    let compared = workflow_preview config rollback in
+    let reversed = List.rev_map snd (Workflow.in_save_order rollback compared) in
+    let applied = workflow_apply config rollback reversed in
+    outcomes "return first, then disconnect" ["written"; "written"] applied;
+    Alcotest.(check bool) "the write follows the preview even if the caller sends the patch first" true
+      (List.map (fun (a : Apply.applied) -> a.chosen.item) applied = [Item.Schedules; Item.Patches]);
     route "can go back" Payload.Queue_route;
     Alcotest.(check bool) "the request time is not the edit time" true
       (before.requested_at = (read_current ()).requested_at))
@@ -2305,6 +2540,10 @@ let () =
     [ ( "workflow TOML"
       , [ Alcotest.test_case "documents and a subscription" `Quick test_workflow_documents
         ; Alcotest.test_case "reject ambiguous inputs" `Quick test_workflow_rejects_ambiguous_files
+        ; Alcotest.test_case "a named Add-on model keeps other accounts and jobs" `Quick test_workflow_owns_only_output_tables
+        ; Alcotest.test_case "a saved personal binding fences exports and a pending write" `Quick test_workflow_personal_output
+        ; Alcotest.test_case "preserve a quoted installation, model steps, and a default job" `Quick test_workflow_output_names_and_steps
+        ; Alcotest.test_case "hand off an exact output only to a saved walk" `Quick test_workflow_patchbay_output
         ; Alcotest.test_case "retime a Keeper without touching the message" `Quick test_workflow_retime_wake
         ; Alcotest.test_case "a clock edit cannot skip a pending or later occurrence" `Quick test_workflow_keeps_the_pending_occurrence
         ; Alcotest.test_case "retime a gated or double-wired Patchbay wake" `Quick test_workflow_retime_existing_patchbay

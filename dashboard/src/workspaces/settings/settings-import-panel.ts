@@ -10,9 +10,9 @@ import {
 } from '../../api/settings-secrets'
 import {
   applySettings, previewSettings, SETTINGS_ITEMS, type AccountNotReady, type ArrivalChange, type Outcome,
-  type PlanRow, type Standing, type WorkflowRow,
+  type PlanRow, type Standing, type WorkflowGroup, type WorkflowRow,
 } from '../../api/settings-transfer'
-import { SECRET_GROUP_LABEL, SETTINGS_ITEM_LABEL } from './settings-item-label'
+import { SECRET_GROUP_LABEL, SETTINGS_ITEM_LABEL, WORKFLOW_MODEL_LABEL } from './settings-item-label'
 import { readMoveFile, type MoveFile } from './settings-move-file'
 import { toggled } from './toggled'
 import './settings-import-panel.css'
@@ -43,6 +43,7 @@ interface Line {
 interface Section {
   readonly id: string
   readonly label: string
+  readonly inlineDiff?: boolean
   readonly lines: readonly Line[]
 }
 
@@ -107,6 +108,13 @@ function secretNotes({ group, standing, restartRequired }: SecretRow): readonly 
     : ['서버를 다시 켜면 쓰입니다.']
 }
 
+function settingLine(row: PlanRow, keyArrives: (provider: string) => boolean): Line {
+  return {
+    key: settingKey(row), name: row.name, standing: row.standing,
+    notes: [...row.changes.map(changeText), ...notReady(row, keyArrives)],
+  }
+}
+
 function sectionsOf({ settings, secrets }: Compared, { chosen, outcomes }: Choice): readonly Section[] {
   const keyArrives = (provider: string) => {
     const row = secrets.find(({ group, name }) => group === 'provider_keys' && name === `provider ${provider}`)
@@ -118,12 +126,7 @@ function sectionsOf({ settings, secrets }: Compared, { chosen, outcomes }: Choic
     ...SETTINGS_ITEMS.map((item) => ({
       id: item,
       label: SETTINGS_ITEM_LABEL[item],
-      lines: settings.filter((row) => row.item === item).map((row) => ({
-        key: settingKey(row),
-        name: row.name,
-        standing: row.standing,
-        notes: [...row.changes.map(changeText), ...notReady(row, keyArrives)],
-      })),
+      lines: settings.filter((row) => row.item === item).map((row) => settingLine(row, keyArrives)),
     })),
     ...SECRET_GROUPS.map((group) => ({
       id: group,
@@ -153,7 +156,7 @@ interface Choice {
   readonly outcomes: ReadonlyMap<string, Outcome>
 }
 
-function LineRow({ line, choice, route }: { readonly line: Line; readonly choice: Choice; readonly route: boolean }) {
+function LineRow({ line, choice, inlineDiff }: { readonly line: Line; readonly choice: Choice; readonly inlineDiff?: boolean }) {
   const outcome = choice.outcomes.get(line.key)
   return html`
     <li className="set-import-row" data-standing=${line.standing.kind}>
@@ -173,7 +176,7 @@ function LineRow({ line, choice, route }: { readonly line: Line; readonly choice
       ${line.standing.kind === 'refused' && html`<div className="ap-error">${line.standing.reason}</div>`}
       ${line.notes.map((note) => html`<div key=${note} className="set-import-change">${note}</div>`)}
       ${line.standing.kind === 'change' && html`
-        ${route ? html`<pre className="wf-route-change">${line.standing.diff}</pre>` : html`
+        ${inlineDiff ? html`<pre className="wf-route-change">${line.standing.diff}</pre>` : html`
           <details>
             <summary>바뀌는 줄</summary>
             <${UnifiedDiffView} diffText=${line.standing.diff} />
@@ -193,28 +196,52 @@ function SectionRows({ section, choice, workflow = false }: { readonly section: 
     <details data-item=${section.id} open=${failed || (workflow && section.lines.some(canBeSaved))}>
       <summary>${section.label} · ${countsText(section.lines)}</summary>
       <ul className="set-import-rows">
-        ${section.lines.map((line) => html`<${LineRow} key=${line.key} line=${line} choice=${choice} route=${workflow && section.id === 'schedules'} />`)}
+        ${section.lines.map((line) => html`<${LineRow} key=${line.key} line=${line} choice=${choice} inlineDiff=${section.inlineDiff} />`)}
       </ul>
     </details>
   `
+}
+
+function workflowSection(group: WorkflowGroup) {
+  switch (group) {
+    case 'queue_wakes': return { label: '대기열 예약', inlineDiff: true }
+    case 'patchbay_wakes': return { label: '패치베이 예약', inlineDiff: true }
+    case 'addon_schedules': return { label: 'Add-on 실행 예약', inlineDiff: true }
+    case 'runtime': return { label: WORKFLOW_MODEL_LABEL, inlineDiff: true }
+    default: return { label: SETTINGS_ITEM_LABEL[group], inlineDiff: false }
+  }
+}
+
+/** Keep the server's write order even when a selection skips entire groups. */
+function workflowSections(rows: readonly WorkflowRow[]): Section[] {
+  const groups = new Map<WorkflowGroup, Line[]>()
+  for (const row of rows) {
+    const lines = groups.get(row.saveGroup) ?? []
+    const line = settingLine(row, () => false)
+    const patch = row.patch
+    if (patch) {
+      const note = `저장 후 ${patch.enabled ? '켜짐' : '꺼짐'} · 연결 ${patch.cables}개`
+      const authority = patch.operatorAuthority ? ['운영자 권한을 사용하는 패치입니다. 실행 담당자와 허용 도구를 확인하세요.'] : []
+      lines.push({ ...line, notes: [note, ...authority, ...line.notes] })
+    } else lines.push(line)
+    groups.set(row.saveGroup, lines)
+  }
+  return Array.from(groups, ([id, lines]) => ({ id, ...workflowSection(id), lines }))
 }
 
 export function WorkflowRows({ rows, choice }: { readonly rows: readonly WorkflowRow[]; readonly choice: Choice }) {
   const [showSame, setShowSame] = useState(false)
   const same = rows.filter(row => row.standing.kind === 'same').length
   const shown = showSame ? rows : rows.filter(row => row.standing.kind !== 'same')
-  const labels = new Map(shown.flatMap(({ item, name, patch }) => patch === undefined ? [] : [
-    [settingKey({ item, name }), `저장 후 ${patch.enabled ? '켜짐' : '꺼짐'} · 연결 ${patch.cables}개`] as const,
-  ]))
-  const sections = sectionsOf({ settings: shown, secrets: [] }, choice).map(section => ({
-    ...section,
-    lines: section.lines.map(line => {
-      const label = labels.get(line.key)
-      return label === undefined ? line : { ...line, notes: [label, ...line.notes] }
-    }),
-  }))
+  const sections = workflowSections(shown)
+  const order = sections.flatMap(section => {
+    const count = section.lines.filter(line => choice.chosen.has(line.key)).length
+    return count ? [`${section.label} ${count}개`] : []
+  })
   return html`
-    <p role="status">${countsText(rows) || '비교할 항목이 없습니다.'}</p>
+    <p role="status" data-testid="workflow-order">${!choice.locked && order.length
+      ? '저장 순서　' + order.join(' → ')
+      : countsText(rows) || '비교할 항목이 없습니다.'}</p>
     ${same > 0 && html`<label>
       <input type="checkbox" checked=${showSame} onChange=${() => setShowSame(!showSame)} />
       그대로인 항목 ${same}개도 보기

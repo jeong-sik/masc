@@ -20,6 +20,9 @@ export const SETTINGS_ITEM_LABEL: Readonly<Record<SettingsItem, string>> = {
   schedules: '예약',
 }
 
+/** Workflow TOML only accepts the named output tables from the runtime file. */
+export const WORKFLOW_MODEL_LABEL = 'Add-on 출력별 모델 배정'
+
 export const SECRET_GROUP_LABEL: Readonly<Record<SecretGroup, string>> = {
   keeper_values: 'Keeper 시크릿',
   provider_keys: 'API 키',

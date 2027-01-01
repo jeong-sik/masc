@@ -37,11 +37,3 @@ val update
   -> (Schedule_domain.schedule_request, Schedule_service.service_error) result
 (** The caller admits the original target before this update and compares
     the preview. The store rechecks the instance and any in-flight action. *)
-
-val recorded
-  :  config:Workspace.config
-  -> agent:string
-  -> Server_settings_apply.chosen
-  -> (unit -> (Server_settings_apply.outcome, string) result)
-  -> Server_settings_apply.applied
-(** The call and its outcome share a cancellation boundary. *)

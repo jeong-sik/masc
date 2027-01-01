@@ -75,6 +75,8 @@ val patch_submission : id:string -> string -> (string, string) result
 val digest : string -> string
 (** What {!row.seen} says of a text. A Skill folder has its revision there. *)
 
+val text_diff : label:string -> before:string -> after:string -> string
+
 val plan
   :  ?before_replace_patch:Patchbay_patch_store.replacement_check
   -> config:Workspace.config

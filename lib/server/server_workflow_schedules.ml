@@ -1,3 +1,4 @@
+module Store = Server_workflow_store
 module W = Server_workflow_toml
 module Timing = Server_workflow_timing
 module Plan = Server_settings_plan
@@ -70,28 +71,6 @@ let export ~config ~keeper_caller =
   let+ actions = Server_workflow_actions.export ~config readable in
   List.map (fun row -> { schedule = row.route; has_reply = row.has_reply; recurrence = row.request.recurrence }) rows,
   actions
-;;
-
-(* Compare only this wake's effective inputs. A renamed unrelated cable is
-   no reason to reject the edit. A failed scan is not proof of no cables. *)
-let active_patches ~config =
-  let config_root = Patchbay_patch_store.config_root_of config in
-  let scan = Patch.scan_dir ~config_root in
-  match scan.refused_patches with
-  | _ :: _ -> Error "일부 패치를 읽지 못해 예약 경로를 확인할 수 없습니다."
-  | [] -> Ok scan.active_patches
-;;
-
-let projected ~config bundle =
-  let* current = active_patches ~config in
-  match Settings_bundle.find_section bundle Settings_item.Patches with
-  | None -> Ok current
-  | Some section ->
-    let* incoming = Masc_result_list.map W.read_patch section.documents in
-    let replaced (stored : Patch.patch_doc) =
-      List.exists (fun (patch : Patch.patch_doc) -> String.equal stored.id patch.id) incoming
-    in
-    Ok (incoming @ List.filter (fun p -> not (replaced p)) current)
 ;;
 
 (* Ask the same pure engine that decides a due occurrence. During a
@@ -216,7 +195,7 @@ let find rows id =
 
 let check_draft ~config ~keeper_caller routes patch =
   let* rows = read_current ~config ~keeper_caller in
-  let* stored = active_patches ~config in
+  let* stored = Store.active_patches ~config in
   let patches = lazy (Ok (patch :: stored)) in
   Masc_result_list.iter (fun (route : W.schedule) ->
     let eligible =
@@ -265,13 +244,13 @@ let preserve ~rows ~patches ~(existing : Patch.patch_doc) ~(candidate : Patch.pa
 
 let before_replace_patch ~config ~keeper_caller ~existing ~candidate =
   preserve ~rows:(lazy (read_current ~config ~keeper_caller))
-    ~patches:(lazy (active_patches ~config)) ~existing ~candidate
+    ~patches:(lazy (Store.active_patches ~config)) ~existing ~candidate
 ;;
 
 let plan ~config ~keeper_caller (file : W.t) =
   let current = lazy (read_current ~config ~keeper_caller) in
   let* rows = if file.schedules = [] then Ok [] else Lazy.force current in
-  let patches = lazy (projected ~config file.documents) in
+  let patches = lazy (Store.projected ~config file.documents) in
   let* routes = Masc_result_list.map (fun (route : W.schedule) ->
     let* name = Name.of_string route.id |> Option.to_result ~none:"invalid schedule id" in
     let judgement =
@@ -298,7 +277,7 @@ let plan ~config ~keeper_caller (file : W.t) =
     let+ current = Lazy.force current in
     List.filter (fun row -> not (going_back row.route.id)) current)
   in
-  Ok (routes, preserve ~rows:remaining ~patches:(lazy (active_patches ~config)))
+  Ok (routes, preserve ~rows:remaining ~patches:(lazy (Store.active_patches ~config)))
 ;;
 
 let write ~config current (payload, timing) =
@@ -324,7 +303,7 @@ let apply ~config ~agent ~keeper_caller routes chosen =
   in
   let one (selection : Apply.chosen) =
     let update current route =
-      let patches = lazy (active_patches ~config) in
+      let patches = lazy (Store.active_patches ~config) in
       match compare_route ~keeper_caller ~patches current route with
       | Error reason -> Apply.Refused reason
       | Ok change ->
@@ -348,7 +327,7 @@ let apply ~config ~agent ~keeper_caller routes chosen =
         let config_root = Patchbay_patch_store.config_root_of config in
         Patchbay_patch_files.with_lock ~config_root (fun () -> update current route)
     in
-    Timing.recorded ~config ~agent selection requested
+    Store.recorded ~config ~agent selection requested
   in
   List.map one chosen
 ;;

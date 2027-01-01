@@ -1,36 +1,26 @@
 module D = Schedule_domain
 module P = Schedule_payload_projection
 module W = Server_workflow_toml
-module Ownership = Lane_addon_installation_keeper
+module Store = Server_workflow_store
 module Timing = Server_workflow_timing
 module Apply = Server_settings_apply
 module Plan = Server_settings_plan
 
 open Result.Syntax
 
-let read ~owner_of ~config (request : D.schedule_request) =
+let read ~purpose ~config (request : D.schedule_request) =
   let* target = P.lane_act_installation_id_result request in
   match target with
   | None -> Ok None
   | Some installation_id ->
-    let* owner = owner_of ~config ~installation_id in
-    let* shared =
-      match owner with
-      | None -> Ok true
-      | Some keeper ->
-        (match Keeper_access.operator_edits_definition ~keeper with
-         | Ok () -> Ok true
-         | Error Persons_keeper -> Ok false
-         | Error (Authorization_unread as err) ->
-           Error (Keeper_access.definition_refusal_to_string ~keeper err))
-    in
+    let* shared = Store.shared_addon ~purpose ~config ~installation_id in
     Ok (if shared then
           Some { W.schedule_id = request.schedule_id; installation_id; rule = request.recurrence }
         else None)
 ;;
 
 let export ~config rows =
-  let+ entries = Masc_result_list.map (read ~config ~owner_of:Ownership.installation_keeper_owner_now) rows in
+  let+ entries = Masc_result_list.map (read ~config ~purpose:Store.Listing) rows in
   List.filter_map Fun.id entries
 ;;
 
@@ -44,7 +34,7 @@ let check ~config ~keeper_caller rows (target : W.action) =
     List.find_opt (fun (row : D.schedule_request) -> String.equal row.schedule_id target.schedule_id) rows
     |> Option.to_result ~none:"이 계정으로 변경할 수 있는 반복 예약이 없습니다."
   in
-  let* current = read ~config ~owner_of:Ownership.installation_keeper_owner request in
+  let* current = read ~config ~purpose:Store.Editing request in
   let* () =
     match current with
     | None -> Error "공유 Add-on 실행 예약만 편집할 수 있습니다."
@@ -96,7 +86,7 @@ let apply ~config ~agent ~keeper_caller actions chosen =
   let current = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
       (fun () -> Timing.active ~config ~keeper_caller) in
   List.map (fun (row : Apply.chosen) ->
-    Timing.recorded ~config ~agent row (fun () ->
+    Store.recorded ~config ~agent row (fun () ->
       let* target = List.find_opt (fun (a : W.action) -> String.equal a.schedule_id row.name) actions
           |> Option.to_result ~none:"파일에 이 Add-on 예약이 없습니다." in
       let* rows = current in

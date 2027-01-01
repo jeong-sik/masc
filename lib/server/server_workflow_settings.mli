@@ -1,6 +1,7 @@
 (** Admin operations on one workflow. Settings retain their own storage
-    and locks. Queue returns go first. A handoff to Patchbay runs last,
-    against the patches actually saved. *)
+    and locks. Queue returns go first. Handoffs to Patchbay read the
+    patches actually saved. The Runtime item here is scoped to the named
+    Add-on outputs and cannot replace the full file. *)
 
 type exported =
   { toml : string
@@ -30,6 +31,13 @@ val preview
   -> keeper_caller:Keeper_access.caller
   -> Server_workflow_toml.t
   -> (Server_settings_plan.row list, string) result
+
+val in_save_order
+  :  Server_workflow_toml.t
+  -> Server_settings_plan.row list
+  -> (string * Server_settings_plan.row) list
+(** Each preview row with its save group, in the same order as a full
+    selection. The server determines the order again on apply. *)
 
 val apply
   :  config:Workspace.config

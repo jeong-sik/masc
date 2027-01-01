@@ -7,7 +7,7 @@
  */
 
 import { signalReader } from '../../../patchbay/patchbay-output-fields'
-import { moduleAddrKey } from '../../../lib/patchbay-address'
+import { receiverOf, senderOf, moduleAddrKey } from '../../../lib/patchbay-address'
 import {
   cableDelivery, createEmptyPatch, judgesToolCalls, newCable, nextUniqueSlug, parseOutJack, reachedMembers, repointed,
   wakeOptionsFor,
@@ -15,7 +15,6 @@ import {
 } from '../../../patchbay/patchbay-model'
 import { clonePatch } from '../patchbay-rack-helpers'
 import { eventLabel } from './event-name'
-import { receiverOf, senderOf } from './jack-ends'
 import { deliveredOver, flowEvents, moduleTitle, mostDeliveredFirst, offerBySender, offerEvents, sendersOf } from './lane-events'
 import {
   ALREADY, conditionLabel, flowRefusal, keeperInbox, lineRefusal, refusalWords, sameDelivery, wakeLabel,

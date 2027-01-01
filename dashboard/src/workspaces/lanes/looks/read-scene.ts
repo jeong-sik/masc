@@ -11,7 +11,7 @@ import { turnDoingBrief } from '../../keepers/turn-doing'
 import type { KeeperRosterItem } from '../../keepers/types'
 import type { TaskItem } from '../../work/types'
 import { indexTasks, keeperTaskText, readKeeper, type TurnView } from '../lanes-model'
-import { moduleAddrKey, type ParsedModuleAddr } from '../../../lib/patchbay-address'
+import { receiverOf, senderOf, moduleAddrKey, type ParsedModuleAddr } from '../../../lib/patchbay-address'
 import {
   cableRecordOf,
   humanModuleTitle,
@@ -23,7 +23,6 @@ import {
 import { jackRingsFor } from '../patchbay-rack-status'
 import { eventLabel } from './event-name'
 import { tintFlows } from './flow-tints'
-import { receiverOf, senderOf } from './jack-ends'
 import { filterCount, type LookFilters } from './look-filters'
 import { pictureScope, selectionOf } from './look-scope'
 import { dayCounts, passageOver, type PassageDay } from './read-passage'

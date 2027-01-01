@@ -10,7 +10,7 @@ import { startObserverStream, stopObserverStream } from '../../core/observer'
 import { observedFailed, observedValue, resourceCache } from '../../core/resource-cache'
 import { acquireViewStream, getActiveViewStreamKey, releaseAllViewStreams } from '../../core/view-stream-slot'
 import { ok } from '../../lib/result'
-import type { PatchbaySnapshot } from '../../patchbay/patchbay-model'
+import type { PatchbayCable, PatchbayPatch, PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { html } from '../../lib/html'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { pendingApprovals, pendingGateApprovals, viewportWidth } from '../../shell/shell-state'
@@ -1351,42 +1351,47 @@ describe('KeeperSplitWall & SplitWallTile', () => {
     expect(sessionStorage.getItem(keyA!)).toContain('"1+2"')
   })
 
-  it('switches slot PaneKind strictly among chat, code_diff, and patchbay_monitor with 0 stubs, real embedded views, and shared patchbay cache', async () => {
+  it('shares one workbench snapshot while scoping the cables, waits and current faults to each Keeper', async () => {
     const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const cable = (
+      id: string, fromJack: string, toJack: string, rowCount: number,
+      overrides: Partial<PatchbayCable> = {},
+    ): PatchbayCable => ({
+      id, fromJack, toJack, wake: 'NOW', whenFilter: '', excludeActor: false, gate: null,
+      waiting: { rowCount, oldestAt: 100 }, turns: [], undelivered: [], ...overrides,
+    })
+    const patch = (id: string, name: string, cables: PatchbayCable[]): PatchbayPatch => ({
+      id, name, enabled: true, description: '', operatorAuthority: false, toml: '',
+      utilities: [], walks: [], cables, selfRunningLoop: null,
+    })
     const snapshot: PatchbaySnapshot = {
-      groups: [],
+      groups: [{
+        id: 'team', name: 'Team', description: '', instructions: '', goals: [], requiredIdentities: [],
+        members: [{ name: 'alpha', status: 'IDLE' }, { name: 'beta', status: 'BUSY' }],
+        outJacks: [], checks: [], checkRuns: null,
+      }],
       refusedGroups: [],
       unresolvedKeepers: [],
       patches: [
-        {
-          id: 'p-ops',
-          revision: '1',
-          name: 'Operations Route',
-          description: 'Routes alpha events',
-          enabled: true,
-          operatorAuthority: false,
-          archetype: null,
-          cover: null,
-          toml: '',
-          utilities: [],
-          walks: [],
-          judges: [],
-          cables: [
-            {
-              id: 'c-1',
-              fromJack: 'keeper:alpha.out',
-              toJack: 'keeper:beta.in',
-              wake: 'NOW',
-              whenFilter: '',
-              excludeActor: false,
-              gate: null,
-              waiting: { rowCount: 2, oldestAt: 100 },
-              turns: [{ keeperName: 'beta', startedAt: 101 }],
-              undelivered: [{ reason: 'keeper_absent', lastAt: 102 }],
-            },
-          ],
-          selfRunningLoop: null,
-        },
+        patch('p-ops', 'Operations Route', [
+          cable('direct', 'keeper:alpha.out.turn_closed', 'keeper:beta.in.inbox', 2, {
+            turns: [{ keeperName: 'beta', startedAt: 101 }],
+            undelivered: [{ reason: 'keeper_absent', lastAt: 102 }],
+          }),
+          cable('team', 'schedule:shared.out.tick', 'group:team.in.broadcast', 3, {
+            lastFiredAt: 105, undelivered: [{ reason: 'keeper_absent', lastAt: 104 }],
+          }),
+          cable('beta-only', 'schedule:private.out.tick', 'group:team.in.dispatch_one', 19, { members: ['beta'] }),
+          cable('from-group', 'group:team.out.turn_closed', 'keeper:gamma.in.inbox', 4),
+          cable('unread', 'keeper:gamma.out.turn_closed', 'keeper:alpha.in.inbox', 0, {
+            waiting: null, turns: null, undelivered: null,
+          }),
+        ]),
+        patch('p-other', 'Other Route', [
+          cable('dotted', 'keeper:alpha.dev.out.turn_closed', 'keeper:gamma.in.inbox', 23),
+          cable('schedule', 'schedule:alpha.out.tick', 'keeper:gamma.in.inbox', 29),
+          cable('case', 'keeper:Alpha.out.turn_closed', 'keeper:gamma.in.inbox', 31),
+        ]),
       ],
       refusedPatches: [],
       shutGuestPaths: [],
@@ -1456,13 +1461,41 @@ describe('KeeperSplitWall & SplitWallTile', () => {
     fireEvent.click(within(betaTile).getByTestId('workbench-pane-btn-patchbay_monitor'))
     await waitFor(() => expect(within(betaTile).getByTestId('patchbay-monitor-patch-p-ops')).toBeTruthy())
     expect(betaTile.textContent).toContain('Operations Route')
-    expect(betaTile.textContent).toContain('keeper:alpha.out → keeper:beta.in')
+    expect(betaTile.textContent).toContain('keeper:alpha.out.turn_closed → keeper:beta.in.inbox')
+    expect(betaTile.querySelectorAll('[data-fault="true"]')).toHaveLength(1)
+    expect(betaTile.querySelector('[data-fault="unknown"]')?.textContent).toContain('keeper:alpha.in.inbox')
     expect(betaTile.textContent).toContain('전달 오류 1')
     expect(loadPatchbay).toHaveBeenCalledTimes(1)
 
     // Switch alpha -> patchbay_monitor as well: shares the single resourceCache entry (0 duplicate fetches)
     fireEvent.click(within(alphaTile).getByTestId('workbench-pane-btn-patchbay_monitor'))
     await waitFor(() => expect(within(alphaTile).getByTestId('patchbay-monitor-patch-p-ops')).toBeTruthy())
+    expect(loadPatchbay).toHaveBeenCalledTimes(1)
+
+    const alphaScope = within(alphaTile)
+    const betaScope = within(betaTile)
+    fireEvent.click(alphaScope.getByTestId('patchbay-monitor-filter-keeper'))
+    expect(alphaScope.queryByTestId('patchbay-monitor-patch-p-other')).toBeNull()
+    expect(alphaTile.textContent).toContain('schedule:shared.out.tick')
+    expect(alphaTile.textContent).toContain('group:team.out.turn_closed')
+    expect(alphaTile.textContent).not.toContain('schedule:private.out.tick')
+    const alphaKpis = alphaScope.getByTestId('patchbay-monitor-kpis')
+    expect(alphaKpis.textContent).toContain('1/1')
+    expect(alphaKpis.textContent).toContain('케이블 4')
+    expect(alphaKpis.textContent).toContain('사건 9건')
+    expect(alphaKpis.textContent).toContain('대기 미확인 1개')
+    expect(alphaTile.querySelectorAll('[data-fault="true"]')).toHaveLength(1)
+
+    // A second pane observes the same snapshot with an independent scope.
+    expect(betaScope.getByTestId('patchbay-monitor-patch-p-other')).toBeTruthy()
+    fireEvent.click(betaScope.getByTestId('patchbay-monitor-filter-keeper'))
+    expect(betaScope.queryByTestId('patchbay-monitor-patch-p-other')).toBeNull()
+    expect(betaTile.textContent).toContain('schedule:private.out.tick')
+    expect(betaScope.getByTestId('patchbay-monitor-kpis').textContent).toContain('사건 28건')
+    expect(betaTile.querySelector('[data-fault="unknown"]')).toBeNull()
+    fireEvent.click(alphaScope.getByTestId('patchbay-monitor-filter-all'))
+    expect(alphaKpis.textContent).toContain('2/2')
+    expect(alphaKpis.textContent).toContain('사건 111건')
     expect(loadPatchbay).toHaveBeenCalledTimes(1)
 
     // Clicking "패치베이 열기" navigates to /lanes?view=patchbay

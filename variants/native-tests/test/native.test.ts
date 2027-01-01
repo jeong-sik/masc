@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { build } from 'esbuild'
+import ts from 'typescript'
 import { nativeOf } from '../src/carry/native.ts'
 import type { Kit, Start } from '../src/carry/starts.ts'
 import { compose } from '../src/compose.ts'
@@ -676,8 +677,13 @@ test('the code for apps comes with every file that it asks for, and none of it r
   const pubspec = await read('pubspec.yaml'), given = new Map([...pubspec.matchAll(/- family: (\S+)\s+fonts:\s+- asset: (\S+)/g)].map(([, family, file]) => [family!, file!] as const)), pictured = all(pubspec, /^ +- (pictures\/\S+)$/gm)
   assert.deepEqual([[...given.keys()].toSorted(), pictured.toSorted(), missedBy('flutter', [...given.values(), ...pictured])], [[...new Set(files.has('lib/src/theme.dart') ? all(await read('lib/src/theme.dart'), /'([\w-]+)'/g) : [])].toSorted(), all(await read('lib/src/pictures.dart'), /AssetImage\(\s*'([^']+)'/g).toSorted(), []])
   const app = startOf('react-native').writes.at(-1)!.code
-  assert.deepEqual(begin.map(({ kit, opens, takes }) => [kit, takes.includes(opens), takes.filter(file => !files.has(file))]), ['web', 'react', 'swiftui', 'compose', 'react-native', 'flutter'].map(kit => [kit, true, []]))
+  assert.deepEqual(begin.map(({ kit, opens, takes }) => [kit, takes.includes(opens), takes.filter(file => !files.has(file))]), ['web', 'react', 'swiftui', 'compose', 'react-native', 'flutter', 'other'].map(kit => [kit, true, []]))
   assert.deepEqual(missedIn(await read('DESIGN.md'), begin, [...files]), [])
+  // Whoever reads screen.json by what screen.d.ts says finds all of that there, and nothing that it does not tell of.
+  const reader = join(folder, 'reader.ts')
+  await writeFile(reader, `import type { Screen } from './slow-bread/screen'\nexport const it: Screen = ${await read('screen.json')}`)
+  const wrong = ts.getPreEmitDiagnostics(ts.createProgram([reader], { strict: true, exactOptionalPropertyTypes: true, noEmit: true, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, types: [] }))
+  assert.deepEqual(wrong.map(one => ts.flattenDiagnosticMessageText(one.messageText, '\n')), [])
   // TypeScript reads whatever lies in a site or an app. Whoever takes one kind of code alone has files that find each other, and that ask for no package of another kind.
   const besides = async (kit: Kit) => {
     const own = startOf(kit).takes, at = join(folder, kit)

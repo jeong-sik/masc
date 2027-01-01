@@ -2,7 +2,7 @@
 import type { Hex } from '../../colour.ts'
 import { type Code, indented, naming } from '../code.ts'
 import type { Type } from '../screen.ts'
-import { faceKey, roomOf, type Typeface } from '../typeface.ts'
+import { faceKey, type Typeface } from '../typeface.ts'
 import { type Dart, listed, made, nameFor, quoted, written } from './code.ts'
 
 /** The name or the value of a colour in Dart. */
@@ -33,7 +33,7 @@ export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap
     if (!first) return made('Face', { weight: String(type.weight) }, ['null'])
     const key = [first, ...more].map(one => one.file).join('|'), before = known.get(key)
     if (before) return `Faces.${before.name}`
-    const { above, below } = roomOf(first.font) ?? { above: first.tall, below: 0 }, name = faceOnce([first, ...more].map(nameOf).map((one, i) => (i ? one[0]!.toUpperCase() + one.slice(1) : one)).join('Or'))
+    const { above, below } = first, name = faceOnce([first, ...more].map(nameOf).map((one, i) => (i ? one[0]!.toUpperCase() + one.slice(1) : one)).join('Or'))
     known.set(key, { name, value: made('Face', { above: reach(above), below: reach(below), others: more.length > 0 && listed(more.map(one => quoted(familyOf(one)))) }, [quoted(familyOf(first))]) })
     return `Faces.${name}`
   }

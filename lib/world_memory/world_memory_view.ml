@@ -36,19 +36,37 @@ let contradictions ~facts edges =
   | _ :: _ as edges -> edges_between facts edges
 ;;
 
-let conflicting_ids ~facts edges =
+(* Only the side receiving an ID must be on the page. Filtering both
+   ends to the page would suppress the very links this read is for. *)
+let peer_index ~selected ~endpoints rows =
   let module Map = Set_util.StringMap in
-  let add id peer =
-    Map.update id (fun previous ->
-      Some (Ids.add peer (Option.value previous ~default:Ids.empty)))
+  let include_fact map (fact : world_fact) = Map.add fact.fact_id Ids.empty map in
+  let add id peer map =
+    match Map.find_opt id map with
+    | None -> map
+    | Some peers -> Map.add id (Ids.add peer peers) map
   in
-  let peers =
-    List.fold_left (fun map (edge : world_edge) ->
-      map |> add edge.from_fact_id edge.to_fact_id |> add edge.to_fact_id edge.from_fact_id)
-      Map.empty (contradictions ~facts edges)
+  let both map row =
+    let a, b = endpoints row in
+    map |> add a b |> add b a
   in
-  fun (fact : world_fact) ->
-    Option.fold ~none:[] ~some:Ids.elements (Map.find_opt fact.fact_id peers)
+  match selected, rows with
+  | [], _ | _, [] -> Fun.const []
+  | _ ->
+    let peers = List.fold_left both (List.fold_left include_fact Map.empty selected) rows in
+    fun (fact : world_fact) ->
+      Option.fold ~none:[] ~some:Ids.elements (Map.find_opt fact.fact_id peers)
+;;
+
+let conflicting_ids ~facts ~selected edges =
+  let endpoints (edge : world_edge) = edge.from_fact_id, edge.to_fact_id in
+  peer_index ~selected ~endpoints (contradictions ~facts edges)
+;;
+
+let search_conflicting_ids ~selected (links : World_memory_rows.search_links) =
+  if List.exists (fun (fact : world_fact) -> Ids.mem fact.fact_id links.unverified) selected
+  then Error (World_memory_db.Invalid_state "Cannot verify a returned World fact's links.")
+  else Ok (peer_index ~selected ~endpoints:Fun.id links.opposing)
 ;;
 
 let of_snapshot ~reads_keeper (snapshot : World_memory_snapshot.t) change_log =

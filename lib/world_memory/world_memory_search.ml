@@ -177,7 +177,7 @@ let project query ~conflicting_ids { row; subject; score; complete } =
   | Resource _ -> Resource_hit hit
 ;;
 
-let visible_subject ~reads_keeper db =
+let visible_subject ~reads_keeper ~include_links db =
   let module Map = Set_util.StringMap in
   let* facts = World_memory_rows.facts ~include_inactive:false db in
   let* entries = World_memory_rows.index db in
@@ -188,16 +188,17 @@ let visible_subject ~reads_keeper db =
       Map.empty visible_facts
   and entries = List.fold_left (fun acc (e : index_entry) -> Map.add e.entry_id e acc)
       Map.empty visible_entries in
-  let+ edges, damaged = match visible_facts with
-    | [] | [_] -> Ok ([], Set_util.StringSet.empty)
-    | _ :: _ :: _ -> World_memory_rows.search_edges db ~visible:(fun id -> Map.mem id facts)
+  let+ links = match visible_facts with
+    | _ :: _ :: _ when include_links ->
+      World_memory_rows.search_edges db ~visible:(fun id -> Map.mem id facts)
+    | _ -> Ok World_memory_rows.no_search_links
   in
   let lookup kind id =
     match kind with
     | Fts_world_fact -> Map.find_opt id facts |> Option.map (fun fact -> Shared_fact fact)
     | Fts_indexed _ -> Map.find_opt id entries |> Option.map (fun entry -> Resource entry)
   in
-  lookup, World_memory_view.conflicting_ids ~facts:visible_facts edges, damaged
+  lookup, links
 ;;
 
 let score_of_row stmt =
@@ -208,8 +209,8 @@ let score_of_row stmt =
    row outside a trigram-only query cannot invalidate an unrelated read.
    Short terms need to consider every row. Never include a bad copy in
    the corpus, even if another copy was valid. *)
-let collect ~reads_keeper words db =
-  let* visible, conflicting_ids, damaged = visible_subject ~reads_keeper db in
+let collect ~reads_keeper ~include_links words db =
+  let* visible, links = visible_subject ~reads_keeper ~include_links db in
   let sql, bindings = statement words in
   let documents = Hashtbl.create default_limit in
   let scores = Hashtbl.create default_limit in
@@ -233,7 +234,7 @@ let collect ~reads_keeper words db =
             Option.iter (Hashtbl.replace scores key) score;
             Ok (count + 1)))
   in
-  Ok ((documents, scores, physical <> Hashtbl.length documents), conflicting_ids, damaged)
+  Ok ((documents, scores, physical <> Hashtbl.length documents), links)
 ;;
 
 (* SQL visibility predicates cannot change the corpus of bm25(). Only
@@ -315,6 +316,7 @@ type page =
   }
 
 let find ~reads_keeper ~base_path ~query ~limit =
+  let limit = Int.max 0 (Int.min max_limit limit) in
   let query = Terms.world query in
   let terms = query.words in
   let count n = if query.shortened then None else Some n in
@@ -323,29 +325,26 @@ let find ~reads_keeper ~base_path ~query ~limit =
   | None -> Ok empty
   | Some words ->
     let* documents = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      World_memory_db.read ~base_path (collect ~reads_keeper words))
+      World_memory_db.read ~base_path (collect ~reads_keeper ~include_links:(limit > 0) words))
     in
     match documents with
     | None -> Ok empty
-    | Some (corpus, conflicting_ids, damaged) ->
+    | Some (corpus, links) ->
       (* The file and transaction have been closed. Return to the submitter
          before scheduling the CPU work. A submit nested in the I/O job
          would just run inline at its I/O weight. *)
       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
         let* hits = rank words terms corpus in
         let complete = List.fold_left (fun n row -> if row.complete then n + 1 else n) 0 hits in
-        let selected = List.take (Int.max 0 (Int.min max_limit limit)) hits in
-        let affected hit =
+        let selected = List.take limit hits in
+        let facts = List.filter_map (fun hit ->
           match hit.subject with
-          | Shared_fact fact -> Set_util.StringSet.mem fact.fact_id damaged
-          | Resource _ -> false
-        in
-        if List.exists affected selected
-        then Error (World_memory_db.Invalid_state "Cannot verify a returned World fact's links.")
-        else
-          Ok { terms = query
-             ; hits = List.map (project query ~conflicting_ids) selected
-             ; total_matches = List.length hits
-             ; all_terms_count = count complete
-             })
+          | Shared_fact fact -> Some fact
+          | Resource _ -> None) selected in
+        let+ conflicting_ids = World_memory_view.search_conflicting_ids ~selected:facts links in
+        { terms = query
+        ; hits = List.map (project query ~conflicting_ids) selected
+        ; total_matches = List.length hits
+        ; all_terms_count = count complete
+        })
 ;;

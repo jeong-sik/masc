@@ -1478,9 +1478,13 @@ the same ID, searchable. A full inventory still needs the complete
 relation list. The Keeper receives the failure class without the raw
 database diagnostic, which can refer to a record outside its scope.
 
-Search reads the links in the transaction that supplies the visible
-documents. A question rechecks links and permissions when the selected
-facts are read back. A peer can have arrived while the model was answering.
+Search reads link endpoints and kinds in the transaction that supplies
+the visible documents. Counts alone need no links. Once the transaction
+has closed and ranking has selected a page, only facts on that page
+receive peer lists. Each list can still include a readable fact that did
+not match or fell outside the page. A question rechecks links and
+permissions when the selected facts are read back. A peer can have
+arrived while the model was answering.
 These pointers do not enter the model's numbered list or add to
 `matches`, `read_count`, or `left_since_count`. They do not establish
 which claim is correct. The separate Curator classification still applies.

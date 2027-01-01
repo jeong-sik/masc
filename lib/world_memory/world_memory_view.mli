@@ -38,12 +38,20 @@ val contradictions
 
 val conflicting_ids
   :  facts:World_memory_types.world_fact list
+  -> selected:World_memory_types.world_fact list
   -> World_memory_types.world_edge list
   -> World_memory_types.world_fact
   -> string list
-(** Index {!contradictions} once for the active shared facts visible to a
-    reader. Each endpoint names the other, once per distinct World ID.
-    A match can have a conflict outside a page or a model's selection. *)
+(** Index {!contradictions} for the selected facts. A direct peer can be
+    anywhere in the reader's active shared facts, even outside the selection.
+    Each selected endpoint names the other once, in World ID order. *)
+
+val search_conflicting_ids
+  :  selected:World_memory_types.world_fact list
+  -> World_memory_rows.search_links
+  -> (World_memory_types.world_fact -> string list, World_memory_db.error) result
+(** The same lookup on a ranked page. Refuse only if a fact actually on
+    the page has an unverifiable link to another visible fact. *)
 
 (** [Missing] when {!World_memory_db.presence} is [Absent], else the
     database read. [Error] when the database exists but cannot be read, at

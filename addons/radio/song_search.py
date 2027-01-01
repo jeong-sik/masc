@@ -15,7 +15,7 @@ from models import TrackSource, apple_song_id, keeper_track, plain, slug, spotif
 import reserve_desk
 from search import AutomaticFiles, ComparisonPool, Gaps, TrackSearcher, Unregistered, _probe_duration_sync
 from song_choices import unified_song_choices
-from station_status import status_payload
+from station_status import PresenterClock, status_payload
 
 LOG = logging.getLogger("radio.search")
 
@@ -204,6 +204,46 @@ async def _cross_link_top(
         LOG.debug("Cross-linking top search candidates timed out after %.1fs", timeout)
 
 
+def _check_result(air: AirEngine, actor: str | None, channel: str, revision: str | None, now: float):
+    # A lookup or a final check with another provider can cross a change of shift.
+    station = air.config.station
+    if actor is not None and not station.is_participant(actor):
+        raise Refusal("unauthorized_participant", "The caller is no longer on the station roster")
+    if not station.channel(channel).enabled:
+        raise Refusal("channel_disabled", "The channel is disabled")
+    air.check_queue(actor, channel, now, revision)
+    return station
+
+
+def _presenter_result(air: AirEngine, hub: BroadcastHub, actor: str | None, revision: str | None,
+                      files: AutomaticFiles, result: dict) -> dict:
+    now = float(air.clock())
+    channel_id = result["channel"]
+    station = _check_result(air, actor, channel_id, revision, now)
+    if not actor:
+        return result
+    ch = station.channel(channel_id)
+    context = air.scripts.music_context(ch, actor, now) if "comparison" in result else None
+    if context:
+        result["music_context"] = context
+    rows = result["tracks"] + result.get("comparison", {}).get("tracks", [])
+    notice = None
+    if context and reserve_desk.has_proposal(air, ch, actor, now):
+        # Returning from a guest can make an existing offer readable
+        # before the desk may cue the mic. Use the same authorized view.
+        channel = status_payload(air, hub, actor, channel_id, station, 0, files=files, now=now)["channel"]
+        if choice := channel.get("music_reserve", {}).get("curation", {}).get("offer"):
+            context["music_offer"] = choice
+        notice = channel["next_break"].get("timed_notice")
+    elif rows and ch.shows and air.breaks and air.effective_host(ch, now, station.tz())[0] == actor:
+        notice = PresenterClock(air, station, ch, now, actor).notice()
+    if rows and notice:
+        result["timed_notice"] = notice
+        for row in rows:
+            row["notice_margin_seconds"] = notice["seconds_after_track"] - row["seconds"]
+    return result
+
+
 async def search_songs(
     air: AirEngine, search: TrackSearcher, hub: BroadcastHub, actor: str | None, args: dict, revision: str | None,
     files: AutomaticFiles, mark_effect,
@@ -259,23 +299,17 @@ async def search_songs(
             # A replacement may already have been checked as an alternate.
             lost = (more.keys() & missing) | await files.verify()
             missing.update(lost)
-    # A provider lookup can outlive the caller's place on the roster.
-    # Only disclose current recording choices to a current participant.
-    station = air.config.station
-    if actor is not None and not station.is_participant(actor):
-        raise Refusal("unauthorized_participant", "The caller is no longer on the station roster")
-    if not station.channel(ch_id).enabled:
-        raise Refusal("channel_disabled", "The channel is disabled")
-    air.check_queue(actor, ch_id, float(air.clock()), revision)
+    now = float(air.clock())
+    station = _check_result(air, actor, ch_id, revision, now)
     if compare is None:
         if _can_cross_link(search):
             await _cross_link_top(air, search, tracks[:5], st.country)
         unified = unified_song_choices(air, tracks, files, ch_id)
         _look_up_songs(air, unified)
-        return {"query": q, "channel": ch_id, "count": len(unified), "tracks": unified, **gaps.reply()}
+        result = {"query": q, "channel": ch_id, "count": len(unified), "tracks": unified, **gaps.reply()}
+        return _presenter_result(air, hub, actor, revision, files, result)
     # The faster search may now have an obsolete label, play count
     # or reservation. Project both pages from the same final read.
-    now = float(air.clock())
     used = (air.scripts.reserved_tracks(ch_id, now) if station.limits_song_repeats
             else air.store.recently_played_track_ids(ch_id, now=now))
     catalog = air.store.tracks_by_id(list(candidates))
@@ -307,13 +341,4 @@ async def search_songs(
 
     result = {"channel": ch_id, **response(q, first_choices, gaps),
               "comparison": response(compare, second_choices, compared_gaps)}
-    ch = station.channel(ch_id)
-    if actor and (context := air.scripts.music_context(ch, actor, now)):
-        # Returning from a guest can make an existing offer readable
-        # before the desk may cue the mic. Use the same authorized view.
-        if reserve_desk.has_proposal(air, ch, actor, now):
-            channel = status_payload(air, hub, actor, ch_id, station, 0, files=files, now=now)["channel"]
-            if offer := channel.get("music_reserve", {}).get("curation", {}).get("offer"):
-                context["music_offer"] = offer
-        result["music_context"] = context
-    return result
+    return _presenter_result(air, hub, actor, revision, files, result)

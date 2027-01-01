@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 TESTS_DIR = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS_DIR), str(TESTS_DIR.parent / "radio"), str(TESTS_DIR.parent)]
@@ -182,6 +183,67 @@ class ShowSongTests(reserve.ReserveStation):
         await self.air.tick()
         spot = self.store.current_segment()
         self.assertEqual((spot["audio_file"], spot["started_at"]), ("spot-1630.mp3", booked))
+
+    async def test_search_compares_the_whole_song_against_the_same_notice_on_both_pages(self):
+        booked, short = await self.before_campaign(200)
+        playing = self.store.current_segment()["id"]
+        ask = dict(channel="main", source="catalog", query="먼 바다")
+        # A broken feed must not take the presenter's local clock down with it.
+        with patch("station_status.active_sources", side_effect=OSError("feed unavailable")):
+            one = await self.call("host-a", "radio_search", **ask)
+        self.assertEqual(one["timed_notice"], {"opens_at": booked, "seconds_after_track": 200})
+        self.assertEqual((one["tracks"][0]["id"], one["tracks"][0]["notice_margin_seconds"]),
+                         (self.sea["id"], -21))
+        self.assertNotIn("music_context", one)
+        both = await self.call("host-a", "radio_search", **ask, compare_with="강가")
+        self.assertEqual(both["timed_notice"], one["timed_notice"])
+        self.assertEqual(both["tracks"][0]["notice_margin_seconds"], -21)
+        alternative = both["comparison"]["tracks"][0]
+        self.assertEqual((alternative["id"], alternative["notice_margin_seconds"]), (short["id"], 17))
+        for actor in ("editor", "host-b", "guest-c"):
+            outside = await self.call(actor, "radio_search", **ask, compare_with="강가")
+            self.assertNotIn("timed_notice", outside)
+            for page in (outside, outside["comparison"]):
+                self.assertTrue(page["tracks"])
+                self.assertNotIn("notice_margin_seconds", page["tracks"][0])
+        self.assertEqual(self.store.current_segment()["id"], playing)
+        self.assertFalse(self.store.next_queued("main"))
+
+    async def test_request_during_the_last_provider_check_suppresses_timing(self):
+        await self.before_campaign(200)
+
+        async def on_lookup(*_args, **_kwargs):
+            self.store.add_listener_request(channel="main", listener_name="L", query_text="신청", now=self.now)
+
+        with patch("song_search._can_cross_link", return_value=True), patch(
+                "song_search._cross_link_top", side_effect=on_lookup):
+            found = await self.call("host-a", "radio_search", channel="main", source="catalog", query="강가")
+        self.assertEqual(self.store.count_pending_requests("main"), 1)
+        self.assertNotIn("timed_notice", found)
+        self.assertNotIn("notice_margin_seconds", found["tracks"][0])
+
+    async def test_search_keeps_the_microphone_for_a_guest_who_has_already_been_invited(self):
+        self.rewrite("[station]", "[station]\npanel_ask_timeout_seconds = 300")
+        await self.before_campaign(200, guest="guest-c")
+        ask, = self.store.open_panel_asks(channel="main")
+        self.assertTrue(self.air.question_live(ask, self.now))
+        found = await self.call("host-a", "radio_search", channel="main", source="catalog",
+                                query="강가", compare_with="먼 바다")
+        self.assertNotIn("timed_notice", found)
+        for page in (found, found["comparison"]):
+            self.assertNotIn("notice_margin_seconds", page["tracks"][0])
+        self.assertTrue(self.air.question_live(self.store.get_panel_ask(ask["id"]), self.now))
+
+    async def test_search_drops_the_time_when_a_new_line_is_in_review(self):
+        await self.before_campaign(183)
+        fields = dict(channel="main", query="강가", source="catalog")
+        first = await self.call("host-a", "radio_search", **fields)
+        self.assertEqual(first["tracks"][0]["notice_margin_seconds"], 0)
+        await self.air.speak(actor="host-a", channel="main", text="여기서 한 번 멈춰 볼게요.",
+                             delivery="scripted", consent=True)
+        pending = await self.call("host-a", "radio_search", **fields)
+        self.assertNotIn("timed_notice", pending)
+        self.assertNotIn("notice_margin_seconds", pending["tracks"][0])
 
     async def test_notice_window_already_open_at_song_end_leaves_no_room_for_another_song(self):
         booked, _ = await self.before_campaign(-10)
@@ -474,6 +536,10 @@ class DiscussionTiming(desk.ScriptDeskCase):
         self.assertNotIn("timed_notice", status)
         # Three six-second voices and a .2 s allowance at each cut.
         self.assertEqual(status["after_discussion"], {"notice_at": at, "seconds_before_notice": 105})
+        found = await self.call("host-a", "radio_search", channel="main", source="catalog", query=self.track["title"])
+        self.assertNotIn("timed_notice", found)
+        self.assertNotIn("after_discussion", found)
+        self.assertNotIn("notice_margin_seconds", found["tracks"][0])
         for caller in (None, "guest-c", "host-b"):
             self.assertNotIn("after_discussion", await self.next_discussion(caller))
         # A script review grant does not add the reviewer to this station's roster.

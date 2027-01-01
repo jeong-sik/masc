@@ -134,6 +134,42 @@ def _panel_exchange(air: AirEngine, ch: ChannelConfig, now: float, recap: dict |
     return exchange
 
 
+def _next_break(air: AirEngine, st: StationConfig, ch: ChannelConfig, now: float) -> dict:
+    snapshot = air.next_break(ch, now)
+    if st.one_song_ahead:
+        snapshot["song_reserved"] = air.scripts.next_song_reserved(ch.id)
+    return snapshot
+
+
+class PresenterClock:
+    """One synchronous read for the presenter, without the calendar, feeds or recommendations."""
+
+    def __init__(self, air: AirEngine, st: StationConfig, ch: ChannelConfig, now: float, actor: str | None):
+        self.air, self.station, self.channel, self.now = air, st, ch, now
+        self.actor = actor
+        self.show, self.start, self.end = ch.current_show(now, st.tz())
+        self.host, self.booking, _, _ = air.effective_host(ch, now, st.tz())
+        self.next_break = _next_break(air, st, ch, now)
+        self.revision, self.count = air.queue_snapshot(actor, ch.id, now, st)
+        self.playing = air.current_air(ch, now)
+        self.shift = air.active_shift(actor, now)
+        self.pending = (air.scripts.pending_host_script(self.shift["channel"], actor, now)
+                        if actor and self.shift else None)
+        asks = air.store.open_panel_asks(channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds)
+        self.open_asks = [ask for ask in asks if air.question_live(ask, now)]
+
+    def notice(self, *, recorded_discussion: bool = False) -> dict | None:
+        air, ch, cur = self.air, self.channel, self.playing
+        unbooked = not self.count and self.next_break["state"] == BreakState.UNCOVERED
+        if ((unbooked or recorded_discussion) and self.actor and self.actor == self.host
+                and self.show and cur and cur["kind"] == SegmentKind.TRACK and not air.config.last_error
+                and not self.next_break["request_holds_fill"] and not self.open_asks
+                and not self.next_break.get("song_reserved") and self.shift and self.shift["channel"] == ch.id
+                and not self.pending and not (air.stage_active_fn and air.stage_active_fn(ch.id, self.now))):
+            return _timed_notice(air, self.station, ch, cur["ends_at"], self.end)
+        return None
+
+
 def status_payload(
     air: AirEngine, hub: BroadcastHub, actor: str | None, channel_id: str | None, st: StationConfig, offset: int,
     *, files: AutomaticFiles, discussion: bool = False, now: float | None = None,
@@ -143,20 +179,14 @@ def status_payload(
     tz = st.tz()
     ch = st.channel(channel_id) if channel_id else air.default_channel(actor, now)
 
-    # Compute the desk's reservation on demand, outside the playout tick.
-    def next_break(channel):
-        snapshot = air.next_break(channel, now)
-        if st.one_song_ahead:
-            snapshot["song_reserved"] = air.scripts.next_song_reserved(channel.id)
-        return snapshot
-
-    channel_break = next_break(ch)
-    revision, count = air.queue_snapshot(actor, ch.id, now, st)
+    clock = PresenterClock(air, st, ch, now, actor)
+    channel_break = clock.next_break
+    revision, count = clock.revision, clock.count
     queued = air.queued_air(ch, now, limit=10, offset=offset) if offset < count else []
     next_offset = offset + len(queued)
-    show, slot_start, slot_end = ch.current_show(now, tz)
-    active_host, shift_row, _, _ = air.effective_host(ch, now, tz)
-    cur = air.current_air(ch, now)
+    show, slot_start, slot_end = clock.show, clock.start, clock.end
+    active_host, shift_row = clock.host, clock.booking
+    cur = clock.playing
     feeds = active_sources(air.config.data_dir)
     calendar = air.breaks.status(ch.id, now, tz) if air.breaks else {
         "ready": False, "update_error": air.breaks_error,
@@ -203,7 +233,7 @@ def status_payload(
         "last_checkin_at": shift_row["last_checkin_at"] if shift_row else None,
         "previous_show_handover": handover,
     }
-    my_shift = air.active_shift(actor, now)
+    my_shift = clock.shift
     my_active_shift = None
     if my_shift is not None:
         my_rem = max(0, int((my_shift["slot_end"] - now + 59) // 60))
@@ -217,8 +247,8 @@ def status_payload(
             "remaining_minutes": my_rem,
             "breaks_delivered": int(my_shift["breaks_delivered"]),
             "next_break": (channel_break if my_shift["channel"] == ch.id
-                           else next_break(st.channel(my_shift["channel"]))),
-            "pending_script": air.scripts.pending_host_script(my_shift["channel"], actor, now),
+                           else _next_break(air, st, st.channel(my_shift["channel"]), now)),
+            "pending_script": clock.pending,
         }
         if (not air.config.last_error and st.can_host_shift(actor)
                 and st.channel(my_shift["channel"]).enabled and (previous := previous_shift_id(air.store, my_shift))):
@@ -293,8 +323,7 @@ def status_payload(
     if active_host:
         extra_busy.add(active_host)
     avail_panelists = st.active_panelists(ch.id, now, exclude=actor, busy=extra_busy)
-    asks = air.store.open_panel_asks(channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds)
-    open_asks = [a for a in asks if air.question_live(a, now)]
+    open_asks = clock.open_asks
     controls_queue = actor is None or actor == active_host
     # A continuous channel keeps its guest and presenter across the hour.
     raw_callout = (
@@ -512,16 +541,10 @@ def status_payload(
                                          panel_return=panel_return):
             status["channel"]["music_reserve"] = reserve
     if actor and actor == active_host:
-        unbooked = not count and channel_break["state"] == BreakState.UNCOVERED
         recorded = (discussion and channel_break["state"] == BreakState.READY and not offset
                     and count == len(queued) and count >= 3 and not pending_callout)
-        if ((unbooked or recorded) and show and cur and cur["kind"] == SegmentKind.TRACK
-                and not air.config.last_error and not channel_break["request_holds_fill"]
-                and not open_asks and not channel_break.get("song_reserved")
-                and my_active_shift and my_active_shift["channel"] == ch.id and not my_active_shift["pending_script"]
-                and not (air.stage_active_fn and air.stage_active_fn(ch.id, now))
-                and (notice := _timed_notice(air, st, ch, cur["ends_at"], slot_end))):
-            if unbooked:
+        if notice := clock.notice(recorded_discussion=recorded):
+            if not recorded:
                 channel_break["timed_notice"] = notice
             elif room := _after_discussion(air, ch, actor, now, slot_end, queued, notice):
                 channel_break["after_discussion"] = room

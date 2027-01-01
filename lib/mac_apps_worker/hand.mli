@@ -10,7 +10,7 @@ module Make (Mac : S) : sig
   type run := Aim.Make(Mac).t
 
   val is_pressed_by_its_app : front:bool -> Mac.element -> Steps.press -> bool
-  (** Without a pointer, so that it does not matter where the element is. *)
+  (** It offers to do that, and then it does not matter where the element is. *)
 
   val click : run -> Steps.place -> Steps.press -> (Aim.done_, string) result
 

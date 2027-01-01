@@ -41,19 +41,23 @@ let longest_for_a_point = 0.8
 
 let one_point distance = if distance > 0 then 1 else if distance < 0 then -1 else 0
 
-let nothing_scrolls =
-  Printf.sprintf "the wheel moves nothing there. %s: set front to true, or name an element, and the step that uses it \
-                  brings it into view" (String.capitalize_ascii Pages.at_rest)
-
 module Make (Mac : S) = struct
   module Aim_of = Aim.Make (Mac)
   module Tree_of = Tree.Make (Mac)
   module Menus_of = Menus.Make (Mac)
   module Pages_of = Pages.Make (Mac)
   module Eye_of = Eye.Make (Mac)
+  module Windows_of = Windows.Make (Mac)
 
   let on_what { Aim_of.under; _ } =
     Option.fold under ~none:"" ~some:(fun (item : Mac.element Tree.item) -> ", on " ^ Words.called item.told)
+
+  let nothing_scrolls () =
+    let way = match Windows_of.state_of_the_screen () with
+      | Some state -> ", and " ^ state ^ ": name"
+      | None -> ": set front to true, or name" in
+    Printf.sprintf "the wheel moves nothing there. %s%s an element, and the step that uses it brings it into view"
+      (String.capitalize_ascii Pages.at_rest) way
 
   (* -- The mouse. -- *)
 
@@ -234,7 +238,7 @@ module Make (Mac : S) = struct
           else
             (* It can have been at its end, or its app was still telling where the last wheel had brought it. *)
             let* goes_back = moves (turn ~right:(-first_right) ~down:(-first_down)) in
-            if goes_back then turn ~right ~down () else Error nothing_scrolls in
+            if goes_back then turn ~right ~down () else Error (nothing_scrolls ()) in
       Aim_of.done_at run spot (Printf.sprintf "scrolled %s%s" (place_said over) (on_what spot))
 
   (* -- Menus. -- *)

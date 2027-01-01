@@ -27,7 +27,9 @@ val not_told : int -> string
 module Make (Mac : S) : sig
   type goal =
     | In_field of Mac.element
-    | At_place of point  (** Where the app has not told of everything, so a field can be there, too. *)
+    | At_place of point
+        (** A field can be there of which the app has not told, or something lies over the one
+            that is, and can have the press. *)
 
   type caret = { goal : goal; before : Mac.element option }
   (** What somebody has pressed, and what had the keyboard before that. *)

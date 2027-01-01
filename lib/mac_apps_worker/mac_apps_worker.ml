@@ -78,10 +78,14 @@ let run { picture; longest_run; manifest } env =
     [ Sys.sigterm; Sys.sigint ];
   let module Server = Lane_worker_server.Make (struct
       include Stdio
-      (* masc itself has ended. *)
+      (* masc itself has ended when it says nothing more, or takes no answer. The server would wait for its runs. *)
       let read transport = match Stdio.read transport with
         | None -> end_it 0; None
         | Some _ as message -> message
+      let write transport answer =
+        let written = Stdio.write transport answer in
+        if Result.is_error written then end_it 0;
+        written
     end) in
   let worker =
     Of_this_mac.create { picture; longest_run; max_reply_bytes = manifest.max_reply_bytes }

@@ -92,8 +92,13 @@ let with_those_around squares =
   let around (x, y) = List.concat_map (fun right -> List.map (fun down -> x + right, y + down) near) near in
   Squares.of_list (List.concat_map around (Squares.elements squares))
 
+(* Whole things among them: all that hangs together with this part. *)
+let rec things_with part ~among =
+  let more = Squares.inter among (with_those_around part) in
+  if Squares.equal more part then part else things_with more ~among
+
 (* What never rests has moved in the first third of the time, and in each of the others. What comes in a window does
-   so once, or in a few parts. *)
+   so once, or in a few parts. In a shorter time a sheet that slides down moves in all three, too. *)
 let without_rest ~began ~ended ~all moved =
   let in_the_third nth =
     let is_in at = min 2 (Float.to_int ((at -. began) /. (ended -. began) *. 3.)) = nth in
@@ -102,7 +107,7 @@ let without_rest ~began ~ended ~all moved =
   let them = Squares.inter (in_the_third 0) (Squares.inter (in_the_third 1) (in_the_third 2)) in
   let them = Squares.inter all (with_those_around them) in
   (* What a step does shows in the rest of the window, and not when that is the smaller part. *)
-  if 2 * Squares.cardinal them > Squares.cardinal all then Squares.empty else them
+  if ended -. began < lately || 2 * Squares.cardinal them > Squares.cardinal all then Squares.empty else them
 
 module Make (Mac : S) = struct
   type t = { lenses : (int, Mac.lens) Hashtbl.t; lock : Mutex.t }
@@ -150,6 +155,17 @@ module Make (Mac : S) = struct
         Hashtbl.filter_map_inplace (fun number lens ->
             if List.exists (fun (window : window) -> window.number = number) windows then Some lens else None)
           eye.lenses)
+
+  let still_moving eye (clock : Clock.t) window squares ~most =
+    let moving = ref Squares.empty in
+    let do_all first () = match glimpse eye window with
+      | Error _ -> true
+      | Ok now ->
+        let moved = Option.fold (changed first now) ~none:Squares.empty ~some:(fun { squares; area = _ } -> squares) in
+        moving := things_with (Squares.inter squares (Squares.union moved !moving)) ~among:squares;
+        Squares.equal !moving squares in
+    Result.iter (fun first -> ignore (Clock.until clock ~every:pause ~most (do_all first) : bool)) (glimpse eye window);
+    !moving
 
   let watch eye (clock : Clock.t) ?rest ?(besides = Squares.empty) window ~still ~most =
     let began = clock.now () in

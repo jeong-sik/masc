@@ -53,7 +53,7 @@ module Make (Mac : S) = struct
     mutable first_seen : (int * Eye.glimpse) option;
     mutable last_seen : (int * Eye.glimpse) option;
     mutable rest : (int * Eye.rest) option;  (* for as long as the run only looks *)
-    mutable restless : (int * Eye.Squares.t) option;  (* where it has not rested for all of the last wait *)
+    mutable restless : (window * Eye.Squares.t) option;  (* what has not rested since a step was waited for *)
     mutable last_picture : Part.picture option;
     mutable acted : bool;
   }
@@ -88,19 +88,24 @@ module Make (Mac : S) = struct
 
   let of_window (window : window) (number, it) = if number = window.number then Some it else None
 
-  let watch ?besides run ~still ~most = match window run with
+  (* The same squares are other parts of a window that has another size. *)
+  let of_its_size (window : window) ((of_ : window), squares) =
+    let { wide; high; left = _; top = _ } = window.frame in
+    if of_.number = window.number && of_.frame.wide = wide && of_.frame.high = high then Some squares else None
+
+  (* [every]: so long between two looks at who has come or left. There are many glimpses in the usual time. *)
+  let watch ?besides ?(every = between_readings) run ~still ~most = match window run with
     | Error why -> Eye.Unseen why
     | Ok window ->
-      (* There are many glimpses in the time between two looks at who has come or left. *)
       let looked = ref (now run) in
       let sleep_between_glimpses seconds =
-        if now run -. !looked < between_readings then sleep run seconds
+        if now run -. !looked < every then sleep run seconds
         else begin
           sleep_and_look run seconds;
           looked := now run
         end in
       let clock = { run.shared.clock with Clock.sleep = sleep_between_glimpses } in
-      let rest = Option.bind run.rest (of_window window) and besides = Option.bind besides (of_window window) in
+      let rest = Option.bind run.rest (of_window window) and besides = Option.bind besides (of_its_size window) in
       let quiet = Eye_of.watch run.eye clock ?rest ?besides window ~still ~most in
       run.rest <- None;
       (match quiet with
@@ -110,7 +115,7 @@ module Make (Mac : S) = struct
          run.restless <- None
        | Moving { last; where = _; restless } ->
          run.last_seen <- Some (window.number, last);
-         run.restless <- Some (window.number, restless)
+         run.restless <- if Eye.Squares.is_empty restless then None else Some (window, restless)
        | Unseen _ -> sleep run still);
       quiet
 
@@ -138,9 +143,19 @@ module Make (Mac : S) = struct
     else Some still_before_an_element
 
   (* What never rests holds the run up once. *)
-  let rest_before run ~after next =
-    let rest still = ignore (watch ?besides:run.restless run ~still ~most:longest_between : Eye.quiet) in
+  let rest_before ?every run ~after next =
+    let rest still = ignore (watch ?besides:run.restless ?every run ~still ~most:longest_between : Eye.quiet) in
     Option.iter rest (still_before run ~after next)
+
+  (* A thing that has come to rest meanwhile is waited for when the step moves it again. *)
+  let see_what_rests run =
+    let still_moving restless =
+      let open Option.Syntax in
+      let* window = Result.to_option (window run) in
+      let* squares = of_its_size window restless in
+      let moving = Eye_of.still_moving run.eye run.shared.clock window squares ~most:still_between in
+      if Eye.Squares.is_empty moving then None else Some (window, moving) in
+    run.restless <- Option.bind run.restless still_moving
 
   (* -- The steps. -- *)
 
@@ -165,8 +180,8 @@ module Make (Mac : S) = struct
     let was_there = List.mem (window.number, window.title) run.before_the_step in
     let+ () = work_in run window in
     run.brought_up <- Some window.number;
-    (* It can have its title before anything is in it, as the window of a folder. *)
-    if not was_there then rest_before run ~after:step next;
+    (* It can have its title before anything is in it, as the window of a folder. Its app can still come up. *)
+    if not was_there then rest_before run ~every:Apps.between_glances ~after:step next;
     { Aim.said = Printf.sprintf "opened %s: %s" (Words.name app) (Words.titled window); doubt;
       outcome = Some (Aim.Goes_on_in window) }
 
@@ -287,6 +302,7 @@ module Make (Mac : S) = struct
     if not run.acted then note_what_is_unchanged run;
     let* aim = Session_of.aim run.session ~unchanged:run.unchanged in
     note_what_is_open run aim.pid;
+    see_what_rests run;
     let* done_ = work aim in
     Session_of.give_way run.session;
     run.acted <- true;
@@ -382,10 +398,10 @@ module Make (Mac : S) = struct
 
   let titled title line = function [] -> [] | windows -> title :: List.map line windows
 
-  (* The window of an app rests, too, while the app is busy with what it is going to show there. *)
+  (* The Keeper goes by what is there now. So all of the window is waited for: what moves in it can be how an app says
+     that more is to come. It rests, too, while the app is busy with that. *)
   let come_to_rest run =
-    let rest () =
-      ignore (watch ?besides:run.restless run ~still:still_at_the_end ~most:longest_at_the_end : Eye.quiet) in
+    let rest () = ignore (watch run ~still:still_at_the_end ~most:longest_at_the_end : Eye.quiet) in
     rest ();
     let was_busy = Looks_of.was_busy { run.shared with Looks.clock = clock_of run } in
     if Result.fold (window run) ~ok:was_busy ~error:(Fun.const false) then begin

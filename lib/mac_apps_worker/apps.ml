@@ -4,7 +4,7 @@ open Result.Syntax
 let longest_opening = 15.
 let between_readings = 0.3
 
-(* An app that comes up while it opens can take somebody to another space with it. *)
+(* An app that comes up as it opens can take somebody to another space with it. *)
 let between_glances = 0.03
 
 (* An app that was started has its windows on the screen by then, or has said which file is in them. *)

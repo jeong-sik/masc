@@ -18,7 +18,9 @@ type quiet =
   | Moving of {
       last : glimpse;
       where : View.area;  (** All that still moved, in pixels of a glimpse. *)
-      restless : Squares.t;  (** What did so all the time, unless that is most of the window. *)
+      restless : Squares.t;
+          (** What did so all the time, if that was a second or more and it is not most of the
+              window. These are [besides] when nothing else moves any more. *)
     }
   | Unseen of string  (** macOS gives no picture. *)
 
@@ -43,6 +45,10 @@ module Make (Mac : S) : sig
       time counts from [rest] on, if somebody has watched the window until now. The
       caret of a text does not count. When only [besides] still moves, that is
       [Moving], and nobody waits for it. *)
+
+  val still_moving : t -> Clock.t -> window -> Squares.t -> most:float -> Squares.t
+  (** Those things among them, each of them whole, that are seen to move within so many
+      seconds. It answers as soon as all do. *)
 
   val changes : t -> window -> (unit -> bool) option
   (** Whether the window looks different from now, each time that it is asked. A text

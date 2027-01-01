@@ -1067,18 +1067,21 @@ def whoever_is_in_the_app_of_a_run_that_is_called_off_types_on(s: Stage) -> None
 @behind
 def a_worker_does_not_outlive_masc(s: Stage) -> None:
     """masc dies while it waits for a run. There is no one to answer any more, nor to tell of that."""
+    s.worker.end()
     worker = Worker(s.worker.program, s.worker.out, errors=subprocess.PIPE)
-    steps = [click(worker.look(s.window).number('button "Save"')), step("waitForTimeout", milliseconds=1_000)]
+    steps = [click(worker.look(s.window).number('button "Save"')), step("waitForTimeout", milliseconds=20_000)]
     call = worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
+    s.expect(wait_for(lambda: "Save" in s.target.names("pressed")), "a run goes on", s.target.names("pressed"))
     waits = {"name": "lane_wait", "arguments": {"ticket": ticket_of(call.result)}}
     worker.tell({"id": 0, "method": "tools/call", "params": waits})
     for pipe in (worker.process.stdout, worker.process.stderr, worker.process.stdin):
         assert pipe
         pipe.close()
-    ended = wait_for(lambda: worker.process.poll() is not None)
+    ended = wait_for(lambda: worker.process.poll() is not None, PATIENCE_OF_MASC)
     s.expect(ended, "the worker ends, too", worker.process.poll())
     if not ended:
         worker.process.kill()
+    s.worker = Worker(s.worker.program, s.worker.out)
 
 
 # -- Several Keepers.
@@ -1192,7 +1195,7 @@ def apps_of_macos_are_seen(s: Stage) -> None:
 
 @behind
 def a_folder_has_all_of_its_files_for_the_next_step(s: Stage) -> None:
-    """Finder gives a window its name first, and then reads what is in the folder."""
+    """A run opens it and chooses them all at once. Without a wait for the new window Finder chose none now and then."""
     folder = s.worker.out / "seeds"
     folder.mkdir()
     names = {f"{number:03d}.txt" for number in range(400)}

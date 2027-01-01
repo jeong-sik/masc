@@ -74,7 +74,9 @@ let carry one other =
 
 let named address = Format.asprintf "%a" Eio.Net.Sockaddr.pp address
 
-let open_way ~sw ~net ~clock { opened_here; carried_to } =
+let out_of_reach detail = Log.Server.error "the Excel editor is out of reach: %s" detail
+
+let serve ~sw ~net ~clock { opened_here; carried_to } =
   let socket = Eio.Net.listen net ~sw ~reuse_addr:true ~backlog:listen_backlog opened_here in
   (match opened_here with
    | `Unix path -> Unix.chmod path masc_socket_permissions
@@ -102,19 +104,23 @@ let open_way ~sw ~net ~clock { opened_here; carried_to } =
        Eio.Time.sleep clock accept_retry_s);
     accept ()
   in
-  Eio.Fiber.fork_daemon ~sw accept
+  accept ()
+;;
+
+(* Eio removes the file of a Unix socket when the switch of the listener ends,
+   also when the listener did not open, and raises when the file is not there.
+   A switch of its own keeps that away from the server's. *)
+let open_way ~sw ~net ~clock way =
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    try Eio.Switch.run (fun sw -> serve ~sw ~net ~clock way) with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn ->
+      out_of_reach (Printf.sprintf "%s: %s" (named way.opened_here) (Printexc.to_string exn));
+      `Stop_daemon)
 ;;
 
 let start ~sw ~net ~clock ~address ~port =
-  let not_open detail = Log.Server.error "the Excel editor is out of reach: %s" detail in
   match ways ~address ~port with
-  | Error detail -> not_open detail
-  | Ok ways ->
-    List.iter
-      (fun way ->
-         match open_way ~sw ~net ~clock way with
-         | () -> ()
-         | exception ((Unix.Unix_error _ | Eio.Io _) as exn) ->
-           not_open (Printf.sprintf "%s: %s" (named way.opened_here) (Printexc.to_string exn)))
-      ways
+  | Error detail -> out_of_reach detail
+  | Ok ways -> List.iter (open_way ~sw ~net ~clock) ways
 ;;

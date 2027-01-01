@@ -21,5 +21,6 @@ val start
   -> port:int
   -> unit
 (** Opens both until [sw] ends, for the masc that listens at [address] and
-    [port]. Without the setting it opens nothing. A way that does not open is
-    logged as an error and the server goes on without it. *)
+    [port]. Without the setting it opens nothing. A way that does not open, or
+    whose socket file is gone when it ends, is logged as an error and leaves
+    [sw] as it is. *)

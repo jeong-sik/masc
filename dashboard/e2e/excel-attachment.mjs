@@ -238,6 +238,9 @@ try {
       return fetch(`${origin}/health/ready`).then(answer => answer.status === 200, () => false)
     }),
   ])
+  for (const path of ['/info/info.json', '/internal/cluster/inactive']) {
+    assert.equal((await fetch(`${editor.where}${path}`)).status, 403, `${path} stays the editor's own`)
+  }
   const serving = serverProcess(editor)
   browser = await playwright.chromium.launch()
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'ko-KR' })

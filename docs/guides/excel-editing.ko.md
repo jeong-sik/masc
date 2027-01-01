@@ -77,7 +77,14 @@ masc와 편집기가 같은 컴퓨터에 있을 때의 순서다. masc 저장소
 
 5. 열려 있던 대시보드를 새로 고친다. 새로 고치기 전에는 브라우저가 편집기를 막는다.
 
-masc만 다시 켰을 때는 편집기를 그대로 둔다. Mac을 다시 켰을 때는 masc를 먼저 켜고 `container start masc-excel-editor`를 실행한다.
+편집기 주소의 포트를 바꾸면 masc를 다시 켠다. masc는 켜질 때 정한 포트에서 계속 듣는다. masc만 다시 켰을 때는 편집기를 그대로 둔다. Mac을 다시 켰을 때는 masc를 먼저 켜고 `container start masc-excel-editor`를 실행한다.
+
+중계 컨테이너(`masc-excel-gate`)를 두고 켜 둔 편집기가 있으면, 2단계 전에 다음으로 지운다.
+
+```sh
+docker rm --force --volumes masc-excel-gate masc-excel-editor
+docker network rm masc-excel-inside
+```
 
 ## 고치기
 
@@ -96,7 +103,7 @@ masc만 다시 켰을 때는 편집기를 그대로 둔다. Mac을 다시 켰을
 | 보이는 것 | 할 일 |
 | --- | --- |
 | 단추가 없다 | `office_editor_url`이 비어 있다. 볼 권한만 있는 계정에도 단추가 없다 |
-| 단추가 흐리다 | 마우스를 올리면 빠졌거나 틀린 설정의 이름이 나온다. `dashboard.office_editor_secret_file`로 시작하면 비밀값 파일을 읽지 못한 것이고, 뒤에 이유가 붙는다. `may be read by other users`면 파일을 `chmod 600`으로 본인만 읽게 한다. `its folder`가 나오면 파일이 든 폴더도 본인 것이고 다른 사용자가 쓸 수 없어야 한다(`chmod go-w`). `has the dashboard's host name`이면 편집기 주소가 대시보드와 호스트 이름이 같은 것이다. 3단계처럼 `localhost`와 `127.0.0.1`로 나눈다 |
+| 단추가 흐리다 | 마우스를 올리면 빠졌거나 틀린 설정의 이름이 나온다. `dashboard.office_editor_secret_file`로 시작하면 비밀값 파일을 읽지 못한 것이고, 뒤에 이유가 붙는다. `may be read by other users`면 파일을 `chmod 600`으로 본인만 읽게 한다. `its folder`가 나오면 파일이 든 폴더도 본인 것이고 다른 사용자가 쓸 수 없어야 한다(`chmod go-w`). `has the dashboard's host name`이면 편집기 주소가 대시보드와 호스트 이름이 같은 것이다. 2단계처럼 `localhost`와 `127.0.0.1`로 나눈다 |
 | 「편집기가 응답하지 않습니다」 | 편집기가 켜져 있는지 본다. masc 로그에 `the Excel editor is out of reach`가 있으면 뒤에 적힌 이유를 고치고 masc를 다시 켠다. 방금 켰거나 컴퓨터를 다시 켰으면 `healthcheck`가 `true`가 될 때까지 몇 분 기다린다 |
 | 「새로 고친 뒤 다시 열어 주세요」 | 대시보드를 연 뒤에 편집기 주소가 바뀌었다. 새로 고친다 |
 | 「무엇이 달라지는지 확인하지 못했습니다」 | 아래에 이유가 나온다. 변환 이미지가 없으면 `masc document-renderer-setup`을 실행한다 |

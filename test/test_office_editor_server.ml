@@ -230,6 +230,18 @@ let masc_listens_for_the_editor_on_this_computer_only env () =
         [ "http://office.example.com:8080"; "https://localhost:8080"; "http://localhost" ]))
 ;;
 
+(* Leaving the switch raises nothing, so the server ends as it was asked to. *)
+let a_missing_socket_file_does_not_end_the_server env () =
+  with_base (fun base ->
+    let free () = Eio.Switch.run (fun sw -> port_of (listen env ~sw (loopback 0))) in
+    let editor = Printf.sprintf "http://localhost:%d" (free ()) and masc_port = free () in
+    Eio.Switch.run (fun sw ->
+      open_sockets env ~sw ~folder:(Filename.concat base "not made") ~editor ~masc_port);
+    Eio.Switch.run (fun sw ->
+      open_sockets env ~sw ~folder:base ~editor ~masc_port;
+      Unix.unlink (Filename.concat base "masc.sock")))
+;;
+
 let the_editors_host_reaches_two_addresses () =
   let allows meth target =
     Ingress.is_office_editor_allowed_request (Httpun.Request.create meth target)
@@ -832,6 +844,9 @@ let () =
           ; case
               "masc listens for the editor on this computer only"
               (masc_listens_for_the_editor_on_this_computer_only env)
+          ; case
+              "a missing socket file does not end the server"
+              (a_missing_socket_file_does_not_end_the_server env)
           ] )
       ; ( "ingress"
         , [ case "the editor's host reaches two addresses" the_editors_host_reaches_two_addresses ]

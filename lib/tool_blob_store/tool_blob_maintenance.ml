@@ -962,6 +962,11 @@ type tree_policy =
   ; exclude_directory : root:string -> path:string -> exclusion option
   }
 
+type payload_retention =
+  | No_evictions
+  | Observed_evictions of
+      { during_scan : 'a. root:string -> ((string -> bool) -> 'a) -> 'a }
+
 type source =
   | Tree
   | Classified_tree of tree_policy
@@ -969,7 +974,7 @@ type source =
       { is_day_file : month:string -> file:string -> bool
       ; is_side_file : string -> bool
       }
-  | Payload_tree
+  | Payload_tree of payload_retention
   | File
   | Request_records
 
@@ -1028,7 +1033,10 @@ type consumer_source =
       ; is_day_file : month:string -> file:string -> bool
       ; is_side_file : string -> bool
       }
-  | Payload_tree_source of string
+  | Payload_tree_source of
+      { root : string
+      ; retention : payload_retention
+      }
   | Request_records_source of string
       (* Verification request records. Only the reference of a stored body is
          read; the producer's text around it is not a reference source. *)
@@ -1043,7 +1051,8 @@ let rec sources_of ~dir entries =
         [ Classified_tree_source { root = Filename.concat dir name; policy } ]
       | Store { name; classification = In_scope (Dated_tree { is_day_file; is_side_file }) } ->
         [ Dated_tree_source { root = Filename.concat dir name; is_day_file; is_side_file } ]
-      | Store { name; classification = In_scope Payload_tree } -> [ Payload_tree_source (Filename.concat dir name) ]
+      | Store { name; classification = In_scope (Payload_tree retention) } ->
+        [ Payload_tree_source { root = Filename.concat dir name; retention } ]
       | Store { name; classification = In_scope Request_records } ->
         [ Request_records_source (Filename.concat dir name) ]
       | Store { name; classification = In_scope File } -> [ Optional_file (Filename.concat dir name) ]
@@ -1063,7 +1072,8 @@ let consumer_paths scope ~base_path =
   workspace_sources scope ~workspace_masc_dir:(Common.masc_dir_from_base_path ~base_path)
   |> List.map
        (function
-         | Tree_source path | Payload_tree_source path | Request_records_source path
+         | Tree_source path | Payload_tree_source { root = path; retention = _ }
+         | Request_records_source path
          | Classified_tree_source { root = path; policy = _ }
          | Dated_tree_source { root = path; is_day_file = _; is_side_file = _ }
          | Optional_file path -> path)
@@ -1286,7 +1296,7 @@ let scan_live_references ~mode ~on_foreign_file ~after_readdir ~base_path ~scope
         if not (same_directory before after)
         then failed "directory identity changed during scan"
         else if same_directory_version before after
-        then Ok (Some entries)
+        then Ok (Some (after, entries))
         else (
           match pass with
           | First_listing -> list Relisting after
@@ -1301,10 +1311,12 @@ let scan_live_references ~mode ~on_foreign_file ~after_readdir ~base_path ~scope
     | Sys_error reason -> failed reason
     | Unix.Unix_error (code, fn, arg) -> failed (unix_reason fn arg code)
   in
-  let rec scan_entry ?(is_foreign = fun _ -> false) ?(exclude_directory = fun _ -> None)
+  let rec scan_entry ?(removed = fun _ -> false)
+      ?(is_foreign = fun _ -> false) ?(exclude_directory = fun _ -> None)
       read_file path references =
     try
       match (Unix.lstat path).Unix.st_kind with
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) when removed path -> Ok references
       | Unix.S_DIR ->
         (match exclude_directory path with
          | Some _ -> Ok references
@@ -1390,22 +1402,41 @@ let scan_live_references ~mode ~on_foreign_file ~after_readdir ~base_path ~scope
            ; reason =
                Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)
            })
-  and scan_directory ?(is_foreign = fun _ -> false) ?(exclude_directory = fun _ -> None)
+  and scan_directory ?(retention = No_evictions)
+      ?(is_foreign = fun _ -> false) ?(exclude_directory = fun _ -> None)
       ?(is_read_already = fun _ -> false) read_file path references =
     match read_directory path with
     | Error _ as error -> error
     | Ok None -> Ok references
-    | Ok (Some entries) ->
-      entries
-      |> Array.to_list
-      |> List.sort String.compare
-      |> List.map (Filename.concat path)
-      |> List.filter (fun entry -> not (is_read_already entry))
-      |> List.fold_left
-           (fun result entry ->
-              Result.bind result (fun current ->
-                scan_entry ~is_foreign ~exclude_directory read_file entry current))
-           (Ok references)
+    | Ok (Some (directory, entries)) ->
+      (* Only a whole, directly listed run can have been evicted. Check the
+         root again on a miss. Neither a vanished root nor a missing file
+         inside a run has a removal receipt for this listing. *)
+      let removed owner_removed entry =
+        owner_removed (Filename.basename entry)
+        &&
+        match Fs_compat.inspect_owned_directory_chain ~ownership_root:base_path path with
+        | Ok (Fs_compat.Owned_directory current) -> same_directory directory current
+        | Ok Fs_compat.Owned_directory_missing | Error _ -> false
+      in
+      let visit removed =
+        entries
+        |> Array.to_list
+        |> List.sort String.compare
+        |> List.map (Filename.concat path)
+        |> List.filter (fun entry -> not (is_read_already entry))
+        |> List.fold_left
+             (fun result entry ->
+                Result.bind result (fun current ->
+                  scan_entry ~removed ~is_foreign ~exclude_directory read_file entry current))
+             (Ok references)
+      in
+      (* Start only after accepting a list. A removal that predates it
+         says nothing about any of the names in it. *)
+      (match retention with
+       | No_evictions -> visit (fun _ -> false)
+       | Observed_evictions { during_scan } ->
+         during_scan ~root:path (fun was_removed -> visit (removed was_removed)))
   in
   let context =
     { durable_context with
@@ -1515,7 +1546,8 @@ let scan_live_references ~mode ~on_foreign_file ~after_readdir ~base_path ~scope
         (references_in_file ~mode ~context)
         root
         references
-    | Payload_tree_source root -> scan_directory (references_in_payload_file ~mode) root references
+    | Payload_tree_source { root; retention } ->
+      scan_directory ~retention (references_in_payload_file ~mode) root references
     | Request_records_source root ->
       scan_directory (references_in_request_record ~context) root references
     | Optional_file path ->

@@ -177,6 +177,14 @@ type tree_policy =
     writer. [exclude_directory] is consulted only for directories below the
     store after lstat. Neither a file nor a link can claim the exemption. *)
 
+type payload_retention =
+  | No_evictions
+  | Observed_evictions of
+      { during_scan : 'a. root:string -> ((string -> bool) -> 'a) -> 'a }
+(** An owner can attest that it removed a whole run directory while this
+    scan was reading the store. Only a missing immediate entry at its
+    first inspection can use that evidence. *)
+
 type source =
   | Tree  (** Every regular file below the entry is read. *)
   | Classified_tree of tree_policy
@@ -206,7 +214,7 @@ type source =
           cannot be checked for being a manifest, nothing may be deleted:
           {!live_references} returns [Error], and {!live_references_resilient}
           an {!Unpinnable_malformed_blob_ref}. *)
-  | Payload_tree
+  | Payload_tree of payload_retention
       (** Retained raw bytes below the entry. Complete JSON is traversed;
           other payloads are scanned as text for exact tool blob markers.
           A malformed one ends {!live_references};

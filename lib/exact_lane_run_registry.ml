@@ -519,12 +519,42 @@ type projection_state =
   ; cached_list : run list option Atomic.t
   }
 
+(* Each scan keeps just the names actually removed during its lifetime.
+   The mutex covers only this in-memory set, never a directory read, a
+   registry operation or a call out to the scanner. *)
+module Payload_removals = struct
+  type t =
+    { mutex : Stdlib.Mutex.t
+    ; mutable readers : String_set.t ref list
+    }
+
+  let create () = { mutex = Stdlib.Mutex.create (); readers = [] }
+
+  let update t change =
+    Stdlib.Mutex.protect t.mutex (fun () ->
+      List.iter (fun names -> names := change !names) t.readers)
+  ;;
+
+  let observe t read =
+    let names = ref String_set.empty in
+    let locked f = Stdlib.Mutex.protect t.mutex f in
+    locked (fun () -> t.readers <- names :: t.readers);
+    Fun.protect
+      ~finally:(fun () ->
+        locked (fun () ->
+          t.readers <- List.filter (fun entry -> entry != names) t.readers;
+          names := String_set.empty))
+      (fun () -> read (fun id -> locked (fun () -> String_set.mem id !names)))
+  ;;
+end
+
 type t =
   { store : Store.t
   ; path : string option
   ; failed_completions : failed_completion String_map.t Atomic.t
   ; projection : projection_state Atomic.t
   ; observation_mutex : Cross_context_mutex.t
+  ; payload_removals : Payload_removals.t
   ; startup_observation : startup_observation
   ; mutable pending_evictions : int
   }
@@ -554,6 +584,13 @@ let storage_filename = Masc_entry.(name Exact_lane_runs)
    second registration of one id whose append then fails leaves the first
    registration's file as it was. *)
 let payload_dirname = Masc_entry.(name Exact_lane_run_payloads)
+
+let with_payload_removals t ~root read =
+  match t.path with
+  | Some path when String.equal root (Filename.concat (Filename.dirname path) payload_dirname) ->
+    Payload_removals.observe t.payload_removals read
+  | Some _ | None -> read (fun _ -> false)
+;;
 
 type payload_kind =
   | Input_payload
@@ -919,7 +956,9 @@ let apply_projection_delta t ~run_id ~(delta : Store.mutation_delta) =
          then
            ignore
              (remove_payload_dir ~log_path ~run_id:evicted_id
-                ~on_unlink:(fun () -> ()) ~on_directory_removed:(fun () -> ())))
+                ~on_unlink:(fun () -> ())
+                ~on_directory_removed:(fun () ->
+                  Payload_removals.update t.payload_removals (String_set.add evicted_id))))
       evicted
 ;;
 
@@ -1071,6 +1110,7 @@ let make ?path store =
   ; failed_completions = Atomic.make failed_completions
   ; projection = Atomic.make (initial_projection_of_store store failed_completions)
   ; observation_mutex = Cross_context_mutex.create ()
+  ; payload_removals = Payload_removals.create ()
   ; startup_observation =
       { replay = Store.replay_status store; payload_sweep = Not_attempted }
   ; pending_evictions = 0
@@ -1113,6 +1153,9 @@ let register_running t ~run_id ~lane ~actor ~started_at ~input =
        | Error detail -> raise (Sys_error detail))
   in
   Cross_context_mutex.with_durable_lock t.observation_mutex (fun () ->
+    (* Eviction and registration of a reused id publish in this lock's
+       order even when the new file was written before the old removal. *)
+    Payload_removals.update t.payload_removals (String_set.remove run_id);
     let delta =
       Store.register_with_delta
         t.store

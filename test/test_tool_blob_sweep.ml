@@ -1596,6 +1596,82 @@ let test_unstable_payloads_stop_the_scan () =
   refuses_unstable_payloads [ update; Unix.rmdir ];
   refuses_unstable_payloads [ update; (fun path -> Unix.utimes path 3. 3.) ]
 
+module Runs = Masc.Exact_lane_run_registry
+
+(* Replay a full lane with inline values so only the two runs involved
+   in the race need payload files or durable writes. Completing the older
+   run then exercises the registry's ordinary eviction path. *)
+let full_lane ~base_path =
+  let root = Common.masc_dir_from_base_path ~base_path in
+  let log = Filename.concat root Runs.storage_filename in
+  Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_excl; Open_binary ] 0o600 log (fun out ->
+    for i = 1 to Runs.max_completed_retained do
+      let id = Printf.sprintf "filled-%d" i in
+      Printf.fprintf out
+        {|{"event":"register","id":%S,"started_at":%d.0,"registration":{"lane":%S,"actor":"writer","input":{"kind":"row","value":null}}}
+{"event":"complete","id":%S,"completion":{"outcome":"succeeded","origin":"producer","elapsed_s":0.1,"output":{"kind":"row","value":null},"selected_slot":null,"usage":null}}
+|}
+        id (i + 1) (Runs.lane_id Runs.Librarian) id
+    done);
+  Runs.replay log
+
+let test_only_the_registry_can_confirm_a_missing_run () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let named = put store "input retained beside an evicted run" in
+      let root =
+        Filename.concat (Common.masc_dir_from_base_path ~base_path) Runs.payload_dirname
+      in
+      let registry = full_lane ~base_path in
+      let scope = Server_tool_blob_scope.for_registry registry in
+      let register run_id value =
+        Runs.register_running registry ~run_id ~lane:Runs.Librarian ~actor:"writer"
+          ~started_at:1. ~input:(Runs.Exact_input value)
+      in
+      register "a-reader"
+        (`Assoc [ "output_ref", `String (O.encode_for_agent_core (O.Stored named)) ]);
+      let id = "z-old" in
+      let old = Filename.concat root id in
+      let evict () =
+        match Runs.mark_completed registry ~run_id:id ~outcome:Runs.Succeeded
+                ~elapsed_s:0.1 ~selected_slot:None ~output:`Null () with
+        | Error error -> Alcotest.fail (Runs.completion_error_to_string error)
+        | Ok () ->
+          Alcotest.(check bool) "the registry removed the old directory" false
+            (Sys.file_exists old)
+      in
+      let scan change =
+        (* The root list is stable and includes both runs. Change the
+           second while the scanner is inside the first. *)
+        let after_readdir path =
+          if String.equal path (Filename.concat root "a-reader") then change ()
+        in
+        Tool_blob_maintenance.For_testing.live_references_resilient
+          ~base_path ~scope ~after_readdir
+      in
+      let refuses_missing change =
+        match scan change with
+        | Error (Tool_blob_maintenance.Durable_source_stat_failed { path; _ })
+          when String.equal path old -> ()
+        | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)
+        | Ok _ -> Alcotest.fail "a disappearance without a current removal passed the scan"
+      in
+      register id `Null;
+      (match scan evict with
+       | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)
+       | Ok (live, _) ->
+         Alcotest.(check bool) "a retained run still protects its input" true
+           (Tool_blob_maintenance.fold_live_sha256 live ~init:false ~f:(fun found sha256 ->
+              found || Agent_core_sha256.equal sha256 named.sha256)));
+      (* Last scan's removal cannot account for this name any more. *)
+      Unix.mkdir old 0o700;
+      refuses_missing (fun () -> Unix.rmdir old);
+      register id `Null;
+      refuses_missing (fun () ->
+        evict ();
+        register id (`String "new use of the same id");
+        Fs_compat.remove_tree old))
+
 (* One pass of the server's own loop, with the days the configuration gives. *)
 let test_the_server_deletes_unused_results () =
   with_temp_dir (fun base_path ->
@@ -1640,6 +1716,8 @@ let () =
             test_payload_published_during_listing
         ; Alcotest.test_case "missing, replaced or busy payload stores stop the scan" `Quick
             test_unstable_payloads_stop_the_scan
+        ; Alcotest.test_case "only a current registry eviction explains a missing run" `Quick
+            test_only_the_registry_can_confirm_a_missing_run
         ; Alcotest.test_case "a use after the scan keeps the result" `Quick
             test_a_use_after_the_scan_keeps_the_result
         ; Alcotest.test_case "a put beside the deletion never loses its file" `Quick

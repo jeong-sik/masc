@@ -54,7 +54,10 @@ module Make (Mac : S) = struct
   }
 
   let app run = Mac.app run.pid
-  let current run = Option.to_result (Windows_of.find run.window) ~none:(Windows.closed run.window)
+  let current run =
+    match Windows_of.find run.window with
+    | Some window when window.pid = run.pid -> Ok window
+    | None | Some _ -> Error (Windows.closed run.window)
   let until run ~most holds = Clock.until run.clock ~every:moment ~most holds
   let try_to_write element name value = ignore (Mac.write element name value : (unit, trouble) result)
   let try_to element action = ignore (Mac.perform element action : (unit, trouble) result)
@@ -100,12 +103,22 @@ module Make (Mac : S) = struct
       ignore (call_to_the_front run.pid : (unit, trouble) result);
       Option.iter (fun window -> try_to window "AXRaise"; try_to_write window "AXMain" (Flag true)) window;
       until run ~most:longest_way_to_the_front (is_in_front run) || (left > 1 && comes (left - 1)) in
-    let is_now holds () = Option.fold (Windows_of.find run.window) ~none:true ~some:holds in
+    (* Both Spaces can have on-screen windows during a transition. Completion
+       requires the intended window in the visible Space, even at the deadline. *)
+    let arrived () =
+      if not (is_in_front run ()) then Some (Error "the app is no longer in front")
+      else
+        match current run with
+        | Error why -> Some (Error why)
+        | Ok window when Windows_of.has_arrived window -> Some (Ok ())
+        | Ok _ when Ending.is_over run.ending -> Some (Error "the worker has ended")
+        | Ok _ -> None in
     let is_there =
       if not (comes most_requests) then Error "macOS did not bring the app to the front"
-      else if until run ~most:longest_slide (is_now Windows_of.has_arrived)
-           || is_now (fun (window : window) -> window.on_screen) () then Ok ()
-      else Error "macOS brought the app to the front, and not this window: it stays in another space" in
+      else
+        match Clock.find run.clock ~every:moment ~most:longest_slide arrived with
+        | Some result -> result
+        | None -> Error "macOS brought the app to the front, and not this window: it stays in another space" in
     if Result.is_error is_there then
       Option.iter (fun window -> try_to_write window "AXMinimized" (Flag true)) in_the_dock;
     is_there

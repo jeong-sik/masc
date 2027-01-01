@@ -44,9 +44,10 @@ make_server() {
 # kept copy nor a staging directory.
 assert_no_leftovers() {
     local left
-    left=$(find "$1/assets" -maxdepth 1 \
-        \( -name 'dashboard-backup-*' -o -name '.dashboard.previous.*' -o -name '.dashboard.partial.*' \))
-    [ -z "$left" ] || fail "a replaced or staged Dashboard was left behind: $left"
+    left=$(find "$1" -maxdepth 2 \
+        \( -name 'dashboard-backup-*' -o -name '.dashboard.previous.*' \
+           -o -name '.dashboard.partial.*' -o -name '.masc-helper.partial.*' \))
+    [ -z "$left" ] || fail "a replaced Dashboard or staging directory was left behind: $left"
 }
 
 run_pair() (
@@ -329,20 +330,38 @@ fi
     fail "copy failure changed installed paths"
 grep -q 'could not copy the Dashboard' "$ERR" || fail "missing copy diagnostic"
 
-# After the old Dashboard has been moved and the new one installed, a
-# failed server rename must put the original pair back.
-if (
-    dashboard_install_replace() {
-        if [ "$2" = "$prefix/masc" ]; then return 1; fi
-        "$preflight_helper" install-replace -- "$1" "$2"
-    }
-    run_pair "$checkout" "$prefix" "$old_binary"
-) >"$OUT" 2>"$ERR"; then
-    fail "commit failure was reported as success"
-fi
-assert_server "$prefix" "$new_commit"
-assert_bundle "$prefix" "$new_commit" selected
-assert_no_leftovers "$prefix"
+# An independent cleanup can unlink the build's helper after the Dashboard
+# has changed. Both the server rename and a rollback still need that program.
+for outcome in commit rollback; do
+    candidate="$FIXTURE_DIR/lost helper $outcome"
+    copy_pair "$prefix" "$candidate"
+    original_helper="$FIXTURE_DIR/build helper"
+    install -m 500 "$preflight_helper" "$original_helper"
+    status=0
+    (
+        preflight_helper=$original_helper
+        dashboard_install_replace() {
+            if [ "$2" = "$candidate/masc" ]; then
+                [ "$(cat "$candidate/assets/dashboard/index.html")" = unrelated ] || return 1
+                rm -f "$original_helper" || return 1
+                [ "$outcome" = commit ] || return 1
+            fi
+            "$preflight_helper" install-replace -- "$1" "$2"
+        }
+        run_pair "$checkout" "$candidate" "$old_binary"
+    ) >"$OUT" 2>"$ERR" || status=$?
+    [ ! -e "$original_helper" ] || fail "the build helper did not disappear during $outcome"
+    if [ "$outcome" = commit ]; then
+        [ "$status" = 0 ] || { cat "$ERR" >&2; fail "could not publish without the build helper"; }
+        assert_server "$candidate" "$old_commit"
+        assert_bundle "$candidate" "$old_commit" unrelated
+    else
+        [ "$status" = 1 ] || fail "failed server rename exited $status"
+        assert_server "$candidate" "$new_commit"
+        assert_bundle "$candidate" "$new_commit" selected
+    fi
+    assert_no_leftovers "$candidate"
+done
 
 # A TERM that arrives after the new Dashboard is published and before the
 # server is renamed reaches the same rollback as a failed rename.

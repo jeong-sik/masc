@@ -108,7 +108,7 @@ lock_local_install_prefix() {
 install_server_and_dashboard() {
   local bundle=$1 prefix=$2 binary=$3 workspace=$4
   local assets="$prefix/assets" dest="$prefix/assets/dashboard"
-  local staged_server="" staged_dashboard="" staged_assets="" previous=""
+  local staged_server="" staged_dashboard="" staged_assets="" previous="" helper_dir=""
   local workspace_prepared=false made_prefix=false
   local source="" checkout_identity="" installed_identity="" install_bundle=false mismatch=""
   local checkout_status=0 installed_status=0 reservation staged_identity
@@ -155,6 +155,9 @@ install_server_and_dashboard() {
     elif [ -n "$staged_dashboard" ]; then
       rm -rf "$staged_dashboard" || true
     fi
+    if [ -n "$helper_dir" ] && ! rm -rf -- "$helper_dir"; then
+      printf '%s\n' "install-local-build: could not remove $helper_dir" >&2
+    fi
     if [ "$made_prefix" = true ]; then rmdir "$prefix" 2>/dev/null || true; fi
   }
   trap cleanup_server_pair EXIT
@@ -175,6 +178,15 @@ install_server_and_dashboard() {
      { [ -d "$prefix/masc" ] && [ ! -L "$prefix/masc" ]; }; then
     refuse "the server or Dashboard destination in $prefix has an unexpected type"
   fi
+
+  # A separate --build-dir can disappear during publication. Keep a private
+  # copy beside the paths being replaced. Bash scopes it to this transaction,
+  # including the workspace callback and the EXIT trap that restores the pair.
+  helper_dir=$(mktemp -d "$prefix/.masc-helper.partial.XXXXXX") ||
+    refuse "could not reserve a directory for the install helper in $prefix"
+  install -m 500 "$preflight_helper" "$helper_dir/deployment_preflight_helper.exe" ||
+    refuse "could not stage the install helper from $preflight_helper"
+  local preflight_helper="$helper_dir/deployment_preflight_helper.exe"
 
   staged_server=$(mktemp "$prefix/.masc.partial.XXXXXX") ||
     refuse "could not stage the server in $prefix"

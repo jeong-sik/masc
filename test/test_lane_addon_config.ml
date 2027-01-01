@@ -966,6 +966,13 @@ route = %S
   let ordinary = select "lane_or_patch" in
   check bool "the ordinary route keeps the package value" true
     (Lane_addon_types.package_to_json ordinary.package = Lane_addon_types.package_to_json declared.package);
+  (match Lane_addon_inventory.asked_in ordinary with
+   | [_author; grade] ->
+       check bool "only grade needs a direct model setting" true
+         (Lane_addon_inventory.asked_in restricted = [grade])
+   | _ -> fail "the ordinary package has two direct model jobs");
+  check bool "a disabled installation needs no direct settings" true
+    (Lane_addon_inventory.asked_in {restricted with enabled = false} = []);
   with_outputs {|[world.exact_outputs.grade]
 schema = "schemas/grade.json"
 [world.exact_outputs.author]

@@ -3,7 +3,9 @@
 # 보도 원고와 게스트 답변에는 「방송국」의 script_review 케이블을 유지합니다.
 # 켜기 전에 walk 의 keeper 를 실제 운영 Keeper 로 바꿉니다. 그 Keeper 의 지시문과 모델 순서로 판정합니다.
 # 대본을 쓰는 Keeper 를 두면 자기 대본을 스스로 승인하게 됩니다. 곡을 추천하거나 기사나 인용 구간을 만드는 Keeper 도 같습니다.
-# runtime.toml 에 [runtime.addon_exact_lanes.radio.script_verdict] 표가 있으면 그 표의 모델이 답하고 여기 케이블은 쉽니다.
+# lane.toml 의 route = "patch" 선언은 walk 의 답만 받습니다. runtime.toml 의
+# [runtime.addon_exact_lanes.radio.script_verdict] 표는 비활성 상태여도 충돌하므로 함께 두지 않습니다.
+# 이 출력에 다른 케이블을 연결하면 그쪽에도 원문이 갑니다. 발행 전 presenter_routes 를 확인합니다.
 # addon:radio/radio 는 설치 선언의 run_id 와 id 입니다.
 # 고칠 것은 방송국이 쓴 사람에게 돌려보냅니다. 그 케이블은 라디오를 설치할 때 이어집니다.
 [patch]

@@ -180,7 +180,10 @@ let described_in (declaration : Lane_addon_config.declaration) =
   jobs_of declaration |> List.filter_map (fun (lane, (output : exact_output)) ->
     Option.map (fun words -> lane, words) output.description)
 let asked_in (declaration : Lane_addon_config.declaration) =
-  if declaration.enabled then List.map fst (jobs_of declaration) else []
+  if not declaration.enabled then []
+  else
+    jobs_of declaration |> List.filter_map (fun (lane, (output : exact_output)) ->
+      match output.route with Lane_or_patch -> Some lane | Patch_only -> None)
 let from_declarations ~config read = Eio_context.run_on_owner_domain (fun () ->
   Option.bind (Hashtbl.find_opt Lane_addon_instance.managers (Lane_addon_instance.store_directory config))
     (fun m -> m.Lane_addon_instance.configuration_status)

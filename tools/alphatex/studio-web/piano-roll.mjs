@@ -241,6 +241,7 @@ export function arrangementView(root, ruler, palette, actions) {
     head = overlay('ms-arr-head'),
     range = overlay('ms-arr-loop')
   const rulerCanvas = document.createElement('canvas')
+  const face = document.createElement('canvas')
   let rulerSize, rulerContext
   ruler.append(rulerCanvas, range, head)
   // One line crosses all lanes. Its containing block uses the width inside
@@ -265,7 +266,9 @@ export function arrangementView(root, ruler, palette, actions) {
     // The grid can change on every bar paste while the ruler keeps its
     // width. The same resize observer that sizes lanes owns this metric.
     if (!rulerSize?.width || !rulerSize.height) rulerSize = rulerCanvas.getBoundingClientRect()
-    const result = paint(rulerCanvas, rulerSize)
+    const dst = paint(rulerCanvas, rulerSize)
+    if (!dst) return
+    const result = paint(face, rulerSize)
     if (!result) return
     const { ctx, width, height } = result
     // Setting a font can flush style for the whole editor. Only a new
@@ -282,6 +285,8 @@ export function arrangementView(root, ruler, palette, actions) {
       ctx.fillStyle = colors.secondary
       ctx.fillText(String(mark.bar), x + 4, height - 9)
     }
+    dst.ctx.setTransform(1, 0, 0, 1, 0, 0)
+    dst.ctx.drawImage(face, 0, 0)
   }
   function paintLane(row, rect, marks) {
     const result = paint(row.canvas, rect)

@@ -143,7 +143,7 @@ export async function probe(page, app, directory, size, dense) {
       const test={base:'',grid,notice,gridNotice:grid+notice,pane,block,quiet,score,lite,all:grid+notice+pane+score,baseAgain:''}
       console.log('BARS_TREE',await app.locator('.ms-collaboration').evaluate(n=>[...n.children].map(c=>[c.dataset.el,c.childElementCount,c.querySelectorAll('*').length])))
       for(const [name,content] of Object.entries(test)){
-        const style=await page.addStyleTag({content})
+        const style=await page.addStyleTag({content:content||"/* current style */"})
         const group=[]
         for(let i=0;i<5;i++){
           await page.keyboard.press('Control+c')

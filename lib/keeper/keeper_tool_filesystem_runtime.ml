@@ -197,6 +197,7 @@ let handle_file_write_with_outcome
   with
   | Endpoint_owned, Some (Prepared_edit _ | Prepared_write _) -> prepared_for_another_call ()
   | Endpoint_owned, None ->
+    Keeper_sandbox_remote.with_workspace_dispatch @@ fun () ->
     Keeper_tool_filesystem_remote_write.handle
       ~declared_root_writes:
         (declared_root_writes

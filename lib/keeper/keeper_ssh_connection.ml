@@ -285,8 +285,25 @@ let serve t connection ~socket ~answer =
        Eio.Fiber.await_cancel ())
 ;;
 
+let write_request output request =
+  try Eio.Flow.write output [ Cstruct.of_string request ] with
+  | exn when Eio_process_capture.is_downstream_pipe_closed exn -> ()
+;;
+
+(* The pool master's stdin goes to the forced command, never to the
+   guest. Announce a pending run while SSH opens. A worker that hears
+   this after its probe has already returned simply echoes it. *)
+let bridge_probe ~sw output release =
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    if not (Eio.Promise.is_resolved release) then (
+      write_request output "+";
+      Eio.Promise.await release;
+      write_request output "-");
+    `Stop_daemon)
+;;
+
 (* One [ssh -M], from its start until it is gone. *)
-let hold_open t connection =
+let hold_open t connection ~handoff =
   let said = Exec_buffer.create ~head_cap:said_bytes ~tail_cap:said_bytes in
   let until_over socket =
     Eio.Switch.run (fun sw ->
@@ -301,7 +318,8 @@ let hold_open t connection =
             spawned t ~sw ~phase:connection.phase
               ~on_stderr_chunk:(Exec_buffer.add_string said)
               (t.machine.ssh ~control:(opening_control socket) @ [ t.machine.open_command ])
-              (fun ~input ~output:_ ->
+              (fun ~input ~output ->
+                Option.iter (bridge_probe ~sw output) handoff;
                 Option.iter (Eio.Promise.resolve set_answer) (first_line input);
                 read_to_end input ignore)
           in
@@ -323,13 +341,13 @@ let hold_open t connection =
     remove_socket_folder folder
 ;;
 
-let start t connection =
+let start t connection ~handoff =
   match Eio.Switch.get_error t.sw with
   | Some _ -> settle t connection Cut_off ~said:""
   | None ->
     t.live <- connection :: t.live;
     Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
-      hold_open t connection;
+      hold_open t connection ~handoff;
       `Stop_daemon)
 ;;
 
@@ -340,6 +358,7 @@ type lease =
   ; held : connection option ref
   ; socket : string
   ; first_answer : Exec_ssh_protocol.probe option
+  ; release_probe : unit -> unit
   }
 
 let first_answer lease = lease.first_answer
@@ -365,10 +384,19 @@ let read_files t =
     Error (Files_unreadable (Printexc.to_string exn))
 ;;
 
-let borrow ~sw t =
+type pool_open = Command | Preflight of unit Eio.Promise.t
+
+let borrow ?pool_open ~sw t =
   check_domain t;
   let held = ref None in
+  let probe = ref None in
+  let release_probe () =
+    let pending = !probe in
+    probe := None;
+    Option.iter (fun signal -> Eio.Promise.resolve signal ()) pending
+  in
   Eio.Switch.on_release sw (fun () ->
+    release_probe ();
     let borrowed = !held in
     held := None;
     Option.iter (fun connection -> adopt t (Plan.leave t.plan connection)) borrowed);
@@ -384,10 +412,20 @@ let borrow ~sw t =
       Error (No_connection { cause = Cut_off; said = "" })
     | Plan.Use connection ->
       let* { socket; answer; since = _ } = await_opened connection in
-      Ok { owner = t; held; socket; first_answer = (if waited then Some answer else None) }
+      Ok { owner = t; held; socket; first_answer = (if waited then Some answer else None); release_probe }
     | Plan.Start connection ->
       held := Some connection;
-      start t connection;
+      release_probe ();
+      let handoff =
+        match pool_open with
+        | None -> None
+        | Some (Preflight until) -> Some until
+        | Some Command ->
+          let finished, signal = Eio.Promise.create () in
+          probe := Some signal;
+          Some finished
+      in
+      start t connection ~handoff;
       ask_again_once_open connection
     | Plan.Wait connection -> ask_again_once_open connection
   and ask_again_once_open connection =
@@ -481,14 +519,101 @@ let connection_end t connection =
   within t connection.phase end_notice_sec (fun () -> Eio.Promise.await connection.over)
 ;;
 
+(* A failed session and a dying master can report in either order.
+   Retire a live master on silence or a refusal before the first answer.
+   Let commands already on it drain. *)
+let after_session t connection = function
+  | `Silent ->
+    adopt t (Plan.release t.plan connection Plan.Silent);
+    None
+  | `Exited (status, answered) when failed_in_ssh status ->
+    let over = connection_end t connection in
+    if not answered && Option.is_none over
+    then adopt t (Plan.release t.plan connection Plan.Session_refused);
+    over
+  | `Exited _ -> None
+;;
+
+(* A fresh probe on a warm master needs its own channel. It speaks the same
+   opening protocol as the master, but EOF on this channel releases just
+   the probe. Its borrower can finish before the dispatch takes over. *)
+let probe_for_dispatch lease ~until ~on_ended =
+  let t = lease.owner in
+  check_domain t;
+  let ended () = logged "the end of a pool probe" on_ended in
+  match Eio.Switch.get_error t.sw, !(lease.held) with
+  | Some _, _ | None, None ->
+    ended ();
+    Error (No_connection { cause = Cut_off; said = "" })
+  | None, Some connection ->
+    let answer, publish = Eio.Promise.create () in
+    let phase = ref Eio_process_capture.Spawning in
+    let said = Exec_buffer.create ~head_cap:said_bytes ~tail_cap:said_bytes in
+    let fail cause =
+      let ended = { cause; said = Exec_buffer.render said } in
+      ignore (Eio.Promise.try_resolve publish (Error (No_connection ended)) : bool)
+    in
+    let probe ~input ~output =
+      write_request output "+";
+      match first_line input with
+      | None -> ()
+      | Some line ->
+        match Exec_ssh_protocol.parse_probe line with
+        | Error _ -> fail (Not_a_shim (Exec_policy.truncate_for_log line))
+        | Ok probe ->
+          Eio.Promise.resolve_ok publish probe;
+          Eio.Promise.await until
+    in
+    let bound () =
+      (* A client abandoning a queued probe should not wake a guest.
+         After a reply, bound the handoff itself without blaming the
+         master if the tool stalls. *)
+      let limit = t.limits.answers_within_sec in
+      let first () =
+        Eio.Fiber.first
+          (fun () -> ignore (Eio.Promise.await answer); `Answered)
+          (fun () -> Eio.Promise.await until; `Left)
+      in
+      match within t phase limit first with
+      | None -> No_answer
+      | Some `Left when not (Eio.Promise.is_resolved answer) -> Cut_off
+      | Some (`Left | `Answered) ->
+        sleep_out t phase limit;
+        Cut_off
+    in
+    let run () =
+      Eio.Switch.run @@ fun sw ->
+      let (), status =
+        spawned t ~sw ~phase ~on_stderr_chunk:(Exec_buffer.add_string said)
+          (t.machine.ssh ~control:(command_control lease.socket) @ [ t.machine.open_command ])
+          probe
+      in
+      Ssh_exited status
+    in
+    t.plan <- Plan.join t.plan connection;
+    Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
+      let cause =
+        try
+          let cause = Watched_work.run ~watcher:bound run in
+          let record ending = ignore (after_session t connection ending : ended option) in
+          (match cause with
+           | No_answer -> record `Silent
+           | Ssh_exited status -> record (`Exited (status, Eio.Promise.is_resolved answer))
+           | Cut_off | Host_failure _ | Not_a_shim _ | Let_go _ -> ());
+          cause
+        with
+        | exn -> Host_failure (Printexc.to_string exn)
+      in
+      adopt t (Plan.leave t.plan connection);
+      ended ();
+      fail cause;
+      `Stop_daemon);
+    Eio.Promise.await answer
+;;
+
 let output_buffer () =
   Exec_buffer.create ~head_cap:Common.max_process_capture_head_bytes
     ~tail_cap:Common.max_process_capture_tail_bytes
-;;
-
-let write_request output request =
-  try Eio.Flow.write output [ Cstruct.of_string request ] with
-  | exn when Eio_process_capture.is_downstream_pipe_closed exn -> ()
 ;;
 
 (* One [ssh -S], from its start until it is gone, in a fiber of the server.
@@ -581,14 +706,17 @@ let converse t ~connection ~socket ~phase ~command ~ready_line ~gone ~tell =
   try
     match session () with
     | None ->
-      adopt t (Plan.release t.plan connection Plan.Silent);
+      ignore (after_session t connection `Silent : ended option);
       if !written
       then lost "the output ended and the ssh of the command did not"
       else not_sent Ready_line_late
     | Some (first, status) ->
-      let connection_over =
-        if failed_in_ssh status then connection_end t connection else None
+      let answered =
+        match first with
+        | Some Eio_process_capture.No_line | None -> false
+        | Some (Eio_process_capture.Expected_line | Eio_process_capture.Other_line _) -> true
       in
+      let connection_over = after_session t connection (`Exited (status, answered)) in
       (match first with
        | Some Eio_process_capture.Expected_line when not !written ->
          not_sent ?connection:connection_over (Ended_before_input (Some status))
@@ -598,8 +726,6 @@ let converse t ~connection ~socket ~phase ~command ~ready_line ~gone ~tell =
        | Some (Eio_process_capture.Other_line line) ->
          not_sent (Other_first_line line)
        | Some Eio_process_capture.No_line | None ->
-         if failed_in_ssh status && Option.is_none connection_over
-         then adopt t (Plan.release t.plan connection Plan.Session_refused);
          not_sent ?connection:connection_over (Ended_before_ready (Some status)))
   with
   | exn -> lost (Printexc.to_string exn)
@@ -685,6 +811,7 @@ let run ?admit lease ~command ~ready_line ~ready_within_sec ~request ~on_request
       | None -> late ()
       | Some (Over outcome) -> finish outcome
       | Some (Ready go) ->
+        lease.release_probe ();
         (match prepare () with
          | None -> hear_exit go
          | Some (Error reason) -> not_sent (Withdrawn reason)

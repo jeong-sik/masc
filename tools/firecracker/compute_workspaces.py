@@ -45,9 +45,8 @@ class Backend(Protocol):
 class Headroom:
     cpus: int
     memory_mib: int
-    # At least one earlier owner fits in capacity already returned, even
-    # if its thread has not yet got the scheduler lock to claim it.
-    waiter_can_start: bool
+    # Earlier owners still waiting after this round of grants.
+    waiting: int
 
 
 class Budget(Protocol):
@@ -451,18 +450,11 @@ class Workspaces:
                 # someone starts the shared VM. No command input is stored.
                 pending = self.waiting.get(owner)
                 if pending is None:
-                    if len(self.waiting) >= budget.max_queued:
-                        # A disk return wakes its own clients and the
-                        # queue together. Let the owner that fits leave
-                        # the queue first, regardless of wakeup order.
-                        # No extra entry and no reservation on its behalf.
-                        if room.waiter_can_start:
-                            self.changed.wait_connected(caller)
-                            continue
+                    if room.waiting >= budget.max_queued:
                         raise Refusal("workspace request queue is full")
                     pending = self.waiting[owner] = Pending(spec.profile)
                     logging.info("Workspace %s waiting for capacity (%d Keepers queued, limit %d)",
-                                 owner, len(self.waiting), budget.max_queued)
+                                 owner, room.waiting + 1, budget.max_queued)
                 pending.callers.add(caller)
                 self.make_room(profile.cpus - room.cpus, profile.memory_mib - room.memory_mib)
                 self.changed.wait_connected(caller)

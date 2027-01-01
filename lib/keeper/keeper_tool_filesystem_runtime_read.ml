@@ -272,6 +272,7 @@ let handle_read_file
       ~(meta : Keeper_meta_contract.keeper_meta)
       ~(args : Yojson.Safe.t)
   =
+  Keeper_sandbox_remote.with_workspace_dispatch @@ fun () ->
   (* The endpoint this read reaches is settled here, once: the call's own
      [endpoint] argument, or the authority its caller captured. *)
   match Keeper_tool_call_endpoint.plan_read ~config ~meta ~args read_authority with

@@ -287,6 +287,13 @@ val preflight_failure_text : preflight_failure -> string
 val preflight_failure_name : preflight_failure -> string
 (** ["refused"], ["unanswered"] or ["other_build"]. *)
 
+val with_workspace_dispatch : ?fresh:bool -> (unit -> 'a) -> 'a
+(** Scope a Keeper tool invocation. When its pool readiness check needs a
+    guest, keep the probe until the payload channel is ready or the tool
+    leaves. Nested reads and stdio requests share this scope. [fresh:true]
+    starts an independent one for a call that can outlive its parent.
+    A health check outside this scope holds no guest for a command. *)
+
 val check_preflight :
   ?purpose:dispatch_purpose ->
   ?force:bool -> ?access:access -> t -> (unit, preflight_failure) result

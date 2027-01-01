@@ -748,11 +748,11 @@ class WorkspaceTest(unittest.TestCase):
         free = self.jobs.available_profiles()["capacity"]
         return free["available_cpus"], free["available_memory_mib"]
 
-    def request(self, keeper):
+    def request(self, keeper, action="run"):
         channel = self.enterContext(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
         channel.settimeout(6)
         channel.connect(str(self.address))
-        channel.sendall(keeper.encode() + b" run\n")
+        channel.sendall(f"{keeper} {action}\n".encode())
         return channel
 
     def borrow(self, channel):
@@ -843,6 +843,84 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(self.waiting(), 0)
         self.assertNotIn(("gamma", "2g"), self.backend.generations)
 
+    def test_only_a_command_opening_bridges_the_probe_and_gives_up_when_either_peer_leaves(self):
+        for ending in ("probe", "ready", "cancelled", "worker cutoff"):
+            with self.subTest(ending=ending):
+                control, worker = socket.socketpair()
+                source, sender = socket.socketpair()
+                output, receiver = socket.socketpair()
+                for endpoint in (control, worker, source, sender, output, receiver):
+                    self.enterContext(endpoint)
+                    endpoint.settimeout(3)
+                if ending != "probe":
+                    sender.sendall(b"+")
+                finished = Event()
+
+                def bridge():
+                    with control:
+                        workspace_ssh.handoff_probe(control, source.fileno(), output.fileno())
+                    finished.set()
+
+                handoff = Thread(target=bridge, daemon=True)
+                handoff.start()
+                if ending != "probe":
+                    self.assertEqual(worker.recv(1), workspace_ssh.FIRST_RUN)
+                    self.assertEqual(receiver.recv(1), b"+")
+                    self.assertFalse(finished.is_set())
+                    if ending == "ready":
+                        sender.sendall(b"-")
+                    elif ending == "cancelled":
+                        receiver.close()
+                    else:
+                        worker.shutdown(socket.SHUT_WR)
+                self.assertTrue(finished.wait(timeout=3))
+                handoff.join()
+                self.assertEqual(worker.recv(1), b"")
+
+    def test_server_keeps_a_probed_guest_until_the_run_has_joined(self):
+        self.guest()
+        self.backend.can_start.set()
+        self.server.specs = compute_workspaces.Workspace("small", "2g", 30)
+        received = Event()
+        heard = self.jobs.workspaces.heard
+
+        def probe_finished(name):
+            heard(name)
+            received.set()
+
+        with mock.patch.object(self.jobs.workspaces, "heard", probe_finished):
+            master = self.request("alpha", "open")
+            self.borrow(master)
+            master.sendall(workspace_ssh.FIRST_RUN)
+            self.assertTrue(received.wait(timeout=3))
+        # The probe response has been read. If the server immediately
+        # detached, it would have returned this guest to the idle pool.
+        command = self.request("alpha")
+        self.borrow(command)
+        before = self.report()["activity"]["1"]
+        self.assertEqual(before["users"], 2)
+        self.assertIsNone(before["idle_for_sec"])
+        master.sendall(b"-")
+        self.assertEqual(master.recv(1), b"")
+        until(lambda: self.report()["activity"]["1"]["users"] == 1)
+        command.close()
+        until(lambda: self.report()["capacity"]["idle"] == 1)
+        self.assertEqual(self.backend.generations, [("alpha", "2g")])
+
+    def test_a_stalled_pool_master_cannot_pin_the_probed_vm(self):
+        self.guest()
+        self.backend.can_start.set()
+        self.server.specs = compute_workspaces.Workspace("small", "2g", 1)
+        master = self.request("alpha", "open")
+        self.borrow(master)
+        # Simulate loss of the client after it asked to bridge the probe
+        # but without a socket close. A live master must not pin the VM.
+        master.sendall(workspace_ssh.FIRST_RUN)
+        self.assertEqual(master.recv(1), b"")
+        until(lambda: self.capacity() == (2, 1024))
+        self.assertEqual(self.backend.generations, [("alpha", "2g")])
+        self.assertEqual(self.waiting(), 0)
+
     def test_concurrent_reopens_share_the_returning_disk_even_with_a_full_queue(self):
         first, _ = self.fill()
         config = self.jobs.settings()
@@ -877,6 +955,7 @@ class WorkspaceTest(unittest.TestCase):
         wait = changes.wait_connected
         pool = self.jobs.workspaces
         alpha_first = Event()
+        let_gamma_start = Event()
 
         def wake_returnee_first(caller):
             ahead = pool.waiting.get("gamma")
@@ -886,7 +965,7 @@ class WorkspaceTest(unittest.TestCase):
                 changes.notify_all()
             wait(caller)
             if queued and "alpha" not in pool.allocations:
-                changes.wait_for(alpha_first.is_set, timeout=4)
+                changes.wait_for(let_gamma_start.is_set, timeout=8)
 
         self.enterContext(mock.patch.object(changes, "wait_connected", wake_returnee_first))
         earlier = self.request("gamma")
@@ -896,7 +975,17 @@ class WorkspaceTest(unittest.TestCase):
         reopened = self.request("alpha")
         until(lambda: len(pool.allocations["alpha"].callers) == 1)
         gate.set()
-        self.assertTrue(alpha_first.wait(timeout=3))
+        try:
+            self.assertTrue(alpha_first.wait(timeout=3))
+            # Gamma has a slot, alpha has the only queue place. A third
+            # owner must not overtake alpha while gamma is still waking.
+            self.assertEqual(self.waiting(), 1)
+            with self.assertLogs(level="WARNING"):
+                self.assertEqual(self.request("delta").recv(1), b"")
+        finally:
+            with changes:
+                let_gamma_start.set()
+                changes.notify_all()
         self.borrow(earlier)
         until(lambda: self.waiting() == 1)
         self.assertEqual(self.capacity(), (0, 0))

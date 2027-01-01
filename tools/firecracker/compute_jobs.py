@@ -338,15 +338,18 @@ class Jobs:
                     memory -= row[1]
             # Earlier workspace owners get first choice of slots they can
             # actually use. Resolve their profiles again after settings edits.
-            waiter_can_start = False
+            waiting = 0
             for name in self.workspaces.pending_profiles(before):
                 size = self.profiles[name]
-                if size.cpus <= cpus and size.memory_mib <= memory:
-                    waiter_can_start = True
+                # Count a queue place only when the slot is still owed.
+                # The next owner's admission then cannot depend on when
+                # the thread receiving the returned VM gets scheduled.
+                if size.cpus > cpus or size.memory_mib > memory:
+                    waiting += 1
                 if size.cpus <= cpus + yielding_cpus and size.memory_mib <= memory + yielding_memory:
                     cpus -= size.cpus
                     memory -= size.memory_mib
-            return Headroom(cpus, memory, waiter_can_start)
+            return Headroom(cpus, memory, waiting)
 
     def workspace_overview(self, profile: str) -> dict:
         """One scheduler observation. Queued work can have priority over a new workspace."""
@@ -371,7 +374,7 @@ class Jobs:
                     "idle": sum(e.phase == WorkspacePhase.READY and e.idle is not None for e in entries),
                     "releasing": sum(e.phase == WorkspacePhase.RELEASING for e in entries),
                     "unconfirmed": sum(e.phase == WorkspacePhase.UNCONFIRMED for e in entries),
-                    "workspace_queue": {"waiting": len(self.workspaces.waiting), "limit": self.max_queued},
+                    "workspace_queue": {"waiting": room.waiting, "limit": self.max_queued},
                     "queued_jobs": jobs.get(Phase.QUEUED, 0), "running_jobs": jobs.get(Phase.RUNNING, 0),
                     "releasing_jobs": jobs.get(Phase.RELEASING, 0), "stopping": self.stopping,
                 },

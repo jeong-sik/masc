@@ -230,11 +230,29 @@ connections share one place until the last leaves or a guest starts.
 Waiting for that Keeper's own boot or disk release uses no queue place.
 A full workspace queue refuses new owners that need to wait. If a queued Keeper
 can already start with returned capacity, it gets to claim its slot before the
-worker decides whether the queue is still full. Existing users can still share a
+worker decides whether the queue is still full. Owners still waiting keep their
+places even when another client arrives during the handoff. Existing users can still share a
 running VM. A terminal can only attach to the confirmed running generation.
 MASC limits SSH channels on each Keeper's connection while the guest starts.
 Commands take the shared endpoint slot only once the guest is ready, before
 the first input byte. Both limits use `max_concurrent_sessions`.
+
+When a Keeper tool opens a pool master or refreshes readiness on an
+existing one, the server sends `+` on the opening channel's stdin. If
+the worker sees it when the probe finishes, the VM stays with the tool
+through the directory, tool and disk checks until its first payload
+channel is ready or the caller leaves. The server sends `-` on a new
+master or closes the temporary probe channel on an existing master.
+The guest never sees these bytes. A disconnect or timeout also releases
+the probe. Even if the caller stalls, the worker waits at most one
+configured `idle_sec` interval. On an existing master the server also
+limits the temporary channel to `answer_timeout_sec` after the reply.
+If a session is refused or silent, the next call opens a new master
+and any other commands already on the old one can finish.
+A standalone probe or a late marker leaves
+the guest eligible for immediate reuse by another Keeper. The master
+itself can remain open through an idle stop.
+
 Closing SSH, the caller's readiness timeout or stopping the worker drops the
 wait. Workspace requests are never persisted or replayed. The operator's
 `workspace_overview` reports `capacity.workspace_queue.waiting` and `limit`

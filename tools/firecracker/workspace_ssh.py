@@ -47,6 +47,9 @@ _TICKET = re.compile(r"[a-f0-9]{32}")
 TICKET_CAPABILITY = "masc-workspace-ticket-v1"
 TERMINAL_TIMEOUT = 124
 STDOUT = 1
+# On a pool master only. The server has a run waiting for this probe.
+# The next byte releases the probe. Neither byte reaches the guest.
+FIRST_RUN = b"+"
 
 
 @dataclass(frozen=True)
@@ -171,12 +174,22 @@ class Request(socketserver.StreamRequestHandler):
                 try:
                     # The forced command closes its control socket after the
                     # guest channel, including on cancellation or process death.
-                    self.rfile.read(1)
+                    try:
+                        after_probe = self.rfile.read(1)
+                    finally:
+                        # The guest answered. The handoff to the next
+                        # channel below is independent of guest health.
+                        workspaces.heard(owner)
+                    if (after_probe == FIRST_RUN and command == Command.OPEN
+                            and isinstance(server.specs, Workspace)):
+                        # The master may last much longer than a VM. Even
+                        # a client that never completes the handoff can
+                        # only hold it for one configured idle interval.
+                        self.connection.settimeout(spec.idle_sec)
+                        with suppress(TimeoutError):
+                            self.rfile.read(1)
                 finally:
                     self.detach()
-                    # It served this channel. It has all of its time again,
-                    # also to save, whatever others waited for meanwhile.
-                    workspaces.heard(owner)
 
     def handle(self):
         server = cast(Server, self.server)
@@ -358,6 +371,27 @@ def await_handoff(supervisor: socket.socket, answers: int):
         raise Refusal("the SSH client left before its workspace answered")
 
 
+def handoff_probe(supervisor: socket.socket, source: int, answers: int) -> None:
+    """Hold a completed pool probe only if the opening client already asked.
+
+    No new round trip. A late request follows ordinary admission. Preserve
+    the master's echo and stop at the next byte, EOF, peer loss or the
+    supervisor's idle cutoff.
+    """
+    events = select.poll()
+    events.register(source, select.POLLIN)
+    if not events.poll(0):
+        return
+    marker = os.read(source, 1)
+    if marker:
+        os.write(answers, marker)
+    if marker == FIRST_RUN:
+        supervisor.sendall(FIRST_RUN)
+        events.register(supervisor, select.POLLIN)
+        events.register(answers, 0)
+        events.poll()
+
+
 def connect(state: Path, channel: str, keeper: str, command: Command | Terminal, *, ticket: str | None = None) -> int:
     if not state.is_absolute():
         raise Refusal("workspace state needs an absolute path")
@@ -383,6 +417,8 @@ def connect(state: Path, channel: str, keeper: str, command: Command | Terminal,
                 raise Refusal(str(error)) from error
             except GuestTransportError as error:
                 raise Refusal("workspace response interrupted, check the outcome before retrying") from error
+        if channel == "pool.sock" and command == Command.OPEN and code == 0:
+            handoff_probe(supervisor, 0, STDOUT)
     if command == Command.OPEN and code == 0:
         # Equivalent to the keeper connection's "exec cat". A master that
         # outlives an idle stop must not keep the workspace allocated.

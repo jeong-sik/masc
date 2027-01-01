@@ -126,7 +126,8 @@ else:
 print(size, end="")
 |}
 
-let tools ~visit ~pool_state ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) =
+let tools ?under_pressure ~visit ~pool_state ~(config : Workspace.config)
+    ~(meta : Keeper_meta_contract.keeper_meta) () =
   let open Yojson.Safe.Util in
   Prompt_defaults.init ();
   let meta = { meta with always_allow = Some true } in
@@ -155,6 +156,76 @@ let tools ~visit ~pool_state ~(config : Workspace.config) ~(meta : Keeper_meta_c
       ["mode", `String "patch"; "old_string", `String initial; "new_string", `String edited]
   in
   let file = ["path", `String path] in
+  let execute ?defer argv = Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
+      ~config ~meta ~turn_sandbox_factory ~result_projection ?defer
+      ~shell_ir_rewrite:Keeper_shell_tool_command.refuse_reserved_command
+      ~args:(`Assoc ["argv", `List (List.map (fun arg -> `String arg) argv);
+                     "run_in_background", `Bool (Option.is_some defer)]) ()
+      |> answer "Execute" in
+  let read () = Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+      ~config ~meta ~turn_sandbox_factory
+      ~fits_ceiling:(Tool_projection.within_ceiling ~model_projection:result_projection)
+      ~args:(`Assoc file) |> answer "Read" in
+  let compete next =
+    (* The child inherits the caller's fiber bindings. Exercise both
+       orders without a lasting Keeper or a wakeup: the parent leaves
+       before the child starts, or while the child is queued for a VM. *)
+    let deferred order =
+      Eio.Switch.run @@ fun sw ->
+      let start, go = Eio.Promise.create () in
+      let pending = ref None in
+      let defer run =
+        pending := Some (Eio.Fiber.fork_promise ~sw (fun () ->
+          Eio.Promise.await start;
+          let factory = Keeper_sandbox_factory.create_for_switch ~sw ~config ~meta in
+          run ~turn_sandbox_factory:(Some factory)));
+        (match order with
+         | `After_return -> ()
+         | `While_queued ->
+           Eio.Promise.resolve go ();
+           next ());
+        Keeper_tool_execution.success_data (`Assoc ["ok", `Bool true])
+      in
+      ignore (Remote.with_workspace_dispatch (fun () -> execute ~defer ["cat"; path]));
+      match !pending with
+      | None -> failwith "Execute did not defer the command"
+      | Some job ->
+        (match order with
+         | `After_return -> Eio.Promise.resolve go ()
+         | `While_queued ->
+           let marker = Filename.concat config.base_path ".dispatcher-returned" in
+           Out_channel.with_open_text marker (fun _ -> ()));
+        answer "deferred Execute" (Eio.Promise.await_exn job)
+    in
+    let query () =
+      (* The word was on the previous boot's disk, before Edit. A name
+         with no matches needs only rg, available in the minimal image. *)
+      let result = Keeper_tool_in_process_runtime.handle_keeper_code_query_with_outcome
+          ~config ~meta ~turn_sandbox_factory ~name:"keeper_code_query"
+          ~args:(`Assoc (("symbol", `String "written") :: file)) () in
+      match result.disposition with
+      | Tool_result.Completed () ->
+        expect "the query did not see the later edit"
+          (String_util.contains_substring result.raw_output "Nothing under")
+      | Tool_result.Deferred _ | Tool_result.Failed _ -> failwith result.raw_output
+    in
+    expect "readiness checks must run for every competing dispatch"
+      (Env_config_sandbox.Preflight.enabled () && Env_config_sandbox.Preflight.ssh_ttl_sec () = 0
+       && Env_config_sandbox.Preflight.ssh_read_ttl_sec () = 0);
+    List.iteri (fun i tool ->
+      next ();
+      let verify bytes =
+        expect "the contended tool did not read this Keeper's disk" (bytes = `String edited)
+      in
+      (match tool with
+       | `Execute -> verify (member "output" (execute ["cat"; path]))
+       | `Read -> verify (member "content" (read ()))
+       | `Deferred order -> verify (member "output" (deferred order))
+       | `Code_query -> query ());
+      let marker = Filename.concat config.base_path (Printf.sprintf ".checked-dispatch-%d" i) in
+      Out_channel.with_open_text marker (fun _ -> ()))
+      [`Execute; `Execute; `Read; `Deferred `After_return; `Deferred `While_queued; `Code_query]
+  in
   let run () =
     let written = Keeper_tool_filesystem_runtime.handle_file_write_with_outcome
         ~config ~meta ~turn_sandbox_factory
@@ -165,17 +236,9 @@ let tools ~visit ~pool_state ~(config : Workspace.config) ~(meta : Keeper_meta_c
         ~args:(`Assoc (file @ change))
         () |> answer operation in
     expect "file change used another backend" (member "via" written = `String via);
-    let read = Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
-        ~config ~meta ~turn_sandbox_factory
-        ~fits_ceiling:(Tool_projection.within_ceiling ~model_projection:result_projection)
-        ~args:(`Assoc file) |> answer "Read" in
+    let read = read () in
     expect "Read did not see the written guest bytes"
       (member "via" read = `String via && member "content" read = `String content);
-    let execute argv = Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
-        ~config ~meta ~turn_sandbox_factory ~result_projection
-        ~shell_ir_rewrite:Keeper_shell_tool_command.refuse_reserved_command
-        ~args:(`Assoc ["argv", `List (List.map (fun arg -> `String arg) argv)]) ()
-        |> answer "Execute" in
     let executed = execute ["cat"; path] in
     (match visit with
      | Local_guest ->
@@ -195,7 +258,8 @@ let tools ~visit ~pool_state ~(config : Workspace.config) ~(meta : Keeper_meta_c
       Firecracker_origin_smoke.exercise ~state ~config ~meta ~turn_sandbox_factory ~path) pool_state;
     report (Printf.sprintf "Keeper %s, Read and Execute through %s" operation via)
   in
-  Eio_guard.protect ~finally:(fun () -> Keeper_sandbox_factory.cleanup factory) run
+  Eio_guard.protect ~finally:(fun () -> Keeper_sandbox_factory.cleanup factory)
+    (fun () -> match under_pressure with Some next -> compete next | None -> run ())
 ;;
 
 (* The test supplies a single approved target and its pinned loopback SSH
@@ -394,7 +458,7 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
     expect "a planned stop lost what a program left behind had written" (later = "later");
     check_closed_network restarted;
     report "new boot, loopback only, stale route refusal, empty scratch and retained work bytes";
-    tools ~visit:Local_guest ~pool_state:None ~config ~meta
+    tools ~visit:Local_guest ~pool_state:None ~config ~meta ()
   in
   let run () = match stage with
     | Leave_guest ->
@@ -421,6 +485,7 @@ let () =
     | [_; base; "workspace-write"; state] -> base, `Workspace (First_ssh, Some state)
     | [_; base; "workspace-resume"; state] -> base, `Workspace (Resumed_ssh, Some state)
     | [_; base; "workspace-terminal"; generation] -> base, `Terminal generation
+    | [_; base; "workspace-handoff"] -> base, `Handoff
     | [_; base; "leave-guest"] -> base, `Host Leave_guest
     | [_; base; "recover"] -> base, `Host Recover
     | [_; base; "network"] -> base, `Host (Network None)
@@ -447,7 +512,13 @@ let () =
         match stage with
         | `Host stage -> exercise ~base_path ~fs ~net ~clock ~stage
         | `Terminal generation -> disconnect_terminal ~sw ~clock ~base_path ~generation
+        | `Handoff ->
+          Ssh_stand_in.as_server ~sw (fun () ->
+            let config = Workspace.default_config base_path in
+            let under_pressure () = Eio.Flow.read_exact (Eio.Stdenv.stdin env) (Cstruct.create 1) in
+            tools ~under_pressure ~visit:Resumed_ssh ~pool_state:None ~config
+              ~meta:(declared_keeper ~base_path) ())
         | `Workspace (visit, pool_state) ->
           Ssh_stand_in.as_server ~sw (fun () ->
             let config = Workspace.default_config base_path in
-            tools ~visit ~pool_state ~config ~meta:(declared_keeper ~base_path))))
+            tools ~visit ~pool_state ~config ~meta:(declared_keeper ~base_path) ())))

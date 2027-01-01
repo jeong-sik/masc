@@ -57,12 +57,12 @@ def await_result(invoke, seconds=30):
     raise AssertionError("compute smoke did not reach its expected state")
 
 
-def exercise_queue(ssh, overview, inventory):
+def exercise_queue(ssh, overview, inventory, start_keeper):
     # Keep two real leases pinned with their shim input withheld. Deliver
     # each frame once, only after this same SSH command receives its grant.
-    def start(stack, owner):
+    def start(stack, owner, *, action="run", control=()):
         proc = stack.enter_context(subprocess.Popen(
-            [*ssh, "masc-workspace", owner, "run"], stdin=subprocess.PIPE,
+            [ssh[0], *control, *ssh[1:], "masc-workspace", owner, action], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE))
         stack.callback(proc.kill)
         return proc
@@ -106,9 +106,88 @@ def exercise_queue(ssh, overview, inventory):
         elapsed = time.monotonic() - started
         assert not waiting()
         assert {vm["id"] for vm in inventory()} == {"queue-second", "queue-third"}
+        # Both slots are still in use. A new master opens for a command
+        # and another Keeper queues behind it. Even with that pressure the
+        # master and the first run must reach the same VM generation.
+        path = Path(stack.enter_context(TemporaryDirectory())) / "master"
+        control = ("-S", str(path))
+        master = start(stack, "queue-open", action="open", control=("-M", *control))
+        master.stdin.write(b"+")
+        master.stdin.flush()
+        await_result(lambda: waiting() == 1)
+        last = start(stack, "queue-last")
+        await_result(lambda: waiting() == 2)
         run(third, "queue-third")
+        assert select.select([master.stdout], [], [], 30)[0], "opening probe did not answer"
+        probe = json.loads(master.stdout.readline())
+        assert probe["name"] == "masc-exec-shim" and path.is_socket(), probe
+        generation, = [vm["generation"] for vm in inventory() if vm["id"] == "queue-open"]
+        # As on the server, fail if SSH cannot use this exact master.
+        command = start(stack, "queue-open", control=(*control, "-o", "ProxyCommand=false"))
+        granted(command)
+        assert overview()["activity"][generation]["users"] == 2 and waiting() == 1
+        master.stdin.write(b"-")
+        master.stdin.flush()
+        await_result(lambda: overview()["activity"][generation]["users"] == 1)
+        run(command, "queue-open")
+        granted(last)
+        assert master.poll() is None and generation not in overview()["activity"] and waiting() == 0
+        run(last, "queue-last")
         run(second, "queue-second")
-    print(f"Workspace queue PASS: same SSH request granted in {elapsed:.3f}s, one disconnect, three isolated writes.")
+    print(f"Workspace queue PASS: same SSH request granted in {elapsed:.3f}s, one disconnect, five isolated writes.")
+    print("Workspace handoff PASS: one generation from the probe through the first command, "
+          "next Keeper admitted while the SSH master stayed open.")
+
+    def counts():
+        hours = overview()["history"]["hours"]
+        return [sum(h[field] for h in hours) for field in ("boots", "probes", "requests")]
+
+    # Drive the ordinary Keeper in one server process. The first tool
+    # opens the master. The later tools refresh on that master.
+    # Keep a later owner queued throughout each tool's readiness checks.
+    with ExitStack() as stack:
+        keeper, base = start_keeper(stack)
+        active = [(name, start(stack, name)) for name in ("dispatch-a", "dispatch-b")]
+        for _, proc in active:
+            granted(proc)
+        cases = ("Execute cold", "Execute refresh", "Read refresh", "deferred Execute",
+                 "overlapping Execute", "keeper_code_query")
+        for index, label in enumerate(cases):
+            assert overview()["capacity"]["busy"] == 2
+            boots, probes, requests = counts()
+            keeper.stdin.write(b"n")
+            keeper.stdin.flush()
+            await_result(lambda: waiting() == 1 or keeper.poll() is not None)
+            assert keeper.poll() is None, (label, keeper.returncode)
+            name = f"dispatch-next-{index}"
+            later = start(stack, name)
+            await_result(lambda: waiting() == 2)
+            if label == "overlapping Execute":
+                # Only now let the parent scope close. Both slots stay
+                # occupied until the child's handoff belongs to it alone.
+                keeper.stdin.write(b"r")
+                keeper.stdin.flush()
+                returned = base / ".dispatcher-returned"
+                await_result(lambda: returned.exists() or keeper.poll() is not None)
+                assert returned.is_file() and waiting() == 2 and keeper.poll() is None, label
+            owner, first = active.pop(0)
+            run(first, owner)
+            granted(later)
+            marker = base / f".checked-dispatch-{index}"
+            await_result(lambda: marker.exists() or keeper.poll() is not None)
+            assert marker.is_file(), label
+            active.append((name, later))
+            assert not waiting() and {vm["id"] for vm in inventory()} == {n for n, _ in active}
+            now, checked, granted_runs = counts()
+            # One boot for the tool and one for the next owner. At least
+            # five readiness commands, the payload and the next owner's run.
+            assert now == boots + 2 and checked > probes and granted_runs >= requests + 7, (
+                label, now - boots, checked - probes, granted_runs - requests)
+            print(f"Workspace dispatch PASS: {label}, one tool boot, {checked - probes} probe(s), "
+                  f"{granted_runs - requests - 1} tool channels, next Keeper admitted.")
+        assert keeper.wait(timeout=30) == 0
+        for name, proc in active:
+            run(proc, name)
 
 
 def exercise_terminal(ssh, overview, stale, disconnect):
@@ -277,6 +356,16 @@ remote_root = "/masc-work"
         subprocess.run([root / "_build/default/test/firecracker/test_firecracker_smoke.exe",
                         base, stage, *arguments], check=True, env=env, timeout=90)
 
+    def start_keeper(stack):
+        (base / ".firecracker-smoke").write_text(str(base.resolve()) + "\n")
+        child = stack.enter_context(subprocess.Popen(
+            [root / "_build/default/test/firecracker/test_firecracker_smoke.exe", base, "workspace-handoff"],
+            env=dict(env, MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED="true", MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC="0",
+                     MASC_KEEPER_SSH_PREFLIGHT_READ_TTL_SEC="0"),
+            stdin=subprocess.PIPE))
+        stack.callback(child.kill)
+        return child, base
+
     def visit(stage):
         started = time.monotonic()
         drive(stage, *([state] if pool else []))
@@ -316,7 +405,7 @@ remote_root = "/masc-work"
         ssh = ["ssh", "-F", "none", "-T", "-i", str(key), "-p", str(port), "-o", "BatchMode=yes",
                "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
                "-o", f"UserKnownHostsFile={known_hosts}", f"{user}@127.0.0.1"]
-        exercise_queue(ssh, overview, inventory)
+        exercise_queue(ssh, overview, inventory, start_keeper)
         await_result(lambda: capacity() == before)
         assert not inventory(), "queued work left a VM after returning capacity"
         exercise_terminal(ssh, overview, second,

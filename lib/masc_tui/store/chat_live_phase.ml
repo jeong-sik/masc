@@ -95,36 +95,34 @@ let turn_lane_label = function
   | Wire_keeper_turns.Lane_maintenance -> Say.make ~ko:"점검" ~en:"maint"
   | Wire_keeper_turns.Lane_internal -> Say.make ~ko:"내부" ~en:"internal"
 
-let preparation_phase_label = function
-  | Wire_keeper_turns.Prep_task -> Say.make ~ko:"Task" ~en:"task"
-  | Wire_keeper_turns.Prep_world -> Say.make ~ko:"월드" ~en:"world"
-  | Wire_keeper_turns.Prep_context -> Say.make ~ko:"컨텍스트" ~en:"context"
-  | Wire_keeper_turns.Prep_prompt -> Say.make ~ko:"프롬프트" ~en:"prompt"
-  | Wire_keeper_turns.Prep_tools -> Say.make ~ko:"도구" ~en:"tools"
-  | Wire_keeper_turns.Prep_skills -> Say.make ~ko:"스킬" ~en:"skills"
-  | Wire_keeper_turns.Prep_lane_inputs -> Say.make ~ko:"Lane 입력" ~en:"lane inputs"
-  | Wire_keeper_turns.Prep_workspace_memory ->
-      Say.make ~ko:"공유 기억" ~en:"shared memory"
-  | Wire_keeper_turns.Prep_wiki -> Say.make ~ko:"Wiki" ~en:"Wiki"
-  | Wire_keeper_turns.Prep_addon_start_wait ->
-      Say.make ~ko:"Add-on 시작 대기" ~en:"Add-on startup wait"
-
 let preparation_activity ~short (p : Wire_keeper_turns.turn_preparation) =
-  let ph = preparation_phase_label p.phase in
-  match p.phase, p.state with
-  | Prep_addon_start_wait, Prep_active ->
-      Say.make ~ko:"Add-on 시작 대기 중" ~en:"Waiting for Add-ons"
-  | Prep_addon_start_wait, Prep_prepared ->
-      Say.make ~ko:"Add-on 대기 종료" ~en:"Add-on wait ended"
-  | Prep_addon_start_wait, (Prep_rejected | Prep_raised | Prep_cancelled) ->
-      Say.make ~ko:"Add-on 대기 중단" ~en:"Add-on wait interrupted"
-  | _, Prep_active ->
-      if short then Say.make ~ko:("준비 · " ^ ph.ko) ~en:("Prep · " ^ ph.en)
-      else Say.make ~ko:("준비 중 · " ^ ph.ko) ~en:("Preparing · " ^ ph.en)
-  | _, Prep_prepared ->
-      Say.make ~ko:(ph.ko ^ " 준비 완료") ~en:(ph.en ^ (if short then " ready" else " prepared"))
-  | _, (Prep_rejected | Prep_raised | Prep_cancelled) ->
-      Say.make ~ko:(ph.ko ^ " 준비 중단") ~en:(ph.en ^ (if short then " halted" else " prep halted"))
+  let step ~ko ~en =
+    match p.state with
+    | Wire_keeper_turns.Prep_active ->
+        if short then Say.make ~ko:("준비 · " ^ ko) ~en:("Prep · " ^ en)
+        else Say.make ~ko:("준비 중 · " ^ ko) ~en:("Preparing · " ^ en)
+    | Prep_prepared ->
+        Say.make ~ko:(ko ^ " 준비 완료") ~en:(en ^ (if short then " ready" else " prepared"))
+    | Prep_rejected | Prep_raised | Prep_cancelled ->
+        Say.make ~ko:(ko ^ " 준비 중단") ~en:(en ^ (if short then " halted" else " prep halted"))
+  in
+  match p.phase with
+  | Wire_keeper_turns.Prep_task -> step ~ko:"Task" ~en:"task"
+  | Prep_world -> step ~ko:"월드" ~en:"world"
+  | Prep_context -> step ~ko:"컨텍스트" ~en:"context"
+  | Prep_prompt -> step ~ko:"프롬프트" ~en:"prompt"
+  | Prep_tools -> step ~ko:"도구" ~en:"tools"
+  | Prep_skills -> step ~ko:"스킬" ~en:"skills"
+  | Prep_lane_inputs -> step ~ko:"Lane 입력" ~en:"lane inputs"
+  | Prep_workspace_memory -> step ~ko:"공유 기억" ~en:"shared memory"
+  | Prep_wiki -> step ~ko:"Wiki" ~en:"Wiki"
+  | Prep_addon_start_wait -> (
+      match p.state with
+      | Prep_active -> Say.make ~ko:"Add-on 시작 대기 중" ~en:"Waiting for Add-ons"
+      | Prep_prepared -> Say.make ~ko:"Add-on 대기 종료" ~en:"Add-on wait ended"
+      | Prep_cancelled -> Say.make ~ko:"Add-on 대기 취소" ~en:"Add-on wait cancelled"
+      | Prep_rejected | Prep_raised ->
+          Say.make ~ko:"Add-on 대기 중단" ~en:"Add-on wait interrupted")
 
 let preview_with_last_tool (p : Wire_keeper_turns.turn_preview) label =
   match p.last_tool with

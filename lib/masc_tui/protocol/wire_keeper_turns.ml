@@ -465,7 +465,9 @@ let decode_turn_preview json =
         let* p = decode_turn_preparation pjson in
         (match p.phase with
          | Prep_addon_start_wait -> Ok (Some p)
-         | _ -> Error "unexpected startup preparation phase")
+         | Prep_task | Prep_world | Prep_context | Prep_prompt | Prep_tools
+         | Prep_skills | Prep_lane_inputs | Prep_workspace_memory | Prep_wiki ->
+             Error "unexpected startup preparation phase")
   in
   let* work_context = optional_object_field json "work_context" in
   let* work_context =

@@ -3831,7 +3831,9 @@ let check_keeper_turns_preview_roundtrip phase expected =
        (stream_preview |> member "activity" |> to_string);
      Alcotest.(check bool) "old stream readers never decode an unsupported phase" true
        (member "preparation" stream_preview = `Null)
-   | _ -> ());
+   | Preview.Task_preparation | World_preparation | Context_preparation | Prompt_preparation
+   | Tool_preparation | Skill_preparation | Lane_inputs_preparation
+   | Workspace_memory_preparation | Wiki_preparation -> ());
   let envelope =
     `Assoc
       [

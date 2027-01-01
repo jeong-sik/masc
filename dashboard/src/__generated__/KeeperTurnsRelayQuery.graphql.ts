@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<241cd1441b7bc566d04bd7f1a99673c4>>
- * @relayHash 47fb7a614ce84ea3d596c4c8041637f6
+ * @generated SignedSource<<36622f49c09a64805c91b2012984cd53>>
+ * @relayHash d055eb68903ece5a2b55d468ef530697
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 8ce8322de96085421f5107c19806427e6dc5a3d8ec90faf0169e000057cb62ec
+// @relayRequestID 8cb3b7f8e22decbc300d9741ba22b1b70f3e20f3a96bb6cb7a903d2c6ed19316
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperTurnActivity = "AWAITING_RESPONSE" | "FAILED" | "PREPARING" | "RECEIVING_RESPONSE" | "TOOL_OBSERVED" | "%future added value";
@@ -556,7 +556,13 @@ v10 = [
                       },
                       {
                         "alias": null,
-                        "args": null,
+                        "args": [
+                          {
+                            "kind": "Literal",
+                            "name": "includeAddonStartWait",
+                            "value": true
+                          }
+                        ],
                         "concreteType": "KeeperTurnPreparation",
                         "kind": "LinkedField",
                         "name": "preparation",
@@ -572,7 +578,7 @@ v10 = [
                           (v5/*:: as any*/),
                           (v7/*:: as any*/)
                         ],
-                        "storageKey": null
+                        "storageKey": "preparation(includeAddonStartWait:true)"
                       },
                       {
                         "alias": null,
@@ -651,16 +657,16 @@ return {
     "selections": (v10/*:: as any*/)
   },
   "params": {
-    "cacheID": "47fb7a614ce84ea3d596c4c8041637f6",
-    "id": "8ce8322de96085421f5107c19806427e6dc5a3d8ec90faf0169e000057cb62ec",
+    "cacheID": "d055eb68903ece5a2b55d468ef530697",
+    "id": "8cb3b7f8e22decbc300d9741ba22b1b70f3e20f3a96bb6cb7a903d2c6ed19316",
     "metadata": {},
     "name": "KeeperTurnsRelayQuery",
     "operationKind": "query",
-    "text": "query KeeperTurnsRelayQuery {\n  keeperTurns {\n    observerInstanceId\n    waitingErrors {\n      source\n      waitingOn\n      what\n      wakeProducer\n      nextAction\n    }\n    keepers {\n      __typename\n      ... on KeeperTurnReady {\n        keeperName\n        chatControlToken\n        turn {\n          lane\n          turnRef\n          startedAtUnix\n          interruptToken\n          ownerKey\n          previewObservedThrough\n          preview {\n            statusText\n            runtimeId\n            activity\n            openActivities {\n              __typename\n              ... on KeeperTurnOpenResponse {\n                channel\n                prefill {\n                  processedTokens\n                  totalTokens\n                }\n                startedAtUnix\n                sinceUnix\n              }\n              ... on KeeperTurnOpenTool {\n                toolUseId\n                name\n                stage\n                startedAtUnix\n                sinceUnix\n                cohort {\n                  batchIndex\n                  batchSize\n                  concurrent\n                }\n                reach\n              }\n            }\n            textTail\n            lastTool\n            lastFailure\n            updatedAtUnix\n            revision\n            preparation {\n              phase\n              startedAtUnix\n              state\n            }\n            workContext {\n              taskId\n              startReasons\n            }\n          }\n        }\n        waiting {\n          state\n          waitingCount\n          stateHoldingCount\n          sources {\n            source\n            count\n          }\n          dueAt\n          waitingHeads {\n            source\n            what\n            dueAt\n            nextAction\n          }\n        }\n      }\n      ... on KeeperTurnUnavailable {\n        keeperName\n        detail\n        waiting {\n          state\n          waitingCount\n          stateHoldingCount\n          sources {\n            source\n            count\n          }\n          dueAt\n          waitingHeads {\n            source\n            what\n            dueAt\n            nextAction\n          }\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query KeeperTurnsRelayQuery {\n  keeperTurns {\n    observerInstanceId\n    waitingErrors {\n      source\n      waitingOn\n      what\n      wakeProducer\n      nextAction\n    }\n    keepers {\n      __typename\n      ... on KeeperTurnReady {\n        keeperName\n        chatControlToken\n        turn {\n          lane\n          turnRef\n          startedAtUnix\n          interruptToken\n          ownerKey\n          previewObservedThrough\n          preview {\n            statusText\n            runtimeId\n            activity\n            openActivities {\n              __typename\n              ... on KeeperTurnOpenResponse {\n                channel\n                prefill {\n                  processedTokens\n                  totalTokens\n                }\n                startedAtUnix\n                sinceUnix\n              }\n              ... on KeeperTurnOpenTool {\n                toolUseId\n                name\n                stage\n                startedAtUnix\n                sinceUnix\n                cohort {\n                  batchIndex\n                  batchSize\n                  concurrent\n                }\n                reach\n              }\n            }\n            textTail\n            lastTool\n            lastFailure\n            updatedAtUnix\n            revision\n            preparation(includeAddonStartWait: true) {\n              phase\n              startedAtUnix\n              state\n            }\n            workContext {\n              taskId\n              startReasons\n            }\n          }\n        }\n        waiting {\n          state\n          waitingCount\n          stateHoldingCount\n          sources {\n            source\n            count\n          }\n          dueAt\n          waitingHeads {\n            source\n            what\n            dueAt\n            nextAction\n          }\n        }\n      }\n      ... on KeeperTurnUnavailable {\n        keeperName\n        detail\n        waiting {\n          state\n          waitingCount\n          stateHoldingCount\n          sources {\n            source\n            count\n          }\n          dueAt\n          waitingHeads {\n            source\n            what\n            dueAt\n            nextAction\n          }\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "1ecb9810aa9fd1186f925b886a5fd407";
+(node as any).hash = "327a18c4083d60a643efad91216b9112";
 
 export default node;

@@ -1408,7 +1408,8 @@ let test_addon_wait_in_chat () =
   Alcotest.(check string) "open wait" "Add-on 시작 대기 중" (visible Prep_active);
   Alcotest.(check string) "ending the wait does not promise readiness"
     "Add-on 대기 종료" (visible Prep_prepared);
-  Alcotest.(check string) "cancellation ends the active wait" "Add-on 대기 중단" (visible Prep_cancelled)
+  Alcotest.(check string) "cancellation ends the active wait" "Add-on 대기 취소" (visible Prep_cancelled);
+  Alcotest.(check string) "a rejected wait did not complete" "Add-on 대기 중단" (visible Prep_rejected)
 
 let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
   let keeper = "alpha" and request_id = "draining" in

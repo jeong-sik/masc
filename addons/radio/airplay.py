@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 
-from models import plain
+from models import PlaybackMode, SegmentStatus, plain
 from search import _http_get_json_sync
 from song_rotation import expand
 
@@ -43,6 +43,34 @@ def count_starts(store, channel: str, since: float, now: float) -> int:
         f"WITH {PLAYS} SELECT count(*) FROM played",
         {"channel": channel, "since": since, "now": now},
     ).fetchone()[0]
+
+
+def music_at_review(store, channel: str, progress: dict, submitted_at: float) -> dict | None:
+    """What played closest to this read, including a station song that overtook a draft."""
+    since, now = progress["slot_start"], progress["as_of"]
+    if not progress["tracks_started"] or not since <= submitted_at <= now or store.mode() != PlaybackMode.LIVE:
+        return None
+    # Use the same music onset as the start count, including an interlude
+    # introduced before the slot. Sequence survives a clock correction.
+    rows = store.db.execute(
+        f"""WITH {PLAYS}
+            SELECT p.title, p.started_at, s.ends_at, s.status
+              FROM played p CROSS JOIN segments s ON s.id=p.id
+             WHERE s.start_seq>0 ORDER BY s.start_seq DESC LIMIT 2""",
+        {"channel": channel, "since": since, "now": now},
+    ).fetchall()
+    if not rows:
+        return None
+    # The aired label is immutable. The catalogue may already describe
+    # a different recording. Do not infer or announce the next song.
+    context = {"untrusted_content": True, "as_of": now, "submitted_at": submitted_at}
+    for key, row in zip(("latest", "previous"), rows):
+        song = {"aired_title": row["title"], "started_at": row["started_at"],
+                "started_after_submission": row["started_at"] > submitted_at}
+        if key == "latest" and row["status"] == SegmentStatus.PLAYING and now < row["ends_at"]:
+            song["remaining_seconds"] = int(row["ends_at"] - now)
+        context[key] = song
+    return context
 
 
 def _params(station, channel, now):

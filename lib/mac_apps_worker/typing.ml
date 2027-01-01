@@ -277,27 +277,44 @@ module Make (Mac : S) = struct
                   ^ "click the field right before you type, or press Enter or Tab between the parts")
        | Some strokes ->
          let break = Option.fold field ~none:at_once ~some:(breaks_in run) in
-         let hidden = Option.fold at ~none:false ~some:(fun (item : Mac.element Tree.item) -> item.hides) in
-         let expected = if hidden then None else Option.bind in_a_page (fun field -> expected_insertion field text) in
-         let+ () = type_all run window strokes ~break in
-         let previous = if Option.is_some doubt then doubt else unsaid in
-         let result = match in_a_page, expected with
-           | None, _ -> Ok previous
-           | Some _, None -> Error (if hidden then Doubt.Value_hidden else Doubt.Insertion_unsaid)
-           | Some field, Some expected ->
-             let confirmed () =
-               Option.fold (held field) ~none:false ~some:(fun now ->
-                   match Page_insertion.compare_value expected now with
-                   | Match -> true
-                   | Needs_rich_text -> is_a_text_area && is_rich field
-                   | Different -> false) in
-             let most =
-               if Pages_of.may_rest run.pages window then longest_for_a_text_to_show else longest_for_a_line_to_show in
-             gets_there run field ~most ~left:(List.length strokes) confirmed;
-             if confirmed () then Ok previous else Error Doubt.Insertion_unsaid in
-         match result with
-         | Ok doubt -> { Aim.said = typed ^ ", key by key"; doubt; outcome }
-         | Error why -> { Aim.said = "sent keys" ^ into; doubt = Some why; outcome })
+         let hides = Option.fold at ~none:false ~some:(fun (item : Mac.element Tree.item) -> item.hides) in
+         let before = Option.bind in_a_page held and stay = Option.fold in_a_page ~none:0 ~some:letters_that_stay in
+         let expected = if hides then None else Option.bind in_a_page (fun field -> expected_insertion field text) in
+         let* () = type_all run window strokes ~break in
+         let went_in = Ok { Aim.said = typed ^ ", key by key"; doubt = (if Option.is_some doubt then doubt else unsaid);
+                            outcome } in
+         let after_keys field =
+           let has_as_many () = letters_that_stay field = stay + how_many text in
+           let shows expected now = match Page_insertion.compare_value expected now with
+             | Match -> true
+             | Needs_rich_text -> is_a_text_area && is_rich field
+             | Different -> false in
+           let has_it () = match expected with
+             | Some expected -> Option.fold (held field) ~none:false ~some:(fun now ->
+                 Page_insertion.has_changed expected now && shows expected now)
+             | None -> has_as_many () in
+           let most =
+             if Pages_of.may_rest run.pages window then longest_for_a_text_to_show else longest_for_a_line_to_show in
+           gets_there run field ~most ~left:(List.length strokes) has_it;
+           let now = held field in
+           let is_empty = Option.fold now ~none:false ~some:is_blank in
+           let is_there = match expected, now with
+             | Some expected, Some now -> shows expected now
+             | (Some _ | None), _ -> false in
+           (* A terminal in a page says that it is empty, whatever it has got. What comes next can send nothing old from
+              there, and is not held up. *)
+           let shows_nothing =
+             if hides then is_empty || (now = before && not (has_as_many ())) else now = before && not is_empty in
+           if is_there then went_in
+           else if shows_nothing then
+             Error ("sent keys" ^ into ^ ", and nothing of them shows: look at the field before you type it again")
+           else
+             let doubt = match now with
+               | _ when hides -> Doubt.Value_hidden
+               | Some now when not is_empty -> Doubt.Holds now
+               | Some _ | None -> Doubt.Insertion_unsaid in
+             Ok { Aim.said = "sent keys" ^ into; doubt = Some doubt; outcome } in
+         Option.fold in_a_page ~none:went_in ~some:after_keys)
 
   let key run (key : Keys.t) ~called ~times =
     let* unsaid, (_ : Mac.element option) = find_the_caret run in

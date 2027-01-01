@@ -344,7 +344,7 @@ module Make (Mac : S) = struct
   let review_after pending index (doubt : Doubt.t option) = match doubt with
     | Some (Doubt.Open_before | File_unsaid) -> Some index
     | Some (Unheard_in_the_back | Unanswered | Unheard_by_its_page | Caret_unsaid | Insertion_unsaid | Value_unsaid
-           | Value_hidden | Hidden_empty | Holds _ | At_rest | Moves _ | Old_picture)
+           | Value_hidden | Holds _ | At_rest | Moves _ | Old_picture)
     | None -> pending
 
   let before_action pending (step : Steps.t) =

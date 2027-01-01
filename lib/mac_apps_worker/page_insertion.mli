@@ -16,4 +16,8 @@ type comparison = Match | Needs_rich_text | Different
 val compare_value : t -> string -> comparison
 (** A page can expose a paragraph terminator when its rich editor is
     empty. Only a field confirmed as rich after typing can account for
-    that terminator disappearing, or for a new one appearing. *)
+    that terminator disappearing, or for a new one appearing. A value can
+    match that was there before, too, as when a text replaces the same one. *)
+
+val has_changed : t -> string -> bool
+(** Since before the input. *)

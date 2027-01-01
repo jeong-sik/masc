@@ -197,6 +197,10 @@ what it did before, or nothing, after it was filled. What comes next would send 
 a field hides its text, no longer tells it, or has made something else of it, as of a phone
 number that gets its dashes, the answer says so and the run goes on.
 
+After the keys for a page the worker compares the whole field with what it should hold. The
+step fails when the old text is still there. A terminal in a page hands every key to its
+shell and says that its field is empty, so that alone does not hold up the run.
+
 An app that has just opened something can be busy with it, as a chat with a long history
 is, and answers nobody in that time. A look, and the last one of a run, wait some seconds
 for it before they take the picture. When no answer has come by then, they say so.

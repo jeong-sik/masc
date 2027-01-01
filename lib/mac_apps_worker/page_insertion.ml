@@ -45,10 +45,11 @@ let expect ~before ~selected ~range ~no_children ~text =
 
 type comparison = Match | Needs_rich_text | Different
 
-let compare_value { before; expected; empty_paragraph } now =
-  if Words.same_text before now then Different
-  else if Words.same_text expected now then Match
+let compare_value { before = _; expected; empty_paragraph } now =
+  if Words.same_text expected now then Match
   else if Option.fold empty_paragraph ~none:(Words.same_text (expected ^ "\n") now)
             ~some:(fun text -> Words.same_text text now || Words.same_text (text ^ "\n") now)
   then Needs_rich_text
   else Different
+
+let has_changed { before; _ } now = not (Words.same_text before now)

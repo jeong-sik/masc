@@ -117,6 +117,17 @@ let claim_sender_notice t ~keeper_name ~channel_id ~message_ts =
       Queue.add key t.sender_notice_order;
       true))
 
+let release_sender_notice t ~keeper_name ~channel_id ~message_ts =
+  let key = keeper_name, channel_id, message_ts in
+  with_mu t (fun () ->
+    if Hashtbl.mem t.sender_notices key then (
+      Hashtbl.remove t.sender_notices key;
+      let order = t.sender_notice_order in
+      for _ = 1 to Queue.length order do
+        let queued = Queue.take order in
+        if queued <> key then Queue.add queued order
+      done))
+
 let clear t =
   with_mu t (fun () ->
     t.entries <- Key_map.empty;

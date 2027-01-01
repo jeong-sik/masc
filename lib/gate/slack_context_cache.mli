@@ -46,5 +46,9 @@ val claim_sender_notice :
     its entry is evicted. The notice history is bounded independently of
     viewing-context entries. *)
 
+val release_sender_notice :
+  t -> keeper_name:string -> channel_id:string -> message_ts:string -> unit
+(** Release a claim when the send can definitively be attempted again. *)
+
 val clear : t -> unit
 (** Drop all viewing-context and sender-notice entries. *)

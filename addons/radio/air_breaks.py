@@ -586,7 +586,13 @@ class AirBreaksMixin(StationTiming):
         tz = st.tz()
         # A late follow-up may use one announced song while the host still
         # owes a response. A different open invitation always keeps priority.
-        asking = self.store.count_open_panel_asks(ch.id)
+        # At a song boundary a standalone introduction may be ahead of an
+        # unheard invitation. Its guest does not have the live floor yet.
+        # Preserve the queue's full airtime and the usual listener checks.
+        if timed_only and queued and not queued["thread_id"] and self.prepare_panel:
+            asking = self.store.panel_blocks_booking(ch.id, programme)
+        else:
+            asking = self.store.count_open_panel_asks(ch.id)
         pickup = self.pickup_holds_floor(ch.id, programme, now)
         if asking or (not missed_answer and pickup):
             if timed_only or missed_answer:

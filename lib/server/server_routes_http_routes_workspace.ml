@@ -1675,6 +1675,42 @@ let latest_first ~last_worked { folders; folders_complete } =
 (* How many clones Git lists the worktrees of at a time. *)
 let work_folder_reads = 4
 
+(* The work folders of the checkouts a scan found. It also finds the worktrees
+   that lie outside their clone, and Git lists the same ones from each of them
+   as from the clone. So the clones are asked first, and a worktree only when
+   no answer names it, as where the scan did not find its clone. *)
+let folders_of_checkouts ~ask checkouts =
+  let read =
+    Eio.Fiber.List.map ~max_fibers:work_folder_reads (fun folder_path ->
+      worktree_folders ~folder_path ~ask:(ask ~folder_path))
+  in
+  let clones, worktrees =
+    List.partition_map
+      (fun (folder_path, git_link) ->
+        match git_link with
+        | Keeper_playground_checkouts.Git_directory -> Either.Left folder_path
+        | Keeper_playground_checkouts.Git_pointer_file -> Either.Right folder_path)
+      checkouts
+  in
+  let named_in answers folder_path =
+    List.exists
+      (fun answer ->
+        List.exists (fun found -> String.equal found.folder_path folder_path) answer.folders)
+      answers
+  in
+  let rec read_unnamed answers worktrees =
+    match List.filter (fun worktree -> not (named_in answers worktree)) worktrees with
+    | [] -> answers
+    | unnamed ->
+      read_unnamed
+        (answers @ read (List.take work_folder_reads unnamed))
+        (List.drop work_folder_reads unnamed)
+  in
+  let answers = read_unnamed (read clones) worktrees in
+  { folders = distinct_folders (List.concat_map (fun answer -> answer.folders) answers)
+  ; folders_complete = List.for_all (fun answer -> answer.folders_complete) answers
+  }
+
 let sandbox_work_folders ~state ~name ~base =
   let open Result.Syntax in
   let* (layout : Keeper_sandbox_remote_checkouts.layout) =
@@ -1689,24 +1725,21 @@ let sandbox_work_folders ~state ~name ~base =
             Root_not_directory _ | Root_unreadable _ | Root_probe_unreachable _) ->
           Sandbox_unreadable detail))
   in
-  let clones, scanned_all =
+  let checkouts, scanned_all =
     match layout.discovery with
     | Keeper_playground_checkouts.Complete found -> found, true
     | Keeper_playground_checkouts.Partial { found; limit = _ } -> found, false
   in
   let listed =
-    clones
-    |> List.map (fun (clone : Keeper_playground_checkouts.checkout) ->
-      if String.equal clone.relative_path "." then "" else clone.relative_path)
-    |> List.filter (fun path -> sandbox_place_shown (String.split_on_char '/' path))
-    |> Eio.Fiber.List.map ~max_fibers:work_folder_reads (fun folder_path ->
-      worktree_folders ~folder_path ~ask:(sandbox_folder_git ~state ~name ~base ~path:folder_path))
+    checkouts
+    |> List.map (fun (checkout : Keeper_playground_checkouts.checkout) ->
+      ( (if String.equal checkout.relative_path "." then "" else checkout.relative_path)
+      , checkout.git_link ))
+    |> List.filter (fun (path, _) -> sandbox_place_shown (String.split_on_char '/' path))
+    |> folders_of_checkouts ~ask:(fun ~folder_path ->
+      sandbox_folder_git ~state ~name ~base ~path:folder_path)
   in
-  let found =
-    { folders = distinct_folders (List.concat_map (fun clone -> clone.folders) listed)
-    ; folders_complete = scanned_all && List.for_all (fun clone -> clone.folders_complete) listed
-    }
-  in
+  let found = { listed with folders_complete = scanned_all && listed.folders_complete } in
   Ok
     (latest_first found ~last_worked:(fun checkouts ->
        sandbox_keeper_read ~state ~name (fun ~config ~meta ->
@@ -1949,8 +1982,8 @@ module For_testing_sandbox_git = struct
 
   let asked answer = Result.map_error sandbox_failure_of_error answer
 
-  let work_folders ~ask ~last_worked ~folder_path =
-    worktree_folders ~folder_path ~ask:(fun args -> asked (ask args))
+  let work_folders ~ask ~last_worked ~checkouts =
+    folders_of_checkouts checkouts ~ask:(fun ~folder_path args -> asked (ask ~folder_path args))
     |> latest_first ~last_worked:(fun checkouts -> asked (last_worked checkouts))
     |> work_folders_json
 

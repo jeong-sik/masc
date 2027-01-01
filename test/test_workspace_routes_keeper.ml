@@ -1413,6 +1413,16 @@ let test_a_shallow_checkout_answers_what_it_can_prove () =
       [ "shallow/work.ml", "added" ]
       (changed (J.member "changes" (committed_at_depth 4))))
 
+let work_folders ?(asked = fun _ -> ()) ?(last_worked = fun _ -> Ok Set_util.StringMap.empty) ~root
+    checkouts =
+  Eio_main.run (fun _ ->
+    W.For_testing_sandbox_git.work_folders ~checkouts ~last_worked ~ask:(fun ~folder_path ->
+      asked folder_path;
+      whole ~root ~dir:(Filename.concat root folder_path)))
+
+let clone = Masc.Keeper_playground_checkouts.Git_directory
+let linked = Masc.Keeper_playground_checkouts.Git_pointer_file
+
 (* A worktree usually lies inside its clone, where the scan for clones does
    not look. *)
 let test_work_folders_are_the_clone_and_its_worktrees () =
@@ -1428,10 +1438,7 @@ let test_work_folders_are_the_clone_and_its_worktrees () =
     add [ "--detach"; gone ];
     Fs_compat.remove_tree gone;
     let folders () =
-      let answer =
-        W.For_testing_sandbox_git.work_folders ~folder_path:"repo" ~ask:(whole ~root ~dir:repo)
-          ~last_worked:(fun _ -> Ok Set_util.StringMap.empty)
-      in
+      let answer = work_folders ~root [ "repo", clone ] in
       ( J.(member "folders" answer |> to_list)
         |> List.map (fun folder ->
           J.( member "path" folder |> to_string
@@ -1451,6 +1458,38 @@ let test_work_folders_are_the_clone_and_its_worktrees () =
       ([ "repo", "unread", None ], false)
       (folders ()))
 
+(* Git lists the same worktrees from each of them as from their clone. *)
+let test_work_folders_ask_git_once_for_a_clone () =
+  let module J = Yojson.Safe.Util in
+  with_git_fixture (fun ~root ~repo ~outside:_ ->
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
+    let at place = Filename.concat root place in
+    let add_worktree ~clone place =
+      git_in (at clone) [ "worktree"; "add"; "-q"; "--detach"; at place ]
+    in
+    add_worktree ~clone:"repo" "beside";
+    (* A clone of its own stands where Git still lists a worktree of [repo]. *)
+    add_worktree ~clone:"repo" "replaced";
+    Fs_compat.remove_tree (at "replaced");
+    git_in root [ "clone"; "-q"; repo; at "replaced" ];
+    add_worktree ~clone:"replaced" "its-own";
+    let found checkouts =
+      let asked = ref [] in
+      let folders =
+        work_folders ~root ~asked:(fun folder_path -> asked := folder_path :: !asked) checkouts
+        |> J.member "folders" |> J.to_list
+        |> List.map (fun folder -> J.(member "path" folder |> to_string))
+      in
+      List.sort String.compare folders, List.sort String.compare !asked
+    in
+    let folders_and_asked = Alcotest.(pair (list string) (list string)) in
+    Alcotest.check folders_and_asked "every folder, from the clones alone"
+      ([ "beside"; "its-own"; "replaced"; "repo" ], [ "replaced"; "repo" ])
+      (found [ "beside", linked; "its-own", linked; "replaced", clone; "repo", clone ]);
+    Alcotest.check folders_and_asked "a worktree is asked where its clone was not found"
+      ([ "beside"; "replaced"; "repo" ], [ "beside" ])
+      (found [ "beside", linked ]))
+
 let test_work_folders_are_the_latest_worked_in_first () =
   let module J = Yojson.Safe.Util in
   with_git_fixture (fun ~root ~repo ~outside:_ ->
@@ -1465,8 +1504,7 @@ let test_work_folders_are_the_latest_worked_in_first () =
     worked_at 200. ".git/worktrees/beside";
     worked_at 300. ".git/worktrees/x";
     let folders last_worked =
-      W.For_testing_sandbox_git.work_folders ~folder_path:"repo" ~ask:(whole ~root ~dir:repo)
-        ~last_worked
+      work_folders ~root ~last_worked [ "repo", clone ]
       |> J.member "folders" |> J.to_list
       |> List.map (fun folder ->
         J.(member "path" folder |> to_string, member "worked_at_ms" folder |> to_int_option))
@@ -1764,6 +1802,8 @@ let () =
             test_the_registered_default_branch_stands_in
         ; Alcotest.test_case "work folders are the clone and its worktrees" `Quick
             test_work_folders_are_the_clone_and_its_worktrees
+        ; Alcotest.test_case "work folders ask Git once for a clone" `Quick
+            test_work_folders_ask_git_once_for_a_clone
         ; Alcotest.test_case "work folders are the latest worked in first" `Quick
             test_work_folders_are_the_latest_worked_in_first
         ; Alcotest.test_case "a file view outlives its folder" `Quick

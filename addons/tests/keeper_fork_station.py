@@ -27,9 +27,10 @@ class Station(ScriptDeskCase):
         guest = "guest-c"
         steer = review or decline
         installer = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts/install-radio.py"))
-        outputs, declarations, patch, _ = installer["_render_outputs_and_cables"](
+        wiring = installer["_render_outputs_and_cables"](
             "radio", self.cfg_live.station, steer=steer,
         )
+        outputs, declarations, patch = wiring.outputs, wiring.webhooks, wiring.patch
         self.air.wired_outputs.update(tomllib.loads(outputs)["world"]["outputs"])
         self.store.configure_returns(self.cfg_live.station, self.air.wired_outputs)
         ask = await self.review_invitation(ad_lib=not review)

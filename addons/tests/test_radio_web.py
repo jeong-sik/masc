@@ -415,8 +415,18 @@ class InstallerAndCliTests(unittest.TestCase):
             published = install(steer=True, publish=plan["publish_id"])
             self.assertEqual(published["patch_toml"], plan["patch_toml"])
             self.assertTrue(published["patch_toml"].startswith(manual))
-            returns = [c for c in tomllib.loads(patch_path.read_text())["cables"] if ".out.return-" in c["from"]]
-            self.assertCountEqual([c["wake"] for c in returns], ["now", "steer", "steer"])
+            original = tomllib.loads(manual)["cables"]
+            cables = tomllib.loads(patch_path.read_text())["cables"]
+            self.assertEqual(cables[:len(original)], original)
+            self.assertCountEqual([(c["from"], c["to"], c["wake"]) for c in cables[len(original):]], [
+                ("addon:radio/radio.out.return-host-b", "keeper:host-b.in.inbox", "steer"),
+                ("addon:radio/radio.out.return-guest-c", "keeper:guest-c.in.inbox", "steer"),
+            ])
+            # The same planned return can intentionally wake its recipient differently.
+            planned = self.installer._ReturnCable("new", "addon:radio/radio.out.return-guest-d",
+                                                  "keeper:guest-d.in.inbox", "now")
+            more = self.installer._add_return_cables(manual, [planned])
+            self.assertEqual(tomllib.loads(more)["cables"][-1]["wake"], "now")
             repeat = install(steer=True, dry_run=True)
             self.assertTrue(repeat["patch_preserved"])
             self.assertEqual(repeat["patch_toml"], published["patch_toml"])

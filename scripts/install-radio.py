@@ -943,18 +943,25 @@ def _cable_text(cable_id: str, source: str, target: str, wake: str) -> str:
     )
 
 
-def _add_return_cables(installed: str, generated: str) -> str:
-    """An explicit steer upgrade adds missing routes without replacing operator wiring."""
+class _ReturnCable(NamedTuple):
+    id: str
+    source: str
+    target: str
+    wake: str
+
+
+def _add_return_cables(installed: str, returns: list[_ReturnCable]) -> str:
+    """Add the planned return outputs only. Wake never identifies a cable's role."""
     cables = tomllib.loads(installed).get("cables", [])
     sources = {c["from"] for c in cables}
     ids = {c["id"] for c in cables}
     additions = []
-    for cable in tomllib.loads(generated).get("cables", []):
-        if cable["wake"] != "steer" or cable["from"] in sources:
+    for cable in returns:
+        if cable.source in sources:
             continue
-        if cable["id"] in ids:
-            raise ValueError(f"Patch already uses {cable['id']} for a different output. Check its routing.")
-        additions.append(_cable_text(cable["id"], cable["from"], cable["to"], cable["wake"]))
+        if cable.id in ids:
+            raise ValueError(f"Patch already uses {cable.id} for a different output. Check its routing.")
+        additions.append(_cable_text(*cable))
     return installed + "".join(additions)
 
 
@@ -964,15 +971,25 @@ class _PrivateLine(NamedTuple):
     receives_questions: bool
 
 
+class _Wiring(NamedTuple):
+    outputs: str
+    webhooks: str
+    patch: str
+    bindings: list[str]
+    returns: list[_ReturnCable]
+
+
 def _render_outputs_and_cables(
     installation: str, station: StationConfig, review_to: tuple[str, ...] = (), *, steer: bool = False,
-) -> tuple[str, str, str, list[str]]:
+) -> _Wiring:
     hosts, panelists = station.all_participants()
     standby_hosts = station.all_standby_hosts()
     newsroom = station.all_newsroom()
     output_blocks: list[str] = []
     webhook_blocks: list[str] = []
     cable_blocks: list[str] = []
+    returns: list[_ReturnCable] = []
+    return_ports: set[str] = set()
     # Port allocation happens once. Both the cable and the operator's
     # invitation declaration use this plan, including on a return line.
     lines: dict[str, _PrivateLine | None] = {"cue": None, "requests": None, "script_review": None}
@@ -980,13 +997,16 @@ def _render_outputs_and_cables(
     def cable(cable_id: str, output: str, target: str, wake: str = "now"):
         source = f"addon:{installation}/{installation}.out.{output}"
         cable_blocks.append(_cable_text(cable_id, source, target, wake))
+        if output in return_ports:
+            returns.append(_ReturnCable(cable_id, source, target, wake))
 
-    def route(prefix: str, name: str, wake: str = "now", *, receives_questions: bool = False) -> None:
+    def route(prefix: str, name: str, wake: str = "now", *, receives_questions: bool = False) -> str:
         b = binding_id(prefix, name)
         line = _PrivateLine(name, wake, receives_questions)
         if b in lines and lines[b] != line:
             raise ValueError(f"Conflicting recipients or delivery roles for output {b}")
         lines[b] = line
+        return b
 
     for index, target in enumerate(dict.fromkeys(review_to), 1):
         cable(f"review-route-{index}", "script_review", plain(target))
@@ -1004,7 +1024,7 @@ def _render_outputs_and_cables(
         # newsroom pitches, listener messages and idle notices stay separate.
         guests = set(panelists)
         for name in [*hosts, *standby_hosts, *panelists]:
-            route("return", name, "steer", receives_questions=name in guests)
+            return_ports.add(route("return", name, "steer", receives_questions=name in guests))
 
     for b, line in lines.items():
         if line is None:
@@ -1045,7 +1065,7 @@ def _render_outputs_and_cables(
         "operator_authority = true\n"
         + "".join(cable_blocks)
     )
-    return "".join(output_blocks), "".join(webhook_blocks), patch_toml, list(lines)
+    return _Wiring("".join(output_blocks), "".join(webhook_blocks), patch_toml, list(lines), returns)
 
 
 def _render_manifest(
@@ -1506,9 +1526,11 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
     if local_channel is not None:
         station.channel(local_channel)
 
-    extra_outputs, webhook_blocks, patch_toml, bindings = _render_outputs_and_cables(
+    wiring = _render_outputs_and_cables(
         installation, station, tuple(getattr(args, "review_to", ())), steer=getattr(args, "steer", False),
     )
+    extra_outputs, webhook_blocks = wiring.outputs, wiring.webhooks
+    patch_toml, bindings = wiring.patch, wiring.bindings
     manifest_source = (RADIO_PKG_DIR / "lane.toml").read_bytes()
     manifest_text = _render_manifest(
         source=manifest_source.decode("utf-8"),
@@ -1646,7 +1668,7 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
                 patch_toml = installed
             elif preserve_patch:
                 if getattr(args, "steer", False):
-                    patch_toml = _add_return_cables(installed, patch_toml)
+                    patch_toml = _add_return_cables(installed, wiring.returns)
                     preserve_patch = patch_toml == installed
                 else:
                     tomllib.loads(installed)
@@ -1739,8 +1761,8 @@ def _webhook_changes(old: dict[str, dict[str, object]], new: dict[str, dict[str,
 def _upgrade_steer(installation: str, station: StationConfig, webhooks: list[dict[str, object]]) -> bool:
     """Only an exact match can be published without asking the operator."""
     def offered(steer: bool) -> list[dict[str, object]]:
-        _, blocks, _, _ = _render_outputs_and_cables(installation, station, steer=steer)
-        return tomllib.loads(blocks)["webhooks"]
+        wiring = _render_outputs_and_cables(installation, station, steer=steer)
+        return tomllib.loads(wiring.webhooks)["webhooks"]
 
     plain = offered(False)
     if webhooks == plain:

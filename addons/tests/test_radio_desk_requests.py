@@ -797,9 +797,9 @@ class Requests(ScriptDeskCase):
         )
         self.cfg.write_text(config, encoding="utf-8")
         self.cfg_live.reload_strict()
-        _, _, cable_text, _ = installer._render_outputs_and_cables(
+        wiring = installer._render_outputs_and_cables(
             "radio", self.cfg_live.station, ("group:evening-desk.in.dispatch_one",))
-        cables = tomllib.loads(cable_text)["cables"]
+        cables = tomllib.loads(wiring.patch)["cables"]
         self.assertEqual(len({c["id"] for c in cables}), len(cables))
         routes = {c["from"]: c["to"] for c in cables}
         self.assertEqual(routes["addon:radio/radio.out.panel-guest-c"], "keeper:guest-c.in.inbox")

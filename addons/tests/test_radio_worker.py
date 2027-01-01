@@ -580,7 +580,8 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
                 }},
             ]
             proc = run_stdio(
-                [sys.executable, "-B", str(RADIO_DIR / "worker.py"), "--state-dir", str(state_dir), "--no-youtube"],
+                [sys.executable, "-B", str(RADIO_DIR / "worker.py"), "--state-dir", str(state_dir), "--no-youtube",
+                 "--patchbay-worker", str(Path(tmp) / "absent-worker")],
                 input="".join(json.dumps(r) + "\n" for r in reqs),
                 text=True, capture_output=True, check=True, timeout=15,
             )
@@ -589,10 +590,11 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
             effects = next(t for t in responses[1]["result"]["tools"] if t["name"] == "lane_tool_effects")
             self.assertEqual(effects["inputSchema"]["x-io.github.jeong-sik/masc.observation-effects"], {"version": 1})
             self.assertEqual(responses[4]["result"]["structuredContent"], {"tools": {"radio_status": "reads_only"}})
-            # A station that asks nothing still answers the host, which would
-            # otherwise never offer its tools.
-            self.assertEqual([r["result"]["structuredContent"] for r in responses[5:]],
-                             [{"requests": []}, {"accepted": False}])
+            # A missing desk cannot establish that its queue is empty, or
+            # whether a result belongs to one of its questions.
+            for response in responses[5:]:
+                self.assertTrue(response["result"]["isError"], response)
+                self.assertEqual(response["result"]["structuredContent"]["code"], "unavailable")
             listed = [t["name"] for t in responses[1]["result"]["tools"]]
             self.assertEqual([listed.count(name) for name in ("lane_host_requests", "lane_host_result")], [1, 1])
             tool_names = set(listed)

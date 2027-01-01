@@ -589,6 +589,8 @@ default_host = "host-a"
         # Do not advertise a connected host for signal delivery. The test reads
         # and settles requests on the private controller connection only.
         tools = [
+            ("lane_host_requests", {}),
+            ("lane_host_result", {"request_id": "script-1-1", "result": {"status": "invalid_output"}}),
             ("lane_call", {"tool": "radio_speak", "caller": {"kind": "keeper", "name": "host-a"},
                            "arguments": {"text": script, "consent": True, "channel": "main"}}),
             ("lane_host_requests", {}),
@@ -603,9 +605,11 @@ default_host = "host-a"
             self.assertEqual([reply["id"] for reply in replies], list(range(len(calls))))
             return [reply["result"] for reply in replies]
 
-        draft, page = session(tools)
-        self.assertFalse(draft["isError"], draft)
-        self.assertFalse(page["isError"], page)
+        empty, unknown, draft, page = session(tools)
+        for reply in (empty, unknown, draft, page):
+            self.assertFalse(reply["isError"], reply)
+        self.assertEqual(empty["structuredContent"], {"requests": []})
+        self.assertEqual(unknown["structuredContent"], {"accepted": False})
         first = draft["structuredContent"]
         self.assertIsNone(first["delivery"])
         question, = page["structuredContent"]["requests"]

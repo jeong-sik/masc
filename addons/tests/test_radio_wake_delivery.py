@@ -196,17 +196,20 @@ class WakeDelivery(BroadcastCase):
             "ask_id": aid, "decision": "accept", "consent": True, "text": "다른 질문이에요."})
         self.assertTrue(reply["isError"])
 
-    async def _live_panel_during_backoff(self, first_error):
+    async def _live_panel_during_backoff(self, first_response):
         await self.air.speak(actor="host-a", text="첫 음이 뭔가요?", consent=True, ask_guest="guest-c")
         start = self.now
         for elapsed in (0, 2, 6, 14, 30, 62):
             self.now = start + elapsed
-            sid = await self._attempt_panel_wake(first_error if elapsed == 0 else 7)
+            if elapsed == 0:
+                sid = await self._attempt_panel_wake(response=first_response)
+            else:
+                self.assertEqual(await self._attempt_panel_wake(), sid)
         self.now = start + 63
         return sid
 
     async def test_live_invitation_can_change_output_before_private_backoff_expires(self):
-        sid = await self._live_panel_during_backoff(7)
+        sid = await self._live_panel_during_backoff(b'{"outcome":"never_left"}')
         # The next attempt on the private output is due at 126s. The question
         # closes at 120s. Reopening with the same output must keep its backoff.
         await self._restart_for_panel(connected=True)
@@ -218,8 +221,8 @@ class WakeDelivery(BroadcastCase):
         self.assertNotEqual(shared.args[4], sid)
         self.assertEqual(await self._pump_invitations(), [])
 
-    async def test_live_invitation_backoff_survives_reinstall_after_timeout(self):
-        sid = await self._live_panel_during_backoff(28)
+    async def test_live_invitation_backoff_survives_reinstall_after_uncertain_delivery(self):
+        sid = await self._live_panel_during_backoff(b'{"outcome":"unknown"}')
         await self._restart_for_panel(connected=False)
         self.assertEqual(await self._pump_invitations(), [])
         self.assertEqual(await self._pump_invitations(), [])

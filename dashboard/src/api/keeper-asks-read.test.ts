@@ -108,6 +108,48 @@ describe('keeper-asks-read Relay mappers', () => {
     })
   })
 
+  it('never reports an empty or shortened queue for a damaged open ask', () => {
+    const choice = { choiceId: 'id', label: 'ship', description: null }
+    const q = {
+      questionId: 'q', header: 'Release', prompt: 'When?', mode: 'SINGLE',
+      freeText: { hint: null }, choices: [choice],
+    }
+    const row = {
+      keeperName: 'ada', askId: 'ask', askedAt: 10, context: null, returnsTo: 'KEEPER',
+      viewerCanAnswer: true, pushedToOperator: false, questions: [q],
+      resolution: { __typename: 'KeeperAskOpen', open: true },
+    }
+    const read = (...asks: unknown[]) => mapRelayOpenKeeperAsksResult({ __typename: 'KeeperAsksList', asks } as OpenResult)
+    expect(read()).toEqual({ ok: true, value: [] })
+    expect(read(row)).toMatchObject({ ok: true, value: [{ askId: 'ask', questionCount: 1 }] })
+    for (const patch of [
+      { askId: ' ' }, { keeperName: ' ada' }, { askedAt: null },
+      { resolution: null }, { resolution: { ...row.resolution, open: false } },
+      { questions: null }, { questions: [] }, { questions: [null] }, { questions: [q, q] },
+      ...[
+        { questionId: '' }, { header: ' ' }, { prompt: null }, { mode: null },
+        { choices: null }, { choices: [null] }, { choices: [choice, choice] },
+        { choices: [choice, { ...choice, choiceId: '' }] },
+        { choices: [choice, { ...choice, choiceId: 'two', label: ' ' }] },
+      ].map(change => ({ questions: [{ ...q, ...change }] })),
+    ]) {
+      const bad = { ...row, ...patch }
+      expect(read(bad), JSON.stringify(patch)).toMatchObject({ ok: false, error: { kind: 'decode' } })
+      expect(read({ ...row, askId: 'other' }, bad).ok).toBe(false)
+    }
+    expect(read(null).ok).toBe(false)
+    expect(read(row, row).ok).toBe(false)
+    expect(read(row, { ...row, keeperName: 'other' }).ok).toBe(false)
+    expect(read({ ...row, viewerCanAnswer: 'false' })).toMatchObject({ ok: true, value: [{ viewerCanAnswer: false }] })
+    // Identifiers are scoped to their parent and are sent exactly as issued.
+    const other = { ...q, questionId: ' q ', choices: [choice, { ...choice, choiceId: ' id ' }] }
+    expect(read({ ...row, questions: [q, other] })).toMatchObject({
+      ok: true, value: [{ questions: [{ questionId: 'q' }, {
+        questionId: ' q ', choices: [{ choiceId: 'id' }, { choiceId: ' id ' }],
+      }] }],
+    })
+  })
+
   it('refuses the list when a question is in a state this build does not know', () => {
     const res = mapRelayOpenKeeperAsksResult({
       __typename: 'KeeperAsksList',
@@ -204,6 +246,9 @@ describe('keeper-asks-read Relay mappers', () => {
       at: 1_796_960_200_000,
       reason: 'Superseded',
     })
+    expect(mapRelayKeeperAskResolutionResult({
+      ...list, asks: [...list.asks, { askId: 'ask-ans', resolution: { __typename: 'KeeperAskOpen', open: true } }],
+    }, 'ask-ans')).toBeNull()
     expect(mapRelayKeeperAskResolutionResult(list, 'ask-open')).toBeNull()
     expect(mapRelayKeeperAskResolutionResult(list, 'ask-other')).toBeNull()
     expect(mapRelayKeeperAskResolutionResult(list, 'missing')).toBeNull()

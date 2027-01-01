@@ -2458,7 +2458,7 @@ describe('workspaces/work', () => {
           data: gqlKeeperAsksListData([{
             ...gqlKeeperAskFromRest({
               ask_id: 'release-question', keeper: 'reviewer',
-              questions: [{ question_id: 'scope', prompt: 'Which release?', mode: 'single', choices: [] }],
+              questions: [{ question_id: 'scope', header: 'Release', prompt: 'Which release?', mode: 'single', choices: [] }],
             }),
             returnsTo: 'SLACK_CONVERSATION',
           }]),

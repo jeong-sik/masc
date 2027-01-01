@@ -65,7 +65,7 @@ holdUnsaved({
  * answer to them all.
  */
 export const hasUnreadQuestion = (ask: Pick<KeeperAskItem, 'questions' | 'questionCount'>): boolean =>
-  ask.questions.length < ask.questionCount
+  ask.questionCount < 1 || ask.questions.length !== ask.questionCount
 export const UNREAD_QUESTION = '이 화면이 읽지 못한 질문이 있습니다. 페이지를 다시 불러오세요.'
 
 /** For what came of an answer that no form, card or screen tells by itself. */

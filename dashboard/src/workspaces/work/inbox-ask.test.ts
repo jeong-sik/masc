@@ -201,6 +201,16 @@ describe('the answer to a Keeper\'s question', () => {
     expect(detail().textContent).toContain('studio')
   })
 
+  it('keeps an entirely unfamiliar question visible without allowing an empty submission', async () => {
+    asks = [gqlKeeperAsk({ questions: [question({ mode: 'FUTURE_MODE' })] })]
+    await openInbox()
+    expect(within(detail()).getByRole('alert').textContent).toContain('읽지 못한 질문')
+    const submit = button(/답변 제출/, detail())
+    expect(submit).toHaveProperty('disabled', true)
+    await press(submit)
+    expect(answered).toEqual([])
+  })
+
   it('is the same in the Inbox and on the line under the top bar, and is there when the Inbox opens again', async () => {
     const line = await openLine()
     await press(button('나중에'))

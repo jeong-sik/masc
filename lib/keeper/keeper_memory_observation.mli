@@ -32,4 +32,17 @@ val snapshot : t -> snapshot option
     requires a single open interval and matching revision and digest. *)
 val finish : ?journal:Librarian_archive.journal -> t -> assessment
 
+type replacement = private { into : string; revision : int }
+
+val latest_replacement
+  :  binding:Keeper_memory_writers.binding
+  -> keeper_id:string
+  -> memory_id:string
+  -> replacement option
+(** After a refused correction, recheck only the same Keeper's latest
+    published commit. The journal tail must match the writer's row and
+    offset, the snapshot its revision and bytes, in one open interval.
+    An absent, changing or uncertain result offers no replacement.
+    This post-refusal observation cannot authorize a write. *)
+
 val fields : assessment -> (string * Yojson.Safe.t) list

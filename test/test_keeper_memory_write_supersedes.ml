@@ -480,7 +480,30 @@ let test_a_target_that_already_left () =
   check_refused ~error_kind:"supersedes_not_current" "another claim for the gone target" other;
   Alcotest.(check bool) "the refusal carries no removal record" false
     (has_field "supersedes_removed" other);
-  check_nothing_written env ~keeper_id was "another claim for the gone target"
+  Alcotest.(check bool) "a completed duplicate asks for no recheck" false
+    (has_field "rechecked_replacement" again);
+  let link = json_field "rechecked_replacement" other in
+  Alcotest.(check string) "target stays the requested id" first_id
+    (string_field "supersedes" other);
+  Alcotest.(check string) "a separate read identifies the current claim"
+    (string_field "memory_id" second) (string_field "into" link);
+  Alcotest.(check bool) "the revision is the one that installed it" true
+    (json_field "revision" link = json_field "revision" second);
+  Alcotest.(check bool) "no text or success id in a refusal" false
+    (has_field "text" link || has_field "memory_id" other || has_field "superseded_memory_id" other);
+  check_nothing_written env ~keeper_id was "another claim for the gone target";
+  ignore (seed env meta "unrelated entry");
+  let now = before env ~keeper_id in
+  let later = write env meta ~supersedes:first_id "deploy window: friday" in
+  check_refused ~error_kind:"supersedes_not_current" "an older change" later;
+  Alcotest.(check bool) "the older replacement cannot be inferred from current facts" false
+    (has_field "rechecked_replacement" later);
+  let answer receipt =
+    Yojson.Safe.to_string receipt |> Masc.Keeper_tool_memory_write.answer_of_output
+  in
+  Alcotest.(check bool) "the additional evidence does not reset the repeat guard" true
+    (Option.is_some (answer other) && answer other = answer later);
+  check_nothing_written env ~keeper_id now "no retargeting even when the new claim survives"
 ;;
 
 (* A search match says who put the fact there. *)
@@ -747,7 +770,17 @@ let test_search_finds_what_a_supersede_took_out () =
       | _ -> Alcotest.fail "expected one Keeper"
   in
   let inventory () = (collected ()).departures in
+  let replacement () =
+    let binding = Masc.Keeper_memory_writers.binding ~base_path:env.config.base_path in
+    Masc.Keeper_memory_observation.latest_replacement
+      ~binding ~keeper_id:meta.name ~memory_id:first_id
+    |> Option.map (fun (row : Masc.Keeper_memory_observation.replacement) -> row.into)
+  in
+  Alcotest.(check (option string)) "the published change is still readable"
+    (Some second_id) (replacement ());
   let expect_gap () =
+    Alcotest.(check (option string)) "inconsistent journal offers no new target"
+      None (replacement ());
     (match inventory () with
      | Masc.Workspace_memory_context.Unavailable { reason = Writer_history_mismatch; _ } -> ()
      | _ -> Alcotest.fail "an active writer must confirm the row before support can change");
@@ -799,6 +832,8 @@ let test_search_finds_what_a_supersede_took_out () =
    | { ordinary = Available _; departures = Unavailable { reason = History_read_failed; _ }; _ } -> ()
    | _ -> Alcotest.fail "the active writer still names the file");
   save (bytes ^ " ");
+  Alcotest.(check (option string)) "even a decodable snapshot with different bytes has no link"
+    None (replacement ());
   (match collected () with
    | { ordinary = Unavailable { reason = Writer_snapshot_mismatch; _ }
      ; departures = Unavailable { reason = History_read_failed; _ }; _ } -> ()
@@ -813,6 +848,8 @@ let test_search_finds_what_a_supersede_took_out () =
   Alcotest.(check string) "the named snapshot went missing"
     "snapshot_mismatch" (string_field "state" (json_field "memory_writer" (search "current" "harbor")));
   save bytes;
+  Alcotest.(check (option string)) "the exact snapshot restores the comparison"
+    (Some second_id) (replacement ());
   Alcotest.(check bool) "the original bytes are trusted again" false
     (has_field "memory_writer" (search "current" "harbor window"));
   (* A change made outside the writer stops the store at the next write.
@@ -852,6 +889,49 @@ let test_search_finds_what_a_supersede_took_out () =
   | _ -> Alcotest.fail "expected the writer's state"
 ;;
 
+let test_only_a_single_new_successor_is_comparable () =
+  let make claim =
+    Types.observed ~claim ~category:Fact ~now:1.
+      ~origin:{ kind = Injected; trace_id = "revision" }
+  in
+  let old = make "old" and peer = make "other" and next = make "changed" in
+  let memory_id = Types.memory_id old and into = Types.memory_id next in
+  let revised = old, Effects.Revised_into into in
+  let check label ?(added = [ next ]) ?(touched = []) removed expected =
+    let effects = { Effects.empty with removed; added; touched } in
+    Alcotest.(check (option string)) label expected
+      (Masc.Keeper_memory_left.single_replacement effects ~memory_id)
+  in
+  check "a Librarian revision can be rechecked" [ revised ] (Some into);
+  check "an unrelated support loss is separate"
+    [ revised; peer, Support_lost { missing = [memory_id] } ] (Some into);
+  check "a merge is not a one-to-one correction" [ old, Merged_into into ] None;
+  check "two revisions coalesced on one successor"
+    [ revised; peer, Revised_into into ] None;
+  check "the original target was used twice"
+    [ revised; old, Dropped { reason = "conflicting" } ] None;
+  check "a pre-existing claim is not new" ~added:[] ~touched:[into] [ revised ] None;
+  check "the successor also left"
+    [ revised; next, Dropped { reason = "gone" } ] None;
+  check "the old claim returned" ~added:[old;next] [ revised ] None;
+  let scope =
+    Masc.Connector_memory_scope.of_json
+      (`Assoc
+        [ "account", `Assoc
+            [ "kind", `String "discord_user"; "version", `Int 1
+            ; "user_id", `String "900000000000000001" ]
+        ; "destination", `Assoc
+            [ "kind", `String "discord"; "channel_id", `String "900000000000000002"
+            ; "guild_id", `String "900000000000000003" ] ])
+    |> Result.get_ok
+  in
+  let personal = Types.personal_observation ~scope ~message_ids:[ "900000000000000004" ]
+    |> Option.get in
+  let private_fact = { next with basis = Observed (Personal personal) } in
+  check "a new private fact with the same claim text is not a comparison target"
+    ~added:[private_fact] [ old, Revised_into (Types.memory_id private_fact) ] None
+;;
+
 let () =
   let case name body =
     Alcotest.test_case name `Quick (Masc_test_deps.Memory_tool_case.run body)
@@ -874,6 +954,7 @@ let () =
             "a fact the Librarian put there is superseded like the Keeper's own"
             test_a_librarian_fact_is_superseded_like_the_keepers_own
         ; case "a target that already left" test_a_target_that_already_left
+        ; case "one current successor for comparison" test_only_a_single_new_successor_is_comparable
         ; case "search names each current match's origin" test_search_names_each_current_match_origin
         ; case "history before writer start" test_history_before_writer_start
         ; case "inventory keeps unchanged files only" test_inventory_keeps_unchanged_files_only

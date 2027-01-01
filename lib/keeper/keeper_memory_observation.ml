@@ -98,6 +98,62 @@ let finish ?journal t =
     Laws.with_history verdict valid
 ;;
 
+type replacement = { into : string; revision : int }
+
+(* Only after the writer has refused a correction. Use the table that
+   answered, even if the workspace acquired a different one meanwhile.
+   Inspect just the published tail before doing any I/O. *)
+let latest_replacement ~(binding : Keeper_memory_writers.binding) ~keeper_id ~memory_id =
+  let module Store = Librarian_log_store in
+  let module Types = Keeper_memory_os_types in
+  let keepers_dir = binding.keepers_dir in
+  let read_last () =
+    let path = Store.path_for_keepers_dir ~keepers_dir ~keeper_id in
+    match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () -> Store.read_tail path) with
+    | Error _ | Ok Nothing_written -> None
+    | Ok (Written { rows_end; last; _ }) ->
+      (match Current.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id with
+       | Ok (Some snapshot) -> Some (rows_end, last, snapshot)
+       | Error _ | Ok None -> None)
+  in
+  let recheck table =
+    let sample () = Librarian_writers.observe table keeper_id in
+    let before = sample () in
+    match before with
+    | Unchecked _ | Published (_, Started _) -> None
+    | Published (interval, (Committed line as published)) ->
+      let ( let* ) = Option.bind in
+      let* into =
+        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+          Keeper_memory_left.single_replacement line.effects ~memory_id)
+      in
+      let* rows_end, last, ((memory : Current.t), digest) = read_last () in
+      let check () =
+        let names id fact = Types.is_ordinary fact && String.equal (Types.memory_id fact) id in
+        let holds id = List.exists (names id) memory.facts in
+        if Laws.exact_tail Librarian_store.same_line (Writer.journal_end interval)
+             published (Some (rows_end, last))
+           && List.exists (names memory_id) memory.change.removed
+           && List.exists (names into) memory.change.added
+           && not (holds memory_id) && holds into
+        then Some (memory.revision, digest ())
+        else None
+      in
+      let* image = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ check in
+      let verdict = Laws.decide same (matches (fun () -> Some image)) before (sample ()) in
+      (match verdict.warning with
+       | None -> Some { into; revision = memory.revision }
+       | Some _ -> None)
+  in
+  match Option.bind binding.table recheck with
+  | observed -> observed
+  | exception exn ->
+    Llm_provider.Reserved_exn.reraise_if_reserved exn;
+    Log.Keeper.warn ~keeper_name:keeper_id "could not recheck a refused correction: %s"
+      (Printexc.to_string exn);
+    None
+;;
+
 let fields ({ warning; _ } : assessment) =
   let report state guidance details =
     [ "memory_writer", `Assoc ([ "state", `String state; "guidance", `String guidance ] @ details) ]

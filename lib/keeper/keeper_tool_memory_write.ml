@@ -33,6 +33,7 @@ module Receipt_key = struct
   let rows_written = "rows_written"
   let working_state_retained = "working_state_retained"
   let what_committed = "what_committed"
+  let rechecked_replacement = "rechecked_replacement"
 
   (* [revision] and [recorded_at] move on every write, including a
      re-observation that changed nothing, so the repeat guard reads the answer
@@ -393,7 +394,26 @@ let write_ordinary
        @ named_supersedes)
   in
   let refused : Librarian_direct.refusal -> Keeper_tool_execution.t = function
-    | Unknown_fact -> write_failed Supersedes_not_current named_supersedes
+    | Unknown_fact ->
+      let rechecked =
+        Option.bind supersedes (fun memory_id ->
+          Keeper_memory_observation.latest_replacement ~binding ~keeper_id:meta.name ~memory_id)
+      in
+      let comparison =
+        match rechecked with
+        | None -> []
+        | Some { into; revision } ->
+          [ Receipt_key.rechecked_replacement,
+            `Assoc
+              [ "into", `String into
+              ; Receipt_key.revision, `Int revision
+              ; "guidance", `String
+                  "After refusal, the latest commit linked the old claim to this new ID. \
+                   Compare its current wording and evidence before deciding whether to correct it. \
+                   Never retry by substituting the ID alone."
+              ] ]
+      in
+      write_failed Supersedes_not_current (named_supersedes @ comparison)
     | Supersedes_itself -> write_failed Supersedes_self named_supersedes
     | Blank_claim -> write_failed Content_empty []
     | (Blank_trace | Malformed_derivation) as refusal ->

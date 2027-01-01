@@ -127,6 +127,22 @@ claim. Only a held ordinary claim can give `supersedes_self`. Recheck
 current Memory before retrying a correction. An earlier receipt can identify a
 claim even after that claim or its supporting evidence has changed.
 
+On `supersedes_not_current` the Keeper tool can also return
+`rechecked_replacement`. This is a separate read **after** refusal. Its
+`into` and `revision` identify a comparison candidate when the latest
+commit revised or superseded the target into exactly one newly added
+ordinary fact. The writer must publish the same interval across the read.
+The complete journal tail and offset must match its row, and the snapshot
+must match the revision, bytes and change in membership. A merge, an
+existing successor, a later commit, a checkpoint without the link, or an
+unverified read leaves the field absent. No earlier journal is searched.
+
+Use the original subject to search current Memory and check the new
+wording, effective time and evidence. The Keeper decides whether any
+correction is still needed. The refusal keeps the original `supersedes`
+and commits nothing. The writer never redirects the correction. The
+repeat guard compares the refused action independently of this read.
+
 Speaker provenance reaches the Librarian through the rows of the
 producer-owned durable stores that a turn-log unit names
 (`Librarian_unit_content`). Direct user rows come from `Keeper_chat_store`;

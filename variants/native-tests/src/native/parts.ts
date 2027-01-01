@@ -141,9 +141,9 @@ export function parted(screen: Screen, signing: Signing, built: Built, parts: Re
     for (const { place } of standing) if (place.why !== undefined) leave(part, place.at, place.why)
     const groups = alikeIn(standing.filter(({ place }) => place.why === undefined)), nameOf = (kind: string, shut?: Shut) => typeFor(`${part} ${kind}${shut === 'around' ? ' off' : ''}`), alone = nameOf('')
     // What they were given for their look tells them from each other. One that is off always says so, by the word that it was given for that, or because of what is around it. Only a part that is never on has no word for it: that is how it is.
-    const looks = groups.map(group => ({ group, names: new Map(namesakes(group).map(({ place, shut, kind: given }) => {
+    const looks = groups.map(group => ({ group, names: new Map<string, { readonly shut: Shut | undefined; readonly name: string }>(namesakes(group).map(({ place, shut, kind: given }) => {
       const kind = groups.length > 1 ? given : shut === 'itself' ? kindOf(place.at, described.shuts) : ''
-      return [`${shut} ${kind}`, { shut, name: nameOf(kind, shut) }] as const
+      return [`${shut} ${kind}`, { shut, name: nameOf(kind, shut) }]
     })) }))
     // Where there are fewer names than looks, those that most places have get one. Which one that is does not hang on how many they are.
     const kept = namesFor(looks.toSorted((a, b) => b.group.length - a.group.length)), goes = namesFor(looks.filter(look => kept.has(look)))

@@ -75,7 +75,9 @@ export function cableLanes(
     // branch of a fan then turns towards its receiver before a longer one.
     for (let i = first; i < next; i++) {
       const { id, start, end, startsAtTop } = spans[i]!
-      const index = startsAtTop ? ends.findLastIndex(x => x < start) : ends.findIndex(x => x < start)
+      // The first pass reserved a slot for every simultaneous interval.
+      let index = startsAtTop ? count - 1 : 0
+      while (ends[index]! >= start) index += startsAtTop ? -1 : 1
       ends[index] = end
       byId.set(id, { index, count })
     }

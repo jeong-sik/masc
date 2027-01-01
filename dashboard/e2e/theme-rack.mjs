@@ -615,7 +615,7 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   }
   const fan = {
     ...patch, id: 'announce-work', name: '팀에 작업 전달',
-    cables: ['dawn', 'mist', 'office-docs', 'office-ledger', 'office-machine', 'office-mail', 'office-secretary']
+    cables: ['dawn', 'mist', 'noon', 'rain', 'sunset', 'tide', 'moon']
       .map(name => wire('fan-' + name, patch.cables[0].fromJack, name)),
   }
   const saves = []
@@ -865,7 +865,9 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
 
   await page.getByTestId('patchbay-patch-select').selectOption(fan.id)
   await page.getByTestId('patchbay-cable-fan-dawn').waitFor({ state: 'attached' })
-  if (await connected.count()) await page.getByTestId('pb-view-horizontal').click()
+  if (await connected.count()) {
+    await page.getByTestId('pb-view-horizontal').or(page.getByTestId('pb-all-modules')).click()
+  }
   const corridor = shelf.locator('[data-pb-corridor]')
   await corridor.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
   // Find a place to pick every branch without hitting a neighbour, even on

@@ -524,6 +524,40 @@ describe('core/resource-cache & Observed<T>', () => {
       expect(loader).toHaveBeenCalledTimes(1)
     })
 
+    it('settles a cancelled follow-up with the failure that it would have replaced', async () => {
+      const failure: ApiError = { kind: 'server', status: 500, code: null, message: 'offline', retryable: true }
+      const first = cache.fetch<{ total: number }>('keepers', async () => err(failure))
+      cache.invalidateKey('keepers')
+      let live = true
+      const next = readKeepers()
+      const waiting = cache.fetch('keepers', next, { reason: 'sse', shouldStartQueued: () => live })
+      live = false
+      expect(await first).toEqual(observedFailed(failure))
+      expect(await waiting).toEqual(observedFailed(failure))
+      expect(next).not.toHaveBeenCalled()
+      expect(cache.isFetching('keepers')).toBe(false)
+    })
+
+    it('drops a queued read at the wait limit without aborting the original request', async () => {
+      vi.useFakeTimers()
+      try {
+        const loader = readKeepers()
+        const first = cache.fetch('keepers', loader)
+        cache.invalidateKey('keepers')
+        let live = true
+        const waiting = cache.fetch('keepers', loader, { reason: 'sse', shouldStartQueued: () => live })
+        live = false
+        vi.advanceTimersByTime(DEFAULT_GET_TIMEOUT_MS)
+        expect(signals[0]?.aborted).toBe(false)
+        expect(loader).toHaveBeenCalledOnce()
+        expect(await waiting).toEqual(observedLoading())
+        answers[0]?.(1)
+        expect(await first).toMatchObject({ kind: 'value', data: { total: 1 }, stale: true })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('still lets a manual read cancel the older read, and the waiting read joins the manual one', async () => {
       const loader = readKeepers()
       void cache.fetch('keepers', loader, { topics: ['keeper'] })

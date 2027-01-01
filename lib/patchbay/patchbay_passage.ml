@@ -42,6 +42,13 @@ type outcome =
   | Refused of { detail : string }
   | Not_delivered of not_delivered
 
+type routing = {
+  at : float;
+  envelope : Patchbay_signal.trigger_envelope;
+  receiver : receiver;
+  origin_turn_ref : Shared_types.Turn_ref.t option;
+}
+
 type t = {
   at : float;
   patch_id : string;
@@ -273,7 +280,7 @@ let to_yojson (line : t) : Yojson.Safe.t =
   in
   `Assoc (base @ revision_field @ origin_field)
 
-let of_yojson j =
+let routing_and_fields j =
   let ctx = "passage" in
   let* fields = expect_json_assoc ~ctx j in
   let* () =
@@ -291,6 +298,26 @@ let of_yojson j =
     | Some at -> Ok at
     | None -> Error (ctx ^ ".at: must not be null")
   in
+  let* event = require_field ~ctx fields "event" in
+  let* envelope = envelope_of_yojson ~ctx:(ctx ^ ".event") event in
+  let* receiver = require_field ~ctx fields "receiver" in
+  let* receiver = receiver_of_yojson ~ctx:(ctx ^ ".receiver") receiver in
+  let+ origin_turn_ref =
+    match List.assoc_opt "origin_turn_ref" fields with
+    | None | Some `Null -> Ok None
+    | Some value ->
+        Shared_types.Turn_ref.of_yojson value
+        |> Result.map Option.some
+        |> Result.map_error (fun detail ->
+               Printf.sprintf "%s.origin_turn_ref: %s" ctx detail)
+  in
+  ({ at; envelope; receiver; origin_turn_ref } : routing), fields
+
+let routing_of_yojson j = Result.map fst (routing_and_fields j)
+
+let of_yojson j =
+  let ctx = "passage" in
+  let* route, fields = routing_and_fields j in
   let* patch_id = require_patch_id ~ctx fields "patch_id" in
   let* patch_revision =
     match List.assoc_opt "patch_revision" fields with
@@ -316,31 +343,18 @@ let of_yojson j =
       (fun detail -> Printf.sprintf "%s.to: %s" ctx detail)
       (FC.parse_in_jack to_raw)
   in
-  let* event = require_field ~ctx fields "event" in
-  let* envelope = envelope_of_yojson ~ctx:(ctx ^ ".event") event in
-  let* receiver = require_field ~ctx fields "receiver" in
-  let* receiver = receiver_of_yojson ~ctx:(ctx ^ ".receiver") receiver in
   let* outcome = require_field ~ctx fields "outcome" in
-  let* outcome = outcome_of_yojson ~ctx:(ctx ^ ".outcome") outcome in
-  let+ origin_turn_ref =
-    match List.assoc_opt "origin_turn_ref" fields with
-    | None | Some `Null -> Ok None
-    | Some value ->
-        Shared_types.Turn_ref.of_yojson value
-        |> Result.map Option.some
-        |> Result.map_error (fun detail ->
-               Printf.sprintf "%s.origin_turn_ref: %s" ctx detail)
-  in
+  let+ outcome = outcome_of_yojson ~ctx:(ctx ^ ".outcome") outcome in
   {
-    at;
+    at = route.at;
     patch_id;
     patch_revision;
     cable_id;
     ends = { Patchbay_signal.from_end; to_end };
-    envelope;
-    receiver;
+    envelope = route.envelope;
+    receiver = route.receiver;
     outcome;
-    origin_turn_ref;
+    origin_turn_ref = route.origin_turn_ref;
   }
 
 (* --- Counting lines --- *)

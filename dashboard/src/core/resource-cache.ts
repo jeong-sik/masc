@@ -108,6 +108,9 @@ export interface CacheFetchOptions<T = unknown> {
   readonly topics?: readonly string[]
   readonly reason?: FetchReason
   readonly retainOnRetryableError?: boolean
+  /** Recheck demand before a queued read starts or replaces a slow read.
+   * The last caller supplies this predicate for everyone sharing the key. */
+  readonly shouldStartQueued?: () => boolean
 }
 
 /** The last value an entry held, and the failure a later read of it met when
@@ -586,9 +589,9 @@ export class ResourceCache {
       return next
     }
 
-    // A read waits for this one: it reports a failure or an absence, and this
-    // answer draws only a value.
+    // Leave failures and absences to a follow-up only while it is still needed.
     const followed = () => entry.queued !== null && entry.queued.waitsFor === controller
+      && entry.queued.opts.shouldStartQueued?.() !== false
 
     const run = (async (): Promise<Observed<T>> => {
       try {
@@ -709,8 +712,7 @@ export class ResourceCache {
     const left = Math.max(0, entry.readStartedAt + DEFAULT_GET_TIMEOUT_MS - this.now())
     queued.waitAtMost(left, () => {
       if (entry.queued !== queued) return
-      entry.replaceReadOut = 'wait_limit'
-      this.startQueued(key, entry, queued)
+      this.startQueued(key, entry, queued, 'wait_limit')
     })
     return queued.done
   }
@@ -718,10 +720,14 @@ export class ResourceCache {
   /** Starts the read `waiting` stands for and answers its callers with it. A
    *  start that throws (a signal effect that throws on the state it draws)
    *  still answers them, with what is drawn, and the error goes on. */
-  private startQueued<T>(key: string, entry: CacheEntry<T>, waiting: QueuedRead<T>): void {
+  private startQueued<T>(
+    key: string, entry: CacheEntry<T>, waiting: QueuedRead<T>, replacement?: 'wait_limit',
+  ): void {
     entry.queued = null
     let read: Promise<Observed<T>> | null = null
     try {
+      if (waiting.opts.shouldStartQueued?.() === false) return
+      if (replacement) entry.replaceReadOut = replacement
       read = this.fetch(key, waiting.loader, waiting.opts)
     } finally {
       waiting.answerWith(read ?? Promise.resolve(entry.state.peek()))

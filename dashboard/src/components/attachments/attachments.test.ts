@@ -7,7 +7,7 @@ import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, isInaccessible, render, waitFor, within } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import {
   decodeAttachmentRef,
   dedupeAttachments,
@@ -79,6 +79,16 @@ function makeAttachmentRef(overrides: Partial<AttachmentRef> = {}): AttachmentRe
     origin: 'tool_capture',
     ...overrides,
   }
+}
+
+/**
+ * A download lets go of its address a second after the click. A test that ended
+ * before that would leave the call to whichever test runs then.
+ */
+async function downloadsLetGo(revoke: Mock<(url: string) => void>, addresses: readonly string[]): Promise<void> {
+  await waitFor(() => {
+    expect(revoke.mock.calls.flat()).toEqual(expect.arrayContaining([...addresses]))
+  }, { timeout: 3_000 })
 }
 
 afterEach(() => {
@@ -652,11 +662,7 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
       expect(writeText).toHaveBeenCalledWith(ATT_ID_A)
     })
 
-    // The download lets go of its address a second later. A test that ended
-    // before that would leave the call to whichever test runs then.
-    await waitFor(() => {
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-download')
-    }, { timeout: 3_000 })
+    await downloadsLetGo(revokeObjectURL, ['blob:mock-download'])
   })
 
   it('auto-loads WAV audio player card, renders 9-format <DocumentPreviewCard> for PDF, and keeps download fallback for non-document binaries in <AttachmentGallery>', async () => {
@@ -1010,8 +1016,10 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
       expect(videoCard.querySelector('video')).toBeNull()
     })
     const files: string[] = []
+    const addresses: string[] = []
     const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
       files.push(this.download)
+      addresses.push(this.href)
     })
     try {
       for (const [card, item, element] of [[audioCard, audioAtt, 'audio'], [videoCard, videoAtt, 'video']] as const) {
@@ -1021,6 +1029,8 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
         await waitFor(() => expect(card.querySelector(element)?.hasAttribute('src')).toBe(true))
         expect(within(card).queryByRole('alert')).toBeNull()
       }
+      expect(addresses).toHaveLength(2)
+      await downloadsLetGo(revokeObjectURL, addresses)
     } finally {
       save.mockRestore()
     }
@@ -1420,9 +1430,10 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     })))
     const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
     const createObjectURL = vi.fn(() => 'blob:doc-card')
+    const revokeObjectURL = vi.fn()
     vi.stubGlobal('URL', class extends URL {
       static override createObjectURL = createObjectURL
-      static override revokeObjectURL = vi.fn()
+      static override revokeObjectURL = revokeObjectURL
     })
 
     const view = render(html`<${DocumentAttachmentCard} attachment=${docA} />`)
@@ -1455,5 +1466,6 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     calls[1]!.resolve(new Response('pdf bytes', { status: 200, headers: { 'Content-Type': 'application/pdf' } }))
     await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1))
     expect(createObjectURL).toHaveBeenCalledTimes(1)
+    await downloadsLetGo(revokeObjectURL, ['blob:doc-card'])
   })
 })

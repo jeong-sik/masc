@@ -401,10 +401,28 @@ let test_layout_probe_observes_paths_without_git () =
           (List.map (fun (checkout : R.found_checkout) -> checkout.place.relative_path) found))
 ;;
 
+(* What the server runs for a layout, run in [tree]. *)
+let layout_of tree =
+  let output = Filename.temp_file "masc-layout-" ".json" in
+  Fun.protect
+    ~finally:(fun () -> Sys.remove output)
+    (fun () ->
+      let command =
+        match R.For_testing.layout_argv ~timeout_sec:R.probe_budget_sec with
+        | [] -> fail "the layout runs nothing"
+        | program :: arguments ->
+          Printf.sprintf "cd %s && %s" (Filename.quote tree)
+            (Filename.quote_command program ~stdout:output arguments)
+      in
+      check int "the layout completes" 0 (Sys.command command);
+      match R.parse_layout_json ~root:tree (In_channel.with_open_bin output In_channel.input_all) with
+      | Error detail -> fail detail
+      | Ok layout -> layout)
+;;
+
 (* The files are as Git leaves them, with an absolute link and a relative one. *)
 let test_a_layout_tells_which_checkouts_share_a_repository () =
   let root = Filename.temp_dir "masc-layout-repositories-" "" in
-  let output = Filename.concat root "layout.json" in
   let tree = Filename.concat root "tree" in
   let rec mkdir path =
     if not (Sys.file_exists path) then (mkdir (Filename.dirname path); Unix.mkdir path 0o700) in
@@ -423,32 +441,44 @@ let test_a_layout_tells_which_checkouts_share_a_repository () =
       write "another/.git/HEAD" "ref: refs/heads/main\n";
       write "clone-gone/.git" "gitdir: /not/there/.git/worktrees/clone-gone\n";
       write "not-a-link/.git" "nothing\n";
-      let command =
-        match R.For_testing.layout_argv ~timeout_sec:R.probe_budget_sec with
-        | [] -> fail "the layout runs nothing"
-        | program :: arguments ->
-          Printf.sprintf "cd %s && %s" (Filename.quote tree)
-            (Filename.quote_command program ~stdout:output arguments) in
-      check int "the layout completes" 0 (Sys.command command);
-      match R.parse_layout_json ~root:tree (In_channel.with_open_bin output In_channel.input_all) with
-      | Error detail -> fail detail
-      | Ok { found; entries = _; limit = _ } ->
-        let sharing_with name =
-          let repository_of (checkout : R.found_checkout) = checkout.repository in
-          match
-            List.find_opt
-              (fun (checkout : R.found_checkout) -> String.equal checkout.place.relative_path name)
-              found
-          with
-          | None -> fail (name ^ " was not found")
-          | Some one ->
-            List.filter (fun other -> Int.equal (repository_of other) (repository_of one)) found
-            |> List.map (fun (checkout : R.found_checkout) -> checkout.place.relative_path) in
-        check (list string) "a clone and its worktrees" [ "absolute"; "relative"; "repo" ]
-          (sharing_with "repo");
-        List.iter
-          (fun name -> check (list string) "a repository of its own" [ name ] (sharing_with name))
-          [ "another"; "clone-gone"; "not-a-link" ])
+      let { R.found; entries = _; limit = _ } = layout_of tree in
+      let sharing_with name =
+        let repository_of (checkout : R.found_checkout) = checkout.repository in
+        match
+          List.find_opt
+            (fun (checkout : R.found_checkout) -> String.equal checkout.place.relative_path name)
+            found
+        with
+        | None -> fail (name ^ " was not found")
+        | Some one ->
+          List.filter (fun other -> Int.equal (repository_of other) (repository_of one)) found
+          |> List.map (fun (checkout : R.found_checkout) -> checkout.place.relative_path) in
+      check (list string) "a clone and its worktrees" [ "absolute"; "relative"; "repo" ]
+        (sharing_with "repo");
+      List.iter
+        (fun name -> check (list string) "a repository of its own" [ name ] (sharing_with name))
+        [ "another"; "clone-gone"; "not-a-link" ])
+;;
+
+let test_a_layout_names_more_checkouts_than_an_inspection_reports () =
+  let root = Filename.temp_dir "masc-layout-many-" "" in
+  let tree = Filename.concat root "tree" in
+  let names = List.init (C.max_reported_checkouts + 2) (Printf.sprintf "checkout-%02d") in
+  Fun.protect
+    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote root)))
+    (fun () ->
+      Unix.mkdir tree 0o700;
+      List.iter
+        (fun name ->
+          let checkout = Filename.concat tree name in
+          Unix.mkdir checkout 0o700;
+          Unix.mkdir (Filename.concat checkout ".git") 0o700)
+        names;
+      match layout_of tree with
+      | { limit = Some limit; found = _; entries = _ } -> fail (C.limit_to_string limit)
+      | { limit = None; found; entries = _ } ->
+        check (list string) "every checkout" names
+          (List.map (fun (checkout : R.found_checkout) -> checkout.place.relative_path) found))
 ;;
 
 (* #35039: guest admission and the absence check after a failure each read
@@ -687,7 +717,9 @@ let () =
     [ ( "layout", [ test_case "endpoint layout avoids git and preserves traversal boundaries" `Quick
         test_layout_probe_observes_paths_without_git
       ; test_case "a layout tells which checkouts share a repository" `Quick
-          test_a_layout_tells_which_checkouts_share_a_repository ] )
+          test_a_layout_tells_which_checkouts_share_a_repository
+      ; test_case "a layout names more checkouts than an inspection reports" `Quick
+          test_a_layout_names_more_checkouts_than_an_inspection_reports ] )
     ; ( "docker"
       , [ test_case "a docker keeper's checkout starts nothing on this host" `Quick
             test_a_docker_keepers_checkout_starts_nothing_on_this_host

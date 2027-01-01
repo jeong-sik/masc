@@ -335,11 +335,18 @@ let probe_mode_argv_index = 7
 type probe_mode = Inspect | Layout
 
 let probe_argv ~catalog_arg ~mode ~(budgets : budgets) =
+  (* An inspection runs git in each checkout it reports. A layout only names
+     them, so the entries it reads are all that bounds it. *)
+  let checkout_budget =
+    match mode with
+    | Inspect -> Keeper_playground_checkouts.max_reported_checkouts
+    | Layout -> Keeper_playground_checkouts.max_scanned_entries
+  in
   [ "python3"
   ; "-c"
   ; probe_script
   ; catalog_arg
-  ; string_of_int Keeper_playground_checkouts.max_reported_checkouts
+  ; string_of_int checkout_budget
   ; string_of_int Keeper_playground_checkouts.max_scanned_entries
   ; string_of_int target_ref_stale_after_s
   ; (match mode with Inspect -> "inspect" | Layout -> "layout")
@@ -379,8 +386,8 @@ let run_probe ?read_authority ~timeout_sec ~(config : Workspace.config)
       let root = Keeper_sandbox_remote.workspace_root endpoint in
       let runner = Keeper_sandbox_remote.runner ~timeout_sec:budgets.payload_sec endpoint in
       let catalog_arg = catalog_to_json_arg catalog in
-      (* The probe takes both budgets from here so the endpoint walk and the
-         host walk in [Keeper_playground_checkouts] stop at the same numbers. *)
+      (* The probe takes both budgets from here so an inspection and the host
+         walk in [Keeper_playground_checkouts] stop at the same numbers. *)
       let argv = probe_argv ~catalog_arg ~mode ~budgets in
       (* Matched rather than collapsed with [status_tuple]: that helper turns
          a transport failure into a non-zero status (the timeout status or

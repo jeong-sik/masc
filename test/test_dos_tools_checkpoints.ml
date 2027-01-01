@@ -801,6 +801,31 @@ let test_a_holder_who_left_has_what_a_hold_did_saved () =
       | Error error -> fail (Dos_lane.error_to_string error)))
 ;;
 
+let test_a_missing_final_release () =
+  with_workspace (fun base_path ->
+    install_program ~base_path "keys.com" key_watcher_com;
+    boot ~base_path "keys.com";
+    let down () = dispatch ~base_path "masc_dos_press"
+      [ "keys", `List [ `String "x" ]; "hold_frames", `Int 5; "frames", `Int 5;
+        "hold_id", `String "window" ] in
+    let at instant = Dos_lane.expire_hold ~now:(fun () -> instant) in
+    let deadline () =
+      match at Mtime.min_stamp with
+      | Some remaining -> Mtime.of_uint64_ns (Mtime.Span.to_uint64_ns remaining)
+      | None -> fail "a named hold has no deadline"
+    in
+    ignore (down () : Tool_result.result);
+    let first = deadline () in
+    let latest = down () in
+    let renewed = deadline () in
+    check bool "the previous deadline cannot release the renewed press" true (Option.is_some (at first));
+    check bool "without a final POST the hold ends at its own deadline" true (Option.is_none (at renewed));
+    check bool "nothing remains to expire" true (Option.is_none (at Mtime.max_stamp));
+    let screen = dispatch ~base_path "masc_dos_screen" [] in
+    check int "no game time passed" (int_field "steps" latest) (int_field "steps" screen);
+    check int "the last piece is in the autosave" (int_field "steps" latest) (steps_saved ~base_path))
+;;
+
 let test_a_long_hold_is_saved_every_second () =
   with_workspace (fun base_path ->
     install_program ~base_path "keys.com" key_watcher_com;
@@ -1251,6 +1276,7 @@ let suites =
       ; test_case "a hold by somebody who left" `Quick
           test_a_holder_who_left_has_what_a_hold_did_saved
       ; test_case "a long hold" `Quick test_a_long_hold_is_saved_every_second
+      ; test_case "a lost final release" `Quick test_a_missing_final_release
       ; test_case "a failed autosave still returns the call" `Quick
             test_a_failed_autosave_does_not_fail_the_call
       ; test_case "no machine names the autosave" `Quick

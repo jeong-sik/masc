@@ -229,7 +229,12 @@ type sound_clip = { origin : int; first_sample : int; rate : int; pcm : string }
 
 type recorder = sound_clip Machine_pcm.t
 
-type held_keys = { hold_id : string option; saved_from : int }
+type held_keys = { hold_id : string option; saved_from : int; renewed : Mtime.t }
+
+(* A named press is a viewer lease. Its lifetime follows the dashboard
+   POST timeout, independent of the guest clock which is stopped at rest. *)
+let hold_lifetime = Mtime.Span.(30 * s)
+let named_hold = Eio.Condition.create ()
 
 type machine = {
   m : Dos_machine.t;
@@ -1205,7 +1210,8 @@ let ran_and_goes_on st ~who ~hold_id ~from ran =
     let due = now - since >= Dos_machine.cpu_hz st.m in
     let unsaved = ran.unsaved @ keep_writes st in
     let autosave = if due then autosave_after st ~who else Not_attempted in
-    st.held <- Some { hold_id; saved_from = if due then now else since };
+    st.held <- Some { hold_id; saved_from = if due then now else since; renewed = Mtime_clock.now () };
+    if Option.is_some hold_id then Eio.Condition.broadcast named_hold;
     Ok (observe st, { ran with unsaved; autosave })
   end
 ;;
@@ -1236,6 +1242,30 @@ let release_hold ~who ~hold_id =
           { steps_run = 0; instructions_run = 0; elapsed_cycles = 0; settled = false
           ; input_requests = 0; keys_pressed = 0; unsaved = []; autosave })
     | Some _ | None -> Error (Invalid_request "this key hold is no longer active"))
+;;
+
+let expire_hold ~now =
+  locked (fun () ->
+    match !state with
+    | Some ({ held = Some { hold_id = Some _; renewed; _ }; controller = Some who; _ } as st) ->
+      let now = now () in
+      let deadline = Option.value (Mtime.add_span renewed hold_lifetime) ~default:Mtime.max_stamp in
+      if Mtime.is_earlier now ~than:deadline then Some (Mtime.span now deadline)
+      else begin
+        let_go st ~who;
+        note_activity ~who "released keys (viewer hold expired)";
+        None
+      end
+    | Some _ | None -> None)
+;;
+
+let rec watch_holds ~sleep =
+  (* No periodic scan. A renewal can only push the deadline out. The
+     wake-up always reads the current machine, never a captured player. *)
+  let delay = Eio.Condition.loop_no_mutex named_hold (fun () ->
+    Eio_unix.run_in_systhread ~label:"dos-hold" (fun () -> expire_hold ~now:Mtime_clock.now)) in
+  sleep delay;
+  watch_holds ~sleep
 ;;
 
 (* The saves over inventory, matched the way DOS matches names. Preparation

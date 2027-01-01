@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { authSession, currentSessionEpoch, registerWorkspaceTargets } from '../../core/auth'
+import { authSession, bumpSessionEpoch, currentSessionEpoch, registerWorkspaceTargets } from '../../core/auth'
 import { setObserverSseInstanceId } from '../../core/observer'
 import { OBSERVER_IDLE_TIMEOUT_HEADER, OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -524,6 +524,19 @@ it.each(['unmount', 'failed release'])('ends only a sent DOS hold after %s', asy
   await pass(300)
   expect(moves.at(-1)).toEqual({ keys: [], hold_id })
   expect(moves).toHaveLength(reason === 'unmount' ? 2 : 3)
+})
+
+it.each(['offline', 'new session'])('leaves a named DOS hold to expire when cleanup cannot arrive (%s)', async reason => {
+  const { view, canvas, moves, answers, pass } = await liveHeld(machineStreamSources[0])
+  fireEvent.keyDown(canvas, { key: 'ArrowRight', code: 'ArrowRight' })
+  await pass(30)
+  const hold_id = moves[0]!.hold_id
+  expect(hold_id).toBeTruthy()
+  if (reason === 'offline') answers.loseNext()
+  else bumpSessionEpoch()
+  view.unmount()
+  await pass(300)
+  expect(moves.slice(1)).toEqual(reason === 'offline' ? [{ keys: [], hold_id }] : [])
 })
 
 it('holds a key for a DOS program that watches the keys, and types for one that waits for characters', async () => {

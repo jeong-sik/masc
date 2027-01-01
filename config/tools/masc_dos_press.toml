@@ -46,7 +46,7 @@ name = "hold_id"
 type = "string"
 min_length = 1
 max_length = 64
-description = "Optional fresh identifier for one continuous timed press. Reuse it across that press. Send only keys=[] and its hold_id to release and save without advancing the game or passing the controller."
+description = "Optional fresh identifier for one continuous timed press. Reuse it across that press. Send only keys=[] and its hold_id to release and save without advancing the game or passing the controller. Named holds also release and save after 30 seconds without renewal."
 
 [[params]]
 name = "hold_frames"

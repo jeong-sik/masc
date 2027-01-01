@@ -582,6 +582,15 @@ val release_hold : who:string -> hold_id:string -> (observation * ran, error) re
     Only the current holder can end its matching press. Late requests
     cannot release keys from a new press or another machine. *)
 
+val expire_hold : now:(unit -> Mtime.t) -> Mtime.span option
+(** A named hold expires 30 seconds after its last accepted piece.
+    Release and save it if due, otherwise return the time remaining.
+    No named hold gives [None]. The check and release share the machine lock. *)
+
+val watch_holds : sleep:(Mtime.span -> unit) -> 'a
+(** Run one worker fibre until cancelled. Wait for a named press when
+    there is none, then wake at the deadline and recheck for renewals. *)
+
 val click :
   who:string -> x:int -> y:int -> buttons:int -> steps:int ->
   (observation * ran, error) result

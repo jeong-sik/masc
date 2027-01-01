@@ -23,10 +23,13 @@ let write zone ~admin event =
   Authz_write.write zone ~author:(Author.person admin) ~kind:Authz_record.Kind.Invite (E.to_body event)
 ;;
 
-let issue zone ~admin ~draw ~now_ms gives =
+let issue ?request_id zone ~admin ~draw ~now_ms gives =
   let* invite_id =
-    Authz_write.draw_id ~draw ~of_string:Invite_id.of_string ~taken:(fun invite_id ->
-      Option.is_some (Authz_invite_state.find (Authz_zone.snapshot zone).state.invites invite_id))
+    match request_id with
+    | Some id -> Ok id
+    | None ->
+      Authz_write.draw_id ~draw ~of_string:Invite_id.of_string ~taken:(fun invite_id ->
+        Option.is_some (Authz_invite_state.find (Authz_zone.snapshot zone).state.invites invite_id))
   in
   let token = draw () in
   let token_digest = E.Token_digest.of_token token in

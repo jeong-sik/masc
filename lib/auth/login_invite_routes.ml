@@ -7,7 +7,7 @@ module S = Authz_state
 let path = "/api/v1/auth/invites"
 
 let shape =
-  {|The body is {"role": "member"}, {"role": "admin"}, {"role": "player"}, or {"role": "member", "permission_set_id": "..."}.|}
+  {|Give role, optionally permission_set_id for a member, then optionally request_id (canonical UUIDv7).|}
 ;;
 
 let only_a_member_is_narrowed =
@@ -16,14 +16,12 @@ let only_a_member_is_narrowed =
 
 let refused status text = R.json status [ "error", `String text ]
 
-let gives_of_body body =
-  match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error (_ : string) -> Error shape
-  | `Assoc [ ("role", `String label) ] ->
+let gives_of_fields = function
+  | [ ("role", `String label) ] ->
     (match E.role_of_label label with
      | Some role -> Ok (Authz_invite.Role role)
      | None -> Error shape)
-  | `Assoc [ ("role", `String label); ("permission_set_id", `String id) ] ->
+  | [ ("role", `String label); ("permission_set_id", `String id) ] ->
     (match E.role_of_label label with
      | Some E.Member ->
        (match Authz_types.Permission_set_id.of_string id with
@@ -32,6 +30,26 @@ let gives_of_body body =
           Error ("the permission set id is refused: " ^ Authz_id.error_to_string error))
      | Some (E.Admin | E.Player) -> Error only_a_member_is_narrowed
      | None -> Error shape)
+  | _ -> Error shape
+;;
+
+(* The optional last member gives the client a public address to check
+   after a lost answer. No attempt id is ever used as an invitation token. *)
+let gives_of_body body =
+  let open Result.Syntax in
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error (_ : string) -> Error shape
+  | `Assoc fields ->
+    (match List.rev fields with
+     | ("request_id", `String raw) :: rest ->
+       (match Random_id.parse_uuid_v7 raw, Authz_types.Invite_id.of_string raw with
+        | Ok canonical, Ok id when String.equal raw canonical ->
+          let+ gives = gives_of_fields (List.rev rest) in
+          Some id, gives
+        | (Ok _ | Error _), (Ok _ | Error _) -> Error shape)
+     | _ ->
+       let+ gives = gives_of_fields fields in
+       None, gives)
   | _ -> Error shape
 ;;
 
@@ -125,16 +143,27 @@ let issue (t : R.t) request ~body =
   | Ok ((_ : Authz_browser_session.Cookie.t), { Authz_browser_session.user_id = admin; _ }) ->
     (match gives_of_body body with
      | Error text -> refused R.Bad_request_400 text
-     | Ok gives ->
+     | Ok (request_id, gives) ->
        (match
           Authz_invite.issue
+            ?request_id
             t.R.zone
             ~admin
             ~draw:t.R.draw
             ~now_ms:(fun () -> R.ms_of (t.R.now ()))
             gives
         with
-        | Error error -> failed error
+        | Error error ->
+          (match request_id, Authz_write.cause error with
+           | Some expected, Authz_write.State_refused (S.Invite (Authz_invite_state.Already_issued id))
+             when Authz_types.Invite_id.equal expected id ->
+             R.json R.Conflict_409
+               [ "error", `String "This invitation request was recorded already. Check the invitation list."
+               ; "code", `String "invite_already_issued"
+               ; "invite_id", `String (Authz_types.Invite_id.to_string id)
+               ]
+           | (Some _ | None), (Authz_write.State_refused _ | Authz_write.Not_built | Authz_write.Zone_unavailable) ->
+             failed error)
         | Ok { Authz_invite.invite_id; token; expires_at_ms; role } ->
           R.json
             R.Ok_200

@@ -19,11 +19,12 @@ import { authSession, currentSessionEpoch, isEpochCurrent, workspacePrefix } fro
 import { classifyOutboxApiError } from '../../core/mutation-outbox'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
+import { tryUuidV7 } from '../../lib/uuid'
+import { finishIssue, pendingIssue, sendIssue, type Attempt } from './invite-attempt'
 import { stillOpen, useEntryChanges, type CheckedInvite } from './entry-changes'
 import { EntryForm, EntrySetBadge, NoSignInYet, nobodyCanComeIn } from './way-in'
 import { LOCAL_OPERATOR_WORDS, consumedBy, formatUtcTime, inviteRoleWords, inviteStatusWords } from './words'
 import {
-  issueInvite,
   listInvites,
   revokeInvite,
   type InviteRole,
@@ -73,21 +74,39 @@ export function InvitesTab(): ReactElement {
     return () => clearTimeout(timer)
   }, [invites, issued])
 
-  const handleIssue = (event: SyntheticEvent) => {
-    event.preventDefault()
-    if (issued) return
+  const waiting = pendingIssue()
+  useEffect(() => {
+    if (!waiting || blocked || issuing || !invites.some(row => row.id === waiting.id)) return
+    finishIssue(waiting.id)
+    setError(`발급 요청 ${waiting.id}의 항목이 목록에 있습니다. 링크를 받지 못했다면 미사용 초대를 해지하세요.`)
+  }, [waiting, invites, blocked, issuing, setError])
+
+  const send = (attempt: Attempt) => {
     const started = visit.current
+    const gift = attempt.gift
     void create(
-      () => issueInvite(role === 'admin' ? { role } : { role, permissionSetId }),
+      () => sendIssue(attempt),
       (reply, row, actor) => {
-        const checked = { ...reply, actor, set: role === 'member' ? permissionSetId : null }
+        const checked = { ...reply, actor, set: gift.role === 'member' ? gift.permissionSetId : null }
         if (!stillOpen(row, checked) || started !== visit.current) return false
+        finishIssue(attempt.id)
         setIssued(checked)
-        pushShellToast(`초대를 만들었습니다 (${inviteRoleWords(role)}).`, 'success')
+        pushShellToast(`초대를 만들었습니다 (${inviteRoleWords(gift.role)}).`, 'success')
         return true
       },
-      '이번 초대 링크를 확인하지 못했습니다. 다시 만들기 전에 목록에서 새 초대의 역할과 권한을 확인하고 쓰지 않을 초대를 해지하세요.',
+      '이번 초대 링크를 확인하지 못했습니다. 새로고침으로 요청 ID를 확인하세요. 이미 발급한 링크는 다시 볼 수 없습니다.',
     )
+  }
+
+  const handleIssue = (event: SyntheticEvent) => {
+    event.preventDefault()
+    if (issued || pendingIssue() || blocked || issuing) return
+    const id = tryUuidV7()
+    if (!id) {
+      setError('요청 ID를 만들 수 없어 초대를 보내지 않았습니다.')
+      return
+    }
+    send({ id, gift: role === 'admin' ? { role } : { role, permissionSetId } })
   }
 
   useEffect(() => {
@@ -167,7 +186,7 @@ export function InvitesTab(): ReactElement {
     }
   }
 
-  const creatingBlocked = blocked || issuing || issued !== null
+  const creatingBlocked = blocked || issuing || issued !== null || waiting !== null
   // A mounted API does not identify the server's public login origin.
   // SignInGate likewise directs users to the operator's login address.
   const mounted = !!workspacePrefix()
@@ -207,6 +226,20 @@ export function InvitesTab(): ReactElement {
               </select>
             </label>
           <//>
+        `}
+
+        ${waiting && !issuing && html`
+          <div className="ap-inline-panel" role="alert" data-testid="invite-waiting">
+            <p>초대 발급 결과를 기다리고 있습니다. 빈 목록만으로는 이전 요청이 끝났는지 알 수 없습니다.</p>
+            <p>요청 ID <code>${waiting.id}</code> · ${inviteRoleWords(waiting.gift.role)}
+              ${waiting.gift.role === 'member' && (waiting.gift.permissionSetId
+                ? ` · 권한 묶음 ${waiting.gift.permissionSetId}` : ' · 구성원 권한 전부')}</p>
+            <button type="button" className="btn-ghost" data-action="retry-issue"
+              disabled=${blocked || invites.some(row => row.id === waiting.id)}
+              onClick=${() => { if (pendingIssue()?.id === waiting.id) send(waiting) }}>
+              같은 초대 요청 다시 보내기
+            </button>
+          </div>
         `}
 
         ${issued && !blocked && invites.some(row => stillOpen(row, issued)) && html`

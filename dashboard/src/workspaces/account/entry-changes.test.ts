@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
-import { authSession, registerWorkspaceTargets, resetAuthStateForTests } from '../../core/auth'
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
+import * as identifiers from '../../lib/uuid'
+import { authSession, bumpSessionEpoch, registerWorkspaceTargets, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -10,13 +12,14 @@ import { answer, answering, writes } from './credentials.test-fixture'
 import { wirePermissionSet, wirePermissionSets } from './members.test-fixture'
 import { AccountWorkspace } from './index'
 
+const REQUEST_ID = '0198a4b0-0000-7000-8000-000000000001'
 const ADMIN = 'u-admin'
 const INVITES = '/api/v1/auth/invites'
 const ALLOW = '/api/v1/auth/allowlist'
 const SET = { permission_set_id: 'read', name: 'Read' }
 const LINK = '/accounts/invite#' + 'a1'.repeat(32)
 const INVITE = {
-  invite_id: 'inv-new', role: 'member', issuer: { kind: 'admin', user_id: ADMIN },
+  invite_id: REQUEST_ID, role: 'member', issuer: { kind: 'admin', user_id: ADMIN },
   status: 'open', permission_set: SET, expires_at_ms: Date.now() + 60_000,
 }
 const ISSUED = { invite_id: INVITE.invite_id, role: INVITE.role, expires_at_ms: INVITE.expires_at_ms, link: LINK }
@@ -33,11 +36,14 @@ describe('Invitation and allowlist changes', () => {
     resetAuthStateForTests()
     resetObserverStateForTests()
     resetShellStateForTests()
+    vi.spyOn(identifiers, 'tryUuidV7').mockReturnValue(REQUEST_ID)
     authSession.value = makeSignedInSession({ accountId: ADMIN, role: 'admin' })
   })
   afterEach(() => {
     render(null, { container })
     container.remove()
+    bumpSessionEpoch()
+    sessionStorage.clear()
     vi.restoreAllMocks()
   })
 
@@ -73,7 +79,7 @@ describe('Invitation and allowlist changes', () => {
     const sent = await open('invites', {
       [`GET ${INVITES}`]: () => ++reads === 2 ? pending : answer({ invites: [] }),
       [`POST ${INVITES}`]: () => answer(ISSUED),
-      [`DELETE ${INVITES}/inv-new`]: () => new Response(null, { status: 204 }),
+      [`DELETE ${INVITES}/${REQUEST_ID}`]: () => new Response(null, { status: 204 }),
     })
     await send()
     await waitFor(() => expect(reads).toBe(2))
@@ -85,12 +91,13 @@ describe('Invitation and allowlist changes', () => {
     expect(shellToasts.value.at(-1)?.tone).toBe('success')
     await act(async () => { fireEvent.click(container.querySelector('[data-invite-id] > button')!) })
     await waitFor(() => expect(link()).toBeNull())
-    expect(writes(sent)).toEqual([`POST ${INVITES}`, `DELETE ${INVITES}/inv-new`])
+    expect(writes(sent)).toEqual([`POST ${INVITES}`, `DELETE ${INVITES}/${REQUEST_ID}`])
     expect(submit().disabled).toBe(false)
   })
 
   it.each([
     ['provisional', 202, ISSUED, INVITE],
+    ['different attempt', 200, { ...ISSUED, invite_id: 'inv-other' }, INVITE],
     ['role in answer', 200, { ...ISSUED, role: 'admin' }, INVITE],
     ['different site', 200, { ...ISSUED, link: 'https://example.org' + LINK }, INVITE],
     ['unrestricted', 200, ISSUED, { ...INVITE, permission_set: null }],
@@ -104,7 +111,7 @@ describe('Invitation and allowlist changes', () => {
       [`POST ${INVITES}`]: () => { created = true; return answer(issued, status) },
     })
     await send()
-    await waitFor(() => expect(container.querySelector('[data-invite-id="inv-new"]')).not.toBeNull())
+    await waitFor(() => expect(container.querySelector(`[data-invite-id="${REQUEST_ID}"]`)).not.toBeNull())
     expect(alert()).not.toBeNull()
     expect(link()).toBeNull()
     expect(shellToasts.value).toHaveLength(0)
@@ -132,6 +139,73 @@ describe('Invitation and allowlist changes', () => {
     expect(link()).toBeNull()
     expect(shellToasts.value).toHaveLength(0)
     expect(writes(sent)).toEqual([`POST ${INVITES}`])
+  })
+
+  const reopen = async () => {
+    await act(async () => { render(null, { container }) })
+    await act(async () => {
+      render(routed(AccountWorkspace, { subroute: 'invites', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+  }
+
+  it.each(['stay', 'reopen', 'restore'] as const)('retains a timed-out attempt through an empty read until it appears (%s)', async mode => {
+    let saved = false
+    let late!: (response: Response) => void
+    const pending = new Promise<Response>(resolve => { late = resolve })
+    const sent = await open('invites', {
+      [`GET ${INVITES}`]: () => answer({ invites: saved ? [INVITE] : [] }),
+      [`POST ${INVITES}`]: () => pending,
+    })
+    vi.useFakeTimers()
+    try {
+      await send()
+      await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_POST_TIMEOUT_MS) })
+    } finally {
+      vi.useRealTimers()
+    }
+    await waitFor(() => expect(container.querySelector('[data-testid="invite-waiting"]')).not.toBeNull())
+    expect(sent.filter(r => r.route === `GET ${INVITES}`)).toHaveLength(2)
+    if (mode === 'restore') {
+      await act(async () => { render(null, { container }); bumpSessionEpoch() })
+    }
+    if (mode !== 'stay') await reopen()
+    expect(submit().disabled).toBe(true)
+    expect(container.querySelector('[data-testid="invite-waiting"]')?.textContent).toContain(REQUEST_ID)
+    await send()
+    expect(writes(sent)).toEqual([`POST ${INVITES}`])
+    saved = true
+    await act(async () => { late(answer(ISSUED)) })
+    expect(link()).toBeNull()
+    expect(submit().disabled).toBe(true)
+    await act(async () => { fireEvent.click(container.querySelector('section .refresh-btn')!) })
+    await waitFor(() => expect(submit().disabled).toBe(false))
+    expect(container.querySelector('[data-testid="invite-waiting"]')).toBeNull()
+    expect(link()).toBeNull()
+    expect(shellToasts.value).toHaveLength(0)
+    expect(writes(sent)).toEqual([`POST ${INVITES}`])
+  })
+
+  it('retries only on explicit choice with the old address and grant, even when the form remounted', async () => {
+    let requests = 0
+    const sent = await open('invites', {
+      [`GET ${INVITES}`]: () => answer({ invites: requests === 2 ? [INVITE] : [] }),
+      [`POST ${INVITES}`]: () => {
+        if (++requests === 1) throw new TypeError('response lost')
+        return answer({ code: 'invite_already_issued', error: 'issued', invite_id: REQUEST_ID }, 409)
+      },
+    })
+    await send()
+    await reopen()
+    expect(requests).toBe(1)
+    const retry = container.querySelector<HTMLButtonElement>('[data-action="retry-issue"]')!
+    expect(retry.disabled).toBe(false)
+    await act(async () => { fireEvent.click(retry); fireEvent.click(retry) })
+    await waitFor(() => expect(submit().disabled).toBe(false))
+    const bodies = sent.filter(row => row.route === `POST ${INVITES}`).map(row => row.body)
+    const body = JSON.stringify({ role: 'member', permission_set_id: 'read', request_id: REQUEST_ID })
+    expect(bodies).toEqual([body, body])
+    expect(link()).toBeNull()
+    expect(shellToasts.value).toHaveLength(0)
   })
 
   it('does not guess a public origin from a mounted API', async () => {
@@ -164,7 +238,7 @@ describe('Invitation and allowlist changes', () => {
     await send()
     saved = true
     await act(async () => { release(answer(ISSUED)) })
-    await waitFor(() => expect(container.querySelector('[data-invite-id="inv-new"]')).not.toBeNull())
+    await waitFor(() => expect(container.querySelector(`[data-invite-id="${REQUEST_ID}"]`)).not.toBeNull())
     expect(link()).toBeNull()
     expect(shellToasts.value).toHaveLength(0)
     expect(submit().disabled).toBe(false)
@@ -215,7 +289,7 @@ describe('Invitation and allowlist changes', () => {
 
   it.each([
     ['allowlist', ALLOW, 'registrations', ENTRY, 'reg-new'],
-    ['invites', INVITES, 'invites', INVITE, 'inv-new'],
+    ['invites', INVITES, 'invites', INVITE, REQUEST_ID],
   ] as const)('blocks a repeat after a doubtful removal and a failed read (%s)', async (tab, path, key, row, id) => {
     let reads = 0
     const sent = await open(tab, {

@@ -19,6 +19,16 @@ invitations only and revoke none. The steps are in
 | `GET /api/v1/auth/invites` | 200 with every invitation, and no token. |
 | `DELETE /api/v1/auth/invites/<invite_id>` | 204 with no body. |
 
+The dashboard adds a final `request_id` to the POST body. Its canonical
+lowercase UUIDv7 is the public invitation ID, separate from the secret in
+the link. A client can use the same ID and body to retry a lost response.
+The writer accepts at most one invitation per ID. Reuse gets 409 even
+after revocation. The list can confirm that the invitation exists, but it
+does not disclose its token. An empty list immediately after a timeout
+cannot rule out a delayed write. Never retry that attempt with a fresh ID.
+Old clients can omit the field. Update the server before the dashboard,
+since older servers refuse unknown fields.
+
 An issued invitation is answered as
 
 ```json

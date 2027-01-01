@@ -21,8 +21,11 @@ val path : string
 
 (** [body] is [{"role": ...}] with ["member"], ["admin"] or ["player"], or
     [{"role": "member", "permission_set_id": ...}], with the members in this
-    order and no other member; anything else is a 400, a permission set beside
-    another role too. The person who joins through an invitation with a
+    order. A final [request_id] may name an attempt with a canonical
+    lowercase UUIDv7. It is the public [invite_id]. Reusing it, even after
+    revocation or with different rights, returns 409 without another link.
+    Other fields, invalid ids and a set beside another role are a 400.
+    The person who joins through an invitation with a
     [permission_set_id] holds that set from their admission on, so their first
     request is judged with it. The answer is a 200
     [{"invite_id": ..., "role": ..., "expires_at_ms": ..., "link": ...}].

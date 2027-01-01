@@ -95,6 +95,7 @@ export function useEntryChanges<T extends { readonly id: string }>(kind: 'invite
       if (!wanted()) return
       if (!res.ok && classifyOutboxApiError(res.error) === 'rejected') {
         setProblem(res.error.message)
+        if (res.error.status === 409) await reload()
         return
       }
       const current = await reload()

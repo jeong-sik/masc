@@ -255,6 +255,38 @@ let skip_for_superuser () = if Unix.geteuid () = 0 then Alcotest.skip ()
 
 (* ---- the cases ---- *)
 
+let an_issue_attempt_is_unique () =
+  with_installation (fun t ->
+    let admin = Some t.admin in
+    let key = "0198a4b0-0000-7000-8000-000000000001" in
+    let issue role =
+      let body = Printf.sprintf {|{"role":%S,"request_id":%S}|} role key in
+      I.issue t.routes (request admin) ~body
+    in
+    let before = List.length (listed (I.list t.routes (read admin))) in
+    let first = issued ~role:"member" (issue "member") in
+    Alcotest.(check string) "the public address names the attempt" key first.invite_id;
+    Alcotest.(check bool) "the token is independent" false (String.equal first.token key);
+    let duplicate role =
+      let reply = issue role in
+      Alcotest.(check int) "already recorded" 409 (code reply);
+      Alcotest.(check (option json)) "same address" (Some (`String key)) (member "invite_id" reply);
+      Alcotest.(check (option json)) "no link on replay" None (member "link" reply)
+    in
+    duplicate "member";
+    duplicate "admin";
+    let rows = listed (I.list t.routes (read admin)) in
+    Alcotest.(check int) "one new invitation" (before + 1) (List.length rows);
+    Alcotest.(check (option json)) "no change of role"
+      (Some (`String "member")) (List.assoc_opt "role" (List.assoc key rows));
+    Alcotest.(check int) "revoke" 204 (code (I.revoke t.routes (request admin) ~invite_id:key));
+    duplicate "member";
+    let rows = listed (I.list t.routes (read admin)) in
+    Alcotest.(check int) "no second issue after revocation" (before + 1) (List.length rows);
+    Alcotest.(check (option json)) "still revoked"
+      (Some (`String "revoked")) (List.assoc_opt "status" (List.assoc key rows)))
+;;
+
 let an_admin_issues_and_revokes () =
   with_installation (fun t ->
     let admin = Some t.admin in
@@ -346,6 +378,9 @@ let a_request_that_is_refused () =
       ; "a role that is not text", {|{"role":1}|}
       ; "another member", {|{"role":"member","expires_at_ms":1}|}
       ; "the role twice", {|{"role":"member","role":"admin"}|}
+      ; "invalid request id", {|{"role":"member","request_id":".."}|}
+      ; "noncanonical request id", {|{"role":"member","request_id":"0198A4B0-0000-7000-8000-000000000001"}|}
+      ; "duplicate request id", {|{"role":"member","request_id":"0198a4b0-0000-7000-8000-000000000001","request_id":"0198a4b0-0000-7000-8000-000000000002"}|}
       ; "an Admin with a permission set", {|{"role":"admin","permission_set_id":"set-1"}|}
       ; "a Player with a permission set", {|{"role":"player","permission_set_id":"set-1"}|}
       ; "a permission set id that is not one", narrowed_body ".."
@@ -608,6 +643,7 @@ let () =
     "login_invite_routes"
     [ ( "invitations"
       , [ Alcotest.test_case "an Admin issues and revokes" `Quick an_admin_issues_and_revokes
+        ; Alcotest.test_case "one invitation per attempt" `Quick an_issue_attempt_is_unique
         ; Alcotest.test_case "a Member does not" `Quick a_member_does_not_invite
         ; Alcotest.test_case "refused" `Quick a_request_that_is_refused
         ; Alcotest.test_case "an Admin lists every invitation" `Quick an_admin_lists_every_invitation

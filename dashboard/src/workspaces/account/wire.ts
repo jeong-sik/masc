@@ -17,6 +17,7 @@ import type { Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { asCount } from '../../lib/json-coerce'
 import { isAuthzId } from './authz-id'
+import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 
 export function nonEmptyString(v: unknown): string | null {
   return typeof v === 'string' && v.length > 0 ? v : null
@@ -248,6 +249,7 @@ export function readAccountList<T>(
 ): Promise<Result<T, ApiError>> {
   return apiReadOnce<T>({ method: 'GET', path, cache: 'no-store' }, {
     ...options,
+    timeoutMs: DEFAULT_GET_TIMEOUT_MS,
     decode(raw, status) {
       if (status !== 200 || !isRecord(raw) || 'error' in raw) throw new Error('계정 목록을 확인하지 못했습니다.')
       return read(raw)
@@ -630,22 +632,24 @@ export function listInvites(fetchImpl?: typeof fetch, signal?: AbortSignal): Pro
   return readAccountList('/api/v1/auth/invites', decodeInvitesList, { fetchImpl, signal })
 }
 
-export function issueInvite(gift: InviteGift, fetchImpl?: typeof fetch): Promise<Result<IssuedInvite, ApiError>> {
+export function issueInvite(gift: InviteGift, requestId: string, fetchImpl?: typeof fetch): Promise<Result<IssuedInvite, ApiError>> {
   const body = gift.role === 'member' && gift.permissionSetId !== null
     ? { role: gift.role, permission_set_id: gift.permissionSetId }
     : { role: gift.role }
-  return apiMutate<IssuedInvite>('POST', '/api/v1/auth/invites', body, {
-    fetchImpl,
+  return apiMutate<IssuedInvite>('POST', '/api/v1/auth/invites', { ...body, request_id: requestId }, {
+    fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS,
     decode(raw, status) {
       const issued = decodeIssuedInvite(raw)
-      if (status !== 200 || issued.role !== gift.role) throw new Error('요청한 역할의 초대를 확인하지 못했습니다.')
+      if (status !== 200 || issued.role !== gift.role || issued.id !== requestId) throw new Error('요청한 역할의 초대를 확인하지 못했습니다.')
       return issued
     },
   })
 }
 
 export function revokeInvite(id: string, fetchImpl?: typeof fetch): Promise<Result<null, ApiError>> {
-  return apiMutate<null>('DELETE', `/api/v1/auth/invites/${encodeURIComponent(id)}`, undefined, { fetchImpl, decode: decodeNoContent })
+  return apiMutate<null>('DELETE', `/api/v1/auth/invites/${encodeURIComponent(id)}`, undefined, {
+    fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS, decode: decodeNoContent,
+  })
 }
 
 // ── Allowlist (Admin-only) ──────────────────────────────────────────────
@@ -738,7 +742,7 @@ export function registerAllowlist(
     '/api/v1/auth/allowlist',
     permissionSetId === null ? body : { ...body, permission_set_id: permissionSetId },
     {
-      fetchImpl,
+      fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS,
       decode(raw, status) {
         if (status !== 200) throw new Error('허용 목록 등록 결과를 확인하지 못했습니다.')
         return decodeRegisteredAllowlist(raw)
@@ -748,7 +752,9 @@ export function registerAllowlist(
 }
 
 export function removeAllowlist(id: string, fetchImpl?: typeof fetch): Promise<Result<null, ApiError>> {
-  return apiMutate<null>('DELETE', `/api/v1/auth/allowlist/${encodeURIComponent(id)}`, undefined, { fetchImpl, decode: decodeNoContent })
+  return apiMutate<null>('DELETE', `/api/v1/auth/allowlist/${encodeURIComponent(id)}`, undefined, {
+    fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS, decode: decodeNoContent,
+  })
 }
 
 // ── Permission Sets & Member Attachments (Admin-only, RFC #57350 L2/L6) ─

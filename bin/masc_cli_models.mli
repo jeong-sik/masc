@@ -14,7 +14,9 @@ val last_check : base_path:string -> port:int -> int
     call, in turn, until one can work, by the rule of [masc models check]. It
     prints what came of each and returns the exit status. On a running
     server it asks each account on the file read by setup. An unconfirmed
-    check stops the sequence. *)
+    check stops the sequence. Only an unowned workspace may check through
+    clients in the setup process. Failure to identify or reach its owner
+    stops the check before any account is asked. *)
 
 val load_saved : config_root:string -> base_path:string -> port:int -> int
 (** The last step of [masc setup]: the server that runs the workspace loads the

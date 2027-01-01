@@ -96,7 +96,7 @@ class Commands(unittest.TestCase):
             [str(MASC), 'setup', '--no-browser', '--base-path', str(self.base), '--port', port],
             env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
 
-    def running_server(self, *checks, listings=()):
+    def running_server(self, *checks, listings=(), ready=200):
         """The next stream or listing per read, and SAVED to other requests."""
         listings = iter(listings)
         sent, checks = [], list(checks)
@@ -113,7 +113,10 @@ class Commands(unittest.TestCase):
                 self.wfile.write(body.encode())
 
             def do_GET(self):
-                self.answer('{}', status=200 if self.path in ('/health/ready', '/auth/session') else 404)
+                if self.path == '/health/ready':
+                    self.answer('{}', status=ready)
+                else:
+                    self.answer('{}', status=200 if self.path == '/auth/session' else 404)
 
             def do_POST(self):
                 sent.append((self.path, json.loads(self.rfile.read(int(self.headers['content-length'])))))
@@ -382,6 +385,29 @@ steps = [{ service = "own", model = "tiny" }]
         self.assertTrue(all(value.version == 7 for value in ids))
         self.assertEqual([body['steps'] for body in received],
                          [[dict(OPUS, accounts=['claude-code'])], [dict(tiny, accounts=['own-server'])]])
+
+    def test_an_owner_that_cannot_check_never_falls_back_to_this_process(self):
+        local, _ = self.order_of_two()
+        started = self.root / 'client-started'
+        (self.root / 'bin/claude').write_text(f'#!/bin/sh\necho called >> "{started}"\nexit 1\n')
+        sent, port = self.running_server(ready=503)
+        local.asked.clear()
+        # A running workspace advertises one port. Its readiness can fail
+        # there, and a caller can also have selected another port.
+        for selected in (port, local.address.rpartition(':')[2]):
+            for setup in (False, True):
+                with self.subTest(port=selected, setup=setup):
+                    if setup:
+                        ended = self.masc_setup(selected)
+                    else:
+                        ended = subprocess.run(
+                            [str(MASC), 'models', 'check-default', '--base-path', str(self.base), '--port', selected],
+                            env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+                    self.assertEqual(ended.returncode, NOBODY_CAN_WORK if setup else 1, ended.stdout + ended.stderr)
+                    self.assertFalse(started.exists(), ended.stdout + ended.stderr)
+                    self.assertEqual(local.asked, [])
+                    self.assertEqual(sent, [])
+                    self.assertIn('starting' if selected == port else f'--port {port}', ended.stderr)
 
     def test_check_default_cannot_claim_an_unconfirmed_reply_or_ask_the_next_account(self):
         # Two configured calls. A refusal can move to the next. An unreadable

@@ -466,13 +466,15 @@ let one_can_work ~clock ~base_path ~port ~expected_revision (config : Schema.con
         | Ok { step = _; outcome = (Ok _ | Error _) } | Error _ ->
           failed "The local check did not confirm this account.")
   in
-  match Option.bind config.default_runtime_id (order_called config) with
-  | None -> Ok (here ())
-  | Some order ->
-    (match Remote.find ~clock ~base_path ~port with
-     | Ok (Remote.Running_server server) -> through server order
-     (* Nothing is written, so whoever holds the workspace does not matter. *)
-     | Ok No_server | Error (_ : string) -> Ok (here ()))
+  (* Even a check that writes no settings asks a model. Only an unowned
+     workspace may use this process's accounts and client environment. *)
+  let* target = Remote.find ~clock ~base_path ~port in
+  match target with
+  | No_server -> Ok (here ())
+  | Running_server server ->
+    (match Option.bind config.default_runtime_id (order_called config) with
+     | Some order -> through server order
+     | None -> Error "The workspace server needs a default model order to check. Run masc models found.")
 ;;
 
 let last_check ~base_path ~port =

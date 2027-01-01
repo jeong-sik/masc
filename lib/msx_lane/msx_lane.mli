@@ -46,20 +46,30 @@ type sprite = {
   color : int;  (** raw color byte: low nibble color, bit 7 = EC (x-32) *)
 }
 
-(** A sound cartridge in slot 1, beside the image: the cartridge sits in
-    slot 2 and the disk interface in slot 3-3, so slot 1 takes it with either.
-    An SCC sound cartridge is not offered: the core keeps it in slot 2, where
-    a game cartridge goes. *)
+(** Konami's sound cartridges. They have no ROM and go in slot 2, which a game
+    cartridge takes and a disk leaves free: the disk interface sits in slot
+    3-3. *)
+type slot2_sound_cartridge =
+  | Scc  (** an SCC and nothing else, openMSX's [scc] *)
+  | Scc_snatcher  (** Snatcher's: an SCC-I and 64 KB of RAM *)
+  | Scc_sd_snatcher  (** SD Snatcher's: the same at other block numbers *)
+  | Scc_expanded  (** both halves, 128 KB, openMSX's [scc+] *)
+
+(** A sound cartridge beside the image. *)
 type sound_cartridge =
   | Fm_pac
       (** Panasoft's FM-PAC: a YM2413 at 0x7FF4/0x7FF5 (and at ports
           0x7C/0x7D while 0x7FF6 bit 0 is set), the FM-BIOS from
           [fmpac.rom] ({!read_bios}) and 8190 bytes of SRAM, answering in
-          page 1 of slot 1. Each load plugs one with blank SRAM; a
-          checkpoint keeps it with its SRAM. *)
+          page 1 of slot 1, beside a cartridge or a disk. Each load plugs one
+          with blank SRAM; a checkpoint keeps it with its SRAM. *)
+  | Beside_a_disk of slot2_sound_cartridge
+      (** Only a {!Disk_file} load takes one. Each load plugs one with its RAM
+          at 0xFF; a checkpoint keeps it with its RAM. *)
 
 val sound_cartridge_to_string : sound_cartridge -> string
-(** The wire spelling: ["fmpac"]. *)
+(** The wire spelling: ["fmpac"], and for the others the core's name of the
+    cartridge ([Msx.mapper_name]). *)
 
 val sound_cartridge_of_string : string -> (sound_cartridge, string) result
 (** Inverse of {!sound_cartridge_to_string}; any other text is [Error]
@@ -84,12 +94,12 @@ type observation = {
   sprites : sprite list;  (** SAT entries before the 0xD0 terminator *)
   cartridge : string option;  (** cartridge file name, if one is plugged in *)
   disk : string option;
-      (** floppy image file name (.dsk), if one is in the drive. A disk boots
-          through the interface ROM that takes the cartridge slot, so a disk
-          and a cartridge cannot both run — see {!load}. *)
+      (** floppy image file name (.dsk), if one is in the drive. A load takes
+          one image, so a disk and a game cartridge are never both in — see
+          {!load}. *)
   sound_cartridge : sound_cartridge option;
-      (** the sound cartridge in slot 1, read from the machine itself: a
-          restored checkpoint names the one it holds. *)
+      (** the sound cartridge, read from the machine itself: a restored
+          checkpoint names the one it holds. *)
 }
 
 type entry = { at_frame : int; who : string; key_name : string; down : bool }
@@ -311,10 +321,11 @@ val load :
     core's guess; [loaded.cartridge_mapper] says which. A [Disk_file] has no
     mapper and does not look at [rom_db].
 
-    [sound_cartridge] plugs a sound cartridge into slot 1 at power-on, before
-    the boot runs; [None] leaves slot 1 empty. [Some Fm_pac] with a BIOS
-    whose [fmpac] is [No_fmpac_rom] is refused as {!Dependency_unavailable}
-    naming [fmpac.rom]; nothing is replaced.
+    [sound_cartridge] plugs a sound cartridge in at power-on, before the boot
+    runs; [None] plugs none. [Some Fm_pac] with a BIOS whose [fmpac] is
+    [No_fmpac_rom] is refused as {!Dependency_unavailable} naming [fmpac.rom],
+    and [Some (Beside_a_disk _)] with a [Cartridge_file] as {!Invalid_request}:
+    both want slot 2. Nothing is replaced then.
 
     A [Disk_file] boots through the warm-up replay: {!disk_boot_frames} of
     C-BIOS, then [Msx.boot_disk] re-enters the image's boot sector with the

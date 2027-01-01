@@ -2478,6 +2478,16 @@ let all =
       ~consumers:[ "Server_routes_http_routes_office_editor" ]
       ~category:Dashboard
       "File holding the secret shared with the ONLYOFFICE Docs server, which calls it JWT_SECRET (at least 32 bytes)"
+  ; setting
+      ~effective:(Reader (fun () -> display_string_option (Office_editor_setting.socket_folder ())))
+      ~env_name:Office_editor_setting.socket_folder_store_name
+      ~exposure:(Toml_only Office_editor_setting.socket_folder_toml_key)
+      ~value_kind:String
+      ~default:Setting_display.Unset
+      ~applies:After_restart
+      ~consumers:[ "Server_office_editor_sockets" ]
+      ~category:Dashboard
+      "Folder of the two sockets that connect masc with an ONLYOFFICE Docs container that has no network. Set, masc itself listens at dashboard.office_editor_url"
   ; shipped_file_setting
       ~range:(float_range ~min:60.0 ~max:(7.0 *. Masc_time_constants.day) ())
       ~effective:

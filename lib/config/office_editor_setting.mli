@@ -21,3 +21,10 @@ val secret_file_store_name : string
 val secret_file : unit -> string option
 (** The path of the file that holds the shared secret, [JWT_SECRET] on the
     editor's side. *)
+
+val socket_folder_toml_key : string
+val socket_folder_store_name : string
+
+val socket_folder : unit -> string option
+(** The folder of the two sockets through which an editor without a network is
+    reached and reaches masc. [None] when the editor has a network. *)

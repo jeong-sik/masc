@@ -212,6 +212,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'dashboard.office_editor_url': ['엑셀 편집기 주소', '엑셀 파일을 고칠 ONLYOFFICE Docs 서버입니다. 대시보드와 호스트 이름이 달라야 합니다. 비워 두면 엑셀 파일을 보기만 합니다.'],
   'dashboard.office_editor_masc_url': ['엑셀 편집기가 masc를 부르는 주소', '편집기 서버가 파일을 읽고 저장을 알릴 때 씁니다. 컨테이너 안에서는 브라우저가 쓰는 주소와 다를 수 있습니다.'],
   'dashboard.office_editor_secret_file': ['엑셀 편집기와 나누는 비밀값 파일', '비밀값이 든 파일의 경로입니다. 비밀값은 32바이트 이상이고, 편집기 서버의 `JWT_SECRET`과 같아야 합니다.'],
+  'dashboard.office_editor_socket_folder': ['엑셀 편집기와 잇는 소켓 폴더', '편집기를 네트워크 없이 켤 때 적습니다. 적으면 masc가 「엑셀 편집기 주소」에서 직접 듣고 편집기에 이어 줍니다.'],
   'operator.keeper_list_cache_ttl_sec': ['Keeper 목록을 다시 쓰는 시간', '0이면 매번 새로 읽습니다.'],
   'operator.workspace_file_max_read_bytes': ['IDE가 한 번에 읽고 쓰는 파일의 최대 크기'],
   'operator.executor_domain_count': ['계산에 쓰는 코어 수', '0이면 이 컴퓨터에 맞춰 정합니다.'],

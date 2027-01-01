@@ -709,6 +709,7 @@ let run
         (fun line -> Log.Server.warn "%s" line)
         (Server_person_integrations.start_lines ~base_path);
       Option.iter (fun on_ready -> on_ready ()) on_ready);
+    Server_office_editor_sockets.start ~sw:serving_sw ~net ~clock ~address ~port:config.port;
     serve ~sw:serving_sw ~clock ~http_mode ~config ~socket ~https_listener ~trust_policy table;
     Ok ()
   in

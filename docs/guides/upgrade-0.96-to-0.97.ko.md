@@ -85,7 +85,7 @@ Apple Container 문서 변환, 엑셀 편집, 맥 앱, VM 인터넷처럼 새로
 
 | 쓴 것 | 되돌리기 전에 할 일 |
 | --- | --- |
-| 엑셀 편집 | `runtime.toml`에서 `dashboard.office_editor_url`, `dashboard.office_editor_masc_url`, `dashboard.office_editor_secret_file`을 지웁니다. |
+| 엑셀 편집 | `runtime.toml`에서 `dashboard.office_editor_url`, `dashboard.office_editor_masc_url`, `dashboard.office_editor_secret_file`, `dashboard.office_editor_socket_folder`를 지웁니다. |
 | 문서 변환 | `[sandbox]`에 `document_renderer_runtime`이 있으면 그 줄을 지웁니다. v0.97.0에서 새로 만든 작업 공간에는 처음부터 들어 있습니다. |
 | Firecracker 작업자 메모리 | `sandbox.firecracker_worker_memory`를 지웁니다. |
 | VM 인터넷 스위치 | 스위치를 끕니다. 줄만 지우면 VM의 인터넷이 열린 채 남습니다. 닫는 명령은 [Firecracker 안내서](FIRECRACKER.md#vm-인터넷-켜고-끄기)에 있습니다. |

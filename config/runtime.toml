@@ -719,10 +719,14 @@ agent_stuck_threshold_sec = 900.0
 # to every port of its host.
 # office_editor_url = "https://office.example.com"
 # Where that server reaches masc, seldom the address a browser uses.
-# office_editor_masc_url = "http://host.docker.internal:8935"
+# office_editor_masc_url = "http://masc.internal:8935"
 # The file with the secret of at least 32 bytes that the server and masc share,
 # JWT_SECRET there. Only its owner may read it.
 # office_editor_secret_file = "/path/outside/the/config/root/office-editor-secret"
+# The folder of the two sockets that connect masc with an editor whose container
+# has no network. masc then listens at office_editor_url itself, so that address
+# is http:// with localhost or a loopback address. Read when masc starts.
+# office_editor_socket_folder = "/path/of/the/sockets"
 
 [web_search]
 # Use an HTTP(S) base with an optional port and path prefix. Omit queries and

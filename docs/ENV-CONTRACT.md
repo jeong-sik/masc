@@ -288,10 +288,11 @@ only shown.
 | Key | Default | Effect |
 | --- | --- | --- |
 | `[dashboard] office_editor_url` | `(none)` | Where a browser, and masc, reach the editor. Its host name has to differ from the dashboard's: a browser sends the login cookie to every port of a host. A dashboard that is already open may frame the editor after a reload. |
-| `[dashboard] office_editor_masc_url` | `(none)` | Where the editor's server reaches masc, `http://host.docker.internal:8935` from a container on the same Mac. That host is let in for the file of one edit and for the news of its saves, and, while masc tries what a save loses, for the script and the workbook of that trial. The editor signs each of these requests except the one for the trial's workbook, whose address is a random name that ends with the trial. |
+| `[dashboard] office_editor_masc_url` | `(none)` | Where the editor's server reaches masc, `http://masc.internal:8935` in a container set up as in the [guide](guides/excel-editing.ko.md). That host is let in for the file of one edit and for the news of its saves, and, while masc tries what a save loses, for the script and the workbook of that trial. The editor signs each of these requests except the one for the trial's workbook, whose address is a random name that ends with the trial. |
 | `[dashboard] office_editor_secret_file` | `(none)` | Absolute path of the file that holds the shared secret of at least 32 bytes, the editor's `JWT_SECRET`. The file belongs to the server's user, is readable by its owner alone, and lies outside the config root and `.masc/secrets`. masc reads it at each request, so a change needs no restart, but an edit that is still open can no longer be saved: close them first. |
+| `[dashboard] office_editor_socket_folder` | `(none)` | Absolute path of the folder of the two sockets that connect masc with an editor whose container has no network. masc then listens at `office_editor_url` itself and carries each connection to `editor.sock`, so that address is `http://` with `localhost` or a loopback address and a port. It opens `masc.sock`, which leads to its own port. Read when masc starts, and so is the port of `office_editor_url` while this key is set. |
 
-A build without these three keys refuses a `runtime.toml` that has them. Take them
+A build without these four keys refuses a `runtime.toml` that has them. Take them
 out before going back to an earlier build.
 
 ## Rules for New Environment Variables

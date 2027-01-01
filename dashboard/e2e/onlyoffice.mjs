@@ -34,6 +34,11 @@ export function startEditor(secret, ...settings) {
   }
 }
 
+/** Set up as the guide sets it up: no network, and the two sockets of masc in `sockets`. */
+export const startEditorWithoutNetwork = (secret, sockets) => docker('run', '--detach', '--memory', '4g', '--network', 'none',
+  '--env', `JWT_SECRET=${secret}`, '--env', 'PLUGINS_ENABLED=false', '--env', 'ALLOW_PRIVATE_IP_ADDRESS=true',
+  '--volume', `${ours}:/masc:ro`, '--volume', `${sockets}:/run/masc`, '--entrypoint', 'bash', image, '/masc/start.sh')
+
 export async function until(what, limit, ready) {
   for (const end = Date.now() + limit; Date.now() < end; await new Promise(next => setTimeout(next, 1_000))) {
     if (await ready()) return

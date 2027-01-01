@@ -1442,6 +1442,7 @@
   eio.mock
   eio_main
   httpun
+  ipaddr
   masc.agent_core.digest
   masc.attachment_store
   masc.config

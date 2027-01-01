@@ -8,12 +8,12 @@ import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { appendFile, mkdir, mkdtemp, open as openFile, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
-import { connect, createServer } from 'node:net'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, extname, join, resolve } from 'node:path'
 import * as playwright from 'playwright'
 import {
-  compared, docker, editorStarts, MASC_SETTINGS, OPEN_MS, root, SAVE_MS, serverProcess, START_MS, startEditor, typeOneInZ1, until,
+  compared, docker, editorStarts, OPEN_MS, root, SAVE_MS, serverProcess, START_MS, startEditorWithoutNetwork, typeOneInZ1, until,
 } from './onlyoffice.mjs'
 
 const [binary, dashboard, folder, workbook] = process.argv.slice(2).map(path => resolve(path))
@@ -23,34 +23,23 @@ const home = await mkdtemp(join(tmpdir(), 'masc-excel-'))
 const workspace = join(home, 'workspace'), prefix = join(home, 'prefix')
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 
-const listening = async (server, host) => {
-  server.listen(0, host)
-  await once(server, 'listening')
-  return server.address().port
+const freePort = async () => {
+  const reserved = createServer()
+  reserved.listen(0, '127.0.0.1')
+  await once(reserved, 'listening')
+  const { port } = reserved.address()
+  await new Promise(done => reserved.close(done))
+  return port
 }
-let port, origin, carrier, editor, log, masc, stopped
-const sockets = new Set()
+let port, origin, editor, log, masc, stopped
 
 async function start() {
   await mkdir(workspace)
-  const reserved = createServer()
-  try { port = await listening(reserved, '127.0.0.1') }
-  finally { if (reserved.listening) await new Promise(done => reserved.close(done)) }
+  port = await freePort()
 
-  // masc listens on this machine alone. Docker Desktop carries a container's
-  // calls of the host to there, and this does it where Docker does not.
-  carrier = createServer((from) => {
-    const to = connect(port, '127.0.0.1')
-    for (const [one, other] of [[from, to], [to, from]]) {
-      sockets.add(one)
-      one.once('close', () => sockets.delete(one))
-      one.on('error', () => other.destroy()).pipe(other)
-    }
-  })
-  const carried = await listening(carrier, '0.0.0.0')
-
-  const secret = randomUUID() + randomUUID()
-  editor = startEditor(secret, ...MASC_SETTINGS)
+  const secret = randomUUID() + randomUUID(), sockets = join(home, 'sockets')
+  await mkdir(sockets)
+  editor = { id: startEditorWithoutNetwork(secret, sockets), where: `http://127.0.0.1:${await freePort()}` }
   origin = `http://localhost:${port}`
   assert.notEqual(new URL(editor.where).hostname, new URL(origin).hostname)
 
@@ -79,8 +68,9 @@ https_port = 0
 enabled = false
 [dashboard]
 office_editor_url = "${editor.where}"
-office_editor_masc_url = "http://masc.internal:${carried}"
+office_editor_masc_url = "http://masc.internal:8935"
 office_editor_secret_file = "${secretFile}"
+office_editor_socket_folder = "${sockets}"
 `)
   // It compares the workbook with the one the editor saves before anyone types.
   execFileSync(installed, ['document-renderer-setup'], { env, stdio: 'inherit' })
@@ -248,6 +238,9 @@ try {
       return fetch(`${origin}/health/ready`).then(answer => answer.status === 200, () => false)
     }),
   ])
+  for (const path of ['/info/info.json', '/internal/cluster/inactive']) {
+    assert.equal((await fetch(`${editor.where}${path}`)).status, 403, `${path} stays the editor's own`)
+  }
   const serving = serverProcess(editor)
   browser = await playwright.chromium.launch()
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'ko-KR' })
@@ -279,12 +272,6 @@ try {
     if (await exitsWithin(5_000)) return
     masc.kill('SIGKILL')
     if (!await exitsWithin(5_000)) throw new Error('masc did not exit after SIGKILL')
-  })
-  await attempt('close carrier', async () => {
-    for (const socket of sockets) socket.destroy()
-    if (carrier?.listening) await new Promise((resolve, reject) => {
-      carrier.close(error => error ? reject(error) : resolve())
-    })
   })
   await attempt('close server log', () => log?.close())
   await attempt('remove temporary home', () => rm(home, { recursive: true, force: true }))

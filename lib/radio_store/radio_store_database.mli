@@ -62,6 +62,36 @@ val change : writing -> string -> Addon_database.value list -> (int, string) res
 
 (** {1 Observations on this connection} *)
 
+module Request_pages : sig
+  type lookup = {
+    request : string;
+    channel : string;
+    presenter : string;
+    programme : string;
+    controller : int;
+    query : string;
+    created_at : float;
+    updated_at : float;
+  }
+  type recording = {
+    id : Radio_station.Track.t;
+    address : string;
+    artist : string;
+    title : string;
+    seconds : int;
+    file : string option;
+  }
+  type choice = private { choice_id : string; recording : recording }
+  val offer : t -> recording -> (choice, string) result
+  (** Issue an opaque value for a single recording. No selection is recorded here. *)
+  val controller : t -> int
+  val delivered : t -> lookup -> choice list -> pending:string list -> unit
+  (** Accept only for the controller that commissioned this search. A
+      replacement page, even an empty one, supersedes its earlier choices. *)
+  val confirms : t -> lookup -> choice_id:string -> recording -> bool
+  (** Check the presenter's returned choice against the delivered recording. *)
+end
+
 val invitations : writing -> (Radio_store_unread.t -> Radio_store_unread.t) -> (unit, string) result
 val edit_invitations :
   writing -> (Radio_store_unread.t -> Radio_store_unread.t * 'a) -> ('a, string) result

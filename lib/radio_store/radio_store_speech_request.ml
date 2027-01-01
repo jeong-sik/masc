@@ -14,6 +14,7 @@ type spoken = {
   original : string;
   consent : bool;
   delivery : Config.delivery option;
+  request_choice_id : string option;
   cue : string option;
   note : string option;
   alternative : bool option;
@@ -38,7 +39,7 @@ type t = {
 let text read key value = Result.bind (Fields.as_text key value) read
 
 let parse tool fields =
-  let common = [ "channel"; "consent"; "track_id"; "request_id"; "queue_revision";
+  let common = [ "channel"; "consent"; "track_id"; "request_id"; "request_choice_id"; "queue_revision";
                  "allow_station_music"; "delivery"; "break_note" ] in
   let allowed = match tool with
     | Play -> [ "intro" ]
@@ -50,6 +51,7 @@ let parse tool fields =
   let* channel = read (text Text.slug) "channel" in
   let* revision = token "queue_revision" in
   let* listener = token "request_id" in
+  let* request_choice_id = token "request_choice_id" in
   let* track = read (text Track.of_string) "track_id" in
   let* consent = read Fields.as_choice "consent" in
   let* note = read (text Form.private_note) "break_note" in
@@ -63,8 +65,9 @@ let parse tool fields =
   let finish speech = { channel; revision; track; listener; speech } in
   match words with
   | None ->
-    if Option.is_some delivery || Option.is_some note || alternative = Some true then
-      Error "Delivery, private notes and station alternatives require an introduction"
+    if Option.is_some delivery || Option.is_some note || alternative = Some true
+       || Option.is_some request_choice_id then
+      Error "Delivery, private notes, station alternatives and request choices require an introduction"
     else Ok (finish None)
   | Some original ->
     let consent = Option.value ~default:false consent in
@@ -80,10 +83,12 @@ let parse tool fields =
       let* reflection = read (Fields.as_object Form.reflection) "self_review" in
       let* citation = Form.reference fields in
       let* excerpt = token "excerpt_id" in
-      if Option.is_none track && (Option.is_some cue || Option.is_some note) then
+      if Option.is_some request_choice_id && (Option.is_none track || Option.is_none listener) then
+        Error "A request choice requires request_id and track_id"
+      else if Option.is_none track && (Option.is_some cue || Option.is_some note) then
         Error "Listening cues and music notes require a track"
       else
-        Ok (finish (Some { original; consent; delivery; cue; note; alternative; reflection; guest; prompt;
+        Ok (finish (Some { original; consent; delivery; request_choice_id; cue; note; alternative; reflection; guest; prompt;
                            closing = Option.value closing ~default:false; thread; reply; citation; excerpt }))
 
 let read tool args =

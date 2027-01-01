@@ -35,12 +35,13 @@ val unreserved :
 
 val present :
   Radio_store_database.writing -> Radio_store_clock.context -> desk:desk ->
-  author:string -> delivery:Radio_station.Config.delivery -> consent:bool ->
+  author:string -> delivery:Radio_station.Config.delivery -> consent:bool -> request_choice_id:string option ->
   mark_effect:(unit -> unit) -> fits:(Yojson.Safe.t -> bool) ->
   words:string -> reflection:Radio_store_copy.reflection option -> Radio_store_copy.presenter ->
   (outcome, Radio_store_command.trouble) result
 (** Supply the authenticated presenter and a checked proposal, including
-    permission to quote, the invitation and any report. Recheck the
+    permission to quote, the invitation and any report. [request_choice_id]
+    is the presenter's explicit selection for a live written request. Recheck the
     channel, assignment, source of the music and previous exchange in
     the writer. [No_review] leaves live microphone checks to the caller.
     [Repeated] is the existing receipt. The same words are asked about again

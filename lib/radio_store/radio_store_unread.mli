@@ -11,6 +11,9 @@ type invitation = private {
 }
 
 val empty : t
+val controller : t -> int
+(** Which controller can still receive a reply on this connection. *)
+
 val clear : t -> t
 val attach : int -> t -> t
 val remove : string -> t -> t

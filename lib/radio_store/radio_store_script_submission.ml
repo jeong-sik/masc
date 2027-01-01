@@ -166,20 +166,31 @@ let credit db desk (about : Copy.presenter) =
       let* offer = Command.failed (desk.origin { song with offer = None }) in
       Ok { about with song = Some { song with offer } }
 
-(* The listener is the reason for a requested song, selected or written.
-   [claimable] refuses a recording other than the one they selected. *)
-let check_break db ~channel ~scripted ~has_note ~question (about : Copy.presenter) =
+(* A listener's selection is authoritative. For a written request the host
+   explicitly returns one delivered choice. Search ranking is not evidence. *)
+let check_break db (ctx : Clock.context) ~author ~scripted ~has_note ~question
+    ~request_choice_id (about : Copy.presenter) =
   match about.song, about.request with
+  | _ when Option.is_some request_choice_id &&
+           (scripted || question || Option.is_none about.song || Option.is_none about.request) ->
+    invalid "A request choice belongs to a live song introduction for a written request"
   | None, _ -> Ok ()
   | Some _, _ when Laws.planned_break scripted has_note question -> Ok ()
   | Some song, Some id when not question ->
+    let channel = ctx.place.channel.id in
     let selected = Track.to_string song.recording.track in
-    let+ (_ : Requests.kept) = Requests.claimable db id ~channel ~song:selected () in
-    ()
+    let* request = Requests.claimable db id ~channel ~song:selected () in
+    (match scripted, request.request.rq_song, ctx.programme with
+     | true, _, _ -> Ok ()
+     | false, Some _, _ ->
+       if Option.is_some request_choice_id then invalid "Use the listener's own selection" else Ok ()
+     | false, None, None -> invalid "This request needs a current programme"
+     | false, None, Some programme ->
+       Requests.require_choice db request ~presenter:author ~programme ~choice_id:request_choice_id song.recording.track)
   | Some _, _ ->
     invalid "Submit a planned music break with a script and a private reason, after the guest has answered"
 
-let present writer (ctx : Clock.context) ~desk ~author ~delivery ~consent ~mark_effect ~fits
+let present writer (ctx : Clock.context) ~desk ~author ~delivery ~consent ~request_choice_id ~mark_effect ~fits
     ~words ~reflection (about : Copy.presenter) =
   let db = Database.reading writer and station = ctx.station in
   let scripted = delivery = Config.Scripted in
@@ -199,7 +210,8 @@ let present writer (ctx : Clock.context) ~desk ~author ~delivery ~consent ~mark_
   else if not scripted && (has_note || Option.is_some reflection || Option.is_some about.excerpt) then
     invalid "Notes, excerpts and personal observations belong to scripted delivery"
   else
-    let* () = if planned then check_break db ~channel:ctx.place.channel.id ~scripted ~has_note ~question about
+    let* () = if planned || Option.is_some request_choice_id then
+        check_break db ctx ~author ~scripted ~has_note ~question ~request_choice_id about
       else Ok () in
     let* () = match Form.eligible ~scripted ~needs_report about.citation with
       | Error why -> invalid why

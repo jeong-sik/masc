@@ -56,6 +56,7 @@ from news_wire import selected_article
 from panel_mix import Backchannel
 from programme_music import Opening
 from reading_clock import ReadingEnd, SongReady
+from request_search import Recording
 from script_desk import MUSIC_BREAK_GUIDANCE, Approval, checked_reference
 from voice import DialogueVoices, SpeechTiming, VoiceSynthesizer
 
@@ -72,8 +73,7 @@ class AirLiveActionsMixin:
             )
         if track is not None:
             latest = self.store.get_track(track["id"])
-            fields = ("source", "artist", "title", "seconds", "url", "local_path")
-            if latest is None or any(track[k] != latest[k] for k in fields):
+            if latest is None or Recording.of(track) != Recording.of(latest):
                 raise RetryableRefusal(
                     "recording_changed",
                     "Selected recording changed during synthesis; review the introduction",
@@ -206,6 +206,7 @@ class AirLiveActionsMixin:
         thread_id: str | None = None,
         panel_reply_id: str | None = None,
         request_id: str | None = None,
+        request_choice_id: str | None = None,
         queue_revision: str | None = None,
         now: float | None = None,
         mark_effect=None,
@@ -221,6 +222,7 @@ class AirLiveActionsMixin:
                 break_note=break_note, report=report, allow_station_music=allow_station_music,
                 track_id=track_id, listen_for=listen_for, ask_guest=ask_guest, no_reply=no_reply,
                 question=question, thread_id=thread_id, panel_reply_id=panel_reply_id, request_id=request_id,
+                request_choice_id=request_choice_id,
                 queue_revision=queue_revision, now=now, mark_effect=mark_effect,
             )
 
@@ -332,6 +334,7 @@ class AirLiveActionsMixin:
         thread_id: str | None = None,
         panel_reply_id: str | None = None,
         request_id: str | None = None,
+        request_choice_id: str | None = None,
         now: float | None = None,
         mark_effect=None,
         queue_revision: str | None = None,
@@ -438,6 +441,14 @@ class AirLiveActionsMixin:
             req_id = token(request_id)
             req_row = self.store.check_listener_request(req_id, ch.id, track_id)
 
+        if delivery is None:
+            delivery = st.script_delivery if actor else Delivery.AD_LIB
+        if request_choice_id is not None and (
+            actor is None or track is None or req_row is None or req_row["track_id"] is not None
+            or delivery != Delivery.AD_LIB or clean_guest is not None or approval is not None
+        ):
+            raise Refusal("invalid_input", "A request choice belongs to a live introduction for a written request")
+
         if excerpt_id is not None:
             if not actor or (delivery or st.script_delivery) != Delivery.SCRIPTED:
                 raise ValueError("An excerpt requires a scripted presenter introduction")
@@ -454,23 +465,23 @@ class AirLiveActionsMixin:
                 "ask_guest": clean_guest,
             }
 
-        if delivery is None:
-            delivery = st.script_delivery if actor else Delivery.AD_LIB
-
         if allow_station_music and (not track or request_id or (approval is None and delivery != Delivery.SCRIPTED)):
             raise ValueError("Station alternatives require a scripted song without a listener request")
 
-        def check_music_break(station: StationConfig, current: ChannelConfig, at: float):
+        def check_music_break(station: StationConfig, current: ChannelConfig, at: float, request: dict | None):
             if not (track and actor):
                 return
             show = current.current_show(at, station.tz())[0]
-            if not (show and show.review_music_breaks):
+            if request_choice_id is None and not (show and show.review_music_breaks):
                 return
             if clean_guest:
                 raise ValueError("Ask the guest without track_id. Hear the answer before choosing a music break.")
-            # The listener is the reason for the song. `check_listener_request`
-            # has refused a recording other than the one they selected.
-            if req_row is not None:
+            # A listener's own selection has already been checked by the
+            # store. A written request needs the host's explicit choice.
+            if request is not None:
+                if delivery == Delivery.AD_LIB and request["track_id"] is None:
+                    self.request_searches.require(request, actor, issued, self.store.controller_generation,
+                                                  track, request_choice_id)
                 return
             if delivery != Delivery.SCRIPTED or break_note is None:
                 raise ValueError(MUSIC_BREAK_GUIDANCE)
@@ -478,7 +489,7 @@ class AirLiveActionsMixin:
         def submit_if_needed(station: StationConfig, current: ChannelConfig, at: float) -> dict | None:
             if approval is not None:
                 return None
-            check_music_break(station, current, at)
+            check_music_break(station, current, at, req_row)
             if break_note is not None and (not track or delivery != Delivery.SCRIPTED):
                 raise ValueError("A private break_note belongs to a scripted song introduction")
             if self_review is not None and delivery != Delivery.SCRIPTED:
@@ -530,8 +541,11 @@ class AirLiveActionsMixin:
                     )
                 self._check_music_turn(current, issued, at)
             self._check_intro(ch.id, track, previous_id, now=at)
+            current_request = None
             if req_row:
-                self.store.check_listener_request(req_row["id"], ch.id, track_id)
+                current_request = self.store.check_listener_request(req_row["id"], ch.id, track_id)
+                if track and current_request["track_id"] != req_row["track_id"]:
+                    raise Refusal("request_changed", "The listener's selection changed. Read radio_requests again.")
             if approval is not None:
                 self.scripts.check_approval(approval, at)
                 if clean_guest and self.config.station.review_prepared_replies and not self._preparation_wired(clean_guest):
@@ -540,9 +554,8 @@ class AirLiveActionsMixin:
                         "A prepared answer requires the guest's direct panel output and --prepare-panel",
                     )
             else:
-                # The station can change during synthesis.
-                if duration is not None:
-                    check_music_break(self.config.station, current, at)
+                # Check again before synthesis and inside the queue transaction.
+                check_music_break(self.config.station, current, at, current_request)
                 if actor and track and reserve_desk.origin(self, current, actor, track, at):
                     raise ValueError("An offered recording requires a scripted introduction and independent review")
                 if track_id:
@@ -794,6 +807,7 @@ class AirLiveActionsMixin:
         delivery: Delivery | None = None,
         consent: bool = False,
         request_id: str | None = None,
+        request_choice_id: str | None = None,
         queue_revision: str | None = None,
         now: float | None = None,
         mark_effect=None,
@@ -802,8 +816,11 @@ class AirLiveActionsMixin:
             return await self.speak(
                 actor=actor, text=intro, consent=consent, channel=channel, track_id=track_id, delivery=delivery,
                 break_note=break_note, allow_station_music=allow_station_music,
-                request_id=request_id, now=now, mark_effect=mark_effect, queue_revision=queue_revision,
+                request_id=request_id, request_choice_id=request_choice_id,
+                now=now, mark_effect=mark_effect, queue_revision=queue_revision,
             )
+        if request_choice_id is not None:
+            raise Refusal("invalid_input", "A request choice requires a spoken introduction")
         if allow_station_music:
             raise ValueError("Station alternatives require a scripted song introduction")
         if break_note is not None:

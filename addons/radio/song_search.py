@@ -11,11 +11,12 @@ from typing import assert_never
 from air import AirEngine
 from hub import BroadcastHub
 from inputs import Refusal, require_enum, require_int, require_str
-from models import TrackSource, apple_song_id, keeper_track, plain, slug, spotify_track_uri, video_id
+from models import TrackSource, apple_song_id, keeper_track, plain, slug, spotify_track_uri, token, video_id
 from panel_inbox import first_reply_window
+from request_search import SearchPage, WrittenRequest
 import reserve_desk
 from search import AutomaticFiles, ComparisonPool, Gaps, TrackSearcher, Unregistered, _probe_duration_sync
-from song_choices import unified_song_choices
+from song_choices import presented_songs, unified_song_choices
 from station_status import PresenterClock, status_payload
 
 LOG = logging.getLogger("radio.search")
@@ -253,9 +254,10 @@ def _presenter_result(air: AirEngine, hub: BroadcastHub, actor: str | None, revi
 async def search_songs(
     air: AirEngine, search: TrackSearcher, hub: BroadcastHub, actor: str | None, args: dict, revision: str | None,
     files: AutomaticFiles, mark_effect,
-) -> dict:
+) -> dict | SearchPage:
     st = air.config.station
-    q = plain(require_str(args["query"], "query", max_len=1024), 1024)
+    if ("query" in args) == ("request_id" in args) or ("request_id" in args and "compare_with" in args):
+        raise Refusal("invalid_input", "Supply query with optional compare_with, or only request_id")
     compare = (plain(require_str(args["compare_with"], "compare_with", max_len=1024), 1024)
                if "compare_with" in args else None)
     src = require_enum(
@@ -269,7 +271,14 @@ async def search_songs(
     )
     if not st.channel(ch_id).enabled:
         raise Refusal("channel_disabled", "The channel is disabled")
-    air.check_queue(actor, ch_id, float(air.clock()), revision)
+    started = float(air.clock())
+    air.check_queue(actor, ch_id, started, revision)
+    request = None
+    if "request_id" in args:
+        request = WrittenRequest.read(air, actor, ch_id, token(args["request_id"]), started)
+        q = request.query
+    else:
+        q = plain(require_str(args["query"], "query", max_len=1024), 1024)
     mark_effect()
 
     gaps, compared_gaps = Gaps(), Gaps()
@@ -310,10 +319,14 @@ async def search_songs(
     if compare is None:
         if _can_cross_link(search):
             await _cross_link_top(air, search, tracks[:5], st.country)
-        unified = unified_song_choices(air, tracks, files, ch_id)
+        shown = presented_songs(air, tracks, files, ch_id)
+        unified = [song.fields for song in shown]
         _look_up_songs(air, unified)
         result = {"query": q, "channel": ch_id, "count": len(unified), "tracks": unified, **gaps.reply()}
-        return _presenter_result(air, hub, actor, revision, files, result)
+        reply = _presenter_result(air, hub, actor, revision, files, result)
+        if request is not None:
+            return air.request_searches.prepare(air, request, reply, shown)
+        return reply
     # The faster search may now have an obsolete label, play count
     # or reservation. Project both pages from the same final read.
     used = (air.scripts.reserved_tracks(ch_id, now) if station.limits_song_repeats

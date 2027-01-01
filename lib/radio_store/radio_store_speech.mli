@@ -23,6 +23,8 @@ type line = private {
   consent : bool;
   intention : Radio_speech_laws.turn;
   delivery : Radio_station.Config.delivery;
+  request_choice_id : string option;
+  (** Held through synthesis. Never copied to a script or aired. *)
   about : Radio_store_copy.presenter;
   reflection : Radio_store_copy.reflection option;
 }

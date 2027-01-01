@@ -4,10 +4,12 @@ import asyncio
 import json
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radio_fixture import _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, ScriptDeskCase
+import radio_mcp
 from models import (PlaybackMode, PresenterReview, RequestStatus,
                     SegmentKind, SegmentStatus, TrackSource)
 from station_breaks import Rotation, StationBreaks, StationClip
@@ -675,6 +677,22 @@ class SongRotation(ScriptDeskCase):
         return self.store.add_listener_request(channel="main", listener_name="listener",
                                                query_text="하늘 - 먼 바다", now=self.now)["id"]
 
+    async def request_search(self, rid, **extra):
+        return await self.call("host-a", "radio_search", channel="main",
+                               request_id=rid, source="catalog", **extra)
+
+    def choice(self, page, track_id=None):
+        selected = self.track["id"] if track_id is None else track_id
+        return next(row["request_choice_id"] for row in page["tracks"] if row["id"] == selected)
+
+    async def refused_intro(self, rid, **extra):
+        result = await self.call("host-a", "radio_speak", **{**self.speech, **extra},
+                                 request_id=rid, delivery="ad_lib", rejected=True)
+        self.assertEqual(result["code"], "request_search_required")
+        self.assertIsNone(self.store.get_listener_request(rid)["reply_segment_id"])
+        self.assertEqual(self.queue(), [])
+        self.assertIsNone(self.store.current_segment())
+
     async def test_a_title_only_request_airs_unreviewed_ahead_of_the_presenters_pick(self):
         second = self.live_request_show()
         own = await self.draft(track_id=second, break_note=NOTE)
@@ -683,11 +701,161 @@ class SongRotation(ScriptDeskCase):
         inbox = await self.call("host-a", "radio_requests", channel="main")
         request = next(r for r in inbox["requests"] if r["request_id"] == rid)
         self.assertIsNone(request["track"])
-        answer = await self.call("host-a", "radio_speak", **self.speech, request_id=rid, delivery="ad_lib")
+        page = await self.request_search(rid)
+        self.assertEqual((page["query"], page["request_id"]), (request["query_text"], rid))
+        answer = await self.call("host-a", "radio_speak", **self.speech, request_id=rid, delivery="ad_lib",
+                                 request_choice_id=self.choice(page))
         self.assertEqual(self.store.current_segment()["id"], answer["voice_segment"]["id"])
         self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
         self.assertEqual(await self.next_item(), answer["track_segment"]["id"])
         self.assertEqual(self.store.get_listener_request(rid)["status"], "played")
+
+    async def test_a_message_and_a_catalogue_hit_do_not_authorize_an_arbitrary_song(self):
+        other = self.live_request_show()
+        message = self.store.add_listener_request(channel="main", listener_name="listener",
+                                                  query_text="좋은 방송 부탁해요", note="먼 바다", now=self.now)["id"]
+        first, second = self.title_only_request(), self.title_only_request()
+        await self.refused_intro(message)
+        await self.request_search(message, query="먼 바다", rejected=True)
+        await self.request_search(message, compare_with="먼 바다", rejected=True)
+        # Even if a search service suggests a song for a greeting, the
+        # search and the track id together are not a presenter decision.
+        with patch.object(self.worker.search, "search", return_value=[self.track]):
+            suggestion = self.choice(await self.request_search(message))
+        await self.refused_intro(message)
+        general = await self.call("host-a", "radio_search", channel="main", query="하늘", source="catalog")
+        self.assertTrue(general["tracks"])
+        for row in general["tracks"]:
+            self.assertNotIn("request_choice_id", row)
+        await self.refused_intro(first)
+        choice = self.choice(await self.request_search(first))
+        await self.request_search(second)
+        await self.refused_intro(first, request_choice_id=suggestion)
+        await self.refused_intro(second, request_choice_id=choice)
+        await self.refused_intro(first, track_id=other, request_choice_id=choice)
+        await self.call("host-b", "radio_search", channel="main", request_id=second,
+                        source="catalog", rejected=True)
+        await self.call("host-b", "radio_search", channel="cinema", request_id=first,
+                        source="catalog", rejected=True)
+        await self.request_search(self.request(), rejected=True)
+        self.assertFalse(self.voice.calls)
+        reply = await self.call("host-a", "radio_speak", channel="main", text="고맙습니다.",
+                                consent=True, delivery="ad_lib", request_id=message)
+        self.assertEqual(self.store.current_segment()["id"], reply["voice_segment"]["id"])
+        self.assertEqual(self.store.get_listener_request(message)["status"], "replied")
+
+    async def test_rank_and_identical_labels_never_select_a_recording(self):
+        other = self.live_request_show()
+        rid = self.title_only_request()
+        self.store.db.execute("UPDATE tracks SET artist=?,title=? WHERE id=?",
+                              (self.track["artist"], self.track["title"], other))
+        different_edit = self.store.get_track(other)
+        with patch.object(self.worker.search, "search",
+                          side_effect=[[self.track, different_edit], [different_edit, self.track]]):
+            old = await self.request_search(rid)
+            page = await self.request_search(rid)
+        await self.refused_intro(rid)
+        await self.refused_intro(rid, request_choice_id=self.choice(old))
+        await self.refused_intro(rid, request_choice_id=self.choice(page, other))
+        await self.refused_intro(rid, track_id=other, request_choice_id=self.choice(page))
+        self.assertFalse(self.voice.calls)
+        answer = await self.call("host-a", "radio_speak", **self.speech, request_id=rid, delivery="ad_lib",
+                                 request_choice_id=self.choice(page))
+        self.assertEqual(await self.next_item(), answer["track_segment"]["id"])
+        self.assertEqual(self.store.current_segment()["track_id"], self.track["id"])
+
+    async def test_a_choice_only_belongs_to_a_written_live_introduction(self):
+        self.live_request_show()
+        rid = self.title_only_request()
+        choice = self.choice(await self.request_search(rid))
+        for requested, delivery in ((rid, "scripted"), (self.request(), "ad_lib")):
+            await self.call("host-a", "radio_speak", **self.speech, request_id=requested, delivery=delivery,
+                            request_choice_id=choice, rejected=True)
+        await self.call("host-a", "radio_speak", **self.speech, delivery="ad_lib",
+                        request_choice_id=choice, rejected=True)
+        await self.call("host-a", "radio_speak", channel="main", text=REVISION, consent=True,
+                        delivery="ad_lib", request_id=rid, request_choice_id=choice, rejected=True)
+        await self.call("host-a", "radio_play", channel="main", track_id=self.track["id"],
+                        request_id=rid, request_choice_id=choice, rejected=True)
+        self.assertFalse(self.voice.calls)
+        self.assertIsNone(self.store.get_listener_request(rid)["reply_segment_id"])
+
+    async def test_only_a_delivered_page_on_this_controller_allows_a_live_song(self):
+        self.live_request_show()
+        rid = self.title_only_request()
+        args = {"tool": "radio_search", "arguments": {"request_id": rid, "channel": "main", "source": "catalog"},
+                "caller": {"kind": "keeper", "name": "host-a"}}
+        rpc = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "lane_call", "arguments": args}}
+        frames = []
+
+        async def serve(send, limit=524288):
+            reader = asyncio.StreamReader()
+            reader.feed_data(radio_mcp.frame_bytes(rpc))
+            reader.feed_eof()
+            await radio_mcp.serve_frames(reader, send, self.worker, limit, "radio", "test")
+
+        async def read(frame):
+            frames.append(json.loads(frame))
+
+        async def lost(frame):
+            await read(frame)
+            raise BrokenPipeError
+
+        def returned_choice():
+            return self.choice(frames[-1]["result"]["structuredContent"])
+
+        await serve(lost)
+        undelivered = returned_choice()
+        await self.refused_intro(rid, request_choice_id=undelivered)
+        await serve(read, limit=160)
+        self.assertIn("error", frames[-1])
+        await self.refused_intro(rid, request_choice_id=undelivered)
+        await serve(read)
+        disconnected = returned_choice()
+        self.air.controller_attached()
+        await self.refused_intro(rid, request_choice_id=disconnected)
+        await serve(read)
+        self.assertFalse(self.voice.calls)
+        answer = await self.call("host-a", "radio_play", channel="main", track_id=self.track["id"],
+                                 request_id=rid, request_choice_id=returned_choice(), intro=REVISION,
+                                 consent=True, delivery="ad_lib")
+        self.assertEqual(await self.next_item(), answer["track_segment"]["id"])
+
+    async def test_a_written_request_rechecks_the_page_before_queuing_the_recording(self):
+        self.live_request_show()
+        rid = self.title_only_request()
+        choice = self.choice(await self.request_search(rid))
+        self.voice.on_before_finish = lambda: self.store.db.execute(
+            "UPDATE listener_requests SET query_text=? WHERE id=?", ("다른 판본", rid))
+        await self.refused_intro(rid, request_choice_id=choice)
+        self.assertTrue(self.voice.calls)
+        self.assertFalse(list(self.store.audio_dir.iterdir()))
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
+
+    async def test_a_changed_request_and_a_reopened_worker_need_a_new_search(self):
+        self.live_request_show()
+        rid = self.title_only_request()
+        original = self.choice(await self.request_search(rid))
+        self.store.db.execute("UPDATE listener_requests SET query_text=? WHERE id=?", ("먼 바다", rid))
+        await self.refused_intro(rid, request_choice_id=original)
+        latest = self.choice(await self.request_search(rid))
+        self.open_worker()
+        await self.refused_intro(rid, request_choice_id=latest)
+        self.assertFalse(self.voice.calls)
+
+    async def test_the_page_cannot_be_reused_for_a_different_recording_at_the_same_id(self):
+        self.live_request_show()
+        rid = self.title_only_request()
+        choice = self.choice(await self.request_search(rid))
+        self.store.db.execute("UPDATE tracks SET title=? WHERE id=?", ("다른 판본", self.track["id"]))
+        await self.refused_intro(rid, request_choice_id=choice)
+        with patch.object(self.worker.search, "search", return_value=[]):
+            self.assertFalse((await self.request_search(rid))["tracks"])
+        self.store.db.execute("UPDATE tracks SET artist=?, title=? WHERE id=?",
+                              (self.track["artist"], self.track["title"], self.track["id"]))
+        await self.refused_intro(rid, request_choice_id=choice)
+        self.assertFalse(self.voice.calls)
 
     async def test_a_presenter_can_still_send_a_title_only_request_for_review(self):
         self.live_request_show()

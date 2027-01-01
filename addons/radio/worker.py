@@ -55,6 +55,7 @@ from radio_tools import (
     RECIPIENT_TOOLS, SCRIPT_SOURCE, SELF_REVIEW, TOOL_SPECS, export_tool,
 )
 from receiver_version import ReceiverWatch
+from request_search import SearchPage
 import reserve_desk
 from reserve_music import reserve_loop
 from script_desk import Verdict
@@ -400,7 +401,7 @@ class RadioWorker:
 
         raise Refusal("invalid_action", f"Unsupported configure action: {action}")
 
-    async def dispatch(self, actor: str | None, tool: str, args: dict, mark_effect, *, grant: str | None = None) -> dict:
+    async def dispatch(self, actor: str | None, tool: str, args: dict, mark_effect, *, grant: str | None = None) -> dict | SearchPage:
         files = AutomaticFiles(self.search.music_dir, lambda: self.hub.vault)
         result = await self._dispatch(actor, tool, args, mark_effect, grant=grant, files=files)
         if tool in ("radio_status", "radio_scripts", "radio_requests") and files.pending:
@@ -411,7 +412,7 @@ class RadioWorker:
         return result
 
     async def _dispatch(self, actor: str | None, tool: str, args: dict, mark_effect, *,
-                        grant: str | None, files: AutomaticFiles) -> dict:
+                        grant: str | None, files: AutomaticFiles) -> dict | SearchPage:
         if tool not in TOOL_SPECS:
             raise Refusal("unknown_tool", "Unknown radio tool")
         if tool in OPERATOR_ONLY_TOOLS and actor is not None:
@@ -432,6 +433,7 @@ class RadioWorker:
         allow_station_music: bool | None = (require_bool(args["allow_station_music"], "allow_station_music")
                                if "allow_station_music" in args else None)
         revision = require_str(args["queue_revision"], "queue_revision") if "queue_revision" in args else None
+        request_choice_id = token(args["request_choice_id"]) if "request_choice_id" in args else None
 
         st = self.config.station
         if "webhook_event_id" in args:
@@ -580,6 +582,7 @@ class RadioWorker:
                     track_id=track_id, listen_for=listen_for, ask_guest=ask_guest,
                     no_reply=require_bool(args.get("no_reply", False), "no_reply"),
                     question=question, thread_id=thread_id, request_id=request_id,
+                    request_choice_id=request_choice_id,
                     panel_reply_id=token(args["panel_reply_id"]) if "panel_reply_id" in args else None,
                     self_review=self_review,
                     break_note=break_note, report=report, script_source=script_source,
@@ -598,7 +601,7 @@ class RadioWorker:
                     actor=actor, track_id=track_id, channel=ch_id, intro=intro, queue_revision=revision,
                     break_note=break_note, allow_station_music=allow_station_music,
                     delivery=Delivery(require_enum(args["delivery"], "delivery", set(Delivery))) if "delivery" in args else None,
-                    consent=consent, request_id=request_id, mark_effect=mark_effect,
+                    consent=consent, request_id=request_id, request_choice_id=request_choice_id, mark_effect=mark_effect,
                 )
 
             case "radio_inbox":
@@ -877,6 +880,15 @@ class RadioWorker:
             controller = self.store.controller_generation
             result = await self.dispatch(actor, args["tool"], args["arguments"], mark_effect,
                                          grant=args.get("webhook_event_id"))
+            if isinstance(result, SearchPage):
+                response = tool_result(result.reply)
+
+                def searched() -> None:
+                    if controller == self.store.controller_generation:
+                        self.air.request_searches.delivered(result)
+
+                after_send(searched)
+                return response
             if operator:
                 result = {"status": "confirmed", "result": result}
                 if (args["tool"] in READ_TOOLS

@@ -4891,11 +4891,24 @@ when to answer. In one `radio_speak` call send the introduction, consent,
 - If the request has a `track` from the station catalogue, the host can
   introduce that exact `track.id` with `delivery="ad_lib"`. The host can also
   send it with `delivery="scripted"` for review. Neither needs a break note.
-- If `track` is empty, use `radio_search` to find the recording from the
-  title or link, then introduce it the same way. A matching title alone
-  cannot identify a recording, so check the artist and version. With
-  `ad_lib` nobody checks the choice again before it airs. Use `scripted`
-  when a second look would help.
+- If `track` is empty, call `radio_search` with `channel` and `request_id`.
+  Omit `query` and `compare_with`. This sends the stored song field to the
+  selected services. The listener's name and note stay out of the search.
+  Use `source="catalog"` to search the station's own catalogue. For a personal
+  message, answer in words without a search.
+  A search is a list of suggestions. The presenter checks the artist and
+  version. To introduce the song live, send `request_id`, `delivery="ad_lib"`,
+  the chosen row's `id` as `track_id`, and that same row's `request_choice_id`
+  with the introduction. Copy the whole value from the response. It has no
+  meaning outside this choice. Neither a position in the results nor a
+  provider ID identifies the presenter's decision.
+  The last complete page sent to this presenter for this request in the
+  current programme replaces earlier choices. After a reconnect or
+  `request_search_required`, search again. With no suitable result you can
+  submit an introduction for review with `delivery="scripted"`. Omit
+  `request_choice_id`. If the editor should check the version, put the
+  requested title and the question in the private `break_note`. The editor
+  does not see the listener's original text.
 - A guest invitation still goes without a song. A recording offered by a
   curator still needs independent review.
 

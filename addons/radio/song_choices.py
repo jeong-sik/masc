@@ -1,6 +1,8 @@
 """How one recording is shown to the Keeper choosing it."""
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from air import AirEngine
 import airplay
 from models import keeper_track
@@ -14,7 +16,18 @@ def song_choices(air: AirEngine, tracks: list[dict], files: AutomaticFiles, chan
             for t in tracks}
 
 
+@dataclass(frozen=True, slots=True)
+class PresentedSong:
+    """Keep the selected catalogue row beside the public fields derived from it."""
+    primary: dict
+    fields: dict
+
+
 def unified_song_choices(air: AirEngine, tracks: list[dict], files: AutomaticFiles, channel: str) -> list[dict]:
+    return [entry.fields for entry in presented_songs(air, tracks, files, channel)]
+
+
+def presented_songs(air: AirEngine, tracks: list[dict], files: AutomaticFiles, channel: str) -> list[PresentedSong]:
     if not tracks:
         return []
     ids = [t["id"] for t in tracks]
@@ -36,7 +49,7 @@ def unified_song_choices(air: AirEngine, tracks: list[dict], files: AutomaticFil
             all_rows.setdefault(sib["id"], sib)
     sources = air.store.auto_sources(list(all_rows.values()), air.config.recording_access, file_ready=files.ready)
     plays = airplay.selections(air.store, air.config.station, channel, float(air.clock()), tracks)
-    unified: list[dict] = []
+    unified: list[PresentedSong] = []
     for group in groups:
         primary = group[0]
         sibs = linked.get(primary["id"], [])
@@ -69,5 +82,5 @@ def unified_song_choices(air: AirEngine, tracks: list[dict], files: AutomaticFil
         }
         if release_year is not None:
             entry["release_year"] = release_year
-        unified.append(entry)
+        unified.append(PresentedSong(primary, entry))
     return unified

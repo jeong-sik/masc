@@ -275,6 +275,47 @@ let claimable db id ~channel ?song () =
      | None -> Ok kept
      | Some refusal -> refuse refusal)
 
+module Pages = Database.Request_pages
+type lookup = Pages.lookup
+
+let written db kept ~presenter ~programme =
+  match kept.request.rq_song with
+  | Some _ -> Command.refused "listener_selected" "Use the recording selected by the listener"
+  | None ->
+    Ok { Pages.request = kept.id; channel = kept.request.rq_channel; presenter; programme;
+         controller = Pages.controller db;
+         query = kept.query; created_at = kept.created_at; updated_at = kept.updated_at }
+
+let lookup db ~channel ~presenter ~programme id =
+  let* kept = claimable db id ~channel () in
+  written db kept ~presenter ~programme
+
+let query (asked : lookup) = asked.query
+
+let recording (row : Radio_store_tracks.kept) =
+  { Pages.id = row.id; address = row.address; artist = row.about.de_artist; title = row.about.de_title;
+    seconds = row.about.de_seconds; file = row.about.de_file }
+
+type choice = Pages.choice
+let offer db row = Pages.offer db (recording row)
+let choice_id (choice : choice) = choice.choice_id
+
+let after_search db (asked : lookup) choices =
+  let+ pending = Command.failed (Database.rows db
+    "SELECT id FROM listener_requests WHERE channel = ? AND status = ?"
+    [ Db.text asked.channel; Db.text (state_to_string Laws.Pending) ]
+    (fun row -> Db.text_at row 0)) in
+  fun () -> Pages.delivered db asked choices ~pending
+
+let require_choice db kept ~presenter ~programme ~choice_id track =
+  let* asked = written db kept ~presenter ~programme in
+  let* current = Command.failed (Radio_store_tracks.find db track) in
+  match choice_id, current with
+  | Some choice_id, Some row when Pages.confirms db asked ~choice_id (recording row) -> Ok ()
+  | None, _ | Some _, (Some _ | None) ->
+    Command.refused "request_search_required"
+      "Use radio_search with request_id. Confirm one result with its track_id and request_choice_id or submit a script"
+
 let check db id ~channel ?song () =
   claimable db id ~channel ?song ()
   |> Result.map_error (function Command.Refused { reason; _ } | Failed reason -> reason)

@@ -1,11 +1,15 @@
 import { inJack, moduleAddrKey, outJack, panelPorts } from '../../../lib/patchbay-address'
-import { collectionInputs, panelWirings, type PatchbayTemplate } from '../../../patchbay/patchbay-model'
+import { collectionInputs, panelWirings, type PanelStepKind, type PatchbayTemplate } from '../../../patchbay/patchbay-model'
+
+const resultNames: Record<PanelStepKind, string> = {
+  MODEL: '답변', COLLECT: '응답 목록', COMPARE: '비교 결과',
+}
 
 /** Borrow one panel without copying any surrounding sources, recipients,
  * tools or controls. A draft may have unplugged seats. */
 function choices({ templateId, patch }: PatchbayTemplate) {
   return panelWirings(patch.utilities, patch.cables).flatMap(graph => {
-    const { preset, seats, inside, input, output, onPath } = graph
+    const { preset, seats, inside, input, output, onPath, terminal } = graph
     if (!input || !output) return []
     const collections = seats.flatMap(step => {
       if (step.kind !== 'COLLECT') return []
@@ -20,7 +24,8 @@ function choices({ templateId, patch }: PatchbayTemplate) {
       input: inJack(address, panelPorts.input),
       settled: outJack(address, panelPorts.settled),
       degraded: outJack(address, panelPorts.degraded),
-      onPath, collections, outputId: output.id,
+      onPath, collections,
+      result: terminal && { id: terminal.id, kind: terminal.kind, label: resultNames[terminal.kind] },
     }]
   })
 }
@@ -36,10 +41,10 @@ export function panelsOf(templates: readonly PatchbayTemplate[]) {
   }
   return panels.map(panel => {
     const { preset, label, templateId } = panel
-    const shared = occurrences.get(preset) !== 1
+    const name = occurrences.get(preset) === 1 ? preset : `${preset} · 예제 ${templateId}`
     return {
       ...panel,
-      option: shared ? `${preset} · 예제 ${templateId}` : preset,
+      option: `${name} · ${panel.result?.label ?? '출력 확인 필요'}`,
       example: owners.get(label) === null && label !== templateId ? `${label} (${templateId})` : label,
     }
   })

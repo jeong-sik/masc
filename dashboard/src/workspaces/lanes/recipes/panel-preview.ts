@@ -22,8 +22,10 @@ export function PanelPreview({ panel, choice, row, ports }: {
       data-connected=${connected} data-total=${models.length}>
       <strong>패널 · ${panel.preset}</strong>
       <small>예제 · ${panel.example}</small>
+      ${panel.result
+        ? html`<span data-output=${panel.result.id} data-kind=${panel.result.kind}>출력 · ${panel.result.label} (${panel.result.id})</span>`
+        : html`<strong role="alert">원문에서 이어지는 모듈 하나를 결과 출력에 연결하세요.</strong>`}
       <span>모델 호출과 비교 ${models.length}개 중 ${connected}개가 원문에서 출력까지 이어집니다.</span>
-      ${!panel.onPath.has(panel.outputId) && html`<strong role="alert">원문에서 출력까지 이어지는 경로가 없습니다.</strong>`}
       ${panel.collections.map(({ id, answers, minimum, original }) => html`
         <div key=${id} data-collector=${id} data-connected=${answers.length} data-minimum=${minimum}>
           <b>수집 · ${id}</b>　직접 연결한 응답 ${answers.length}개 · 최소 ${minimum}개

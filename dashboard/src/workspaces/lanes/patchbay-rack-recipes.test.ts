@@ -7,7 +7,7 @@ import { readRehearsal, type DraftTrial, type Rehearse, type Rehearsal } from '.
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { err, ok } from '../../lib/result'
 import { inJack, moduleAddrKey, outJack } from '../../lib/patchbay-address'
-import { isPanelSeat, parseInJack, parseOutJack, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
+import { isPanelSeat, newCable, parseInJack, parseOutJack, renderPatchToml, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { ROUTE } from '../../routes/paths'
 import { shippedPatchTemplates } from './patchbay-server-presets.test-fixture'
 import { panelTemplate } from './patchbay-panel.test-fixture'
@@ -582,19 +582,58 @@ describe('choosing work recipes in the rack', () => {
     const sheet = await configure('64')
     select('recipe-to-0', 'keeper:coordinator')
     click('recipe-include-1')
-    selectPanel('choice', preset)
+    const menu = within(sheet.getByTestId('recipe-panel'))
+    const choice = menu.getByRole<HTMLOptionElement>('option', { name: output === 'model' ? /답변/ : /응답 목록/ })
+    select('recipe-panel', choice.value)
     const preview = sheet.getByRole('region', { name: '선택한 패널 배선' })
     expect(preview.querySelectorAll('[data-collector]')).toHaveLength(output === 'model' ? 0 : 1)
     expect(within(preview).queryByRole('alert')).toBeNull()
+    const last = output === 'model' ? 'short-left' : 'short-answers'
+    expect(preview.querySelector<HTMLElement>('[data-output]')?.dataset).toMatchObject({
+      output: last, kind: output.toUpperCase(),
+    })
     click('recipe-apply')
     await act(async () => { fireEvent.click(saveButton()) })
     const packet = parse(vi.mocked(transport.savePatch).mock.calls[0]![1])
-    const last = output === 'model' ? 'short-left' : 'short-answers'
     expect(packet.utilities).toContainEqual(expect.objectContaining({ id: last, kind: output }))
     expect(packet.utilities).not.toContainEqual(expect.objectContaining({ kind: 'compare' }))
     expect(packet.cables).toContainEqual(expect.objectContaining({
       from: outJack('utility:' + last, 'fire'), to: inJack('utility:short-out', 'trigger'),
     }))
+  })
+
+  it('follows a rewired output on refresh and never guesses a missing or ambiguous result', async () => {
+    const template = panelTemplate('design', [{ preset: 'review', output: 'compare', connected: true }])
+    const initial = { ...available(), templates: [template] }
+    const next: { current: PatchbaySnapshot } = { current: initial }
+    const rack = await mountListening(initial, next)
+    const sheet = await configure('64')
+    select('recipe-to-0', 'keeper:coordinator')
+    click('recipe-include-1')
+    selectPanel('design', 'review')
+    const preview = () => sheet.getByRole('region', { name: '선택한 패널 배선' })
+    const result = () => preview().querySelector<HTMLElement>('[data-output]')?.dataset
+    const reroute = async (...sources: string[]) => {
+      const to = inJack('utility:review-out', 'trigger')
+      const cables = template.patch.cables.filter(c => c.toJack !== to)
+      for (const id of sources) cables.push(newCable(cables, outJack('utility:' + id, 'fire'), to))
+      const patch = { ...template.patch, cables }
+      next.current = { ...initial, templates: [{ ...template, patch: { ...patch, toml: renderPatchToml(patch) } }] }
+      await rack.send(patchbayChanged())
+    }
+    expect(result()).toMatchObject({ output: 'review-end', kind: 'COMPARE' })
+    await reroute('review-answers')
+    await waitFor(() => expect(result()).toMatchObject({ output: 'review-answers', kind: 'COLLECT' }))
+    await reroute('review-end', 'review-left')
+    await waitFor(() => expect(result()).toBeUndefined())
+    expect(within(preview()).getByRole('alert')).toBeTruthy()
+    await reroute('review-left')
+    await waitFor(() => expect(result()).toMatchObject({ output: 'review-left', kind: 'MODEL' }))
+    expect(within(preview()).queryByRole('alert')).toBeNull()
+    await reroute()
+    await waitFor(() => expect(result()).toBeUndefined())
+    expect(within(preview()).getByRole('alert')).toBeTruthy()
+    expect(rack.transport.savePatch).not.toHaveBeenCalled()
   })
 
   it('takes just one panel from a mixed template and never substitutes another template on reload', async () => {
@@ -616,14 +655,16 @@ describe('choosing work recipes in the rack', () => {
       if (!option) throw new Error(`Panel unavailable in ${label}: ${preset}`)
       select('recipe-panel', option.value)
     }
-    const choices = () => Array.from(picker().options)
-      .filter(o => o.dataset.template).map(o => o.textContent)
     expect(picker().value).toBe('')
     const north = `${one.patch.name} (${one.templateId})`
     const south = `${two.patch.name} (${two.templateId})`
-    expect(choices()).toEqual(expect.arrayContaining(['price · 예제 north', 'legal', 'price · 예제 south']))
+    const priceOptions = () => Array.from(picker().options).filter(o => o.dataset.preset === 'price')
+    const label = (template: string) => priceOptions().find(o => o.dataset.template === template)?.textContent
+    expect(label('north')).not.toBe(label('south'))
     chooseFrom(south, 'legal')
     expect(preview().dataset).toMatchObject({ template: 'south', preset: 'legal', connected: '3' })
+    expect(preview().querySelector<HTMLElement>('[data-output]')?.dataset)
+      .toMatchObject({ output: 'legal-end', kind: 'COMPARE' })
     fireEvent.click(within(preview()).getByText(/호출별 연결과 모델 순서/))
     expect(within(preview()).getByText('모델 순서 " audit "', { collapseWhitespace: false })).toBeTruthy()
     expect(within(preview()).getAllByText('작업공간 기본 순서')).toHaveLength(2)
@@ -641,7 +682,7 @@ describe('choosing work recipes in the rack', () => {
     await rack.send(patchbayChanged())
     await waitFor(() => expect(q('recipe-apply')).toHaveProperty('disabled', true))
     expect(sheet.queryByRole('region', { name: '선택한 패널 배선' })).toBeNull()
-    await waitFor(() => expect(choices()).toEqual(['price']))
+    await waitFor(() => expect(priceOptions().map(o => o.dataset.template)).toEqual(['north']))
     expect(rack.transport.savePatch).not.toHaveBeenCalled()
     next.current = { ...initial, templates: [] }
     await rack.send(patchbayChanged())

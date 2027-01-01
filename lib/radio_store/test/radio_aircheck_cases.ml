@@ -169,6 +169,41 @@ let corrupt db =
   Alcotest.(check int) "no attempted write" 0 !effects;
   Alcotest.(check int) "no revision after recovery" 0 (field Field.as_whole "reflection_revision" (view ()))
 
+let songs db =
+  on_air db;
+  write db (fun writer -> Shifts.observe writer shift ~programme:"show" ~now:101.);
+  List.iter (fun (key, title) ->
+    change db
+      "INSERT INTO tracks(id,source,artist,title,seconds,added_at) VALUES (?,'apple_music','A',?,20,1)"
+      [ Db.text key; Db.text title ])
+    [ "apple:1", "Chosen and played"; "apple:2", "Chosen only"; "apple:3", "The host's own" ];
+  List.iter (fun (position, key, until) ->
+    change db
+      "INSERT INTO show_songs(channel,slot_start,position,slot_end,programme,track_id,reason,chosen_by,chosen_at) \
+       SELECT channel,slot_start,?,slot_end+?,'brief',?,'Opens the story','editor',1 FROM shifts WHERE id=?"
+      [ Db.number position; Db.number until; Db.text key; Db.text shift ])
+    [ 0, "apple:1", 0; 1, "apple:2", 0; 2, "apple:3", 60 ];
+  List.iter (fun (n, key, speaker) ->
+    change db
+      "INSERT INTO segments(id,kind,status,speaker,track_id,duration,programme_key,created_at,started_at,ends_at,start_seq) \
+       VALUES (?1,'track','finished',?2,?3,20,'show',100,100+20*?4,120+20*?4,?4)"
+      [ Db.text (id n); Db.text speaker; Db.text key; Db.number n ])
+    [ 1, "apple:1", host; 2, "apple:3", "station" ];
+  Alcotest.(check int) "the programme ends" 1
+    (write db (fun writer -> Shifts.complete writer ~channel:"main" ~now:ended));
+  let view = page db editor in
+  let pair left right = Field.as_object (fun fields ->
+    let open Result.Syntax in
+    let* first = Field.need Field.as_text left fields in
+    let+ second = Field.need Field.as_text right fields in
+    first, second) in
+  let listed name left right = ok (Field.need (Field.as_list (pair left right)) name view) in
+  let same = Alcotest.(check (list (pair string string))) in
+  same "the songs left for these hours" [ "apple:1", "editor"; "apple:2", "editor" ]
+    (listed "song_list" "track_id" "chosen_by");
+  same "the songs that played, and who played them" [ "apple:1", host; "apple:3", "station" ]
+    (listed "songs" "track_id" "played_by")
+
 let later_programmes db =
   (* Both observations have a low row number but follow the last start
      of this shift. The clock has moved back across the slot boundary. *)

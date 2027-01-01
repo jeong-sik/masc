@@ -2657,6 +2657,10 @@ the stored assignment. Both sources exclude segments without a matching key.
   establish a host appearance. `tracks_with_intro` counts only explicit
   links to finished introductions. Separate station originals count when
   music starts, even if the announcement plays first.
+- `song_list` is what the team left for these hours, with their reasons.
+  `songs` is what played, in order. `played_by` is the presenter who put a
+  song on, or `station`. Read the two side by side. The report does not grade
+  a choice, and a presenter was free to take another song.
 - `clock` measures recorded intervals. `unlogged_seconds` includes the first
   and last gaps. `longest_gap` is null on full coverage. Check the listener
   and audio evidence separately. A provider can refuse a track during a

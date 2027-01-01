@@ -53,13 +53,16 @@ let request args =
 
 type choice = { song : song; artist : string; title : string; author : string }
 
-let listed db (slot : Briefs.slot) columns read =
+let listed db ~channel ~start (also, value) columns read =
   Database.rows db
     ("SELECT " ^ columns ^ " FROM show_songs c JOIN tracks t ON t.id = c.track_id \
-      WHERE c.channel = ? AND c.slot_start = ? AND c.programme = ? ORDER BY c.position")
-    [ Db.text slot.channel; Db.number slot.start; Db.text slot.name ] read
+      WHERE c.channel = ? AND c.slot_start = ? AND " ^ also ^ " = ? ORDER BY c.position")
+    [ Db.text channel; Db.number start; value ] read
 
-let wanted db slot = listed db slot "c.track_id" (fun row -> Db.text_at row 0)
+let of_show db (slot : Briefs.slot) =
+  listed db ~channel:slot.channel ~start:slot.start ("c.programme", Db.text slot.name)
+
+let wanted db slot = of_show db slot "c.track_id" (fun row -> Db.text_at row 0)
 
 type ready = Database.t -> Config.t -> channel:string -> now:float -> (Track.t list, string) result
 
@@ -73,18 +76,21 @@ let describe db station ~channel ~(ready : ready) ~now choices =
   List.map (fun choice ->
     `Assoc (song_fields choice @ [ "plays_without_a_presenter", `Bool (List.mem choice.song.id free) ])) choices
 
-let selection db slot =
-  listed db slot "c.track_id, t.artist, t.title, c.reason, c.chosen_by" (fun row ->
-    let* id = Db.text_at row 0 in
-    let* artist = Db.text_at row 1 in
-    let* title = Db.text_at row 2 in
-    let* reason = Db.text_at row 3 in
-    let+ author = Db.text_at row 4 in
-    { song = { id; reason }; artist; title; author })
+let choice row =
+  let* id = Db.text_at row 0 in
+  let* artist = Db.text_at row 1 in
+  let* title = Db.text_at row 2 in
+  let* reason = Db.text_at row 3 in
+  let+ author = Db.text_at row 4 in
+  { song = { id; reason }; artist; title; author }
 
-let for_show db slot =
-  let+ choices = selection db slot in
-  List.map (fun choice -> `Assoc (song_fields choice)) choices
+let choice_columns = "c.track_id, t.artist, t.title, c.reason, c.chosen_by"
+let selection db slot = of_show db slot choice_columns choice
+let shown choices = List.map (fun choice -> `Assoc (song_fields choice)) choices
+let for_show db slot = Result.map shown (selection db slot)
+
+let for_hours db ~channel ~start ~past =
+  Result.map shown (listed db ~channel ~start ("c.slot_end", Db.number past) choice_columns choice)
 
 let for_editor db station (slot : Briefs.slot) ~ready ~now =
   let* choices = selection db slot in

@@ -473,8 +473,9 @@ def _events(db, channel, start, end, key, after, bounds):
                p.category, music.music_at, r.segment_id IS NOT NULL AS host_read,
                (SELECT n.kind FROM newsroom_items n
                  WHERE n.aired_segment_id=s.id AND n.channel=s.channel AND n.status='aired') AS news_kind,
-               intro.started_at AS intro_start
+               intro.started_at AS intro_start, s.track_id, t.artist, t.title
           FROM segments s
+          LEFT JOIN tracks t ON t.id=s.track_id
           LEFT JOIN station_plays p ON p.segment_id=s.id AND p.channel=s.channel
           LEFT JOIN interludes music ON music.segment_id=s.id
           LEFT JOIN newsroom_host_reads r ON r.segment_id=s.id
@@ -574,6 +575,15 @@ def _exchange(row, host_lines, start, end, continuous):
     }
 
 
+def chosen_songs(db, channel, start, end):
+    """The songs the team left for these hours, whoever presented them in the end."""
+    return [dict(row) for row in db.execute(
+        """SELECT c.track_id, t.artist, t.title, c.reason, c.chosen_by
+             FROM show_songs c JOIN tracks t ON t.id=c.track_id
+            WHERE c.channel=? AND c.slot_start=? AND c.slot_end=? ORDER BY c.position""",
+        (channel, start, end))]
+
+
 def report(store, shift, *, offset, limit):
     channel, start, end = shift["channel"], shift["slot_start"], shift["slot_end"]
     # Public programme totals can use the booked occurrence. Only the
@@ -589,7 +599,8 @@ def report(store, shift, *, offset, limit):
     presenter_starts = Counter()
     host_lines = defaultdict(list)
     breaks = Counter()
-    tracks = introduced = originals = bulletins = starts = 0
+    songs = []
+    originals = bulletins = starts = 0
     cursor = start
     unlogged = 0.0
     longest = None
@@ -640,8 +651,11 @@ def report(store, shift, *, offset, limit):
             continue
         starts += 1
         if row["kind"] == SegmentKind.TRACK:
-            tracks += 1
-            introduced += row["intro_start"] is not None and continuous(row["intro_start"], at)
+            songs.append({
+                "started_at": at, "track_id": row["track_id"], "artist": row["artist"], "title": row["title"],
+                "played_by": row["speaker"],
+                "introduced": row["intro_start"] is not None and continuous(row["intro_start"], at),
+            })
         elif row["kind"] == SegmentKind.SPOT:
             breaks[row["category"] or "unclassified"] += 1
         elif row["voiced"] and not row["is_panel"]:
@@ -666,7 +680,8 @@ def report(store, shift, *, offset, limit):
         "clock": {"starts": starts, "unlogged_seconds": unlogged, "longest_gap": longest,
                   "identity_source": "airtime" if recorded else "booking"},
         "presenter_starts": dict(presenter_starts),
-        "tracks_started": tracks, "tracks_with_intro": introduced,
+        "tracks_started": len(songs), "tracks_with_intro": sum(song["introduced"] for song in songs),
+        "song_list": chosen_songs(store.db, channel, start, end), "songs": songs,
         "station_breaks": dict(breaks), "originals_started": originals, "bulletins_started": bulletins,
         "questions_started": sum(r["asked_at"] >= start for r in turns),
         "answers_started": sum(r["replied_at"] is not None for r in turns),

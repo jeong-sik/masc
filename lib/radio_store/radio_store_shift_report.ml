@@ -5,6 +5,7 @@ module Database = Radio_store_database
 module Fields = Radio_store_fields
 module Log = Radio_store_shift_log
 module Shifts = Radio_store_shifts
+module Songs = Radio_store_show_songs
 module Text = Radio_station.Text
 module Turns = Radio_store_shift_turns
 
@@ -51,8 +52,11 @@ let slot (kept : Shifts.kept) =
 let view db kept ~offset ~limit =
   let* cut = Cut.read db kept in
   let* log = Log.read db cut in
+  let s = kept.shift in
+  let* chosen = Songs.for_hours db ~channel:s.sh_channel ~start:s.sh_start ~past:s.sh_end in
   let+ dialogue = Turns.page db cut log ~offset ~limit in
-  [ "slot", slot kept; "untrusted_content", `Bool true ] @ Log.fields log ~observed:cut.observed @ dialogue
+  [ "slot", slot kept; "untrusted_content", `Bool true; "song_list", `List chosen ]
+  @ Log.fields log ~observed:cut.observed @ dialogue
 
 let run db ~station ~by ~now ~fits ~mark_effect { id; channel; action } =
   match action with

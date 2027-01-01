@@ -23,6 +23,9 @@ type event = {
   read_by_host : bool;
   news : string option;
   intro : float option;
+  track : string option;
+  artist : string option;
+  title : string option;
 }
 
 let event row =
@@ -38,8 +41,11 @@ let event row =
   let* music = Column.real_or_null_at row 8 in
   let* read_by_host = Column.flag_at row 9 in
   let* news = Db.text_or_null_at row 10 in
-  let+ intro = Column.real_or_null_at row 11 in
-  { id; kind; speaker; at; panel; ended; voiced; category; music; read_by_host; news; intro }
+  let* intro = Column.real_or_null_at row 11 in
+  let* track = Db.text_or_null_at row 12 in
+  let* artist = Db.text_or_null_at row 13 in
+  let+ title = Db.text_or_null_at row 14 in
+  { id; kind; speaker; at; panel; ended; voiced; category; music; read_by_host; news; intro; track; artist; title }
 
 (* One start can carry a sound across the cut. A start attributed to
    another programme is never moved into this one by its duration. *)
@@ -48,8 +54,9 @@ let events db cut =
     "SELECT s.id,s.kind,s.speaker,s.started_at,s.is_panel,MIN(s.ends_at,s.started_at+s.duration), \
             NULLIF(TRIM(s.audio_file),'') IS NOT NULL, p.category,m.music_at,h.segment_id IS NOT NULL, \
             (SELECT n.kind FROM newsroom_items n WHERE n.aired_segment_id=s.id \
-               AND n.channel=s.channel AND n.status='aired'), intro.started_at \
+               AND n.channel=s.channel AND n.status='aired'), intro.started_at, s.track_id,t.artist,t.title \
      FROM segments s \
+     LEFT JOIN tracks t ON t.id=s.track_id \
      LEFT JOIN station_plays p ON p.segment_id=s.id AND p.channel=s.channel \
      LEFT JOIN interludes m ON m.segment_id=s.id \
      LEFT JOIN newsroom_host_reads h ON h.segment_id=s.id \
@@ -70,13 +77,14 @@ let events db cut =
        AND s.status IN ('playing','finished','skipped') ORDER BY s.started_at,s.rowid"
     (Cut.parameters cut) event
 
+type song = { event : event; introduced : bool }
+
 type t = {
   coverage : Laws.coverage;
   starts : int;
   presenters : int Names.t;
   lines : (float * string) list Names.t;
-  tracks : int;
-  announced : int;
+  songs : song list;
   spots : int Names.t;
   originals : int;
   bulletins : int;
@@ -87,7 +95,7 @@ let count name counters =
 
 let initial first =
   { coverage = Laws.blank first; starts = 0; presenters = Names.empty; lines = Names.empty;
-    tracks = 0; announced = 0; spots = Names.empty; originals = 0; bulletins = 0 }
+    songs = []; spots = Names.empty; originals = 0; bulletins = 0 }
 
 let voice result event until =
   let bulletins =
@@ -118,7 +126,7 @@ let tally cut ~first ~past result event =
     match event.kind with
     | Panel.Track ->
       let introduced = Option.fold ~none:false ~some:(fun at -> Cut.continuous cut at event.at) event.intro in
-      { result with tracks = result.tracks + 1; announced = result.announced + Bool.to_int introduced }
+      { result with songs = { event; introduced } :: result.songs }
     | Spot ->
       let category = match event.category with None | Some "" -> "unclassified" | Some value -> value in
       { result with spots = count category result.spots }
@@ -129,7 +137,8 @@ let read db (cut : Cut.t) =
   let* past = Instant.exact "end of report" (float_of_int cut.slot.sh_end) in
   let+ events = events db cut in
   let result = List.fold_left (tally cut ~first ~past) (initial first) events in
-  { result with coverage = Laws.advance result.coverage past past; lines = Names.map List.rev result.lines }
+  { result with coverage = Laws.advance result.coverage past past; lines = Names.map List.rev result.lines;
+                songs = List.rev result.songs }
 
 let has_line t host = Names.mem host t.lines
 
@@ -137,6 +146,11 @@ let returned t ~host ~after ~question =
   match Names.find_opt host t.lines with
   | None -> None
   | Some turns -> List.find_opt (fun (at, id) -> at >= after && not (String.equal id question)) turns
+
+let song { event; introduced } =
+  let text = Option.fold ~none:`Null ~some:(fun value -> `String value) in
+  `Assoc [ "started_at", `Float event.at; "track_id", text event.track; "artist", text event.artist;
+           "title", text event.title; "played_by", text event.speaker; "introduced", `Bool introduced ]
 
 let fields t ~observed =
   let counts table = `Assoc (List.map (fun (name, n) -> name, `Int n) (Names.bindings table)) in
@@ -148,6 +162,7 @@ let fields t ~observed =
                   "seconds", `Float (Instant.instant c.longest) ] in
   [ "clock", `Assoc [ "starts", `Int t.starts; "unlogged_seconds", `Float (Instant.instant c.unlogged);
                       "longest_gap", gap; "identity_source", `String (if observed then "airtime" else "booking") ];
-    "presenter_starts", counts t.presenters; "tracks_started", `Int t.tracks;
-    "tracks_with_intro", `Int t.announced; "station_breaks", counts t.spots;
+    "presenter_starts", counts t.presenters; "tracks_started", `Int (List.length t.songs);
+    "tracks_with_intro", `Int (List.length (List.filter (fun song -> song.introduced) t.songs));
+    "songs", `List (List.map song t.songs); "station_breaks", counts t.spots;
     "originals_started", `Int t.originals; "bulletins_started", `Int t.bulletins ]

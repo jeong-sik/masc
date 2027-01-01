@@ -15,7 +15,7 @@ from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from test_radio_web import _load_script
 from air import AirEngine
 from models import (AskState, ControlCommand, LiveConfig, NewsroomKind, NewsroomStatus, ReplyDecision,
-                    SegmentKind, SegmentStatus, ShiftStatus, programme_identity)
+                    SegmentKind, SegmentStatus, ShiftStatus, TrackSource, programme_identity)
 from search import TrackSearcher
 from store import RadioStore
 from worker import RadioWorker
@@ -64,8 +64,9 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
                                       self.shift["programme_booking_id"])
 
     def piece(self, at, *, kind=SegmentKind.VOICE, speaker="host-b", duration=5, text="Host intro",
-              thread=None, guest=False, channel="cinema", status=SegmentStatus.FINISHED):
+              thread=None, guest=False, channel="cinema", status=SegmentStatus.FINISHED, track=None):
         row = self.store.enqueue_segment(
+            track_id=track,
             channel=channel, speaker=speaker, is_panel=guest, duration=duration, text=text, thread_id=thread,
             kind=kind, programme_key=self.key, audio_file="private-file.mp3" if kind != SegmentKind.TRACK else None,
             now=self.start,
@@ -339,6 +340,38 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["station_breaks"], {"ad": 1, "campaign": 1, "original": 2})
         self.assertEqual(report["originals_started"], 1)
         self.assertEqual(report["bulletins_started"], 1)
+
+    async def test_the_report_sets_the_songs_the_team_chose_beside_the_songs_that_played(self):
+        both, unplayed, own = (
+            self.store.upsert_track(track_id=f"apple:155000123{n}", source=TrackSource.APPLE_MUSIC, artist="A",
+                                    title=title, seconds=200)["id"]
+            for n, title in enumerate(("Chosen and played", "Chosen only", "The host's own")))
+        slot = {"channel": "cinema", "slot_start": self.start}
+
+        async def desk(**args):
+            return (await self.worker.call("lane_call", {
+                "tool": "radio_newsroom", "arguments": {**slot, **args}, "caller": {"kind": "keeper", "name": "editor"},
+            }))["structuredContent"]
+
+        self.store.transition_shift(self.shift["id"], ShiftStatus.ON_AIR, now=self.start)
+        self.now = self.start + 1
+        revision = (await desk(action="brief"))["brief_revision"]
+        chosen = [{"track_id": both, "reason": "Opens the story"}, {"track_id": unplayed, "reason": "Closes it"}]
+        await desk(action="choose_songs", brief_revision=revision, songs=chosen)
+        self.store.transition_shift(self.shift["id"], ShiftStatus.COMPLETED, now=self.end)
+        self.now = self.end
+        intro = self.piece(10)
+        self.store.attach_intro(self.piece(20, kind=SegmentKind.TRACK, duration=200, track=both), intro)
+        self.piece(300, kind=SegmentKind.TRACK, duration=200, track=own)
+        report = await self.report()
+        self.assertEqual([(song["track_id"], song["reason"], song["chosen_by"]) for song in report["song_list"]],
+                         [(both, "Opens the story", "editor"), (unplayed, "Closes it", "editor")])
+        self.assertEqual(report["songs"], [
+            {"started_at": self.start + 20, "track_id": both, "artist": "A", "title": "Chosen and played",
+             "played_by": "host-b", "introduced": True},
+            {"started_at": self.start + 300, "track_id": own, "artist": "A", "title": "The host's own",
+             "played_by": "host-b", "introduced": False},
+        ])
 
     async def test_follow_up_uses_first_same_host_line_after_actual_expiry(self):
         self.question(5)

@@ -1447,7 +1447,7 @@ let test_world_unrepresentable_time () = with_base @@ fun base_path ->
     [ Some 102. ] (change_dates period)
 
 let source_read_cost () = with_base @@ fun base_path ->
-  let module Reader = Masc.Server_world_memory in
+  let module Reader = Server_world_memory in
   let module Groups = Masc.World_memory_sources in
   let ordinary = "Departure at noon" in
   let make claim source_fact_ids =

@@ -131,7 +131,7 @@ export function KeeperChatComposer(props: {
     && dismissed.trigger === trigger.trigger
   const menuOpen = trigger !== null && !isDismissed
 
-  const { pendingApprovalCount, keepers, changedFiles } = useComposerMenuSources({
+  const { pendingApprovalCount, keepers, changedFiles, mentionNotice, moreFolders } = useComposerMenuSources({
     keeper,
     session,
     mentionOpen: menuOpen && trigger.trigger === '@',
@@ -207,10 +207,16 @@ export function KeeperChatComposer(props: {
   ])
 
   const menuQuery = trigger?.query ?? ''
-  const matches = useMemo(
-    () => (menuOpen ? filterSlashCommands(menuItems, menuQuery, COMPOSER_MENU_LIMIT) : []),
+  const candidates = useMemo(
+    () => (menuOpen ? filterSlashCommands(menuItems, menuQuery, COMPOSER_MENU_LIMIT + 1) : []),
     [menuOpen, menuItems, menuQuery],
   )
+  const matches = candidates.slice(0, COMPOSER_MENU_LIMIT)
+  const mentionInfo = menuOpen && trigger?.trigger === '@'
+    ? [mentionNotice, candidates.length > matches.length
+      ? `후보 ${matches.length}개 표시 · 이름을 더 입력해 범위를 좁히세요`
+      : null].filter(Boolean).join(' · ')
+    : ''
   const clampedActive = matches.length === 0
     ? -1
     : Math.max(0, Math.min(matches.length - 1, activeIndex))
@@ -360,11 +366,24 @@ export function KeeperChatComposer(props: {
             onActiveIndexChange=${setActiveIndex}
             onSelect=${() => setActiveIndex(0)}
             ariaLabel=${trigger?.trigger === '@' ? '멘션 대상 선택' : '슬래시 명령 선택'}
-            emptyLabel=${trigger?.trigger === '@' ? '일치하는 Keeper나 변경된 파일이 없습니다.' : '일치하는 슬래시 명령이 없습니다.'}
+            emptyLabel=${trigger?.trigger === '@'
+              ? mentionInfo ? '지금 확인한 후보 중에는 일치하는 항목이 없습니다.' : '일치하는 Keeper나 변경된 파일이 없습니다.'
+              : '일치하는 슬래시 명령이 없습니다.'}
             limit=${COMPOSER_MENU_LIMIT}
             className="kp-composer-slash-menu"
             testId="keeper-composer-menu"
           />
+        </div>
+      `}
+      ${mentionInfo && html`
+        <div className="kp-mention-scope">
+          <span id=${menuId + '-scope'} role="status">${mentionInfo}</span>
+          ${moreFolders && html`
+            <button type="button" className="btn-ghost" onClick=${() => {
+              moreFolders.read()
+              inputRef.current?.focus()
+            }}>다음 ${moreFolders.count}개 폴더 읽기</button>
+          `}
         </div>
       `}
       <textarea
@@ -376,6 +395,7 @@ export function KeeperChatComposer(props: {
         aria-label=${KEEPER_CHAT_INPUT_LABEL}
         aria-expanded=${menuOpen ? 'true' : undefined}
         aria-controls=${menuOpen ? menuId : undefined}
+        aria-describedby=${mentionInfo ? menuId + '-scope' : undefined}
         aria-activedescendant=${menuOpen && clampedActive >= 0 ? slashOptionId(menuId, clampedActive) : undefined}
         value=${text}
         onCompositionStart=${() => {

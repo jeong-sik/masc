@@ -483,13 +483,16 @@ Speech continues on the station clock.
 Chromium browsers load no sound for a Spotify card that opens while its window
 is hidden or fully covered by other windows, and each song opens its own card.
 No page can turn that off. Open the **Mini player** to hear Spotify behind
-other windows: it stays on top, and the card plays there.
+other windows: it stays on top, and the card plays there. Moving the card
+reloads it. A song that plays joins the station again at its live position, and
+a paused one stays paused and does so when you press play.
 
 Without the mini player, a song that starts while the page is covered plays on
 a connected player that has the same recording, such as Apple Music, even if
-you picked Spotify. That player finishes the song, and Spotify returns with the
-next one that starts while the page shows. A card that already sounded keeps
-its song. With no such player the song waits for the page to show.
+you picked Spotify. That player finishes the song, even after a mute, unless you
+pick another one. Spotify returns with the next song that starts while the page
+shows. A card that already sounded keeps its song. With no such player the song
+waits for the page to show.
 See the [YouTube player requirements](https://developers.google.com/youtube/terms/required-minimum-functionality)
 and [background playback policy](https://developers.google.com/youtube/terms/developer-policies).
 

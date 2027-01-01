@@ -1808,7 +1808,10 @@
   // Moving a card reloads it, so the song joins the station again there. A
   // song that the listener paused waits for their press on the card.
   function moveSpotify() {
-    if (!tuned || activeSource !== "spotify" || spotify.onDesktop() || widgetHold.isPaused()) return;
+    if (!tuned || activeSource !== "spotify" || spotify.onDesktop()) return;
+    if (widgetHold.isPaused()) return spotify.reopen();
+    // The card that was buffering is gone.
+    widgetHold.release();
     if (awaitingFirstSnapshot) resumeProvider = true;
     else syncAgain();
   }
@@ -2651,10 +2654,15 @@
         checkApple: apple.mayCheck(seg?.id),
         soloist: canUseDesktop(),
       });
+      // A listener who chose Spotify needs Apple Music only behind other windows.
+      const coveredSpotify = listening?.preferred === "spotify" && !spotify.isVisible();
       if (apple.isReady() && effectiveSeg?.kind === "track" && !apple.songs.hasSong(effectiveSeg)
-          && (listening?.preferred === "apple_music" || (apple.isPreferred() && !apple.isElsewhere()))) {
+          && (listening?.preferred === "apple_music"
+            || ((apple.isPreferred() || coveredSpotify) && !apple.isElsewhere()))) {
         apple.songs.find(seg).then(resolvedId => {
-          if (resolvedId && tuned && activeSegId === seg.id && lastSyncOnAir && !awaitingFirstSnapshot) syncAgain();
+          if (!resolvedId || !tuned || activeSegId !== seg.id || !lastSyncOnAir || awaitingFirstSnapshot) return;
+          // A card that sounds, or that shows by now, keeps the song.
+          syncAgain({ force: !coveredSpotify });
         }).catch(() => {});
       }
       // Keep the cursor until the provider reaches the live position. Only

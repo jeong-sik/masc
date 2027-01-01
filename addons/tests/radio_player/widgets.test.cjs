@@ -1754,10 +1754,12 @@ test("report return distinguishes a paused Spotify widget from a buffering widge
   }
 });
 
-test("the mini player keeps Spotify playing behind other windows and gives the card back when it closes", async t => {
-  const { card, report, played } = spotifyCards();
-  const closing = {};
-  let heardInMini = 0;
+// A page whose Spotify stage can move to the mini player's window. `inMini`
+// holds what listens for messages there, and `close` closes that window.
+function spotifyInMini(t) {
+  const cards = spotifyCards();
+  const inMini = new Set();
+  let close;
   const stands = extra => ({ ...mount(), appendedTo(parent) { this.parentElement = parent; }, ...extra });
   const pipDoc = {
     visibilityState: "visible", head: mount(), body: mount(), addEventListener() {},
@@ -1769,70 +1771,93 @@ test("the mini player keeps Spotify playing behind other windows and gives the c
   const standsIn = () => stage.parentElement === column ? r.browser.document : pipDoc;
   Object.defineProperty(stage, "ownerDocument", { get: standsIn });
   const r = receiver({
-    SpotifyCard: card,
+    SpotifyCard: cards.card,
     documentPictureInPicture: { requestWindow: async () => pipWin },
   }, { display: {
     "spotify-stage": stage, "video-booth": stands(), "video-booth-slot": mount(),
     "spotify-player": Object.defineProperty(mount(), "ownerDocument", { get: standsIn }),
   } });
   const pipWin = {
-    document: pipDoc, closed: false, focus() {}, close() {}, removeEventListener() {},
+    document: pipDoc, closed: false, focus() {}, close() {},
     addEventListener(name, fn) {
-      if (name === "pagehide") closing.now = fn;
+      if (name === "pagehide") close = fn;
       if (name !== "message") return;
-      heardInMini += 1;
+      inMini.add(fn);
       r.heard.add(fn);
+    },
+    removeEventListener(name, fn) {
+      if (name === "message" && inMini.delete(fn)) r.heard.delete(fn);
     },
   };
   pipDoc.defaultView = pipWin;
   t.after(() => r.radio.stop());
-  const uri = id => "spotify:track:" + id.repeat(22);
-  const entry = id => {
-    const data = spotify(id);
-    data.playing.track.alternatives = [{ source: "local", audio_url: "/track/local:abcdefgh" }];
-    return data;
-  };
   r.listening.select("spotify");
-  r.radio.sync(entry("A"));
-  await flush();
-  report({ position: 2000 });
-  assert.equal(heardInMini, 0);
-  await r.radio.openMiniPlayer("main");
-  await flush();
+  return {
+    ...r, ...cards, inMini, isHome: () => stage.parentElement === column && stage.next === below,
+    async open() { await r.radio.openMiniPlayer("main"); await flush(); },
+    async close() { close(); await flush(); },
+    async sync(id) {
+      const data = spotify(id);
+      data.playing.track.alternatives = [{ source: "local", audio_url: "/track/local:abcdefgh" }];
+      r.radio.sync(data);
+      await flush();
+    },
+  };
+}
+
+const spotifyUri = id => "spotify:track:" + id.repeat(22);
+
+test("the mini player keeps Spotify playing behind other windows and gives the card back when it closes", async t => {
+  const r = spotifyInMini(t);
+  await r.sync("A");
+  r.report({ position: 2000 });
+  assert.equal(r.inMini.size, 0);
+  await r.open();
   // Moving the card reloads it, and it answers the window that it stands in.
-  assert.notEqual(stage.parentElement, column);
-  assert.deepEqual(played, [uri("A"), uri("A")]);
-  assert.equal(heardInMini, 1);
+  assert.deepEqual(r.played, [spotifyUri("A"), spotifyUri("A")]);
+  assert.equal(r.inMini.size, 1);
   r.browser.document.visibilityState = "hidden";
-  r.radio.sync(entry("B"));
-  await flush();
+  await r.sync("B");
   assert.equal(r.radio.listeningState().source, "spotify");
-  assert.equal(played.at(-1), uri("B"));
+  assert.equal(r.played.at(-1), spotifyUri("B"));
   // Back in a page that nobody can see, the card would be silent.
-  closing.now();
-  await flush();
-  assert.equal(stage.parentElement, column);
-  assert.equal(stage.next, below);
+  await r.close();
+  assert.equal(r.isHome(), true);
   assert.equal(r.spotifyFrame.children.length, 0);
   assert.equal(r.radio.listeningState().source, "local");
 });
 
-test("a paused Spotify song stays paused when the mini player opens", async t => {
-  const { card, report, played } = spotifyCards();
-  const r = receiver({ SpotifyCard: card }, { display: {
-    "video-booth": mount(), "video-booth-slot": mount(),
-  } });
-  t.after(() => r.radio.stop());
-  const el = () => ({ ...mount(), addEventListener() {}, getContext: () => null });
-  const pipDoc = { visibilityState: "visible", head: mount(), body: mount(), addEventListener() {}, createElement: el };
-  r.browser.documentPictureInPicture = { requestWindow: async () => ({
-    document: pipDoc, closed: false, addEventListener() {}, focus() {}, close() {},
-  }) };
-  r.radio.sync(spotify("A"));
-  await flush();
-  report({ position: 2000 });
-  report({ position: 3000, isPaused: true });
-  await r.radio.openMiniPlayer("main");
-  await flush();
-  assert.equal(played.length, 1);
+test("a paused Spotify song waits in the window that it moves to and joins the station when played there", async t => {
+  const r = spotifyInMini(t);
+  await r.sync("A");
+  r.report({ position: 2000 });
+  r.report({ position: 3000, isPaused: true });
+  await r.open();
+  assert.deepEqual(r.opened, [spotifyUri("A"), spotifyUri("A")]);
+  assert.equal(r.played.length, 1);
+  assert.equal(r.inMini.size, 1);
+  // The listener presses play on the card, which starts from the beginning.
+  r.advance(20.5);
+  r.report({ position: 0 });
+  assert.deepEqual(r.seeks, [2, 22]);
+  r.report({ position: 22000 });
+  assert.deepEqual(r.seeks, [2, 22]);
+  r.report({ position: 23000, isPaused: true });
+  await r.close();
+  assert.equal(r.opened.length, 3);
+  assert.equal(r.played.length, 1);
+  assert.equal(r.inMini.size, 0);
+  r.advance(10);
+  r.report({ position: 0 });
+  assert.deepEqual(r.seeks, [2, 22, 32]);
+});
+
+test("a Spotify song that was buffering plays on in the mini player", async t => {
+  const r = spotifyInMini(t);
+  await r.sync("A");
+  r.report({ position: 2000 });
+  r.report({ position: 3000, isBuffering: true });
+  await r.open();
+  assert.deepEqual(r.played, [spotifyUri("A"), spotifyUri("A")]);
+  assert.equal(r.inMini.size, 1);
 });

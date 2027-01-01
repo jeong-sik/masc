@@ -1455,7 +1455,7 @@ function appleBrowser(t) {
   }
   return {
     asks,
-    async open({ preferred, tune = true, locks = shared, card } = {}) {
+    async open({ preferred, tune = true, locks = shared, card, lookup = {} } = {}) {
       const heard = {}, calls = [], urls = [];
       const tab = { calls, urls, primary: true, tell: name => heard[name]?.(), kit: {
         isAuthorized: true, isPlaying: false, playbackState: 0,
@@ -1476,7 +1476,8 @@ function appleBrowser(t) {
         ...(preferred && { localStorage: { getItem: key => key === "masc.radio.player.v1" ? preferred : null, setItem() {} } }),
         fetch: async url => {
           urls.push(String(url));
-          return { ok: true, json: async () => ({ token: "fixture" }) };
+          const answer = String(url).startsWith("/on-air/apple-song?") ? lookup : {};
+          return { ok: true, json: async () => ({ token: "fixture", ...answer }) };
         },
         MusicKit: { configure: async () => tab.kit },
       } });
@@ -1799,6 +1800,54 @@ test("a song that starts behind other windows plays on Apple Music, and Spotify 
   await settle();
   assert.deepEqual(cards(), ["C"]);
   assert.equal(tab.playing(), false);
+});
+
+test("a mute does not take the song back from the player that took it behind other windows", async t => {
+  const { card } = spotifyCards();
+  const tab = await appleBrowser(t).open({ preferred: "spotify", card });
+  tab.radio.sync(onBoth("A", 10, "111"));
+  await settle();
+  tab.hide();
+  tab.radio.sync(onBoth("B", 5, "222"));
+  await settle();
+  assert.deepEqual(tab.calls, ["222", 5]);
+  tab.show();
+  tab.advance(5);
+  tab.radio.sync(onBoth("B", 10, "222"));
+  await settle();
+  tab.radio.toggleMute();
+  tab.advance(5);
+  tab.radio.sync(onBoth("B", 15, "222"));
+  await settle();
+  tab.radio.toggleMute();
+  await settle();
+  assert.equal(tab.spotifyFrame.children.length, 0);
+  assert.equal(tab.playing(), true);
+  // The listener's own choice still moves the song at once.
+  tab.listening.select("spotify");
+  await settle();
+  assert.equal(tab.spotifyFrame.children.length, 1);
+  assert.equal(tab.playing(), false);
+});
+
+test("a covered Spotify listener hears a song whose Apple number only the station can find", async t => {
+  const { card } = spotifyCards();
+  const tab = await appleBrowser(t).open({ preferred: "spotify", card, lookup: { apple_song: "777", seconds: 180 } });
+  const looked = () => tab.urls.filter(url => url.startsWith("/on-air/apple-song?")).length;
+  const onSpotify = (id, elapsed) => {
+    const data = onBoth(id, elapsed);
+    data.playing.track.alternatives = [];
+    return data;
+  };
+  tab.radio.sync(onSpotify("A", 10));
+  await settle();
+  assert.equal(looked(), 0);
+  tab.hide();
+  tab.radio.sync(onSpotify("B", 5));
+  await settle();
+  assert.equal(looked(), 1);
+  assert.deepEqual(tab.calls, ["777", 5]);
+  assert.equal(tab.spotifyFrame.children.length, 0);
 });
 
 test("a Spotify card covered before its first sound gives the song to Apple Music", async t => {

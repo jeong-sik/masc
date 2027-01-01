@@ -431,13 +431,14 @@ function relaySong(remaining, extra) {
 // Spotify's card in the page. `report` is what the latest card says it plays.
 function spotifyCards() {
   let tell;
-  const played = [];
+  const opened = [], played = [], seeks = [];
   return {
-    played,
+    opened, played, seeks,
     card: {
       createController(_mount, { uri }, done) {
+        opened.push(uri);
         done({
-          play() { played.push(uri); }, pause() {}, seek() {},
+          play() { played.push(uri); }, pause() {}, seek(at) { seeks.push(at); },
           addListener(event, fn) {
             if (event === "ready") fn();
             if (event === "playback_update") {

@@ -206,6 +206,10 @@
       else hold.observe(own, data);
       playing = sounding;
       if (!sounding) return;
+      if (own.rejoins) {
+        own.rejoins = false;
+        own.card.seek(Math.floor(own.clock.position()));
+      }
       own.sounded = true;
       window.clearTimeout(own.silence);
       setManual(false);
@@ -213,16 +217,33 @@
 
     // "ready" has no track identifier. Give each selection its own card,
     // including when a different song takes over while one still loads.
-    function connect(own, id, uri) {
+    function connect(own) {
       return providers.ready(new Promise(resolve => {
         own.cancel = resolve;
-        own.card = window.RadioEmbeds.spotifyCard(mount, id, (type, state) => {
+        own.card = window.RadioEmbeds.spotifyCard(mount, own.id, (type, state) => {
           if (type === "ready") resolve();
           else if (type === "playback_started" || type === "playback_update") {
-            observeFrame(own, uri, state, type === "playback_started");
+            observeFrame(own, TRACK_URI + own.id, state, type === "playback_started");
           }
         });
       }));
+    }
+
+    // Another window reloads the card that moves there. One that the listener
+    // paused opens again without playing, and joins the station on their press.
+    async function reopen() {
+      const own = request;
+      if (!own?.card) return;
+      own.cancel();
+      own.card.remove();
+      own.rejoins = true;
+      try {
+        await connect(own);
+      } catch (_) {
+        if (own !== request) return;
+        clearFrame();
+        mountPage(own.id);
+      }
     }
 
     async function playOnDesktop(id, uri, { clock, current, key, restart, retry }) {
@@ -249,13 +270,14 @@
       if (result === false && !owner.uncertain && desktop === owner && current()) retry();
     }
 
-    async function playInPage(id, uri, { clock, current, retry, previewed }) {
+    async function playInPage(id, { clock, current, retry, previewed }) {
       if (desktop) stop();
       else clearFrame();
       show();
       // A delayed card can outlive the cut seen on a newer poll. Updating
       // the clock never replays an active player.
       const own = {
+        id,
         current: () => request === own && current(),
         observe: clock.observe,
         clock, previewed,
@@ -263,7 +285,7 @@
       request = own;
       playing = false;
       try {
-        await connect(own, id, uri);
+        await connect(own);
       } catch (_) {
         if (own !== request) return;
         if (!current()) return stop();
@@ -292,11 +314,11 @@
       const uri = TRACK_URI + id;
       return options.onDesktop
         ? playOnDesktop(id, uri, { ...options, key: options.key || uri })
-        : playInPage(id, uri, options);
+        : playInPage(id, options);
     }
 
     return {
-      play, stop, observeExit,
+      play, stop, reopen, observeExit,
       isPlaying: () => playing,
       isManual: () => manual,
       // Stays true when the recording ends before its slot does.

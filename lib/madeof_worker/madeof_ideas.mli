@@ -42,6 +42,10 @@ val read : sheet -> gathering:string -> part -> Yojson.Safe.t -> (answer, string
 val missed : part -> why:string -> final:bool -> answer
 (** [final]: asking again would come to the same. *)
 
+val draw : seed:string -> int -> 'a list -> 'a list
+(** So many of these, or all when there are fewer, each at most once. The same
+    seed draws the same. *)
+
 val reading_order : gathering:string -> round -> (string * slot) list
 (** The ideas as a ranking reads them, each with the name it has there. That name
     says nothing of who wrote the idea. *)

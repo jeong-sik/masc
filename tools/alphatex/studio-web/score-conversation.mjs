@@ -18,7 +18,7 @@ export function takeRecipients() {
     const next = inComparison(target, takes) ? takes.active() : undefined
     if (switched || comparison !== takes) {
       parked.clear()
-      current = undefined
+      current = switched ? next : undefined
       comparison = takes
       if (switched || !takes) return
       parked.set(takeNames[0], { keeper, quote })
@@ -27,7 +27,8 @@ export function takeRecipients() {
     if (next === current) return
     parked.set(current, { keeper, quote: revised || !current ? undefined : quote })
     current = next
-    const choice = parked.get(next)
+    // A new take has no addressee, even if the previous take did.
+    const choice = parked.get(next) ?? { keeper: '' }
     parked.delete(next)
     return choice
   }

@@ -190,7 +190,7 @@ export function scoreCoach(host, bridge) {
       // Never substitute a new recipient for one who lost access.
       const recipient = names.has(preferred) ? preferred : !preferred && options.length === 1 ? options[0].value : ''
       if (recipient) preferred = recipient
-      if (options.length && !recipient) options.unshift(makeOption('선택하세요', ''))
+      if (options.length > 1 || (options.length && !recipient)) options.unshift(makeOption('선택하세요', ''))
       ui.keeper.replaceChildren(...options)
       ui.keeper.value = recipient
     } catch (error) {
@@ -308,7 +308,8 @@ export function scoreCoach(host, bridge) {
         rosterError = ''
         host.open = false
       } else if (choice) {
-        preferred = choice.keeper
+        const only = ui.keeper.options.length === 1 ? ui.keeper.options[0].value : ''
+        preferred = choice.keeper || only
         ui.keeper.value = preferred
       }
       project = song?.id

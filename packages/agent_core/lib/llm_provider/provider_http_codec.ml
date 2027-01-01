@@ -199,7 +199,7 @@ module Cache_usage = struct
 
   let anthropic_read_field usage = count usage "cache_read_input_tokens"
 
-  let only_lifetime short long =
+  let only_lifetime short long : Types.cache_write_lifetime option =
     match short, long with
     | true, false -> Some Types.Provider_default
     | false, true -> Some Types.One_hour
@@ -258,7 +258,7 @@ module Cache_usage = struct
       match previous.creation with
       | Absent -> Absent, None
       | (Invalid | Reported _) as creation ->
-        let updated field lifetime =
+        let updated field (lifetime : Types.cache_write_lifetime) =
           match field with
           | Reported _ -> true
           | Invalid -> false

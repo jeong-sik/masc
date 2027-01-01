@@ -320,6 +320,18 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         song = await self.play_last_reserve(longer)
         self.assertAlmostEqual(end - song["ends_at"], 11.044, places=3)
 
+    async def test_prepared_recording_leaves_no_second_slot_even_when_two_minimum_songs_fit(self):
+        (_, longer, _), end = await self.one_song_left(room=289.631, seconds=(214, 277, 283))
+        await self.prepare_with_intro(7.58)
+        song = await self.play_last_reserve(longer)
+        self.assertAlmostEqual(end - song["ends_at"], 5.051, places=3)
+
+    async def test_only_the_measured_introduction_rules_out_a_second_song(self):
+        (_, longer, _), end = await self.one_song_left(room=354, seconds=(214, 345, 135))
+        await self.prepare_with_intro(7.58)
+        song = await self.play_last_reserve(longer)
+        self.assertAlmostEqual(end - song["ends_at"], 1.42, places=3)
+
     async def test_longer_take_cannot_displace_a_song_that_leaves_room_for_a_resting_campaign(self):
         (short, _), end = await self.one_song_left(seconds=(158, 250), resting_campaign=True)
         await self.prepare_with_intro(13.74)
@@ -391,8 +403,8 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         await self.play_last_reserve(short)
 
     async def test_having_room_for_two_songs_preserves_the_regular_draw(self):
-        (short, *_), _end = await self.one_song_left(room=430)
-        await self.prepare_with_intro(13.74)
+        (short, *_), _end = await self.one_song_left(room=365, seconds=(214, 345, 135))
+        await self.prepare_with_intro(7.58)
         await self.play_last_reserve(short)
 
     async def test_reserve_leaves_room_for_a_whole_presenter_pick_in_review(self):

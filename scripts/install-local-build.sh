@@ -831,6 +831,9 @@ else
       # new workspace; every other failed observation stops before replacement.
       if ! workspace_kind=$("$preflight_helper" install-workspace-kind -- "$workspace_root") ||
          { [ "$workspace_kind" != directory ] && [ "$workspace_kind" != absent ]; }; then
+        if ! "$preflight_helper" install-workspace-kind --help=plain >/dev/null 2>&1; then
+          echo "install-local-build: $preflight_helper cannot provide install-workspace-kind. $build_hint" >&2
+        fi
         echo "install-local-build: workspace $workspace_root could not be checked; nothing installed." >&2
         exit 2
       fi

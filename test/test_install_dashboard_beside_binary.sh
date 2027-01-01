@@ -576,6 +576,31 @@ assert_server "$dir/prefix" "$first"
 assert_bundle "$dir/prefix" "$first" "$first/clean"
 assert_no_leftovers "$dir/prefix"
 
+# start-masc builds main_eio alone. A new checkout has no deploy helper,
+# and an old one may still have a helper from before the install commands.
+standalone="$dir/standalone"
+for build in absent old; do
+    if [ "$build" = old ]; then
+        mkdir -p "$standalone/default/bin"
+        printf '#!/bin/sh\nexit 124\n' >"$standalone/default/bin/deployment_preflight_helper.exe"
+        chmod +x "$standalone/default/bin/deployment_preflight_helper.exe"
+    fi
+    for run in 1 2; do
+        (cd "$repo" && DUNE_BUILD_DIR="$standalone" MASC_DASHBOARD_BUILD_NON_FATAL=0 MASC_TEST_FORBID_DASHBOARD_BUILD=1 \
+          bash scripts/build-dashboard-if-needed.sh) >"$OUT" 2>"$ERR" ||
+            { cat "$ERR" >&2; fail "current checkout invoked pnpm on start $run with $build helper"; }
+    done
+done
+
+# Even when the last occurrence looks current, an ambiguous declaration
+# must send the checkout through a fresh Vite build.
+printf '{"schema":"masc.dashboard-build.v1","source_commit":"%s","source_\\u0063ommit":"%s"}\n' \
+    "$new_commit" "$first" >"$repo/assets/dashboard/.build-identity.json"
+if (cd "$repo" && DUNE_BUILD_DIR="$standalone" MASC_DASHBOARD_BUILD_NON_FATAL=0 MASC_TEST_FORBID_DASHBOARD_BUILD=1 \
+    bash scripts/build-dashboard-if-needed.sh) >"$OUT" 2>"$ERR"; then
+    fail "escaped duplicate checkout field allowed skipping the rebuild"
+fi
+
 second=$(commit_fixture second)
 (cd "$repo" && make -f mk/build.mk build) >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "second make build failed"; }
 run_installer "$dir" >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "server-only source change did not install"; }

@@ -986,6 +986,30 @@ class LocalBuildInstall(unittest.TestCase):
             self.assertNotIn("unexpected helper call", result.stderr)
             self.assertFalse(prefix.exists(), "a binary was installed by a helper that cannot check")
 
+    def test_helper_can_resolve_the_workspace_but_cannot_check_the_installation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            build = root / "build"
+            build.mkdir()
+            binaries(build)
+            helper = build / "deployment_preflight_helper.exe"
+            helper.write_text(
+                '#!/bin/sh\n'
+                'case "$1" in\n'
+                '  resolve-workspace) printf "workspace=resolved\\nroot=%s\\nsource=explicit_cli\\n" "$3" ;;\n'
+                '  build-commit) echo old ;;\n'
+                '  *) exit 124 ;;\n'
+                'esac\n'
+            )
+            helper.chmod(0o755)
+            prefix = root / "prefix"
+            result = subprocess.run(["bash", str(SCRIPT), "--skip-build", "--build-dir", str(build),
+                                     "--prefix", str(prefix), "--base-path", str(workspace(root))],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertFalse(prefix.exists())
+            self.assertIn("drop --skip-build", result.stderr)
+
     def test_a_base_path_the_helper_cannot_resolve_installs_nothing(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

@@ -517,7 +517,9 @@ deliver_when = { "/status\r\n/label" = "paid\r\nold" }
   let fields = match connection.turn_context with
     | None -> fail "the edit lost the event fields"
     | Some context ->
-        let batch = Lane_webhook_turn_context.batch ~get:(fun ~url:_ -> fail "network") () in
+        let get = Github_http.public_get ~now:(fun () -> fail "local fields need no GitHub clock")
+            ~start:(fun () ~url:_ -> fail "network") in
+        let batch = Lane_webhook_turn_context.batch ~get () in
         Lane_webhook_turn_context.describe batch context
           ~after_read:(fun () -> fail "unexpected remote read")
           ~event:None ~payload:(paid 42) |> Yojson.Safe.Util.member "fields" in

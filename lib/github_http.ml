@@ -84,7 +84,49 @@ let post ~url ~token ~body =
 let get ~url ~token =
   run (Authenticated (token, ["-H"; "Accept: application/vnd.github+json"])) ~url
 
-type public_get = url:string -> response option
+type public_read = Response of response | Unavailable | Rate_limited
+type public_get = unit -> url:string -> public_read
+
+(* Reset is for an exhausted primary quota only. GitHub can also ask for
+   a secondary wait while that quota is still positive. For a 429 with
+   neither delay, GitHub specifies at least one minute before retrying.
+   https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit *)
+let resume_at ~now response =
+  let primary =
+    if response.rate_limit_remaining = Some 0 then response.rate_limit_reset else None in
+  let secondary =
+    if rate_limited response
+    then Option.map (fun seconds -> now +. float_of_int seconds) response.retry_after_s
+    else None in
+  match primary, secondary with
+  | Some a, Some b -> Some (Float.max a b)
+  | Some t, None | None, Some t -> Some t
+  | None, None when response.status = 429 -> Some (now +. Masc_time_constants.minute)
+  | None, None -> None
+
+(* A response from a concurrent intake may extend the wait. An older
+   response must not shorten it. No lock is held across the network. *)
+let rec extend held until =
+  match Atomic.get held with
+  | Some t when t >= until -> ()
+  | previous ->
+      if not (Atomic.compare_and_set held previous (Some until)) then extend held until
+
+let public_get ~now ~start : public_get =
+  let held = Atomic.make None in
+  fun () ->
+    let request = start () and limited = ref false in
+    fun ~url ->
+      if !limited || Option.fold ~none:false ~some:(fun t -> now () < t) (Atomic.get held)
+      then Rate_limited
+      else
+        match request ~url with
+        | None -> Unavailable
+        | Some response ->
+            if rate_limited response || response.rate_limit_remaining = Some 0 then (
+              limited := true;
+              Option.iter (extend held) (resume_at ~now:(now ()) response));
+            Response response
 
 (* No redirects or retries. One ordinary HTTP timeout for all the optional
    reads in this intake. An expired batch does not start a new process. *)
@@ -100,11 +142,15 @@ let anonymous () =
     | Ok _ | Error _ -> None
     | exception (Unix.Unix_error _ | Sys_error _ | Eio.Io _) -> None
 
-let public_pulls ?(get = anonymous ()) () ~slug ~number =
-  if number <= 0 then None else
-  match Github_dotcom.repository slug with
-  | Error _ -> None
-  | Ok (owner, name) ->
-      let url = Printf.sprintf "%s/repos/%s/%s/pulls/%d"
-          Github_dotcom.rest_api_url owner name number in
-      get ~url
+let anonymous_get = public_get ~now:Time_compat.now ~start:anonymous
+
+let public_pulls ?(get = anonymous_get) () =
+  let request = get () in
+  fun ~slug ~number ->
+    if number <= 0 then Unavailable else
+    match Github_dotcom.repository slug with
+    | Error _ -> Unavailable
+    | Ok (owner, name) ->
+        let url = Printf.sprintf "%s/repos/%s/%s/pulls/%d"
+            Github_dotcom.rest_api_url owner name number in
+        request ~url

@@ -12,7 +12,7 @@ class Aircheck(desk.ScriptDeskCase):
  async def runTest(self):
   at=_kst_ts(14,30)
   delta=196.79157 if self.test_case!='short' else 84
-  self.now=at-delta-241
+  self.now=at-delta-241-6
   def after(v):return round(v-at,5)
   ad=StationClip("Campaign","Spot","spot-1430.mp3",15.378,None,
            Rotation("ad",minute=30,start=at,end=at+480,channels=("main",)))
@@ -25,13 +25,17 @@ class Aircheck(desk.ScriptDeskCase):
   self.air.prepare_panel=True
   self.air.wired_outputs.add("mic-host-a")
   track=self.store.upsert_track(track_id="TUVWXYZabcd",source=TrackSource.YOUTUBE,artist="테스트",title="빈 자리",seconds=241)
-  durations=iter((32.78,35.34,22.8,34.12))
+  durations=iter((6.0,32.78,35.34,22.8,34.12))
   synth=self.voice.synthesize
   async def speak(*a,**k):
    name,seconds=await synth(*a,**k)
    return name,next(durations) if name else seconds
   self.voice.synthesize=speak
-  await self.air.play_track(actor='host-a',channel='main',track_id=track["id"])
+  first=await self.draft(track_id=track["id"],text="함께 들을 노래예요. {song}.")
+  await self.review(desk.EDITOR,**first,decision="approve",feedback="곡을 소개합니다.")
+  await self.air.tick()
+  song=await self.next_daily_item()
+  self.assertEqual((song['track_id'],round(song["ends_at"]-at,5)),(track['id'],-delta))
   intro=await self.draft(track_id=None,text="창가에는 빈자리가 있어도 오래 서 있게 돼요.",ask_guest="guest-c")
   await self.review(desk.EDITOR,decision='approve',feedback='자기 생각에서 멈춥니다.',**intro)
   invitation,=(await self.call("guest-c","radio_inbox"))["questions"]

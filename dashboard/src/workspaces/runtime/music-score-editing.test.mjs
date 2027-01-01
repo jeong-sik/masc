@@ -1270,6 +1270,61 @@ it('returns from a different bar to paste into B, then asks about the saved vers
     target: { project_id: 'duo', revision: 'r2', part_id: 'lead', start_tick: 1920, end_tick: 3840 } })
 })
 
+it('restores each take’s Keeper and quote even when a roster read finishes after the switch', async () => {
+  const roster = { items: ['left', 'right'], next_offset: null }
+  const list = vi.fn(async () => roster)
+  const question = vi.fn(async ({ keeper }) => keeper + '의 답')
+  const { host, field, bar } = await studio([lead([note('first', 0, 67)])], {
+    keeperAccess: { list }, arrangements: { question },
+  })
+  const coach = questionTools(host), picker = coach('keeper'), input = coach('input')
+  const take = name => host.querySelector('[data-take=' + name + ']').click()
+  const quote = async name => {
+    await vi.waitFor(() => expect(picker.disabled).toBe(false))
+    picker.value = name
+    picker.dispatchEvent(new Event('change'))
+    writeQuestion(input, name + '에게')
+    coach('send').click()
+    await vi.waitFor(() => expect(coach('log').querySelector('[data-follow]')?.disabled).toBe(false))
+    coach('log').querySelector('[data-follow]').click()
+    writeQuestion(input, name + '의 초안')
+  }
+  bar(1)
+  type(field, 'k')
+  await quote('left')
+  coach('back').click()
+  type(field, 'b', 'k')
+  expect(coach('quote').hidden).toBe(true)
+  expect(input.value).toBe('')
+  await quote('right')
+  const later = Promise.withResolvers()
+  list.mockReturnValueOnce(later.promise)
+  coach('refresh').click()
+  expect(picker.disabled).toBe(true)
+  take('A')
+  later.resolve(roster)
+  await vi.waitFor(() => expect(picker.disabled).toBe(false))
+  expect(picker.value).toBe('left')
+  expect(input.value).toBe('left의 초안')
+  expect(coach('quote').hidden).toBe(false)
+  coach('send').click()
+  expect(question.mock.calls[2][0]).toMatchObject({ keeper: 'left', text: 'left의 초안',
+    previous: { question: 'left에게', answer: 'left의 답' } })
+  await vi.waitFor(() => expect(coach('stop').hidden).toBe(true))
+  take('B')
+  expect(picker.value).toBe('right')
+  expect(input.value).toBe('right의 초안')
+  expect(coach('quote').hidden).toBe(false)
+  list.mockResolvedValueOnce({ ...roster, items: ['left'] })
+  coach('refresh').click()
+  await vi.waitFor(() => expect(picker.disabled).toBe(false))
+  expect(picker.value).toBe('')
+  expect(input.value).toBe('')
+  expect(coach('quote').hidden).toBe(true)
+  expect(coach('send').disabled).toBe(true)
+  expect(question).toHaveBeenCalledTimes(3)
+})
+
 it('asks from selected frets about all of their bars and keeps that selection on return', async () => {
   const question = vi.fn(async () => '답변')
   const { host, field, bar, edit } = await studio([lead([note('one', 1440, 67), note('two', 1920, 64)])], {

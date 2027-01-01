@@ -6,6 +6,33 @@ import { takeNames } from './bar-takes.mjs'
 export const inComparison = (target, takes) => !!(target && takes &&
   target.start_tick < takes.range.endTick && target.end_tick > takes.range.startTick)
 
+const passageKey = (target, selection) => target &&
+  JSON.stringify([target.part_id, target.start_tick, target.end_tick, selection])
+
+// Remember only explicit choices inside this comparison. The caller
+// still checks the live roster and the quoted row on every return.
+export function takeRecipients() {
+  const parked = new Map()
+  let comparison, current
+  return (takes, target, keeper, quote, switched, revised) => {
+    const next = inComparison(target, takes) ? takes.active() : undefined
+    if (switched || comparison !== takes) {
+      parked.clear()
+      current = undefined
+      comparison = takes
+      if (switched || !takes) return
+      parked.set(takeNames[0], { keeper, quote })
+    }
+    if (revised) for (const item of parked.values()) item.quote = undefined
+    if (next === current) return
+    parked.set(current, { keeper, quote: revised || !current ? undefined : quote })
+    current = next
+    const choice = parked.get(next)
+    parked.delete(next)
+    return choice
+  }
+}
+
 function passageStore() {
   const current = new Map(), away = new Map()
   let comparison, name
@@ -28,7 +55,7 @@ function passageStore() {
     away.delete(name)
     return true
   }
-  return { current, show, clear() { current.clear(); away.clear() } }
+  return { current, show, pages: () => [current, ...away.values()], clear() { current.clear(); away.clear() } }
 }
 
 // A conversation belongs to one saved passage and one invited Keeper.
@@ -36,7 +63,7 @@ function passageStore() {
 // operation, even if the first response disappeared before its acceptance.
 export function sectionConversation({ arrangements, access, revision, active }, changed) {
   const threads = passageStore()
-  let selected, scope, key, rows = [], listening
+  let selected, scope, key, rows = [], history = [], listening
   function disconnect() {
     if (!listening) return
     const { controller, row } = listening
@@ -48,18 +75,32 @@ export function sectionConversation({ arrangements, access, revision, active }, 
   function select(target, keeper, selectionKey, saved = target, takes) {
     // Different written beats or staves can have identical playback ticks.
     // Their identity stays in this window and never enters the read request.
-    const nextKey = target && keeper ? JSON.stringify([target, keeper, selectionKey]) : null
-    const changedSong = saved?.project_id !== scope?.project_id || saved?.revision !== scope?.revision
+    const nextKey = target && keeper ? JSON.stringify([passageKey(target, selectionKey), keeper]) : null
+    const changedSong = saved?.project_id !== scope?.project_id
+    const revised = saved?.revision !== scope?.revision
     const changedTake = threads.show(takes) && inComparison(target, takes)
-    if (key === nextKey && !changedSong && !changedTake) return
+    if (key === nextKey && !changedSong && !revised && !changedTake) return
     disconnect()
     // Escape clears the passage, and a failed roster read can remove the
     // recipient. Neither changes the saved document in the current window.
-    if (changedSong) threads.clear()
+    if (changedSong || revised && !takes) threads.clear()
+    else if (revised) {
+      // A save advances the project revision for all takes. Earlier
+      // rows are for reading only, never for retry, quotation or edits.
+      for (const page of threads.pages()) for (const [key, thread] of page) {
+        if (!inComparison(thread.target, takes)) page.delete(key)
+        else if (thread.rows.length) {
+          thread.history = thread.history.concat(thread.rows)
+          thread.rows = []
+        }
+      }
+    }
     scope = saved
     key = nextKey
     selected = key && { target, keeper }
-    rows = threads.current.get(key)?.rows ?? []
+    const thread = threads.current.get(key)
+    rows = thread?.rows ?? []
+    history = thread?.history ?? []
   }
   function send(text, parent) {
     if (!selected || listening || !active() || !text.trim()) return
@@ -68,7 +109,7 @@ export function sectionConversation({ arrangements, access, revision, active }, 
     const row = { request: { ...selected, requestId: 'music-question-' + crypto.randomUUID(), text: text.trim(),
       ...(previous && { previous }) } }
     rows.push(row)
-    threads.current.set(key, { target: selected.target, rows })
+    threads.current.set(key, { target: selected.target, rows, history })
     return listen(row)
   }
   function retry(row) {
@@ -104,7 +145,7 @@ export function sectionConversation({ arrangements, access, revision, active }, 
       }
     }
   }
-  return { select, send, retry, disconnect, rows: () => rows, listening: () => listening?.row }
+  return { select, send, retry, disconnect, rows: () => rows, history: () => history, listening: () => listening?.row }
 }
 
 // Keep unsent questions across a save at the same addresses, separately
@@ -114,7 +155,7 @@ export function questionDrafts() {
   const drafts = passageStore()
   let current
   return (target, keeper, text, selectionKey, project = target?.project_id, takes) => {
-    const passage = target && JSON.stringify([target.part_id, target.start_tick, target.end_tick, selectionKey])
+    const passage = passageKey(target, selectionKey)
     const key = passage && JSON.stringify([passage, keeper])
     if (current?.project !== project) drafts.clear()
     else if (current?.key === key && current?.takes === takes && current?.name === takes?.active()) return text

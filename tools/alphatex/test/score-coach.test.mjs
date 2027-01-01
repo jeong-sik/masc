@@ -275,6 +275,46 @@ test('a late reply to A stays with A, including its request id, and never attach
   assert.equal(chat.rows()[0], second)
 })
 
+test('a save in B archives replies and interruptions in A without enabling a stale quote or retry', async () => {
+  const requests = []
+  const arrangements = { async question(request) {
+    requests.push(request)
+    if (requests.length === 2) throw new Error('연결 끊김')
+    return request.text
+  } }
+  const chat = sectionConversation({ arrangements, active: () => true }, () => {})
+  const takes = barTakes(range, song, { past: 0, future: 0 })
+  const show = (revision, who = keeper) => {
+    const selected = { ...target, revision }
+    chat.select(selected, who, undefined, selected, takes)
+  }
+  show('r1')
+  await chat.send('처음')
+  await chat.send('답을 기다리는 질문')
+  const [reply, interrupted] = chat.rows()
+  takes.choose('B', song, song)
+  show('r1')
+  await chat.send('다른 안')
+  show('r2')
+  assert.deepEqual(chat.rows(), [])
+  assert.deepEqual(chat.history().map(row => row.reply), ['다른 안'])
+  takes.choose('A', song, song)
+  show('r2', 'other')
+  assert.deepEqual(chat.history(), [])
+  show('r2')
+  assert.deepEqual(chat.history(), [reply, interrupted])
+  assert.deepEqual(chat.rows(), [])
+  await chat.retry(interrupted)
+  await chat.send('이전 저장본 인용', reply)
+  assert.equal(requests.length, 3)
+  await chat.send('현재 안')
+  assert.equal(requests[3].target.revision, 'r2')
+  assert.equal(requests[3].previous, undefined)
+  assert.deepEqual(chat.rows().map(row => row.reply), ['현재 안'])
+  chat.select({ ...target, project_id: 'other' }, keeper)
+  assert.deepEqual(chat.history(), [])
+})
+
 test('drafts split only for passages touching the comparison and keep the chosen version through a save', () => {
   const takes = barTakes(range, song, { past: 0, future: 0 })
   const select = questionDrafts()

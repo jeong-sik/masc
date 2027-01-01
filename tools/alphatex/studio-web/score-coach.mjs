@@ -1,6 +1,6 @@
 import { makeOption } from './gp-option.mjs'
 import { noteTarget, projectKeepers } from './score-chat.mjs'
-import { inComparison, questionDrafts, sectionConversation } from './score-conversation.mjs'
+import { inComparison, questionDrafts, sectionConversation, takeRecipients } from './score-conversation.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
 
 const prompts = [
@@ -22,6 +22,10 @@ export function scoreCoach(host, bridge) {
         <span>악보 읽기만 요청합니다. 초대할 때 준 편집 권한은 그대로입니다.</span>
         <button type="button" data-coach="back" aria-keyshortcuts="Escape" hidden>편집으로 돌아가기 Esc</button>
       </div>
+      <details data-coach="history" hidden>
+        <summary data-coach="historyLabel"></summary>
+        <ol data-coach="archived" aria-label="이전 저장본의 문답"></ol>
+      </details>
       <ol aria-label="이 구간의 대화" data-coach="log" aria-live="polite"></ol>
       <div class="ms-coach-tools" data-coach="prompts"></div>
       <div data-coach="quote" hidden>
@@ -43,7 +47,8 @@ export function scoreCoach(host, bridge) {
   const available = !!(bridge.access?.list && bridge.arrangements?.question && bridge.revision)
   const conversation = sectionConversation(bridge, draw)
   const draftFor = questionDrafts()
-  let takes, take
+  const returnTo = takeRecipients()
+  let takes, take, preferred = '', shownHistory
   let target, project, revision, selectionKey, dirty, busy, read, rosterError, saveError, parent, destroyed = false
   const canOpen = () => !!(available && target && !host.hidden && !destroyed && !busy && bridge.active())
   const enabled = () => !!(canOpen() && ui.keeper.value && !dirty && !read && !conversation.listening())
@@ -83,8 +88,26 @@ export function scoreCoach(host, bridge) {
     ui.excerpt.scrollTop = 0
   }
 
+  function drawHistory(rows) {
+    if (rows === shownHistory) return
+    shownHistory = rows
+    if (!rows.length && ui.history.hidden) return
+    ui.history.open = false
+    ui.history.hidden = !rows.length
+    writeLabel(ui.historyLabel, '이전 저장본의 문답 ' + rows.length + '건 · 읽기 전용')
+    ui.archived.replaceChildren(...rows.map(row => {
+      const item = document.createElement('li'), question = document.createElement('p'), answer = document.createElement('p')
+      item.title = '저장본 ' + row.request.target.revision
+      question.textContent = row.request.text
+      answer.textContent = row.state === 'answered' ? row.reply : row.state === 'interrupted'
+        ? '답변 수신이 끊겼습니다. 이전 저장본의 요청은 다시 연결할 수 없습니다.' : row.message
+      item.append(question, answer)
+      return item
+    }))
+  }
   function draw(focus) {
     if (parent && !conversation.rows().includes(parent)) cite()
+    drawHistory(conversation.history())
     // Reading scrollHeight after a selection flushes style and layout
     // even when the closed panel has never contained a question.
     if (!conversation.rows().length) {
@@ -143,10 +166,11 @@ export function scoreCoach(host, bridge) {
     controls()
   }
 
-  function choose() {
+  function choose(quote) {
     const draft = draftFor(target, ui.keeper.value, ui.input.value, selectionKey, project, takes)
     if (ui.input.value !== draft) ui.input.value = draft
     conversation.select(target, ui.keeper.value, selectionKey, { project_id: project, revision }, takes)
+    if (quote && conversation.rows().includes(quote)) cite(quote)
     draw()
   }
 
@@ -155,7 +179,6 @@ export function scoreCoach(host, bridge) {
     read?.abort()
     const controller = new AbortController()
     read = controller
-    const keeper = ui.keeper.value
     rosterError = ''
     draw()
     const live = () => !destroyed && bridge.active() && read === controller
@@ -163,7 +186,10 @@ export function scoreCoach(host, bridge) {
       const names = await projectKeepers(bridge.access, project, controller.signal)
       if (!live()) return
       const options = Array.from(names, name => makeOption(name, name))
-      const recipient = names.has(keeper) ? keeper : !keeper && options.length === 1 ? options[0].value : ''
+      // The musician can switch takes while this list is in flight.
+      // Never substitute a new recipient for one who lost access.
+      const recipient = names.has(preferred) ? preferred : !preferred && options.length === 1 ? options[0].value : ''
+      if (recipient) preferred = recipient
       if (options.length && !recipient) options.unshift(makeOption('선택하세요', ''))
       ui.keeper.replaceChildren(...options)
       ui.keeper.value = recipient
@@ -252,9 +278,12 @@ export function scoreCoach(host, bridge) {
     }
   }
   ui.stop.onclick = () => { conversation.disconnect(); draw() }
-  ui.keeper.onchange = choose
+  ui.keeper.onchange = () => { preferred = ui.keeper.value; choose() }
   ui.refresh.onclick = () => void refresh()
-  host.ontoggle = () => { if (host.open) void refresh() }
+  host.ontoggle = () => {
+    if (host.open) void refresh()
+    else ui.history.open = false
+  }
 
   return {
     update({ song, track, range, selection, takes: versions, dirty: edited, busy: working, visible = true }) {
@@ -264,6 +293,7 @@ export function scoreCoach(host, bridge) {
         selection?.key !== selectionKey || next?.part_id !== target?.part_id ||
         next?.start_tick !== target?.start_tick || next?.end_tick !== target?.end_tick
       const newVersion = switched || revision !== song?.revision
+      const choice = returnTo(versions, next, preferred, parent, switched, newVersion)
       if (moved || newVersion || !edited) saveError = ''
       const wasHidden = host.hidden
       updateControl(host, { hidden: !visible || !song || !track })
@@ -273,9 +303,13 @@ export function scoreCoach(host, bridge) {
         read = null
       }
       if (switched) {
+        preferred = ''
         ui.keeper.replaceChildren()
         rosterError = ''
         host.open = false
+      } else if (choice) {
+        preferred = choice.keeper
+        ui.keeper.value = preferred
       }
       project = song?.id
       revision = song?.revision
@@ -290,7 +324,7 @@ export function scoreCoach(host, bridge) {
       const label = target ? track.name + ' · ' + (selection?.label ??
         (range.firstBar === range.lastBar ? range.firstBar : range.firstBar + '–' + range.lastBar) + '마디') : ''
       writeLabel(ui.scope, inComparison(target, takes) ? label + ' · ' + take + '안' : label)
-      if (changed) choose()
+      if (changed) choose(choice?.quote)
       if ((wasHidden || newVersion) && !host.hidden && host.open) void refresh()
     },
     ask, open, canOpen,

@@ -8,19 +8,24 @@ const SERVICE_WORKER_FILE = 'sw.js'
 const SERVICE_WORKER_ENTRY = fileURLToPath(new URL('../src/sw/service-worker.ts', import.meta.url))
 const SERVICE_WORKER_GLOBAL = 'mascDashboardServiceWorker'
 
-/**
- * Deterministic version stamp for the service worker's hashed-asset cache.
- * Changes whenever the worker source or any emitted dashboard bundle file
- * changes, so `activate` evicts stale `masc-assets-*` buckets cleanly.
- */
-function computeSwCacheVersion(bundle: Rollup.OutputBundle): string {
+// Public files copied verbatim by Vite are outside the output bundle.
+// Supply the exact names of the cacheable build outputs to the worker.
+// Include their bytes in the version, even if the file name stays put.
+function assetCache(bundle: Rollup.OutputBundle) {
   const hash = createHash('sha256')
   hash.update(readFileSync(SERVICE_WORKER_ENTRY, 'utf8'))
+  const assets: string[] = []
   for (const fileName of Object.keys(bundle).sort()) {
     hash.update('\0')
     hash.update(fileName)
+    const output = bundle[fileName]
+    if (!output || !/^assets\/[^/\\?#]+\.(js|css|woff2|svg|webp|png|wasm)$/.test(fileName)) continue
+    const bytes = output.type === 'chunk' ? output.code : output.source
+    hash.update('\0')
+    hash.update(bytes)
+    assets.push(encodeURI(fileName))
   }
-  return hash.digest('hex').slice(0, 12)
+  return { assets, version: hash.digest('hex').slice(0, 12) }
 }
 
 function onlyChunkCode(output: Rollup.RollupOutput): string {
@@ -46,7 +51,7 @@ export function serviceWorkerPlugin(): Plugin {
     apply: 'build',
     name: 'masc-dashboard-service-worker',
     async generateBundle(_options, bundle) {
-      const cacheVersion = computeSwCacheVersion(bundle)
+      const { assets, version } = assetCache(bundle)
       const result = await build({
         configFile: false,
         publicDir: false,
@@ -55,7 +60,8 @@ export function serviceWorkerPlugin(): Plugin {
         // `process`: a dependency that reads it would stop the worker loading.
         define: {
           'process.env.NODE_ENV': JSON.stringify('production'),
-          __MASC_SW_CACHE_VERSION__: JSON.stringify(cacheVersion),
+          __MASC_SW_CACHE_VERSION__: JSON.stringify(version),
+          __MASC_SW_BUILD_ASSETS__: JSON.stringify(assets),
         },
         build: {
           write: false,

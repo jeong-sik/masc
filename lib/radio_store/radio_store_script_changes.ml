@@ -78,11 +78,19 @@ let words copy req =
 
 let adjust (kept : Script.kept) req =
   let copy = kept.version.copy in
+  let song = Option.is_some (Copy.song copy) and asked = Option.is_some (Copy.request copy) in
+  let replacement = Option.is_some req.replacement in
   match kept.script.sc_decision with
+  | None when Script.is_presenters kept && Laws.unjudged kept.script ->
+    (* The author can change the words or withdraw their own pick. Only
+       an actual reselect verdict permits a different recording. *)
+    if replacement then invalid "A replacement needs a reselect decision"
+    else if not req.drop_track then Ok Laws.Keep_music
+    else if Laws.other_song_possible song asked then Ok Laws.Drop_music
+    else invalid "Only the presenter's own song can be dropped"
   | None -> invalid "A revision needs the editor's decision"
   | Some decision ->
-    let song = Option.is_some (Copy.song copy) and asked = Option.is_some (Copy.request copy) in
-    match Laws.adjust song asked req.drop_track (Option.is_some req.replacement) decision with
+    match Laws.adjust song asked req.drop_track replacement decision with
     | Refuse_music -> invalid "Keep the listener's selection and follow the editor's request for a rewrite or new song"
     | (Keep_music | Drop_music | New_music) as change -> Ok change
 

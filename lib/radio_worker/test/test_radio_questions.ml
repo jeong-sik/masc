@@ -280,13 +280,20 @@ let other_desks state =
     let original = Option.get (ok (Script.find db "editor")) in
     Alcotest.(check bool) "the handoff takes effect before the question is prepared" false
       (ok (Script.for_the_editor db presenter));
+    let invite kept = Database.transaction db (fun writer ->
+      Script.invite_the_editor writer ~installation:"radio" kept ~at:(now ()) ()) in
+    Alcotest.(check bool) "a registered handoff rejects an editor before intake" true
+      (Result.is_error (invite presenter));
     Alcotest.(check bool) "the editor has a separate queue" true (ok (Script.for_the_editor db original));
     Alcotest.(check bool) "the recording order stays intact" false (ok (Script.at_the_head db original));
+    ok (prepare db);
+    listed "refusing a second reviewer preserves the patch request" [["presenter-1-1"]] (ids (pages db));
     withdraw db "presenter";
     ok (prepare db);
-    let _ = ok (Database.transaction db (fun writer ->
-      let* () = register writer "editor" ~revision:1 ~round:1 in
-      Script.invite_the_editor writer ~installation:"radio" original ~at:(now ()) ())) in
+    let _ = ok (invite original) in
+    (* Simulate a stale handoff on a revision already sent to an editor.
+       Intake must still skip it, even with both records on disk. *)
+    ok (Database.transaction db (fun writer -> register writer "editor" ~revision:1 ~round:1));
     ok (prepare db);
     listed "an editor invitation never goes to the patch" [] (ids (pages db));
     withdraw db "editor";

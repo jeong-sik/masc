@@ -883,6 +883,7 @@ let () =
         station "only the author can revise, and the patch is asked about the new words" Radio_revision_cases.resubmit;
         station "the later of two scripts comes back first" Radio_revision_cases.returned_first;
         station "reselection replaces the recording and editorial choices" Radio_revision_cases.reselect;
+        station "an unjudged pick can be dropped but not replaced" Radio_revision_cases.unjudged_pick;
         station "an unjudged introduction must reclaim its slot on revision" Radio_revision_cases.unjudged_request;
         station "revising an introduction preserves the listener's song" Radio_revision_cases.requested ];
       "presenter submissions", [

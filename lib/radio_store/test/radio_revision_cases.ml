@@ -220,16 +220,26 @@ let reselect db =
   | Copy.Presents p -> Alcotest.(check bool) "old observation removed" true (Option.is_none p.reflection)
   | Copy.Answers _ | Copy.Reads _ -> Alcotest.fail "expected the revised introduction"
 
-let unjudged_request db =
-  let listener = Radio_assignment_cases.new_request db ~channel:"main" ~listener:"listener"
-    ~query:"First recording" ~at:99. in
-  let copy = introduction db ~request:listener () in
-  let show = programme db in
+let unjudged_intro db show copy =
   let first = write db (fun writer ->
     Script.add writer ~id:Draft.draft ~channel:"main" ~author:"host" ~programme:show
       ~context:[] copy ~at:100.) in
   let asked = Radio_verdict_cases.ask db first in
   let _ = Radio_verdict_cases.settle db asked (`Assoc [ "status", `String "invalid_output" ]) in
+  refused "invalid_input" (invoke db (edit selection))
+
+let unjudged_pick db =
+  unjudged_intro db (programme db) (introduction db ());
+  let _ = accepted (invoke db (edit [ "drop_track", `Bool true ])) in
+  Alcotest.(check bool) "the author can remove their own pick" true
+    (Option.is_none (Copy.song (saved db Draft.draft).version.copy))
+
+let unjudged_request db =
+  let listener = Radio_assignment_cases.new_request db ~channel:"main" ~listener:"listener"
+    ~query:"First recording" ~at:99. in
+  let show = programme db in
+  unjudged_intro db show (introduction db ~request:listener ());
+  refused "invalid_input" (invoke db (edit [ "drop_track", `Bool true ]));
   let other = String.make 64 'e' in
   let another = ok (Copy.of_string
       {|{"text":"Other","track_id":"ZZYYXXWWVVU","recording":{"id":"ZZYYXXWWVVU","source":"youtube","artist":"A","title":"B","seconds":200},"request_id":"another"}|}) in
@@ -239,7 +249,14 @@ let unjudged_request db =
   Alcotest.(check int) "the old revision survives" 1 (saved db Draft.draft).version.revision;
   write db (fun w -> Result.map (ignore : bool -> unit) (Script.withdraw w other ~reason:"withdrawn" ~at:110.));
   let _ = accepted (retry ()) in
-  Alcotest.(check int) "a free slot admits the edit" 2 (saved db Draft.draft).version.revision
+  let revised = (saved db Draft.draft).version in
+  Alcotest.(check int) "a free slot admits the edit" 2 revised.revision;
+  Alcotest.(check (option string)) "the request stays attached" (Some listener) (Copy.request revised.copy);
+  let song = require "no recording after revision" (Copy.song revised.copy) in
+  Alcotest.(check string) "same recording" original (Track.to_string song.recording.track);
+  match ok (Script.versions db Draft.draft ~before:2 ~most:1 ()) with
+  | [ previous ] -> Alcotest.(check bool) "no editor verdict was invented" true (Option.is_none previous.review)
+  | _ -> Alcotest.fail "missing prior version"
 
 let requested db =
   let request = Radio_assignment_cases.new_request db ~channel:"main" ~listener:"listener"

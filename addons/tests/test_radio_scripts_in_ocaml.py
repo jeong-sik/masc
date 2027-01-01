@@ -442,7 +442,18 @@ class Work(panel.Work):
                 self.clock += self.rng.choice((0.25, 1.0, 5.0, 20.0, 40.0, -3.0))
                 for request in self.catalog() if step == 0 else self.step():
                     requests.append(request)
-                    answers.append(json.loads(json.dumps(self.station.answer(request))))
+                    answer = self.station.answer(request)
+                    answers.append(json.loads(json.dumps(answer)))
+                    # Replay a late invitation at the same instant, before recording.
+                    # Keep the random draws and the station clock unchanged.
+                    match request, answer:
+                        case ["verdict", name, _, ["accepts", *_], _, _, at], {"ok": _}:
+                            retry = ["to the editor", name, INSTALLATION, None, at]
+                            refused = self.station.answer(retry)
+                            if "refused" not in refused:
+                                raise AssertionError(f"An approved script was invited again: {name}")
+                            requests.append(retry)
+                            answers.append(refused)
         finally:
             self.station.store.close()
         return requests, answers

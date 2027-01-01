@@ -128,6 +128,19 @@ class _CancelSegments:
     removal = QueueRemoval.WITHDRAW_INVITATION
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class _ReviewedVersion:
+    """The copy and the decision in the same database read as its grant."""
+    author: str
+    channel: str
+    programme: str
+    copy_json: str
+    submitted_at: float
+    review_ask_id: str | None
+    suggestion: str | None
+    reviewed_at: float
+
+
 @dataclass(frozen=True)
 class Approval:
     script_id: str
@@ -136,6 +149,18 @@ class Approval:
     event_id: str | None
     feedback: str | None
     patch_request: str | None = None
+    version: _ReviewedVersion | None = None
+
+    @classmethod
+    def saved(cls, decision: Row) -> Approval | None:
+        if decision["status"] not in (RecordingStatus.INVITATION, RecordingStatus.PATCH):
+            return None
+        version = _ReviewedVersion(
+            decision["author"], decision["channel"], decision["programme"], decision["copy_json"],
+            decision["submitted_at"], decision["review_ask_id"], decision["suggestion"], decision["reviewed_at"],
+        )
+        return cls(decision["script_id"], decision["revision"], decision["reviewer"], decision["review_event_id"],
+                   decision["feedback"], decision["request_id"], version)
 
 
 @dataclass(slots=True)
@@ -2360,9 +2385,9 @@ class ScriptDesk:
                         self._withdraw(row, "invalid_recording_approval")
                         self._wake_next(row["programme"], now)
                     break  # The same programme can have a second approved copy.
-                if status in (RecordingStatus.INVITATION, RecordingStatus.PATCH):
-                    ready.append((row, Approval(row["script_id"], row["revision"], decision["reviewer"],
-                                                decision["review_event_id"], None, decision["request_id"])))
+                approval = Approval.saved(decision)
+                if approval is not None and decision["copy_json"] == row["copy_json"]:
+                    ready.append((row, approval))
             else:
                 return ready
 
@@ -2387,19 +2412,21 @@ class ScriptDesk:
         """One attempt beside the presenter. Slow engines must not hold the microphone."""
         key = row["script_id"], row["revision"]
         try:
-            self.check_approval(approval, float(self.air.clock()))
-            await self._record(row, approval, turn=self.air._side_turn(row["channel"]))
+            current = self.check_approval(approval, float(self.air.clock()))
+            await self._record(current, approval, turn=self.air._side_turn(current["channel"]))
         except (ValueError, OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
-            self._refuse_retake(row, retake, exc)
+            if not self.air._shutting_down:
+                with self.store.transaction():
+                    self._refuse_retake(row, approval, retake, exc)
         finally:
             del self.recordings[key]  # First. A failed read of the settings must not block the next attempt.
             self._postpone(retake)
 
-    def _refuse_retake(self, row: dict, retake: _Retake, exc: Exception) -> None:
-        if self.air._shutting_down:
-            return
+    def _refuse_retake(self, row: dict, approval: Approval, retake: _Retake, exc: Exception) -> None:
+        """An old voice failure must not withdraw a different decision in the same revision."""
         current = self._get(row["script_id"])
-        if current["revision"] != row["revision"] or not self._awaiting_recording(current):
+        if (current["revision"] != row["revision"] or not self._awaiting_recording(current)
+                or Approval.saved(self._recording_approval(current)) != approval):
             # Sent back, revised or withdrawn while the engine was at work, or queued just before this error.
             if not isinstance(exc, ValueError):
                 LOG.warning("An attempt to record script %s failed after its state had changed (%s): %s",
@@ -2408,9 +2435,8 @@ class ScriptDesk:
         if isinstance(exc, NoAirtime):
             if exc.too_long:
                 # The next recording would be as long. Do not pay for it.
-                with self.store.transaction():
-                    self._withdraw(row, exc.code)
-                    self._wake_next(row["programme"], float(self.air.clock()))
+                self._withdraw(row, exc.code)
+                self._wake_next(row["programme"], float(self.air.clock()))
                 return
             retake.refusal = str(exc)
             LOG.warning("Approved script %s is not queued yet (%s): %s", row["script_id"], type(exc).__name__, exc)
@@ -2424,9 +2450,8 @@ class ScriptDesk:
             # reconcile can settle them cleanly.
             LOG.warning("Withdrawing approved script %s after permanent refusal (%s): %s",
                         row["script_id"], exc.code, exc)
-            with self.store.transaction():
-                self._withdraw(row, exc.code)
-                self._wake_next(row["programme"], float(self.air.clock()))
+            self._withdraw(row, exc.code)
+            self._wake_next(row["programme"], float(self.air.clock()))
             return
         retake.refusal = str(exc) if isinstance(exc, ValueError) else f"The attempt failed ({type(exc).__name__})"
         LOG.warning("Approved script %s is not queued yet (%s): %s", row["script_id"], type(exc).__name__, exc)
@@ -2442,7 +2467,7 @@ class ScriptDesk:
         return _recording(self.store.get_track(track_id)) if track_id else None
 
     def _can_decide(self, row: dict, approval: Approval, decision: Row) -> bool:
-        return (decision["status"] in (RecordingStatus.NOT_APPROVED, RecordingStatus.INVITATION)
+        return (approval.version is None and decision["status"] in (RecordingStatus.NOT_APPROVED, RecordingStatus.INVITATION)
                 and row["decision"] in (None, Verdict.APPROVE) and decision["round"] is None
                 and bool(approval.event_id) and approval.event_id == row["review_event_id"]
                 and approval.patch_request is None and self._independent(
@@ -2457,10 +2482,7 @@ class ScriptDesk:
             # The first invited review may record and save the decision together.
             granted = self._can_decide(row, approval, decision)
         else:
-            granted = (status in (RecordingStatus.INVITATION, RecordingStatus.PATCH)
-                       and approval.event_id == decision["review_event_id"]
-                       and approval.patch_request == decision["request_id"]
-                       and approval.reviewer == decision["reviewer"])
+            granted = approval == Approval.saved(decision) and decision["copy_json"] == row["copy_json"]
         if not granted:
             raise ValueError("The programme, recording or approved copy changed")
         return self._approval_origin(row, approval, status, now)

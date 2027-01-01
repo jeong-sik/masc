@@ -339,9 +339,8 @@ module Make (Mac : S) = struct
     | Wait_for_window { title; most } -> alone (wait_for_window run ~title ~most)
     | Picture region -> take_picture run ~step:index region
 
-  (* A write may have taken effect. Keep its receipt and never follow it
-     with a submit or a second edit until the caller has seen the result.
-     A wait or a picture cannot on its own confirm the previous input. *)
+  (* A write may have taken effect or a file may be in a different
+     window. A wait or a picture alone cannot settle either question. *)
   type check = Input | File
 
   let review_after pending index (doubt : Doubt.t option) = match doubt with
@@ -356,8 +355,12 @@ module Make (Mac : S) = struct
     | None, _
     | Some _, (Steps.Wait _ | Wait_for_quiet _ | Wait_for_text _ | Wait_for_window _ | Picture _) -> Ok ()
     | Some (at, what), (Open _ | Click _ | Drag _ | Hover _ | Scroll _ | Fill _ | Type _ | Press _ | Menu _) ->
-      let check = match what with Input -> "input" | File -> "file and window" in
-      Error (Printf.sprintf "not sent. Check the %s from step %d before continuing in another run" check (at + 1))
+      let step = at + 1 in
+      let why = match what with
+        | Input -> Printf.sprintf "Check the input from step %d before continuing in another run" step
+        | File ->
+          Printf.sprintf "Check the file in the window from step %d. Continue with its window number in mac_run without another open" step in
+      Error ("not sent. " ^ why)
 
   let go run steps =
     let rec from index parts completed pending = function

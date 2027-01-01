@@ -86,7 +86,7 @@ module Make (Mac : S) = struct
   (* A reported document takes precedence. For Finder and similar
      apps a unique new, stable window named exactly for the item also
      identifies it. A decorated title can instead be a progress report. *)
-  let that_shows file ~pid ~before ~stay ~late windows =
+  let that_shows file ~pid ~before ~previous ~late windows =
     let elements = Result.value (Windows_of.elements ~pid) ~default:[] in
     let documents = List.map (fun window -> document_in ~elements file window, window) windows in
     match List.assoc_opt This documents with
@@ -95,18 +95,22 @@ module Make (Mac : S) = struct
       let unsaid = List.filter_map (fun (document, window) -> if document = Unsaid then Some window else None) documents in
       let has_come (window : window) = not (List.mem (window.number, window.title) before) in
       let is_named (window : window) = has_the_name window.title file in
-      let fresh_named window = has_come window && is_the_name window.title file in
-      match List.filter fresh_named unsaid with
-      | [ window ] when stay -> Some (window, None)
+      let fresh = List.filter has_come unsaid in
+      let stable (window : window) = List.mem (window.number, window.title) previous in
+      let unconfirmed window = Some (window, Some Doubt.File_unsaid) in
+      match List.filter (fun (window : window) -> is_the_name window.title file) fresh with
+      | [ window ] when stable window -> Some (window, None)
+      | [ window ] when late -> unconfirmed window
       | [] when late ->
-        (match List.filter is_named unsaid with
-         | [ window ] ->
-           let doubt = if has_come window then Doubt.File_unsaid else Doubt.Open_before in
-           Some (window, Some doubt)
+        (* Old windows whose titles mention the file cannot obscure the
+           only newly named one. A tie within a group remains unresolved. *)
+        (match List.filter is_named fresh with
+         | [ window ] -> unconfirmed window
          | [] ->
-           (match List.filter has_come unsaid with
-            | [ window ] -> Some (window, Some Doubt.File_unsaid)
-            | [] | _ :: _ -> None)
+           (match List.filter is_named unsaid, fresh with
+            | [ window ], _ -> Some (window, Some Doubt.Open_before)
+            | [], [ window ] -> unconfirmed window
+            | [], ([] | _ :: _ :: _) | _ :: _ :: _, _ -> None)
          | _ :: _ -> None)
       | [] | _ :: _ -> None
 
@@ -120,14 +124,14 @@ module Make (Mac : S) = struct
     let due = ref began and last = ref [] in
     let read () =
       let own = (Windows_of.of_app pid).own and late = clock.now () -. began >= patience in
-      let stay = titled own = !last in
+      let previous = !last in
       last := titled own;
       let shown = List.filter (fun (window : window) -> window.on_screen) own in
       match file, shown with
-      | Some file, _ -> that_shows file ~pid ~before ~stay ~late own
+      | Some file, _ -> that_shows file ~pid ~before ~previous ~late own
       | None, window :: _ -> Some (window, None)
       (* It has some in another space. *)
-      | None, [] -> if stay || late then Option.map (fun window -> window, None) (List.nth_opt own 0) else None in
+      | None, [] -> if !last = previous || late then Option.map (fun window -> window, None) (List.nth_opt own 0) else None in
     let look () =
       meanwhile ();
       if clock.now () < !due then None

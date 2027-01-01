@@ -3882,6 +3882,29 @@ let a_title_about_a_file_does_not_confirm_it () =
       check int "no key goes to an unconfirmed file" 0 (List.length (S.keys ())))
     [ true; false ]
 
+let a_file_window_is_judged_among_its_peers () =
+  List.iter (fun exact ->
+      let module S = Scene () in
+      S.Mac.on_disk := [ mail_on_disk ];
+      let show number title = ignore (S.Mac.window S.mail ~number ~title S.frame [] : element) in
+      show 200 "rye.psd — old";
+      show 201 "Copy of rye.psd";
+      show 202 "Timer";
+      let rec changes tick =
+        S.Mac.change 202 (fun window -> { window with title = string_of_int tick });
+        S.Mac.after 0.15 (fun () -> changes (tick + 1)) in
+      S.Mac.starts := (fun _ _ ->
+          if exact then changes 0;
+          show 203 (if exact then "rye.psd" else "rye.psd @ 100%");
+          S.mail.pid);
+      let ran = S.run ~window:None [ step "open" [ "app", `String "Mail"; "file", `String "/b/rye.psd" ] ] in
+      went_well ran;
+      let _, window, _, _ = drawn (last ran.pictures) in
+      check int "earlier titles do not hide the new window" 203 window;
+      check (list bool) "only the stable exact name is confirmed" [not exact] (doubts ran);
+      if exact then check bool "the other window's timer does not hold it up" true (!S.Mac.time < 3.))
+    [ false; true ]
+
 let windows_with_the_same_name_wait_for_the_document () =
   List.iter (fun identifies ->
       let module S = Scene () in
@@ -4324,6 +4347,7 @@ let () =
       case "an app with a window is not opened again" an_app_with_a_window_is_not_opened_again;
       case "an app that nobody can mean is not started" an_app_that_nobody_can_mean_is_not_started;
       case "a title about a file cannot confirm the target" a_title_about_a_file_does_not_confirm_it;
+      case "a file window is judged among its peers" a_file_window_is_judged_among_its_peers;
       case "windows with the same name wait for the document" windows_with_the_same_name_wait_for_the_document;
       case "a file opens in the window that shows it" a_file_opens_in_the_window_that_shows_it;
       case "a new window with the name of the file is enough" a_new_window_with_the_name_of_the_file_is_enough;

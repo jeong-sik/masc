@@ -101,6 +101,7 @@ on:
           - radio-reserve
           - radio-rundown
           - radio-song-edits
+          - radio-desk-clock
           - radio-programme
           - radio-feature
           - radio-dialogue
@@ -187,6 +188,81 @@ permissions:
   contents: read
 
 jobs:
+  radio-desk-clock:
+    if: inputs.target == 'radio-desk-clock'
+    name: Measure schedule edits in the daily studio and notice windows at the microphone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      CLOCK: ${{ inputs.radio_base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.radio_base }}
+          fetch-depth: 2
+          path: clock
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Record each SHA and create temporary stations on both revisions
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git -C clock rev-parse HEAD)" = "$CLOCK"
+          mkdir "$RUNNER_TEMP/proof" "$RUNNER_TEMP/parent" "$RUNNER_TEMP/opening"
+          for folder in . clock driver; do
+            git -C "$folder" rev-parse HEAD | tee -a "$RUNNER_TEMP/proof/source.txt"
+          done
+          git rev-parse HEAD^ | tee -a "$RUNNER_TEMP/proof/source.txt"
+          git -C clock rev-parse HEAD^ | tee -a "$RUNNER_TEMP/proof/source.txt"
+          git archive HEAD^ addons | tar -x -C "$RUNNER_TEMP/parent"
+          git -C clock archive HEAD^ addons | tar -x -C "$RUNNER_TEMP/opening"
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+      - name: Run the editors and the scheduled break in the Python station
+        run: |
+          set -euo pipefail
+          compare_station() {
+            (cd "$1" && "$RUNNER_TEMP/radio/bin/python" -B -I "$GITHUB_WORKSPACE/driver/scripts/ci/radio_endurance/studio_clock.py" "$2" "$3" "$RUNNER_TEMP/proof")
+          }
+          for scenario in "appointment_200" "appointment_-10" "appointment_189.3"; do
+            compare_station "$RUNNER_TEMP/opening" "$scenario" before
+            compare_station clock "$scenario" after
+          done
+          compare_station "$RUNNER_TEMP/parent" edit before
+          compare_station . edit after
+      - name: Read the new and old HTML with one Chromium at two widths
+        run: |
+          set -euo pipefail
+          sudo timeout 180 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=25 -qq update || true
+          sudo timeout 240 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends fonts-noto-cjk
+          cd dashboard
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          node ../driver/scripts/ci/radio_endurance/studio_clock.cjs "$RUNNER_TEMP/proof"
+      - name: Collect screenshots and decision times
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: studio-clock-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
   radio-song-edits:
     if: inputs.target == 'radio-song-edits'
     name: Compare concurrent changes to the programme running order

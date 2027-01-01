@@ -184,6 +184,7 @@ let make_turn_record ~keeper ~trace_id ~absolute_turn () : Turn_record.t =
       ; input_provenance = Some Turn_input_provenance.Measured_request
       }
   ; turn_output_tokens = None
+  ; causal_origin = None
   ; ts = 1_781_200_000.0
   }
 ;;

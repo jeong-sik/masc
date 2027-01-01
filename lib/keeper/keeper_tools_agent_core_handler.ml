@@ -194,8 +194,21 @@ let make_keeper_tool_handler
       validation_result
       |> record_result ~input ~returned:(Tool_result.message validation_result)
     in
-    (* The observers that record this call read the Keeper from here. *)
-    Dispatch_caller.with_keeper meta.name
+    (* The observers that record this call read the Keeper and outbound turn
+       lineage from this turn's frozen [call_source_context]. Never fall back
+       to ambient fiber bindings, which pooled hosts (such as ACP) can inherit
+       from an earlier turn of the same Keeper. *)
+    let call_turn_ref =
+      Option.bind call_source_context Keeper_tool_call_log_context.source_turn_ref
+    in
+    let call_causal_origin =
+      Option.bind call_source_context
+        Keeper_tool_call_log_context.source_causal_origin
+    in
+    Dispatch_caller.with_keeper_turn
+      ~keeper:meta.name
+      ?turn_ref:call_turn_ref
+      ?causal_origin:call_causal_origin
     @@ fun () ->
     match prepare_input raw_input with
     | Error validation_result ->

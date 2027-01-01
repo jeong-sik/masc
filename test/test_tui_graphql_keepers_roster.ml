@@ -198,6 +198,7 @@ let append_measured_turn_record ~config ~keeper ~trace_id ~absolute_turn ~ts =
         ; input_provenance = Some Turn_input_provenance.Measured_request
         }
     ; turn_output_tokens = None
+    ; causal_origin = None
     ; ts
     }
   in

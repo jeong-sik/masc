@@ -85,6 +85,11 @@ type decoded_source =
           with a Dashboard continuation carries one. Written as
           ["dashboard_sender"] (string or null); the field is required on
           read. *)
+  ; origin_turn_ref : Ids.Turn_ref.t option
+      (** Originating {!Ids.Turn_ref.t} of the parent Keeper turn that
+          submitted a delegated or agent-channel message. Optional on disk:
+          legacy chat operations without ["origin_turn_ref"] decode cleanly
+          with [None]. *)
   }
 
 type decoded_input =
@@ -181,6 +186,11 @@ val with_connector_attachments :
 val with_model_choice :
   source:Yojson.Safe.t -> discord_selection -> (Yojson.Safe.t, string) result
 (** Preserve the verified text request's choice on its durable source. *)
+
+val with_origin_turn_ref :
+  source:Yojson.Safe.t -> Ids.Turn_ref.t -> (Yojson.Safe.t, string) result
+(** Attach the originating parent Keeper's {!Ids.Turn_ref.t} to an encoded
+    durable source object without changing its schema version. *)
 
 val discord_context_message_id : decoded_source -> string option
 (** For a confirmed menu read the original message's quote, never the menu. *)

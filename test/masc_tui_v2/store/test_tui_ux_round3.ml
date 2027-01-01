@@ -651,6 +651,7 @@ let sample_turn_record ~keeper ~trace_id ~absolute_turn : Turn_record.t =
       };
     usage = Turn_record.usage_unavailable;
     turn_output_tokens = None;
+    causal_origin = None;
   }
 
 let test_prompt_block_placement () =

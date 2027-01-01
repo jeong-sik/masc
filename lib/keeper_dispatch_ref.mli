@@ -52,12 +52,17 @@ type external_effect_authorizer =
 module Turn_caller : sig
   type t
 
-  val of_running_turn : Keeper_meta_contract.keeper_meta -> t
-  (** The Keeper of the turn [meta] belongs to. Call it only with the meta of
+  val of_running_turn :
+    ?turn_ref:Ids.Turn_ref.t -> Keeper_meta_contract.keeper_meta -> t
+  (** The Keeper of the turn [meta] belongs to, with the running turn's
+      {!Ids.Turn_ref.t} when available. Call it only with the meta of
       a turn the calling code is running; a meta read from the store for a
       name somebody supplied is not one. *)
 
   val keeper_name : t -> string
+
+  val origin_turn_ref : t -> Ids.Turn_ref.t option
+  (** Originating {!Ids.Turn_ref.t} of the calling Keeper turn, if bound. *)
 
   val access_caller : t -> Keeper_access.caller
   (** The D7 {!Keeper_access.caller} resolved when this turn caller was built

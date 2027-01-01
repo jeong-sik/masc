@@ -566,6 +566,24 @@ function decodeTurnInputProvenance(raw: unknown): TurnInputProvenance | null {
     : null
 }
 
+// Closed causal origin kinds owned by Causal_origin.kind_to_string
+// (lib/types/causal_origin.ml).
+const TURN_CAUSAL_ORIGIN_KINDS = [
+  'direct_message',
+  'delegated_turn',
+  'patchbay_passage',
+  'scheduled',
+  'verification_followup',
+  'delegate_completion',
+  'event_wake',
+  'autonomous_cadence',
+] as const
+
+function decodeTurnCausalOrigin(raw: unknown): Record<string, unknown> | null {
+  if (!isRecord(raw)) return null
+  return (TURN_CAUSAL_ORIGIN_KINDS as readonly unknown[]).includes(raw.kind) ? raw : null
+}
+
 function decodeTurnRecordEntry(raw: unknown): TurnRecordEntry | null {
   if (!isRecord(raw) || !hasNoUnknownKeys(raw, [
     'execution_ids',
@@ -593,6 +611,9 @@ function decodeTurnRecordEntry(raw: unknown): TurnRecordEntry | null {
     // §10.4). The inspector does not render it; it is accepted so a record
     // carrying it is not rejected as unknown.
     'model_input_front',
+    // Closed causal origin emitted by Turn_record.to_json (lib/types/causal_origin.ml).
+    // Validated for its closed kind tag so live records are accepted cleanly.
+    'causal_origin',
     'runtime_profile',
     'selected_model',
     'finish_reason',
@@ -676,6 +697,8 @@ function decodeTurnRecordEntry(raw: unknown): TurnRecordEntry | null {
   const output_tokens = decodeOptionalField(raw, 'output_tokens', decodeNonNegativeSafeInteger)
   const turn_output_tokens =
     decodeOptionalField(raw, 'turn_output_tokens', decodeNonNegativeSafeInteger)
+  const causal_origin =
+    decodeOptionalField(raw, 'causal_origin', decodeTurnCausalOrigin)
   const cache_creation_input_tokens =
     decodeOptionalField(raw, 'cache_creation_input_tokens', decodeNonNegativeSafeInteger)
   const cache_read_input_tokens =
@@ -726,6 +749,7 @@ function decodeTurnRecordEntry(raw: unknown): TurnRecordEntry | null {
     || input_tokens === null
     || output_tokens === null
     || turn_output_tokens === null
+    || causal_origin === null
     || cache_creation_input_tokens === null
     || cache_read_input_tokens === null
   ) {

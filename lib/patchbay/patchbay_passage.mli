@@ -116,6 +116,10 @@ type t = {
   envelope : Patchbay_signal.trigger_envelope;
   receiver : receiver;
   outcome : outcome;
+  origin_turn_ref : Shared_types.Turn_ref.t option;
+      (** Outbound sender turn reference when a Keeper turn emitted the routed
+          signal. [None] for non-turn signals or legacy passage lines predating
+          this field. Omitted from JSON when [None]. *)
 }
 
 val to_yojson : t -> Yojson.Safe.t

@@ -89,6 +89,28 @@ describe('keeper turn record response', () => {
       .toEqual(response_observed_model_input)
   })
 
+  it('accepts turn records carrying a closed causal_origin and rejects malformed ones', () => {
+    const withCausalOrigin = writerPayload({
+      ...writerRows[0],
+      causal_origin: {
+        kind: 'delegated_turn',
+        parent_keeper: 'leader',
+        origin_turn_ref: 'trace-parent#5',
+        operation_id: 'kmsg-1',
+      },
+    })
+    const decoded = decodeTurnRecordsResponse(withCausalOrigin)
+    expect(decoded).not.toBeNull()
+    expect(decoded?.entries).toHaveLength(1)
+    expect(decoded?.entries[0]?.record.turn_ref).toBe(writerRows[0]?.turn_ref)
+
+    const withInvalidKind = writerPayload({
+      ...writerRows[0],
+      causal_origin: { kind: 'unknown_trigger' },
+    })
+    expect(decodeTurnRecordsResponse(withInvalidKind)).toBeNull()
+  })
+
   it('surfaces a current-only window containing only incompatible rows', () => {
     const response = decodeTurnRecordsResponse({
       ...payload(),

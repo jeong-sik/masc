@@ -50,6 +50,7 @@ type t = {
   envelope : Patchbay_signal.trigger_envelope;
   receiver : receiver;
   outcome : outcome;
+  origin_turn_ref : Shared_types.Turn_ref.t option;
 }
 
 (* --- The stored line --- *)
@@ -246,7 +247,7 @@ let outcome_of_yojson ~ctx j =
   | other -> Error (Printf.sprintf "%s.kind: unknown outcome '%s'" ctx other)
 
 let to_yojson (line : t) : Yojson.Safe.t =
-  `Assoc
+  let base =
     [
       ("at", `Float line.at);
       ("patch_id", `String line.patch_id);
@@ -257,6 +258,14 @@ let to_yojson (line : t) : Yojson.Safe.t =
       ("receiver", receiver_to_yojson line.receiver);
       ("outcome", outcome_to_yojson line.outcome);
     ]
+  in
+  let origin_field =
+    match line.origin_turn_ref with
+    | None -> []
+    | Some turn_ref ->
+        [ ("origin_turn_ref", Shared_types.Turn_ref.to_yojson turn_ref) ]
+  in
+  `Assoc (base @ origin_field)
 
 let of_yojson j =
   let ctx = "passage" in
@@ -266,7 +275,7 @@ let of_yojson j =
       ~allowed:
         [
           "at"; "patch_id"; "cable_id"; "from"; "to"; "event"; "receiver";
-          "outcome";
+          "outcome"; "origin_turn_ref";
         ]
       fields
   in
@@ -295,7 +304,16 @@ let of_yojson j =
   let* receiver = require_field ~ctx fields "receiver" in
   let* receiver = receiver_of_yojson ~ctx:(ctx ^ ".receiver") receiver in
   let* outcome = require_field ~ctx fields "outcome" in
-  let+ outcome = outcome_of_yojson ~ctx:(ctx ^ ".outcome") outcome in
+  let* outcome = outcome_of_yojson ~ctx:(ctx ^ ".outcome") outcome in
+  let+ origin_turn_ref =
+    match List.assoc_opt "origin_turn_ref" fields with
+    | None | Some `Null -> Ok None
+    | Some value ->
+        Shared_types.Turn_ref.of_yojson value
+        |> Result.map Option.some
+        |> Result.map_error (fun detail ->
+               Printf.sprintf "%s.origin_turn_ref: %s" ctx detail)
+  in
   {
     at;
     patch_id;
@@ -304,6 +322,7 @@ let of_yojson j =
     envelope;
     receiver;
     outcome;
+    origin_turn_ref;
   }
 
 (* --- Counting lines --- *)

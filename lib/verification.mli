@@ -28,6 +28,14 @@ type verification_request = {
   criteria: criterion list;
   worker: string;
   created_at: float;
+  origin_turn_ref: Ids.Turn_ref.t option;
+      (** Originating Keeper turn that submitted this verification request,
+          when captured at the submit boundary. [None] on legacy records or
+          non-turn submissions. Omitted from JSON when [None]. *)
+  causal_origin: Causal_origin.t option;
+      (** Closed causal origin of the submitting Keeper turn, when captured at
+          the submit boundary. [None] on legacy records or non-turn
+          submissions. Omitted from JSON when [None]. *)
 }
 
 val producer_execution : verification_request -> (Runtime_response_identity.t option, string) result
@@ -134,6 +142,8 @@ val create_request :
   criteria:criterion list ->
   worker:string ->
   ?request_id:string ->
+  ?origin_turn_ref:Ids.Turn_ref.t ->
+  ?causal_origin:Causal_origin.t ->
   unit ->
   (verification_request, string) result
 

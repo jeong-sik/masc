@@ -44,6 +44,8 @@ type verification_request = {
   criteria: criterion list;
   worker: string;           (** Agent who produced the output *)
   created_at: float;
+  origin_turn_ref: Ids.Turn_ref.t option;
+  causal_origin: Causal_origin.t option;
 }
 
 let producer_execution (request : verification_request) =
@@ -76,14 +78,27 @@ type request_scan = verification_request scan
 (** Serialization *)
 
 let request_to_yojson req =
-  `Assoc [
-    ("id", `String req.id);
-    ("task_id", `String req.task_id);
-    ("output", req.output);
-    ("criteria", `List (List.map criterion_to_yojson req.criteria));
-    ("worker", `String req.worker);
-    ("created_at", `Float req.created_at);
-  ]
+  let optional_origin_turn_ref =
+    match req.origin_turn_ref with
+    | None -> []
+    | Some turn_ref -> [ ("origin_turn_ref", Ids.Turn_ref.to_yojson turn_ref) ]
+  in
+  let optional_causal_origin =
+    match req.causal_origin with
+    | None -> []
+    | Some origin -> [ ("causal_origin", Causal_origin.to_yojson origin) ]
+  in
+  `Assoc
+    ([
+       ("id", `String req.id);
+       ("task_id", `String req.task_id);
+       ("output", req.output);
+       ("criteria", `List (List.map criterion_to_yojson req.criteria));
+       ("worker", `String req.worker);
+       ("created_at", `Float req.created_at);
+     ]
+    @ optional_origin_turn_ref
+    @ optional_causal_origin)
 
 let request_of_yojson = function
   | `Assoc fields ->
@@ -127,6 +142,24 @@ let request_of_yojson = function
       in
       let* output = required_field "output" in
       let* criteria = required_criteria () in
+      let* origin_turn_ref =
+        match List.assoc_opt "origin_turn_ref" fields with
+        | None | Some `Null -> Ok None
+        | Some value ->
+          Ids.Turn_ref.of_yojson value
+          |> Result.map Option.some
+          |> Result.map_error (fun detail ->
+                 Printf.sprintf "verification request field origin_turn_ref: %s" detail)
+      in
+      let* causal_origin =
+        match List.assoc_opt "causal_origin" fields with
+        | None | Some `Null -> Ok None
+        | Some value ->
+          Causal_origin.of_yojson value
+          |> Result.map Option.some
+          |> Result.map_error (fun detail ->
+                 Printf.sprintf "verification request field causal_origin: %s" detail)
+      in
       Ok
         { id = header.id
         ; task_id = header.task_id
@@ -134,6 +167,8 @@ let request_of_yojson = function
         ; criteria
         ; worker = header.worker
         ; created_at = header.created_at
+        ; origin_turn_ref
+        ; causal_origin
         }
   | other ->
       Error
@@ -503,7 +538,8 @@ let list_projected_ids listing base_path ids =
 
 (** High-level API *)
 
-let create_request ~base_path ~task_id ~output ~criteria ~worker ?request_id () =
+let create_request ~base_path ~task_id ~output ~criteria ~worker ?request_id
+    ?origin_turn_ref ?causal_origin () =
   let id = match request_id with Some rid -> rid | None -> generate_id () in
   let req = {
     id;
@@ -512,6 +548,8 @@ let create_request ~base_path ~task_id ~output ~criteria ~worker ?request_id () 
     criteria;
     worker;
     created_at = Time_compat.now ();
+    origin_turn_ref;
+    causal_origin;
   } in
   let* _req_id = save_request base_path req in
   Ok req

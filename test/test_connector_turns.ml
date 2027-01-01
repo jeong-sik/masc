@@ -1627,7 +1627,8 @@ let cable_input ~at : Patchbay_passage.t =
       ~channel_id:"only-this-channel" ~event_id:"post-1" in
   { at; patch_id = "calls"; cable_id = "called"; ends; envelope;
       receiver = P.Keeper {name = "alpha"; wake = F.Wake_now};
-      outcome = P.Delivered {row_id = Some "queue-row"} }
+      outcome = P.Delivered {row_id = Some "queue-row"};
+      origin_turn_ref = None }
 ;;
 
 let cable_page ws ~reads_keeper variables =
@@ -1978,7 +1979,8 @@ let test_cable_wait_overlap () =
   let line : Patchbay_passage.t =
     { at = ws.now; patch_id = "p"; cable_id = "c"; ends; envelope;
       receiver = Keeper {name = "alpha"; wake = Wake_now};
-      outcome = Delivered {row_id = Some "arrival-row"} }
+      outcome = Delivered {row_id = Some "arrival-row"};
+      origin_turn_ref = None }
   in
   let write number from until stimuli =
     let opened = open_turn ws "alpha" ~at:(ws.now +. from) ~stimuli number in
@@ -2041,7 +2043,8 @@ let test_wait_coverage () =
         ~channel_id:"fixture" ~event_id:id in
     { at = ws.now +. at; patch_id = "p"; cable_id = "c"; ends; envelope;
       receiver = Keeper {name = "alpha"; wake = Wake_now};
-      outcome = Delivered {row_id = Some id} }
+      outcome = Delivered {row_id = Some id};
+      origin_turn_ref = None }
   in
   let idle = delivery "idle" 2. and earlier = delivery "earlier" (-1.)
   and reversed = delivery "reversed" 7. and edge = delivery "edge" 0.25 in

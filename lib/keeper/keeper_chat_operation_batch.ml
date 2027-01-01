@@ -14,8 +14,8 @@ let same_context (left : Payload.decoded_source) (right : Payload.decoded_source
   && left.connector_attachments = [] && right.connector_attachments = []
   && Keeper_continuation_channel.same_route left.continuation_channel right.continuation_channel
   && Payload.equal_person_caller left.person_caller right.person_caller
-  && { left with external_message_id = None; person_caller = None }
-     = { right with external_message_id = None; person_caller = None }
+  && { left with external_message_id = None; person_caller = None; origin_turn_ref = None }
+     = { right with external_message_id = None; person_caller = None; origin_turn_ref = None }
 
 let merge_attachments existing incoming =
   List.fold_left (fun result (attachment : Keeper_chat_store.attachment) ->

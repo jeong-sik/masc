@@ -45,7 +45,7 @@ let with_record kind f =
       request_wire_observation=None;model_input_window=None;response_observed_model_input=None;
       refused_model_input=None;raw_trace_run_ref=Some run;request_observations=[];
       sampling={temperature=None;top_p=None;max_tokens=None;enable_thinking=None};
-      usage=Turn_record.usage_unavailable;turn_output_tokens=None;ts=Time_compat.now ()};
+      usage=Turn_record.usage_unavailable;turn_output_tokens=None;causal_origin=None;ts=Time_compat.now ()};
     let location = Dated_jsonl.Store.keeper (Workspace.dated_store_root config)
         ~keeper Dated_jsonl.Store.Keeper.Turn_records in
     let store = Dated_jsonl.open_store location in

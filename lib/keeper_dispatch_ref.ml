@@ -16,16 +16,19 @@ module Turn_caller = struct
   type t =
     { keeper_name : string
     ; access_caller : Keeper_access.caller
+    ; origin_turn_ref : Ids.Turn_ref.t option
     }
 
-  let of_running_turn (meta : Keeper_meta_contract.keeper_meta) =
+  let of_running_turn ?turn_ref (meta : Keeper_meta_contract.keeper_meta) =
     let keeper_name = meta.Keeper_meta_contract.name in
     { keeper_name
     ; access_caller = Keeper_access.caller_of_keeper_turn keeper_name
+    ; origin_turn_ref = turn_ref
     }
   ;;
 
   let keeper_name t = t.keeper_name
+  let origin_turn_ref t = t.origin_turn_ref
   let access_caller t = t.access_caller
   let sender t = Keeper_identity.Keeper_id.of_string t.keeper_name
 end

@@ -308,6 +308,7 @@ val handle_masc_keeper_with_outcome
   -> ?net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> ?mcp_session_id:string
   -> ?continuation_channel:Keeper_continuation_channel.t
+  -> ?turn_ref:Ids.Turn_ref.t
   -> ?gate_context:(unit -> Keeper_gate.causal_context)
   -> ?gate_grant:Keeper_gate.cycle_grant
   -> config:Workspace.config

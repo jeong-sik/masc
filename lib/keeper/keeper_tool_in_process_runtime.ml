@@ -1072,6 +1072,7 @@ let handle_masc_keeper_with_outcome
       ?net
       ?mcp_session_id
       ?continuation_channel
+      ?turn_ref
       ?gate_context
       ?gate_grant
       ~(config : Workspace.config)
@@ -1102,7 +1103,7 @@ let handle_masc_keeper_with_outcome
      masc_keeper_msg or masc_keeper_delegate it sends is that Keeper's work. *)
   !Keeper_dispatch_ref.dispatch
       ~config
-      ~caller:(Keeper_dispatch_ref.Turn_caller.of_running_turn meta)
+      ~caller:(Keeper_dispatch_ref.Turn_caller.of_running_turn ?turn_ref meta)
       ~publication_recovery_provider
       ?sw
       ?clock

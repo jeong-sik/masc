@@ -327,7 +327,8 @@ let test_turn_calls_after_a_refusal () =
       sampling = { temperature = None; top_p = None; max_tokens = None; enable_thinking = None };
       usage = { input_tokens = None; output_tokens = None; cache_creation_input_tokens = None;
                 cache_read_input_tokens = None; scope = Per_request; input_provenance = None };
-      turn_output_tokens = None }
+      turn_output_tokens = None;
+      causal_origin = None }
   in
   let keeper_context =
     apply_turn_records ~observed_at:t0 ~keeper

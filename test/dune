@@ -3110,6 +3110,7 @@
 (include stanzas/test_keeper_msg_async_durable_active_inventory.inc)
 
 (include stanzas/test_turn_record.inc)
+(include stanzas/test_causal_origin_and_runtime_lens.inc)
 
 (include stanzas/test_keeper_context_observation_projection.inc)
 (include stanzas/test_keeper_execution_receipt_kept.inc)

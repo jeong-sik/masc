@@ -13,6 +13,7 @@ type t =
   ; requests : Requests.t
   ; raw_trace : Keeper_turn_raw_trace.t
   ; trajectory : Trajectory.accumulator
+  ; causal_origin : Causal_origin.t option
   ; mutable written : bool
   }
 
@@ -24,7 +25,7 @@ let execution_ids t =
 
 let create ~config ~keeper_name ~turn_kind ~trace_id ~absolute_turn
     ~requested_runtime_id ~turn_budget ~temperature ~turn_ctx_cell ~trajectory
-    ~requests ~raw_trace =
+    ~requests ~raw_trace ~causal_origin =
   { config
   ; keeper_name
   ; turn_kind
@@ -37,6 +38,7 @@ let create ~config ~keeper_name ~turn_kind ~trace_id ~absolute_turn
   ; requests
   ; raw_trace
   ; trajectory
+  ; causal_origin
   ; written = false
   }
 
@@ -88,6 +90,7 @@ let seen t ~runtime_profile ~reported_run : Turn_record.t =
   ; sampling = sampling t ~runtime_profile
   ; usage = Turn_record.usage_unavailable
   ; turn_output_tokens = None
+  ; causal_origin = t.causal_origin
   ; ts = Time_compat.now ()
   }
 

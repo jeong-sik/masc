@@ -181,3 +181,4 @@ val prepare_patchbay_task_source : Workspace.config -> Workspace_hooks.patchbay_
 val offer_task_sources : config:Workspace.config -> unit
 
 val current_keeper_safe : unit -> string option
+val current_turn_ref_safe : unit -> Ids.Turn_ref.t option

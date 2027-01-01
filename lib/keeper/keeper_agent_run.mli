@@ -189,6 +189,7 @@ val run_turn
            provider dispatch, grant or queue ACK authority. *)
   -> ?on_gate_deferred:(string -> unit)
   -> ?on_checkpoint_stage:(Agent_core.Agent.checkpoint_stage -> unit)
+  -> ?origin_turn_ref:Ids.Turn_ref.t
   -> unit
   -> turn_settlement
      (* The turn's result, and the two degraded-retry lanes decided beside the

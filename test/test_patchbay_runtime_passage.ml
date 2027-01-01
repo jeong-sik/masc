@@ -317,6 +317,7 @@ let test_a_cables_newest_lines_come_first () =
           ~task_id:(Printf.sprintf "task-%d" n);
       receiver = Patchbay_passage.Keeper { name = "watcher"; wake = FC.Wake_carry };
       outcome = Patchbay_passage.Delivered { row_id = None };
+      origin_turn_ref = None;
     }
   in
   List.iter
@@ -410,6 +411,7 @@ let test_reused_cable_id_keeps_passage_lines_apart_by_ends () =
       envelope = task_submitted ~event_id ~task_id:("task-" ^ event_id);
       receiver = Patchbay_passage.Keeper { name = keeper; wake = FC.Wake_carry };
       outcome = Patchbay_passage.Delivered { row_id = Some event_id };
+      origin_turn_ref = None;
     }
   in
   List.iter
@@ -508,6 +510,7 @@ let test_a_cables_half_hours_are_those_of_the_last_day () =
           ~task_id:(Printf.sprintf "task-%d" n);
       receiver = Patchbay_passage.Keeper { name = "watcher"; wake = FC.Wake_carry };
       outcome;
+      origin_turn_ref = None;
     }
   in
   List.iter

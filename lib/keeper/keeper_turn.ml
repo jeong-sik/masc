@@ -534,6 +534,7 @@ let handle_keeper_msg_admitted
                   { person_caller = source.person_caller
                   ; dashboard_sender = source.dashboard_sender
                   })
+             ?origin_turn_ref:source.origin_turn_ref
              ~speaker:
                (if in_client
                 then Keeper_turn_principal.Resumes input_speaker

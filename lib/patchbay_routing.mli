@@ -59,6 +59,7 @@ val fresh_boot_nonce : unit -> string
 val emit_trigger :
   config:Workspace.config ->
   ?now:float ->
+  ?origin_turn_ref:Ids.Turn_ref.t ->
   Patchbay_signal.trigger_envelope ->
   Patchbay_engine.dispatched_effect list
 (** Routes a workspace event across the active enabled patches, runs the effects,
@@ -194,9 +195,9 @@ type via =
       cable_ids : string list;
     }
 
-val route_trigger : config:Workspace.config -> ?now:float -> ?goal_links:Patchbay_signal.goal_links -> subject_owner:subject_owner -> Patchbay_signal.trigger_envelope -> Patchbay_engine.dispatched_effect list
+val route_trigger : config:Workspace.config -> ?now:float -> ?goal_links:Patchbay_signal.goal_links -> ?origin_turn_ref:Ids.Turn_ref.t -> subject_owner:subject_owner -> Patchbay_signal.trigger_envelope -> Patchbay_engine.dispatched_effect list
 
-val emit_best_effort : label:string -> config:Workspace.config -> ?now:float -> ?goal_links:Patchbay_signal.goal_links -> ?subject_owner:subject_owner -> Patchbay_signal.trigger_envelope -> unit
+val emit_best_effort : label:string -> config:Workspace.config -> ?now:float -> ?goal_links:Patchbay_signal.goal_links -> ?origin_turn_ref:Ids.Turn_ref.t -> ?subject_owner:subject_owner -> Patchbay_signal.trigger_envelope -> unit
 
 val plan :
   config:Workspace.config ->
@@ -205,6 +206,7 @@ val plan :
   ?goal_links:Patchbay_signal.goal_links ->
   ?outcome:Keeper_event_queue.work_outcome ->
   ?rejection:Patchbay_task_input.rejection ->
+  ?origin_turn_ref:Ids.Turn_ref.t ->
   ?via:via ->
   subject_owner:subject_owner ->
   Patchbay_signal.trigger_envelope ->

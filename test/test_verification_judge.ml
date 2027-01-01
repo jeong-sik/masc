@@ -51,6 +51,8 @@ let test_system_llm_review_notes_are_metadata_only () =
     ; criteria = [ "secret criterion should stay in the audit store" ]
     ; worker = "omega"
     ; created_at = 1234.5
+    ; origin_turn_ref = None
+    ; causal_origin = None
     }
   in
   let evidence_access : VS.submitted_evidence_access =

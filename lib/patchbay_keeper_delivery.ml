@@ -510,9 +510,12 @@ let uncancelled f =
 (* One line of the passage record. The delivery it describes has already
    happened or been withheld, so the line is written even while the routing
    is being cancelled, and a line that cannot be written is logged and
-   changes nothing else. *)
+   changes nothing else. [origin_turn_ref] is taken strictly as supplied by the
+   caller — never guessed from ambient fiber state, so stored-row retries and
+   queued drainers cannot borrow an unrelated turn. *)
 let record_passage ~(config : Workspace.config) ~now ~patch_id ~cable_id ~ends
-    ~(envelope : Patchbay_signal.trigger_envelope) ~receiver outcome =
+    ~(envelope : Patchbay_signal.trigger_envelope) ~receiver ?origin_turn_ref
+    outcome =
   match
     uncancelled (fun () ->
         Patchbay_passage_store.append ~masc_root:(Workspace.masc_dir config)
@@ -524,6 +527,7 @@ let record_passage ~(config : Workspace.config) ~now ~patch_id ~cable_id ~ends
             envelope;
             receiver;
             outcome;
+            origin_turn_ref;
           })
   with
   | Ok () -> ()
@@ -536,13 +540,13 @@ let record_passage ~(config : Workspace.config) ~now ~patch_id ~cable_id ~ends
 (* The cables that merged into one wake carried the same event to the same
    Keeper, so each gets the line of the one delivery. *)
 let record_wake ~config ~now ~keeper_name ~wake ~patch_id ~cable_id ~ends
-    ~also_via ~envelope outcome =
+    ~also_via ~envelope ?origin_turn_ref outcome =
   let receiver = Patchbay_passage.Keeper { name = keeper_name; wake } in
   record_passage ~config ~now ~patch_id ~cable_id ~ends ~envelope ~receiver
-    outcome;
+    ?origin_turn_ref outcome;
   List.iter
     (fun (via : Patchbay_engine.cable_ref) ->
       record_passage ~config ~now ~patch_id:via.ref_patch_id
         ~cable_id:via.ref_cable_id ~ends:via.ref_ends ~envelope ~receiver
-        outcome)
+        ?origin_turn_ref outcome)
     also_via

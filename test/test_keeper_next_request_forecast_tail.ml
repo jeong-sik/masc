@@ -169,6 +169,7 @@ let recorded ~transmitted_atoms model_input_front : Turn_record.t =
       ; input_provenance = None
       }
   ; turn_output_tokens = None
+  ; causal_origin = None
   ; ts = 1_787_600_000.
   }
 ;;

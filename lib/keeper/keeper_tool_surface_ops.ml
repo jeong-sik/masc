@@ -741,6 +741,11 @@ let sender_keeper_of_submitter = function
   | Named_caller _ -> None
 ;;
 
+let origin_turn_ref_of_submitter = function
+  | Own_turn caller -> Keeper_dispatch_ref.Turn_caller.origin_turn_ref caller
+  | Named_caller _ -> None
+;;
+
 (* Where the answer goes. A Keeper that delegates or messages another Keeper is
    the reader of the reply and reads it from its own queue, so it names itself
    as the destination. Everyone else — an operator or an agent driving the tool
@@ -818,6 +823,14 @@ let submit_agent_operation
       ~sender_keeper:(sender_keeper_of_submitter submitter)
       ~user_row_origin:Keeper_chat_store.Needs_append
     |> Result.map_error (operation_payload_error ~class_:Tool_result.Policy_rejection "invalid_input")
+  in
+  let* source =
+    match origin_turn_ref_of_submitter submitter with
+    | None -> Ok source
+    | Some origin_turn_ref ->
+      Keeper_chat_operation_payload.with_origin_turn_ref ~source origin_turn_ref
+      |> Result.map_error
+           (operation_payload_error ~class_:Tool_result.Policy_rejection "invalid_input")
   in
   let input =
     Keeper_chat_operation_payload.input_to_json

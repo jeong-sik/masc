@@ -148,7 +148,9 @@ let on_keeper_idle ~config ?now ~keeper_name () =
    patchbay does not keep is. *)
 let tool_queue_mutex = Stdlib.Mutex.create ()
 
-let tool_queue : (Workspace.config * Patchbay_signal.trigger_envelope) Queue.t =
+let tool_queue
+    : (Workspace.config * Patchbay_signal.trigger_envelope * Ids.Turn_ref.t option)
+      Queue.t =
   Queue.create ()
 
 let tool_drainer_sw : Eio.Switch.t option ref = ref None
@@ -170,6 +172,7 @@ let enqueue_tool_item ~sw item : bool =
           true)
 
 let drain_tool_queue ~sw =
+  Dispatch_caller.without_turn @@ fun () ->
   Fun.protect
     ~finally:(fun () -> clear_tool_drainer ~sw)
     (fun () ->
@@ -188,8 +191,10 @@ let drain_tool_queue ~sw =
         in
         match next_opt with
         | None -> ()
-        | Some (config, envelope) ->
-            Patchbay_routing.emit_best_effort ~label:"tool_dispatch" ~config envelope;
+        | Some (config, envelope, origin_turn_ref) ->
+            Dispatch_caller.without_turn (fun () ->
+              Patchbay_routing.emit_best_effort ~label:"tool_dispatch" ~config
+                ?origin_turn_ref envelope);
             loop ()
       in
       loop ())
@@ -202,19 +207,19 @@ let fork_tool_drainer ~sw =
       Log.Keeper.warn "patchbay_runtime: tool_dispatch fork failed: %s"
         (Printexc.to_string exn)
 
-let dispatch_tool_envelope ~config envelope =
+let dispatch_tool_envelope ~config ?origin_turn_ref envelope =
   match Eio_context.get_owner_root_switch_opt () with
   | Some sw -> (
       match Eio.Switch.check sw with
       | exception Eio.Cancel.Cancelled _ -> ()
       | exception Invalid_argument _ -> ()
       | () ->
-          if enqueue_tool_item ~sw (config, envelope) then
+          if enqueue_tool_item ~sw (config, envelope, origin_turn_ref) then
             fork_tool_drainer ~sw)
   | None -> (
       match (Eio_context.get_root_switch_opt (), Eio_context.owner_post ()) with
       | Some sw, Some post ->
-          if enqueue_tool_item ~sw (config, envelope) then (
+          if enqueue_tool_item ~sw (config, envelope, origin_turn_ref) then (
             try post (fun () -> drain_tool_queue ~sw) with
             | Eio.Cancel.Cancelled _ -> clear_tool_drainer ~sw
             | exn ->
@@ -228,7 +233,8 @@ let dispatch_tool_envelope ~config envelope =
           ()
       | None, (Some _ | None) ->
           (* Standalone / unit-test context with no active server root switch. *)
-          Patchbay_routing.emit_best_effort ~label:"tool_dispatch" ~config envelope)
+          Patchbay_routing.emit_best_effort ~label:"tool_dispatch" ~config
+            ?origin_turn_ref envelope)
 
 (* [observer_id] is this module's tool-dispatch registration. Returning it
    tells the tool path that this success was routed here, so the dispatch
@@ -243,6 +249,12 @@ let observe_lane_tool_success observer_id ~config ~keeper_name ~tool_name conten
         | _ -> "initial"
       in
       let actor = Some keeper_name in
+      let origin_turn_ref =
+        match Patchbay_kept_sources.current_keeper_safe () with
+        | Some current when String.equal current keeper_name ->
+            Patchbay_kept_sources.current_turn_ref_safe ()
+        | Some _ | None -> None
+      in
       let envelope =
         Patchbay_producer.envelope
           (Tool_settled
@@ -252,7 +264,7 @@ let observe_lane_tool_success observer_id ~config ~keeper_name ~tool_name conten
              ; actor
              })
       in
-      dispatch_tool_envelope ~config { envelope with subject_key = subject };
+      dispatch_tool_envelope ~config ?origin_turn_ref { envelope with subject_key = subject };
       Some observer_id
   | _ -> None
 
@@ -274,11 +286,12 @@ let observe_tool_dispatch outcome result =
           | None -> ()
           | Some outcome ->
               let actor = Patchbay_kept_sources.current_keeper_safe () in
+              let origin_turn_ref = Patchbay_kept_sources.current_turn_ref_safe () in
               let event_id = Patchbay_routing.next_event_id ~prefix:"tool" in
               Patchbay_producer.Tool_settled
                 { event_id; tool_name; outcome; actor }
               |> Patchbay_producer.envelope
-              |> dispatch_tool_envelope ~config))
+              |> dispatch_tool_envelope ~config ?origin_turn_ref))
 
 let rec chain_atomic_hook cell wrap =
   let prev = Atomic.get cell in
@@ -411,8 +424,15 @@ let observe_approval_moment ~base_path ~keeper_name ~approval_id ~tool_name
             Patchbay_producer.Approval_moved
               { approval_id; keeper_name; tool_name; moment; task }
           in
+          let origin_turn_ref =
+            match Patchbay_kept_sources.current_keeper_safe () with
+            | Some current when String.equal current keeper_name ->
+                Patchbay_kept_sources.current_turn_ref_safe ()
+            | Some _ | None -> None
+          in
           Patchbay_routing.emit_best_effort ~label:"approval" ~config
             ~goal_links:(Patchbay_producer.goal_links moved)
+            ?origin_turn_ref
             ~subject_owner:(Patchbay_routing.Owner_at_event None)
             (Patchbay_producer.envelope moved))
 
@@ -504,6 +524,12 @@ let observe_board_signal ~(config : Workspace.config)
                       Result.to_option
                         (Patchbay_first_class.validate_slug hearth))
                 in
+                let origin_turn_ref =
+                  match Patchbay_kept_sources.current_keeper_safe () with
+                  | Some current when String.equal current signal.author ->
+                      Patchbay_kept_sources.current_turn_ref_safe ()
+                  | Some _ | None -> None
+                in
                 let (_ : Patchbay_engine.dispatched_effect list) =
                   Patchbay_producer.Board_moved
                     {
@@ -514,7 +540,7 @@ let observe_board_signal ~(config : Workspace.config)
                       actor = Some signal.author;
                     }
                   |> Patchbay_producer.envelope
-                  |> Patchbay_routing.route_trigger ~config ~subject_owner:(Patchbay_routing.Owner_at_event None)
+                  |> Patchbay_routing.route_trigger ~config ?origin_turn_ref ~subject_owner:(Patchbay_routing.Owner_at_event None)
                 in
                 ())
       with
@@ -595,6 +621,7 @@ let emit_turn_closed ~config ~keeper_name ~turn =
   Patchbay_producer.Keeper_turn_closed { event_id; keeper_name }
   |> Patchbay_producer.envelope
   |> Patchbay_routing.emit_best_effort ~label:"turn_closed" ~config
+       ?origin_turn_ref:turn
 
 let look_for_idle_group ~turn_ended ~config ~keeper_name =
   try

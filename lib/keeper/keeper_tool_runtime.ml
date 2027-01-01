@@ -640,6 +640,7 @@ let handle_in_process ctx descriptor args =
          ?net:ctx.net
          ?mcp_session_id:ctx.mcp_session_id
          ?continuation_channel:ctx.continuation_channel
+         ?turn_ref:ctx.turn_ref
          ?gate_context:ctx.gate_context
          ?gate_grant:ctx.gate_grant
          ~config:ctx.config

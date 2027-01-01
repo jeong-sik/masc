@@ -184,6 +184,6 @@ val deliver_to_keeper_classified : config:Workspace.config -> now:float -> ?happ
 
 val uncancelled : (unit -> 'a) -> 'a
 
-val record_passage : config:Workspace.config -> now:float -> patch_id:string -> cable_id:string -> ends:Patchbay_signal.cable_ends -> envelope:Patchbay_signal.trigger_envelope -> receiver:Patchbay_passage.receiver -> Patchbay_passage.outcome -> unit
+val record_passage : config:Workspace.config -> now:float -> patch_id:string -> cable_id:string -> ends:Patchbay_signal.cable_ends -> envelope:Patchbay_signal.trigger_envelope -> receiver:Patchbay_passage.receiver -> ?origin_turn_ref:Ids.Turn_ref.t -> Patchbay_passage.outcome -> unit
 
-val record_wake : config:Workspace.config -> now:float -> keeper_name:string -> wake:Patchbay_first_class.wake_mode -> patch_id:string -> cable_id:string -> ends:Patchbay_signal.cable_ends -> also_via:Patchbay_engine.cable_ref list -> envelope:Patchbay_signal.trigger_envelope -> Patchbay_passage.outcome -> unit
+val record_wake : config:Workspace.config -> now:float -> keeper_name:string -> wake:Patchbay_first_class.wake_mode -> patch_id:string -> cable_id:string -> ends:Patchbay_signal.cable_ends -> also_via:Patchbay_engine.cable_ref list -> envelope:Patchbay_signal.trigger_envelope -> ?origin_turn_ref:Ids.Turn_ref.t -> Patchbay_passage.outcome -> unit

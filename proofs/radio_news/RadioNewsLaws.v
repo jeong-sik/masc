@@ -345,10 +345,10 @@ Definition rewrites (on_air complete : bool) (l : standing) (title : string)
        else if sd_held l
             then reissues on_air complete l
             else if on_air then Confirm else Ignore
-  else if existsb (String.eqb title) (sd_former l)
-       then Repeat
-       else if aired (sd_state l)
-            then Correct
+  else if aired (sd_state l)
+       then Correct
+       else if existsb (String.eqb title) (sd_former l)
+            then Repeat
             else reissues on_air complete l.
 
 Definition revises (on_air complete : bool) (l : standing) (times : list nat)
@@ -744,23 +744,44 @@ Proof.
   rewrite All. unfold reconciles, usable. rewrite H. reflexivity.
 Qed.
 
+(** The recorded edition is the comparison point. Even a feed reverting
+    to a headline replaced before broadcast must leave a discrepancy. *)
+Theorem a_changed_copy_marks_the_aired_story : forall now on_air complete l copies c,
+  sd_state l = Aired -> In c copies ->
+  (cp_title c <> sd_title l \/ cp_published c <> sd_published l) ->
+  judges now on_air complete (Known l) copies = Correct.
+Proof.
+  intros now on_air complete l copies c Ha Hc Hdiff.
+  rewrite (an_aired_story_checks_every_copy _ _ _ _ _ Ha).
+  unfold revises.
+  destruct (agreed (sd_published l :: map cp_published copies) copies) as [title |] eqn:E.
+  - apply agreement in E. destruct E as [Hi Hh].
+    unfold rewrites. rewrite Ha.
+    destruct (String.eqb title (sd_title l)) eqn:Et; [| reflexivity].
+    apply String.eqb_eq in Et. exfalso. destruct Hdiff as [Ht | Hp].
+    + apply Ht. rewrite (one_headline _ _ Hh c Hc). exact Et.
+    + apply Hp. apply (one_instant _ Hi).
+      * right. apply in_map. exact Hc.
+      * left. reflexivity.
+  - assert (Has : nobody copies = false).
+    { destruct copies; [destruct Hc | reflexivity]. }
+    rewrite Has, Bool.andb_false_r, Ha. reflexivity.
+Qed.
+
 (** What listeners heard is not taken back, only marked as corrected. *)
 Theorem an_aired_story_stays : forall now on_air complete l times live,
   sd_state l = Aired ->
   In (reconciles now on_air complete (Known l) times live)
-    [Ignore; Repeat; Correct].
+    [Ignore; Correct].
 Proof.
   intros now on_air complete l times live H. unfold reconciles.
   destruct (usable now l); [| left; reflexivity]. unfold revises.
   destruct (agreed (sd_published l :: times) live) as [title |].
   - unfold rewrites. rewrite H.
-    destruct (String.eqb title (sd_title l)); [left; reflexivity |].
-    destruct (existsb (String.eqb title) (sd_former l)).
-    + right. left. reflexivity.
-    + right. right. left. reflexivity.
+    destruct (String.eqb title (sd_title l)); [left | right; left]; reflexivity.
   - destruct (same_instant (sd_published l :: times) && nobody live);
       [left; reflexivity |].
-    rewrite H. right. right. left. reflexivity.
+    rewrite H. right. left. reflexivity.
 Qed.
 
 (** The desk closed it, or its time is over. *)
@@ -807,11 +828,11 @@ Proof.
           solve [reflexivity | discriminate H].
       * intros c Hc. left. rewrite <- Et.
         exact (one_headline _ _ Hh c Hc).
-    + destruct (existsb (String.eqb title) (sd_former l)) eqn:Ef;
+    + destruct (aired (sd_state l)); [discriminate H |].
+      destruct (existsb (String.eqb title) (sd_former l)) eqn:Ef;
         [discriminate H |].
       split.
-      * destruct (aired (sd_state l)); [discriminate H |].
-        destruct on_air, complete; solve [reflexivity | discriminate H].
+      * destruct on_air, complete; solve [reflexivity | discriminate H].
       * intros c Hc. right. rewrite (one_headline _ _ Hh c Hc). exact Ef.
   - destruct (same_instant (sd_published l :: times) && nobody live);
       [discriminate H |].

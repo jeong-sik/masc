@@ -10,6 +10,7 @@ Print Assumptions a_lead_is_offered_in_time.
 Print Assumptions no_feed_is_offered_twice.
 Print Assumptions a_new_headline_is_agreed_on.
 Print Assumptions an_aired_story_checks_every_copy.
+Print Assumptions a_changed_copy_marks_the_aired_story.
 Print Assumptions an_aired_story_stays.
 Print Assumptions a_closed_story_stays_closed.
 Print Assumptions a_dispute_ends_with_every_feed.

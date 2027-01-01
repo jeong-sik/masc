@@ -6,11 +6,12 @@ import { strict as assert } from 'node:assert'
 import { parse } from 'smol-toml'
 let input = ''
 for await (const chunk of process.stdin) input += chunk
-const { origin, workspace, output, phase, sourceSha, controls, invalidSources } = JSON.parse(input)
+const { origin, workspace, output, phase, sourceSha, controls, invalidSources, cable } = JSON.parse(input)
 const url = new URL(origin)
 assert.equal(url.hostname, '127.0.0.1')
 assert.equal(url.protocol, 'http:')
 assert.ok(['preset', 'refusals'].includes(phase))
+assert.ok(cable.id && cable.to && Object.keys(controls).length && Object.keys(invalidSources).length)
 // Playwright owns Chromium's process group, including when it is detached from Node.
 const browser = await chromium.launch({ headless: true, handleSIGTERM: true, handleSIGINT: true })
 const context = await browser.newContext({ viewport: { width: 1600, height: 1050 } })
@@ -680,7 +681,7 @@ try {
     for (const [id, fromJack] of Object.entries(controls)) {
       const control = result.patches.find(patch => patch.id === id)
       verify(`${id}-accepted`, () => assert.deepEqual(control?.cables, [{
-        id: 'probe', fromJack, toJack: 'keeper:fixture.in.inbox',
+        id: cable.id, fromJack, toJack: cable.to,
       }]))
       verify(`${id}-disabled`, () => assert.equal(control.enabled, false))
     }
@@ -710,7 +711,7 @@ try {
   receipt.passed = true
 } catch (error) {
   receipt.failure = { stage, check, kind: 'browser_check_failed' }
-  // The Python owner redirects this stream into private/, never CI/artifacts.
+  // The probe redirects this stream into private/, never CI/artifacts.
   console.error(error)
   process.exitCode = 1
 } finally {

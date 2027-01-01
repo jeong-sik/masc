@@ -441,7 +441,7 @@ jobs:
         env:
           SOURCE_SHA: ${{ github.sha }}
         run: |
-          python3 scripts/patchbay-installed-acceptance.py \
+          node scripts/patchbay-installed-acceptance.mts \
             --binary "$PROBE_OUT/main_eio.exe" \
             --dashboard assets/dashboard --source-sha "$SOURCE_SHA" \
             --browser-cache "$RUNNER_TEMP/probe-playwright-browsers" \

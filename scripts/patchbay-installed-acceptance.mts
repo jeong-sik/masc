@@ -165,11 +165,15 @@ install_server_and_dashboard "$2" "$3" "$4" workspace
 // Use the same TOML implementation as the installed dashboard journey.
 function fixtures() {
   const { parse, stringify } = createRequire(join(repo, 'dashboard/package.json'))('smol-toml')
-  const { patch, cable, accepted, refused } = parse(readFileSync(join(repo, examples), 'utf8')) as {
+  const { patch, cable, accepted, refused, runtime: settings } = parse(readFileSync(join(repo, examples), 'utf8')) as {
+    runtime: { transport: { host: string; https_port: number }; reactive: { enabled: boolean } }
     patch: { enabled: boolean; operator_authority: boolean }
     cable: { id: string; to: string; from?: string }
     accepted: Controls; refused: Record<string, string>
   }
+  assert.equal(settings.transport.host, '127.0.0.1')
+  assert.equal(settings.transport.https_port, 0)
+  assert.equal(settings.reactive.enabled, false)
   assert.equal(patch.enabled, false)
   assert.equal(patch.operator_authority, false)
   assert(!('from' in cable))
@@ -184,12 +188,13 @@ function fixtures() {
     assert.equal(typeof from, 'string')
     return { id, content: stringify({ patch, cables: [{ ...cable, from }] }) as string }
   })
-  return { accepted, patches, request: { controls, invalidSources: refused, cable: { id: cable.id, to: cable.to } } }
+  return { accepted, patches, host: settings.transport.host, runtime: stringify(settings) as string,
+    request: { controls, invalidSources: refused, cable: { id: cable.id, to: cable.to } } }
 }
 
-async function loopbackPort() {
+async function loopbackPort(host: string) {
   const socket = createServer()
-  socket.listen(0, '127.0.0.1')
+  socket.listen(0, host)
   await once(socket, 'listening')
   const address = socket.address()
   await new Promise<void>((resolve, reject) => socket.close(error => error ? reject(error) : resolve()))
@@ -201,7 +206,7 @@ async function loopbackPort() {
 // the browser. Transient absence of an owner never authorizes a request.
 async function ready(run: Environment, installed: string, workspace: string, port: number,
                      server: ReturnType<typeof start>) {
-  const origin = `http://127.0.0.1:${port}`
+  const origin = `http://${run.env.MASC_HOST}:${port}`
   const deadline = performance.now() + 120_000
   while (performance.now() < deadline) {
     signal.throwIfAborted()
@@ -244,7 +249,7 @@ async function probe(number: number) {
   mkdirSync(workspace)
   for (const dir of Object.values(isolated)) mkdirSync(dir, { mode: 0o700 })
   const env: NodeJS.ProcessEnv = {
-    ...isolated, MASC_HOST: '127.0.0.1', MASC_OTEL_ENABLED: '0', PLAYWRIGHT_BROWSERS_PATH: cache,
+    ...isolated, MASC_OTEL_ENABLED: '0', PLAYWRIGHT_BROWSERS_PATH: cache,
   }
   for (const key of ['PATH', 'LANG', 'LC_ALL', 'LD_LIBRARY_PATH']) {
     if (process.env[key] !== undefined) env[key] = process.env[key]
@@ -253,6 +258,7 @@ async function probe(number: number) {
   manifest.stage = 'prepare'
   await verifyInputs(run)
   const fixture = fixtures()
+  env.MASC_HOST = fixture.host
   controls = fixture.accepted
   manifest.stage = 'install'
   await execute(run, 'bash', ['-c', install, 'patchbay-install', repo, dashboard, prefix, binary],
@@ -264,8 +270,7 @@ async function probe(number: number) {
   manifest.stage = 'init'
   await execute(run, installed, ['init', '--config-only', '--base-path', workspace], { log: 'init.log' })
   const config = join(workspace, '.masc/config')
-  writeFileSync(join(config, 'runtime.toml'), readFileSync(join(repo, runtime), 'utf8')
-    + '\n[transport]\nhost = "127.0.0.1"\nhttps_port = 0\n\n[reactive]\nenabled = false\n')
+  writeFileSync(join(config, 'runtime.toml'), readFileSync(join(repo, runtime), 'utf8') + '\n' + fixture.runtime)
   const keepers = join(config, 'keepers')
   mkdirSync(keepers, { recursive: true })
   for (const name of readdirSync(keepers)) if (name.endsWith('.toml')) unlinkSync(join(keepers, name))
@@ -282,7 +287,7 @@ async function probe(number: number) {
   async function journey(phase: Phase) {
     manifest.stage = phase + '-startup'
     save()
-    const port = await loopbackPort()
+    const port = await loopbackPort(fixture.host)
     const server = start(run, installed, ['--port', String(port), '--base-path', workspace],
       { log: phase + '-server.log' })
     try {

@@ -32,7 +32,10 @@ jobs:
           persist-credentials: false
       - name: Compare the sandbox image's OCaml with masc.opam
         run: bash scripts/check-sandbox-ocaml-version.sh
-      - name: Run the binary-free python suites
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Run the binary-free suites
         shell: bash
         run: |
           set -euo pipefail
@@ -45,7 +48,7 @@ jobs:
           suite() {
             local log status=0
             log=$(mktemp)
-            timeout 240 python3 "$@" >"$log" 2>&1 || status=$?
+            timeout 240 "$@" >"$log" 2>&1 || status=$?
             {
               flock 9
               echo "::group::$* (exit $status)"
@@ -59,37 +62,37 @@ jobs:
           # The exec shim notices suite answers through a http.server it starts
           # on 127.0.0.1; nothing leaves the runner.
           xargs -L 1 -P "$(nproc)" bash -c 'suite "$@"' suite <<'SUITES'
-          scripts/tests/test_firecracker_compute.py -v
-          test/test_account_login_transport.py -v
-          test/test_release_dashboard_bundle.py -v
-          test/test_package_macos_runtime.py -v
-          test/test_installer_dependencies.py -v
-          test/test_installer_wizard.py -v
-          test/test_installer_upgrade.py -v
-          test/test_installer_uninstall.py -v
-          test/test_install_runtime_setup.py -v
-          test/test_onboarding_journey.py -v
-          test/test_setup_models.py -v
-          -m unittest scripts/bench/tests/test_bench_core.py -v
-          scripts/tests/test_coding_eval_swebench.py -v
-          scripts/tests/test_contract_harness_cleanup.py -v
-          scripts/tests/test_excel_kept.py -v
-          scripts/tests/test_install_companions_ssot.py -v
-          scripts/tests/test_install_radio_gc.py -v
-          scripts/tests/test_measure_patchbay_head_stalls.py -v
-          scripts/tests/test_package_exec_shim_notices.py -v
-          scripts/ci/tests/test_pr_first_run.py -v
-          scripts/ci/tests/test_pr_on_built_main.py -v
-          scripts/ci/tests/test_pr_opening_stack.py -v
-          scripts/ci/tests/test_pr_type_check_target.py -v
-          scripts/ci/tests/test_pr_source_changes.py -v
-          scripts/ci/tests/test_pr_targeted_suites.py -v
-          scripts/ci/tests/test_release_publication.py -v
-          scripts/ci/tests/test_release_shim_source.py -v
-          scripts/ci/tests/test_rocq_composition.py -v
-          scripts/ci/tests/test_rocq_inventory.py -v
-          scripts/ci/tests/test_rocq_report.py -v
-          scripts/ci/tests/test_rocq_selection.py -v
-          scripts/ci/tests/test_run_tests_without_skips.py -v
-          scripts/gen_tui_graphql_query.py --check
+          python3 scripts/tests/test_firecracker_compute.py -v
+          python3 test/test_account_login_transport.py -v
+          python3 test/test_release_dashboard_bundle.py -v
+          python3 test/test_package_macos_runtime.py -v
+          python3 test/test_installer_dependencies.py -v
+          python3 test/test_installer_wizard.py -v
+          python3 test/test_installer_upgrade.py -v
+          python3 test/test_installer_uninstall.py -v
+          python3 test/test_install_runtime_setup.py -v
+          python3 test/test_onboarding_journey.py -v
+          python3 test/test_setup_models.py -v
+          python3 -m unittest scripts/bench/tests/test_bench_core.py -v
+          python3 scripts/tests/test_coding_eval_swebench.py -v
+          python3 scripts/tests/test_contract_harness_cleanup.py -v
+          python3 scripts/tests/test_excel_kept.py -v
+          python3 scripts/tests/test_install_companions_ssot.py -v
+          python3 scripts/tests/test_install_radio_gc.py -v
+          node --test scripts/tests/patchbay-head-stalls.test.mts
+          python3 scripts/tests/test_package_exec_shim_notices.py -v
+          python3 scripts/ci/tests/test_pr_first_run.py -v
+          python3 scripts/ci/tests/test_pr_on_built_main.py -v
+          python3 scripts/ci/tests/test_pr_opening_stack.py -v
+          python3 scripts/ci/tests/test_pr_type_check_target.py -v
+          python3 scripts/ci/tests/test_pr_source_changes.py -v
+          python3 scripts/ci/tests/test_pr_targeted_suites.py -v
+          python3 scripts/ci/tests/test_release_publication.py -v
+          python3 scripts/ci/tests/test_release_shim_source.py -v
+          python3 scripts/ci/tests/test_rocq_composition.py -v
+          python3 scripts/ci/tests/test_rocq_inventory.py -v
+          python3 scripts/ci/tests/test_rocq_report.py -v
+          python3 scripts/ci/tests/test_rocq_selection.py -v
+          python3 scripts/ci/tests/test_run_tests_without_skips.py -v
+          python3 scripts/gen_tui_graphql_query.py --check
           SUITES

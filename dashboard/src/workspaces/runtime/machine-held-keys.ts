@@ -41,6 +41,8 @@ const CALL_FRAMES = 300
 // The same keys down from [from] until [to]; null while they still are.
 type Stretch = {
   readonly keys: readonly string[]
+  // The keys that were down just before it.
+  readonly after: readonly string[]
   readonly from: number
   to: number | null
   // No key was down after it. False when other keys took over at [to].
@@ -52,6 +54,18 @@ type Stretch = {
 
 const framesIn = (ms: number) => Math.round(ms / FRAME_MS)
 const clamp = (low: number, value: number, high: number) => Math.min(high, Math.max(low, value))
+
+// Fast typing presses the next key before the last one is up. The two were
+// together for too short to be meant, and only the newer one is still down.
+function isTypedOver({ sent, keys, after, from }: Stretch, to: number, still: readonly string[]): boolean {
+  const pressed = keys.filter(key => !after.includes(key))
+  return !sent && after.length > 0 && still.length > 0 && framesIn(to - from) < SEEN_FRAMES
+    && pressed.length === still.length && pressed.every(key => still.includes(key))
+}
+
+// The MSX keyboard has all of these. A sign may have no key there, and the
+// machine refuses a whole call for one key it does not have.
+const isOnKeyboard = (key: string) => key.length > 1 || /^[a-z0-9]$/i.test(key)
 
 export class HeldKeys {
   private readonly held = new Map<string, { readonly hand: Hand; readonly key: string }>()
@@ -119,14 +133,21 @@ export class HeldKeys {
   }
 
   private change(at: number): void {
+    const keys = [...new Set([...this.held.values()].map(one => one.key))]
     const last = this.stretches.at(-1)
+    const after = last !== undefined && last.to === null ? last.keys : []
     if (last !== undefined && last.to === null) {
       last.to = at
-      last.released = this.held.size === 0
+      last.released = keys.length === 0
+      if (isTypedOver(last, at, keys)) {
+        // One key after the other, as if the first went up in time.
+        this.stretches.pop()
+        const typed = this.stretches.at(-1)
+        if (typed !== undefined && typed.to === last.from) typed.released = true
+      }
     }
-    if (this.held.size === 0) return
-    const keys = [...new Set([...this.held.values()].map(one => one.key))]
-    this.stretches.push({ keys, from: at, to: null, released: false, sent: false, paid: at })
+    if (keys.length === 0) return
+    this.stretches.push({ keys, after, from: at, to: null, released: false, sent: false, paid: at })
   }
 
   // The next piece of keys that are still down.
@@ -160,7 +181,8 @@ export class HeldKeys {
     let up = 0
     for (const [index, one] of this.stretches.entries()) {
       const [key] = one.keys
-      if (one.sent || !one.released || one.to === null || key === undefined || one.keys.length > 1) break
+      if (one.sent || !one.released || one.to === null) break
+      if (key === undefined || one.keys.length > 1 || !isOnKeyboard(key)) break
       const held = this.heldFrames(one, one.to)
       if (held > PIECE_FRAMES || (keys.length + 1) * (PIECE_FRAMES + AFTER_FRAMES) > CALL_FRAMES) break
       keys.push(key)

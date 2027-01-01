@@ -94,11 +94,77 @@ it('a key pressed while another is held joins it, and the first one never goes u
   expect(runs(frames).map(one => one[0])).toEqual(['right', 'right+space', 'right', ''])
 })
 
-it('a key typed before the last one is up comes after it', () => {
-  const { frames } = play([[0, 'down', '1'], [60, 'down', 'return'], [90, 'up', '1'], [140, 'up', 'return']], 300)
-  const seen = runs(frames)
-  expect(seen.map(one => one[0])).toEqual(['1', '1+return', 'return', ''])
-  expect(seen[0]?.[1]).toBeGreaterThanOrEqual(5)
+it('keys held together for long enough to mean it go out together', () => {
+  const { frames } = play([[0, 'down', 'up'], [60, 'down', 'right'], [260, 'up', 'up'], [320, 'up', 'right']], 300)
+  expect(runs(frames).map(one => one[0])).toEqual(['up', 'up+right', 'right', ''])
+})
+
+// Each key goes down before the one before it is up.
+const typedOver = Array.from({ length: 8 }, (_, n): Edge[] => [
+  [n * 100, 'down', String(n + 1)], [n * 100 + 120, 'up', String(n + 1)],
+]).flat().sort((a, b) => a[0] - b[0])
+
+it.each([200, 500])('fast typing takes no more calls for keys that overlap, answers after %i ms', (answerMs) => {
+  const { frames, moves } = play(typedOver, answerMs)
+  expect(runs(frames).map(one => one[0]).filter(keys => keys !== '')).toEqual(['1', '2', '3', '4', '5', '6', '7', '8'])
+  // One for each answer while the keys came, and the last ones together.
+  expect(moves.length).toBeLessThanOrEqual(Math.ceil(820 / answerMs) + 2)
+})
+
+it('a sign the keyboard may not have goes out alone, so its refusal drops no key before it', () => {
+  const { moves } = play([
+    [0, 'down', 'a'], [50, 'up', 'a'], [100, 'down', 'b'], [150, 'up', 'b'],
+    [200, 'down', 'c'], [250, 'up', 'c'], [300, 'down', '!'], [350, 'up', '!'],
+  ], 600)
+  expect(moves.slice(-2).map(move => move.keys)).toEqual([['b', 'c'], ['!']])
+})
+
+// The keys in the order they went down for the game, and the fewest frames one
+// stayed down.
+function presses(frames: readonly string[]) {
+  const order: string[] = []
+  const down = new Map<string, number>()
+  let shortest = Infinity
+  for (const keys of [...frames, '']) {
+    const now = keys === '' ? [] : keys.split('+')
+    for (const key of now) {
+      if (!down.has(key)) order.push(key)
+      down.set(key, (down.get(key) ?? 0) + 1)
+    }
+    for (const [key, held] of down) {
+      if (now.includes(key)) continue
+      shortest = Math.min(shortest, held)
+      down.delete(key)
+    }
+  }
+  return { order, shortest }
+}
+
+it('no press is lost, doubled, cut short or out of order, however the keys overlap and the answers lag', () => {
+  let seed = 1
+  const random = (below: number) => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+    return Math.floor(seed / 2_147_483_648 * below)
+  }
+  for (let round = 0; round < 300; round += 1) {
+    const edges: Edge[] = []
+    for (const key of ['a', 'b', 'right', '!'].slice(0, 1 + random(4))) {
+      let at = random(300)
+      for (let left = 1 + random(4); left > 0; left -= 1) {
+        const up = at + 20 + random(random(3) === 0 ? 900 : 120)
+        edges.push([at, 'down', key], [up, 'up', key])
+        at = up + 20 + random(300)
+      }
+    }
+    edges.sort((a, b) => a[0] - b[0])
+    const answerMs = 5 + random(600)
+    const { frames } = play(edges, answerMs)
+    const seen = presses(frames)
+    const pressed = edges.filter(one => one[1] === 'down').map(one => one[2])
+    expect(seen.order, JSON.stringify({ edges, answerMs })).toEqual(pressed)
+    expect(seen.shortest).toBeGreaterThanOrEqual(5)
+    expect(frames.at(-1)).toBe('')
+  }
 })
 
 it('forgets the keys that are down when it is cleared', () => {

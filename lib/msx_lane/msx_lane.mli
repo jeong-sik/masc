@@ -373,8 +373,8 @@ val press :
 
     A press puts keys down only inside its own call. No frame runs between two
     calls, so a key down to the end of one ([hold_frames] = [step_frames]) and
-    down again in the next stays down for the game: that is how a hold outlasts
-    a call. If recording an edge
+    down again in the very next stays down for the game: that is how a hold
+    outlasts a call. Another caller's frames in between let it go. If recording an edge
     fails -- the ledger file will not open or will not take the write -- the
     keys the call put down are released and the result is
     [Error (Effect_unknown _)]; the edge that was not written is not in

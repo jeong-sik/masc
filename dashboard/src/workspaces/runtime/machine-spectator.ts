@@ -1,7 +1,8 @@
 import { useSignal } from '@preact/signals-react'
 import { html } from '../../lib/html'
 import {
-  useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent,
+  useCallback, useEffect, useRef, useState,
+  type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
@@ -218,7 +219,6 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const holdsKeys = source.id === 'msx'
   const heldKeys = useRef(new HeldKeys())
   const nextPiece = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const pointerKey = useRef<string | null>(null)
   const [waitingCount, setWaitingCount] = useState(0)
   // If the focused button disappears, the next digit would otherwise
   // reach the dashboard's navigation shortcut instead of the machine.
@@ -319,7 +319,8 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       }
       if (!mounted.current || !isEpochCurrent(epoch) || generation !== inputGeneration.current) continue
       if (failure === null) {
-        outcome = input.held ? sendingLine(input) : input.sent + ' 전달됨'
+        // Taken back while this piece was on its way, the key is not held any more.
+        outcome = input.held && !heldKeys.current.idle ? sendingLine(input) : input.sent + ' 전달됨'
         reportInput(outcome)
       } else dropWaiting(input.sent + ' 실패: ' + failure)
     }
@@ -367,20 +368,16 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
         // A thumb that moves a little must not scroll the page and end the hold.
         style: { touchAction: 'none', userSelect: 'none' },
         onPointerDown: (event: ReactPointerEvent) => {
-          if (event.button !== 0) return
-          pointerKey.current = key
-          keyDown('button', key, key)
+          if (event.button === 0) keyDown('button', key, key)
         },
         onPointerUp: () => keyUp('button', key),
         onPointerLeave: () => keyUp('button', key),
         onPointerCancel: () => keyUp('button', key),
-        onKeyDown: () => { pointerKey.current = null },
       }}
-      onClick=${() => {
-        // The click that ends a pointer's press was sent by the press itself.
-        const byPointer = pointerKey.current === key
-        pointerKey.current = null
-        if (!byPointer) tap(key)
+      onClick=${(event: ReactMouseEvent) => {
+        // A pointer's press was already sent while it was down. A click that
+        // counts no presses came from the keyboard or a screen reader.
+        if (!holdsKeys || event.detail === 0) tap(key)
       }}>${label}</button>
   `
 

@@ -435,7 +435,7 @@ it('sends DOS input to the workspace showing the stream', async () => {
   await waitFor(() => expect(view.container.textContent).toContain('컨트롤러 놓기 전달됨'))
 })
 
-// An MSX on screen whose every press is taken at once. Time moves only in [pass].
+// An MSX on screen that answers every press at once, unless [answers] holds it. Time moves only in [pass].
 async function liveMsx() {
   vi.useFakeTimers()
   registerWorkspaceTargets([{ id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' }])
@@ -444,9 +444,15 @@ async function liveMsx() {
   setObserverSseInstanceId(fixtureInstance)
   stream.push('machine_frame', frame(machine, red, 1))
   const moves: KeyMove[] = []
+  let answer = Promise.resolve()
+  const answers = {
+    release: () => {},
+    hold: () => { answer = new Promise(resolve => { answers.release = resolve }) },
+  }
   stubFetch(async (input, init) => {
     if (String(input) !== '/ws/alpha/api/v1/msx/press') return stream.response
     moves.push(JSON.parse(String(init?.body)) as KeyMove)
+    await answer
     return Response.json({ ok: true })
   })
   capturePixels()
@@ -460,7 +466,7 @@ async function liveMsx() {
   // The frames a key was down in, and whether the last call let it go.
   const held = () => moves.reduce((sum, move) => sum + move.hold_frames, 0)
   const isUp = () => { const last = moves.at(-1); return last !== undefined && last.frames > last.hold_frames }
-  return { view, canvas, stream, moves, pass, held, isUp }
+  return { view, canvas, stream, moves, pass, held, isUp, answers }
 }
 
 it('keeps an MSX key down for as long as a person holds it', async () => {
@@ -507,6 +513,19 @@ const keyUpUnseen: ReadonlyArray<readonly [when: string, happen: (canvas: HTMLEl
   ['the focus leaves the screen', (canvas) => { fireEvent.blur(canvas) }],
   ['Command goes down', (canvas) => { fireEvent.keyDown(canvas, { key: 'Meta', code: 'MetaLeft', metaKey: true }) }],
 ]
+
+it('does not say an MSX key is still held after it was taken back', async () => {
+  const { view, canvas, pass, answers } = await liveMsx()
+  answers.hold()
+  fireEvent.keyDown(canvas, { key: 'ArrowRight', code: 'ArrowRight' })
+  await pass(100)
+  fireEvent.keyDown(canvas, { key: ' ', code: 'Space' })
+  fireEvent.click(view.getByRole('button', { name: '기다리는 입력 지우기' }))
+  answers.release()
+  await pass(50)
+  expect(view.container.textContent).toContain('right 전달됨')
+  expect(view.container.textContent).not.toContain('누르는 중')
+})
 
 it.each(keyUpUnseen)('lets an MSX key go when %s', async (_, happen) => {
   const { canvas, moves, pass, isUp } = await liveMsx()

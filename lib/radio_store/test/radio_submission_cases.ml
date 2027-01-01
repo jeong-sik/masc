@@ -221,24 +221,25 @@ let requested_in_a_planned_show db =
   let about = { about with song = Some { selected with station_music = None } } in
   let send ?(offered = false) ?(delivery = Radio_station.Config.Ad_lib) about =
     submit ~station:reviews_music ~offered ~delivery ~about db in
-  let request ?song () =
+  let request ?(channel = "main") ?song () =
     match write db (fun w ->
-      Requests.add w ~channel:"main" ~listener:"listener" ~query:"A quiet song"
+      Requests.add w ~channel ~listener:"listener" ~query:"A quiet song"
         ~note:"" ?song ~accepting:true ~at:99. ()) with
     | Requests.Added kept -> { about with request = Some kept.id }
     | Requests.Full | Requests.Closed | Requests.Repeated _ | Requests.Submission_mismatch ->
       Alcotest.fail "expected a new request" in
   refused "invalid_input" (send about);
-  let text = request () in
-  refused "invalid_input" (send text);
-  refused "invalid_input" (send ~delivery:Scripted text);
+  refused "invalid_input" (send (request ~channel:"night" ()));
+  let written = request () in
   let chosen = request ~song:recording () in
   let guest : Copy.invitation = { guest = "editor"; question = None } in
   refused "invalid_input" (send { chosen with invites = Some guest });
   refused "review_required" (send ~offered:true chosen);
-  (match accepted (send chosen) with
-   | Submission.No_review -> ()
-   | Filed _ | Repeated _ -> Alcotest.fail "the presenter can introduce the selected recording live");
+  List.iter (fun asked ->
+    match accepted (send asked) with
+    | Submission.No_review -> ()
+    | Filed _ | Repeated _ -> Alcotest.fail "the presenter can introduce a listener's song live")
+    [ chosen; written ];
   Alcotest.(check (list string)) "no draft for a live introduction or a refusal" [] (scripts db);
-  let id = submitted (send ~delivery:Scripted chosen) in
+  let id = submitted (send ~delivery:Scripted written) in
   Alcotest.(check (list string)) "the presenter can still request review" [id] (scripts db)

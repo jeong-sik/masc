@@ -671,21 +671,30 @@ class SongRotation(ScriptDeskCase):
         await self.next_item()
         await self.call("host-a", "radio_speak", **speech, delivery="ad_lib", request_id=later)
 
-    async def test_a_title_only_request_gets_priority_but_needs_review_of_the_version(self):
+    def title_only_request(self):
+        return self.store.add_listener_request(channel="main", listener_name="listener",
+                                               query_text="하늘 - 먼 바다", now=self.now)["id"]
+
+    async def test_a_title_only_request_airs_unreviewed_ahead_of_the_presenters_pick(self):
         second = self.live_request_show()
         own = await self.draft(track_id=second, break_note=NOTE)
         await self.review(EDITOR, **own, decision="revise", feedback=NOTE)
-        rid = self.store.add_listener_request(channel="main", listener_name="listener",
-                                              query_text="하늘 - 먼 바다", now=self.now)["id"]
+        rid = self.title_only_request()
         inbox = await self.call("host-a", "radio_requests", channel="main")
         request = next(r for r in inbox["requests"] if r["request_id"] == rid)
         self.assertIsNone(request["track"])
-        await self.call("host-a", "radio_speak", **self.speech, request_id=rid, delivery="ad_lib", rejected=True)
-        await self.call("host-a", "radio_speak", **self.speech, request_id=rid, delivery="scripted", rejected=True)
+        answer = await self.call("host-a", "radio_speak", **self.speech, request_id=rid, delivery="ad_lib")
+        self.assertEqual(self.store.current_segment()["id"], answer["voice_segment"]["id"])
         self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
-        self.assertFalse(self.voice.calls)
-        ref = await self.draft(request_id=rid, break_note="청취자가 쓴 제목에 맞는 원곡입니다.")
+        self.assertEqual(await self.next_item(), answer["track_segment"]["id"])
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "played")
+
+    async def test_a_presenter_can_still_send_a_title_only_request_for_review(self):
+        self.live_request_show()
+        rid = self.title_only_request()
+        ref = await self.draft(request_id=rid)
         self.assertIsNotNone(self.event(ref))
+        self.assertIsNone(self.store.current_segment())
         approved = await self.review(EDITOR, **ref, decision="approve")
         self.assertEqual(self.store.current_segment()["id"], approved["voice_segment_id"])
         self.assertEqual(await self.next_item(), approved["track_segment_id"])
@@ -705,10 +714,10 @@ class SongRotation(ScriptDeskCase):
         self.assertIsNone(self.store.current_segment())
 
     async def test_a_live_introduction_rechecks_the_recording_on_the_request(self):
-        self.live_request_show()
+        other = self.live_request_show()
         rid = self.request()
         self.voice.on_before_finish = lambda: self.store.db.execute(
-            "UPDATE listener_requests SET track_id=NULL WHERE id=?", (rid,))
+            "UPDATE listener_requests SET track_id=? WHERE id=?", (other, rid))
         await self.call("host-a", "radio_speak", **self.speech, request_id=rid, delivery="ad_lib", rejected=True)
         self.assertTrue(self.voice.calls)
         self.assertFalse(list(self.store.audio_dir.iterdir()))

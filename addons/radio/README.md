@@ -4721,10 +4721,11 @@ when to answer. In one `radio_speak` call send the introduction, consent,
 - If the request has a `track` from the station catalogue, the host can
   introduce that exact `track.id` with `delivery="ad_lib"`. The host can also
   send it with `delivery="scripted"` for review. Neither needs a break note.
-- If `track` is empty, use `radio_search` to check the recording from the
-  title or link. Submit it with `delivery="scripted"` and a private
-  `break_note` explaining the choice. A matching title alone cannot identify
-  a recording.
+- If `track` is empty, use `radio_search` to find the recording from the
+  title or link, then introduce it the same way. A matching title alone
+  cannot identify a recording, so check the artist and version. With
+  `ad_lib` nobody checks the choice again before it airs. Use `scripted`
+  when a second look would help.
 - A guest invitation still goes without a song. A recording offered by a
   curator still needs independent review.
 

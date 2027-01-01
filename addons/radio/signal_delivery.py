@@ -21,7 +21,7 @@ SIGNAL_POLL_SECONDS = 0.15
 
 async def _deliver_one_signal(
     store: RadioStore, workspace: Path, port: int, installation: str, sig: dict,
-    *, context: dict | None = None, clock=None, current=None,
+    *, context: dict | None = None, clock=None, current=None, program: str | Path | None = None,
 ) -> None:
     if clock is None:
         clock = time.time
@@ -41,6 +41,8 @@ async def _deliver_one_signal(
     controller = store.controller_generation
     try:
         options = {"context": context} if context is not None else {}
+        if program is not None:
+            options["program"] = program
         if sig.get("attempts", 0) > 0:
             options["retry"] = True
         if sig["kind"] in (SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED):
@@ -63,7 +65,7 @@ async def _deliver_one_signal(
     except asyncio.CancelledError:
         raise
     except Exception as exc:
-        LOG.warning("Patchbay signal %s delivery error (%s)", sig["id"][:12], type(exc).__name__)
+        LOG.warning("Patchbay signal delivery error (%s)", type(exc).__name__)
         store.fail_signal(sig["id"], clock(), controller=controller)
         return
 
@@ -137,6 +139,7 @@ async def pump_signals_once(
     max_concurrency: int = SIGNAL_BATCH_CONCURRENCY,
     deliveries: _SignalDeliveries | None = None,
     host_has_tools: asyncio.Event | None = None,
+    program: str | Path | None = None,
 ) -> int:
     """Send one due signal per route, sharing slots across the live loop's iterations."""
     if host_has_tools is not None and not host_has_tools.is_set():
@@ -186,13 +189,13 @@ async def pump_signals_once(
                 destination = item["return_binding"]
                 deliveries.preparing[destination] = item
                 try:
-                    await deliver_signal(air, workspace, port, installation, item)
+                    await deliver_signal(air, workspace, port, installation, item, program=program)
                 finally:
                     del deliveries.preparing[destination]
             elif air is not None:
-                await deliver_signal(air, workspace, port, installation, item)
+                await deliver_signal(air, workspace, port, installation, item, program=program)
             else:
-                await _deliver_one_signal(store, workspace, port, installation, item)
+                await _deliver_one_signal(store, workspace, port, installation, item, program=program)
 
     if deliveries is not None:
         started = 0
@@ -211,11 +214,12 @@ async def pump_signals_once(
     return len(first_per_binding)
 
 
-async def deliver_signal(air: AirEngine, workspace: Path, port: int, installation: str, sig: dict):
+async def deliver_signal(air: AirEngine, workspace: Path, port: int, installation: str, sig: dict,
+                         *, program: str | Path | None = None):
     store = air.store
     if sig["kind"] in (SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED):
         return await _deliver_one_signal(
-            store, workspace, port, installation, sig, clock=air.clock, current=air.receipt_current,
+            store, workspace, port, installation, sig, clock=air.clock, current=air.receipt_current, program=program,
         )
     if not store.signal_pending(sig["id"]):
         return
@@ -261,7 +265,6 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
             del payload["prepare_story"]
             payload["tools"] = air.track_cue_tools(payload)
             sig = dict(sig, payload_json=json.dumps(payload, ensure_ascii=False))
-    context = None if payload.get("kind_only") == 1 else payload
     if sig["kind"] == SignalKind.SHIFT_PREPARE:
         # A slow receipt on the incoming return wire cannot hold the
         # opening cue behind it. The outcome after a timeout is unknown.
@@ -270,23 +273,23 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
             try:
                 async with asyncio.timeout(remaining):
                     await _deliver_one_signal(
-                        store, workspace, port, installation, sig, context=context, clock=air.clock, current=air.receipt_current,
+                        store, workspace, port, installation, sig, context=payload, clock=air.clock,
+                        current=air.receipt_current, program=program,
                     )
                 return
             except TimeoutError:
                 pass
         store.fail_signal(sig["id"], air.clock(), terminal="preparation_expired")
         return
-    if context and sig["kind"] in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY):
-        # A guest's private decline reason may coincide with a station cue.
-        context = {"channel": context.get("channel")}
+    # The native sender alone decides which fields may leave the station.
     await _deliver_one_signal(
-        store, workspace, port, installation, sig, context=context, clock=air.clock, current=air.receipt_current,
+        store, workspace, port, installation, sig, context=payload, clock=air.clock,
+        current=air.receipt_current, program=program,
     )
 
 
 async def signal_loop(air: AirEngine, workspace: Path | None, port: int | None, installation: str,
-                      *, host_has_tools: asyncio.Event | None = None):
+                      *, host_has_tools: asyncio.Event | None = None, program: str | Path | None = None):
     store = air.store
     if workspace is None or not port:
         return
@@ -303,7 +306,7 @@ async def signal_loop(air: AirEngine, workspace: Path | None, port: int | None, 
             try:
                 deliveries.collect()
                 sent = await pump_signals_once(store, workspace, port, installation, air=air,
-                                               deliveries=deliveries, host_has_tools=host_has_tools)
+                                               deliveries=deliveries, host_has_tools=host_has_tools, program=program)
                 if sent > 0:
                     continue
             except asyncio.CancelledError:

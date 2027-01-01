@@ -1,17 +1,14 @@
-"""Signed local Patchbay webhook signals for the unified Radio Lane Add-on."""
+"""Hand one reserved Patchbay signal to the station's native sender."""
 
 import asyncio
-import hmac
 import json
 import os
 from pathlib import Path
 import secrets
-import shutil
 import stat
 
 from protocol import webhook_event_id as event_id
-from models import BINDING_SAFE_RE, SLUG_RE, SignalKind
-from reserve_desk import Reason as MusicReason
+from models import BINDING_SAFE_RE, SLUG_RE
 
 
 class NotSent(OSError):
@@ -60,39 +57,25 @@ def signing_key(workspace: Path, installation: str, binding: str, *, create: boo
         os.close(directory)
 
 
-def delivery_body(delivery_id: str, kind: str, *, context: dict | None, script_ref: dict | None) -> str:
-    """The exact public envelope signed by the station."""
-    # A receipt identifies a wake. Keep scripts, prompts, names, user
-    # messages and handover notes in the booth, never in the webhook.
-    payload = {"kind": kind}
-    if script_ref is not None:
-        payload.update({key: script_ref[key] for key in ("script_id", "revision", "channel")})
-    elif context:
-        channel = context.get("channel")
-        if isinstance(channel, str) and SLUG_RE.fullmatch(channel) and len(channel) <= 64:
-            payload["channel"] = channel
-        for field in ("slot_start", "slot_end"):
-            if type(context.get(field)) is int:
-                payload[field] = context[field]
-        reason = context.get("reason")
-        # Existing fill calls can be retried across an upgrade. Keep their
-        # signed bytes unchanged and describe the fill only on the new reminder.
-        if (reason in ("prepare_script", "pre_break", "pre_break_reminder", "idle",
-                       "calendar_review", "news_review", "news_unavailable")
-                or (kind == SignalKind.NEWSROOM_BRIEF
-                    and reason in ("music_research", "day_plan", MusicReason.NEEDED, MusicReason.OFFER))
-                or (kind == SignalKind.BREAK_REMINDER and reason == "station_fill")):
-            payload["reason"] = reason
-        if (kind == SignalKind.BREAK_REMINDER and reason == "station_fill"
-                and context.get("standby_unfilled") is True):
-            payload["standby_unfilled"] = True
-        # Save only the intent on a new music wake. The signed payload never
-        # identifies a guest, quotes a reply or carries production notes.
-        if kind == SignalKind.BREAK_DUE and reason in ("prepare_script", "pre_break"):
-            for flag in ("prepare_panel", "check_requests", "prepare_story"):
-                if context.get(flag) is True:
-                    payload[flag] = True
-    return json.dumps({"delivery_id": delivery_id, "payload": payload}, separators=(",", ":"))
+def _distinct_fields(fields: list[tuple]) -> dict:
+    result = dict(fields)
+    if len(fields) != len(result):
+        raise ValueError("Repeated field in radio protocol reply")
+    return result
+
+
+def compatible(line: str) -> bool:
+    """Read the version advertised by masc-addon-worker radio-patchbay --protocol."""
+    if not isinstance(line, str):
+        return False
+    try:
+        value = json.loads(line, object_pairs_hook=_distinct_fields)
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(value, dict) or len(value) != 1:
+        return False
+    version = value.get("radio_patchbay")
+    return type(version) is int and version == 1
 
 
 async def deliver(
@@ -106,35 +89,25 @@ async def deliver(
     context: dict | None = None,
     script_ref: dict | None = None,
     retry: bool = False,
+    program: str | Path | None = None,
 ) -> tuple[str | None, bool]:
-    """Return (receipt_or_none, terminal_failure). NotSent is safe to retry locally."""
-    body = delivery_body(delivery_id, kind, context=context, script_ref=script_ref)
-    try:
-        key = signing_key(workspace, installation, binding)
-    except ValueError:
-        return None, True
-    except OSError as exc:
-        raise NotSent("Signing key unavailable") from exc
-    signature = hmac.digest(key, body.encode(), "sha256").hex()
-    curl = shutil.which("curl", path=os.defpath)
-    if curl is None:
-        raise NotSent("curl unavailable")
-    config = f'header = "X-MASC-Signature: sha256={signature}"\ndata-binary = {json.dumps(body)}\n'
-    # A busy local server can retain an event before its receipt reaches us.
-    # Keep the exact same signed event on retry and give that receipt longer.
+    """Only a confirmed receipt settles this reservation. A lost pipe leaves it pinned."""
+    request = json.dumps({
+        "workspace": str(workspace.absolute()), "port": port, "installation": installation,
+        "binding": binding, "delivery_id": delivery_id, "kind": kind, "retry": retry,
+        "payload": script_ref if script_ref is not None else context or {},
+    }, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
     try:
         child = await asyncio.create_subprocess_exec(
-            curl, "--disable", "--silent", "--noproxy", "*", "--connect-timeout", "5",
-            "--max-time", "20" if retry else "5", "--max-filesize", "2048",
-            "--header", "Content-Type: application/json", "--write-out", "\\n%{http_code}", "--config", "-",
-            f"http://127.0.0.1:{port}/api/v1/lane-webhooks/{installation}/{binding}",
+            "masc-addon-worker" if program is None else program, "radio-signal",
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
     except OSError as exc:
-        # Only communicate() below supplies the signed request to curl.
-        raise NotSent("Could not start curl") from exc
+        raise NotSent("Could not start the radio sender") from exc
     try:
-        output, _ = await child.communicate(config.encode())
+        output, _ = await child.communicate(request)
+    except OSError:
+        return None, False
     finally:
         if child.returncode is None:
             try:
@@ -142,27 +115,21 @@ async def deliver(
             except ProcessLookupError:
                 pass
             await child.wait()
-    payload, _, status = output.rpartition(b"\n")
-    # CURLE_COULDNT_CONNECT on a single, direct loopback URL means no HTTP
-    # request was sent. A timeout, truncated receipt or retryable HTTP error
-    # can all occur after the receiver has retained the event.
-    if child.returncode == 7 and status == b"000" and not payload:
-        raise NotSent("Patchbay connection failed")
-    if child.returncode:
-        return None, False
-    if status in (b"400", b"409"):
-        return None, True
-    if status != b"202":
+    if child.returncode != 0:
         return None, False
     try:
-        receipt = json.loads(payload)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+        result = json.loads(output, object_pairs_hook=_distinct_fields)
+    except (ValueError, RecursionError):
         return None, False
+    if result == {"outcome": "never_left"}:
+        raise NotSent("Radio sender could not reach Patchbay")
+    if result == {"outcome": "taken_for_another"}:
+        raise ReceiptMismatch
+    if result == {"outcome": "refused"}:
+        return None, True
     expected = event_id(installation, binding, delivery_id)
-    if isinstance(receipt, dict) and receipt.get("state") in ("retained", "already_retained"):
-        reported = receipt.get("event_id")
-        if reported == expected:
-            return expected, False
-        if isinstance(reported, str) and reported:
-            raise ReceiptMismatch
+    if result == {"outcome": "arrived", "event_id": expected}:
+        return expected, False
+    # Includes unknown, malformed and unsupported replies. None proves
+    # that the event failed to reach the receiver.
     return None, False

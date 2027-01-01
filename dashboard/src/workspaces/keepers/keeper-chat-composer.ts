@@ -324,12 +324,12 @@ export function KeeperChatComposer(props: {
             const wrote = message.text || message.attachments.map((item) => item.filename).join(', ')
             return html`
               <div
-                key=${message.operationId}
+                key=${JSON.stringify([message.operationId, !!message.queueCaption])}
                 className=${`kp-unsent${message.reason === null ? '' : ' ap-error'}`}
               >
                 <div role=${message.reason === null ? 'status' : 'alert'}>
                   <div className="kp-unsent-text" title=${wrote}>${wrote}</div>
-                  ${message.reason ?? '보내기를 취소했습니다.'}
+                  ${message.queueCaption ? '대기열에 표시된 문구입니다. 서버가 붙인 파일 설명일 수 있습니다.' : message.reason ?? '보내기를 취소했습니다.'}
                 </div>
                 <button
                   type="button"
@@ -338,7 +338,7 @@ export function KeeperChatComposer(props: {
                     writeAgain(draft, message)
                     inputRef.current?.focus()
                   }}
-                >입력칸으로 되돌리기</button>
+                >${message.queueCaption ? '문구 넣기' : '입력칸으로 되돌리기'}</button>
                 <button
                   type="button"
                   className="btn-ghost"

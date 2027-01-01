@@ -143,7 +143,7 @@ export function useChatQueue(keeperName: string, epoch: number, chat: {
   }
 
   const cancel = async (operation: QueuedChatOperation) => {
-    const { operationId, writer, isSideQuestion } = operation
+    const { operationId, writer, draft: recovery } = operation
     const stillShown = scope.hold(keeperName)
     const pressed = document.activeElement
     const rows = messages.drawn(keeperName)
@@ -153,21 +153,30 @@ export function useChatQueue(keeperName: string, epoch: number, chat: {
     const hasReceipt = (entries: typeof rows) =>
       entries.some((entry) => operationReceiptId(entry, 'accepted_user') === operationId)
     const alreadyRead = sent?.deliveryState === 'Delivered' || hasReceipt(rows)
+    if (recovery.kind === 'unavailable'
+      && !window.confirm('메시지나 첨부를 입력칸에 온전히 복원할 수 없습니다. 복원하지 않고 취소할까요?')) return
     if (!await change(operationId, cancelQueuedChatOperation)) return
     // The cancellation itself can reach the stream before this response.
     // Only a transcript receipt establishes an intervening read.
     if (alreadyRead || hasReceipt(messages.drawn(keeperName))) return
     dropSubmission(operationId)
     messages.edit(keeperName, (entries) => entries.filter((entry) => entry.operationId !== operationId))
-    if (writer === null || writer !== sessionAccountId(authSession.peek())) return
+    if (recovery.kind === 'unavailable' || writer === null || writer !== sessionAccountId(authSession.peek())) return
     // The answer can take a while, and the person may be writing somewhere else by then.
     const isFocusFree = stillShown() && (document.activeElement === pressed || document.activeElement === document.body)
-    const text = sent?.content ?? operation.written
-    if (isSideQuestion) {
+    const separate = sent?.content == null && recovery.kind === 'files'
+    const text = sent?.content ?? (separate ? '' : operation.message)
+    if (recovery.kind === 'side_question') {
       if (!btw.hasAsked(operationId)) btw.takeBack(text, isFocusFree)
       return
     }
-    returnMessage(draft, { operationId, text, attachments: operation.attachments.map(uploadedItem), reason: null })
+    returnMessage(draft, { operationId, text, attachments: recovery.attachments.map(uploadedItem), reason: null })
+    if (separate && operation.message.trim()) {
+      // Keep the displayed words available without sending them as the
+      // writer's own, including when a different draft is already open.
+      draft.unsent.value = [...draft.unsent.peek(),
+        { operationId, text: operation.message, attachments: [], reason: null, queueCaption: true }]
+    }
     if (isFocusFree) composerRef.current?.focus()
   }
 

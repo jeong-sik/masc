@@ -328,7 +328,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
                       disabled=${queueBusy}
                       onClick=${() => onCancel(op)}
                     >
-                      취소
+                      ${op.draft.kind === 'unavailable' ? '복원 없이 취소' : '취소'}
                     </button>
                     <button
                       type="button"

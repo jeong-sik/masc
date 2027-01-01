@@ -1,6 +1,6 @@
 /** Chat messages waiting for a Keeper to take them. */
 
-import { decodeAttachmentRef } from '../../api/attachments'
+import { queuedDraft } from './chat-queue-draft'
 import { err, type Result } from '../../lib/result'
 import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { type ApiError, apiGet, apiMutate } from '../../core/transport'
@@ -20,12 +20,6 @@ function writerOf(source: unknown): string | null {
   return asNonEmptyString(source.dashboard_sender) ?? asNonEmptyString(owner)
 }
 
-/** The message has blocks, and its writer put no words in any of them. */
-function hasNoWords(blocks: unknown): boolean {
-  return Array.isArray(blocks) && blocks.length > 0
-    && !blocks.some((block) => isRecord(block) && block.type === 'text')
-}
-
 function decodeQueuedChatOperation(raw: unknown): QueuedChatOperation {
   if (!isRecord(raw) || raw.schema !== 'masc.keeper_chat_operation.v1' || raw.state !== 'Queued') {
     throw new Error('Expected a queued Keeper chat operation')
@@ -41,23 +35,12 @@ function decodeQueuedChatOperation(raw: unknown): QueuedChatOperation {
   ) {
     throw new Error('Queued Keeper chat operation has an invalid contract')
   }
-  if (input.reply_mode !== undefined && input.reply_mode !== 'side_question') {
-    throw new Error('Queued Keeper chat operation has an unknown reply mode')
-  }
-  if (input.reply_mode === 'side_question' && input.turn_instructions != null) {
-    throw new Error('Queued Keeper chat operation has conflicting instructions')
-  }
-  const files = Array.isArray(input.attachments) ? input.attachments : []
   return {
     operationId,
     sequence,
     createdAt,
     message: input.message,
-    written: hasNoWords(input.user_blocks) ? '' : input.message,
-    // The side panel accepts text only. Keep files with their message in
-    // the full composer, including custom instructions from older clients.
-    isSideQuestion: input.reply_mode === 'side_question' && files.length === 0,
-    attachments: files.flatMap((file) => decodeAttachmentRef(file) ?? []),
+    draft: queuedDraft(input),
     writer: writerOf(raw.source),
     state: raw.state,
   }

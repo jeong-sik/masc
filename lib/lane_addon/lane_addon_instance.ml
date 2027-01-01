@@ -342,6 +342,7 @@ type manager = { store : Lane_addon_store.t; workspace : Workspace.config; base_
   mutable swept : runtime list;
   sweep_retries : (runtime, sweep_retry list) Hashtbl.t;
   sweep_warned : (runtime, (string * string option * Lifecycle.failure) list) Hashtbl.t;
+  sweep_unanswered : (runtime, Lifecycle.failure) Hashtbl.t;
   machine_announced : (Machine_lane.t, machine_view) Hashtbl.t;
   keeper_callers : ((string * string * string), unit) Hashtbl.t }
 let managers : (string, manager) Hashtbl.t = Hashtbl.create 4
@@ -633,7 +634,7 @@ let manager config =
                      fleet_operations=Hashtbl.create 8; fleet_recipients=Hashtbl.create 16; fleet_nudge=(fun () -> ());
                      configuration_status = None; configuration_nudge = (fun () -> ()); configuration_visibility=[];
                      installations_changed = Eio.Condition.create ();
-                     swept = []; sweep_retries = Hashtbl.create 2; sweep_warned = Hashtbl.create 2;
+                     swept = []; sweep_retries = Hashtbl.create 2; sweep_warned = Hashtbl.create 2; sweep_unanswered = Hashtbl.create 2;
                      machine_announced = Hashtbl.create 2; keeper_callers = Hashtbl.create 8 } in
       Hashtbl.add managers root m; m
 

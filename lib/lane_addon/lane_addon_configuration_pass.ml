@@ -165,8 +165,9 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
        foreign holder, ends the sweep for this process. An engine that does
        not answer is an issue of this beat while something still needs it: a
        declaration, an unfinished record or a removal to retry. Detached
-       records alone do not. The host may have dropped their engine, and it is
-       still swept if it answers again. *)
+       records alone do not: the host may have dropped their engine. Why it did
+       not answer is then logged once, since a refused permission looks the
+       same here, and it is still swept if it answers again. *)
     let needed_runtimes =
       List.filter_map (fun (d : Lane_addon_config.declaration) ->
         Lane_addon_types.container_runtime d.package) snapshot.declarations
@@ -177,6 +178,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
         if not (List.mem runtime m.Lane_addon_instance.swept) then
           match engine_control.Lane_addon_instance.sweep ~runtime ~is_live_instance:(Lane_addon_instance_run.is_live_instance m) with
           | Ok items ->
+              Hashtbl.remove m.Lane_addon_instance.sweep_unanswered runtime;
               let now = Masc_domain.now_iso () in
               let previous_retries =
                 Hashtbl.find_opt m.Lane_addon_instance.sweep_retries runtime |> Option.value ~default:[]
@@ -280,11 +282,15 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                 previous_retries
           | Error failure ->
               let needed = List.mem runtime needed_runtimes || Hashtbl.mem m.Lane_addon_instance.sweep_retries runtime in
+              let not_run = "Orphan container sweep did not run: " ^ Lifecycle.failure_to_string failure in
               (match Lifecycle.heal failure with
-               | Lifecycle.Wait_until Lifecycle.Engine_reachable when not needed -> ()
+               | Lifecycle.Wait_until Lifecycle.Engine_reachable when not needed ->
+                   if Hashtbl.find_opt m.Lane_addon_instance.sweep_unanswered runtime <> Some failure then (
+                     Hashtbl.replace m.Lane_addon_instance.sweep_unanswered runtime failure;
+                     Log.Misc.info "%s (only released Lane Add-ons used this engine)" not_run)
                | Lifecycle.Wait_until (Lifecycle.Engine_reachable | Lifecycle.Engine_is _ | Lifecycle.Holder_changes _)
                | Lifecycle.Retry ->
-                   add_issue directory ("Orphan container sweep did not run: " ^ Lifecycle.failure_to_string failure));
+                   add_issue directory not_run);
               (match Hashtbl.find_opt m.Lane_addon_instance.sweep_retries runtime with
                | None -> ()
                | Some retries ->

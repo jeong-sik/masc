@@ -1363,15 +1363,15 @@ class AirPlayoutMixin(StationTiming):
             ch.id, now - st.panel_ask_timeout_seconds, now=now,
         )
         expired_asks = [ask for ask in expired_asks if belongs_to_presenter(ask)]
-        withdrawn = []
-        for ask in self.store.open_panel_asks(channel=ch.id, limit=100):
+        last_withdrawn = None
+        for ask in self.store.panel_asks_for_review(ch.id):
             try:
                 self._check_guest_duty(st, ch, ask, now)
             except ValueError:
                 if self.store.resolve_panel_ask(
                     ask["id"], AskState.WITHDRAWN, decline_reason="programme_changed", now=now,
                 ) and belongs_to_presenter(ask):
-                    withdrawn.append(ask)
+                    last_withdrawn = ask
         self.store.expire_stale_standby_offers(ch.id, now)
         # Hourly ledger rows on a continuous channel do not change the programme.
         slot_state = (active_host, key)
@@ -1397,12 +1397,12 @@ class AirPlayoutMixin(StationTiming):
             buffer.clear()
             buffer.at_boundary = True
             return local_action
-        panel_just_closed = bool(expired_asks or withdrawn)
-        if panel_just_closed and active_host:
+        last_exp = expired_asks[-1] if expired_asks else last_withdrawn
+        panel_just_closed = last_exp is not None
+        if last_exp is not None and active_host:
             self._reset_host_wait(ch.id)
             self._host_silent_since[ch.id] = (active_host, key, now)
             self._pending_wake_at[(ch.id, active_host)] = (slot_start, now)
-            last_exp = (expired_asks or withdrawn)[-1]
             self.store.enqueue_signal(
                 binding=self._host_binding(active_host),
                 kind=SignalKind.BREAK_DUE,

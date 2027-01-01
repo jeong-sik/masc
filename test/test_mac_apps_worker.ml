@@ -2341,26 +2341,89 @@ let a_shortcut_needs_an_unambiguous_menu () =
   let file = menu [ save ] and bar = element "AXMenuBar" [] in
   let folder = entry "File" ~opens:file in
   add bar folder;
-  let path () = Option.map fst (Menus.with_shortcut bar key) in
-  let none label = check (option (list string)) label None (path ()) in
+  let path () = Result.map (Option.map fst) (Menus.with_shortcut bar key) in
+  let unknown label = check bool label true (Result.is_error (path ())) in
+  check bool "the list really has no shortcut" true (path () = Ok None);
   set save "AXMenuItemCmdChar" (Text "S");
   List.iter (fun value ->
       set save "AXMenuItemCmdModifiers" value;
-      none "no invented Command modifier") [ Nothing; Unread; Number (-1.); Number 0.5; Number 16.; Number nan ];
+      unknown "no invented Command modifier") [ Nothing; Unread; Number (-1.); Number 0.5; Number 16.; Number nan ];
   set save "AXMenuItemCmdModifiers" (Number 0.);
   set folder "AXEnabled" Unread;
-  none "the parent is not confirmed";
+  unknown "the parent is not confirmed";
   set folder "AXEnabled" (Flag true);
   set save "AXEnabled" Nothing;
-  none "the command is not confirmed";
+  unknown "the command is not confirmed";
   set save "AXEnabled" (Flag true);
-  check (option (list string)) "the unique shortcut" (Some [ "File"; "Save" ]) (path ());
+  let unique () = path () = Ok (Some [ "File"; "Save" ]) in
+  check bool "the unique shortcut" true (unique ());
   set other "AXMenuItemCmdChar" (Text "S");
   set other "AXMenuItemCmdModifiers" (Number 0.);
   add bar (entry "Tools" ~opens:(menu [ other ]));
-  none "two menus advertise the same shortcut";
+  unknown "two menus advertise the same shortcut";
+  set other "AXEnabled" (Flag false);
+  check bool "a disabled item is not a competing action" true (unique ());
   other.gone <- true;
-  none "an incomplete menu does not identify the shortcut"
+  unknown "an incomplete menu does not identify the shortcut"
+
+let only_a_primary_may_disambiguate_dynamic_titles () =
+  let module S = Scene () in
+  let original = entry "Expand" ~does:(S.note "original") in
+  let alternate = entry "Expand" ~does:(S.note "alternate") in
+  let bar = element "AXMenuBar" [] in
+  add bar (entry "View" ~opens:(menu [ alternate; original ]));
+  set S.notes.itself "AXMenuBar" (Element bar);
+  set alternate "AXMenuItemCmdChar" (Text "E");
+  set alternate "AXMenuItemCmdModifiers" (Number 2.);
+  let run () = S.run [ choose [ "View"; "Expand" ] ] in
+  let collision = run () in
+  stops_at 0 collision;
+  check bool "the refusal names the competing shortcut" true (has collision.words "Alt+Meta+E");
+  List.iter (fun item -> set item "AXMenuItemPrimaryUIElement" (Element original)) [ original; alternate ];
+  went_well (run ());
+  check (list string) "the primary can come second" [ "original" ] !S.pressed;
+  set original "AXEnabled" (Flag false);
+  stops_at 0 (run ());
+  check (list string) "a disabled primary is not replaced" [ "original" ] !S.pressed
+
+let trouble_with_a_menu_stops_writing_on_a_resting_page () =
+  let attempt ~gone =
+    let module P = Page () in
+    P.has ~rich:true "Draft before";
+    P.cover 7;
+    let bar = match get P.chat.itself "AXMenuBar" with
+      | Element bar -> bar
+      | _ -> Alcotest.fail "a page with a menu bar" in
+    let other = entry "Also select" ~does:(P.note "other") in
+    set other "AXMenuItemCmdChar" (Text "A");
+    set other "AXMenuItemCmdModifiers" (Number 0.);
+    let sibling = entry "Another entry" in
+    add bar (entry "History" ~opens:(menu [ other; sibling ]));
+    other.gone <- gone;
+    if gone then begin
+      let told = P.call "mac_look" [ "window", `Int 3; "menu", texts [ "History" ] ] in
+      check bool "readable entries survive with a warning" true
+        (not told.refused && has told.words "Another entry" && has told.words "Incomplete menu")
+    end;
+    let told = P.look () in
+    let draft = P.draft_in told and send = click [ on (number_of told "button \"Send\"") ] in
+    let ran = P.run [ click [ draft ]; press "Meta+a"; write "Append"; send ] in
+    stops_at 1 ran;
+    check (list string) "no message sent" [] !P.sent;
+    check string "draft unchanged" "Draft before" !P.text;
+    check bool "no substitute key reached the page" true (P.keys () = []);
+    check (list string) "the other command did not run" [] !P.pressed in
+  attempt ~gone:true;
+  attempt ~gone:false
+
+let a_shortcut_absent_from_the_menu_reports_uncertain_delivery () =
+  let module P = Page () in
+  P.has ~rich:true "Before";
+  P.cover 7;
+  let ran = P.run [ click [ P.draft_in (P.look ()) ]; press "Meta+s" ] in
+  went_well ran;
+  check bool "the key was sent" true (P.keys () <> []);
+  check bool "no receipt from the resting page" true (last (doubts ran))
 
 let an_unread_menu_does_not_trigger_another_press () =
   let module S = Scene () in
@@ -3454,6 +3517,9 @@ let () =
       case "an item is chosen by its titles" an_item_is_chosen_by_its_titles;
       case "an item is chosen by how it stands now" an_item_is_chosen_by_how_it_stands_now;
       case "a menu path must identify one enabled command" a_menu_path_must_identify_one_enabled_command;
+      case "only a primary may disambiguate dynamic titles" only_a_primary_may_disambiguate_dynamic_titles;
+      case "a shortcut absent from the menu reports uncertainty" a_shortcut_absent_from_the_menu_reports_uncertain_delivery;
+      case "a resting page stops at a menu failure" trouble_with_a_menu_stops_writing_on_a_resting_page;
       case "a shortcut needs an unambiguous menu" a_shortcut_needs_an_unambiguous_menu;
       case "an unread menu does not trigger another press" an_unread_menu_does_not_trigger_another_press;
       case "a pop up button offers its menu" a_pop_up_button_offers_its_menu;

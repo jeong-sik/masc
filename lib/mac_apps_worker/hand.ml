@@ -246,31 +246,40 @@ module Make (Mac : S) = struct
   let look_into_the_menu_bar (run : Aim_of.t) (window : window) =
     let command ~pressed held =
       Mac.key (In_the_back { pid = run.pid; window = window.number }) ~code:Keys.command ~text:"" ~pressed held in
-    let (_ : bool) = Ending.movement run.ending (fun () ->
+    let sent = Ending.movement run.ending (fun () ->
         let down = command ~pressed:true [ Command ] in
         command ~pressed:false [] && down) in
-    run.clock.sleep Aim.moment
+    if not sent then Error "could not ask the app to refresh its menu"
+    else (run.clock.sleep Aim.moment; Ok ())
 
-  (* [find] gets the menu bar, as often as it finds nothing there. *)
-  let in_the_menu_bar (run : Aim_of.t) find =
+  let prepare_menu_bar (run : Aim_of.t) =
     let* window = Aim_of.current run in
     let* bar = Menus_of.bar (Aim_of.app run) in
     let window = Aim_of.takes_keys run window in
     let doubt = Aim_of.attend run window in
-    look_into_the_menu_bar run window;
-    let look () = Result.to_option (find bar) in
-    let+ found = match Clock.find run.clock ~every:Aim.moment ~most:longest_for_an_item look with
-      | Some found -> Ok found
-      | None -> find bar in
-    found, doubt
+    let* () = look_into_the_menu_bar run window in
+    Ok (bar, doubt)
 
+  (* The named item may become enabled a moment after Command goes down. *)
   let of_the_menu_bar run path =
-    let* entry, doubt = in_the_menu_bar run (fun bar -> Menus_of.find bar ~above:"the menu bar" path) in
+    let* bar, doubt = prepare_menu_bar run in
+    let find () = Menus_of.find bar ~above:"the menu bar" path in
+    let look () = Result.to_option (find ()) in
+    let* entry = match Clock.find run.clock ~every:Aim.moment ~most:longest_for_an_item look with
+      | Some found -> Ok found
+      | None -> find () in
+    let* () = run.in_time () in
     choose entry path ~doubt
 
+  (* A page at rest may ignore an injected shortcut. A single menu scan
+     distinguishes absence from an unreadable or ambiguous substitute. *)
   let by_shortcut run key =
-    let find bar = Option.to_result (Menus_of.with_shortcut bar key) ~none:"no item shows it" in
-    Option.map (fun ((path, entry), doubt) -> choose entry path ~doubt) (Result.to_option (in_the_menu_bar run find))
+    let resolve () =
+      let* bar, doubt = prepare_menu_bar run in
+      let* item = Menus_of.with_shortcut bar key in
+      let* () = run.in_time () in
+      Ok (Option.map (fun (path, entry) -> choose entry path ~doubt) item) in
+    match resolve () with Ok chosen -> chosen | Error why -> Some (Error why)
 
   let close menu = Aim_of.try_to menu "AXCancel"
 

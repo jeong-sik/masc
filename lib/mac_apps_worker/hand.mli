@@ -22,5 +22,6 @@ module Make (Mac : S) : sig
   (** Of the menu bar, or of the element with this number. *)
 
   val by_shortcut : run -> Keys.t -> (Aim.done_, string) result option
-  (** Chooses the item of the menu bar that shows it. None when there is no such item. *)
+  (** Chooses the item of the menu bar that shows it. [None] only after a
+      complete reading finds no such item. An uncertain choice stops the run. *)
 end

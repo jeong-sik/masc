@@ -1,12 +1,15 @@
 open Mac_apps.Mac_port
 open Result.Syntax
 
+type shortcut = No_shortcut | Chord of string | Unknown of string option
+
 type 'element entry = {
   element : 'element;
   title : string;
   enabled : bool option;
   marked : bool;
-  shortcut : string option;
+  shortcut : shortcut;
+  primary : 'element option;
   opens : 'element option;
 }
 
@@ -17,7 +20,7 @@ let with_control = 4
 let without_command = 8
 
 (* As a keyboard.press step takes it. *)
-let shortcut key bits =
+let chord key bits =
   let known = with_shift lor with_option lor with_control lor without_command in
   match Value.number bits with
   | Some bits when Float.is_integer bits && bits >= 0. && bits <= Float.of_int known ->
@@ -29,6 +32,18 @@ let shortcut key bits =
     if key <> "" && Result.is_ok (Keys.read chord) then Some chord else None
   | None | Some _ -> None
 
+let shortcut key held =
+  match key with
+  | Text "" | Nothing -> No_shortcut
+  | Text key ->
+      (match chord key held with Some chord -> Chord chord | None -> Unknown (Some key))
+  | Unread | Number _ | Flag _ | Element _ | Many _ | Place _ | Extent _ | Span _ -> Unknown None
+
+let shortcut_words = function
+  | No_shortcut -> ""
+  | Chord chord -> ", " ^ chord
+  | Unknown _ -> ", shortcut unknown"
+
 (* People write three dots where a title has one sign, and do not mind capitals. *)
 let alike title =
   String.lowercase_ascii (String_util.replace_substring ~needle:"…" ~by:"..." (String.trim title))
@@ -36,7 +51,7 @@ let alike title =
 let line entry =
   Words.name entry.title
   ^ (if Option.is_some entry.opens then " >" else "")
-  ^ Option.fold entry.shortcut ~none:"" ~some:(fun keys -> ", " ^ keys)
+  ^ shortcut_words entry.shortcut
   ^ (if entry.marked then ", checked" else "")
   ^ (match entry.enabled with
     | Some true -> ""
@@ -51,7 +66,8 @@ let titles entries =
 
 module Make (Mac : S) = struct
   let attributes =
-    [ "AXTitle"; "AXEnabled"; "AXMenuItemMarkChar"; "AXMenuItemCmdChar"; "AXMenuItemCmdModifiers"; "AXChildren" ]
+    [ "AXTitle"; "AXEnabled"; "AXMenuItemMarkChar"; "AXMenuItemCmdChar"; "AXMenuItemCmdModifiers"; "AXChildren";
+      "AXMenuItemPrimaryUIElement" ]
 
   let unread = "the app did not report all menu items"
 
@@ -93,25 +109,35 @@ module Make (Mac : S) = struct
     | Text title -> Ok (Some title)
     | Unread | Element _ | Number _ | Flag _ | Many _ | Place _ | Extent _ | Span _ -> Error unread
 
-  let rec entries_among = function
-    | [] -> Ok []
-    | element :: others ->
-      (match Mac.read element attributes with
-       | Error No_answer -> Error Tree.no_answer
-       | Ok [ title; enabled; mark; key; held; children ] ->
-         let* name = title_of title in
-         (match name with
-          | None -> entries_among others
-          | Some title ->
-            let* children = elements children in
-            let* opens = menu_in children in
-            let entry =
-              { element; title; enabled = Value.flag enabled;
-                marked = Tree.text mark <> ""; shortcut = shortcut (Tree.text key) held; opens } in
-            Result.map (List.cons entry) (entries_among others))
-       | Ok _ | Error (Gone | Not_offered | Code _) -> Error unread)
+  let inspect menu =
+    let* items = children menu in
+    let rec read seen issue = function
+      | [] -> List.rev seen, issue
+      | element :: others ->
+        (match Mac.read element attributes with
+         | Error No_answer -> List.rev seen, Some Tree.no_answer
+         | Ok [ title; enabled; mark; key; held; children; primary ] ->
+           (match title_of title with
+            | Error why -> read seen (Some why) others
+            | Ok None -> read seen issue others
+            | Ok (Some title) ->
+              (match Result.bind (elements children) menu_in with
+               | Error why -> List.rev seen, Some why
+               | Ok opens ->
+                 let primary = match primary with
+                   | Nothing -> Some element
+                   | Element other -> Some other
+                   | Unread | Many _ | Number _ | Text _ | Flag _ | Place _ | Extent _ | Span _ -> None in
+                 let entry =
+                   { element; title; enabled = Value.flag enabled; marked = Tree.text mark <> "";
+                     shortcut = shortcut key held; primary; opens } in
+                 read (entry :: seen) issue others))
+         | Ok _ | Error (Gone | Not_offered | Code _) -> read seen (Some unread) others) in
+    Ok (read [] None items)
 
-  let entries menu = Result.bind (children menu) entries_among
+  let entries menu =
+    let* items, issue = inspect menu in
+    match issue with None -> Ok items | Some why -> Error why
 
   let bar app =
     let none = "the app shows no menu bar" in
@@ -134,7 +160,7 @@ module Make (Mac : S) = struct
     | None -> Error ("the app did not say whether " ^ Words.name entry.title ^ " is enabled")
 
   let rec entries_at menu ~above = function
-    | [] -> entries menu
+    | [] -> inspect menu
     | title :: further ->
       let* { opens; title; _ } = entry_at menu ~above title in
       let* below = Option.to_result opens ~none:(Printf.sprintf "%s opens no menu" (Words.name title)) in
@@ -144,8 +170,20 @@ module Make (Mac : S) = struct
     let* entries = entries menu in
     match titled title entries with
     | [ entry ] -> Ok entry
-    | _ :: _ :: _ ->
-        Error (Printf.sprintf "more than one item in %s matches %s" above (Words.name title))
+    | _ :: _ :: _ as candidates ->
+        (* Dynamic variants point at their primary via AXMenuItemPrimaryUIElement.
+           A shared title or shortcut alone never establishes this relation. *)
+        let primary item =
+          List.for_all
+            (fun other -> Option.fold other.primary ~none:false ~some:(Mac.same item.element))
+            candidates in
+        (match List.filter primary candidates with
+         | [ item ] -> Ok item
+         | [] | _ :: _ :: _ ->
+             let show row = Words.name row.title ^ shortcut_words row.shortcut in
+             let shown = List.map show (List.take most_named candidates) in
+             Error (Printf.sprintf "more than one item in %s matches %s: %s"
+                      above (Words.name title) (String.concat " / " shown)))
     | [] ->
         Error (if entries = [] then Printf.sprintf "%s has no items" above
                else Printf.sprintf "there is no %s in %s, which has %s" (Words.name title) above (titles entries))
@@ -170,23 +208,50 @@ module Make (Mac : S) = struct
         down below ~above:(Words.name title) further in
     down menu ~above path
 
-  let with_shortcut menu key =
+  type match_so_far =
+    | Missing
+    | Disabled
+    | Found of string list * Mac.element entry
+
+  let with_shortcut menu (key : Keys.t) =
     let is_it chord = Result.fold (Keys.read chord) ~ok:(Keys.same key) ~error:(Fun.const false) in
-    let rec scan parents path available found menu =
+    let same_key letter =
+      match Keys.read letter with
+      | Ok other -> other.code = key.code
+      | Error _ -> false in
+    let available parent item =
+      match parent, item.enabled with
+      | Some false, _ | _, Some false -> Some false
+      | Some true, Some true -> Some true
+      | None, _ | _, None -> None in
+    let command found allowed route entry =
+      match entry.shortcut with
+      | Unknown letter when Option.fold letter ~none:true ~some:same_key ->
+          Error ("the shortcut of " ^ Words.name entry.title ^ " is unknown")
+      | Chord chord when is_it chord ->
+          (match allowed, found with
+           | Some true, (Missing | Disabled) -> Ok (Found (List.rev route, entry))
+           | Some false, (Missing | Disabled) -> Ok Disabled
+           | Some false, Found _ -> Ok found
+           | None, _ -> Error ("the availability of " ^ Words.name entry.title ^ " is unknown")
+           | Some true, Found _ -> Error "more than one enabled item shows the shortcut")
+      | No_shortcut | Unknown _ | Chord _ -> Ok found in
+    let rec scan parents path parent found menu =
       let* () = if List.exists (Mac.same menu) parents then Error unread else Ok () in
       let* items = entries menu in
       let rec visit found = function
         | [] -> Ok found
         | entry :: rest ->
             let route = entry.title :: path in
-            let allowed = available && entry.enabled = Some true in
+            let allowed = available parent entry in
             let* found = match entry.opens with
               | Some below -> scan (menu :: parents) route allowed found below
-              | None when Option.fold entry.shortcut ~none:false ~some:is_it ->
-                  if allowed && Option.is_none found then Ok (Some (List.rev route, entry))
-                  else Error "the shortcut has no unique enabled item"
-              | None -> Ok found in
+              | None -> command found allowed route entry in
             visit found rest in
       visit found items in
-    Result.value (scan [] [] true None menu) ~default:None
+    let* found = scan [] [] (Some true) Missing menu in
+    match found with
+    | Missing -> Ok None
+    | Disabled -> Error "the shortcut is disabled"
+    | Found (path, entry) -> Ok (Some (path, entry))
 end

@@ -1,0 +1,44 @@
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  body { font: 16px/1.5 "Noto Sans KR", sans-serif; color: #2b1a10; background: #faf3e6 }
+  a { color: inherit; text-decoration: none }
+  summary { list-style: none; cursor: pointer }
+  .top { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; background: #fff7ea; border-bottom: 1px solid #e3cfae }
+  h1 { font-size: 20px; line-height: 1.3 }
+  .menu { position: relative }
+  .menu > summary { display: grid; place-items: center; min-width: 52px; min-height: 44px; border: 1px solid #b06c34; border-radius: 10px }
+  .menu > nav { position: absolute; z-index: 1; inset-inline-end: 0; min-width: 160px; padding: 8px 16px; border: 1px solid #b06c34; background: #ffffff }
+  .menu nav a { display: flex; align-items: center; min-height: 44px }
+  main { display: grid; gap: 16px; padding: 20px }
+  .card { position: relative; padding: 16px; border-radius: 14px; background: #ffffff }
+  .card > h2 { font-size: 17px; line-height: 24px }
+  .tick { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; min-height: 44px }
+  .tick input { width: 20px; height: 20px; margin: 0 }
+  .ways { display: flex; gap: 12px }
+  .pick { position: relative }
+  .pick > summary { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid #b06c34; border-radius: 99px; background: #fff7ea }
+  .pick > div { position: absolute; left: 0; top: 100%; margin-top: 8px; z-index: 50; min-width: 11rem; padding: 6px 0; border: 1px solid #b06c34; border-radius: 12px; background: #ffffff; box-shadow: 0 8px 20px #2b1a1033 }
+  .pick.long > div { max-height: 150px; overflow-y: auto }
+  .pick.close > div { min-width: 0 }
+  .pick.close a { white-space: nowrap }
+  .pick a { display: flex; align-items: center; min-height: 44px; padding: 0 14px }
+  .ask > summary { display: flex; align-items: center; min-height: 44px; font-weight: 700 }
+  .ask + .ask { border-top: 1px solid #e3cfae }
+</style>
+<header class="top">
+  <h1>느린 화덕</h1>
+  <details class="menu" id="site-menu"><summary>메뉴</summary><nav><a href="#breads">빵 목록</a><a href="#way">오는 길</a><a href="#rest">쉬는 날 알림</a><label class="tick"><input type="checkbox">조용히 보기</label></nav></details>
+</header>
+<main>
+  <section class="card"><label class="tick"><input type="checkbox">아침 배달</label><label class="tick"><input type="checkbox">저녁 배달</label><p>문 앞에 놓아 드립니다.</p></section>
+  <section class="card"><h2>맡긴 빵</h2><bread-row bread="호밀빵" when="내일 아침"></bread-row><bread-row bread="바게트" when="모레 저녁"></bread-row></section>
+  <section class="card ways">
+    <details class="pick long" id="shop"><summary>지점</summary><div><a href="#a">언덕 위 가게</a><a href="#b">강가 가게</a><a href="#c">시장 안 가게</a><a href="#d">역 앞 가게</a><a href="#e">숲속 가게</a></div></details>
+    <details class="pick close" id="order"><summary>정렬</summary><div><a href="#f">새로 구운 순서</a><a href="#g">값이 싼 순서</a></div></details>
+  </section>
+  <section class="card"><p>지점을 고르면 그 가게에서 오늘 구운 빵만 보여 드립니다.</p><p>빵은 하루가 지나면 반값입니다.</p></section>
+  <section class="card"><details class="ask"><summary>몇 시에 여나요?</summary><p>아침 여덟 시에 엽니다.</p></details><details class="ask"><summary>남은 빵은 어떻게 하나요?</summary><p>이웃과 나눕니다.</p></details></section>
+  <section class="card"><details class="pick" id="today" open><summary>오늘의 빵</summary><div><a href="#h">무화과 깜빠뉴</a><a href="#i">올리브 치아바타</a></div></details></section>
+  <section class="card"><p>오늘 구운 빵은 저녁 일곱 시까지 팝니다.</p><p>예약한 빵은 따로 담아 둡니다.</p></section>
+  <section class="card"><h2>알려 드립니다</h2><p>다음 주 화요일은 화덕을 고치느라 쉽니다.</p><p>그날 맡긴 빵은 수요일에 드립니다.</p></section>
+</main>

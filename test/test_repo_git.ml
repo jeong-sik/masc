@@ -846,6 +846,19 @@ let test_worktree_rows_refuse_what_they_cannot_read () =
       Alcotest.(check int) "keeps max_entries" 2 (List.length wl_entries)
   | Ok _ | Error _ -> Alcotest.fail "a third record must mark the list truncated"
 
+(* A name Git refuses would reach a client as a branch. *)
+let test_a_head_file_names_a_branch_where_git_takes_the_name () =
+  List.iter
+    (fun name ->
+      let taken = Result.is_ok (run_cmd ~cwd:"." [ "git"; "check-ref-format"; "refs/heads/" ^ name ]) in
+      Alcotest.(check bool) (Printf.sprintf "%S" name) taken
+        (match Repo_git.worktree_state_of_head_file ("ref: refs/heads/" ^ name) with
+         | Some (Repo_git.Worktree_branch branch) -> String.equal branch name
+         | Some (Repo_git.Worktree_detached | Repo_git.Worktree_bare) | None -> false))
+    [ "main"; "feat/가지"; "a-b_c.d"; "-dash"; "a@b"; "@"; "a./b"; "a.locked"; ""; " "; "a b"; "main "
+    ; "a\tb"; "a\027b"; "a\127"; "a..b"; "a."; "a.lock"; "a.lock/b"; ".invalid"; "a/.b"; "/a"; "a/"
+    ; "a//b"; "a~1"; "a^"; "a:b"; "a?"; "a*"; "a[b"; "a\\b"; "a@{1}" ]
+
 let test_worktrees_at_reads_a_checkout () =
   with_temp_dir (fun tmp ->
       let source = Filename.concat tmp "source" in
@@ -1389,6 +1402,8 @@ let () =
 	            test_changed_files_refuse_what_they_cannot_read;
 	          Alcotest.test_case "reads a real checkout" `Quick
 	            test_worktrees_at_reads_a_checkout;
+	          Alcotest.test_case "a HEAD file names a branch where git takes the name" `Quick
+	            test_a_head_file_names_a_branch_where_git_takes_the_name;
 	        ] );
 	      ( "grep",
 	        [

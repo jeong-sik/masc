@@ -966,6 +966,30 @@ let worktree_is_hex value =
   let hex = function '0' .. '9' | 'a' .. 'f' -> true | _ -> false in
   String.length value > 0 && String.for_all hex value
 
+(* Whether Git takes [name] below [refs/heads/]: git-check-ref-format(1). *)
+let is_branch_name name =
+  let allowed = function
+    | '\000' .. ' ' | '\127' | '~' | '^' | ':' | '?' | '*' | '[' | '\\' -> false
+    | _ -> true
+  in
+  let component part =
+    not (String.equal part "" || String.starts_with ~prefix:"." part
+         || String.ends_with ~suffix:".lock" part)
+  in
+  String.for_all allowed name
+  && List.for_all component (String.split_on_char '/' name)
+  && not (String.ends_with ~suffix:"." name
+          || String_util.contains_substring name ".."
+          || String_util.contains_substring name "@{")
+
+(* A repository that keeps its refs in a reftable has [refs/heads/.invalid] in
+   the file, which is no branch's name. *)
+let worktree_state_of_head_file head =
+  match worktree_value ~prefix:"ref: refs/heads/" head with
+  | Some branch -> if is_branch_name branch then Some (Worktree_branch branch) else None
+  | None ->
+      Option.map (fun _ -> Worktree_detached) (Repo_manager_types.Commit_id.of_string head)
+
 let rec worktree_read_fields acc = function
   | [] -> Stdlib.Ok acc
   | field :: rest ->

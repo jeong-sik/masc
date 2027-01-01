@@ -180,6 +180,25 @@ def repository_dir(path):
         # Unreadable, or no path: then it shares a repository with no other.
         return os.path.realpath(own)
 
+def lone_head(repository):
+    """The HEAD file of a repository that has no worktree but its own, or None
+    where git has to be asked."""
+    own = os.path.join(repository, 'HEAD')
+    try:
+        if os.path.lexists(os.path.join(repository, 'worktrees')):
+            return None
+        # Without these two git finds no repository there.
+        if not all(os.path.isdir(os.path.join(repository, part)) for part in ('objects', 'refs')):
+            return None
+        # A link names a branch by where it leads, and a pipe never ends.
+        if not stat.S_ISREG(os.lstat(own).st_mode):
+            return None
+        with open(own, encoding='utf-8') as f:
+            head, _, more = f.read(8192).partition('\n')
+        return head if not more else None
+    except (OSError, ValueError):
+        return None
+
 def record_checkout(path, rel, git_link):
     checkouts.append({
         'relative_path': rel or '.',
@@ -256,6 +275,7 @@ if mode == 'layout':
     for row in checkouts:
         found = repository_dir(paths[row['relative_path']])
         row['repository'] = repositories.setdefault(found, len(repositories))
+        row['lone_head'] = lone_head(found)
 
 result = {
     'checkouts': checkouts,

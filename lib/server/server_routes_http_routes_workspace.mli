@@ -420,19 +420,21 @@ module For_testing_sandbox_git : sig
     ('answer, Keeper_sandbox_tree_search.refusal Keeper_sandbox_tree_read.error) result
 
   (** The [GET /api/v1/git/checkouts] body for a Keeper where a scan found
-      [checkouts], each with its path and the number of its repository:
+      [checkouts], each with its path, the number of its repository and
+      {!Keeper_sandbox_remote_checkouts.found_checkout.lone_state}:
       [{folders; complete}], a folder being
       [{path; state; branch; worked_at_ms}] where [state] is ["branch"],
       ["detached"] or ["unread"], and [worked_at_ms] is [null] where the time
       is not known. The latest worked in is first and the ones without a time
-      are last. [ask] runs Git in the checkout at [folder_path], the first one
-      of its repository, and in the next one where that one is gone or Git
-      fails in it. [last_worked] answers as
-      {!Keeper_sandbox_tree_search.last_worked}. Runs in an Eio fiber. *)
+      are last. For a repository without a [lone_state], [ask] runs Git in the
+      checkout at [folder_path], the first one of its repository, and in the
+      next one where that one is gone or Git fails in it. [last_worked]
+      answers as {!Keeper_sandbox_tree_search.last_worked}. Runs in an Eio
+      fiber. *)
   val work_folders :
     ask:(folder_path:string -> string list -> Keeper_sandbox_tree_search.git_answer answered) ->
     last_worked:(string list -> int Set_util.StringMap.t answered) ->
-    checkouts:(string * int) list ->
+    checkouts:(string * int * Repo_git.worktree_state option) list ->
     Yojson.Safe.t
 
   (** The [GET /api/v1/git/changes] body for the checkout [ask] runs Git in:

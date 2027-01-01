@@ -117,8 +117,15 @@ let why_nothing settings choice =
     | None ->
         Say.make ~ko:"설정이 바뀌어 이전 목록이 만료됐습니다. 다시 조회해 선택하세요."
           ~en:"Settings changed. The listing expired. Look up models again."
-  else if items settings choice = [] then not_found settings choice
-  else Say.make ~ko:"모델을 선택하세요." ~en:"Choose a model."
+  else
+    match items settings choice with
+    | [] -> not_found settings choice
+    | Line (Written _) :: _ ->
+        Say.make ~ko:"목록에 없는 모델입니다. 방향키로 제공자를 고르거나 모델 앞에 제공자 ID를 입력하세요."
+          ~en:"Unlisted model. Choose a service with the arrow keys or type its ID before the model."
+    | (Line (Listed _ | Offered _) | More _) :: _ ->
+        Say.make ~ko:"방향키로 사용할 모델을 고르거나 정확한 모델 ID를 입력하세요."
+          ~en:"Choose a model with the arrow keys or enter its full ID."
 
 type decision =
   | Save of Models_edit.t

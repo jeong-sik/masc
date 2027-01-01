@@ -16,7 +16,7 @@ type purpose =
 type manner = As_each_step_says | Up_to_service | Reasons of effort | Thinks of bool
 type question = { window : string; tools : bool option; images : bool option }
 
-type focus = On_line of int | Finish_order | No_selection | Listing_expired
+type focus = First_match | On_line of int | Finish_order | No_selection | Listing_expired
 
 type t = {
   purpose : purpose;
@@ -360,19 +360,12 @@ let items settings t =
   in
   let typed, found = found settings t in
   let offered = List.filter is_offered found in
-  let likely =
-    Models_items.likely settings ~calls:(called_there settings t.purpose) ~query:typed.name
-  in
-  let is_likely = function
-    | Line line -> List.mem (service_of line).name likely
-    | More _ -> false
-  in
-  (* Who says how much it reads has the model in mind, and needs no longer list. Any
-     other service would be a guess, and Enter would save it. *)
-  match List.partition (function Line _ -> true | More _ -> false) offered with
-  | (first :: _ as lines), more when Option.is_some typed.size && is_likely first ->
-      lines @ more
-  | _ -> offered
+  (* With the size already typed, let the person choose the service
+     directly, even if an account could also be asked for its list. *)
+  if Option.is_some typed.size then
+    let lines, more = List.partition (function Line _ -> true | More _ -> false) offered in
+    lines @ more
+  else offered
 
 let unfit settings t =
   let typed, _ = found settings t in
@@ -387,14 +380,47 @@ let finds_nothing settings t =
 
 let clamp ~last value = Int.max 0 (Int.min last value)
 
-let cursor t =
+(* Words narrow the list. They authorize a model only by its full name,
+   and only when it identifies one model and service. Read the query once,
+   even when an account has thousands of offers. *)
+let exact_choice t items =
+  let whole, shorter = Models_typed.readings t.query in
+  let names = List.map (fun (reading : Models_typed.t) -> reading.name) (whole :: shorter) in
+  let named line =
+    let service = (service_of line).name and model = model_of line in
+    let qualified = service ^ " " ^ model in
+    if not (List.mem model names || List.mem qualified names) then false
+    else
+      let name = (typed t line).name in
+      String.equal name qualified ||
+      (String.equal name model &&
+       match line with
+       | Offered _ | Listed _ -> true
+       | Written _ -> t.leads = Some service || is_present t line)
+  in
+  let rec find index earlier = function
+    | [] -> earlier
+    | Line line :: more when named line -> (
+        match earlier with
+        | Some _ -> None
+        | None -> find (index + 1) (Some index) more)
+    | (More _ | Line _) :: more -> find (index + 1) earlier more
+  in
+  find 0 None items
+
+let cursor ~items t =
   match t.focus with
+  | First_match -> (
+      match items with
+      | [] -> None
+      | More _ :: _ -> Some 0
+      | Line _ :: _ -> if String.trim t.query = "" then Some 0 else exact_choice t items)
   | On_line index -> Some index
   | Finish_order | No_selection | Listing_expired -> None
 
 let under_cursor settings t =
   let items = items settings t in
-  Option.bind (cursor t) (fun cursor ->
+  Option.bind (cursor ~items t) (fun cursor ->
       List.nth_opt items (clamp ~last:(List.length items - 1) cursor))
 
 let current settings t =
@@ -517,11 +543,15 @@ let retire_listings t =
   else t
 
 let follow ~(before : Wire_models.t) ~(after : Wire_models.t) t =
-  let t =
-    if not (String.equal before.revision after.revision) || Option.is_some (Wire_models.unread after)
-    then retire_listings t else t
+  let changed =
+    not (String.equal before.revision after.revision) || Option.is_some (Wire_models.unread after)
   in
-  Option.fold ~none:t ~some:(fun item -> on_same after item t) (under_cursor before t)
+  let t = if changed then retire_listings t else t in
+  match under_cursor before t with
+  | None -> t
+  | Some (Line (Written _ as line)) when changed && not (is_present t line) ->
+      { t with focus = No_selection; question = None }
+  | Some (Line (Offered _ | Listed _ | Written _) | More _ as item) -> on_same after item t
 
 let nothing_said = { window = ""; tools = None; images = None }
 
@@ -548,9 +578,9 @@ let said_so_far t line =
   | None -> said
 
 let ask ?(said = nothing_said) t =
-  match t.question, cursor t with
-  | Some _, _ | None, None -> t
-  | None, Some _ -> { t with question = Some said }
+  match t.question, t.focus with
+  | Some _, _ | None, (No_selection | Finish_order | Listing_expired) -> t
+  | None, (On_line _ | First_match) -> { t with question = Some said }
 
 let for_everybody t =
   match t.purpose with
@@ -566,7 +596,7 @@ let has_chosen t =
    the list would go into it with them. *)
 let on_first t =
   let is_made = has_chosen t && String.equal (String.trim t.query) "" in
-  { t with focus = (if is_made then Finish_order else On_line 0) }
+  { t with focus = (if is_made then Finish_order else First_match) }
 
 let remaining_order t =
   if t.focus = Listing_expired && has_chosen t then
@@ -578,7 +608,7 @@ let ready t =
   | New_order { chosen = first :: next; _ }, Finish_order -> Some (first, next)
   | New_order { chosen = []; _ }, Finish_order
   | (Change _ | Add _ | Everywhere _ | Describe _), Finish_order
-  | _, (On_line _ | No_selection | Listing_expired) -> None
+  | _, (On_line _ | First_match | No_selection | Listing_expired) -> None
 
 let start settings purpose =
   let t =
@@ -617,8 +647,9 @@ let move settings by t =
   match t.question with
   | Some _ -> t
   | None ->
-      let last = List.length (items settings t) - 1 in
-      let there = match cursor t with None -> 0 | Some cursor -> cursor + by in
+      let items = items settings t in
+      let last = List.length items - 1 in
+      let there = match cursor ~items t with None -> 0 | Some cursor -> cursor + by in
       { t with focus = On_line (clamp ~last there) }
 
 (* The choice [by] places on from [now], going around. *)
@@ -726,8 +757,17 @@ let apply_listing settings ~(request : Wire_model_listing.request) result t =
     | Line (Listed _ as line) -> List.mem account (found_on t.listings line)
     | Line (Offered _ | Written _) | More _ -> false
   in
-  match List.find_index is_its (items settings t) with
-  | Some index when waits -> { t with focus = On_line index }
+  let items = items settings t in
+  match List.find_index is_its items with
+  | Some index when waits ->
+      let focus =
+        if String.trim t.query = "" then On_line index
+        else
+          match exact_choice t items with
+          | Some at when Option.fold ~none:false ~some:is_its (List.nth_opt items at) -> On_line at
+          | Some _ | None -> No_selection
+      in
+      { t with focus }
   | Some _ | None -> t
 
 let heard ?(defer = false) settings ~request result t =

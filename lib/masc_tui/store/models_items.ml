@@ -141,22 +141,6 @@ let unknown ~known models =
 let is_named_by ~query (service : service) model =
   Models_words.matches ~query [ service.label; service.name; model ]
 
-(* [gpt] of [gpt-6.2-sol], [deepseek/deepseek] of [deepseek/deepseek-v4.1]. *)
-let family model =
-  match String.index_opt model '-' with
-  | Some length -> String.sub model 0 length
-  | None -> model
-
-let likely (settings : Wire_models.t) ~calls ~query =
-  match List.rev (Models_words.each_word query) with
-  | [] -> []
-  | typed :: _ ->
-      let is_kin (offer : offer) = String.equal (family offer.model) (family typed) in
-      let has_kin name (service : service) =
-        String.equal service.name name && List.exists is_kin service.offers
-      in
-      List.filter (fun name -> List.exists (has_kin name) settings.services) calls
-
 let any (settings : Wire_models.t) ~needs ~now ~leads ~calls listings ~query =
   let matches = is_named_by ~query in
   let is_now (service : service) model = now = Some (service.name, model) in
@@ -232,12 +216,11 @@ let any (settings : Wire_models.t) ~needs ~now ~leads ~calls listings ~query =
   in
   let whole service = offered service @ listed service @ typed service @ more service in
   let known = List.concat_map offered others @ List.concat_map listed others in
-  (* A model nobody lists most likely belongs to a service that is called there, and
-     before the others to one that has models of that name. *)
-  let near = likely settings ~calls ~query @ calls in
+  (* Present existing services in their configured order. This is only a
+     display order. A typed name alone cannot select a new service. *)
   let place (service : service) =
-    Option.value ~default:(List.length near)
-      (List.find_index (String.equal service.name) near)
+    Option.value ~default:(List.length calls)
+      (List.find_index (String.equal service.name) calls)
   in
   let nearest = List.stable_sort (fun a b -> Int.compare (place a) (place b)) in
   let later = nearest others in

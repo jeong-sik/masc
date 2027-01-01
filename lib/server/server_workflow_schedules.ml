@@ -1,4 +1,5 @@
 module W = Server_workflow_toml
+module Timing = Server_workflow_timing
 module Plan = Server_settings_plan
 module Apply = Server_settings_apply
 module D = Schedule_domain
@@ -33,7 +34,7 @@ let read (request : D.schedule_request) =
     let* reply = P.body_result_delivery view in
     let* urgency = P.body_optional_string view "urgency" in
     let current delivery =
-      Some { request; route = { W.id = request.schedule_id; keeper; delivery }
+      Some { request; route = { W.id = request.schedule_id; keeper; delivery; recurrence = Some request.recurrence }
            ; message; has_reply = Option.is_some reply }
     in
     (match Keeper_access.operator_edits_definition ~keeper with
@@ -53,30 +54,22 @@ let read (request : D.schedule_request) =
        | P.Receipt_route _ -> Ok None)
 ;;
 
-let read_current ~config ~keeper_caller =
-  let* state, source =
-    Schedule_store.read_state_observed config |> Result.map_error Schedule_store.read_error_to_string
-  in
-  let* () =
-    match source with
-    | Primary_ledger | Uninitialized -> Ok ()
-    | Recovery_mirror _ -> Error "예약 원본을 읽을 수 없습니다. 복구 사본으로 경로를 변경하지 않습니다."
-  in
-  let active =
-    List.filter (fun (r : D.schedule_request) ->
-      not (D.is_terminal r.status) &&
-      match r.recurrence with
-      | One_shot -> false
-      | Daily _ | Cron _ | Interval _ -> true) state.schedules
-  in
-  let* readable = Tool_schedule.readable_schedules ~config ~caller:keeper_caller active in
+let wakes readable =
   let+ rows = Masc_result_list.map read readable in
   List.filter_map Fun.id rows
 ;;
 
+let read_current ~config ~keeper_caller =
+  let* readable = Timing.active ~config ~keeper_caller in
+  wakes readable
+;;
+
 let export ~config ~keeper_caller =
-  let+ rows = read_current ~config ~keeper_caller in
-  List.map (fun row -> { schedule = row.route; has_reply = row.has_reply; recurrence = row.request.recurrence }) rows
+  let* readable = Timing.active ~config ~keeper_caller in
+  let* rows = wakes readable in
+  let+ actions = Server_workflow_actions.export ~config readable in
+  List.map (fun row -> { schedule = row.route; has_reply = row.has_reply; recurrence = row.request.recurrence }) rows,
+  actions
 ;;
 
 (* Compare only this wake's effective inputs. A renamed unrelated cable is
@@ -147,7 +140,7 @@ let handoff ~message ~has_reply (route : W.schedule) patches =
 type change =
   { seen : string
   ; standing : Plan.standing
-  ; payload : Yojson.Safe.t option
+  ; replacement : (Yojson.Safe.t * Timing.t) option
   }
 
 let same_delivery existing requested =
@@ -163,10 +156,12 @@ let compare_route ~keeper_caller ~patches current (route : W.schedule) =
   let* () = Keeper_access.judge_named_keeper ~caller:keeper_caller
       ~scope:Keeper_access_scope.Private_mutate ~allow_unregistered_for_admin:false ~keeper:stored.keeper
     |> Result.map_error Keeper_access.refusal_to_string in
+  let* timing = Timing.plan ~now:(Unix.gettimeofday ()) P.Keeper_wake request route.recurrence in
+  let keep_delivery = same_delivery stored.delivery route.delivery in
   if not (String.equal stored.keeper route.keeper)
   then Error "예약 담당자가 다릅니다. 현재 예약에서 담당자를 먼저 확인하세요."
-  else if same_delivery stored.delivery route.delivery then
-    Ok { standing = Plan.Same; seen = Plan.digest request.schedule_instance_id; payload = None }
+  else if keep_delivery && not (Timing.changes timing) then
+    Ok { standing = Plan.Same; seen = Plan.digest request.schedule_instance_id; replacement = None }
   else
     let* () =
       match request.status with
@@ -181,7 +176,10 @@ let compare_route ~keeper_caller ~patches current (route : W.schedule) =
         let+ patch, cable, wake = handoff ~message:current.message ~has_reply:current.has_reply route (Lazy.force patches) in
         `Patchbay, [ patch; cable; wake ]
     in
-    let+ payload = P.reroute_recurring_wake request ~destination in
+    let+ payload =
+      if keep_delivery then Ok (D.payload_to_yojson request.payload)
+      else P.reroute_recurring_wake request ~destination
+    in
     let label delivery =
       W.delivery_name delivery ^
       Option.fold ~none:"" ~some:(fun u -> " · 긴급도 " ^ u) (W.urgency_name delivery)
@@ -192,16 +190,18 @@ let compare_route ~keeper_caller ~patches current (route : W.schedule) =
               ; Option.fold ~none:`Null ~some:(fun value -> `String value) (W.urgency_name delivery) ]
       in
       `List [ `String request.schedule_instance_id; `String stored.keeper
-            ; fields stored.delivery; fields route.delivery
+            ; fields stored.delivery; fields route.delivery; Timing.compared timing
             ; `List (List.map (fun field -> `String field) path) ]
       |> Yojson.Safe.to_string |> Plan.digest
     in
     let diff =
+      if keep_delivery then route.keeper ^ " · " ^ label stored.delivery else
       Printf.sprintf "%s\n- %s\n+ %s%s%s" route.keeper (label stored.delivery)
         (label route.delivery) (if path = [] then "" else " · " ^ String.concat " → " path)
         (if current.has_reply then "\n원래 대화에 답장 유지" else "")
     in
-    { standing = Plan.Change { diff }; seen; payload = Some payload }
+    let diff = diff ^ Timing.diff request timing in
+    { standing = Plan.Change { diff }; seen; replacement = Some (payload, timing) }
 ;;
 
 let find rows id =
@@ -218,7 +218,7 @@ let check_draft ~config ~keeper_caller routes patch =
     let eligible =
       let* current = find rows route.id in
       let* change = compare_route ~keeper_caller ~patches current route in
-      match change.payload with
+      match change.replacement with
       | Some _ -> Ok ()
       | None -> Error "이미 패치베이로 전달하는 예약입니다. 현재 설정을 다시 불러오세요."
     in
@@ -297,7 +297,7 @@ let plan ~config ~keeper_caller (file : W.t) =
   Ok (routes, preserve ~rows:remaining ~patches:(lazy (active_patches ~config)))
 ;;
 
-let write ~config current payload =
+let write ~config current (payload, timing) =
   let r = current.request in
   let keeper_name = current.route.keeper in
   let saved =
@@ -306,15 +306,7 @@ let write ~config current payload =
       | Error reason -> Error (Schedule_service.Creation_rejected reason)
       | Ok false -> Error (Schedule_service.Creation_rejected "예약 대상 Keeper가 등록되지 않았습니다.")
       | Ok true ->
-        Schedule_service.update config ~authority:Schedule_store.Operator_authority
-          ~now:(Unix.gettimeofday ())
-          ~runner_tick_sec:(Env_config_runtime_services.ScheduleRunner.interval_sec_live ())
-          ~passes_per_run:(P.runner_passes_per_run P.Keeper_wake)
-          ~timing_update:Schedule_store.Keep_timing
-          ~expected_instance_id:r.schedule_instance_id
-          ~schedule_id:r.schedule_id ~requested_at:r.requested_at ~requested_by:r.requested_by ~scheduled_by:r.scheduled_by
-          ~due_at:r.due_at ?expires_at:r.expires_at ~payload ~source:r.source
-          ~recurrence:r.recurrence ())
+        Timing.update ~config P.Keeper_wake r timing ~payload)
   in
   match saved with
   | Ok (_ : D.schedule_request) -> Apply.Written
@@ -335,7 +327,7 @@ let apply ~config ~agent ~keeper_caller routes chosen =
         if not (Option.equal String.equal selection.seen (Some change.seen))
         then Apply.Conflict
         else
-          match change.payload with
+          match change.replacement with
           | None -> Apply.Unchanged
           | Some payload -> write ~config current payload
     in
@@ -352,17 +344,7 @@ let apply ~config ~agent ~keeper_caller routes chosen =
         let config_root = Patchbay_patch_store.config_root_of config in
         Patchbay_patch_files.with_lock ~config_root (fun () -> update current route)
     in
-    Eio.Cancel.protect (fun () ->
-      let outcome =
-        match requested () with
-        | Ok outcome -> outcome
-        | Error reason -> Apply.Refused reason
-        | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-        | exception exn -> Apply.Unconfirmed (Printexc.to_string exn)
-      in
-      Apply.record ~config ~agent ~item:(Settings_item.to_string Settings_item.Schedules)
-        ~name:selection.name outcome;
-      { Apply.chosen = selection; outcome })
+    Timing.recorded ~config ~agent selection requested
   in
   List.map one chosen
 ;;

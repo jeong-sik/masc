@@ -9,19 +9,30 @@ type schedule =
   { id : string
   ; keeper : string
   ; delivery : delivery
+  ; recurrence : Schedule_domain.recurrence option
+  }
+
+type action =
+  { schedule_id : string
+  ; installation_id : string
+  ; rule : Schedule_domain.recurrence
   }
 
 type t =
   { documents : Settings_bundle.t
   ; schedules : schedule list
+  ; actions : action list
   }
 (** [documents] contains named TOML documents and subscriptions. [schedules]
     names existing recurring wakes to route without copying messages, reply
-    addresses, actors, or the schedule ledger into the file. *)
+    addresses, actors, or the schedule ledger into the file. An omitted
+    recurrence preserves the stored timing. An [action] edits only the
+    recurrence of an existing Add-on action, never its payload or target. *)
 
 val make
   :  (Settings_item.t * (string * string) list) list
   -> schedule list
+  -> action list
   -> (t, string) result
 (** The parsed file and a generated draft share the same checks on names
     and duplicates. Document names include the extension. *)

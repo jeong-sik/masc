@@ -6,13 +6,6 @@ include Tool_task_handlers
 
 module Workspace = Workspace_core
 
-let invalid_request ~tool_name ~start_time message =
-  Tool_result.make_err ~tool_name ~start_time
-    ~class_:Tool_result.Workflow_rejection
-    ~effect_disposition:Tool_result.Proven_pre_effect
-    ~data:(`String message) message
-;;
-
 let workflow_rejection_result
       ~tool_name
       ~start_time

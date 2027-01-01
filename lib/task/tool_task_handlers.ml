@@ -65,6 +65,13 @@ let task_error_response ~tool_name ~start_time error message =
     ~data:(`String message) message
 ;;
 
+let invalid_request ~tool_name ~start_time message =
+  Tool_result.make_err ~tool_name ~start_time
+    ~class_:Tool_result.Workflow_rejection
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    ~data:(`String message) message
+;;
+
 let result_to_response ~tool_name ~start_time = function
   | Ok msg -> Tool_result.ok ~tool_name ~start_time msg
   | Error e ->
@@ -138,8 +145,8 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
   let expected_workspace = Json_util.assoc_member_opt "expected_workspace" args in
   match Workspace.validate_expected_workspace ~config:ctx.config args with
   | Error error ->
-      Tool_result.error ~failure_class:Tool_result.Workflow_rejection
-        ~tool_name ~start_time (Workspace.expected_workspace_error_message error)
+      invalid_request ~tool_name ~start_time
+        (Workspace.expected_workspace_error_message error)
   | Ok args ->
   let valid_keys =
     [ "title"
@@ -155,9 +162,7 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
   if Stdlib.List.length unknown > 0 then
     (* Schema rejection — operator passed unknown
        argument names. [Workflow_rejection]. *)
-    Tool_result.error
-      ~failure_class:Tool_result.Workflow_rejection
-      ~tool_name ~start_time
+    invalid_request ~tool_name ~start_time
       (Printf.sprintf
         "Unknown argument(s): %s. Valid: %s"
         (String.concat ", " unknown)
@@ -184,16 +189,12 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
   (* title/priority/goal_id/contract validation — all
      caller-input violations. [Workflow_rejection]. *)
   if String.equal trimmed_title "" then
-    Tool_result.error
-      ~failure_class:Tool_result.Workflow_rejection
-      ~tool_name ~start_time
+    invalid_request ~tool_name ~start_time
       "Task title cannot be empty or whitespace-only"
   else
     match creation_priority args, contract_result, creation_result with
     | Error error, _, _ | _, Error error, _ | _, _, Error error ->
-        Tool_result.error
-          ~failure_class:Tool_result.Workflow_rejection
-          ~tool_name ~start_time error
+        invalid_request ~tool_name ~start_time error
     | Ok priority, Ok contract, Ok creation_request_id ->
         let add_result =
           let created_by =
@@ -241,19 +242,24 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
               | Workspace.Unknown_predecessor _
               | Workspace.Invalid_predecessor _
               | Workspace.Predecessor_not_terminal _ ) as err) ->
-           Tool_result.error
-             ~failure_class:(match err with
-               | Workspace.Unknown_goal _ | Workspace.Ambiguous_goal _ | Workspace.Goal_closed _
-               | Workspace.Unknown_predecessor _
-               | Workspace.Invalid_predecessor _
-               | Workspace.Predecessor_not_terminal _ -> Tool_result.Workflow_rejection
-               | Workspace.Goal_source_unavailable _ | Workspace.Goal_lock_failed _
-               | Workspace.Backlog_read_failed _
-               | Workspace.Goal_link_write_failed _ | Workspace.Backlog_write_failed _
-               | Workspace.Unexpected_error _ -> Tool_result.Runtime_failure)
-             ~tool_name
-             ~start_time
-             (Workspace.add_task_error_to_string err))
+           let class_, effect_disposition =
+             match err with
+             (* The Goal and the predecessor are checked before the Task is
+                written. *)
+             | Workspace.Unknown_goal _ | Workspace.Ambiguous_goal _ | Workspace.Goal_closed _
+             | Workspace.Unknown_predecessor _
+             | Workspace.Invalid_predecessor _
+             | Workspace.Predecessor_not_terminal _ ->
+               Tool_result.Workflow_rejection, Tool_result.Proven_pre_effect
+             | Workspace.Goal_source_unavailable _ | Workspace.Goal_lock_failed _
+             | Workspace.Backlog_read_failed _
+             | Workspace.Goal_link_write_failed _ | Workspace.Backlog_write_failed _
+             | Workspace.Unexpected_error _ ->
+               Tool_result.Runtime_failure, Tool_result.Effect_outcome_unknown
+           in
+           let message = Workspace.add_task_error_to_string err in
+           Tool_result.make_err ~class_ ~effect_disposition ~tool_name ~start_time
+             ~data:(`String message) message)
 
 (* Assign an existing goalless task to a goal. Thin adapter
    over [Task_goal_assignment.set_task_goal], which holds the precondition
@@ -261,15 +267,13 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
 let handle_set_goal ~tool_name ~start_time ctx args =
   match Workspace.validate_expected_workspace ~config:ctx.config args with
   | Error error ->
-    Tool_result.error ~failure_class:Tool_result.Workflow_rejection
-      ~tool_name ~start_time (Workspace.expected_workspace_error_message error)
+    invalid_request ~tool_name ~start_time
+      (Workspace.expected_workspace_error_message error)
   | Ok args ->
   let valid_keys = [ "task_id"; "goal_id" ] in
   let unknown = unknown_args ~valid_keys args in
   if Stdlib.List.length unknown > 0 then
-    Tool_result.error
-      ~failure_class:Tool_result.Workflow_rejection
-      ~tool_name ~start_time
+    invalid_request ~tool_name ~start_time
       (Printf.sprintf "Unknown argument(s): %s. Valid: %s"
         (String.concat ", " unknown)
         (String.concat ", " valid_keys))
@@ -277,14 +281,10 @@ let handle_set_goal ~tool_name ~start_time ctx args =
     let task_id = String.trim (get_string args "task_id" "") in
     let goal_id = String.trim (get_string args "goal_id" "") in
     if String.equal task_id "" then
-      Tool_result.error
-        ~failure_class:Tool_result.Workflow_rejection
-        ~tool_name ~start_time
+      invalid_request ~tool_name ~start_time
         "task_id is required and cannot be empty"
     else if String.equal goal_id "" then
-      Tool_result.error
-        ~failure_class:Tool_result.Workflow_rejection
-        ~tool_name ~start_time
+      invalid_request ~tool_name ~start_time
         "goal_id is required and cannot be empty"
     else (
       match Task_goal_assignment.set_task_goal ctx.config ~task_id ~goal_id with
@@ -312,19 +312,26 @@ let handle_set_goal ~tool_name ~start_time ctx args =
            | Task_goal_assignment.Task_finished _
            | Task_goal_assignment.Already_assigned _
            | Task_goal_assignment.Link_write_failed _ ) as err) ->
-        Tool_result.error
-          ~failure_class:(match err with
-            | Task_goal_assignment.Unknown_task _ | Task_goal_assignment.Ambiguous_task _
-            | Task_goal_assignment.Unknown_goal _
-            | Task_goal_assignment.Ambiguous_goal _ | Task_goal_assignment.Goal_closed _
-            | Task_goal_assignment.Task_finished _
-            | Task_goal_assignment.Already_assigned _ -> Tool_result.Workflow_rejection
-            | Task_goal_assignment.Goal_source_unavailable _
-            | Task_goal_assignment.Goal_lock_failed _
-            | Task_goal_assignment.Backlog_read_failed _
-            | Task_goal_assignment.Link_write_failed _ -> Tool_result.Runtime_failure)
-          ~tool_name ~start_time
-          (Task_goal_assignment.set_task_goal_error_to_string err))
+        let class_, effect_disposition =
+          match err with
+          (* Every check runs before the link is written. [Already_assigned]
+             can follow a backlog write, but that one only records the links
+             the Task already has. *)
+          | Task_goal_assignment.Unknown_task _ | Task_goal_assignment.Ambiguous_task _
+          | Task_goal_assignment.Unknown_goal _
+          | Task_goal_assignment.Ambiguous_goal _ | Task_goal_assignment.Goal_closed _
+          | Task_goal_assignment.Task_finished _
+          | Task_goal_assignment.Already_assigned _ ->
+            Tool_result.Workflow_rejection, Tool_result.Proven_pre_effect
+          | Task_goal_assignment.Goal_source_unavailable _
+          | Task_goal_assignment.Goal_lock_failed _
+          | Task_goal_assignment.Backlog_read_failed _
+          | Task_goal_assignment.Link_write_failed _ ->
+            Tool_result.Runtime_failure, Tool_result.Effect_outcome_unknown
+        in
+        let message = Task_goal_assignment.set_task_goal_error_to_string err in
+        Tool_result.make_err ~class_ ~effect_disposition ~tool_name ~start_time
+          ~data:(`String message) message)
 
 let handle_batch_add_tasks ?created_by ~tool_name ~start_time ctx args =
   let valid_item_keys = [ "title"; "priority"; "description"; "goal_id"; "contract" ] in

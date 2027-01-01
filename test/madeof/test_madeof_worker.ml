@@ -130,6 +130,9 @@ let idea ?(facts = [ "F1" ]) name =
             [ "insight"; "opening"; "act"; "change"; "hardest"; "phone"; "only_here"; "risk" ]
           @ [ "name", `String name ])
 
+let different words = List.length (List.sort_uniq String.compare words)
+let way_of request = str (get "name" (get "way" (told request)))
+
 let outputs requests = List.map (fun (request : Exact.request) -> request.output) requests
 let asked output requests = one (List.filter (fun (request : Exact.request) -> String.equal request.output output) requests)
 
@@ -156,7 +159,8 @@ let three_ideas_are_ranked_twice state_folder =
   let name = gather client page in
   names "three are asked for" [ "idea_1"; "idea_2"; "idea_3" ] (outputs (waiting client));
   let angles = List.map (fun request -> str (get "angle" (told request))) (waiting client) in
-  count "each from another side" 3 (List.length (List.sort_uniq String.compare angles));
+  count "each from another side" 3 (different angles);
+  count "each drawn in another way" 3 (different (List.map way_of (waiting client)));
   check "a question that nobody can answer comes back" true
     (List.for_all (fun (request : Exact.request) -> request.unconfigured = Exact.Refuse_when_unconfigured) (waiting client));
   Alcotest.(check string) "it goes on" "gathering" (state (read client name));
@@ -270,11 +274,19 @@ let a_sheet_can_be_a_file state_folder =
   refused client "madeof_ideas" (("kind", `String "없는 종류") :: page);
   count "nothing was asked for those" 3 (List.length (waiting client))
 
-let an_installation_brings_its_preset state_folder =
-  let preset = `Assoc [
+let way ?kinds name =
+  `Assoc ([ "name", `String name; "shows", `String "보여 주는 것"; "scenes", `List [ `String "장면" ]; "trap", `String "함정" ]
+          @ Option.to_list (Option.map (fun kinds -> "kinds", `List (List.map (fun kind -> `String kind) kinds)) kinds))
+
+let preset ways =
+  `Assoc [
       "think", `String "내 지시"; "judge", `String "내 심사";
       "angles", `List [ `String "하나"; `String "둘"; `String "셋" ]; "standard", `List [ `String "기준" ];
-      "kinds", `List [ `Assoc [ "name", `String "origin"; "begin", `String "처음"; "turn", `String "고비"; "trap", `String "함정" ] ] ] in
+      "kinds", `List [ `Assoc [ "name", `String "origin"; "begin", `String "처음"; "turn", `String "고비"; "trap", `String "함정" ] ];
+      "ways", `List ways ]
+
+let an_installation_brings_its_preset state_folder =
+  let preset = preset [ way "평면"; way "입체"; way "소리" ] in
   let schema = Option.get (package ()).binding_schema in
   let lets_through fields = Masc.Lane_addon_binding_schema.validate ~schema (`Assoc (("sources", `List []) :: fields)) in
   unwrap (lets_through []);
@@ -296,6 +308,51 @@ let an_installation_brings_its_preset state_folder =
   List.iter (fun (request : Exact.request) ->
       Alcotest.(check (option string)) "its judge" (Some "내 심사") request.system) (waiting client)
 
+let the_ways_that_suit_a_question_go_first state_folder =
+  let named = [ "origin" ] in
+  let preset = preset [ way "평면"; way ~kinds:named "입체"; way "소리"; way ~kinds:named "시간" ] in
+  let elsewhere = `Assoc [ "name", `String "other"; "begin", `String "처음"; "turn", `String "고비"; "trap", `String "함정" ] in
+  let with_other_kind = function
+    | `Assoc fields -> `Assoc (List.map (function
+        | "kinds", `List kinds -> "kinds", `List (elsewhere :: kinds)
+        | field -> field) fields)
+    | _ -> Alcotest.fail "a preset is an object" in
+  run state_folder @@ fun client ->
+  ignore (observe client ~preset:(with_other_kind preset));
+  let other = ("kind", `String "other") :: page in
+  ignore (gather client other);
+  let asked_first = waiting client in
+  let dealt = List.sort String.compare (List.map way_of asked_first) in
+  count "one way for each idea" 3 (different dealt);
+  check "both that suit every question are there" true (List.for_all (fun way -> List.mem way dealt) [ "평면"; "소리" ]);
+  let before = asked "idea_1" asked_first in
+  answer client before (idea ~facts:[ "F9" ] "틀린 번호");
+  Alcotest.(check string) "asked once more, an idea keeps its way" (way_of before)
+    (way_of (asked "idea_1" (waiting client)));
+  let by_idea = List.map (fun (request : Exact.request) -> request.output, way_of request) (waiting client) in
+  answer_ideas client;
+  let way_of_idea read = str (get "name" read), str (get "way" read) in
+  let expected = List.sort compare [ "펴 보기", List.assoc "idea_1" by_idea; "따라가기", List.assoc "idea_2" by_idea;
+                                     "짐작하기", List.assoc "idea_3" by_idea ] in
+  let pairs = Alcotest.(check (list (pair string string))) in
+  List.iter (fun request ->
+      pairs "the judge reads each with its way" expected
+        (List.sort compare (List.map way_of_idea (items (get "ideas" (told request))))))
+    (waiting client);
+  List.iter (fun request -> ignore (rank client request [ "따라가기"; "펴 보기"; "짐작하기" ])) (waiting client);
+  let view = read client (gather client other) in
+  pairs "and so does whoever draws the page" expected
+    (List.sort compare (List.map way_of_idea (items (get "kept" view) @ items (get "left_out" view))))
+
+let a_way_suits_kinds_that_there_are state_folder =
+  run state_folder @@ fun client ->
+  let observed ways =
+    (call client "lane_observe" (`Assoc [ "binding", `Assoc [ "sources", `List []; "preset", preset ways ]; "sources", `List [] ]))
+      .is_error = Some false in
+  check "one of a known kind is taken" true (observed [ way "평면"; way ~kinds:[ "origin" ] "입체"; way "소리" ]);
+  check "one of no known kind is refused" false (observed [ way "평면"; way ~kinds:[ "orgin" ] "입체"; way "소리" ]);
+  check "two of one name are refused" false (observed [ way "평면"; way "평면"; way "소리" ])
+
 let only_keepers_are_served state_folder =
   run state_folder @@ fun client ->
   ignore (observe client);
@@ -314,4 +371,6 @@ let () =
     "what it is given", [
       case "a sheet can be a file" a_sheet_can_be_a_file;
       case "an installation brings its preset" an_installation_brings_its_preset;
+      case "the ways that suit a question go first" the_ways_that_suit_a_question_go_first;
+      case "a way suits kinds that there are" a_way_suits_kinds_that_there_are;
       case "only Keepers are served" only_keepers_are_served ] ]

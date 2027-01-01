@@ -7,6 +7,7 @@ module File = Sqlite_database_file
 module Ideas = Madeof_ideas
 module Json = Json_decode_fields
 module Preset = Madeof_preset
+module Way = Madeof_way
 
 open Result.Syntax
 
@@ -98,6 +99,9 @@ let gathering db name =
       let+ calls = Db.number_at row 4 in
       { seq; name; calls; brief; preset })
 
+let ways { name; brief; preset; _ } =
+  Way.deal ~gathering:name (Option.map (fun ({ name; _ } : Preset.kind) -> name) brief.kind) preset.ways
+
 type question = { id : string; call : int; part : Ideas.part; by : string option; answer : Ideas.answer option }
 
 let part_at row column =
@@ -142,15 +146,17 @@ let recent db { seq; _ } =
 
 let texts words : Yojson.Safe.t = `List (List.map (fun words -> `String words) words)
 
-let body { name; brief; preset; _ } ~id ~recent state { Ideas.part; again; _ } : Yojson.Safe.t =
+let body ({ name; brief; preset; _ } as gathering) ~id ~recent state { Ideas.part; again; _ } : Yojson.Safe.t =
+  let of_way told slot = Option.to_list (Option.map (fun way -> "way", told way) (List.assoc_opt slot (ways gathering))) in
   let refused = Option.to_list (Option.map (fun why -> "last_answer_was_not_usable", `String why) again) in
   let system, told = match part with
     | Ideas.Idea slot ->
       let angle = Option.map (fun angle -> "angle", `String angle) (List.assoc_opt slot preset.angles) in
-      preset.think, Brief.staging brief @ Option.to_list angle @ [ "recent", `List recent ]
+      preset.think, Brief.staging brief @ Option.to_list angle @ of_way Way.to_json slot @ [ "recent", `List recent ]
     | Ranking round ->
       let ideas = List.filter_map (fun (label, slot) ->
-          Option.map (fun { Ideas.sent; _ } -> `Assoc (("idea", `String label) :: sent)) (Ideas.idea state slot))
+          let way = of_way (fun { Way.name; _ } -> `String name) slot in
+          Option.map (fun { Ideas.sent; _ } -> `Assoc (("idea", `String label) :: way @ sent)) (Ideas.idea state slot))
           (Ideas.reading_order ~gathering:name round) in
       preset.judge, [ "standard", texts preset.standard; "ideas", `List ideas ] in
   let told = `Assoc (Brief.about brief @ told @ refused @ [ Brief.facts brief ]) in

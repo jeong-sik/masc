@@ -75,10 +75,11 @@ let tool ?output_schema ~read_only name says input_schema : Rpc.tool =
                          idempotent_hint = Some true; open_world_hint = None } }
 
 let gather_says =
-  "Gather ideas for a page that explains something with pictures. Three are thought up apart from each other, then \
-   ranked twice, and the best two are kept with what is strong and weak in them. The answer names the gathering. It \
-   goes on by itself: read it with madeof_ideas_read when its row comes out of the output ready. The same call again \
-   gives the same gathering. When that ended without a ranking, the call asks again for what is missing."
+  "Gather ideas for a page that explains something with pictures. Three are thought up apart from each other, each \
+   to be drawn in another way, then ranked twice. The best two are kept with what is strong and weak in them. The \
+   answer names the gathering. It goes on by itself: read it with madeof_ideas_read when its row comes out of the \
+   output ready. The same call again gives the same gathering. When that ended without a ranking, the call asks \
+   again for what is missing."
 
 let read_says =
   "Read the ideas of one page: the kept ones, or how far the gathering is. When they were ranked the better one comes \
@@ -105,12 +106,14 @@ let words = List.map (fun words -> (`String words : Yojson.Safe.t))
 let told_of ({ gathering; questions; state } : Store.view) : Yojson.Safe.t =
   let by slot = List.find_map (fun ({ part; by; answer; _ } : Store.question) ->
       if part = Ideas.Idea slot && Option.is_some answer then by else None) (List.rev questions) in
+  let ways = Store.ways gathering in
+  let way slot = Option.to_list (Option.map (fun { Madeof_way.name; _ } -> "way", `String name) (List.assoc_opt slot ways)) in
   let strong slot = "strong", `List (words (List.map (fun { Ideas.strong; _ } -> strong) (Ideas.notes state slot))) in
   let weak slot = "weak", `List (words (List.map (fun { Ideas.weak; _ } -> weak) (Ideas.notes state slot))) in
   let whole slot = Option.map (fun { Ideas.sent; _ } ->
       let by = Option.to_list (Option.map (fun by -> "answered_by", `String by) (by slot)) in
-      `Assoc (sent @ [ strong slot; weak slot ] @ by)) (Ideas.idea state slot) in
-  let in_short slot = Option.map (fun { Ideas.name; _ } -> `Assoc [ "name", `String name; strong slot ])
+      `Assoc (sent @ way slot @ [ strong slot; weak slot ] @ by)) (Ideas.idea state slot) in
+  let in_short slot = Option.map (fun { Ideas.name; _ } -> `Assoc (("name", `String name) :: way slot @ [ strong slot ]))
       (Ideas.idea state slot) in
   let came = Ideas.came state in
   let misses = List.map (fun (part, why) ->

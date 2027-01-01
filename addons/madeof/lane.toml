@@ -59,7 +59,7 @@ binding_schema = '''{
   "properties":{
     "sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}},
     "preset":{
-      "type":"object","additionalProperties":false,"required":["think","judge","angles","standard","kinds"],
+      "type":"object","additionalProperties":false,"required":["think","judge","angles","standard","kinds","ways"],
       "properties":{
         "think":{"type":"string"},
         "judge":{"type":"string"},
@@ -68,6 +68,14 @@ binding_schema = '''{
         "kinds":{"type":"array","items":{
           "type":"object","additionalProperties":false,"required":["name","begin","turn","trap"],
           "properties":{"name":{"type":"string"},"begin":{"type":"string"},"turn":{"type":"string"},"trap":{"type":"string"}}
+        }},
+        "ways":{"type":"array","minItems":3,"items":{
+          "type":"object","additionalProperties":false,"required":["name","shows","scenes","trap"],
+          "properties":{
+            "name":{"type":"string"},"shows":{"type":"string"},"trap":{"type":"string"},
+            "scenes":{"type":"array","minItems":1,"items":{"type":"string"}},
+            "kinds":{"type":"array","minItems":1,"items":{"type":"string"}}
+          }
         }}
       }
     }

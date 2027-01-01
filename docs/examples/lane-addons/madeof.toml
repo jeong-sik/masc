@@ -23,3 +23,11 @@ sources = []
 # begin = "..."
 # turn = "..."
 # trap = "..."
+#
+# At least three of these, each a way to draw a page.
+# [[binding.preset.ways]]
+# name = "solid"
+# shows = "..."
+# scenes = ["...", "..."]
+# trap = "..."
+# kinds = ["how"]

@@ -79,14 +79,17 @@ let each_once named =
 (* What an idea is called where it is ranked. *)
 let labels = [ "가"; "나"; "다" ]
 
+let draw ~seed wanted pool =
+  let dice = Digestif.SHA256.(to_raw_string (digest_string seed)) in
+  let rec from at pool = match pool with
+    | _ :: _ when at < wanted ->
+      let place = Char.code dice.[at] mod List.length pool in
+      List.nth pool place :: from (at + 1) (List.filteri (fun other _ -> other <> place) pool)
+    | _ -> [] in
+  from 0 pool
+
 let reading_order ~gathering round =
-  let dice = Digestif.SHA256.(to_raw_string (digest_string gathering)) in
-  let rec draw at = function
-    | [] -> []
-    | pool ->
-      let slot = List.nth pool (Char.code dice.[at] mod List.length pool) in
-      slot :: draw (at + 1) (List.filter (fun other -> other <> slot) pool) in
-  let drawn = draw 0 slots in
+  let drawn = draw ~seed:gathering (List.length slots) slots in
   List.combine labels (match round with Forwards -> drawn | Backwards -> List.rev drawn)
 
 let ranking_from read_as =

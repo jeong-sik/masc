@@ -50,8 +50,8 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger("radio.scripts")
 
-# An upper estimate for a copy that has no recording to measure. None of 2,201
-# host recordings over 14 days (2026-12-22) ran longer for its text.
+# A planning estimate until a recording exists. Speakers and delivery
+# rates vary. Only a measured duration can settle an actual cut.
 SLOWEST_SPEECH_CHARS_PER_SECOND = 5.5
 SPEECH_PADDING_SECONDS = 2.0
 MAX_SPEECH_RETRY_SECONDS = 600
@@ -1726,6 +1726,27 @@ class ScriptDesk:
         return min((self._latest_start(row, now, whole_picks) for row in self._unrecorded(channel)), default=math.inf)
 
     @staticmethod
+    def _speech_budget(copy: dict) -> float:
+        return len(copy["text"]) / SLOWEST_SPEECH_CHARS_PER_SECOND + SPEECH_PADDING_SECONDS + AIR_TICK_SECONDS
+
+    def preferred_pick_start(self, channel: str, now: float) -> float:
+        """Leave time for spoken lines ahead of the first presenter pick under review."""
+        lead = 0.0
+        for row in self._in_line(self._judged_host_copies(channel)):
+            copy = json.loads(row["copy_json"])
+            if self._stale_reason(row, copy, now):
+                continue
+            if (copy.get("request_id") or copy.get("music_offer") or copy.get("thread_id")
+                    or copy.get("ask_guest")):
+                return math.inf
+            if copy.get("recording"):
+                if row["state"] != State.REVIEW:
+                    return math.inf
+                return self._latest_start(row, now, whole_picks=True) - lead
+            lead += self._speech_budget(copy)
+        return math.inf
+
+    @staticmethod
     def _latest_start(row: Row, now: float, whole_picks: bool) -> float:
         """The last moment this copy can start and still keep its airtime.
 
@@ -1737,7 +1758,7 @@ class ScriptDesk:
         end = offer["deadline"] if offer else json.loads(row["context_json"]).get("end")
         if end is None:
             return math.inf  # A continuous channel has no deadline.
-        words = len(copy["text"]) / SLOWEST_SPEECH_CHARS_PER_SECOND + SPEECH_PADDING_SECONDS + AIR_TICK_SECONDS
+        words = ScriptDesk._speech_budget(copy)
         song = copy["recording"]["seconds"] if copy["recording"] else 0
         if offer or copy["request_id"]:
             if now > end - song:

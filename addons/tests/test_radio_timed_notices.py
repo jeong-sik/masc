@@ -205,6 +205,133 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         waiting, later = await self.songs_around_a_silent_engine(song, requested=True, silent=60)
         self.assertEqual((waiting, later[:1]), ([], [song]))
 
+    async def last_pick_in_review(self, *, warm=True, preface=False, fillers=(256, 180)):
+        self.use(timed_minutes=[0, 30])
+        own, long, short, *_ = await self.stock(146, *fillers)
+        self.configure(after_seconds=1, min_seconds=135)
+        end = _kst_ts(23, 59) + 86400 + 60
+        left = 425 if preface else 400
+        self.now = end - left - 5
+        # Draw the long song whenever the clock offers it.
+        choose = patch("reserve_music.secrets.choice", side_effect=lambda ids: long if long in ids else ids[0])
+        choose.start()
+        self.addCleanup(choose.stop)
+        if warm:
+            await self.prepare()
+            self.assertEqual(self.air.reserve.prepared["main"].recording.track_id, long)
+        self.now = end - left
+        drafts = []
+        if preface:
+            text = ("위층에서 피아노 소리가 나요. 조금 전까지는 한 소절을 자꾸 틀리더니, "
+                    "이번에는 한 번도 멈추지 않고 쳤어요. 다음 소절이 이렇게 시작하는 거였네요. "
+                    "그동안은 앞만 들어서 뒤는 상상으로 채웠거든요. 제가 생각한 것보다 훨씬 조용하네요.")
+            drafts.append(await self.air.speak(actor="host-a", channel="main", consent=True,
+                                                delivery="scripted", text=text))
+        draft = await self.air.speak(actor="host-a", channel="main", consent=True, delivery="scripted",
+                                     text="이제 마지막 곡입니다. {song}.", track_id=own)
+        return [*drafts, draft], end, own, long, short
+
+    async def prepare_with_intro(self, seconds):
+        speak = self.voice.synthesize
+
+        async def introduction(*args, **kwargs):
+            name, _ = await speak(*args, **kwargs)
+            return name, seconds
+
+        with patch.object(self.voice, "synthesize", new=introduction):
+            await self.prepare()
+
+    async def play_around_review(self, *, warm, preface=False, fillers=(256, 180), intro=6):
+        drafts, end, own, _, short = await self.last_pick_in_review(warm=warm, preface=preface, fillers=fillers)
+        await self.prepare_with_intro(intro)
+        await self.air.tick()
+        first = self.store.current_segment()
+        self.assertEqual(first["speaker"], "station")
+        self.assertAlmostEqual(first["duration"], intro, places=3)
+        self.assertEqual((await self.boundary())["track_id"], short)
+        # Approval comes after the station has already promised and begun a recording.
+        self.now += 10
+        speak = self.voice.synthesize
+
+        async def measured(speaker, words, **kwargs):
+            name, duration = await speak(speaker, words, **kwargs)
+            return name, 24 if len(words) > 100 else duration
+
+        self.voice.synthesize = measured
+        for draft in drafts:
+            event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
+                                           (draft["script_id"],)).fetchone()
+            await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE, None, None, event, None)
+        for duration in ([24, 6] if preface else [6]):
+            line = await self.boundary()
+            self.assertEqual((line["speaker"], line["duration"]), ("host-a", duration))
+        song = await self.boundary()
+        self.assertEqual(song["track_id"], own)
+        self.assertLessEqual(song["started_at"] + song["duration"], end)
+        await self.boundary()
+        finished = self.store.get_segment(song["id"])
+        self.assertEqual(finished["status"], SegmentStatus.FINISHED)
+        self.assertEqual(finished["ends_at"] - finished["started_at"], 146)
+
+    async def test_reserve_leaves_room_for_a_whole_presenter_pick_in_review(self):
+        await self.play_around_review(warm=False)
+
+    async def test_a_ready_intro_can_yield_to_a_shorter_pair_before_playout(self):
+        await self.play_around_review(warm=True)
+
+    async def test_first_station_intro_also_counts_before_the_presenter_pick(self):
+        # 240 and 238 fit on their own. Their 12.94s intros push them over.
+        await self.play_around_review(warm=False, fillers=(240, 180, 238), intro=12.94)
+
+    async def test_a_measured_miss_gives_another_recording_a_turn(self):
+        _, _, _, long, _ = await self.last_pick_in_review(fillers=(256, 180, 200))
+        await self.prepare_with_intro(79)
+        self.assertEqual(self.air.reserve.prepared["main"].recording.track_id, long)
+        self.now += 2
+        await self.prepare()
+        await self.air.tick()
+        self.assertEqual((await self.boundary())["duration"], 200)
+
+    async def test_with_no_whole_pick_the_shortest_fresh_song_still_covers_the_wait(self):
+        _, _, _, _, short = await self.last_pick_in_review(warm=False, fillers=(285, 273))
+        await self.prepare()
+        await self.air.tick()
+        self.assertEqual((await self.boundary())["track_id"], short)
+
+    async def test_a_spoken_script_ahead_of_the_pick_needs_time_too(self):
+        # The 256s song would fit beside both introductions and the 146s song alone.
+        # The extra 24s line puts the same sequence past the hour.
+        await self.play_around_review(warm=False, preface=True)
+
+    async def test_a_failed_shorter_intro_leaves_the_original_ready_to_play(self):
+        _, _, _, long, _ = await self.last_pick_in_review()
+        with patch.object(self.air, "render_speech", new=AsyncMock(return_value=(None, 0))) as render:
+            await self.prepare()
+            render.assert_awaited_once()
+        await self.air.tick()
+        self.assertEqual((await self.boundary())["track_id"], long)
+
+    async def test_an_unexpectedly_long_intro_cannot_replace_a_ready_reserve(self):
+        _, _, _, long, _ = await self.last_pick_in_review()
+        await self.prepare_with_intro(79)
+        await self.air.tick()
+        self.assertEqual((await self.boundary())["track_id"], long)
+
+    async def test_cancel_during_the_new_intro_keeps_the_original_choice(self):
+        drafts, _, _, long, _ = await self.last_pick_in_review()
+        self.voice.on_before_finish = lambda: self.air.scripts.cancel("host-a", drafts[0]["script_id"], 1)
+        await self.prepare()
+        self.assertFalse(self.air.scripts.next_song_reserved("main"))
+        await self.air.tick()
+        self.assertEqual((await self.boundary())["track_id"], long)
+
+    async def test_a_draft_never_reorders_the_editors_list(self):
+        _, _, _, long, short = await self.last_pick_in_review(warm=False)
+        with patch.object(self.air.show_songs, "on_now", return_value=(long, short)):
+            await self.prepare()
+            await self.air.tick()
+            self.assertEqual((await self.boundary())["track_id"], long)
+
     async def songs_until_the_end_of_an_own_pick(self, **rest):
         """Where notices rest, only a song can cover the wait, and the end of the programme may cut the pick."""
         self.use(**rest)

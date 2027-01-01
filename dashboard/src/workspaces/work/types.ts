@@ -124,6 +124,16 @@ export async function callMcpToolViaCore(
   args: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<Result<{ rawText: string; parsed: unknown }, ApiError>> {
+  const reply = await callMcpToolResult(toolName, args, signal)
+  return reply.ok ? ok({ rawText: reply.value.rawText, parsed: reply.value.parsed }) : reply
+}
+
+/** Keep the typed tool result available to writes that check their receipt. */
+export async function callMcpToolResult(
+  toolName: string,
+  args: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<Result<{ rawText: string; parsed: unknown; result: Record<string, unknown> }, ApiError>> {
   if (!canAccessMemberWorkspace(authSession.peek())) {
     return err({
       kind: 'forbidden',
@@ -192,18 +202,21 @@ export async function callMcpToolViaCore(
     })
   }
 
-  const resultObj = isRecord(rpcObj.result) ? rpcObj.result : null
-  const contentArr = resultObj && Array.isArray(resultObj.content) ? resultObj.content : []
+  if (!isRecord(rpcObj.result)) return err({
+    kind: 'decode', status, code: 'invalid_rpc_result', message: 'MCP 호출 결과를 읽지 못했습니다.', retryable: false,
+  })
+  const resultObj = rpcObj.result
+  const contentArr = Array.isArray(resultObj.content) ? resultObj.content : []
   const textParts = contentArr
     .filter((c): c is Record<string, unknown> => isRecord(c) && c.type === 'text' && typeof c.text === 'string')
     .map((c) => c.text as string)
   const rawText = textParts.join('\n')
-  const isError = resultObj?.isError === true
+  const isError = resultObj.isError === true
 
   let parsed: unknown = rawText
   if (rawText.trim().startsWith('{') || rawText.trim().startsWith('[')) {
     try {
-      parsed = JSON.parse(rawText)
+      parsed = parseUniqueJson(rawText)
     } catch {
       parsed = rawText
     }
@@ -223,7 +236,7 @@ export async function callMcpToolViaCore(
     })
   }
 
-  return ok({ rawText, parsed })
+  return ok({ rawText, parsed, result: resultObj })
 }
 
 // ── 1. Goals Closed-Sum Types & Strict Decoders ───────────────────────────

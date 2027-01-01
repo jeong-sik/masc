@@ -151,12 +151,75 @@ let test_creation_keeps_only_the_stated_criteria () =
    | _ -> fail "invalid evidence was not refused before writing");
   check int "only the four accepted tasks exist" 4 (List.length (Masc.Workspace.get_tasks_raw config))
 
+let test_creation_request_lookup () =
+  Eio_main.run @@ fun env ->
+  Masc_test_deps.init_eio_clock env;
+  Masc_test_deps.with_scratch_workspace ~fs:(Eio.Stdenv.fs env) @@ fun config ->
+  ignore (Masc.Workspace.init config ~agent_name:None);
+  let dispatch config name fields =
+    let ctx : Masc.Task.Tool.context = { config; agent_name = "user"; sw = None } in
+    let schema =
+      match List.find_opt (fun (s : Masc_domain.tool_schema) -> String.equal s.name name)
+              Masc.Task.Schemas.schemas with
+      | Some s -> s.input_schema
+      | None -> failf "tool missing: %s" name
+    in
+    match Masc.Tool_input_validation.validate_args ~schema ~name ~args:(`Assoc fields) () with
+    | Error result -> result
+    | Ok args ->
+      (match Masc.Task.Tool.dispatch ~read_review:Masc.Verifier_review_publication.read_confirmed
+               ctx ~name ~args with
+      | Some result -> result
+      | None -> failf "no dispatch: %s" name)
+  in
+  let base = Unix.realpath config.Masc.Workspace.base_path in
+  let workspace path = `Assoc [
+    "base_path", `String path; "masc_root", `String (Unix.realpath (Masc.Workspace.masc_dir config))
+  ] in
+  let scope path = ["expected_workspace", workspace path; "creation_request_id", `String "monthly"] in
+  let title = "title", `String "same title" in
+  let request path = dispatch config "masc_add_task" (title :: scope path) in
+  let open Yojson.Safe.Util in
+  let success (reply : Tool_result.result) =
+    match reply with
+    | Tool_result.Completed result ->
+      check bool "acknowledged" true (member "ok" result.data |> to_bool);
+      check string "request" "monthly" (member "creation_request_id" result.data |> to_string);
+      check bool "checked workspace" true (member "workspace" result.data = workspace base);
+      result.data
+    | (Tool_result.Failed _ | Tool_result.Deferred _) as result -> fail (Tool_result.message result)
+  in
+  let inspect state expected =
+    let reopened = Masc.Workspace.default_config base in
+    let data = dispatch reopened "masc_tasks" (scope base) |> success in
+    let receipt = member "creation_receipt" data in
+    check string "outcome" state (member "state" receipt |> to_string);
+    check (list string) "only attributed tasks" expected (member "task_ids" receipt |> to_list |> List.map to_string)
+  in
+  check bool "wrong workspace refused" false (Tool_result.is_success (request (base ^ "-other")));
+  check int "wrong workspace wrote no task" 0 (List.length (Masc.Workspace.get_tasks_raw config));
+  let ordinary = dispatch config "masc_add_task" [title] in
+  check bool "old caller" true (Tool_result.is_success ordinary);
+  check bool "no unrequested acknowledgement" false
+    (List.mem_assoc "workspace" (Tool_result.data ordinary |> to_assoc));
+  inspect "not_observed" [];
+  let create () = request base |> success |> member "task_id" |> to_string in
+  let first = create () in
+  inspect "recorded" [first];
+  inspect "recorded" [first];
+  check int "checking twice created nothing" 2 (List.length (Masc.Workspace.get_tasks_raw config));
+  (* Attribution deliberately records a repeated creation as ambiguous. *)
+  let second = create () in
+  check bool "independent tasks" false (String.equal first second);
+  inspect "ambiguous" [first; second]
+
 let () =
   run "Task.Args"
     [ ( "parse_task_contract"
       , [ test_case "omitted -> Ok None (regression)" `Quick test_omitted_contract
         ; test_case "criteria reach the stored task through the public tool" `Quick
             test_creation_keeps_only_the_stated_criteria
+        ; test_case "creation lookup after reopening a workspace" `Quick test_creation_request_lookup
         ; test_case "explicit null -> Ok None" `Quick test_explicit_null_contract
         ; test_case "object -> Ok (Some _)" `Quick test_object_contract
         ; test_case "wrong type -> Error" `Quick test_wrong_type_contract

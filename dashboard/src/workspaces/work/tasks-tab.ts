@@ -34,6 +34,7 @@ import { useLateRead } from '../../core/late-read'
 import { mutationOutbox, runOutboxMutation } from '../../core/mutation-outbox'
 import { resourceCache } from '../../core/resource-cache'
 import { acceptsVerdict, beginVerdictRead, pendingVerdictTargets, verdictTarget } from './verification-verdict'
+import { checkCreation, createTask, pendingCreation, stopCheckingCreation } from './task-creation'
 import { cancelTask, linkGoal, submitVerdict, taskWriteFailure } from './task-operation'
 import { VerificationEvidenceFiles } from './verification-evidence-files'
 import { HarnessCorrections } from './harness-corrections'
@@ -437,6 +438,9 @@ export function TasksTab(props: TasksTabProps) {
   const changeDraft = (patch: Partial<TaskDraft>) => setDraft(current => ({ ...current, ...patch }))
   const [createError, setCreateError] = useState<string | null>(null)
   const createForm = useRef<HTMLFormElement>(null)
+  const waitingDraft = useRef<{ id: string; draft: TaskDraft } | null>(null)
+  const draftEpoch = useRef(epoch)
+  const [stopAskedFor, setStopAskedFor] = useState<string | null>(null)
 
   // Mutations & Detail controls
   const [linkGoalId, setLinkGoalId] = useState('')
@@ -468,6 +472,14 @@ export function TasksTab(props: TasksTabProps) {
   const mountedRef = useRef(true)
 
   useEffect(() => {
+    if (draftEpoch.current !== epoch) {
+      draftEpoch.current = epoch
+      waitingDraft.current = null
+      setDraft(blankTask)
+      setCreateError(null)
+      setShowCreateTask(false)
+      setStopAskedFor(null)
+    }
     actionBusyRef.current = false
     deleteBusyRef.current = false
     pendingDeleteFocusRef.current = null
@@ -489,6 +501,7 @@ export function TasksTab(props: TasksTabProps) {
   const canReadMember = canAccessMemberWorkspace(session)
   const sharedReadOnly = isSharedWorkspaceReadOnly(session)
   const canWriteTasks = canWriteWorkspaceContent(session)
+  const creation = canWriteTasks ? pendingCreation() : null
   const canAdminTask = canManageWorkspaceContent(session)
   const canReadTaskVerifications = canReadMember && !sharedReadOnly
 
@@ -517,7 +530,7 @@ export function TasksTab(props: TasksTabProps) {
       const executionStart = resourceCache.readStartedAt(executionKey)
       if (planningStart !== null && executionStart !== null) {
         mutationOutbox.reconcileDomain('task', 'not_applied', {
-          actionKinds: ['task_create', 'task_claim', 'task_start', 'task_release', 'task_cancel', 'task_link_goal'],
+          actionKinds: ['task_claim', 'task_start', 'task_release', 'task_cancel', 'task_link_goal'],
           readStartedAt: Math.min(planningStart, executionStart),
         })
       }
@@ -750,7 +763,8 @@ export function TasksTab(props: TasksTabProps) {
 
   const handleCreateTask = async (e: SyntheticEvent) => {
     e.preventDefault()
-    if (!canWriteWorkspaceContent(authSession.peek()) || actionBusyRef.current || deleteBusyRef.current) return
+    if (!canWriteWorkspaceContent(authSession.peek()) || actionBusyRef.current || deleteBusyRef.current
+      || pendingCreation() || !isEpochCurrent(epoch)) return
     if (taskDescMedia.uploading) {
       setCreateError('이미지 업로드가 끝난 뒤 Task를 생성할 수 있습니다.')
       return
@@ -760,52 +774,64 @@ export function TasksTab(props: TasksTabProps) {
       setCreateError('Task 제목을 입력하세요.')
       return
     }
-    const submittedForm = createForm.current
-    const startEpoch = currentSessionEpoch()
+    await finishCreation({ kind: 'new', form: createForm.current, args })
+  }
+
+  const finishCreation = async (intent:
+    | { kind: 'new'; form: HTMLFormElement | null; args: ReturnType<typeof taskArguments> }
+    | { kind: 'lookup'; id: string },
+  ) => {
+    if (actionBusyRef.current || deleteBusyRef.current || !isEpochCurrent(epoch)) return
+    const workspaceId = activeWorkspaceId.peek()
+    const current = () => isEpochCurrent(epoch) && workspaceId === activeWorkspaceId.peek()
+      && canWriteWorkspaceContent(authSession.peek())
+    const visible = () => mountedRef.current && (intent.kind === 'lookup'
+      || (intent.form !== null && intent.form === createForm.current))
+    const tell = (message: string) => {
+      if (intent.kind === 'new' && visible()) setCreateError(message)
+      else pushShellToast(message, 'error')
+    }
     actionBusyRef.current = true
-    setBusyAction('create-task')
+    setBusyAction(intent.kind === 'new' ? 'create-task' : 'check-task')
     setCreateError(null)
-    let res: Awaited<ReturnType<typeof callMcpToolViaCore>>
+    setStopAskedFor(null)
     try {
-      res = await runOutboxMutation(
-        {
-          domain: 'task',
-          actionKind: 'task_create',
-          targetId: args.title,
-          payload: args,
-        },
-        () => callMcpToolViaCore('masc_add_task', args),
-      )
+      const workspace = await readWorkspacePrecondition()
+      if (!current() || !visible()) return
+      if (!workspace.ok) return tell(workspace.error.message)
+      const result = intent.kind === 'new'
+        ? await createTask(intent.args, workspace.value)
+        : await checkCreation(intent.id, workspace.value)
+      if (!current() || result.kind === 'stale') return
+      if (result.kind === 'refused') return tell(`Task 생성 실패 · ${result.detail}`)
+      if (result.kind === 'uncertain') {
+        const prior = pendingCreation()
+        if (intent.kind === 'new' && prior && mountedRef.current) waitingDraft.current = { id: prior.id, draft }
+        if (!visible()) pushShellToast('Task 생성 결과를 확인하지 못했습니다. 작업 화면에서 생성 기록을 확인하세요.', 'warning')
+      } else {
+        // Closing and reopening can preserve a draft. A different draft must
+        // survive both a late reply and a later receipt lookup.
+        const submitted = intent.kind === 'new' ? draft
+          : waitingDraft.current?.id === intent.id ? waitingDraft.current.draft : null
+        waitingDraft.current = null
+        if (mountedRef.current && submitted) {
+          setDraft(current => current === submitted ? { ...blankTask, priority: submitted.priority } : current)
+          if (visible() && submitted === draft) {
+            taskDescMedia.reset()
+            setShowCreateTask(false)
+          }
+        }
+        pushShellToast(result.kind === 'created' ? `Task ${result.taskId} 생성 완료`
+          : `Task ${result.taskId}의 생성 기록을 확인했습니다.`, 'success')
+      }
+      resourceCache.invalidateTopic('tasks')
+      if (mountedRef.current) void loadTaskSources('manual')
     } finally {
-      if (isEpochCurrent(startEpoch)) {
+      if (isEpochCurrent(epoch)) {
         actionBusyRef.current = false
         if (mountedRef.current) setBusyAction(null)
       }
     }
-    if (!isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
-      const message = `Task 생성 실패: ${res.error.message}`
-      // The form can be closed, or its screen left, before the server answers.
-      if (mountedRef.current && createForm.current && createForm.current === submittedForm) setCreateError(message)
-      else pushShellToast(message, 'error')
-      if (mutationOutbox.isTargetReconciling('task', args.title)) {
-        resourceCache.invalidateTopic('tasks')
-        void loadTaskSources('manual')
-      }
-      return
-    }
-    // Closing and reopening can keep the submitted draft. Cancelling it
-    // starts a different draft whose priority belongs to the new task.
-    if (mountedRef.current) {
-      setDraft(current => current === draft ? { ...blankTask, priority: draft.priority } : current)
-      if (createForm.current === submittedForm) {
-        taskDescMedia.reset()
-        setShowCreateTask(false)
-      }
-    }
-    pushShellToast(`Task "${args.title}" 생성 완료`, 'success')
-    resourceCache.invalidateTopic('tasks')
-    await loadTaskSources('manual')
   }
 
   const handleTaskTransition = async (task: TaskItem, action: 'claim' | 'start' | 'release') => {
@@ -1078,6 +1104,30 @@ export function TasksTab(props: TasksTabProps) {
         <${HarnessCorrections} />
       </div>
 
+      ${creation && !creation.busy && html`
+        <div className="wk-notice wk-notice--warn" role="status">
+          <div>${creation.detail}</div>
+          <div>생성 요청 <code>${creation.id}</code> · 다시 확인해도 새 Task를 만들지 않습니다.</div>
+          <div className="wk-actions">
+            <button type="button" className="btn-ghost" disabled=${busyAction !== null}
+              onClick=${() => void finishCreation({ kind: 'lookup', id: creation.id })}>생성 결과 다시 확인</button>
+            ${stopAskedFor === creation.id ? html`
+              <span>이전 요청은 취소되지 않습니다. 같은 내용을 새로 보내면 Task가 중복될 수 있습니다.</span>
+              <button type="button" className="btn-ghost" onClick=${() => setStopAskedFor(null)}>계속 확인</button>
+              <button type="button" className="btn-ghost" disabled=${busyAction !== null}
+                onClick=${() => {
+                  stopCheckingCreation(creation.id)
+                  setStopAskedFor(null)
+                  waitingDraft.current = null
+                }}>중복 가능성을 확인하고 기록 닫기</button>
+            ` : html`
+              <button type="button" className="btn-ghost" disabled=${busyAction !== null}
+                onClick=${() => setStopAskedFor(creation.id)}>이 요청 확인 중단</button>
+            `}
+          </div>
+        </div>
+      `}
+      ${creation?.busy && html`<div className="wk-notice" role="status">${creation.detail}</div>`}
       ${canWriteTasks && showCreateTask && html`
         <form ref=${createForm} className="wk-form wk-inset" onSubmit=${handleCreateTask}>
           <div className="wk-section-title">새 Task 추가</div>
@@ -1118,7 +1168,7 @@ export function TasksTab(props: TasksTabProps) {
             >
               ${taskDescMedia.uploading ? '업로드 중…' : '이미지 첨부'}
             </button>
-            <button type="submit" className="btn-primary" disabled=${busyAction !== null || taskDescMedia.uploading}>${busyAction === 'create-task' ? '생성 중…' : '생성'}</button>
+            <button type="submit" className="btn-primary" disabled=${creation !== null || busyAction !== null || taskDescMedia.uploading}>${busyAction === 'create-task' ? '생성 중…' : '생성'}</button>
             <button type="button" className="btn-ghost" onClick=${discardTaskDraft}>취소</button>
           </div>
         </form>

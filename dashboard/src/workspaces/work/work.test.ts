@@ -44,6 +44,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { resetShellStateForTests, shellToasts, viewportWidth } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, type SignedInSession } from '../../test-support/auth-session'
+import { answerReceipt } from '../../test-support/keeper-answer'
 import { mapRelayCandleTabLedger } from '../../api/candle-relay'
 import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
@@ -2061,7 +2062,8 @@ describe('workspaces/work', () => {
 
   it.each([
     {
-      status: 200, receipt: { ask_id: 'ask-receipt', recorded: true },
+      status: 200, receipt: { ask_id: 'ask-receipt', keeper: 'sangsu', recorded: true,
+        actor: makeSignedInSession().accountId, answer_count: 1, answered_question_ids: ['reason'], open_remaining: null },
       message: '답변을 기록했습니다.', shown: null,
     },
     {
@@ -4301,7 +4303,7 @@ describe('workspaces/work', () => {
         const id = String((JSON.parse(String(init.body)) as Record<string, unknown>).ask_id)
         answered.push(id)
         if (where === 'reopened') await receipt
-        return jsonResponse({ ask_id: id, state: 'answered', recorded: true })
+        return jsonResponse(answerReceipt(JSON.parse(String(init.body))))
       }
       if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) {

@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
 import { signal } from '@preact/signals-react'
+import { authSession, resetAuthStateForTests } from '../../../core/auth'
+import { makeSignedInSession } from '../../../test-support/auth-session'
+import { answerReceipt } from '../../../test-support/keeper-answer'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement } from 'react'
@@ -110,7 +113,7 @@ describe('LookFrame', () => {
     pendingAsks.value = [ask('ask-1')]
     hitlSourceStatus.value = { ...hitlSourceStatus.peek(), asks: { kind: 'ok' } }
   })
-  afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  afterEach(() => { cleanup(); resetAuthStateForTests(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
   it('adopts scoped card styles and removes only the sheet belonging to the frame', async () => {
     const prior = document.adoptedStyleSheets
@@ -459,7 +462,10 @@ describe('LookFrame', () => {
   })
 
   it('sends the answer put down for a question, and keeps what was put down while its card is closed', async () => {
-    const sent = vi.fn(async (_input: unknown, _init?: RequestInit) => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const sent = vi.fn(async (input: unknown, init?: RequestInit) => Response.json(
+      String(input).endsWith('/keepers/ask-answer') ? answerReceipt(JSON.parse(String(init?.body))) : { ok: true },
+    ))
     vi.stubGlobal('fetch', sent)
     const { press } = await opened()
     const question: Thing = { kind: 'ask', id: 'ask-1' }
@@ -471,8 +477,10 @@ describe('LookFrame', () => {
     press(question)
     expect(send().disabled).toBe(false)
     await act(async () => { fireEvent.click(send()) })
-    const call = sent.mock.calls.find(([url]) => String(url).includes('/keepers/ask-answer'))
-    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+    await waitFor(() => expect(pendingAsks.peek()).toHaveLength(0))
+    const calls = sent.mock.calls.filter(([url]) => String(url).includes('/keepers/ask-answer'))
+    expect(calls).toHaveLength(1)
+    expect(JSON.parse(String(calls[0]?.[1]?.body))).toMatchObject({
       name: 'ada', ask_id: 'ask-1', answers: [{ question_id: 'q', response: { kind: 'chose', choice_ids: ['r'] } }],
     })
   })

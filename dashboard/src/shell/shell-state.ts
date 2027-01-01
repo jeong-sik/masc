@@ -26,6 +26,7 @@ import {
 } from '../core/auth'
 import { graphql } from 'relay-runtime'
 import { readDashboardGateQueue } from '../api/dashboard-gate-queue-read'
+import { askTarget } from '../api/keeper-asks'
 import { readOpenKeeperAsks, type OpenKeeperAsk } from '../api/keeper-asks-read'
 import { decideKeeperTool, decisionFailureText, mayBeDecided, readKeeperToolApprovals, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
 import { fetchRelayQuery, type FetchRelaySnapshotOptions } from '../core/relay-environment'
@@ -1424,7 +1425,7 @@ function fetchSingleHitlSource(
             prompt: promptSummary ?? 'Keeper awaiting operator answer',
             workspaceId,
           }))
-          if (read.pending) read.release(['ask_answer'], asksRes.value.map(ask => ask.askId))
+          if (read.pending) read.release(['ask_answer'], asksRes.value.map(askTarget))
           setHitlSourceState('asks', { kind: 'ok' })
         } else {
           recordHitlReadFailure('asks', 'Keeper asks queue', asksRes.error, startEpoch, reqOpts.fetchImpl)

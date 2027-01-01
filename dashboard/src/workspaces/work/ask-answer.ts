@@ -2,10 +2,7 @@
  * An answer to the questions of an ask: what is put down for each, the answers the server reads, and the sending of
  * them to a Keeper. `ask-progress.ts` keeps what is put down and sends through here.
  */
-import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
-import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
-import { runOutboxMutation } from '../../core/mutation-outbox'
-import { apiMutate, decodeFailed } from '../../core/transport'
+import { askNeedsRecheck, decodeAskAnswerRefusal, recordKeeperAnswer, type AskAnswers, type AskResponse } from '../../api/keeper-asks'
 import type { AskQuestionItem, KeeperAskItem } from './types'
 
 /**
@@ -29,11 +26,6 @@ export function withAnswer(draft: AskDraft, questionId: string, change: Partial<
   return new Map(draft).set(questionId, { ...(draft.get(questionId) ?? NO_ANSWER), ...change })
 }
 
-type AskResponse =
-  | { readonly kind: 'chose'; readonly choice_ids: readonly string[] }
-  | { readonly kind: 'wrote'; readonly text: string }
-  | { readonly kind: 'skipped' }
-
 /** The server takes choices or words. Words beside a choice go under its name, so the Keeper hears both. */
 function responseOf(question: AskQuestionItem, answer: AskAnswerDraft): AskResponse | null {
   if (answer.isSkipped) return { kind: 'skipped' }
@@ -47,7 +39,7 @@ function responseOf(question: AskQuestionItem, answer: AskAnswerDraft): AskRespo
 }
 
 /** Answers as the server takes them, one for each question. */
-export type AskAnswers = readonly { readonly question_id: string; readonly response: AskResponse }[]
+export type { AskAnswers }
 
 /** The answers to send, or the questions that have none yet. A question is skipped only when the operator says so. */
 export function answersOf(questions: readonly AskQuestionItem[], draft: AskDraft):
@@ -91,46 +83,13 @@ export async function sendAskAnswer(
   ask: Pick<KeeperAskItem, 'askId' | 'keeper'>,
   answers: AskAnswers,
 ): Promise<AskAnswerOutcome> {
-  const payload = {
-    name: ask.keeper,
-    ask_id: ask.askId,
-    answers,
-  }
-  const res = await runOutboxMutation<unknown>(
-    {
-      domain: 'approval',
-      actionKind: 'ask_answer',
-      targetId: ask.askId,
-      payload,
-      classifySuccess: (value) =>
-        readAskAnswerRecorded(value, ask.askId) === true
-          ? 'confirmed'
-          : { kind: 'reconciling', error: decodeFailed('답변 기록 여부를 확인할 수 없습니다.') },
-      classifyError: (error) => {
-        const refusal = decodeAskAnswerRefusal(error.status, error.body, ask.askId)
-        if (refusal === 'recording_unconfirmed') return 'reconciling'
-        if (refusal !== null) return 'rejected'
-        if (error.status !== null && error.status >= 500 && readAskAnswerRecorded(error.body, ask.askId) === false) {
-          return 'rejected'
-        }
-        return error.kind === 'decode' || error.kind === 'network' || error.kind === 'timeout'
-          || error.kind === 'aborted' || (error.status !== null && error.status >= 500)
-          ? 'reconciling'
-          : 'rejected'
-      },
-    },
-    () =>
-      apiMutate<unknown>('POST', '/api/v1/keepers/ask-answer', payload, {
-        timeoutMs: DEFAULT_POST_TIMEOUT_MS,
-      }),
-  )
+  const res = await recordKeeperAnswer(ask, answers)
   const unconfirmed: AskAnswerRefusal = {
     kind: 'unsure',
     message: '답변 기록 여부를 확인할 수 없습니다. 질문 상태를 다시 확인합니다.',
   }
-  if (res.ok) {
-    return readAskAnswerRecorded(res.value, ask.askId) === true ? { kind: 'recorded' } : unconfirmed
-  }
+  if (res.ok) return { kind: 'recorded' }
+  if (askNeedsRecheck(ask, res.error)) return unconfirmed
   const { kind, status, body, message } = res.error
   switch (decodeAskAnswerRefusal(status, body, ask.askId)) {
     case 'keeper_shutting_down':
@@ -145,10 +104,6 @@ export async function sendAskAnswer(
     case 'recording_unconfirmed':
       return unconfirmed
     case null: {
-      const unconfirmedServerFailure = status !== null && status >= 500
-        && readAskAnswerRecorded(body, ask.askId) !== false
-      if (kind === 'decode' || kind === 'network' || kind === 'timeout'
-        || kind === 'aborted' || unconfirmedServerFailure) return unconfirmed
       if (kind === 'conflict_cas' || status === 409) return { kind: 'unsure', message: '질문 상태를 다시 확인합니다.' }
       return { kind: 'refused', message: `Ask 답변 제출 실패: ${message}` }
     }

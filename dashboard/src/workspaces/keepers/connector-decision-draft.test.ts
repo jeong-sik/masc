@@ -8,7 +8,9 @@ import { html } from '../../lib/html'
 import { toolDecisionTarget } from '../../shell/inbox-decisions'
 import { resetShellStateForTests, submitInboxToolApproval } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { answerReceipt } from '../../test-support/keeper-answer'
 import { sendAskAnswer } from '../work/ask-answer'
+import { askTarget } from '../../api/keeper-asks'
 import { DecisionPanel } from './connector-decision-panel'
 import { useTimelineDecisions } from './connector-decision-read'
 import { TimelineColumns, type TimeScale } from './connector-timeline-columns'
@@ -221,7 +223,7 @@ it.each(['gateway timeout', 'gone in timeline', 'gone in inbox'])('holds the oth
 it('routes connector timeline ask answers through mutationOutbox and shares reconciling locks with Inbox', async () => {
   authSession.value = makeSignedInSession()
   let askPostCalls = 0
-  let nextAskPostSucceeds = false
+  let nextAskPost: 'uncertain' | 'refused' | 'success' = 'uncertain'
   let asksReadFail = false
   const askRow = {
     id: 'ask-node-1',
@@ -243,7 +245,7 @@ it('routes connector timeline ask answers through mutationOutbox and shares reco
     resolution: { __typename: 'KeeperAskOpen', open: true },
   }
 
-  vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
     if (url.pathname === '/api/v1/connector-inputs') return Response.json({ pending: [] })
     if (url.pathname === '/api/v1/external-activity/gate') {
@@ -259,10 +261,13 @@ it('routes connector timeline ask answers through mutationOutbox and shares reco
     }
     if (url.pathname === '/api/v1/keepers/ask-answer') {
       askPostCalls += 1
-      if (!nextAskPostSucceeds) {
+      if (nextAskPost === 'refused') {
+        return Response.json({ ask_id: 'ask-99', recorded: false, error: 'unavailable' }, { status: 500 })
+      }
+      if (nextAskPost === 'uncertain') {
         return Response.json({ error: 'upstream lost' }, { status: 502 })
       }
-      return Response.json({ ok: true, ask_id: 'ask-99', recorded: true })
+      return Response.json(answerReceipt(JSON.parse(String(init?.body))))
     }
     if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') {
       if (asksReadFail) return Response.json({ error: 'unavailable' }, { status: 503 })
@@ -285,7 +290,7 @@ it('routes connector timeline ask answers through mutationOutbox and shares reco
   )
   expect(inboxOutcome.kind).toBe('unsure')
   expect(askPostCalls).toBe(1)
-  expect(mutationOutbox.isTargetReconciling('approval', 'ask-99')).toBe(true)
+  expect(mutationOutbox.isTargetReconciling('approval', askTarget({ keeper: 'studio', askId: 'ask-99' }))).toBe(true)
 
   // Attempting to submit from Connector Timeline before an authoritative refresh MUST send 0 POSTs.
   asksReadFail = true
@@ -297,24 +302,32 @@ it('routes connector timeline ask answers through mutationOutbox and shares reco
   await ready()
 
   const otherAnswer = () => sendAskAnswer(
-    { askId: 'ask-other', keeper: 'other' },
+    { askId: 'ask-99', keeper: 'other' },
     [{ question_id: 'q1', response: { kind: 'wrote', text: '네' } }],
   )
   expect((await otherAnswer()).kind).toBe('unsure')
   expect(askPostCalls).toBe(2)
-  // Authoritative Connector Timeline refresh unlocks `ask-99` so an explicit retry succeeds.
+  // The timeline read covers only studio, not another Keeper's namesake.
   asksReadFail = false
-  nextAskPostSucceeds = true
+  nextAskPost = 'refused'
   fireEvent.click(refresh())
   await ready()
-  expect(mutationOutbox.isTargetReconciling('approval', 'ask-99')).toBe(false)
-  expect(mutationOutbox.isTargetReconciling('approval', 'ask-other')).toBe(true)
+  expect(mutationOutbox.isTargetReconciling('approval', askTarget({ keeper: 'studio', askId: 'ask-99' }))).toBe(false)
+  expect(mutationOutbox.isTargetReconciling('approval', askTarget({ keeper: 'other', askId: 'ask-99' }))).toBe(true)
   await otherAnswer()
   expect(askPostCalls).toBe(2)
 
   fireEvent.click(view.getByRole('button', { name: '답변 보내기' }))
-  await waitFor(() => expect(view.getByRole('status').textContent).toContain('답변이 기록되었습니다'))
+  await waitFor(() => expect(view.getByRole('status').textContent).toContain('답변 제출 실패'))
+  await ready()
   expect(askPostCalls).toBe(3)
+  expect(view.getByRole('textbox')).toHaveProperty('value', '진행합니다')
+  expect(mutationOutbox.isTargetReconciling('approval', askTarget({ keeper: 'studio', askId: 'ask-99' }))).toBe(false)
+
+  nextAskPost = 'success'
+  fireEvent.click(view.getByRole('button', { name: '답변 보내기' }))
+  await waitFor(() => expect(view.getByRole('status').textContent).toContain('답변이 기록되었습니다'))
+  expect(askPostCalls).toBe(4)
 })
 
 it('only reopens a pending Gate row in this Keeper selection and never a mode from queue reads', async () => {

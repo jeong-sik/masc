@@ -316,6 +316,17 @@ let test_retained_origins () =
   | _ -> Alcotest.fail "ledger cancellation became an ordinary answer"
 ;;
 
+(* Leave the turn ledger intact. It is the entry directly under keepers/
+   that inventory discovery must reject without following the link. *)
+let with_linked_inventory_entry config keeper check =
+  let entry = Filename.concat (Workspace.keepers_runtime_dir config) keeper in
+  let saved = Filename.concat config.base_path (keeper ^ ".saved") in
+  Unix.rename entry saved;
+  Fun.protect ~finally:(fun () -> Unix.rename saved entry) @@ fun () ->
+  Unix.symlink saved entry;
+  Fun.protect ~finally:(fun () -> Unix.unlink entry) check
+;;
+
 let test_discovery_failures () =
   workspace @@ fun _ config ->
   let root = turn_ref "root" in
@@ -344,12 +355,15 @@ let test_discovery_failures () =
     Out_channel.with_open_bin path (fun _ -> ());
     Fun.protect ~finally:(fun () -> Unix.unlink path) check
   in
-  let peer = Keeper_types_support.keeper_turn_record_store config "beta" in
-  obstruct (Dated_jsonl.base_dir peer) (fun () ->
+  let peer_failure label () =
     let restricted = read only_alpha |> data "causalWaterfall" in
-    Alcotest.(check bool) "hidden ledger damage cannot change the answer" true
+    Alcotest.(check bool) ("hidden " ^ label ^ " damage cannot change the answer") true
       (Yojson.Safe.equal before restricted);
-    unavailable "authorized turn ledger");
+    unavailable ("authorized " ^ label)
+  in
+  let peer = Keeper_types_support.keeper_turn_record_store config "beta" in
+  obstruct (Dated_jsonl.base_dir peer) (peer_failure "turn ledger");
+  with_linked_inventory_entry config "beta" (peer_failure "Keeper inventory entry");
   let passages =
     Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Patchbay_passages
   in
@@ -423,6 +437,7 @@ let test_privacy () =
       Alcotest.(check bool) label true (Yojson.Safe.equal expected actual))
       [ "page at capacity", before, read ()
       ; "page with space", before, default_page root
+      ; "damaged inventory entry for " ^ peer, before, with_linked_inventory_entry config peer read
       ; "wake from a hidden sender", no_parent, default_page wake
       ; "delegation from a hidden sender", no_delegate, default_page delegated_turn ])
     [private_name; shared_name];
@@ -550,8 +565,21 @@ let test_scorecard () =
   save latest (scorecard ~official_tag:"internal_smoke" ());
   unavailable ();
   let smoke = scorecard ~official_tag:"official_external" in
+  (* For one Task, scorecard.py rounds 1 - 159/160 down and 1/160 up. *)
+  let one_of_160 =
+    smoke ~episodes:160 ~passed:1 ~smoke_rate:0.0063 ~k:1 ~pass_at_1:0.0062 ~pass_at_k:0.0062
+  in
+  save latest (one_of_160 ~pass_hat_k:0.0063 ());
+  let rounded = read () in
+  Alcotest.(check string) "independently rounded k=1 rates" "AVAILABLE" (string "status" rounded);
+  let cohort = List.hd (rows "cohorts" (Json.member "internalSmoke" rounded)) in
+  List.iter (fun (field, expected) ->
+    Alcotest.(check (float 1e-9)) field expected (Json.member field cohort |> Json.to_number))
+    ["passAt1", 0.0062; "passAtK", 0.0062; "passHatK", 0.0063];
   List.iter (fun invalid -> save latest invalid; unavailable ())
     [ smoke ~smoke_rate:0.5 ()
+    ; one_of_160 ~pass_hat_k:0.0064 ()
+    ; one_of_160 ~pass_hat_k:0.0060 ()
     ; smoke ~pass_at_1:0. ()
     ; smoke ~passed:0 ~smoke_rate:0. ~pass_at_1:1. ()
     ; smoke ~passed:1 ~smoke_rate:0.5 ~pass_at_1:0. ()

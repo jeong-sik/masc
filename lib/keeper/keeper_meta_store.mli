@@ -112,9 +112,11 @@ type retained_keepers =
   }
 
 val retained_keepers_read_only_result :
-  Workspace.config -> (retained_keepers, string) result
+  ?reads_keeper:(string -> bool) -> Workspace.config -> (retained_keepers, string) result
 (** Read without creating or repairing state. A refused name does not keep the
-    caller from the Keepers. *)
+    caller from the Keepers. With [reads_keeper], inspect only entries that
+    can belong to an admitted Keeper. Failure to inspect the inventory root
+    or an admitted entry is still an error. *)
 
 val refused_keeper_names_read_only_result :
   base_path:string -> definition_paths:string list -> (refused_keeper list, string) result

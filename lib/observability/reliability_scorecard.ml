@@ -61,7 +61,7 @@ let rate json key =
 ;;
 
 (* scorecard.py rounds probabilities to four decimal places. *)
-let rounding = 0.00005 +. Float.epsilon
+let rate_unit = 1e-4
 
 let sample json =
   let* () = unique json in
@@ -76,7 +76,8 @@ let sample json =
     | None -> scored_episodes = 0
     | Some value ->
       scored_episodes > 0 &&
-      Float.abs (value -. (float_of_int passed /. float_of_int scored_episodes)) <= rounding
+      Float.abs (value -. (float_of_int passed /. float_of_int scored_episodes))
+      <= rate_unit /. 2. +. Float.epsilon
   in
   if scored_episodes + unscored_episodes <> episodes || passed > scored_episodes
      || not consistent_rate
@@ -90,7 +91,11 @@ let sample json =
 let consistent_metrics sample ~k ~pass_at_1 ~pass_at_k ~pass_hat_k =
   let scored = sample.scored_episodes and passed = sample.passed in
   let failed = scored - passed in
-  let possible p = (passed > 0 || p = 0.) && (failed > 0 || p = 1.) in
+  (* Independently rounded metrics can land one unit apart, even at k = 1
+     where the writer computes 1 - failed/scored and passed/scored. *)
+  let tolerance = rate_unit +. Float.epsilon in
+  let close a b = Float.abs (a -. b) <= tolerance in
+  let possible p = (passed > 0 || close p 0.) && (failed > 0 || close p 1.) in
   let first =
     match pass_at_1 with
     | None -> scored = 0
@@ -101,21 +106,22 @@ let consistent_metrics sample ~k ~pass_at_1 ~pass_at_k ~pass_hat_k =
          bound applies to failures in the complementary probability. *)
       let denominator = float_of_int ((scored + 1) / 2) *. float_of_int ((scored + 2) / 2) in
       scored > 0 && possible p
-      && p +. rounding >= float_of_int passed /. denominator
-      && 1. -. p +. rounding >= float_of_int failed /. denominator
+      && p +. tolerance >= float_of_int passed /. denominator
+      && 1. -. p +. tolerance >= float_of_int failed /. denominator
   in
   let repeated =
     match pass_at_k, pass_hat_k with
     | None, None -> scored = 0 || k > 1
     | Some _, None | None, Some _ -> false
     | Some any, Some all ->
-      scored >= k && possible any && possible all && all <= any
-      && (passed >= k || all = 0.) && (failed >= k || any = 1.)
+      scored >= k && possible any && possible all && all <= any +. tolerance
+      && (passed >= k || close all 0.) && (failed >= k || close any 1.)
       (* When k consumes the whole cohort, a reported k metric implies
          one scored task. Compare against the unrounded ratio. *)
       && (scored <> k || Option.exists (fun p ->
-            Float.abs (p -. float_of_int passed /. float_of_int scored) <= rounding) pass_at_1)
-      && (k <> 1 || (pass_at_1 = Some any && all = any))
+            close p (float_of_int passed /. float_of_int scored)) pass_at_1)
+      && (k <> 1 || (close all any
+                     && Option.exists (fun p -> close p any && close p all) pass_at_1))
   in
   k > 0 && first && repeated
 ;;

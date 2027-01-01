@@ -153,8 +153,9 @@ let scan store decode visit =
 ;;
 
 let openings config ~readable ~limit =
-  let* inventory = discovery (Keeper_meta_store.retained_keepers_read_only_result config) in
-  let names = List.filter readable inventory.names in
+  let* inventory =
+    discovery (Keeper_meta_store.retained_keepers_read_only_result ~reads_keeper:readable config)
+  in
   let scan_keeper visit name =
     let decode json =
       let open Option.Syntax in
@@ -175,7 +176,7 @@ let openings config ~readable ~limit =
       let* () = scan_keeper visit name in
       scan_all visit rest
   in
-  Ok (replay ~limit (fun visit -> scan_all visit names))
+  Ok (replay ~limit (fun visit -> scan_all visit inventory.names))
 ;;
 
 let deliveries config ~readable ~limit =

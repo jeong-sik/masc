@@ -158,21 +158,50 @@ alphaTex 네이티브 프로그램을 쓰면 되돌릴 때도 실행 파일과 J
 설정은 Linux 워커의 `/opt/masc-pool/compute.toml`에 있습니다. v0.97.0의 업데이트는 이 줄을 지워 주지 않습니다.
 
 1. v0.97.0 서버를 켜고 Keeper에게 새 일을 주지 않습니다. 실행 중인 VM이 모두 꺼질 때까지 기다립니다. 워커는 아직 v0.98.0으로 돌고 있습니다.
-2. 작업 공간 폴더에서 줄을 지웁니다. 원본은 `compute.toml.v0.98.0`으로 남습니다. 켜져 있는 워커는 설정을 다시 읽지 않으니 그대로 돕니다.
+2. 작업 공간 폴더에서 v0.98.0 워커 패키지의 SHA-256을 확인해 적어 둡니다. 해시를 확인한 뒤에만 다음 명령으로 설정의 줄을 지웁니다. 원본은 `compute.toml.v0.98.0`으로 남습니다. 켜져 있는 워커는 설정을 다시 읽지 않으니 그대로 돕니다.
 
    ```sh
    worker=$(python3 -c 'import json; print(json.load(open(".masc/ssh/firecracker/worker.json"))["name"])')
-   limactl shell "$worker" -- sudo -n sed -i.v0.98.0 '/^answer_timeout_sec = /d' /opt/masc-pool/compute.toml
+   limactl shell "$worker" -- sudo -n sha256sum /opt/masc-pool/worker.pyz
    ```
-
-3. 바로 이어서 v0.97.0의 Sandboxes 화면에서 **워커 서비스와 게스트 업데이트**를 누릅니다. 그사이에 워커나 컴퓨터를 다시 켜지 않습니다.
-4. 업데이트가 실패하면 v0.97.0은 v0.98.0 워커로 복구를 시도합니다. 그 워커는 줄이 없어 켜지지 않습니다. 원본을 되돌리고 서비스를 켠 뒤 [로그](FIRECRACKER.md#워커-서비스-점검과-복구)에서 원인을 봅니다.
 
    ```sh
-   limactl shell "$worker" -- sudo -n cp -p /opt/masc-pool/compute.toml.v0.98.0 /opt/masc-pool/compute.toml
-   limactl shell "$worker" -- sudo -n systemctl reset-failed masc-pool.service
-   limactl shell "$worker" -- sudo -n systemctl start masc-pool.service
+   limactl shell "$worker" -- sudo -n test ! -e /opt/masc-pool/compute.toml.v0.98.0 &&
+     limactl shell "$worker" -- sudo -n sed -i.v0.98.0 '/^answer_timeout_sec = /d' /opt/masc-pool/compute.toml
    ```
+
+   백업 파일이 이미 있으면 이전 시도에서 남은 것인지 아래 실패 확인 절차로 먼저 확인합니다.
+
+3. 바로 이어서 v0.97.0의 Sandboxes 화면에서 **워커 서비스와 게스트 업데이트**를 누릅니다. 그사이에 워커나 컴퓨터를 다시 켜지 않습니다.
+
+#### 업데이트가 실패로 표시되거나 접속이 끊겼을 때
+
+화면에 실패가 떠도 Linux에서는 교체 작업이 계속되거나, 교체가 끝난 뒤 마지막 게스트 점검만 실패했을 수 있습니다. 작업 공간 폴더에서 워커 이름을 다시 읽어 교체 작업 상태와 [로그](FIRECRACKER.md#워커-서비스-점검과-복구)를 확인합니다.
+
+```sh
+worker=$(python3 -c 'import json; print(json.load(open(".masc/ssh/firecracker/worker.json"))["name"])')
+limactl shell "$worker" -- systemctl show -p LoadState -p ActiveState -p SubState masc-pool-shim-update.service
+limactl shell "$worker" -- sudo -n journalctl -n 80 --no-pager -u masc-pool-shim-update.service -u masc-pool.service
+```
+
+교체 작업이 끝난 것을 확인한 뒤 현재 패키지와 설정을 읽습니다. 교체 중이거나 접속이 되지 않아 결과를 확인할 수 없으면, 확인이 될 때까지 설정을 복원하거나 업데이트를 다시 누르지 않습니다.
+
+```sh
+limactl shell "$worker" -- sudo -n sha256sum /opt/masc-pool/worker.pyz
+limactl shell "$worker" -- sudo -n grep -n '^[[:space:]]*answer_timeout_sec[[:space:]]*=' /opt/masc-pool/compute.toml
+```
+
+- **v0.98.0 패키지가 확인되면** 2번에 적어 둔 해시와 일치합니다. 설정에 키가 빠져 있을 때만 2번의 설정 백업을 복사합니다. 그 뒤 서비스가 멈춰 있으면 다시 켜고 상태를 확인합니다.
+- **v0.97.0 패키지와 키가 없는 설정이 확인되면** 그 상태를 유지하고, 로그에서 마지막 게스트 점검이 실패한 원인을 확인합니다. v0.97.0 서버에 연결한 Sandboxes 화면을 새로고침해 **워커 서비스 패키지**가 **서버 제공본과 일치**하는지 확인합니다.
+- **그 밖의 경우**에는 패키지와 설정을 그대로 두고 로그로 교체 결과를 더 확인합니다. 해시가 달라졌다는 사실만으로 v0.97.0이라고 판단할 수 없습니다.
+
+v0.98.0 패키지로 돌아왔고 키가 없는 경우에만 아래 복원 명령을 실행합니다. 복사가 성공한 뒤에만 기동을 시도합니다.
+
+```sh
+limactl shell "$worker" -- sudo -n cp -p /opt/masc-pool/compute.toml.v0.98.0 /opt/masc-pool/compute.toml &&
+  limactl shell "$worker" -- sudo -n systemctl reset-failed masc-pool.service &&
+  limactl shell "$worker" -- sudo -n systemctl start masc-pool.service
+```
 
 두 버전의 워커 코드에 설정을 넣어 거절하는 것과, v0.97.0의 업데이트가 줄을 남기는 것까지 시험했습니다. 실제 Linux 워커를 되돌려 보지는 않았습니다. v0.97.0 서버가 v0.98.0 워커와 잘 도는지도 확인하지 않았으니 이 상태로 오래 두지 않습니다.
 

@@ -29,7 +29,8 @@ import type { CableActivity } from './patchbay-cable-activity'
 import { PatchbayPreviewStop, PatchbayWirePacket, previewStopLabel, previewTag } from './patchbay-wire-packet'
 import type { PreviewGateStop } from './patchbay-signal-flow'
 import { clamp } from '../../components/common/pan-zoom'
-import { cableLanes, laneOffset, shelfLaneY, singleLane, type CableLane } from './patchbay-cable-lanes'
+import { cableLanes, laneOffset, shelfLaneY, singleLane, type CableLane, type ShelfScroll } from './patchbay-cable-lanes'
+import { cableFrame } from './patchbay-shelf-layout'
 
 export type JackShelf = 'top' | 'bot'
 
@@ -132,6 +133,25 @@ export function computeCableGeometry(
   const corridorH = Math.max(48, corridor.bottom - corridor.top)
   const lift = tensionLift ? 0.78 : 1
 
+  // Even a bank of vertically aligned jacks needs a distinct clickable
+  // stretch per wire. Bend only inside the corridor, with a vertical tangent
+  // at the direction marker.
+  if (lane.verticalX !== undefined) {
+    const x = lane.verticalX
+    const y = (corridor.top + corridor.bottom) / 2
+    const mid = { x, y }
+    const down = fromShelf === 'top'
+    const start = down ? corridor.top : corridor.bottom
+    const end = down ? corridor.bottom : corridor.top
+    const a = fmt((start + y) / 2)
+    const b = fmt((end + y) / 2)
+    const toMid = `M ${xy(from)} V ${fmt(start)} C ${fmt(from.x)} ${a}, ${fmt(x)} ${a}, ${xy(mid)}`
+    return {
+      pathD: `${toMid} C ${fmt(x)} ${b}, ${fmt(to.x)} ${b}, ${fmt(to.x)} ${fmt(end)} V ${fmt(to.y)}`,
+      toMid, mid, isFeedback: !down, arrow: { ...mid, deg: down ? 90 : -90 },
+    }
+  }
+
   // Separate the long, shared part of crowded runs. Their flat middle
   // holds the stop, the direction arrow and the hit area on the same wire.
   // Keep the route still while the pointer moves over it.
@@ -145,7 +165,7 @@ export function computeCableGeometry(
     return {
       pathD: `${toMid} H ${fmt(to.x - shoulder)} Q ${fmt(to.x)} ${fmt(y)}, ${xy(to)}`,
       toMid, mid, isFeedback,
-      arrow: { x: x + shoulder / 2, y, deg: dx === 0 ? Math.sign(to.y - from.y) * 90 : dx > 0 ? 0 : 180 },
+      arrow: { x: x + Math.sign(dx) * clamp(absDx / 4 - 6, 0, absDx / 8), y, deg: dx < 0 ? 180 : 0 },
     }
   }
 
@@ -201,7 +221,12 @@ export interface SocketMeasurement {
   readonly shelf: JackShelf
 }
 
-type MeasuredSocket = SocketMeasurement & { readonly halfWidth: number }
+type MeasuredSocket = SocketMeasurement & { readonly halfWidth: number; readonly scroll: ShelfScroll }
+
+function shelfScroll(chassis: HTMLElement, shelf: JackShelf): ShelfScroll {
+  const el = chassis.querySelector<HTMLElement>('[data-pb-shelf-scroll="' + shelf + '"]')
+  return el ? { left: el.scrollLeft, max: el.scrollWidth - el.clientWidth } : { left: 0, max: 0 }
+}
 
 /** Both turns stay in the clear space shared by every row, even after an individual card moves. */
 function columnGap(sockets: ReadonlyMap<string, MeasuredSocket>) {
@@ -334,19 +359,28 @@ const EMPTY_LAYOUT: MeasuredLayout = {
 function useMeasuredSockets(
   chassis: HTMLDivElement | null,
   signature: string,
-): MeasuredLayout {
+  cables: readonly PatchbayCable[],
+  horizontal: boolean,
+) {
   const [measured, setMeasured] = useState<MeasuredLayout>(EMPTY_LAYOUT)
+  const lanes = useMemo(() => cableLanes(measured.sockets, cables, horizontal ? 'y' : 'x', measured.width),
+    [measured.sockets, measured.width, cables, horizontal])
+  const reserved = horizontal ? null : lanes.height
 
   useLayoutEffect(() => {
     if (chassis === null) return undefined
 
+    // Changing the height moves every lower jack. Read the new positions
+    // in this same layout effect, before the first paint at that height.
+    const corridorEl = chassis.querySelector<HTMLElement>('[data-pb-corridor]')
+    if (reserved !== null) corridorEl?.style.setProperty('--pb-wire-height', `${reserved}px`)
     let rafId: number | null = null
     const measure = () => {
       rafId = null
-      const origin = chassis.getBoundingClientRect()
-      const corridorEl = chassis.querySelector<HTMLElement>('[data-pb-corridor]')
+      const origin = cableFrame(chassis)
       const cRect = corridorEl?.getBoundingClientRect()
       const sockets = new Map<string, MeasuredSocket>()
+      const scroll = { top: shelfScroll(chassis, 'top'), bot: shelfScroll(chassis, 'bot') }
       let topMaxY = 0
       let botMinY = origin.height
 
@@ -358,7 +392,7 @@ function useMeasuredSockets(
         const shelf: JackShelf = el.dataset.pbShelf === 'bot' ? 'bot' : 'top'
         const x = r.left - origin.left + r.width / 2
         const y = r.top - origin.top + r.height / 2
-        sockets.set(jack, { point: { x, y }, shelf, halfWidth: r.width / 2 })
+        sockets.set(jack, { point: { x, y }, shelf, halfWidth: r.width / 2, scroll: scroll[shelf] })
         if (shelf === 'top') topMaxY = Math.max(topMaxY, y)
         else botMinY = Math.min(botMinY, y)
       }
@@ -371,8 +405,8 @@ function useMeasuredSockets(
           }
 
       setMeasured({
-        width: Math.max(origin.width, chassis.scrollWidth),
-        height: Math.max(origin.height, chassis.scrollHeight),
+        width: origin.width,
+        height: origin.height,
         corridor,
         sockets,
       })
@@ -386,28 +420,20 @@ function useMeasuredSockets(
     const scrollables = [...chassis.querySelectorAll<HTMLElement>('[data-pb-shelf-scroll]')]
     for (const el of scrollables) el.addEventListener('scroll', scheduleMeasure, { passive: true })
 
-    if (typeof ResizeObserver !== 'undefined') {
-      const ro = new ResizeObserver(scheduleMeasure)
-      ro.observe(chassis)
-      for (const el of scrollables) ro.observe(el)
-      window.addEventListener('resize', scheduleMeasure)
-      return () => {
-        if (rafId !== null) window.cancelAnimationFrame(rafId)
-        ro.disconnect()
-        window.removeEventListener('resize', scheduleMeasure)
-        for (const el of scrollables) el.removeEventListener('scroll', scheduleMeasure)
-      }
-    }
-
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleMeasure)
+    ro?.observe(chassis)
+    for (const el of scrollables) ro?.observe(el)
     window.addEventListener('resize', scheduleMeasure)
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId)
+      ro?.disconnect()
+      corridorEl?.style.removeProperty('--pb-wire-height')
       window.removeEventListener('resize', scheduleMeasure)
       for (const el of scrollables) el.removeEventListener('scroll', scheduleMeasure)
     }
-  }, [chassis, signature])
+  }, [chassis, signature, reserved])
 
-  return measured
+  return { layout: measured, lanes: lanes.byId }
 }
 
 function cableColorTone(
@@ -427,7 +453,7 @@ function cableColorTone(
 
 export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
   const { chassisEl, selectedCableId } = props
-  const layout = useMeasuredSockets(chassisEl, props.layoutSignature)
+  const { layout, lanes } = useMeasuredSockets(chassisEl, props.layoutSignature, props.cables, props.horizontal !== undefined)
   // Picking a wire can collapse the run guide above the shelf. Keep its
   // caption in view while focus stays on the wire, even without scroll anchoring.
   useLayoutEffect(() => {
@@ -459,20 +485,10 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
     nowSec: props.nowSec,
     producedByJack: props.producedByJack,
   }
-  const horizontal = props.horizontal !== undefined
-  const lanes = useMemo(() => cableLanes(layout.sockets, props.cables, horizontal ? 'y' : 'x'),
-    [layout.sockets, props.cables, horizontal])
-  useLayoutEffect(() => {
-    const corridor = chassisEl?.querySelector<HTMLElement>('[data-pb-corridor]')
-    if (horizontal || !corridor) return
-    corridor.style.setProperty('--pb-wire-height', `${lanes.height}px`)
-    return () => { corridor.style.removeProperty('--pb-wire-height') }
-  }, [chassisEl, lanes.height, horizontal])
-
   const drawn = props.cables.flatMap((cable) => {
     const fromSock = layout.sockets.get(cable.fromJack)
     const toSock = layout.sockets.get(cable.toJack)
-    const lane = lanes.byId.get(cable.id)
+    const lane = lanes.get(cable.id)
     if (!fromSock || !toSock || !lane) return []
 
     const isSelected = props.selectedCableId === cable.id

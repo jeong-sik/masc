@@ -9,6 +9,7 @@ import { dismissShellToast, pushShellToast } from '../../shell/shell-state'
 import type { CableFocus } from './patchbay-cable-focus'
 import type { GhostWireState } from './patchbay-cables-svg'
 import { useJackDrag } from './patchbay-jack-drag'
+import { cableFrame } from './patchbay-shelf-layout'
 import {
   canConnectJacks,
   createEmptyPatch,
@@ -153,7 +154,7 @@ export function useCableConnection(input: CableConnectionInput) {
 
   const trackPointer = (clientX: number, clientY: number) => {
     if (chassisEl === null) return
-    const rect = chassisEl.getBoundingClientRect()
+    const rect = cableFrame(chassisEl)
     focus.setPointer({ x: clientX - rect.left, y: clientY - rect.top })
   }
 

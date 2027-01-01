@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cableLanes, laneOffset, singleLane } from './patchbay-cable-lanes'
+import { cableLanes, laneOffset, singleLane, type ShelfScroll } from './patchbay-cable-lanes'
 import { computeCableGeometry, jackClearances, type SocketMeasurement } from './patchbay-cables-svg'
 import type { PatchbayCable } from '../../patchbay/patchbay-model'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
@@ -127,6 +127,62 @@ describe('patchbay-signal-flow & catenary geometry', () => {
       expect(tracks[i - 1]! - tracks[i]!).toBeGreaterThanOrEqual(14)
     }
     expect(cableLanes(sockets, [...cables].reverse(), 'x').byId).toEqual(byId)
+  })
+
+  it('keeps coincident and near-vertical wires apart with the arrow following the handoff', () => {
+    const sockets = new Map<string, SocketMeasurement>()
+    const cables = [100, 100, 100, 116, 120].map((x, i) => {
+      const id = 'wire-' + i
+      const top = 'out-' + i
+      const bot = 'in-' + i
+      sockets.set(top, { shelf: 'top', point: { x, y: 20 } })
+      sockets.set(bot, { shelf: 'bot', point: { x: i === 4 ? x + 10 : x, y: 220 + i * 40 } })
+      return i === 1 ? { id, fromJack: bot, toJack: top } : { id, fromJack: top, toJack: bot }
+    })
+    const { byId } = cableLanes(sockets, cables, 'x', 140)
+    const points = cables.map(({ id, fromJack, toJack }) => {
+      const from = sockets.get(fromJack)!
+      const to = sockets.get(toJack)!
+      const { mid, arrow, toMid } = computeCableGeometry(
+        from.point, to.point, from.shelf, to.shelf, byId.get(id)!, { top: 60, bottom: 180 }, false,
+      )
+      expect(arrow).toEqual({ ...mid, deg: from.shelf === 'top' ? 90 : -90 })
+      const [x, y] = toMid.trim().split(/[\s,]+/u).slice(-2).map(Number)
+      expect(Math.hypot(x! - mid.x, y! - mid.y)).toBeLessThan(0.08)
+      expect(mid.x - 7).toBeGreaterThan(0)
+      expect(mid.x + 7).toBeLessThan(140)
+      return mid.x
+    })
+    for (let i = 1; i < points.length; i++) expect(points[i]! - points[i - 1]!).toBeGreaterThanOrEqual(14)
+    expect(cableLanes(sockets, [...cables].reverse(), 'x', 140).byId).toEqual(byId)
+  })
+
+  it('keeps the pointer strokes separate and the shelf steady across its entire travel', () => {
+    const at = (scrollLeft: number) => {
+      const sockets = new Map<string, SocketMeasurement & { scroll?: ShelfScroll }>()
+      const cables = Array.from({ length: 12 }, (_, i) => {
+        const x = i * 160 + 50
+        const fromJack = 'out-' + i
+        const toJack = 'in-' + i
+        sockets.set(fromJack, { shelf: 'top', point: { x, y: 20 } })
+        sockets.set(toJack, { shelf: 'bot', scroll: { left: scrollLeft, max: 1800 }, point: { x: x + 10 - scrollLeft, y: 260 } })
+        return { id: String(i), fromJack, toJack }
+      })
+      const { byId, height } = cableLanes(sockets, cables, 'x')
+      const corridor = { top: 40, bottom: 40 + Math.max(82, height) }
+      const rows = cables.map(({ id, fromJack, toJack }) => computeCableGeometry(
+        sockets.get(fromJack)!.point, sockets.get(toJack)!.point, 'top', 'bot', byId.get(id)!, corridor, false,
+      ).mid.y)
+      return { height, rows }
+    }
+    const initial = at(0)
+    const shifted = at(1800)
+    expect(at(900).height).toBe(initial.height)
+    expect(shifted.height).toBe(initial.height)
+    expect(new Set(initial.rows).size).toBe(1)
+    for (let i = 1; i < shifted.rows.length; i++) {
+      expect(shifted.rows[i]! - shifted.rows[i - 1]!).toBeGreaterThanOrEqual(14)
+    }
   })
 
   it('reuses room between disjoint runs and measures connected columns along the rows', () => {

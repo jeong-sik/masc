@@ -5,6 +5,18 @@ import type { RackMode } from './patchbay-rack-scope'
 import type { ShelfModules } from './patchbay-shelf-modules'
 import type { ShelfView } from './patchbay-shelf-view'
 
+/** The absolute SVG starts at the padding edge. Its coordinates apply
+ * to both measured jacks and the free end being dragged. */
+export function cableFrame(chassis: HTMLElement) {
+  const box = chassis.getBoundingClientRect()
+  return {
+    left: box.left + chassis.clientLeft - chassis.scrollLeft,
+    top: box.top + chassis.clientTop - chassis.scrollTop,
+    width: chassis.clientWidth || box.width,
+    height: chassis.clientHeight || box.height,
+  }
+}
+
 /** Changes whenever a card or a jack of the shelves can move, so the cables are measured again. */
 export function shelfLayoutSignature(input: {
   readonly mode: RackMode

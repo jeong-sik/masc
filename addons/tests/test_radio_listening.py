@@ -13,7 +13,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_web import TestClient, TestServer, _load_script, radio_web, unused_port
-from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import (APPLE_SONG as SONG, LOCAL_MASTER as LOCAL, RECORDINGS,
+                           FakeVoice, MULTI_CHANNEL_TOML, _kst_ts)
 from air import AirEngine
 from hub import BroadcastHub
 from models import LiveConfig, PlaybackMode, SegmentKind, SegmentStatus, StationConfig, TrackSource, identity
@@ -21,14 +22,6 @@ from listening import MusicSlot, master_path, station_interval
 from search import TrackSearcher
 from song_rotation import used_in_rotation
 from store import RadioStore
-
-
-LOCAL = "local:" + "a" * 64
-SONG = "apple:112244"
-RECORDINGS = f'\n[[recordings]]\ntracks = ["{SONG}", "{LOCAL}", "ABCDEFGHIJK"]\n'
-
-
-RECORDINGS += f'[recordings.local_sha256]\n"{LOCAL}" = "{hashlib.sha256(b"local-audio").hexdigest()}"\n'
 
 
 class RecordingTests(unittest.TestCase):

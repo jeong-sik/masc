@@ -23,11 +23,19 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "addons/radio"), str(ROOT / "addons/tests")]
 import clock_model  # noqa: E402
 from models import binding_id  # noqa: E402
-from radio_fixture import MULTI_CHANNEL_TOML, RADIO_DIR, publication_companion, publisher, station_plan  # noqa: E402
+from radio_fixture import MULTI_CHANNEL_TOML, RADIO_DIR, RECORDINGS, publication_companion, station_plan  # noqa: E402
 from test_radio_web import SAMPLE_STATION_TOML, radio_web  # noqa: E402
 import recording_decider  # noqa: E402
 
 SCRIPTED_STATION_TOML = SAMPLE_STATION_TOML.replace("[station]", '[station]\nscript_delivery = "scripted"')
+
+
+def publisher(case):
+    """Give one test a private Git remote and workspace for publishing."""
+    fixture = PublishTests()
+    case.addCleanup(fixture.doCleanups)
+    fixture.setUp()
+    return fixture
 
 
 class PublishTests(unittest.TestCase):
@@ -988,8 +996,6 @@ exec {real} "$@"
         self.assertEqual(again["digest"], res["digest"])
 
     def test_immutable_installer_contains_audio_resolver_and_receiver(self):
-        from test_radio_listening import RECORDINGS
-
         cfg = self.multi_channel_station(MULTI_CHANNEL_TOML + RECORDINGS)
         result = self.install("--data-dir", str(cfg.parent))
         installed = Path(result["manifest_path"]).parent

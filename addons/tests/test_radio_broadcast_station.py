@@ -58,7 +58,7 @@ from models import (
 from search import TrackSearcher, Videos
 from spotify_bridge import Soloist, SpotifySync
 from store import RadioStore
-from radio_fixture import publisher
+from test_radio_publication import publisher
 from radio_page import PLAYER_SCRIPTS
 from voice import VoiceSynthesizer
 from radio_tools import TOOL_SPECS

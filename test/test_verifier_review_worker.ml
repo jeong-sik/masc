@@ -71,7 +71,7 @@ let next_attempt ?(lookup=no_successor_lookup) store =
   O.next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup
 let domain_notes result =
   Masc.Completion_authority_agent.For_testing.review_notes
-    ~request:{Verification.id=verification_id;task_id;worker=producer;created_at=1.;output=`Null;criteria=[]}
+    ~request:{Verification.id=verification_id;task_id;worker=producer;created_at=1.;output=`Null;criteria=[];origin_turn_ref=None;causal_origin=None}
     ~evidence_access:(Store.Evidence_available {
       request={id=verification_id;task_id;worker=producer;created_at=1.};items=[]})
     ~unread_images:[] ~result

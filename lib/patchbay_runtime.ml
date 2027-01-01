@@ -247,7 +247,12 @@ let observe_lane_tool_success observer_id ~config ~keeper_name ~tool_name conten
         | _ -> "initial"
       in
       let actor = Some keeper_name in
-      let origin_turn_ref = Patchbay_kept_sources.current_turn_ref_safe () in
+      let origin_turn_ref =
+        match Patchbay_kept_sources.current_keeper_safe () with
+        | Some current when String.equal current keeper_name ->
+            Patchbay_kept_sources.current_turn_ref_safe ()
+        | Some _ | None -> None
+      in
       let envelope =
         Patchbay_producer.envelope
           (Tool_settled

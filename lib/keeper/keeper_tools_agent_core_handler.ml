@@ -195,13 +195,21 @@ let make_keeper_tool_handler
       |> record_result ~input ~returned:(Tool_result.message validation_result)
     in
     (* The observers that record this call read the Keeper and outbound turn
-       lineage from here. *)
+       lineage from here. Never borrow an enclosing caller's turn lineage
+       across a different Keeper boundary. *)
+    let same_keeper =
+      match Dispatch_caller.current_keeper () with
+      | Some current -> String.equal current meta.name
+      | None -> false
+    in
     let call_turn_ref =
       match Option.bind call_source_context Keeper_tool_call_log_context.source_turn_ref with
       | Some _ as ref_opt -> ref_opt
-      | None -> Dispatch_caller.current_turn_ref ()
+      | None -> if same_keeper then Dispatch_caller.current_turn_ref () else None
     in
-    let call_causal_origin = Dispatch_caller.current_causal_origin () in
+    let call_causal_origin =
+      if same_keeper then Dispatch_caller.current_causal_origin () else None
+    in
     Dispatch_caller.with_keeper_turn
       ~keeper:meta.name
       ?turn_ref:call_turn_ref

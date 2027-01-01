@@ -40,7 +40,7 @@ from listener_tally import SECONDS_PER_HOUR, ListenerSampler, hour_start
 from media_vault import ASSET_KINDS, ORIGINS
 from models import (
     AIR_TICK_SECONDS, LISTENER_REPORT_SECONDS_MIN, PRIVATE_NOTE_MAX, ControlCommand, Delivery, LiveConfig,
-    PlaybackMode, ReplyDecision, RequestStatus, SegmentStatus, directory, handle, load_spotify_toml,
+    PlaybackMode, PresenterReview, ReplyDecision, RequestStatus, SegmentStatus, directory, handle, load_spotify_toml,
     plain, read_private_file, slug, token, workspace_root,
 )
 from news_wire import news_loop, sync_feeds
@@ -56,7 +56,7 @@ from radio_tools import (
 from receiver_version import ReceiverWatch
 import reserve_desk
 from reserve_music import reserve_loop
-from script_desk import PresenterReview, Verdict
+from script_desk import Verdict
 from search import AutomaticFiles, TrackSearcher
 from shift_booking import handle_shifts
 from signal_delivery import signal_loop

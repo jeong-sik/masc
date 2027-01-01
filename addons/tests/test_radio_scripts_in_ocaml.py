@@ -29,11 +29,11 @@ import test_radio_news_in_ocaml as news  # noqa: E402
 import test_radio_panel_in_ocaml as panel  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from inputs import SpeechUnavailable  # noqa: E402
-from models import PlaybackMode, SegmentStatus, SignalKind, binding_id, identity  # noqa: E402
+from models import PlaybackMode, PresenterReview, SegmentStatus, SignalKind, binding_id, identity  # noqa: E402
 from patchbay_signal import event_id  # noqa: E402
 from radio_mcp import frame_bytes, response  # noqa: E402
 from radio_script_desk_case import ScriptDeskCase  # noqa: E402
-from script_desk import Approval, DeliveryState, PresenterReview, ScriptDesk, State, Verdict  # noqa: E402
+from script_desk import Approval, DeliveryState, ScriptDesk, State, Verdict  # noqa: E402
 from worker import HostQuestions  # noqa: E402
 
 FOLDERS = 24

@@ -31,7 +31,7 @@ from inputs import (
 )
 from models import (
     AIR_TICK_SECONDS, LIVE_QUEUE, PRIVATE_NOTE_MAX, AskState, Delivery, NewsroomKind, NewsroomStatus, PanelQueue,
-    PlaybackMode, QueueRemoval, ReplyDecision, RequestStatus, SegmentKind, SegmentStatus, SignalKind,
+    PlaybackMode, PresenterReview, QueueRemoval, ReplyDecision, RequestStatus, SegmentKind, SegmentStatus, SignalKind,
     binding_id, identity, plain, spoken, token,
 )
 from news_wire import active_sources, publication_check, selected_article
@@ -71,11 +71,6 @@ AUTHORED_GUIDANCE = (
     "For a radio_script_review, call radio_scripts with the full webhook_event_id "
     "from the script_review output in Work Events."
 )
-
-
-class PresenterReview(StrEnum):
-    INVITATION = "script_review"
-    PATCH = "script_verdict"
 
 
 class Verdict(StrEnum):

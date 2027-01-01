@@ -47,6 +47,7 @@ from models import (
     ChannelConfig,
     LiveConfig,
     PlaybackMode,
+    PresenterReview,
     SegmentKind,
     StationConfig,
 )
@@ -58,7 +59,7 @@ from quiet_air import QuietAir
 from reading_clock import PreparedReading, SongPlan
 from readings import Readings
 from reserve_music import MusicReserve
-from script_desk import PresenterReview, ScriptDesk
+from script_desk import ScriptDesk
 from show_songs import ShowSongs
 from standby import Standby
 from station_breaks import StationBreaks

@@ -86,6 +86,11 @@ class TrackSource(StrEnum):
     VAULT = "vault"
 
 
+class PresenterReview(StrEnum):
+    INVITATION = "script_review"
+    PATCH = "script_verdict"
+
+
 class Delivery(StrEnum):
     SCRIPTED = "scripted"
     AD_LIB = "ad_lib"

@@ -16,6 +16,7 @@ import { apiGet, apiMutate, bumpPermissionRevision, type ApiError } from '../../
 import type { Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { asCount } from '../../lib/json-coerce'
+import { isAuthzId } from './authz-id'
 
 export function nonEmptyString(v: unknown): string | null {
   return typeof v === 'string' && v.length > 0 ? v : null
@@ -694,7 +695,7 @@ export function removeAllowlist(id: string, fetchImpl?: typeof fetch): Promise<R
 
 // ── Permission Sets & Member Attachments (Admin-only, RFC #57350 L2/L6) ─
 
-export const SAFE_AUTHZ_ID_RE = /^[A-Za-z0-9._:-]{1,255}$/
+export { SAFE_AUTHZ_ID_RE } from './authz-id'
 
 /** The server checks the same permissions as the World query and model
  * request. A set name, its raw permission list or a Slack guest code
@@ -796,7 +797,7 @@ export function serializePermissionSetDraft(draft: PermissionSetDraft): Permissi
   } else {
     const cleaned = draft.runtimes.map((item) => item.trim()).filter((item) => item.length > 0)
     for (const id of cleaned) {
-      if (id === '.' || id === '..' || !SAFE_AUTHZ_ID_RE.test(id)) {
+      if (!isAuthzId(id)) {
         throw new Error(`유효하지 않은 모델 ID입니다: ${id}`)
       }
     }

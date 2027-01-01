@@ -94,7 +94,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     vi.restoreAllMocks()
   })
 
-  it.each(['receipt received', 'receipt lost', 'rollback failed', 'session expired'] as const)('verifies an account and handles the key registration result (%s)', async outcome => {
+  it.each(['receipt received', 'receipt lost', 'accepted only', 'rollback failed', 'session expired'] as const)('verifies an account and handles the key registration result (%s)', async outcome => {
     authSession.value = makeSignedInSession({
       accountId: 'user-1',
       email: 'ops@example.com',
@@ -130,7 +130,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
               provider_account_id: newAccount.provider_account_id,
             }, 503)
           }
-          return jsonResponse(newAccount)
+          return jsonResponse({ provider_account_id: newAccount.provider_account_id, kind: newAccount.kind }, outcome === 'accepted only' ? 202 : 200)
         }
         if (url === '/api/v1/setup/accounts/verify') return jsonResponse(verifiedBody('pa-codex-01.gpt-5-codex', 'pa-codex-01'))
         return jsonResponse({ ok: true })
@@ -219,7 +219,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     }
     await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(2))
     expect(postBodies.filter(request => request.url === '/api/v1/setup/accounts/key')).toHaveLength(1)
-    if (outcome === 'receipt lost') {
+    if (outcome === 'receipt lost' || outcome === 'accepted only') {
       expect(form.querySelector('[role="alert"]')?.textContent).toContain('저장됐는지 확인하지 못했습니다')
       expect(form.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe('')
     } else if (outcome === 'rollback failed') {
@@ -281,6 +281,53 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     await vi.waitFor(() => expect(form.isConnected).toBe(false))
     const alerts = [...container.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent).join(' ')
     expect(alerts).toContain(outcome === 'offer gone' ? 'No service has this name.' : 'The account could not be removed.')
+  })
+
+  it.each([
+    ['a different account', () => jsonResponse({ provider_account_id: 'pa-other' })],
+    ['a registration', () => jsonResponse({ provider_account_id: 'pa-old', kind: 'key' })],
+    ['a contradictory answer', () => jsonResponse({ provider_account_id: 'pa-old', error: 'failed' })],
+    ['an accepted request', () => jsonResponse({ provider_account_id: 'pa-old' }, 202)],
+    ['no receipt', () => new Response(null, { status: 204 })],
+    ['a lost reply', () => { throw new TypeError('connection closed') }],
+    ['a partial removal', () => jsonResponse({ error: 'Cleanup failed.' }, 503)],
+  ] as const)('reads the accounts again without claiming removal or retrying after %s', async (_name, reply) => {
+    authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker' })
+    const removed: string[] = []
+    let readAfterRemoval = false
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const operation = graphqlOperation(url, init)
+      if (init?.method === 'DELETE') {
+        removed.push(url)
+        return reply()
+      }
+      if (operation === 'ProviderAccountsReadQuery') {
+        readAfterRemoval = removed.length > 0
+        return jsonResponse({ data: { providerAccounts: {
+          accounts: readAfterRemoval ? [] : [
+            { providerAccountId: 'pa-old', integrationId: 'openai_codex', kind: 'KEY_READABLE', blocked: null },
+          ],
+          runtimes: [],
+        } } })
+      }
+      if (operation === 'IntegrationsReadQuery') {
+        return jsonResponse({ data: { personIntegrations: [CODEX_INTEGRATION_GQL] } })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${ProviderAccountsTab} />`, { container })
+    await vi.waitFor(() => expect(buttonNamed(container, '제거')).toBeDefined())
+    fireEvent.click(buttonNamed(container, '제거')!)
+    await sayYes(container, '제거')
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('제거가 완료됐는지 확인하지 못했습니다')
+      expect(readAfterRemoval).toBe(true)
+      expect(container.querySelector('[data-testid="provider-account-row"]')).toBeNull()
+    })
+    expect(removed).toEqual(['/api/v1/setup/accounts/key/pa-old'])
+    expect(shellToasts.value.some((toast) => toast.message.includes('제거했습니다'))).toBe(false)
   })
 
   it('keeps the form of a key that is being saved while another account is removed', async () => {
@@ -964,6 +1011,20 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
       expect(section?.querySelector('[data-testid="person-connect-row"]')).toBeNull()
       expect(section?.querySelector('[data-testid="person-connect-list"] button')).toBeNull()
     })
+  })
+
+  it.each([
+    ['pa-1', 'another-service'], [' ', 'service'], ['pa-new ', 'service'], ['.', 'service'],
+    ['..', 'service'], ['pa/new', 'service'], ['a'.repeat(256), 'service'], ['pa-new', ' '],
+  ])('rejects an ambiguous or invalid removal target %s in %s', (providerAccountId, integrationId) => {
+    const list = decodeRelayProviderAccounts({
+      accounts: [
+        { providerAccountId: 'pa-1', integrationId: 'service', kind: 'KEY_READABLE', blocked: null },
+        { providerAccountId, integrationId, kind: 'KEY_READABLE', blocked: null },
+      ],
+      runtimes: [],
+    })
+    expect(list.ok).toBe(false)
   })
 
   it('decodes every ProviderAccountKind, ProviderAccountBlocked, PersonConnectMethod, and PersonIntegrationCalls variant and fails closed on unknown enums/unions', () => {

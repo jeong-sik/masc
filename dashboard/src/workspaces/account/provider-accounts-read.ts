@@ -21,6 +21,8 @@ import {
 import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
+import { isNonBlank } from '../../lib/type-guards'
+import { isAuthzId } from './authz-id'
 import { INTEGRATIONS_KEY, loadIntegrations } from '../provider-credentials/integrations-read'
 import { useFollowedReads } from '../../core/followed-reads'
 import type {
@@ -111,8 +113,12 @@ export function decodeRelayProviderAccounts(
     if (typeof acc !== 'object' || acc === null) {
       return err(`providerAccounts.accounts[${i}]: 계정 항목이 객체가 아닙니다.`)
     }
-    if (typeof acc.providerAccountId !== 'string' || typeof acc.integrationId !== 'string') {
-      return err(`providerAccounts.accounts[${i}]: providerAccountId 또는 integrationId가 문자열이 아닙니다.`)
+    if (!isAuthzId(acc.providerAccountId)
+        || !isNonBlank(acc.integrationId) || acc.integrationId !== acc.integrationId.trim()) {
+      return err(`providerAccounts.accounts[${i}]: 계정 또는 서비스 식별자를 확인할 수 없습니다.`)
+    }
+    if (integrationByAccount.has(acc.providerAccountId)) {
+      return err(`providerAccounts.accounts[${i}]: 계정 식별자가 중복됐습니다.`)
     }
     const kind = mapAccountKind(acc.kind)
     if (!kind.ok) return kind

@@ -15,6 +15,7 @@
 
 import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { isRecord } from '../../lib/type-guards'
 import { matchesEveryWord } from '../../lib/match-words'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import {
@@ -251,13 +252,13 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     setSavingKey(true)
     setKeyForm((form) => form && { ...form, failure: null })
     try {
-      const result = await apiMutate<unknown>('POST', addPath, {
+      const result = await apiMutate<Sent>('POST', addPath, {
         integration_id: providerId,
         key: keyForm.secret.trim(),
-      })
+      }, { decode: (raw, status) => readKeyAddAnswer(status, raw) })
       if (!isEpochCurrent(startEpoch)) return
       const sent: Sent = result.ok
-        ? readKeyAddAnswer(200, result.value)
+        ? result.value
         : result.error.status === null
           ? { kind: 'unreachable' }
           : readKeyAddAnswer(result.error.status, result.error.body)
@@ -307,14 +308,30 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     const startEpoch = currentSessionEpoch()
     setBanner(null)
     try {
-      const res = await apiMutate<unknown>('DELETE', `/api/v1/setup/accounts/key/${encodeURIComponent(id)}`)
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      if (!res.ok) {
+      const res = await apiMutate<boolean>('DELETE', `${addPath}/${encodeURIComponent(id)}`, undefined, {
+        // DELETE has only the removed account ID. A registration or
+        // replacement reply can carry that same ID and a different result.
+        decode: (raw, status) => status === 200 && isRecord(raw)
+          && raw.provider_account_id === id && Object.keys(raw).length === 1,
+      })
+      if (!isEpochCurrent(startEpoch)) return
+      // Even an interrupted deletion can change the account or its files.
+      // Refresh without repeating the write, including after the tab closes.
+      if (res.ok || (res.error.status !== 401 && res.error.status !== 403)) void loadProviderAccounts('manual')
+      if (!mountedRef.current) return
+      if (res.ok && res.value) {
+        pushShellToast(resolveCopy({ ko: `${account}을 제거했습니다.`, en: `${account} is removed.` }), 'success')
+        return
+      }
+      if (!res.ok && res.error.status !== null && res.error.status >= 400 && res.error.status < 500) {
         setBanner(resolveCopy({ ko: `${account}을 제거하지 못했습니다: ${res.error.message}`, en: `${account} could not be removed: ${res.error.message}` }))
         return
       }
-      pushShellToast(resolveCopy({ ko: `${account}을 제거했습니다.`, en: `${account} is removed.` }), 'success')
-      void loadProviderAccounts('manual')
+      const detail = !res.ok && res.error.status !== null && res.error.status >= 500 ? ' ' + res.error.message : ''
+      setBanner(resolveCopy({
+        ko: `${account} 제거가 완료됐는지 확인하지 못했습니다. 다시 시도하기 전에 계정 목록을 확인하세요.${detail}`,
+        en: `Could not confirm removal of ${account}. Check the account list before trying again.${detail}`,
+      }))
     } finally {
       endBusyRef(id, startEpoch)
     }

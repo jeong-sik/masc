@@ -1785,6 +1785,42 @@ let what_never_rests_holds_a_run_up_once () =
   let drawing, _, _, _ = drawn (List.hd ran.pictures) in
   check int "what comes of a step beside it is waited for" 1 drawing
 
+(* The app draws one thing in two passes with a short gap. What the second press does depends
+   on what arrived in the second pass. *)
+let a_pause_in_a_redraw_does_not_let_an_element_go_first () =
+  let module S = Scene () in
+  let began = ref infinity and ready = ref false and saved = ref false in
+  S.new_note.does <- [ "AXPress", (fun () ->
+      if !began = infinity then begin
+        began := !S.Mac.time;
+        S.Mac.after 0.42 (fun () -> ready := true)
+      end else saved := !ready;
+      Ok ()) ];
+  S.Mac.grey := (fun _ x _ ->
+      let elapsed = !S.Mac.time -. !began in
+      if x < 10 && elapsed >= 0. && elapsed < 0.24 then S.moving ()
+      else if x < 10 && !ready then 'A' else 'g');
+  let press = click [ on (number_of (S.look 1) "button \"New\"") ] in
+  went_well (S.run [ press; press ]);
+  check bool "the second press saw the new value" true !saved
+
+(* A clock keeps turning but leaves the same picture up for a fraction of a second each turn. *)
+let a_pause_between_frames_does_not_restart_the_wait () =
+  let module S = Scene () in
+  let pressed = ref [] in
+  S.new_note.does <- [ "AXPress", (fun () -> pressed := !S.Mac.time :: !pressed; Ok ()) ];
+  let press = click [ on (number_of (S.look 1) "button \"New\"") ] in
+  let began = !S.Mac.time in
+  S.Mac.grey := (fun _ x _ ->
+      let phase = Float.rem (!S.Mac.time -. began) 1. in
+      if x < 10 && phase < 0.84 then S.moving () else 'g');
+  went_well (S.run (List.init 5 (Fun.const press)));
+  match List.rev !pressed with
+  | [ first; second; _; _; fifth ] ->
+    check bool "the first wait saw more than one turn" true (second -. first >= 1.);
+    check bool "three more presses within one wait" true (fifth -. second < 1.5)
+  | _ -> Alcotest.fail "expected five presses"
+
 (* What has moved for a while is not taken for something that never rests. The first press brings it a moment later,
    beside something that does not rest, or it takes longer than a step is waited for, and has come to rest while nobody
    looked, or the run has waited for no more than a part of it. The second one opens something in the same place. *)
@@ -4663,6 +4699,8 @@ let () =
       case "waits once for a window to rest" a_window_rests_once_for_all_that_look_at_it;
       case "lets its app go by a text before the next step" an_app_goes_by_a_text_before_the_next_step;
       case "is held up once by what never rests" what_never_rests_holds_a_run_up_once;
+      case "waits through a pause in a redraw" a_pause_in_a_redraw_does_not_let_an_element_go_first;
+      case "recognizes a clock with pauses" a_pause_between_frames_does_not_restart_the_wait;
       case "waits for what comes where something has moved" what_comes_where_something_has_moved_is_waited_for;
       case "waits in the end for what its last step has started" the_last_look_waits_for_what_the_last_step_has_started;
       case "waits each time in a window that moves nearly everywhere"

@@ -488,14 +488,21 @@ def what_never_rests_holds_a_run_up_once(s: Stage) -> None:
     save = click(look.number('button "Save"'))
 
     def four_more() -> float:
-        one, five = s.run(save), s.run(*[save] * 5)
-        for ran in (one, five):
+        def timed(presses: int) -> float:
+            before = len(s.target.names("pressed"))
+            ran = s.run(*[save] * presses)
             s.went_well(ran)
-        return five.seconds - one.seconds
+            pressed = s.target.names("pressed")[before:]
+            s.expect(pressed == ["Save"] * presses, f"Save reached the app {presses} times", pressed)
+            return ran.seconds
+
+        one = timed(1)
+        return timed(5) - one
 
     at_rest = four_more()
     s.went_well(s.run(click(look.number('button "Spin"'))))
     beside_it = four_more()
+    s.fact("seconds for four more presses", {"at_rest": at_rest, "beside_motion": beside_it})
     s.expect(beside_it < at_rest + 2, "and not with every step", [at_rest, beside_it])
 
 
@@ -1062,7 +1069,7 @@ def a_run_that_is_called_off_lets_go(s: Stage) -> None:
     time.sleep(0.5)
     downs, ups = len(s.target.rows("down")), len(s.target.rows("up"))
     s.expect(0 < downs == ups < len(drags), "no button stays down", (downs, ups))
-    s.worker = Worker(s.worker.program, s.worker.out)
+    s.worker = s.worker.successor()
 
 
 def whoever_is_in_the_app_of_a_run_that_is_called_off_types_on(s: Stage) -> None:
@@ -1085,7 +1092,7 @@ def whoever_is_in_the_app_of_a_run_that_is_called_off_types_on(s: Stage) -> None
     s.expect(seconds < PATIENCE_OF_MASC, "the worker ends before masc would make it", seconds)
     type_by_hand(KEY_X)
     s.expect(wait_for(lambda: s.texts().get("Detail") == "x", 2), "their key goes to their window", s.texts())
-    s.worker = Worker(s.worker.program, s.worker.out)
+    s.worker = s.worker.successor()
     put_up_cover(s.cover)
 
 
@@ -1093,7 +1100,7 @@ def whoever_is_in_the_app_of_a_run_that_is_called_off_types_on(s: Stage) -> None
 def a_worker_does_not_outlive_masc(s: Stage) -> None:
     """masc dies while it waits for a run. There is no one to answer any more, nor to tell of that."""
     s.worker.end()
-    worker = Worker(s.worker.program, s.worker.out, errors=subprocess.PIPE)
+    worker = s.worker.successor(errors=subprocess.PIPE)
     steps = [click(worker.look(s.window).number('button "Save"')), step("waitForTimeout", milliseconds=20_000)]
     call = worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
     s.expect(wait_for(lambda: "Save" in s.target.names("pressed")), "a run goes on", s.target.names("pressed"))
@@ -1106,7 +1113,7 @@ def a_worker_does_not_outlive_masc(s: Stage) -> None:
     s.expect(ended, "the worker ends, too", worker.process.poll())
     if not ended:
         worker.process.kill()
-    s.worker = Worker(s.worker.program, s.worker.out)
+    s.worker = s.worker.successor()
 
 
 # -- Several Keepers.
@@ -1594,7 +1601,7 @@ def main() -> None:
     answers.mkdir()
     report = Report(out)
     cover = Diary(apps / "Cover.jsonl")
-    worker = Worker(given.worker.resolve(), answers)
+    worker = Worker(given.worker.resolve(), answers, numbers=itertools.count(1))
     stage = Stage(worker, report, Diary(apps / "Target.jsonl"), cover)
     print(json.dumps(worker.tool("lane_observe", {"binding": {"sources": []}, "sources": []}), ensure_ascii=False))
     put_up_cover(cover)

@@ -15,7 +15,7 @@ import sys
 import time
 import tomllib
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple, TypeAlias, cast
@@ -199,7 +199,7 @@ def ticket_of(result: Row) -> object | None:
 class Worker:
     """masc-addon-worker mac-apps, asked as masc asks it."""
 
-    def __init__(self, program: Path, out: Path, *, errors: int | None = None) -> None:
+    def __init__(self, program: Path, out: Path, *, numbers: Iterator[int], errors: int | None = None) -> None:
         """What it says of errors goes into a file, unless somebody wants it."""
         self.program, self.out = program, out
         command = cast("list[str]", tomllib.loads((PACKAGE / "lane.toml").read_text())["command"])
@@ -208,11 +208,15 @@ class Worker:
             stderr=(out / "worker.stderr").open("ab") if errors is None else errors,
         )
         self.ids = itertools.count(1)
-        self.answers = itertools.count(1)
+        self.answers = numbers
         self.ask("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "check", "version": "1"},
         })
         self.tell({"method": "notifications/initialized"})
+
+    def successor(self, *, errors: int | None = None) -> Worker:
+        """Request ids belong to one process. Answer files belong to the entire check."""
+        return Worker(self.program, self.out, numbers=self.answers, errors=errors)
 
     def tell(self, message: Row) -> None:
         assert self.process.stdin
@@ -258,9 +262,11 @@ class Worker:
         for block in content:
             if block["type"] == "image":
                 pictures.append(self.out / f"{name}-{len(pictures) + 1}.png")
-                pictures[-1].write_bytes(base64.b64decode(str(block["data"])))
+                with pictures[-1].open("xb") as image:
+                    image.write(base64.b64decode(str(block["data"])))
         record = row_in(result.get("structuredContent"))
-        (self.out / f"{name}.txt").write_text(f"{words}\n\n{json.dumps(record, ensure_ascii=False, indent=1)}\n")
+        with (self.out / f"{name}.txt").open("x") as answer:
+            answer.write(f"{words}\n\n{json.dumps(record, ensure_ascii=False, indent=1)}\n")
         print(f"  {name} {call.tool} {seconds:.2f}s", flush=True)
         return Answer(words, tuple(pictures), record, result.get("isError") is True, seconds)
 

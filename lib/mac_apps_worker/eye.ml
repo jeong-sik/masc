@@ -167,8 +167,9 @@ module Make (Mac : S) = struct
     Result.iter (fun first -> ignore (Clock.until clock ~every:pause ~most (do_all first) : bool)) (glimpse eye window);
     !moving
 
-  let watch eye (clock : Clock.t) ?rest ?(besides = Squares.empty) window ~still ~most =
+  let watch eye (clock : Clock.t) ?rest ?(besides = Squares.empty) ?after_motion window ~still ~most =
     let began = clock.now () in
+    let after_motion = Float.max still (Option.value after_motion ~default:still) in
     (* Everything is compared with the first glimpse of the quiet time, so that what moves slowly adds up. *)
     let go_on ?besides rest ~now ~at = match movement ?besides rest.looks now with
       | Some change -> { since = at; looks = now }, Some change
@@ -176,10 +177,11 @@ module Make (Mac : S) = struct
     let rec look ~whole ~beside_them ~moved =
       let* now = glimpse eye window in
       let at = clock.now () in
-      let has_rested { since; looks = _ } = at -. since >= still in
       let whole, change = go_on whole ~now ~at in
       let beside_them, (_ : change option) = go_on beside_them ~besides ~now ~at in
       let moved = Option.fold change ~none:moved ~some:(fun change -> (at, change) :: moved) in
+      let needed = if List.is_empty moved then still else after_motion in
+      let has_rested { since; looks = _ } = at -. since >= needed in
       if has_rested whole then Ok (Quiet { rest = whole; last = now })
       else
         match List.filter (fun (before, _) -> at -. before <= lately) moved with

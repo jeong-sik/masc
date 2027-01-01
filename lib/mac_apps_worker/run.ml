@@ -94,7 +94,7 @@ module Make (Mac : S) = struct
     if of_.number = window.number && of_.frame.wide = wide && of_.frame.high = high then Some squares else None
 
   (* [every]: so long between two looks at who has come or left. There are many glimpses in the usual time. *)
-  let watch ?besides ?(every = between_readings) run ~still ~most = match window run with
+  let watch ?besides ?after_motion ?(every = between_readings) run ~still ~most = match window run with
     | Error why -> Eye.Unseen why
     | Ok window ->
       let looked = ref (now run) in
@@ -106,7 +106,7 @@ module Make (Mac : S) = struct
         end in
       let clock = { run.shared.clock with Clock.sleep = sleep_between_glimpses } in
       let rest = Option.bind run.rest (of_window window) and besides = Option.bind besides (of_its_size window) in
-      let quiet = Eye_of.watch run.eye clock ?rest ?besides window ~still ~most in
+      let quiet = Eye_of.watch run.eye clock ?rest ?besides ?after_motion window ~still ~most in
       run.rest <- None;
       (match quiet with
        | Quiet { rest; last } ->
@@ -140,10 +140,11 @@ module Make (Mac : S) = struct
              | Wait_for_quiet _ | Wait_for_text _ | Wait_for_window _ | Picture _) -> false in
     if has_written || not (goes_by_no_place ()) then still_between else still_before_an_element
 
-  (* What never rests holds the run up once. *)
+  (* A short look before an element only saves time in a still window. Once something moves, a
+     pause between two frames can otherwise pass for rest and start the wait anew at every step. *)
   let rest_before ?every run ~after next =
     let still = still_before run ~after next in
-    ignore (watch ?besides:run.restless ?every run ~still ~most:longest_between : Eye.quiet)
+    ignore (watch ?besides:run.restless ?every run ~still ~after_motion:still_between ~most:longest_between : Eye.quiet)
 
   (* A thing that has come to rest meanwhile is waited for when the step moves it again. *)
   let see_what_rests run =

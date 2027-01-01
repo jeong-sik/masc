@@ -8,25 +8,39 @@ import { isPersonKeeper } from '../keepers/keeper-access'
 import { loadKeeperRosterSource, readKeeperRosterSources } from '../keepers/keeper-roster-read'
 import type { KeeperRosterItem } from '../keepers/types'
 import type { Board } from './design-board'
-import type { Design } from './design-store'
+import type { Design, DesignStore } from './design-store'
 
 /** The Keepers that a design can be opened to, beside these. A personal one is left out: its name is for its owner. */
 export const guestsFor = (rows: readonly KeeperRosterItem[], beside: readonly string[]): readonly KeeperRosterItem[] => rows
   .filter(({ name, ownership }) => !isPersonKeeper(ownership) && !beside.includes(name))
   .sort((one, other) => one.name.localeCompare(other.name))
 
+const validList = (names: readonly string[]) =>
+  new Set(names).size === names.length && names.every(name => name.trim() !== '' && name.trim() === name)
+
+// readDesign can retain an old view on a failed refresh. It cannot vouch for
+// the recipients of a new message or confirm an unanswered change.
+export async function freshDesign(store: DesignStore, name: string): Promise<Design | null> {
+  await store.readDesign(name)
+  const now = store.design(name).peek()
+  return now.kind === 'known' && now.whole && now.trouble === undefined
+    && now.value.design === name && validList(now.value.readers) ? now.value : null
+}
+
 /** Lets a Keeper in to a design or takes it out, and says why if that was not done. */
-export async function admit({ line, store }: Board, design: string, keeper: string, enabled: boolean): Promise<string | null> {
+export async function admit({ line, store }: Pick<Board, 'line' | 'store'>, design: string, keeper: string, enabled: boolean): Promise<string | null> {
   try {
     const became = await line.act('reader', { design, keeper, enabled })
+    if (became.kind === 'refused' || (became.kind === 'lost' && became.discardPrevious)) return became.say
     if (became.kind === 'done') {
+      if (!validList(became.value.readers) || became.value.readers.includes(keeper) !== enabled) {
+        return '응답의 Keeper 명단이 요청한 변경과 일치하지 않습니다.'
+      }
       store.amend(design, had => ({ ...had, readers: became.value.readers }))
       return null
     }
-    // After a lost answer the design itself says whether it was done.
-    if (became.kind === 'lost') await store.readDesign(design)
-    const now = store.design(design).peek()
-    return now.kind === 'known' && now.value.readers.includes(keeper) === enabled ? null : became.say
+    const now = await freshDesign(store, design)
+    return now?.readers.includes(keeper) === enabled ? null : became.say
   } catch {
     return 'Keeper 권한을 변경하지 못했습니다.'
   }

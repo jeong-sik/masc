@@ -7,9 +7,9 @@ import { isImeComposing } from '../../lib/keyboard'
 import { conversation, receipt, send, useRecipients, type RequestState, type Writing } from './design-request'
 import type { Pin } from './design-answers'
 import type { Board } from './design-board'
-import { admit, guestsFor } from './design-readers'
+import { admit, freshDesign, guestsFor } from './design-readers'
 import type { Reference } from './design-reference'
-import type { Design } from './design-store'
+import type { Design, DesignStore } from './design-store'
 
 interface Revision extends Writing {
   readonly recipient: string | null
@@ -86,6 +86,15 @@ export function messageOf(
   ].filter(Boolean).join('\n')
 }
 
+async function confirmRecipients(store: DesignStore, name: string, recipient: string, critic: string | null) {
+  const current = await freshDesign(store, name).catch(() => null)
+  if (!current) return '이 디자인의 최신 Keeper 명단을 확인하지 못했습니다.'
+  const names = revisionRecipients(current)
+  if (!names.includes(recipient)) return `${recipient}에게는 이 디자인을 보낼 수 없습니다.`
+  if (critic !== null && !names.includes(critic)) return `이 디자인의 명단에서 ${critic}을 찾을 수 없습니다.`
+  return null
+}
+
 export function RevisionRequest({ board, design, draft, reference }: {
   board: Board; design: Design; draft: number; reference: Reference | null
 }) {
@@ -113,8 +122,10 @@ export function RevisionRequest({ board, design, draft, reference }: {
     const submitRevision = () => {
       if (!ready) return
       const message = messageOf(design.design, draft, selected, state.text, include, critic)
-      void send(request, state, recipient.name, message, include?.image?.file,
-        guest === null ? undefined : () => admit(board, design.design, guest, true))
+      void send(request, state, recipient.name, message, include?.image?.file, {
+        prepare: guest === null ? undefined : () => admit(board, design.design, guest, true),
+        check: () => confirmRecipients(board.store, design.design, recipient.name, critic),
+      })
     }
     return html`
       <div className="db-revision-who">

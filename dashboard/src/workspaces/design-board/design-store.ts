@@ -2,6 +2,7 @@
  *  draws something that the board shows. */
 
 import { signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
+import { err } from '../../lib/result'
 import type { Card, Draft, Pin, Release, Round } from './design-answers'
 import type { Line, Reply } from './design-line'
 
@@ -48,15 +49,18 @@ async function readPages<Page extends { readonly next_offset?: number }, T>(
   do {
     const reply = await read(offset)
     const before = into.peek()
-    if (!reply.ok) {
-      into.value = before.kind === 'known' && !reply.discardPrevious
-        ? { ...before, trouble: reply.error }
-        : { kind: 'failed', say: reply.error }
-      return
+    const failed = (trouble: string, discard = false) => {
+      into.value = before.kind === 'known' && !discard
+        ? { ...before, trouble }
+        : { kind: 'failed', say: trouble }
+    }
+    if (!reply.ok) return failed(reply.error, reply.discardPrevious)
+    const next = reply.value.next_offset
+    if (next !== undefined && (!Number.isSafeInteger(next) || next <= (offset ?? 0))) {
+      return failed('디자인 스튜디오의 다음 페이지 번호가 올바르지 않습니다.')
     }
     value = join(value, reply.value)
-    const from = offset ?? 0
-    offset = reply.value.next_offset !== undefined && reply.value.next_offset > from ? reply.value.next_offset : undefined
+    offset = next
     if (first || (offset === undefined && holds())) into.value = { kind: 'known', value, whole: offset === undefined }
   } while (offset !== undefined)
 }
@@ -149,7 +153,12 @@ export function openStore(line: Line): DesignStore {
     const had = designs.get(name)
     if (had !== undefined) return had
     const known = signal<Known<Design>>({ kind: 'unread' })
-    const one = watched(known, holds => readPages(known, holds, offset => line.read('design', { design: name, offset }), (before, page) => ({
+    const readPage = async (offset?: number) => {
+      const page = await line.read('design', { design: name, offset })
+      if (page.ok && page.value.design !== name) return err('요청한 디자인과 다른 기록을 받았습니다.')
+      return page
+    }
+    const one = watched(known, holds => readPages(known, holds, readPage, (before, page) => ({
       design: page.design,
       brief: page.brief,
       owner: page.owner,

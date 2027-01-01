@@ -26,9 +26,11 @@ interface Letter {
   readonly attachments: readonly AttachmentRef[]
 }
 
+type Check = () => Promise<string | null>
 type Delivery<T extends Writing> =
   | { readonly kind: 'sending'; readonly keeper: string }
-  | { readonly kind: 'unconfirmed'; readonly letter: Letter; readonly original: T }
+  | { readonly kind: 'unconfirmed'; readonly letter: Letter; readonly original: T
+      readonly check: Check | undefined; readonly retryError?: string }
   | { readonly kind: 'accepted'; readonly keeper: string }
 
 export type RequestState<T extends Writing> = T | Delivery<T>
@@ -41,7 +43,22 @@ export function useRecipients() {
   return { roster, people }
 }
 
-async function deliver<T extends Writing>(request: Signal<RequestState<T>>, original: T, letter: Letter, epoch: number) {
+async function deliver<T extends Writing>(
+  request: Signal<RequestState<T>>, original: T, letter: Letter, epoch: number, check: Check | undefined, retry = false,
+) {
+  // A second tab can change the design while a file is uploading. A retry
+  // checks the recipients again without adding anyone or uploading again.
+  if (check) {
+    const sending = request.peek()
+    const error = await check()
+    if (!isEpochCurrent(epoch) || request.peek() !== sending) return
+    if (error !== null) {
+      request.value = retry
+        ? { kind: 'unconfirmed', letter, original, check, retryError: error }
+        : { ...original, error: `요청을 보내지 않았습니다. ${error}` }
+      return
+    }
+  }
   const response = await enqueueKeeperChat({ ...letter, mode: { kind: 'queue' } })
   if (!isEpochCurrent(epoch)) return
   if (response.accepted) {
@@ -51,19 +68,18 @@ async function deliver<T extends Writing>(request: Signal<RequestState<T>>, orig
   } else if (response.rejected) {
     request.value = { ...original, error: `서버가 요청을 받지 않았습니다. ${response.error}` }
   } else {
-    request.value = { kind: 'unconfirmed', letter, original }
+    request.value = { kind: 'unconfirmed', letter, original, check }
   }
 }
 
 export async function send<T extends Writing>(
   request: Signal<RequestState<T>>, original: T, keeper: string, message: string, file?: File,
-  /** What has to be so when the message arrives. Says why it could not be done, and then nothing goes. */
-  prepare?: () => Promise<string | null>,
+  conditions?: { readonly prepare?: Check | undefined; readonly check: Check },
 ) {
   if (request.peek() !== original) return
   const epoch = currentSessionEpoch()
   request.value = { kind: 'sending', keeper }
-  const trouble = await prepare?.() ?? null
+  const trouble = await conditions?.prepare?.() ?? null
   if (!isEpochCurrent(epoch)) return
   if (trouble !== null) {
     request.value = { ...original, error: `요청을 보내지 않았습니다. ${trouble}` }
@@ -79,7 +95,7 @@ export async function send<T extends Writing>(
     }
     attachments.push(uploaded.value)
   }
-  await deliver(request, original, { keeper, message, attachments, operationId: `op-${randomUuid()}` }, epoch)
+  await deliver(request, original, { keeper, message, attachments, operationId: `op-${randomUuid()}` }, epoch, conditions?.check)
 }
 
 export const conversation = (keeper: string) =>
@@ -94,13 +110,14 @@ export function receipt<T extends Writing>(
   return html`
     ${state.kind === 'accepted'
       ? html`<p role="status">${keeper}에게 보낼 요청을 서버가 접수했습니다. 시안은 Keeper가 올리면 보드에 나타납니다.</p>`
-      : html`<p role="alert">${keeper}에게 보낸 요청의 접수 여부를 확인하지 못했습니다. 새 요청을 써도 이전 요청은 취소되지 않습니다.</p>`}
+      : html`<p role="alert">${keeper}에게 보낸 요청의 접수 여부를 확인하지 못했습니다. 새 요청을 써도 이전 요청은 취소되지 않습니다.
+          ${state.retryError && html`<br />다시 보내지 않았습니다. ${state.retryError}`}</p>`}
     <div className="db-reference-row">
       ${state.kind === 'unconfirmed' && html`
         <button type="button" className="db-key" disabled=${!available} onClick=${() => {
           if (!available || request.peek() !== state) return
           request.value = { kind: 'sending', keeper }
-          void deliver(request, state.original, state.letter, currentSessionEpoch())
+          void deliver(request, state.original, state.letter, currentSessionEpoch(), state.check, true)
         }}>같은 요청 다시 보내기</button>`}
       ${available && conversation(keeper)}
       <button type="button" className="db-key db-soft" onClick=${() => { request.value = blank }}>새 요청 쓰기</button>

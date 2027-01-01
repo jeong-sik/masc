@@ -59,7 +59,7 @@
 .ct-list > div:has(> .ct-day) .ct-window { border-block-start: 0; }
 .ct-window:is(:hover, [aria-expanded="true"]) { background: var(--bg-2); }
 .ct-window:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.ct-window-range, .ct-window-services > span, .ct-window-keepers > span, .ct-window-keepers small, .ct-window-state {
+.ct-window-range, .ct-window-services > span, .ct-window-keepers > span, .ct-window-state {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
@@ -68,12 +68,17 @@
 .ct-window-range svg { flex: none; color: var(--ct-muted); transition: transform .15s ease; }
 .ct-window[aria-expanded="true"] .ct-window-range svg { transform: rotate(90deg); }
 .ct-window-services, .ct-window-keepers { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-4); min-width: 0; }
+.ct-window-keepers { column-gap: var(--sp-5); }
 .ct-window-services > span { gap: var(--sp-1); font-variant-numeric: tabular-nums; }
 .ct-window-services b { font-weight: 680; }
 .ct-window-keepers { grid-column: 2 / -1; }
-.ct-window-keepers > span { flex-wrap: wrap; row-gap: 0; min-width: 0; }
-.ct-window-keepers bdi { font-weight: 600; overflow-wrap: anywhere; }
-.ct-window-keepers small { gap: var(--sp-1); color: var(--ct-muted); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+.ct-window-keepers > span { min-width: 0; max-width: 100%; }
+/* One line for each Keeper. What does not fit is in the lines the window opens to. */
+.ct-window-keepers :is(bdi, small) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-window-keepers bdi { flex: none; max-width: 40%; font-weight: 600; }
+.ct-window-keepers small { color: var(--ct-muted); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+.ct-window-keepers small > span { display: inline-flex; align-items: center; gap: var(--sp-1); vertical-align: bottom; }
+.ct-window-keepers small > span + span { margin-inline-start: var(--sp-2); }
 .ct-window svg { flex: none; }
 .ct-window .identity-mark { --identity-mark-size: 16px; }
 .ct-window :is(.kb-sigil, .kb-portrait) { width: 22px; height: 22px; flex: none; }
@@ -87,9 +92,15 @@
   border-inline-start: 2px solid var(--line-quiet);
 }
 @container connector-feed (max-width: 52rem) {
-  .ct-window { grid-template-columns: minmax(0, 1fr) auto; }
-  .ct-window-services { grid-row: 2; }
+  .ct-window { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--sp-3); padding-block: var(--sp-4); }
+  .ct-window-services { grid-row: 2; row-gap: var(--sp-2); }
   .ct-window :is(.ct-window-services, .ct-window-keepers) { grid-column: 1 / -1; padding-inline-start: var(--sp-5); }
+  /* Portraits, names and what was done line up down the Keepers. */
+  .ct-window-keepers { display: grid; grid-template-columns: 22px fit-content(38%) minmax(0, 1fr); gap: var(--sp-3) var(--sp-2); }
+  .ct-window-keepers > span { display: contents; }
+  .ct-window-keepers bdi { grid-column: 2; max-width: none; }
+  .ct-window-keepers small { grid-column: 3; }
+  .ct-window-keepers > small { grid-column: 2 / -1; }
 }
 @container connector-feed (max-width: 46rem) {
   .ct-display .ct-layout { flex-wrap: wrap; }

@@ -964,7 +964,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
                 <option value="hour">1시간</option>
               </select>`}
             ${mode === 'stream' && !linked && html`<label title="한 열 목록을 시간대별로 묶습니다.">
-              <${Clock3} size=${15} aria-hidden="true" />
+              <${Clock3} size=${15} aria-hidden="true" /><span className="ct-layout-name">시간 묶음</span>
               <select aria-label="시간 묶음" disabled=${!foldable} value=${stretch ?? ''}
                 onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
                   const value = input(e)
@@ -972,8 +972,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
                   setMinutes(next)
                   preferences?.update({ window: next })
                 }}>
-                <option value="">매번 표시</option>
-                ${windowMinutes.map(n => html`<option key=${n} value=${n}>${n}분 묶음</option>`)}
+                <option value="">매번</option>
+                ${windowMinutes.map(n => html`<option key=${n} value=${n}>${n}분</option>`)}
               </select>
             </label>`}
           </div>
@@ -1210,7 +1210,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         ${preferences && decisions && directAsks && preferences.view.asks !== 'all' && html`
           <span role="status">이 링크를 보는 동안 AskUser를 모두 표시합니다.</span>`}
         ${preferences && decisions && !linked && !directAsks && !messagesOnly && html`
-          <label className="ct-webhook-mode" data-pinned="true" data-quiet=${preferences.view.asks !== 'all'}
+          <label className="ct-webhook-mode ct-ask-mode" data-pinned="true" data-quiet=${preferences.view.asks !== 'all'}
             title="표시할 기록만 고릅니다. 숨긴 질문도 계속 답을 기다립니다.">
             <${MessageCircleQuestion} size=${14} aria-hidden="true" />
             <select value=${preferences.view.asks} aria-label="AskUser 표시"

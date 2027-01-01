@@ -189,6 +189,13 @@
 }
 .ct-webhook-mode select:focus-visible { outline: 0; box-shadow: none; background-color: transparent; }
 .ct-webhook-mode:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ct-ask-mode select { text-overflow: ellipsis; }
+@container connector-feed (max-width: 30rem) {
+  /* Beside the webhook choice, not on a row of its own. */
+  .ct-ask-mode { flex: 1 1 8.5rem; min-width: 0; max-width: max-content; }
+  .ct-ask-mode > svg { display: none; }
+  .ct-ask-mode select { width: 100%; min-width: 0; }
+}
 .ct-webhook-filter {
   display: inline-flex;
   align-items: stretch;

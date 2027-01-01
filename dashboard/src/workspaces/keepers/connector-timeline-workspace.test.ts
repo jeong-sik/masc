@@ -2504,11 +2504,11 @@ describe('Keeper workspace connector timeline', () => {
 
   it('leaves out withdrawn or all questions by the saved choice, and still opens the ones that wait', async () => {
     const key = timelinePreferenceKey(authSession.value)!
+    const asks = [ask, { ...ask, askId: 'ask02', questions: [{ ...question, header: '숙소' }],
+      resolution: { __typename: 'KeeperAskWithdrawn', reason: '여행을 미뤘습니다', withdrawnAt: 500 } }]
     network({
       activity: () => activityPage([incoming]),
-      extra: url => url.searchParams.get('operationName') === 'ConnectorQuestionsQuery' ? asksResponse(...[ask,
-        { ...ask, askId: 'ask02', questions: [{ ...question, header: '숙소' }],
-          resolution: { __typename: 'KeeperAskWithdrawn', reason: '여행을 미뤘습니다', withdrawnAt: 500 } }]) : undefined,
+      extra: url => url.searchParams.get('operationName') === 'ConnectorQuestionsQuery' ? asksResponse(...asks) : undefined,
     })
     resetRouterForTests(records)
     const view = render(html`<${route} />`)

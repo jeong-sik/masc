@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react'
+import { Fragment, useId, type ReactNode } from 'react'
 import { ChevronRight, Repeat2 } from 'lucide-react'
 import { html } from '../../lib/html'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -6,7 +6,7 @@ import { ServiceMark } from './connector-timeline-event'
 import { clock } from './connector-timeline-labels'
 import type { ApprovalGroup, TurnGroup, WebhookGroup } from './connector-timeline-turns'
 import { TimelineStamp } from './connector-timeline-selection'
-import { operations, windowSummary, type TimeWindow } from './connector-timeline-windows'
+import { operations, windowSummary, type Operation, type TimeWindow } from './connector-timeline-windows'
 import './connector-timeline-turn.css'
 
 /** One Keeper turn's connector calls behind a single line: what it called and
@@ -55,9 +55,9 @@ export function TurnRow({ group, names, repeats, open, toggle, children }: {
   </div>`
 }
 
-// A line has room for a few Keepers and a few things each did; the rest are counted.
+// A line has room for a few Keepers; the rest are counted.
 const shownKeepers = 4
-const shownOperations = 4
+const times = ({ operation, count }: Operation) => operation + ' ' + count.toLocaleString()
 
 /** One stretch of the clock behind a single line: how many records each service
  *  has, which Keeper did what, and how many calls failed or questions still wait. */
@@ -81,13 +81,12 @@ export function WindowRow({ span, names, open, toggle }: {
     <span className="ct-window-keepers">
       ${keepers.slice(0, shownKeepers).map(({ keeper, did }) => {
         const name = keeper === null ? '공용' : names?.get(keeper) ?? keeper
-        const rest = did.length - shownOperations
         return html`<span key=${keeper ?? ''}>
           ${keeper !== null && html`<${KeeperBadge} id=${keeper} name=${name} portrait size="sm" variant="sigil" />`}
           <bdi>${name}</bdi>
-          ${did.slice(0, shownOperations).map(({ key, providerId, service, operation, count }) => html`<small key=${key} title=${service}>
-            <${ServiceMark} id=${providerId} label=${service} /><span>${operation} ${count.toLocaleString()}</span></small>`)}
-          ${rest > 0 && html`<small>외 ${rest}가지</small>`}
+          <small>${did.map(([first, ...more]) => first && html`<${Fragment} key=${first.providerId}>
+            <span title=${first.service}><${ServiceMark} id=${first.providerId} label=${first.service} />${times(first)}</span>${
+              more.map(operation => ', ' + times(operation))}<//>`)}</small>
         </span>`
       })}
       ${restKeepers > 0 && html`<small>외 ${restKeepers}명</small>`}

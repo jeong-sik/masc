@@ -88,6 +88,17 @@ export const operations = (rows: readonly TimelineRow[]) => tally(rows, operatio
 
 const mostFirst = (a: Operation, b: Operation) => b.count - a.count
 
+// What one Keeper did, together by the service it went through.
+function byService(rows: readonly TimelineRow[]) {
+  const services = new Map<string, Operation[]>()
+  for (const operation of operations(rows).sort(mostFirst)) {
+    const own = services.get(operation.providerId)
+    if (own) own.push(operation)
+    else services.set(operation.providerId, [operation])
+  }
+  return [...services.values()]
+}
+
 /** How many records each service has in a window, and what each Keeper did
  *  there. Services and a Keeper's operations come most frequent first, and the
  *  Keeper of the newest record comes first. */
@@ -101,7 +112,7 @@ export function windowSummary({ rows }: TimeWindow) {
   }
   return {
     services: tally(rows, () => '').sort(mostFirst),
-    keepers: Array.from(keepers, ([keeper, own]) => ({ keeper, did: operations(own).sort(mostFirst) })),
+    keepers: Array.from(keepers, ([keeper, own]) => ({ keeper, did: byService(own) })),
     failed: rows.filter(row => row.outcome === 'failed').length,
     waiting: rows.filter(row => row.outcome === 'waiting').length,
   }

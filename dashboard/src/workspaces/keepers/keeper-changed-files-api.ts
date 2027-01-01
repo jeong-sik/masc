@@ -88,14 +88,26 @@ export interface FolderChanges {
   readonly committed: CommittedChanges
 }
 
+function checkoutPath(path: string): boolean {
+  return path === '' || (!path.includes('\0') && path.split('/').every(part => part !== '' && part !== '.' && part !== '..'))
+}
+
+function requiredName(rec: Record<string, unknown>, field: string, context: string): string {
+  const value = expectRequiredStringField(rec, field, context)
+  if (value.trim() === '') throw new Error(`${context}: "${field}" 값이 비어 있습니다.`)
+  return value
+}
+
 function decodeHead(rec: Record<string, unknown>): WorkFolderHead {
   const state = expectRequiredStringField(rec, 'state', FOLDERS_CONTEXT)
   switch (state) {
     case 'branch':
-      return { kind: 'branch', name: expectRequiredStringField(rec, 'branch', FOLDERS_CONTEXT) }
+      return { kind: 'branch', name: requiredName(rec, 'branch', FOLDERS_CONTEXT) }
     case 'detached':
     case 'unread':
-      expectNullableStringField(rec, 'branch', FOLDERS_CONTEXT)
+      if (expectNullableStringField(rec, 'branch', FOLDERS_CONTEXT) !== null) {
+        throw new Error(`${FOLDERS_CONTEXT}: ${state} 상태와 branch 값이 일치하지 않습니다.`)
+      }
       return { kind: state }
     default:
       throw new Error(`${FOLDERS_CONTEXT}: 모르는 폴더 상태입니다 (state=${state}).`)
@@ -108,11 +120,17 @@ export function decodeWorkFolders(raw: unknown): WorkFolders {
   if (typeof complete !== 'boolean') {
     throw new Error(`${FOLDERS_CONTEXT}: "complete" 필드는 필수 참/거짓입니다 (${describeWireType(complete)} 수신).`)
   }
+  const seen = new Set<string>()
   return {
     folders: expectRequiredArrayField(rec, 'folders', FOLDERS_CONTEXT).map((item) => {
       const folder = expectWireRecord(item, FOLDERS_CONTEXT)
+      const path = expectRequiredStringField(folder, 'path', FOLDERS_CONTEXT)
+      if (!checkoutPath(path) || seen.has(path)) {
+        throw new Error(`${FOLDERS_CONTEXT}: 작업 폴더 경로가 잘못되었거나 중복되었습니다.`)
+      }
+      seen.add(path)
       return {
-        path: expectRequiredStringField(folder, 'path', FOLDERS_CONTEXT),
+        path,
         head: decodeHead(folder),
         workedAtMs: expectNullableNumberField(folder, 'worked_at_ms', FOLDERS_CONTEXT),
       }
@@ -122,32 +140,49 @@ export function decodeWorkFolders(raw: unknown): WorkFolders {
 }
 
 function decodeChangedFiles<K extends string>(
+  root: string,
   rec: Record<string, unknown>,
   kinds: readonly K[],
 ): ChangedFiles<K> {
-  return {
-    files: expectRequiredArrayField(rec, 'files', CHANGES_CONTEXT).map((item) => {
-      const file = expectWireRecord(item, CHANGES_CONTEXT)
-      const said = expectRequiredStringField(file, 'change', CHANGES_CONTEXT)
-      const change = kinds.find((kind) => kind === said)
-      if (change === undefined) throw new Error(`${CHANGES_CONTEXT}: 모르는 변경 종류입니다 (change=${said}).`)
-      return { path: expectRequiredStringField(file, 'path', CHANGES_CONTEXT), change }
-    }),
-    total: expectRequiredNumberField(rec, 'total', CHANGES_CONTEXT),
-    withheld: expectRequiredNumberField(rec, 'withheld', CHANGES_CONTEXT),
+  const count = (field: string): number => {
+    const value = expectRequiredNumberField(rec, field, CHANGES_CONTEXT)
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new Error(`${CHANGES_CONTEXT}: "${field}" 파일 수가 잘못되었습니다.`)
+    }
+    return value
   }
+  const seen = new Set<string>()
+  const files = expectRequiredArrayField(rec, 'files', CHANGES_CONTEXT).map((item) => {
+    const file = expectWireRecord(item, CHANGES_CONTEXT)
+    const said = expectRequiredStringField(file, 'change', CHANGES_CONTEXT)
+    const change = kinds.find(kind => kind === said)
+    if (change === undefined) throw new Error(`${CHANGES_CONTEXT}: 모르는 변경 종류입니다 (change=${said}).`)
+    const path = expectRequiredStringField(file, 'path', CHANGES_CONTEXT)
+    if (!path || !checkoutPath(path) || (root !== '' && !path.startsWith(`${root}/`))) {
+      throw new Error(`${CHANGES_CONTEXT}: 파일 경로가 작업 폴더와 일치하지 않습니다.`)
+    }
+    // A deletion and a new file can legitimately share a path.
+    const key = `${change}:${path}`
+    if (seen.has(key)) throw new Error(`${CHANGES_CONTEXT}: 같은 파일 변경이 중복되었습니다.`)
+    seen.add(key)
+    return { path, change }
+  })
+  const total = count('total')
+  if (total < files.length) throw new Error(`${CHANGES_CONTEXT}: 전체 건수가 표시한 파일 수보다 적습니다.`)
+  // The server counts withheld names separately from the displayable total.
+  return { files, total, withheld: count('withheld') }
 }
 
-function decodeCommitted(rec: Record<string, unknown>): CommittedChanges {
+function decodeCommitted(root: string, rec: Record<string, unknown>): CommittedChanges {
   const kind = expectRequiredStringField(rec, 'kind', CHANGES_CONTEXT)
-  const defaultBranch = () => expectRequiredStringField(rec, 'default_branch', CHANGES_CONTEXT)
+  const defaultBranch = () => requiredName(rec, 'default_branch', CHANGES_CONTEXT)
   switch (kind) {
     case 'since_fork':
       return {
         kind,
         defaultBranch: defaultBranch(),
-        fork: expectRequiredStringField(rec, 'fork', CHANGES_CONTEXT),
-        changes: decodeChangedFiles(expectRequiredRecordField(rec, 'changes', CHANGES_CONTEXT), CHANGE_KINDS),
+        fork: requiredName(rec, 'fork', CHANGES_CONTEXT),
+        changes: decodeChangedFiles(root, expectRequiredRecordField(rec, 'changes', CHANGES_CONTEXT), CHANGE_KINDS),
       }
     case 'nothing_shared':
     case 'fork_not_fetched':
@@ -159,23 +194,31 @@ function decodeCommitted(rec: Record<string, unknown>): CommittedChanges {
   }
 }
 
-export function decodeFolderChanges(raw: unknown): FolderChanges {
+export function decodeFolderChanges(raw: unknown, requestedFolder: string): FolderChanges {
   const rec = expectWireRecord(raw, CHANGES_CONTEXT)
+  const root = expectRequiredStringField(rec, 'root', CHANGES_CONTEXT)
+  if (root !== requestedFolder || !checkoutPath(root)) {
+    throw new Error(`${CHANGES_CONTEXT}: 응답이 요청한 작업 폴더와 일치하지 않습니다.`)
+  }
   return {
-    root: expectRequiredStringField(rec, 'root', CHANGES_CONTEXT),
+    root,
     uncommitted: decodeChangedFiles(
-      expectRequiredRecordField(rec, 'uncommitted', CHANGES_CONTEXT), UNCOMMITTED_KINDS),
-    committed: decodeCommitted(expectRequiredRecordField(rec, 'committed', CHANGES_CONTEXT)),
+      root, expectRequiredRecordField(rec, 'uncommitted', CHANGES_CONTEXT), UNCOMMITTED_KINDS),
+    committed: decodeCommitted(root, expectRequiredRecordField(rec, 'committed', CHANGES_CONTEXT)),
   }
 }
 
 export const workFoldersKey = (keeper: string): string => `keepers:files:folders:${keeper}`
-export const folderChangesKey = (keeper: string, folder: string): string =>
-  `keepers:files:changes:${keeper}:${folder}`
+export const folderChangesKey = (keeper: string, folder: WorkFolder): string =>
+  `keepers:files:changes:${JSON.stringify([keeper, folder.path, folder.head])}`
 
-export function loadWorkFolders(keeper: string, reason: 'mount' | 'manual'): Promise<Observed<WorkFolders>> {
-  return resourceCache.fetch<WorkFolders>(
-    workFoldersKey(keeper),
+type Reason = 'mount' | 'manual' | 'sse'
+
+export async function loadWorkFolders(keeper: string, reason: Reason): Promise<Observed<WorkFolders>> {
+  const key = workFoldersKey(keeper)
+  const before = resourceCache.peek<WorkFolders>(key)
+  const current = await resourceCache.fetch<WorkFolders>(
+    key,
     (signal) => apiRequest<WorkFolders>({
       method: 'GET',
       path: `/api/v1/git/checkouts?keeper=${encodeURIComponent(keeper)}`,
@@ -183,24 +226,37 @@ export function loadWorkFolders(keeper: string, reason: 'mount' | 'manual'): Pro
       decode: decodeWorkFolders,
       signal,
     }),
-    { ttlMs: FOLDERS_TTL_MS, reason },
+    { ttlMs: FOLDERS_TTL_MS, reason, retainOnRetryableError: reason === 'sse' },
   )
+  // An old read must not reappear if a folder is removed, then listed
+  // again with the same name and branch while its cache is still warm.
+  if (before?.kind === 'value' && current === resourceCache.peek<WorkFolders>(key)
+    && (current.kind === 'value' || current.kind === 'absent')) {
+    const remaining = new Set(current.kind === 'value'
+      ? current.data.folders.map(folder => folderChangesKey(keeper, folder))
+      : [])
+    for (const folder of before.data.folders) {
+      const previous = folderChangesKey(keeper, folder)
+      if (!remaining.has(previous)) resourceCache.clearKey(previous)
+    }
+  }
+  return current
 }
 
 export function loadFolderChanges(
   keeper: string,
-  folder: string,
-  reason: 'mount' | 'manual',
+  folder: WorkFolder,
+  reason: Reason,
 ): Promise<Observed<FolderChanges>> {
   return resourceCache.fetch<FolderChanges>(
     folderChangesKey(keeper, folder),
     (signal) => apiRequest<FolderChanges>({
       method: 'GET',
-      path: `/api/v1/git/changes?keeper=${encodeURIComponent(keeper)}&path=${encodeURIComponent(folder)}`,
+      path: `/api/v1/git/changes?keeper=${encodeURIComponent(keeper)}&path=${encodeURIComponent(folder.path)}`,
       envelope: 'flat',
-      decode: decodeFolderChanges,
+      decode: raw => decodeFolderChanges(raw, folder.path),
       signal,
     }),
-    { ttlMs: CHANGES_TTL_MS, reason },
+    { ttlMs: CHANGES_TTL_MS, reason, retainOnRetryableError: reason === 'sse' },
   )
 }

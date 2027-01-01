@@ -19,14 +19,28 @@ describe('decoders', () => {
     expect(() => decodeWorkFolders({ folders: [{ ...folder, branch: null }], complete: true })).toThrow(/branch/)
     expect(() => decodeWorkFolders({ folders: [{ ...folder, worked_at_ms: undefined }], complete: true })).toThrow(/worked_at_ms/)
     expect(() => decodeWorkFolders({ folders: [folder] })).toThrow(/complete/)
+    expect(() => decodeWorkFolders({ folders: [folder, folder], complete: true })).toThrow()
+    expect(() => decodeWorkFolders({ folders: [{ ...folder, state: 'detached' }], complete: true })).toThrow()
+    expect(() => decodeWorkFolders({ folders: [{ ...folder, branch: '  ' }], complete: true })).toThrow()
     const changed = (change: string) => ({ files: [{ path: 'repo/a', change }], total: 1, withheld: 0 })
     const since = (changes: unknown) =>
       ({ kind: 'since_fork', default_branch: 'origin/main', fork: 'f0f0', changes })
-    expect(() => decodeFolderChanges({ root: 'repo', uncommitted: changed('renamed'), committed: { kind: 'since_unknown' } }))
+    expect(() => decodeFolderChanges({ root: 'repo', uncommitted: changed('renamed'), committed: { kind: 'since_unknown' } }, 'repo'))
       .toThrow(/renamed/)
     // A commit holds no file git does not track.
-    expect(() => decodeFolderChanges({ root: 'repo', uncommitted: none, committed: since(changed('new')) })).toThrow(/new/)
-    expect(() => decodeFolderChanges({ root: 'repo', uncommitted: none, committed: { kind: 'later' } })).toThrow(/later/)
+    expect(() => decodeFolderChanges({ root: 'repo', uncommitted: none, committed: since(changed('new')) }, 'repo')).toThrow(/new/)
+    expect(() => decodeFolderChanges({ root: 'repo', uncommitted: none, committed: { kind: 'later' } }, 'repo')).toThrow(/later/)
+    const file = { path: 'repo/a', change: 'modified' }
+    for (const broken of [
+      { ...none, total: 0.5 },
+      { ...none, withheld: -1 },
+      { ...none, files: [file] },
+      { ...none, files: [file, file], total: 2 },
+      { ...none, files: [{ ...file, path: 'repo/../other/a' }], total: 1 },
+      { ...none, files: [{ ...file, path: 'repo-2/a' }], total: 1 },
+    ]) {
+      expect(() => decodeFolderChanges({ root: 'repo', uncommitted: none, committed: since(broken) }, 'repo')).toThrow()
+    }
   })
 })
 
@@ -223,6 +237,68 @@ describe('the changed files in the Files tab', () => {
     await waitFor(() => expect(row(view, 'repo/a.py', 'uncommitted')).not.toBeNull())
     expect(view.getByTestId('files-committed-unknown').textContent).toContain('origin/main')
     expect(view.queryByTestId('files-committed')).toBeNull()
+  })
+
+  it('protects an open folder from a different checkout and retries that same folder', async () => {
+    let root = 'repo-other'
+    serve({
+      '/api/v1/git/checkouts': () => folders(folder('repo', 'main')),
+      '/api/v1/git/changes': () => ({ status: 200, body: {
+        root, uncommitted: { files: [{ path: `${root}/a.py`, change: 'modified' }], total: 1, withheld: 4 },
+        committed: { kind: 'since_unknown' },
+      } }),
+    })
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    const failure = await view.findByTestId('files-changes-failed')
+    expect(row(view, 'repo-other/a.py', 'uncommitted')).toBeNull()
+    expect(askedOf('/api/v1/git/diff')).toEqual([])
+    root = 'repo'
+    fireEvent.click(failure.querySelector('button')!)
+    await waitFor(() => expect(row(view, 'repo/a.py', 'uncommitted')).not.toBeNull())
+    expect(askedOf('/api/v1/git/changes').map(url => url.searchParams.get('path'))).toEqual(['repo', 'repo'])
+  })
+
+  it('does not revive changes from a closed folder when its branch changes or the checkout returns', async () => {
+    let listed = [folder('repo', 'main')]
+    let path = 'repo/before.ts'
+    serve({
+      '/api/v1/git/checkouts': () => folders(...listed),
+      '/api/v1/git/changes': () => ({ status: 200, body: {
+        root: 'repo', uncommitted: { files: [{ path, change: 'modified' }], total: 1, withheld: 0 },
+        committed: { kind: 'since_unknown' },
+      } }),
+    })
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    const toggle = () => fireEvent.click(view.container.querySelector('[data-folder="repo"]')!)
+    const refresh = () => fireEvent.click(view.getByRole('button', { name: '새로 읽기' }))
+    await waitFor(() => expect(row(view, path, 'uncommitted')).not.toBeNull())
+    toggle()
+    listed = [folder('repo', 'next')]
+    path = 'repo/after.ts'
+    refresh()
+    await view.findByText('next')
+    toggle()
+    await waitFor(() => expect(row(view, path, 'uncommitted')).not.toBeNull())
+    expect(row(view, 'repo/before.ts', 'uncommitted')).toBeNull()
+    toggle()
+    listed = []
+    refresh()
+    await view.findByTestId('files-folders-empty')
+    listed = [folder('repo', 'next')]
+    path = 'repo/returned.ts'
+    refresh()
+    await view.findByText('next')
+    toggle()
+    await waitFor(() => expect(row(view, path, 'uncommitted')).not.toBeNull())
+    expect(row(view, 'repo/after.ts', 'uncommitted')).toBeNull()
+  })
+
+  it('does not claim a complete empty result when a scan stopped before finding anything', async () => {
+    serve({ '/api/v1/git/checkouts': () => ({ status: 200, body: { folders: [], complete: false } }) })
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await view.findByTestId('files-folders-cut')
+    expect(view.queryByTestId('files-folders-empty')).toBeNull()
+    expect(askedOf('/api/v1/git/changes')).toEqual([])
   })
 
   it('keeps the folder being read open when another one appears', async () => {

@@ -13,6 +13,7 @@ import { pendingApprovals, resetShellStateForTests, shellToasts } from '../../sh
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { keeperRosterRows } from '../../test-support/keeper-rows'
 import { describeLiveTurn, type LiveTurn } from './chat-live-turn'
+import { folderChangesKey } from './keeper-changed-files-api'
 import { KEEPER_CHAT_INPUT_LABEL, KeeperChatComposer } from './keeper-chat-composer'
 import {
   detectComposerTrigger,
@@ -398,6 +399,37 @@ describe('KeeperChatComposer `/` slash & `@` mention menu', () => {
     expect(screen.queryByTestId('keeper-composer-menu')).toBeNull()
     fireEvent.compositionEnd(textarea, { target: { value: '/' } })
     expect(screen.getByTestId('keeper-composer-menu')).not.toBeNull()
+  })
+
+  it('keeps a mismatched checkout out of @ suggestions and retries on reopen', async () => {
+    let reads = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), window.location.origin)
+      if (url.pathname === '/api/v1/git/checkouts') {
+        return Response.json({ folders: [{ path: '', state: 'branch', branch: 'main', worked_at_ms: null }], complete: true })
+      }
+      if (url.pathname === '/api/v1/git/changes') {
+        reads += 1
+        const path = reads === 1 ? 'other/deferred.ml' : 'correct.ml'
+        return Response.json({
+          root: reads === 1 ? 'other' : '',
+          uncommitted: { files: [{ path, change: 'modified' }], total: 1, withheld: 0 },
+          committed: { kind: 'since_unknown' },
+        })
+      }
+      return Response.json({})
+    }))
+    const { textarea, draft } = renderComposer({ keeper: runningKeeper })
+    fireEvent.input(textarea, { target: { value: '@' } })
+    const key = folderChangesKey(runningKeeper!.name, { path: '', head: { kind: 'branch', name: 'main' }, workedAtMs: null })
+    await waitFor(() => expect(resourceCache.peek(key)?.kind).toBe('failed'))
+    expect(screen.getByTestId('keeper-composer-menu').textContent).not.toContain('other/deferred.ml')
+    fireEvent.keyDown(textarea, { key: 'Escape' })
+    fireEvent.input(textarea, { target: { value: '@correct' } })
+    const file = await screen.findByRole('option', { name: /@correct\.ml/ })
+    fireEvent.click(file)
+    expect(draft.text.peek()).toBe('@correct.ml ')
+    expect(reads).toBe(2)
   })
 
   it('reloads folder changes on reopening @ if @ was closed while checkouts was in-flight', async () => {

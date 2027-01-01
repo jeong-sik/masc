@@ -146,6 +146,14 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
        in
        let result = submit ~existing:false in
        check bool "agent submit returns acceptance" true (Tool_result.is_success result);
+       let has_wake_notice data =
+         match Yojson.Safe.Util.member "on_completion" data with
+         | `String text -> String.trim text <> ""
+         | `Null -> false
+         | _ -> fail "invalid completion notice"
+       in
+       check bool "a dashboard receipt offers no Keeper wake" false
+         (has_wake_notice (Tool_result.data result));
        (* The queued message names the artifact by sha256 alone, which the blob
           GC does not count; the delegate's own ledger row has to keep it. *)
        check (list string) "the delegate result retains each named blob for its ledger row"
@@ -456,7 +464,7 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
            ~session_id:"owner-tool-session"
          |> Result.get_ok
        in
-       let submitted =
+       let submit_as_keeper () =
          Keeper_tool_surface_ops.handle_keeper_delegate
            ~invocation_ref:asker_invocation_ref
            ~submitter:
@@ -465,12 +473,34 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
            ctx
            args
        in
-       check bool "a Keeper's delegate is accepted" true (Tool_result.is_success submitted);
+       let submitted = submit_as_keeper () in
+       (* Recover the lookup from the receipt as a later turn can, without
+          keeping the original prompt. *)
+       let receipt ~expected result =
+         check bool "the owner accepted the delegate" true (Tool_result.is_success result);
+         let row =
+           `Assoc
+             [ "record_kind", `String "tool_call"
+             ; "tool", `String "masc_keeper_delegate"
+             ; "wire_outcome", `String "ok"
+             ; "output", `String (Yojson.Safe.to_string (Tool_result.data result))
+             ]
+         in
+         match Keeper_delegation_history.of_row row with
+         | Receipt { target; operation_id; admission; _ } ->
+           check bool "the history distinguishes a retry from a new operation" true
+             (admission = expected);
+           target, operation_id
+         | No_receipt -> fail "the delegation receipt lost its lookup"
+       in
+       let peer, receipt_id = receipt ~expected:`New submitted in
+       check string "the pending receipt names the actual target" meta.name peer;
+       check bool "the first receipt already tells the Keeper about delivery" true
+         (has_wake_notice (Tool_result.data submitted));
        let asker_reference =
          `Assoc
-           [ "target", target
-           ; "operation_id"
-           , Yojson.Safe.Util.member "operation_id" (Tool_result.data submitted)
+           [ "target", `String peer
+           ; "operation_id", `String receipt_id
            ]
        in
        let asker_read () =
@@ -483,15 +513,21 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
        let check_woken_notice state data =
          check string ("the Keeper's operation is " ^ state) state
            Yojson.Safe.Util.(data |> member "state" |> to_string);
-         check string
-           ("a " ^ state ^ " answer to a Keeper says it will be woken")
-           Keeper_tool_surface_ops.keeper_completion_wake_notice
-           Yojson.Safe.Util.(data |> member "on_completion" |> to_string)
+         check bool ("the pending " ^ state ^ " status retains the wake") true
+           (has_wake_notice data)
+       in
+       let check_repeat ~pending =
+         let retried = submit_as_keeper () in
+         check (pair string string) "the lookup survives resubmission"
+           (peer, receipt_id) (receipt ~expected:`Existing retried);
+         check bool "only a pending replay offers a later Keeper wake" pending
+           (has_wake_notice (Tool_result.data retried))
        in
        check_woken_notice "Queued" (asker_read ());
        let owner = Owner_registry.get ~base_path ~keeper_name:meta.name |> Result.get_ok in
        ignore (owner_ok (Keeper_owner.claim_next_operation owner));
        check_woken_notice "Running" (asker_read ());
+       check_repeat ~pending:true;
        (* An MCP client or an HTTP route names itself with a string. Giving the
           registered asker's name does not make its delegate the asker's: the
           stored operation names no sender Keeper, so its line is an agent
@@ -565,7 +601,17 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
        check bool "a caller naming a registered Keeper keeps the approval gate" true
          (gets_approval_gate named_after_the_asker);
        check bool "the Keeper's own delegate runs without the approval gate" false
-         (gets_approval_gate submitted)
+         (gets_approval_gate submitted);
+       let id = Chat_operation.Operation_id.of_string receipt_id |> Result.get_ok in
+       let turn_ref = Ids.Turn_ref.make ~trace_id:"owned-delegate" ~absolute_turn:8 in
+       ignore (owner_ok (Keeper_owner.succeed_running_operation owner ~operation_id:id
+         ~outcome_ref:(Ids.Turn_ref.to_string turn_ref)));
+       check_repeat ~pending:false;
+       let finished = asker_read () in
+       check string "the original lookup reaches the settled work" "Succeeded"
+         Yojson.Safe.Util.(finished |> member "state" |> to_string);
+       check bool "the final status no longer offers a future wake" false
+         (has_wake_notice finished)
        end)
 ;;
 

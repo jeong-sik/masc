@@ -1,6 +1,6 @@
 (** A Curator search is a request for evidence, never an assignment. Only
     the host supplies the original words, owner filter and source identities.
-    Plans are scoped to one captured inventory and prompt generation. *)
+    Rankings and evidence are always local to the current inventory. *)
 
 (** Evidence from the failed search, with no request text, model identity
     or provider detail. A plan with no alternatives is still a valid plan. *)
@@ -27,6 +27,26 @@ type query = private
     remains the exact stored statement. *)
 
 type t = query Workspace_memory_ledger.Fact_map.t
+
+type expansion
+(** Only validated alternate terms and depths, bound to the complete
+    ordered search question and its writer-confirmed subject images.
+    Contains no original statements, rankings or classification answers. *)
+
+type image =
+  Workspace_memory_ledger.fact_ref -> Keeper_memory_commit_notifications.snapshot option
+
+val retain :
+  image:image -> prompt:string -> selected:Workspace_memory_ledger.pending_fact list ->
+  t -> expansion option
+(** [None] on fallback or if any subject lacks a continuous writer read. *)
+
+val revalidate :
+  image:image -> prompt:string -> selected:Workspace_memory_ledger.pending_fact list ->
+  expansion -> t option
+(** Only for the next authorized request of the same lane and prompt
+    generation. Require the entire rendered question and every identity
+    and image to match. Rebuild original terms from the fresh read. *)
 
 val input : (string * Workspace_memory_ledger.pending_fact) list -> Yojson.Safe.t
 (** New statements, request-local IDs and the shared search resource bounds.

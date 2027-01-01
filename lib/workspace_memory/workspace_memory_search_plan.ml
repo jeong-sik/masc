@@ -39,6 +39,42 @@ let input selected =
 
 let for_index = Workspace_memory_terms.for_index
 
+type image = Ledger.fact_ref -> Keeper_memory_commit_notifications.snapshot option
+
+type expansion =
+  { question : string
+  ; rows : (Ledger.fact_ref * Keeper_memory_commit_notifications.snapshot * string list * int) list
+  }
+
+(* A model sees the entire group. Its words for one subject may have
+   come from another, even when their owners and statements differ. *)
+let retain ~image ~prompt ~selected plans =
+  let rec collect rows = function
+    | [] -> Some { question = Agent_core_sha256.hex prompt; rows = List.rev rows }
+    | (item : Ledger.pending_fact) :: rest ->
+      match image item.fact, Ledger.Fact_map.find_opt item.fact plans with
+      | Some stamp, Some query when Problems.is_empty query.problems ->
+        collect ((item.fact, stamp, query.alternatives, query.per_query) :: rows) rest
+      | None, _ | Some _, (None | Some _) -> None
+  in
+  collect [] selected
+;;
+
+let revalidate ~image ~prompt ~selected saved =
+  let rec restore plans rows subjects =
+    match rows, subjects with
+    | [], [] -> Some plans
+    | (fact, stamp, alternatives, per_query) :: rest, (item : Ledger.pending_fact) :: more
+      when Ledger.compare_fact_ref fact item.fact = 0 && image fact = Some stamp ->
+      let query = { original = for_index item.claim; alternatives; per_query; problems = Problems.empty } in
+      restore (Ledger.Fact_map.add fact query plans) rest more
+    | [], _ :: _ | _ :: _, ([] | _ :: _) -> None
+  in
+  if String.equal saved.question (Agent_core_sha256.hex prompt)
+  then restore Ledger.Fact_map.empty saved.rows selected
+  else None
+;;
+
 let originals ~because:(first, rest) selected =
   let problems = Problems.of_list (first :: rest) in
   List.fold_left (fun plans (f : Ledger.pending_fact) ->

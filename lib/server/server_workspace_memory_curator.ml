@@ -499,6 +499,7 @@ type owner =
   ; in_flight_revisions : (string * Commits.store, int * Commits.rewrite option) Hashtbl.t
   ; mutable inputs : Inputs.t
   ; mutable lane_changed : bool
+  ; mutable retry_search : (Operator.t * Search.expansion) option
   }
 
 (* Under the owner's mutex. Only stores that can no longer vouch for
@@ -727,21 +728,28 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable ~bases
           Ledger.Fact_map.empty reconciliation.new_facts in
       pending, Inputs.capture ~bases reconciliation, Ledger.previous_claim_ids reconciliation)
   in
-  let pass =
+  let pass, retry =
     Stdlib.Mutex.protect owner.mutex (fun () ->
       owner.inputs <- Inputs.install ~during_read:owner.inputs captured;
+      let generation = { Narrowing.lane = lane.generation; requests = owner.requests } in
+      let slot_ids = List.map Slots.id slots in
+      let retry =
+        if Narrowing.holds owner.memory ~generation ~slots:slot_ids
+        then owner.retry_search else None
+      in
+      owner.retry_search <- None;
       let memory, pass =
         Narrowing.start
           ~unavailable
           owner.memory
-          ~generation:{ Narrowing.lane = lane.generation; requests = owner.requests }
-          ~slots:(List.map Slots.id slots)
+          ~generation
+          ~slots:slot_ids
           ~wake:woken_by
           ~pending:
             (List.map (fun (fact : Ledger.pending_fact) -> fact.fact) reconciliation.new_facts)
       in
       owner.memory <- memory;
-      pass)
+      pass, retry)
   in
   let capture key variable =
     let resolution = Prompt_registry.resolve_prompt key in
@@ -778,7 +786,21 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable ~bases
          | None -> Either.Left (if Narrowing.waiting owner.memory then Lane_silent else Drained)
          | Some request -> Either.Right request))
   in
-  let rec ask ledger plans pass =
+  (* Only the first request of the immediate reread can take the old
+     expansion. Run normal packing before comparing, and rank against
+     today's inventory even on a hit. The next assignment must still
+     pass the whole classification and publication protocol. *)
+  let recheck retry step (batch : Request.batch) =
+    match retry, step with
+    | Some (prior, expansion), Request.Plan_search prompt ->
+      let read = Stdlib.Mutex.protect owner.mutex (fun () -> owner.inputs) in
+      compute (fun () ->
+        if Operator.same_readers prior scope then
+          Search.revalidate ~image:(Inputs.search_image read) ~prompt ~selected:batch.selected expansion
+        else None)
+    | None, _ | Some _, Classify -> None
+  in
+  let rec ask ?retry ?searched ledger plans pass =
     match next pass with
     | Either.Left ending -> Ok ending
     | Either.Right _ when Narrowing.lane_at_rest ~exhausted:(fun _ -> false) ~held:resting slots ->
@@ -816,24 +838,45 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable ~bases
          let sent = List.map (fun (fact : Ledger.pending_fact) -> fact.fact) batch.selected in
          let withdraw = function
            | Input_committed _ as why ->
-             (* Inspect the immutable read outside the lock. This only
-                groups the next inventory. The original refusal stands. *)
+             (* The entire classification is retired. The preceding
+                question may still have its own, narrower proof. *)
              let read = Stdlib.Mutex.protect owner.mutex (fun () -> owner.inputs) in
-             let affected = compute (fun () -> Inputs.affected_subjects read ~ledger batch) in
-             let+ _ended = decide (fun memory -> Narrowing.input_changed memory pass ~sent ~affected) in
+             let affected, expansion = compute (fun () ->
+               let keep (prompt, selected, queries) =
+                 Search.retain ~image:(Inputs.search_image read) ~prompt ~selected queries
+               in
+               Inputs.affected_subjects read ~ledger batch, Option.bind searched keep)
+             in
+             let+ _ended = decide (fun memory ->
+               let+ next = Narrowing.input_changed memory pass ~sent ~affected in
+               if read == owner.inputs && not owner.lane_changed
+                  && Narrowing.live ~stopped:owner.stopped memory pass
+               then owner.retry_search <- Option.map (fun terms -> scope, terms) expansion;
+               next)
+             in
              Withdrawn why
            | (Read_scope_changed | Lane_changed | Pass_retired) as why -> Ok (Withdrawn why)
          in
          let required = compute (fun () -> Inputs.required ~ledger batch) in
          let check = request_check ~owner ~pass ~required ~scope in
          let* result =
-           run_step ~base_path ~owner ~check ~render ~ledger ~candidates batch step
+           match recheck retry step batch with
+           | None -> run_step ~base_path ~owner ~check ~render ~ledger ~candidates batch step
+           | Some queries ->
+             (match check () with
+              | Ok () -> Ok (Planned queries)
+              | Error (Superseded why) -> Ok (Retired why)
+              | Error (Reader_unavailable detail) -> Error (Reading, detail))
          in
          match result with
          | Retired why -> withdraw why
          | Planned added ->
            let plans = Ledger.Fact_map.union (fun _ _ fresh -> Some fresh) plans added in
-           ask ledger plans pass
+           let searched = match step with
+             | Request.Plan_search prompt -> Some (prompt, batch.selected, added)
+             | Classify -> None
+           in
+           ask ?searched ledger plans pass
          | Classified (batch, plan) ->
            set_activity owner
              (Recording_answer { since = Time_compat.now (); facts = List.length sent });
@@ -858,7 +901,7 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable ~bases
             | Exact_lane_walk.Every_slot_resting
             | Exact_lane_walk.Not_every_slot_resting -> ask ledger plans pass))
   in
-  match ask reconciliation.ledger Ledger.Fact_map.empty pass with
+  match ask ?retry reconciliation.ledger Ledger.Fact_map.empty pass with
   | Error (step, detail) -> Host_failed (step, detail)
   | Ok ending -> ending
 ;;
@@ -958,9 +1001,15 @@ let run_pass ~base_path ~(owner : owner) ~woken_by =
       let progress = owner.current_progress in
       owner.current_inventory <- None;
       owner.current_progress <- None;
+      let outcome = outcome owner.activity in
+      (match outcome with
+       | Ended (Withdrawn (Input_committed _)) -> ()
+       | Ended (Withdrawn (Read_scope_changed | Pass_retired | Lane_changed)
+               | Nothing_pending | Not_asked _ | Drained | Lane_silent | Host_failed _)
+       | Raised _ -> owner.retry_search <- None);
       owner.last_pass <- Some
         { started_at; ended_at = Time_compat.now (); inventory; progress
-        ; coverage = owner.recorded; outcome = outcome owner.activity })
+        ; coverage = owner.recorded; outcome })
   in
   let classified =
     match run () with
@@ -1038,7 +1087,9 @@ let wake ?(lane_changed = false) owner reason =
     Stdlib.Mutex.protect owner.mutex (fun () ->
       if owner.stopped then None
       else (
-        if lane_changed && owner.in_flight then owner.lane_changed <- true;
+        if lane_changed then (
+          owner.retry_search <- None;
+          if owner.in_flight then owner.lane_changed <- true);
         queue owner reason))
   in
   signal_wake owner queued
@@ -1056,6 +1107,9 @@ let wake_for_commit owner (event : Commits.event) rewrite =
               && Hashtbl.find_opt owner.in_flight_revisions key = Some notice
       then None
       else (
+        (* Between retirement and the next installed read there is no
+           cross-pass chain of custody for a further write. *)
+        owner.retry_search <- None;
         if owner.in_flight then (
           Hashtbl.replace owner.in_flight_revisions key notice;
           owner.inputs <- Inputs.observe event rewrite owner.inputs);
@@ -1080,6 +1134,7 @@ let reset_and_wake ~base_path =
        Cross_context_mutex.with_lock owner.publication (fun () ->
          Stdlib.Mutex.protect owner.mutex (fun () ->
            owner.requests <- owner.requests + 1;
+           owner.retry_search <- None;
            owner.memory <- Narrowing.restart owner.memory ~requests:owner.requests));
        wake owner Narrowing.Commit)
   | exception Unix.Unix_error (error, operation, _) ->
@@ -1473,6 +1528,7 @@ let start ~sw ~config =
     ; in_flight_revisions = Hashtbl.create 8
     ; inputs = Inputs.empty
     ; lane_changed = false
+    ; retry_search = None
     }
   in
   let admitted =

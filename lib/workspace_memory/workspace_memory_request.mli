@@ -139,8 +139,10 @@ val next
   -> window_tokens:int option
   -> ((batch * step) option, error) result
 (** Plan for a measured prefix, then classify a prefix of those same facts
-    with the retrieved evidence. Reuse plans only within the current pass,
-    by fact identity, even when numbering changes after a frame cut. When
+    with the retrieved evidence. Within a pass, match queries by fact
+    identity even when numbering changes after a frame cut. The caller
+    may revalidate a previous expansion only after this function returns
+    the new [Plan_search] request for the entire group. When
     all possible other-Keeper facts are already shown, classify directly.
     A subject already included in the classification cannot take a place
     in another subject's results. A shorter prefix makes the facts outside

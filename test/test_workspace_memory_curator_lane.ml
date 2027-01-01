@@ -1334,6 +1334,79 @@ let test_evidence_departure change () =
     check int "both subjects and surviving source classified" 3 (List.length (Ledger.claims final))
 ;;
 
+(* A completed expansion, followed by a withdrawn classification. The
+   original query matches one source and the translated query another.
+   Only a fresh index can show that the first one is gone. *)
+let test_search_after_withdrawal scenario () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let keeper_id = "observer" in
+  let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
+  let peer = settled_writer ~sw ~clock ~base_path ~config "peer" in
+  let remember put claim =
+    put (Librarian_direct.Remember { claim; category = Types.Fact; basis = Observed Transcript })
+  in
+  let subject = "berthing" and removed = "marina berthing" and translated = "야간 계류 허용" in
+  let original = remember write subject in
+  let keep claim : Ledger.pending_fact =
+    ignore (remember peer claim);
+    { fact = Ordinary { keeper_id = "peer"; claim_sha256 = Agent_core_sha256.hex claim }; claim }
+  in
+  let before = keep removed in
+  let after = keep translated in
+  let ledger = Ledger.apply Ledger.empty ~selected:[before; after]
+      [ { fact = before.fact; decision = Create_claim removed }
+      ; { fact = after.fact; decision = Create_claim translated } ]
+      |> Result.map_error Ledger.apply_error_to_string |> get in
+  get (Ledger.save ~base_path ledger);
+  let searches = Atomic.make 0 and attempts = Atomic.make [] in
+  let search subjects =
+    let first = Atomic.fetch_and_add searches 1 = 0 in
+    match scenario with
+    | `Invalid when first -> `OK, F.openai_response (`Assoc ["searches", `List []])
+    | `Verified | `Unverified | `Invalid -> search_answer (fun _ -> ["계류 허용"]) subjects
+  in
+  let classify _ body =
+    let open Yojson.Safe.Util in
+    let request = classification_input (user_content body) in
+    let facts = member "facts" request |> to_list |> filter_member "claim" |> filter_string in
+    let unavailable = member "new_facts" request |> to_list |> List.hd
+        |> member "expansion_unavailable" |> to_bool in
+    let prior = Atomic.get attempts in
+    Atomic.set attempts ((List.sort String.compare facts, unavailable) :: prior);
+    if prior = [] then (
+      (match scenario with
+       | `Unverified ->
+         (* Same subject and file bytes, but no proof across recovery. *)
+         let keepers_dir = Unix.realpath (Config_dir_resolver.keepers_dir_for_base_path ~base_path) in
+         Keeper_memory_commit_notifications.notify_committed
+           { keepers_dir; keeper_id; store = Ordinary; revision = original.revision }
+       | `Verified | `Invalid -> ());
+      ignore (peer (Retract { id = Types.memory_id_of_claim removed; reason = "correction" })));
+    answered body
+  in
+  let server, assigned = scene_server ~sw ~net ~clock ~search classify in
+  publish_lane base_path [server.base_url];
+  run_scene ~sw ~clock ~base_path ~config @@ fun () ->
+    let first, expected = match scenario with
+      | `Verified -> [subject; removed; translated], 1
+      | `Unverified -> [subject; removed; translated], 2
+      | `Invalid -> [subject; removed], 2
+    in
+    check int "only the uninterrupted, complete expansion survives" expected (Atomic.get searches);
+    check (list (list string)) "the classifier always decides again"
+      [[subject]; [subject]] (assigned ());
+    check (list (pair (list string) bool)) "fresh sources and correct fallback state"
+      [ List.sort String.compare first, scenario = `Invalid
+      ; List.sort String.compare [subject; translated], false ]
+      (List.rev (Atomic.get attempts));
+    let final = get (Ledger.load ~base_path) in
+    check bool "retracted evidence is absent" true (Option.is_none (Ledger.disposition final before.fact));
+    check int "only the surviving claim and fresh decision" 2 (List.length (Ledger.claims final));
+    let report = Log_store.recover_file ~path:(Log_store.log_path ~base_path)
+        |> Result.map_error Log_store.error_to_string |> get in
+    check int "a single assignment and a single retraction" 2 (List.length report.committed_changes)
+;;
+
 (* A real revision can pass through a subsequent direct replacement.
    Both the original and the intermediate can return under their own
    ids, leaving the current subject in place but changing its ancestry. *)
@@ -3137,6 +3210,12 @@ let () =
             (test_evidence_departure `Conflict)
         ; test_case "one retraction can affect both retrieved evidence and conflict membership" `Quick
             (test_evidence_departure `Both)
+        ; test_case "only search terms survive a neighbor withdrawal" `Quick
+            (test_search_after_withdrawal `Verified)
+        ; test_case "same words after an unverified notice require another search" `Quick
+            (test_search_after_withdrawal `Unverified)
+        ; test_case "an invalid expansion retries with the fresh inventory" `Quick
+            (test_search_after_withdrawal `Invalid)
         ; test_case "a returning original interrupts only its own chain of previous claims" `Quick
             (test_previous_claims `Original)
         ; test_case "a returning intermediate redirects the earlier claim to that version" `Quick

@@ -25,6 +25,12 @@ val observe :
   Keeper_memory_commit_notifications.rewrite option -> t -> t
 (** Consume one distinct notice. No notice can add evidence. *)
 
+val search_image :
+  t -> Workspace_memory_ledger.fact_ref -> Keeper_memory_commit_notifications.snapshot option
+(** The latest writer-confirmed image still containing this ordinary
+    subject throughout the read. [None] for an interrupted chain, an
+    unverified snapshot, a withdrawn subject or a file-bound source. *)
+
 val none : inputs
 val required : ledger:Workspace_memory_ledger.t -> Workspace_memory_request.batch -> inputs
 (** The subjects and evidence the request depends on, including the

@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<049ee830cec4e5bf2c6ec74ae13ed592>>
- * @relayHash 657e867538f17c73c68f6928ab36025e
+ * @generated SignedSource<<ed04be7ad7a372163b3c85d07986af9f>>
+ * @relayHash 59ed08e82994812fbd7b5762ceaaef82
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 055d1d9fe2583b74d694448d2efe72b2358bc70927505a8b6f6ae8bfa5968f88
+// @relayRequestID 285897420dbdbfafea7a920e9d7c6d87df64d5fa17b999a4b655e424530544c9
 
 import { ConcreteRequest } from 'relay-runtime';
 export type VerificationReviewState = "APPROVED" | "CANCELLED" | "COMMIT_FAILED" | "EXECUTION_PENDING" | "EXECUTION_REPAIR_REQUIRED" | "FAILED" | "NOT_REVIEWED" | "REJECTED" | "RUNNING" | "SUPERSEDED" | "UNAVAILABLE" | "UNOBSERVED" | "%future added value";
@@ -24,6 +24,7 @@ export type GoalsTabReadsVerificationRequestsQuery$data = {
       readonly evidenceProjectionError: string | null | undefined;
       readonly requestId: string;
       readonly requiredArtifacts: ReadonlyArray<string>;
+      readonly requiredArtifactsError: string | null | undefined;
       readonly review: {
         readonly actor: string;
         readonly detail: string;
@@ -35,6 +36,7 @@ export type GoalsTabReadsVerificationRequestsQuery$data = {
       readonly taskId: string;
       readonly taskTitle: string;
     }>;
+    readonly total: number;
     readonly truncated: boolean;
     readonly unreadableTotal: number;
   };
@@ -70,6 +72,13 @@ var v0 = [
     "name": "verificationRequests",
     "plural": false,
     "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "total",
+        "storageKey": null
+      },
       {
         "alias": null,
         "args": null,
@@ -173,6 +182,13 @@ var v0 = [
             "alias": null,
             "args": null,
             "kind": "ScalarField",
+            "name": "requiredArtifactsError",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
             "name": "submittedEvidenceError",
             "storageKey": null
           },
@@ -240,16 +256,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "657e867538f17c73c68f6928ab36025e",
-    "id": "055d1d9fe2583b74d694448d2efe72b2358bc70927505a8b6f6ae8bfa5968f88",
+    "cacheID": "59ed08e82994812fbd7b5762ceaaef82",
+    "id": "285897420dbdbfafea7a920e9d7c6d87df64d5fa17b999a4b655e424530544c9",
     "metadata": {},
     "name": "GoalsTabReadsVerificationRequestsQuery",
     "operationKind": "query",
-    "text": "query GoalsTabReadsVerificationRequestsQuery {\n  verificationRequests(view: AWAITING, limit: 50, offset: 0) {\n    truncated\n    backlogError\n    backlogRecovery\n    awaitingUnresolvedTotal\n    unreadableTotal\n    requests {\n      requestId\n      taskId\n      taskTitle\n      createdAt\n      submittedBy\n      completionContract\n      requiredArtifacts\n      submittedEvidence\n      submittedEvidenceError\n      evidenceProjectionError\n      review {\n        state\n        detail\n        actor\n      }\n    }\n  }\n}\n"
+    "text": "query GoalsTabReadsVerificationRequestsQuery {\n  verificationRequests(view: AWAITING, limit: 50, offset: 0) {\n    total\n    truncated\n    backlogError\n    backlogRecovery\n    awaitingUnresolvedTotal\n    unreadableTotal\n    requests {\n      requestId\n      taskId\n      taskTitle\n      createdAt\n      submittedBy\n      completionContract\n      requiredArtifacts\n      submittedEvidence\n      requiredArtifactsError\n      submittedEvidenceError\n      evidenceProjectionError\n      review {\n        state\n        detail\n        actor\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "d3427a0c988d068a73a836e2a7a6fc5e";
+(node as any).hash = "4ac78206bc5c061a5de54b8077621224";
 
 export default node;

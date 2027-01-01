@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<559c240c54aaf9a1d5461ed7fb70b922>>
- * @relayHash 5ac2ca5da3693410c6a1efecbc96dd91
+ * @generated SignedSource<<2e9ce7902be665790993e9f779897a68>>
+ * @relayHash bbcb0b8e1688f5285c64b630dbe450f3
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 6e6e9c1b4209d7e44cb8bae55bf8d67a4a073e3081b46a1e324f6883c2c9a0c7
+// @relayRequestID 229938ef74a3e393ad06a99a3de1bee0b8a9b277e4edde107f495694013579bc
 
 import { ConcreteRequest } from 'relay-runtime';
 export type VerificationReviewState = "APPROVED" | "CANCELLED" | "COMMIT_FAILED" | "EXECUTION_PENDING" | "EXECUTION_REPAIR_REQUIRED" | "FAILED" | "NOT_REVIEWED" | "REJECTED" | "RUNNING" | "SUPERSEDED" | "UNAVAILABLE" | "UNOBSERVED" | "%future added value";
@@ -30,6 +30,7 @@ export type ShellVerificationRequestsQuery$data = {
       readonly taskId: string;
       readonly taskTitle: string;
     }>;
+    readonly total: number;
     readonly truncated: boolean;
     readonly unreadableTotal: number;
   };
@@ -55,6 +56,13 @@ var v0 = [
     "name": "verificationRequests",
     "plural": false,
     "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "total",
+        "storageKey": null
+      },
       {
         "alias": null,
         "args": null,
@@ -190,16 +198,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "5ac2ca5da3693410c6a1efecbc96dd91",
-    "id": "6e6e9c1b4209d7e44cb8bae55bf8d67a4a073e3081b46a1e324f6883c2c9a0c7",
+    "cacheID": "bbcb0b8e1688f5285c64b630dbe450f3",
+    "id": "229938ef74a3e393ad06a99a3de1bee0b8a9b277e4edde107f495694013579bc",
     "metadata": {},
     "name": "ShellVerificationRequestsQuery",
     "operationKind": "query",
-    "text": "query ShellVerificationRequestsQuery {\n  verificationRequests(view: AWAITING) {\n    truncated\n    backlogError\n    backlogRecovery\n    awaitingUnresolvedTotal\n    unreadableTotal\n    requests {\n      requestId\n      taskId\n      taskTitle\n      createdAt\n      submittedBy\n      review {\n        state\n        detail\n        actor\n      }\n    }\n  }\n}\n"
+    "text": "query ShellVerificationRequestsQuery {\n  verificationRequests(view: AWAITING) {\n    total\n    truncated\n    backlogError\n    backlogRecovery\n    awaitingUnresolvedTotal\n    unreadableTotal\n    requests {\n      requestId\n      taskId\n      taskTitle\n      createdAt\n      submittedBy\n      review {\n        state\n        detail\n        actor\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "5f7d02bab00693c1c3a7ddd3ac48616d";
+(node as any).hash = "ca5c9d0dac0b1ed03ad741df82677112";
 
 export default node;

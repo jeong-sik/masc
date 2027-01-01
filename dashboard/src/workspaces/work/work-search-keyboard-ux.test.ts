@@ -426,7 +426,7 @@ describe('work search and keyboard UX', () => {
         })
       }
       if (operation === 'TaskVerificationsReadQuery') {
-        return Response.json({ data: { verificationRequests: { total: 0, truncated: false, backlogError: null, backlogRecovery: null, awaitingUnresolvedTotal: null, unreadableTotal: null, requests: [] } } })
+        return Response.json({ data: { verificationRequests: { total: 0, truncated: false, backlogError: null, backlogRecovery: null, awaitingUnresolvedTotal: 0, unreadableTotal: 0, requests: [] } } })
       }
       return Response.json({})
     }))
@@ -474,8 +474,8 @@ describe('work search and keyboard UX', () => {
               truncated: false,
               backlogError: null,
               backlogRecovery: null,
-              awaitingUnresolvedTotal: null,
-              unreadableTotal: null,
+              awaitingUnresolvedTotal: 0,
+              unreadableTotal: 0,
               requests: [],
             },
           },

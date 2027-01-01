@@ -42,6 +42,7 @@ function answerReads() {
         data: {
           goals: { __typename: 'GoalsSnapshot', goals: [] },
           verificationRequests: {
+            total: 0,
             truncated: false,
             backlogError: null,
             backlogRecovery: null,

@@ -1918,9 +1918,12 @@ let output_change config file =
 
 let expect_model_save config file row =
   match workflow_apply config file [row] with
-  | [ { outcome = Apply.Written; _ } ] -> ()
-  | [ { outcome = Refused why | Unconfirmed why; _ } ] -> Alcotest.fail why
-  | rows -> Alcotest.fail (String.concat " " (List.map outcome_word rows))
+  | [ (applied : Apply.applied) ] ->
+    (match applied.outcome with
+     | Apply.Written -> ()
+     | Refused why | Unconfirmed why -> Alcotest.fail why
+     | Unchanged | Conflict -> Alcotest.fail (outcome_word applied))
+  | rows -> Alcotest.failf "expected one model save, got %d" (List.length rows)
 ;;
 
 let test_workflow_owns_only_output_tables () =
@@ -1958,6 +1961,29 @@ let test_workflow_owns_only_output_tables () =
     match job "observer/grade" with
     | Some { enabled = false; max_output_tokens = Some 4000; _ } -> ()
     | _ -> Alcotest.fail "off must leave the job in the file")
+;;
+
+let test_workflow_output_names_and_steps () =
+  with_workflow_models (fun _ config contents save _job ->
+    save (contents () ^ {|
+[runtime.addon_exact_lanes."fixture.v2".author]
+enabled = false
+steps = [{ service = "fixture", model = "fixture-model" }]
+[runtime.addon_exact_lanes."fixture.v2".grade]
+|});
+    let exported = Workflow.export ~config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn [Item.Runtime]
+        |> ok "export model steps" in
+    let file = workflow_file exported.toml in
+    let named = List.map (fun (r : Server_workflow_model_rules.t) ->
+      r.lane.declaration_id, r.lane.output) file.outputs in
+    Alcotest.(check bool) "keep the quoted id and the job using the default order" true
+      (List.mem ("fixture.v2", "author") named && List.mem ("fixture.v2", "grade") named);
+    let row = find_row (workflow_preview config file) Item.Runtime in
+    match row.standing with
+    | Plan.Same -> ()
+    | Refused reason -> Alcotest.fail reason
+    | Change { diff } -> Alcotest.fail diff
+    | Add -> Alcotest.fail "exported models do not add new jobs")
 ;;
 
 let test_workflow_patchbay_output () =
@@ -2456,6 +2482,7 @@ let () =
       , [ Alcotest.test_case "documents and a subscription" `Quick test_workflow_documents
         ; Alcotest.test_case "reject ambiguous inputs" `Quick test_workflow_rejects_ambiguous_files
         ; Alcotest.test_case "a named Add-on model keeps other accounts and jobs" `Quick test_workflow_owns_only_output_tables
+        ; Alcotest.test_case "preserve a quoted installation, model steps, and a default job" `Quick test_workflow_output_names_and_steps
         ; Alcotest.test_case "hand off an exact output only to a saved walk" `Quick test_workflow_patchbay_output
         ; Alcotest.test_case "retime a Keeper without touching the message" `Quick test_workflow_retime_wake
         ; Alcotest.test_case "a clock edit cannot skip a pending or later occurrence" `Quick test_workflow_keeps_the_pending_occurrence

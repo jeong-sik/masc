@@ -96,7 +96,8 @@ import {
   type TaskItem,
 } from './index'
 import { workTabs } from './subroutes'
-import { refreshGoalList } from './goals-tab-reads'
+import { refreshGoalList, refreshVerificationList } from './goals-tab-reads'
+import { submitVerdict } from './task-operation'
 import { loadTaskSources } from './task-sources'
 import { callMcpToolViaCore, filterTasksByChip, readWorkspacePrecondition } from './types'
 
@@ -6541,6 +6542,114 @@ describe('workspaces/work', () => {
     await flushUi(4)
     await rereadScreen()
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('Goals releases only submissions actually awaiting a verdict in a new accepted response', async () => {
+    const own = gqlVerificationRequest({ taskId: 'check:a', requestId: 'b' })
+    const other = gqlVerificationRequest({ taskId: 'check', requestId: 'a:b' })
+    const sends: unknown[] = []
+    const caches: (RequestCache | undefined)[] = []
+    let page = () => gqlVerificationRequests({ requests: [own] })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isGoalsVerificationRead(url, init)) {
+        caches.push(init?.cache)
+        return page()
+      }
+      if (url === '/api/v1/verification/verdict' && init?.method === 'POST') {
+        const sent = JSON.parse(String(init.body))
+        sends.push(sent)
+        return jsonResponse(sends.length <= 2 ? { ok: true } : { ...sent, ok: true, noop: false })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    await refreshVerificationList('manual')
+    const send = () => submitVerdict('check:a', 'b', 'approve', '')
+    const sendOther = () => submitVerdict('check', 'a:b', 'reject', 'explain')
+    expect((await send()).ok).toBe(false)
+    expect((await sendOther()).ok).toBe(false)
+    expect(sends).toHaveLength(2)
+    const stillBlocked = async () => {
+      expect(await send()).toMatchObject({ ok: false, error: { code: 'outbox_reconciling' } })
+      expect(sends).toHaveLength(2)
+    }
+    await refreshVerificationList('mount')
+    expect(caches).toHaveLength(1)
+    await stillBlocked()
+    for (const incomplete of [
+      {}, { requests: [own], backlogRecovery: 'last good' },
+      { requests: [own], backlogError: 'cannot read backlog' },
+      { requests: [{ ...own, taskId: 'check:a ' }] },
+      { requests: [{ ...own, requestId: ' b' }] },
+      { requests: [own, { ...own, requestId: 'replacement' }] },
+      { requests: [{ ...own, review: { state: 'SUPERSEDED', detail: 'closed', actor: null } }] },
+      { requests: [{ ...own, taskId: 'check' }] },
+    ]) {
+      page = () => gqlVerificationRequests(incomplete)
+      await refreshVerificationList('manual')
+      await stillBlocked()
+    }
+    page = () => gqlVerificationRequests({ requests: [other], total: 3, truncated: true })
+    await refreshVerificationList('manual')
+    await stillBlocked()
+    expect(await sendOther()).toEqual({ ok: true, value: 'reject' })
+    page = () => gqlVerificationRequests({ requests: [own] })
+    await refreshVerificationList('manual')
+    expect(caches.slice(1).every(cache => cache === 'no-store')).toBe(true)
+    expect(sends).toHaveLength(3)
+    expect(await send()).toEqual({ ok: true, value: 'approve' })
+    expect(sends).toHaveLength(4)
+  })
+
+  it('Tasks keeps an undecided verdict blocked when only its history or another current submission is visible', async () => {
+    const taskId = 'task-82'
+    const requestId = 'vr-82'
+    const item = (verificationId: string) => gqlTask({
+      id: taskId, title: 'Check duplicate verdict', status: 'awaiting_verification', verificationId,
+    })
+    const row = gqlVerificationRequest({ taskId, requestId })
+    const inspections: (RequestCache | undefined)[] = []
+    let posts = 0
+    let current = 'different'
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws/masc')
+      if (isTasksGql(url)) return gqlTasks([item(requestId)])
+      if (isTaskVerificationsRead(url, init)) return gqlVerificationRequests({ requests: [row] })
+      if (isTaskInspectionGql(url)) {
+        inspections.push(init?.cache)
+        return taskInspectionResponse(taskId, 'backlog', { task: item(current) })
+      }
+      if (url === '/api/v1/verification/verdict' && init?.method === 'POST') {
+        posts += 1
+        return jsonResponse(posts === 1 ? { ok: true }
+          : { ok: true, task_id: taskId, verification_id: requestId, verdict: 'approve', noop: false })
+      }
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId=${taskId}
+      onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const view = within(container)
+    const approve = () => view.getByRole('button', { name: '검증 승인' }) as HTMLButtonElement
+    fireEvent.click(await view.findByRole('button', { name: '검증 승인' }))
+    const recheck = () => view.getByRole('button', { name: '판정 대기 상태 다시 확인' }) as HTMLButtonElement
+    await vi.waitFor(() => {
+      expect(inspections).toEqual(['no-store'])
+      expect(recheck().disabled).toBe(false)
+    })
+    expect(approve().disabled).toBe(true)
+    fireEvent.click(approve())
+    expect(await submitVerdict(taskId, requestId, 'reject', 'other decision'))
+      .toMatchObject({ ok: false, error: { code: 'outbox_reconciling' } })
+    current = requestId
+    fireEvent.click(recheck())
+    await vi.waitFor(() => expect(approve().disabled).toBe(false))
+    expect(inspections).toEqual(['no-store', 'no-store'])
+    expect(posts).toBe(1)
+    fireEvent.click(approve())
+    await vi.waitFor(() => expect(posts).toBe(2))
+    await flushUi()
   })
 
   it('supports goalless task evidence/verdict, on-demand verification runs, and Inbox gate mode/rule/retry controls', async () => {

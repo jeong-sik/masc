@@ -31,8 +31,9 @@ import {
   sessionEpoch, type AuthSession,
 } from '../../core/auth'
 import { followReads, noticeNamesFor, type ServerRead } from '../../core/observer-notice'
-import { fetchRelayQuery, getRelayEnvironment } from '../../core/relay-environment'
+import { fetchRelayQuery, fetchRelaySnapshot, getRelayEnvironment } from '../../core/relay-environment'
 import { fetchStoreReceipt, type StoreReadReceipt } from '../../core/relay-store-read'
+import { beginVerdictRead } from './verification-verdict'
 import { beginGoalCheck } from './goal-read-evidence'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
@@ -251,28 +252,41 @@ function mapVerificationListResponse(
   const page = readAwaitingPage(vr)
   if (!page.ok) return err(decodeFailed(page.error.message, page.error.code))
   const rows: VerificationRequestItem[] = []
+  const awaiting = new Set<string>()
   for (const row of vr.requests) {
     const request = mapVerificationRequestRow(row)
     if (!request) return err(decodeFailed('검증 요청을 읽지 못했습니다.', 'invalid_verification_request'))
+    if (awaiting.has(request.taskId)) return err(decodeFailed('한 Task의 대기 중인 검증 요청이 중복되었습니다.', 'duplicate_awaiting_task'))
+    awaiting.add(request.taskId)
     rows.push(request)
   }
   return ok({ rows, incomplete: page.value.incomplete, recovery: page.value.recovery })
 }
 
-export function refreshVerificationList(reason: FetchReason): Promise<unknown> {
-  if (isSharedWorkspaceReadOnly(authSession.peek())) return Promise.resolve()
-  return resourceCache.fetch<VerificationListRead>(
+export async function refreshVerificationList(reason: FetchReason): Promise<unknown> {
+  if (isSharedWorkspaceReadOnly(authSession.peek())) return
+  const check = beginVerdictRead()
+  let received: VerificationListRead | undefined
+  const result = await resourceCache.fetch<VerificationListRead>(
     verificationListKey,
     async (signal) => {
-      const res = await fetchRelayQuery<GoalsTabReadsVerificationRequestsQuery>(
-        goalsTabReadsVerificationRequestsQuery,
-        {},
-        { signal },
-      )
-      return res.ok ? mapVerificationListResponse(res.value) : res
+      const res = check.pending
+        ? await fetchRelaySnapshot<GoalsTabReadsVerificationRequestsQuery>(
+            goalsTabReadsVerificationRequestsQuery, {}, { signal, noStore: true })
+        : await fetchRelayQuery<GoalsTabReadsVerificationRequestsQuery>(
+            goalsTabReadsVerificationRequestsQuery, {}, { signal })
+      if (!res.ok) return res
+      const answer = mapVerificationListResponse(res.value)
+      if (answer.ok) received = answer.value
+      return answer
     },
     { ttlMs: READ_TTL_MS, topics: verificationTopics, reason },
   )
+  if (check.pending && result.kind === 'value' && !result.stale && !result.refreshError
+    && result === resourceCache.peek(verificationListKey) && received === result.data && result.data.recovery === null) {
+    check.release(result.data.rows)
+  }
+  return result
 }
 
 /**

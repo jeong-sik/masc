@@ -227,10 +227,12 @@ function mapRelayTaskLifecycle(lifecycle: RelayTask['lifecycle']): {
         cancelReason: null,
       }
     case 'TaskAwaitingVerification':
+      if (!asNonEmptyString(lifecycle.verificationId)
+        || lifecycle.verificationId !== lifecycle.verificationId.trim()) return null
       return {
         status: 'AwaitingVerification',
         assignee: asNonEmptyString(lifecycle.assigneeName),
-        verificationId: asNonEmptyString(lifecycle.verificationId),
+        verificationId: lifecycle.verificationId,
         cancelledBy: null,
         cancelReason: null,
       }
@@ -375,7 +377,7 @@ function mapRelayTask(raw: RelayTask): TaskItem | null {
   const id = asNonEmptyString(raw.taskId)
   const title = asNonEmptyString(raw.title)
   const lifecycle = mapRelayTaskLifecycle(raw.lifecycle)
-  if (!id || !title || !lifecycle) return null
+  if (!id || id !== raw.taskId || !title || !lifecycle) return null
   return {
     id,
     title,

@@ -21,6 +21,8 @@
   const MAX_JOIN_SECONDS = 10;
   let awaitingBackup = null;
   let selected = null;
+  // The route that took this song from a card that nobody could see.
+  let carrier = null;
   let unavailable = new Set();
   // The service that had only a preview of this song for the listener.
   let preview = null;
@@ -233,6 +235,7 @@
     // A player choice can precede the first fresh poll after tab return.
     pendingSelection = { retry: null, retrySoloist: value === "spotify" };
     awaitingBackup = null;
+    carrier = null;
     forgetFailures();
     updateChoice();
     try { window.localStorage.setItem(key, preferred); } catch (_) {}
@@ -334,6 +337,14 @@
   // choice the video is a stand-in for a recording that service lacks.
   function skipVideo(ready) {
     return preferred !== "youtube" && !ready.pausedRoute && ready.videoVisible?.() === false;
+  }
+
+  // A browser loads no sound for another service's card that opens in a window
+  // nobody can see. The card stays silent until the window shows again. One
+  // that already sounded for this song plays on.
+  function isHeldBack(item, ready) {
+    return item?.connected === false && ready.cardVisible?.(item.provider) === false
+      && ![ready.playingRoute, ready.pausedRoute, ready.heardRoute].includes(item.key);
   }
 
   function autoRank(item) {
@@ -503,6 +514,7 @@
       if (pendingSelection?.retry) pendingSelection = null;
       segmentId = seg.id;
       awaitingBackup = null;
+      carrier = null;
       forgetFailures();
       // A resumed feature still owns its failed video until the next origin poll.
       if (ready.deferredVideo && !pendingSelection) unavailable.add(ready.deferredVideo);
@@ -524,14 +536,20 @@
     }
     let choices = options(seg, ready);
     // Occlusion and scrolling are not playback failures. Switch away from YouTube
-    // only for a real connected same-song provider or an Apple grant probe;
+    // or a silent card only for a real connected same-song provider or an Apple grant probe;
     // never hijack to a station substitute or promo while waiting for view.
-    if (choices[0]?.provider === "youtube" && skipVideo(ready)) {
+    const heldBack = isHeldBack(choices[0], ready);
+    if ((choices[0]?.provider === "youtube" && skipVideo(ready)) || heldBack) {
       const audio = choices.filter(c => c.provider !== "youtube"
         && !c.substitute && !c.promo && !c.signal
         && (c.connected || c.checkApple));
       if (audio.length) choices = audio;
     }
+    // The player that took the song behind other windows finishes it, also
+    // after a mute. The listener's own service returns with the next song.
+    const carrying = choices.find(c => c.connected && c.key === carrier);
+    if (carrying) choices = [carrying, ...choices.filter(c => c !== carrying)];
+    else if (heldBack && choices[0].connected) carrier = choices[0].key;
     if (awaitingBackup && ready.playingRoute === awaitingBackup) awaitingBackup = null;
     if (awaitingBackup && choices.some(c => c.key !== awaitingBackup && !c.checking && !c.waiting)) {
       unavailable.add(awaitingBackup);
@@ -625,6 +643,7 @@
     updateHear(false);
     segmentId = null;
     selected = null;
+    carrier = null;
     pendingSelection = null;
     forgetFailures();
     if (status) status.hidden = true;

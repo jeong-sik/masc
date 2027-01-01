@@ -92,20 +92,22 @@
   function spotifyCard(mount, id, heard) {
     const iframe = spotifyPage(id, "iframe-api");
     const tell = message => iframe.contentWindow?.postMessage(message, SPOTIFY);
+    // The card answers the window that it stands in, which can be the mini player.
+    const home = mount.ownerDocument?.defaultView || window;
     function listen(event) {
       if (event.source !== iframe.contentWindow || event.origin !== SPOTIFY) return;
       const type = event.data?.type;
       if (type === "ready") tell({ command: "load_complete_ack" });
       heard(type, event.data?.payload);
     }
-    window.addEventListener("message", listen);
+    home.addEventListener("message", listen);
     mount.appendChild(iframe);
     return {
       seek(seconds) { tell({ command: "seek", timestamp: seconds }); },
       play() { tell({ command: "play" }); },
       pause() { tell({ command: "pause" }); },
       remove() {
-        window.removeEventListener("message", listen);
+        home.removeEventListener("message", listen);
         iframe.remove();
       },
     };

@@ -471,14 +471,28 @@ needs it.
 
 The YouTube player sits below the listening controls. It can start automatically
 when the tab is visible and more than half the player is in view. In the
-background, the receiver can go straight to another connected copy or a
-station feature authorized for this song. This applies to every player choice
+background, the receiver goes straight to another connected copy of the same
+recording and otherwise waits for the view. This applies to every player choice
 except YouTube, including when the service you picked cannot play the song.
 A request restricted to the original
 recording keeps that restriction. If you picked YouTube, bring the player into
 view. After a tab switch the receiver checks the current broadcast position,
 lets an authorized feature finish, and can join the song if it is still on air.
 Speech continues on the station clock.
+
+Chromium browsers load no sound for a Spotify card that opens while its window
+is hidden or fully covered by other windows, and each song opens its own card.
+No page can turn that off. Open the **Mini player** to hear Spotify behind
+other windows: it stays on top, and the card plays there. Moving the card
+reloads it. A song that plays joins the station again at its live position, and
+a paused one stays paused and does so when you press play.
+
+Without the mini player, a song that starts while the page is covered plays on
+a connected player that has the same recording, such as Apple Music, even if
+you picked Spotify. That player finishes the song, even after a mute, unless you
+pick another one. Spotify returns with the next song that starts while the page
+shows. A card that already sounded keeps its song. With no such player the song
+waits for the page to show.
 See the [YouTube player requirements](https://developers.google.com/youtube/terms/required-minimum-functionality)
 and [background playback policy](https://developers.google.com/youtube/terms/developer-policies).
 
@@ -580,9 +594,9 @@ as a fixed corner frame (`320x200`, keeping the stage `>= 200x200` so the
 player stays active without reloading) with a compact title header, Pop out,
 and per-segment Undock button. Listeners can also open an always-on-top
 **Mini player**: Chromium uses the Document Picture-in-Picture API (linking
-`/dial.css` with zero inline styles and moving `#video-booth` into the PiP
-window so playback continues when the main window is occluded, restoring on
-`pagehide`), while other browsers fall back to a compact `/?mini=1&ch=<channel>`
+`/dial.css` with zero inline styles and moving `#video-booth` and
+`#spotify-stage` into the PiP window so playback continues when the main
+window is occluded, restoring on `pagehide`), while other browsers fall back to a compact `/?mini=1&ch=<channel>`
 popup and stop playback in the opener tab so audio never plays twice.
 
 When Apple Music is enabled, **Automatic** mode ranks connected subscriptions

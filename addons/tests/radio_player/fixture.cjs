@@ -428,9 +428,33 @@ function relaySong(remaining, extra) {
   return { ...snapshot, continuity: true };
 }
 
+// Spotify's card in the page. `report` is what the latest card says it plays.
+function spotifyCards() {
+  let tell;
+  const opened = [], played = [], seeks = [];
+  return {
+    opened, played, seeks,
+    card: {
+      createController(_mount, { uri }, done) {
+        opened.push(uri);
+        done({
+          play() { played.push(uri); }, pause() {}, seek(at) { seeks.push(at); },
+          addListener(event, fn) {
+            if (event === "ready") fn();
+            if (event === "playback_update") {
+              tell = state => fn({ data: { playingURI: uri, isPaused: false, duration: 180000, ...state } });
+            }
+          },
+        });
+      },
+    },
+    report: state => tell(state),
+  };
+}
+
 module.exports = {
   flush, media, mount, receiver, speech, voice, song, stage, conversation, station, programme, bridge, track,
   declaredVideo, spotify, apple, videoReceiver, viewReceiver, onScreenSong, introducedAt, songAt, nextLine,
   timedVideoView, soundCloud, tabSession, original, withOriginal, checkingSong, announcedSong, timedReceiver,
-  ordinary, withPromos, relaySong,
+  ordinary, withPromos, relaySong, spotifyCards,
 };

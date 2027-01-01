@@ -1,10 +1,24 @@
 ### Upgrade notes
 
-- The hourly storage cleanup runs again. No server of the last versions
-  started it. About a minute after the new version starts, it deletes build
-  output untouched for a day in Apple guests, and workspace entries untouched
-  for two days of the operator's Remote_ssh Keepers. To look first, set `builds = false` and `remote = false` under
-  `[workspace_cleanup]` in `runtime.toml` before you start it.
+- **Files in the workspace of a Remote_ssh Keeper can be deleted for good.** The
+  hourly storage cleanup runs again, about a minute after the new version
+  starts. No server of the last versions started it. In the workspaces of the
+  operator's Remote_ssh Keepers it deletes files and folders outside every git
+  repository that did not change for two days. Reading a file does not keep it.
+  An old folder inside a folder that changed within two days goes too, unless
+  the outer folder is a git repository or a Dune project. What a live process
+  uses stays.
+- Before you start the new version, move the files that you want to keep out of
+  those workspaces, or set `remote = false` under `[workspace_cleanup]` in
+  `runtime.toml`. That turns the cleanup of these workspaces off and lists
+  nothing. To see what would go, run the report in
+  `docs/guides/KEEPER-VM-BUILD-CLEANUP.md` on the endpoint, then turn it on.
+- A git repository that did not change for two days goes as well, unless it
+  has a stash, a change that was not committed, an untracked file or a commit
+  that its remote does not have. Files that `.gitignore` names go with it, such
+  as a local `.env`. An entry whose name starts with a dot stays.
+- The same cleanup deletes Dune build output untouched for a day in Apple
+  guests. `builds = false` turns that off.
 
 ### Changed
 

@@ -56,6 +56,31 @@ Keeper work root and the canonical build-volume root to its framed exec-shim
 runner. There is one product mutation controller; installing the binary does
 not require a checkout or a separate cleanup daemon.
 
+### See what the sweep would remove
+
+`remote = false` turns the sweep off; it lists nothing. To see the list, run
+the payload without `--apply`. It only reports then. On the endpoint, as the
+account of the Keeper, with the script copied from a checkout of the version
+that you run:
+
+```sh
+MASC_LIVE_PATHS='{"paths":[]}' python3 - --root <keeper root> \
+  --retention-sec 172800 < keeper-remote-workspace-cleanup.py
+```
+
+`<keeper root>` is the folder of one Keeper, not the `remote_root` that the
+Keepers of an endpoint share. Under `remote_root` of
+`[exec.ssh.endpoints.<name>]` in `runtime.toml` it is `<remote_root>/<keeper>`,
+or `<remote_root>/tenants/<tenant_id>/keepers/<keeper>` when `tenant_id` is set.
+Given the shared folder, the list leaves out files that the server would
+remove. Run it once for each Keeper. If you changed `remote_retention_sec`, give
+that value instead of 172800.
+
+An entry with `"result": "would remove"` goes at the next pass. The empty
+`paths` says that no process uses the root, so the list can name an entry that
+the server would keep because a process uses it. The time counts from the last
+change of a file, its mode or its name. Reading a file does not count.
+
 ## Admission and scope
 
 Cleanup defers to queued/running chat, unavailable operation stores, active turns

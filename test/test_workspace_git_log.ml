@@ -1,28 +1,44 @@
-(* The /api/v1/git/log row format, pinned at the parser. *)
-
-module W = Server_routes_http_routes_workspace.For_testing_log
 module D = Server_routes_http_routes_workspace.For_testing_diff
 
-let check_json = Alcotest.(check string)
+let log_row hash at author subject =
+  String.concat "\000" [ hash; at; author; subject ]
 
-let row line =
-  match W.git_log_row_of_line line with
-  | Some json -> Yojson.Safe.to_string json
-  | None -> "none"
+let reads lines =
+  match Server_git_log.response lines with
+  | Error reason -> Alcotest.fail reason
+  | Ok body ->
+    let open Yojson.Safe.Util in
+    Alcotest.(check bool) "the history was read" true (member "ok" body |> to_bool);
+    member "commits" body |> to_list
 
-let test_a_row_splits_on_the_first_three_tabs () =
-  check_json "plain row"
-    {|{"hash":"abc1234","timestamp_ms":1787000000000,"author":"alpha","subject":"fix: a thing"}|}
-    (row "abc1234\t1787000000\talpha\tfix: a thing");
-  check_json "a subject keeps its own tabs"
-    {|{"hash":"abc1234","timestamp_ms":1787000000000,"author":"alpha","subject":"a\tb"}|}
-    (row "abc1234\t1787000000\talpha\ta\tb")
+let test_log_fields () =
+  Alcotest.(check int) "no records" 0 (List.length (reads []));
+  let newest = log_row "abc1234" "1787000000" "Alpha\tBeta" "a\tb" in
+  let oldest = log_row "1234" "0" "early" "" in
+  match reads [ newest; oldest ] with
+  | [ first; last ] ->
+    let open Yojson.Safe.Util in
+    Alcotest.(check string) "author" "Alpha\tBeta" (member "author" first |> to_string);
+    Alcotest.(check string) "subject" "a\tb" (member "subject" first |> to_string);
+    Alcotest.(check int) "milliseconds" 1_787_000_000_000 (member "timestamp_ms" first |> to_int);
+    Alcotest.(check string) "oldest last" "1234" (member "hash" last |> to_string);
+    Alcotest.(check int) "epoch" 0 (member "timestamp_ms" last |> to_int);
+    Alcotest.(check string) "empty subject" "" (member "subject" last |> to_string)
+  | _ -> Alcotest.fail "a commit went missing"
 
-let test_a_malformed_row_is_dropped () =
-  check_json "three fields is not a row" "none" (row "abc\t1787000000\talpha");
-  check_json "empty line is not a row" "none" (row "");
-  check_json "a non-epoch second field is not a row" "none"
-    (row "abc1234\t2026-08-25\talpha\tfix: a thing")
+let test_log_preserves_failure () =
+  let row = log_row "abc1234" in
+  let first = row "1787000000" "alpha" "first" and last = log_row "bbbb" "5" "beta" "last" in
+  List.iter (fun bad ->
+      List.iter (fun lines ->
+          Alcotest.(check bool) "no empty or partial success" true
+            (Result.is_error (Server_git_log.response lines)))
+        [ [ bad ]; [ first; bad; last ]; [ first; bad ] ])
+    [ ""; "abc1234\0001787000000\000alpha"; first ^ "\000extra"
+    ; log_row "none" "1" "alpha" "bad identifier"
+    ; row "2026-08-25" "alpha" "date"; row "0x10" "alpha" "hex"
+    ; row (string_of_int max_int) "alpha" "would overflow"; row "1" "alpha" "\255"
+    ]
 
 (* Both Git changes routes answer through [Server_git_status_json.snapshot]. *)
 let change : Repo_git.status_file =
@@ -101,10 +117,8 @@ let test_diff_query_refuses_what_it_cannot_place () =
 let () =
   Alcotest.run "workspace-git-log"
     [ ( "rows"
-      , [ Alcotest.test_case "a row splits on the first three tabs" `Quick
-            test_a_row_splits_on_the_first_three_tabs
-        ; Alcotest.test_case "a malformed row is dropped" `Quick
-            test_a_malformed_row_is_dropped
+      , [ Alcotest.test_case "file history keeps tabs and epoch zero" `Quick test_log_fields
+        ; Alcotest.test_case "an unreadable commit refuses the history" `Quick test_log_preserves_failure
         ] )
     ; ( "git changes snapshot"
       , [ Alcotest.test_case "every branch state decodes in every scope" `Quick

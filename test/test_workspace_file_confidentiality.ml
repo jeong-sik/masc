@@ -1255,8 +1255,16 @@ let test_a_log_that_failed_is_not_an_empty_history () =
     commit_git ~cwd:base_path "another file's";
     check_commits "a file no commit holds" 0;
     catalog_git ~cwd:base_path [ "add"; "--"; "notes.txt" ];
-    commit_git ~cwd:base_path "the file's";
-    check_commits "the file's one commit" 1;
+    catalog_git ~cwd:base_path
+      [ "-c"; "user.name=tester"; "-c"; "user.email=tester@example.com"; "commit"
+      ; "--author=Alpha\tBeta <author@example.com>"; "-m"; "two\twords" ];
+    let status, body = log () in
+    check_workspace_http_status "the file's history" 200 status body;
+    (match Yojson.Safe.Util.(member "commits" body |> to_list) with
+     | [ item ] ->
+       check string "author's tab" "Alpha\tBeta" Yojson.Safe.Util.(member "author" item |> to_string);
+       check string "subject's tab" "two\twords" Yojson.Safe.Util.(member "subject" item |> to_string)
+     | _ -> fail "expected the file's one commit");
     write_file (Filename.concat base_path ".git/refs/heads/main") "not a commit\n";
     let status, body = log () in
     check_fixed_internal_error "a branch that names no commit" status body)

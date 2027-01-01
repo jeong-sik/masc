@@ -2181,23 +2181,20 @@ let decode_lsp_answer json =
 
 let decode_git_log_commit json =
   let* hash = required_nonblank_string json "hash" in
-  let timestamp_ms = int_or_zero_infra json "timestamp_ms" in
-  let author =
-    match optional_string_field json "author" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let subject =
-    match optional_string_field json "subject" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  Ok { hash; timestamp_ms; author; subject }
+  let* timestamp_ms = required_int_field json "timestamp_ms" in
+  let* author = required_string_field json "author" in
+  let* subject = required_string_field json "subject" in
+  match Time_codec.rfc3339_of_unix_checked (Float.of_int timestamp_ms /. 1000.) with
+  | Ok _ -> Ok { hash; timestamp_ms; author; subject }
+  | Error _ -> Error "git/log: timestamp_ms is outside the supported date range"
 
 let decode_git_log json =
   let* _, body = unwrap_v2_or_raw json in
-  let* items = required_list_field body "commits" in
-  decode_list "commits" decode_git_log_commit items
+  let* ok = required_bool_field body "ok" in
+  if not ok then Error "git/log: the file history could not be read"
+  else
+    let* items = required_list_field body "commits" in
+    decode_list "commits" decode_git_log_commit items
 
 let decode_git_diff_line ~kind json =
   let* old_line = optional_int_field json "oldLine" in

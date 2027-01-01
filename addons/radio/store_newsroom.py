@@ -668,8 +668,8 @@ class NewsroomSignalsStoreMixin(StoreSession):
             coalesce_key=f"shift-prepare:{payload['channel']}", restore_superseded=True,
         )
 
-    def preparation_cued(self, ask: dict, outputs: set[str], until: float) -> bool:
-        """Only a delivered or still deliverable private cue justifies delaying a show."""
+    def preparation_cued(self, ask: dict, outputs: set[str], until: float, *, delivered_only: bool = False) -> bool:
+        """A panel wait may count a pending send. A second cue requires an earlier receipt."""
         if ask["state"] == AskState.OPEN:
             route = binding_id("panel", ask["guest"])
             signal = self._signal_id(route, SignalKind.PANEL_ASK, f"ask:{ask['id']}")
@@ -683,6 +683,8 @@ class NewsroomSignalsStoreMixin(StoreSession):
                WHERE id=? AND terminal_error IS NULL AND json_type(payload_json, ?)='true'""",
             (signal, flag),
         ).fetchone()
+        if delivered_only:
+            return bool(row and row["delivered_at"] is not None and row["delivered_at"] < until)
         return bool(row and (row["delivered_at"] is not None or
                              (row["next_attempt_at"] < until and (row["return_binding"] or route) in outputs)))
 

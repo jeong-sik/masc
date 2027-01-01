@@ -13,6 +13,7 @@ from models import (
     PROGRAMME_ENDED,
     REQUEST_RECEIVED,
     AskState,
+    BreakState,
     ChannelConfig,
     NewsroomStatus,
     PlaybackMode,
@@ -44,6 +45,50 @@ class AirSignalsMixin:
         if not self.wired_outputs or specific in self.wired_outputs:
             return specific
         return "cue"
+
+    def _comment_after_song(self, ch: ChannelConfig, host: str, song: dict, covered: dict, now: float) -> str | None:
+        """A reserved song hid a reviewed reply when the presenter first heard about it."""
+        if (not ch.shows or not ch.enabled or covered["state"] != BreakState.READY
+                or song["kind"] != SegmentKind.TRACK or song["speaker"] != host or song["is_fill"]
+                or not playing_at(song, now) or song["programme_key"] != self._programme_key(ch, now)
+                or binding_id("mic", host) not in self.wired_outputs):
+            return None
+        ask = self.store.question_for_segment(covered["voice_segment_id"])
+        if (not ask or ask["state"] != AskState.ANSWERED or ask["host"] != host or not ask["reply_review_id"]
+                or ask["updated_at"] >= song["started_at"]
+                or not self.store.preparation_cued(ask, self.wired_outputs, song["started_at"], delivered_only=True)):
+            return None
+        intro = self.store.intro_of(song["id"])
+        _, start, _ = ch.current_show(now, self.config.station.tz())
+        if (not intro or self.store.answers_request(intro) or self.store.answers_request(song["id"])
+                or self.listener_has_priority(ch, now) or self.scripts.pending_host_script(ch.id, host, now)
+                or self.store.latest_panel_callout(ch.id, host=host, since=start)):
+            return None
+        first = self.store.next_queued(ch.id)
+        latest = self.store.thread_meta(ask["thread_id"])
+        if (not first or first["id"] != ask["ask_segment_id"] or not latest
+                or latest["reply_segment_id"] != ask["reply_segment_id"]
+                or not self.thread_current(ask["thread_id"], ch, now)
+                or not self.prepared_comment_ready(ch, ask, now)):
+            return None
+        return ask["reply_segment_id"]
+
+    def _cue_recorded_answer(self, ch: ChannelConfig, context: dict, song: dict, covered: dict, now: float):
+        # The introduction and song have cleared the queue. The invitation
+        # still covers the next break, so this starts no absence or relief timer.
+        key = f"prepare-answer:{ch.id}:{song['id']}:{covered['voice_segment_id']}"
+        if self._last_break_key.get(ch.id) == key:
+            return
+        host = context["host"]
+        reply = self._comment_after_song(ch, host, song, covered, now)
+        if reply:
+            self.store.enqueue_signal(
+                binding=binding_id("mic", host), kind=SignalKind.BREAK_DUE,
+                payload={**context, "reason": "prepare_script", "track_segment_id": song["id"],
+                         "prepared_reply_id": reply, "tools": ["radio_status", "radio_speak"]},
+                dedup_key=key, coalesce_key=f"break:{ch.id}:{host}", now=now,
+            )
+            self._last_break_key[ch.id] = key
 
     def _current_fill_call(self, channel: str, host: str, programme: str) -> tuple[str, str, float] | None:
         # Resolve the current revision once for all the clips in a long break.
@@ -157,7 +202,7 @@ class AirSignalsMixin:
             if (payload.get("host") != host or payload.get("slot_start", start) != start
                     or payload.get("slot_end", end) != end):
                 return False
-            if kind == SignalKind.BREAK_DUE and "voice_segment_id" in payload:
+            if kind == SignalKind.BREAK_DUE and ("voice_segment_id" in payload or "prepared_reply_id" in payload):
                 current = self.signal_current(sig, payload, now, include_paused=True)
                 if current is not True:
                     return current
@@ -357,6 +402,20 @@ class AirSignalsMixin:
             return False
         if kind in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER) and payload.get("reason") == "station_fill":
             return self._fill_call_current(ch, host, row, sig, payload, now)
+        if kind == SignalKind.BREAK_DUE and "prepared_reply_id" in payload:
+            song = self._scheduled_segment(ch, now)
+            if (sig["binding"] != binding_id("mic", host) or payload.get("reason") != "prepare_script"
+                    or not song or song["id"] != payload.get("track_segment_id")
+                    or song["started_at"] > sig["created_at"] or song["programme_key"] != payload.get("programme_key")):
+                return False
+            target = sig.get("return_binding") or sig["binding"]
+            if self.store.mode() != PlaybackMode.LIVE or target not in self.wired_outputs:
+                return None
+            turn = self._host_turns.get(ch.id)
+            if turn and turn.ad_lib_programme == song["programme_key"]:
+                return None
+            reply = self._comment_after_song(ch, host, song, self.next_break(ch, now), now)
+            return bool(reply and reply == payload["prepared_reply_id"])
         if kind == SignalKind.BREAK_DUE and "voice_segment_id" in payload:
             cur = self._scheduled_segment(ch, now) if include_paused else self.current_air(ch, now)
             if not (sig["binding"] in ("cue", binding_id("mic", host)) and payload.get("reason") == "prepare_script"

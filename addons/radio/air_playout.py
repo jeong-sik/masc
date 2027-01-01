@@ -1612,8 +1612,7 @@ class AirPlayoutMixin(StationTiming):
                 )
                 self._last_break_key[ch.id] = bkey
 
-        # Resolve coverage first. A track that starts on this tick has the
-        # same cue and delivery ID as one already playing on the next tick.
+        # Keep the same delivery ID from the first tick through the song.
         lead = self.adaptive_pre_break_seconds(active_host, st)
 
         # The reading song covers the presenter's absence like a station clip: no song cue.
@@ -1622,7 +1621,10 @@ class AirPlayoutMixin(StationTiming):
                 and not has_open_panel and not panel_just_closed and active_host and shift_row
                 and not self._is_reading_song(cur)):
             remaining = cur["ends_at"] - now
-            if remaining > 0 and (not has_queued or not self.next_break(ch, now)["script_ready"]):
+            covered = self.next_break(ch, now) if has_queued and remaining > 0 else None
+            if covered and covered["script_ready"]:
+                self._cue_recorded_answer(ch, break_context, cur, covered, now)
+            elif remaining > 0:
                 # Start writing while the song plays. The existing pre-break
                 # boundary is a single reminder only when the script is still missing.
                 reason = "pre_break" if remaining <= lead else "prepare_script"

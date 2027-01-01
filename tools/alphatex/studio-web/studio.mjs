@@ -1288,8 +1288,11 @@ export function mountStudio(host, bridge) {
     return kept === sections ? next : { ...next, sheet: { ...next.sheet, sections: kept } }
   }
   const settled = next => next.audioEdit ? next : inKeyToTheEnd(keptNotation(next))
-  function commit(next) { takeStep(settled(next)) }
-  const stepHere = () => takes?.marks(stepTo(draft)) ?? stepTo(draft)
+  function commit(next, edit) { takeStep(settled(next), stepHere(edit)) }
+  function stepHere(edit) {
+    const step = stepTo(draft, edit)
+    return takes?.marks(step) ?? step
+  }
   function takeStep(state, step = stepHere()) {
     stopTake()
     if (step) past.push(step)
@@ -1371,7 +1374,7 @@ export function mountStudio(host, bridge) {
   }
   // The versions change with a save as the steps to undo do.
   function changeSteps(change, state) {
-    const versions = takes?.states().map(stepTo) ?? [], before = [...past, ...future]
+    const versions = takes?.states().map(state => stepTo(state)) ?? [], before = [...past, ...future]
     ;({ past, future } = change({ past: [...versions, ...past], future }))
     const states = past.splice(0, versions.length).map(step => step())
     takes?.saved(states, state, before, [...past, ...future])
@@ -1946,7 +1949,7 @@ export function mountStudio(host, bridge) {
     rangeAnchor = tick
     rangeFocus = Math.max(tick, next.end - 1)
     show(tick, high - 12)
-    commit(next.draft)
+    commit(next.draft, { movesBars: true })
     if (edit.kind === 'delete' && next.start >= maxTick) seek(range.startTick)
     message(notices(compared && comparedNoMore))
     if (edit.kind === 'insert' || edit.kind === 'duplicate') lesson.did('insert')
@@ -1975,7 +1978,7 @@ export function mountStudio(host, bridge) {
     return next
   }
   // One step that changes whole bars, which stay selected.
-  function replaceBars(changed, { startTick, endTick }, cursor = null) {
+  function replaceBars(changed, { startTick, endTick }, cursor = null, edit) {
     // Bars without a note after them, or without any, are still part of the song.
     const sheet = changed.sheet ?? emptySheet, isShort = writtenEnd(scoreSong(song, changed), changed) < endTick
     const next = keptNotation(isShort && !song.id.startsWith('native-') ? { ...changed, sheet: { ...sheet, endTick } } : changed)
@@ -1985,7 +1988,7 @@ export function mountStudio(host, bridge) {
     entry = cursor
     rangeAnchor = startTick
     rangeFocus = endTick - 1
-    commit(next)
+    commit(next, edit)
   }
   // Bars of one track go to the track that is chosen now, and bars of every track to their own.
   function pasteBars(insert = false) {
@@ -2020,7 +2023,7 @@ export function mountStudio(host, bridge) {
     // Pasting on the way to the next TAB measure leaves the player on
     // the same string. A structural insert still resets its coordinates.
     const cursor = !insert && entry?.bar && entry.tick === startTick && entry.string ? entry : null
-    replaceBars(next, { startTick, endTick }, cursor)
+    replaceBars(next, { startTick, endTick }, cursor, { movesBars: insert })
     if (!insert) places.remember(copyPlace(true))
     if (lanes.some(({ notes }) => notes.length)) lesson.did('paste')
   }
@@ -2844,7 +2847,10 @@ export function mountStudio(host, bridge) {
     const isApart = takes && !(sameScoreValue(timing.meters, scoreSong(saved, next).meters) && isSameIn(takes.range, here, next))
     const compared = isApart && takes.size() > 1
     if (isApart) takes = switched = null
-    past.push(stepHere())
+    // A revision from outside this editor carries no insertion/deletion
+    // history. Its bar numbers alone cannot prove the old addresses.
+    places.clear()
+    past.push(stepHere({ movesBars: !audio }))
     changeSteps(steps => stepsOnTop(steps, saved, before, theirs), next)
     if (!audio) readProperties()
     refused = undefined
@@ -3550,8 +3556,10 @@ export function mountStudio(host, bridge) {
       stopTake()
       const beyond = takes?.leaves(from.length, from === past) && takes
       if (beyond) takes = null
-      to.push(stepHere())
-      const step = from.pop(), state = step()
+      const step = from.at(-1), state = step()
+      if (step.movesBars) places.clear()
+      to.push(stepHere(step))
+      from.pop()
       takes?.stepped(step, state)
       applyDraft(state)
       // A save that waits comes in once the edit that it did not go together with is undone.

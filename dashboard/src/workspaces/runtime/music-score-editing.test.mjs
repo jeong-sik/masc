@@ -1235,6 +1235,40 @@ it('goes back to a reversed two-bar selection and returns to the empty end for a
   expect((await saved()).notes.Lead).toEqual([[480, 67, 480], [2400, 64, 480], [4320, 67, 480], [6240, 64, 480]])
 })
 
+it('forgets the address of a bar copied after a structural change when that change is undone', async () => {
+  const { field, bar, saved, edit } = await studio([lead([note('a', 0, 64), note('b', 1920, 67), note('c', 3840, 69)])])
+  bar(1)
+  edit('before').click()
+  bar(3)
+  type(field, 'Meta+c', 'ArrowLeft')
+  expect(edit('jumpCopy').hidden).toBe(false)
+  field('undo').click()
+  bar(1)
+  expect(edit('jumpCopy').hidden).toBe(true)
+  // The third bar is still in the song, but now contains a different note.
+  type(field, 'j', 'Control+v')
+  expect((await saved()).notes.Lead).toEqual([[0, 67, 480], [1920, 67, 480], [3840, 69, 480]])
+})
+
+it('preserves structural history through save and invalidates both locations on redo of a paste between bars', async () => {
+  const { field, bar, saved, edit, command } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)])])
+  bar(1)
+  type(field, 'Meta+c')
+  edit('pasteBetween').click()
+  expect((await saved()).notes.Lead).toEqual([[0, 64, 480], [1920, 64, 480], [3840, 67, 480]])
+  await vi.waitFor(() => expect(field('undo').disabled).toBe(false))
+  field('undo').click()
+  bar(2)
+  type(field, 'Control+c', 'ArrowLeft', 'j')
+  expect(edit('jumpCopy').hidden).toBe(false)
+  field('redo').click()
+  bar(1)
+  expect(edit('jumpCopy').hidden).toBe(true)
+  type(field, 'j', 'Meta+v')
+  command.mockClear()
+  expect((await saved()).notes.Lead).toEqual([[0, 67, 480], [1920, 64, 480], [3840, 67, 480]])
+})
+
 it('jumps to copied frets in another track and back to the exact pasted notes after copying again', async () => {
   const { field, bar, saved, choose } = await studio([lead([note('first', 0, 64), note('later', 480, 67)]), second([])])
   const selected = () => [...field('paper').querySelectorAll('[data-part=tab].is-picked')].map(n => n.dataset.noteId)

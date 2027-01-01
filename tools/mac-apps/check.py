@@ -27,10 +27,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 from stage import (
-    ALERTS, ARROW_RIGHT, BLUE, GREEN, HERE, KEY_X, RED, Answer, Colour, Diary, Report, Row, Spot, Stage, Worker,
-    build_apps, choose, click, click_by_hand, hide, in_the_dock, is_plain, middle_of, on_the_screen, open_by_hand, place,
-    pointer, press, put_pointer, put_up_cover, row_in, rows_in, runs, seconds_since_a_hand, slide_by_hand, step,
-    switch_by_hand, ticket_of, type_by_hand, wait_for, write,
+    ARROW_RIGHT, BLUE, GREEN, HERE, KEY_X, RED, Answer, Colour, Diary, Report, Row, Spot, Stage, Worker, build_apps,
+    choose, click, click_by_hand, hide, in_the_dock, is_plain, middle_of, on_the_screen, open_by_hand, place, pointer,
+    press, put_pointer, put_up_cover, row_in, rows_in, runs, seconds_since_a_hand, slide_by_hand, step, switch_by_hand,
+    ticket_of, type_by_hand, wait_for, write,
 )
 
 Scenario = Callable[[Stage], None]
@@ -71,9 +71,7 @@ def behind(scenario: Scenario) -> Scenario:
     def checked(s: Stage) -> None:
         before = pointer()
         scenario(s)
-        # A question of macOS takes the front for itself.
-        has_been_asked = any(by == ALERTS for by, _, _ in s.covers())
-        moves = [] if has_been_asked else s.cover.rows("came to the front", "went to the back")
+        moves = s.cover.rows("came to the front", "went to the back")
         s.expect(not moves, "the app in front stays there", moves)
         s.expect(not s.cover.rows("another space"), "no other space comes", s.cover.rows("another space"))
         s.expect(not s.cover.rows("input"), "it gets no input", s.cover.rows("input"))
@@ -765,9 +763,10 @@ def what_a_run_brings_up_goes_below_the_window_of_somebody_there(s: Stage) -> No
 
 def whoever_comes_back_to_an_app_has_their_window_on_top(s: Stage) -> None:
     """A run brings up another one before they go, and can go on in it. Or it does so while they are away, or the app is
-    busy with that one."""
+    busy with that one. Or the run has only had the keyboard in its own."""
     look = s.look()
-    second, wait = click(look.number('button "Second…"')), step("waitForTimeout", milliseconds=1500)
+    save, second = click(look.number('button "Save"')), click(look.number('button "Second…"'))
+    wait = step("waitForTimeout", milliseconds=1500)
     go_on = step("waitForWindow", title="Details")
     details = s.run(click(look.number('button "Edge…"')), second, go_on)
     s.went_well(details)
@@ -780,18 +779,19 @@ def whoever_comes_back_to_an_app_has_their_window_on_top(s: Stage) -> None:
         s.cover.forget()
 
     try:
-        ways = (("before they went", [second, *[wait] * 6]),
-                ("before they went, and the run has gone on in it", [second, go_on, *[wait] * 6]),
-                ("while they were away", [wait, wait, second, *[wait] * 3]))
-        for (comes, steps), come_back_in_the_run in itertools.product(ways, (True, False)):
-            when = f"when it has come {comes}, and they come back {'in' if come_back_in_the_run else 'after'} the run"
+        ways = (("has opened Details before they went", [second, *[wait] * 6]),
+                ("has gone on in Details before they went", [second, go_on, *[wait] * 6]),
+                ("has opened Details while they were away", [wait, wait, second, *[wait] * 3]),
+                ("has pressed Save before they went", [save, *[wait] * 6]))
+        for (did, steps), come_back_in_the_run in itertools.product(ways, (True, False)):
+            when = f"when they come back {'in' if come_back_in_the_run else 'after'} a run that {did}"
             they_work_in_edge()
             call = s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
             if steps[0] is second:
-                s.expect(is_on_top(s, "Details", 5), f"it is there {when}", windows(s))
+                s.expect(is_on_top(s, "Details", 5), f"Details is on top {when}", windows(s))
             time.sleep(1.5)
             switch_by_hand()
-            s.expect(wait_for(s.cover.is_in_front, 2), f"to another app {when}", s.cover.rows())
+            s.expect(wait_for(s.cover.is_in_front, 2), f"they go to another app {when}", s.cover.rows())
             time.sleep(3)
             over = s.cover.lies_under("Target")
             s.expect(not over, f"nothing of the run lies over that one {when}", over)
@@ -1764,6 +1764,28 @@ SCENARIOS: tuple[Scenario, ...] = (
 )
 
 
+def play(stage: Stage, scenario: Scenario) -> None:
+    """Once more when macOS has asked something in the meantime. Its alert takes the front, and what lies under it gets
+    no click."""
+    failed = stage.report.failed
+    for may_begin_anew in (True, False):
+        before = len(failed)
+        if not stage.cover.is_in_front():
+            put_up_cover(stage.cover)
+        try:
+            stage.begin()
+            scenario(stage)
+        except Exception:  # noqa: BLE001  The next scenario begins anew.
+            stage.expect(False, "it comes to its end", traceback.format_exc())
+        if len(failed) == before:
+            return
+        stage.tell_all()
+        if not (may_begin_anew and stage.put_away_alerts()):
+            return
+        print("== the same without the question of macOS", flush=True)
+        del failed[before:]
+
+
 def main() -> None:
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument("--worker", type=Path, required=True, help="masc-addon-worker")
@@ -1785,17 +1807,8 @@ def main() -> None:
         if given.only and scenario.__name__ not in given.only:
             continue
         report.scenario = scenario.__name__.replace("_", " ")
-        before = len(report.failed)
         print(f"== {report.scenario}", flush=True)
-        if not cover.is_in_front():
-            put_up_cover(cover)
-        try:
-            stage.begin()
-            scenario(stage)
-        except Exception:  # noqa: BLE001  The next scenario begins anew.
-            report.expect(False, "it comes to its end", traceback.format_exc())
-        if len(report.failed) > before:
-            stage.tell_all()
+        play(stage, scenario)
         if stage.target.path.exists():
             shutil.copy(stage.target.path, answers / f"{scenario.__name__}.jsonl")
     stage.worker.end()

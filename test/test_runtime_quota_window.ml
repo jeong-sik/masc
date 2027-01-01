@@ -334,10 +334,12 @@ let test_what_shows_after_an_early_opening () =
   let scope = provider_scope "opened" in
   let noted = 1_000. and resets_at = 500_000. in
   List.iter
-    (fun (label, source, expected) ->
+    (fun (label, refusals, expected) ->
        reset ();
-       Q.note_observed_exhausted_at ~now:noted ~scope ~source;
-       Q.note_read_spent_until_at ~now:(noted +. 1.) ~scope ~resets_at;
+       Q.note_read_spent_until_at ~now:noted ~scope ~resets_at;
+       List.iter
+         (fun (source, now) -> Q.note_observed_exhausted_at ~now ~scope ~source)
+         refusals;
        let opened = noted +. 86_400. in
        Alcotest.(check int) (label ^ ": the window explains it") 0
          (List.length (Q.read ~scope ~now:opened).Q.unanswered);
@@ -346,8 +348,13 @@ let test_what_shows_after_an_early_opening () =
        Alcotest.(check bool) (label ^ ": nothing rests the account") true
          (Option.is_none reading.Q.spent);
        Alcotest.(check bool) label true (reading.Q.unanswered = expected))
-    [ "a refusal for the quota", Q.Provider_quota_refused, []
-    ; "a refusal for a payment", Q.Payment_refused, [ Q.Refused Q.Payment_refused, noted ]
+    [ "a refusal for the quota", [ Q.Provider_quota_refused, noted +. 1. ], []
+    ; ( "a refusal for a payment"
+      , [ Q.Payment_refused, noted +. 1. ]
+      , [ Q.Refused Q.Payment_refused, noted +. 1. ] )
+    ; ( "a refusal for the quota after one for a payment"
+      , [ Q.Payment_refused, noted +. 1.; Q.Provider_quota_refused, noted +. 2. ]
+      , [ Q.Refused Q.Payment_refused, noted +. 1. ] )
     ]
 ;;
 
@@ -438,9 +445,9 @@ let test_what_an_account_left_unanswered_outlives_its_rest () =
     ; ( "a refusal reported after the spent read that followed it"
       , (fun () -> read_spent (noted +. 1.); refuse noted)
       , [ payment; usage ] )
-    ; ( "a refusal reported after a newer one"
-      , (fun () -> refuse (noted +. 1.); refuse_quota noted)
-      , [ payment ] )
+    ; ( "a refusal for the quota after one for a payment"
+      , (fun () -> refuse noted; refuse_quota (noted +. 1.))
+      , [ payment; "provider_quota_refused" ] )
     ; "an answer from before the refusal", (fun () -> refuse noted; answer (noted -. 1.)), [ payment ]
     ; "an answer", (fun () -> refuse noted; answer (noted +. 1.)), []
     ; ( "an answer from between a spent read and a refusal"

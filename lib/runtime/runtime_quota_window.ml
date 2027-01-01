@@ -145,14 +145,15 @@ let eligible noted boundary =
    set, and only the rest orders a walk. What it said of the account ends
    when the account answers, so it is kept here past the rest: a view that
    read it from the rest showed an account out of credits as usable from the
-   cap until the next call was refused again. A refused call and a usage read
-   are kept apart because room found by a later read takes back a spent read
-   and the refusals it explained, but no refusal without one. Callers hold
-   [mu]. *)
+   cap until the next call was refused again. A spent read is kept apart from
+   the refusals because room found by a later read takes it back with what it
+   explained, but no refusal without one. The two kinds of refusal are kept
+   apart because room can end one and not the other. Callers hold [mu]. *)
 module Unanswered = Ephemeron.K1.Make (Scope)
-let refused_calls : observed Unanswered.t = Unanswered.create 4
+let payment_refusals : observed Unanswered.t = Unanswered.create 4
+let quota_refusals : observed Unanswered.t = Unanswered.create 4
 let spent_reads : observed Unanswered.t = Unanswered.create 4
-let unanswered = [ refused_calls; spent_reads ]
+let unanswered = [ payment_refusals; quota_refusals; spent_reads ]
 
 (* The time both are settled through. A refusal reported late, from before
    it, stays settled. [Answers] is a boundary of its own because it also
@@ -171,7 +172,8 @@ let inside_stated scope noted_at =
 let leave_unanswered scope (observed : observed) =
   let facts =
     match observed.cause with
-    | Refused _ -> refused_calls
+    | Refused Payment_refused -> payment_refusals
+    | Refused Provider_quota_refused -> quota_refusals
     | Usage_read -> spent_reads
   in
   if Settled.after_answer scope observed.noted_at
@@ -387,9 +389,9 @@ let note_read_room_left_at ~asked_at ~scope =
      | Some _ | None -> ());
     if ended then (
       rest_on_what_is_left scope;
-      match Unanswered.find_opt refused_calls scope with
-      | Some { cause; noted_at; _ } when of_usage cause && before_it noted_at ->
-        Unanswered.remove refused_calls scope
+      match Unanswered.find_opt quota_refusals scope with
+      | Some { noted_at; _ } when before_it noted_at ->
+        Unanswered.remove quota_refusals scope
       | Some _ | None -> ()));
   Runtime_candidate_backpressure.notify_rest_recorded ()
 

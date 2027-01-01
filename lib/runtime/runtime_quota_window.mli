@@ -205,9 +205,9 @@ val spent : scope:scope -> now:float -> spent option
 type reading =
   { spent : spent option
   ; unanswered : (cause * float) list
-        (** What the latest refused call and the latest usage read that found
-            the window spent said, each without a reset and with the moment it
-            was noted. The cap ends how long the scope is held back, not what
+        (** What the latest refused call of each kind and the latest usage read
+            that found the window spent said, each without a reset and with the
+            moment it was noted. The cap ends how long the scope is held back, not what
             the account said, so these outlive the rest. One ends when
             - the account answers a call, or the smallest request, after it
               ({!note_succeeded_at}, {!note_small_request_answered});

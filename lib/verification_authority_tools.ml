@@ -514,7 +514,7 @@ let root_layout t =
          |> Result.map_error Keeper_playground_checkouts.scan_error_to_string in
        let* checkout_lines = checkout_lines
          ~describe:(List.map describe_unprobed_checkout)
-         (Ok layout.discovery) in
+         (Ok (Keeper_sandbox_remote_checkouts.layout_discovery layout)) in
        Ok (Task.Anti_rationalization.Producer_tree
          (entry_lines layout.entries ~cap:root_entry_cap @ checkout_lines)))
   | Workspace_producer root ->

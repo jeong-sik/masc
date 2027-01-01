@@ -1672,41 +1672,56 @@ let latest_first ~last_worked { folders; folders_complete } =
   ; dated_complete = folders_complete
   }
 
-(* How many clones Git lists the worktrees of at a time. *)
+(* How many repositories Git lists the worktrees of at a time. *)
 let work_folder_reads = 4
 
-(* The work folders of the checkouts a scan found. It also finds the worktrees
-   that lie outside their clone, and Git lists the same ones from each of them
-   as from the clone. So the clones are asked first, and a worktree only when
-   no answer names it, as where the scan did not find its clone. *)
+module Repository_map = Map.Make (Int)
+
+(* The work folders of the checkouts a scan found, each with the repository it
+   belongs to. Git lists the same ones from every checkout of a repository, so
+   it is asked in one of them.
+
+   Git goes on listing a removed worktree until it is pruned, and takes
+   whatever checkout stands there next for it. The scan says whose that one
+   is, and only its own repository speaks for it. *)
 let folders_of_checkouts ~ask checkouts =
-  let read =
-    Eio.Fiber.List.map ~max_fibers:work_folder_reads (fun folder_path ->
-      worktree_folders ~folder_path ~ask:(ask ~folder_path))
+  let repository_at =
+    List.fold_left
+      (fun at (folder_path, repository) -> Set_util.StringMap.add folder_path repository at)
+      Set_util.StringMap.empty checkouts
   in
-  let clones, worktrees =
-    List.partition_map
-      (fun (folder_path, git_link) ->
-        match git_link with
-        | Keeper_playground_checkouts.Git_directory -> Either.Left folder_path
-        | Keeper_playground_checkouts.Git_pointer_file -> Either.Right folder_path)
-      checkouts
+  let repositories =
+    List.fold_left
+      (fun repositories (folder_path, repository) ->
+        Repository_map.update repository
+          (function
+            | None -> Some (folder_path, [])
+            | Some (asked, others) -> Some (asked, folder_path :: others))
+          repositories)
+      Repository_map.empty checkouts
+    |> Repository_map.bindings
   in
-  let named_in answers folder_path =
-    List.exists
-      (fun answer ->
-        List.exists (fun found -> String.equal found.folder_path folder_path) answer.folders)
-      answers
+  let read (repository, (asked, others)) =
+    let answer = worktree_folders ~folder_path:asked ~ask:(ask ~folder_path:asked) in
+    let folders =
+      List.filter
+        (fun { folder_path; folder_head = _ } ->
+          match Set_util.StringMap.find_opt folder_path repository_at with
+          | Some owner -> Int.equal owner repository
+          | None -> true)
+        answer.folders
+    in
+    let listed folder_path =
+      List.exists (fun folder -> String.equal folder.folder_path folder_path) folders
+    in
+    let unlisted =
+      List.rev others
+      |> List.filter (fun folder_path -> not (listed folder_path))
+      |> List.map (fun folder_path -> { folder_path; folder_head = Folder_unread })
+    in
+    { answer with folders = folders @ unlisted }
   in
-  let rec read_unnamed answers worktrees =
-    match List.filter (fun worktree -> not (named_in answers worktree)) worktrees with
-    | [] -> answers
-    | unnamed ->
-      read_unnamed
-        (answers @ read (List.take work_folder_reads unnamed))
-        (List.drop work_folder_reads unnamed)
-  in
-  let answers = read_unnamed (read clones) worktrees in
+  let answers = Eio.Fiber.List.map ~max_fibers:work_folder_reads read repositories in
   { folders = distinct_folders (List.concat_map (fun answer -> answer.folders) answers)
   ; folders_complete = List.for_all (fun answer -> answer.folders_complete) answers
   }
@@ -1725,21 +1740,18 @@ let sandbox_work_folders ~state ~name ~base =
             Root_not_directory _ | Root_unreadable _ | Root_probe_unreachable _) ->
           Sandbox_unreadable detail))
   in
-  let checkouts, scanned_all =
-    match layout.discovery with
-    | Keeper_playground_checkouts.Complete found -> found, true
-    | Keeper_playground_checkouts.Partial { found; limit = _ } -> found, false
-  in
   let listed =
-    checkouts
-    |> List.map (fun (checkout : Keeper_playground_checkouts.checkout) ->
-      ( (if String.equal checkout.relative_path "." then "" else checkout.relative_path)
-      , checkout.git_link ))
+    layout.found
+    |> List.map
+         (fun ({ place; repository } : Keeper_sandbox_remote_checkouts.found_checkout) ->
+           (if String.equal place.relative_path "." then "" else place.relative_path), repository)
     |> List.filter (fun (path, _) -> sandbox_place_shown (String.split_on_char '/' path))
     |> folders_of_checkouts ~ask:(fun ~folder_path ->
       sandbox_folder_git ~state ~name ~base ~path:folder_path)
   in
-  let found = { listed with folders_complete = scanned_all && listed.folders_complete } in
+  let found =
+    { listed with folders_complete = Option.is_none layout.limit && listed.folders_complete }
+  in
   Ok
     (latest_first found ~last_worked:(fun checkouts ->
        sandbox_keeper_read ~state ~name (fun ~config ~meta ->

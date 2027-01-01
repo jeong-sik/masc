@@ -125,7 +125,8 @@ export async function checkGuitarKeys(page, app, directory) {
   // Grab the left edge of the length handle on the saved eighth note.
   // Moving down a string must not shorten it or dirty the saved score.
   await app.locator('[data-tool=palette] button[title="32분음표"]').click()
-  await paper.locator('[data-part=tab] .ms-sheet-hit').nth(2).click()
+  const third = paper.locator('[data-part=tab]').nth(2)
+  await third.locator('.ms-sheet-hit').click()
   assert.equal(await picked.count(), 1)
   assert.equal(await el('snap').inputValue(), '32')
   assert(await el('save').isDisabled())
@@ -148,8 +149,9 @@ export async function checkGuitarKeys(page, app, directory) {
   // Keep the saved fret in A. Ask from the selected note itself, edit B,
   // and leave a different draft there without sending either one.
   const version = name => app.locator('[data-take=' + name + ']')
-  const fret = () => paper.locator('[data-bar="1"] [data-part=tab]').last().getAttribute('aria-label')
+  const fret = () => third.locator('.ms-sheet-number').textContent()
   const original = await fret()
+  assert.equal(original, '12')
   const a = '처음 운지는 어때?', b = '14프렛까지 갈 때 손을 덜 옮기려면?'
   await app.locator('[data-edit=ask]').click()
   await question.fill(a)
@@ -158,7 +160,7 @@ export async function checkGuitarKeys(page, app, directory) {
   assert(await paper.evaluate(node => document.activeElement === node))
   await keys('1', '4', 'Enter', 'm')
   const changed = await fret()
-  assert.notEqual(changed, original)
+  assert.equal(changed, '14')
   await keys('k')
   assert.equal(await question.inputValue(), '')
   assert.match(await coach('scope').textContent(), /1마디 · B안/)
@@ -213,7 +215,8 @@ export async function checkGuitarKeys(page, app, directory) {
     response.request().postDataJSON().op === 'record-diagnostic')
   await keys('ControlOrMeta+s')
   const written = (await savedB).postDataJSON().parts[0].notes
-  assert.deepEqual(written.filter(n => n.tick % 3840 === 480).map(n => [n.tick, n.pitch]), [[480, 73], [4320, 71]])
+  assert.deepEqual(written.filter(n => n.tick % 3840 === 480).sort((x, y) => x.tick - y.tick)
+    .map(n => [n.tick, n.pitch]), [[480, 73], [4320, 71]])
   assert((await receiptB).ok())
   await el('coach').locator('[data-coach=send]:enabled').waitFor()
   assert.equal((await sent()).length, 1)

@@ -1,6 +1,5 @@
 import { coordinate, minuteFormat } from './connector-timeline-columns'
-import type { DecisionSource } from './connector-decision-model'
-import { flows, outcomes } from './connector-timeline-labels'
+import { outcomes } from './connector-timeline-labels'
 import { rowKeeper, type TimelineRow } from './connector-timeline-model'
 import type { WindowMinutes } from './connector-timeline-preferences'
 import { itemForRow, leadingRow, type StreamItem } from './connector-timeline-turns'
@@ -58,36 +57,51 @@ export function lineFor(lines: readonly TimelineLine[], id: string) {
 /** What the keyboard cursor and the result panel remember a line by. */
 export const lineAnchor = ({ item }: TimelineLine) => item.kind === 'window' ? item.id : leadingRow(item).id
 
-const askers = { inputs: 'MCP 입력', approvals: '도구', gate: 'Gate' } satisfies Record<Exclude<DecisionSource, 'asks'>, string>
-
-function deed(row: TimelineRow): string {
-  switch (row.flow) {
-    case 'in':
-    case 'out': return row.connection.providerLabel + ' ' + flows[row.flow]
-    case 'tool': return !row.summary && row.entry.turn_ref !== undefined ? '턴' : flows.tool
-    case 'patch':
-    case 'change': return flows[row.flow]
-    case 'decision':
-      if (row.source !== 'asks') return askers[row.source] + ' ' + outcomes[row.outcome]
-      return row.outcome === 'withdrawn' ? outcomes.withdrawn : row.outcome === 'answered' ? '질문 답변' : '질문'
-  }
+/** One kind of thing done through one service, and how many times. */
+export interface Operation {
+  readonly key: string
+  readonly providerId: string
+  readonly service: string
+  readonly operation: string
+  readonly count: number
 }
 
-/** Who did what in a window, the Keeper of its first line first. A turn counts
- *  once however many calls it made; a conversation counts its messages. */
-export function windowSummary({ items, rows }: TimeWindow) {
-  const keepers = new Map<string | null, Map<string, number>>()
-  for (const item of items) {
-    for (const row of item.kind === 'turn' ? [item.rows[0]] : itemRows(item)) {
-      const keeper = rowKeeper(row)
-      const deeds = keepers.get(keeper) ?? new Map<string, number>()
-      const label = deed(row)
-      deeds.set(label, (deeds.get(label) ?? 0) + 1)
-      keepers.set(keeper, deeds)
-    }
+// A decision's own operation is the tool or the question it was about.
+function operationOf(row: TimelineRow): string {
+  if (row.flow !== 'decision') return row.operation
+  if (row.source !== 'asks') return outcomes[row.outcome]
+  return row.outcome === 'withdrawn' ? outcomes.withdrawn : row.outcome === 'answered' ? '질문 답변' : '질문'
+}
+
+function tally(rows: readonly TimelineRow[], operation: (row: TimelineRow) => string): Operation[] {
+  const byKey = new Map<string, Operation>()
+  for (const row of rows) {
+    const { providerId, providerLabel } = row.connection
+    const name = operation(row)
+    const key = JSON.stringify([providerId, name])
+    byKey.set(key, { key, providerId, service: providerLabel, operation: name, count: (byKey.get(key)?.count ?? 0) + 1 })
+  }
+  return [...byKey.values()]
+}
+
+export const operations = (rows: readonly TimelineRow[]) => tally(rows, operationOf)
+
+const mostFirst = (a: Operation, b: Operation) => b.count - a.count
+
+/** How many records each service has in a window, and what each Keeper did
+ *  there. Services and a Keeper's operations come most frequent first, and the
+ *  Keeper of the newest record comes first. */
+export function windowSummary({ rows }: TimeWindow) {
+  const keepers = new Map<string | null, TimelineRow[]>()
+  for (const row of rows) {
+    const keeper = rowKeeper(row)
+    const own = keepers.get(keeper)
+    if (own) own.push(row)
+    else keepers.set(keeper, [row])
   }
   return {
-    keepers: Array.from(keepers, ([keeper, deeds]) => ({ keeper, deeds: Array.from(deeds) })),
+    services: tally(rows, () => '').sort(mostFirst),
+    keepers: Array.from(keepers, ([keeper, own]) => ({ keeper, did: operations(own).sort(mostFirst) })),
     failed: rows.filter(row => row.outcome === 'failed').length,
     waiting: rows.filter(row => row.outcome === 'waiting').length,
   }

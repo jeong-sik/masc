@@ -48,12 +48,14 @@ describe('Timeline lines folded by the clock', () => {
     choose(view, '15')
     const [quarter, ...others] = windows(view)
     expect(others).toHaveLength(0)
-    // The turn counts once although two of its calls are listed, one of them failed.
+    // Each service has its records counted, and each Keeper what it did through them.
     const line = within(quarter!)
     line.getByText('21:00–21:15')
     line.getByText('3줄')
     line.getByText('실패 1')
-    expect(line.getByText('digest').nextElementSibling?.textContent).toMatch(/ 1$/)
+    expect(line.getByText('Atlassian').parentElement!.textContent).toMatch(/2\s*$/)
+    expect(line.getByText('Discord').parentElement!.textContent).toMatch(/2\s*$/)
+    expect(line.getByText('digest').nextElementSibling?.textContent).toMatch(/ 2$/)
     expect(line.getByText('harbor').nextElementSibling?.textContent).toMatch(/ 2$/)
     view.getByText('#later')
     expect(view.queryByText('#first')).toBeNull()

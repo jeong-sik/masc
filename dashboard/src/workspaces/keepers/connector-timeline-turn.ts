@@ -4,30 +4,10 @@ import { html } from '../../lib/html'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { ServiceMark } from './connector-timeline-event'
 import { clock } from './connector-timeline-labels'
-import type { TimelineCall } from './connector-timeline-model'
 import type { ApprovalGroup, TurnGroup, WebhookGroup } from './connector-timeline-turns'
 import { TimelineStamp } from './connector-timeline-selection'
-import { windowSummary, type TimeWindow } from './connector-timeline-windows'
+import { operations, windowSummary, type TimeWindow } from './connector-timeline-windows'
 import './connector-timeline-turn.css'
-
-interface Operation {
-  readonly key: string
-  readonly providerId: string
-  readonly service: string
-  readonly operation: string
-  readonly count: number
-}
-
-function operations(rows: readonly TimelineCall[]): Operation[] {
-  const byKey = new Map<string, Operation>()
-  for (const row of rows) {
-    const key = JSON.stringify([row.connection.providerId, row.operation])
-    const seen = byKey.get(key)
-    byKey.set(key, seen ? { ...seen, count: seen.count + 1 }
-      : { key, providerId: row.connection.providerId, service: row.connection.providerLabel, operation: row.operation, count: 1 })
-  }
-  return [...byKey.values()]
-}
 
 /** One Keeper turn's connector calls behind a single line: what it called and
  *  how often, how many repeat an earlier turn's call, and how many failed.
@@ -75,33 +55,42 @@ export function TurnRow({ group, names, repeats, open, toggle, children }: {
   </div>`
 }
 
-// A line has room for a few Keepers; the rest are counted.
+// A line has room for a few Keepers and a few things each did; the rest are counted.
 const shownKeepers = 4
+const shownOperations = 4
 
-/** One stretch of the clock behind a single line: which Keepers did what, and
- *  how many calls failed or questions still wait inside. */
+/** One stretch of the clock behind a single line: how many records each service
+ *  has, which Keeper did what, and how many calls failed or questions still wait. */
 export function WindowRow({ span, names, open, toggle }: {
   readonly span: TimeWindow; readonly names?: ReadonlyMap<string, string>; readonly open: boolean; readonly toggle: () => void
 }) {
-  const { keepers, failed, waiting } = windowSummary(span)
-  const rest = keepers.length - shownKeepers
+  const { services, keepers, failed, waiting } = windowSummary(span)
+  const restKeepers = keepers.length - shownKeepers
   return html`<button type="button" className="ct-window" aria-expanded=${open} onClick=${toggle}>
     <span className="ct-window-range"><${ChevronRight} size=${16} aria-hidden="true" />${span.range}</span>
-    <span className="ct-window-keepers">
-      ${keepers.slice(0, shownKeepers).map(({ keeper, deeds }) => {
-        const name = keeper === null ? '공용' : names?.get(keeper) ?? keeper
-        return html`<span key=${keeper ?? ''}>
-          ${keeper !== null && html`<${KeeperBadge} id=${keeper} name=${name} portrait size="sm" variant="sigil" />`}
-          <bdi>${name}</bdi>
-          <small>${deeds.map(([label, count]) => label + ' ' + count.toLocaleString()).join(' · ')}</small>
-        </span>`
-      })}
-      ${rest > 0 && html`<small>외 ${rest}명</small>`}
+    <span className="ct-window-services">
+      ${services.map(({ key, providerId, service, count }) => html`<span key=${key}>
+        <${ServiceMark} id=${providerId} label=${service} /><bdi>${service}</bdi> <b>${count.toLocaleString()}</b>
+      </span>`)}
     </span>
     <span className="ct-window-state">
       ${failed > 0 && html`<span data-state="failed">실패 ${failed.toLocaleString()}</span>`}
       ${waiting > 0 && html`<span data-state="waiting">응답 대기 ${waiting.toLocaleString()}</span>`}
       <span>${span.items.length.toLocaleString()}줄</span>
+    </span>
+    <span className="ct-window-keepers">
+      ${keepers.slice(0, shownKeepers).map(({ keeper, did }) => {
+        const name = keeper === null ? '공용' : names?.get(keeper) ?? keeper
+        const rest = did.length - shownOperations
+        return html`<span key=${keeper ?? ''}>
+          ${keeper !== null && html`<${KeeperBadge} id=${keeper} name=${name} portrait size="sm" variant="sigil" />`}
+          <bdi>${name}</bdi>
+          ${did.slice(0, shownOperations).map(({ key, providerId, service, operation, count }) => html`<small key=${key} title=${service}>
+            <${ServiceMark} id=${providerId} label=${service} /><span>${operation} ${count.toLocaleString()}</span></small>`)}
+          ${rest > 0 && html`<small>외 ${rest}가지</small>`}
+        </span>`
+      })}
+      ${restKeepers > 0 && html`<small>외 ${restKeepers}명</small>`}
     </span>
   </button>`
 }

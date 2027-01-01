@@ -2506,9 +2506,9 @@ describe('Keeper workspace connector timeline', () => {
     const key = timelinePreferenceKey(authSession.value)!
     network({
       activity: () => activityPage([incoming]),
-      extra: url => url.searchParams.get('operationName') === 'ConnectorQuestionsQuery' ? asksResponse(ask,
+      extra: url => url.searchParams.get('operationName') === 'ConnectorQuestionsQuery' ? asksResponse(...[ask,
         { ...ask, askId: 'ask02', questions: [{ ...question, header: '숙소' }],
-          resolution: { __typename: 'KeeperAskWithdrawn', reason: '여행을 미뤘습니다', withdrawnAt: 500 } }) : undefined,
+          resolution: { __typename: 'KeeperAskWithdrawn', reason: '여행을 미뤘습니다', withdrawnAt: 500 } }]) : undefined,
     })
     resetRouterForTests(records)
     const view = render(html`<${route} />`)

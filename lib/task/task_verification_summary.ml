@@ -242,6 +242,7 @@ let successor_fields = function
 type standing =
   | Pending of string
   | Returned of string
+  | Live_return of Masc_domain.pending_completion_rejection
   | Inactive
   | Unknown
 
@@ -256,18 +257,31 @@ let pending (backlog : Masc_domain.backlog) t submitter =
   | Ok None -> Inactive
 ;;
 
-let returned backlog t submitter decision =
+(* History is retained for a bounded period, but delivery acknowledgement
+   does not end a return. A current obligation can tell its producer what
+   remains to do. It cannot supply a missing historical decision. *)
+let outstanding backlog t ~submitter ~decision =
   match Workspace_task_rejection_outbox.current_rejection backlog ~task_id:t.task_id with
   | Error _ -> Unknown
-  | Ok None -> Inactive
+  | Ok None ->
+      (match submitter, decision with
+       | Some producer, None -> pending backlog t producer
+       | Some _, Some _ -> Inactive
+       | None, _ -> Unknown)
   | Ok (Some item) ->
-      if not (String.equal item.verification_id t.verification_id) then Inactive
-      else if String.equal submitter item.producer
-           && String.equal decision.authority_actor (Masc_domain.completion_authority_actor item.authority)
-           && String.equal (Authority.to_string decision.authority_kind)
-                (Masc_domain.completion_authority_kind item.authority)
-      then Returned submitter
-      else Unknown
+      if not (String.equal item.verification_id t.verification_id)
+      then (match submitter with None -> Unknown | Some _ -> Inactive)
+      else if Option.exists (fun name -> not (String.equal name item.producer)) submitter
+      then Unknown
+      else
+        match decision with
+        | None -> Live_return item
+        | Some d ->
+            if String.equal d.authority_actor (Masc_domain.completion_authority_actor item.authority)
+               && String.equal (Authority.to_string d.authority_kind)
+                    (Masc_domain.completion_authority_kind item.authority)
+            then Returned item.producer
+            else Unknown
 ;;
 
 let standing config t =
@@ -277,20 +291,21 @@ let standing config t =
     | Ok backlog -> classify backlog
   in
   match t.observation with
-  | Not_observed | Indeterminate | Unconfirmed _ -> Unknown
+  | Indeterminate | Unconfirmed _ -> Unknown
+  | Not_observed -> observe (fun backlog -> outstanding backlog t ~submitter:None ~decision:None)
   | Correction_only _ | Observed { next = Some _; _ } -> Inactive
   | Observed { submission = (None | Some { submitted_by = None; _ }); _ } -> Unknown
   | Observed { submission = Some { submitted_by = Some producer; _ }; decision; next = None } ->
       match decision with
-      | None -> observe (fun backlog -> pending backlog t producer)
-      | Some ({ verdict = Rejected; _ } as d) ->
-          observe (fun backlog -> returned backlog t producer d)
+      | None | Some { verdict = Rejected; _ } ->
+          observe (fun backlog -> outstanding backlog t ~submitter:(Some producer) ~decision)
       | Some { verdict = Approved; _ } -> Inactive
 ;;
 
-let current_review config ~reader ~unreadable_rows t =
+let current_review config ~reader ~unreadable_rows ~include_reason t =
+  let mine = Workspace_task_classify.same_task_actor config reader in
   let active state name =
-    [ "state", `String state; "reader_is_submitter", `Bool (Workspace_task_classify.same_task_actor config reader name) ]
+    [ "state", `String state; "reader_is_submitter", `Bool (mine name) ]
   in
   let view =
     if unreadable_rows <> 0 || String.trim reader = "" then Unknown
@@ -299,6 +314,12 @@ let current_review config ~reader ~unreadable_rows t =
   `Assoc (match view with
     | Pending name -> active "pending" name
     | Returned name -> active "returned" name
+    | Live_return item ->
+        if not (mine item.producer) then [ "state", `String "unknown" ]
+        else
+          active "returned" item.producer
+          @ [ "source", `String "current_rejection" ]
+          @ (if include_reason then [ "reason", `String item.reason ] else [])
     | Inactive -> [ "state", `String "inactive" ]
     | Unknown -> [ "state", `String "unknown" ])
 ;;

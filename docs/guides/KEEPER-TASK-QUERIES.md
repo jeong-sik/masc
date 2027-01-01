@@ -130,6 +130,15 @@ that request. You can also use it with a positive limit. It returns the same
 | `unknown` | The reader cannot establish the relation. Stop and check the missing evidence. |
 
 Only the first two states include `current_review.reader_is_submitter`.
+A rejection can still be open after the historical rows and finished
+review are gone. With the exact pair and `include_current=true`, its producer
+then sees `current_review.source = "current_rejection"`. A positive
+`limit` adds `current_review.reason`. The live record supplies no historical
+timestamp or verdict. The history can still say `not_observed` or
+`submission_only`. Acknowledging the notification does not end a return.
+Release, resubmission or a conflicting record prevents using that reason
+as a current correction.
+
 A different caller may still have helped implement the change. Confirm who
 worked on the revision before treating a review as independent. The read
 does not inspect the Git head, capture files or confer authority. A released

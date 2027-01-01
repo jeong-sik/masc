@@ -42,11 +42,14 @@ val supplement : reader -> Workspace_core.config -> t -> t option
     read from the ledger. It cannot supply a verdict or a decision time. *)
 
 val current_review :
-  Workspace_core.config -> reader:string -> unreadable_rows:int -> t -> Yojson.Safe.t
+  Workspace_core.config -> reader:string -> unreadable_rows:int ->
+  include_reason:bool -> t -> Yojson.Safe.t
 (** Join the exact history to a single primary backlog observation. Only an
     active matching submission or rejection reports caller identity relative
-    to the producer. Returns no evidence, other version or owner names.
-    A read grants no permission to review, edit or close the Task. *)
+    to the producer. When the decision is absent from history, an exact
+    current rejection may supply its live reason to its own producer on
+    a detail read. It never adds a verdict, time, owner or evidence to
+    history. A read grants no permission to review, edit or close the Task. *)
 
 val to_yojson : include_reason:bool -> t -> Yojson.Safe.t
 (** A retained commit names its source and has no ledger decision time.

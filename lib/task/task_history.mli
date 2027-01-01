@@ -34,7 +34,9 @@ val page :
     rows contribute to [changes] and [older_changes]. A successor is identified only by a
     recorded link on the same Task. It never contributes a verdict or a row
     to [older_changes]. Only [current_for] together with an exact ID adds a point-in-time
-    [current_review] observation for that reader. It grants no authority. *)
+    [current_review] observation for that reader. At positive limits it can
+    return the producer's still-open rejection reason even if historical
+    rows have expired. It grants no authority. *)
 
 val read_with_positions :
   Workspace_core.config -> task_id:string ->

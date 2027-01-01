@@ -772,6 +772,60 @@ let test_current_review_observation () =
   decide_task config ~task_id ~verification_id:final ~verdict:Masc_domain.Verdict_approved;
   check "completion leaves no active review" ("approved", "inactive", None) (observe final)
 
+(* The Task and its live return can outlast both histories. Seed just the
+   state that survives retention. No submission or verdict is manufactured
+   in either historical store. *)
+let test_current_return_outlives_history () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  let module D = Masc_domain in
+  let module J = Yojson.Safe.Util in
+  let task_id = create_one config "Check the shared screen" in
+  let producer = "builder-a" in
+  task_moved (Workspace_task.claim_task_r config ~agent_name:producer ~task_id ~auto_start:true ());
+  let backlog = Workspace.read_backlog config in
+  let item : D.pending_completion_rejection =
+    { task_id; verification_id = "vrf-still-open"; producer
+    ; reason = "missing the result after reload"
+    ; authority = D.Human_operator { operator_id = "reviewer" }
+    ; committed_at = D.now_iso () }
+  in
+  let put row =
+    Workspace.write_backlog config { backlog with delivered_completion_rejections = [row] }
+  in
+  let read ?(reader = producer) ?(id = item.verification_id) ?(limit = 1) () =
+    let args = `Assoc [ "task_id", `String task_id; "verification_id", `String id
+                      ; "include_current", `Bool true; "limit", `Int limit ] in
+    let page =
+      match Masc.Task.Tool.dispatch ~read_review:Masc.Verifier_review_publication.read_confirmed
+              { config; agent_name = reader; sw = None } ~name:"masc_task_history" ~args with
+      | Some result when Tool_result.is_success result -> Tool_result.data result
+      | Some result -> Alcotest.fail (Tool_result.message result)
+      | None -> Alcotest.fail "history not routed"
+    in
+    Alcotest.(check string) "no historical decision is asserted" "not_observed"
+      J.(page |> member "verification" |> member "state" |> to_string);
+    Alcotest.(check bool) "no history rows added" true (J.member "changes" page = `List []);
+    let current = J.member "current_review" page in
+    J.(current |> member "state" |> to_string),
+    J.(current |> member "source" |> to_string_option),
+    J.(current |> member "reason" |> to_string_option)
+  in
+  let check = Alcotest.(check (triple string (option string) (option string))) in
+  let unknown = "unknown", None, None in
+  put item;
+  check "an exact producer can still correct the live return"
+    ("returned", Some "current_rejection", Some item.reason) (read ());
+  check "the summary omits the reason"
+    ("returned", Some "current_rejection", None) (read ~limit:0 ());
+  check "another reader gets no outbox detail" unknown (read ~reader:"other" ());
+  check "another version gets no outbox detail" unknown (read ~id:"vrf-older" ());
+  put { item with producer = "other" };
+  check "an inconsistent owner proves nothing" unknown (read ~reader:"other" ());
+  put item;
+  task_moved (Workspace_task.transition_task_r config ~task_id ~agent_name:producer
+                ~action:D.Release ());
+  check "release ends the live lookup" unknown (read ())
+
 let suites =
   [ ( "task creation"
     , [ Alcotest.test_case "a Task is created with no patchbay" `Quick
@@ -802,6 +856,8 @@ let suites =
   ; ( "task moves"
     , [ Alcotest.test_case "live review of one submission across rejection and replacement"
           `Quick test_current_review_observation
+      ; Alcotest.test_case "current producer reads a return after history retention"
+          `Quick test_current_return_outlives_history
       ; Alcotest.test_case
             "a goal filter hears the moves of its Goal's Tasks" `Quick
             test_a_goal_filter_hears_the_moves_of_its_goals_tasks

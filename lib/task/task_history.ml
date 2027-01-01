@@ -135,7 +135,8 @@ let page ~read_review ?verification_id ?current_for config ~task_id ~limit =
       let fields = match current_for with
         | None -> fields
         | Some reader ->
-            ("current_review", Summary.current_review config ~reader ~unreadable_rows:unreadable summary)
+            ("current_review", Summary.current_review config ~reader
+               ~unreadable_rows:unreadable ~include_reason:(limit > 0) summary)
             :: fields
       in
       response fields (List.filter (for_version id) rows |> verdict_first) unreadable

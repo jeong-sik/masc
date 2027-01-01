@@ -399,7 +399,7 @@ World State sections sent with only the rows you have not yet received in this s
 ### world.namespace_state.reviews (vars: reviews)
 Your review references at this backlog revision, including returns from earlier turns
 {{reviews}}
-For returned, check the exact task_id and verification_id with masc_task_history, include_current=true and limit=1 before correcting the same Task. A pending submission awaits a decision. For unknown, check the current Task and its history before acting.
+For returned, check the exact task_id and verification_id with masc_task_history, include_current=true and limit=1. Correct the same Task only if the return still belongs to you. If the decision is absent, current_review.reason can describe the open correction. A pending submission awaits a decision. For unknown, check the current Task and its history before acting.
 
 ### world.namespace_state.assignment_conflict
 - Your assignment counts are unavailable because an assigned Task ID occurs more than once.

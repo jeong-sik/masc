@@ -1,16 +1,20 @@
 (** Observe the selected local model's serving window, never its architectural
     maximum. Only [load=true] may preload the selected Ollama model. *)
+type props_problem = Http_status of int | No_response | Unexpected_page
+
 type source =
   | Running_model
   | Configured_model
   | Serving_endpoint
   | Not_reported
-  | Props_unavailable of int
-      (** HTTP status of the optional properties page. The current model list
+  | Props_unavailable of props_problem
+      (** Failure of the optional properties page. The current model list
           named the model and a window. No serving window has been observed. *)
 type observation = {
   model : string;
   context : int option;
+  listed_window : int option;
+  (** The selected model's listed limit, distinct from a serving observation. *)
   source : source;
   tools : bool option;
   (** Declared by the selected model's capabilities or supported parameters.

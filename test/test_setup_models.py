@@ -689,7 +689,8 @@ class OwnServer(Screen):
 
     def test_a_private_props_page_still_allows_a_manual_declaration(self):
         self.workspace(served=[dict(model='tiny', window=8192, takes_tools=None)],
-                       serving=dict(context=None, tools=None, context_source='props_unavailable', props_http_status=401))
+                       serving=dict(context=None, listed_window=8192, tools=None,
+                                    context_source='props_unavailable', props_http_status=401))
         shown = self.connect('5', 'http://127.0.0.1:8080/v1', '2', secrets=[''])
         self.assertIn('HTTP 401', shown)
         _, order = self.calls('models', 'connect')
@@ -697,6 +698,34 @@ class OwnServer(Screen):
         self.assertEqual(saved['max_context'], 8192)
         self.assertIs(saved['tools_support'], True)
         self.assertEqual(self.asked(), [[('tiny', 'own-server')]])
+
+    def test_an_unrelated_props_page_preserves_only_the_observed_listing(self):
+        for reason in ['no_response', 'unexpected_page']:
+            with self.subTest(reason=reason):
+                self.workspace(served=[dict(model='tiny', window=65536, takes_tools=True)],
+                               serving=dict(context=None, listed_window=8192, tools=True,
+                                            context_source='props_unavailable', props_problem=reason))
+                self.connect('5', 'http://127.0.0.1:8080/v1', secrets=[''])
+                _, order = self.calls('models', 'connect')
+                [saved] = [change for change in order['changes'] if change['change'] == 'describe_model']
+                self.assertEqual(saved['max_context'], 8192)
+                self.assertEqual(self.asked(), [[('tiny', 'own-server')]])
+
+    def test_local_and_entered_servers_use_the_same_observation(self):
+        self.workspace(found=[ollama('tiny')],
+                       serving=dict(protocol='openai_compatible', context=None, listed_window=8192,
+                                    tools=None, context_source='props_unavailable', props_problem='no_response'))
+        step = SETUP.ModelStep(self.masc, self.root, PORT)
+        step.look()
+        row = dict(ollama('tiny'), service='llama_cpp')
+        with typing(self, ['2']):
+            model = step.local_model(row, 'tiny', interactive=True)
+        self.assertEqual(model.described['max_context'], 8192)
+        self.assertIs(model.described['tools_support'], True)
+        self.later(serving=dict(protocol='ollama', context=None, listed_window=8192, tools=True,
+                                context_source='not_reported'))
+        with self.assertRaises(SETUP.SetupError):
+            step.local_model(ollama('tiny'), 'tiny')
 
     def test_the_serving_window_takes_precedence_over_an_advertised_maximum(self):
         self.workspace(served=[dict(model='tiny', window=65536, takes_tools=True)],

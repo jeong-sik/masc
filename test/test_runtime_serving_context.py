@@ -26,7 +26,11 @@ class ServingContext(unittest.TestCase):
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 owner.calls.append((self.path, {key.lower(): value for key, value in self.headers.items()}))
-                code, headers, body = owner.respond(self.path)
+                reply = owner.respond(self.path)
+                if reply is None:
+                    self.close_connection = True
+                    return
+                code, headers, body = reply
                 payload = body if isinstance(body, bytes) else json.dumps(body).encode()
                 self.send_response(code)
                 for key, value in headers.items():
@@ -221,9 +225,41 @@ class ServingContext(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 observed = json.loads(result.stdout)
                 self.assertEqual(observed['props_http_status'], status)
+                self.assertEqual(observed['listed_window'], 8192)
                 self.assertEqual(observed['context_source'], 'props_unavailable')
                 self.assertIsNone(observed['context'])
                 self.assertIsNone(observed['tools'])
+
+    def test_unavailable_or_unrelated_page_is_distinct_from_invalid_properties(self):
+        for page, expected in [(b'<html>Sign in</html>', 'unexpected_page'), ([], 'unexpected_page'),
+                               ({'error': 'not available'}, 'unexpected_page'), (None, 'no_response')]:
+            for window in (8192, None):
+                with self.subTest(page=page, window=window):
+                    models = dict(data=[dict(id='selected-model', context_length=window)])
+                    self.respond = lambda path: ((200, {}, models) if path == '/models'
+                                                 else None if page is None else (200, {}, page))
+                    result = self.serving_context('openai_compatible')
+                    if window is None:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual(result.stdout, '')
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        observed = json.loads(result.stdout)
+                        self.assertEqual(observed['props_problem'], expected)
+                        self.assertEqual(observed['listed_window'], window)
+                        self.assertIsNone(observed['context'])
+                        self.assertIsNone(observed['tools'])
+
+    def test_invalid_capabilities_do_not_enable_a_listing_fallback(self):
+        models = dict(data=[dict(id='selected-model', context_length=8192, supported_parameters=['tools'])])
+        for props in [dict(chat_template_caps=dict(supports_tools='yes')),
+                      dict(default_generation_settings=dict(n_ctx=-1)),
+                      b'{"chat_template_caps":{},"chat_template_caps":{}}']:
+            with self.subTest(props=props):
+                self.respond = lambda path: (200, {}, models if path == '/models' else props)
+                result = self.serving_context('openai_compatible')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, '')
 
     def test_llama_router_context_is_not_assigned_to_a_different_model(self):
         self.respond = lambda path: (200, {}, dict(data=[dict(id='one'), dict(id='two')]))

@@ -704,19 +704,30 @@ def serving_context(binary, kind, address, model, key=None):
             'ollama': ('running_model', 'configured_model'),
         }[observed['protocol']]
         source = observed['context_source']
-        status = observed.get('props_http_status')
-        unavailable = (source == 'props_unavailable' and observed['protocol'] == 'openai_compatible'
-                       and type(status) is int and 300 <= status <= 599)
+        listed = observed.get('listed_window')
         if (observed['model'] != model or 'error' in observed
-                or ('props_http_status' in observed) != unavailable
                 or (tools is not None and type(tools) is not bool)
-                or (context is None and source != 'not_reported' and not unavailable)
+                or (listed is not None and (not positive_integer(listed)
+                                            or observed['protocol'] != 'openai_compatible'))
+                or (context is None and source not in ('not_reported', 'props_unavailable'))
                 or (context is not None and (not positive_integer(context) or source not in sources))):
             raise ValueError('unconfirmed model capabilities')
-        if unavailable:
-            print(paint('! ', 'warn') + f'Optional /props returned HTTP {status}. Only the model listing is available.',
-                  file=sys.stderr)
-        return context, tools
+        reasons = observed.keys() & {'props_problem', 'props_http_status'}
+        if source == 'props_unavailable':
+            if listed is None or len(reasons) != 1:
+                raise ValueError('missing listing or reason')
+            if 'props_http_status' in reasons:
+                status = observed['props_http_status']
+                if type(status) is not int or not 300 <= status <= 599:
+                    raise ValueError('invalid HTTP status')
+                reason = f'returned HTTP {status}'
+            else:
+                reason = {'no_response': 'did not respond', 'unexpected_page': 'did not return properties'}[
+                    observed['props_problem']]
+            print(paint('! ', 'warn') + f'Optional /props {reason}. Using the listed window.', file=sys.stderr)
+        elif reasons:
+            raise ValueError('unexpected properties failure')
+        return context if context is not None else listed, tools
     except (KeyError, TypeError, ValueError):
         raise SetupError('MASC could not confirm the selected model and its capabilities.')
 

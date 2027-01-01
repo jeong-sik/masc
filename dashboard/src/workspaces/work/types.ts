@@ -56,6 +56,7 @@ export interface ExpectedWorkspace {
 /** Reads which workspace this dashboard shows, from `Query.dashboardShell`. */
 export async function readWorkspacePrecondition(
   signal?: AbortSignal,
+  options?: { readonly noStore: boolean },
 ): Promise<Result<ExpectedWorkspace, ApiError>> {
   if (!canAccessMemberWorkspace(authSession.peek())) {
     return err({
@@ -76,16 +77,19 @@ export async function readWorkspacePrecondition(
     })
   if (signal?.aborted) return abortedResult()
 
+  const read = async (s?: AbortSignal) => {
+    const res = await fetchDashboardShellPaths(s, options)
+    return res.ok
+      ? ok({ base_path: res.value.effective_base_path, masc_root: res.value.effective_masc_root })
+      : res
+  }
+  if (options?.noStore) return read(signal)
+
   // Decouple caller-scoped AbortSignal from the shared resourceCache flight so
   // one unmounting view cannot abort a shared fetch and leave the cache stuck.
   const sharedFetch = resourceCache.fetch<ExpectedWorkspace>(
     'work:workspace-precondition',
-    async (s) => {
-      const res = await fetchDashboardShellPaths(s)
-      return res.ok
-        ? ok({ base_path: res.value.effective_base_path, masc_root: res.value.effective_masc_root })
-        : res
-    },
+    read,
     { ttlMs: 30_000, topics: ['workspace', 'config', ...noticeNamesFor(['shell'])] },
   )
 

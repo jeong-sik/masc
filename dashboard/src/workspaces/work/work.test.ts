@@ -97,7 +97,8 @@ import {
 } from './index'
 import { workTabs } from './subroutes'
 import { refreshGoalList, refreshVerificationList } from './goals-tab-reads'
-import { submitVerdict } from './task-operation'
+import { cancelTask, linkGoal, submitVerdict } from './task-operation'
+import { transitionTask } from './task-change'
 import { loadTaskSources } from './task-sources'
 import { callMcpToolViaCore, filterTasksByChip, readWorkspacePrecondition } from './types'
 
@@ -441,6 +442,7 @@ describe('workspaces/work', () => {
     cleanup()
     globalThis.fetch = origFetch
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
     resourceCache.clearAll()
     resetPortraitCacheForTests()
     resetAuthStateForTests()
@@ -7138,12 +7140,260 @@ describe('workspaces/work', () => {
     expect(document.activeElement).toBe(searchInput)
   })
 
+  function transitionReply(id: string, receipt: Record<string, unknown>) {
+    const tool = 'masc_transition'
+    const message = 'Server response'
+    const call = { tool, envelope: { kind: 'tool_call', tool, status: 'ok' }, metadata: { task_transition: receipt } }
+    return jsonResponse({ id, jsonrpc: '2.0', result: {
+      isError: false, resultType: 'complete', structuredContent: message,
+      content: [{ type: 'text', text: message }], _meta: { 'com.github.yousleepwhen.masc/call': call },
+    } })
+  }
+
+  it('accepts a transition only for this workspace, task and action and distinguishes a repeated release', async () => {
+    const workspace = { base_path: '/work', masc_root: '/work/.masc' }
+    const receipt = { task_id: 'task-52', action: 'release', workspace, noop: false }
+    let patch: Record<string, unknown> = {}
+    const posts: unknown[] = []
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const { id, params } = JSON.parse(String(init?.body))
+      posts.push(params.arguments)
+      return transitionReply(id, { ...receipt, ...patch })
+    }) as typeof fetch
+    const send = () => transitionTask(receipt.task_id, 'release', workspace)
+    for (patch of [{ task_id: 'task-53' }, { action: 'claim' }, { workspace: { ...workspace, base_path: '/other' } },
+      { workspace: { ...workspace, masc_root: '/other/.masc' } }, { noop: 'false' }, { noop: undefined }, { ok: false }]) {
+      mutationOutbox.clearAll()
+      const count = posts.length
+      expect((await send()).ok).toBe(false)
+      expect(await send()).toMatchObject({ ok: false, error: { code: 'outbox_reconciling' } })
+      expect(posts).toHaveLength(count + 1)
+    }
+    mutationOutbox.clearAll()
+    patch = {}
+    expect(await send()).toEqual({ ok: true, value: 'applied' })
+    patch = { noop: true }
+    expect(await send()).toEqual({ ok: true, value: 'unchanged' })
+    expect(posts.at(-1)).toEqual({ task_id: 'task-52', action: 'release', expected_workspace: workspace })
+  })
+
+  it('holds a lost claim through list refreshes until the primary row matches the selected Task', async () => {
+    const taskId = 'task-55'
+    const row = { id: taskId, title: 'Recheck a lost claim' }
+    const snapshots = [
+      taskInspectionUnavailable,
+      () => taskInspectionResponse(taskId, 'archive', { task: gqlTask(row) }),
+      () => taskInspectionResponse(taskId, 'backlog', { task: gqlTask({ ...row, status: 'claimed', assignee: 'other' }) }),
+      () => taskInspectionResponse(taskId, 'backlog', { task: gqlTask(row) }),
+    ]
+    const reads: (RequestCache | undefined)[] = []
+    const posts: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws')
+      if (url.endsWith('/mcp') && init?.method === 'POST') {
+        const { id, params } = JSON.parse(String(init.body))
+        posts.push(params.arguments)
+        if (posts.length === 1) return jsonResponse({ jsonrpc: '2.0', id, error: { code: -32000, message: 'reply lost' } })
+        return transitionReply(id, { task_id: taskId, action: 'claim', workspace: params.arguments.expected_workspace, noop: false })
+      }
+      if (isTasksGql(url)) return gqlTasks([gqlTask(row)])
+      if (isTaskInspectionGql(url)) {
+        reads.push(init?.cache)
+        return snapshots.shift()!()
+      }
+      if (isTaskVerificationsRead(url, init)) return gqlVerificationRequests()
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId=${taskId}
+      onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const view = within(container)
+    const claim = () => view.getByRole<HTMLButtonElement>('button', { name: 'Claim (담당 잡기)' })
+    const recheck = () => view.getByRole<HTMLButtonElement>('button', { name: 'Task 상태 다시 확인' })
+    await vi.waitFor(() => expect(claim().disabled).toBe(false))
+    fireEvent.click(claim())
+    for (let i = 0; i < 4; i++) {
+      await vi.waitFor(() => expect(recheck().disabled).toBe(false))
+      expect(claim().disabled).toBe(true)
+      fireEvent.click(claim())
+      expect(posts).toHaveLength(1)
+      fireEvent.click(recheck())
+      await vi.waitFor(() => expect(reads).toHaveLength(i + 1))
+    }
+    await vi.waitFor(() => expect(claim().disabled).toBe(false))
+    expect(reads.every(mode => mode === 'no-store')).toBe(true)
+    expect(posts).toHaveLength(1)
+    fireEvent.click(claim())
+    await vi.waitFor(() => expect(shellToasts.value.some(t => t.tone === 'success' && t.message.includes(taskId))).toBe(true))
+    expect(posts).toHaveLength(2)
+  })
+
+  it.each([400, 502])('reports a delayed failure for the original Task after selecting another (%i)', async status => {
+    const answers: Array<(response: Response) => void> = []
+    const read = taskLinkFetch(taskInspectionUnavailable, url => isTasksGql(url)
+      ? gqlTasks([gqlTask({ id: 'task-a', title: 'First' }), gqlTask({ id: 'task-b', title: 'Second' })])
+      : undefined)
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/mcp') && init?.method === 'POST'
+        ? new Promise<Response>(resolve => answers.push(resolve)) : read(input, init)) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-a"
+      onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const view = within(container)
+    await view.findByRole('button', { name: 'Claim (담당 잡기)' })
+    await pickTasksFilter('all')
+    expect(view.getByRole('button', { name: /Second/ })).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: 'Claim (담당 잡기)' }))
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    const other = container.querySelector<HTMLButtonElement>('button.wk-row-btn[title="task-b"]')!
+    fireEvent.click(other)
+    await vi.waitFor(() => expect(other.dataset.selected).toBe('true'))
+    await act(async () => { answers[0]!(jsonResponse({ error: 'cannot claim' }, status)) })
+    await vi.waitFor(() => expect(shellToasts.value.some(t => t.message.includes('task-a')
+      && t.tone === (status === 400 ? 'error' : 'warning'))).toBe(true))
+    expect(mutationOutbox.isTargetReconciling('task', 'task-a')).toBe(status === 502)
+    expect(mutationOutbox.isTargetReconciling('task', 'task-b')).toBe(false)
+    expect(container.querySelector('.md-detail .wk-notice[role="alert"]')).toBeNull()
+    if (status === 502) {
+      const inspections: Array<(response: Response) => void> = []
+      const previous = globalThis.fetch
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        isTaskInspectionGql(String(input)) ? new Promise<Response>(resolve => inspections.push(resolve))
+          : previous(input, init)) as typeof fetch
+      const row = (id: string) => container.querySelector<HTMLButtonElement>(`button.wk-row-btn[title="${id}"]`)!
+      fireEvent.click(row('task-a'))
+      const recheck = () => within(container).getByRole<HTMLButtonElement>('button', { name: 'Task 상태 다시 확인' })
+      await vi.waitFor(() => expect(recheck().disabled).toBe(false))
+      fireEvent.click(recheck())
+      await vi.waitFor(() => expect(inspections).toHaveLength(1))
+      fireEvent.click(row('task-b'))
+      await vi.waitFor(() => expect(row('task-b').dataset.selected).toBe('true'))
+      const prior = shellToasts.value.map(t => t.id)
+      await act(async () => { inspections[0]!(taskInspectionResponse('task-a', 'backlog', {
+        task: gqlTask({ id: 'task-a', title: 'First' }),
+      })) })
+      await vi.waitFor(() => expect(shellToasts.value.some(t =>
+        !prior.includes(t.id) && t.message.includes('task-a') && t.tone === 'warning')).toBe(true))
+      expect(mutationOutbox.isTargetReconciling('task', 'task-a')).toBe(true)
+      expect(answers).toHaveLength(1)
+    }
+  })
+
+  it.each(['cancel', 'link-goal', 'claim'])('rechecks applied %s on the primary after a lost reply and list refresh', async action => {
+    const id = 'task-73'
+    const row = { id, title: 'Applied on the server' }
+    const changed = action === 'cancel' ? gqlTask({ ...row, status: 'cancelled', cancelledBy: 'admin' })
+      : action === 'claim' ? gqlTask({ ...row, status: 'claimed', assignee: 'admin' })
+      : gqlTask({ ...row, goalId: 'goal-8' })
+    let posts = 0
+    let inspected = 0
+    const read = taskLinkFetch(() => {
+      inspected++
+      return taskInspectionResponse(id, 'backlog', { task: changed })
+    }, url => isTasksGql(url) ? gqlTasks([posts ? changed : gqlTask(row)]) : undefined)
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST' && /\/(mcp|cancel|link-goal)$/.test(String(input))) {
+        posts++
+        throw new TypeError('lost reply')
+      }
+      return read(input, init)
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId=${id}
+      onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const view = within(container)
+    const claim = await view.findByRole('button', { name: 'Claim (담당 잡기)' })
+    if (action === 'claim') fireEvent.click(claim)
+    else {
+      await act(async () => {
+        const result = action === 'cancel' ? await cancelTask(id, 'finished', taskWorkspace)
+          : await linkGoal(id, 'goal-8', taskWorkspace)
+        expect(result.ok).toBe(false)
+        resourceCache.invalidateTopic('tasks')
+        await loadTaskSources('manual')
+      })
+    }
+    const recheck = () => view.getByRole<HTMLButtonElement>('button', { name: 'Task 상태 다시 확인' })
+    await vi.waitFor(() => expect(recheck().disabled).toBe(false))
+    expect(mutationOutbox.isTargetReconciling('task', id)).toBe(true)
+    expect(inspected).toBe(0)
+    fireEvent.click(recheck())
+    await vi.waitFor(() => expect(mutationOutbox.isTargetReconciling('task', id)).toBe(false))
+    expect(inspected).toBe(1)
+    expect(posts).toBe(1)
+  })
+
+  it('verifies the same deletion before allowing a separate cleanup after a lost Task change', async () => {
+    const id = 'task-past'
+    let deletedAt = '2026-12-01T00:00:00Z'
+    const posts: string[] = []
+    globalThis.fetch = taskLinkFetch(
+      () => taskInspectionResponse(id, 'deletion_recorded', { requestedAt: deletedAt, cleanup: 'REQUIRED' }),
+      url => {
+        if (url.endsWith('/cancel')) {
+          posts.push('cancel')
+          throw new TypeError('lost reply')
+        }
+        if (url.endsWith('/tasks/delete')) {
+          posts.push('cleanup')
+          return jsonResponse({ ok: true, task_id: id, task_deleted: true, workspace: taskWorkspace, status: 'already_absent', errors: [] })
+        }
+        return undefined
+      }) as typeof fetch
+    expect((await cancelTask(id, 'explanation', taskWorkspace)).ok).toBe(false)
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId=${id}
+      onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const view = within(container)
+    const button = () => view.getByRole<HTMLButtonElement>('button', { name: '삭제 상태 다시 확인' })
+    await vi.waitFor(() => expect(button().disabled).toBe(false))
+    expect(detailButtonNames()).not.toContain('뒤처리 다시 하기')
+    deletedAt = '2026-12-02T00:00:00Z'
+    fireEvent.click(button())
+    await vi.waitFor(() => expect(container.querySelector('.md-detail [role="alert"]')).toBeTruthy())
+    expect(mutationOutbox.isTargetReconciling('task', id)).toBe(true)
+    await vi.waitFor(() => expect(button().disabled).toBe(false))
+    fireEvent.click(button())
+    const cleanupButton = await view.findByRole<HTMLButtonElement>('button', { name: '뒤처리 다시 하기' })
+    expect(mutationOutbox.isTargetReconciling('task', id)).toBe(false)
+    expect(posts).toEqual(['cancel'])
+    await vi.waitFor(() => expect(cleanupButton.disabled).toBe(false))
+    fireEvent.click(cleanupButton)
+    await vi.waitFor(() => expect(posts).toEqual(['cancel', 'cleanup']))
+  })
+
+  it('requires an explicit choice to stop tracking an earlier workspace without interpreting a namesake as proof', async () => {
+    const id = 'task-moved'
+    const row = gqlTask({ id, title: 'Another workspace' })
+    const confirm = vi.fn<typeof window.confirm>().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    vi.stubGlobal('confirm', confirm)
+    const fetchMock = taskLinkFetch(() => taskInspectionResponse(id, 'backlog', { task: row }), url => {
+      if (url.endsWith('/cancel')) throw new TypeError('lost reply')
+      return isTasksGql(url) ? gqlTasks([row]) : undefined
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+    expect((await cancelTask(id, '', { ...taskWorkspace, masc_root: '/previous/.masc' })).ok).toBe(false)
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId=${id}
+      onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const button = () => within(container).getByRole<HTMLButtonElement>('button', { name: 'Task 상태 다시 확인' })
+    await vi.waitFor(() => expect(button().disabled).toBe(false))
+    fireEvent.click(button())
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(button().disabled).toBe(false))
+    expect(mutationOutbox.isTargetReconciling('task', id)).toBe(true)
+    fireEvent.click(button())
+    await vi.waitFor(() => expect(mutationOutbox.isTargetReconciling('task', id)).toBe(false))
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(inspectedIds(fetchMock)).toEqual([])
+    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/cancel')).toHaveLength(1)
+    expect(shellToasts.value.some(t => t.tone === 'warning' && t.message.includes(id))).toBe(true)
+  })
+
   it('TasksTab guards same-tick double-submit on transition/cancel and clears busyAction on sessionEpoch advance', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     let resolveTransition: ((res: Response) => void) | null = null
     let transitionCalls = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws/masc')
       if (init?.method === 'POST' && String(init.body ?? '').includes('masc_transition')) {
         transitionCalls += 1
         return new Promise<Response>((resolve) => { resolveTransition = resolve })

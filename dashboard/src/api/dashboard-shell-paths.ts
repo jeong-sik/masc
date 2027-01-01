@@ -1,5 +1,5 @@
 import { graphql } from 'relay-runtime'
-import { fetchRelayQuery } from '../core/relay-environment'
+import { fetchRelayQuery, fetchRelaySnapshot } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
 import type { DashboardShellPathsQuery } from '../__generated__/DashboardShellPathsQuery.graphql'
@@ -28,12 +28,12 @@ export interface DashboardShellPathsSnapshot {
  */
 export async function fetchDashboardShellPaths(
   signal?: AbortSignal,
+  options?: { readonly noStore: boolean },
 ): Promise<Result<DashboardShellPathsSnapshot, ApiError>> {
-  const res = await fetchRelayQuery<DashboardShellPathsQuery>(
-    dashboardShellPathsQuery,
-    {},
-    signal ? { signal } : {},
-  )
+  const opts = signal ? { signal } : {}
+  const res = options?.noStore
+    ? await fetchRelaySnapshot<DashboardShellPathsQuery>(dashboardShellPathsQuery, {}, { ...opts, noStore: true })
+    : await fetchRelayQuery<DashboardShellPathsQuery>(dashboardShellPathsQuery, {}, opts)
   if (!res.ok) return res
   const paths = res.value.dashboardShell?.paths
   const effective_base_path = asNonEmptyString(paths?.effectiveBasePath)

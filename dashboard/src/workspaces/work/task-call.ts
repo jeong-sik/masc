@@ -26,6 +26,10 @@ export function taskErrorKind(name: string, error: ApiError): 'rejected' | 'reco
     ? 'rejected' : 'reconciling'
 }
 
+export function taskWorkspaceKey(workspace: ExpectedWorkspace): string {
+  return JSON.stringify([workspace.base_path, workspace.masc_root])
+}
+
 export function matchesWorkspace(value: unknown, workspace: ExpectedWorkspace): boolean {
   return isRecord(value) && value.base_path === workspace.base_path && value.masc_root === workspace.masc_root
 }

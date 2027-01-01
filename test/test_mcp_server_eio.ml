@@ -2263,14 +2263,22 @@ let test_handle_request_tools_call_transition_claim_guidance () =
   let workspace path =
     `Assoc ["base_path", `String path; "masc_root", `String (Unix.realpath (Masc.Workspace.masc_dir config))]
   in
-  let call id path action =
+  let call ?(stateless = false) id path action =
+    let meta =
+      if stateless then
+        ["_meta", `Assoc [
+          Mcp_transport_protocol.protocol_version_meta_key, `String "2026-07-28";
+          Mcp_transport_protocol.client_capabilities_meta_key, `Assoc [];
+        ]]
+      else []
+    in
     let request =
       Yojson.Safe.to_string
         (`Assoc [
           "jsonrpc", `String "2.0";
           "id", `Int id;
           "method", `String "tools/call";
-          "params", `Assoc [
+          "params", `Assoc (meta @ [
             "name", `String "masc_transition";
             "arguments", `Assoc [
               "_agent_name", `String "codex";
@@ -2278,7 +2286,7 @@ let test_handle_request_tools_call_transition_claim_guidance () =
               "action", `String action;
               "expected_workspace", workspace path;
             ];
-          ];
+          ]);
         ])
     in
     Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw
@@ -2315,10 +2323,22 @@ let test_handle_request_tools_call_transition_claim_guidance () =
   Alcotest.(check bool) "claim guidance omits plan_set_task" false
     (List.mem "masc_plan_set_task" steps);
   let claimed = version () in
-  check_outcome (call 115 base "release") "release" false;
+  let release id noop =
+    let open Yojson.Safe.Util in
+    let response = call ~stateless:true id base "release" in
+    check_outcome response "release" noop;
+    let result = `Assoc (result_fields_exn response) in
+    let text = result |> member "content" |> index 0 |> member "text" |> to_string in
+    Alcotest.(check bool) "a human-readable transition" true (String.trim text <> "");
+    Alcotest.(check string) "stateless content agrees with the structured answer"
+      text (structured_content_exn response |> to_string);
+    Alcotest.(check string) "completed call" "ok"
+      (`Assoc (result_envelope_exn response) |> member "status" |> to_string)
+  in
+  release 115 false;
   let released = version () in
   Alcotest.(check bool) "first release advanced backlog" true (released > claimed);
-  check_outcome (call 116 base "release") "release" true;
+  release 116 true;
   Alcotest.(check int) "repeat release wrote nothing" released (version ());
   cleanup_dir base_path
 

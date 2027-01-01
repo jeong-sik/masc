@@ -1529,6 +1529,73 @@ let test_a_stores_database_is_read_before_its_records () =
           (Tool_blob_maintenance.fold_live_sha256 live ~init:false ~f:(fun found sha256 ->
              found || Agent_core_sha256.equal sha256 moved.sha256)))
 
+(* Place the writer between readdir and the closing stat. A fresh tree and
+   explicit mtimes keep the race deterministic even on a coarse clock. *)
+let with_payload_scan f =
+  with_temp_dir (fun base_path ->
+      let root =
+        Filename.concat
+          (Common.masc_dir_from_base_path ~base_path)
+          Masc.Exact_lane_run_registry.payload_dirname
+      in
+      Fs_compat.mkdir_p root;
+      let scan change =
+        Unix.utimes root 1. 1.;
+        Tool_blob_maintenance.For_testing.live_references_resilient ~base_path ~scope
+          ~after_readdir:(fun path -> if String.equal path root then change ())
+      in
+      f base_path root scan)
+
+let test_payload_published_during_listing () =
+  with_payload_scan (fun base_path root scan ->
+      let store = B.create ~base_path in
+      let named = put store "held only by the newly published payload" in
+      let previous = Filename.concat root "retired" in
+      Unix.mkdir previous 0o700;
+      let publish () =
+        if Sys.file_exists previous then (
+          Unix.rmdir previous;
+          let run = Filename.concat root "new-run" in
+          Unix.mkdir run 0o700;
+          Fs_compat.save_file (Filename.concat run "input.json")
+            (Yojson.Safe.to_string
+               (`Assoc [ "output_ref", `String (O.encode_for_agent_core (O.Stored named)) ]));
+          Unix.utimes root 2. 2.)
+      in
+      match scan publish with
+      | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)
+      | Ok (live, _) ->
+        Alcotest.(check bool) "the new payload keeps its tool result" true
+          (Tool_blob_maintenance.fold_live_sha256 live ~init:false ~f:(fun found sha256 ->
+             found || Agent_core_sha256.equal sha256 named.sha256)))
+
+let refuses_unstable_payloads changes =
+  with_payload_scan (fun _ root scan ->
+      let pending = ref changes in
+      let change () =
+        match !pending with
+        | [] -> Alcotest.fail "read past a missing, replaced or still changing store"
+        | action :: rest ->
+          pending := rest;
+          action root
+      in
+      match scan change with
+      | Error (Tool_blob_maintenance.Durable_source_stat_failed { path; _ })
+        when String.equal root path && List.is_empty !pending -> ()
+      | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)
+      | Ok _ -> Alcotest.fail "admitted a list of references from an unstable store")
+
+let test_unstable_payloads_stop_the_scan () =
+  let update path = Unix.utimes path 2. 2. in
+  let replace path =
+    Unix.rename path (path ^ "-original");
+    Unix.mkdir path 0o700
+  in
+  refuses_unstable_payloads [ replace ];
+  refuses_unstable_payloads [ update; replace ];
+  refuses_unstable_payloads [ update; Unix.rmdir ];
+  refuses_unstable_payloads [ update; (fun path -> Unix.utimes path 3. 3.) ]
+
 (* One pass of the server's own loop, with the days the configuration gives. *)
 let test_the_server_deletes_unused_results () =
   with_temp_dir (fun base_path ->
@@ -1569,6 +1636,10 @@ let () =
             test_a_scan_counts_and_is_due_again_a_day_later
         ; Alcotest.test_case "a result goes when no record names it and nothing used it" `Quick
             test_a_result_goes_when_no_record_names_it_and_nothing_used_it
+        ; Alcotest.test_case "a payload arriving during listing keeps its tool result" `Quick
+            test_payload_published_during_listing
+        ; Alcotest.test_case "missing, replaced or busy payload stores stop the scan" `Quick
+            test_unstable_payloads_stop_the_scan
         ; Alcotest.test_case "a use after the scan keeps the result" `Quick
             test_a_use_after_the_scan_keeps_the_result
         ; Alcotest.test_case "a put beside the deletion never loses its file" `Quick

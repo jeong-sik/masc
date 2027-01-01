@@ -903,15 +903,20 @@ let references_in_chat_operation_store ~mode ~ownership_root path =
          semantic_executions))
 ;;
 
-let same_directory_snapshot (left : Unix.stats) (right : Unix.stats) =
+let same_directory (left : Unix.stats) (right : Unix.stats) =
   left.st_dev = right.st_dev
   && left.st_ino = right.st_ino
   && left.st_kind = Unix.S_DIR
   && right.st_kind = Unix.S_DIR
-  && left.st_size = right.st_size
+;;
+
+let same_directory_version (left : Unix.stats) (right : Unix.stats) =
+  left.st_size = right.st_size
   && left.st_mtime = right.st_mtime
   && left.st_ctime = right.st_ctime
 ;;
+
+type listing = First_listing | Relisting
 
 type exclusion =
   | Blob_store
@@ -1253,8 +1258,10 @@ let is_foreign_to_dated_tree ~root ~is_day_file ~is_side_file path =
   not (written_by_the_store || is_skippable_scan_name name)
 ;;
 
-let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
+let scan_live_references ~mode ~on_foreign_file ~after_readdir ~base_path ~scope =
   let read_directory path =
+    let open Result.Syntax in
+    let failed reason = Error (Durable_source_stat_failed { path; reason }) in
     let inspect () =
       match
         Fs_compat.inspect_owned_directory_chain
@@ -1263,43 +1270,36 @@ let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
       with
       | Ok observation -> Ok observation
       | Error rejection ->
-        Error
-          (Durable_source_stat_failed
-            { path
-             ; reason =
-                 Fs_compat.owned_directory_chain_rejection_to_string
-                   rejection
-             })
+        failed (Fs_compat.owned_directory_chain_rejection_to_string rejection)
     in
-    match inspect () with
-    | Error _ as error -> error
-    | Ok Fs_compat.Owned_directory_missing -> Ok None
-    | Ok (Fs_compat.Owned_directory before) ->
-      try
-        let entries = Sys.readdir path in
-        match inspect () with
-        | Error _ as error -> error
-        | Ok Fs_compat.Owned_directory_missing ->
-          Error
-            (Durable_source_stat_failed
-               { path; reason = "directory disappeared during scan" })
-        | Ok (Fs_compat.Owned_directory after) ->
-          if same_directory_snapshot before after
-          then Ok (Some entries)
-          else
-            Error
-              (Durable_source_stat_failed
-                 { path; reason = "directory identity changed during scan" })
-      with
-      | Sys_error reason ->
-        Error (Durable_source_stat_failed { path; reason })
-      | Unix.Unix_error (code, fn, arg) ->
-        Error
-          (Durable_source_stat_failed
-             { path
-             ; reason =
-                 Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)
-             })
+    (* A writer can add a run while we list the payloads. Discard that
+       listing entirely. Its closing observation opens one fresh read of
+       the same directory, so a missing or replaced store cannot become an
+       empty one. A busy store must not keep the sweep spinning. *)
+    let rec list pass before =
+      let entries = Sys.readdir path in
+      after_readdir path;
+      let* observed = inspect () in
+      match observed with
+      | Fs_compat.Owned_directory_missing -> failed "directory disappeared during scan"
+      | Fs_compat.Owned_directory after ->
+        if not (same_directory before after)
+        then failed "directory identity changed during scan"
+        else if same_directory_version before after
+        then Ok (Some entries)
+        else (
+          match pass with
+          | First_listing -> list Relisting after
+          | Relisting -> failed "directory kept changing during scan")
+    in
+    try
+      let* initial = inspect () in
+      match initial with
+      | Fs_compat.Owned_directory_missing -> Ok None
+      | Fs_compat.Owned_directory before -> list First_listing before
+    with
+    | Sys_error reason -> failed reason
+    | Unix.Unix_error (code, fn, arg) -> failed (unix_reason fn arg code)
   in
   let rec scan_entry ?(is_foreign = fun _ -> false) ?(exclude_directory = fun _ -> None)
       read_file path references =
@@ -1665,7 +1665,7 @@ type live_references =
        so it holds both. *)
   }
 
-let collect_live_references ~mode_of ~base_path ~scope =
+let collect_live_references ~mode_of ~after_readdir ~base_path ~scope =
   let open Result.Syntax in
   let store = Tool_blob_store.create ~base_path in
   let warnings = ref [] in
@@ -1681,6 +1681,7 @@ let collect_live_references ~mode_of ~base_path ~scope =
     scan_live_references
       ~mode:(mode_of callbacks)
       ~on_foreign_file:(fun path -> foreign_paths := path :: !foreign_paths)
+      ~after_readdir
       ~base_path
       ~scope
   in
@@ -1709,19 +1710,30 @@ let collect_live_references ~mode_of ~base_path ~scope =
   Ok ({ references; foreign_paths; digests_in_text }, List.rev !warnings)
 ;;
 
-let live_references_resilient ~base_path ~scope =
+let scan_resilient ~after_readdir ~base_path ~scope =
   collect_live_references
     ~mode_of:(fun callbacks -> Resilient_structured callbacks)
+    ~after_readdir
     ~base_path
     ~scope
 ;;
+
+let live_references_resilient = scan_resilient ~after_readdir:ignore
+
+module For_testing = struct
+  let live_references_resilient = scan_resilient
+end
 
 (* A strict scan has ended at any malformed reference of a record by now, so a
    warning here is about a foreign file. *)
 let live_references ~base_path ~scope =
   let open Result.Syntax in
   let* live, warnings =
-    collect_live_references ~mode_of:(fun _ -> Strict_structured) ~base_path ~scope
+    collect_live_references
+      ~mode_of:(fun _ -> Strict_structured)
+      ~after_readdir:ignore
+      ~base_path
+      ~scope
   in
   match
     List.find_map

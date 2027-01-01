@@ -365,6 +365,16 @@ val live_references_resilient :
     What the scan cannot see is {!Unpinnable_malformed_blob_ref}, so the caller
     blocks deletion fail-closed. Unreadable stores still return [Error]. *)
 
+module For_testing : sig
+  val live_references_resilient :
+    after_readdir:(string -> unit) ->
+    base_path:string ->
+    scope:scope ->
+    (live_references * malformed_reference_warning list, error) result
+  (** The sweep's reference scan. [after_readdir path] can change a store
+      between listing [path] and checking that the listing is stable. *)
+end
+
 val foreign_files : live_references -> string list
 (** The path of every file in a {!Dated_tree} that no store wrote, in the order
     the scan met them. *)

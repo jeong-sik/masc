@@ -73,6 +73,8 @@ Use the current channel, local slot, host and guest assignments from `radio_stat
 곡이 나가는 동안 멘트 하나가 검수를 마치면 `radio_status`에서
 `channel.next_break.after_solo.seconds_before_notice`를 확인할 수 있어요.
 지금 곡과 대기 중인 멘트가 모두 끝난 뒤 광고나 캠페인 시각까지 남는 초입니다.
+혼자 하는 멘트가 이미 나가는 중이고 뒤에 대기 중인 것이 없으면, 그 멘트가 끝나는 시각부터 셉니다.
+이때 `radio_search`의 `notice_margin_seconds`도 그 시각을 기준으로 계산합니다.
 그 장면에 보탤 이야기가 있고 시간도 충분하면 새 신청과 대담 순서를 확인하고 미리 검수에 맡겨요.
 한마디로 충분하면 거기서 맺어요. 0이면 더 쓰지 않아도 됩니다.
 
@@ -111,6 +113,10 @@ If `standby_unfilled` is true, the first round of relief offers ended without a 
 이 조회에서는 같은 회차 진행자가 해당 표현을 담아 끝까지 방송한 최근 검수 원고 한 건의
 말과 끝난 시각이 `earlier_wording`에 옵니다. 없으면 비어 있습니다. 맞춤법과 띄어쓰기가
 달라도 못 찾을 수 있습니다. 같은 말을 새롭게 이었는지 보되, 사실은 원자료에서 확인합니다.
+
+검수를 거쳐 끝까지 나간 일반 진행 멘트와 곡 소개만 찾습니다. 패널 초대와 대화,
+신청곡 소개와 답, 보충·대타 멘트, 뉴스, 발췌, 검수하지 않은 멘트는 방송에 나갔어도 빠집니다.
+비어 있어도 앞서 말한 적이 없다는 뜻은 아닙니다.
 
 ## 혼자 진행할 때
 

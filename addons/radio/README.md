@@ -318,8 +318,10 @@ participating Keepers through Patchbay cables.
   most 64 characters in total. This separate read returns `earlier_wording`
   with just the aired text and end time of the latest matching approved
   presenter line in this uninterrupted show, or null. It excludes listener
-  requests, panel exchanges, excerpts and newsroom copy. The lookup neither
-  opens the draft for review nor changes the three choices for self-review.
+  requests, panel invitations and exchanges, relief and filler lines, excerpts,
+  newsroom copy and unreviewed lines, so null does not mean the phrase never
+  aired. The lookup neither opens the draft for review nor changes the three
+  choices for self-review.
 
   For the next scripted `radio_speak`, optionally send a private `self_review`
   with the chosen line's `voice_segment_id`, an `observation` about what the

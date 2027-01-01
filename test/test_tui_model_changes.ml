@@ -167,6 +167,8 @@ let changes : (Sent.change * Edit.change) list =
     (Setting (Set_default { order = "main" }), Set_default "main");
     (Setting (Set_spare { order = Some "main" }), Set_spare (Some "main"));
     (Setting (Set_spare { order = None }), Set_spare None);
+    ( Setting (Set_takes_spare { order = "main"; takes_spare = false })
+    , Set_takes_spare { order = "main"; takes_spare = false } );
     (Setting (Set_context_cap { tokens = Some 300_000 }), Set_context_cap (Some 300_000));
     (Setting (Set_context_cap { tokens = None }), Set_context_cap None);
     ( Setting

@@ -30,6 +30,7 @@ type setting =
   | Rename_order of { order : string; name : string }
   | Set_default of { order : string }
   | Set_spare of { order : string option }
+  | Set_takes_spare of { order : string; takes_spare : bool }
   | Set_context_cap of { tokens : int option }
   | Describe_model of {
       service : string;

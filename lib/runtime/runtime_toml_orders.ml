@@ -11,6 +11,7 @@ let max_context_key = Number.(name Max_context)
 let orders_path = Ns.(path Runtime) orders_key
 
 let steps_key = "steps"
+let takes_spare_key = "spare"
 
 let place_path : Schema.step_place -> string = function
   | Order id -> dotted [ orders_path; Toml_line_editor.render_key id ]
@@ -300,6 +301,7 @@ type stated_order =
   { id : string
   ; steps : stated list
   ; max_context : int option
+  ; takes_spare : bool
   }
 
 let parse_order ~providers (id, value) =
@@ -309,10 +311,13 @@ let parse_order ~providers (id, value) =
     if String.equal (String.trim id) "" then Error (error path "an order needs a name") else Ok ()
   in
   let* fields = table_fields ~path ~what:"an order" value in
-  let* () = only_keys ~path [ steps_key; max_context_key ] fields in
+  let* () = only_keys ~path [ steps_key; max_context_key; takes_spare_key ] fields in
   let* max_context = max_context_of ~path value in
+  let* takes_spare =
+    typed_find_or "a boolean" path value takes_spare_key Otoml.get_boolean ~default:true
+  in
   let* steps = parse_steps ~providers place value in
-  Ok { id; steps; max_context }
+  Ok { id; steps; max_context; takes_spare }
 ;;
 
 let parse_orders ~providers toml =
@@ -599,10 +604,10 @@ let call_or_refuse ~providers place steps =
        ~none:(error (place_path place) (nobody_answers (List.map service_of steps)))
 ;;
 
-let expand_order ~providers ~expand_steps made { id; steps; max_context } =
+let expand_order ~providers ~expand_steps made { id; steps; max_context; takes_spare } =
   let* made, steps = expand_steps ~window:max_context made steps in
   let* (_ : Schema.step_call) = call_or_refuse ~providers (Order id) steps in
-  Ok (made, { Schema.id; steps; max_context })
+  Ok (made, { Schema.id; steps; max_context; takes_spare })
 ;;
 
 let takes_jobs ~providers (call : Schema.step_call) =

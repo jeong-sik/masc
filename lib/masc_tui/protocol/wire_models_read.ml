@@ -52,6 +52,7 @@ let order path (o : G.order) : (order, string) result =
       steps;
       answers_now = Option.map position o.answers_now;
       resumes_at = o.resumes_at;
+      takes_spare = o.takes_spare;
       goes_on_to_spare = o.goes_on_to_spare;
       spare_unreached = o.spare_unreached;
     }

@@ -13,7 +13,7 @@ const refusal = 'as the server wrote it'
 const on = makeCall('a', null)
 
 /** The steps the reason names, for a Keeper whose first step rests. */
-function passedOver(next: ModelKeeper['next']): readonly string[] {
+function passedOver(next: ModelKeeper['next'], takesSpare = true): readonly string[] {
   const keeper = makeKeeper('planner', 'main', {
     next, skipped: [{ order: 'main', step: 0, account: 'a', standing: { state: 'DEFERRED', cause: 'WINDOW', until: { at: 60, by: 'PROVIDER' } } }],
   })
@@ -23,7 +23,7 @@ function passedOver(next: ModelKeeper['next']): readonly string[] {
       makeOrder(
         'main',
         [makeStep('codex', 'resting', { calls: [on] }), makeStep('codex', 'unfit', { refusal }), makeStep('codex', 'turned off', { calls: [makeCall('a', null, false)] }), makeStep('codex', 'called', { calls: [on] }), makeStep('codex', 'later', { refusal })],
-        { spareUnreached: [1] },
+        takesSpare ? { spareUnreached: [1] } : { takesSpare },
       ),
       makeOrder('spare', [makeStep('codex', 'spare unfit', { refusal }), makeStep('codex', 'spare narrow')]),
     ],
@@ -49,6 +49,10 @@ it('says what puts a step right that the server goes past for its settings, on i
 
 it('names those of the spare order too when nobody answers, with the ones that take too little context', () => {
   expect(passedOver(null)).toEqual(['resting', 'unfit', 'turned off', 'later', 'spare unfit', 'spare narrow'])
+})
+
+it('names no step of the spare order for a Keeper whose order stays off it', () => {
+  expect(passedOver(null, false)).toEqual(['resting', 'unfit', 'turned off', 'later'])
 })
 
 it('says that a turn goes on to the spare order only where the server does, whether anybody there can answer, and not once its turn is told', () => {

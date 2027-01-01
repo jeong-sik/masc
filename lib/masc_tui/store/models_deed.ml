@@ -59,6 +59,14 @@ let setting settings = function
         ~en:(Printf.sprintf "making “%s” the spare order" order)
   | Set_spare { order = None } ->
       say ~ko:"예비 순서를 해제한 것" ~en:"clearing the spare order"
+  | Set_takes_spare { order; takes_spare = true } ->
+      say
+        ~ko:(Printf.sprintf "「%s」 순서를 예비 순서로 넘어가게 한 것" order)
+        ~en:(Printf.sprintf "letting “%s” go on to the spare order" order)
+  | Set_takes_spare { order; takes_spare = false } ->
+      say
+        ~ko:(Printf.sprintf "「%s」 순서를 예비 순서로 넘어가지 않게 한 것" order)
+        ~en:(Printf.sprintf "keeping “%s” off the spare order" order)
   | Set_context_cap { tokens = None } ->
       say ~ko:"기본 컨텍스트 상한을 없앤 것"
         ~en:"removing the default context limit"

@@ -141,6 +141,14 @@ let setting settings = function
         ~en:(Printf.sprintf "When every model in an order fails, “%s” is used as fallback." order)
   | Set_spare { order = None } ->
       Say.make ~ko:"예비 순서를 해제했습니다." ~en:"Cleared the spare order."
+  | Set_takes_spare { order; takes_spare = true } ->
+      Say.make
+        ~ko:(Printf.sprintf "「%s」 순서의 모델이 모두 실패하면 예비 순서로 넘어갑니다." order)
+        ~en:(Printf.sprintf "When every model in “%s” fails, the spare order is used." order)
+  | Set_takes_spare { order; takes_spare = false } ->
+      Say.make
+        ~ko:(Printf.sprintf "「%s」 순서는 모델이 모두 실패해도 예비 순서로 넘어가지 않습니다." order)
+        ~en:(Printf.sprintf "“%s” does not go on to the spare order, even when every model fails." order)
   | Set_context_cap { tokens = None } ->
       Say.make
         ~ko:

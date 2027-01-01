@@ -810,6 +810,7 @@ max-context = 400000
 | --- | --- | --- |
 | `steps` | array of tables | required, one at least: the steps, first to last |
 | `max-context` | positive int | the widest window this order uses, in place of the one in `[runtime]` (§5) |
+| `spare` | boolean | `true` when absent. `false` ends a turn of this order with its own steps: it does not go on to the `spare` of `[runtime]` (§5). Internal jobs (§6) do not go by this |
 
 | Key of a step | Type | Without it | Meaning |
 | --- | --- | --- | --- |
@@ -881,7 +882,7 @@ not read them.
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `default` | order name | **required**: the order of a Keeper without an assignment, and of an internal job without steps (§6) |
-| `spare` | order name | the order a Keeper of the operator goes on to after every step of its own. Left out are calls its own order has made, steps with a smaller window than the narrowest of its own order or with a window MASC does not know, and models on a person's own account. A person's Keeper, a fork or patch walk and a one-shot walk do not go on to it. Without it no turn goes past its own order: MASC never adds other models by itself, which could bring back a paid or a removed one |
+| `spare` | order name | the order a Keeper of the operator goes on to after every step of its own, unless its order says `spare = false` (§4). Left out are calls its own order has made, steps with a smaller window than the narrowest of its own order or with a window MASC does not know, and models on a person's own account. A person's Keeper, a fork or patch walk and a one-shot walk do not go on to it. Without it no turn goes past its own order: MASC never adds other models by itself, which could bring back a paid or a removed one |
 | `max-context` | positive int | the widest window a step uses, in an order, in an internal job (§6) or in a media seat, and a model on a person's own account. The `max-context` of an order takes its place for the steps of that order, and nothing does for a person's account |
 
 ```toml

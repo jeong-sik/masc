@@ -341,7 +341,7 @@ let along (settings : Wire_models.t) edit =
       ]
   | Put_keepers _
   | Set
-      ( Rename_order _ | Set_spare _ | Set_context_cap _ | Describe_model _ | Forget_model _
+      ( Rename_order _ | Set_spare _ | Set_takes_spare _ | Set_context_cap _ | Describe_model _ | Forget_model _
       | Enable_account { enabled = true; _ }
       | Label_account _ | Limit_account _ | Disconnect_account _ | Enable_job _ | Limit_job _ )
   | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | New_order _

@@ -5548,6 +5548,7 @@ type ModelOrder {
   steps: [ModelStep!]!
   answersNow: ModelPosition
   resumesAt: Float
+  takesSpare: Boolean!
   goesOnToSpare: Boolean!
   spareUnreached: [Int!]!
 }

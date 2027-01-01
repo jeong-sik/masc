@@ -73,6 +73,9 @@ let test_identity_and_walk () =
   check (list string) "every account of the chosen model comes first, the rest keep their order"
     ["host.blue";"another.blue";"host.red";"host.red";"missing"]
     (Runtime_lane.ordered_candidates (require (apply route)));
+  let off_the_spare = Runtime_lane.of_steps ~takes_spare:false ~id:"writing" (Runtime_lane.steps route) in
+  check (list bool) "a choice does not open an order to the spare one" [ true; false ]
+    (List.map (fun lane -> Runtime_lane.takes_spare (require (apply lane))) [ route; off_the_spare ]);
   check bool "the next direct turn keeps its normal lane" true
     (Choice.for_request ~keeper_name:(Some keeper_name) None route = Ok route);
   check bool "cross-Keeper reuse" true

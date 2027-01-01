@@ -212,7 +212,8 @@ let settings text =
   in
   let orders =
     List.map
-      (fun (order : Schema.order) -> order.id, order.max_context, written order.steps)
+      (fun (order : Schema.order) ->
+         order.id, (order.max_context, order.takes_spare), written order.steps)
       config.orders.declared
   in
   let jobs =
@@ -295,6 +296,7 @@ let one_of_each : (string * Edit.change list) list =
   ; "rename the spare", [ Rename_order { order = "spare"; name = "rest" } ]
   ; "another default", [ Set_default "spare" ]
   ; "no spare", [ Set_spare None ]
+  ; "an order off the spare one", [ Set_takes_spare { order = "main"; takes_spare = false } ]
   ; ( "assign Keepers that walked different orders"
     , [ assign [ "keeper-a"; "keeper-b"; "keeper-c" ] (Some "main") ] )
   ; "follow the default", [ assign [ "keeper-a" ] None ]
@@ -744,6 +746,42 @@ steps = [
   | Some [] | None -> fail "and the steps cannot be taken back"
 ;;
 
+(* Losing the word would send what the Keepers of the order read to the accounts
+   of the spare one, and nothing would say so. *)
+let test_an_order_stays_off_the_spare_one () =
+  let off text id =
+    List.find_map
+      (fun (order : Schema.order) ->
+         if String.equal order.id id then Some (not order.takes_spare) else None)
+      (loaded text).orders.declared
+  in
+  let stays label expected text = check (option bool) label (Some expected) (off text "daily") in
+  let set takes_spare = Edit.Set_takes_spare { order = "main"; takes_spare } in
+  let made =
+    planned
+      [ set false
+      ; Set_order { id = "main"; steps = [ step "own" "small" ]; max_context = Some 16000 }
+      ; Rename_order { order = "main"; name = "daily" }
+      ]
+  in
+  stays "other steps and another name leave it off" true made.text;
+  let removed =
+    planned
+      ~text:made.text
+      [ Set_default "spare"; assign [ "keeper-b" ] (Some "spare"); Remove_order "daily" ]
+  in
+  check (option bool) "the order is gone" None (off removed.text "daily");
+  (match removed.undo with
+   | None -> fail "the removal cannot be taken back"
+   | Some undo -> stays "taken back, it is off again" true (planned ~text:removed.text undo).text);
+  let fresh =
+    planned
+      ~text:removed.text
+      [ Set_order { id = "daily"; steps = [ step "own" "small" ]; max_context = None } ]
+  in
+  stays "another order of that name goes on" false fresh.text
+;;
+
 let test_what_stands_is_not_a_change () =
   let stands text (label, change) =
     let made = planned ~text [ change ] in
@@ -754,6 +792,7 @@ let test_what_stands_is_not_a_change () =
     (stands file)
     [ "the default it has", Edit.Set_default "main"
     ; "the order a Keeper walks", assign [ "keeper-b" ] (Some "main")
+    ; "an order that goes on", Set_takes_spare { order = "main"; takes_spare = true }
     ; "an account that is on", turned "first" true
     ; "a model as it is described", describe "small" ~max_context:32768
     ; ( "a model that is said not to think"
@@ -2308,6 +2347,7 @@ let () =
             test_a_number_comes_back_from_a_browser
         ; test_case "the rest of the file stays" `Quick test_the_rest_of_the_file_stays
         ; test_case "a lost comment is told" `Quick test_a_lost_comment_is_told
+        ; test_case "an order stays off the spare one" `Quick test_an_order_stays_off_the_spare_one
         ; test_case "what stands is not a change" `Quick test_what_stands_is_not_a_change
         ; test_case
             "a new model takes the place of the old"

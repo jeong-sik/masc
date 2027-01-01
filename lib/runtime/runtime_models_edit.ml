@@ -45,6 +45,10 @@ type change =
   | Remove_order of string
   | Set_default of string
   | Set_spare of string option
+  | Set_takes_spare of
+      { order : string
+      ; takes_spare : bool
+      }
   | Assign of
       { keepers : Keeper_id.Keeper_name.t list
       ; order : string
@@ -169,7 +173,8 @@ let that_say_something = List.filter (fun job -> not (says_nothing job))
 
 (* What the changes made so far come to. [config] holds the accounts, the
    services and the routes as they stand; the steps are kept apart, as the file
-   states them. [known] are the
+   states them. [without_spare] are the orders whose turns do not go on in the
+   spare one. [known] are the
    steps the file already had, with the place each stood in: they may wait for
    an account, and one the request writes may not. [names] are the orders the
    file already had and that are still there, each with its name then and now. *)
@@ -177,6 +182,7 @@ type state =
   { text : string
   ; config : Schema.config
   ; orders : order list
+  ; without_spare : string list
   ; jobs : job list
   ; seats : seat list
   ; known : (Schema.step_place * Schema.order_step) list
@@ -425,7 +431,12 @@ let rename_order ~order ~name state =
            , step ))
         state.known
     in
-    let+ state = set_routes references (Some name) { state with text; orders; names; known } in
+    let without_spare =
+      List.map (fun id -> if String.equal id order then name else id) state.without_spare
+    in
+    let+ state =
+      set_routes references (Some name) { state with text; orders; without_spare; names; known }
+    in
     state, Some [ Rename_order { order = name; name = order } ]
 ;;
 
@@ -439,7 +450,36 @@ let remove_order order state =
       List.filter (fun (known : order) -> not (String.equal known.id order)) state.orders
     in
     let names = List.filter (fun (_, now) -> not (String.equal now order)) state.names in
-    { state with text; orders; names }, Some [ Set_order removed ]
+    let kept, without_spare = List.partition (String.equal order) state.without_spare in
+    ( { state with text; orders; without_spare; names }
+    , Some
+        (Set_order removed
+         :: List.map (fun order -> Set_takes_spare { order; takes_spare = false }) kept) )
+;;
+
+(* An order goes on in the spare one unless it says that it does not. *)
+let set_takes_spare ~order ~takes_spare state =
+  let* (_ : order) = existing_order state order in
+  let before = not (List.exists (String.equal order) state.without_spare) in
+  if Bool.equal before takes_spare
+  then Ok (state, Some [])
+  else
+    let path = Orders.place_path (Order order) in
+    let* () =
+      if Editor.has_table state.text ~path then Ok () else Error (no_section path "changed")
+    in
+    let+ text =
+      refused
+        path
+        (Editor.edit_table_value
+           state.text
+           ~path
+           ~key:Orders.takes_spare_key
+           ~value:(if takes_spare then None else Some (Editor.Bool false)))
+    in
+    let others = List.filter (fun id -> not (String.equal id order)) state.without_spare in
+    let without_spare = if takes_spare then others else order :: others in
+    { state with text; without_spare }, Some [ Set_takes_spare { order; takes_spare = before } ]
 ;;
 
 (* --- Internal jobs and media seats --- *)
@@ -1310,6 +1350,7 @@ let rec make state = function
     let back = Set_spare state.config.spare_lane_id in
     let+ state = set_routes [ Text.Spare_lane ] order state in
     state, Some [ back ]
+  | Set_takes_spare { order; takes_spare } -> set_takes_spare ~order ~takes_spare state
   | Assign { keepers; order } ->
     assign (List.map Keeper_name.to_string keepers) (Some order) state
   | Unassign names -> assign names None state
@@ -1481,6 +1522,10 @@ let state_of ~text (config : Schema.config) =
     { text
     ; config
     ; orders = List.map stated_order config.orders.declared
+    ; without_spare =
+        List.filter_map
+          (fun (order : Schema.order) -> if order.takes_spare then None else Some order.id)
+          config.orders.declared
     ; jobs = stated_jobs config
     ; seats = List.filter_map (stated_seat config.media) Schema.all_of_media_seat
     ; known = []
@@ -1511,6 +1556,7 @@ let read_back state =
   in
   match
     apart equal_order (fun (order : order) -> Schema.Order order.id) read.orders state.orders
+    @ apart String.equal (fun id -> Schema.Order id) read.without_spare state.without_spare
     @ apart equal_job (fun (job : job) -> Schema.Job job.owner) read.jobs state.jobs
     @ apart equal_seat (fun (seat, _) -> Schema.Seat seat) read.seats state.seats
   with

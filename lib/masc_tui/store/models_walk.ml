@@ -12,7 +12,7 @@ let places (settings : Wire_models.t) ~own =
   in
   match named own, Option.bind settings.spare_order named with
   | None, _ -> []
-  | Some order, Some spare when not (String.equal spare.name own) ->
+  | Some order, Some spare when order.takes_spare && not (String.equal spare.name own) ->
       of_ order ~fits:(fun _ -> true)
       @ of_ spare ~fits:(fun index -> not (List.mem index order.spare_unreached))
   | Some order, (Some _ | None) -> of_ order ~fits:(fun _ -> true)

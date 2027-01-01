@@ -379,7 +379,7 @@ let of_edit settings : Models_edit.t -> spot option = function
   | New_order { name; _ } | Set (Rename_order { name; _ }) -> Some (Line (Order name))
   | Leave_default { job; _ } -> Some (Number { owner = In_job job; step = 0 })
   | Set
-      ( Set_default _ | Set_spare _ | Set_context_cap _ | Describe_model _
+      ( Set_default _ | Set_spare _ | Set_takes_spare _ | Set_context_cap _ | Describe_model _
       | Forget_model _ | Enable_account _ | Label_account _ | Limit_account _
       | Disconnect_account _ | Enable_job _ | Limit_job _ )
   | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | Limit_order _

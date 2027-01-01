@@ -9,7 +9,7 @@ import type { Edit } from './edit'
 import { InlineField, useOpener } from './inline-field'
 import { followersOf, keepersOf, orderNamed, type ModelOrder } from './model-types'
 import { useModels } from './models-view'
-import { patchesAfterRemoval, patchesAfterRename, removeOrder, renameOrder } from './order-edits'
+import { patchesAfterRemoval, patchesAfterRename, removeOrder, renameOrder, setTakesSpare } from './order-edits'
 import { OrderToggles } from './order-toggles'
 import type { Reading } from './readings'
 import { releasedWords, useAsDefault, useAsSpare, useForEverybody } from './who-uses-edits'
@@ -57,6 +57,14 @@ export function OrderMenu({ order, asking, onRename, onRemove }: {
       separatorBefore: isEverybodys && isDefault,
       ...saves(useAsSpare(isSpare ? null : name)),
     },
+    // With no spare order there is nothing to choose, except to take the word back.
+    ...(order.takesSpare && (isSpare || typeof shown.spareOrder !== 'string') ? [] : [{
+      id: 'takes-spare',
+      ...(order.takesSpare
+        ? { label: say('예비 순서로 넘어가지 않기', 'Stay off the spare order'), description: say('모델이 모두 막히면 다른 순서를 쓰지 않고, 기다리거나 턴이 실패합니다', 'When no model can answer, its Keepers wait or the turn fails') }
+        : { label: say('예비 순서로 넘어가기', 'Go on to the spare order') }),
+      ...saves(setTakesSpare(name, !order.takesSpare)),
+    }]),
     {
       id: 'remove',
       label: say('삭제', 'Remove'),

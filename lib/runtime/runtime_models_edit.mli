@@ -39,7 +39,9 @@ type replacement =
   }
 
 type change =
-  | Set_order of order  (** Make the order, or replace all of it. *)
+  | Set_order of order
+      (** Make the order, or replace its steps and its window. Whether it goes on
+          in the spare one stays as it was ({!Set_takes_spare}). *)
   | Rename_order of
       { order : string
       ; name : string
@@ -48,6 +50,12 @@ type change =
       (** Refused while an assignment, the default or the spare names it. *)
   | Set_default of string
   | Set_spare of string option
+  | Set_takes_spare of
+      { order : string
+      ; takes_spare : bool
+      }
+      (** Whether a turn that nobody of the order answers goes on in the spare
+          one. An order that is made does. *)
   | Assign of
       { keepers : Keeper_id.Keeper_name.t list
       ; order : string

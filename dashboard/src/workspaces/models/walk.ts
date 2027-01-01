@@ -19,7 +19,7 @@ export function walkOf(settings: ModelSettings, keeper: ModelKeeper): readonly W
   if (!own) return []
   const first = own.steps.map((step, index) => ({ order: own.name, index, step, isNarrow: false }))
   const spare = settings.orders.find((order) => order.name === settings.spareOrder && order !== own)
-  if (!spare) return first
+  if (!spare || !own.takesSpare) return first
   return [...first, ...spare.steps.map((step, index) => ({ order: spare.name, index, step, isNarrow: own.spareUnreached.includes(index) }))]
 }
 

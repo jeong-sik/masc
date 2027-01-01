@@ -21,12 +21,14 @@ type step =
 type t =
   { id : string
   ; steps : step list
+  ; takes_spare : bool
   }
 
-let of_steps ~id steps = { id; steps }
+let of_steps ?(takes_spare = true) ~id steps = { id; steps; takes_spare }
 let make ?(order = Fixed) ~id runtime_ids = of_steps ~id [ { runtime_ids; order } ]
 let id t = t.id
 let steps t = t.steps
+let takes_spare t = t.takes_spare
 
 let order t =
   let spreads step = equal_order step.order Spread_by_keeper in
@@ -96,20 +98,27 @@ type walk =
 let own_walk ?keeper_name lane = { own = ordered_candidates_for ?keeper_name lane; spare = [] }
 
 let with_spare ?keeper_name ~admit lane ~spare =
-  let own = ordered_candidates_for ?keeper_name lane in
-  let spare =
-    List.fold_left
-      (fun kept runtime_id ->
-         if List.exists (String.equal runtime_id) own
-            || List.exists (String.equal runtime_id) kept
-            || not (admit runtime_id)
-         then kept
-         else runtime_id :: kept)
-      []
-      (ordered_candidates_for ?keeper_name spare)
-    |> List.rev
-  in
-  { own; spare }
+  if not lane.takes_spare
+  then own_walk ?keeper_name lane
+  else (
+    let own = ordered_candidates_for ?keeper_name lane in
+    let spare =
+      List.fold_left
+        (fun kept runtime_id ->
+           if List.exists (String.equal runtime_id) own
+              || List.exists (String.equal runtime_id) kept
+              || not (admit runtime_id)
+           then kept
+           else runtime_id :: kept)
+        []
+        (ordered_candidates_for ?keeper_name spare)
+      |> List.rev
+    in
+    { own; spare })
+;;
+
+let in_sequence ~runtime_ids t =
+  { t with steps = [ { runtime_ids; order = Fixed } ] }
 ;;
 
 let walk_ids walk = walk.own @ walk.spare

@@ -19,6 +19,7 @@ type setting =
   | Rename_order of { order : string; name : string }
   | Set_default of { order : string }
   | Set_spare of { order : string option }
+  | Set_takes_spare of { order : string; takes_spare : bool }
   | Set_context_cap of { tokens : int option }
   | Describe_model of {
       service : string;
@@ -161,6 +162,9 @@ let setting_json = function
       named "rename_order" [ always "order" (text order); always "to" (text name) ]
   | Set_default { order } -> named "set_default" [ always "order" (text order) ]
   | Set_spare { order } -> named "set_spare" [ always "order" (or_null text order) ]
+  | Set_takes_spare { order; takes_spare } ->
+      named "set_takes_spare"
+        [ always "order" (text order); always "takes_spare" (bool takes_spare) ]
   | Set_context_cap { tokens } ->
       named "set_context_cap" [ always "tokens" (or_null int tokens) ]
   | Describe_model

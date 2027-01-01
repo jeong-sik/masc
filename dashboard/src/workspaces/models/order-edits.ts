@@ -47,6 +47,7 @@ export function newOrder(before: ModelSettings, { name, drafts, window, everybod
         steps: drafts.map((draft) => drawStep(described, draft)),
         answersNow: null,
         resumesAt: null,
+        takesSpare: true,
         goesOnToSpare: false,
         spareUnreached: [],
       }
@@ -185,6 +186,27 @@ export function setOrderWindow(name: string, tokens: number | null): Edit {
       const order = orderNamed(drawn, name)
       return order ? [setOrder(order)] : []
     },
+  }
+}
+
+/** Whether a turn that nobody of the order answers goes on in the spare one. */
+export function setTakesSpare(name: string, takesSpare: boolean): Edit {
+  const words = quoted(name)
+  return {
+    target: { kind: 'order', order: name },
+    title: takesSpare
+      ? { ko: `${words.ko}를 예비 순서로 넘어가게 하기`, en: `Let ${words.en} go on to the spare order` }
+      : { ko: `${words.ko}를 예비 순서로 넘어가지 않게 하기`, en: `Keep ${words.en} off the spare order` },
+    says: takesSpare
+      ? { ko: `${words.ko}의 모델이 모두 안 되면 예비 순서로 넘어갑니다.`, en: `When every model of ${words.en} fails, the spare order answers.` }
+      : { ko: `${words.ko}는 모델이 모두 안 되어도 예비 순서로 넘어가지 않습니다.`, en: `${words.en} does not go on to the spare order, even when every model fails.` },
+    deed: takesSpare
+      ? { ko: `${words.ko}를 예비 순서로 넘어가게 한 것`, en: `letting ${words.en} go on to the spare order` }
+      : { ko: `${words.ko}를 예비 순서로 넘어가지 않게 한 것`, en: `keeping ${words.en} off the spare order` },
+    draw: (settings) => orderNamed(settings, name)
+      ? { ...settings, orders: settings.orders.map((order) => (order.name === name ? { ...order, takesSpare, goesOnToSpare: takesSpare && order.goesOnToSpare } : order)) }
+      : null,
+    changes: () => [{ change: 'set_takes_spare', order: name, takes_spare: takesSpare }],
   }
 }
 

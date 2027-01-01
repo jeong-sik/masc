@@ -34,16 +34,21 @@ val binding_change :
   (Masc_tui_protocol.Wire_connectors.binding_observation, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
-val refused :
-  now:Clock.Mono.t ->
-  for_modal:Nav.inline_action_kind option ->
-  reason:string ->
-  Model.t ->
-  Model.t * Cmd.t list
-
 val task_create :
   now:Clock.Mono.t -> modal_submission_id:int ->
-  (Masc_tui_protocol.Wire_goals.mcp_tool_ack, Msg.http_error) result ->
+  (string Masc_tui_protocol.Wire_mcp_write.outcome, Msg.http_error) result ->
+  Model.t -> Model.t * Cmd.t list
+
+val task_transition :
+  now:Clock.Mono.t -> modal_submission_id:int -> task_id:string ->
+  (Masc_tui_protocol.Wire_task_write.transition Masc_tui_protocol.Wire_mcp_write.outcome,
+   Msg.http_error) result ->
+  Model.t -> Model.t * Cmd.t list
+
+val goal_upsert :
+  now:Clock.Mono.t -> modal_submission_id:int -> id:string option ->
+  (Masc_tui_protocol.Wire_goal_save.receipt Masc_tui_protocol.Wire_mcp_write.outcome,
+   Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
 val harness_correction_read :
@@ -65,7 +70,7 @@ val goal_transition :
 
 val goal_measure :
   now:Clock.Mono.t -> modal_submission_id:int -> target:Nav.goal_measure_target ->
-  (Masc_tui_protocol.Wire_goals.mcp_tool_ack, Msg.http_error) result ->
+  (unit Masc_tui_protocol.Wire_mcp_write.outcome, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
 val keeper_group_create :

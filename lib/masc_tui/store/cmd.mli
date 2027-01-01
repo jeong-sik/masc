@@ -461,19 +461,21 @@ type post_request =
     }
   | Post_task_create of {
       modal_submission_id : int;
+      creation_request_id : string;
       title : string;
       priority : int;
       description : string option;
       goal_id : string option;
       completion_contract : string list;
       required_evidence : string list;
-      expected_workspace : Wire_common.expected_workspace option;
+      expected_workspace : Wire_common.expected_workspace;
     }
   | Post_task_transition of {
+      modal_submission_id : int;
       task_id : string;
       action : Wire_tasks.task_transition_action;
       notes : string option;
-      expected_workspace : Wire_common.expected_workspace option;
+      expected_workspace : Wire_common.expected_workspace;
     }
   | Post_task_link_goal of {
       task_id : string;
@@ -485,13 +487,14 @@ type post_request =
       request : Wire_goal_record.request;
     }
   | Post_goal_upsert of {
+      modal_submission_id : int;
       id : string option;
       title : string;
       measure : Goal_measure.t option;
       procedure : string;
       priority : int option;
       due_date : string option;
-      expected_workspace : Wire_common.expected_workspace option;
+      expected_workspace : Wire_common.expected_workspace;
     }
   | Post_board_author of {
       post_id : string;

@@ -378,13 +378,17 @@ let check_task_creation ~workspace m_tasks =
   let check_creation ~priority extra m =
     let open Yojson.Safe.Util in
     match submit m with
-    | _, [ Cmd.Http_post { req; _ } ] ->
-        let params = member "params" (Cmd.post_request_body req) in
+    | _, [ Cmd.Http_post { req = (Cmd.Post_task_create { creation_request_id; _ } as req); _ } ] ->
+        let body = Cmd.post_request_body req in
+        Alcotest.(check bool) "a creation has an identity" true (String.trim creation_request_id <> "");
+        Alcotest.(check string) "same submission on the wire" creation_request_id (member "id" body |> to_string);
+        let params = member "params" body in
         Alcotest.(check string) "Task creation tool" "masc_add_task"
           (member "name" params |> to_string);
         let expected =
           `Assoc
-            ([ "title", `String title; "priority", `Int priority ] @ extra
+            ([ "creation_request_id", `String creation_request_id;
+               "title", `String title; "priority", `Int priority ] @ extra
              @ [ "expected_workspace", Wire_common.encode_expected_workspace workspace ])
         in
         Alcotest.check json "Task creation arguments" expected (member "arguments" params)
@@ -396,6 +400,9 @@ let check_task_creation ~workspace m_tasks =
   | _ -> Alcotest.fail "[n] on Work_tasks must open Task_create_form");
   let titled = opened |> paste "   " |> refused |> paste title in
   check_creation ~priority:3 [] titled;
+  let unidentified = { titled with server_identity = { titled.server_identity with workspace = None } } in
+  Alcotest.(check bool) "no task write without an observed workspace" true
+    (snd (submit unidentified) = []);
   let criteria =
     titled |> tab |> backspace |> paste "9" |> refused |> backspace |> paste "1"
     |> tab |> paste "g-1" |> tab |> paste "로그인 흐름 점검" |> tab
@@ -429,23 +436,24 @@ let check_task_creation ~workspace m_tasks =
      which they were sent, with a second creation already in flight. *)
   let send m =
     match submit m with
-    | next, [ Cmd.Http_post { req = Cmd.Post_task_create { modal_submission_id; _ }; _ } ] ->
-        next, modal_submission_id
+    | next, [ Cmd.Http_post { req = Cmd.Post_task_create { modal_submission_id; creation_request_id; _ }; _ } ] ->
+        next, modal_submission_id, creation_request_id
     | _ -> Alcotest.fail "expected one numbered task POST"
   in
-  let first, first_id = send titled in
-  let second, second_id =
+  let first, first_id, first_creation = send titled in
+  let second, second_id, second_creation =
     first |> edit (Msg.Key_event (key Keymap.Input.Escape))
     |> edit (Msg.Key_event (char_key "n")) |> paste title
     |> tab |> tab |> tab |> tab |> tab |> evidence |> send
   in
   Alcotest.(check bool) "two independent submissions" true (first_id <> second_id);
+  Alcotest.(check bool) "creation IDs are independent" false (String.equal first_creation second_creation);
   let reply modal_submission_id result m =
     let reply = Msg.Reply_task_create { modal_submission_id; result } in
     edit (Msg.Http_reply { epoch = first.epoch; reply }) m
   in
-  let accepted = Ok Wire_goals.Accepted in
-  let declined = Ok (Wire_goals.Refused "goal closed") in
+  let accepted = Ok (Wire_mcp_write.Recorded "task-001") in
+  let declined = Ok (Wire_mcp_write.Refused "goal closed") in
   let unavailable = Error (Msg.Http_error { status = 503; body = "busy"; api_error = None }) in
   List.iter (fun result ->
     let late = reply first_id result second in
@@ -481,20 +489,6 @@ let test_work_and_board_crud_requests_and_guards () =
   | _ -> Alcotest.fail "quantity measure parse failed");
   Alcotest.(check bool) "invalid count measure refused" true
     (Result.is_error (Wire_goals.parse_goal_measure_input ~kind:"count" ~spec:"0 files"));
-  let ack raw = Wire_goals.decode_mcp_tool_call_ack (Yojson.Safe.from_string raw) in
-  Alcotest.(check bool) "ack accepts a successful call" true
-    (ack {|{"result":{"content":[],"isError":false}}|} = Ok Wire_goals.Accepted);
-  Alcotest.(check bool) "tool refusal preserves its reason" true
-    (ack {|{"result":{"isError":true,"content":[{"text":"goal closed"}]}}|}
-     = Ok (Wire_goals.Refused "goal closed"));
-  Alcotest.(check bool) "RPC refusal preserves its reason" true
-    (ack {|{"error":{"code":-32602,"message":"invalid params"}}|}
-     = Ok (Wire_goals.Refused "invalid params"));
-  Alcotest.(check bool) "structured refusal preserves its reason" true
-    (ack {|{"result":{"structuredContent":{"ok":false,"error":"goal closed"}}}|}
-     = Ok (Wire_goals.Refused "goal closed"));
-  Alcotest.(check bool) "malformed response stays a decoding error" true
-    (Result.is_error (ack {|{"result":42}|}));
   let ws : Wire_common.expected_workspace =
     { base_path = "/repo"; masc_root = "/repo/.masc" }
   in
@@ -511,6 +505,7 @@ let test_work_and_board_crud_requests_and_guards () =
   let upsert_req =
     Cmd.Post_goal_upsert
       {
+        modal_submission_id = 1;
         id = None;
         title = "Ship TUI CRUD";
         measure =
@@ -521,7 +516,7 @@ let test_work_and_board_crud_requests_and_guards () =
         procedure = "Check board:post-1 and test suite";
         priority = Some 2;
         due_date = None;
-        expected_workspace = Some ws;
+        expected_workspace = ws;
       }
   in
   Alcotest.(check string) "goal upsert MCP path" "/mcp"
@@ -663,10 +658,15 @@ let test_work_and_board_crud_requests_and_guards () =
          | _ -> false)
        tr_cmds);
   let reason = "task is already claimed" in
-  let refuse task_id =
-    let reply = Msg.Reply_mcp_action_refused { modal = Nav.Task_transition_form { task_id }; reason } in
+  let current = (Option.get submitting.inline_modal).submission_id in
+  let refuse ?(modal_submission_id = current) task_id =
+    let reply = Msg.Reply_task_transition
+        { task_id; modal_submission_id; result = Ok (Wire_mcp_write.Refused reason) } in
     fst (Update.step ~now:t0 submitting (Msg.Http_reply { epoch = submitting.epoch; reply }))
   in
+  let late = refuse ~modal_submission_id:(current - 1) "task-unlinked" in
+  Alcotest.(check bool) "a previous submission of this task cannot unlock it" true
+    (match late.inline_modal with Some { submitting = true; error = None; _ } -> true | _ -> false);
   let other = refuse "task-other" in
   Alcotest.(check bool) "refusal for another task preserves the submitting form" true
     (match other.inline_modal with
@@ -1079,8 +1079,8 @@ let test_goal_measurement () =
     let reply = Msg.Reply_goal_measure { modal_submission_id; target; result } in
     Update.step ~now:t1 second (Msg.Http_reply { epoch = second.epoch; reply })
   in
-  let accepted = Ok Wire_goals.Accepted in
-  let failures = [ Ok (Wire_goals.Refused "criterion changed");
+  let accepted = Ok (Wire_mcp_write.Recorded ()) in
+  let failures = [ Ok (Wire_mcp_write.Refused "criterion changed");
                    Error (Msg.Decode_error "receipt missing") ] in
   List.iter (fun result ->
     let late, _ = answer first_id result in

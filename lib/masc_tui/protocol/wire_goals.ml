@@ -1,5 +1,4 @@
 open Result.Syntax
-open Json_decode_fields
 open Wire_common
 
 type goal_resumable = Goal_phase.resumable =
@@ -339,7 +338,7 @@ let parse_goal_measure_input ~kind ~spec =
         Error "Measure kind must be 'done_when', 'count', or 'quantity'"
 
 let encode_goal_upsert ?id ~title ?measure ~procedure ?priority ?due_date
-    ?expected_workspace () =
+    ~expected_workspace () =
   let opt_str key = function
     | Some v when not (String.equal (String.trim v) "") ->
         [ (key, `String (String.trim v)) ]
@@ -356,9 +355,7 @@ let encode_goal_upsert ?id ~title ?measure ~procedure ?priority ?due_date
     | Some _ | None -> []
   in
   let ws_field =
-    match expected_workspace with
-    | Some ws -> [ ("expected_workspace", encode_expected_workspace ws) ]
-    | None -> []
+    [ ("expected_workspace", encode_expected_workspace expected_workspace) ]
   in
   `Assoc
     (opt_str "id" id
@@ -368,65 +365,3 @@ let encode_goal_upsert ?id ~title ?measure ~procedure ?priority ?due_date
     @ priority_field
     @ opt_str "due_date" due_date
     @ ws_field)
-
-let extract_mcp_result_error_text result_json =
-  match member "content" result_json with
-  | `List items -> (
-      let texts =
-        List.filter_map
-          (fun item ->
-            match member "text" item with
-            | `String s when not (String.equal (String.trim s) "") ->
-                Some (String.trim s)
-            | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _
-            | `Assoc _ | `List _ ->
-                None)
-          items
-      in
-      match texts with
-      | [] -> "MCP tool call failed (isError=true)"
-      | xs -> String.concat " " xs)
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
-      "MCP tool call failed (isError=true)"
-
-type mcp_tool_ack = Accepted | Refused of string
-
-let decode_mcp_tool_call_ack json =
-  let refuse reason = Ok (Refused reason) in
-  match member "error" json with
-  | `Assoc _ as err_obj -> (
-      match member "message" err_obj with
-      | `String msg when not (String.equal (String.trim msg) "") ->
-          refuse (String.trim msg)
-      | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _
-      | `Assoc _ | `List _ ->
-          refuse (Yojson.Safe.to_string err_obj))
-  | `Null -> (
-      match member "result" json with
-      | `Assoc _ as res_obj -> (
-          match member "isError" res_obj with
-          | `Bool true -> refuse (extract_mcp_result_error_text res_obj)
-          | `Bool false | `Null | `Int _ | `Intlit _ | `Float _
-          | `String _ | `Assoc _ | `List _ -> (
-              match member "structuredContent" res_obj with
-              | `Assoc _ as sc -> (
-                  match member "ok" sc with
-                  | `Bool false -> (
-                      match member "error" sc with
-                      | `String s
-                        when not (String.equal (String.trim s) "") ->
-                          refuse (String.trim s)
-                      | `String _ | `Null | `Bool _ | `Int _ | `Intlit _
-                      | `Float _ | `Assoc _ | `List _ ->
-                          refuse (extract_mcp_result_error_text res_obj))
-                  | `Bool true | `Null | `Int _ | `Intlit _ | `Float _
-                  | `String _ | `Assoc _ | `List _ ->
-                      Ok Accepted)
-              | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _
-              | `String _ | `List _ ->
-                  Ok Accepted))
-      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
-      | `List _ ->
-          Error "expected an MCP tool result object")
-  | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      Error ("unexpected MCP error field: " ^ Yojson.Safe.to_string json)

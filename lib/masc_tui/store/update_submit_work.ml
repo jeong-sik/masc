@@ -117,6 +117,7 @@ let task_item text =
   scan 0 None 0
 
 let create_task (form : Form.t) =
+  let* expected_workspace = Form.expected_workspace form ~before:"creating a task" in
   let* priority = Form.priority form "task_priority" in
   let items key =
     Form.raw_text form key
@@ -127,13 +128,14 @@ let create_task (form : Form.t) =
     Cmd.Post_task_create
        {
          modal_submission_id;
+         creation_request_id = Random_id.uuid_v7 ();
          title = Form.text form "task_title";
          priority = Option.value priority ~default:default_task_priority;
          description = Form.optional_text form "task_description";
          goal_id = Form.optional_text form "task_goal_id";
          completion_contract = items "task_completion_contract";
          required_evidence = items "task_required_evidence";
-         expected_workspace = Model.expected_workspace_of form.m;
+         expected_workspace;
        })
 
 let change_task (form : Form.t) ~task_id =
@@ -154,13 +156,15 @@ let change_task (form : Form.t) ~task_id =
         (Some _ | None) ) ->
         Ok ()
   in
-  Form.post form
-    (Cmd.Post_task_transition
+  let* expected_workspace = Form.expected_workspace form ~before:"transitioning a task" in
+  Form.post_numbered form (fun modal_submission_id ->
+    Cmd.Post_task_transition
        {
+         modal_submission_id;
          task_id;
          action;
          notes;
-         expected_workspace = Model.expected_workspace_of form.m;
+         expected_workspace;
        })
 
 let cancel_task form ~task_id =
@@ -215,16 +219,18 @@ let goal_measure form ~id =
 let save_goal (form : Form.t) ~id =
   let* measure = goal_measure form ~id in
   let* priority = Form.priority form "goal_priority" in
-  Form.post form
-    (Cmd.Post_goal_upsert
+  let* expected_workspace = Form.expected_workspace form ~before:"saving a goal" in
+  Form.post_numbered form (fun modal_submission_id ->
+    Cmd.Post_goal_upsert
        {
+         modal_submission_id;
          id;
          title = Form.text form "goal_title";
          measure;
          procedure = Form.text form "goal_procedure";
          priority;
          due_date = Form.optional_text form "goal_due_date";
-         expected_workspace = Model.expected_workspace_of form.m;
+         expected_workspace;
        })
 
 let record_goal_measurement (form : Form.t) (target : Nav.goal_measure_target) =

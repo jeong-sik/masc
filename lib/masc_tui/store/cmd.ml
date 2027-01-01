@@ -439,19 +439,21 @@ type post_request =
     }
   | Post_task_create of {
       modal_submission_id : int;
+      creation_request_id : string;
       title : string;
       priority : int;
       description : string option;
       goal_id : string option;
       completion_contract : string list;
       required_evidence : string list;
-      expected_workspace : Wire_common.expected_workspace option;
+      expected_workspace : Wire_common.expected_workspace;
     }
   | Post_task_transition of {
+      modal_submission_id : int;
       task_id : string;
       action : Wire_tasks.task_transition_action;
       notes : string option;
-      expected_workspace : Wire_common.expected_workspace option;
+      expected_workspace : Wire_common.expected_workspace;
     }
   | Post_task_link_goal of {
       task_id : string;
@@ -463,13 +465,14 @@ type post_request =
       request : Wire_goal_record.request;
     }
   | Post_goal_upsert of {
+      modal_submission_id : int;
       id : string option;
       title : string;
       measure : Goal_measure.t option;
       procedure : string;
       priority : int option;
       due_date : string option;
-      expected_workspace : Wire_common.expected_workspace option;
+      expected_workspace : Wire_common.expected_workspace;
     }
   | Post_board_author of {
       post_id : string;
@@ -1235,32 +1238,36 @@ let post_request_body = function
   | Post_github_token { token; hostname; _ } ->
       Wire_keeper_oauth.encode_github_token_body ~token ?hostname ()
   | Post_task_create
-      { modal_submission_id = _; title; priority; description; goal_id; completion_contract; required_evidence;
+      { modal_submission_id = _; creation_request_id; title; priority; description; goal_id;
+        completion_contract; required_evidence;
         expected_workspace } ->
       let arguments =
-        Wire_tasks.encode_task_create ~title ~priority ?description ?goal_id
-          ~completion_contract ~required_evidence ?expected_workspace ()
+        Wire_tasks.encode_task_create ~creation_request_id ~title ~priority ?description ?goal_id
+          ~completion_contract ~required_evidence ~expected_workspace ()
       in
-      Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String "tui-task-create")
+      Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String creation_request_id)
         ~tool_name:"masc_add_task" ~arguments
-  | Post_task_transition { task_id; action; notes; expected_workspace } ->
+  | Post_task_transition { modal_submission_id; task_id; action; notes; expected_workspace } ->
       let arguments =
         Wire_tasks.encode_task_transition ~task_id ~action ?notes
-          ?expected_workspace ()
+          ~expected_workspace ()
       in
-      Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String "tui-task-transition")
+      Wire_mcp_tools.encode_mcp_tools_call_body
+        ~id:(`String (Printf.sprintf "tui-task-transition-%d" modal_submission_id))
         ~tool_name:"masc_transition" ~arguments
   | Post_task_link_goal { task_id = _; goal_id; expected_workspace } ->
       Wire_tasks.encode_task_link_goal ~goal_id ~expected_workspace
-  | Post_goal_measure { request; _ } -> Wire_goal_record.body request
+  | Post_goal_measure { request; modal_submission_id } ->
+      Wire_goal_record.body ~modal_submission_id request
   | Post_goal_upsert
-      { id; title; measure; procedure; priority; due_date; expected_workspace }
+      { modal_submission_id; id; title; measure; procedure; priority; due_date; expected_workspace }
     ->
       let arguments =
         Wire_goals.encode_goal_upsert ?id ~title ?measure ~procedure ?priority
-          ?due_date ?expected_workspace ()
+          ?due_date ~expected_workspace ()
       in
-      Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String "tui-goal-upsert")
+      Wire_mcp_tools.encode_mcp_tools_call_body
+        ~id:(`String (Printf.sprintf "tui-goal-upsert-%d" modal_submission_id))
         ~tool_name:"masc_goal_upsert" ~arguments
   | Post_board_author { version; change; _ } -> Wire_board.author_body version change
   | Post_board_pin { post_id = _; node_id; pinned } ->

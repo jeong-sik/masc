@@ -304,11 +304,21 @@ type http_reply =
   | Reply_goal_measure of {
       modal_submission_id : int;
       target : Nav.goal_measure_target;
-      result : (Wire_goals.mcp_tool_ack, http_error) result;
+      result : (unit Wire_mcp_write.outcome, http_error) result;
     }
   | Reply_task_create of {
       modal_submission_id : int;
-      result : (Wire_goals.mcp_tool_ack, http_error) result;
+      result : (string Wire_mcp_write.outcome, http_error) result;
+    }
+  | Reply_task_transition of {
+      modal_submission_id : int;
+      task_id : string;
+      result : (Wire_task_write.transition Wire_mcp_write.outcome, http_error) result;
+    }
+  | Reply_goal_upsert of {
+      modal_submission_id : int;
+      id : string option;
+      result : (Wire_goal_save.receipt Wire_mcp_write.outcome, http_error) result;
     }
   | Reply_board_comment of { post_id : string; modal_submission_id : int; result : (Wire_board_mutation.publication, http_error) result }
   | Reply_board_vote of { post_id : string; result : (Wire_board_mutation.vote, http_error) result }
@@ -637,7 +647,6 @@ type http_reply =
       submission : Cmd.config_submission;
       result : (Wire_config.patch_response, http_error) result;
     }
-  | Reply_mcp_action_refused of { modal : Nav.inline_action_kind; reason : string }
   | Reply_action_ack of {
       label : Say.t;
       ack_scope : ack_effect;

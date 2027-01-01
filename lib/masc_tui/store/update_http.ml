@@ -293,8 +293,10 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_action_ack.keeper_group_create ~now ~modal_submission_id ~group_id result m
   | Msg.Reply_action_ack { label; ack_scope; for_modal; result } ->
       Update_action_ack.apply ~now ~label ~ack_scope ~for_modal result m
-  | Msg.Reply_mcp_action_refused { modal; reason } ->
-      Update_action_ack.refused ~now ~for_modal:(Some modal) ~reason m
+  | Msg.Reply_task_transition { modal_submission_id; task_id; result } ->
+      Update_action_ack.task_transition ~now ~modal_submission_id ~task_id result m
+  | Msg.Reply_goal_upsert { modal_submission_id; id; result } ->
+      Update_action_ack.goal_upsert ~now ~modal_submission_id ~id result m
   (* --- Wave 3 Replies --- *)
   | Msg.Reply_harness_overrule { notes_hash; verdict; modal_submission_id; result } ->
       Update_action_ack.harness_overrule ~now ~notes_hash ~verdict ~modal_submission_id result m

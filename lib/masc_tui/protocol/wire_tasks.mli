@@ -101,16 +101,18 @@ type task_transition_action =
   | Task_release
   | Task_submit_for_verification
 
+val task_transition_action_to_string : task_transition_action -> string
 val task_transition_action_of_string : string -> task_transition_action option
 
 val encode_task_create :
+  creation_request_id:string ->
   title:string ->
   priority:int ->
   ?description:string ->
   ?goal_id:string ->
   ?completion_contract:string list ->
   ?required_evidence:string list ->
-  ?expected_workspace:Wire_common.expected_workspace ->
+  expected_workspace:Wire_common.expected_workspace ->
   unit ->
   Yojson.Safe.t
 (** Arguments for MCP [masc_add_task]. Omit empty lists and the entire
@@ -120,7 +122,7 @@ val encode_task_transition :
   task_id:string ->
   action:task_transition_action ->
   ?notes:string ->
-  ?expected_workspace:Wire_common.expected_workspace ->
+  expected_workspace:Wire_common.expected_workspace ->
   unit ->
   Yojson.Safe.t
 (** Arguments object for MCP [masc_transition]. *)

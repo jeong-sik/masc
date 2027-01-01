@@ -303,6 +303,7 @@ let test_live_graphql_unavailable_roundtrip () =
 
 let test_measure_from_the_terminal () =
   let module Record = Masc_tui_protocol.Wire_goal_record in
+  let module Write = Masc_tui_protocol.Wire_mcp_write in
   let module U = Yojson.Safe.Util in
   with_workspace @@ fun ~base_path ~config ->
   let goal_id = "stock" in
@@ -327,21 +328,32 @@ let test_measure_from_the_terminal () =
       ~observed_value ~evidence ~expected_workspace)
   in
   let dispatch input =
-    let params = Record.body input |> U.member "params" in
+    let params = Record.body ~modal_submission_id:3 input |> U.member "params" in
     let name = U.member "name" params |> U.to_string in
     let args = U.member "arguments" params in
     match Masc_test_deps.dispatch_workspace_as_person
             { Masc.Tool_workspace.config; agent_name = "tester" } ~name ~args with
     | None -> Alcotest.fail "measurement was not dispatched"
     | Some reply ->
+        let ok = Tool_result.is_success reply in
+        let message = Tool_result.message reply in
+        let envelope = `Assoc [ "kind", `String "tool_call"; "tool", `String name;
+                               "status", `String (if ok then "ok" else "error") ] in
+        let failure = match Tool_result.failure_class reply with
+          | Some cls -> ["failure_class", `String (Tool_result.tool_failure_class_to_string cls)]
+          | None -> []
+        in
+        let call = `Assoc (["tool", `String name; "envelope", envelope] @ failure) in
         `Assoc [ "result", `Assoc
-          [ "isError", `Bool (not (Tool_result.is_success reply))
+          [ "isError", `Bool (not ok)
+          ; "content", `List [`Assoc ["type", `String "text"; "text", `String message]]
+          ; "_meta", `Assoc ["com.github.yousleepwhen.masc/call", call]
           ; "structuredContent", Tool_result.data reply ] ]
   in
   let refused input =
     match Record.decode input (dispatch input) with
-    | Ok (Wire_goals.Refused _) -> ()
-    | Ok Wire_goals.Accepted | Error _ -> Alcotest.fail "expected a server refusal"
+    | Ok (Write.Refused _) -> ()
+    | Ok (Write.Recorded ()) | Error _ -> Alcotest.fail "expected a server refusal"
   in
   refused (request ~expected_workspace:{ workspace with masc_root = workspace.base_path } ());
   refused (request ~criterion_revision:"different" ());
@@ -349,8 +361,8 @@ let test_measure_from_the_terminal () =
   let input = request () in
   let reply = dispatch input in
   (match Record.decode input reply with
-   | Ok Wire_goals.Accepted -> ()
-   | Ok (Wire_goals.Refused reason) | Error reason -> Alcotest.fail reason);
+   | Ok (Write.Recorded ()) -> ()
+   | Ok (Write.Refused reason) | Error reason -> Alcotest.fail reason);
   let unconfirmed input reply =
     Alcotest.(check bool) "unrelated or incomplete receipt" true
       (Result.is_error (Record.decode input reply))

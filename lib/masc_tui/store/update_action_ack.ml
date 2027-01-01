@@ -492,25 +492,67 @@ let board_create ~now ~modal_submission_id result m =
            in
            unconfirmed next cmds)
 
-let numbered_mcp ~now ~modal_submission_id ~kind ~label result m =
+let numbered_mcp ~now ~modal_submission_id ~kind ~notice result m =
   let for_modal =
     submitted_modal ~modal_submission_id ~accept:(Nav.equal_inline_action_kind kind) m
   in
-  let acknowledge = apply ~now ~ack_scope:Msg.Ack_close_modal_and_refresh ~for_modal in
   match result with
-  | Ok Masc_tui_protocol.Wire_goals.Accepted -> acknowledge ~label (Ok ()) m
-  | Ok (Masc_tui_protocol.Wire_goals.Refused reason) ->
+  | Ok (Masc_tui_protocol.Wire_mcp_write.Recorded receipt) ->
+      let level, label = notice receipt in
+      apply_with_level ~now ~level ~label ~ack_scope:Msg.Ack_close_modal_and_refresh
+        ~for_modal (Ok ()) m
+  | Ok (Masc_tui_protocol.Wire_mcp_write.Refused reason) ->
       refused ~now ~for_modal ~reason m
-  | Error err -> acknowledge ~label:(Msg.http_error_summary err) (Error err) m
+  | Error err ->
+      let unknown =
+        Say.make ~ko:"반영 여부 미확인 · 다시 보내기 전에 최신 기록을 확인하세요."
+          ~en:"Write unconfirmed · check the current record before resubmitting."
+      in
+      submitted_write_error ~now ~label:(Msg.http_error_summary err) ~for_modal ~unknown err m
+
+let with_record_id id notice =
+  Say.concat ~sep:" · " [notice; Say.literal (Text_util.sanitize_single_line id)]
 
 let task_create ~now ~modal_submission_id =
   numbered_mcp ~now ~modal_submission_id ~kind:Nav.Task_create_form
-    ~label:(Say.make ~ko:"작업 생성 완료" ~en:"Task created")
+    ~notice:(fun task_id ->
+      Model.Toast_success, with_record_id task_id (Say.make ~ko:"작업 생성 완료" ~en:"Task created"))
+
+let task_transition ~now ~modal_submission_id ~task_id =
+  numbered_mcp ~now ~modal_submission_id ~kind:(Nav.Task_transition_form { task_id })
+    ~notice:(function
+      | Masc_tui_protocol.Wire_task_write.Changed ->
+          Model.Toast_success,
+          with_record_id task_id (Say.make ~ko:"작업 상태 전환 완료" ~en:"Task transitioned")
+      | Masc_tui_protocol.Wire_task_write.Unchanged ->
+          Model.Toast_info,
+          with_record_id task_id (Say.make ~ko:"작업 상태 변경 없음" ~en:"Task unchanged"))
+
+let goal_upsert ~now ~modal_submission_id ~id =
+  let open Masc_tui_protocol.Wire_goal_save in
+  let notice { goal_id; events } =
+    let level, message =
+      match events with
+      | Recorded ->
+          Model.Toast_success,
+          (match id with
+           | Some _ -> Say.make ~ko:"목표 수정 완료" ~en:"Goal updated"
+           | None -> Say.make ~ko:"목표 생성 완료" ~en:"Goal created")
+      | Deferred ->
+          Model.Toast_warning,
+          Say.make ~ko:"목표 저장됨 · 이력 기록 재시도 대기" ~en:"Goal saved · event recording queued"
+      | Unknown ->
+          Model.Toast_warning,
+          Say.make ~ko:"목표 저장됨 · 이력 기록 미확인" ~en:"Goal saved · event recording unconfirmed"
+    in
+    level, with_record_id goal_id message
+  in
+  numbered_mcp ~now ~modal_submission_id ~kind:(Nav.Goal_upsert_form id) ~notice
 
 let goal_measure ~now ~modal_submission_id ~(target : Nav.goal_measure_target) =
   numbered_mcp ~now ~modal_submission_id ~kind:(Nav.Goal_measure_form target)
-    ~label:(Say.make ~ko:("측정값을 기록했습니다 · " ^ target.goal_id)
-              ~en:("Measurement recorded · " ^ target.goal_id))
+    ~notice:(fun () -> Model.Toast_success,
+      with_record_id target.goal_id (Say.make ~ko:"측정값을 기록했습니다" ~en:"Measurement recorded"))
 
 let refresh_group_choices ((next : Model.t), cmds) =
   let open Masc_tui_protocol in

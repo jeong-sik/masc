@@ -90,16 +90,11 @@ val encode_goal_upsert :
   procedure:string ->
   ?priority:int ->
   ?due_date:string ->
-  ?expected_workspace:Wire_common.expected_workspace ->
+  expected_workspace:Wire_common.expected_workspace ->
   unit ->
   Yojson.Safe.t
 (** Arguments object for MCP [masc_goal_upsert]. Strictly omits [status] and
     [phase], because the tool's declaration refuses keys it does not name. *)
-
-type mcp_tool_ack = Accepted | Refused of string
-
-val decode_mcp_tool_call_ack : Yojson.Safe.t -> (mcp_tool_ack, string) result
-(** Distinguish a tool or JSON-RPC refusal from a malformed reply. *)
 
 val map_graphql_goal : Planning_graphql_t.goal -> (goal, string) result
 

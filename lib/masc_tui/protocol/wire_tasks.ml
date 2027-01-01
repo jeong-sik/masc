@@ -154,8 +154,8 @@ let task_contract_json { completion_contract; required_evidence } =
   in
   `Assoc (items completion_key completion_contract @ items evidence_key required_evidence)
 
-let encode_task_create ~title ~priority ?description ?goal_id
-    ?(completion_contract = []) ?(required_evidence = []) ?expected_workspace () =
+let encode_task_create ~creation_request_id ~title ~priority ?description ?goal_id
+    ?(completion_contract = []) ?(required_evidence = []) ~expected_workspace () =
   let opt_str key = function
     | Some s when not (String.equal (String.trim s) "") ->
         [ (key, `String (String.trim s)) ]
@@ -168,18 +168,17 @@ let encode_task_create ~title ~priority ?description ?goal_id
         [ (row_key Contract, task_contract_json { completion_contract; required_evidence }) ]
   in
   let ws_field =
-    match expected_workspace with
-    | Some ws -> [ ("expected_workspace", encode_expected_workspace ws) ]
-    | None -> []
+    [ ("expected_workspace", encode_expected_workspace expected_workspace) ]
   in
   `Assoc
-    ([ ("title", `String (String.trim title)); ("priority", `Int priority) ]
+    ([ ("creation_request_id", `String creation_request_id);
+       ("title", `String (String.trim title)); ("priority", `Int priority) ]
     @ opt_str "description" description
     @ opt_str "goal_id" goal_id
     @ contract
     @ ws_field)
 
-let encode_task_transition ~task_id ~action ?notes ?expected_workspace () =
+let encode_task_transition ~task_id ~action ?notes ~expected_workspace () =
   let notes_field =
     match notes with
     | Some n when not (String.equal (String.trim n) "") ->
@@ -187,9 +186,7 @@ let encode_task_transition ~task_id ~action ?notes ?expected_workspace () =
     | Some _ | None -> []
   in
   let ws_field =
-    match expected_workspace with
-    | Some ws -> [ ("expected_workspace", encode_expected_workspace ws) ]
-    | None -> []
+    [ ("expected_workspace", encode_expected_workspace expected_workspace) ]
   in
   `Assoc
     ([

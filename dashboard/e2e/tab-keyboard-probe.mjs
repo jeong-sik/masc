@@ -150,8 +150,7 @@ export async function probe(page, app, directory, size, dense) {
       console.log('RULE_LIST',JSON.stringify(await rules.evaluate(({list,errors})=>[errors,list.length,list.filter(s=>s.selector.includes('.ms-')).length])))
       const selectors=await rules.evaluate(({list})=>list.map(s=>s.selector).filter(s=>s.includes('.ms-')||s.includes('.music-studio')))
       for(const [i,selector] of selectors.entries()) console.log('INDEXED_RULE '+i+' '+selector.slice(0,137))
-      const flip=selectors.flatMap((s,i)=>['only'+i,'except'+i])
-      for(const name of ['base','musicHas','open','hidden','allExceptHidden','change','empty','focus','noGP',...flip,'baseAgain']){
+      for(const name of ['base','open','pseudoAll','pseudoThree','pseudoTwo','pseudoDoc','pseudoBack','pseudoCollab','narrow','hideAll','gridOnly','classOnly','baseAgain']){
         const count=await rules.evaluate(({list},name)=>{
           let applied=0,index=0
           for(const {rule,selector:s} of list){
@@ -161,19 +160,31 @@ export async function probe(page, app, directory, size, dense) {
             const which=music && (name.startsWith('only') ? name !== 'only'+t : name.startsWith('except') ? name === 'except'+t :
               {base:false,baseAgain:false,open:s.includes('[open'),hidden:s.includes('[hidden'),allExceptHidden:!s.includes('[hidden'),
               empty:s.includes(':empty'),focus:s.includes(':focus'),noGP:s.includes('.ms-gp-'),change:s.includes(':focus')||s.includes('[open'),musicHas:true}[name])
-            const next=which?':not(*)':s
+            const convert=name==='pseudoAll'||name==='pseudoThree'&&(notice||collab||s.includes('.ms-backing'))||
+              name==='pseudoTwo'&&(notice||collab)||name==='pseudoDoc'&&notice||name==='pseudoBack'&&s.includes('.ms-backing')||name==='pseudoCollab'&&collab
+            const next=which?':not(*)':convert&&music?s.replaceAll('[open]',':open')
+              :name==='narrow'&&notice?s.replace(':has(.ms-score-coach',':has(> .ms-collaboration > .ms-score-coach')
+              :name==='hideAll'&&music?s.replaceAll(':not([hidden])','')
+              :name==='gridOnly'&&(collab||notice)?':not(*)'
+              :name==='classOnly'&&(collab||notice||s.includes('.ms-backing'))?s.replaceAll('[open]','.is-open')
+              :s
             if(which)applied++
             if(rule.selectorText!==next)rule.selectorText=next
           }
           return applied
         },name)
         const group=[]
-        for(let i=0;i<3;i++){
+        for(let i=0;i<6;i++){
           await page.keyboard.press('Control+c')
           await settle()
           const a=await read()
           await measure('ask-'+name,'k')
           const b=await read()
+          if(i===2)console.log('SCOPE_BOX '+name+' '+JSON.stringify(await app.evaluate(el=>{
+            const get=s=>el.querySelector(s).getBoundingClientRect()
+            const input=get('[data-coach=input]'),notice=get('[data-el=notice] > div')
+            return [input.y,input.bottom,notice.y,notice.height,get('.ms-collaboration').height]
+          })))
           group.push([samples.at(-1).dispatch,1000*(b.LayoutDuration-a.LayoutDuration),1000*(b.RecalcStyleDuration-a.RecalcStyleDuration)].map(n=>Math.round(10*n)/10))
           await page.keyboard.press('Escape')
         }

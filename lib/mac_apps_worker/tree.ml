@@ -1,7 +1,7 @@
 open Mac_apps.Mac_port
 open Result.Syntax
 
-type mark = Disabled | Focused | Selected
+type mark = Disabled | Enablement_unknown | Focused | Selected
 type told = { called : string; name : string; value : string; turns : bool; marks : mark list; row : string }
 
 type 'element item = {
@@ -151,8 +151,8 @@ module Make (Mac : S) = struct
     value : Mac.element value;
     in_view : (int * int) option;  (* from this character of the value, so many *)
     frame : frame option;
-    enabled : bool;
-    selected : bool;
+    enabled : bool option;
+    selected : bool option;
     label : Mac.element option;
     inside : Mac.element list;
   }
@@ -166,7 +166,6 @@ module Make (Mac : S) = struct
     let+ values = Mac.read element attributes in
     let read = List.of_seq (Seq.zip (List.to_seq attributes) (List.to_seq values)) in
     let get name = Option.value (List.assoc_opt name read) ~default:Nothing in
-    let flag name ~default = Option.value (Value.flag (get name)) ~default in
     let role = text (get "AXRole") in
     (* A list can have thousands of rows, and only those in view have a place. *)
     let inside = match Value.elements (get "AXVisibleRows"), Value.elements (get "AXVisibleChildren") with
@@ -177,7 +176,7 @@ module Make (Mac : S) = struct
       placeholder = text (get "AXPlaceholderValue"); help = text (get "AXHelp"); value = get "AXValue";
       in_view = Value.span (get "AXVisibleCharacterRange");
       frame = Value.frame ~place:(get "AXPosition") ~extent:(get "AXSize");
-      enabled = flag "AXEnabled" ~default:true; selected = flag "AXSelected" ~default:false;
+      enabled = Value.flag (get "AXEnabled"); selected = Value.flag (get "AXSelected");
       label = Value.element (get "AXTitleUIElement");
       inside = if List.mem role not_opened then [] else inside }
 
@@ -211,9 +210,18 @@ module Make (Mac : S) = struct
   let focused pid = Value.only Value.element (Mac.read (Mac.app pid) [ "AXFocusedUIElement" ])
 
   let marks_of ~has_focus node =
-    let mark it mark = if it then [ mark ] else [] in
-    mark (not (node.enabled || node.role = static_text)) Disabled @ mark has_focus Focused
-    @ mark node.selected Selected
+    (* A static label describes the place to point at. It is not itself
+       the control, and a window need not report AXEnabled. *)
+    let availability =
+      match node.enabled with
+      | Some true -> []
+      | (Some false | None) when node.role = static_text -> []
+      | Some false -> [ Disabled ]
+      | None when node.role = window -> []
+      | None -> [ Enablement_unknown ] in
+    let focus = if has_focus then [ Focused ] else [] in
+    let selection = match node.selected with Some true -> [ Selected ] | Some false | None -> [] in
+    availability @ focus @ selection
 
   let called_of node = words (if List.mem node.subrole [ ""; "AXUnknown" ] then node.role else node.subrole)
 
@@ -257,7 +265,7 @@ module Make (Mac : S) = struct
     let by_text = name = "" && List.mem node.role named_by_text in
     let worth_a_line =
       walk.every
-      || if node.role = scroll_bar then node.enabled && value <> ""
+      || if node.role = scroll_bar then node.enabled <> Some false && value <> ""
       (* Without a name and without a place there is nothing to know of it. *)
       else name <> "" || value <> "" || has_focus || (Option.is_some place && not (List.mem node.role silent)) in
     (* The text that names a row is in a cell of it, and can be deeper. *)

@@ -22,7 +22,11 @@ let called ?number { Tree.called; name = its_name; value = _; turns = _; marks =
   let number = Option.fold number ~none:"" ~some:(Printf.sprintf "[%d] ") in
   number ^ called ^ if its_name = "" then "" else " " ^ name its_name
 
-let mark = function Tree.Disabled -> "disabled" | Focused -> "focused" | Selected -> "selected"
+let mark = function
+  | Tree.Disabled -> "disabled"
+  | Enablement_unknown -> "enabled state unknown"
+  | Focused -> "focused"
+  | Selected -> "selected"
 
 let held ~most value = if value = "" then "" else " = " ^ quoted ~most value
 

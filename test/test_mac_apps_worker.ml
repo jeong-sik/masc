@@ -129,7 +129,8 @@ module Scene () = struct
 
   let button ?(by_app = true) ?does name place =
     let does = Option.value does ~default:(note name) in
-    element "AXButton" (("AXTitle", Text name) :: place) ~does:(if by_app then [ "AXPress", does ] else [])
+    element "AXButton" (("AXTitle", Text name) :: ("AXEnabled", Flag true) :: place)
+      ~does:(if by_app then [ "AXPress", does ] else [])
 
   let label text place = element "AXStaticText" (("AXValue", Text text) :: place)
 
@@ -1138,6 +1139,27 @@ let one_element_has_the_focus () =
   check (list bool) "the field that was clicked, and no row" [ true; false ] [ has_it "text area"; has_it "row \"Rye\"" ]
 
 (* Chromium says of what is scrolled out of view that it is at the edge, and one point wide or high. *)
+let a_scrolled_control_must_still_be_usable () =
+  let module S = Scene () in
+  let send = S.button ~by_app:false "Send" (at 300. 210. 60. 20.) in
+  add S.window send;
+  let told = S.look 1 in
+  let button = number_of told "button \"Send\"" and field = number_of told "text area" in
+  let place it position = List.iter (fun (key, value) -> set it key value) position in
+  let away it = place it (at 300. 200. 60. 1.) in
+  away send;
+  away S.body;
+  stops_at 0 (S.run [ step "fill" [ on field; "text", `String "Oats" ] ]);
+  check string "an unsuccessful scroll cannot write the old field" "Slow bread" (held S.body);
+  send.does <- [ "AXScrollToVisible", (fun () ->
+      place send (at 300. 210. 60. 20.); set send "AXEnabled" Unread; Ok ()) ];
+  S.body.does <- [ "AXScrollToVisible", (fun () ->
+      place S.body (at 110. 250. 600. 500.); set S.body "AXEnabled" (Flag false); Ok ()) ];
+  stops_at 0 (S.run [ click [ on button ] ]);
+  stops_at 0 (S.run [ step "fill" [ on field; "text", `String "Rye" ] ]);
+  check string "a newly disabled field keeps its text" "Slow bread" (held S.body);
+  S.nothing_is_sent ()
+
 let what_is_out_of_view_in_a_page_comes_into_view_first () =
   let module S = Scene () in
   let send = S.button ~by_app:false "Send" (at 300. 210. 60. 20.) in
@@ -1495,6 +1517,81 @@ let a_run_that_nobody_can_make_is_refused_before_anybody_is_asked () =
   S.Mac.may_use := true;
   S.Mac.close 1;
   refused "a window that is closed" (S.stands_for press);
+  S.nothing_is_sent ()
+
+let a_text_view_can_take_text_without_an_enabled_flag () =
+  let module S = Scene () in
+  let label = S.label "Label" (at 520. 210. 80. 20.) in
+  set label "AXEnabled" (Flag false);
+  label.does <- [ "AXPress", S.note "label" ];
+  add S.window label;
+  let told = S.look 1 in
+  let body = number_of told "text area" in
+  check bool "the app supplies no AXEnabled for its editor" true (get S.body "AXEnabled" = Nothing);
+  went_well (S.run [ click [ on body ]; step "fill" [ on body; "text", `String "Rye" ] ]);
+  check string "the writable editor took the text" "Rye" (held S.body);
+  went_well (S.run [ click [ on (number_of told "static text \"Label\"") ] ]);
+  check (list string) "a static label still names a place" [ "label" ] !S.pressed;
+  set S.body "AXEnabled" (Flag false);
+  let disabled = number_of (S.look 1) "text area" in
+  set S.body "AXEnabled" Nothing;
+  stops_at 0 (S.run [ step "fill" [ on disabled; "text", `String "Bread" ] ]);
+  check string "losing a disabled flag cannot re-enable the editor" "Rye" (held S.body)
+
+let a_view_can_be_pressed_without_an_enabled_flag () =
+  let module S = Scene () in
+  let screen = S.field ~takes_text:false "$ " (at 720. 250. 100. 20.) in
+  set screen "AXTitle" (Text "Shell");
+  screen.does <- [ "AXPress", S.note "terminal" ];
+  let group = element "AXGroup" (("AXTitle", Text "Tools") :: at 720. 280. 100. 20.)
+      ~does:[ "AXPress", S.note "group" ] in
+  add S.window screen;
+  add S.window group;
+  set S.new_note "AXEnabled" Nothing;
+  let told = S.look 1 in
+  let press name = click [ on (number_of told name) ] in
+  List.iter (fun view -> check bool "no enabled flag" true (get view "AXEnabled" = Nothing))
+    [ screen; group; S.new_note ];
+  went_well (S.run [ press "text area \"Shell\""; press "group \"Tools\""; press "button \"New\"" ]);
+  check (list string) "even views that take no text can take a press"
+    [ "terminal"; "group"; "New" ] !S.pressed
+
+let a_control_with_an_unreadable_state_is_not_used () =
+  let module S = Scene () in
+  let told = S.look 1 in
+  let button = number_of told "button \"New\"" and body = number_of told "text area" in
+  let fill = step "fill" [ on body; "text", `String "Rye" ] in
+  let press = click [ on button ] in
+  List.iter (fun answer ->
+      set S.new_note "AXEnabled" answer;
+      set S.body "AXEnabled" answer;
+      stops_at 0 (S.run [ press ]);
+      stops_at 0 (S.run [ fill ]);
+      check string "the field was not written" "Slow bread" (held S.body);
+      S.nothing_is_sent ()) [ Unread; Text "true"; Number 1. ];
+  S.Mac.omits_enabled_in_bulk := true;
+  List.iter (fun problem ->
+      S.Mac.enabled_error := Some problem;
+      stops_at 0 (S.run [ press ]);
+      stops_at 0 (S.run [ fill ]);
+      check string "no change after a read error" "Slow bread" (held S.body);
+      S.nothing_is_sent ()) [ No_answer; Gone; Not_offered; Code 19 ];
+  S.Mac.enabled_error := None;
+  set S.new_note "AXEnabled" (Flag false);
+  stops_at 0 (S.run [ press ]);
+  S.nothing_is_sent ();
+  set S.new_note "AXEnabled" (Flag true);
+  set S.body "AXEnabled" (Flag true);
+  went_well (S.run [ press; fill ]);
+  check (list string) "the recovered button accepts one press" [ "New" ] !S.pressed;
+  check string "the recovered field accepts the text" "Rye" (held S.body)
+
+let losing_the_flag_does_not_enable_a_control () =
+  let module S = Scene () in
+  set S.new_note "AXEnabled" (Flag false);
+  let number = number_of (S.look 1) "button \"New\"" in
+  S.Mac.on_sleep := (fun () -> set S.new_note "AXEnabled" Nothing);
+  stops_at 0 (S.run [ click [ on number ] ]);
   S.nothing_is_sent ()
 
 let a_disabled_element_is_not_pressed () =
@@ -3924,6 +4021,11 @@ let () =
       case "a run goes on with what it has changed itself" a_run_goes_on_with_what_it_has_changed_itself;
       case "nobody presses a number that they were not told" nobody_presses_a_number_that_they_were_not_told;
       case "a disabled element is not pressed" a_disabled_element_is_not_pressed;
+      case "a scrolled control must still be usable" a_scrolled_control_must_still_be_usable;
+      case "a writable text view need not report AXEnabled" a_text_view_can_take_text_without_an_enabled_flag;
+      case "even a read-only view can be pressed without AXEnabled" a_view_can_be_pressed_without_an_enabled_flag;
+      case "an unreadable state prevents a press or fill" a_control_with_an_unreadable_state_is_not_used;
+      case "a missing flag does not enable a control" losing_the_flag_does_not_enable_a_control;
       case "a place in a window of another size is not clicked" a_place_in_a_window_of_another_size_is_not_clicked;
       case "a place outside of the window is not clicked" a_place_outside_of_the_window_is_not_clicked;
       case "a drag starts where things are by then" a_drag_starts_where_things_are_by_then ];

@@ -2,7 +2,10 @@
 
 open Mac_apps.Mac_port
 
-type mark = Disabled | Focused | Selected
+type mark = Disabled | Enablement_unknown | Focused | Selected
+(** A view whose AXEnabled value was missing or not Boolean remains
+    visible. Check it directly before using it as an input target. *)
+
 type told = { called : string; name : string; value : string; turns : bool; marks : mark list; row : string }
 (** What a list says of an element besides its number and its place: it is
     [called] a ["button"], and its name is ["Save"]. When it [turns], the same

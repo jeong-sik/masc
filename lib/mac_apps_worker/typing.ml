@@ -354,7 +354,7 @@ module Make (Mac : S) = struct
   let fill run number text =
     let* item = Aim_of.usable run number in
     (* A page scrolls to a field that gets the caret, and one that is on its way there takes no text. *)
-    let item = if Option.is_some item.place then item else Result.value (Aim_of.into_view run item) ~default:item in
+    let* item = if Option.is_some item.place then Ok item else Aim_of.into_view run item in
     let* window = Aim_of.current run in
     (* What the field holds afterwards says whether it took the text. *)
     let (_ : Doubt.t option) = Aim_of.attend run (Aim_of.own_window item.element ~otherwise:window) in

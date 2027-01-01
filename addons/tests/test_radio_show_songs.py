@@ -14,6 +14,7 @@ from script_desk import Verdict  # noqa: E402
 from search import TrackSearcher  # noqa: E402
 from song_cards import SongCards  # noqa: E402
 from song_notes import NotesShelf, Song  # noqa: E402
+from station_breaks import Rotation, StationBreaks, StationClip  # noqa: E402
 from worker import RadioWorker  # noqa: E402
 # Kept as a module, so that this file does not run its tests again.
 import test_radio_reserve as reserve  # noqa: E402
@@ -104,6 +105,95 @@ class ShowSongTests(reserve.ReserveStation):
         self.assertEqual([(song["track_id"], song["plays_without_a_presenter"]) for song in chosen["song_list"]],
                          [(self.new["id"], False), (self.sea["id"], True)])
         self.assertEqual(await self.fill(), self.sea["id"])
+
+    async def before_campaign(self, room, *, repeat=False, delay=1):
+        """The editor's first choice lasts 221 s. The next one lasts 183 s."""
+        short = self.store.upsert_track(track_id="EFGHIJKLMNO", source=TrackSource.YOUTUBE,
+                                        artist="여울", title="강가", seconds=183)
+        if repeat:
+            # Two approved introductions for the same recording, on separate days.
+            yesterday = self.now
+            self.now -= 86400
+            await self.introduce(self.sea)
+            self.now = yesterday
+            await self.air.tick()
+        await self.introduce(self.sea, short)
+        if repeat:
+            # Both recent songs must go through the longest-rested selection.
+            self.rewrite("[station]", "[station]\nsong_cooldown_hours = 30")
+        self.rewrite("[station]", "[station]\ntimed_minutes = [0, 30]")
+        self.configure(after_seconds=delay)
+        booked = reserve._kst_ts(16, 30) + 86400
+        ad = StationClip("Campaign", "Spot", "spot-1630.mp3", 12, None,
+                         Rotation("ad", minute=30, start=booked, end=booked + 60, channels=("main",)))
+        (self.store.audio_dir / ad.filename).write_bytes(b"ID3" + bytes(512))
+        reel = self.air.breaks
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*reel.short, *reel.music, ad])
+        self.assertTrue(self.air.breaks.available(ad.filename))
+        # A six-second presenter intro and a full song precede the open interval.
+        self.now = booked - room - 6 - self.train["seconds"]
+        await self.air.tick()
+        await self.choose(self.sea, short)
+        draft = await self.air.speak(actor="host-a", channel="main", text="다음 곡입니다. {song}.",
+                                     consent=True, delivery="scripted", track_id=self.train["id"])
+        event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
+                                       (draft["script_id"],)).fetchone()
+        await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE, None, None, event, None)
+        await self.air.tick()
+        playing = await self.boundary()
+        self.assertEqual((playing["track_id"], playing["ends_at"]), (self.train["id"], booked - room))
+        await self.prepare()
+        self.now += 5
+        await self.prepare()
+        self.assertEqual(self.store.current_segment()["id"], playing["id"])
+        return booked, short
+
+    async def test_song_list_uses_only_time_after_the_current_song(self):
+        booked, short = await self.before_campaign(200)
+        intro = await self.boundary()
+        self.assertEqual(intro["started_at"], booked - 200)
+        song = await self.boundary()
+        self.assertEqual((song["track_id"], song["duration"]), (short["id"], short["seconds"]))
+        self.assertLessEqual(song["ends_at"], booked)
+        self.now = booked
+        await self.air.tick()
+        spot = self.store.current_segment()
+        self.assertEqual((spot["audio_file"], spot["started_at"]), ("spot-1630.mp3", booked))
+
+    async def test_measured_introduction_moves_to_the_next_choice_without_waiting_for_the_cut(self):
+        # The first song alone fits. Its recorded introduction makes the pair too long.
+        booked, short = await self.before_campaign(224)
+        intro = await self.boundary()
+        self.assertEqual(intro["started_at"], booked - 224)
+        self.assertEqual((await self.boundary())["track_id"], short["id"])
+
+    async def test_the_first_choice_keeps_its_place_when_the_whole_pair_fits(self):
+        await self.before_campaign(230)
+        await self.boundary()
+        self.assertEqual((await self.boundary())["track_id"], self.sea["id"])
+
+    async def test_older_scripts_for_a_returning_song_do_not_spend_the_next_cut(self):
+        booked, short = await self.before_campaign(224, repeat=True, delay=60)
+        introduced = [words for speaker, words in self.voice.calls if speaker == "station"]
+        self.assertEqual(len(introduced), 2)
+        self.assertIn(self.sea["title"], introduced[0])
+        self.assertIn(short["title"], introduced[1])
+        self.assertEqual((await self.boundary())["started_at"], booked - 224)
+        self.assertEqual((await self.boundary())["track_id"], short["id"])
+
+    async def test_an_overrun_waits_for_more_room_without_repeating_the_introduction(self):
+        _, short = await self.before_campaign(184)
+        for _ in range(3):
+            self.now += 5
+            await self.prepare()
+        self.assertIsNone(self.air.reserve.hint(self.air, "main", self.now))
+        self.assertEqual(sum(speaker == "station" for speaker, _ in self.voice.calls), 1)
+        self.reel()  # The fixed-time campaign is no longer booked.
+        await self.choose(short)
+        self.now += 5
+        await self.prepare()
+        await self.boundary()
+        self.assertEqual((await self.boundary())["track_id"], short["id"])
 
     async def test_an_introduction_kept_from_the_last_show_gives_way_to_the_next_shows_list(self):
         self.rewrite("  start_hour = 0\n  end_hour = 24\n", "  start_hour = 0\n  end_hour = 17\n")

@@ -20,6 +20,7 @@ import reserve_desk
 from audio_files import AudioStamp
 from models import (AIR_TICK_SECONDS, LIVE_QUEUE, PanelQueue, PlaybackMode, SegmentKind, ShiftStatus, SlotFormat,
                     TrackSource, handle, identity, plain, read_private_file, slug, speech_label, spoken)
+from programme_music import MusicKind
 from song_rotation import expand, used_in_rotation
 from station_breaks import Rotation, StationClip, StationRoom, StationService
 from voice import voice_stamp
@@ -213,6 +214,9 @@ class Pick:
     # Set when no fresh song fits: the last start of a song returning inside its rotation window.
     last_heard: float | None = None
 
+    def fits(self, start: float) -> bool:
+        return start + self.clip.duration + self.recording.seconds + AIR_TICK_SECONDS <= self.window.deadline
+
 
 def _approved(store, channel, before, script=None):
     # Never reuse a speaker's audio, script, listener message or private note.
@@ -258,6 +262,9 @@ class MusicReserve:
         self.prepared: dict[str, Pick] = {}
         # Voiced introductions whose opening closed before they could air.
         self.aside: dict[str, Pick] = {}
+        # An introduction can make the first song on the show's list too long.
+        # Keep its measurement for this opening so the next pass tries the next song.
+        self._overruns: dict[str, dict[str, Pick]] = {}
         self.retry = {}
 
     def _read_policy(self) -> Policy | Broken | None:
@@ -287,6 +294,7 @@ class MusicReserve:
             self.plan = read
             self.prepared.clear()
             self.aside.clear()
+            self._overruns.clear()
             self.retry.clear()
 
     def _opening(self, air, ch, now, *, booking=False, probe: PanelProbe | None = None) -> Window | None:
@@ -445,10 +453,28 @@ class MusicReserve:
                 counts["curation"] = view
         return counts
 
-    def _choose(self, air, channel, now, opening: Window) -> tuple[Recording, float | None] | None:
+    @staticmethod
+    def _cut(air, ch, now: float) -> float:
+        """An ordinary song must finish. Only a signal or gap song can yield a beat to the reserve."""
+        current = air.current_air(ch, now, observe=True)
+        if current and (cue := air.music.library.get(current["audio_file"])) and cue.kind is MusicKind.OPENING:
+            return current["ends_at"]
+        return air.music.next_handoff(current, now)
+
+    def _choose(self, air, channel, now, start, opening: Window) -> tuple[Recording, float | None] | None:
         day, deadline = opening.day, opening.deadline
         plan = self.plan
-        songs = self.inventory(air, channel, now, day, plan.min_seconds, plan=plan).fitting(now, deadline)
+        # Read ownership, requests and rotation at the real clock, not in the future.
+        # Only the available playing time starts at the next handoff.
+        missed = {
+            track_id: pick for track_id, pick in self._overruns.get(channel, {}).items()
+            if pick.window == opening and pick.station_revision == air.config.station.revision
+            and not pick.fits(start)
+            and voice_stamp(air.store.audio_dir, pick.clip.filename) == pick.stamp
+        }
+        self._overruns[channel] = missed
+        songs = self.inventory(air, channel, now, day, plan.min_seconds, plan=plan).fitting(start, deadline)
+        songs = {key: song for key, song in songs.items() if key not in missed}
         for track_id in opening.wanted:
             if track_id in songs:
                 return songs[track_id], None
@@ -457,19 +483,23 @@ class MusicReserve:
             return songs[secrets.choice(choices)], None
         # With timed notices the alternative is silence, so the song that has
         # rested longest returns early. The inventory still reports an empty supply.
-        return self._longest_rested(air, channel, now, day, deadline) if air.config.station.timed_minutes else None
+        if air.config.station.timed_minutes:
+            # Earlier approved scripts for an overlong recording are not new candidates.
+            return self._longest_rested(air, channel, now, start, opening, set(missed))
+        return None
 
     @staticmethod
     def _same_song(air, track_id: str) -> set[str]:
         """This recording and its other uploads."""
         return expand(air.store, air.config.station, {track_id}, set()).catalog
 
-    def _longest_rested(self, air, channel, now, day, deadline) -> tuple[Recording, float] | None:
-        booked = self._booked(air, channel, now)
+    def _longest_rested(self, air, channel, now, start, opening: Window,
+                        missed: set[str]) -> tuple[Recording, float] | None:
+        excluded = self._booked(air, channel, now) | missed
         songs = {}
-        for song in _approved(air.store, channel, day):
-            if (song.track_id not in booked and song.seconds >= self.plan.min_seconds
-                    and now + song.seconds + AIR_TICK_SECONDS < deadline
+        for song in _approved(air.store, channel, opening.day):
+            if (song.track_id not in excluded and song.seconds >= self.plan.min_seconds
+                    and start + song.seconds + AIR_TICK_SECONDS < opening.deadline
                     and _introduction_credit(song, self.plan) is not None):
                 songs.setdefault(song.track_id, song)
         songs = {k: songs[k] for k in self._playable(air, songs)}
@@ -521,7 +551,8 @@ class MusicReserve:
                 continue
             day, deadline = opening.day, opening.deadline
             pick = self.prepared.get(ch.id)
-            if pick and pick.window == opening and self.hint(air, ch.id, now):
+            start = self._cut(air, ch, now)
+            if pick and pick.window == opening and self.hint(air, ch.id, start):
                 continue
             pick = self.prepared.pop(ch.id, None) or self.aside.get(ch.id)
             self.aside.pop(ch.id, None)
@@ -534,7 +565,7 @@ class MusicReserve:
                 air.report_ready(ch.id, "reserve")
                 continue
             self.retry[ch.id] = now + min(plan.after_seconds, 60)
-            choice = self._choose(air, ch.id, now, opening)
+            choice = self._choose(air, ch.id, now, start, opening)
             if not choice:
                 continue
             song, last_heard = choice
@@ -557,19 +588,30 @@ class MusicReserve:
                 at = air.clock()
                 return (plan == self.plan and st.revision == air.config.station.revision
                         and opening == self._opening(air, ch, at)
-                        and at + song.seconds + AIR_TICK_SECONDS < deadline)
+                        and self._cut(air, ch, at) + song.seconds + AIR_TICK_SECONDS < deadline)
 
             name, duration = await air.render_speech(
                 air.station_voice(), "station", text, station=st,
                 key=f"reserve:{ch.id}:{song.script}:{day}", eligible=eligible,
             )
             if (not name or not math.isfinite(duration) or duration <= 0 or not eligible()
-                    or air.clock() + duration + song.seconds + AIR_TICK_SECONDS > deadline
                     or not (stamp := voice_stamp(air.store.audio_dir, name))):
                 continue
             clip = StationClip(st.name, text, name, duration, None, Rotation("reserve", end=deadline))
-            self.prepared[ch.id] = Pick(opening, st.revision, song, clip, stamp, last_heard)
+            prepared = Pick(opening, st.revision, song, clip, stamp, last_heard)
+            if not self._fits_or_remember(ch.id, prepared, self._cut(air, ch, air.clock())):
+                # A measured overrun rules out this recording, not the next one.
+                # Keep the normal backoff for failed synthesis and an empty pool.
+                self.retry.pop(ch.id, None)
+                continue
+            self.prepared[ch.id] = prepared
             air.report_ready(ch.id, "reserve")
+
+    def _fits_or_remember(self, channel: str, pick: Pick, start: float) -> bool:
+        if pick.fits(start):
+            return True
+        self._overruns.setdefault(channel, {})[pick.recording.track_id] = pick
+        return False
 
     def _reopen(self, air, ch, pick: Pick, opening: Window, now: float) -> Pick | None:
         # A new day frees songs again, so an early return is no longer needed.
@@ -579,12 +621,15 @@ class MusicReserve:
             return None
         clip = replace(pick.clip, rotation=Rotation("reserve", end=opening.deadline))
         pick = replace(pick, window=opening, clip=clip)
-        return pick if self._can_start(air, ch, opening.programme, pick, now, now) else None
+        start = self._cut(air, ch, now)
+        if not self._fits_or_remember(ch.id, pick, start):
+            return None
+        return pick if self._can_start(air, ch, opening.programme, pick, now, start) else None
 
     def hint(self, air, channel, now):
         pick = self.prepared.get(channel)
         if (pick and pick.station_revision == air.config.station.revision
-                and now + pick.clip.duration + pick.recording.seconds + AIR_TICK_SECONDS <= pick.clip.rotation.end
+                and pick.fits(now)
                 and voice_stamp(air.store.audio_dir, pick.clip.filename) == pick.stamp):
             return pick.clip
         return None
@@ -662,7 +707,7 @@ class MusicReserve:
         duration = clip.duration + song.seconds
         window = pick.window
         return (window.programme == key and pick.station_revision == air.config.station.revision
-                and start + duration + AIR_TICK_SECONDS <= window.deadline
+                and pick.fits(start)
                 and voice_stamp(air.store.audio_dir, clip.filename) == pick.stamp
                 and self._opening(air, ch, now, probe=probe) == window
                 and self._fits(air, ch, start, duration, window.deadline)

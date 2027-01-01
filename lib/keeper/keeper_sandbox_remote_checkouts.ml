@@ -335,11 +335,18 @@ let probe_mode_argv_index = 7
 type probe_mode = Inspect | Layout
 
 let probe_argv ~catalog_arg ~mode ~(budgets : budgets) =
+  (* An inspection runs git in each checkout it reports. A layout only names
+     them, so the entries it reads are all that bounds it. *)
+  let checkout_budget =
+    match mode with
+    | Inspect -> Keeper_playground_checkouts.max_reported_checkouts
+    | Layout -> Keeper_playground_checkouts.max_scanned_entries
+  in
   [ "python3"
   ; "-c"
   ; probe_script
   ; catalog_arg
-  ; string_of_int Keeper_playground_checkouts.max_reported_checkouts
+  ; string_of_int checkout_budget
   ; string_of_int Keeper_playground_checkouts.max_scanned_entries
   ; string_of_int target_ref_stale_after_s
   ; (match mode with Inspect -> "inspect" | Layout -> "layout")

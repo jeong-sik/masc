@@ -97,7 +97,8 @@ val max_reported_checkouts : int
     reported checkout. Live maximum is 12.
 
     Exposed because a test builds one checkout past it and because that probe
-    receives it as an argument. *)
+    receives it as an argument when it inspects. A layout, which runs no git,
+    is not bounded by it. *)
 
 val max_scanned_entries : int
 (** The safety stop on directory entries one discovery walk reads. Exposed

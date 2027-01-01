@@ -571,6 +571,26 @@ exposed through `masc_wiki_*` and `keeper_wiki_*` tools and `masc://wiki/*`
 MCP resources). Pages are Markdown documents with structured frontmatter, slugs,
 and revision history (`log.md`).
 
+`[wiki_contents] enabled` defaults to `true`. Direct and autonomous
+turns share `Keeper_wiki_contents.observe`. The listing uses the regular
+files returned by `Tool_wiki.list_pages` in filename order. It skips the
+wiki's own index and log, links and directories. It opens no page.
+A file can disappear after listing or fail to open later.
+
+The wiki section gives the count and the request's route to
+`keeper_wiki_read`. A direct or loadable reader gets valid page names
+without the `.md` extension. Invalid names count toward the total and
+stay out of the prompt. A request with no reader gets no names. Operator
+preview can show names before the route has been resolved. A resumed
+official client can keep an unchanged section. Page titles, summaries
+and bodies are outside this section. `masc_wiki_list` still reads page
+headers to show titles and summaries.
+
+Disabling the listing skips the directory read and the section.
+An empty directory also produces no section. A listing error produces
+an unavailable notice. The switch changes neither Wiki access nor the
+ordinary digest or World discovery settings.
+
 - **Search**: `masc_wiki_search` / `keeper_wiki_search` support multi-word
   queries and enforce word-boundary matching on short tokens (`<= 2` ASCII
   characters) to prevent noisy substring hits.

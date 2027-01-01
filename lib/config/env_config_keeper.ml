@@ -40,8 +40,7 @@ module KeeperReactive = struct
 end
 
 module KeeperWikiContents = struct
-  (** Whether each Keeper turn carries the wiki table of contents; off, the
-      turn neither lists the wiki nor carries the paragraph. *)
+  (** Whether to prepare the wiki file count and available names. *)
   let enabled_env_key = "MASC_KEEPER_WIKI_CONTENTS_ENABLED"
   let enabled_toml_key = "wiki_contents.enabled"
   let enabled () = get_bool ~default:(Shipped_runtime_toml.bool enabled_toml_key) enabled_env_key

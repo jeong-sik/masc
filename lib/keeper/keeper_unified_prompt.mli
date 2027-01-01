@@ -406,8 +406,8 @@ val format_wiki_observation :
     not named.
     Without [access], render an operator preview with the names and no
     callable-route claim. [Off] and [Listed \[\]] render nothing.
-    [Unlisted] renders a fixed line with no model-facing IO text. Page bodies
-    are never included. *)
+    [Unlisted] renders a fixed line with no model-facing IO text. The turn
+    receives no page titles, summaries or bodies from this directory. *)
 
 val format_shared_storage_observation :
   ?access:Keeper_request_tool_access.t ->

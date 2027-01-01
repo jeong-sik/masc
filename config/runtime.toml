@@ -5,9 +5,10 @@
 # explicitly through the dashboard/runtime config path.
 
 [wiki_contents]
-# Each Keeper turn carries the wiki table of contents: one line per wiki page
-# (title, file, summary), built from the pages at the start of the turn.
-# false stops listing the wiki and drops the paragraph from every turn.
+# List regular wiki page files at turn start. The prompt gives the count
+# and, when the request can use the reader, valid page names. A resumed
+# client can keep an unchanged list. False skips this directory listing.
+# Pages remain available through the tools the Keeper can use.
 enabled = true
 
 [bootstrap]

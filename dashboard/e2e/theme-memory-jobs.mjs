@@ -1,6 +1,7 @@
-// Navigate from the actual reader. The two job reads and notices use the
+// Navigate from the Keeper memory controls through the actual reader. The two job reads and notices use the
 // gallery's local server. There is no model call or workspace mutation.
 import assert from 'node:assert/strict'
+import { settingsPagePath } from '../src/workspaces/settings/settings-page-titles.ts'
 import diff from '../src/__generated__/WorldMemoryDiffReadsQuery.graphql.ts'
 import { MEMORY_JOB_PATH, MEMORY_RELATIONS_PATH, modelJobPath, ROUTE } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
@@ -64,10 +65,54 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
     }) })
   })
 
+  // Verify the directory and ordinary recall switches are independent.
+  // Discard the one draft before following the operator's inspection link.
+  const configWrites = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/v1/config/patch') {
+      configWrites.push(request.method())
+    }
+  })
+  await page.route(url => url.origin === origin && url.pathname === '/api/v1/config/schema', async route => {
+    const response = await route.fetch()
+    const schema = await response.json()
+    const toggle = (table, key) => ({
+      table, key, full_key: table + '.' + key, type: 'boolean', current_value: true,
+      default_value: true, shipped_value: true, value_state: 'written_as_shipped', provenance: 'project',
+      reload_scope: 'hot_reload', secret: false, writable: true, description: key,
+    })
+    const amount = (key, value) => ({
+      ...toggle('memory_os', key), type: 'integer', unit: 'bytes',
+      current_value: value, default_value: value, shipped_value: value,
+      range: { kind: 'integer', min_inclusive: 1, max_inclusive: null },
+    })
+    const fields = [
+      toggle('memory_os', 'recall'), amount('digest_max_bytes', 32768),
+      { ...toggle('memory_os', 'librarian'), reload_scope: 'restart_required' },
+      amount('facts_max_bytes', 524288), toggle('wiki_contents', 'enabled'),
+    ]
+    schema.data.categories.push({ id: 'memory_knowledge', title: 'Memory', field_count: fields.length, fields })
+    await route.fulfill({ response, json: schema })
+  })
   await Promise.all([
     page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/auth/events' && response.ok()),
-    page.goto(origin + '/dashboard/#' + ROUTE.knowledgeMemory),
+    page.goto(origin + '/dashboard/#' + settingsPagePath('memory')),
   ])
+  const wiki = page.locator('[data-field-key="wiki_contents.enabled"]')
+  const listing = wiki.getByRole('checkbox')
+  const recall = page.locator('[data-field-key="memory_os.recall"]').getByRole('checkbox')
+  await listing.waitFor()
+  assert(await recall.isChecked() && await listing.isChecked())
+  await capture(page, size + '-memory-settings')
+  await listing.uncheck()
+  assert(await recall.isChecked())
+  assert.equal(await listing.isChecked(), false)
+  assert(await wiki.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await capture(page, size + '-memory-wiki-draft')
+  await wiki.locator('.set-field-btn--revert').click()
+  assert(await listing.isChecked())
+  await page.locator(`.set-section-note a[href="#${ROUTE.knowledgeMemory}"]`).click()
+  assert.deepEqual(configWrites, [])
   const desk = page.getByRole('region', { name: '공유 기억', exact: true })
   await desk.getByRole('list', { name: '기록 목록' }).waitFor()
   assert.deepEqual(requests, [])

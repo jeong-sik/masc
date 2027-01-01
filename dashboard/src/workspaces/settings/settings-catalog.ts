@@ -143,9 +143,12 @@ export const SETTINGS_PAGES = [
     id: 'memory',
     group: 'keepers',
     title: SETTINGS_PAGE_TITLES.memory,
-    about: { ko: 'Keeper가 턴마다 받는 기억의 크기와 스킬을 찾는 곳, Wiki 목차를 정합니다.', en: 'Choose how much memory a Keeper gets each turn, where Skills are found, and the Wiki contents.' },
+    about: { ko: '일반 기억을 입력에 넣는 방법과 정리 시점, 스킬을 찾는 곳, Wiki 목록 표시를 정합니다.', en: 'Choose how Keepers receive and maintain ordinary memory, where they find Skills and whether they see the Wiki directory.' },
     sections: [
-      { id: 'each-turn', title: { ko: '턴마다 보내는 기억', en: 'Memory sent each turn' }, holds: ['memory_os.recall', 'memory_os.digest_max_bytes'] },
+      { id: 'each-turn', title: { ko: '턴을 시작할 때 쓰는 기억', en: 'Memory at turn start' }, note: {
+        ko: `[기억 화면](#${ROUTE.knowledgeMemory})에서 Keeper별 기록과 공유 기억을 확인합니다.`,
+        en: `Open [Memory](#${ROUTE.knowledgeMemory}) to inspect individual Keeper records and shared memory.`,
+      }, holds: ['memory_os.recall', 'memory_os.digest_max_bytes'] },
       { id: 'made', title: { ko: '기억 만들기', en: 'Making memories' }, holds: ['memory_os.librarian', 'memory_os.read_max_turns', 'memory_os.facts_max_bytes', 'memory_os'] },
       { id: 'skills', title: { ko: '스킬', en: 'Skills' }, note: {
         ko: '스킬마다 적힌 글은 [스킬](#/knowledge/skills)에서 읽고 고칩니다.',

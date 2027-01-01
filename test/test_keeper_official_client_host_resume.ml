@@ -217,7 +217,7 @@ let test_shared_memory_across_direct_and_autonomous_turns () =
   let original = String.make 64 'a' in
   let current = ledger original in
   let wiki_contents = Keeper_wiki_contents.Listed
-    [ Wiki_journal.Page { file = "private-heading.md"; title = "PRIVATE-TITLE"; summary = "PRIVATE-BODY" } ] in
+    [ Keeper_wiki_contents.page_of_file "private-heading.md" ] in
   let direct ?(output = "first-output") ?(conversation = "PRIVATE-CONVERSATION") observation access =
     let notice =
       `Assoc
@@ -261,11 +261,11 @@ let test_shared_memory_across_direct_and_autonomous_turns () =
     List.iter (fun text -> check bool ("resume carries " ^ text) true (contains next.prompt text))
       present;
     List.iter (fun text -> check bool ("resume excludes " ^ text) false (contains next.prompt text))
-      (original :: "PRIVATE-TITLE" :: "PRIVATE-BODY" :: absent);
+      (original :: absent);
     next.held_context
   in
   let held = same ~held:(start_holding autonomous) request
-      ~present:["CURRENT-APPROVAL"; wiki_reader; "first-output"; "PRIVATE-CONVERSATION"] ~absent:[] in
+      ~present:["CURRENT-APPROVAL"; wiki_reader; "private-heading"; "first-output"; "PRIVATE-CONVERSATION"] ~absent:[] in
   let held = same ~held autonomous ~present:["NEW-BOARD-EVENT"]
       ~absent:["first-output"; "PRIVATE-CONVERSATION"] in
   let later = direct ~output:"second-output" ~conversation:"CURRENT-CONVERSATION" current offered in

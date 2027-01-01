@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cableLanes, laneOffset, singleLane } from './patchbay-cable-lanes'
+import { cableLanes, laneOffset, singleLane, type ShelfScroll } from './patchbay-cable-lanes'
 import { computeCableGeometry, jackClearances, type SocketMeasurement } from './patchbay-cables-svg'
 import type { PatchbayCable } from '../../patchbay/patchbay-model'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
@@ -157,23 +157,32 @@ describe('patchbay-signal-flow & catenary geometry', () => {
     expect(cableLanes(sockets, [...cables].reverse(), 'x', 140).byId).toEqual(byId)
   })
 
-  it('updates routes without moving the receiver shelf down while it scrolls', () => {
+  it('keeps the pointer strokes separate and the shelf steady across its entire travel', () => {
     const at = (scrollLeft: number) => {
-      const sockets = new Map<string, SocketMeasurement & { scrollLeft?: number }>()
-      const cables = Array.from({ length: 8 }, (_, i) => {
+      const sockets = new Map<string, SocketMeasurement & { scroll?: ShelfScroll }>()
+      const cables = Array.from({ length: 12 }, (_, i) => {
         const x = i * 160 + 50
         const fromJack = 'out-' + i
         const toJack = 'in-' + i
         sockets.set(fromJack, { shelf: 'top', point: { x, y: 20 } })
-        sockets.set(toJack, { shelf: 'bot', scrollLeft, point: { x: x + 10 - scrollLeft, y: 240 } })
+        sockets.set(toJack, { shelf: 'bot', scroll: { left: scrollLeft, max: 1800 }, point: { x: x + 10 - scrollLeft, y: 260 } })
         return { id: String(i), fromJack, toJack }
       })
-      return cableLanes(sockets, cables, 'x')
+      const { byId, height } = cableLanes(sockets, cables, 'x')
+      const corridor = { top: 40, bottom: 40 + Math.max(82, height) }
+      const rows = cables.map(({ id, fromJack, toJack }) => computeCableGeometry(
+        sockets.get(fromJack)!.point, sockets.get(toJack)!.point, 'top', 'bot', byId.get(id)!, corridor, false,
+      ).mid.y)
+      return { height, rows }
     }
     const initial = at(0)
-    const shifted = at(900)
-    expect(shifted.byId.get('4')!.count).toBeGreaterThan(initial.byId.get('4')!.count)
+    const shifted = at(1800)
+    expect(at(900).height).toBe(initial.height)
     expect(shifted.height).toBe(initial.height)
+    expect(new Set(initial.rows).size).toBe(1)
+    for (let i = 1; i < shifted.rows.length; i++) {
+      expect(shifted.rows[i]! - shifted.rows[i - 1]!).toBeGreaterThanOrEqual(14)
+    }
   })
 
   it('reuses room between disjoint runs and measures connected columns along the rows', () => {

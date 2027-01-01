@@ -29,7 +29,7 @@ import type { CableActivity } from './patchbay-cable-activity'
 import { PatchbayPreviewStop, PatchbayWirePacket, previewStopLabel, previewTag } from './patchbay-wire-packet'
 import type { PreviewGateStop } from './patchbay-signal-flow'
 import { clamp } from '../../components/common/pan-zoom'
-import { cableLanes, laneOffset, shelfLaneY, singleLane, type CableLane } from './patchbay-cable-lanes'
+import { cableLanes, laneOffset, shelfLaneY, singleLane, type CableLane, type ShelfScroll } from './patchbay-cable-lanes'
 import { cableFrame } from './patchbay-shelf-layout'
 
 export type JackShelf = 'top' | 'bot'
@@ -221,7 +221,12 @@ export interface SocketMeasurement {
   readonly shelf: JackShelf
 }
 
-type MeasuredSocket = SocketMeasurement & { readonly halfWidth: number; readonly scrollLeft: number }
+type MeasuredSocket = SocketMeasurement & { readonly halfWidth: number; readonly scroll: ShelfScroll }
+
+function shelfScroll(chassis: HTMLElement, shelf: JackShelf): ShelfScroll {
+  const el = chassis.querySelector<HTMLElement>('[data-pb-shelf-scroll="' + shelf + '"]')
+  return el ? { left: el.scrollLeft, max: el.scrollWidth - el.clientWidth } : { left: 0, max: 0 }
+}
 
 /** Both turns stay in the clear space shared by every row, even after an individual card moves. */
 function columnGap(sockets: ReadonlyMap<string, MeasuredSocket>) {
@@ -375,10 +380,7 @@ function useMeasuredSockets(
       const origin = cableFrame(chassis)
       const cRect = corridorEl?.getBoundingClientRect()
       const sockets = new Map<string, MeasuredSocket>()
-      const offset = {
-        top: chassis.querySelector<HTMLElement>('[data-pb-shelf-scroll="top"]')?.scrollLeft ?? 0,
-        bot: chassis.querySelector<HTMLElement>('[data-pb-shelf-scroll="bot"]')?.scrollLeft ?? 0,
-      }
+      const scroll = { top: shelfScroll(chassis, 'top'), bot: shelfScroll(chassis, 'bot') }
       let topMaxY = 0
       let botMinY = origin.height
 
@@ -390,7 +392,7 @@ function useMeasuredSockets(
         const shelf: JackShelf = el.dataset.pbShelf === 'bot' ? 'bot' : 'top'
         const x = r.left - origin.left + r.width / 2
         const y = r.top - origin.top + r.height / 2
-        sockets.set(jack, { point: { x, y }, shelf, halfWidth: r.width / 2, scrollLeft: offset[shelf] })
+        sockets.set(jack, { point: { x, y }, shelf, halfWidth: r.width / 2, scroll: scroll[shelf] })
         if (shelf === 'top') topMaxY = Math.max(topMaxY, y)
         else botMinY = Math.min(botMinY, y)
       }

@@ -585,6 +585,19 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
   await inspector.getByRole('button', { name: '설정 닫기' }).click()
 }
 
+async function showShelves(page, patch) {
+  await page.getByTestId('patchbay-patch-select').selectOption(patch.id)
+  await page.getByTestId('patchbay-cable-' + patch.cables[0].id).waitFor({ state: 'attached' })
+  if (await page.getByTestId('pb-connected').count()) {
+    await page.getByTestId('pb-view-horizontal').or(page.getByTestId('pb-all-modules')).click()
+  }
+  const rack = page.getByTestId('patchbay-chassis')
+  const corridor = rack.locator('[data-pb-corridor]')
+  await corridor.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await page.mouse.move(0, 0)
+  return { rack, corridor }
+}
+
 async function checkShelfBranches(page, size, capture, fan) {
   // Observe the very first frame with all the paths. Waiting for the wires
   // to line up would miss stale endpoints during a corridor height change.
@@ -608,21 +621,13 @@ async function checkShelfBranches(page, size, capture, fan) {
     requestAnimationFrame(sample)
     return state
   }, fan.cables)
-  await page.getByTestId('patchbay-patch-select').selectOption(fan.id)
-  await page.getByTestId('patchbay-cable-fan-dawn').waitFor({ state: 'attached' })
-  if (await page.getByTestId('pb-connected').count()) {
-    await page.getByTestId('pb-view-horizontal').or(page.getByTestId('pb-all-modules')).click()
-  }
+  const { rack: shelf } = await showShelves(page, fan)
   await page.waitForFunction(state => state.ends !== null, first)
   const { ends } = await first.jsonValue()
   await first.dispose()
   console.info('Patchbay first frame', size, ends.length, 'ends, max offset', Math.max(...ends.map(e => e.distance)))
   for (const { jack, distance } of ends) assert.ok(distance < 1, jack + ' missed its wire by ' + distance + 'px')
 
-  const shelf = page.getByTestId('patchbay-chassis')
-  const corridor = shelf.locator('[data-pb-corridor]')
-  await corridor.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
-  await page.mouse.move(0, 0)
   // Each wire needs a real hit target inside the visible corridor, with
   // no neighbouring pointer stroke at that point.
   const targets = await shelf.evaluate(root => {
@@ -651,16 +656,60 @@ async function checkShelfBranches(page, size, capture, fan) {
   await shelf.locator('[data-pb-wire="' + id + '"][aria-pressed="true"]').waitFor({ state: 'attached' })
 }
 
+// Start with independent senders and receivers. Scrolling just one shelf
+// brings the parallel runs into the same part of the visible corridor.
+async function checkScrolledWires(page, patch, capture) {
+  const { rack, corridor } = await showShelves(page, patch)
+  const before = await rack.evaluate(root => {
+    const shelf = root.querySelector('[data-pb-shelf-scroll="bot"]')
+    const height = root.querySelector('[data-pb-corridor]').getBoundingClientRect().height
+    shelf.scrollTo({ left: shelf.scrollWidth, behavior: 'instant' })
+    return { height, travel: shelf.scrollLeft }
+  })
+  assert.ok(before.travel > 0)
+  await page.waitForFunction(({ id, toJack }) => {
+    const path = document.querySelector('[data-pb-wire="' + id + '"]')
+    const socket = [...document.querySelectorAll('[data-pb-jack]')].find(el => el.dataset.pbJack === toJack)
+    const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM())
+    const r = socket.getBoundingClientRect()
+    return Math.abs(end.x - r.left - r.width / 2) < 1
+  }, patch.cables[0])
+  const { height, picks } = await corridor.evaluate(el => {
+    const box = el.getBoundingClientRect()
+    const x = box.left + box.width / 2
+    const picks = []
+    for (const path of el.closest('.pb-chassis').querySelectorAll('.pb-cable-hit')) {
+      const point = k => path.getPointAtLength(k * path.getTotalLength()).matrixTransform(path.getScreenCTM())
+      const a = point(1 / 3)
+      const b = point(2 / 3)
+      if (x < Math.min(a.x, b.x) || x > Math.max(a.x, b.x) || Math.abs(a.y - b.y) > 0.1) continue
+      const y = point(0.5).y
+      const hit = document.elementFromPoint(x, y)
+      picks.push({ x, y, id: path.dataset.pbWire, hit: hit?.getAttribute('data-pb-wire') })
+    }
+    return { height: box.height, picks }
+  })
+  console.info('Patchbay shelf travel', before.travel, 'height', height, 'parallel targets', picks)
+  await capture(page, 'phone-rack-scrolled')
+  assert.equal(height, before.height)
+  assert.ok(picks.length >= 2, 'Need parallel runs across the centre of the rack')
+  for (const { id, hit } of picks) assert.equal(hit, id, 'A neighbouring wire covered ' + id)
+  const { id, x, y } = picks[0]
+  await page.mouse.click(x, y)
+  await rack.locator('[data-pb-wire="' + id + '"][aria-pressed="true"]').waitFor({ state: 'attached' })
+}
+
 // The long Keeper sends one signal and receives another. A short name
 // should stay on one line while the other end wraps on the narrow rack.
 export async function checkRackNames({ page, origin, size, capture, choose }) {
   const longName = 'notification-service-channel-review-coordinator'
   const keeper = name => moduleAddrKey({ kind: 'keeper', name })
-  const wire = (id, fromJack, receiver, gate = null) => ({
-    id, fromJack, fromJackProduced: true, toJack: inJack(keeper(receiver), 'inbox'),
+  const cable = (id, fromJack, toJack, gate = null) => ({
+    id, fromJack, fromJackProduced: true, toJack,
     wake: 'NOW', whenFilter: 'any', excludeActor: false, gate, judge: null, review: null,
     lastSubjectKey: null, lastFiredAt: null, passage: { waiting: null, undelivered: [], recentDeliveries: [] },
   })
+  const wire = (id, fromJack, receiver, gate) => cable(id, fromJack, inJack(keeper(receiver), 'inbox'), gate)
   const patch = {
     ...createEmptyPatch('review-chain', '제출한 작업을 검토해 전달하기'),
     enabled: true, operatorAuthority: true, outsideText: [], judges: [], walks: [],
@@ -684,6 +733,12 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
     cables: ['dawn', 'mist', 'noon', 'rain', 'sunset', 'tide', 'moon']
       .map(name => wire('fan-' + name, patch.cables[0].fromJack, name)),
   }
+  const addon = installationId => moduleAddrKey({ kind: 'addon', runId: 'compute', installationId })
+  const parallel = {
+    ...patch, id: 'receipts-by-team', name: '팀별 처리 결과',
+    cables: Array.from({ length: 12 }, (_, i) => cable('pair-' + i,
+      outJack(addon('source-' + i), 'ready'), inJack(addon('receiver-' + i), 'refresh'))),
+  }
   const saves = []
   const newer = { ...office, name: '서버에서 바꾼 결과 전달', revision: 'e'.repeat(64) }
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
@@ -700,7 +755,7 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
       ...patch, id: 'inbound-docs', name: '작업 기록 보관',
       cables: [wire('archive', patch.cables[0].fromJack, 'office-docs', 'approval_clear')],
     }
-    json.data.patchbay.patches = [patch, saves.length ? newer : office, neighbour, fan].map(p => ({ ...p, toml: renderPatchToml(p) }))
+    json.data.patchbay.patches = [patch, saves.length ? newer : office, neighbour, fan, parallel].map(p => ({ ...p, toml: renderPatchToml(p) }))
     const offer = (jack, exampleInput, ...signalCases) => ({ jack, produced: true, exampleInput, signalCases })
     const submission = { canNameActor: true, filters: ['GOAL_ID'], references: ['TASK', 'GOAL', 'VERIFICATION'] }
     const accepted = { ...submission, canNameActor: false, filters: ['GOAL_ID', 'VERDICT_APPROVED'] }
@@ -838,6 +893,7 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
 
   await choose('glass')
   await checkShelfBranches(page, size, capture, fan)
+  if (size === 'phone') await checkScrolledWires(page, parallel, capture)
   // Each output has its own row and its own destination, so none should cross another.
   await page.getByTestId('patchbay-patch-select').selectOption(office.id)
   await mode.and(page.locator('[data-mode="view"]')).waitFor()

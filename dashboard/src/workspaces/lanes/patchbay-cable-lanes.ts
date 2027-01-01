@@ -21,9 +21,14 @@ export function shelfLaneY(lane: CableLane, top: number, bottom: number) {
   return (top + bottom) / 2 + laneOffset(lane, bottom - top - 2 * padding)
 }
 
+export interface ShelfScroll {
+  readonly left: number
+  readonly max: number
+}
+
 interface Socket {
   readonly point: { readonly x: number; readonly y: number }
-  readonly scrollLeft?: number
+  readonly scroll?: ShelfScroll
   readonly shelf: 'top' | 'bot'
 }
 
@@ -42,11 +47,12 @@ type Vertical = { id: string; x: number }
 
 function separateVertical(wires: Vertical[], lanes: Map<string, CableLane>, width: number) {
   const place = (id: string, x: number) => lanes.set(id, { ...lanes.get(id)!, verticalX: x })
-  const visible = wires.filter(({ id, x }) => {
-    if (x >= 0 && x <= width) return true
-    place(id, x) // Keep a scrolled-out pair off screen.
-    return false
-  }).sort((a, b) => a.x - b.x || compareId(a, b))
+  const visible: Vertical[] = []
+  for (const wire of wires) {
+    if (wire.x >= 0 && wire.x <= width) visible.push(wire)
+    else place(wire.id, wire.x) // Keep a scrolled-out pair off screen.
+  }
+  visible.sort((a, b) => a.x - b.x || compareId(a, b))
   const inset = Math.min(padding, width / 2)
   const step = Math.min(pitch, (width - 2 * inset) / Math.max(1, visible.length - 1))
   // Subtracting i * step turns the spacing constraint into sorted order.
@@ -123,8 +129,8 @@ export function cableLanes(
 ) {
   const spans: Span[] = []
   const vertical: Vertical[] = []
-  const resting: Span[] = []
-  let scrolled = false
+  const reachable: Span[] = []
+  let scrollable = false
   for (const { id, fromJack, toJack } of cables) {
     const from = sockets.get(fromJack)
     const to = sockets.get(toJack)
@@ -137,16 +143,20 @@ export function cableLanes(
       if (from.shelf !== to.shelf && Math.abs(a - b) / 2 < arrowWidth) {
         vertical.push({ id, x: (a + b) / 2 })
       }
-      // Route at the visible jacks, but reserve height at the unscrolled
-      // positions. Sliding either shelf must not move the other one down.
-      const u = a + (from.scrollLeft ?? 0)
-      const v = b + (to.scrollLeft ?? 0)
-      scrolled ||= u !== a || v !== b
-      resting.push({ id, start: Math.min(u, v), end: Math.max(u, v), startsAtTop })
+      // Every visible span stays inside this interval at any scroll position.
+      // Reserve its peak once, so sliding one shelf never compresses the
+      // pointer strokes or changes the height of the corridor.
+      const u = a + (from.scroll?.left ?? 0)
+      const v = b + (to.scroll?.left ?? 0)
+      const fromTravel = from.scroll?.max ?? 0
+      const toTravel = to.scroll?.max ?? 0
+      scrollable ||= fromTravel > 0 || toTravel > 0
+      const start = Math.min(u - fromTravel, v - toTravel)
+      reachable.push({ id, start, end: Math.max(u, v), startsAtTop })
     }
   }
   const byId = new Map<string, CableLane>()
   const height = partition(spans, byId)
   separateVertical(vertical, byId, width)
-  return { byId, height: scrolled ? partition(resting) : height }
+  return { byId, height: scrollable ? partition(reachable) : height }
 }

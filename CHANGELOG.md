@@ -9,16 +9,11 @@
 - Install the TUI together with the server. An older TUI cannot read the repository list of this one.
 - 새 까닭(`input_too_large`, `provider_held`, `model_stopped`)이 적힌 walk 기록은 이전 버전이 읽지 못합니다. 이전 버전으로 되돌리면 그 기록은 깨진 것으로 보입니다.
 - Before you go back to 0.96.0 or older, delete every `spare = …` line under `[runtime.orders.<order>]`. Those versions refuse the key, and the server starts without Keepers. Without the line the turns of that order go on to the spare order again. To prevent that, also delete `spare` under `[runtime]`.
+- Before rolling back to 0.96.0, remove `answer_timeout_sec` and `microvm_connect_timeout_sec` from `[sandbox]` in `runtime.toml`, including files generated for new workspaces. Remove `allow` and `attached_loading` from each Keeper’s `[keeper.tools]` if present. The older version rejects these keys.
 - If you keep Keepers from starting on their own with `MASC_KEEPER_AUTONOMOUS_ENABLED=false`, run `masc config set autonomous.enabled=false --base-path <path>` for each such workspace before you upgrade. This version ignores the variable and writes a warning to the server log. A `runtime.toml` that says `enabled = true`, as the shipped one does, then starts the Keepers.
 - Remove `BrowserSession` from any Keeper's `tools.deny` and `tools.allow` before upgrading; a profile that names a tool that does not exist does not load.
-- Resolve pending approvals of Codex and ACP Keepers that use browser tools before upgrading: the browser tool definitions changed, so their waiting conversations start over.
+- Before upgrading, resolve pending approvals for Codex or ACP Keepers that use browser tools or `keeper_code_query`. Tool definitions and arguments changed, so those approvals cannot resume in the original client conversation.
 - The space opens in the Profile that your `[browser.live.<source>.space]` or browser Add-on declaration names. Where no single Profile is declared (a space declared by its number, or spaces in several Profiles), a Keeper must open its space once with `open_space` and a `profile`.
-- Resolve pending approvals of Codex and ACP Keepers that use browser tools before
-  upgrading: the browser tool definitions changed, so their waiting conversations
-  start over.
-- Settle the tool approvals that wait for Codex and ACP Keepers that are given
-  `masc_browser_interact` before the upgrade. Its description changed, and a
-  conversation that waits for an approval cannot be resumed after that.
 - A workflow that names `waitForTimeout` is refused as a whole, before its first
   step runs. Take the name out of the instructions of your Keepers.
 - 이 버전에서 Keeper가 내보낸 디자인 판은 이전 버전의 masc로 되돌리면 파일 목록이 열리지 않습니다.
@@ -34,10 +29,6 @@
   dashboard tab that was open before the update: its Goals and Pulse ask for the
   old shape.
 - Update all readers before using time windows or saving `out.measured` cables. Earlier builds cannot decode the new window records, measurement events in Patchbay or the new port. Existing text measurements keep their format.
-- Resolve pending approvals for Keepers using Codex or an ACP client (Kimi
-  Code, Mistral Vibe, Grok Build, Antigravity or Muse Code) before upgrading.
-  The arguments of `keeper_code_query` changed, so those approvals cannot
-  resume in the original client conversation.
 - A Keeper's `keeper_code_query` no longer takes `question = "symbols"`. Giving
   `path` alone answers a file's outline.
 - `/tool-calls`를 직접 부르는 앱은 서버를 업그레이드할 때 함께 GraphQL로 바꿉니다. 새 서버에는 이 주소가 없고, v0.96.0에는 대신 쓸 필드 `keeperToolCallsBetween`, `keeperConnectorFailures`, `keeperTurnToolCalls`와 답의 `turnRef`, `storedOutput`이 없어서 미리 바꿔 둘 수 없습니다. `limit`은 `keeperToolCalls`, `execution_id`와 `execution_ids`는 `keeperToolCallsByExecutionIds`, `from`과 `until`은 `keeperToolCallsBetween`, 여기에 `selection=connector_failures`를 더한 요청은 `keeperConnectorFailures`, `turn_ref`는 `keeperTurnToolCalls`입니다.
@@ -132,11 +123,11 @@
   that is up and does not answer: a VM's boot, an SSH login, the start of a
   command. The default is 120 seconds. It replaces fixed limits of 5, 30, 45
   and 60 seconds.
+- A Keeper’s `[keeper.tools] attached_loading = "eager"` sends attached tool schemas at the start. The default, `"deferred"`, loads them on demand on clients that support deferred loading.
 - `[sandbox] microvm_connect_timeout_sec` sets how long one request waits for a
   running microVM on this machine to take its connection. The default stays at
   10 seconds.
 - Add-on이 형식을 정해 묻는 질문에 전용 나가는 잭 `out.exact:<출력>`이 생겼습니다.
-  지금은 이 잭이 울리지 않아 케이블을 이어도 아무 일이 없습니다. 답은 전처럼 설정한 모델이 합니다.
   `out.all`에 이은 케이블에는 이 질문이 가지 않습니다.
 - An order can say `spare = false` in `[runtime.orders.<order>]`. When no account of it answers, a turn of its Keepers does not go on to the spare order: the Keeper waits, or the turn fails. MASC's own jobs, such as the one that picks what a Keeper remembers, still follow their own steps or the default order. The menu of an order on the Models screen and in the terminal turns it on and off, and `masc models connect` takes `{"change":"set_takes_spare","order":"<order>","takes_spare":false}`.
 - `masc init --record-only`는 이미 있는 작업 공간을 기본으로 기록하고, 작업 공간 안에는 아무것도 쓰지 않습니다.

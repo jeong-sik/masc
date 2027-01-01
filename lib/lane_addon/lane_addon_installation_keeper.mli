@@ -41,5 +41,7 @@ val installation_keeper_owner_at_revision : config:Workspace.config ->
   installation_id:string -> run_id:string -> configuration_revision:string ->
   (string option, string) result
 (** Current non-detached installation only, at the exact applied declaration
-    revision and run. [None] is its shared/operator identity; absence, stale
-    revision, unreadable ownership and conflicting instances are errors. *)
+    revision and run. While its worker finishes calls in a package refresh, the
+    revision is the one that the last pass read. [None] is its shared/operator
+    identity; absence, stale revision, unreadable ownership and conflicting
+    instances are errors. *)

@@ -871,7 +871,7 @@ let assemble_hooks
                        Some rendered.inline_memory_ids
                      | Some _, _ -> None
                    in
-                   Keeper_prompt_capture.write
+                   let receipt = Keeper_prompt_capture.write_with_receipt
                      ~ordinary_memory_ids
                      ~config
                      ~keeper:meta.name
@@ -882,7 +882,10 @@ let assemble_hooks
                         run. Stamping the provider round here made one request
                         read as #721 in last-prompt and #13 in turn-records. *)
                      ~absolute_turn:keeper_turn_id
-                     ~assembly:capture_assembly);
+                     ~assembly:capture_assembly
+                   in
+                   record_spend "a prompt capture"
+                     (Keeper_turn_spend.record_prompt_capture !spend receipt));
                 (* AGENT_CORE treats [None] in AdjustParams as "keep the base
                    config", so strict choices must be explicitly relaxed.
                    Tools remain available, but the model may finish without

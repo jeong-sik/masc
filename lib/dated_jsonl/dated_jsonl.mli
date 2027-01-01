@@ -140,8 +140,9 @@ val row : Yojson.Safe.t -> row
     that a pool job waits for, so they never ask the pool for it.
     Raises [Invalid_argument] as {!append} does. *)
 
-val append_row : t -> row -> unit
-(** {!append} of a row made before. *)
+val append_row : ?on_committed:(unit -> unit) -> t -> row -> unit
+(** {!append} of a row made before. [on_committed] runs once the row is
+    written, before pruning. A guard that skips the append does not call it. *)
 
 val append_at : t -> ts:float -> Yojson.Safe.t -> unit
 (** As {!append}, using the UTC day of a timestamp already recorded by the

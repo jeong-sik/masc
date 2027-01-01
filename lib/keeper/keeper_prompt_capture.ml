@@ -16,7 +16,8 @@ type block =
   }
 
 type capture =
-  { captured_at : float
+  { capture_id : string
+  ; captured_at : float
   ; trace_id : string
   ; absolute_turn : int
   ; blocks : block list
@@ -292,10 +293,8 @@ let row_to_json row =
 ;;
 
 (* Include the carrier and block artifact references in the capture identity. *)
-let capture_id row =
-  row_to_json row |> Yojson.Safe.to_string
-  |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
-;;
+let capture_digest json = Yojson.Safe.to_string json |> Agent_core_sha256.digest_string
+let capture_id row = row_to_json row |> capture_digest |> Agent_core_sha256.to_hex
 
 let decode_stored_blocks = function
   | `List items ->
@@ -479,7 +478,7 @@ let latest_reusable_artifacts store =
 (* The turn this describes is already proceeding. Losing its capture is an
    observation gap, not a reason to fail dispatch. Cancellation is never
    absorbed. *)
-let write ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids ~assembly =
+let write_observing ~on_committed ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids ~assembly =
   let assembly = Keeper_context_assembly.without_connector_personal_memory assembly in
   let blocks =
     let placed destination (id, text) = { id; text; destination } in
@@ -580,9 +579,12 @@ let write ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids ~assembl
       ; row_system_prompt_partition = system_prompt_partition
       }
     in
-    Dated_jsonl.append_row store
-      (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-         Dated_jsonl.row (row_to_json row)))
+    let prepared, digest =
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        let json = row_to_json row in
+        Dated_jsonl.row json, capture_digest json)
+    in
+    Dated_jsonl.append_row ~on_committed:(fun () -> on_committed digest) store prepared
   in
   match write_inner () with
   | () -> ()
@@ -595,6 +597,15 @@ let write ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids ~assembl
       absolute_turn
       (Printexc.to_string exn)
 ;;
+
+let write_with_receipt ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids ~assembly =
+  let committed = ref None in
+  write_observing ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids ~assembly
+    ~on_committed:(fun digest -> committed := Some digest);
+  !committed
+;;
+
+let write = write_observing ~on_committed:ignore
 
 (* --- Read & Index --- *)
 
@@ -711,7 +722,8 @@ let hydrate_row ~config row =
       Ok (Some text)
   in
   Ok
-    { captured_at = row.row_captured_at
+    { capture_id = capture_id row
+    ; captured_at = row.row_captured_at
     ; trace_id = row.row_trace_id
     ; absolute_turn = row.row_absolute_turn
     ; blocks = verify_rendering ~system_prompt ~assembled
@@ -1123,6 +1135,7 @@ let capture_response_to_json ~keeper capture =
     ; "turn_ref", Ids.Turn_ref.to_yojson turn_ref
     ; "trace_id", `String capture.trace_id
     ; "absolute_turn", `Int capture.absolute_turn
+    ; "capture_id", `String capture.capture_id
     ; "captured_at", `Float capture.captured_at
     ; "blocks", `List (List.map rich_block_to_json capture.blocks)
     ; ( "assembled"
@@ -1154,6 +1167,7 @@ let index_entry_to_json ?cache_field entry =
     ([ "turn_ref", Ids.Turn_ref.to_yojson entry.ie_turn_ref
     ; "trace_id", `String entry.ie_trace_id
     ; "absolute_turn", `Int entry.ie_absolute_turn
+    ; "capture_id", `String entry.ie_capture_id
     ; "captured_at", `Float entry.ie_captured_at
     ; "block_count", `Int (List.length entry.ie_blocks)
     ; "total_block_bytes", `Int entry.ie_total_block_bytes

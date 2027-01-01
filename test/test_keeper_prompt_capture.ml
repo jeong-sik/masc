@@ -306,6 +306,108 @@ let test_queue_readings_in_mixed_history () =
       | Error error -> Alcotest.fail (Capture.read_error_to_string error)) expected)
 ;;
 
+let preparation ?(capture_id = String.make 64 'a') turn_ref captured_at : Client_cache.preparation =
+  { turn_ref; captured_at; capture_id }
+;;
+
+(* A skipped write can leave exactly one row in the file even though the
+   runtime tried two preparations. A record of the first can never be a
+   receipt for the second. *)
+let test_capture_receipt_follows_the_final_attempt () =
+  with_workspace (fun config ->
+    let module Spend = Masc.Keeper_turn_spend in
+    let trace_id = "trace-preparations" and absolute_turn = 14 in
+    let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn in
+    let store = Masc.Keeper_types_support.keeper_metrics_store config keeper in
+    let append text =
+      Capture.write_with_receipt ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids:None
+        ~assembly:(extra [ Block_id.Dynamic_context, text ])
+    in
+    let attempt n spend =
+      Spend.start_attempt spend ~routing_run_id:"run" ~runtime_id:"client" ~lane_attempt_index:n
+    in
+    let record spend receipt = Spend.record_prompt_capture spend receipt |> Result.get_ok in
+    let final spend = Spend.final_prompt_capture (Spend.attempts spend) in
+    let first = append "first" in
+    let initial = record (attempt 0 Spend.empty) first in
+    let id = Agent_core_sha256.to_hex (Option.get (final initial)) in
+    let from_store () =
+      let selected = Result.get_ok (Capture.read_turn ~config ~keeper ~turn_ref) in
+      let page = Result.get_ok (Capture.list_recent ~config ~keeper ~limit:1) in
+      let entry = List.hd page.ip_entries in
+      Alcotest.(check string) "detail and index name the same preparation"
+        entry.ie_capture_id selected.capture_id;
+      preparation ~capture_id:selected.capture_id turn_ref selected.captured_at
+    in
+    let first_row = from_store () in
+    Alcotest.(check string) "the committed row is the receipt" id first_row.capture_id;
+    let second = attempt 1 initial in
+    Alcotest.(check bool) "the new attempt begins without a receipt" true
+      (Option.is_none (final second));
+    Dated_jsonl.set_append_guard (fun _ -> ());
+    let skipped =
+      Fun.protect ~finally:(fun () -> Dated_jsonl.set_append_guard (fun append -> append ()))
+        (fun () -> append "lost")
+    in
+    Alcotest.(check bool) "the guard did not attest to a skipped row" true (Option.is_none skipped);
+    Alcotest.(check bool) "a lost repeat preparation supersedes the first receipt" true
+      (Option.is_none (final (record initial skipped)));
+    let latest = from_store () in
+    Alcotest.(check string) "the older capture remains on disk" id latest.capture_id;
+    let module R = Masc.Keeper_usage_resolution in
+    let usage : R.sample =
+      { input_tokens = 200; output_tokens = 50; cache_read_input_tokens = Some 190
+      ; cache_creation_input_tokens = None; cost_usd = None }
+    in
+    let resolution, _ = R.resolve ~cursor:None ~basis:R.Turn_total ~observation:(Some usage)
+        ~observed_at:(Time_compat.now ()) in
+    let publish fields =
+      Dated_jsonl.append store
+        (`Assoc (Masc.Keeper_metrics_record.fields Turn @ fields @
+          [ "name", `String keeper; "trace_id", `String trace_id; "keeper_turn_id", `Int absolute_turn
+          ; "ts_unix", `Float (Time_compat.now ()); "usage_trust", `String "trusted"
+          ; "runtime", `Assoc [ "runtime_id", `String "client" ]
+          ; "usage", Masc.Keeper_metric_usage.projection resolution
+          ; "usage_resolution", R.to_json resolution ]))
+    in
+    let compare_readers selected =
+      let page = Client_cache.read_page ~store ~keeper [selected] in
+      let listed = Client_cache.find page turn_ref |> Client_cache.to_json in
+      let detail = Client_cache.read ~store ~keeper selected |> Client_cache.to_json in
+      Alcotest.(check bool) "same result in both readers" true (Yojson.Safe.equal listed detail);
+      detail
+    in
+    let open Yojson.Safe.Util in
+    let reject selected =
+      let result = compare_readers selected in
+      Alcotest.(check string) "unlinked" "capture_unmatched" (member "state" result |> to_string);
+      Alcotest.(check bool) "no borrowed input" true (member "input_tokens" result = `Null)
+    in
+    let link receipt =
+      "prompt_capture_id", Json_encode.option (fun d -> `String (Agent_core_sha256.to_hex d)) receipt
+    in
+    publish [];
+    Alcotest.(check string) "old settlements describe the turn only" "turn"
+      (member "capture_link" (compare_readers latest) |> to_string);
+    publish [link (final (record second skipped))];
+    reject latest;
+    publish [link first; link first];
+    reject latest;
+    let retried = record second (append "replacement") in
+    let replacement = from_store () in
+    publish [link (final retried)];
+    reject latest;
+    reject { latest with captured_at = replacement.captured_at };
+    let result = compare_readers replacement in
+    Alcotest.(check string) "exact receipt" "exact" (member "capture_link" result |> to_string);
+    Alcotest.(check int) "reads from this preparation" 190
+      (member "cache_read_input_tokens" result |> to_int);
+    let ambiguous = Client_cache.read_page ~store ~keeper
+        [replacement; { latest with captured_at = replacement.captured_at }] in
+    Alcotest.(check string) "same turn and time but different captures" "unreadable"
+      (Client_cache.find ambiguous turn_ref |> Client_cache.to_json |> member "state" |> to_string))
+;;
+
 let test_captured_client_cache () =
   with_workspace (fun config ->
     let module R = Masc.Keeper_usage_resolution in
@@ -315,7 +417,7 @@ let test_captured_client_cache () =
     let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:7 in
     let captured_at = Time_compat.now () in
     let read ?(since = captured_at) () =
-      Client_cache.read ~store ~keeper ~turn_ref ~captured_at:since |> Client_cache.to_json
+      Client_cache.read ~store ~keeper (preparation turn_ref since) |> Client_cache.to_json
     in
     let sample input_tokens cache_read_input_tokens : R.sample =
       { input_tokens; cache_read_input_tokens; output_tokens = 1
@@ -368,7 +470,7 @@ let test_captured_client_cache () =
     append ~turn:6 R.Turn_total (sample 42 (Some 4));
     let ref_for absolute_turn = Ids.Turn_ref.make ~trace_id ~absolute_turn in
     let page_for turns =
-      Client_cache.read_page ~store ~keeper (List.map (fun n -> ref_for n, captured_at) turns)
+      Client_cache.read_page ~store ~keeper (List.map (fun n -> preparation (ref_for n) captured_at) turns)
     in
     let result_for page n =
       Client_cache.find page (ref_for n) |> Client_cache.to_json
@@ -380,7 +482,7 @@ let test_captured_client_cache () =
       [6,4;7,75;8,7];
     Alcotest.(check string) "a genuinely missing turn has no reading"
       "unreported" (result_for page 9 |> member "state" |> to_string);
-    let different_times = [turn_ref,captured_at; turn_ref,captured_at -. 1.] in
+    let different_times = [preparation turn_ref captured_at; preparation turn_ref (captured_at -. 1.)] in
     List.iter (fun lookups ->
       let conflicting = Client_cache.read_page ~store ~keeper lookups in
       Alcotest.(check string) "one turn reference cannot identify two preparations"
@@ -462,7 +564,7 @@ let test_captured_client_cache () =
     (match Fs_compat.save_file_atomic (latest_store_file store) "{broken\n" with
      | Ok () -> ()
      | Error detail -> Alcotest.fail detail);
-    let damaged = Client_cache.read ~store ~keeper ~turn_ref ~captured_at in
+    let damaged = Client_cache.read ~store ~keeper (preparation turn_ref captured_at) in
     Alcotest.(check string) "an invalid row remains visible as damaged"
       "unreadable" (Client_cache.to_json damaged |> member "state" |> to_string);
     Alcotest.(check bool) "unchanged damage can be kept until the file changes"
@@ -477,7 +579,7 @@ let test_captured_client_cache () =
       | Error detail -> Alcotest.fail detail
     in
     let refresh = Client_cache.prepare_page ~store ~keeper
-        [turn_ref,captured_at; ref_for 6,captured_at] in
+        [preparation turn_ref captured_at; preparation (ref_for 6) captured_at] in
     let current n = result_for (refresh ()) n in
     let count n = current n |> member "cache_read_input_tokens" |> to_int in
     replace "";
@@ -506,7 +608,7 @@ let test_captured_client_cache () =
     Alcotest.(check int) "recovery after a failed refresh" 7 (count 7);
     Fs_compat.save_file_atomic older_path "{pending" |> Result.get_ok;
     let refresh_with_older = Client_cache.prepare_page ~store ~keeper
-        [turn_ref,captured_at; ref_for 6,previous_day] in
+        [preparation turn_ref captured_at; preparation (ref_for 6) previous_day] in
     let check_refresh () =
       let page = refresh_with_older () in
       Alcotest.(check int) "latest file still answers the settled turn" 7
@@ -787,7 +889,7 @@ let test_timeline_cache_windows () =
     save ~cursor:writing_cursor ~encode_window:(older_counter `Null) 60 with_writes;
     save ~cursor ~encode_window:(older_counter (`Int 0)) 61 conversation;
     let page = Client_cache.read_page ~store ~keeper
-        (List.init 64 (fun i -> ref_of (i + 1), now -. 1.)) in
+        (List.init 64 (fun i -> preparation (ref_of (i + 1)) (now -. 1.))) in
     let read n = Client_cache.find page (ref_of n) |> Client_cache.to_json in
     let field n = Client_cache.find page (ref_of n) |> Client_cache.response_field |> fst in
     Alcotest.(check string) "response sums do not change client usage decoding" "request_cache" (field 1);
@@ -845,7 +947,7 @@ let test_timeline_cache_windows () =
         check "session reads survive" 500 row "cache_read_input_tokens";
         let write = if List.mem n [ 52; 53; 54; 58; 60; 62 ] then `Int 6 else `Null in
         let single =
-          Client_cache.read ~store ~keeper ~turn_ref:(ref_of n) ~captured_at:(now -. 1.)
+          Client_cache.read ~store ~keeper (preparation (ref_of n) (now -. 1.))
           |> Client_cache.to_json
         in
         List.iter (fun view ->
@@ -867,7 +969,7 @@ let test_timeline_cache_windows () =
       Alcotest.(check bool) "an unverified session cannot assert a first request" true
         (member "first_request" row = `Null);
       let single =
-        Client_cache.read ~store ~keeper ~turn_ref:(ref_of n) ~captured_at:(now -. 1.)
+        Client_cache.read ~store ~keeper (preparation (ref_of n) (now -. 1.))
         |> Client_cache.to_json
       in
       Alcotest.(check bool) "timeline and detail agree on ownership" true
@@ -922,7 +1024,7 @@ let test_timeline_cache_windows () =
       (read 7 |> member "state" |> to_string);
     let path = latest_store_file store in
     let saved = path ^ ".kept" in
-    let fetch () = Client_cache.read_page ~store ~keeper [ ref_of 1, now -. 1. ] in
+    let fetch () = Client_cache.read_page ~store ~keeper [ preparation (ref_of 1) (now -. 1.) ] in
     Unix.rename path saved;
     Unix.mkdir path 0o700;
     let failed = Fun.protect ~finally:(fun () -> Unix.rmdir path; Unix.rename saved path) fetch in
@@ -1489,6 +1591,8 @@ let () =
             test_diff_turns_structural_and_line_hunks
         ; Alcotest.test_case "compare bytes through reordered and extended blocks" `Quick
             test_carrier_prefix_with_unchanged_blocks
+        ; Alcotest.test_case "only a committed final preparation can own the settlement" `Quick
+            test_capture_receipt_follows_the_final_attempt
         ; Alcotest.test_case "pair a capture with resolved client usage only" `Quick
             test_captured_client_cache
         ; Alcotest.test_case "timeline separates first reports and complete request series" `Quick

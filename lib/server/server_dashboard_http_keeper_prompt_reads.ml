@@ -158,11 +158,13 @@ let read_prompt_index ~config ~keeper ~limit =
   in
   let metrics = Keeper_types_support.keeper_metrics_store config keeper in
   let captures =
-    List.map (fun (e : Capture.index_entry) -> e.ie_turn_ref, e.ie_captured_at) page.ip_entries
+    List.map (fun (e : Capture.index_entry) ->
+      { Usage.turn_ref = e.ie_turn_ref; captured_at = e.ie_captured_at; capture_id = e.ie_capture_id })
+      page.ip_entries
   in
   let version =
     String.concat "\000"
-      (List.map (fun (turn, at) -> Printf.sprintf "%s@%h" (Ids.Turn_ref.to_string turn) at) captures)
+      (List.map (fun (p : Usage.preparation) -> p.capture_id) captures)
   in
   (* Cache the reader for the selected preparations. It validates every
      metrics file it reads, including earlier days, on every request. *)
@@ -216,19 +218,21 @@ let read_capture_with_usage ~config ~keeper ~turn_ref () =
   let open Result.Syntax in
   let key = turn_cache_key ~config ~keeper ~turn_ref in
   let store = Keeper_types_support.keeper_prompt_capture_store config keeper in
-  let* captured_at, body =
+  let* selected, body =
     Read_cache.read prompt_capture_cache ~key
       ~stamp:(fun () -> latest_store_file_stamp store)
       (fun () ->
         let+ capture = Keeper_prompt_capture.read_turn ~config ~keeper ~turn_ref in
-        capture.captured_at, Keeper_prompt_capture.capture_response_to_json ~keeper capture)
+        { Keeper_prompt_client_cache.turn_ref; captured_at = capture.captured_at
+        ; capture_id = capture.capture_id },
+        Keeper_prompt_capture.capture_response_to_json ~keeper capture)
   in
   let metrics = Keeper_types_support.keeper_metrics_store config keeper in
   let+ usage =
-    Read_cache.read prompt_client_cache ~key:(Printf.sprintf "%s\000%h" key captured_at)
+    Read_cache.read prompt_client_cache ~key:(key ^ "\000" ^ selected.capture_id)
       ~stamp:(fun () -> latest_store_file_stamp metrics)
       ~settled:Keeper_prompt_client_cache.cacheable
-      (fun () -> Ok (Keeper_prompt_client_cache.read ~store:metrics ~keeper ~turn_ref ~captured_at))
+      (fun () -> Ok (Keeper_prompt_client_cache.read ~store:metrics ~keeper selected))
   in
   let key, value = Keeper_prompt_client_cache.response_field usage in
   with_response_field key value body

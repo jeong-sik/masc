@@ -884,6 +884,7 @@ let test_metrics_snapshot_unreported_cache_roundtrip () =
       }
     in
     Masc.Keeper_unified_metrics_snapshot.append_metrics_snapshot
+      ~prompt_capture_id:None
       ~config
       ~meta
       ~observation

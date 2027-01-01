@@ -326,6 +326,8 @@ let test_a_streamed_reading_with_no_terminal_usage () =
     ; conversation_id = "conversation"; position = Fresh
     ; usage_scope = Runtime_usage_scope.Conversation_cumulative
     ; count = Running_count count; vendor_total_tokens = None } in
+  let capture_id = Agent_core_sha256.digest_string "prepared for this attempt" in
+  let started = Spend.record_prompt_capture started (Some capture_id) |> Result.get_ok in
   let spend = Spend.observe_client_report started report |> Result.get_ok |> Spend.attempts in
   let telemetry = Agent_core.Types.with_reported_cache_usage
       ~cache_creation_input_tokens:None ~cache_read_input_tokens:None None in
@@ -348,6 +350,8 @@ let test_a_streamed_reading_with_no_terminal_usage () =
   check "the Keeper and the ledger count the same amount"
     (updated.runtime.usage.total_input_tokens - meta.runtime.usage.total_input_tokens = 260);
   let snapshot = only_metrics_row config meta.name in
+  check "the winning attempt binds the settlement to its prompt"
+    (member "prompt_capture_id" snapshot = `String (Agent_core_sha256.to_hex capture_id));
   check "the terminal response remains unmeasured" (member "usage_trust" snapshot = `String "missing");
   let decision = last_decision_row config meta.name |> member "telemetry" in
   check "terminal and stream evidence remain separate"

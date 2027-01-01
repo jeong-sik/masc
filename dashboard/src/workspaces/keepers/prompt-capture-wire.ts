@@ -55,6 +55,8 @@ const PromptBlockSchema = Schema.Struct({
   destination: BlockDestinationSchema,
 })
 
+const CaptureId = Schema.String.pipe(Schema.pattern(/^[a-f0-9]{64}$/))
+
 const cacheInput = {
   input_tokens: Schema.Int,
   cache_read_input_tokens: Schema.Int,
@@ -62,6 +64,7 @@ const cacheInput = {
 }
 const settled = {
   state: Schema.Literal('measured'),
+  capture_link: Schema.optional(Schema.Literal('exact', 'turn')),
   runtime_id: Schema.String,
   excluded_attempts: Schema.optional(Schema.Int),
   excluded_readings: Schema.optional(Schema.Int),
@@ -104,7 +107,7 @@ const decodeClaudeDelivery = Schema.decodeUnknownResult(ClaudeDeliverySchema, { 
 // A client's resolved delta or a single attempt's complete request sum.
 // No raw conversation counter is used as a denominator.
 const ClientCacheSchema = Schema.Union(
-  Schema.Struct({ state: Schema.Literal('unreported', 'unreadable') }),
+  Schema.Struct({ state: Schema.Literal('unreported', 'unreadable', 'capture_unmatched') }),
   Schema.Struct({
     state: Schema.Literal('unresolved'),
     reason: Schema.Literal('baseline_missing', 'counter_regressed', 'invalid_observation', 'scope_unavailable'),
@@ -142,6 +145,7 @@ const RequestCacheSchema = Schema.Union(
 // A new usage scope cannot invalidate the separately captured prompt.
 // Decode each optional observation after validating the enclosing row.
 const cacheFields = {
+  capture_id: Schema.optional(CaptureId),
   client_cache: Schema.optional(Schema.Unknown),
   request_cache: Schema.optional(Schema.Unknown),
 }
@@ -353,6 +357,8 @@ const PromptDiffSchema = Schema.Struct({
   keeper: Schema.String,
   from_turn_ref: Schema.String,
   to_turn_ref: Schema.String,
+  from_capture_id: Schema.optional(CaptureId),
+  to_capture_id: Schema.optional(CaptureId),
   from_captured_at: Schema.Number,
   to_captured_at: Schema.Number,
   summary: Schema.Struct({

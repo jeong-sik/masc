@@ -42,6 +42,8 @@ type attempt =
   { routing_run_id : string
   ; runtime_id : string
   ; lane_attempt_index : int
+  ; prompt_capture_id : Agent_core_sha256.t option
+        (** This attempt's first-round preparation, if the row was written. *)
   ; readings : reading list  (** In the order they were first seen. *)
   }
 
@@ -58,6 +60,13 @@ val start_attempt
   -> runtime_id:string
   -> lane_attempt_index:int
   -> t
+
+val record_prompt_capture : t -> Agent_core_sha256.t option -> (t, unplaced) result
+(** A new attempt starts with no receipt. If the same attempt prepares
+    again, even a failed capture replaces the earlier receipt. *)
+
+val final_prompt_capture : attempt list -> Agent_core_sha256.t option
+(** The final attempt owns the turn even when it emitted no usage. *)
 
 (** A conversation-cumulative count updates that conversation's reading, so
     a repeated frame changes nothing. After a replaced count, the

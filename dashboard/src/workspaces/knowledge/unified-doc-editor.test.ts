@@ -2916,6 +2916,40 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     })
   })
 
+  it('hands off input before the screen can close and ignores events from a previous session', async () => {
+    const id = generateUuidV7()
+    const target = { artifact_id: ART_ID, generation: generateUuidV7() }
+    const block = {
+      id, parent: null, rev: 0, edited_by: 'operator', edited_at: '2026-12-01T10:00:00Z',
+      body: { kind: 'paragraph', text: [] },
+    }
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => jsonResponse({
+      target, mode: 'full', base_publication: 1, base_sha256: 'a'.repeat(64), rev: 0,
+      blocks: [block], threads: [], content: '', next_request_id: generateUuidV7(),
+    })))
+    const open = () => render(html`<${ArtifactDraftEditor}
+      artifactId=${ART_ID} artifactTitle="Tab switch" artifactRevision=${1}
+      initialDirtyBlocks=${unsavedArtifactEdits().get(ART_ID)}
+      onDirtyBlocksChange=${(blocks: DraftDirtyBlockMap, key: string) => keepArtifactEdits(key, blocks)}
+      onClose=${vi.fn()} onNavigate=${vi.fn()}
+    />`)
+    const editor = open()
+    const input = await editor.findByTestId(`draft-block-input-${id}`) as HTMLTextAreaElement
+    act(() => {
+      input.value = 'last input before leaving'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      expect(unsavedArtifactEdits().get(ART_ID)?.[id]?.text).toBe(input.value)
+      editor.unmount()
+    })
+    const back = open()
+    const restored = await back.findByTestId(`draft-block-input-${id}`) as HTMLTextAreaElement
+    expect(restored.value).toBe('last input before leaving')
+    act(() => { bumpSessionEpoch() })
+    fireEvent.input(restored, { target: { value: 'late old input' } })
+    expect(unsavedArtifactEdits().has(ART_ID)).toBe(false)
+    back.unmount()
+  })
+
   it.each(['read failed', 'older block', 'other text at same revision', 'another generation', 'late deletion',
     'reopen after read failed', 'reopen during deletion',
     'session switch during read', 'session switch while waiting'])(

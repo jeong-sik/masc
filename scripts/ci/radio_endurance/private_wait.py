@@ -45,6 +45,11 @@ class SignalWait(timetable.TimedNotices):
         intro=StationClip("Existing","A","station-song.mp3",50,2,Rotation("original",channels=("main",)),
                           hashlib.sha256(old).hexdigest())
         self.air.breaks=StationBreaks(self.store.audio_dir,[*self.air.breaks.short,intro])
+        minute=_kst_ts(18,0)
+        ad=self.store.enqueue_segment(channel='main',speaker='station',kind=SegmentKind.SPOT,now=minute,
+                                      duration=17.67,title='On the hour',audio_file='station-bumper.mp3')
+        self.store.record_station_play(self.store.start_segment(ad["id"],minute), "campaign",minute,None)
+        self.store.finish_segment(ad["id"],now=minute+17.67)
         self.now=_kst_ts(18,4)+49.839
         cut=self.now+141.0
         qtime=cut-51.974
@@ -86,7 +91,7 @@ class SignalWait(timetable.TimedNotices):
                                                 submit_for_review=True,text="바깥의 사람이 문고리를 잡았을 때 의자 소리가 멎었어요.")
             event,=self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
                                          (response["script_id"],)).fetchone()
-            await self.air.scripts.review("editor",response["script_id"],1,Verdict.APPROVE,None,None,event,None)
+            await self.air.scripts.review("editor",response["script_id"],1,Verdict.APPROVE,"멎은 의자 소리를 짚어 질문 너머의 움직임을 더합니다.",None,event,None)
             r['ready']=round(self.now-opened,4)
             await self.air.tick()
             now=self.store.current_segment("main")

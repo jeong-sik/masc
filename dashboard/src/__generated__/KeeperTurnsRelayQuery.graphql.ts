@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<158e7fdd679a7652691f0207a867f4b6>>
+ * @generated SignedSource<<241cd1441b7bc566d04bd7f1a99673c4>>
  * @relayHash 47fb7a614ce84ea3d596c4c8041637f6
  * @lightSyntaxTransform
  */
@@ -13,7 +13,7 @@
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperTurnActivity = "AWAITING_RESPONSE" | "FAILED" | "PREPARING" | "RECEIVING_RESPONSE" | "TOOL_OBSERVED" | "%future added value";
 export type KeeperTurnLane = "AUTONOMOUS" | "CHAT_OPERATION" | "MAINTENANCE" | "%future added value";
-export type KeeperTurnPreparationPhase = "CONTEXT" | "LANE_INPUTS" | "PROMPT" | "SKILLS" | "TASK" | "TOOLS" | "WIKI" | "WORKSPACE_MEMORY" | "WORLD" | "%future added value";
+export type KeeperTurnPreparationPhase = "ADDON_START_WAIT" | "CONTEXT" | "LANE_INPUTS" | "PROMPT" | "SKILLS" | "TASK" | "TOOLS" | "WIKI" | "WORKSPACE_MEMORY" | "WORLD" | "%future added value";
 export type KeeperTurnPreparationState = "ACTIVE" | "CANCELLED" | "PREPARED" | "RAISED" | "REJECTED" | "%future added value";
 export type KeeperTurnResponseChannel = "NO_CONTENT" | "PREFILL" | "TEXT" | "THINKING" | "%future added value";
 export type KeeperTurnToolStage = "EXECUTING" | "REQUESTED" | "%future added value";

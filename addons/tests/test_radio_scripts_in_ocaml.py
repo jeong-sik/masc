@@ -984,6 +984,7 @@ default_host = "host-a"
     async def bring(self, request, verdict="approve", *, status="answered"):
         result = {"status": status}
         if status == "answered":
+            result["patch_walk"] = {"patch_id": "evening", "walk_id": "listen"}
             result["output"] = {"verdict": verdict, "note": "출처와 표현을 점검했습니다.", "sources": [], "excerpt": ""}
         receipt = await self.private("lane_host_result", {"request_id": request, "result": result})
         return receipt["accepted"]
@@ -1036,6 +1037,13 @@ default_host = "host-a"
         await self.call("host-a", "radio_script_redispatch", script_id=script, revision=1,
                         delivery_id="1" * 64, rejected=True)
         self.assertFalse(await self.bring("unknown-1-1"))
+        walk = {"patch_id": "evening", "walk_id": "listen"}
+        for origin in ({}, {"slot": "direct"}, {"slot": "direct", "patch_walk": walk},
+                       {"patch_walk": {"patch_id": "evening", "walk_id": " "}}):
+            result = {"status": "answered", "output": {"verdict": "approve", "note": "OK", "sources": [], "excerpt": ""},
+                      **origin}
+            await self.private("lane_host_result", {"request_id": asked, "result": result}, error=True)
+            self.assertEqual(self.air.scripts._unrecorded("main"), [])
         self.assertEqual(await self.waiting(), waiting)
         self.assertTrue(await self.bring(asked, "revise"))
         self.assertEqual(await self.waiting(), [])

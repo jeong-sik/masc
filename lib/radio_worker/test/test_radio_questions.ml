@@ -96,6 +96,7 @@ let smaller_answers state =
 let approval ?(sources = []) ?(excerpt = "") () =
   `Assoc
     [ "status", `String "answered";
+      "patch_walk", `Assoc ["patch_id", `String "news"; "walk_id", `String "check"];
       "output", `Assoc [ "verdict", `String "approve"; "note", `String "It says something new";
                          "sources", `List (List.map (fun url -> `String url) sources); "excerpt", `String excerpt ] ]
 

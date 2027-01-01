@@ -81,7 +81,9 @@ val ask_again :
 val settle :
   Radio_store_database.writing -> request_id:string -> Yojson.Safe.t -> at:float ->
   ((asked * Radio_store_script.kept) option, string) result
-(** Takes a final result as the host delivers it, and moves the script. Its
+(** Takes a final result as the host delivers it, and moves the script.
+    A successful result must name the answering patch and walk. An answer
+    from a direct model slot cannot decide a script. Its
     author is told unless the script was approved. [None]
     for a question that this station never asked. A result that is delivered
     again, or that comes after the script went on, changes nothing. A result

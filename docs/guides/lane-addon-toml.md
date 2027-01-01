@@ -668,9 +668,14 @@ schema = "schemas/author.json"
 - 서버는 자기 판과 같은 패키지만 붙인다. 판이 없거나 다르면 manifest 를 거절하고, 거절 문장에 두 판을 적는다. exact output 이 없는 패키지에 판이 있어도 거절한다.
 - 이름은 `a-z`, `0-9`, `_` 로 쓰고 소문자로 시작한다.
 - `schema` 는 패키지 루트 기준 상대 경로다. symlink 를 풀어도 패키지 안이어야 한다.
+- `route` 는 출력별 전달 방식이다. 생략하거나 `"lane_or_patch"` 로 지정하면 설치에 연결된
+  모델 레인을 쓰고, 레인 표가 없을 때 Patchbay에 묻는다. `"patch"` 를 지정하면
+  walk만 답할 수 있다. 실행 중인 레지스트리에 해당 레인의 표가 있으면 꺼진 표도
+  충돌로 처리한다. 호스트는 모델에 전송하지 않고 `not_allowed` 를 돌려준다.
+  기존 레인의 응답도 대신 쓰지 않는다. 레지스트리를 읽을 수 없으면 다음 확인까지 기다린다.
 - 파일은 지원되는 출력 schema 검사를 통과하고 object를 설명해야 한다. object마다
   명시적인 `additionalProperties` 정책이 필요하며, 출력 계약은 `true`도 허용한다.
-- description, schema와 요청별 schema 권한은 패키지 값에 들어간다. 선언을 추가·수정·삭제하면
+- description, schema, route와 요청별 schema 권한은 패키지 값에 들어간다. 선언을 추가·수정·삭제하면
   설치 revision이 바뀐다. 이 표가 없는 패키지는 revision이 그대로다.
 
 요청마다 다른 모델 응답 schema를 사용하는 SDK 패키지는 해당 출력에만 권한을 선언한다.

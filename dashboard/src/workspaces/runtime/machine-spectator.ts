@@ -110,6 +110,8 @@ type Input = {
   | { readonly kind: 'pass'; readonly body: object }
 )
 
+const isPass = (input: Input) => input.kind === 'pass'
+
 const sendingLine = (input: Input) => input.sent + (input.held ? ' 누르는 중' : ' 보내는 중…')
 
 const SOUND_UNREADABLE = '소리 정보를 읽지 못했습니다.'
@@ -217,6 +219,12 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const waiting = useRef<Input[]>([])
   const inputGeneration = useRef(0)
   const sendingInput = useRef<Input | null>(null)
+  // Counts the times waiting inputs were dropped: a call on its way then may
+  // not put its untaken keys back in line.
+  const drops = useRef(0)
+  // From asking to let the controller go until that was answered. A key made
+  // meanwhile would take the controller right back.
+  const passing = useRef(false)
   const [keyboard] = useState(() => newKeyboard(source.id))
   const nextPiece = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [waitingCount, setWaitingCount] = useState(0)
@@ -242,14 +250,21 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   }
   // The inputs behind one that did not go through are not sent: they were
   // made for the screen that input was meant to leave. They are named.
-  const dropWaiting = (line: string) => {
-    const behind = nextInLine().join(' ')
-    for (const input of waiting.current) input.settle()
-    waiting.current = []
+  const dropWaiting = (line: string, keep: (input: Input) => boolean = () => false): string => {
+    const kept = waiting.current.filter(keep)
+    const dropped = waiting.current.filter(input => !keep(input))
+    const behind = [...dropped.map(input => input.sent), ...keyboard.waiting()].join(' ')
+    for (const input of dropped) input.settle()
+    waiting.current = kept
+    drops.current += 1
     forgetKeys()
-    setWaitingCount(0)
-    setInputStatus(behind === '' ? line : line + ' · 보내지 않음: ' + behind)
+    setWaitingCount(kept.length)
+    const said = behind === '' ? line : line + ' · 보내지 않음: ' + behind
+    setInputStatus(said)
+    return said
   }
+  // After keys that failed the controller is still let go when that was asked.
+  const dropKeys = (line: string) => dropWaiting(line, isPass)
   // A cleared, disconnected or replaced machine cannot inherit keys made
   // for the old screen. A late answer must not drop the new screen's keys.
   const stopInputs = () => {
@@ -295,6 +310,8 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     // What the last input of this run came to, kept on the line when a
     // later one stops the run.
     let outcome = ''
+    // Keys of this run that failed, said again beside what came after them.
+    let failed = ''
     for (let input = takeInput(); input !== undefined; input = takeInput()) {
       if (!mounted.current || !isEpochCurrent(epoch)) {
         for (const left of [input, ...waiting.current]) left.settle()
@@ -304,10 +321,12 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       }
       if (!input.ready()) {
         waiting.current.unshift(input)
-        dropWaiting((outcome === '' ? '' : outcome + ' · ') + '화면이 끊겨 입력을 멈췄습니다.')
-        return
+        const line = (outcome === '' ? '' : outcome + ' · ') + '화면이 끊겨 입력을 멈췄습니다.'
+        failed = isPass(input) ? dropWaiting(line) : dropKeys(line)
+        continue
       }
       const generation = inputGeneration.current
+      const dropsBefore = drops.current
       sendingInput.current = input
       reportInput(sendingLine(input))
       let failure: string | null = null
@@ -324,25 +343,29 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       }
       if (!mounted.current || !isEpochCurrent(epoch) || generation !== inputGeneration.current) continue
       if (failure !== null) {
-        dropWaiting(input.sent + ' 실패: ' + failure)
+        failed = dropKeys(input.sent + ' 실패: ' + failure)
         continue
       }
-      let { sent } = input
+      // Taken back while this piece was on its way, the key is not held any more.
+      let line = input.held && !keyboard.idle ? sendingLine(input) : input.sent + ' 전달됨'
       if (input.kind === 'press') {
         const { keys } = input.body
         const taken = keysTaken(input.body, answer)
         if (taken === null) {
-          dropWaiting(sent + ' 보냄 · 몇 개가 들어갔는지 확인하지 못했습니다')
+          failed = dropKeys(input.sent + ' 보냄 · 몇 개가 들어갔는지 확인하지 못했습니다')
           continue
         }
         if (taken < keys.length) {
-          // The call ran long and stopped here; the rest goes first in the next one.
-          waiting.current.unshift(pressOf({ keys: keys.slice(taken) }))
-          sent = keys.slice(0, taken).join(' ')
+          // The call ran long and stopped here; the rest goes first in the
+          // next one, unless it was taken back meanwhile.
+          const rest = pressOf({ keys: keys.slice(taken) })
+          line = keys.slice(0, taken).join(' ') + ' 전달됨'
+          if (drops.current === dropsBefore) waiting.current.unshift(rest)
+          else line += ' · 보내지 않음: ' + rest.sent
         }
       }
-      // Taken back while this piece was on its way, the key is not held any more.
-      outcome = input.held && !keyboard.idle ? sendingLine(input) : sent + ' 전달됨'
+      outcome = failed === '' ? line : failed + ' · ' + line
+      failed = ''
       reportInput(outcome)
     }
   }
@@ -353,26 +376,32 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   // Lets the controller go, after the keys made before it. Resolves once that
   // was answered or dropped.
   const sendPass = (ready: () => boolean) => {
-    if (!isEpochCurrent(epoch)) return Promise.resolve()
+    if (!isEpochCurrent(epoch) || passing.current) return Promise.resolve()
+    passing.current = true
     const now = performance.now()
+    keyboard.letGo(now)
     for (let turn = keyboard.next(now); turn.kind === 'move'; turn = keyboard.next(now)) {
       waiting.current.push(pressOf(turn.move))
     }
-    return new Promise<void>((settle) => {
+    return new Promise<void>((resolve) => {
+      const settle = () => {
+        passing.current = false
+        resolve()
+      }
       waiting.current.push({ kind: 'pass', path: '/api/v1/dos/pass', body: {}, sent: '컨트롤러 놓기', held: false, ready, settle })
       drainSoon()
     })
   }
   // A button pressed without a pointer: its length says nothing.
   const tap = (key: string) => {
-    if (!live()) return
+    if (!live() || passing.current) return
     const now = performance.now()
     keyboard.down('button', key, key, now)
     keyboard.up('button', key, now)
     drainSoon()
   }
   const keyDown = (hand: Hand, id: string, key: string) => {
-    if (!live()) return
+    if (!live() || passing.current) return
     keyboard.down(hand, id, key, performance.now())
     drainSoon()
   }

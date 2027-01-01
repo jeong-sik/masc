@@ -2256,6 +2256,18 @@ For a minimum gap between starts, set `notice_repeat_seconds = 60` under
 channel. A preview consumes no time. A skipped start still counts across
 restarts. The default is 0 and the maximum is 3,600 seconds.
 
+During a scheduled programme, the presenter can read
+`radio_status.channel.next_break.timed_notice` while a song plays and the next
+break is free. `opens_at` is the station window in Unix seconds.
+`seconds_after_track` is the number of whole seconds from the current song's
+end to that opening. Include the introduction when comparing recording
+lengths. Zero leaves no full second before the opening. The preview checks
+the window at song end and the next station minute for a playable ad or
+campaign. Without station minutes it looks up the next individual booking.
+It considers a repeat limit that expires inside the window and still shows
+the original minute. It makes no reservation. A pending script, queue, live question
+or listener hold can suppress the preview. Playout checks again at the cut.
+
 To air one notice at set times instead, list minutes of the hour under
 `[station]`, for example `timed_minutes = [0, 30]`. Each minute opens a
 window of `timed_window_seconds` (default 480, from 60 to 1,800). The first gap inside it airs one station ID or promo

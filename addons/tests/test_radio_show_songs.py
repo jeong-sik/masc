@@ -106,7 +106,7 @@ class ShowSongTests(reserve.ReserveStation):
                          [(self.new["id"], False), (self.sea["id"], True)])
         self.assertEqual(await self.fill(), self.sea["id"])
 
-    async def before_campaign(self, room, *, repeat=False, delay=1):
+    async def before_campaign(self, room, *, repeat=False, delay=1, last_delay=None):
         """The editor's first choice lasts 221 s. The next one lasts 183 s."""
         short = self.store.upsert_track(track_id="EFGHIJKLMNO", source=TrackSource.YOUTUBE,
                                         artist="여울", title="강가", seconds=183)
@@ -130,6 +130,16 @@ class ShowSongTests(reserve.ReserveStation):
         reel = self.air.breaks
         self.air.breaks = StationBreaks(self.store.audio_dir, [*reel.short, *reel.music, ad])
         self.assertTrue(self.air.breaks.available(ad.filename))
+        if last_delay is not None:
+            self.rewrite("[station]", "[station]\ntimed_rest_seconds = 3600")
+            if playing := self.store.current_segment():
+                self.store.finish_segment(playing["id"], now=playing["ends_at"])
+            previous = booked - 3600
+            at = previous + last_delay
+            prior = self.store.enqueue_segment(kind=SegmentKind.SPOT, speaker="station", duration=ad.duration,
+                                               audio_file=ad.filename, now=at)
+            self.store.record_station_play(self.store.start_segment(prior["id"], at), "ad", previous, None)
+            self.store.finish_segment(prior["id"], now=at + ad.duration)
         # A six-second presenter intro and a full song precede the open interval.
         self.now = booked - room - 6 - self.train["seconds"]
         await self.air.tick()
@@ -150,6 +160,17 @@ class ShowSongTests(reserve.ReserveStation):
 
     async def test_song_list_uses_only_time_after_the_current_song(self):
         booked, short = await self.before_campaign(200)
+        playing = self.store.current_segment()["id"]
+        for view in ({}, {"discussion": True}, {"music_reserve_only": True}):
+            status = await self.call("host-a", "radio_status", channel="main", **view)
+            cue = status["channel"]["next_break"]["timed_notice"]
+            self.assertEqual((cue["opens_at"], cue["seconds_after_track"]), (booked, 200))
+            self.now += 0.25
+        for actor in ("guest-c", "editor", "host-b"):
+            status = await self.call(actor, "radio_status", channel="main", discussion=True)
+            self.assertNotIn("timed_notice", status["channel"]["next_break"])
+        self.assertEqual(self.store.current_segment()["id"], playing)
+        self.assertFalse(self.store.next_queued("main"))
         intro = await self.boundary()
         self.assertEqual(intro["started_at"], booked - 200)
         song = await self.boundary()
@@ -159,6 +180,57 @@ class ShowSongTests(reserve.ReserveStation):
         await self.air.tick()
         spot = self.store.current_segment()
         self.assertEqual((spot["audio_file"], spot["started_at"]), ("spot-1630.mp3", booked))
+
+    async def test_notice_window_already_open_at_song_end_leaves_no_room_for_another_song(self):
+        booked, _ = await self.before_campaign(-10)
+        status = await self.call("host-a", "radio_status", channel="main", discussion=True)
+        cue = status["channel"]["next_break"]["timed_notice"]
+        self.assertEqual((cue["opens_at"], cue["seconds_after_track"]), (booked, 0))
+        self.assertEqual(self.store.current_segment()["ends_at"], booked + 10)
+        spot = await self.boundary()
+        self.assertEqual((spot["audio_file"], spot["started_at"]), ("spot-1630.mp3", booked + 10))
+
+    async def test_the_host_sees_no_notice_room_when_the_listener_has_priority(self):
+        await self.before_campaign(200)
+
+        async def moment():
+            info = await self.call("host-a", "radio_status", channel="main")
+            return info["channel"]["next_break"]
+
+        self.assertIn("timed_notice", await moment())
+        self.store.add_listener_request(channel="main", listener_name="L", query_text="신청", now=self.now)
+        held = await moment()
+        self.assertTrue(held["request_holds_fill"])
+        self.assertNotIn("timed_notice", held)
+        self.assertEqual(self.store.count_pending_requests("main"), 1)
+
+    async def test_an_unavailable_booking_is_not_a_deadline_for_the_presenter(self):
+        await self.before_campaign(200)
+        (self.store.audio_dir / "spot-1630.mp3").unlink()
+        status = await self.call("host-a", "radio_status", channel="main", discussion=True)
+        self.assertNotIn("timed_notice", status["channel"]["next_break"])
+
+    async def test_a_campaign_with_its_own_minute_still_gives_the_presenter_a_cut(self):
+        booked, _ = await self.before_campaign(200)
+        self.rewrite("timed_minutes = [0, 30]\n", "")
+        self.assertFalse(self.config.station.timed_minutes)
+        view = await self.call("host-a", "radio_status", channel="main", discussion=True)
+        self.assertEqual(view["channel"]["next_break"]["timed_notice"],
+                         {"opens_at": booked, "seconds_after_track": 200})
+
+    async def test_an_ad_that_becomes_playable_partway_through_its_window_keeps_its_original_minute(self):
+        booked, _ = await self.before_campaign(200, last_delay=30)
+        view = await self.call("host-a", "radio_status", channel="main", discussion=True)
+        self.assertEqual(view["channel"]["next_break"]["timed_notice"],
+                         {"opens_at": booked, "seconds_after_track": 200})
+        self.now = booked + 30
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["audio_file"], "spot-1630.mp3")
+
+    async def test_a_repeat_limit_that_leaves_no_time_to_finish_the_ad_suppresses_the_hint(self):
+        await self.before_campaign(200, last_delay=53)
+        view = await self.call("host-a", "radio_status", channel="main", discussion=True)
+        self.assertNotIn("timed_notice", view["channel"]["next_break"])
 
     async def test_measured_introduction_moves_to_the_next_choice_without_waiting_for_the_cut(self):
         # The first song alone fits. Its recorded introduction makes the pair too long.

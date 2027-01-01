@@ -13,7 +13,9 @@ export type Installation = {
 }
 export type Manifest = {
   source_sha: string; binary_sha256: string; dashboard_identity: unknown
-  inputs: Record<string, string>; runs: Installation[]; passed: boolean; stage: string
+  inputs: Record<string, string>; runs: Installation[]; passed: boolean; active_run?: number
+  stage: 'prepare' | 'install' | 'init' | 'refusals-fixtures' | 'complete' | 'report'
+    | `${Phase}-startup` | `${Phase}-browser` | `${Phase}-shutdown`
   failure_kind?: 'child_failed' | 'child_timeout' | 'probe_failed' | 'incomplete_evidence' | 'report_failed'
   cancelled_signal?: number
 }
@@ -64,6 +66,7 @@ summary{font-weight:600;padding:8px 0}
 
 type Receipt = {
   passed: boolean; checks: string[]; screenshots: Record<string, unknown>
+  readbackSha256: unknown
   failure?: { check?: string; stage?: string }
 }
 type Item = { html: string; confirmed: boolean }
@@ -72,7 +75,7 @@ function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function receipt(folder: string, phase: Phase, sha: string): Receipt | undefined {
+function receipt(folder: string, run: number, phase: Phase, sha: string): Receipt | undefined {
   const path = join(folder, `${phase}-result.json`)
   if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return
   let row: unknown
@@ -82,14 +85,20 @@ function receipt(folder: string, phase: Phase, sha: string): Receipt | undefined
     if (error instanceof SyntaxError) return // Interrupted while writing this phase.
     throw error
   }
-  if (!record(row) || row.phase !== phase || row.sourceSha !== sha || !record(row.screenshots)
+  if (!record(row) || row.run !== run || row.phase !== phase || row.sourceSha !== sha || !record(row.screenshots)
       || !Array.isArray(row.checks) || !row.checks.every(key => typeof key === 'string')
       || (row.failure !== undefined && !record(row.failure))) return
-  return { passed: row.passed === true, checks: row.checks, screenshots: row.screenshots,
+  return { passed: row.passed === true, checks: row.checks, screenshots: row.screenshots, readbackSha256: row.readbackSha256,
     failure: row.failure && {
       check: typeof row.failure.check === 'string' ? row.failure.check : undefined,
       stage: typeof row.failure.stage === 'string' ? row.failure.stage : undefined,
     } }
+}
+
+function verifiedFile(path: string, expected: unknown) {
+  if (typeof expected !== 'string' || !lstatSync(path, { throwIfNoEntry: false })?.isFile()) return
+  const data = readFileSync(path)
+  if (createHash('sha256').update(data).digest('hex') === expected) return data
 }
 
 function badge(ok: boolean, positive: string, negative: string) {
@@ -112,15 +121,19 @@ function installation(evidence: string, n: number, manifest: Manifest, controls:
     throw new Error('unexpected installation evidence path')
   const run = manifest.runs.find(row => row.run === n)
   if (!run) return { html: `<section id="run-${n}"><h2>설치 ${n}</h2>설치 검사 기록 없음</section>`, confirmed: false }
-  const preset = receipt(folder, 'preset', manifest.source_sha)
-  const restart = receipt(folder, 'refusals', manifest.source_sha)
+  const preset = receipt(folder, n, 'preset', manifest.source_sha)
+  const restart = receipt(folder, n, 'refusals', manifest.source_sha)
+
+  function readback(name: string, label: string, row: Receipt | undefined): Item {
+    const confirmed = verifiedFile(join(folder, name + '-readback.json'), row?.readbackSha256) !== undefined
+    return { confirmed, html: `<li><span>${label}</span> ${badge(confirmed, '확인', '미확인')}</li>` }
+  }
 
   function picture(name: string, caption: string): Item {
     const path = join(folder, name + '.png')
     const missing = { html: `<figure><figcaption>${caption}</figcaption>캡처 미확인</figure>`, confirmed: false }
-    if (!preset || !lstatSync(path, { throwIfNoEntry: false })?.isFile()) return missing
-    const image = readFileSync(path)
-    if (createHash('sha256').update(image).digest('hex') !== preset.screenshots[name]) return missing
+    const image = verifiedFile(path, preset?.screenshots[name])
+    if (!image) return missing
     return { confirmed: true, html: `<figure><figcaption>${caption}</figcaption>
 <div class="frame" tabindex="0"><img alt="${caption}" src="data:image/png;base64,${image.toString('base64')}"></div></figure>` }
   }
@@ -158,7 +171,9 @@ function installation(evidence: string, n: number, manifest: Manifest, controls:
     observation('모델 흐름의 입력란과 선택값 너비', preset, 'panel-1440', 'panel-390', 'panel-320', 'panel-unwired'),
     observation('모듈 ID 입력 후 Tab과 Enter로 모델 호출 추가', preset, 'panel-keyboard'),
     observation('연결 부족 경고 해제와 저장본 유지', preset, 'panel-recovery'),
-    observation('재시작 뒤 배선', restart, 'restarted-cables-match-saved', 'restarted-patch-disabled'),
+    readback('preset', '저장 직후 조회한 JSON과 영수증 일치', preset),
+    observation('재시작 뒤 배선', restart, 'original-readback', 'restarted-cables-match-saved', 'restarted-patch-disabled'),
+    readback('refusal', '재시작 뒤 조회한 JSON과 영수증 일치', restart),
     ...Object.entries(controls).map(([id, { label }]) =>
       observation(label, restart, `${id}-accepted`, `${id}-disabled`)),
     observation('지원하지 않는 출력 거절', restart, 'unsupported-sources-refused'),

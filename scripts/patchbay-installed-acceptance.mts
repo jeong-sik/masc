@@ -6,13 +6,14 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import {
-  closeSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync,
+  closeSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { constants } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setImmediate, setTimeout as delay } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import type { Controls, Installation, Manifest, Phase } from './patchbay-installed-report.mts'
 
@@ -35,6 +36,7 @@ function required(key: keyof typeof values) {
 const binary = resolve(required('binary')), dashboard = resolve(required('dashboard'))
 const sha = required('source-sha'), cache = resolve(required('browser-cache'))
 const output = resolve(required('output')), scratch = join(output, 'private'), evidence = join(output, 'evidence')
+const inputs = join(scratch, 'inputs')
 assert.match(sha, /^[a-f0-9]{40}$/)
 mkdirSync(dirname(output), { recursive: true })
 mkdirSync(output)
@@ -51,6 +53,11 @@ function save() {
   const pending = join(scratch, 'acceptance.json')
   writeFileSync(pending, JSON.stringify(manifest, null, 2) + '\n')
   renameSync(pending, join(evidence, 'acceptance.json'))
+}
+
+function entering(stage: Manifest['stage']) {
+  manifest.stage = stage
+  save()
 }
 
 function checkSource() {
@@ -143,14 +150,19 @@ async function execute(run: Environment, command: string, args: string[], option
   return stdout
 }
 
-async function verifyInputs(run: Environment) {
+// Both installations consume the committed bytes we checked, including the
+// viewer loaded at the end. A later edit in the checkout cannot change them.
+async function prepareInputs() {
+  const run = { cwd: scratch, env: { HOME: scratch, PATH: process.env.PATH } }
   for (const path of [driver, viewer, browser, installer, runtime, examples]) {
     const committed = await execute(run, 'git', ['-C', repo, 'show', `${sha}:${path}`])
     assert(committed.equals(readFileSync(join(repo, path))), `edited input: ${path}`)
+    const snapshot = join(inputs, path)
+    mkdirSync(dirname(snapshot), { recursive: true })
+    writeFileSync(snapshot, committed, { flag: 'wx', mode: 0o400 })
     manifest.inputs[path] = digest(committed)
   }
-  const actual = await execute(run, binary, ['build-commit'])
-  assert.equal(actual.toString().trim(), sha)
+  symlinkSync(join(repo, 'dashboard/node_modules'), join(inputs, 'dashboard/node_modules'), 'dir')
 }
 
 const install = `
@@ -164,8 +176,8 @@ install_server_and_dashboard "$2" "$3" "$4" workspace
 
 // Use the same TOML implementation as the installed dashboard journey.
 function fixtures() {
-  const { parse, stringify } = createRequire(join(repo, 'dashboard/package.json'))('smol-toml')
-  const { patch, cable, accepted, refused, runtime: settings } = parse(readFileSync(join(repo, examples), 'utf8')) as {
+  const { parse, stringify } = createRequire(join(inputs, browser))('smol-toml')
+  const { patch, cable, accepted, refused, runtime: settings } = parse(readFileSync(join(inputs, examples), 'utf8')) as {
     runtime: { transport: { host: string; https_port: number }; reactive: { enabled: boolean } }
     patch: { enabled: boolean; operator_authority: boolean }
     cable: { id: string; to: string; from?: string }
@@ -238,7 +250,9 @@ async function ready(run: Environment, installed: string, workspace: string, por
 }
 
 let controls: Controls = {}
-async function probe(number: number) {
+async function probe(number: number, fixture: ReturnType<typeof fixtures>) {
+  manifest.active_run = number
+  entering('prepare')
   const cwd = join(scratch, `run-${number}`)
   const home = join(cwd, 'home'), workspace = join(cwd, 'workspace'), prefix = join(cwd, 'prefix')
   const isolated = {
@@ -249,28 +263,25 @@ async function probe(number: number) {
   mkdirSync(workspace)
   for (const dir of Object.values(isolated)) mkdirSync(dir, { mode: 0o700 })
   const env: NodeJS.ProcessEnv = {
-    ...isolated, MASC_OTEL_ENABLED: '0', PLAYWRIGHT_BROWSERS_PATH: cache,
+    ...isolated, MASC_HOST: fixture.host, MASC_OTEL_ENABLED: '0', PLAYWRIGHT_BROWSERS_PATH: cache,
   }
   for (const key of ['PATH', 'LANG', 'LC_ALL', 'LD_LIBRARY_PATH']) {
     if (process.env[key] !== undefined) env[key] = process.env[key]
   }
   const run = { cwd, env }
-  manifest.stage = 'prepare'
-  await verifyInputs(run)
-  const fixture = fixtures()
-  env.MASC_HOST = fixture.host
-  controls = fixture.accepted
-  manifest.stage = 'install'
-  await execute(run, 'bash', ['-c', install, 'patchbay-install', repo, dashboard, prefix, binary],
+  const actual = await execute(run, binary, ['build-commit'])
+  assert.equal(actual.toString().trim(), sha)
+  entering('install')
+  await execute(run, 'bash', ['-c', install, 'patchbay-install', inputs, dashboard, prefix, binary],
     { log: 'install.log' })
   const installed = join(prefix, 'masc')
   const installedDigest = digest(readFileSync(installed))
   assert.equal(installedDigest, manifest.binary_sha256)
   assert.deepEqual(identity(join(prefix, 'assets/dashboard')), manifest.dashboard_identity)
-  manifest.stage = 'init'
+  entering('init')
   await execute(run, installed, ['init', '--config-only', '--base-path', workspace], { log: 'init.log' })
   const config = join(workspace, '.masc/config')
-  writeFileSync(join(config, 'runtime.toml'), readFileSync(join(repo, runtime), 'utf8') + '\n' + fixture.runtime)
+  writeFileSync(join(config, 'runtime.toml'), readFileSync(join(inputs, runtime), 'utf8') + '\n' + fixture.runtime)
   const keepers = join(config, 'keepers')
   mkdirSync(keepers, { recursive: true })
   for (const name of readdirSync(keepers)) if (name.endsWith('.toml')) unlinkSync(join(keepers, name))
@@ -285,20 +296,19 @@ async function probe(number: number) {
   save()
 
   async function journey(phase: Phase) {
-    manifest.stage = phase + '-startup'
-    save()
+    entering(`${phase}-startup`)
     const port = await loopbackPort(fixture.host)
     const server = start(run, installed, ['--port', String(port), '--base-path', workspace],
       { log: phase + '-server.log' })
     try {
       const origin = await ready(run, installed, workspace, port, server)
       assert(server.child.exitCode === null && server.child.signalCode === null)
-      manifest.stage = phase + '-browser'
-      save()
-      const request = { origin, workspace, output: resultDir, phase, sourceSha: sha, ...fixture.request }
-      await execute(run, process.execPath, [join(repo, browser)],
+      entering(`${phase}-browser`)
+      const request = { origin, workspace, run: number, output: resultDir, phase, sourceSha: sha, ...fixture.request }
+      await execute(run, process.execPath, [join(inputs, browser)],
         { log: phase + '-browser.log', input: JSON.stringify(request) })
       assert(server.child.exitCode === null && server.child.signalCode === null)
+      entering(`${phase}-shutdown`)
     } finally {
       server.stop()
       const code = await server.closed
@@ -311,6 +321,7 @@ async function probe(number: number) {
 
   await journey('preset')
   // Install disabled examples only after the first server has fully exited.
+  entering('refusals-fixtures')
   const patchDir = join(config, 'patches')
   mkdirSync(patchDir, { recursive: true })
   for (const { id, content } of fixture.patches)
@@ -337,7 +348,8 @@ async function publish() {
   try {
     if (Object.hasOwn(manifest.inputs, viewer)) {
       // The viewer is executable. Load it only after verifying its committed bytes.
-      const { report } = await import('./patchbay-installed-report.mts')
+      const { report }: typeof import('./patchbay-installed-report.mts') =
+        await import(pathToFileURL(join(inputs, viewer)).href)
       const result = report(evidence, manifest, controls)
       if (manifest.passed && !result.complete) {
         manifest.passed = false
@@ -363,15 +375,21 @@ async function publish() {
     privateError('report-error.log', error)
   } finally {
     cancelled()
+    if (manifest.passed) manifest.stage = 'complete'
     save()
     console.log(JSON.stringify({ kind: 'a12-installed-acceptance', ...manifest }))
   }
 }
 
 try {
+  save()
   checkSource()
-  for (const n of [1, 2]) await probe(n)
-  manifest.stage = 'complete'
+  await prepareInputs()
+  const fixture = fixtures()
+  controls = fixture.accepted
+  for (const n of [1, 2]) await probe(n, fixture)
+  delete manifest.active_run
+  entering('report')
   manifest.passed = true
 } catch (error) {
   process.exitCode = 1

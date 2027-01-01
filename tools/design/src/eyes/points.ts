@@ -48,7 +48,7 @@ export function pointOf(e: Element, s: CSSStyleDeclaration, { numbers, pen, wear
     const sizes = { width: px(wide), height: px(wide) }, seen = `fill="${ink.slice(0, 7)}"${ink.length > 7 ? ` fill-opacity="${Math.round((parseInt(ink.slice(7), 16) / 255) * 100) / 100}"` : ''}`
     return [{
       tag: '::marker', at: areaOf(new DOMRect(x, y, wide, wide)), kids: [],
-      style: { ...sizes, ...(hangs ? { 'position': 'absolute' } : { 'display': 'inline-block', 'vertical-align': px(up - lower - side - rim) }), ...(opens ? {} : kind === 'circle' ? { ...rimmed, ...round } : { 'background-color': ink, ...(kind === 'disc' ? round : {}) }) },
+      style: { ...sizes, ...(s.pointerEvents === 'none' ? { 'pointer-events': 'none' } : {}), ...(hangs ? { 'position': 'absolute' } : { 'display': 'inline-block', 'vertical-align': px(up - lower - side - rim) }), ...(opens ? {} : kind === 'circle' ? { ...rimmed, ...round } : { 'background-color': ink, ...(kind === 'disc' ? round : {}) }) },
       asked: { ...sizes, ...(hangs ? { left: px(x - left), top: px(y - top) } : {}) }, attributes: opens ? { class: 'triangle' } : {},
       ...(opens ? { drawing: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="${sizes.width.slice(0, -2)}" height="${sizes.height.slice(0, -2)}"><path d="${kind === 'disclosure-open' ? 'M0 7H100L50 93Z' : 'M0 0L86 50L0 100Z'}" ${seen}/></svg>` } : {}),
     }]

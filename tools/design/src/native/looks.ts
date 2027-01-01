@@ -26,14 +26,14 @@ function cornersOf(style: Style, { w, h }: Pick<Area, 'w' | 'h'>): Corners {
   return [fit(a), fit(b), fit(c), fit(d)]
 }
 
-/** A line around it that takes no room, so far outside of its edge. */
+/** A line around it that takes neither room nor a touch, so far outside of its edge. */
 export function ringOf(style: Style, corners: Corners, { x, y, w, h }: Area): Free | undefined {
   const width = px(style['outline-width']), colour = colourOf(style['outline-color']), far = px(style['outline-offset']) + width
   if (style['outline-style'] === undefined || !width || !colour) return undefined
   const edge: Edge = { width, colour, dashed: /dashed|dotted/.test(style['outline-style']) }, beside = { px: -far }, round = (r: number) => (r ? Math.max(0, r + far) : 0), [a, b, c, d] = corners
   return {
     from: { top: beside, right: beside, bottom: beside, left: beside }, held: false,
-    node: { ...PLAINLY, ...EMPTY, at: { x: x - far, y: y - far, w: w + 2 * far, h: h + 2 * far }, width: FILLS, height: FILLS, look: { ...BARE, edges: { top: edge, right: edge, bottom: edge, left: edge }, corners: [round(a), round(b), round(c), round(d)] } },
+    node: { ...PLAINLY, ...EMPTY, through: 'all', at: { x: x - far, y: y - far, w: w + 2 * far, h: h + 2 * far }, width: FILLS, height: FILLS, look: { ...BARE, edges: { top: edge, right: edge, bottom: edge, left: edge }, corners: [round(a), round(b), round(c), round(d)] } },
   }
 }
 

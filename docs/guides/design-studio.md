@@ -516,6 +516,8 @@ HTML과 스크립트는 글자로 보여 줍니다. 그림과 글꼴은 내려�
 iOS는 `Button {}` 안, Android는 `clickable(role = Role.Button) {}` 안, React Native는 `onPress`, Flutter는 `onPressed`입니다.
 링크가 가던 주소는 `screen.json`에 있습니다.
 이름이 같은 라디오 단추는 하나를 켜면 나머지가 꺼집니다. 한 묶음이 페이지와 화면에 붙은 막대에 나뉘어 있을 때만 서로 꺼지지 않으니, 그때는 앱에서 하나로 묶습니다.
+고르는 목록(`<select>`)은 누르면 열리고, 고른 글로 바뀝니다. 닫힌 모습은 시안 그대로이고, 열린 모습은 휴대폰마다 다릅니다.
+처음부터 펼쳐 둔 목록(`multiple`이나 `size`를 준 것)은 글을 적는 칸으로 나오니 앱의 고르개로 바꿉니다. 묶음 이름(`<optgroup>`)은 나오지 않습니다.
 비밀번호 칸(`<input type="password">`)에 적은 글은 앱에서도 점으로 보입니다.
 시안에서 꺼 둔(`disabled`) 버튼과 칸은 앱에서도 꺼져 있습니다. 꺼 둔 부품은 이름으로 알 수 있습니다. 꺼진 `fieldset` 안에 놓아서 껐으면 `OrderButtonOff`, 부품에 `disabled`를 줘서 껐으면 `OrderButtonDisabled`입니다.
 

@@ -358,8 +358,11 @@ participating Keepers through Patchbay cables.
   This field is null until both voices finish on air. It stays null after
   interruption or withdrawal of the opening. Later answers cannot replace it.
   A started clip gives no guarantee of playback on a listener's device.
-  A handover in `channel.active_shift.previous_show_handover` also includes
-  the preceding slot's `panel_recap` for review. After a reading slot, with any
+  In `channel.active_shift.previous_show_handover`, `closing_words` carries the
+  final 240 characters of the last presenter's line if it finished in full by
+  the cut. A partial or still playing line keeps its speaker and yields null
+  for the words. The handover also includes the preceding slot's `panel_recap`
+  for review. After a reading slot, with any
   empty hours after it, it names no presenter; `last_reading` and `last_track`
   are the last book and song since that slot began.
 - **Voice mastering & synthesis fallback chain**: ElevenLabs API → optional MASC

@@ -597,12 +597,17 @@ class ShiftsStoreMixin(StoreSession):
         }
 
     def previous_show_handover(self, channel: str, before_ts: float) -> dict | None:
-        """Return the last spoken segment and track before `before_ts` for smooth baton-pass continuity."""
+        """Keep the last speaker even if their final words cannot be confirmed."""
         cid = slug(channel, "channel")
+        # A programme boundary can mark a partly played recording finished.
+        # Select the speaker first so an older goodbye cannot replace that turn.
         voice_row = self.db.execute(
             """
-            SELECT speaker, speaker_name, text, started_at FROM segments
-            WHERE channel = ? AND kind = ? AND status IN (?, ?) AND started_at < ?
+            SELECT speaker, speaker_name,
+                   CASE WHEN status = ?3 AND duration > 0 AND ends_at >= started_at + duration
+                             AND ends_at <= ?5 THEN substr(text, -240) END AS closing_words
+            FROM segments
+            WHERE channel = ?1 AND kind = ?2 AND status IN (?3, ?4) AND started_at < ?5
               AND is_panel = 0 AND audio_file IS NOT NULL AND speaker != 'station'
               AND (NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=segments.id)
                    OR EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=segments.id))
@@ -616,7 +621,7 @@ class ShiftsStoreMixin(StoreSession):
         return {
             "previous_host": voice_row["speaker"] if voice_row else None,
             "previous_host_name": voice_row["speaker_name"] if voice_row else None,
-            "closing_words": (voice_row["text"] or "")[:240] if voice_row else None,
+            "closing_words": voice_row["closing_words"] if voice_row else None,
             "last_track": last_track,
         }
 

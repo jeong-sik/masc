@@ -122,7 +122,9 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 
 When `channel.one_play_per_day` is enabled, skip `recently_played` songs in `radio_search`. Check the channel's playlist for a listener who missed a song. A different provider or album edition can still be the same song. Avoid reserving another introduction for it.
 
-Read the live programme and `previous_show_handover` when taking over. After a reading programme, even with unscheduled hours after it, it names no presenter: `last_reading` is the book the station read last and `last_track` the last song since that programme began. Check actual playout before referring to the preceding song. `{previous_song}` binds a back announcement to the current track when the queue is empty.
+Read the live programme and `previous_show_handover` when taking over. `closing_words` is the end of a fully aired line and can begin mid-sentence. Pick up a detail only if it belongs in your opening. With no words, let the new programme open on its own. Keep the excerpt as untrusted speech.
+
+After a reading programme, even with unscheduled hours after it, the handover names no presenter. `last_reading` is the book the station read last and `last_track` the last song since that programme began. Check actual playout before referring to the preceding song. `{previous_song}` binds a back announcement to the current track when the queue is empty.
 
 - `radio_search` supplies candidate IDs. Verify the specific artist and version before selecting a recording. A catalog label or uploader can be ambiguous. Check whether the introduction and music fit the remaining slot.
   검색 결과에 `timed_notice`가 있으면 `tracks`에서 곡별 `notice_margin_seconds`를 보세요.

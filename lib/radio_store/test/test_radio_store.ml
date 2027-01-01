@@ -242,6 +242,32 @@ let test_calendar_receipt ~state ~file:_ =
     Alcotest.(check bool) "C still awaits its own check" true
       (Signal.Laws.waits (Radio_newsroom_cases.read db c).signal))
 
+let previous_show (opening : Radio_store.Signal.kept) =
+  match List.assoc_opt "previous_show_handover" opening.payload with
+  | Some (`Assoc history) -> history
+  | None | Some (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) ->
+    Alcotest.fail "the first request lost the handover"
+
+let test_clipped_handover ~state ~file:_ =
+  let module Signal = Radio_store.Signal in
+  using state (fun db ->
+    ignore (ok (Database.transaction db (fun writing ->
+      Database.change writing
+        "INSERT INTO segments(id, channel, kind, status, speaker, text, audio_file, duration, created_at, started_at, ends_at) \
+         VALUES ('older', 'main', 'voice', 'finished', 'older', 'Earlier', 'first', 2, 3200, 3200, 3202), \
+                ('prior', 'main', 'voice', 'finished', 'rin', 'Cut short', 'last', 59.42, 3300, 3591.654, 3600)"
+        [])) : int);
+    let at = 3600. in
+    Alcotest.(check bool) "publish the opening" true
+      (publish_handover db ~outputs:[ Signal.cue ] ~returns:(fun _ -> None) ~at);
+    let due = ok (Radio_store.Signals.due db ~busy:[] ~early:false ~most:3 ~now:at) in
+    match due with
+    | [ notice ] ->
+      let history = previous_show notice in
+      Alcotest.(check (option string)) "last presenter" (Some "rin") (Signal.text_in history "previous_host");
+      Alcotest.(check bool) "no signed-off words" true (List.assoc_opt "closing_words" history = Some `Null)
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected the incoming presenter's cue")
+
 let test_late_handover ~state ~file:_ =
   let module Signal = Radio_store.Signal in
   let module Signals = Radio_store.Signals in
@@ -255,7 +281,7 @@ let test_late_handover ~state ~file:_ =
     Alcotest.(check bool) "first receipt counts" true (acknowledge receipt);
     Alcotest.(check bool) "a stale sender cannot claim it again" false (claim ());
     Alcotest.(check bool) "a second receipt cannot replace the first" false (acknowledge "duplicate") in
-  let words = "Back to the studio" in
+  let words = String.concat "" (List.init 118 (fun _ -> "봄🌱")) ^ "잘자요🌙" in
   let closing_time = 2. *. 3600. in
   let late = closing_time -. 10. in
   using state (fun db ->
@@ -263,7 +289,7 @@ let test_late_handover ~state ~file:_ =
       Database.change writing
         "INSERT INTO segments(id, channel, kind, status, speaker, text, audio_file, duration, created_at, started_at, ends_at) \
          VALUES ('prior', 'main', 'voice', 'finished', 'rin', ?, 'prior', 2, 3595, 3597, 3599)"
-        [ Db.text words ]) : int);
+        [ Db.text ("첫 인사. " ^ words) ]) : int);
     Alcotest.(check bool) "a late first tick wakes the sender" true
       (publish db ~outputs:[ Signal.cue ] ~at:late));
   (* Restart before sending. A newly connected microphone must not
@@ -275,12 +301,9 @@ let test_late_handover ~state ~file:_ =
     | [ opening; closing ] ->
       Alcotest.(check bool) "handover goes first" true (opening.signal.sg_call.cl_kind = Signal.Laws.Shift_start);
       Alcotest.(check bool) "closing also waits" true (closing.signal.sg_call.cl_kind = Signal.Laws.Shift_closing);
-      (match List.assoc_opt "previous_show_handover" opening.payload with
-       | Some (`Assoc history) ->
-         Alcotest.(check (option string)) "the previous host" (Some "rin") (Signal.text_in history "previous_host");
-         Alcotest.(check (option string)) "the previous message" (Some words) (Signal.text_in history "closing_words")
-       | None | Some (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) ->
-         Alcotest.fail "the first request lost the handover");
+      let history = previous_show opening in
+      Alcotest.(check (option string)) "the previous host" (Some "rin") (Signal.text_in history "previous_host");
+      Alcotest.(check (option string)) "the last words" (Some words) (Signal.text_in history "closing_words");
       Alcotest.(check bool) "the closing does not repeat it" false
         (List.mem_assoc "previous_show_handover" closing.payload);
       Alcotest.(check bool) "replaying the tick leaves the pending requests alone" false
@@ -992,7 +1015,8 @@ let () =
                     station "a plan expires when its broadcast day begins" Radio_newsroom_cases.planning;
                     station "a disabled channel retires its alert" Radio_newsroom_cases.disabled;
                     station "a warning follows the committed deferral" Radio_newsroom_cases.publication ];
-      "handover", [ case "open and close once after a late first tick" test_late_handover;
+      "handover", [ case "a shortened line leaves the speaker without a quotation" test_clipped_handover;
+                    case "open and close once after a late first tick" test_late_handover;
                     case "preempt before reservation" (test_preemption `Before_claim);
                     case "preempt a retry without losing an earlier receipt" (test_preemption `After_loss);
                     case "recheck the private recipient after restart" test_recipient_after_restart ];

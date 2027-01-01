@@ -1498,6 +1498,19 @@ that occurs only in a conflict list grants no access to that fact's
 history or promotion sources. Moving to a peer already on the page
 focuses its recorded words without a new request.
 
+The World observer sends the same reader-visible `curator_sources`
+classification with current facts during selection, narration and review.
+It supplies no local source IDs, Curator text, or group identifiers.
+Historical observations keep the evidence of their own time. The
+observer rechecks classifications along with the other watched fields,
+even when a World revision has not changed. A local Curator ledger
+publication wakes a queued current-memory request to revalidate.
+Unrelated writes that leave the projected evidence intact do not
+invalidate it. A completed answer carries `memory_classifications`
+for the selected current memories, including any reviewed but uncited
+ones. Each entry gives the request position, World revision and
+classification at observation time. It grants no additional source access.
+
 An explicit `keeper_workspace_memory_read` uses one set of reader decisions
 across the chosen store, source observations and Curator classifications.
 Before returning, it checks the consulted permissions again. If it cannot

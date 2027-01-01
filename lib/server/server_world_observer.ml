@@ -225,7 +225,7 @@ let read_memory ~state ~caller read =
    are busy. Subscribe before re-reading. A publication is a reason to
    check, never a verdict. In particular, signing in elsewhere need not
    reload an entire history. The zone and database writers only signal. *)
-let await_stop ~base_path ~clock ~caller ~uses_memory ~recheck coverage () =
+let await_stop ~base_path ~clock ~caller ~uses_memory ~curator_directory ~recheck coverage () =
   let change = Change_signal.create () in
   let dirty = Atomic.make uses_memory in
   let notify () = Change_signal.announce change in
@@ -236,7 +236,14 @@ let await_stop ~base_path ~clock ~caller ~uses_memory ~recheck coverage () =
   let unwatch_memory =
     if uses_memory then World_memory_db.subscribe_commits ~base_path memory else ignore
   in
-  Fun.protect ~finally:(fun () -> unwatch_auth (); unwatch_memory ()) (fun () ->
+  let unwatch_curator =
+    match curator_directory with
+    | None -> ignore
+    | Some expected ->
+      Workspace_memory_changed.subscribe (fun ~directory ->
+        if String.equal expected directory then memory ())
+  in
+  Fun.protect ~finally:(fun () -> unwatch_auth (); unwatch_memory (); unwatch_curator ()) (fun () ->
     let inspect () =
       (* Take this flag before the authorization snapshot. A publication
          concurrent with either read must still require a fresh snapshot. *)
@@ -291,7 +298,12 @@ let answer ~base_path ~caller ?(report = fun _ _ -> ()) body =
   | _ :: _, None, _ | _ :: _, _, None -> Error (unavailable "모델 호출을 준비하고 있습니다.")
   | (_ :: _ as slots), Some net, Some clock ->
     let uses_memory = not (List.is_empty references) || Option.is_some (Evidence.period request) in
-    let await_stop = await_stop ~base_path ~clock ~caller ~uses_memory ~recheck in
+    let curator_directory =
+      if Ledger.observes_curator ledger
+      then Some (Fs_compat.realpath_lenient (Workspace_memory_ledger.directory ~base_path))
+      else None
+    in
+    let await_stop = await_stop ~base_path ~clock ~caller ~uses_memory ~curator_directory ~recheck in
     observe ~base_path ~net ~clock ~slots ~check ~await_stop ~report scene
     |> Result.map_error (function
       | Refused refusal -> refusal

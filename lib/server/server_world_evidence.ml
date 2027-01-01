@@ -167,6 +167,11 @@ let editions revision current_revision =
   [ "revision", integer revision; "current_revision", Json_encode.option integer current_revision ]
 ;;
 
+let current_fields revision alignment =
+  [ "revision", integer revision
+  ; "curator_sources", string (World_memory_sources.alignment_to_string alignment) ]
+;;
+
 let memory (item : Ledger.item) =
   (* The store already bounds claims. The last clause may carry the
      exception to a rule, including on the opposing or previous side. *)
@@ -178,7 +183,8 @@ let memory (item : Ledger.item) =
   in
   let recorded seq = [ "scope", string "change"; "ref", string ("r" ^ string_of_int seq) ] in
   let origin = match item.origin with
-    | Ledger.Current_fact { revision; _ } -> [ "scope", string "current"; "revision", integer revision ]
+    | Ledger.Current_fact { revision; alignment; _ } ->
+      ("scope", string "current") :: current_fields revision alignment
     | Other_change seq -> recorded seq
     | Claim_change { seq; revision; current_revision; _ } ->
       recorded seq @ editions revision current_revision
@@ -550,6 +556,12 @@ let publish scene ~selectors ~narrator ~reviewer draft =
       Some (`Assoc (("n", integer n) :: editions revision current_revision))
     | Some { origin = (Current_fact _ | Other_change _); _ } | None -> None
   in
+  let classification n =
+    match Ledger.find scene.ledger n with
+    | Some { origin = Current_fact { revision; alignment; _ }; _ } ->
+      Some (`Assoc (("n", integer n) :: current_fields revision alignment))
+    | Some { origin = (Claim_change _ | Other_change _); _ } | None -> None
+  in
   `Assoc
     [ "runtime_id", string narrator
     ; "selector_runtime_ids", `List (List.map string selectors)
@@ -558,6 +570,7 @@ let publish scene ~selectors ~narrator ~reviewer draft =
     ; "sources", numbers draft.sources
     ; "reviewed_memory", numbers (draft.objections @ draft.other_memory)
     ; "memory_editions", `List (List.filter_map edition draft.selected)
+    ; "memory_classifications", `List (List.filter_map classification draft.selected)
     ; "text", string draft.text
     ]
 ;;

@@ -1,5 +1,6 @@
 import { decodeCapturedWorldFactVersion, isCapturedWorldFactId, type CapturedWorldFactVersion } from '../../api/dashboard-provider-input'
 import { isCount, isRecord } from '../../lib/type-guards'
+import { isSourceGroup, type SourceGroup } from '../../lib/world-memory-sources'
 
 export interface CapturedWorldFact extends CapturedWorldFactVersion {
   readonly claim: string
@@ -13,15 +14,7 @@ export const ORIGINAL_STATES = {
   unresolved: '상태 미확인',
 } as const
 
-export const SOURCE_GROUPS = {
-  one_claim: '같은 주장으로 분류',
-  multiple_claims: '서로 다른 주장으로 분류',
-  in_conflict: '출처 간 이견 기록됨',
-  unresolved: '분류 미확인',
-} as const
-
 type OriginalState = keyof typeof ORIGINAL_STATES
-type SourceGroup = keyof typeof SOURCE_GROUPS
 
 export interface PageFact extends CapturedWorldFact {
   readonly sourceStates: readonly OriginalState[] | undefined
@@ -47,10 +40,6 @@ function isOriginal(value: unknown): value is OriginalState {
   return typeof value === 'string' && Object.hasOwn(ORIGINAL_STATES, value)
 }
 
-function isGroup(value: unknown): value is SourceGroup {
-  return typeof value === 'string' && Object.hasOwn(SOURCE_GROUPS, value)
-}
-
 function uniqueItems<T extends string>(value: unknown, valid: (item: unknown) => item is T): value is T[] {
   return Array.isArray(value) && value.every(valid) && new Set(value).size === value.length
 }
@@ -63,7 +52,7 @@ export function distinctFact(hit: Record<string, unknown>, seen: Set<string>): P
   if (fact === null || seen.has(fact.factId)) return null
   const { source_states: sourceStates, curator_sources: curatorSources, conflicting_fact_ids: conflictingFactIds } = hit
   if (sourceStates !== undefined && !uniqueItems(sourceStates, isOriginal)) return null
-  if (curatorSources !== undefined && !isGroup(curatorSources)) return null
+  if (curatorSources !== undefined && !isSourceGroup(curatorSources)) return null
   if (conflictingFactIds !== undefined && (!uniqueItems(conflictingFactIds, isCapturedWorldFactId)
     || conflictingFactIds.includes(fact.factId))) return null
   seen.add(fact.factId)

@@ -267,21 +267,14 @@ let commit_with ~store ?observed_sources ?execution_basis ~keepers_dir ~keeper_i
         | Some old -> old.generation, old.revision + 1 in
       let snapshot = {generation; revision; execution_basis; sources; pockets} in
       let bytes = snapshot_bytes snapshot in
-      store (fun () ->
+      store snapshot (fun () ->
         let* () = Fs_compat.save_file_atomic file bytes in
         Option.iter (fun (old : snapshot) ->
           report_removed_undecodable ~keeper_id ~previous:old.sources ~kept:snapshot.sources) current;
         Ok snapshot))
 
 let commit ?observed_sources ?execution_basis ~keepers_dir ~keeper_id ~expected_version ~sources pockets =
-  commit_with ~store:(fun write -> write ()) ?observed_sources ?execution_basis
-    ~keepers_dir ~keeper_id ~expected_version ~sources pockets
-
-let commit_if ~confirm ?observed_sources ?execution_basis ~keepers_dir ~keeper_id ~expected_version ~sources pockets =
-  (* A successor can arrive while acquiring the file or preparing the
-     snapshot. The decision belongs next to the write, under that lock. *)
-  let store write = if confirm () then Result.map Option.some (write ()) else Ok None in
-  commit_with ~store ?observed_sources ?execution_basis
+  commit_with ~store:(fun _ write -> write ()) ?observed_sources ?execution_basis
     ~keepers_dir ~keeper_id ~expected_version ~sources pockets
 
 let settle_empty_if ?execution_basis ~keepers_dir ~keeper_id ~expected_version ~confirm_empty () =

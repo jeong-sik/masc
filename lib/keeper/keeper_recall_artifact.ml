@@ -60,9 +60,7 @@ let retire_current ~config ~keeper_id ~kind (observed : pin_observation) =
               Fs_compat.save_file_atomic_strict path "null"
           | Absent | Retired | Published _ -> Ok ()))
 
-type retention = Pinned | Withheld
-
-let retain_if ~confirm ~config ~keeper_id ~kind ~now (artifact : Tool_output.artifact_ref) =
+let with_retention ~config ~keeper_id ~kind ~now (artifact : Tool_output.artifact_ref) f =
   (* Prompt text is not a structured GC root, and latest-prompt captures are
      overwritten. Historical pins use the same dated retention owner as turn
      records and provider inputs. The latest pin also protects paused keepers
@@ -98,12 +96,11 @@ let retain_if ~confirm ~config ~keeper_id ~kind ~now (artifact : Tool_output.art
       (* Publication identity is independent of reusable filesystem metadata
          and artifact content, including repeated publication of one hash. *)
       let publication = `Assoc ["generation", `String (Random_id.uuid_v7 ()); "artifact", json] in
-      if not (confirm ()) then Ok Withheld
-      else Result.map (fun () -> Pinned)
-          (Fs_compat.save_file_atomic_strict current (Yojson.Safe.to_string publication))))
+      let bytes = Yojson.Safe.to_string publication in
+      Ok (f (fun () -> Fs_compat.save_file_atomic_strict current bytes))))
 ;;
 
 let retain ~config ~keeper_id ~kind ~now artifact =
-  retain_if ~confirm:(fun () -> true) ~config ~keeper_id ~kind ~now artifact
-  |> Result.map ignore
+  with_retention ~config ~keeper_id ~kind ~now artifact (fun pin -> pin ())
+  |> Result.join
 ;;

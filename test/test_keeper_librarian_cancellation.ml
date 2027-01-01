@@ -272,7 +272,6 @@ let test_replacement ~base_path ~registry case () =
   let review = match case with
     | Review_wait | Review_reply | Review_retry | After_review _ -> true
     | While_queued | Before_http | Still_running | Event_remains | Unreadable -> false in
-  let committed = case = After_review Index || case = After_review Pin in
   let server = Fixture.start_server ~sw ~net ~clock
       (if review then Fixture.Reply (Fixture.openai_response answer)
        else Fixture.Reply_with (fun _ _ -> `Internal_server_error, "{}")) in
@@ -360,13 +359,27 @@ let test_replacement ~base_path ~registry case () =
   check bool "only confirmed departures skip the client" (not retired) !client_ran;
   check int "only the dispatched draft reaches the provider"
     (if case = While_queued || review then 1 else 0) (Fixture.post_count server);
+  let module Recall = Keeper_librarian_context_recall in
+  let index = Recall.path ~keepers_dir ~keeper_name:keeper_id in
+  let recall () =
+    ignore (Recall.render ~base_path ~keepers_dir ~keeper_name:keeper_id () |> ok |> Option.get)
+  in
+  let version () = Keeper_librarian_context.read ~keepers_dir ~keeper_id |> ok
+      |> Option.map Keeper_librarian_context.version in
   if retired then (
-    check bool "only an earlier commit is acknowledged" committed !wrote;
-    check bool "an earlier commit stays on disk" committed
-      (Option.is_some (Keeper_librarian_context.read ~keepers_dir ~keeper_id |> ok));
-    check bool "no index published" false
-      (Sys.file_exists (Keeper_librarian_context_recall.path ~keepers_dir ~keeper_name:keeper_id));
-    check bool "no current recall pin published" false (Sys.file_exists pin));
+    check bool "no old draft committed" false !wrote;
+    check bool "no old authority for recall to repair" true (version () = None);
+    recall ();
+    check bool "ordinary recall cannot republish the withdrawn draft" false (Sys.file_exists index);
+    check bool "no current recall pin published" false (Sys.file_exists pin))
+  else if case = Still_running then (
+    let committed = version () in
+    check bool "live input is stored and published" true
+      (!wrote && Option.is_some committed && Sys.file_exists index && Sys.file_exists pin);
+    Sys.remove index;
+    recall ();
+    check bool "ordinary recall repairs a damaged genuine publication" true
+      (Sys.file_exists index && version () = committed));
   let history = Runs.replay (Filename.concat (Filename.dirname base_path) Runs.storage_filename) in
   let recorded r = List.filter_map (fun (v : Runs.run) ->
     if v.actor = keeper_id then Runs.get r ~run_id:v.run_id else None) (Runs.list_runs r) in
@@ -384,14 +397,15 @@ let test_replacement ~base_path ~registry case () =
         check string "the review evidence survives withdrawal"
           (if case = Review_wait || case = Review_retry then "withdrawn" else "judged")
           (member "context_review" output |> member "status" |> to_string);
-        check string "withdrawal reports the actual write boundary"
-          (if committed then "committed" else "not_attempted")
+        check string "withdrawal precedes the authoritative write" "not_attempted"
           (member "context_write" output |> member "status" |> to_string);
-        if committed then check string "withdrawal occurred before publication" "withdrawn"
-          (member "context_publication" output |> to_string));
+        check bool "no publication claimed" true (member "context_publication" output = `Null));
       check string "the receipt identifies a withdrawal" "sources_departed"
         Yojson.Safe.Util.(member "reason" output |> to_string))
-    else check bool "a newer wake alone cannot retire a question" true (outcome = Runs.Succeeded)
+    else (
+      check bool "a newer wake alone cannot retire a question" true (outcome = Runs.Succeeded);
+      if case = Still_running then check string "publication recorded" "published"
+        Yojson.Safe.Util.(member "context_publication" output |> to_string))
   | _ -> fail "expected a completed working-context run"
 
 let () =
@@ -432,7 +446,7 @@ let () =
             (test_replacement ~base_path ~registry Review_retry)
         ; Alcotest.test_case "a question ends while its reviewed draft waits for the file" `Quick
             (test_replacement ~base_path ~registry (After_review Snapshot))
-        ; Alcotest.test_case "a question ends after commit while waiting for the recall index" `Quick
+        ; Alcotest.test_case "a question ends before publication while waiting for the recall index" `Quick
             (test_replacement ~base_path ~registry (After_review Index))
         ; Alcotest.test_case "a question ends while waiting for the current recall pin" `Quick
             (test_replacement ~base_path ~registry (After_review Pin))

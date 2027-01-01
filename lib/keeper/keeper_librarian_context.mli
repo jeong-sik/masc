@@ -73,11 +73,13 @@ val read_for_update : keepers_dir:string -> keeper_id:string -> (snapshot option
     file lock is held. IO failures never authorize replacing a snapshot. *)
 val commit : ?observed_sources:source list -> ?execution_basis:string -> keepers_dir:string -> keeper_id:string -> expected_version:version option ->
   sources:source list -> pocket list -> (snapshot, string) result
-val commit_if : confirm:(unit -> bool) -> ?observed_sources:source list -> ?execution_basis:string ->
+val commit_with : store:(snapshot -> (unit -> (snapshot, string) result) -> ('a, string) result) ->
+  ?observed_sources:source list -> ?execution_basis:string ->
   keepers_dir:string -> keeper_id:string -> expected_version:version option ->
-  sources:source list -> pocket list -> (snapshot option, string) result
-(** As {!commit}, checking [confirm] under the file lock after version
-    validation and snapshot preparation. [Ok None] leaves the file alone. *)
+  sources:source list -> pocket list -> ('a, string) result
+(** [store candidate write] runs under the version lock after validation
+    and preparation. It may acquire the projection locks before choosing
+    to write. Call [write] at most once, only within [store]. *)
 val settle_empty_if :
   ?execution_basis:string ->
   keepers_dir:string ->

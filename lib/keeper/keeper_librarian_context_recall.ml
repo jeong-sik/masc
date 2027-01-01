@@ -66,7 +66,6 @@ let with_current ~keepers_dir ~keeper_name (snapshot : Context.snapshot) publish
    the capture withholds from the Librarian are the ones withheld here. *)
 type publish_outcome =
   | Published
-  | Publication_withdrawn
   | Withheld_no_readable_pocket of { warn : bool }
   | Publish_failed of string
 
@@ -136,49 +135,85 @@ let pocket_source_count (snapshot : Context.snapshot) =
   List.fold_left (fun count (pocket : Context.pocket) -> count + List.length pocket.sources)
     0 snapshot.pockets
 
-let publish_classified ?(confirm = fun () -> true) ~base_path ~keepers_dir ~keeper_name
-    (snapshot : Context.snapshot) =
-  if not (confirm ()) then Publication_withdrawn else
-  match shown ~base_path ~keeper_name snapshot with
-  | Nothing_readable { warn } -> Withheld_no_readable_pocket { warn }
-  | (Nothing_stored | Readable _) as state ->
-    let readable = match state with Readable r -> r | Nothing_stored -> snapshot | Nothing_readable _ -> snapshot in
-    let file = path ~keepers_dir ~keeper_name in
+let prepare_index ~base_path ~keeper_name (snapshot : Context.snapshot) =
+  let prepare readable =
     match artifact_body readable with
-    | Error detail -> Publish_failed detail
+    | Error detail -> Error (Publish_failed detail)
     | Ok body ->
       try
         let artifact = Tool_blob_store.put_durable_reuse
             (Tool_blob_store.create ~base_path) ~bytes:body ~mime:"text/plain" in
-        let index = { generation = snapshot.generation; revision = snapshot.revision;
+        Ok { generation = snapshot.generation; revision = snapshot.revision;
           pocket_count = List.length readable.pockets;
-          source_count = pocket_source_count readable; artifact } in
-        (* Validate against the committed generation as well as revision. A late
-           publisher from before recovery/deletion must not replace a new index. *)
-        match with_current ~keepers_dir ~keeper_name snapshot (fun () ->
-            File_lock_eio.with_lock file (fun () ->
-              (* Revalidate after waiting for the snapshot and index locks.
-                 Retention has its own wait for the current pin. *)
-              if not (confirm ()) then Ok Publication_withdrawn else
-              let* retained =
-                Keeper_recall_artifact.retain_if ~confirm ~config:(Workspace.default_config base_path)
-                  ~keeper_id:keeper_name ~kind:Librarian ~now:(Time_compat.now ()) artifact
-              in
-              match retained with
-              | Withheld -> Ok Publication_withdrawn
-              | Pinned ->
-                if not (confirm ()) then Ok Publication_withdrawn else
-                let* () = Fs_compat.save_file_atomic_strict file
-                  (Yojson.Safe.to_string (index_json index) ^ "\n") in
-                Ok Published)) with
-        | Ok outcome -> outcome
-        | Error detail -> Publish_failed detail
-      with Sys_error detail -> Publish_failed detail
+          source_count = pocket_source_count readable; artifact }
+      with Sys_error detail -> Error (Publish_failed detail)
+  in
+  match shown ~base_path ~keeper_name snapshot with
+  | Nothing_readable { warn } -> Error (Withheld_no_readable_pocket { warn })
+  | Nothing_stored -> prepare snapshot
+  | Readable readable -> prepare readable
+
+(* Every writer takes the snapshot, index and pin locks in that order.
+   Dated history is durable before the current pin can move. The callback
+   decides once, after those waits, whether to publish. *)
+let with_index ~base_path ~keepers_dir ~keeper_name index f =
+  let file = path ~keepers_dir ~keeper_name in
+  let bytes = Yojson.Safe.to_string (index_json index) ^ "\n" in
+  File_lock_eio.with_lock file (fun () ->
+    Keeper_recall_artifact.with_retention ~config:(Workspace.default_config base_path)
+      ~keeper_id:keeper_name ~kind:Librarian ~now:(Time_compat.now ()) index.artifact
+      (fun pin ->
+        let publish () =
+          let* () = pin () in
+          Fs_compat.save_file_atomic_strict file bytes
+        in
+        f publish))
+
+let publication = function Ok () -> Published | Error detail -> Publish_failed detail
+
+let publish_classified ~base_path ~keepers_dir ~keeper_name snapshot =
+  match prepare_index ~base_path ~keeper_name snapshot with
+  | Error outcome -> outcome
+  | Ok index ->
+    try
+      with_current ~keepers_dir ~keeper_name snapshot (fun () ->
+        with_index ~base_path ~keepers_dir ~keeper_name index (fun publish -> publish ())
+        |> Result.join)
+      |> publication
+    with Sys_error detail -> Publish_failed detail
+
+(* A committed snapshot is authority for ordinary recall repair. Therefore
+   withdrawal must precede the snapshot itself. Once committed, finish the
+   pin and index without a second decision about that same revision. *)
+let commit_if ~confirm ~base_path ~keepers_dir ~keeper_id ?observed_sources
+    ?execution_basis ~expected_version ~sources pockets =
+  let store snapshot write =
+    let commit publish =
+      if not (confirm ()) then Ok None else
+      let* written = write () in
+      let outcome =
+        try publish () with Sys_error detail -> Publish_failed detail
+      in
+      Ok (Some (Context.version written, outcome))
+    in
+    if not (confirm ()) then Ok None else
+    match prepare_index ~base_path ~keeper_name:keeper_id snapshot with
+    | Error outcome -> commit (fun () -> outcome)
+    | Ok index ->
+      match with_index ~base_path ~keepers_dir ~keeper_name:keeper_id index
+              (fun publish -> commit (fun () -> publication (publish ()))) with
+      | Ok result -> result
+      | Error detail ->
+        (* Retention was unavailable before the callback. A valid snapshot
+           can still be repaired later. A failed write is never retried. *)
+        commit (fun () -> Publish_failed detail)
+  in
+  Context.commit_with ~store ?observed_sources ?execution_basis ~keepers_dir ~keeper_id
+    ~expected_version ~sources pockets
 
 let publish ~base_path ~keepers_dir ~keeper_name (snapshot : Context.snapshot) =
   match publish_classified ~base_path ~keepers_dir ~keeper_name snapshot with
   | Published -> Ok ()
-  | Publication_withdrawn -> Error "working context publication withdrawn"
   | Withheld_no_readable_pocket _ -> Error nothing_readable
   | Publish_failed detail -> Error detail
 

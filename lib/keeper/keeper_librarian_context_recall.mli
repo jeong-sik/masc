@@ -8,18 +8,23 @@ val filename_suffix : string
 val path : keepers_dir:string -> keeper_name:string -> string
 type publish_outcome =
   | Published
-  | Publication_withdrawn
   | Withheld_no_readable_pocket of { warn : bool }
   | Publish_failed of string
 
-val publish_classified : ?confirm:(unit -> bool) -> base_path:string -> keepers_dir:string -> keeper_name:string ->
+val publish_classified : base_path:string -> keepers_dir:string -> keeper_name:string ->
   Keeper_librarian_context.snapshot -> publish_outcome
-(** A background pass may supply [confirm] to withdraw publication while
-    waiting for the writer, index or current pin. A committed snapshot
-    remains committed. Ordinary recall repairs use the version check alone.
-    Like {!publish}, returning a closed outcome so callers separate pure
+(** Like {!publish}, returning a closed outcome so callers separate pure
     policy/supersession withholding ([warn = false]) from authority, metadata,
     or decode/integrity failures ([warn = true]). *)
+
+val commit_if : confirm:(unit -> bool) -> base_path:string -> keepers_dir:string ->
+  keeper_id:string -> ?observed_sources:Keeper_librarian_context.source list ->
+  ?execution_basis:string -> expected_version:Keeper_librarian_context.version option ->
+  sources:Keeper_librarian_context.source list -> Keeper_librarian_context.pocket list ->
+  ((Keeper_librarian_context.version * publish_outcome) option, string) result
+(** Check [confirm] after acquiring the locks and before the first write
+    of current state. [Ok None] leaves no new snapshot for recall to repair.
+    A committed revision keeps its publication result even on failure. *)
 
 val publish : base_path:string -> keepers_dir:string -> keeper_name:string ->
   Keeper_librarian_context.snapshot -> (unit, string) result

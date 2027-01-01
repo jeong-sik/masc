@@ -192,12 +192,14 @@ The same check covers draft generation, the optional context review
 review finishes normally. Its receipt and the draft usage remain visible
 even when the draft is no longer eligible for publication.
 
-The writer confirms eligibility under the working-context lock, after
-checking the version and preparing the bytes. Recall publication checks
-again after waiting for the index and current pin. If the inputs leave
-after the snapshot was committed, the run retains that version in
-`context_write` and reports `context_publication` as `withdrawn`. The
-pass does not roll back a valid commit or remove dated history.
+The writer verifies the working-context version and prepares the bytes.
+When there is a readable projection it acquires the snapshot, index and
+current pin locks in that order. It confirms eligibility after those waits,
+before writing the snapshot. A withdrawn pass gives ordinary recall no new
+authority to repair. Dated retention can still hold an unreferenced artifact.
+After the snapshot write, publication finishes without a second withdrawal
+decision. The run records the committed version and `context_publication`
+separately. A damaged projection of a valid commit is still repairable.
 
 If both queues can be read and every captured source has left, it releases
 its place and records `cancelled` with output reason `sources_departed`.

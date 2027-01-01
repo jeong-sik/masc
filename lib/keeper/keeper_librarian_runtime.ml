@@ -301,17 +301,29 @@ let run_best_effort
                    ]));
          let observed_context_review = ref None in
          let context_write = ref Not_attempted in
+         let context_publication = ref None in
          let observed_usage = ref None in
          let slot_capture =
            Exact_lane_slot_capture.create ~owner:(Runtime_schema.Builtin Standalone_lane.Librarian) ()
          in
          let complete ?selected_slot ?usage outcome output =
+           let published =
+             match !context_publication with
+             | None -> []
+             | Some result ->
+               let status = match result with
+                 | Keeper_librarian_context_recall.Published -> "published"
+                 | Withheld_no_readable_pocket _ -> "withheld"
+                 | Publish_failed _ -> "failed"
+               in
+               [ "context_publication", `String status ]
+           in
            let context =
              match !observed_context_review, !context_write with
              | ( Some review
                , ((Not_attempted | Withheld | Outcome_unconfirmed | Committed _ | Write_failed _) as
                   write) ) ->
-               [ "context_write", context_write_json write
+               published @ [ "context_write", context_write_json write
                ; "context_review", Keeper_librarian_context_review.observation_to_yojson review
                ]
              | ( None
@@ -348,16 +360,11 @@ let run_best_effort
          let retire selected_slot =
            (* Keep dispatched calls, usage, and any review receipt. Only
               the successor may settle the newly captured inputs. *)
-           let publication =
-             match !context_write with
-             | Committed _ -> [ "context_publication", `String "withdrawn" ]
-             | Not_attempted | Withheld | Outcome_unconfirmed | Write_failed _ -> []
-           in
            complete
              ?selected_slot
              ?usage:!observed_usage
              Exact_lane_run_registry.Cancelled
-             (`Assoc (("reason", `String "sources_departed") :: publication));
+             (`Assoc [ "reason", `String "sources_departed" ]);
            Eio.Fiber.check ()
          in
          (try
@@ -446,8 +453,9 @@ let run_best_effort
                  (try
                     match
                       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                        Keeper_librarian_context.commit_if
+                        Keeper_librarian_context_recall.commit_if
                           ~confirm
+                          ~base_path
                           ~keepers_dir
                           ~keeper_id
                           ~expected_version:
@@ -472,20 +480,12 @@ let run_best_effort
                     | Ok None ->
                       context_write := Not_attempted;
                       retired
-                    | Ok (Some working) ->
-                      context_write := Committed (Keeper_librarian_context.version working);
-                      on_context_committed (Keeper_librarian_context.version working);
-                      (match
-                         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                           Keeper_librarian_context_recall.publish_classified
-                             ~confirm
-                             ~base_path
-                             ~keepers_dir
-                             ~keeper_name:keeper_id
-                             working)
-                       with
+                    | Ok (Some (version, publication)) ->
+                      context_write := Committed version;
+                      context_publication := Some publication;
+                      on_context_committed version;
+                      (match publication with
                        | Keeper_librarian_context_recall.Published -> finished
-                       | Keeper_librarian_context_recall.Publication_withdrawn -> retired
                        | Keeper_librarian_context_recall.Withheld_no_readable_pocket { warn = false } ->
                          Log.Keeper.debug
                            ~keeper_name:keeper_id

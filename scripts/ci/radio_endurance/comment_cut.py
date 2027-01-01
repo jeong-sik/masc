@@ -16,7 +16,7 @@ class Reaction(ScriptDeskCase):
         lengths=iter([q, g, c])
         async def voice(*a, **kw):
             name, length=await synth(*a, **kw)
-            if name:return name,next(lengths)
+            if name and (a[0] if a else kw.get("speaker")) in ('host-a','guest-c'):return name,next(lengths)
             return name,length
         self.voice.synthesize=voice
         ask=await self.review_invitation()
@@ -27,13 +27,16 @@ class Reaction(ScriptDeskCase):
         start=self.store.current_segment()["ends_at"]
         async def advance(when):
             self.assertLessEqual(self.now,when)
-            for _ in range(8):
+            # Tick at the engine cadence, also at exact media ends and control calls.
+            # Parent and candidate get the same events until the choice changes.
+            step=self.air._air_tick_seconds()
+            self.assertGreater(step,0)
+            while self.now < when:
                 cur=self.store.current_segment()
-                if not cur or cur["ends_at"]>when:break
-                self.now=cur["ends_at"]
+                nxt=min(when,self.now+step)
+                if cur and self.now<cur["ends_at"]<nxt:nxt=cur["ends_at"]
+                self.now=nxt
                 await self.air.tick()
-            self.now=when
-            await self.air.tick()
         await advance(start+offset)
         async def choices():
             page=await self.call("host-a","radio_status",channel="main",discussion=True)
@@ -73,7 +76,7 @@ class Reaction(ScriptDeskCase):
         self.assertEqual(self.store.count_open_panel_asks("main"),0)
         gap=items[2]["started_at"]-items[1]["ends_at"]
         data=dict(durations=self.durations,revision=version,at=cue.get("basis","aired"),
-                  starts=[round(x["started_at"]-start,4)for x in items],
+                  step=self.air._air_tick_seconds(),starts=[round(x["started_at"]-start,4)for x in items],
                   submitted=round(approved_at-edit-start,4),approved=round(approved_at-start,4),
                   guest_end=round(items[1]["ends_at"]-start,4),gap=round(gap,4),intervening=intervening)
         print("Observed "+json.dumps(data),flush=True)

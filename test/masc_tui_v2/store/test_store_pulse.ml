@@ -582,24 +582,25 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
     |> Attention.select_triage_index 1
   in
   let m_pulse = { m0 with attention = attn } in
+  let target = Alcotest.(triple string string string) in
+  let expected = (a2.keeper, a2.tool_call_id, a2.approval_id) in
   (match Fast_approval_strip.fast_approval_strip_item m_pulse with
-   | Some e ->
-       Alcotest.(check bool) "UX-01 Pulse strip matches triage_index=1 (apr-2)"
-         true
-         (String.ends_with ~suffix:"apr-2" e.id)
-   | None -> Alcotest.fail "UX-01 expected fast_approval_strip_item on Pulse");
+   | Some { payload = Attention.Payload_tool_approval a; _ } ->
+       Alcotest.check target "Pulse shows the highlighted approval" expected
+         (a.keeper, a.tool_call_id, a.approval_id)
+   | _ -> Alcotest.fail "UX-01 expected the selected approval on Pulse");
   let _, cmds_y = Update.execute_action ~now:t0 m_pulse Keymap.Fast_approve_top in
-  let approved_id =
-    List.find_map
+  let approved =
+    List.filter_map
       (function
-        | Cmd.Http_post { req = Cmd.Post_tool_approval { approval_id; _ }; _ } ->
-            Some approval_id
+        | Cmd.Http_post
+            { req = Cmd.Post_tool_approval { keeper; tool_call_id; approval_id; _ }; _ } ->
+            Some (keeper, tool_call_id, approval_id)
         | _ -> None)
       cmds_y
   in
-  Alcotest.(check (option string))
-    "UX-01 Pulse [Y] approves highlighted apr-2, not apr-1" (Some "apr-2")
-    approved_id;
+  Alcotest.check (Alcotest.list target)
+    "Pulse [Y] sends exactly the highlighted approval" [ expected ] approved;
   let m_pulse_filtered_inbox =
     { m_pulse with work = Work_store.set_filter "alpha-only" m_pulse.work }
   in

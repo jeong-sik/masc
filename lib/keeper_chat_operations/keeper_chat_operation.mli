@@ -7,6 +7,10 @@
 
 module Operation_id = Keeper_operation_id
 
+val sequence_of_string : string -> int64 option
+(** The nonnegative decimal form written by [to_public_json]. The cursor
+    is a string so even adjacent positions above 2^53 remain distinct. *)
+
 type failure_kind =
   | Interrupted_by_restart
   | Turn_cancelled

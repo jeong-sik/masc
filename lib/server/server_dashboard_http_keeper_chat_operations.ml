@@ -355,9 +355,9 @@ let parse_after_sequence request =
   match Server_utils.query_param request "after_sequence" with
   | None -> Ok None
   | Some raw ->
-    (match Int64.of_string_opt (String.trim raw) with
-     | Some value when Int64.compare value 0L >= 0 -> Ok (Some value)
-     | Some _ | None -> Error (invalid_input "after_sequence must be a non-negative int64"))
+    (match Operation.sequence_of_string raw with
+     | Some _ as cursor -> Ok cursor
+     | None -> Error (invalid_input "after_sequence must be a non-negative decimal int64"))
 ;;
 
 (* v2 events endpoint: the journal as written, paged over seq.

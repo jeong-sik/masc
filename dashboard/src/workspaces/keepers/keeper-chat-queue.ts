@@ -106,6 +106,8 @@ export function useChatQueue(keeperName: string, epoch: number, chat: {
       || !isEpochCurrent(read.epoch)
       || !scope.shows(keeperName)
     ) return false
+    const last = read.operations.at(-1)
+    if (!last || !read.operations.some(row => row.operationId === operationId)) return false
     const stillShown = scope.hold(keeperName)
     const seq = ++changeSeq.current
     changing.current = true
@@ -114,20 +116,24 @@ export function useChatQueue(keeperName: string, epoch: number, chat: {
     try {
       const res = await action(keeperName, operationId)
       if (!isEpochCurrent(read.epoch)) return false
+      // Move-to-end allocates a fresh sequence after every row previously
+      // seen, even when another writer changes the queue in the meantime.
+      const confirmed = res.ok && (res.value.kind !== 'moved'
+        || BigInt(res.value.sequence) > BigInt(last.sequence))
       if (stillShown() && changeSeq.current === seq) {
-        if (res.ok) {
+        if (confirmed) {
           refresh('queue', 'waiting')
           if (res.value.kind === 'interrupt_failed') {
             setChangeError(`맨 앞으로 옮겼지만 현재 턴 중단에 실패했습니다. 기록 번호 ${res.value.incidentId}`)
           }
-        } else if (failureOutcome(res.error.kind) === 'unknown') {
+        } else if (res.ok || failureOutcome(res.error.kind) === 'unknown') {
           setChangeError('대기열 변경 결과를 확인할 수 없습니다. 다시 요청하기 전에 대기열과 대화를 확인하세요.')
           refresh('queue', 'waiting')
         } else {
           setChangeError(`대기열 요청 거절 · ${res.error.message}`)
         }
       }
-      return res.ok
+      return confirmed
     } finally {
       if (changeSeq.current === seq) {
         changing.current = false

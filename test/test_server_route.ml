@@ -1362,6 +1362,8 @@ let test_a_read_leaves_the_operation_quota_alone () =
    modifying an operation. Checking only a permission value missed #26364. *)
 let keeper_operation_reads keeper =
   [ Printf.sprintf "/api/v1/keepers/%s/chat/operations?state=queued&after_sequence=-1" keeper
+  ; Printf.sprintf "/api/v1/keepers/%s/chat/operations?state=queued&after_sequence=0x10" keeper
+  ; Printf.sprintf "/api/v1/keepers/%s/chat/operations?state=queued&after_sequence=01" keeper
   ; Printf.sprintf "/api/v1/keepers/%s/chat/operations/%%21" keeper
   ]
 ;;

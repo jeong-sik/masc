@@ -43,6 +43,15 @@ describe('decodeQueuedChatOperationPage', () => {
       .toThrow('did not advance')
   })
 
+  it('requires a canonical int64 position on the first row and on an empty continuation', () => {
+    for (const seq of ['00', ' 1', '1 ', '-0', '+1', '0x10', '9223372036854775808']) {
+      expect(() => decodeQueuedChatOperationPage(page([entry(seq)]), undefined, decodeEntry)).toThrow(/sequence/)
+      expect(() => decodeQueuedChatOperationPage(page([]), seq, decodeEntry)).toThrow(/cursor/)
+    }
+    const bounds = [entry('0'), entry('9223372036854775807')]
+    expect(decodeQueuedChatOperationPage(page(bounds), undefined, decodeEntry)).toEqual(bounds)
+  })
+
   it('refuses a response that is not the queued operation list', () => {
     const queued = page([entry('1')])
     expect(() => decodeQueuedChatOperationPage({ ...queued, schema: 'masc.keeper_chat_operation.v1' }, undefined, decodeEntry))

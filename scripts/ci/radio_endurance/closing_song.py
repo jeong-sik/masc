@@ -38,8 +38,10 @@ class Trial(desk.ScriptDeskCase):
             self.assertEqual(msg,dict(ends_at=end,seconds_after_track=86))
         else:
             self.assertIsNone(msg)
-        for actor in [None,"guest-c","host-b",desk.EDITOR]:
+        for actor in [None,"guest-c","host-b"]:
             self.assertNotIn("after_introduction", await self.story_break(actor,discussion=True))
+        denied=await self.call(desk.EDITOR,"radio_status",channel="main",discussion=True,rejected=True)
+        self.assertEqual(denied["code"],"unauthorized_participant")
         row = dict(clock_before=round(end-self.now,4), voice_left=round(intro["ends_at"]-self.now,5),
                    reserved=planned["song_reserved"], delay=delay, planned=msg, late_cut=read_late)
         results.append(row)

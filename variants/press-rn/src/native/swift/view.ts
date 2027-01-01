@@ -7,6 +7,7 @@ import { type Across, BARE, type Component, type Drawing, type Edges, type End, 
 import { type Choice, chosenIn, isChoice, isCovered, isEmpty, isFill, isHeldWritten, isHighSeen, isLettered, isOpening, isWritten, kidsOf, leastOf, liftOf } from '../seen.ts'
 import { canBreak, spillOf } from '../rows.ts'
 import type { Miss } from '../styles.ts'
+import { tellWorn } from '../touches.ts'
 import { changed, nameFor, quoted } from './code.ts'
 import { callOf, doubleOf, type Drawn, FILLS_BY, TOLD, type Views, wordsBy } from './component.ts'
 import { type Ink, wornBy } from './looks.ts'
@@ -143,7 +144,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
     const says = means.label ? textOf(means.label, means.made) : hint ? textOf(hint, made) : undefined, label = says ? `{ ${says} }` : '{}', change = (what: string, say: string) => missAt(field)(what, say, 'approximated')
     if (kind === 'check' || kind === 'one of') { const side = sideOf(field); return changed([`Toggle(isOn: $${name}) ${label}`], [`.toggleStyle(${call('Tick', [kind === 'one of' && 'isRound: true', side !== TICK && `side: ${number(side)}`, accent && `tint: ${ink(accent)}`])})`]) }
     if (kind === 'range') { change('a slider', 'It is the one of the system.'); return changed([`${call('Slider', [`value: $${name}`, ends && `in: ${ends.map(number).join('...')}`])}${says ? ` ${label}` : ''}`], accent ? [`.tint(${ink(accent)})`] : []) }
-    if (kind === 'other') change('a field with a picker', 'It is a field to write in. A DatePicker can take its place.')
+    if (kind === 'other') change('a field with a picker', 'It is a field to write in. A picker of the toolkit can take its place.')
     const isLong = kind === 'long text', set = `.set(${face(type)}, ${number(type.size)}, line: ${number(type.lead)}, ink: ${ink(type.ink)}, typed: .${isLong ? 'many' : 'one'})`, words = [...styled({ text: hint, type: { ...type, ink: hintInk } }), `line: ${number(type.lead)}`], told = textOf(hint, made)
     const hinted = hint ? [`.hint(${told}.set(${words.join(', ')}), shows: ${name}.isEmpty${isLong ? ', many: true' : ''})`, ...(says === told ? [] : [`.accessibilityHint(${told})`])] : []
     // The system shows in an empty field what it is called, and lets nobody hear it.
@@ -254,6 +255,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
     // What it holds does not make it as large as that by itself.
     if (ratio !== undefined) code = changed(code, [...(node.is === 'drawing' || node.is === 'picture' || isEmpty(node) ? [] : [`.frame(maxWidth: .infinity, maxHeight: .infinity${holdsAt(node) === '.center' ? '' : `, alignment: ${holdsAt(node)}`})`]), `.aspectRatio(${fine(ratio)}, contentMode: .fit)`])
     const worn = wornBy(node, isCovered(node), ink, picture, missAt(node))
+    tellWorn(node, look.ground.length > 0, missAt(node))
     code = changed(code, [...framesOf(node, way, across, isRoot), ...partsOf(node, way), ...under.toReversed().flatMap(one => freeOf(one, 'background', node)), ...worn.behind, ...worn.above, ...over.flatMap(one => freeOf(one, 'overlay', node, false, opened)), ...worn.whole, ...(isWritten(node) && (paddingOf(pad).length || node.height.is !== 'hug') ? [call('.focusesOnTap', [pad.bottom !== 0 && `edge: ${number(pad.bottom)}`])] : [])])
     if (list) code = opening(list, name, code)
     if (means.button || means.link !== undefined) code = changed(block(means.does === undefined ? 'Button {} label:' : `Button(action: ${means.does})`, look.ground.length ? code : changed(code, ['.contentShape(Rectangle())'])), [`.buttonStyle(${means.disabled ? 'AsDrawn()' : '.plain'})`])

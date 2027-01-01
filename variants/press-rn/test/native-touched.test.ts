@@ -16,9 +16,14 @@ import type { LayoutBox } from '../src/eyes/layout.ts'
 import { draw } from '../src/eyes/look.ts'
 import { withCustomFound } from '../src/fonts.ts'
 import { piecesOf } from '../src/native/compose/pieces.ts'
+import { ungridded } from '../src/native/plain.ts'
+import { type Node, turned, withEach } from '../src/native/screen.ts'
+import { lettingThrough } from '../src/native/touches.ts'
+import { screenOf } from '../src/native/tree.ts'
 import { displayOf, isWords } from '../src/native/words.ts'
 import { frameOf } from '../src/serve/draft.ts'
 import { openHand } from '../src/studio.ts'
+import { AT, laidAgain } from './native/relaid.ts'
 import { browser, drawing, noFonts } from './program.ts'
 
 type Props = Readonly<Record<string, unknown>>
@@ -133,6 +138,43 @@ test('what somebody chooses goes on in an app, and what goes off for it on the p
   const fields = () => screen().filter(props => 'onChangeText' in props && !isOff(props))
   for (const i of fields().keys()) (fields()[i]!['onChangeText'] as (words: string) => void)('rye-44')
   assert.deepEqual(fields().map(({ value, secureTextEntry }) => [value, secureTextEntry === true]), [['rye-44', false], ['rye-44', true]])
+})
+
+/** What somebody reaches who touches the page at each of these points, by the names that this attribute has for that. */
+function reached(points: readonly (readonly [x: number, y: number])[], attribute: string, names: Readonly<Record<string, string>>): readonly (string | null)[] {
+  return points.map(([x, y]) => {
+    for (let one = document.elementFromPoint(x, y); one; one = one.parentElement) {
+      const name = names[one.getAttribute(attribute) ?? '']
+      if (name !== undefined) return name
+    }
+    return null
+  })
+}
+
+test('a touch that goes through something of a page reaches the same in an app, wherever that stands there', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390')
+  t.after(() => eyes.close())
+  // What lies over the first two buttons is in something that has no box of its own, and what lies over all of them in something that lies there too. A line goes around the field. One button is sold out, and one is covered by what takes the touch. What holds a button itself lies over the last one, with words and a colour that do not.
+  const html = `<style>* { box-sizing: border-box; margin: 0 } body { font: 16px/24px sans-serif } main { padding: 20px } section { position: relative } button, input { display: block; width: 160px; height: 44px; margin-bottom: 16px } input { outline: 2px solid #b06c34; outline-offset: 2px } i { position: absolute; inset: 0 }
+      .veil, .mist, .haze, .tray, .shelf, .sold { pointer-events: none } .mist { display: contents } .haze, .haze i { position: fixed; inset: 0 } .haze i { background: #b06c3410 } .tray, .shelf, nav { position: fixed; right: 0; left: 0 } :is(.tray, .shelf) button { pointer-events: auto }
+      .tray { top: 300px; display: grid; grid-template-columns: 1fr 1fr; background: linear-gradient(90deg, #dca, #faf3e6) 0 0 / 120px 100% no-repeat } .shelf { top: 420px; background: #faf3e6 } nav { bottom: 0; background: #faf3e6 }</style>
+    <main><section><button aria-label="담기"></button><span class="veil"><i></i></span></section><section><button aria-label="빼기"></button><div class="mist"><i></i></div></section><input aria-label="이름"><section class="sold"><button aria-label="품절"></button></section><section><button aria-label="가려진 것"></button><i></i></section><button aria-label="아래 것"></button></main>
+    <div class="haze"><i></i></div><div class="tray"><p>오늘 구웠어요</p><button aria-label="주문"></button></div><div class="shelf">내일도 구워요<button aria-label="더 보기"></button></div><nav>모두 세 개</nav>`
+  const job = { html, lang: 'ko', foundation: undefined, parts: [], assets: new Map(), frames: [] }, layout = await openHand(eyes, noFonts).layout(job, frame), all = boxesIn(layout)
+  // None of them is on the edge of something, which can be a pixel away.
+  const points = Array.from({ length: 22 }, (_, i) => Array.from({ length: 41 }, (_, j) => [6 + 18 * i, 6 + 12 * j] as const)).flat()
+  const on = async (page: string, attribute: string, nameOf: (box: LayoutBox) => string | undefined) => {
+    const drawn = await draw(eyes, page)
+    try { await drawn.wants(frame); return await drawn.run(reached, points, attribute, Object.fromEntries(all.flatMap(box => { const name = nameOf(box), label = box.attributes['aria-label']; return name === undefined || label === undefined ? [] : [[name, label]] }))) } finally { await drawn.close() }
+  }
+  const was = await on(compose({ ...job, css: '' }).leaving(''), 'aria-label', box => box.attributes['aria-label']), { screen } = screenOf(layout, { frame, pictureAt: () => undefined })
+  assert.deepEqual(new Set(was), new Set([null, '담기', '빼기', '이름', '아래 것', '주문', '더 보기']))
+  const inRows = (node: Node): Node => withEach(node.is === 'grid' ? lettingThrough(ungridded(node, () => undefined)) : node, inRows)
+  for (const tree of [screen, turned(screen, inRows)]) assert.deepEqual(await on(laidAgain(tree, false), AT, box => box.mark), was)
+  // Compose gives a touch to what lies behind a colour. So only what takes it there is told to, and that is none of these but the bar.
+  const { files, lost } = await codeOf(html, [], layout), called = new Map(all.map(box => [box.mark, box.attributes['class']]))
+  assert.equal(String(files.get('compose/SlowBreadScreen.kt')).split('.pointerInput(Unit) {}').length, 2)
+  assert.deepEqual(lost.filter(({ what }) => what.endsWith('lets a touch through')).map(one => `${one.in.split('/')[0]}: ${called.get(one.what.split(':')[0]!)}`).toSorted(), ['compose: sold', 'lib: shelf', 'swift: shelf'])
 })
 
 /** The lines that a line of code stands in, from the nearest. What a call ends with leads on to where that begins. */

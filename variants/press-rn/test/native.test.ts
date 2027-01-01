@@ -396,8 +396,10 @@ test('a list has what somebody can choose of it, and the room and the arrow that
       <select multiple aria-label="모두"><option>버터</option></select><input aria-label="이름"><p><u>호밀빵</u><ins>느린화덕빵</ins></p><s>가루</s><s><b>여기</b></s><div class="beside"><p>가루 조금</p></div></main>`), frame)
   const walk = (box: LayoutBox): void => { tags.set(box.mark!, box.tag); if (box.at) wide.set(box.tag, box.at.w); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
   walk(read)
-  const nodes = nodesOf(screenOf(read, { frame, pictureAt: () => undefined }).screen), fields = nodes.flatMap(node => (node.is === 'field' ? [node] : [])), lists = fields.filter(isChoice)
+  const { screen, lost } = screenOf(read, { frame, pictureAt: () => undefined }), nodes = nodesOf(screen), fields = nodes.flatMap(node => (node.is === 'field' ? [node] : [])), lists = fields.filter(isChoice)
   assert.deepEqual(fields.map(({ kind, means, value, offers }) => [kind, means.label, value, offers?.map(one => one.text)]), [['choice', '빵', '긴 빵', ['호밀빵', '긴 빵']], ['choice', '때', '느린화덕빵', ['느린화덕빵']], ['other', '모두', '', undefined], ['text', '이름', '', undefined]])
+  // What a group of them is called, and what one that lies open offers, are told of.
+  assert.deepEqual(lost.map(({ what }) => what.replace(/^.*?: /, '')).filter(what => /\blist\b/.test(what)).toSorted(), ['a list that lies open', 'the names of groups in a list'])
   // The longest of its words fit in just what it keeps free, which a browser rounds up. A line of them does in every control, also where only its font says how high that is.
   const spare = lists.map(({ at, pad }, i) => at!.w - pad.left - pad.right - wide.get(i ? 'ins' : 'u')!), over = fields.filter(({ kind }) => kind !== 'other').map(({ at, pad, type }) => at!.h - pad.top - pad.bottom - type.lead)
   assert.ok(spare.every(px => px > -0.02 && px <= 1) && over.every(px => Math.abs(px) < 0.1), JSON.stringify({ spare, over }))

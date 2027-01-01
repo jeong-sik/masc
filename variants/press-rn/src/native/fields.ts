@@ -48,6 +48,8 @@ export const isField = ({ tag }: Pick<LayoutBox, 'tag'>): boolean => /^(input|se
 export function fieldOf({ tag, attributes, style, offers, tall }: LayoutBox, miss: Miss): Omit<Field, keyof Placed> {
   const { min, max, step, value = '', placeholder = '' } = attributes, kind: FieldKind = tag === 'textarea' ? 'long text' : tag === 'select' ? (offers ? 'choice' : 'other') : KINDS[attributes['type'] ?? 'text'] ?? 'text', from = numberIn(min, FROM), to = numberIn(max, TO)
   if (kind === 'range' && step !== undefined && step !== 'any') miss('the steps of a slider', `On the page it moves by ${step} at a time, and here it stops anywhere.`, 'approximated')
+  if (tag === 'select' && !offers) miss('a list that lies open', 'Only the first that is chosen of it is here, and nothing else that it offers.')
+  if (offers && attributes['grouped'] !== undefined) miss('the names of groups in a list', 'All that it offers stands in one list.')
   const among = kind === 'one of' ? attributes['among'] : undefined, type = typeOf(style, tall), accent = kind === 'check' || kind === 'one of' ? colourOf(attributes['accent-color']) : kind === 'range' ? colourOf(attributes['accent-color']) ?? BLUE : undefined
   return { is: 'field', kind, type, value, hint: placeholder, hintInk: colourOf(attributes['placeholder-color']) ?? type.ink, on: attributes['checked'] !== undefined, ...(among === undefined ? {} : { among }), ...(kind === 'range' && to > from ? { ends: [from, to] as const } : {}), ...(accent ? { accent } : {}), ...(offers ? { offers: offers.map(text => ({ text })) } : {}) }
 }

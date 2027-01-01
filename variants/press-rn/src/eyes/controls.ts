@@ -28,6 +28,8 @@ export function stateOf(e: Element, MARK: string): Style {
     ...((e instanceof HTMLInputElement || e instanceof HTMLSelectElement) && getComputedStyle(e).appearance === 'none' ? { appearance: 'none' } : {}),
     // A radio whose page gives it no value has the same one as all of these.
     ...(radio && !radio.hasAttribute('value') ? { value: '' } : e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? { value: e.value } : e instanceof HTMLSelectElement ? { value: e.selectedOptions[0]?.label.trim() ?? '' } : {}),
+    // What a list offers can stand there under names.
+    ...(e instanceof HTMLSelectElement && e.querySelector('optgroup') ? { grouped: '' } : {}),
     // Where several radios of one group say that they are on, only the last one is.
     ...(e instanceof HTMLInputElement && e.checked ? { checked: '' } : {}), ...(radio && forms.length ? { among: `${forms.indexOf(radio.form)} ${radio.name}` } : {}), ...(label ? { 'aria-label': label } : {}),
     // By the mark of the nearest that does it.

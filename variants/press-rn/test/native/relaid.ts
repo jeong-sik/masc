@@ -82,7 +82,7 @@ function sized(node: Node, way: Way, across: Across): string[] {
 
 /** Told from the edge of what it stands on, which a browser counts from the inside of. */
 const inset = (at: Inset, edge: Edge | undefined) => ('px' in at ? px(at.px - (edge?.width ?? 0)) : share({ is: 'part', of: at.part, ...(at.and ? { and: at.and } : {}) }))
-/** `turns` is left out where only the places are read: a page tells of what is turned by the box around it. */
+/** `turns` is left out where only the places are read: a page tells of what is turned by the box around it. A touch finds the same here as in an app, where nothing takes one in what lets it through with all that it holds. */
 export function laidAgain(screen: Screen, turns: boolean): string {
   const free = ({ from, node, held }: Free, z: number, edges: Edges = {}): string => {
     const { width, height } = node, whole = [...(width.is === 'fill' && !(from.left && from.right) ? ['width:100%'] : []), ...(height.is === 'fill' && !(from.top && from.bottom) ? ['height:100%'] : [])]
@@ -120,8 +120,8 @@ export function laidAgain(screen: Screen, turns: boolean): string {
   function element(given: Node, way: Way, across: Across, more: readonly string[] = []): string {
     const node = closed(given)
     const { mark, look, pad, over, under } = node, { edges } = look, [styles, held] = inner(node), inside = (side: keyof Sides) => Math.max(0, pad[side] - (edges[side]?.width ?? 0))
-    const all = ['box-sizing:border-box', ...(more.some(s => s.startsWith('position')) ? [] : ['position:relative']), ...(under.length ? ['isolation:isolate'] : []), ...sized(node, way, across), ...looks(look, turns), `padding:${sides({ top: inside('top'), right: inside('right'), bottom: inside('bottom'), left: inside('left') })}`, ...styles, ...more]
-    return `<div${mark === undefined ? '' : ` ${AT}="${mark}"`} style="${text(all.join(';'))}">${under.map(one => free(one, -1, edges)).join('')}${held}${over.map((one, i) => free(one, i + 1, edges)).join('')}</div>`
+    const all = ['box-sizing:border-box', ...(more.some(s => s.startsWith('position')) ? [] : ['position:relative']), `pointer-events:${node.through === 'itself' ? 'none' : 'auto'}`, ...(under.length ? ['isolation:isolate'] : []), ...sized(node, way, across), ...looks(look, turns), `padding:${sides({ top: inside('top'), right: inside('right'), bottom: inside('bottom'), left: inside('left') })}`, ...styles, ...more]
+    return `<div${mark === undefined ? '' : ` ${AT}="${mark}"`}${node.through === 'all' ? ' inert' : ''} style="${text(all.join(';'))}">${under.map(one => free(one, -1, edges)).join('')}${held}${over.map((one, i) => free(one, i + 1, edges)).join('')}</div>`
   }
   const { ground, lang, body, over, under } = screen
   return `<!doctype html><html lang="${lang}"><meta charset="utf-8"><style>*{margin:0;padding:0} svg{display:block;width:100%;height:100%} html{background:${ground}} body{position:relative;min-height:100vh;display:flex;flex-direction:column;align-items:stretch}</style><body>${under.map(one => free(one, -1)).join('')}${element(body, 'column', 'stretch')}${over.map((one, i) => free(one, i + 1)).join('')}</body></html>`

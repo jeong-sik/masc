@@ -9,6 +9,7 @@ import { isHeaped, unshared } from '../rows.ts'
 import { type Component, type Drawing, type End, type Field, type Free, type Grid, HUGS, isBare, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Sides, type Slot, type Stack, type Use, type Words } from '../screen.ts'
 import { isChoice, isEmpty, isFill, isHighSeen, isOpening, isPressed } from '../seen.ts'
 import type { Miss } from '../styles.ts'
+import { tellWorn } from '../touches.ts'
 import { alignedAt, apartBy, type Box, boxed, sideAt, without } from './boxes.ts'
 import { type Dart, linesIn, listed, live, made, nameFor, px, quoted, several, shownWhile, spread, widgetFor, written } from './code.ts'
 import { callingsOf, callOf, type Drawn, isShown, type Kept, nameIn, sayingBy, type Takes, TOLD } from './component.ts'
@@ -190,6 +191,7 @@ function writing({ names: { face, drawing, paints, tells }, choices, wide: frame
     const { look, mark, pad, over: above, under: below, width, height, least } = node, miss = missAt(node), sized = sizesOf(node, place), isScrolled = isStack(node) && node.scrolls, isPicture = node.is === 'picture' || node.is === 'drawing', area = areaOf(node), list = isChoice(node) ? choice(node) : undefined
     // A picture stays inside its own box by itself, and so does what goes on to the side.
     const worn = wornBy((isPicture || isScrolled) && !look.corners.some(Boolean) ? { ...look, cuts: false } : look, area, width.is === 'fixed' && height.is === 'fixed', paints, miss)
+    tellWorn(node, Boolean(worn.behind || worn.above || worn.things.length), miss)
     const free = without(pad, worn.kept), rest = isEmpty(node) && height.is === 'fixed' && width.is !== 'hug' ? NOWHERE : free, isHug = isHugging(node, sized.wide), isTall = isReached(node, sized.high)
     const inside: Inside = { wide: isHug ? 'exactly' : sized.wide, high: isTall ? 'exactly' : sized.high, ...roomIn(node, narrow), least: leastIn(node, place, narrow) }
     let box: Box = { width: sized.width, height: sized.height, limits: sized.ratio === undefined ? sized.limits : undefined, padding: isApart(rest) ? insets(rest) : undefined, cuts: worn.corners || look.cuts ? (isPicture || isScrolled) && !worn.corners ? false : look.cuts : false, corners: worn.corners, behind: worn.behind, above: worn.above }

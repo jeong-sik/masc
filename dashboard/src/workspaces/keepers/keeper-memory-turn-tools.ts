@@ -98,8 +98,10 @@ function project(data: KeeperToolCallsData, keeper: string, turnRef: string) {
     if (seen.has(row.execution_id)) repeated.add(row.execution_id)
     seen.add(row.execution_id)
   }
+  // The server reports a known gap before it considers row count or age.
+  const empty = data.health === 'empty' && data.entries.length === 0
   let partial = !data.window || data.window.truncated || !!data.window.partial || !!data.window.clockReversed
-    || (data.health !== 'ok' && data.health !== 'stale')
+    || (!empty && data.health !== 'ok' && data.health !== 'stale')
   const rows = calls.flatMap(row => {
     if (row.keeper !== keeper || row.turn_ref !== turnRef || !isNonBlank(row.execution_id)
       || repeated.has(row.execution_id)) {

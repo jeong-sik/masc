@@ -525,3 +525,20 @@ it('recovers from a missing turn and separates a recorded target from an unreada
   expect(entries[6]!.textContent).toContain('ID를 대상으로')
   expect(entries[7]!.textContent).toContain('입력 전체')
 })
+
+it.each([
+  { health: 'empty', ledgerFrom: 80, warning: false },
+  { health: 'empty', ledgerFrom: 100, warning: false },
+  { health: 'empty', ledgerFrom: 110, warning: true },
+  { health: 'empty', ledgerFrom: null, warning: true },
+  { health: 'coverage_gap', ledgerFrom: 80, warning: true },
+])('distinguishes quiet turns from missing records ($health, $ledgerFrom)', async ({ health, ledgerFrom, warning }) => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) =>
+    toolCallsReply(toolCallsRead(url, init)!, { from: 100, until: 200, health, ledgerFrom, calls: [] })))
+  const view = render(html`<${MemoryTurnTools} keeper="test" turnRef="trace#3" />`)
+  fireEvent.click(view.getByRole('button', { name: '기억 도구 기록 보기' }))
+  await view.findByText(/기억 도구 호출을 확인하지 못했습니다/)
+  expect(view.queryByRole('list')).toBeNull()
+  expect(view.queryByRole('status') !== null).toBe(warning)
+})

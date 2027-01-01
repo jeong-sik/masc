@@ -292,12 +292,14 @@ even when it failed. Its outcome is separate. The panel does not infer
 model use or link the call to a particular reply.
 
 The tool log may shorten a result, store it separately, or have incomplete
-coverage. When a turn starts before the oldest retained call, the window
-warns of possible gaps. A preview or reference cannot identify a request's
-target or premises. If the request is missing, a complete successful ordinary
-write receipt can still identify a committed replacement. The old and new
-IDs must be distinct, with the old ID and any invalidated dependents
-accounted for by the removals. Otherwise the kind of write stays unknown.
+coverage. An empty turn inside the retained period needs no warning.
+A recorded gap, an empty ledger or a turn starting before the oldest
+retained call leaves coverage uncertain. A preview or reference cannot
+identify a request's target or premises. If the request is missing, a
+complete successful ordinary write receipt can still identify a committed
+replacement. The old and new IDs must be distinct. The removals must
+account for the old ID and any invalidated dependents. Otherwise the kind
+of write stays unknown.
 A complete question result can supply counts only if its question
 matches the recorded request. Omitted rows never count as picks. This view
 does not fetch external result bodies or rerun tools.

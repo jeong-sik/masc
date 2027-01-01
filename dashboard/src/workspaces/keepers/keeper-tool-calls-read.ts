@@ -193,7 +193,9 @@ async function readTurn(
   }
   return windowOf(keeper, page, {
     truncated: page.truncated, clockReversed: turn.clockReversed,
-    partial: page.ledgerFrom != null && page.ledgerFrom > page.from,
+    // No retained row anywhere means an empty turn cannot be distinguished
+    // from an expired one. Older servers omitted this time even with rows.
+    partial: page.ledgerFrom == null ? page.calls.length === 0 : page.ledgerFrom > page.from,
   })
 }
 

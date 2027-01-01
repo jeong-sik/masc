@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_news_handoff import NewsDeskCase
-from models import LiveConfig, PlaybackMode, StationConfig
+from models import LiveConfig, PlaybackMode, StationConfig, TrackSource
 from patchbay_signal import delivery_body
 from store import RadioStore
 from signal_delivery import pump_signals_once
@@ -654,6 +654,84 @@ class PreparationTests(NewsDeskCase):
         self.assertEqual(withdrawn, await self.read())
         self.assertFalse(self.voice.calls)
         self.assertFalse(self.store.next_queued("main"))
+
+    async def closing(self, hour=20):
+        self.station.write_text(self.schedule.replace('[[channels]]\nid = "lounge"', f'''[[channels.shows]]
+index = 1
+start_hour = {hour}
+end_hour = 22
+title = "Night Session"
+host = "host-a"
+
+[[channels]]
+id = "lounge"'''))
+        self.cfg.reload_strict()
+        end = self.slot["slot_start"] + 2 * 3600
+        self.slot["slot_start"] += (hour - 18) * 3600
+        self.clock.advance(end - self.clock() - self.cfg.station.handover_seconds - 1)
+        await self.air.tick()
+
+    async def test_closing_presenter_can_open_the_following_brief_without_booking_or_airing_it(self):
+        await self.closing()
+        start = self.slot["slot_start"]
+        saved = await self.write((await self.read())["brief_revision"])
+        self.assertNotIn("next_show", await self.status(discussion=True))
+        self.clock.advance(1)
+        for other in ("host-b", "guest-c", "news-ed"):
+            self.assertNotIn("next_show", await self.status(other, discussion=True))
+        channel = await self.status(discussion=True)
+        self.assertEqual(channel["show"]["title"], "Evening Talk")
+        self.assertNotIn("preparation", channel["show"])
+        preview = channel["next_show"]
+        self.assertEqual((preview["title"], preview["start"], preview["host"]), ("Night Session", start, "host-a"))
+        self.assertNotIn("preparation", preview)
+        call = dict(preview["suggested_call"])
+        result = await self.call("host-a", call.pop("tool"), call)
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(result["structuredContent"]["preparation"], saved["preparation"])
+        self.assertIsNone(self.store.get_shift("main", start))
+        self.assertFalse(self.store.next_queued("main"))
+        self.assertFalse(self.voice.calls)
+        self.clock.advance(self.cfg.station.handover_seconds)
+        current = await self.status(discussion=True)
+        self.assertNotIn("next_show", current)
+        self.assertEqual(current["show"]["preparation"], saved["preparation"])
+
+    async def test_a_song_only_handoff_follows_the_actual_booking(self):
+        await self.closing()
+        self.clock.advance(1)
+        self.assertNotIn("next_show", await self.status(discussion=True))
+        track = self.store.upsert_track(track_id="BCDEFGHIJKL", source=TrackSource.YOUTUBE, artist="오후",
+                                        title="마지막 버스", seconds=221)
+        chosen = await self.call(args={"action": "choose_songs", **self.slot,
+                                       "brief_revision": (await self.read())["brief_revision"],
+                                       "songs": [{"track_id": track["id"], "reason": "첫 마디가 드럼 독주입니다."}]})
+        self.assertFalse(chosen["isError"], chosen)
+        preview = (await self.status(discussion=True))["next_show"]
+        self.assertNotIn("song_list", preview)
+        call = dict(preview["suggested_call"])
+        result = await self.call("host-a", call.pop("tool"), call)
+        self.assertEqual(result["structuredContent"]["song_list"], chosen["structuredContent"]["song_list"])
+        invited = await self.call("host-a", "radio_shifts", {
+            "action": "book", "channel": "main", "slot_index": 1, "host": "host-b",
+        })
+        self.assertFalse(invited["isError"], invited)
+        self.assertEqual((await self.status(discussion=True))["next_show"], preview)
+        accepted = await self.call("host-b", "radio_shifts", {
+            "action": "accept", "shift_id": invited["structuredContent"]["shift"]["id"],
+        })
+        self.assertFalse(accepted["isError"], accepted)
+        self.assertEqual((await self.status())["next_show"]["host"], "host-b")
+        self.assertNotIn("next_show", await self.status(discussion=True))
+        stale = await self.call("host-a", "radio_newsroom", call)
+        self.assertEqual(stale["structuredContent"]["code"], "unauthorized_host")
+
+    async def test_closing_does_not_bridge_an_unhosted_hour(self):
+        await self.closing(hour=21)
+        self.clock.advance(1)
+        saved = await self.write((await self.read())["brief_revision"])
+        self.assertEqual((await self.status())["next_show"]["preparation"], saved["preparation"])
+        self.assertNotIn("next_show", await self.status(discussion=True))
 
     async def test_upcoming_current_guest_and_next_day_without_playout(self):
         self.clock.advance(-601)

@@ -45,6 +45,11 @@ description: Present, join or cover a radio show, review scripts or prepare news
 제출하지 마세요. 정각의 `radio_shift_start`를 받거나 늦게 복귀하면 현재 회차와
 내 담당 여부를 다시 확인하고, 앞 회차의 끝말과 새 신청을 반영해서 시작하세요.
 
+같은 채널에서 두 프로를 연달아 진행할 때는 별도 교대 예고가 오지 않습니다.
+`radio_shift_closing` 때 `radio_status(discussion=true)`의 `channel.next_show`가 보이면
+`suggested_call`로 다음 회차의 기획과 선곡을 읽어 두세요. 지금 대화를 마친 뒤
+새 방송에서 이어갈 만한 실제 말이 있으면 기억해 두세요. 다음 회차 원고는 교대 후에 제출합니다.
+
 Use the current channel, local slot, host and guest assignments from `radio_status` and `radio_shifts`. A booking or invitation alone does not establish an appearance. Patchbay routes the events. Use the current event and station records to resolve late or overlapping cues.
 
 `my_active_shift.pending_script` identifies the presenter's outstanding draft and its revision. `channel.next_break.script_ready` means a playable host line fits in the current programme. `next_cue_at` is the next known music or handover boundary when that line is ready. Listener requests, live questions or a change of host can change this snapshot.

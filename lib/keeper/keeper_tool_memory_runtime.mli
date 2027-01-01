@@ -28,6 +28,14 @@ val keeper_memory_search_with_outcome
     name the file, or one whitespace-delimited term may name it. Lookup uses
     the stored locator; the file's bytes are revalidated before returning a match.
 
+    [current] scores ordinary and verified file candidates together.
+    [total_candidates] counts the durable rows entering that ranking,
+    before the result limit. Unverified files and conversations are excluded.
+    [all] includes the historical stores and one full page of matching
+    conversation in the same BM25 ranking, before the result limit.
+    A predecessor is eligible even when its replacement
+    uses the same query terms. Literal coverage describes a returned result.
+
     Confirmed removals from this read are in [source_verification.invalidated_sources].
     Each receipt has the previous digest, path, time and reason. A full receipt
     larger than [limit] can be paged with [keeper_artifact_read]. A cursor

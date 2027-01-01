@@ -301,22 +301,26 @@ let search_with_rank ~rank ~reads_keeper ~base_path ~query ~limit =
       Keeper_memory_search_match.select ~query:expression ~claim_of
         ~rank:(fun () -> rank ~query:expression (List.map claim_of candidates)) candidates
     in
-    let complete = ranked.whole @ ranked.all_terms in
+    let complete (_, reason) = match (reason : Keeper_memory_search_match.reason) with
+      | Whole_query | All_terms -> true
+      | Query_terms | Unfiltered -> false in
     (* A Curator fallback only publishes complete lexical matches. The
        caller must know that missing fragments could not be ranked. *)
     let selected, ranking_unavailable =
       match ranked.coverage with
-      | Complete -> complete @ ranked.fragments, false
-      | Index_unavailable -> complete, true
+      | Complete -> ranked.hits, false
+      | Index_unavailable -> List.filter complete ranked.hits, true
     in
-    let complete_count = List.length complete in
-    let matches = List.take limit selected |> List.mapi (fun position ((kind, row) as item) ->
+    let complete_count =
+      List.fold_left (fun count hit -> if complete hit then count + 1 else count) 0 selected in
+    let matches, terms = List.take limit selected |> List.map (fun (((kind, row) as item), reason) ->
       let terms =
-        if position < complete_count then Workspace_memory_terms.Omitted
+        if complete (item, reason) then Workspace_memory_terms.Omitted
         else Workspace_memory_terms.partial coverage ~text:(claim_of item)
       in
       `Assoc (["kind", `String kind; "id", member "id" row; "text", member "text" row]
-              @ Workspace_memory_terms.fields terms)) in
+              @ Workspace_memory_terms.fields terms), terms) |> List.split in
+    let positions = Workspace_memory_terms.positions coverage terms in
     Ok (`Assoc (["status", member "status" snapshot;
       "semantic_verification", `String "not_performed";
       "ledger_sha256", member "ledger_sha256" snapshot;
@@ -325,7 +329,8 @@ let search_with_rank ~rank ~reads_keeper ~base_path ~query ~limit =
       "ranking_unavailable", `Bool ranking_unavailable;
       "query_truncated", `Bool false;
       "truncated", `Bool (List.length selected > List.length matches);
-      "matches", `List matches] @ Workspace_memory_terms.search_fields ~query coverage))
+      "matches", `List matches] @ Workspace_memory_terms.position_fields positions
+      @ Workspace_memory_terms.search_fields ~query coverage))
 
 let search = search_with_rank ~rank:Keeper_memory_search_index.rank
 

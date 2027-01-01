@@ -95,12 +95,11 @@ val search :
   query:string ->
   limit:int ->
   (Yojson.Safe.t, string) result
-(** Rank claim/conflict texts using the memory search index. Whole queries
-    come first, then all literal terms, then partial matches. Partial hits
+(** Rank claim/conflict texts using the memory search index. Partial hits
     include [matched_terms] for bounded queries. Counts include
     visible matches outside the page. Results carry IDs for detail reads.
-    An unavailable index preserves literal and all-term matches in store order,
-    with literal matches first and [ranking_unavailable] set. Ledger read
+    An unavailable index preserves literal and all-term matches in store order
+    with [ranking_unavailable] set. Ledger read
     failures remain errors. *)
 
 type resolved_snapshot

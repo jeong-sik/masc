@@ -160,8 +160,7 @@ let test_index_failure_preserves_matching_without_filler () = with_base (fun bas
     ["CI unrelated checks."; "Unrelated orchard observations."]) in
   Ledger.save ~base_path database |> require;
   let stored = List.map snd (Ledger.claims database) in
-  let expected = List.filter (fun text -> List.mem text literal) stored
-    @ List.filter (fun text -> List.mem text all_terms) stored in
+  let expected = List.filter (fun text -> List.mem text (literal @ all_terms)) stored in
   let attempts = ref 0 in
   let rank ~query:_ texts =
     incr attempts;
@@ -180,8 +179,9 @@ let test_index_failure_preserves_matching_without_filler () = with_base (fun bas
   Alcotest.(check string) "the fallback treats a wide separator as one space" "CI deploy"
     (result |> member "searched_as" |> to_string);
   let indexed = View.search ~reads_keeper:reads_all ~base_path ~query:"CI deploy" ~limit:4 |> require in
-  Alcotest.(check (list string)) "partial results cannot crowd out the complete answers"
-    (List.sort String.compare expected) (List.sort String.compare (texts indexed));
+  let scored = Masc.Keeper_memory_search_index.rank ~query:"CI deploy" stored |> Result.get_ok in
+  Alcotest.(check (list string)) "the page follows the score order across phrase and word matches"
+    (List.map (fun (i, _) -> List.nth stored i) (List.take 4 scored)) (texts indexed);
   Alcotest.(check int) "term coverage follows the read scope" (List.length expected)
     (indexed |> member "all_terms_count" |> to_int);
   let longer = View.search ~reads_keeper:reads_all ~base_path ~query:"ci\u{00a0}CI\u{202f}deploy"
@@ -190,7 +190,7 @@ let test_index_failure_preserves_matching_without_filler () = with_base (fun bas
       |> List.find (fun row -> row |> member "text" |> to_string = "CI unrelated checks.") in
   Alcotest.(check (list string)) "the Curator reports only the literal term in its claim"
     [ "ci" ] (partial |> member "matched_terms" |> to_list |> List.map to_string);
-  Alcotest.(check (list string)) "literal then all-term matches retain store order"
+  Alcotest.(check (list string)) "the incomplete scan preserves store order without reranking"
     expected (texts result);
   Alcotest.(check int) "partial and unrelated matches do not fill the result" 4
     (result |> member "total_matches" |> to_int);

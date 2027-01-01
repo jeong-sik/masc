@@ -2,9 +2,9 @@ name = "keeper_memory_search"
 domain = "memory"
 description = """
 Search Keeper memory. Nothing is restored. Check dates, scope, basis and original evidence before use.
-Whole query first, then all terms, then partial hits, ranked within the latter groups. On current pages, selection_evidence.match_reasons follows result order. query_terms is partial. Short ASCII names (1–2 letters/digits) require word boundaries. Exact file path or basename is case-sensitive.
+BM25 ranks claims together before the limit. An exact case-sensitive file path or basename addresses a file directly. On current pages, selection_evidence.match_reasons describes lexical coverage in result order. query_terms is partial. Short ASCII names require word boundaries.
 Ordinary current facts have memory_id for supersession. Use only current_memory_snapshot IDs as derivation premises. first_seen and last_seen date memory records and can be inherited. Check the source for event time. Matching file claims are rechecked. source_verification.invalidated_sources reports removals. Page invalidated_sources_artifact with keeper_artifact_read if needed.
-Check ranking_unavailable, incomplete source_verification and memory_log_unreadable_lines before inferring absence. total_candidates counts stored claims. Removed facts pre-dating the commit log are missing."""
+Check ranking_unavailable, incomplete source_verification and memory_log_unreadable_lines before inferring absence. total_candidates counts durable rows submitted for ranking, excluding unverified files and messages. Removed facts pre-dating the commit log are missing."""
 
 [[params]]
 name = "query"
@@ -24,7 +24,7 @@ name = "source"
 type = "string"
 enum = ["current", "absorbed", "dropped", "history", "all"]
 description = """
-current (default) has ordinary and file claims. absorbed points to a replacement (check into_current). dropped includes removal reasons. history searches messages since clear by whole query or all terms, other_side before this_keeper, recent first, excluding tool I/O. all combines scopes."""
+current (default) has ordinary and file claims. absorbed points to a replacement (check into_current). dropped includes removal reasons. history searches messages since clear by all terms, other_side before this_keeper, newest per source first, excluding tool I/O. all ranks durable claims with one full page of matching history."""
 
 [[params]]
 name = "cursor"

@@ -54,6 +54,8 @@ let current_page_cursor ~revision ~offset =
        (`Assoc [ "revision", `String revision; "offset", `Int offset ]))
 ;;
 
+let max_results = 10
+
 (* A blank query deliberately browses the stores. Treating a missing or
    malformed query as blank could revalidate and withdraw unrelated files. *)
 let parse args =
@@ -75,8 +77,8 @@ let parse args =
   let* limit =
     match List.assoc_opt "limit" fields with
     | None -> Ok 5
-    | Some (`Int n) when n >= 1 && n <= 10 -> Ok n
-    | Some _ -> Error (invalid "limit must be an integer from 1 through 10")
+    | Some (`Int n) when n >= 1 && n <= max_results -> Ok n
+    | Some _ -> Error (invalid (Printf.sprintf "limit must be an integer from 1 through %d" max_results))
   in
   let* source =
     match List.assoc_opt "source" fields with

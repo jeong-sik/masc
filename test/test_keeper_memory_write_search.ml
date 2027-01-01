@@ -166,22 +166,16 @@ let check_retained_history_match ~checkpoint_texts ~current_texts () =
     [] (search "absent-query")
 ;;
 
-let test_history_complete_query_outranks_retained_fragments () =
-  let exact = "alpha tuesday exact decision" in
-  let fragments =
-    List.init 30 (fun index ->
-      Printf.sprintf "alpha deployment note %d for tuesday" index)
-  in
-  (* [exact] is written first, so it sits behind every fragment in the
-     newest-first retained scan. The complete-query tier must still reach it
-     before [limit] is allowed to admit a fragment. *)
-  with_history_search ~checkpoint_texts:[]
-    ~current_texts:(exact :: fragments)
+let test_history_correction_uses_record_order () =
+  let old = "alpha tuesday release" and corrected = "Do not ship alpha on tuesday" in
+  with_history_search ~checkpoint_texts:[] ~current_texts:[old; corrected]
   @@ fun search ->
-  Alcotest.(check (list string))
-    "a retained complete-query match outranks newer fragment matches"
-    [ exact ]
-    (search ~limit:1 "alpha tuesday")
+  List.iter (fun query ->
+    Alcotest.(check (list string)) "newer correction precedes wording copied from the old message"
+      [corrected] (search ~limit:1 query);
+    Alcotest.(check (list string)) "both observations remain reachable"
+      [corrected; old] (search ~limit:2 query))
+    ["alpha tuesday"; "tuesday alpha"]
 ;;
 
 let test_history_search_limits_distinct_matches () =
@@ -352,12 +346,12 @@ let test_history_search_lists_the_other_side_first () =
     |> List.map (fun row -> string_field "author" row, string_field "text" row)
   in
   let whole_answer =
-    [ "other_side", "amber database question"
-    ; "other_side", "which database holds amber"
+    [ "other_side", "which database holds amber"
+    ; "other_side", "amber database question"
     ; "this_keeper", "amber database question"
     ; "this_keeper", "amber database reply"
-    ; "this_keeper", "amber database note"
     ; "this_keeper", "a database note on amber"
+    ; "this_keeper", "amber database note"
     ]
   in
   List.iteri
@@ -586,7 +580,7 @@ let test_legacy_memory_time () =
     (List.assoc "last_seen" extended = `Null)
 ;;
 
-let test_search_keeps_exact_matches_in_store_order () =
+let test_search_explains_the_ranked_hits () =
   with_temp_dir
   @@ fun base_path ->
   let config = Masc.Workspace.default_config base_path in
@@ -619,11 +613,11 @@ let test_search_keeps_exact_matches_in_store_order () =
   in
   let response = search "alpha beta" in
   Alcotest.(check (list string))
-    "whole-query hits keep store order, then every term, then a single term"
-    [ first_match.claim; newer_match.claim; "beta before alpha"; "alpha only" ]
+    "a phrase buried in a longer fact does not outrank a shorter complete answer"
+    [ newer_match.claim; "beta before alpha"; first_match.claim; "alpha only" ]
     (match_texts response);
   check_current_search_selection ~eligible:4 ~offset:0
-    ~reasons:["whole_query"; "whole_query"; "all_terms"; "query_terms"] response;
+    ~reasons:["whole_query"; "all_terms"; "whole_query"; "query_terms"] response;
   let browse = search "" in
   Alcotest.(check (list string)) "unfiltered browsing preserves store order"
     ["alpha only"; first_match.claim; newer_match.claim; "beta before alpha"] (match_texts browse);
@@ -644,15 +638,15 @@ let test_search_keeps_exact_matches_in_store_order () =
       "current_memory_snapshot"
       (string_field "store" first);
     Alcotest.(check string) "match exposes exact memory identity"
-      (Masc.Keeper_memory_os_types.memory_id first_match)
+      (Masc.Keeper_memory_os_types.memory_id newer_match)
       (string_field "memory_id" first);
     Alcotest.(check string) "match exposes observed basis" "observed"
       (string_field "kind" (json_field "basis" first));
     Alcotest.(check string) "match shows when the claim entered memory"
-      (Masc_domain.iso8601_of_unix_seconds first_match.first_seen)
+      (Masc_domain.iso8601_of_unix_seconds newer_match.first_seen)
       (string_field "first_seen" first);
     Alcotest.(check string) "match shows when the claim was last observed again"
-      (Masc_domain.iso8601_of_unix_seconds first_match.last_seen)
+      (Masc_domain.iso8601_of_unix_seconds newer_match.last_seen)
       (string_field "last_seen" first)
   | _ -> Alcotest.fail "expected matches array"
 ;;
@@ -1292,9 +1286,9 @@ let suites =
             test_short_acronym_search_does_not_select_word_interiors
       ; tool_case "search preserves old timestamps and identity" `Quick test_legacy_memory_time
       ; tool_case
-            "search keeps exact matches in store order"
+            "literal evidence follows ranked hits"
             `Quick
-            test_search_keeps_exact_matches_in_store_order
+            test_search_explains_the_ranked_hits
       ; tool_case
             "search records a retrieval per ordinary match"
             `Quick
@@ -1331,9 +1325,9 @@ let suites =
             (check_retained_history_match ~current_texts:[]
                ~checkpoint_texts:("Migration prerequisite: amber database" :: history_search_noise 100))
       ; tool_case
-            "history complete query outranks retained fragments"
+            "history preserves correction order"
             `Quick
-            test_history_complete_query_outranks_retained_fragments
+            test_history_correction_uses_record_order
       ; tool_case "history search limits distinct matches" `Quick
             test_history_search_limits_distinct_matches
       ; tool_case "history search orders selected messages" `Quick

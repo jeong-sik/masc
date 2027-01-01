@@ -2,10 +2,10 @@
 
 type coverage = Complete | Index_unavailable
 
+type reason = Unfiltered | Whole_query | All_terms | Query_terms
+
 type 'a t =
-  { whole : 'a list
-  ; all_terms : 'a list
-  ; fragments : 'a list
+  { hits : ('a * reason) list
   ; coverage : coverage
   }
 
@@ -16,11 +16,11 @@ val select :
   ?file_path_of:('a -> string option) ->
   rank:(unit -> ((int * float) list, Keeper_memory_search_index.error) result) ->
   claim_of:('a -> string) -> query:string -> 'a list -> 'a t
-(** Whole-query hits keep store order. Within the remaining lexical hits,
-    those containing every literal term precede partial hits. An exact file
-    path or basename can supply a term. The order in each group is the index
-    order, or store order after an index failure. A fallback scan cannot
-    certify Unicode matches or ranking and returns [Index_unavailable]. *)
+(** The index returns positions in rank order. A literal match describes a
+    hit but never moves it ahead of a better-ranked claim. An exact path
+    or basename addresses the file directly. A term naming a file can
+    also retrieve an otherwise unranked row. A fallback scan uses store
+    order and reports [Index_unavailable] when the index failed. *)
 
 val search :
   ?file_path_of:('a -> string option) ->

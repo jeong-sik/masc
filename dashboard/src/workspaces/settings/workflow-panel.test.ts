@@ -147,7 +147,7 @@ describe('워크플로 TOML', () => {
     fireEvent.input(panel.getByLabelText('실행 지시'), { target: { value: instructions } })
     expect(button('generate-output').disabled).toBe(true)
     fireEvent.change(panel.getByLabelText('실행 담당 Keeper'), { target: { value: 'assistant' } })
-    expect(panel.getByRole('status').textContent).toContain('grade → assistant')
+    expect(panel.getByRole('status').textContent).toContain('lesson.v2 · grade → assistant')
     press('generate-output')
     await ui().findByText('계속 편집')
     expect(editor().value).toBe('version = 1\n# keep')
@@ -178,9 +178,32 @@ describe('워크플로 TOML', () => {
     fireEvent.click(await ui().findByText('계속 편집'))
     expect((panel.getByRole('checkbox', { name: /a\.m\./ }) as HTMLInputElement).checked).toBe(true)
     fireEvent.click(panel.getByRole('button', { name: '닫기' }))
+    await waitFor(() => expect(document.activeElement).toBe(button('compose')))
     expect(editor().value).toBe('version = 1\n# existing document')
     expect(button('compare').disabled).toBe(false)
     expect(requests.map(r => r.path)).toEqual(['export', 'draft', 'draft'])
+  })
+
+  it('labels a conflicting table from the package policy and sends what the operator saw', async () => {
+    const blocked = { installation_id: 'broadcast', output: 'review', run_id: 'live', enabled: false, patch_only: true }
+    const other = { ...blocked, installation_id: 'editor', patch_only: false }
+    answers['output-options'] = () => response({ ok: true, keepers: ['director'], outputs: [blocked, other] })
+    answers['output-draft'] = () => response({ ok: true, toml: revised })
+    press('output')
+    const panel = within(await ui().findByTestId('workflow-output-form'))
+    fireEvent.click(panel.getByRole('radio', { name: /editor.*현재 꺼짐/ }))
+    expect(panel.getByText(/지금은 꺼진 출력/)).toBeTruthy()
+    fireEvent.click(panel.getByRole('radio', { name: /broadcast.*패치 전용/ }))
+    expect(panel.queryByText(/지금은 꺼진 출력/)).toBeNull()
+    expect(panel.getByText(/모델 표가 요청을 막고 있습니다/)).toBeTruthy()
+    fireEvent.change(panel.getByLabelText('실행 담당 Keeper'), { target: { value: 'director' } })
+    fireEvent.input(panel.getByLabelText('새 패치 ID'), { target: { value: 'check-script' } })
+    fireEvent.input(panel.getByLabelText('실행 지시'), { target: { value: '원고 검토' } })
+    press('generate-output')
+    await waitFor(() => expect(editor().value).toBe(revised))
+    expect(requests.at(-1)).toEqual({ path: 'output-draft', body: {
+      ...blocked, patch: 'check-script', keeper: 'director', instructions: '원고 검토',
+    } })
   })
 
   it('does not let a duplicate model name choose between different runs', async () => {

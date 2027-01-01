@@ -24,21 +24,22 @@ export function WorkflowOutputDraft({ options: { outputs, keepers, unreadable },
   return html`
     <div className="wf-compose" data-testid="workflow-output-form">
       <h4>Add-on 출력을 패치로 넘기기</h4>
-      ${unreadable > 0 && html`<p className="wf-alert">소유자를 확인할 수 없는 출력 ${unreadable}개를 제외했습니다. Add-on 설치의 소유권을 확인한 뒤 다시 여세요.</p>`}
+      ${unreadable > 0 && html`<p className="wf-alert">소유자를 확인할 수 없는 출력 ${unreadable}개를 제외했습니다. 서버 로그에서 설치 소유권과 저장소 상태를 확인하세요.</p>`}
       ${!outputs.length ? html`<p>현재 전환할 수 있는 출력이 없습니다.</p>`
         : !keepers.length ? html`<p>실행을 맡길 수 있는 운영자 Keeper가 없습니다.</p>` : html`
-        <p>모델 대신 실행 절차가 답할 출력을 하나 고르세요. 지금은 초안만 만듭니다.</p>
+        <p>실행 절차가 답할 출력을 하나 고르세요. 지금은 초안만 만듭니다.</p>
         <div className="wf-targets" role="radiogroup" aria-label="전환할 출력">
           ${outputs.map(row => html`
             <label key=${JSON.stringify([row.installation_id, row.output])}>
               <input type="radio" name="workflow-output" checked=${target === row} disabled=${locked}
                 onChange=${() => setTarget(row)} />
-              <span><strong>${row.installation_id} · ${row.output}</strong> · ${row.enabled ? '모델 사용 중' : '현재 꺼짐'}
+              <span><strong>${row.installation_id} · ${row.output}</strong> · ${row.patch_only ? '패치 전용 · 모델 배정 충돌' : row.enabled ? '모델 사용 중' : '현재 꺼짐'}
                 <span className="wf-schedule-id mono">run_id = ${row.run_id}</span>
               </span>
             </label>`)}
         </div>
-        ${target && !target.enabled && html`<p className="wf-alert">지금은 꺼진 출력입니다. 배선과 전환을 저장하면 다음 요청부터 실행 절차가 답합니다.</p>`}
+        ${target?.patch_only && html`<p className="wf-alert">패치로만 답할 수 있어 모델 표가 요청을 막고 있습니다. 실행 절차를 연결하고 전환을 저장하면 이 표가 제거됩니다.</p>`}
+        ${target && !target.patch_only && !target.enabled && html`<p className="wf-alert">지금은 꺼진 출력입니다. 배선과 전환을 저장하면 다음 요청부터 실행 절차가 답합니다.</p>`}
         <div className="wf-title wf-draft-fields">
           <label>실행 담당 Keeper
             <select value=${keeper} disabled=${locked}
@@ -64,7 +65,7 @@ export function WorkflowOutputDraft({ options: { outputs, keepers, unreadable },
       <${WorkflowDraftDock} action="generate-output" locked=${locked} close=${close} error=${error}
         status=${!outputs.length ? '전환할 출력 없음' : !keepers.length ? '실행 담당자 없음'
           : !target ? '출력을 고르세요' : !keeper ? '실행 담당자를 고르세요' : !valid ? '새 패치 ID를 입력하세요'
-          : !instructions.trim() ? '실행 지시를 입력하세요' : `${target.output} → ${keeper}`}
+          : !instructions.trim() ? '실행 지시를 입력하세요' : `${target.installation_id} · ${target.output} → ${keeper}`}
         submit=${selection ? () => create(selection) : null} />
     </div>
   `

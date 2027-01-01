@@ -129,7 +129,12 @@ max_output_tokens = 2000
 3. **변경 비교**에서 사용할 운영자 권한과 담당자를 확인한 뒤 패치와 모델 배정을 함께
    선택합니다. 이 단계까지 저장하거나 실행하지 않습니다.
 
-하단에서 선택한 출력과 담당자, **TOML 초안 만들기**를 확인하세요.
+**패치 전용 · 모델 배정 충돌**은 해당 출력의 패키지가 패치로만 답하게 했는데
+이전 모델 표가 남아 있다는 뜻입니다. 이때는 모델을 꺼도 전환이 끝나지 않습니다.
+이미 받는 실행 절차가 있으면 아래의 `[[patchbay_outputs]]` 요청만 남겨 비교하세요.
+새 절차가 필요하면 초안에서 담당자를 선택하고 새 배선과 전환을 함께 저장하세요.
+
+하단에서 선택한 설치, 출력과 담당자, **TOML 초안 만들기**를 확인하세요.
 **닫기**는 이전 편집 문서로 돌아갑니다. 소유자가 불분명한 출력은 개수만 표시합니다.
 다른 설치에서 확인된 출력은 계속 고를 수 있습니다.
 
@@ -226,7 +231,7 @@ run_id = "desk"
 | `export` | `{"items":["patches","schedules"]}` | `toml`, 생략 수, 잠금 경고, 예약 선택 목록. 다른 항목은 `groups`, `keepers`, `lane_addons`, `lane_subscriptions`, `runtime`(Add-on 출력별 모델)입니다. |
 | `draft` | `{"patch":"morning","wake":"at_tick","schedules":[{"id":"daily-report","keeper":"reports"}]}` | 쓰기 없이 만든 `toml` |
 | `output-options` | `{}` | 모델이 배정된 `outputs`, 실행을 맡을 수 있는 `keepers`, 소유자 확인이 어려워 제외한 출력 수 `unreadable` |
-| `output-draft` | `{"patch":"quiz-review","keeper":"judge","instructions":"기준에 따라 채점하세요.","installation_id":"quiz","output":"grade","run_id":"desk","enabled":true}` | 현재 출력과 담당자를 재확인한 뒤 쓰기 없이 만든 `toml`. `enabled`에는 읽어 온 모델의 현재 값을 보냅니다. |
+| `output-draft` | `{"patch":"quiz-review","keeper":"judge","instructions":"기준에 따라 채점하세요.","installation_id":"quiz","output":"grade","run_id":"desk","enabled":true,"patch_only":false}` | 현재 출력과 담당자를 재확인한 뒤 쓰기 없이 만든 `toml`. `enabled`와 `patch_only`는 `output-options`에서 받은 값을 보냅니다. |
 | `preview` | `{"toml":"…"}` | 저장 순서대로 `rows`에 항목별 판정, `save_group`, 차이 또는 거부 사유와 `seen`. `patches`에 저장 후 켜짐 여부, 운영자 권한과 연결 수 |
 | `apply` | 같은 `toml`과 저장할 행의 `item`, `name`, `seen`을 담은 `selected` 배열 | 각 행의 `outcome`. 새 문서의 `seen`은 `null`입니다. |
 

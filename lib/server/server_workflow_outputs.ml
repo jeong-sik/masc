@@ -47,6 +47,7 @@ type choice =
   { lane : Schema.addon_lane
   ; run_id : string
   ; enabled : bool
+  ; patch_only : bool
   }
 
 type choices = { available : choice list; unreadable : int }
@@ -60,20 +61,27 @@ let choices ~config =
     | [] -> Ok { acc with available = List.rev acc.available }
     | ({ Edit.owner = Schema.Builtin _; _ } : Edit.job) :: rest -> collect checked acc rest
     | { Edit.owner = Schema.Addon lane; enabled; _ } :: rest ->
-      let* declaration = Walks.find_declaration rack lane in
-      match declaration with
-      | Some d when d.enabled ->
+      let* selected = Walks.selected_output rack lane in
+      match selected with
+      | Some (d, route) when d.enabled ->
         let installation_id = lane.declaration_id in
         let visible, checked =
           match List.assoc_opt installation_id checked with
           | Some result -> result, checked
           | None ->
             let result = Store.shared_addon ~purpose:Store.Listing ~config ~installation_id in
+            Result.iter_error (fun reason ->
+              let detail = Secret_patterns.redact_text reason
+                  |> String_util.utf8_safe ~max_bytes:240 ~suffix:"..."
+                  |> String_util.to_string in
+              Log.Server.warn "workflow output list could not verify the owner of %S (%S)"
+                installation_id detail) result;
             result, (installation_id, result) :: checked
         in
         let next = match visible with
           | Ok true ->
-            let item = { lane; run_id = d.run_id; enabled } in
+            let patch_only = match route with Lane_addon_types.Patch_only -> true | Lane_or_patch -> false in
+            let item = { lane; run_id = d.run_id; enabled; patch_only } in
             { acc with available = item :: acc.available }
           | Ok false -> acc
           | Error _ -> { acc with unreadable = acc.unreadable + 1 }

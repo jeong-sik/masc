@@ -934,6 +934,10 @@ let test_settings_transfer_routes () =
   in
   check int "draft only for a current assignment" 400 stale_output.status;
   uncached "output drafts are uncached" stale_output;
+  let malformed = post_to (workflow "output-draft")
+      {|{"patch":"review","installation_id":"editor","run_id":"office","output":"check","enabled":false,"patch_only":"false","keeper":"alpha","instructions":"Review."}|} in
+  check int "require a boolean routing policy" 400 malformed.status;
+  uncached "an invalid routing policy stays private" malformed;
   let post = post_to export in
   let exported = post body in
   check int "Admin export" 200 exported.status;

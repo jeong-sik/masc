@@ -9,12 +9,13 @@ val read
   -> rack
 (** The declarations and patches are read only when needed for this request. *)
 
-val find_declaration
+val selected_output
   :  rack
   -> Runtime_schema.addon_lane
-  -> (Lane_addon_config.declaration option, string) result
-(** An uninstalled or unselected output is absent. An incomplete scan
-    is an error, never an empty list of choices. *)
+  -> ((Lane_addon_config.declaration * Lane_addon_types.exact_route) option, string) result
+(** The installation and the route of the exact output it selected.
+    An uninstalled or unselected output is absent. An incomplete scan is
+    an error, never an empty list of choices. *)
 
 val handoff
   :  rack

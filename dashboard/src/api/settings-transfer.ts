@@ -356,6 +356,7 @@ export function draftWorkflow(patch: string, wake: DraftWake, targets: readonly 
 }
 
 export interface WorkflowOutput {
+  readonly patch_only?: boolean
   readonly installation_id: string
   readonly output: string
   readonly run_id: string
@@ -387,8 +388,12 @@ export function workflowOutputOptions(signal: AbortSignal) {
           throw new Error('Expected a count of unavailable outputs')
         }
         const outputs = decodeList(raw.outputs, 'assigned outputs', row => {
-          if (!isRecord(row) || typeof row.enabled !== 'boolean') throw new Error('Expected a model assignment')
+          if (!isRecord(row) || typeof row.enabled !== 'boolean'
+              || (row.patch_only !== undefined && typeof row.patch_only !== 'boolean')) {
+            throw new Error('Expected a model assignment and its routing policy')
+          }
           return {
+            ...(row.patch_only === undefined ? {} : { patch_only: row.patch_only }),
             installation_id: decodeText(row.installation_id, 'installation'),
             output: decodeText(row.output, 'output'),
             run_id: decodeText(row.run_id, 'run'),

@@ -964,14 +964,16 @@ let whoever_comes_back_has_their_window_on_top () =
              [ comes_up, way, by_a_shortcut, true; comes_up, way, by_a_shortcut, false ]) [ true; false ])
        [ 0.2, By_the_switcher; 1.5, By_the_switcher; 1.5, By_opening_it ])
 
-(* They press something in it, or in theirs just before it comes up. *)
+(* They press something in it, and look on or write there. Or they press something in theirs just before it comes up. *)
 let whoever_is_in_a_window_stays_there_when_the_run_comes () =
-  List.iter (fun (they_press, theirs) ->
+  List.iter (fun (they_press, they_write, theirs) ->
       let module S = Drafts_over_theirs () in
       S.come_up 0.3 ~meanwhile:ignore;
       S.Mac.after they_press S.Mac.by_hand;
-      went_well (S.run [ S.new_one; wait 3_000; step "waitForWindow" [ "title", `String "Drafts" ]; wait 2_000 ]);
-      check where "it is on top, with the keyboard" (theirs, Some theirs) (S.where_they_are ())) [ 1.5, 3; 0.2, 2 ]
+      if they_write then S.Mac.after 1.5 (fun () -> S.Mac.on_sleep := S.Mac.writes);
+      went_well (S.run [ S.new_one; wait 5_000; step "waitForWindow" [ "title", `String "Drafts" ]; wait 2_000 ]);
+      check where "it is on top, with the keyboard" (theirs, Some theirs) (S.where_they_are ()))
+    [ 1., false, 3; 1., true, 3; 0.2, false, 2 ]
 
 (* Nobody can tell in the meantime what has come up, or which window has the keyboard. *)
 let what_comes_up_in_a_busy_app_goes_back_later () =

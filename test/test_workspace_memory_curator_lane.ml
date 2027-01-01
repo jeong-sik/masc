@@ -1316,6 +1316,44 @@ let checkpoint_with_unreadable_entry ~base_path ~config keeper_id =
   | Error _ -> fail "the checkpoint did not retain the damaged row"
 ;;
 
+let test_partial_history_basis () =
+  with_fixture @@ fun ~sw ~net:_ ~clock ~base_path ~config ->
+  let module Context = Workspace_memory_context in
+  let keeper_id = "port" in
+  checkpoint_with_unreadable_entry ~base_path ~config keeper_id;
+  let observe label ~sequence_gap ~attested =
+    let context = get (Context.collect ~base_path) in
+    let keeper = List.find (fun (k : Context.keeper) -> k.keeper_id = keeper_id)
+        (Context.keepers context) in
+    (match keeper.ordinary, keeper.departures with
+     | Available _, Unavailable gap ->
+       check bool "history remains incomplete with the expected suffix" true
+         (gap.reason = History_unreadable_entries
+          && gap.also = (if sequence_gap then [History_sequence_unconfirmed] else []))
+     | (Missing | Unavailable _), _ | Available _, (Available _ | Missing) ->
+       fail "expected a readable snapshot and unavailable departures");
+    check bool label attested (Set_util.StringMap.mem keeper_id (Context.ordinary_bases context))
+  in
+  observe "an unopened writer cannot attest to a read" ~sequence_gap:false ~attested:false;
+  let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
+  let add claim =
+    ignore (write (Remember { claim; category = Types.Fact; basis = Observed Transcript }))
+  in
+  add "Pier";
+  add "Ferry";
+  observe "the writer and suffix agree" ~sequence_gap:false ~attested:true;
+  (* Damage the middle commit in this fixture without moving or changing
+     the published tail. Its writer check alone would still succeed. *)
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  let bytes = Bytes.of_string (Fs_compat.load_file path) in
+  let first = Bytes.index bytes '\n' + 1 in
+  let ending = Bytes.index_from bytes first '\n' in
+  Bytes.fill bytes first (ending - first) '?';
+  get (Fs_compat.save_file_atomic_strict path (Bytes.to_string bytes));
+  observe "the same tail cannot cover a missing commit" ~sequence_gap:true ~attested:false
+;;
+
 let test_ordinary_commits ?(archive_gap = false) scenario () =
   with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
     let keeper_id = "harbor" in
@@ -3365,6 +3403,8 @@ let () =
             test_collection_overlap
         ; test_case "append, touch and independent replacements preserve pending inputs" `Quick
             (test_ordinary_commits `Continuous)
+        ; test_case "a partial history requires an open writer and a covered suffix" `Quick
+            test_partial_history_basis
         ; test_case "an unreadable archive keeps confirmed current facts across unrelated writes" `Quick
             (test_ordinary_commits ~archive_gap:true `Continuous)
         ; test_case "an unreadable archive cannot hide a retraction and restoration" `Quick

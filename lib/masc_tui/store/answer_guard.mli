@@ -20,12 +20,15 @@
 open Masc_tui_core
 open Masc_tui_keymap
 
-(** What waits for the operator, by its server id. *)
+type ask_owner = Keeper of string | Installation of string
+
+val compare_ask_owner : ask_owner -> ask_owner -> int
+
+(** Server identifiers are local to the Keeper or installation. *)
 type request =
-  | Tool_approval of string
+  | Tool_approval of { keeper : string; tool_call_id : string; approval_id : string }
   | Gate of string
-  | Question of { ask_id : string; addon : string option }
-      (** [addon] is the declaration of the Add-on that asks. Its ids are its own. *)
+  | Question of { owner : ask_owner; ask_id : string }
   | Verification of string
   | Goal of string
 

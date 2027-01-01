@@ -222,8 +222,8 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               draw_banner ~tone:Theme.Status_critical
                 (Say.resolve lang
                    (Say.make
-                      ~ko:"⊘ 이미 응답되었거나 철회된 질문입니다 — 제출 비활성화"
-                      ~en:"⊘ This Ask was already answered or withdrawn — submission disabled"))
+                      ~ko:"⊘ 현재 이 질문에 답할 수 없습니다. 질문 목록을 다시 확인하세요."
+                      ~en:"⊘ This question is unavailable. Check the current list."))
           | Model.Ask_live_in_flight ->
               draw_banner ~tone:Theme.Status_attention
                 (Say.resolve lang

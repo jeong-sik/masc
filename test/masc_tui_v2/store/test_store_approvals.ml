@@ -177,7 +177,7 @@ let test_p1_work_inbox_ask_approval_sync () =
       (Fast_approval_strip.fast_approval_strip_item selected)
   in
   Alcotest.(check (option string)) "Inbox strip shows the selected second tool"
-    (Some "tool:ap-2") shown_id;
+    (Some (Attention.tool_id ~keeper:"alpha-2" ~tool_call_id:"tc-1" ~approval_id:"ap-2")) shown_id;
   let jumped, _ = press selected "J" in
   Alcotest.(check (option string)) "J opens the tool shown in the Inbox strip"
     shown_id jumped.attention.selected_id;
@@ -199,7 +199,7 @@ let test_p1_work_inbox_ask_approval_sync () =
          && Work_store.equal_inbox_subview jumped.work.inbox_subview
               Work_store.Inbox_queue);
       Alcotest.(check (option string)) "J selects the held tool in the Queue"
-        (Some "tool:ap-1") jumped.attention.selected_id)
+        (Some (Attention.tool_id ~keeper:"alpha-1" ~tool_call_id:"tc-1" ~approval_id:"ap-1")) jumped.attention.selected_id)
     [ Work_store.Inbox_rules; Work_store.Inbox_history ]
 
 (* A step that holds another tool's call reads as a step of that tool, not of

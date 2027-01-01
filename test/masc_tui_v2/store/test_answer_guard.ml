@@ -281,7 +281,7 @@ let ask_answer_taken ~now ask_id m =
   reply ~now m
     (Msg.Reply_work_mutation
        { label = Say.literal "Ask answer"
-       ; attention_id = Some ("ask:" ^ ask_id)
+       ; attention_id = Some (Attention.ask_id ~keeper:"alpha" ~ask_id)
        ; decision_kind = Some Work_store.Decision_ask_answered
        ; target_id = Some ask_id
        ; keeper = Some "alpha"
@@ -350,7 +350,7 @@ let test_a_held_key_does_not_answer_a_request_that_comes_back () =
       (Msg.Reply_tool_approval
          { keeper = "alpha"
          ; approval_id = "r1"
-         ; attention_id = "tool:r1"
+         ; attention_id = (Attention.tool_id ~keeper:"alpha" ~tool_call_id:"call-r1" ~approval_id:"r1")
          ; decision = Wire_approvals.Tool_approve
          ; result =
              Error (Msg.Http_error { status = 500; body = ""; api_error = None })
@@ -388,7 +388,7 @@ let test_an_early_press_is_refused_and_a_later_one_counts () =
   let refused, sent = press_at [ too_early ] (char_key "Y") after_one in
   check_sent "an early press" [] sent;
   Alcotest.(check bool) "the second request is not marked as sent" false
-    (Attention.is_in_flight ~id:"tool:r2" refused.attention);
+    (Attention.is_in_flight ~id:(Attention.tool_id ~keeper:"alpha" ~tool_call_id:"call-r2" ~approval_id:"r2") refused.attention);
   (* The other key would decide the same unread request. *)
   check_sent "an early press of the other key" []
     (snd (press_at [ too_early ] (char_key "N") after_one));
@@ -479,7 +479,7 @@ let test_an_open_form_is_not_held_by_what_passes_under_it () =
       (Msg.Reply_tool_approvals (Ok [ tool_approval "r9" ]))
   in
   check_in_front "another request came up under the form"
-    (in_front (Row (Some (G.Tool_approval "r9"))))
+    (in_front (Row (Some (G.Tool_approval { keeper = "alpha"; tool_call_id = "call-r9"; approval_id = "r9" }))))
     covered;
   let passed = reply ~now:(at 3.4) covered (Msg.Reply_tool_approvals (Ok [])) in
   check_sent "the form names its request" [ "deny g1" ]
@@ -527,8 +527,16 @@ let test_a_reply_is_never_refused () =
 let test_an_add_on_has_its_own_question_ids () =
   Alcotest.(check bool) "the same id of a Keeper and of an Add-on" false
     (G.equal_request
-       (G.Question { ask_id = "q"; addon = None })
-       (G.Question { ask_id = "q"; addon = Some "weather" }))
+       (G.Question { ask_id = "q"; owner = G.Keeper "alpha" })
+       (G.Question { ask_id = "q"; owner = G.Installation "alpha" }));
+  let keeper name = G.Question { ask_id = "q"; owner = G.Keeper name } in
+  Alcotest.(check bool) "different Keepers" false
+    (G.equal_request (keeper "a") (keeper "b"));
+  let tool keeper tool_call_id = G.Tool_approval { keeper; tool_call_id; approval_id = "same" } in
+  Alcotest.(check bool) "different calls" false
+    (G.equal_request (tool "a" "call") (tool "a" "other"));
+  Alcotest.(check bool) "same tool call and approval at different Keepers" false
+    (G.equal_request (tool "a" "call") (tool "b" "call"))
 
 let test_what_is_in_front () =
   let away (m : Model.t) =
@@ -536,15 +544,15 @@ let test_what_is_in_front () =
   in
   check_in_front "nothing" (in_front (Strip None)) (first_screen ());
   check_in_front "the first screen has the waiting list"
-    (in_front (Row (Some (G.Tool_approval "t"))))
+    (in_front (Row (Some (G.Tool_approval { keeper = "alpha"; tool_call_id = "call-t"; approval_id = "t" }))))
     (first_screen () |> with_tools [ tool_approval "t" ]);
   check_in_front "a tool call on another screen"
-    (in_front (Strip (Some (G.Tool_approval "t"))))
+    (in_front (Strip (Some (G.Tool_approval { keeper = "alpha"; tool_call_id = "call-t"; approval_id = "t" }))))
     (first_screen () |> with_tools [ tool_approval "t" ] |> away);
   check_in_front "a gate on another screen"
     (in_front (Strip (Some (G.Gate "g"))))
     (first_screen () |> with_gates [ "g" ] |> away);
-  let question = G.Question { ask_id = "q"; addon = None } in
+  let question = G.Question { ask_id = "q"; owner = G.Keeper "alpha" } in
   let inbox = first_screen () |> with_questions [ "q" ] |> in_the_inbox in
   check_in_front "a selected question" (in_front (Row (Some question))) inbox;
   check_in_front "the same one under the palette"
@@ -552,7 +560,7 @@ let test_what_is_in_front () =
     { inbox with nav = { inbox.nav with overlay = Some Nav.Palette } };
   check_in_front "a verification next to the strip"
     (in_front ~verification:(G.Verification "v")
-       (Strip (Some (G.Tool_approval "t"))))
+       (Strip (Some (G.Tool_approval { keeper = "alpha"; tool_call_id = "call-t"; approval_id = "t" }))))
     (first_screen ()
      |> with_tools [ tool_approval "t" ]
      |> on_the_verification_card [ "v" ])

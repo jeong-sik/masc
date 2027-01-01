@@ -53,10 +53,15 @@ let ask_modal_current_row (modal : Model.ask_modal) : Model.ask_modal_row option
       let rows = ask_modal_rows q in
       List.nth_opt rows (Text_util.clamp_index (List.length rows) modal.Model.cursor)
 
+let owner (modal : Model.ask_modal) =
+  match modal.lane_addon_declaration_id with
+  | None -> Answer_guard.Keeper modal.ask.keeper
+  | Some id -> Answer_guard.Installation id
+
 let ask_draft_key (modal : Model.ask_modal) (q : Wire_approvals.ask_question) :
     Model.Ask_draft_key.t =
   {
-    lane_addon_declaration_id = modal.Model.lane_addon_declaration_id;
+    owner = owner modal;
     ask_id = modal.Model.ask.ask_id;
     question_id = q.question_id;
   }
@@ -103,8 +108,8 @@ let ask_modal_build_answers (m : Model.t) (modal : Model.ask_modal) =
   in
   loop 0 [] modal.Model.ask.questions
 
-let keeper_ask_status (m : Model.t) (ask_id : string) : Model.ask_live_status =
-  let attn_id = "ask:" ^ ask_id in
+let keeper_ask_status (m : Model.t) (ask : Wire_approvals.ask_row) : Model.ask_live_status =
+  let attn_id = Attention.ask_id ~keeper:ask.keeper ~ask_id:ask.ask_id in
   if Attention.is_in_flight ~id:attn_id m.Model.attention then Model.Ask_live_in_flight
   else
     let open_in_attention =
@@ -112,7 +117,8 @@ let keeper_ask_status (m : Model.t) (ask_id : string) : Model.ask_live_status =
         (fun (e : Attention.entry) ->
           match e.payload with
           | Attention.Payload_ask a -> (
-              String.equal a.ask_id ask_id
+              String.equal a.ask_id ask.ask_id && String.equal a.keeper ask.keeper
+              && a.viewer_can_answer && a.questions = ask.questions
               &&
               match a.resolution with
               | Wire_approvals.Ask_open -> true
@@ -130,7 +136,7 @@ let keeper_ask_status (m : Model.t) (ask_id : string) : Model.ask_live_status =
    installation or a Keeper cannot keep this sheet open for submission. *)
 let ask_live_status (m : Model.t) (modal : Model.ask_modal) =
   match modal.lane_addon_declaration_id with
-  | None -> keeper_ask_status m modal.ask.ask_id
+  | None -> keeper_ask_status m modal.ask
   | Some declaration_id ->
       let matches (row : Wire_lane_addons.lane_addon_ask_row) =
         String.equal row.declaration_id declaration_id
@@ -215,11 +221,10 @@ let with_current_ask_draft f (m : Model.t) (modal : Model.ask_modal) : Model.t =
           Model.Ask_draft_map.add (ask_draft_key modal q) draft m.Model.ask_drafts;
       }
 
-let forget_ask ~lane_addon_declaration_id ~ask_id (m : Model.t) : Model.t =
+let forget_ask ~owner ~ask_id (m : Model.t) : Model.t =
   let is_of_ask (key : Model.Ask_draft_key.t) =
     String.equal key.ask_id ask_id
-    && Option.equal String.equal key.lane_addon_declaration_id
-         lane_addon_declaration_id
+    && Answer_guard.compare_ask_owner key.owner owner = 0
   in
   {
     m with

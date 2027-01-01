@@ -1,22 +1,34 @@
 open Masc_tui_core
 open Masc_tui_keymap
 
+type ask_owner = Keeper of string | Installation of string
+
+let compare_ask_owner a b =
+  match a, b with
+  | Keeper left, Keeper right | Installation left, Installation right ->
+      String.compare left right
+  | Keeper _, Installation _ -> -1
+  | Installation _, Keeper _ -> 1
+
 type request =
-  | Tool_approval of string
+  | Tool_approval of { keeper : string; tool_call_id : string; approval_id : string }
   | Gate of string
-  | Question of { ask_id : string; addon : string option }
+  | Question of { owner : ask_owner; ask_id : string }
   | Verification of string
   | Goal of string
 
 let equal_request a b =
   match a, b with
-  | Tool_approval a, Tool_approval b
+  | Tool_approval a, Tool_approval b ->
+      String.equal a.keeper b.keeper
+      && String.equal a.tool_call_id b.tool_call_id
+      && String.equal a.approval_id b.approval_id
   | Gate a, Gate b
   | Verification a, Verification b
   | Goal a, Goal b ->
       String.equal a b
   | Question a, Question b ->
-      String.equal a.ask_id b.ask_id && Option.equal String.equal a.addon b.addon
+      String.equal a.ask_id b.ask_id && compare_ask_owner a.owner b.owner = 0
   | ( (Tool_approval _ | Gate _ | Question _ | Verification _ | Goal _)
     , (Tool_approval _ | Gate _ | Question _ | Verification _ | Goal _) ) ->
       false

@@ -211,16 +211,13 @@ type inline_modal_state = {
 
 module Ask_draft_key = struct
   type t = {
-    lane_addon_declaration_id : string option;
+    owner : Answer_guard.ask_owner;
     ask_id : string;
     question_id : string;
   }
 
   let compare a b =
-    let c =
-      Option.compare String.compare a.lane_addon_declaration_id
-        b.lane_addon_declaration_id
-    in
+    let c = Answer_guard.compare_ask_owner a.owner b.owner in
     if c <> 0 then c
     else
       let c = String.compare a.ask_id b.ask_id in

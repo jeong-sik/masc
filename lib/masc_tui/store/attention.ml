@@ -66,9 +66,14 @@ let sort_and_dedup entries =
   in
   dedup [] [] sorted
 
+(* Each component is quoted and escaped so delimiters inside an ID are data. *)
+let ask_id ~keeper ~ask_id = Printf.sprintf "ask:%S:%S" ask_id keeper
+let tool_id ~keeper ~tool_call_id ~approval_id =
+  Printf.sprintf "tool:%S:%S:%S" approval_id keeper tool_call_id
+
 let entry_of_tool_approval (ta : Wire_approvals.held_tool_approval) : entry =
   {
-    id = "tool:" ^ ta.approval_id;
+    id = tool_id ~keeper:ta.keeper ~tool_call_id:ta.tool_call_id ~approval_id:ta.approval_id;
     kind =
       Health.Held_tool_approval
         { request_id = ta.approval_id; keeper = ta.keeper; tool = ta.tool };
@@ -126,7 +131,7 @@ let entry_of_ask (a : Wire_approvals.ask_row) : entry option =
       in
       Some
         {
-          id = "ask:" ^ a.ask_id;
+          id = ask_id ~keeper:a.keeper ~ask_id:a.ask_id;
           kind = Health.Pending_ask { ask_id = a.ask_id; keeper = a.keeper };
           payload = Payload_ask a;
           title = a.keeper ^ " · Ask";

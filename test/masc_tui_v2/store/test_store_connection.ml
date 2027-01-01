@@ -152,7 +152,7 @@ let test_three_channel_separation () =
     | Some e -> e
     | None -> Alcotest.fail "expected top fast-path item"
   in
-  Alcotest.(check string) "tool approval has highest urgency" "tool:ap-1" top.id;
+  Alcotest.(check string) "tool approval has highest urgency" (Attention.tool_id ~keeper:"alpha" ~tool_call_id:"tc-1" ~approval_id:"ap-1") top.id;
   (* Fast-approve emits Post_tool_approval and advances strip to Ask *)
   let m10, cmds10 = Update.execute_action ~now:t2 m9 Keymap.Fast_approve_top in
   let approved_sent =
@@ -183,7 +183,7 @@ let test_three_channel_separation () =
     | Some e -> e.id
     | None -> ""
   in
-  Alcotest.(check string) "next fast-path item is ask:ask-1" "ask:ask-1" next_top;
+  Alcotest.(check string) "next fast-path item is ask:ask-1" (Attention.ask_id ~keeper:"alpha" ~ask_id:"ask-1") next_top;
   (* Rapid 1-key Ask triage choice 1 *)
   let m11, cmds11 =
     Update.execute_action ~now:t2 m10 (Keymap.Ask_select_choice 1)
@@ -213,7 +213,7 @@ let test_three_channel_separation () =
   Alcotest.(check bool) "1-key ask triage emits Post_ask_answer" true ask_answered;
   (* Honest in-flight: item remains in queue until server ack, while strip skips it *)
   Alcotest.(check bool) "ask marked in-flight before ack" true
-    (Attention.is_in_flight ~id:"ask:ask-1" m11.attention);
+    (Attention.is_in_flight ~id:(Attention.ask_id ~keeper:"alpha" ~ask_id:"ask-1") m11.attention);
   Alcotest.(check int) "ask not optimistically dropped" 3
     (Attention.count m11.attention);
   (* Failure restores actionable state without dropping item *)
@@ -226,7 +226,7 @@ let test_three_channel_separation () =
              Msg.Reply_work_mutation
                {
                  label = Say.literal "Ask answer";
-                 attention_id = Some "ask:ask-1";
+                 attention_id = Some (Attention.ask_id ~keeper:"alpha" ~ask_id:"ask-1");
                  decision_kind = Some Work_store.Decision_ask_answered;
                  target_id = Some "ask-1";
                  keeper = Some "alpha";
@@ -235,7 +235,7 @@ let test_three_channel_separation () =
          })
   in
   Alcotest.(check bool) "failed ask answer clears in-flight" false
-    (Attention.is_in_flight ~id:"ask:ask-1" m11_fail.attention);
+    (Attention.is_in_flight ~id:(Attention.ask_id ~keeper:"alpha" ~ask_id:"ask-1") m11_fail.attention);
   (* Server ack removes item and records recent 24h decision *)
   let m12, _ =
     Update.step ~now:t2 m11
@@ -246,7 +246,7 @@ let test_three_channel_separation () =
              Msg.Reply_work_mutation
                {
                  label = Say.literal "Ask answered";
-                 attention_id = Some "ask:ask-1";
+                 attention_id = Some (Attention.ask_id ~keeper:"alpha" ~ask_id:"ask-1");
                  decision_kind = Some Work_store.Decision_ask_answered;
                  target_id = Some "ask-1";
                  keeper = Some "alpha";
@@ -256,6 +256,8 @@ let test_three_channel_separation () =
   in
   Alcotest.(check int) "ask removed on server ack" 2
     (Attention.count m12.attention);
+  Alcotest.(check int) "rebuilding attention keeps the accepted answer off the queue" 2
+    (Attention.count (Model.rebuild_attention m12).attention);
   Alcotest.(check int) "recent 24h decision recorded" 1
     (List.length m12.work.recent_decisions_24h);
   (* The fast approval of tool:ap-1 is still in flight. Its answer decides
@@ -269,7 +271,7 @@ let test_three_channel_separation () =
             {
               keeper = "alpha";
               approval_id = "ap-1";
-              attention_id = "tool:ap-1";
+              attention_id = (Attention.tool_id ~keeper:"alpha" ~tool_call_id:"tc-1" ~approval_id:"ap-1");
               decision = Wire_approvals.Tool_approve;
               result;
             };
@@ -286,7 +288,7 @@ let test_three_channel_separation () =
     let err = Msg.Http_error { status; body = Yojson.Safe.to_string json; api_error = Some api_error } in
     let refused, _ = Update.step ~now:t2 m12 (tool_result (Error err)) in
     Alcotest.(check bool) "review refusal releases the submission" false
-      (Attention.is_in_flight ~id:"tool:ap-1" refused.attention);
+      (Attention.is_in_flight ~id:(Attention.tool_id ~keeper:"alpha" ~tool_call_id:"tc-1" ~approval_id:"ap-1") refused.attention);
     Alcotest.(check int) "review refusal keeps the question" 2 (Attention.count refused.attention);
     Alcotest.(check int) "review refusal records no decision" 1
       (List.length refused.work.recent_decisions_24h);
@@ -305,7 +307,7 @@ let test_three_channel_separation () =
     Update.step ~now:t2 m12 (tool_reply Wire_approvals.Tool_approval_no_waiting_call)
   in
   Alcotest.(check bool) "an approval no call took is no longer in flight" false
-    (Attention.is_in_flight ~id:"tool:ap-1" m_unclaimed.attention);
+    (Attention.is_in_flight ~id:(Attention.tool_id ~keeper:"alpha" ~tool_call_id:"tc-1" ~approval_id:"ap-1") m_unclaimed.attention);
   Alcotest.(check int) "an approval no call took keeps the item" 2
     (Attention.count m_unclaimed.attention);
   Alcotest.(check int) "an approval no call took records no decision" 1
@@ -322,6 +324,16 @@ let test_three_channel_separation () =
   in
   Alcotest.(check int) "a settled approval resolves the item" 1
     (Attention.count m_settled.attention);
+  Alcotest.(check int) "a settled call stays settled when the queue is rebuilt" 1
+    (Attention.count (Model.rebuild_attention m_settled).attention);
+  let shared = [ sample_tool_approval (); sample_tool_approval ~keeper:"beta" () ] in
+  let both = Model.rebuild_attention
+    { m12 with work = Work_store.apply_tool_approvals ~observed_at:t2 shared m12.work } in
+  Alcotest.(check int) "overlapping approval IDs are both listed" 3 (Attention.count both.attention);
+  let only_beta, _ = Update.step ~now:t2 both (tool_reply Wire_approvals.Tool_approval_settled) in
+  let left = Work_store.tool_approvals_list only_beta.work in
+  Alcotest.(check (list string)) "only the matching call was removed" [ "beta" ]
+    (List.map (fun (a : Wire_approvals.held_tool_approval) -> a.keeper) left);
   Alcotest.(check int) "a settled approval records the decision" 2
     (List.length m_settled.work.recent_decisions_24h);
   let m_remembered, _ =
@@ -428,7 +440,7 @@ let test_exact_settlement_releases_last_attention_selection () =
     reply m (Msg.Reply_tool_approvals (Ok rows)) in
   let settle m =
     reply m (Msg.Reply_tool_approval { keeper = "alpha"; approval_id = "A";
-      attention_id = "tool:A"; decision = Wire_approvals.Tool_approve;
+      attention_id = (Attention.tool_id ~keeper:"alpha" ~tool_call_id:"tc-1" ~approval_id:"A"); decision = Wire_approvals.Tool_approve;
       result = Ok Wire_approvals.Tool_approval_settled }) in
   let approve m =
     let next, cmds = Update.execute_action ~now:t2 m Keymap.Fast_approve_top in
@@ -1195,8 +1207,8 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
     Attention.empty
     |> Attention.rebuild ~asks:[ sample_ask ]
          ~tool_approvals:[ sample_tool_approval ] ~gate_pending:[] ~goals:[]
-    |> Attention.mark_in_flight ~id:"tool:ta-lock-1"
-    |> Attention.mark_in_flight ~id:"ask:ask-lock-1"
+    |> Attention.mark_in_flight ~id:(Attention.tool_id ~keeper:"alpha" ~tool_call_id:"tc-1" ~approval_id:"ta-lock-1")
+    |> Attention.mark_in_flight ~id:(Attention.ask_id ~keeper:"alpha" ~ask_id:"ask-lock-1")
   in
   let locked_inline_modal =
     {

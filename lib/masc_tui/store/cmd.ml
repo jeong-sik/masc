@@ -1668,14 +1668,14 @@ let wait_for_post : post_request -> post_wait = function
       Within heavy_timeout_sec
 
 let request_answered_by : post_request -> Answer_guard.request option = function
-  | Post_tool_approval { approval_id; _ } ->
-      Some (Answer_guard.Tool_approval approval_id)
+  | Post_tool_approval { keeper; tool_call_id; approval_id; _ } ->
+      Some (Answer_guard.Tool_approval { keeper; tool_call_id; approval_id })
   | Post_gate_resolution { id; _ } | Post_gate_resolution_policy { id; _ } ->
       Some (Answer_guard.Gate id)
-  | Post_ask_answer { ask_id; _ } ->
-      Some (Answer_guard.Question { ask_id; addon = None })
+  | Post_ask_answer { keeper; ask_id; _ } ->
+      Some (Answer_guard.Question { ask_id; owner = Answer_guard.Keeper keeper })
   | Post_lane_addon_ask_answer { declaration_id; ask_id; _ } ->
-      Some (Answer_guard.Question { ask_id; addon = Some declaration_id })
+      Some (Answer_guard.Question { ask_id; owner = Answer_guard.Installation declaration_id })
   | Post_verification_verdict { verification_id; _ } ->
       Some (Answer_guard.Verification verification_id)
   | Post_goal_transition { request = { goal_id; _ }; _ }

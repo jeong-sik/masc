@@ -80,7 +80,7 @@ let show query (m : Model.t) =
 
 let recorded ~declaration_id ~ask_id (m : Model.t) =
   let m =
-    Ask_modal_draft.forget_ask ~lane_addon_declaration_id:(Some declaration_id) ~ask_id m
+    Ask_modal_draft.forget_ask ~owner:(Answer_guard.Installation declaration_id) ~ask_id m
   in
   let keep (row : Wire_lane_addons.lane_addon_ask_row) =
     not (String.equal declaration_id row.declaration_id && String.equal ask_id row.ask_id)

@@ -10,6 +10,10 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+(** Opaque queue keys. Only the components go over the wire. *)
+val ask_id : keeper:string -> ask_id:string -> string
+val tool_id : keeper:string -> tool_call_id:string -> approval_id:string -> string
+
 type payload =
   | Payload_tool_approval of Wire_approvals.held_tool_approval
   | Payload_gate of Wire_gate.gate_pending

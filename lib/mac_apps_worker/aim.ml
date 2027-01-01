@@ -240,7 +240,7 @@ module Make (Mac : S) = struct
   let usable run number =
     let was_disabled =
       Option.fold (Desk_of.told run.desk number) ~none:false
-        ~some:(fun (_, told) -> List.mem Tree.Disabled told.marks) in
+        ~some:(fun (_, (told : Tree.told)) -> List.mem Tree.Disabled told.marks) in
     let last = ref (control ~waiting:was_disabled run number) in
     let comes_on () = last := control ~waiting:true run number; not (is_off !last) in
     let* first = !last in

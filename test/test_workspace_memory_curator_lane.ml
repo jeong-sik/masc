@@ -1345,12 +1345,70 @@ let test_collection_overlap () =
              [Inputs.Continuity_unconfirmed Disconnected_notices]))
 ;;
 
-let test_ordinary_commits scenario () =
+(* Start the writer from a real checkpoint. A damaged earlier row is
+   carried in the archive while the live suffix and snapshot agree. *)
+let checkpoint_with_unreadable_entry ~base_path ~config keeper_id =
+  let turns_dir = Workspace.keepers_runtime_dir config in
+  let memory_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Masc_test_deps.start_turn_log ~keepers_dir:turns_dir ~keeper_name:keeper_id
+    ~trace_id:("trace-" ^ keeper_id) ~closed_messages:0;
+  let at = 1_700_000_010. in
+  let store = match Librarian_store.boot ~memory_dir ~turns_dir ~keeper_id ~at with
+    | Ok store -> store
+    | Error _ -> fail "could not open the initial journal"
+  in
+  let path = Librarian_log_store.archive_path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id in
+  get (Fs_compat.save_file_atomic_strict path "damaged\n");
+  match Librarian_store.compact_log store ~at with
+  | Ok _ -> ()
+  | Error _ -> fail "the checkpoint did not retain the damaged row"
+;;
+
+let test_partial_history_basis () =
+  with_fixture @@ fun ~sw ~net:_ ~clock ~base_path ~config ->
+  let module Context = Workspace_memory_context in
+  let keeper_id = "port" in
+  checkpoint_with_unreadable_entry ~base_path ~config keeper_id;
+  let observe label ~sequence_gap ~attested =
+    let context = get (Context.collect ~base_path) in
+    let keeper = List.find (fun (k : Context.keeper) -> k.keeper_id = keeper_id)
+        (Context.keepers context) in
+    (match keeper.ordinary, keeper.departures with
+     | Available _, Unavailable gap ->
+       check bool "history remains incomplete with the expected suffix" true
+         (gap.reason = History_unreadable_entries
+          && gap.also = (if sequence_gap then [History_sequence_unconfirmed] else []))
+     | (Missing | Unavailable _), _ | Available _, (Available _ | Missing) ->
+       fail "expected a readable snapshot and unavailable departures");
+    check bool label attested (Set_util.StringMap.mem keeper_id (Context.ordinary_bases context))
+  in
+  observe "an unopened writer cannot attest to a read" ~sequence_gap:false ~attested:false;
+  let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
+  let add claim =
+    ignore (write (Remember { claim; category = Types.Fact; basis = Observed Transcript }))
+  in
+  add "Pier";
+  add "Ferry";
+  observe "the writer and suffix agree" ~sequence_gap:false ~attested:true;
+  (* Damage the middle commit in this fixture without moving or changing
+     the published tail. Its writer check alone would still succeed. *)
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  let bytes = Bytes.of_string (Fs_compat.load_file path) in
+  let first = Bytes.index bytes '\n' + 1 in
+  let ending = Bytes.index_from bytes first '\n' in
+  Bytes.fill bytes first (ending - first) '?';
+  get (Fs_compat.save_file_atomic_strict path (Bytes.to_string bytes));
+  observe "the same tail cannot cover a missing commit" ~sequence_gap:true ~attested:false
+;;
+
+let test_ordinary_commits ?(archive_gap = false) scenario () =
   with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
     let keeper_id = "harbor" in
     let initial = "Harbor entrance" and fresh = "Harbor hours" and later = "Harbor tide" in
     let queued = "Harbor map" and peer = "Harbor schedule" in
     seed_peer ~base_path peer;
+    if archive_gap then checkpoint_with_unreadable_entry ~base_path ~config keeper_id;
     let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
     let add claim =
       write (Remember { claim; category = Types.Fact; basis = Observed Transcript })
@@ -1411,6 +1469,14 @@ let test_ordinary_commits scenario () =
         begin_pass ()
     in
     run_scene ~around_start ~sw ~clock ~base_path ~config @@ fun () ->
+      if archive_gap then (
+        match Curator.Status.read ~base_path with
+        | Ok (Some { last_pass = Some pass; observation_retry = true; _ }) ->
+          check bool "past exits remain unavailable and due for another observation" true
+            (pass.inventory = Curator.Partial
+               { ordinary = 0; source_bound = 0; departures = 1
+               ; causes = [Workspace_memory_context.History_unreadable_entries, 1] })
+        | Ok (Some _ | None) | Error _ -> fail "no retry for unreadable history");
       let plans = List.rev (Atomic.get searches) in
       match scenario with
       | `Continuous ->
@@ -1448,6 +1514,7 @@ let test_ordinary_commits scenario () =
 let test_evidence_departure change () =
   with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
   let keeper_id = "peer" and subject = "compass" in
+  if change = `Past_member then checkpoint_with_unreadable_entry ~base_path ~config keeper_id;
   let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
   let keep claim : Ledger.pending_fact =
     ignore (write (Remember { claim; category = Types.Fact; basis = Observed Transcript }));
@@ -1456,7 +1523,8 @@ let test_evidence_departure change () =
   let shown = keep "marigold compass" in
   let other = keep "obsidian" in
   let first, second = match change with
-    | `Conflict | `Both -> Ledger.Create_conflict "incompatible readings", Ledger.Join_new_conflict shown.fact
+    | `Conflict | `Both | `Past_member ->
+      Ledger.Create_conflict "incompatible readings", Ledger.Join_new_conflict shown.fact
     | `Shown | `Unrelated -> Ledger.Create_claim shown.claim, Ledger.Create_claim other.claim
   in
   let ledger = Ledger.apply Ledger.empty ~selected:[shown; other]
@@ -1466,7 +1534,15 @@ let test_evidence_departure change () =
   let sibling = "beacon" in
   commit_facts ~base_path ~keeper_id:"observer" [subject; sibling];
   let attempts = Atomic.make [] in
-  let removed = match change with `Shown | `Both -> shown | `Conflict | `Unrelated -> other in
+  let removed = match change with
+    | `Shown | `Both -> shown
+    | `Conflict | `Unrelated | `Past_member -> other in
+  let retract () =
+    ignore (write (Retract { id = Types.memory_id_of_claim removed.claim; reason = "correction" }))
+  in
+  (* An unreadable history keeps the absent member in the ledger. A
+     later touch attests to the current member alone. *)
+  if change = `Past_member then retract ();
   let classify claims body =
     if List.mem subject claims then (
       let input = classification_input (user_content body) in
@@ -1474,12 +1550,12 @@ let test_evidence_departure change () =
       let conflicts = Yojson.Safe.Util.(member "conflicts" input |> to_list) in
       let before = Atomic.get attempts in
       Atomic.set attempts ((List.sort String.compare sources, List.length conflicts) :: before);
-      if before = [] then
-        ignore (write (Retract { id = Types.memory_id_of_claim removed.claim; reason = "correction" }))
+      if before = [] then (
+        if change = `Past_member then ignore (keep shown.claim) else retract ())
       else match change with
         | `Unrelated -> fail "unrelated retraction retired the request"
         | `Shown -> check_inputs base_path (Inputs.Neighbor_affected, []) ["neighbor"]
-        | `Conflict -> check_inputs base_path (Inputs.Conflict_unconfirmed, []) ["conflict"]
+        | `Conflict | `Past_member -> check_inputs base_path (Inputs.Conflict_unconfirmed, []) ["conflict"]
         | `Both -> check_inputs base_path (Inputs.Neighbor_affected, [Inputs.Conflict_unconfirmed])
                      ["neighbor"; "conflict"]);
     answered body
@@ -1491,7 +1567,7 @@ let test_evidence_departure change () =
     let first = [sibling; subject] in
     let attempts_by_subject = match change with
       | `Unrelated -> [first]
-      | `Shown -> [first; [sibling]; [subject]]
+      | `Shown | `Past_member -> [first; [sibling]; [subject]]
       (* A dissolved conflict returns its other member to the fresh pool. *)
       | `Conflict -> [first; [sibling]; [subject; shown.claim]]
       | `Both -> [first; [sibling]; [subject; other.claim]] in
@@ -1501,14 +1577,16 @@ let test_evidence_departure change () =
       | `Unrelated -> [sources, 0]
       | `Shown -> [sources, 0; [subject], 0]
       | `Conflict -> [sources, 1; [subject; shown.claim], 0]
+      | `Past_member -> [sources, 1; [subject; shown.claim], 1]
       | `Both -> [sources, 1; [subject; other.claim], 0]
     in
     check (list (pair (list string) int)) "only changed evidence needs another classification"
       expected (List.rev (Atomic.get attempts));
     let final = get (Ledger.load ~base_path) in
-    check bool "fresh reconciliation retires the retraction" true
-      (Option.is_none (Ledger.disposition final removed.fact));
-    check int "both subjects and surviving source classified" 3 (List.length (Ledger.claims final))
+    check bool "only confirmed departures retire support" (change = `Past_member)
+      (Option.is_some (Ledger.disposition final removed.fact));
+    check int "both subjects and any surviving ungrouped source classified"
+      (if change = `Past_member then 2 else 3) (List.length (Ledger.claims final))
 ;;
 
 (* A completed expansion, followed by a withdrawn classification. The
@@ -1517,6 +1595,7 @@ let test_evidence_departure change () =
 let test_search_after_withdrawal scenario () =
   with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
   let keeper_id = "observer" in
+  if scenario = `Archive_gap then checkpoint_with_unreadable_entry ~base_path ~config keeper_id;
   let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
   let peer = settled_writer ~sw ~clock ~base_path ~config "peer" in
   let remember put claim =
@@ -1533,7 +1612,7 @@ let test_search_after_withdrawal scenario () =
     | `Last_source ->
       let other = settled_writer ~sw ~clock ~base_path ~config "translator" in
       keep other "translator" translated
-    | `Verified | `Unverified | `Invalid -> keep peer "peer" translated
+    | `Verified | `Unverified | `Archive_gap | `Invalid -> keep peer "peer" translated
   in
   let ledger = Ledger.apply Ledger.empty ~selected:[before; after]
       [ { fact = before.fact; decision = Create_claim removed }
@@ -1545,7 +1624,8 @@ let test_search_after_withdrawal scenario () =
     let first = Atomic.fetch_and_add searches 1 = 0 in
     match scenario with
     | `Invalid when first -> `OK, F.openai_response (`Assoc ["searches", `List []])
-    | `Verified | `Last_source | `Unverified | `Invalid -> search_answer (fun _ -> ["계류 허용"]) subjects
+    | `Verified | `Last_source | `Unverified | `Archive_gap | `Invalid ->
+      search_answer (fun _ -> ["계류 허용"]) subjects
   in
   let classify _ body =
     let open Yojson.Safe.Util in
@@ -1562,7 +1642,7 @@ let test_search_after_withdrawal scenario () =
          let keepers_dir = Unix.realpath (Config_dir_resolver.keepers_dir_for_base_path ~base_path) in
          Keeper_memory_commit_notifications.notify_committed
            { keepers_dir; keeper_id; store = Ordinary; revision = original.revision }
-       | `Verified | `Last_source | `Invalid -> ());
+       | `Verified | `Last_source | `Archive_gap | `Invalid -> ());
       ignore (peer (Retract { id = Types.memory_id_of_claim removed; reason = "correction" })));
     answered body
   in
@@ -1571,7 +1651,7 @@ let test_search_after_withdrawal scenario () =
   run_scene ~sw ~clock ~base_path ~config @@ fun () ->
     let first, expected = match scenario with
       | `Verified | `Last_source -> [subject; removed; translated], 1
-      | `Unverified -> [subject; removed; translated], 2
+      | `Unverified | `Archive_gap -> [subject; removed; translated], 2
       | `Invalid -> [subject; removed], 2
     in
     check int "only the uninterrupted, complete expansion survives" expected (Atomic.get searches);
@@ -3397,12 +3477,20 @@ let () =
             test_collection_overlap
         ; test_case "append, touch and independent replacements preserve pending inputs" `Quick
             (test_ordinary_commits `Continuous)
+        ; test_case "a partial history requires an open writer and a covered suffix" `Quick
+            test_partial_history_basis
+        ; test_case "an unreadable archive keeps confirmed current facts across unrelated writes" `Quick
+            (test_ordinary_commits ~archive_gap:true `Continuous)
+        ; test_case "an unreadable archive cannot hide a retraction and restoration" `Quick
+            (test_ordinary_commits ~archive_gap:true `Restored)
         ; test_case "retracting another claim of a ranked Keeper keeps the answer" `Quick
             (test_evidence_departure `Unrelated)
         ; test_case "retracting the retrieved claim withdraws the answer" `Quick
             (test_evidence_departure `Shown)
         ; test_case "losing the other side of a quoted conflict withdraws the answer" `Quick
             (test_evidence_departure `Conflict)
+        ; test_case "touching a current source cannot vouch for a past conflict member" `Quick
+            (test_evidence_departure `Past_member)
         ; test_case "one retraction can affect both retrieved evidence and conflict membership" `Quick
             (test_evidence_departure `Both)
         ; test_case "only search terms survive a neighbor withdrawal" `Quick
@@ -3411,6 +3499,8 @@ let () =
             (test_search_after_withdrawal `Last_source)
         ; test_case "same words after an unverified notice require another search" `Quick
             (test_search_after_withdrawal `Unverified)
+        ; test_case "a snapshot without departures cannot carry a search across reads" `Quick
+            (test_search_after_withdrawal `Archive_gap)
         ; test_case "an invalid expansion retries with the fresh inventory" `Quick
             (test_search_after_withdrawal `Invalid)
         ; test_case "a returning original interrupts only its own chain of previous claims" `Quick

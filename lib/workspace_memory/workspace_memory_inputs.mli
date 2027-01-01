@@ -13,7 +13,8 @@ val capture :
   Workspace_memory_ledger.reconciliation -> captured
 (** Index only the operator's projection, before admitting a request.
     For a visible previous claim retain the chain from each contributing
-    original to the current subject. A sibling branch need not contribute. *)
+    original to the current subject. A sibling branch need not contribute.
+    A snapshot alone preserves only present facts across a rewrite. *)
 
 val install : during_read:t -> captured -> t
 (** Install once before requesting a model. Only a connected sequence
@@ -29,7 +30,8 @@ val search_image :
   t -> Workspace_memory_ledger.fact_ref -> Keeper_memory_commit_notifications.snapshot option
 (** The latest writer-confirmed image still containing this ordinary
     subject throughout the read. [None] for an interrupted chain, an
-    unverified snapshot, a withdrawn subject or a file-bound source. *)
+    unverified snapshot, unavailable departures, a withdrawn subject or a
+    file-bound source. *)
 
 val none : inputs
 val required : ledger:Workspace_memory_ledger.t -> Workspace_memory_request.batch -> inputs

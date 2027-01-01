@@ -107,7 +107,7 @@ type interruption =
 
 type continuity =
   | Broken of interruption
-  | Tracked of { image : Commits.snapshot; remaining : Ids.t; history_stable : bool; paths : paths }
+  | Tracked of { image : Commits.snapshot; remaining : Ids.t; history_stable : bool; paths : paths option }
 
 (* A notification can precede or follow the read of this particular
    Keeper. Only the initial read needs this order. No queue or model
@@ -129,10 +129,12 @@ let capture ~bases (read : Ledger.reconciliation) =
       | Some (basis : Workspace_memory_context.ordinary_basis) ->
         let id = Keeper_memory_os_types.ordinary_memory_id_of_digest claim_sha256 in
         let add prior =
-          let _, remaining, paths = Option.value prior ~default:(basis.image, Ids.empty, no_paths) in
-          let paths = match Ledger.Fact_map.find_opt source.fact read.previous_claims with
+          let _, remaining, paths = Option.value prior ~default:(basis.image, Ids.empty, None) in
+          let paths = Option.map (fun successors ->
+            let paths = Option.value paths ~default:no_paths in
+            match Ledger.Fact_map.find_opt source.fact read.previous_claims with
             | None | Some [] -> paths
-            | Some claims -> add_paths ~successors:basis.successors ~target:id claims paths in
+            | Some claims -> add_paths ~successors ~target:id claims paths) basis.successors in
           Some (basis.image, Ids.add id remaining, paths)
         in
         Stores.update (keeper_id, Commits.Ordinary) add stores
@@ -146,8 +148,10 @@ let advance read (step : Commits.rewrite) =
   match read with
   | Tracked { image; remaining; history_stable; paths } when step.before = image ->
     let remaining = List.fold_left (Fun.flip Ids.remove) remaining step.affected in
-    let paths = interrupt paths step.affected in
-    let history_stable = history_stable && List.is_empty step.affected in
+    (* With only a snapshot, even a touch must recheck every dependency
+       against the current IDs. There is no proof for historical links. *)
+    let paths = Option.map (fun paths -> interrupt paths step.affected) paths in
+    let history_stable = history_stable && Option.is_some paths && List.is_empty step.affected in
     Tracked { image = step.after; remaining; history_stable; paths }
   | Tracked _ -> Broken Predecessor_mismatch
   | Broken _ -> read
@@ -213,10 +217,10 @@ let search_image read (fact : Ledger.fact_ref) =
   | Collecting _, _ | Installed _, Source_bound _ -> None
   | Installed stores, Ordinary { keeper_id; claim_sha256 } ->
     match Stores.find_opt (keeper_id, Commits.Ordinary) stores with
-    | Some (Tracked { image; remaining; _ }) ->
+    | Some (Tracked { image; remaining; paths = Some _; _ }) ->
       let id = Keeper_memory_os_types.ordinary_memory_id_of_digest claim_sha256 in
       if Ids.mem id remaining then Some image else None
-    | None | Some (Broken _) -> None
+    | None | Some (Broken _ | Tracked { paths = None; _ }) -> None
 ;;
 
 type loss =
@@ -250,7 +254,8 @@ let losses read inputs =
       | Some (Tracked { remaining; history_stable = false; paths; _ }) ->
         (* A conflict member kept only by an earlier departure also
            lacks a current id. Its conflict needs the original history. *)
-        let lost = if Ids.subset required.previous paths.intact then lost
+        let intact = match paths with None -> Ids.empty | Some paths -> paths.intact in
+        let lost = if Ids.subset required.previous intact then lost
           else Loss.add Previous_claims_unconfirmed lost in
         if Ids.for_all (fun id -> Ids.mem id remaining) required.ids then lost
         else Loss.add role lost)

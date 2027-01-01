@@ -739,7 +739,15 @@ create a ledger entry or set a fact aside. A commit always queues a new
 read. If the request uses that store it also withdraws the pending answer
 before admission, with one exception for ordinary Memory.
 
-The open writer must have vouched for the collected snapshot and journal.
+The open writer must have vouched for the collected snapshot and journal
+tail. The suffix must be covered. If earlier entries are unreadable, the
+inventory keeps reporting unavailable departures and retries the read.
+The matching current revision and digest can still support current facts.
+After any rewrite, even a touch, this narrower proof covers only IDs present
+throughout from that snapshot. It cannot preserve an earlier claim path or
+an absent member of a conflict, retire missing support, or carry search
+terms into the next read.
+
 Each subsequent rewrite must start at the exact revision and digest last
 confirmed and advance one revision. After installing a snapshot the open
 store retains the two images and affected ordinary IDs of that rewrite.

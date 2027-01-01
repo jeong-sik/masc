@@ -406,8 +406,8 @@ it('sends DOS input to the workspace showing the stream', async () => {
   const fetchMock = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(stream.response)
     .mockResolvedValueOnce(dosTook(1))
-    .mockResolvedValueOnce(Response.json({ error: '다른 사람이 조작 중입니다' }, { status: 400 }))
-    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ ok: false, effect_disposition: 'proven_pre_effect', error: '다른 사람이 조작 중입니다' }, { status: 400 }))
+    .mockResolvedValueOnce(releasedController())
   const screenFetch = stubFetch(fetchMock)
   const drawImage = capturePixels()
   const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
@@ -450,22 +450,33 @@ async function liveHeld(machine: MachineStreamSource) {
   const moves: (KeyMove & { hold_id?: string })[] = []
   let answer = Promise.resolve()
   let loseReply = false
+  let mismatch = false
+  let cleanup: ((id: string) => Response | Promise<Response>) | undefined
   const answers = {
+    mismatchNext: () => { mismatch = true },
+    onRelease: (answer: (id: string) => Response | Promise<Response>) => { cleanup = answer },
     release: () => {},
     hold: () => { answer = new Promise(resolve => { answers.release = resolve }) },
     loseNext: () => { loseReply = true },
   }
   stubFetch(async (input, init) => {
     if (String(input) !== '/ws/alpha/api/v1/' + machine.id + '/press') return stream.response
-    const move = JSON.parse(String(init?.body)) as KeyMove
+    const move = JSON.parse(String(init?.body)) as KeyMove & { hold_id?: string }
     moves.push(move)
     await answer
     if (loseReply) {
       loseReply = false
       throw new Error('lost reply')
     }
-    if (move.keys.length === 0) return Response.json({ ok: true, data: { autosave: { saved: true } } })
-    return machine.id === 'dos' ? dosTook(move.keys.length) : Response.json({ ok: true })
+    if (move.keys.length === 0) {
+      if (cleanup) return cleanup(move.hold_id!)
+      return Response.json({ ok: true, data: {
+        hold_id: move.hold_id, steps_run: 0, keys_pressed: 0, unsaved: [], autosave: { saved: true },
+      } })
+    }
+    const hold_id = mismatch ? 'another' : move.hold_id
+    mismatch = false
+    return machine.id === 'dos' ? dosTook(move.keys.length, hold_id) : Response.json({ ok: true })
   })
   capturePixels()
   const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
@@ -524,6 +535,38 @@ it.each(['unmount', 'failed release'])('ends only a sent DOS hold after %s', asy
   await pass(300)
   expect(moves.at(-1)).toEqual({ keys: [], hold_id })
   expect(moves).toHaveLength(reason === 'unmount' ? 2 : 3)
+})
+
+it.each(['id', 'steps', 'status', 'save'] as const)('stops a mismatched hold and checks the release %s', async why => {
+  const { view, canvas, moves, answers, pass } = await liveHeld(machineStreamSources[0])
+  answers.mismatchNext()
+  answers.onRelease(id => Response.json({ ok: true, data: {
+    hold_id: why === 'id' ? 'old' : id, steps_run: why === 'steps' ? 1 : 0,
+    keys_pressed: 0, unsaved: [], autosave: { saved: why !== 'save' },
+  } }, { status: why === 'status' ? 202 : 200 }))
+  fireEvent.keyDown(canvas, { key: 'ArrowRight', code: 'ArrowRight' })
+  await pass(300)
+  expect(moves).toHaveLength(2)
+  expect(moves[1]).toEqual({ keys: [], hold_id: moves[0]!.hold_id })
+  expect(view.container.textContent).not.toContain('right 전달됨')
+  expect(view.container.textContent).toContain(why === 'save' ? '키 해제 후 저장 실패' : '키 해제 결과 미확인')
+})
+
+it('does not append a late warning from another hold to a subsequent input', async () => {
+  const { view, canvas, moves, answers, pass } = await liveHeld(machineStreamSources[0])
+  let release!: (response: Response) => void
+  answers.mismatchNext()
+  answers.onRelease(() => new Promise(resolve => { release = resolve }))
+  fireEvent.keyDown(canvas, { key: 'ArrowRight', code: 'ArrowRight' })
+  await pass(100)
+  expect(moves).toHaveLength(2)
+  const key = { key: 'ArrowLeft', code: 'ArrowLeft' }
+  fireEvent.keyDown(canvas, key)
+  fireEvent.keyUp(canvas, key)
+  await pass(200)
+  expect(view.container.textContent).toContain('left 전달됨')
+  await act(async () => { release(Response.json({ ok: true })) })
+  expect(view.container.textContent).not.toContain('키 해제 결과 미확인')
 })
 
 it.each(['offline', 'new session'])('leaves a named DOS hold to expire when cleanup cannot arrive (%s)', async reason => {
@@ -665,7 +708,9 @@ it('does not hold an MSX key on into the machine that replaced the one it was fo
 })
 
 // A DOS press that succeeded with this many of its keys in the machine.
-const dosTook = (keys_pressed: number) => Response.json({ ok: true, message: '', data: { keys_pressed, unsaved: [] } })
+const dosTook = (keys_pressed: number, hold_id?: string) =>
+  Response.json({ ok: true, message: '', data: { keys_pressed, hold_id, unsaved: [] } })
+const releasedController = () => Response.json({ ok: true, data: { controller: null } })
 
 async function liveDos(answers: Array<Response | Promise<Response>>) {
   const machine = machineStreamSources[0]
@@ -780,12 +825,29 @@ it.each([
   expect(pressed()).toEqual([['1']])
 })
 
+it.each([
+  [202, { ok: true, data: { keys_pressed: 1, unsaved: [] } }],
+  [200, { ok: true, effect_disposition: 'proven_pre_effect', data: { keys_pressed: 1, unsaved: [] } }],
+  [400, { ok: false, effect_disposition: 'effect_outcome_unknown' }],
+  [503, { ok: false }],
+] as const)('stops after an ambiguous DOS result over HTTP %i', async (status, reply) => {
+  let resolve!: (response: Response) => void
+  const { view, canvas, pressed } = await liveDos([new Promise<Response>(done => { resolve = done })])
+  fireEvent.keyDown(canvas, { key: '1' })
+  fireEvent.keyDown(canvas, { key: '2' })
+  resolve(Response.json(reply, { status }))
+  await waitFor(() => expect(view.container.textContent).toContain('보내지 않음: 2'))
+  expect(view.container.textContent).not.toContain('1 전달됨')
+  expect(view.container.textContent).not.toContain('1 실패')
+  expect(pressed()).toEqual([['1']])
+})
+
 it('distinguishes the delivered DOS prefix from a failed write and still releases the controller', async () => {
   let first!: (response: Response) => void
   const { view, canvas, fetchMock } = await liveDos([
     new Promise<Response>((resolve) => { first = resolve }),
     Response.json({ ok: true, data: { keys_pressed: 1, unsaved: ['ledger write'], autosave: { saved: true } } }),
-    Response.json({ ok: true }),
+    releasedController(),
   ])
   for (const key of ['1', '2', '3']) fireEvent.keyDown(canvas, { key })
   fireEvent.click(view.getByText('컨트롤러 놓기'))
@@ -797,8 +859,14 @@ it('distinguishes the delivered DOS prefix from a failed write and still release
   ])
 })
 
-it('does not claim the DOS controller was released without an acknowledgment', async () => {
-  const { view, fetchMock } = await liveDos([Response.json({ ok: false })])
+it.each([
+  [200, { ok: false }],
+  [200, { ok: true }],
+  [202, { ok: true, data: { controller: null } }],
+  [200, { ok: true, data: { controller: 'other' } }],
+  [200, { ok: true, data: { controller: null }, error: 'busy' }],
+] as const)('requires a final controller release answer (%i, %j)', async (status, reply) => {
+  const { view, fetchMock } = await liveDos([Response.json(reply, { status })])
   fireEvent.click(view.getByText('컨트롤러 놓기'))
   await waitFor(() => expect(view.container.textContent).toContain('컨트롤러 놓기 결과를 확인하지 못했습니다'))
   expect(view.container.textContent).not.toContain('컨트롤러 놓기 전달됨')
@@ -822,7 +890,7 @@ it('lets the DOS controller go after the keys made before it', async () => {
   const { view, canvas, fetchMock } = await liveDos([
     new Promise<Response>((resolve) => { answer = resolve }),
     dosTook(2),
-    Response.json({ ok: true }),
+    releasedController(),
   ])
   for (const key of ['1', '0', 'Enter']) fireEvent.keyDown(canvas, { key })
   fireEvent.click(view.getByText('컨트롤러 놓기'))
@@ -848,7 +916,7 @@ it.each(failedKeys)('still lets the DOS controller go when a key before it %s', 
   const { view, canvas, fetchMock } = await liveDos([
     new Promise<Response>((resolve) => { first = resolve }),
     new Promise<Response>((resolve) => { second = resolve }),
-    Response.json({ ok: true }),
+    releasedController(),
   ])
   for (const key of ['1', '0', 'Enter']) fireEvent.keyDown(canvas, { key })
   first(dosTook(1))
@@ -885,7 +953,7 @@ it('does not send the rest of a DOS call once the waiting keys were taken back',
 
 it('says both when a DOS key and letting the controller go after it fail', async () => {
   let answer!: (response: Response) => void
-  const refused = (message: string) => Response.json({ ok: false, message }, { status: 400 })
+  const refused = (message: string) => Response.json({ ok: false, effect_disposition: 'proven_pre_effect', message }, { status: 400 })
   const { view, canvas, fetchMock } = await liveDos([
     new Promise<Response>((resolve) => { answer = resolve }),
     refused('둘째 거절'),
@@ -910,7 +978,7 @@ it('takes no DOS key while the controller is being let go, and takes the next on
   fireEvent.click(view.getByRole('button', { name: '2' }))
   expect(view.container.textContent).toContain('보내지 않음: 2')
   fireEvent.click(view.getByText('컨트롤러 놓기'))
-  answer(Response.json({ ok: true }))
+  answer(releasedController())
   await waitFor(() => expect(view.container.textContent).toContain('컨트롤러 놓기 전달됨'))
   expect(routes(fetchMock)).toEqual([['pass', '{}']])
   fireEvent.keyDown(canvas, { key: '3' })

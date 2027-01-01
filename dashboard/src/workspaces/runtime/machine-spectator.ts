@@ -16,7 +16,7 @@ import {
   wavChannel, type ActionFeed, type MachineSound, type Seat, type WavClip,
 } from './machine-spectator-facts'
 import type { Hand, KeyMove } from './machine-held-keys'
-import { pressResult, newKeyboard, type Modifier, type TypedMove } from './machine-keyboard'
+import { controllerReleased, holdReleaseResult, pressResult, newKeyboard, type Modifier, type TypedMove } from './machine-keyboard'
 import { isRecord } from '../../lib/type-guards'
 import { randomUuid } from '../../lib/uuid'
 
@@ -229,6 +229,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const waiting = useRef<Input[]>([])
   const inputGeneration = useRef(0)
   const sendingInput = useRef<Input | null>(null)
+  const lastInput = useRef(0)
   const dosHold = useRef<string | null>(null)
   const releaseAfterInput = useRef<string | null>(null)
   // Counts the times waiting inputs were dropped: a call on its way then may
@@ -261,13 +262,19 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   // controller handoff. A later press gets a new id even on the same machine.
   const finishHold = async (id: string) => {
     if (!isEpochCurrent(epoch)) return
+    const attempt = ++lastInput.current
+    const generation = inputGeneration.current
     const released = await apiMutate<unknown>('POST', '/api/v1/dos/press',
-      { keys: [], hold_id: id }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS }).catch(() => null)
-    if (!mounted.current || !isEpochCurrent(epoch) || dosHold.current !== null) return
-    const answer = released?.ok ? released.value : null
-    if (!isRecord(answer) || answer.ok !== true || !isRecord(answer.data)
-        || !isRecord(answer.data.autosave) || answer.data.autosave.saved !== true) {
-      setInputStatus(line => line + ' · 키 해제 후 저장 결과 미확인')
+      { keys: [], hold_id: id }, {
+        timeoutMs: DEFAULT_POST_TIMEOUT_MS, decode: (raw, status) => status === 200 ? raw : null,
+      }).catch(() => null)
+    if (!mounted.current || !isEpochCurrent(epoch) || lastInput.current !== attempt
+        || inputGeneration.current !== generation || dosHold.current !== null) return
+    const receipt = released?.ok ? holdReleaseResult(id, released.value) : null
+    if (!receipt) setInputStatus(line => line + ' · 키 해제 결과 미확인')
+    else if (receipt.saveIssue) {
+      const warning = receipt.saveIssue === 'failed' ? '저장 실패' : '저장 결과 미확인'
+      setInputStatus(line => line + ' · 키 해제 후 ' + warning)
     }
   }
   const forgetKeys = () => {
@@ -361,20 +368,29 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       }
       const generation = inputGeneration.current
       const dropsBefore = drops.current
+      lastInput.current++
       sendingInput.current = input
       reportInput(sendingLine(input))
       let failure: string | null = null
       let answer: unknown
       const timedDos = source.id === 'dos' && input.kind === 'press' && 'hold_frames' in input.body
       if (timedDos && input.held) dosHold.current ??= randomUuid()
-      const body = timedDos && dosHold.current !== null
-        ? { ...input.body, hold_id: dosHold.current } : input.body
+      const holdId = timedDos ? dosHold.current ?? undefined : undefined
+      const body = holdId === undefined ? input.body : { ...input.body, hold_id: holdId }
       try {
-        const result = await apiMutate<unknown>('POST', input.path, body, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+        const result = await apiMutate<unknown>('POST', input.path, body, {
+          timeoutMs: DEFAULT_POST_TIMEOUT_MS, decode: (raw, status) => status === 200 ? raw : null,
+        })
         if (result.ok) answer = result.value
-        else failure = result.error.message
+        else {
+          const { body, status, message } = result.error
+          const refused = isRecord(body) && 'effect_disposition' in body
+            ? body.ok === false && body.effect_disposition === 'proven_pre_effect'
+            : status === 401 || status === 403 || status === 413 || status === 429
+          failure = refused ? ' 실패: ' + message : ' 결과 미확인. 게임 화면을 확인하세요. ' + message
+        }
       } catch (error) {
-        failure = error instanceof Error ? error.message : String(error)
+        failure = ' 결과 미확인. 게임 화면을 확인하세요. ' + (error instanceof Error ? error.message : String(error))
       } finally {
         sendingInput.current = null
         input.settle()
@@ -385,10 +401,10 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       if (!mounted.current || !isEpochCurrent(epoch) || generation !== inputGeneration.current) continue
       const stop = (reason: string) => dropKeys(failed === '' ? reason : failed + ' · ' + reason)
       if (failure !== null) {
-        failed = stop(input.sent + ' 실패: ' + failure)
+        failed = stop(input.sent + failure)
         continue
       }
-      if (input.kind === 'pass' && !(isRecord(answer) && answer.ok === true)) {
+      if (input.kind === 'pass' && !controllerReleased(answer)) {
         failed = stop(input.sent + ' 결과를 확인하지 못했습니다')
         continue
       }
@@ -396,7 +412,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       let line = input.held && !keyboard.idle ? sendingLine(input) : input.sent + ' 전달됨'
       if (input.kind === 'press') {
         const { keys } = input.body
-        const receipt = pressResult(source.id, input.body, answer)
+        const receipt = pressResult(source.id, input.body, answer, holdId)
         if (receipt === null) {
           failed = stop(input.sent + ' 보냄 · 몇 개가 들어갔는지 확인하지 못했습니다')
           continue

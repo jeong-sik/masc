@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { pressResult, newKeyboard, TypedKeys } from './machine-keyboard'
+import { controllerReleased, holdReleaseResult, pressResult, newKeyboard, TypedKeys } from './machine-keyboard'
 
 const typed = (keys: readonly string[]) => {
   const keyboard = new TypedKeys()
@@ -75,6 +75,25 @@ it('requires a positive acknowledgment and the delivered DOS count, even for one
   expect(pressResult('dos', chord, { ok: true, data: { keys_pressed: 2, unsaved: [], autosave: { saved: false } } }))
     .toEqual({ taken: 2, saveIssue: 'failed' })
   expect(pressResult('msx', chord, { ok: true })).toEqual({ taken: 2, saveIssue: null })
+})
+
+it('distinguishes a named press, a zero-step release and a separate controller handoff', () => {
+  const move = { keys: ['right'], hold_frames: 5, frames: 5 }
+  const held = { hold_id: 'now', keys_pressed: 1, unsaved: [] }
+  const reply = (data: object) => ({ ok: true, data })
+  expect(pressResult('dos', move, reply(held), 'now')).toEqual({ taken: 1, saveIssue: null })
+  expect(pressResult('dos', move, reply(held), 'past')).toBeNull()
+  expect(pressResult('dos', move, reply(held))).toBeNull()
+  expect(holdReleaseResult('now', reply(held))).toBeNull()
+  const released = { ...held, steps_run: 0, keys_pressed: 0 }
+  const saved = { ...released, autosave: { saved: true } }
+  expect(holdReleaseResult('now', reply(saved))).toEqual({ taken: 0, saveIssue: null })
+  expect(holdReleaseResult('past', reply(saved))).toBeNull()
+  expect(holdReleaseResult('now', reply({ ...saved, steps_run: 1 }))).toBeNull()
+  expect(holdReleaseResult('now', reply(released))?.saveIssue).toBe('unconfirmed')
+  expect(holdReleaseResult('now', reply({ ...saved, unsaved: ['first'] }))?.saveIssue).toBe('failed')
+  expect(controllerReleased(reply({ ...saved, controller: null }))).toBe(false)
+  expect(controllerReleased(reply({ controller: null }))).toBe(true)
 })
 
 it('keeps a DOS press distinct from an incomplete or failed save', () => {

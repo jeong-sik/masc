@@ -495,12 +495,14 @@ module Make (Mac : S) = struct
     ignore (Clock.until run.shared.clock ~every:Aim.moment ~most:longest_to_come_up is_up : bool)
 
   (* Over what has come of a step. The app is not asked what that is: it can be busy, and what hangs on their window
-     comes up with it. What the run has opened from the window that they are both in stays for the next one. *)
+     comes up with it. What the run has opened from the window that they are both in stays for the next one. When they
+     are away, the app can have the keyboard in the window of the run with theirs on top, and would come back so. *)
   let lift_theirs_again run ({ pid; _ } as turn : turn) = match last_of_theirs turn with
-    | Some ((number, _) as theirs)
-      when not (List.mem number (numbers run.been_in)) && has_come_of_a_step run pid (what_has_come_over turn number) ->
-      lift_theirs run theirs;
-      true
+    | Some ((number, itself) as theirs) when not (List.mem number (numbers run.been_in)) ->
+      (match what_has_come_over turn number with
+       | [] when Mac.app_in_front () <> Some pid -> Aim_of.try_to itself "AXRaise"; true
+       | _ :: _ as over when has_come_of_a_step run pid over -> lift_theirs run theirs; true
+       | [] | _ :: _ -> false)
     | Some _ | None -> false
 
   (* An app goes on in the window that it was in last. For whoever comes back to it later that is the one on top, and

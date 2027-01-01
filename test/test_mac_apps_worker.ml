@@ -1065,16 +1065,25 @@ let what_comes_up_goes_back_when_the_worker_ends () =
       let (_ : answer) = S.run [ S.new_one; wait 4_000 ] in
       check where "theirs is on top, with the keyboard" (2, Some 2) !at_the_end) [ false; true ]
 
-(* While a run goes on, and for a while after it, the app has the keyboard in the window of the run. *)
-let whoever_comes_back_when_the_worker_has_ended_types_where_they_look () =
-  List.iter (fun during_the_run ->
+(* While a run goes on, and for a while after it, the app has the keyboard in the window of the run. macOS 26 does not
+   bring up every window that a press gives the keyboard. *)
+type worker_ends = In_the_run | After_it | Later
+
+let whoever_comes_back_after_a_run_types_where_they_look () =
+  List.iter (fun (worker_ends, is_macos_26) ->
       let module S = Drafts_over_theirs () in
-      S.Mac.after 1. (fun () -> S.Mac.by_hand (); S.Mac.bring_up S.terminal.pid);
-      if during_the_run then S.Mac.after 3. (fun () -> S.Work.stop S.worker);
+      S.Mac.is_macos_26 := is_macos_26;
+      if is_macos_26 then S.Mac.after 1. (fun () -> S.notes.main <- Some 1);
+      S.Mac.after 2. (fun () -> S.Mac.by_hand (); S.Mac.bring_up S.terminal.pid);
+      let stop () = S.Work.stop S.worker in
+      if worker_ends = In_the_run then S.Mac.after 4. stop;
       let (_ : answer) = S.run [ click (there (10., 10.)); wait 5_000 ] in
-      if not during_the_run then S.Work.stop S.worker;
+      if worker_ends = After_it then stop ();
+      S.Mac.by_hand ();
       S.Mac.bring_up S.notes.pid;
-      check where "theirs is on top, with the keyboard" (2, Some 2) (S.where_they_are ())) [ true; false ]
+      if worker_ends = Later then S.Work.look_after S.worker;
+      check where "theirs is on top, with the keyboard" (2, Some 2) (S.where_they_are ()))
+    (List.concat_map (fun ends -> [ ends, false; ends, true ]) [ In_the_run; After_it; Later ])
 
 (* The window of the run lies beside theirs, where nobody has to see it go, and it comes back with the keyboard. *)
 let whoever_comes_back_has_the_keyboard_beside_the_window_of_a_run () =
@@ -4995,8 +5004,7 @@ let () =
       case "whoever leaves as a run ends finds their window on top"
         whoever_leaves_as_a_run_ends_finds_their_window_on_top;
       case "what comes up goes back when the worker ends" what_comes_up_goes_back_when_the_worker_ends;
-      case "whoever comes back when the worker has ended types where they look"
-        whoever_comes_back_when_the_worker_has_ended_types_where_they_look;
+      case "whoever comes back after a run types where they look" whoever_comes_back_after_a_run_types_where_they_look;
       case "whoever comes back has the keyboard beside the window of a run"
         whoever_comes_back_has_the_keyboard_beside_the_window_of_a_run;
       case "what comes up by a press does not stay over theirs" what_comes_up_by_a_press_does_not_stay_over_theirs;

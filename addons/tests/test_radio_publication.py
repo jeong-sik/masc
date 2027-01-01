@@ -947,6 +947,22 @@ exec {real} "$@"
         self.install("--publish", plan["publish_id"], refused=True)
         self.assertEqual(self.declaration.read_text(), edit)
 
+    def test_installation_cable_ids_and_guest_routing(self):
+        from models import LiveConfig
+        from radio_script_desk_case import STATION
+
+        config = self.multi_channel_station(STATION.replace("host-a", "review-1").replace(
+            "[participants]", '[participants]\nstandby_hosts = ["relief-e", "host-b"]',
+        ))
+        LiveConfig(config.parent).reload_strict()
+        self.install("--data-dir", str(config.parent), "--review-to", "group:evening-desk.in.dispatch_one")
+        cables = tomllib.loads(self.patch.read_text())["cables"]
+        self.assertEqual(len({c["id"] for c in cables}), len(cables))
+        routes = {c["from"]: c["to"] for c in cables}
+        self.assertEqual(routes["addon:radio/radio.out.panel-guest-c"], "keeper:guest-c.in.inbox")
+        self.assertEqual(routes["addon:radio/radio.out.script-review-1"], "keeper:review-1.in.inbox")
+        self.assertEqual(routes["addon:radio/radio.out.script-relief-e"], "keeper:relief-e.in.inbox")
+
     def test_review_output_is_installed_and_manual_rewiring_survives(self):
         from radio_script_desk_case import STATION
 

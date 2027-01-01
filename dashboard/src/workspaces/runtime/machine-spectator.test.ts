@@ -552,6 +552,9 @@ it('does not hold an MSX key on into the machine that replaced the one it was fo
   expect(view.container.textContent).toContain('이전 입력을 멈췄습니다')
 })
 
+// A DOS press that succeeded with this many of its keys in the machine.
+const dosTook = (keys_pressed: number) => Response.json({ ok: true, message: '', data: { keys_pressed } })
+
 async function liveDos(answers: Array<Response | Promise<Response>>) {
   const machine = machineStreamSources[0]
   const stream = machineStream()
@@ -608,12 +611,11 @@ it('does not let a late refusal drop a key for the replacement machine', async (
   expect(view.container.textContent).toContain('2 전달됨')
 })
 
-it('sends keys made while an input is pending after it, in order, without locking a button', async () => {
+it('sends the keys made while an input is pending after it in one call, in order, without locking a button', async () => {
   let answer!: (response: Response) => void
   const { view, canvas, pressed } = await liveDos([
     new Promise<Response>((resolve) => { answer = resolve }),
-    Response.json({ ok: true }),
-    Response.json({ ok: true }),
+    dosTook(2),
   ])
 
   fireEvent.keyDown(canvas, { key: '1' })
@@ -625,9 +627,134 @@ it('sends keys made while an input is pending after it, in order, without lockin
   expect(pressed()).toEqual([['1']])
 
   answer(Response.json({ ok: true }))
-  await waitFor(() => expect(view.container.textContent).toContain('y 전달됨'))
-  expect(pressed()).toEqual([['1'], ['return'], ['y']])
+  await waitFor(() => expect(view.container.textContent).toContain('return y 전달됨'))
+  expect(pressed()).toEqual([['1'], ['return', 'y']])
   expect(view.container.textContent).not.toContain('다음 차례')
+})
+
+it('sends the rest of the keys first when the DOS call stopped between two of them', async () => {
+  let first!: (response: Response) => void
+  let second!: (response: Response) => void
+  const { view, canvas, pressed } = await liveDos([
+    new Promise<Response>((resolve) => { first = resolve }),
+    new Promise<Response>((resolve) => { second = resolve }),
+    dosTook(2),
+    dosTook(1),
+  ])
+  for (const key of ['1', '2', '3', '4']) fireEvent.keyDown(canvas, { key })
+  first(dosTook(1))
+  await waitFor(() => expect(pressed()).toEqual([['1'], ['2', '3', '4']]))
+  fireEvent.keyDown(canvas, { key: 'Enter' })
+  second(dosTook(1))
+  await waitFor(() => expect(view.container.textContent).toContain('return 전달됨'))
+  expect(pressed()).toEqual([['1'], ['2', '3', '4'], ['3', '4'], ['return']])
+})
+
+it('sends no key again when the DOS answer does not say how many went in', async () => {
+  let answer!: (response: Response) => void
+  const { view, canvas, pressed } = await liveDos([
+    new Promise<Response>((resolve) => { answer = resolve }),
+    Response.json({ ok: true }),
+  ])
+  for (const key of ['1', '2', '3']) fireEvent.keyDown(canvas, { key })
+  answer(dosTook(1))
+  await waitFor(() => expect(view.container.textContent).toContain('몇 개가 들어갔는지 확인하지 못했습니다'))
+  expect(pressed()).toEqual([['1'], ['2', '3']])
+})
+
+it('lets the DOS controller go after the keys made before it', async () => {
+  let answer!: (response: Response) => void
+  const { view, canvas, fetchMock } = await liveDos([
+    new Promise<Response>((resolve) => { answer = resolve }),
+    dosTook(2),
+    Response.json({ ok: true }),
+  ])
+  for (const key of ['1', '0', 'Enter']) fireEvent.keyDown(canvas, { key })
+  fireEvent.click(view.getByText('컨트롤러 놓기'))
+  answer(dosTook(1))
+  await waitFor(() => expect(view.container.textContent).toContain('컨트롤러 놓기 전달됨'))
+  expect(routes(fetchMock)).toEqual([
+    ['press', '{"keys":["1"]}'], ['press', '{"keys":["0","return"]}'], ['pass', '{}'],
+  ])
+})
+
+const routes = (fetchMock: { mock: { calls: Parameters<typeof fetch>[] } }) =>
+  fetchMock.mock.calls.slice(1).map(call => [String(call[0]).split('/').at(-1), call[1]?.body])
+
+const failedKeys: ReadonlyArray<readonly [what: string, answer: () => Response | Promise<Response>]> = [
+  ['is refused', () => Response.json({ ok: false, message: '다른 사람이 조작 중입니다' }, { status: 400 })],
+  ['gets no answer', () => Promise.reject(new TypeError('network'))],
+  ['does not say how many went in', () => Response.json({ ok: true })],
+]
+
+it.each(failedKeys)('still lets the DOS controller go when a key before it %s', async (_, failing) => {
+  let first!: (response: Response) => void
+  let second!: (response: Response | Promise<Response>) => void
+  const { view, canvas, fetchMock } = await liveDos([
+    new Promise<Response>((resolve) => { first = resolve }),
+    new Promise<Response>((resolve) => { second = resolve }),
+    Response.json({ ok: true }),
+  ])
+  for (const key of ['1', '0', 'Enter']) fireEvent.keyDown(canvas, { key })
+  first(dosTook(1))
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
+  fireEvent.keyDown(canvas, { key: 'y' })
+  fireEvent.click(view.getByText('컨트롤러 놓기'))
+  second(failing())
+  await waitFor(() => expect(view.container.textContent).toContain('컨트롤러 놓기 전달됨'))
+  expect(view.container.textContent).toContain('보내지 않음: y')
+  expect(routes(fetchMock)).toEqual([
+    ['press', '{"keys":["1"]}'], ['press', '{"keys":["0","return"]}'], ['pass', '{}'],
+  ])
+})
+
+it('does not send the rest of a DOS call once the waiting keys were taken back', async () => {
+  let first!: (response: Response) => void
+  let second!: (response: Response) => void
+  const { view, canvas, pressed } = await liveDos([
+    new Promise<Response>((resolve) => { first = resolve }),
+    new Promise<Response>((resolve) => { second = resolve }),
+    dosTook(1),
+  ])
+  for (const key of ['1', '2', '3', '4']) fireEvent.keyDown(canvas, { key })
+  first(dosTook(1))
+  await waitFor(() => expect(pressed()).toEqual([['1'], ['2', '3', '4']]))
+  fireEvent.keyDown(canvas, { key: 'Enter' })
+  fireEvent.click(await view.findByRole('button', { name: '기다리는 입력 지우기' }))
+  second(dosTook(1))
+  await waitFor(() => expect(view.container.textContent).toContain('2 전달됨 · 보내지 않음: 3 4'))
+  fireEvent.keyDown(canvas, { key: '5' })
+  await waitFor(() => expect(view.container.textContent).toContain('5 전달됨'))
+  expect(pressed()).toEqual([['1'], ['2', '3', '4'], ['5']])
+})
+
+it('takes no DOS key while the controller is being let go, and takes the next one after', async () => {
+  let answer!: (response: Response) => void
+  const { view, canvas, fetchMock } = await liveDos([
+    new Promise<Response>((resolve) => { answer = resolve }),
+    dosTook(1),
+  ])
+  fireEvent.click(view.getByText('컨트롤러 놓기'))
+  fireEvent.keyDown(canvas, { key: '1' })
+  fireEvent.click(view.getByRole('button', { name: '2' }))
+  fireEvent.click(view.getByText('컨트롤러 놓기'))
+  answer(Response.json({ ok: true }))
+  await waitFor(() => expect(view.container.textContent).toContain('컨트롤러 놓기 전달됨'))
+  expect(routes(fetchMock)).toEqual([['pass', '{}']])
+  fireEvent.keyDown(canvas, { key: '3' })
+  await waitFor(() => expect(view.container.textContent).toContain('3 전달됨'))
+  expect(routes(fetchMock)).toEqual([['pass', '{}'], ['press', '{"keys":["3"]}']])
+})
+
+it('sends a DOS key button once for a pointer, when it goes down', async () => {
+  const { view, pressed } = await liveDos([dosTook(1), dosTook(1)])
+  const button = view.getByRole('button', { name: '→' })
+  fireEvent.pointerDown(button, { button: 0 })
+  expect(pressed()).toEqual([['right']])
+  fireEvent.pointerUp(button, { button: 0 })
+  fireEvent.click(button, { detail: 1 })
+  await waitFor(() => expect(view.container.textContent).toContain('right 전달됨'))
+  expect(pressed()).toEqual([['right']])
 })
 
 it('does not send the keys behind one the machine refused, and names them', async () => {

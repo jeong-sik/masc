@@ -52,7 +52,9 @@ function sourceLink({ kind, pin }: Citation): string | null {
   }
 }
 
-export function AnswerNote({ entry, onLeave, practice }: { entry: Feedback; onLeave: () => void; practice?: string }) {
+export function AnswerNote({ entry, onLeave, practice, showNote }: {
+  entry: Feedback; onLeave: () => void; practice?: string; showNote?: boolean
+}) {
   return html`
     <div className="study-note">
       <dl>
@@ -69,6 +71,12 @@ export function AnswerNote({ entry, onLeave, practice }: { entry: Feedback; onLe
       ${entry.grading && html`<p role="status">${entry.grading}</p>`}
       ${entry.rationale && html`<p><b>판정 이유</b> ${entry.rationale}</p>`}
       ${entry.explanation && html`<p><b>해설</b> ${entry.explanation}</p>`}
+      ${entry.studyNote && html`
+        <details className="study-original" key=${attemptKey(entry)} open=${showNote}>
+          <summary>출제 노트 · ${entry.studyNote.topic}</summary>
+          <p>${entry.studyNote.summary}</p>
+        </details>
+      `}
       ${entry.sources.length > 0 && html`<strong>출제 당시 근거</strong>`}
       ${entry.sources.map((citation, i) => {
         const href = sourceLink(citation)
@@ -101,10 +109,15 @@ export function attemptKey(card: Feedback) {
 type Answer = StudyResults['answers'][number]
 type Filter = 'all' | 'review' | 'waiting'
 
+function noteMatches({ studyNote }: Answer, needle: string) {
+  return !!needle && studyNote !== null
+    && (studyNote.topic.toLowerCase().includes(needle) || studyNote.summary.toLowerCase().includes(needle))
+}
+
 function foundIn(entry: Answer, needle: string) {
   if (!needle) return true
   const has = (value: string) => value.toLowerCase().includes(needle)
-  return has(entry.topic) || has(entry.prompt) || has(entry.response)
+  return has(entry.topic) || has(entry.prompt) || has(entry.response) || noteMatches(entry, needle)
     || entry.expected?.some(has) || (entry.explanation !== null && has(entry.explanation))
     || (entry.rationale !== null && has(entry.rationale))
     || entry.sources.some(ref => has(sourceKind(ref)) || has(ref.source) || has(ref.pin) || has(ref.quote))
@@ -112,8 +125,8 @@ function foundIn(entry: Answer, needle: string) {
 
 // The archive may contain years of citations. Only mount their contents
 // when the person unfolds this answer. The current round starts open.
-function AnswerRow({ entry, open, onLeave, practice }: {
-  entry: Answer; open: boolean; onLeave: () => void; practice: ((item: string) => void) | null
+function AnswerRow({ entry, open, onLeave, practice, showNote }: {
+  entry: Answer; open: boolean; onLeave: () => void; practice: ((item: string) => void) | null; showNote: boolean
 }) {
   const [expanded, setExpanded] = useState(open)
   return html`
@@ -126,7 +139,7 @@ function AnswerRow({ entry, open, onLeave, practice }: {
         <strong>${entry.prompt}</strong>
       </summary>
       ${expanded && html`
-        <${AnswerNote} entry=${entry} onLeave=${onLeave} />
+        <${AnswerNote} entry=${entry} onLeave=${onLeave} showNote=${showNote} />
         ${practice && html`
           <button type="button" className="btn-ghost" onClick=${() => practice(entry.item)}>이 문제부터 복습</button>
         `}
@@ -168,7 +181,7 @@ export function AnswerList({ answers, review, history, onLeave, practice }: {
   return html`
     ${history && html`
       <section className="study-search" aria-label="풀이 찾기">
-        <input ref=${search} type="search" className="ap-input" aria-label="풀이 검색" placeholder="주제, 문제, 답, 해설, 출처 검색"
+        <input ref=${search} type="search" className="ap-input" aria-label="풀이 검색" placeholder="주제, 노트, 문제, 답, 해설, 출처 검색"
           value=${query} onInput=${(e: SyntheticEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)} />
         <div className="study-line">
           <div className="study-switch" role="group" aria-label="풀이 필터">
@@ -195,7 +208,7 @@ export function AnswerList({ answers, review, history, onLeave, practice }: {
       `}
     `}
     ${visible.map(entry => html`<${AnswerRow} key=${JSON.stringify([entry.askId, entry.id])}
-      entry=${entry} open=${!history} onLeave=${onLeave}
+      entry=${entry} open=${!history} onLeave=${onLeave} showNote=${noteMatches(entry, needle)}
       practice=${available.has(attemptKey(entry)) ? practice : null} />`)}
   `
 }

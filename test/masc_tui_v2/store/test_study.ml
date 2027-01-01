@@ -291,6 +291,7 @@ let test_answers_and_review () =
   Alcotest.(check bool) "updates during a read do not fork more reads" true
     (study_reads more = []);
   let missed = { (card "missed" Incorrect) with
+    study_note = Some { topic = "Ledger"; summary = "Keep both events." };
     rationale = Some "The answer omitted the second event.";
     explanation = Some "The ledger includes both events." } in
   let remaining = card "remaining" Skipped in
@@ -300,18 +301,23 @@ let test_answers_and_review () =
   Alcotest.(check (option string)) "the current round comes first" (Some "current") (shown published);
   let reviewing, _ = key published Keymap.Input.Tab in
   let turned, effects = key reviewing (Keymap.Input.Char " ") in
+  let selected_note model =
+    Option.bind (Study_session.current model.Model.runtime.study_session)
+      (fun p -> p.card.study_note)
+  in
   Alcotest.(check bool) "recalling an answer does not grade it" true
     (not reviewing.runtime.study_session.revealed && turned.runtime.study_session.revealed
-     && shown turned = Some "missed" && not (posted effects));
+     && shown turned = Some "missed" && selected_note turned = missed.study_note && not (posted effects));
   let reordered, _ = answer turned second (Results (report [remaining; missed])) in
   Alcotest.(check bool) "the open card follows its item" true
     (shown reordered = Some "missed" && reordered.runtime.study_session.revealed);
   let reading, reads = grade_changed reordered in
-  let overturned = { missed with expected = Withheld; explanation = None } in
+  let overturned = { missed with expected = Withheld; explanation = None; study_note = None } in
   let revised, _ = answer reading (request reads) (Results (report [remaining; overturned])) in
   Alcotest.(check bool) "a changed ruling needs a fresh reveal on the same question" true
     (shown revised = Some "missed" && not revised.runtime.study_session.revealed);
   let reopened, _ = key revised (Keymap.Input.Char " ") in
+  Alcotest.(check bool) "the old note disappears after a reversal" true (Option.is_none (selected_note reopened));
   let reading, reads = grade_changed reopened in
   let replaced, _ = answer reading (request reads) (Results (report [remaining])) in
   Alcotest.(check bool) "a recovered item leaves the next answer hidden" true

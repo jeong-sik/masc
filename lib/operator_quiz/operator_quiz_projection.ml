@@ -84,6 +84,11 @@ let review_rows sessions (items : Grading.item list) =
       let misses = List.filter_map (fun (attempt : Grading.attempt) ->
           if Grading.is_miss attempt.verdict then Some attempt.answered_at else None) item.attempts in
       let last_miss = match misses with first :: rest -> Rows.python_max first rest | [] -> latest.answered_at in
+      (* The item pools citations across attempts. Pair an open book only
+         with the evidence that was shown when its question was asked. *)
+      let sources = match posed.study_note with
+        | Some _ -> posed.sources
+        | None -> item.sources in
       let fields =
         [ "item_id", `String item.item_id; "topic", `String item.topic;
           "latest", `String (Grading.verdict_name latest.verdict);
@@ -91,9 +96,9 @@ let review_rows sessions (items : Grading.item list) =
           "last_miss_at", `Float last_miss; "question", `Assoc posed.question;
           "response", Response.to_json response; "key", Key.to_json posed.key;
           "by", `String (match judgments with _ :: _ -> "judgment" | [] -> "key");
-          "judgments", Rows.judgments_json judgments; "sources", Rows.sources item.sources ]
-        @ Event.Posed.explanation_fields posed in
-      Some (Row.make ~kind:Row.Event ~evidence:(Row.retained item.sources) Row.Review item.item_id
+          "judgments", Rows.judgments_json judgments; "sources", Rows.sources sources ]
+        @ Rows.lesson_fields posed in
+      Some (Row.make ~kind:Row.Event ~evidence:(Row.retained sources) Row.Review item.item_id
               ("오답 노트 — " ^ item.topic) answer.answered_at fields)
     | _ :: _, (Some _ | None) | [], (Some _ | None) -> None) items)
 

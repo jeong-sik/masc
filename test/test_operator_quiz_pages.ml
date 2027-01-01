@@ -38,6 +38,10 @@ let actual_manifest_frame state =
   check "the explanation survives" true (str (field "explanation" answer) = explanation);
   let missed = one "open item" (rows focus "quiz/review") in
   check "same evidence" true (field "sources" answer = field "sources" missed);
+  let book = field "study_note" answer in
+  check "the answered question and the review carry the same note across pages" true
+    (book = field "study_note" missed && get "topic" book = field "topic" answer
+     && get "summary" book = `String "The ledger separates facts from plans.");
   let again = review worker "repeat" in
   check_string "review was accepted" "confirmed" (str (get "status" again));
   let during = revision (get "output" again) in

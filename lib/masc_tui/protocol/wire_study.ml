@@ -22,6 +22,8 @@ type verdict = Correct | Incorrect | Skipped | Awaiting_judgment | Void
 type expectation = Choices of string list | Rubric of string list | Withheld
 type grading_problem = Grade_failed of string | Grants_changed | Body_unavailable | Exceeds_frame
 
+type study_note = { topic : string; summary : string }
+
 type card = {
   item_id : string;
   observed_at : float;
@@ -35,6 +37,7 @@ type card = {
   grading_problem : grading_problem option;
   rationale : string option;
   explanation : string option;
+  study_note : study_note option;
   sources : citation list;
 }
 
@@ -90,8 +93,9 @@ let measures fields =
 let citation fields =
   let* source_id = required_nonblank_string fields "source_id" in
   let* pin = required_nonblank_string fields "pin" in
-  let* quote = required_nonblank_string fields "quote" in
-  Ok { source_id; pin; quote }
+  let* quote = required_string_field fields "quote" in
+  if String.trim quote = "" then Error "empty study citation"
+  else Ok { source_id; pin; quote }
 
 let verdict = function
   | "correct" -> Some Correct
@@ -132,6 +136,16 @@ let conflicts_with_key verdict (response : Wire_approvals.ask_response) ids =
       same <> (verdict = Correct)
   | (Correct | Incorrect), (Ask_wrote _ | Ask_skipped)
   | (Skipped | Awaiting_judgment | Void), (Ask_chose _ | Ask_wrote _ | Ask_skipped) -> false
+
+let study_note fields =
+  let* note = optional_object_field fields "study_note" in
+  match note with
+  | None -> Ok None
+  | Some note ->
+      let* topic = required_string_field note "topic" in
+      let* summary = required_string_field note "summary" in
+      if String.trim topic = "" || String.trim summary = "" then Error "incomplete study note"
+      else Ok (Some { topic; summary })
 
 let card ~field ~row fields =
   let* observed_at = required_finite_float row "observed_at" in
@@ -183,15 +197,21 @@ let card ~field ~row fields =
         let* reason = required_nonblank_string last "rationale" in
         Ok (Some id, Some reason)
   in
-  let* explanation = match expected with
-    | Withheld -> Ok None
-    | Choices _ | Rubric _ -> optional_nonblank_string fields "explanation"
+  let* explanation, study_note = match expected with
+    | Withheld -> Ok (None, None)
+    | Choices _ | Rubric _ ->
+        let* explanation = optional_nonblank_string fields "explanation" in
+        let* note = study_note fields in
+        Ok (explanation, note)
   in
   let* sources = required_list_field fields "sources" in
   let* sources = decode_list "sources" citation sources in
+  let* () = match study_note, sources with
+    | Some _, [] -> Error "missing study note citations"
+    | Some _, _ :: _ | None, _ -> Ok () in
   let choices = List.map (fun (choice : Wire_approvals.ask_choice) -> choice.label) choices in
   Ok { item_id; observed_at; judgment_id; topic; prompt; choices; response; expected;
-       verdict; grading_problem; rationale; explanation; sources }
+       verdict; grading_problem; rationale; explanation; study_note; sources }
 
 (* A host snapshot includes other rounds and lanes. An addressed answer
    from the worker uses relative names and contains just this round plus

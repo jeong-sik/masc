@@ -29,7 +29,9 @@ val scorecard_rows : Session.t list -> Iana_zone.t -> (Operator_quiz_row.t list,
 val review_rows : Session.t list -> Operator_quiz_grading.item list -> (Operator_quiz_row.t list, [> error ]) result
 (** The wrong-answer note: one [quiz/review] row per item whose latest
     attempt is a miss, carrying its last answered question that was not
-    judged void. A question still open is no attempt and gets no row. *)
+    judged void. A note and its evidence come from that same question.
+    Older items without a note keep their accumulated citations. A question
+    still open is no attempt and gets no row. *)
 
 (** The log artifact of an export action. *)
 type export = { id : string; mime_type : string; data_base64 : string }

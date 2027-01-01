@@ -54,13 +54,18 @@ let solution lang (card : Wire_study.card) =
     | Some text -> [Heading, heading; Text, text]
   in
   let explanation = note (say "출제 해설" "Author’s explanation") card.explanation in
+  let study_note = match card.study_note with
+    | None -> []
+    | Some book -> [Heading, say "출제 노트   " "Study note   " ^ book.topic; Text, book.summary]
+  in
+  let teaching = explanation @ study_note in
   let lesson =
     match card.expected with
     | Wire_study.Withheld -> []
     | Choices labels ->
-        (Heading, say "출제 때 정답   " "Original key   " ^ String.concat " · " labels) :: explanation
+        (Heading, say "출제 때 정답   " "Original key   " ^ String.concat " · " labels) :: teaching
     | Rubric points ->
-        (Heading, say "채점 기준" "Rubric") :: (List.map (fun p -> Text, "• " ^ p) points @ explanation)
+        (Heading, say "채점 기준" "Rubric") :: (List.map (fun p -> Text, "• " ^ p) points @ teaching)
   in
   let quote (c : Wire_study.citation) =
     [ Caption, c.source_id ^ "  ·  " ^ c.pin; Text, "“" ^ c.quote ^ "”" ]

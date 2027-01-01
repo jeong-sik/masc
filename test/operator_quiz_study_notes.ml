@@ -63,6 +63,8 @@ let only_the_kept_notes_can_be_asked state =
     (List.for_all (fun field -> get field q = `Null) ["key"; "rubric"; "explanation"]);
   json "the same open book after restarting" ask (one "ask after restart" (restarted_listing quiz));
   let output = W.observe (W.start state) in
+  check "no lessons until the operator answers" true
+    (W.rows output "quiz/questions" = [] && W.rows output "quiz/review" = []);
   json "changing phase is not a refusal" (`Int 0) (refusals output);
   let rejected = items (get "rejected_drafts" (fields output "quiz/sessions")) in
   let rejected_first phase request =
@@ -71,8 +73,50 @@ let only_the_kept_notes_can_be_asked state =
   check "rejections at the same index name their own request and phase" true
     (List.length rejected = 2 && rejected_first "prepare_notes" first && rejected_first "write_questions" second);
   answer quiz id [Q.Parts.Response.Skipped];
+  let published = W.observe (W.start state) in
+  List.iter (fun lane ->
+    let row = fields published lane in
+    json "the same study note after submission"
+      (`Assoc ["topic", `String "Journal"; "summary", `String summary]) (get "study_note" row);
+    json "only the evidence shown with that note" (`String quote)
+      (get "quote" (one "source" (items (get "sources" row))))) ["quiz/questions"; "quiz/review"];
   let again = compose ~mode:(Q.Parts.Study.Review ()) ~action:"again" quiz in
   json "a direct review carries the original note" notes (get "study_notes" (first_of quiz again))
+
+let each_attempt_keeps_its_evidence state =
+  let quiz = quiz state in
+  let earlier = asked quiz [first_quote] in
+  answer quiz earlier [Q.Parts.Response.Skipped];
+  let before = fields (W.observe (W.start state)) "quiz/questions" in
+  let quote = "A plan enters the ledger only after completion." in
+  quiz.host.board <- quiz.host.board @ [post 4 quote];
+  quiz.host.author <- (fun _ -> None);
+  let id, first = prepare quiz "revisited" in
+  let input = exact_payload first in
+  let reask = [str (get "item_id" (one "prior miss" (items (get "items" input))))] in
+  let candidate = draft ~topic:"Completion" ~reask (material input 0) quote in
+  let summary = "Check completion before recording a plan." in
+  send quiz first (author_result ~notes:[note_from ~summary candidate] ~questions:[]);
+  let writer = first_of quiz id in
+  let note_id = str (get "note_id" (one "note" (items (get "notes" (exact_payload writer))))) in
+  send quiz writer (author_result ~notes:[] ~questions:[question_from ~note_id candidate]);
+  let open_review = fields (W.observe (W.start state)) "quiz/review" in
+  json "an open re-ask cannot change review evidence" (get "sources" before) (get "sources" open_review);
+  answer ~at:20. quiz id [Q.Parts.Response.Skipped];
+  let output = W.observe (W.start state) in
+  let question session_id =
+    W.rows output "quiz/questions" |> List.map (get "fields")
+    |> List.filter (fun row -> get "session_id" row = `String session_id) |> one "answer" in
+  json "the first answer keeps its original lesson" before (question earlier);
+  let review = fields output "quiz/review" in
+  json "the item still belongs to its first topic" (get "topic" before) (get "topic" review);
+  List.iter (fun row ->
+    json "the lesson follows the attempted question"
+      (`Assoc ["topic", `String "Completion"; "summary", `String summary]) (get "study_note" row);
+    json "only the new quote belongs to this lesson" (`String quote)
+      (get "quote" (one "citation" (items (get "sources" row))))) [question id; review];
+  check "the item still retains both attempts' evidence" true
+    (List.length (items (get "sources" (fields output "quiz/items"))) = 2)
 
 let no_shortcut state =
   let quiz = quiz state in
@@ -184,6 +228,7 @@ let review_opened_during_writing state =
 let cases =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   [case "the checked open book survives rebind, restart, answering and review" only_the_kept_notes_can_be_asked;
+   case "review evidence belongs to the last answered question" each_attempt_keeps_its_evidence;
    case "empty and mixed proposals cannot bypass note preparation" no_shortcut;
    case "a rejected review history can shrink to nothing" refusal_of_history_only;
    case "question retries can only narrow their book" refusal_narrows_the_book;

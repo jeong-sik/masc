@@ -35,8 +35,16 @@ it('reads the package score, recovery and open topics only from the named worker
     verdict: 'incorrect', response: 'Facts', expected: null, explanation: null, rationale: 'facts only',
   })
   expect(results.review.find(item => item.item === 'twice')).toMatchObject({
-    verdict: 'incorrect', response: 'Plans', expected: ['Facts'],
+    verdict: 'incorrect', response: 'Plans', expected: ['Facts'], studyNote: null,
   })
+  const notes = readStudyRows(rows.map(row =>
+    'fields' in row && isRecord(row.fields)
+      ? { ...row, fields: { ...row.fields, study_note: { topic: 'initial', summary: 'earlier advice' } } }
+      : row), address)
+  const hidden = [...notes.answers, ...notes.review].filter(row => row.expected === null)
+  expect(hidden.some(row => row.verdict === 'void')).toBe(true)
+  expect(hidden.some(row => row.verdict === 'incorrect')).toBe(true)
+  expect(hidden.every(row => row.studyNote === null)).toBe(true)
   const amended = rows.map((row) => {
     if (!('fields' in row) || !isRecord(row.fields) || row.fields.item_id !== 'twice-judged') return row
     return { ...row, fields: { ...row.fields, response: { kind: 'chose', choice_ids: ['a'] }, explanation: 'outdated' } }

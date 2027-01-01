@@ -738,7 +738,7 @@ class WorkspaceTest(unittest.TestCase):
         self.addCleanup(self.jobs.close)
         specs = workspace_ssh.declarations({
             name: {"profile": "small", "work_size": "2g", "idle_sec": 30}
-            for name in ("alpha", "beta", "gamma")
+            for name in ("alpha", "beta", "gamma", "delta")
         }, self.jobs.profiles)
         self.address = self.state / "workspace.sock"
         self.server = self.enterContext(workspace_ssh.Server(self.address, self.jobs, self.backend, specs))
@@ -776,6 +776,92 @@ class WorkspaceTest(unittest.TestCase):
             "worker": "test", "operation": "workspace_overview", "arguments": {"profile": "small"},
         })
 
+    def waiting(self):
+        return self.report()["capacity"]["workspace_queue"]["waiting"]
+
+    def fill(self):
+        self.guest()
+        self.backend.can_start.set()
+        first = self.request("alpha")
+        self.borrow(first)
+        second = self.request("beta")
+        self.borrow(second)
+        return first, second
+
+    def test_waiters_share_a_boot_in_order_and_only_after_confirmed_release(self):
+        first, second = self.fill()
+        gate = self.backend.release_gates["alpha"] = Event()
+        self.addCleanup(gate.set)
+        earlier = self.request("gamma")
+        until(lambda: self.waiting() == 1)
+        later = self.request("delta")
+        until(lambda: self.waiting() == 2)
+        sibling = self.request("gamma")
+        until(lambda: self.waiting() == 3)
+        first.close()
+        until(lambda: "alpha" in self.backend.attempts)
+        self.assertEqual(self.capacity(), (0, 0))
+        self.assertEqual(self.waiting(), 3)
+        self.assertEqual(self.backend.generations, [("alpha", "2g"), ("beta", "2g")])
+        gate.set()
+        self.borrow(earlier)
+        self.borrow(sibling)
+        self.assertTrue(self.backend.released["alpha"])
+        self.assertEqual(self.waiting(), 1)
+        self.assertEqual(self.report()["activity"]["3"]["users"], 2)
+        self.assertNotIn("beta", self.backend.attempts)
+        second.close()
+        self.borrow(later)
+        self.assertEqual(self.waiting(), 0)
+        self.assertEqual(self.backend.generations, [(owner, "2g") for owner in ("alpha", "beta", "gamma", "delta")])
+
+    def test_disconnect_frees_a_queue_slot_without_any_vm_change_and_stop_drops_waiters(self):
+        first, _ = self.fill()
+        config = self.jobs.settings()
+        self.jobs.save_settings(config["revision"], {**config["settings"], "max_queued": 1})
+        left = self.request("gamma")
+        until(lambda: self.waiting() == 1)
+        self.assertEqual(self.report()["capacity"]["workspace_queue"]["limit"], 1)
+        self.assertEqual(self.jobs.available_profiles()["capacity"]["queue_slots"], 1)
+        with self.assertLogs(level="WARNING"):
+            self.assertEqual(self.request("delta").recv(1), b"")
+        # Reusing a live VM still works with both the hardware and queue full.
+        self.borrow(self.request("beta"))
+        left.close()
+        until(lambda: self.waiting() == 0)
+        next_client = self.request("delta")
+        until(lambda: self.waiting() == 1)
+        first.close()
+        self.borrow(next_client)
+        blocked = self.request("gamma")
+        until(lambda: self.waiting() == 1)
+        self.jobs.stop_admission()
+        self.assertEqual(blocked.recv(1), b"")
+        self.assertEqual(self.waiting(), 0)
+        self.assertNotIn(("gamma", "2g"), self.backend.generations)
+
+    def test_smaller_request_can_use_spare_capacity_and_settings_changes_wake_the_queue(self):
+        self.guest()
+        self.backend.can_start.set()
+        self.borrow(self.request("alpha"))
+        assert isinstance(self.server.specs, dict)
+        self.server.specs["gamma"] = compute_workspaces.Workspace("large", "2g", 30)
+        larger = self.request("gamma")
+        until(lambda: self.waiting() == 1)
+        self.assertEqual(self.report()["capacity"]["available_cpus"], 1)
+        smaller = self.request("delta")
+        self.borrow(smaller)
+        self.assertEqual(self.waiting(), 1)
+        smaller.close()
+        until(lambda: self.report()["capacity"]["idle"] == 1)
+        config = self.jobs.settings()
+        settings = config["settings"]
+        settings["profiles"]["large"].update(cpus=1, memory_mib=512)
+        self.jobs.save_settings(config["revision"], settings)
+        self.borrow(larger)
+        self.assertEqual(self.backend.released, {"delta": True})
+        self.assertEqual(self.capacity(), (0, 0))
+
     def test_concurrent_workspace_channels_hold_one_slot_until_the_last_returns(self):
         self.guest()
         call = {"worker": "test", "operation": "workspace_activity", "arguments": {}}
@@ -807,8 +893,8 @@ class WorkspaceTest(unittest.TestCase):
         beta = self.request("beta")
         self.borrow(beta)
         self.assertEqual(self.capacity(), (0, 0))
-        with self.assertLogs(level="WARNING"):
-            self.assertEqual(self.request("gamma").recv(1), b"")
+        gamma = self.request("gamma")
+        until(lambda: self.waiting() == 1)
         gate = self.backend.release_gates["alpha"] = Event()
         self.addCleanup(gate.set)
         self.backend.flush_gate.clear()
@@ -826,10 +912,8 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual((pending["queued_jobs"], pending["releasing"], pending["available_cpus"]), (1, 1, 0))
         self.assertNotIn("alpha", self.backend.attempts)
         self.assertEqual(self.capacity(), (0, 0))
-        # This slot is being released for the queued job. A later cold
-        # start must not race the scheduler for it when the sync finishes.
-        with self.assertLogs(level="WARNING"):
-            self.assertEqual(self.request("gamma").recv(1), b"")
+        # A queued job keeps priority while the workspace waits for its turn.
+        self.assertEqual(self.waiting(), 1)
         self.backend.flush_gate.set()
         until(lambda: "alpha" in self.backend.attempts)
         self.assertEqual(self.capacity(), (0, 0))
@@ -838,7 +922,10 @@ class WorkspaceTest(unittest.TestCase):
         until(lambda: job["job_id"] in self.backend.entered)
         self.assertTrue(self.backend.released["alpha"])
         self.assertNotIn("beta", self.backend.attempts)
+        self.assertEqual(self.waiting(), 1)
         self.backend.completed[job["job_id"]] = True
+        self.borrow(gamma)
+        self.assertEqual(self.waiting(), 0)
         beta.close()
 
     def test_warm_reuse_and_pressure_from_another_keeper_do_not_take_an_active_disk(self):
@@ -898,7 +985,10 @@ class WorkspaceTest(unittest.TestCase):
                 self.backend, "sync_guest", side_effect=[WorkspaceSyncFailed("writeback I/O error"), None]) as sync:
             first.close()
             until(lambda: self.jobs.workspaces.allocations["alpha"].idle is not None)
-            self.assertEqual(self.request("gamma").recv(1), b"")
+            pending = self.request("gamma")
+            until(lambda: self.report()["capacity"]["unconfirmed"] == 1)
+            pending.close()
+            until(lambda: self.waiting() == 0)
             self.assertEqual(self.capacity(), (0, 0))
             until(lambda: self.capacity() == (1, 512))
             until(lambda: any(getattr(log, "writeback", None) == Writeback.UNCONFIRMED for log in messages.records))
@@ -1136,11 +1226,14 @@ class WorkspaceTest(unittest.TestCase):
         with self.assertLogs(level="ERROR"):
             first.close()
             until(lambda: self.jobs.workspaces.allocations["alpha"].idle is not None)
-            self.assertEqual(self.request("gamma").recv(1), b"")
-        until(lambda: self.report()["capacity"]["unconfirmed"] == 1)
+            pending = self.request("gamma")
+            until(lambda: self.report()["capacity"]["unconfirmed"] == 1)
+        self.assertEqual(self.waiting(), 1)
         self.assertEqual(self.capacity(), (0, 0))
         self.assertEqual(self.request("alpha").recv(1), b"")
-        until(lambda: self.capacity() == (1, 512))
+        self.borrow(pending)
+        self.assertEqual(self.waiting(), 0)
+        pending.close()
         self.borrow(self.request("alpha"))
         self.assertEqual(self.backend.attempts["alpha"], 2)
 

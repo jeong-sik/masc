@@ -169,7 +169,7 @@ class Measurements(unittest.TestCase):
     def test_managed_capacity_and_history_are_independent_of_the_vm_count_and_raw_fields(self):
         source = "f" * 40 + "/clean"
         limits = dict(max_cpus=3, max_memory_mib=2048, guest_cpus=1, guest_memory_mib=512)
-        capacity = dict(**limits, stopping=False, reserved_cpus=2, reserved_memory_mib=1024, starting=1,
+        capacity: dict = dict(**limits, stopping=False, reserved_cpus=2, reserved_memory_mib=1024, starting=1,
                         busy=1, idle=0, releasing=0, unconfirmed=0, queued_jobs=1, running_jobs=0, releasing_jobs=0,
                         available_cpus=0, available_memory_mib=512)
         hour = dict(at=7200, boots=2, requests=3, probes=1, wait_ms=98, busy_ms=3500, idle_ms=1100)
@@ -183,6 +183,11 @@ class Measurements(unittest.TestCase):
             return monitor.project(json.dumps(worker), managed=True)
 
         self.assertEqual(project()["scheduler"], dict(capacity=capacity, history=history))
+        capacity["workspace_queue"] = dict(waiting=2, limit=4, commands=["private"])
+        self.assertEqual(project()["scheduler"]["capacity"]["workspace_queue"], dict(waiting=2, limit=4))
+        capacity["workspace_queue"] = dict(waiting=-1, limit=4)
+        self.assertIsNone(project()["scheduler"])
+        del capacity["workspace_queue"]
         self.assertIsNone(project()["guests"])
         self.assertEqual(project(duplicates=True)["scheduler"], dict(capacity=capacity, history=None))
         inconsistent = project(available=2, guests=[GUEST])  # More than one unreserved CPU.

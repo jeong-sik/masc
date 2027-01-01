@@ -57,10 +57,62 @@ def await_result(invoke, seconds=30):
     raise AssertionError("compute smoke did not reach its expected state")
 
 
-def exercise_terminal(user, port, key, known_hosts, overview, stale, disconnect):
-    ssh = ["ssh", "-F", "none", "-T", "-i", str(key), "-p", str(port), "-o", "BatchMode=yes",
-           "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
-           "-o", f"UserKnownHostsFile={known_hosts}", f"{user}@127.0.0.1", "masc-workspace firecracker-proof"]
+def exercise_queue(ssh, overview, inventory):
+    # Keep two real leases pinned with their shim input withheld. Deliver
+    # each frame once, only after this same SSH command receives its grant.
+    def start(stack, owner):
+        proc = stack.enter_context(subprocess.Popen(
+            [*ssh, "masc-workspace", owner, "run"], stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE))
+        stack.callback(proc.kill)
+        return proc
+
+    def granted(proc):
+        if not select.select([proc.stdout], [], [], 30)[0]:
+            raise AssertionError(("no workspace grant", overview()))
+        assert proc.stdout.readline() == b"ready\n", proc.poll()
+
+    def run(proc, owner):
+        def encoded(text):
+            return base64.b64encode(text.encode()).decode()
+
+        root = encoded("/masc-work/" + owner)
+        argv = ["/bin/sh", "-ec", "printf x >> once && cat once"]
+        body = json.dumps(dict(v=3, mode="guest_local", argv=list(map(encoded, argv)), env=[],
+                               cwd=root, remote_root=root, stdin_len=0, timeout_sec=20)).encode()
+        proc.stdin.write(struct.pack(">Q", len(body)) + body)
+        proc.stdin.flush()
+        assert proc.wait(timeout=30) == 0 and proc.stdout.read() == b"x", proc.stderr.read()
+
+    def waiting():
+        return overview()["capacity"]["workspace_queue"]["waiting"]
+
+    with ExitStack() as stack:
+        first = start(stack, "queue-first")
+        second = start(stack, "queue-second")
+        granted(first)
+        granted(second)
+        started = time.monotonic()
+        third = start(stack, "queue-third")
+        await_result(lambda: waiting() == 1)
+        dropped = start(stack, "queue-cancel")
+        await_result(lambda: waiting() == 2)
+        dropped.kill()
+        dropped.wait(timeout=10)
+        await_result(lambda: waiting() == 1)
+        assert overview()["capacity"]["busy"] == 2 and third.poll() is None
+        run(first, "queue-first")
+        granted(third)
+        elapsed = time.monotonic() - started
+        assert not waiting()
+        assert {vm["id"] for vm in inventory()} == {"queue-second", "queue-third"}
+        run(third, "queue-third")
+        run(second, "queue-second")
+    print(f"Workspace queue PASS: same SSH request granted in {elapsed:.3f}s, one disconnect, three isolated writes.")
+
+
+def exercise_terminal(ssh, overview, stale, disconnect):
+    ssh = [*ssh, "masc-workspace firecracker-proof"]
 
     def refuse():
         result = subprocess.run([*ssh, "terminal", stale], input=b"", capture_output=True, timeout=10)
@@ -261,7 +313,13 @@ remote_root = "/masc-work"
     print("Workspace history PASS: two boots, channel grants and idle time persisted after both releases.")
     print("Workspace PASS: Keeper Write, idle release, Edit on another boot, Read and Execute, full capacity.")
     if pool:
-        exercise_terminal(user, port, key, known_hosts, overview, second,
+        ssh = ["ssh", "-F", "none", "-T", "-i", str(key), "-p", str(port), "-o", "BatchMode=yes",
+               "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
+               "-o", f"UserKnownHostsFile={known_hosts}", f"{user}@127.0.0.1"]
+        exercise_queue(ssh, overview, inventory)
+        await_result(lambda: capacity() == before)
+        assert not inventory(), "queued work left a VM after returning capacity"
+        exercise_terminal(ssh, overview, second,
                           lambda generation: drive("workspace-terminal", generation))
         # The READY lease disappears before disk sync and VMM teardown.
         # Confirm release with the budget and the independent VMM list.

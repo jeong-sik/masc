@@ -24,6 +24,7 @@ const capacity = Schema.Struct({
   reserved_cpus: count, reserved_memory_mib: count, available_cpus: count, available_memory_mib: count,
   starting: count, busy: count, idle: count, releasing: count, unconfirmed: count, stopping: Schema.Boolean,
   queued_jobs: count, running_jobs: count, releasing_jobs: count,
+  workspace_queue: Schema.optional(Schema.Struct({ waiting: count, limit: positive })),
 }).pipe(Schema.filter(c => c.guest_cpus <= c.max_cpus && c.guest_memory_mib <= c.max_memory_mib
   && c.available_cpus <= Math.max(0, c.max_cpus - c.reserved_cpus)
   && c.available_memory_mib <= Math.max(0, c.max_memory_mib - c.reserved_memory_mib)

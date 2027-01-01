@@ -219,8 +219,19 @@ Cold starts leave room for queued jobs that fit after idle VMs return.
 On a worker restart each leftover guest holds its actual CPU and memory
 while the worker reclaims it, even if
 its profile has changed. Other work can use the remaining capacity.
-When all capacity is active, a new workspace request can be refused before
-the shim receives input. The job queue remains available. An interrupted
+When all capacity is active, the SSH request waits for a slot before any
+shim input is sent. After fitting jobs, the worker serves workspace owners
+in arrival order. A smaller request can use spare resources while a larger
+one cannot fit even after idle guests return. Channels for one owner share
+one VM. The previous VM holds its reservation until teardown is confirmed.
+
+`max_queued` limits waiting workspace connections and queued jobs separately.
+A full workspace queue refuses new waits. Existing users can still share a
+running VM. A terminal can only attach to the confirmed running generation.
+Closing SSH, the caller's readiness timeout or stopping the worker drops the
+wait. Workspace requests are never persisted or replayed. The operator's
+`workspace_overview` reports `capacity.workspace_queue.waiting` and `limit`
+as connections, separate from `queued_jobs`. An interrupted
 command with no result must be inspected before repeating it. If a warm VM
 disappeared before SSH received a guest channel, the worker can replace it
 once before any command input is sent.

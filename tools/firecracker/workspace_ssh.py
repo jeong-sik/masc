@@ -27,11 +27,11 @@ from typing import BinaryIO, cast
 
 from boot_plan import Refusal, keeper_segment, mapping, positive, text, volume_bytes
 from compute_guest import (
-    Cancellation, Cancelled, Firecracker, GuestHandshakeTimeout, GuestTransportError, GuestUnavailable, GuestUnsaved,
+    Cancelled, Firecracker, GuestHandshakeTimeout, GuestTransportError, GuestUnavailable, GuestUnsaved,
     Profile, chunk, encode, read_trailer, with_guest,
 )
 from compute_jobs import Jobs, fields
-from compute_workspaces import Backend, PriorGuest, Workspace
+from compute_workspaces import Backend, Caller, PriorGuest, Workspace
 from fc_runtime import inspect_guests
 from fc_store import decode, directory
 from workspace_internet import Internet
@@ -137,22 +137,6 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     def server_close(self):
         self.jobs.workspaces.close()
         super().server_close()
-
-
-class Caller(Cancellation):
-    """Cancelled once the forced command on the other end is gone."""
-
-    def __init__(self, connection: socket.socket):
-        super().__init__()
-        self.poller = select.poll()
-        # No event is asked for. A hangup is reported regardless, and the
-        # client sends nothing before its handoff.
-        self.poller.register(connection, 0)
-
-    def check(self):
-        super().check()
-        if self.poller.poll(0):
-            raise Cancelled()
 
 
 class Request(socketserver.StreamRequestHandler):

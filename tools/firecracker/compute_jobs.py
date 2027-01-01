@@ -14,7 +14,7 @@ import logging
 from pathlib import Path
 import re
 import sqlite3
-from threading import Condition, Thread
+from threading import Thread
 from typing import Protocol
 from uuid import uuid4
 
@@ -23,7 +23,7 @@ from compute_guest import (
     Cancellation, Cancelled, GuestTransportError, MAX_FILES, MAX_FILE_BYTES,
     Profile, encode, guest_path,
 )
-from compute_workspaces import Phase as WorkspacePhase, PriorGuest, Workspaces
+from compute_workspaces import Phase as WorkspacePhase, PriorGuest, SchedulerChanges, Workspaces
 from workspace_history import History
 
 
@@ -161,7 +161,7 @@ class Jobs:
         self.max_memory_mib = max_memory_mib
         self.max_queued = max_queued
         self.ceilings = scheduling(profiles, max_cpus, max_memory_mib, max_queued)
-        self.changed = Condition()
+        self.changed = SchedulerChanges()
         self.active: dict[str, Cancellation] = {}
         self.stopping = False
         self.db = sqlite3.connect(state / "jobs.sqlite3", check_same_thread=False)
@@ -319,7 +319,7 @@ class Jobs:
             cpus, memory = self.workspaces.reserved()
             return self.max_cpus - reserved[0] - cpus, self.max_memory_mib - reserved[1] - memory
 
-    def workspace_headroom(self) -> tuple[int, int]:
+    def workspace_headroom(self, *, before: str | None = None) -> tuple[int, int]:
         # A cold boot cannot win the wakeup race for capacity that a queued
         # job asked us to free. Keep spare CPU and RAM available to others.
         with self.changed:
@@ -332,6 +332,13 @@ class Jobs:
                 if row[0] <= cpus + yielding_cpus and row[1] <= memory + yielding_memory:
                     cpus -= row[0]
                     memory -= row[1]
+            # Earlier workspace owners get first choice of slots they can
+            # actually use. Resolve their profiles again after settings edits.
+            for name in self.workspaces.pending_profiles(before):
+                size = self.profiles[name]
+                if size.cpus <= cpus + yielding_cpus and size.memory_mib <= memory + yielding_memory:
+                    cpus -= size.cpus
+                    memory -= size.memory_mib
             return cpus, memory
 
     def workspace_overview(self, profile: str) -> dict:
@@ -357,6 +364,7 @@ class Jobs:
                     "idle": sum(e.phase == WorkspacePhase.READY and e.idle is not None for e in entries),
                     "releasing": sum(e.phase == WorkspacePhase.RELEASING for e in entries),
                     "unconfirmed": sum(e.phase == WorkspacePhase.UNCONFIRMED for e in entries),
+                    "workspace_queue": {"waiting": len(self.workspaces.waiting), "limit": self.max_queued},
                     "queued_jobs": jobs.get(Phase.QUEUED, 0), "running_jobs": jobs.get(Phase.RUNNING, 0),
                     "releasing_jobs": jobs.get(Phase.RELEASING, 0), "stopping": self.stopping,
                 },

@@ -181,8 +181,8 @@ let runner_at ?deadline (box : box) request_root =
 ;;
 
 (* The removal can follow a cancellation, so it has a deadline of its own:
-   [timeout_sec] and the box's dispatch overhead in all, including the wait
-   for one of the endpoint's session slots. The command can leave a
+   [timeout_sec] and what an endpoint may take to answer in all, including the
+   wait for one of the endpoint's session slots. The command can leave a
    subfolder it made unwritable, so permissions are opened before [rm]. A
    runner may raise; the removal reports that rather than replacing the
    run's own result. *)
@@ -191,7 +191,7 @@ let remove_folder (box : box) =
     Monotonic_deadline.after
       ~seconds:
         (Float.of_int box.timeout_sec
-         +. Keeper_sandbox_remote.check_box_dispatch_overhead_sec box.remote)
+         +. Env_config_sandbox.Runtime.answer_timeout_sec ())
   in
   let cleanup =
     match runner_at ~deadline box box.root with

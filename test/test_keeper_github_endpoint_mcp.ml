@@ -364,7 +364,7 @@ let test_a_request_that_cannot_start_in_time_never_reaches_the_runner () =
    expect
      ~label:"the endpoint's share is the whole deadline"
      ~kind:"unsendable"
-     ~phrase:"lower the endpoint's connect timeout"
+     ~phrase:"beyond a request's own time"
      calls
      (send ~deadline_s:5.5 (answering ~overhead_sec:5.0 ~calls never)));
   (let calls = ref [] in

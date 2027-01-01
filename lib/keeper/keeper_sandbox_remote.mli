@@ -502,13 +502,14 @@ val acceptance_name : acceptance_evidence -> string
 type receipt_unavailable =
   | Request_not_sent
   | Request_withheld_at_deadline
-      (** The caller's deadline left no time to start the request, so no byte
-          of it was written. A later call may start; a [Request_not_sent]
+      (** The caller's deadline left no time to start the request, or came
+          before the machine had used the time it has to get ready, so no byte
+          of the request was written. A later call may start; a [Request_not_sent]
           refusal of the request itself would refuse it again. *)
   | Connection_not_ready
-      (** The SSH connection did not open, or the machine never said on it
-          that it was ready, so no byte of the request was written. A later
-          call can find another connection. *)
+      (** The SSH connection did not open, or the machine did not say on it
+          in the time it has that it was ready, so no byte of the request was
+          written. A later call can find another connection. *)
   | Transport_unavailable of acceptance_evidence
   | Peer_receipt_missing
   | Invalid_receipt of string
@@ -659,11 +660,9 @@ type stdout_mode = Text_capture | Binary_bytes
 
 val dispatch_overhead_sec : t -> float
 (** What a deadline must leave beyond a request's payload time on this
-    endpoint: the time to connect and the shim's bounded drain grace. For an
-    OpenSSH endpoint the first is five seconds more than its connect timeout,
-    since any request may be the one that opens its connection. A machine that
-    needs longer, such as a VM that has to boot first, takes the rest from the
-    payload time. *)
+    endpoint: the shim's bounded drain grace, and for a guest of this host the
+    time to connect. An OpenSSH endpoint may have to log in or boot a VM first.
+    That takes what it takes, and the payload gets what is left. *)
 
 val runner :
   ?purpose:dispatch_purpose ->
@@ -714,7 +713,7 @@ val runner :
     [deadline] the wait also ends once only the payload time and the drain
     grace are left. A request that did not get that far ends
     [Transport_failed] with [Connection_not_ready], and the lane keeps the
-    failure. The slot is free again when the request's [ssh] is gone, which
+    failure, unless it was the [deadline] that ended the wait. The slot is free again when the request's [ssh] is gone, which
     can be after a cancelled call has returned. A caller outside the domain of
     the server's root switch is refused.
 
@@ -728,11 +727,9 @@ val runner :
     leaves more than {!dispatch_overhead_sec}, since a slot taken later could
     not start the request. The payload time is then the smaller of
     [timeout_sec] and the time left after {!dispatch_overhead_sec}. An OpenSSH
-    request also opens its connection within that wait, so the wait may take
-    the connect timeout from {!dispatch_overhead_sec} before the payload time
-    gets any shorter. Its machine may then take until the deadline, or
-    [answer_timeout_sec], to be ready for the command, and the payload gets
-    what is left. A call that cannot start in time ends [Transport_failed]
+    request also opens its connection within that wait. Its machine may then
+    take until the deadline, or [answer_timeout_sec], to be ready for the
+    command, and the payload gets what is left. A call that cannot start in time ends [Transport_failed]
     with [Request_withheld_at_deadline] and records no lane failure. So does
     one whose machine was not ready by a deadline that came before
     [answer_timeout_sec].
@@ -771,11 +768,6 @@ val check_box_runner :
     absolute path. [Error] when [request_root] is relative or not the
     endpoint's [remote_root] or below it, so a run cannot reach above the
     root the operator declared. Requests run in [Effect] mode. *)
-
-val check_box_dispatch_overhead_sec : check_box -> float
-(** As {!dispatch_overhead_sec}, for the box: what a deadline passed to
-    {!check_box_runner} must leave beyond the payload time for a request to
-    start. *)
 
 val bootstrap_keeper_control_root :
   timeout_sec:float -> t -> Masc_exec.Sandbox_target.run_outcome

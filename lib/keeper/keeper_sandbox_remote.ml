@@ -743,26 +743,17 @@ let local_wall_budget t timeout_sec =
   float_of_int t.connect_timeout_sec +. finish_allowance_sec +. timeout_sec
 ;;
 
-(* What a caller's deadline sets aside for the login and the start of the
-   remote command, so that they do not eat into the payload's time. *)
-let start_allowance_sec = 5.0
-
 (* Without a deadline, an endpoint that is up has this long for a login, for
    the start of a command and for its end. One that is gone fails at ssh's own
    limits, and a pool whose guest ended says so, so only one that hangs takes
-   all of it. *)
+   all of it. The shim's probe and the commands of a preflight are answers too:
+   each only looks at something, and has this long to do it. *)
 let answer_sec = Env_config_sandbox.Runtime.answer_timeout_sec
 
 (* How long an endpoint's first answer may take: ssh's own limit for
    connecting, then that. *)
 let first_answer_sec (endpoint : Exec_ssh_endpoint.t) =
   float_of_int endpoint.connect_timeout_sec +. answer_sec ()
-;;
-
-let preflight_timeout_sec t =
-  match t.transport with
-  | Openssh { endpoint; _ } -> first_answer_sec endpoint
-  | Microvm _ | Docker_exec _ -> float_of_int t.connect_timeout_sec +. start_allowance_sec
 ;;
 
 let create_ssh_connections ~sw ~clock ~cwd ~on_change ({ endpoint; _ } as o : openssh) =
@@ -786,10 +777,9 @@ let sessions_on_one_connection (endpoint : Exec_ssh_endpoint.t) =
 
 let dispatch_overhead_sec t =
   match t.transport with
-  (* Any request may be the one that opens the connection, so a deadline
-     leaves time for that. How long a slow machine may take is the deadline's
-     to say here. All of [answer_sec] would leave a short one no payload. *)
-  | Openssh _ -> local_wall_budget t start_allowance_sec
+  (* The login, a VM's boot and the start of the command take what they take,
+     and the payload then gets what is left. Nothing is set aside for them. *)
+  | Openssh _ -> finish_allowance_sec
   | Microvm _ | Docker_exec _ -> local_wall_budget t 0.
 ;;
 
@@ -877,7 +867,7 @@ let log_first_dispatch t =
    and an open connection after 45 silent seconds ([ServerAliveInterval] and
    its count), so the whole of this is only reached by a machine that keeps
    the connection and never starts the shell. *)
-let ready_wait_sec = preflight_timeout_sec
+let ready_wait_sec (openssh : openssh) = first_answer_sec openssh.endpoint
 
 let connection_ended ended =
   "the connection ended: " ^ Keeper_ssh_connection.ended_to_string ended
@@ -1250,7 +1240,7 @@ let ask_shim t =
   | Local_process { probe; _ } ->
     (match
        Process_eio.run_argv_with_completion
-         ~timeout_sec:(preflight_timeout_sec t)
+         ~timeout_sec:(answer_sec ())
          ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
          ~stdin_content:""
          probe
@@ -1261,7 +1251,7 @@ let ask_shim t =
   | Ssh_client { openssh; _ } -> ask_shim_over_ssh t openssh
   | Guest_agent agent ->
     (match
-       run_agent_socket t ~budget_sec:(preflight_timeout_sec t) agent Keeper_guest_socket.Probe
+       run_agent_socket t ~budget_sec:(answer_sec ()) agent Keeper_guest_socket.Probe
      with
      | Error detail -> Error (unreachable t detail)
      | Ok (Keeper_guest_socket.Exited { code; stdout; stderr }) ->
@@ -1982,8 +1972,8 @@ module Stdio_request = struct
         in
         (match carrier endpoint with
          | Local_process { request; _ } -> Ok (process request ~ready_within_sec:None)
-         | Ssh_client { request; _ } ->
-           Ok (process request ~ready_within_sec:(Some (ready_wait_sec endpoint)))
+         | Ssh_client { openssh; request } ->
+           Ok (process request ~ready_within_sec:(Some (ready_wait_sec openssh)))
          | Guest_agent agent ->
            Ok (Guest { agent; connect_budget_sec = float_of_int endpoint.connect_timeout_sec }))
     in
@@ -2516,14 +2506,7 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
           Ok (v, answer, send_over_ssh openssh lease ~base_path:t.base_path
                            ~trace:t.shared.workspace_trace ~answer ~session ~deadline)
       in
-      let overhead =
-        match carrier with
-        (* [take] opens the connection, so what is left to allow for is the
-           start of the command on it. *)
-        | Ssh_client _ -> start_allowance_sec +. finish_allowance_sec
-        | Local_process _ | Guest_agent _ -> dispatch_overhead_sec t
-      in
-      match start_within deadline ~overhead ~timeout_sec take with
+      match start_within deadline ~overhead:(dispatch_overhead_sec t) ~timeout_sec take with
       | Withheld detail ->
         (* Nothing was written and the endpoint did nothing wrong, so no lane
            failure is recorded. *)
@@ -2790,8 +2773,6 @@ let check_box_remote_root (t : check_box) = t.remote_root
    with, never above it. Each request names its own root: making and
    removing a run's folder happens at the endpoint root, the run itself in
    its folder. *)
-let check_box_dispatch_overhead_sec (t : check_box) = dispatch_overhead_sec t
-
 let check_box_runner ?stdout_mode ?on_receipt ?deadline ~request_root ~timeout_sec
       (t : check_box) =
   let root = Keeper_remote_path.normalize_remote t.remote_root in
@@ -2976,7 +2957,7 @@ let run_preflight_command_at ~purpose t ~request_root ~cwd ~error_code argv =
   let run =
     runner_for_root ~purpose ~request_root
       ~on_receipt:(fun observation -> receipt := Some observation)
-      ~timeout_sec:(preflight_timeout_sec t) t
+      ~timeout_sec:(answer_sec ()) t
   in
   match
     run ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:None
@@ -3040,7 +3021,7 @@ let github_api_probe_argv =
   [ "curl"; "-sS"; "-o"; "/dev/null"; "--max-time"; "8"; "https://api.github.com" ]
 
 let github_transport t =
-  let run = runner ~timeout_sec:(preflight_timeout_sec t) t in
+  let run = runner ~timeout_sec:(answer_sec ()) t in
   let status, _stdout, _stderr =
     Masc_exec.Sandbox_target.status_tuple
       (run ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:None
@@ -3064,7 +3045,7 @@ type github_identity_intent =
 let github_hosts_path t = Filename.concat (gh_config_dir t) "hosts.yml"
 
 let github_identity_intent t =
-  let run = runner ~timeout_sec:(preflight_timeout_sec t) t in
+  let run = runner ~timeout_sec:(answer_sec ()) t in
   (* Matched rather than collapsed with [status_tuple]: that helper gives an
      unavailable lane [WEXITED 1], which is this probe's "no login" answer, so
      an endpoint that never ran [test] would skip the identity preflight
@@ -3169,7 +3150,7 @@ let perform_disk_preflight ~purpose t =
    and must never be read back here. Only an exact match counts. A missing
    cmp, unreadable file or transport error preserves the original refusal. *)
 let empty_logout_mapping t =
-  let run = runner ~timeout_sec:(preflight_timeout_sec t) t in
+  let run = runner ~timeout_sec:(answer_sec ()) t in
   match
     run ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:(Some "{}\n")
       ~argv:[ "cmp"; "-s"; github_hosts_path t; "-" ]

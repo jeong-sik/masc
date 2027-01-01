@@ -9,3 +9,5 @@
   reported as timed out, not as unknown.
 - Updating the Firecracker worker goes back to the previous version at once when
   the new service exits without an error. It waited for the whole time limit.
+  This and the other fixes in the worker reach one that is already set up with
+  its next update (**워커 서비스와 게스트 업데이트** on the Sandboxes page).

@@ -35,6 +35,7 @@ keepers = ["builder"]
 max_cpus = 2
 max_memory_mib = 2048
 max_queued = 8
+answer_timeout_sec = 120
 
 [profiles.arm64]
 image = "keeper-arm:v1"

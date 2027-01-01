@@ -327,8 +327,8 @@ let send dispatch ~login ~hostname ~deadline_s ~deadline ~url ~headers ~body : s
          (at
             dispatch
             (Printf.sprintf
-               "the endpoint's connect and drain allowance (%.0fs) leaves no time for a \
-                request in the %.0fs MCP deadline; lower the endpoint's connect timeout"
+               "the endpoint needs %.0fs beyond a request's own time, which leaves none in \
+                the %.0fs MCP deadline"
                dispatch.overhead_sec
                deadline_s)))
   else

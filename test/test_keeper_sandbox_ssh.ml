@@ -621,7 +621,7 @@ let test_nothing_is_sent_before_the_machine_is_ready () =
      | Ok _ -> ()
      | Error error -> fail error);
     let receipt = ref None in
-    let seconds = Keeper_sandbox_remote.dispatch_overhead_sec state +. 8.0 in
+    let seconds = Keeper_sandbox_remote.dispatch_overhead_sec state +. 14.0 in
     let deadline = Monotonic_deadline.after ~seconds in
     let runner =
       Keeper_sandbox_remote.runner ~on_receipt:(fun value -> receipt := Some value) ~deadline
@@ -956,9 +956,10 @@ let test_a_deadline_ends_the_wait_for_a_login () =
   let ssh_bin, frame_path = make_stub ~dir:base_path ~mode:"mute-login" in
   let state, _ = make_runner ~base_path ~ssh_bin in
   let receipt = ref None in
-  (* What is kept for the start and the end of the command is a second less. *)
+  (* What is kept for the end of the command is a second less. *)
   let deadline =
-    Monotonic_deadline.after ~seconds:(Keeper_sandbox_remote.dispatch_overhead_sec state)
+    Monotonic_deadline.after
+      ~seconds:(Keeper_sandbox_remote.dispatch_overhead_sec state +. 1.0)
   in
   let runner =
     Keeper_sandbox_remote.runner ~on_receipt:(fun value -> receipt := Some value) ~deadline

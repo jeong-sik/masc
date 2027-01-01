@@ -7,6 +7,7 @@ from collections.abc import Callable
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from hashlib import md5
+from io import BufferedReader, RawIOBase
 import json
 import os
 from pathlib import Path
@@ -35,9 +36,6 @@ _CALLER_POLL_SECONDS = 0.25
 # A connection made before the agent listens can stay silent for good. The
 # next one waits twice as long, for an agent that is only slow.
 _FIRST_HELLO_SECONDS = 1
-# The shim ends a command that ignores its time limit 2 seconds later, and then
-# still has to say so.
-_STOP_SECONDS = 4
 
 
 class Cancelled(Exception):
@@ -171,24 +169,37 @@ def read_trailer(stderr: bytes) -> tuple[int, dict]:
 _T = TypeVar("_T")
 
 
-def await_bytes(conn: socket.socket, cancellation: Cancellation, until: float) -> None:
-    """Wait for something to read. A caller that leaves ends the wait at once."""
-    poller = select.poll()
-    poller.register(conn, select.POLLIN)
-    while not poller.poll(1000 * _CALLER_POLL_SECONDS):
-        cancellation.check()
-        if time.monotonic() >= until:
-            raise TimeoutError("the guest is silent")
+class Answers(RawIOBase):
+    """What the guest sends. A caller that leaves ends a read at once, and so does [until]."""
+
+    def __init__(self, conn: socket.socket, cancellation: Cancellation, until: float | None):
+        self.conn = conn
+        self.cancellation = cancellation
+        self.until = until
+        self.poller = select.poll()
+        self.poller.register(conn, select.POLLIN)
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        while not self.poller.poll(1000 * _CALLER_POLL_SECONDS):
+            self.cancellation.check()
+            if self.until is not None and time.monotonic() >= self.until:
+                raise TimeoutError("the guest is silent")
+        return self.conn.recv_into(buffer)
 
 
 def with_guest(vsock: str, identity: str, cancellation: Cancellation,
                request: Callable[[socket.socket, BinaryIO], _T], *,
-               starting: bool = True, within: float | None) -> _T:
+               starting: bool = True, within: float | None,
+               answer_within: float | None = None) -> _T:
     # Readiness retries end before any request byte is sent. A broken
     # connection after submission never triggers a second command.
     #
     # A host without a free CPU only delays a guest. It has [within] to say
-    # hello, or with None until its VM ends or the caller cancels.
+    # hello, or with None until its VM ends or the caller cancels. What
+    # [request] reads has [answer_within] in all, or no limit with None.
     deadline = None if within is None else time.monotonic() + within
     hello_wait = _FIRST_HELLO_SECONDS
     while True:
@@ -207,16 +218,13 @@ def with_guest(vsock: str, identity: str, cancellation: Cancellation,
                         raise GuestTransportError("the VM ended before its guest answered") from error
                     raise GuestUnavailable("existing guest socket is unavailable") from error
                 conn.sendall(b"CONNECT 1023\n")
-                await_bytes(conn, cancellation, until)
-                # Unbuffered, so that the hello can be waited for as well.
-                with conn.makefile("rb", buffering=0) as relay:
-                    ack = relay.readline(32)
-                if not ack:
-                    raise ConnectionError("guest relay is not listening yet")
-                if not ack.startswith(b"OK "):
-                    raise GuestTransportError("vsock did not acknowledge the connection")
-                await_bytes(conn, cancellation, until)
-                with conn.makefile("rb") as stream:
+                answers = Answers(conn, cancellation, until)
+                with BufferedReader(answers) as stream:
+                    ack = stream.readline(32)
+                    if not ack:
+                        raise ConnectionError("guest relay is not listening yet")
+                    if not ack.startswith(b"OK "):
+                        raise GuestTransportError("vsock did not acknowledge the connection")
                     try:
                         kind, hello = chunk(stream)
                     except GuestStreamEnded as error:
@@ -233,7 +241,8 @@ def with_guest(vsock: str, identity: str, cancellation: Cancellation,
                     }:
                         raise GuestTransportError("guest shim or execution identity differs from the profile")
                     cancellation.check()
-                    conn.settimeout(None)
+                    conn.settimeout(answer_within)
+                    answers.until = None if answer_within is None else time.monotonic() + answer_within
                     try:
                         return request(conn, stream)
                     except OSError as error:
@@ -252,9 +261,10 @@ def with_guest(vsock: str, identity: str, cancellation: Cancellation,
 
 
 def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
-                 cancellation: Cancellation, timeout: int, stdin: bytes = b"",
+                 cancellation: Cancellation, timeout: int, silence: float, stdin: bytes = b"",
                  starting: bool = True, within: float | None,
                  heard: Callable[[], None] = lambda: None) -> Run:
+    """The guest ends the command at [timeout], and has [silence] to say that it ended."""
     data = json.dumps({
         "v": 3, "mode": "guest_local", "argv": [encode(arg.encode()) for arg in argv],
         "env": [], "cwd": encode(cwd.encode()), "remote_root": encode(b"/masc-work"),
@@ -263,15 +273,11 @@ def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
 
     def request(conn: socket.socket, stream: BinaryIO) -> Run:
         heard()
-        # The guest ends the command at [timeout]. Leave it as long to say so.
-        patience = 2 * timeout + _STOP_SECONDS
-        conn.settimeout(patience)
         conn.sendall(b"R" + struct.pack(">Q", len(data) + len(stdin)) + data + stdin)
-        # A caller can also leave while a command that prints nothing runs.
-        await_bytes(conn, cancellation, time.monotonic() + patience)
         return receive(stream)
 
-    return with_guest(vsock, identity, cancellation, request, starting=starting, within=within)
+    return with_guest(vsock, identity, cancellation, request, starting=starting, within=within,
+                      answer_within=timeout + silence)
 
 
 def receive(stream: BinaryIO) -> Run:
@@ -320,7 +326,8 @@ class Firecracker:
         self.state = state
         self.shim = shim
         self.identity = identity
-        # How long a guest that has answered before may leave a call without an answer.
+        # How long a guest may take to come up or to answer. What a command in
+        # it may take is the profile's to say.
         self.silence_sec = silence_sec
         # Jobs whose guest has not said hello yet, or did not when last asked.
         self.unheard: set[str] = set()
@@ -335,8 +342,8 @@ class Firecracker:
         self.shim_config.write_text("remote_root=/masc-work\n", encoding="utf-8")
 
     def boot(self, job: str, profile: Profile, caller: Cancellation) -> dict:
-        # Nobody waits on a connection for a job, so its own limit ends the boot.
-        guest = self.start_guest("compute-" + job, profile, caller, within=profile.timeout_sec)
+        # Nobody waits on a connection for a job, so nothing else ends the boot.
+        guest = self.start_guest("compute-" + job, profile, caller, within=self.silence_sec)
         self.unheard.add(job)
         return guest
 
@@ -400,8 +407,8 @@ class Firecracker:
             try:
                 return run_on_guest(
                     guest["vsock"], self.identity, "/masc-work/compute-" + job, argv,
-                    cancellation=cancellation, timeout=profile.timeout_sec, stdin=stdin,
-                    within=profile.timeout_sec, heard=lambda: self.unheard.discard(job),
+                    cancellation=cancellation, timeout=profile.timeout_sec, silence=self.silence_sec,
+                    stdin=stdin, within=self.silence_sec, heard=lambda: self.unheard.discard(job),
                 )
             except GuestHandshakeTimeout:
                 self.unheard.add(job)
@@ -456,7 +463,8 @@ class Firecracker:
         # Use a program on the read-only root, never one from the work disk.
         result = run_on_guest(guest["vsock"], self.identity, "/masc-work",
                               ["/usr/bin/sync", "-f", "/masc-work"], cancellation=caller,
-                              timeout=self.silence_sec, starting=within is None, within=within)
+                              timeout=self.silence_sec, silence=self.silence_sec,
+                              starting=within is None, within=within)
         if result.trailer["timed_out"]:
             raise WorkspaceSyncFailed("guest syncfs timed out on /masc-work")
         if not result.ok:

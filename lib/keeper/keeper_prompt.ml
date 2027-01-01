@@ -90,6 +90,10 @@ let available_skills_by_search_block ~unread_sources =
        [ "unread", unread_skill_sources unread_sources ])
 ;;
 
+let escape_json_tags json =
+  String.split_on_char '<' json |> String.concat "\\u003c"
+;;
+
 let build_keeper_system_prompt
     ~instructions ?(keeper_name = "") ?(workspace_root = "")
     ?(constitution = "") ?group () =
@@ -137,14 +141,24 @@ let build_keeper_system_prompt
   in
   (* The group the keeper belongs to. Its instructions are the operator's text
      for every member, so they go between the group tags as written, behind
-     the keeper's own role. A group that defines checks adds one line naming
-     them, since a member starts a check by its name. A keeper in no group
-     renders nothing, and so does a group with blank instructions and no
-     checks: the tags alone would tell the keeper nothing to do. *)
+     the keeper's own role. Keep declarations here and the changing Goal
+     state in the turn's observations. The file is already loaded. *)
   let group_block =
     match group with
     | None -> ""
     | Some (group : Keeper_group_config.t) ->
+      let goals =
+        match group.goals with
+        | [] -> []
+        | ids ->
+          let encoded =
+            `List (List.map (fun id -> `String id) ids)
+            |> Yojson.Safe.to_string
+            |> escape_json_tags
+          in
+          [ String.trim (render_instruction Prompt_names.keeper_group_goals
+                           [ "goal_ids", encoded ]) ]
+      in
       let checks =
         match group.checks with
         | [] -> []
@@ -161,7 +175,8 @@ let build_keeper_system_prompt
           ]
       in
       (match
-         List.filter (fun part -> not (String.equal part "")) (String.trim group.instructions :: checks)
+         List.filter (fun part -> not (String.equal part ""))
+           (String.trim group.instructions :: (goals @ checks))
        with
        | [] -> ""
        | parts ->

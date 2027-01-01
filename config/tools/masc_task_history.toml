@@ -43,7 +43,10 @@ For indeterminate, inspect verification.review_issue when present. \
 An uncertain change may already have taken effect. Never resubmit or repeat \
 a tool call based on uncertainty alone. Check the current Task first. \
 After rejection, use limit=1 for the verdict row or verification.reason \
-when verification.source is verifier_commit. A confirmed verifier decision \
+when verification.source is verifier_commit. If the submission or decision \
+has expired, include_current=true lets the current producer check an open \
+return with source=current_rejection. Only a missing decision needs \
+current_review.reason. This leaves verification.state unchanged. A confirmed verifier decision \
 can survive with no ledger rows or decision time, until the server removes the \
 finished review (14 days by default). not_observed can mean that a decision is \
 that old. Request both rows for the handoff. With include_current=true, \

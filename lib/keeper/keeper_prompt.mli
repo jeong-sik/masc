@@ -8,6 +8,10 @@ val system_prompt_body : unit -> string
     under the same refusal contract as the Keeper fragment slots. Observing
     an empty body also warns once per process. *)
 
+val escape_json_tags : string -> string
+(** Escape a literal opening angle bracket in serialized JSON, so a value
+    cannot close the surrounding tag and still round-trips through JSON. *)
+
 val build_keeper_system_prompt :
   instructions:string ->
   ?keeper_name:string ->
@@ -25,8 +29,10 @@ val build_keeper_system_prompt :
     [group] in the group tags. The first three are the same for every keeper
     in a world, so the shared prefix stays maximal.
 
-    [group] is the group the keeper belongs to. One with blank instructions
-    renders nothing, the same as no group.
+    [group] is the group the keeper belongs to. The block carries the
+    declared Goal IDs, guidance and check names when present. The IDs are
+    references, not claims that the Goals are active or assigned. An empty
+    group renders nothing.
 
     [constitution] is the world's own articles, already rendered
     ({!World_constitution_render.articles}); an empty one renders nothing at

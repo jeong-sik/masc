@@ -51,17 +51,22 @@ type claimable_task_identity =
   ; goal_links : task_goal_links
   }
 
-type assignment_counts =
-  { claimed : int
-  ; in_progress : int
-  ; awaiting_verification : int
-  }
+type assignment =
+  | Held_claim
+  | Working
+  | Awaiting_review of string
+  | Returned_for_correction of string
+  | Return_unconfirmed
+(** The strings are verification IDs. A return must still belong to this
+    producer. Its delivery may be pending or already acknowledged. A
+    conflicting return carries neither a reason nor a verification ID. *)
 
 type assignments =
-  | Counts of assignment_counts
+  | Assigned of (Keeper_id.Task_id.t * assignment) list
   | Conflicting_rows
-(** A repeated ID on one of this Keeper's assignments prevents a reliable
-    count, even if the other row belongs to someone else or is terminal. *)
+(** All counts and review references come from this Keeper's unique
+    assignments. A repeated ID invalidates the observation, even if the
+    other row belongs to someone else or is terminal. *)
 
 type backlog_revision =
   { version : int
@@ -108,9 +113,9 @@ type task_index = private
 val tasks_with_identities_memoized
   :  Masc_domain.task list
   -> (task_index, string) result
-(** Unambiguous candidate rows and assignment counts by exact owner. The backlog store
-    shares the immutable task list while unchanged, so observations across
-    Keepers can reuse its index. Times, Goal links and the version are fresh. *)
+(** Unambiguous candidates and assignments by exact owner, before checking
+    the rejection outbox. Only the immutable Task list is shared. The
+    snapshot resolves returns, times, Goal links and the version afresh. *)
 
 val read_current_task
   :  config:Workspace.config

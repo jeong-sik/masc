@@ -37,14 +37,15 @@ type claimable_task_identity =
   ; goal_links : task_goal_links
   }
 
-type assignment_counts =
-  { claimed : int
-  ; in_progress : int
-  ; awaiting_verification : int
-  }
+type assignment =
+  | Held_claim
+  | Working
+  | Awaiting_review of string
+  | Returned_for_correction of string
+  | Return_unconfirmed
 
 type assignments =
-  | Counts of assignment_counts
+  | Assigned of (Keeper_id.Task_id.t * assignment) list
   | Conflicting_rows
 
 type backlog_revision =
@@ -78,7 +79,7 @@ type task_index =
 let assignments_for by_assignee name =
   match Assignees.find_opt name by_assignee with
   | Some assignments -> assignments
-  | None -> Counts { claimed = 0; in_progress = 0; awaiting_verification = 0 }
+  | None -> Assigned []
 ;;
 
 (* Check identities once per decoded list, including terminal rows. A
@@ -97,8 +98,8 @@ let index_tasks tasks =
       let open Result.Syntax in
       let* task_id = Keeper_id.Task_id.of_string task.id in
       Hashtbl.replace repeated task.id (Hashtbl.mem repeated task.id);
-      let assign assignee increment =
-        collect todo_count candidates ((task.id, assignee, increment) :: assigned) rest
+      let assign assignee state =
+        collect todo_count candidates ((task_id, assignee, state) :: assigned) rest
       in
       (match task.task_status with
        | Todo ->
@@ -108,26 +109,26 @@ let index_tasks tasks =
            else candidates
          in
          collect (todo_count + 1) candidates assigned rest
-       | Claimed { assignee; _ } ->
-         assign assignee (fun c -> { c with claimed = c.claimed + 1 })
-       | InProgress { assignee; _ } ->
-         assign assignee (fun c -> { c with in_progress = c.in_progress + 1 })
-       | AwaitingVerification { assignee; _ } ->
-         assign assignee (fun c -> { c with awaiting_verification = c.awaiting_verification + 1 })
+       | Claimed { assignee; _ } -> assign assignee Held_claim
+       | InProgress { assignee; _ } -> assign assignee Working
+       | AwaitingVerification { assignee; verification_id; _ } ->
+         assign assignee (Awaiting_review verification_id)
        | Done _ | Cancelled _ -> collect todo_count candidates assigned rest)
   in
-  let count by_assignee (id, assignee, increment) =
+  let add by_assignee (id, assignee, state) =
     let assignments =
       match assignments_for by_assignee assignee with
       | Conflicting_rows -> Conflicting_rows
-      | Counts c ->
-        if Hashtbl.find repeated id then Conflicting_rows else Counts (increment c)
+      | Assigned rows ->
+        if Hashtbl.find repeated (Keeper_id.Task_id.to_string id)
+        then Conflicting_rows
+        else Assigned ((id, state) :: rows)
     in
     Assignees.add assignee assignments by_assignee
   in
   let open Result.Syntax in
   let* todo_count, claim_candidates, assigned = collect 0 [] [] tasks in
-  let by_assignee = List.fold_left count Assignees.empty assigned in
+  let by_assignee = List.fold_left add Assignees.empty assigned in
   Ok { todo_count; claim_candidates; assignments_for = assignments_for by_assignee }
 ;;
 
@@ -258,6 +259,26 @@ let claimable_rows ~(config : Workspace.config) ~keeper_name ~active_goals ~now 
     |> List.map snd
 ;;
 
+(* Acknowledging a notification does not resolve a rejection. Read the
+   current relation from this snapshot, never from the cached Task list,
+   the last wake or a predecessor retained across release. *)
+let with_current_returns (backlog : Masc_domain.backlog) assignments =
+  match assignments, backlog.pending_completion_rejections, backlog.delivered_completion_rejections with
+  | Conflicting_rows, _, _ | Assigned [], _, _ | Assigned _, [], [] -> assignments
+  | Assigned rows, _, _ ->
+    let resolve ((id, state) as row) =
+      match state with
+      | Held_claim | Awaiting_review _ -> row
+      | Working | Returned_for_correction _ | Return_unconfirmed ->
+        let task_id = Keeper_id.Task_id.to_string id in
+        match Workspace_task_rejection_outbox.current_rejection backlog ~task_id with
+        | Ok None -> id, Working
+        | Ok (Some item) -> id, Returned_for_correction item.verification_id
+        | Error _ -> id, Return_unconfirmed
+    in
+    Assigned (List.map resolve rows)
+;;
+
 (** Read one authoritative backlog snapshot. Counts, claimable rows, and
     revision are projected from the same primary read. *)
 let read_backlog_snapshot ~(config : Workspace.config) ~(meta : keeper_meta) ~active_goals
@@ -302,7 +323,7 @@ let read_backlog_snapshot ~(config : Workspace.config) ~(meta : keeper_meta) ~ac
          reason;
        empty_backlog_snapshot
      | Ok index ->
-       let assignments = index.assignments_for meta.name in
+       let assignments = with_current_returns backlog (index.assignments_for meta.name) in
        let claimable_tasks =
          claimable_rows
            ~config

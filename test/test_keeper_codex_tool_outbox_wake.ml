@@ -868,7 +868,7 @@ let test_quiet_result_enters_the_actual_cycle_decision () =
          unclaimed_task_count=0;claimable_tasks=[];
          scheduled_automation=Keeper_world_observation.empty_scheduled_automation_observation;
          approval_authority={revision=1;state=Keeper_world_observation.Approval_authority_complete;pending=[]};
-         backlog_revision=Some { version = 1; assignments = Counts { claimed = 0; in_progress = 0; awaiting_verification = 0 } };running_keeper_fiber_count=1;connected_surfaces=[];
+         backlog_revision=Some { version = 1; assignments = Assigned [] };running_keeper_fiber_count=1;connected_surfaces=[];
          connected_surface_failures=[];own_recent_board_posts=[];fleet_messages=[];
          own_recent_actions=Ok []} in
       let scheduling = Keeper_heartbeat_loop.decide_keepalive_scheduling

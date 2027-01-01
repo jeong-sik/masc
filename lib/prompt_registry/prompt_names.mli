@@ -221,6 +221,10 @@ val keeper_tags_group_close : string
 (** The tags wrapping the instructions of the group a keeper belongs to.
     Variable of the opening tag: [group_name]. *)
 
+val keeper_group_goals : string
+(** The group's declared references, independent of current progress.
+    Variable: [goal_ids]. *)
+
 val keeper_group_checks : string
 (** The line in the group block that names the group's checks and how a
     member starts one. Variable: [check_names]. *)
@@ -373,6 +377,7 @@ val keeper_world_namespace_state_backlog_unreadable : string
 val keeper_world_namespace_state_backlog_empty : string
 val keeper_world_namespace_state_backlog_revision : string
 val keeper_world_namespace_state_assignments : string
+val keeper_world_namespace_state_reviews : string
 val keeper_world_namespace_state_assignment_conflict : string
 val keeper_world_namespace_state_unclaimed : string
 val keeper_world_namespace_state_claimable : string

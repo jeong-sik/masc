@@ -303,7 +303,7 @@ let test_assignments_reach_the_turn () =
         [ todo.id ] (ids observed.claimable_tasks);
       match observed.revision with
       | Some { assignments = Conflicting_rows; _ } -> ()
-      | Some { assignments = Counts _; _ } | None ->
+      | Some { assignments = Assigned _; _ } | None ->
         fail "an ambiguous owner still has a readable backlog revision")
       [ ended :: tasks
       ; List.rev (ended :: tasks)
@@ -315,6 +315,86 @@ let test_assignments_reach_the_turn () =
     Workspace.write_json config (Workspace.backlog_path config)
       (`Assoc [ "tasks", `String "corrupt" ]);
     check counts "recovery cannot establish absence" None (read meta))
+;;
+
+(* A new turn has no selected Task and no queue messages. Its producer
+   must still be able to find an outstanding correction without guessing
+   from an in-progress count. Read the structured values sent to the
+   model, not the text around them. *)
+let test_review_references_survive_delivery () =
+  with_config (fun config meta ->
+    let module D = Masc_domain in
+    let module O = Workspace_task_rejection_outbox in
+    let module J = Yojson.Safe.Util in
+    let task_id =
+      add config ~title:"Inspect the schedule" ~created_by:"other"
+      |> Keeper_id.Task_id.to_string
+    in
+    let backlog = Workspace.read_backlog config in
+    let example = List.hd backlog.tasks in
+    let now = D.now_iso () in
+    let active name =
+      { example with task_status = D.InProgress { assignee = name; started_at = now } }
+    in
+    let awaiting id assignee verification_id =
+      { example with id
+      ; task_status = D.AwaitingVerification
+          { assignee; started_at = now; submitted_at = now; verification_id } }
+    in
+    let other = "other-producer" in
+    let waiting = awaiting "task-101" meta.name "waiting-1" in
+    let peer = awaiting "task-102" other "waiting-2" in
+    let item : D.pending_completion_rejection =
+      { task_id; verification_id = "correct-1"; producer = meta.name
+      ; authority = D.Human_operator { operator_id = "operator" }
+      ; committed_at = now; reason = "reviewer text only in history" }
+    in
+    let read keeper =
+      let text = frame config keeper in
+      check bool "the backlog projects no review prose" false (contains text item.reason);
+      String.split_on_char '\n' text
+      |> List.concat_map (fun line ->
+        match Yojson.Safe.from_string line with
+        | `List rows ->
+          List.filter_map (function
+            | `Assoc fields as row when List.mem_assoc "review" fields ->
+              Some (J.(row |> member "task_id" |> to_string),
+                    J.(row |> member "review" |> to_string),
+                    J.(row |> member "verification_id" |> to_string_option))
+            | _ -> None) rows
+        | _ | exception Yojson.Json_error _ -> [])
+      |> List.sort Stdlib.compare
+    in
+    let check_rows = check (list (triple string string (option string))) in
+    let wait = waiting.id, "pending", Some "waiting-1" in
+    let returns = task_id, "returned", Some item.verification_id in
+    let expected = List.sort Stdlib.compare [returns; wait] in
+    let save owner =
+      Workspace.write_backlog config
+        { backlog with tasks = [active owner; waiting; peer]
+        ; pending_completion_rejections = [item] }
+    in
+    save meta.name;
+    check_rows "pending delivery is already a return" expected (read meta);
+    (match O.acknowledge config ~item ~delivery:Queued with
+     | Ok Acknowledged -> ()
+     | Ok Already_retired -> fail "a current rejection was retired"
+     | Error reason -> fail reason);
+    check_rows "queue acknowledgement does not settle a correction" expected (read meta);
+    check_rows "a different keeper sees only its own version"
+      [peer.id, "pending", Some "waiting-2"] (read { meta with name = other });
+    save other;
+    check_rows "the previous holder gets no repair request" [wait] (read meta);
+    check_rows "a contradictory relation discloses no other version"
+      (List.sort Stdlib.compare
+         [ (task_id, "unknown", None); (peer.id, "pending", Some "waiting-2") ])
+      (read { meta with name = other });
+    Workspace.write_backlog config
+      { backlog with tasks = [awaiting task_id meta.name "new-version"] };
+    check_rows "an updated submission replaces the old return"
+      [task_id, "pending", Some "new-version"] (read meta);
+    Workspace.write_json config (Workspace.backlog_path config) (`Assoc ["tasks", `String "bad"]);
+    check_rows "recovery carries no current review IDs" [] (read meta))
 ;;
 
 let test_the_stated_revision_moves_with_the_backlog () =
@@ -618,6 +698,8 @@ let () =
             test_the_frame_states_the_backlog_revision
         ; test_case "the turn distinguishes assignments from missing evidence" `Quick
             test_assignments_reach_the_turn
+        ; test_case "the next turn can address a return without a queue row" `Quick
+            test_review_references_survive_delivery
         ; test_case "the stated revision moves with the backlog" `Quick
             test_the_stated_revision_moves_with_the_backlog
         ] )

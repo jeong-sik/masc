@@ -242,6 +242,7 @@ let successor_fields = function
 type standing =
   | Pending of string
   | Returned of string
+  | Live_return of { producer : string; reason : string option }
   | Inactive
   | Unknown
 
@@ -256,18 +257,33 @@ let pending (backlog : Masc_domain.backlog) t submitter =
   | Ok None -> Inactive
 ;;
 
-let returned backlog t submitter decision =
+(* History is retained for a bounded period, but delivery acknowledgement
+   does not end a return. A current obligation can tell its producer what
+   remains to do. It cannot supply a missing historical decision. *)
+let outstanding backlog t ~submitter ~decision =
   match Workspace_task_rejection_outbox.current_rejection backlog ~task_id:t.task_id with
   | Error _ -> Unknown
-  | Ok None -> Inactive
+  | Ok None ->
+      (match submitter, decision with
+       | Some producer, None -> pending backlog t producer
+       | Some _, Some _ -> Inactive
+       | None, _ -> Unknown)
   | Ok (Some item) ->
-      if not (String.equal item.verification_id t.verification_id) then Inactive
-      else if String.equal submitter item.producer
-           && String.equal decision.authority_actor (Masc_domain.completion_authority_actor item.authority)
-           && String.equal (Authority.to_string decision.authority_kind)
-                (Masc_domain.completion_authority_kind item.authority)
-      then Returned submitter
-      else Unknown
+      if not (String.equal item.verification_id t.verification_id)
+      then (match submitter with None -> Unknown | Some _ -> Inactive)
+      else if Option.exists (fun name -> not (String.equal name item.producer)) submitter
+      then Unknown
+      else
+        match decision, submitter with
+        | None, _ -> Live_return { producer = item.producer; reason = Some item.reason }
+        | Some d, _ when not
+            (String.equal d.authority_actor (Masc_domain.completion_authority_actor item.authority)
+             && String.equal (Authority.to_string d.authority_kind)
+                  (Masc_domain.completion_authority_kind item.authority)) -> Unknown
+        | Some _, Some producer -> Returned producer
+        (* The decision still carries the reason. Only the identity of
+           the current producer comes from the live return. *)
+        | Some _, None -> Live_return { producer = item.producer; reason = None }
 ;;
 
 let standing config t =
@@ -277,28 +293,38 @@ let standing config t =
     | Ok backlog -> classify backlog
   in
   match t.observation with
-  | Not_observed | Indeterminate | Unconfirmed _ -> Unknown
+  | Indeterminate | Unconfirmed _ -> Unknown
+  | Not_observed -> observe (fun backlog -> outstanding backlog t ~submitter:None ~decision:None)
   | Correction_only _ | Observed { next = Some _; _ } -> Inactive
-  | Observed { submission = (None | Some { submitted_by = None; _ }); _ } -> Unknown
-  | Observed { submission = Some { submitted_by = Some producer; _ }; decision; next = None } ->
-      match decision with
-      | None -> observe (fun backlog -> pending backlog t producer)
-      | Some ({ verdict = Rejected; _ } as d) ->
-          observe (fun backlog -> returned backlog t producer d)
-      | Some { verdict = Approved; _ } -> Inactive
+  | Observed { submission; decision; next = None } ->
+      let submitter = Option.bind submission (fun s -> s.submitted_by) in
+      match decision, submitter with
+      | Some { verdict = Rejected; _ }, _ | None, Some _ ->
+          observe (fun backlog -> outstanding backlog t ~submitter ~decision)
+      | Some { verdict = Approved; _ }, Some _ -> Inactive
+      | (None | Some { verdict = Approved; _ }), None -> Unknown
 ;;
 
-let current_review config ~reader ~unreadable_rows t =
-  let active state name =
-    [ "state", `String state; "reader_is_submitter", `Bool (Workspace_task_classify.same_task_actor config reader name) ]
+let current_review config ~reader ~unreadable_rows ~include_reason t =
+  let mine = Workspace_task_classify.same_task_actor config reader in
+  let active state ~reader_is_submitter =
+    [ "state", `String state; "reader_is_submitter", `Bool reader_is_submitter ]
   in
   let view =
     if unreadable_rows <> 0 || String.trim reader = "" then Unknown
     else standing config t
   in
   `Assoc (match view with
-    | Pending name -> active "pending" name
-    | Returned name -> active "returned" name
+    | Pending name -> active "pending" ~reader_is_submitter:(mine name)
+    | Returned name -> active "returned" ~reader_is_submitter:(mine name)
+    | Live_return { producer; reason } ->
+        if not (mine producer) then [ "state", `String "unknown" ]
+        else
+          active "returned" ~reader_is_submitter:true
+          @ [ "source", `String "current_rejection" ]
+          @ (match reason with
+             | Some text when include_reason -> [ "reason", `String text ]
+             | Some _ | None -> [])
     | Inactive -> [ "state", `String "inactive" ]
     | Unknown -> [ "state", `String "unknown" ])
 ;;

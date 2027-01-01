@@ -646,7 +646,7 @@ let format_completion_requirements requirements =
   if String.length json > quoted_texts_max_bytes
   then omitted ()
   else
-    let quoted = String.split_on_char '<' json |> String.concat "\\u003c" in
+    let quoted = Keeper_prompt.escape_json_tags json in
     let row =
       render_fragment Prompt_names.keeper_world_current_task_requirements
         [ "requirements", quoted ]
@@ -1800,6 +1800,50 @@ let format_active_goal_summaries = function
        ^ "\n" ^ format_goal_summaries (in_system_order summaries) ^ "\n\n")
 ;;
 
+(* A notification can have been consumed or overtaken. The current primary
+   assignment supplies the IDs for looking up the decision, never its prose.
+   Count from the same rows, including a returned Task as in progress. *)
+let format_assignments (assignments : Keeper_world_observation_inputs.assignments) =
+  let module Inputs = Keeper_world_observation_inputs in
+  match assignments with
+  | Conflicting_rows ->
+    render_fragment Prompt_names.keeper_world_namespace_state_assignment_conflict []
+  | Assigned tasks ->
+    let collect (claimed, working, waiting, reviews) (task_id, state) =
+      let row review verification_id =
+        let verification =
+          match verification_id with
+          | None -> []
+          | Some id -> [ "verification_id", `String id ]
+        in
+        `Assoc
+          ([ "task_id", `String (Keeper_id.Task_id.to_string task_id)
+           ; "review", `String review ] @ verification)
+        :: reviews
+      in
+      match state with
+      | Inputs.Held_claim -> claimed + 1, working, waiting, reviews
+      | Working -> claimed, working + 1, waiting, reviews
+      | Awaiting_review id -> claimed, working, waiting + 1, row "pending" (Some id)
+      | Returned_for_correction id -> claimed, working + 1, waiting, row "returned" (Some id)
+      | Return_unconfirmed -> claimed, working + 1, waiting, row "unknown" None
+    in
+    let claimed, working, waiting, reviews = List.fold_left collect (0, 0, 0, []) tasks in
+    let counts =
+      render_fragment
+        Prompt_names.keeper_world_namespace_state_assignments
+        [ "claimed", string_of_int claimed
+        ; "in_progress", string_of_int working
+        ; "awaiting_verification", string_of_int waiting ]
+    in
+    match reviews with
+    | [] -> counts
+    | _ :: _ ->
+      counts ^ "\n" ^
+      render_fragment Prompt_names.keeper_world_namespace_state_reviews
+        [ "reviews", Yojson.Safe.to_string (`List (List.rev reviews)) |> Keeper_prompt.escape_json_tags ]
+;;
+
 let format_goal_observation_summaries = function
   | Error (_ : Goal_store.unavailable) | Ok [] -> None
   | Ok (_ :: _ as summaries) ->
@@ -2316,19 +2360,7 @@ let prepare_prompt
                  Prompt_names.keeper_world_namespace_state_backlog_revision
                  [ "revision", string_of_int revision.version ]
                ^ "\n");
-            let assignments =
-              match revision.assignments with
-              | Conflicting_rows ->
-                render_fragment Prompt_names.keeper_world_namespace_state_assignment_conflict []
-              | Counts counts ->
-                render_fragment
-                  Prompt_names.keeper_world_namespace_state_assignments
-                  [ "claimed", string_of_int counts.claimed
-                  ; "in_progress", string_of_int counts.in_progress
-                  ; "awaiting_verification", string_of_int counts.awaiting_verification
-                  ]
-            in
-            Buffer.add_string ubuf (assignments ^ "\n"));
+            Buffer.add_string ubuf (format_assignments revision.assignments ^ "\n"));
          if observation.unclaimed_task_count > 0
          then
            Buffer.add_string

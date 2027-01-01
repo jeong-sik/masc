@@ -2556,6 +2556,33 @@ let a_press_in_front_waits_for_the_space_of_its_app () =
       check bool "and its space" true (List.exists (fun (window : window) -> window.pid = 7) (S.Mac.windows ~on_screen_only:true)))
     [ 1; 2 ]
 
+let a_space_still_sliding_is_not_arrival () =
+  let module S = Scene () in
+  S.open_mail ();
+  S.Mac.goes_to_another_space 200;
+  S.Mac.sliding_takes := 2. *. Mac_apps_worker.Aim.longest_slide;
+  let ran = S.run ~front:true ~window:(Some 200) [ click (there (10., 10.)) ] in
+  check bool ("still sliding: " ^ ran.words) true ran.refused;
+  S.nothing_is_sent ();
+  check int "their app is in front again" 7 !S.Mac.front
+
+let a_window_that_closes_on_activation_never_arrives () =
+  let attempt reuse =
+    let module S = Scene () in
+    S.open_mail ();
+    S.Mac.on_front := (fun pid ->
+        if pid = S.mail.pid && Option.is_some (S.Mac.numbered 200) then begin
+          S.Mac.close 200;
+          if reuse then ignore (S.Mac.window S.notes ~number:200 ~title:"Other" S.frame [] : element)
+        end);
+    (* Even a first step which does not itself inspect the window cannot begin. *)
+    let ran = S.run ~front:true ~window:(Some 200) [ wait 10 ] in
+    check bool ("closed on activation: " ^ ran.words) true ran.refused;
+    S.nothing_is_sent ();
+    check int "their app is in front again" 7 !S.Mac.front in
+  attempt false;
+  attempt true
+
 let a_window_that_stays_in_another_space_is_not_pressed_in_front () =
   let module S = Scene () in
   let inbox = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [] in
@@ -3407,6 +3434,8 @@ let () =
       case "the screen goes back when the window has closed" the_screen_goes_back_when_the_window_has_closed;
       case "an app that does not come up is asked again" an_app_that_does_not_come_up_is_asked_again;
       case "a press waits for the space of its app" a_press_in_front_waits_for_the_space_of_its_app;
+      case "a space still sliding is not arrival" a_space_still_sliding_is_not_arrival;
+      case "a window that closes on activation never arrives" a_window_that_closes_on_activation_never_arrives;
       case "a window that stays in another space is not pressed" a_window_that_stays_in_another_space_is_not_pressed_in_front;
       case "an app that comes up as it opens goes back" an_app_that_comes_up_as_it_opens_goes_back;
       case "what opens after a run in front stays behind" what_opens_after_a_run_in_front_stays_behind;

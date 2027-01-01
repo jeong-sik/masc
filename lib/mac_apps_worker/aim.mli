@@ -71,7 +71,8 @@ module Make (Mac : S) : sig
 
   val bring_to_front : ?itself:Mac.element -> t -> (unit, string) result
   (** The app, and the space that the window is in. [itself] is the window, for one
-      that macOS need not list. *)
+      that macOS need not list. A closed window or a transition that has
+      not reached its Space cannot confirm arrival. *)
 
   val still_in_front : t -> (unit, string) result
 

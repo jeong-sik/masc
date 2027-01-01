@@ -465,18 +465,23 @@ test('what lies behind things and beside them is laid on every phone as the page
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="3"><rect width="2" height="2"/></svg>`,
   ).toString('base64')
   const first = dot(7), last = dot(11), broken = 'data:image/png;base64,AAAA'
+  const inline = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8' fill='rgb(1,2,3)'/></svg>"
   const read = await hand.layout(jobOf(`<style>
     html { background-image: linear-gradient(red,blue) }
-    body { background: url("${first}"), url("${broken}"), url("${last}") #abc123 }
-    </style><p>세 겹</p>`), frame)
+    body { background: url("${inline}") center / cover no-repeat, url("${first}"), url("${broken}"), url("${last}") rgb(171,193,35) }
+    </style><p>네 겹</p>`), frame)
   const body = read.kids[0]
   assert.ok(body && !isWords(body))
-  assert.deepEqual(body.files, [{ w: 7, h: 3 }, null, { w: 11, h: 3 }])
-  const shown = screenOf(read, { frame, pictureAt: url => url === first ? 'front.svg' : url === last ? 'back.svg' : 'broken.png' })
+  assert.deepEqual(body.files, [{ w: 8, h: 8 }, { w: 7, h: 3 }, null, { w: 11, h: 3 }])
+  const shown = screenOf(read, { frame, pictureAt: url => {
+    if (decodeURIComponent(url).includes("fill='rgb(1,2,3)'")) return 'original.svg'
+    return url === first ? 'front.svg' : url === last ? 'back.svg' : 'broken.png'
+  } })
+  assert.deepEqual(shown.screen.body.look.ground[0], { is: 'picture', picture: 'original.svg', fit: 'cover' })
   const tiles = shown.screen.body.look.ground.filter(paint => paint.is === 'tiles')
   assert.deepEqual(tiles.map(tile => [tile.of.is === 'picture' && tile.of.picture, tile.file?.w]), [['front.svg', 7], ['back.svg', 11]])
   assert.equal(shown.screen.ground, '#abc123')
-  assert.ok(shown.lost.some(loss => loss.outcome === 'dropped' && loss.what.endsWith('background image 2')))
+  assert.ok(shown.lost.some(loss => loss.outcome === 'dropped' && loss.what.endsWith('background image 3')))
   assert.ok(shown.lost.some(loss => loss.outcome === 'dropped' && loss.what.endsWith('background image of the document')))
 })
 

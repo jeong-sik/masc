@@ -100,7 +100,12 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     }
     return known
   }
-  const inHex = (value: string) => value.replace(/\b(?:rgba?|hsla?|(?:ok)?lab|(?:ok)?lch|color)\([^()]*\)/g, hex)
+  // The browser quotes URL payloads. Converting rgb() inside an inline
+  // SVG would put a fragment marker into its data URL and truncate it.
+  const inHex = (value: string) => value.replace(
+    /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\b(?:rgba?|hsla?|(?:ok)?lab|(?:ok)?lch|color)\([^()]*\)/g,
+    part => part[0] === '"' || part[0] === "'" ? part : hex(part),
+  )
 
   // What is changed here to read it changes at once.
   const still = new CSSStyleSheet()

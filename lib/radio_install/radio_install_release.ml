@@ -40,7 +40,7 @@ let published_message result =
 let report ~(options : Options.t) ~(plan : Plan.t) ~manifest_path ~digest ~source_commit
     ~(receipt : Publish.receipt) ~preserved ~routes ~gc =
   let home = options.location in
-  let review = match options.presenter_review with Invitation -> "script_review" | Patch -> "script_verdict" in
+  let review = Options.review_name options.presenter_review in
   let strings values = `List (List.map (fun value -> `String value) values) in
   let report = `Assoc ([
     "installation", `String home.installation; "digest", `String digest;

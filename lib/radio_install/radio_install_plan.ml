@@ -178,4 +178,5 @@ let review_routes ~(options : Options.t) ~package ~replacing =
     let* json = invoke ~package ~input:"" args in
     let* reachable = entries listener json in
     if List.exists Fun.id reachable then Ok json
-    else Table.error "No enabled patch leads addon:%s/%s.out.exact:script_verdict to a walk" installation installation
+    else Table.error "No enabled patch leads addon:%s/%s.out.exact:%s to a walk"
+      installation installation (Options.review_name Patch)

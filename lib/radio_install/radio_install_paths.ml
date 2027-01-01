@@ -181,7 +181,8 @@ let soloist path =
     let* folder = directory ~mask:0o077 "spotify-soloist" path in
     let binary = folder / "soloist" and data = folder / "data" and cache = folder / "cache" in
     let entries = List.map existing [binary; data; cache] in
-    if List.exists (function Some { Unix.st_kind = S_LNK; _ } -> true | None | Some _ -> false) entries
+    let symlink (stat : Unix.stats) = stat.st_kind = Unix.S_LNK in
+    if List.exists (Option.fold ~none:false ~some:symlink) entries
     then Error "spotify-soloist soloist/data/cache entries must not be symlinks"
     else
       let* program = match entries with

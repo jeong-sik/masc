@@ -76,7 +76,7 @@ let publish_models
 
 let remember base_path ?(owner = keeper_name) ?(scope = "workspace") now claim =
   let fact_id = World.fact_id_of_claim ~scope:(World.scope_of_string scope |> require) ~claim in
-  let provenance = World.Proposed_by { keeper_id = owner; source_fact_ids = [] } in
+  let provenance = World.Proposed_by { keeper_id = owner; source_fact_ids = []; board_threads = [] } in
   (Facts.put ~base_path ~now ~actor:owner ~fact_id ~scope ~claim ~category:Fact ~facets:[]
      ~provenance ~lifecycle:World.Working
    |> world)

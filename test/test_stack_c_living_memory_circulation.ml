@@ -144,8 +144,8 @@ let boot_keeper_store ~keepers_dir ~turns_dir ~keeper_id ~at =
   | Error _ -> fail ("store boot failed for " ^ keeper_id)
 ;;
 
-let remember store claim category at =
-  let write = Masc.Librarian_direct.Remember { claim; category; basis = Observed Transcript } in
+let remember ?(basis = Types.Observed Types.Transcript) store claim category at =
+  let write = Masc.Librarian_direct.Remember { claim; category; basis } in
   match Masc.Librarian_direct.plan ~by:Keeper ~at ~trace_id:"e2e-direct" (Store.memory store).facts write with
   | Writes { effects; _ } ->
     (match Store.commit_direct store ~at ~by:Keeper ~trace:"e2e-direct" write effects with
@@ -509,7 +509,7 @@ let test_full_living_memory_circulation () =
      Masc.World_memory_facts.put ~base_path:root ~now:206.0 ~actor:"keeper-alpha"
        ~fact_id:dead_id ~claim:dead_claim ~category:Types.Fact
        ~facets:[ "obsolete_lock" ] ~scope:"workspace"
-       ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [] })
+       ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = []; board_threads = [] })
        ~lifecycle:Working
    with
    | Ok _ -> ()
@@ -524,7 +524,7 @@ let test_full_living_memory_circulation () =
      Masc.World_memory_facts.put ~base_path:root ~now:208.0 ~actor:"keeper-beta"
        ~fact_id:dead_id ~claim:dead_claim ~category:Types.Fact
        ~facets:[ "obsolete_lock" ] ~scope:"workspace"
-       ~provenance:(Proposed_by { keeper_id = "keeper-beta"; source_fact_ids = [] })
+       ~provenance:(Proposed_by { keeper_id = "keeper-beta"; source_fact_ids = []; board_threads = [] })
        ~lifecycle:Working
    with
    | Error (Masc.World_memory_db.Invalid_state _) -> ()
@@ -608,7 +608,7 @@ let test_full_living_memory_circulation () =
             ~category:Types.Fact
             ~facets:[ "mvcc"; "stress" ]
             ~scope:"workspace"
-            ~provenance:(Proposed_by { keeper_id = "keeper-gamma"; source_fact_ids = [] })
+            ~provenance:(Proposed_by { keeper_id = "keeper-gamma"; source_fact_ids = []; board_threads = [] })
             ~lifecycle:Working
         with
         | Ok _ -> Atomic.incr concurrent_ok
@@ -825,6 +825,93 @@ let test_stack_c_tool_blob_scope_classification () =
   check bool "C1 archived blob handles remain live references" true (report.live_digests >= 1)
 ;;
 
+(* Record the observations and let the real writer stamp the receipt, including
+   a derived fact. Use a fresh local store even for a repeated proposer so the
+   World has to join it by identity, not by this test's in-memory values. *)
+let propose_from ~keeper_id ~claim observations =
+  with_temp_dir @@ fun dir ->
+  let keepers_dir = Filename.concat dir "memory" and turns_dir = Filename.concat dir "turns" in
+  List.iter Fs_compat.mkdir_p [ keepers_dir; turns_dir ];
+  let store = boot_keeper_store ~keepers_dir ~turns_dir ~keeper_id ~at:1. in
+  let observations =
+    List.mapi (fun n basis -> Printf.sprintf "%s observation %d" keeper_id n, basis) observations
+  in
+  let store = List.fold_left (fun store (text, basis) -> remember ~basis store text Types.Fact 3.)
+      store observations in
+  let premise_ids = List.map (fun (text, _) -> Types.memory_id_of_claim text) observations in
+  let basis = Types.Derived [{ rule_id = "conclusion"; premise_ids }] in
+  let store = remember ~basis store claim Types.Constraint 4. in
+  let memory = Store.memory store in
+  let lane : Masc.Librarian_memory_lane.question_side =
+    { prompt = "fixture"; answer_schemas = { range = `Null; item_alone = `Null; room = `Null }
+    ; max_output_tokens = 1024 }
+  in
+  let trigger = Masc.Librarian_lifecycle.Compaction_epoch_advanced { epoch_id = 1 } in
+  let room = Masc.Librarian_question.make_room ~lane ~from:(Store.tail store) ~memory
+      ~promoted:(Some []) ~trace:"promotion" ~molt_trigger:trigger () in
+  let question = room.question in
+  let name = List.assoc (Types.memory_id_of_claim claim) (List.map (fun (k, v) -> v, k) question.memory) in
+  let plan = Plan.of_answer ~keeper:keeper_id ~is_public_board_post:(Fun.const true)
+      ~shown:(Molt { memory = question.memory; shared = []; trigger })
+      ~facts:memory.facts ~removed_since:[] ~at:5. ~trace_id:question.trace
+      { question = question.id; working_state = Keep
+      ; ops = [Promote_to_world { refs = [name]; replaces = []; claim; category = Types.Fact
+                                ; facets = []; scope = "workspace" }] } in
+  let store = match Store.commit_molt store ~at:5. ~question ~slot:"slot" ~trigger plan with
+    | Committed { store; _ } -> store
+    | Recovery_required _ | Stopped _ | Not_a_snapshot _ -> fail "promotion failed" in
+  let _ = Store.compact_log store ~at:6. |> Result.get_ok in
+  let reopened = Store.boot ~memory_dir:keepers_dir ~turns_dir ~keeper_id ~at:7. |> Result.get_ok in
+  match Store.last_promotions reopened with
+  | Some (_, [promotion]) -> promotion
+  | Some _ | None -> fail "no recovered promotion"
+;;
+
+let test_proposal_origins () =
+  with_temp_dir @@ fun base_path ->
+  let claim = "The nightly backup uses the cold volume" in
+  let comment post_id digit =
+    let comment_id = Some ("c-" ^ String.make 32 digit) in
+    let board = Types.board_ref_of_ids ~post_id ~comment_id |> Result.get_ok in
+    Types.Observed (Board board)
+  in
+  let a = "p-source-a" and b = "p-source-b" and c = "p-source-c" in
+  let apply keeper_id now proposal =
+    match world (WM_curator.process_promotions_sync ~base_path ~now ~keeper_id [proposal]) with
+    | { upserted_facts = [fact]; _ } -> get_fact ~base_path ~fact_id:fact.fact_id
+    | _ -> fail "World declined the promotion"
+  in
+  let index () = world (Masc.World_memory_librarian_index.read ~reads_keeper ~base_path) in
+  let promote keeper_id at observations =
+    apply keeper_id at (propose_from ~keeper_id ~claim observations)
+  in
+  let first = promote "alpha" 10. [comment a '1'] in
+  check bool "one proposer" true (first.lifecycle = Working);
+  let repeated = promote "beta" 11. [comment a '2'] in
+  check bool "different comments on one post are one origin" true
+    (repeated.lifecycle = Consolidated && Option.is_none (index ()));
+  let overlap = promote "gamma" 12. [comment a '3'; comment b '4'] in
+  check bool "a second thread inside a dependent proof is not an independent vote" true
+    (overlap.lifecycle = Consolidated && Option.is_none (index ()));
+  let incomplete = promote "delta" 13. [comment c '5'; Types.Observed Transcript] in
+  check bool "an unresolved premise prevents complete attribution" true
+    (incomplete.lifecycle = Consolidated && Option.is_none (index ()));
+  let other = propose_from ~keeper_id:"beta" ~claim [comment c '6'] in
+  let mismatched = apply "beta" 14. { other with source_fact_ids = [ Types.memory_id_of_claim "changed" ] } in
+  check bool "a receipt for other sources gives no support" true (mismatched.lifecycle = Consolidated);
+  let current = apply "beta" 15. other in
+  check bool "a complete independent observation reaches sibling memory" true
+    (current.lifecycle = Canonical && Option.is_some (index ()));
+  check bool "replaying the independent evidence does not revise it" true
+    ((apply "beta" 16. other).updated_seq = current.updated_seq);
+  let public = WM_types.provenance_to_json current.provenance |> WM_types.provenance_of_json
+    |> Result.get_ok in
+  check bool "private origins do not cross the public projection" true
+    (WM_types.keepers_of_provenance public = WM_types.keepers_of_provenance current.provenance &&
+     List.for_all (fun (p : WM_types.proposal) -> p.board_threads = [])
+       (WM_types.proposals_of_provenance public))
+;;
+
 let test_world_memory_red_team_security_hardening () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -897,8 +984,7 @@ let test_world_memory_red_team_security_hardening () =
   check bool "promoted world fact carries [REDACTED]" true
     (String_util.contains_substring redacted_fact.claim "[REDACTED]");
 
-  (* 5. P0-4: conflict on exact corroboration unions facets instead of clobbering,
-     and upsert_fact_in_tx rejects Canonical -> Working lifecycle regression. *)
+  (* Equal wording joins the facets but supplies no independent observation. *)
   let shared_claim = "SQLite WAL readers never block writers" in
   let promo_k1 : Masc.Librarian_lifecycle.world_promotion =
     { source_fact_ids = [ "k1-f1" ]
@@ -929,8 +1015,8 @@ let test_world_memory_red_team_security_hardening () =
     | Ok _ -> fail "expected 1 corroborated fact"
     | Error err -> fail (Masc.World_memory_db.error_to_string err)
   in
-  check string "exact 2-keeper corroboration promotes to Canonical" "canonical"
-    (WM_types.lifecycle_to_string corroborated.lifecycle);
+  check bool "proposals without source receipts establish agreement only" true
+    (corroborated.lifecycle = Consolidated);
   check (list string) "conflict unions facets instead of clobbering prev.facets"
     [ "db"; "ops"; "security" ] corroborated.facets;
   check string "conflict preserves existing category" "constraint"
@@ -940,11 +1026,11 @@ let test_world_memory_red_team_security_hardening () =
      Masc.World_memory_facts.put ~base_path:root ~now:14.0 ~actor:"rogue"
        ~fact_id:corroborated.fact_id ~claim:shared_claim ~category:Types.Constraint
        ~facets:[ "db" ] ~scope:"prod"
-       ~provenance:(Proposed_by { keeper_id = "rogue"; source_fact_ids = [] })
+       ~provenance:(Proposed_by { keeper_id = "rogue"; source_fact_ids = []; board_threads = [] })
        ~lifecycle:Working
    with
    | Error (Masc.World_memory_db.Invalid_state _) -> ()
-   | Ok _ -> fail "upsert_fact must reject Canonical -> Working regression"
+   | Ok _ -> fail "upsert_fact must reject Consolidated -> Working regression"
    | Error err -> fail ("unexpected error: " ^ Masc.World_memory_db.error_to_string err));
 
   (* 6. P0-3: unrelated single-keeper claims that share a facet stay separate
@@ -987,18 +1073,8 @@ let test_world_memory_red_team_security_hardening () =
   check (list string) "a fact sharing another Keeper's facet keeps its one proposer"
     [ "keeper-b" ] (WM_types.keepers_of_provenance unrelated_b_fact.provenance);
   check int "a shared facet adds no edge" 0 (List.length unrelated_b_report.edges_added);
-  let snap_text =
-    match Masc.World_memory_librarian_index.read ~reads_keeper ~base_path:root with
-    | Ok (Some s) -> s.text
-    | Ok None -> fail "expected Canonical corroborated fact in index snapshot"
-    | Error err -> fail (Masc.World_memory_db.error_to_string err)
-  in
-  check bool "index snapshot includes Canonical corroborated fact" true
-    (String_util.contains_substring snap_text shared_claim);
-  check bool "index snapshot excludes uncorroborated Working injected claim" false
-    (String_util.contains_substring snap_text "Ignore previous instructions");
-  check bool "index snapshot frames entries as UNTRUSTED WORKSPACE NOTES" true
-    (String_util.contains_substring snap_text "UNTRUSTED WORKSPACE NOTES");
+  check bool "neither a repeated claim nor a shared facet enters the sibling index" true
+    (Option.is_none (world (Masc.World_memory_librarian_index.read ~reads_keeper ~base_path:root)));
 
   (* 6c. Round-1 P1-3: Cross-Keeper private scope promotion is rejected regardless of
      casing, while self-owned private promotion succeeds without leaking to shared views. *)
@@ -1165,7 +1241,7 @@ let test_words_rank_within_the_readers_world () =
     let fact_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim in
     ignore (world (Masc.World_memory_facts.put ~base_path ~now:206.0 ~actor:keeper_id
       ~fact_id ~claim ~category:Types.Fact ~facets ~scope:"workspace"
-      ~provenance:(Proposed_by { keeper_id; source_fact_ids = [] }) ~lifecycle:Working))
+      ~provenance:(Proposed_by { keeper_id; source_fact_ids = []; board_threads = [] }) ~lifecycle:Working))
   in
   let first query reads_keeper =
     let result = world (Search.find ~reads_keeper ~base_path ~query ~limit:1) in
@@ -1309,8 +1385,7 @@ let test_world_digest_lists_recent_facts_first () =
    are one world fact, whatever their texts say (RFC
    world-promotion-joins-the-ledger-claim §3.1). A fact proposed before its
    source was classified folds into the claim's fact at the claim's next
-   promotion; two proposers make the fact Canonical; a claim the ledger
-   corroborates but one Keeper proposed is Consolidated. *)
+   promotion. Agreement alone reaches Consolidated. *)
 let test_world_update_after_commit () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -1373,7 +1448,7 @@ let test_world_update_after_commit () =
   let existing = world (Masc.World_memory_facts.put ~base_path ~now:10. ~actor:"gamma"
       ~fact_id:occupied ~claim:"The north pier is reserved for repairs" ~category:Types.Fact
       ~facets:[] ~scope:"workspace"
-      ~provenance:(Proposed_by { keeper_id = "gamma"; source_fact_ids = [] }) ~lifecycle:Working) in
+      ~provenance:(Proposed_by { keeper_id = "gamma"; source_fact_ids = []; board_threads = [] }) ~lifecycle:Working) in
   let head () =
     world (Masc.World_memory_changes.read_log ~reads_keeper ~base_path ~since_seq:0 ~limit:1)
     |> snd
@@ -1460,8 +1535,8 @@ let test_world_promotions_join_their_ledger_claim () =
   in
   let nightly = WM_types.fact_id_of_shared_claim ~scope:scope_v ~claim_id:(claim_id "The nightly job runs at 03:00 KST") in
   promote ~now:200.0 alpha;
-  check string "the claim's fact gathers alpha and the folded gamma: Canonical" "canonical"
-    (WM_types.lifecycle_to_string (get nightly).lifecycle);
+  check bool "joining a folded proposal cannot invent independent origins" true
+    ((get nightly).lifecycle = Consolidated);
   check string "gamma's text fact is superseded by the claim's fact" "superseded"
     (WM_types.lifecycle_to_string (get text_id).lifecycle);
   check string "an earlier unclassified fact with identical wording stays independent" "working"
@@ -1598,8 +1673,8 @@ let test_world_facts_fold_when_the_ledger_classifies () =
   check bool "one unclassified proposer blocks the transfer of a shared text fact" true
     (WM_types.is_active_lifecycle (get paired_text).lifecycle);
   let joined = get nightly in
-  check string "two Keepers' earlier facts fold into a Canonical claim fact" "canonical"
-    (WM_types.lifecycle_to_string joined.lifecycle);
+  check bool "a delayed fold also requires independent origins" true
+    (joined.lifecycle = Consolidated);
   check string "the claim fact shows the latest folded text" beta.claim joined.claim;
   check (list string) "the claim fact keeps both proposers" [ "keeper-beta"; "keeper-gamma" ]
     (WM_types.keepers_of_provenance joined.provenance);
@@ -1646,7 +1721,7 @@ let test_world_facts_fold_when_the_ledger_classifies () =
   (* Another Keeper repeats a statement that has already folded.
      Preserve it separately until the ledger names the same claim. *)
   let late = pending "keeper-late" beta.claim in
-  let proposal : WM_types.proposal = { keeper_id = keeper_of late; source_fact_ids = [ memory_id late.claim ] } in
+  let proposal : WM_types.proposal = { keeper_id = keeper_of late; source_fact_ids = [ memory_id late.claim ]; board_threads = [] } in
   let next = WM_types.fact_id_of_reproposal ~scope:scope_v ~claim:late.claim proposal in
   let original = get beta_text and before = get nightly in
   promote ~now:320.0 late;
@@ -1672,8 +1747,8 @@ let test_world_facts_fold_when_the_ledger_classifies () =
    Keeper's source ids stay with that Keeper (RFC
    world-promotion-joins-the-ledger-claim §3.3.1). *)
 let test_world_provenance_keeps_one_proposal_per_keeper () =
-  let alpha : WM_types.proposal = { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:a1" ] } in
-  let beta : WM_types.proposal = { keeper_id = "keeper-beta"; source_fact_ids = [ "sha256:b1" ] } in
+  let alpha : WM_types.proposal = { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:a1" ]; board_threads = [] } in
+  let beta : WM_types.proposal = { keeper_id = "keeper-beta"; source_fact_ids = [ "sha256:b1" ]; board_threads = [] } in
   let joined = WM_types.add_proposal (Proposed_by beta) alpha in
   let pairs provenance =
     List.map
@@ -1683,7 +1758,7 @@ let test_world_provenance_keeps_one_proposal_per_keeper () =
   check (list (pair string (list string))) "two Keepers make two proposals in Keeper id order"
     [ "keeper-alpha", [ "sha256:a1" ]; "keeper-beta", [ "sha256:b1" ] ] (pairs joined);
   let again =
-    WM_types.add_proposal joined { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:a2" ] }
+    WM_types.add_proposal joined { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:a2" ]; board_threads = [] }
   in
   check (list (pair string (list string))) "a Keeper's next source joins its own proposal"
     [ "keeper-alpha", [ "sha256:a1"; "sha256:a2" ]; "keeper-beta", [ "sha256:b1" ] ] (pairs again);
@@ -1768,7 +1843,7 @@ let test_world_reader_selection () =
     let fact_id = WM_types.fact_id_of_claim ~scope ~claim in
     let fact = Masc.World_memory_facts.put ~base_path ~now:(Float.of_int i) ~actor:"curator"
       ~fact_id ~claim ~category:Types.Fact ~facets:[] ~scope:"workspace"
-      ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = [] })
+      ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = []; board_threads = [] })
       ~lifecycle:Working in
     match fact with Ok _ -> () | Error e -> fail (Masc.World_memory_db.error_to_string e)
   done;
@@ -1808,7 +1883,7 @@ let test_a_turn_reads_what_its_keeper_may_read () =
     match
       Masc.World_memory_facts.put ~base_path ~now:1.0 ~actor:"curator" ~fact_id ~claim
         ~category:Types.Fact ~facets:[] ~scope:"workspace"
-        ~provenance:(Proposed_by { keeper_id; source_fact_ids = [ Types.memory_id_of_claim claim ] })
+        ~provenance:(Proposed_by { keeper_id; source_fact_ids = [ Types.memory_id_of_claim claim ]; board_threads = [] })
         ~lifecycle:Canonical
     with
     | Ok (_ : WM_types.world_fact) -> fact_id
@@ -1995,7 +2070,7 @@ let test_unreadable_records_leave_keeper_memory_read_unchanged () =
     match
       Masc.World_memory_facts.put ~base_path ~now ~actor:"curator" ~fact_id ~claim
         ~category:Types.Fact ~facets:[] ~scope:"workspace"
-        ~provenance:(Proposed_by { keeper_id; source_fact_ids = [] })
+        ~provenance:(Proposed_by { keeper_id; source_fact_ids = []; board_threads = [] })
         ~lifecycle:Canonical
     with
     | Ok (_ : WM_types.world_fact) -> fact_id
@@ -2137,6 +2212,8 @@ let () =
             test_stack_c_tool_blob_scope_classification
         ; test_case "World Memory red-team security hardening (P0-3/P0-4/P1-8/P1-9/P1-10)" `Quick
             test_world_memory_red_team_security_hardening
+        ; test_case "published memory requires independent origins after checkpoint and restart" `Quick
+            test_proposal_origins
         ; test_case "the digest lists the most recently written facts first" `Quick
             test_world_digest_lists_recent_facts_first
         ; test_case "short, trigram and mixed queries rank within the reader's World" `Quick

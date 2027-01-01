@@ -269,7 +269,7 @@ let a_ledger_claims_fact_is_the_ledgers () =
     ; category = Types.Lesson
     ; facets = []
     ; scope
-    ; provenance = Proposed_by { keeper_id; source_fact_ids = [ id_of first ] }
+    ; provenance = Proposed_by { keeper_id; source_fact_ids = [ id_of first ]; board_threads = [] }
     ; lifecycle = Working
     ; revision = 1
     ; created_seq = 1
@@ -410,7 +410,7 @@ let a_text_proposed_again_and_settled_does_not_come_back () =
   promote fixture ~by:"keeper-b" ~now:204.0 (promotion ~from:[ "seen by b" ] shared_first);
   let again =
     World.fact_id_of_reproposal ~scope:(World.Shared "workspace") ~claim:shared_first
-      { keeper_id = "keeper-b"; source_fact_ids = [ id_of "seen by b" ] }
+      { keeper_id = "keeper-b"; source_fact_ids = [ id_of "seen by b" ]; board_threads = [] }
   in
   check (list (pair string outcome)) "the second proposal is settled" [ again, Settlement.Settled ]
     (settle fixture ~now:301.0 [ again ]);

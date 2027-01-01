@@ -76,6 +76,7 @@ let edge_kind_of_string = function
 type proposal =
   { keeper_id : string
   ; source_fact_ids : string list
+  ; board_threads : World_memory_origins.t list
   }
 
 type provenance =
@@ -112,19 +113,30 @@ let add_proposal provenance (incoming : proposal) =
       { p with
         source_fact_ids =
           List.sort_uniq String.compare (p.source_fact_ids @ incoming.source_fact_ids)
+      ; board_threads = World_memory_origins.union p.board_threads incoming.board_threads
       }
     | None -> incoming
   in
   provenance_of_proposals merged (List.filter (fun p -> not (same p)) proposals)
 ;;
 
-let proposal_fields (p : proposal) =
-  [ "keeper_id", `String p.keeper_id
-  ; "source_fact_ids", `List (List.map (fun s -> `String s) p.source_fact_ids)
-  ]
+let board_threads_key = "board_threads"
+
+let proposal_fields ~storage (p : proposal) =
+  let public =
+    [ "keeper_id", `String p.keeper_id
+    ; "source_fact_ids", `List (List.map (fun s -> `String s) p.source_fact_ids)
+    ]
+  in
+  match storage, p.board_threads with
+  | true, (_ :: _ as groups) ->
+    (board_threads_key, `List (List.map World_memory_origins.to_json groups)) :: public
+  | false, _ | true, [] -> public
 ;;
 
-let provenance_to_json = function
+let encode_provenance ~storage provenance =
+  let proposal_fields = proposal_fields ~storage in
+  match provenance with
   | Proposed_by proposal -> `Assoc (("kind", `String "proposed_by") :: proposal_fields proposal)
   | Proposed_by_keepers proposals ->
     `Assoc
@@ -132,6 +144,9 @@ let provenance_to_json = function
       ; "proposals", `List (List.map (fun p -> `Assoc (proposal_fields p)) proposals)
       ]
 ;;
+
+let provenance_to_json = encode_provenance ~storage:false
+let stored_provenance = encode_provenance ~storage:true
 
 let string_list_of_json = function
   | `List items ->
@@ -145,9 +160,21 @@ let string_list_of_json = function
 ;;
 
 let proposal_of_fields fields =
+  let open Result.Syntax in
   match List.assoc_opt "keeper_id" fields, List.assoc_opt "source_fact_ids" fields with
   | Some (`String keeper_id), Some ids_json ->
-    Result.map (fun source_fact_ids -> { keeper_id; source_fact_ids }) (string_list_of_json ids_json)
+    let* source_fact_ids = string_list_of_json ids_json in
+    let+ board_threads =
+      match List.filter_map (fun (key, value) ->
+        if String.equal key board_threads_key then Some value else None) fields with
+      | [] -> Ok []
+      | [ `List (_ :: _ as groups) ] when source_fact_ids <> [] ->
+        let* roots = Masc_result_list.map World_memory_origins.of_json groups in
+        if roots = World_memory_origins.union roots [] then Ok roots
+        else Error "expected distinct source groups in order"
+      | _ :: _ -> Error "invalid Board source groups"
+    in
+    { keeper_id; source_fact_ids; board_threads }
   | _ -> Error "invalid proposal"
 ;;
 
@@ -321,7 +348,7 @@ let fact_readable ~reads_keeper (fact : world_fact) =
 
 let scrub_provenance ~reads_keeper provenance =
   let scrub (p : proposal) =
-    if reads_keeper p.keeper_id then p else { p with source_fact_ids = [] }
+    if reads_keeper p.keeper_id then p else { p with source_fact_ids = []; board_threads = [] }
   in
   match provenance with
   | Proposed_by proposal -> Proposed_by (scrub proposal)

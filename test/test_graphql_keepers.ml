@@ -957,7 +957,7 @@ let test_other_roots_execute_on_the_pool () =
      World_memory_facts.put ~base_path ~now:100. ~actor:"alpha" ~fact_id ~claim
        ~category:Keeper_memory_os_types.Fact ~facets:[ "ops" ] ~scope:world_scope
        ~provenance:
-         (World_memory_types.Proposed_by { keeper_id = "alpha"; source_fact_ids = [] })
+         (World_memory_types.Proposed_by { keeper_id = "alpha"; source_fact_ids = []; board_threads = [] })
        ~lifecycle:World_memory_types.Canonical
    with
    | Ok _ -> ()

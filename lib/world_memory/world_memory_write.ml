@@ -94,8 +94,21 @@ let promotions ~keeper ~redaction items =
   | _ :: _ -> loop [] items
 ;;
 
+(* One proposal is one proof, even if it used several threads. Counting
+   distinct threads across both Keepers would accept {A, B} and {A}. *)
+let rec independently_supported = function
+  | [] -> false
+  | (first : proposal) :: rest ->
+    List.exists (fun (other : proposal) ->
+      List.exists (fun roots ->
+        List.exists (World_memory_origins.disjoint roots) other.board_threads)
+        first.board_threads) rest
+    || independently_supported rest
+;;
+
 let reached provenance ~corroborated =
   match provenance with
-  | Proposed_by_keepers _ -> Canonical
+  | Proposed_by_keepers proposals ->
+    if independently_supported proposals then Canonical else Consolidated
   | Proposed_by _ -> if corroborated then Consolidated else Working
 ;;

@@ -70,6 +70,7 @@ type world_promotion_receipt =
   ; journal_after : Digest.digest
   ; effect_index : int
   ; sources : world_promotion_source list
+  ; board_threads : World_memory_origins.t option
   }
 
 type world_promotion =
@@ -90,6 +91,7 @@ let f_journal_basis = "journal_basis"
 let f_journal_after = "journal_after"
 let f_effect_index = "effect_index"
 let f_sources = "sources"
+let f_board_threads = "board_threads"
 let f_memory_id = "memory_id"
 let f_fact_version = "fact_version"
 let f_turn_refs = "turn_refs"
@@ -109,7 +111,7 @@ let world_promotion_receipt_to_json (receipt : world_promotion_receipt) =
     | None -> `Assoc fields
     | Some proof -> `Assoc ((f_formation, Keeper_memory_formation_proof.to_json proof) :: fields)
   in
-  `Assoc
+  let fields =
     [ f_question_id, `List [ `String receipt.question_id.front; `String receipt.question_id.back ]
     ; f_snapshot_sha256, digest receipt.snapshot_sha256
     ; f_snapshot_revision, `Int receipt.snapshot_revision
@@ -119,6 +121,10 @@ let world_promotion_receipt_to_json (receipt : world_promotion_receipt) =
     ; f_effect_index, `Int receipt.effect_index
     ; f_sources, `List (List.map source receipt.sources)
     ]
+  in
+  match receipt.board_threads with
+  | None -> `Assoc fields
+  | Some roots -> `Assoc ((f_board_threads, World_memory_origins.to_json roots) :: fields)
 ;;
 
 let ordinary_id_field name fields =
@@ -163,11 +169,18 @@ let world_promotion_source_of_json = function
 
 let world_promotion_receipt_of_json = function
   | `Assoc fields ->
-    let* () =
-      exact_field_names_result
-        [ f_question_id; f_snapshot_sha256; f_snapshot_revision; f_journal_seq
-        ; f_journal_basis; f_journal_after; f_effect_index; f_sources
-        ] fields
+    let names =
+      [ f_question_id; f_snapshot_sha256; f_snapshot_revision; f_journal_seq
+      ; f_journal_basis; f_journal_after; f_effect_index; f_sources ]
+    in
+    let* board_threads =
+      match List.assoc_opt f_board_threads fields with
+      | None -> let* () = exact_field_names_result names fields in Ok None
+      | Some value ->
+        let* () = exact_field_names_result (f_board_threads :: names) fields in
+        (match World_memory_origins.of_json value with
+         | Ok roots -> Ok (Some roots)
+         | Error reason -> wire_fail [ Wire_field f_board_threads ] (Unknown_token reason))
     in
     let* halves = wire_list_field f_question_id fields in
     let* question_id =
@@ -206,7 +219,7 @@ let world_promotion_receipt_of_json = function
      | _ :: _ ->
        let* sources = parse_sources 0 [] sources in
        Ok { question_id; snapshot_sha256; snapshot_revision; journal_seq; journal_basis
-          ; journal_after; effect_index; sources })
+          ; journal_after; effect_index; sources; board_threads })
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     wire_here Expected_object
 ;;

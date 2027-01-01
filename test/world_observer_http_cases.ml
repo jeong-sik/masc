@@ -226,7 +226,7 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
   let put ?(keeper = "writer") ?(scope = "workspace") ?(now = 201.) fact_id claim =
     Masc.World_memory_facts.put ~base_path ~now ~actor:keeper ~fact_id ~claim ~scope
       ~category:Fact ~facets:[] ~lifecycle:Working
-      ~provenance:(Proposed_by { keeper_id = keeper; source_fact_ids = [ "local-fact" ] })
+      ~provenance:(Proposed_by { keeper_id = keeper; source_fact_ids = [ "local-fact" ]; board_threads = [] })
     |> written
   in
   let versions = Array.init 8 (fun i -> put "wf-harbor" (Printf.sprintf "항구 %d" (i + 1))) in

@@ -124,7 +124,7 @@ let write_world_claim ~base_path claim =
   match
     World_memory_facts.put ~base_path ~now:100. ~actor:"alpha" ~fact_id ~claim
       ~category:Keeper_memory_os_types.Fact ~facets:[] ~scope
-      ~provenance:(Proposed_by { keeper_id = "alpha"; source_fact_ids = [] })
+      ~provenance:(Proposed_by { keeper_id = "alpha"; source_fact_ids = []; board_threads = [] })
       ~lifecycle:Working
   with
   | Ok (_ : World_memory_types.world_fact) -> fact_id
@@ -192,7 +192,7 @@ let test_world_memory_diff () =
   let edit ~scope claim =
     World_memory_facts.put ~base_path ~now:102. ~actor:"alpha" ~fact_id:other ~claim
       ~category:Keeper_memory_os_types.Fact ~facets:[] ~scope ~lifecycle:Working
-      ~provenance:(Proposed_by { keeper_id = "alpha"; source_fact_ids = [] })
+      ~provenance:(Proposed_by { keeper_id = "alpha"; source_fact_ids = []; board_threads = [] })
     |> stored
   in
   let _ = edit ~scope:"workspace" "the build is pending" in

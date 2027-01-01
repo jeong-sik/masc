@@ -5065,7 +5065,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
     (Masc.World_memory_facts.put ~base_path ~now:10.0 ~actor:"librarian:keeper-alpha"
        ~fact_id:shared_id ~claim:shared_claim ~category:Masc.Keeper_memory_os_types.Fact
        ~facets:[ "build" ] ~scope:"workspace"
-       ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:alpha-local-1" ] })
+       ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:alpha-local-1" ]; board_threads = [] })
        ~lifecycle:Canonical
      |> Result.get_ok);
   let add_shared_peer ~now claim =
@@ -5074,7 +5074,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
       (Masc.World_memory_facts.put ~base_path ~now ~actor:"librarian:keeper-alpha"
          ~fact_id ~claim ~category:Masc.Keeper_memory_os_types.Fact
          ~facets:[ "build" ] ~scope:"workspace"
-         ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [] })
+         ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = []; board_threads = [] })
          ~lifecycle:Working
        |> Result.get_ok);
     fact_id
@@ -5319,7 +5319,7 @@ let test_world_memory_is_cut_for_its_reader () =
     in
     fact_id
   in
-  let proposal keeper_id : WM_types.proposal = { keeper_id; source_fact_ids = [] } in
+  let proposal keeper_id : WM_types.proposal = { keeper_id; source_fact_ids = []; board_threads = [] } in
   let by keeper_id = WM_types.Proposed_by (proposal keeper_id) in
   let commit_digest () =
     let (_ : WM_types.world_digest * bool) =

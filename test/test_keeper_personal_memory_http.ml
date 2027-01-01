@@ -2038,7 +2038,7 @@ let test_world_fact_reply_evidence () =
     require_ok World_memory_db.error_to_string
       (World_memory_facts.put ~base_path ~now:100. ~actor:keeper_name ~fact_id ~claim ~scope
          ~category:Types.Fact ~facets:[]
-         ~provenance:(World.Proposed_by { keeper_id = keeper_name; source_fact_ids = [] })
+         ~provenance:(World.Proposed_by { keeper_id = keeper_name; source_fact_ids = []; board_threads = [] })
          ~lifecycle:World.Working)
   in
   let input = `Assoc [ "id", `String fact_id ] in
@@ -2183,7 +2183,7 @@ let test_world_fact_reply_evidence () =
     require_ok World_memory_db.error_to_string
       (World_memory_facts.put ~base_path ~now:101. ~actor:"correction-recorder" ~fact_id
          ~claim:corrected ~scope ~category:Types.Fact ~facets:[]
-         ~provenance:(World.Proposed_by { keeper_id = keeper_name; source_fact_ids = [] })
+         ~provenance:(World.Proposed_by { keeper_id = keeper_name; source_fact_ids = []; board_threads = [] })
          ~lifecycle:World.Working)
   in
   let latest =
@@ -2443,7 +2443,7 @@ let test_automatic_world_recall () =
   let receipt : Librarian_lifecycle.world_promotion_receipt =
     { question_id; snapshot_sha256; snapshot_revision = snapshot.revision
     ; journal_seq = 3; journal_basis = Digest.digest_of_bytes "basis"
-    ; journal_after = Digest.digest_of_bytes "after"; effect_index = 0
+    ; journal_after = Digest.digest_of_bytes "after"; effect_index = 0; board_threads = None
     ; sources = [{ memory_id; fact_version; turn_refs = [pinned_ref]; formation = Some formation }] }
   in
   let promotion : Librarian_lifecycle.world_promotion =

@@ -127,7 +127,7 @@ let test_curator_ledger_reads_its_own_generation_in_an_mvcc_workspace () =
     (match
        Masc.World_memory_facts.put ~base_path ~now:100. ~actor:"writer"
          ~fact_id ~claim ~scope ~category:Masc.Keeper_memory_os_types.Fact ~facets:[]
-         ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = [] })
+         ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = []; board_threads = [] })
          ~lifecycle:Working
      with
      | Error error -> Alcotest.fail (Masc.World_memory_db.error_to_string error)
@@ -383,7 +383,7 @@ module World = Masc.World_memory_types
 let require_world value = Result.map_error Masc.World_memory_db.error_to_string value |> require
 
 let world_write ?(proposers = ["writer"]) ~base_path ~fact_id ~scope ~now ~actor claim =
-  let proposal keeper_id : World.proposal = { keeper_id; source_fact_ids = [] } in
+  let proposal keeper_id : World.proposal = { keeper_id; source_fact_ids = []; board_threads = [] } in
   let provenance = match List.map proposal proposers with
     | [ only ] -> World.Proposed_by only
     | ([] | _ :: _ :: _) as several -> World.Proposed_by_keepers several in
@@ -541,7 +541,7 @@ let test_world_history_ends_and_writer_are_retained () = with_base (fun base_pat
   let receipt : Lifecycle.world_promotion_receipt =
     { question_id; snapshot_sha256 = Digest.digest_of_bytes "snapshot"; snapshot_revision = 8
     ; journal_seq = 9; journal_basis = Digest.digest_of_bytes "basis"
-    ; journal_after = Digest.digest_of_bytes "after"; effect_index = 0
+    ; journal_after = Digest.digest_of_bytes "after"; effect_index = 0; board_threads = None
     ; sources =
         [{ memory_id; fact_version = "sha256:" ^ String.make 64 'b'; turn_refs = []; formation = None }]
     } in
@@ -632,7 +632,7 @@ let test_invalid_first_write_keeps_the_curator () =
            && not (Sys.file_exists (Masc.World_memory_db.db_path ~base_path)))
       | Ok _ | Error (Db_unavailable _) -> Alcotest.fail (label ^ " should reject the request")
     in
-    let proposal : World.proposal = { keeper_id = "writer"; source_fact_ids = [] } in
+    let proposal : World.proposal = { keeper_id = "writer"; source_fact_ids = []; board_threads = [] } in
     let fact ?(now = 100.) ?(actor = "writer") claim provenance =
       Masc.World_memory_facts.put ~base_path ~now ~actor
         ~fact_id:"wf-one" ~claim ~scope:"workspace" ~category:Fact ~facets:[]
@@ -711,7 +711,7 @@ let test_world_database_presence_tells_unreadable_from_absent () =
     (match
        Masc.World_memory_facts.put ~base_path ~now:100. ~actor:"writer"
          ~fact_id ~claim ~scope ~category:Masc.Keeper_memory_os_types.Fact ~facets:[]
-         ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = [] })
+         ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = []; board_threads = [] })
          ~lifecycle:Working
      with
      | Error error -> Alcotest.fail (Masc.World_memory_db.error_to_string error)

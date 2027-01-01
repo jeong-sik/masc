@@ -26,7 +26,7 @@ function cornersOf(style: Style, { w, h }: Pick<Area, 'w' | 'h'>): Corners {
   return [fit(a), fit(b), fit(c), fit(d)]
 }
 
-/** A line around it that takes no room, so far outside of its edge. */
+/** A line around it that takes neither room nor a touch, so far outside of its edge. */
 export function ringOf(style: Style, corners: Corners, { x, y, w, h }: Area): Free | undefined {
   const width = px(style['outline-width']), colour = colourOf(style['outline-color']), far = px(style['outline-offset']) + width
   if (style['outline-style'] === undefined || !width || !colour) return undefined

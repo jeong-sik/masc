@@ -8,6 +8,7 @@ import { BARE, type Component, type Drawing, type Field, type FieldKind, type Fr
 import { canBreak, spillOf } from '../rows.ts'
 import { chosenIn, isChoice, isOpening, isPressed, leastOf, liftOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
+import { lettingThrough } from '../touches.ts'
 import { element, giving, nameFor, NAMES, quoted, Said, SHARED, type Style, type Value, valued } from './code.ts'
 import { callOf, changeOf, type Drawn, sayingBy } from './component.ts'
 import { COVERS, layering, ofRoom, PLACES, type Shown } from './layers.ts'
@@ -226,7 +227,8 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
   function viewOf(node: Node, place: Place, at: Style = {}): Code {
     if (node.is === 'slot') { slots.set(node.takes, place); return [`{${says.named(node.takes)}}`] }
     if (node.use?.is !== undefined) return calledAt(node, node.use, componentAt(node.use.is), place, at)
-    return drawnOf(node.is === 'grid' ? ungridded(node, (what, say) => missAt(node)(what, say, 'approximated')) : node, place, at, node)
+    // The rows that a grid becomes are views as well.
+    return drawnOf(node.is === 'grid' ? lettingThrough(ungridded(node, (what, say) => missAt(node)(what, say, 'approximated'))) as Stack : node, place, at, node)
   }
   /** A component has its look from its own view. Only its room there, and what it is given, is said of it. */
   const calledAt = (node: Node, its: Use, { component, slots: inside }: Slotted, place: Place, at: Style): Code => apartly(node, () => callOf(component, {

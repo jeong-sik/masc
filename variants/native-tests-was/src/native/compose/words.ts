@@ -63,7 +63,7 @@ export function wording({ ink, face, once, chosen, takes, remember }: Names, mis
       other('a slider', 'It is the one of Material.')
       return (links, on) => [...before, ...made('Slider', [now, `{ ${now}.value = it }`, off, accent && `colors = ${call('SliderDefaults.colors', [`thumbColor = ${ink(accent)}`, `activeTrackColor = ${ink(accent)}`])}`, worn(label === undefined ? links : [...links, `.semantics { contentDescription = ${label} }`], on)])]
     }
-    if (kind === 'other') other('a field with a picker', 'It is a field to write in. A date picker can take its place.')
+    if (kind === 'other') other('a field with a picker', 'It is a field to write in. A picker of the toolkit can take its place.')
     return (links, on) => [...before, ...made('Field', [now, face(type), sp(type.size), `line = ${sp(type.lead)}`, ...apart(letters(type), PLAIN), hint !== '' && `hint = ${says(hint, hinted)}`, hint !== '' && `hintInk = ${ink(hintInk)}`, kind === 'long text' && 'many = true', kind === 'password' && 'secret = true', off, name, worn(links, on), worn(box, 'Modifier', 'box')])]
   }
   return { says, words, field, keptBy }

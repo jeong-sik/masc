@@ -98,7 +98,7 @@ export function wording({ ink, face, says, own, choices, once, keep }: Names, mi
     const label = means.label !== undefined ? says(means.label, means.made) : hint !== '' && says(hint, hinted), { now, change } = keptBy(keeps, kind, { called: means.label ?? called, text: value, on, among, ends }), tint = accent && ink(accent), isEnabled = means.disabled && 'false'
     if (isTick(kind)) return made('Tick', { isOn: now, onChanged: change, isRound: kind === 'one of' && 'true', isEnabled, tint, label })
     if (kind === 'range') { other('a slider', 'It is the one of Material.'); return made('Slide', { value: now, onChanged: change, from: ends && ends[0] !== FROM && px(ends[0]), to: ends && ends[1] !== TO && px(ends[1]), isEnabled, tint, label }) }
-    if (kind === 'other') other('a field with a picker', 'It is a field to write in. A date picker can take its place.')
+    if (kind === 'other') other('a field with a picker', 'It is a field to write in. A picker of the toolkit can take its place.')
     return made('Field', { size: px(type.size), line: px(type.lead), ...apart(type, PLAIN), hint: hint !== '' && says(hint, hinted), hintInk: hint !== '' && ink(hintInk), isLong: kind === 'long text' && 'true', isSecret: kind === 'password' && 'true', isEnabled, label: means.label !== undefined && label, padding }, [now, face(type)])
   }
   return { words, field, choice, keptBy }

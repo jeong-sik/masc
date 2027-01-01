@@ -14,10 +14,11 @@ import type { PictureAt } from './grounds.ts'
 import { fitOf, lookOf, ringOf, UNSAID_OF_WORDS } from './looks.ts'
 import { aloud, isUnseen, meansOf } from './means.ts'
 import { givingWay } from './rows.ts'
-import { type Along, EMPTY, endOf, FILLS, FILLS_FROM_CONTENT, type Free, HUGS, type Inner, leadOf, NARROWEST, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Size } from './screen.ts'
+import { type Along, EMPTY, endOf, FILLS, FILLS_FROM_CONTENT, type Free, HUGS, type Inner, leadOf, NARROWEST, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Size, turned } from './screen.ts'
 import { acrossOf, alongOf, boundsOf, FLOW, FREE, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf, standsIn } from './sizes.ts'
 import { colourOf, edgeWidths, type Miss, px } from './styles.ts'
 import { tableOf } from './table.ts'
+import { lettingThrough } from './touches.ts'
 import { goingWithWidth } from './widths.ts'
 import { alignOf, displayOf, framed, isFree, isInline, isSized, isWords, type Kid, type Piece, piecesOf, tidied, typeOf } from './words.ts'
 
@@ -44,6 +45,8 @@ const roomBelow = (box: LayoutBox): number => { const all = marginsBelow(box); r
 const lifted = (kids: readonly Kid[]): readonly Kid[] => kids.flatMap(kid => (isWords(kid) || displayOf(kid) !== 'contents' ? [kid] : lifted(kid.kids)))
 /** It holds what is taken out of the row or the column inside it. What hangs beside a thing of a list hangs at that thing. */
 const isHolder = ({ style, kids }: LayoutBox): boolean => ['position', 'transform', 'rotate', 'scale', 'translate', 'filter', 'backdrop-filter'].some(p => style[p] !== undefined) || kids.some(kid => !isWords(kid) && kid.tag === '::marker' && isFree(kid))
+/** Whether a touch goes through it to what lies behind it, and through all that it holds as well. */
+const isPassing = ({ style }: LayoutBox): boolean => style['pointer-events'] === 'none', isAllPassing = (box: LayoutBox): boolean => isPassing(box) && (box.tag === 'progress' || box.kids.every(kid => isWords(kid) || isAllPassing(kid)))
 /** What says how the things in an element are laid out, and how words that stand among them look. */
 const LAYS = /^(display|flex-(direction|wrap)|(justify|align)-(content|items)|(row|column)-gap|grid-.*|overflow-x|color|direction|font-.*|line-height|letter-spacing|word-.*|text-.*|-webkit-text-fill-color)$/
 /** A browser balances no more lines than these. */
@@ -65,14 +68,6 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
   /** What is told once for all the words that have it. */
   const unsaid = new Map<string, { readonly marks: Set<string>; readonly say: string; readonly outcome: Outcome }>()
   const unsay = (what: string, { mark, tag }: Pick<LayoutBox, 'mark' | 'tag'>, say = 'Nothing here says it.', outcome: Outcome = 'dropped') => { const one = unsaid.get(what) ?? { marks: new Set(), say, outcome }; one.marks.add(mark ?? tag); unsaid.set(what, one) }
-  /** Those that let a touch through to what lies behind them. One that does so with all that it holds says it for the others. */
-  const through = new Map<LayoutBox, Required<Placed>['through']>(), isPassing = ({ style }: LayoutBox): boolean => style['pointer-events'] === 'none', isAllPassing = (box: LayoutBox): boolean => isPassing(box) && (box.tag === 'progress' || box.kids.every(kid => isWords(kid) || isAllPassing(kid)))
-  const findThrough = (box: LayoutBox): void => {
-    const isAll = isAllPassing(box)
-    if (isPassing(box)) through.set(box, isAll ? 'all' : 'itself')
-    if (!isAll) for (const kid of box.kids) if (!isWords(kid)) findThrough(kid)
-  }
-  findThrough(root)
   /** Those that nobody sees whose words something around them says. */
   const heard = new Set<LayoutBox>()
   const page: Holder = { at: { x: 0, y: 0, w: frame.width, h: frame.height }, edges: NOWHERE, hung: [] }, holders: Holder[] = [page]
@@ -252,14 +247,14 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     const margin = (side: keyof Sides) => (among === 'free' || (among === 'flow' && (side === 'top' || side === 'bottom')) ? 0 : asked[`margin-${side}`] === 'auto' ? 0 : px(style[`margin-${side}`]))
     const called = attributes['id'] ?? attributes['class']?.trim().split(/\s+/)[0], { look, pieces } = lookOf(box, area, pictureAt, miss), { means, heard: said } = meansOf(box)
     for (const one of said) heard.add(one)
-    const part = mark === undefined ? undefined : uses.get(mark), passes = through.get(box)
+    const part = mark === undefined ? undefined : uses.get(mark)
     if (tag.startsWith('::') && attributes['content'] !== undefined) miss('what the styles write there', `It is ${attributes['content']}, and nothing here says it.`)
     if (style['position'] === 'sticky') miss('a place that it holds while the page moves', 'It moves with the page.')
     return {
       ...(mark === undefined ? {} : { mark }), ...(part === undefined ? {} : { use: { part, at: mark! } }), ...(called ? { called } : {}), ...(box.at ? { at: box.at } : {}), width, height: ratio !== undefined && isPicture ? HUGS : height, least: boundsOf(box, 'min', miss), most: boundsOf(box, 'max', miss),
       ...(ratio === undefined ? {} : { ratio }), apart: { top: margin('top'), right: margin('right'), bottom: margin('bottom'), left: margin('left') },
       pushes: Object.fromEntries((['top', 'right', 'bottom', 'left'] as const).filter(side => asked[`margin-${side}`] === 'auto').map(side => [side, true as const])),
-      ...(sits !== undefined && sits !== (among === 'row' ? place.y : place.x) ? { self: sits } : {}), look: style['visibility'] === undefined ? look : { ...look, opacity: 0 }, pad: roomIn(box), means, under: pieces, ...(passes ? { through: passes } : {}),
+      ...(sits !== undefined && sits !== (among === 'row' ? place.y : place.x) ? { self: sits } : {}), look: style['visibility'] === undefined ? look : { ...look, opacity: 0 }, pad: roomIn(box), means, under: pieces, ...(isPassing(box) ? { through: isAllPassing(box) ? 'all' : 'itself' } : {}),
     }
   }
   /** What somebody has to open lies as it does then, and only the title of it was seen. */
@@ -331,7 +326,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
   for (const { box, what } of goingWithWidth(root, others)) unsay(what, box, `Here it is as on a screen ${frame.width} wide.`, 'approximated')
   const read: Screen = { frame: { width: frame.width, height: frame.height, dark: frame.dark }, lang: root.attributes['lang'] ?? '', ground, ...(ends && ends !== ground ? { ends } : {}), body: { ...top, look, apart: { ...top.apart, top: tenth(body.at?.y ?? 0) } }, ...hung, components: [] }
   const inColumns = columned(read, grid => unsay('rows that share the height of a part', { tag: 'grid', ...grid }, 'They stand at the top of it, so that it is one component at all of its places.', 'approximated'))
-  const screen = choosing(folded(inColumns), one => unsay('one of several to choose from', { tag: 'input', ...one }, 'It stays on the screen while the page moves, and does not go off when one that stands elsewhere goes on.', 'approximated'))
+  const chosen = choosing(folded(inColumns), one => unsay('one of several to choose from', { tag: 'input', ...one }, 'It stays on the screen while the page moves, and does not go off when one that stands elsewhere goes on.', 'approximated'))
   for (const [what, { marks, say, outcome }] of unsaid) lost.set(what, { in: SCREEN_JSON, what: `${few([...marks])}: ${what}`, outcome, say })
-  return { screen, lost: [...lost.values()] }
+  return { screen: turned(chosen, node => lettingThrough(node)), lost: [...lost.values()] }
 }

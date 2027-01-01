@@ -8,6 +8,7 @@ import { isHeaped, isShared } from '../rows.ts'
 import { BARE, type Component, type Drawing, type Edges, type Field, FILLS, type Free, type Grid, HUGS, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Slot, type Stack, type Use } from '../screen.ts'
 import { type Choice, chosenIn, isChoice, isCovered, isEmpty, isFill, isHighSeen, isOpening, isPressed, isWritten, kidsOf, liftOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
+import { tellPressed } from '../touches.ts'
 import { dp, type Links, made, nameFor, quoted, viewFor, worn } from './code.ts'
 import { callOf, type Drawn, tapOf, TOLD } from './component.ts'
 import { ACROSS_COLUMN, ACROSS_FLEX, ACROSS_ROW, ALONG, cornerOf, placedBy, spaced } from './ends.ts'
@@ -202,6 +203,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
   /** How large something is, how it looks, and what it is for. */
   const wearsOf = (node: Node, place: Place): { readonly room: Links; readonly shown: Links; readonly said: Links } => {
     const { look, mark } = node, isTapped = isPressed(node), isTouched = isTapped || isChoice(node)
+    tellPressed(node, missAt(node))
     // A picture stays inside its own box by itself.
     const seen = (node.is === 'picture' || node.is === 'drawing') && !look.corners.some(Boolean) ? { ...look, cuts: false } : look
     return {

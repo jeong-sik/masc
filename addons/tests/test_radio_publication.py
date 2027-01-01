@@ -945,10 +945,13 @@ exclude_actor = false
         # loads only the receiver. Read imports from the source so lazy imports count too.
         # The worker finds its own folder before addons/, where the installer ships only protocol.py.
         package = Path(self.install()["manifest_path"]).parent
-        discovered = [path.name for path in package.iterdir() if path.is_file()]
+        discovered = {file.name for file in package.glob("*.py") if file.is_file()}
         self.assertIn("worker.py", discovered)
-        shipped = {RADIO_DIR / name for name in discovered if "/" not in name and name.endswith(".py")}
+        self.assertIn("protocol.py", discovered)
+        shipped = {RADIO_DIR / name for name in discovered - {"protocol.py"}}
         shipped.add(RADIO_DIR.parent / "protocol.py")
+        for source in shipped:
+            self.assertTrue(filecmp.cmp(source, package / source.name, shallow=False), source.name)
         pending, reached = sorted(shipped), set()
         while pending:
             source = pending.pop()

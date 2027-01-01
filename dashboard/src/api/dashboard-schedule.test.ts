@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, registerWorkspaceTargets, resetAuthStateForTests } from '../core/auth'
 import { mutationOutbox } from '../core/mutation-outbox'
 import { makeSignedInSession } from '../test-support/auth-session'
+import { scheduleTarget } from '../lib/schedule-target'
 import { pruneSchedules } from './dashboard-schedule'
 
 beforeEach(() => {
@@ -59,7 +60,7 @@ describe('pruneSchedules', () => {
     ]) {
       mutationOutbox.clearAll()
       await expect(pruneSchedules(selected)).rejects.toThrow()
-      expect(mutationOutbox.isTargetReconciling('schedule', selected.scheduleId)).toBe(true)
+      expect(mutationOutbox.isTargetReconciling('schedule', scheduleTarget(selected.scheduleId, selected.instanceId))).toBe(true)
     }
     mutationOutbox.clearAll()
     body = result

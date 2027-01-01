@@ -20,6 +20,7 @@ import { ResourceCache } from './resource-cache'
 import { SERVER_BOOTING_CODE } from './server-boot'
 import { bumpPermissionRevision, type ApiError } from './transport'
 import { resolveGateApproval } from '../api/dashboard-gate'
+import { scheduleTarget } from '../lib/schedule-target'
 import { pruneSchedules } from '../api/dashboard-schedule'
 import { err, ok, type Result } from '../lib/result'
 import { makeSignedInSession } from '../test-support/auth-session'
@@ -642,7 +643,7 @@ describe('core/mutation-outbox', () => {
     expect(mutationOutbox.entryForTarget('schedule', 's-1:sub-1')?.state.kind).toBe('rejected')
 
     await expect(pruneSchedules({ kind: 'selected', scheduleId: 's-2', instanceId: 'inst-2' })).rejects.toThrow()
-    expect(mutationOutbox.isTargetReconciling('schedule', 's-2')).toBe(true)
+    expect(mutationOutbox.isTargetReconciling('schedule', scheduleTarget('s-2', 'inst-2'))).toBe(true)
 
     const cancelSched = await writeSchedule(
       'cancel',
@@ -655,7 +656,7 @@ describe('core/mutation-outbox', () => {
       {},
     )
     expect(cancelSched.ok).toBe(false)
-    expect(mutationOutbox.isTargetReconciling('schedule', 's-3')).toBe(true)
+    expect(mutationOutbox.isTargetReconciling('schedule', scheduleTarget('s-3', 'inst-3'))).toBe(true)
 
     // 5. Ask answer network drop -> reconciling
     const askRes = await sendAskAnswer({ askId: 'ask-1', keeper: 'k1' }, [])

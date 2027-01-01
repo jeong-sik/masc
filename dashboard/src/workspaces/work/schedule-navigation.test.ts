@@ -82,6 +82,7 @@ beforeEach(() => {
               payloadTargetSelector: 'keeper:desk',
               pageCursor: 'more',
               requestCount: 1,
+              truncated: true,
             }),
           })
         }

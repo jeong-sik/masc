@@ -686,6 +686,44 @@ def bars(s: Stage) -> dict[str, Spot]:
     return {str(row["name"]): Spot(float(str(row["x"])), float(str(row["y"]))) for row in s.target.rows("bar")}
 
 
+def keys(s: Stage) -> Counter[str]:
+    """How many each window of Target has had."""
+    return Counter(str(row["window"]) for row in s.target.rows("event") if row["type"] == [10, 0])
+
+
+def windows(s: Stage) -> list[str]:
+    """Those of Target, the one on top first."""
+    return s.worker.call("mac_windows", {"app": "Target"}).words.splitlines()[1:]
+
+
+def is_on_top(s: Stage, window: str, seconds: float) -> bool:
+    """An app puts its window up a moment after it has been asked to."""
+    return wait_for(lambda: f'"{window}"' in windows(s)[0], seconds)
+
+
+def they_come_to_it(s: Stage) -> None:
+    """The switcher brings all of its windows with them. To open it can bring one, and makes it the app to switch to."""
+    for come in (lambda: open_by_hand(s.app), switch_by_hand):
+        put_up_cover(s.cover)
+        come()
+        s.expect(wait_for(lambda: not s.cover.is_in_front(), 5), "they come to the app", s.cover.rows())
+    time.sleep(1)
+
+
+def they_go_to(s: Stage, window: str) -> None:
+    click_by_hand(bars(s)[window])
+    s.expect(is_on_top(s, window, 2), f"they go to {window}", windows(s))
+    time.sleep(1.5)
+
+
+def they_are_in(s: Stage, window: str, when: str) -> None:
+    s.expect(is_on_top(s, window, 0.5), f"{window} is on top {when}", windows(s))
+    before = keys(s)
+    type_by_hand(KEY_X)
+    wait_for(lambda: keys(s) != before, 2)
+    s.expect(keys(s) - before == Counter([window]), f"and has the keyboard {when}", keys(s) - before)
+
+
 def what_a_run_brings_up_goes_below_the_window_of_somebody_there(s: Stage) -> None:
     """They are in another window of the app that the run uses, and look on or type. Then they go to another one."""
     look = s.look()
@@ -693,52 +731,76 @@ def what_a_run_brings_up_goes_below_the_window_of_somebody_there(s: Stage) -> No
     wait = step("waitForTimeout", milliseconds=1500)
     details = s.run(click(look.number('button "Edge…"')), second, step("waitForWindow", title="Details"))
     s.went_well(details)
-    pointed, bar = pointer(), bars(s)
-
-    def keys() -> Counter[str]:
-        return Counter(str(row["window"]) for row in s.target.rows("event") if row["type"] == [10, 0])
-
-    def windows() -> list[str]:
-        """The one on top first."""
-        return s.worker.call("mac_windows", {"app": "Target"}).words.splitlines()[1:]
-
-    def they_go_to(window: str) -> None:
-        click_by_hand(bar[window])
-        s.expect(wait_for(lambda: f'"{window}"' in windows()[0], 2), f"they go to {window}", windows())
-        time.sleep(1.5)
-
-    def they_are_in(window: str, when: str) -> None:
-        # An app puts its window up a moment after it has been asked to.
-        is_on_top = wait_for(lambda: f'"{window}"' in windows()[0], 0.5)
-        s.expect(is_on_top, f"{window} is on top {when}", windows())
-        before = keys()
-        type_by_hand(KEY_X)
-        wait_for(lambda: keys() != before, 2)
-        s.expect(keys() - before == Counter([window]), f"and has the keyboard {when}", keys() - before)
-
+    pointed = pointer()
     try:
         hide("Cover")
         subprocess.run(["open", s.app], check=True)
         for they_type, is_open, goes_on in itertools.product((False, True), repeat=3):
             if not is_open:
                 s.went_well(s.worker.run(details.window, press("Meta+w")))
-            is_there = any('"Details"' in told for told in windows())
-            s.expect(is_there == is_open, "the other window is as it is to be", windows())
-            they_go_to("Edge")
+            is_there = any('"Details"' in told for told in windows(s))
+            s.expect(is_there == is_open, "the other window is as it is to be", windows(s))
+            they_go_to(s, "Edge")
             steps = [second, wait, save] if goes_on else [second]
-            before = keys()
+            before = keys(s)
             s.went_well(run_while_they_type(s, *steps) if they_type else s.run(*steps))
             when = (f"after a run that brings up {'an old' if is_open else 'a new'} window"
                     f"{' and goes on' if goes_on else ''}, while they {'type' if they_type else 'look on'}")
-            s.fact(f"where their keys went {when}", dict(keys() - before))
-            they_are_in("Edge", when)
+            s.fact(f"where their keys went {when}", dict(keys(s) - before))
+            they_are_in(s, "Edge", when)
         for window in ("Details", "Things"):
-            they_go_to("Edge")
+            they_go_to(s, "Edge")
             call = s.worker.begin("mac_run", {"window": s.window, "steps": [save, wait, wait, save]}, "ada")
             time.sleep(2)
-            click_by_hand(bar[window])
+            s.fact(f"the windows as they go to {window}, which lies in the same place as the other one", windows(s))
+            click_by_hand(bars(s)[window])
             s.went_well(s.worker.finish(call))
-            they_are_in(window, "when they have gone there in a run")
+            they_are_in(s, window, "when they have gone there in a run")
+    finally:
+        put_up_cover(s.cover)
+        put_pointer(pointed)
+
+
+def whoever_comes_back_to_an_app_has_their_window_on_top(s: Stage) -> None:
+    """A run brings up another one over it before they go, or while they are away. Or the app is busy with that one."""
+    look = s.look()
+    second, wait = click(look.number('button "Second…"')), step("waitForTimeout", milliseconds=1500)
+    details = s.run(click(look.number('button "Edge…"')), second, step("waitForWindow", title="Details"))
+    s.went_well(details)
+    pointed = pointer()
+
+    def they_work_in_edge() -> None:
+        s.went_well(s.worker.run(details.window, press("Meta+w")))
+        they_come_to_it(s)
+        they_go_to(s, "Edge")
+        s.cover.forget()
+
+    try:
+        for is_up, come_back_in_the_run in itertools.product((True, False), repeat=2):
+            when = (f"when it has come {'before they went' if is_up else 'while they were away'}, and they come back "
+                    f"{'in' if come_back_in_the_run else 'after'} the run")
+            they_work_in_edge()
+            steps = [second, *[wait] * 5] if is_up else [wait, wait, second, *[wait] * 3]
+            call = s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
+            time.sleep(1.5)
+            s.expect(is_on_top(s, "Details" if is_up else "Edge", 0.5), f"they go {when}", windows(s))
+            switch_by_hand()
+            s.expect(wait_for(s.cover.is_in_front, 2), f"to another app {when}", s.cover.rows())
+            time.sleep(3)
+            over = s.cover.lies_under("Target")
+            s.expect(not over, f"nothing of the run lies over that one {when}", over)
+            if come_back_in_the_run:
+                switch_by_hand()
+                time.sleep(1)
+                they_are_in(s, "Edge", f"at once {when}")
+            s.went_well(s.worker.finish(call))
+            if not come_back_in_the_run:
+                switch_by_hand()
+                time.sleep(SOON)
+            they_are_in(s, "Edge", when)
+        they_work_in_edge()
+        s.went_well(s.run(click(look.number('button "Busy…"')), *[wait] * 5))
+        they_are_in(s, "Edge", "after a run that has kept the app busy")
     finally:
         put_up_cover(s.cover)
         put_pointer(pointed)
@@ -1156,27 +1218,38 @@ def a_run_that_is_called_off_lets_go(s: Stage) -> None:
 
 
 def whoever_is_in_the_app_of_a_run_that_is_called_off_types_on(s: Stage) -> None:
-    """They are in another window of it, and the run has the keyboard in its own one."""
+    """They are in another window of it. The run has the keyboard in its own one, or has brought up a third over theirs."""
     look = s.look()
-    second = s.run(click(look.number('button "Second…"')), step("waitForWindow"))
-    s.went_well(s.worker.run(second.window, click(second.number('text field "Detail"'))))
-    type_by_hand(ARROW_RIGHT)
-    subprocess.run(["open", s.app], check=True)
-    s.expect(wait_for(lambda: not s.cover.is_in_front(), 5), "they go to the app", s.cover.rows())
-    time.sleep(1)
-    steps = [click(look.number('button "Save"')), step("waitForTimeout", milliseconds=20_000)]
-    s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
-    s.expect(wait_for(lambda: "Save" in s.target.names("pressed")), "a run works there", s.target.names("pressed"))
-    time.sleep(1)
-    began = time.monotonic()
-    s.worker.process.send_signal(signal.SIGTERM)
-    s.worker.process.wait(timeout=10)
-    seconds = time.monotonic() - began
-    s.expect(seconds < PATIENCE_OF_MASC, "the worker ends before masc would make it", seconds)
-    type_by_hand(KEY_X)
-    s.expect(wait_for(lambda: s.texts().get("Detail") == "x", 2), "their key goes to their window", s.texts())
-    s.worker = s.worker.successor()
-    put_up_cover(s.cover)
+    details = s.run(click(look.number('button "Edge…"')), click(look.number('button "Second…"')),
+                    step("waitForWindow", title="Details"))
+    s.went_well(details)
+    pointed = pointer()
+
+    def call_it_off() -> None:
+        began = time.monotonic()
+        s.worker.process.send_signal(signal.SIGTERM)
+        s.worker.process.wait(timeout=10)
+        seconds = time.monotonic() - began
+        s.expect(seconds < PATIENCE_OF_MASC, "the worker ends before masc would make it", seconds)
+        s.worker = s.worker.successor()
+
+    try:
+        they_come_to_it(s)
+        for theirs, button in (("Details", "Save"), ("Edge", "Second…")):
+            if theirs != "Details":
+                s.went_well(s.worker.run(details.window, press("Meta+w")))
+            they_go_to(s, theirs)
+            steps = [click(look.number(f'button "{button}"')), step("waitForTimeout", milliseconds=20_000)]
+            s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
+            time.sleep(2)
+            s.expect(is_on_top(s, "Details", 2), f"a run has pressed {button}, and Details is on top", windows(s))
+            call_it_off()
+            they_are_in(s, theirs, f"after a run that has pressed {button}")
+            look = s.look()
+        s.expect(s.target.names("pressed") == ["Save"], "the runs have worked there", s.target.rows("pressed"))
+    finally:
+        put_up_cover(s.cover)
+        put_pointer(pointed)
 
 
 @behind
@@ -1655,7 +1728,8 @@ SCENARIOS: tuple[Scenario, ...] = (
     an_app_that_is_busy_is_waited_for, what_never_rests_is_named, what_never_rests_holds_a_run_up_once,
     a_window_in_the_dock, an_app_that_fills_the_screen_is_used_from_another_one,
     an_app_on_the_desktop_is_used_from_one_that_fills_the_screen, an_app_has_windows_in_two_spaces,
-    what_a_run_brings_up_goes_below_the_window_of_somebody_there, somebody_is_in_the_other_window_of_the_app,
+    what_a_run_brings_up_goes_below_the_window_of_somebody_there, whoever_comes_back_to_an_app_has_their_window_on_top,
+    somebody_is_in_the_other_window_of_the_app,
     whoever_comes_to_an_app_types_where_they_look,
     no_window_comes_up_for_somebody_at_the_desktop,
     keys_by_hand_go_to_the_app_in_front, an_app_hears_when_nobody_uses_it_any_more, a_run_in_front_does_it_by_hand,

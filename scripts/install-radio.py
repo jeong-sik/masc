@@ -7,7 +7,7 @@ inside the MASC repository), stages an immutable package digest under
 signing keys, and writes the Lane Add-on declaration and Patchbay patch TOMLs.
 
 `install-radio.py upgrade` puts this checkout's radio in the place of an
-installed one, which keeps its options, webhooks and cables.
+installed one, following the station roster while preserving the operator's edits.
 """
 
 from __future__ import annotations
@@ -888,8 +888,6 @@ def _publish_pair(declaration: Path, patch: Path, next_declaration: str, next_pa
     if upgrade_from is not None:
         if old_declaration != upgrade_from:
             raise ValueError("The radio installation changed while preparing the upgrade.")
-        if tomllib.loads(upgrade_from).get("webhooks", []) != tomllib.loads(next_declaration).get("webhooks", []):
-            raise ValueError("The upgrade would change the station's webhooks.")
     plan = json.dumps([str(declaration), old_declaration, old_patch, next_declaration, next_patch, review_routes])
     publish_id = hashlib.sha256(plan.encode()).hexdigest()
     changed = (old_declaration, old_patch) != (next_declaration, next_patch)
@@ -1043,14 +1041,16 @@ def _plan(program: Path, request: dict) -> dict:
         plan = json.loads(result.stdout)
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
         raise ValueError("Cannot read this build's radio publication plan") from exc
-    fields = {"manifest", "webhooks", "bindings", "channels", "added_cables"}
-    if request["action"] == "publish":
-        fields.add("patch")
+    texts = {"manifest", "webhooks", "ports", "webhook_changes"}
+    fields = texts | {"patch", "bindings", "channels", "added_cables", "removed_cables"}
     if (not isinstance(plan, dict) or set(plan) != fields
-            or not all(isinstance(plan[k], str) for k in fields - {"bindings", "channels", "added_cables"})
-            or not isinstance(plan["added_cables"], list)
-            or not all(isinstance(c, dict) and set(c) == {"id", "from", "to", "wake"}
-                       and all(isinstance(v, str) and v for v in c.values()) for c in plan["added_cables"])
+            or not all(isinstance(plan[k], str) for k in texts)
+            or (plan["patch"] is not None and not isinstance(plan["patch"], str))
+            or (plan["patch"] is None) != (request["action"] == "upgrade" and "patch" not in request)
+            or not all(isinstance(plan[k], list) and all(
+                isinstance(c, dict) and set(c) == {"id", "from", "to", "wake"}
+                and all(isinstance(v, str) and v for v in c.values()) for c in plan[k])
+                for k in ("added_cables", "removed_cables"))
             or not all(isinstance(plan[k], list) and all(isinstance(v, str) and v for v in plan[k])
                        for k in ("bindings", "channels"))):
         raise ValueError("Invalid radio publication plan")
@@ -1150,6 +1150,24 @@ def _review_routes(program: Path, config: Path, installation: str, *, replacing:
     if not any(route["walks"] for route in routes):
         raise ValueError(f"No enabled patch leads addon:{installation}/{installation}.out.exact:script_verdict to a walk")
     return routes
+
+
+def _previous_inputs(declaration: Path, installed: str, releases: Path) -> dict:
+    manifest = _declared_manifest(declaration, installed)
+    if manifest is None or _release_name_for_path(manifest, releases) is None:
+        raise ValueError("The previous station does not name a published radio package")
+    package = manifest.parent
+    inputs = {
+        "declaration": installed,
+        "published_outputs": list(tomllib.loads(read_private_file(manifest).decode("utf-8"))["world"]["outputs"]),
+    }
+    for name, key in (("radio-ports.toml", "previous_ports"), ("patchbay.toml", "previous_policy")):
+        document = _installed_text(package / name)
+        if document is not None:
+            inputs[key] = document
+    if _package_digest(package) != package.name:
+        raise ValueError("The previous radio package does not match its digest")
+    return inputs
 
 
 def install_radio(args, *, upgrade_from: str | None = None) -> dict:
@@ -1323,8 +1341,11 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
         }
         if local_channel is not None:
             request["local_channel"] = local_channel
-        if upgrade:
-            request["declaration"] = upgrade_from
+        releases = workspace / "packages" / f".{installation}.published"
+        if upgrade_from is not None:
+            request.update(_previous_inputs(decl_path, upgrade_from, releases))
+            if installed is not None:
+                request["patch"] = installed
         else:
             request.update(steer=args.steer, review_to=args.review_to, connect_guests=args.connect_guest)
             if args.connect_guest:
@@ -1336,11 +1357,13 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
         plan = _plan(companion, request)
         manifest_text, webhook_blocks = plan["manifest"], plan["webhooks"]
         bindings = plan["bindings"]
-        patch_toml = installed if upgrade else plan["patch"]
+        patch_toml = plan["patch"]
         preserve_patch = not replacing and installed == patch_toml
 
-        (staging / "lane.toml").write_text(manifest_text, encoding="utf-8")
-        os.chmod(staging / "lane.toml", 0o600)
+        for name, document in (("lane.toml", manifest_text), ("radio-ports.toml", plan["ports"])):
+            with (staging / name).open("x", encoding="utf-8") as output:
+                output.write(document)
+            os.chmod(staging / name, 0o600)
         # Stamp source.json only when the staged package bytes match source_head
         # exactly; mismatched bytes must never carry HEAD's source ID, and
         # _release_source refuses any mismatch before touching live files.
@@ -1352,7 +1375,6 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
             os.chmod(staging / build_version.RECORD, 0o600)
 
         digest = _package_digest(staging)
-        releases = workspace / "packages" / f".{installation}.published"
         target = releases / digest
         manifest_path = target / "lane.toml"
         declaration_toml = (
@@ -1449,6 +1471,8 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
         "patch_path": str(patch_path),
         "patch_preserved": preserve_patch,
         "added_cables": plan["added_cables"],
+        "removed_cables": plan["removed_cables"],
+        "webhook_changes": plan["webhook_changes"],
         "presenter_review": review.value,
         "presenter_routes": routes,
         "channels": plan["channels"],
@@ -1463,7 +1487,7 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
 
 
 def _options(command: list[str]) -> list[str]:
-    """What _render_manifest put after the words of the template."""
+    """Options that follow the command in the station template."""
     return command[min(command.index(first) for first in ("--station-socket", "--base-path") if first in command):]
 
 
@@ -1520,7 +1544,8 @@ def upgrade_radio(args) -> str:
     options.dry_run, options.publish = False, plan["publish_id"]
     result = install_radio(options, upgrade_from=text)
     return (f"Published the radio of {result['source_commit'][:build_version.SHORT_COMMIT]} "
-            f"({result['digest'][:12]}). A running MASC starts it now.")
+            f"({result['digest'][:12]}). A running MASC starts it now."
+            + (f" Its webhooks follow station.toml: {result['webhook_changes']}." if result["webhook_changes"] else ""))
 
 
 def build_upgrade_parser() -> argparse.ArgumentParser:

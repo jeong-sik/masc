@@ -1,10 +1,10 @@
-(* Plan from the same station document that a publication will bind. The
-   publisher alone holds the filesystem lock. An upgrade can change only
-   the package. A named connection belongs to an explicit manual edit. *)
+(* A private, read-only request. The publisher supplies the station,
+   the package's policy and any previous installation. No network or DB. *)
 open Result.Syntax
 
 module Config = Radio_station.Config
 module FC = Patchbay_first_class
+module Installation = Radio_station.Installation
 module Patch = Patchbay_toml
 module Presenters = Radio_store.Presenters
 module Publication = Radio_station.Publication
@@ -38,7 +38,7 @@ let request input =
   let fields = match action with
     | Wiring -> manual
     | Publish -> package @ manual
-    | Upgrade -> "declaration" :: package in
+    | Upgrade -> [ "declaration"; "patch"; "previous_ports"; "previous_policy"; "published_outputs" ] @ package in
   let* () = Table.only ("action" :: "installation" :: "station" :: "policy" :: fields) doc in
   let* policy = Table.required (Wiring.policy ~wake) doc "policy" in
   let* () = match List.find_opt (fun name -> Option.is_none (FC.addon_output_port name)) (Wiring.shared policy) with
@@ -58,19 +58,32 @@ let request input =
     } in
     Ok (doc, action, installation, policy, roster, channels)
 
-let additions installation original (parsed : Patch.patch_doc) =
+let parse_patch id text =
+  Result.map_error Patch.parse_error_to_string (Patch.parse_toml ~id text)
+
+let cable_info (c : Patchbay_signal.cable) =
+  `Assoc [
+    "id", `String c.id; "from", `String (FC.out_jack_to_string c.from_jack);
+    "to", `String (FC.in_jack_to_string c.to_jack); "wake", `String (FC.wake_mode_to_string c.wake)
+  ]
+
+let patch_changes installation original result =
   let* existing = match original with
     | None -> Ok []
     | Some old ->
-      let+ patch = Result.map_error Patch.parse_error_to_string (Patch.parse_toml ~id:installation old) in
-      List.map (fun (c : Patchbay_signal.cable) -> c.id) patch.cables in
-  let cable (c : Patchbay_signal.cable) =
-    if List.mem c.id existing then None
-    else Some (`Assoc [
-      "id", `String c.id; "from", `String (FC.out_jack_to_string c.from_jack);
-      "to", `String (FC.in_jack_to_string c.to_jack); "wake", `String (FC.wake_mode_to_string c.wake)
-    ]) in
-  Ok (`List (List.filter_map cable parsed.cables))
+      let+ patch = parse_patch installation old in
+      patch.cables in
+  let* actual = match result with
+    | None -> Ok []
+    | Some text ->
+      let+ patch = parse_patch installation text in
+      patch.cables in
+  let difference before after =
+    let ids = List.map (fun (c : Patchbay_signal.cable) -> c.id) before in
+    let missing (c : Patchbay_signal.cable) = not (List.mem c.id ids) in
+    `List (List.map cable_info (List.filter missing after)) in
+  let patch = match result with None -> `Null | Some text -> `String text in
+  Ok [ "patch", patch; "added_cables", difference existing actual; "removed_cables", difference actual existing ]
 
 let manual doc ~installation ~policy ~roster =
   let* steer = Table.flag doc "steer" in
@@ -88,38 +101,78 @@ let manual doc ~installation ~policy ~roster =
     | None, [] -> Ok (Wiring.patch plan)
     | None, _ :: _ -> Error "Connecting individual guests requires the existing station patch"
     | Some installed, _ -> Wiring.extend plan ~installed ~connect_guests in
-  let* parsed = Result.map_error Patch.parse_error_to_string (Patch.parse_toml ~id:installation result) in
-  let* () =
-    if not (List.is_empty connect_guests) && (not parsed.enabled || not (Patch.has_operator_authority parsed))
-    then Error "Connecting a guest requires an enabled operator patch"
-    else Ok () in
-  let+ added = additions installation patch parsed in
-  plan, [ "patch", `String result; "added_cables", added ]
+  let* () = match connect_guests with
+    | [] -> Ok ()
+    | _ :: _ ->
+      let* parsed = parse_patch installation result in
+      if parsed.enabled && Patch.has_operator_authority parsed then Ok ()
+      else Error "Connecting a guest requires an enabled operator patch" in
+  let+ edits = patch_changes installation patch (Some result) in
+  plan, steer, "", edits
+
+(* Before the first recorded roster, only complete equality can establish
+   the return mode. An output first introduced by this package cannot
+   have had an inbound webhook in the previous package. *)
+let adopt ~installation ~roster ~policy ~outputs ~declaration =
+  let prior = Wiring.offered policy ~outputs in
+  let make policy steer = Wiring.plan ~policy ~installation ~roster ~review_to:[] ~steer in
+  let* plain = make prior false in
+  let* steered = make prior true in
+  let* steer = Publication.upgrade ~declaration
+      ~plain:(Wiring.webhooks plain) ~steered:(Wiring.webhooks steered) in
+  let before = if steer then steered else plain in
+  let* after = make policy steer in
+  let+ changes = Publication.follow ~declaration ~previous:(Wiring.webhooks before)
+      ~planned:(Wiring.webhooks after) ~steer in
+  before, after, steer, changes
 
 let upgrade doc ~installation ~policy ~roster =
   let* declaration = Table.required text doc "declaration" in
-  let plan ~steer = Wiring.plan ~policy ~installation ~roster ~review_to:[] ~steer in
-  let* plain = plan ~steer:false in
-  let* steered = plan ~steer:true in
-  let+ use_returns = Publication.upgrade ~declaration
-      ~plain:(Wiring.webhooks plain) ~steered:(Wiring.webhooks steered) in
-  (if use_returns then steered else plain), [ "added_cables", `List [] ]
+  let* outputs = Table.texts text doc "published_outputs" in
+  let* patch = Table.given text doc "patch" in
+  let* receipt = Table.given (Installation.read ~installation) doc "previous_ports" in
+  let* old_policy = Table.given (Wiring.policy ~wake) doc "previous_policy" in
+  let* before, after, steer, changes = match receipt, old_policy with
+    | None, None -> adopt ~installation ~roster ~policy ~outputs ~declaration
+    | None, Some _ | Some _, None -> Error "Incomplete record of the previous radio ports"
+    | Some (previous, steer), Some prior ->
+      if Installation.complete_replacement ~before:previous ~after:roster then
+        (* Preserve the manual handoff for an entirely new station. *)
+        (match adopt ~installation ~roster ~policy ~outputs ~declaration with
+         | Error reason -> Error reason
+         | Ok _ -> Error "The on-air roster was replaced. Publish the station once by hand.")
+      else
+        let* before = Wiring.plan ~policy:prior ~installation ~roster:previous ~review_to:[] ~steer in
+        let* after = Wiring.plan ~policy ~installation ~roster ~review_to:[] ~steer in
+        let+ changes = Publication.follow ~declaration ~previous:(Wiring.webhooks before)
+            ~planned:(Wiring.webhooks after) ~steer in
+        before, after, steer, changes in
+  let* () =
+    if List.for_all (fun binding -> List.mem binding outputs) (Wiring.bindings before) then Ok ()
+    else Error "The previous radio ports disagree with the installed manifest" in
+  let* result = match patch with
+    | None -> Ok None
+    | Some installed -> Result.map Option.some (Wiring.follow ~before ~after ~installed) in
+  let+ edits = patch_changes installation patch result in
+  after, steer, changes, edits
 
 let answer input =
   let* doc, action, installation, policy, roster, channels = request input in
-  let* plan, edits = match action with
+  let* plan, steer, changes, edits = match action with
     | Upgrade -> upgrade doc ~installation ~policy ~roster
     | Wiring | Publish -> manual doc ~installation ~policy ~roster in
   let outputs = Wiring.outputs plan in
-  let+ changes = match action with
+  let+ payload = match action with
     | Wiring -> Ok (("outputs", `String outputs) :: edits)
     | Publish | Upgrade ->
       let* source = Table.required text doc "source" in
       let* command = Table.texts text doc "command" in
       let+ manifest = Publication.manifest ~source ~installation ~command ~shared:(Wiring.shared policy) ~outputs in
-      ("manifest", `String manifest) :: edits in
+      let ports = Installation.record ~installation ~roster ~steer in
+      ("manifest", `String manifest) :: ("ports", `String ports) ::
+      ("webhook_changes", `String changes) :: edits in
   `Assoc (("channels", strings channels) :: ("bindings", strings (Wiring.bindings plan)) ::
-          ("webhooks", `String (Wiring.webhooks plan)) :: changes)
+          ("webhooks", `String (Wiring.webhooks plan)) :: payload)
 
 let main () =
   match answer (In_channel.input_all stdin) with

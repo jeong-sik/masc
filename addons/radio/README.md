@@ -3650,6 +3650,20 @@ output in Patchbay if anyone should receive these notices. If the installed
 package already offers the output and its webhook was removed, the
 upgrade leaves the station alone.
 
+Each new package includes `radio-ports.toml`, a record of its station labels,
+roles in declaration order and return-line option. The package digest covers
+this file and `patchbay.toml`. An upgrade checks the previous package before
+changing a connection. It removes a departed person's cable only if every
+field still matches the cable that package would have installed. A cable
+the operator disconnected stays disconnected while its role continues.
+If a removal would erase a comment, the upgrade stops before publishing.
+
+On its first upgrade a package with no port record can still follow a
+change of guests. The installer checks names from guest permissions, wired
+Keeper inboxes and the current station against every previous private output
+in order. The complete webhook tables must match that plan. If a departure
+cannot be attributed or every presenter and guest changed, publish it by hand.
+
 If you took a webhook out, added one, changed one or moved one yourself, the
 upgrade names the difference and publishes nothing. Publish the station once by
 hand with its options, as described below, and it follows MASC again. That

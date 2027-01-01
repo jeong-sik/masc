@@ -3795,6 +3795,14 @@ before publishing. Adoption of an existing directory requires atomic name
 exchange on macOS or Linux. If this step fails, the new declaration is
 already active. Keep other installers stopped and rerun the publisher. Keep the declaration and patch as regular files.
 
+If `--config-dir` selects another configuration, its declaration owns a
+separate store. Its path is `packages/.<id>.published.<scope>`, where
+`scope` is the SHA-256 of the absolute declaration path. This keeps
+`--keep-releases` local to that configuration. Only the default configuration
+manages the shared public link, previous archive and receiver releases.
+Republish older custom configurations before pruning their former shared
+store. Use the reported `manifest_path` to locate each active package.
+
 The publisher copies `masc-addon-worker` from the MASC installation into the
 immutable station package. It asks that copy for the publication plan,
 checks the radio protocol and includes the

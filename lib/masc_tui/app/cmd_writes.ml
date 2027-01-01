@@ -123,15 +123,21 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
     say (Reply_browser_op_receipt { request; modal_submission_id; result })
   in
   match req with
-  | Post_ask_answer { keeper; ask_id; answers } ->
+  | Post_ask_answer { keeper; expected_actor; expected_workspace; ask_id; answers } ->
       let send () =
-        read (Wire_approvals.decode_ask_recorded ~ask_id ~answer_count:(List.length answers))
+        Executor_http.post_and_decode ~expected_status:200 ~wait t ~path ~body
+          ~decode:(Wire_approvals.decode_ask_recorded ~keeper ~expected_actor ~expected_workspace
+                     ~ask_id ~question_ids:(List.map fst answers))
       in
       decided Decision_ask_answered ~attention_id:("ask:" ^ ask_id) ~keeper ~target_id:ask_id
         ~send (Say.make ~ko:"답변 기록됨" ~en:"Answer recorded")
-  | Post_tool_approval { keeper; approval_id; decision; _ } ->
+  | Post_tool_approval { keeper; expected_actor; expected_workspace; tool_call_id; approval_id; decision } ->
       let attention_id = "tool:" ^ approval_id in
-      let result = read Wire_approvals.decode_tool_approval_outcome in
+      let result =
+        Executor_http.post_and_decode ~expected_status:200 ~wait t ~path ~body
+          ~decode:(Wire_approvals.decode_tool_approval_outcome ~keeper ~expected_actor ~expected_workspace
+                     ~tool_call_id ~approval_id ~decision)
+      in
       say (Reply_tool_approval { keeper; approval_id; attention_id; decision; result })
   | Post_gate_resolution { id; approved; _ } ->
       gate_decided ~id ~approved ~remember_rule:false ~rule_expires_at:None

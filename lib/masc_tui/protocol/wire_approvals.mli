@@ -84,6 +84,7 @@ val encode_ask_answer :
   keeper:string ->
   ask_id:string ->
   ?session_id:string ->
+  ?expected_workspace:Wire_common.expected_workspace ->
   answers:(string * ask_response) list ->
   unit ->
   Yojson.Safe.t
@@ -91,8 +92,9 @@ val encode_ask_answer :
     ["ask_id"], and tagged ["answers"] items. *)
 
 val decode_ask_recorded :
-  ask_id:string -> answer_count:int -> Yojson.Safe.t -> (unit, string) result
-(** A recorded submission names this question and the number of answers.
+  keeper:string -> expected_actor:string -> expected_workspace:Wire_common.expected_workspace option ->
+  ask_id:string -> question_ids:string list -> Yojson.Safe.t -> (unit, string) result
+(** A recorded submission names this question and each submitted item exactly once.
     The separate open count may be explicitly unavailable (null).
     It makes no claim about a subsequent Keeper turn. *)
 
@@ -117,6 +119,8 @@ type tool_approval_outcome =
           reached nothing. *)
 
 val decode_tool_approval_outcome :
+  keeper:string -> expected_actor:string -> expected_workspace:Wire_common.expected_workspace option ->
+  tool_call_id:string -> approval_id:string -> decision:tool_approval_decision ->
   Yojson.Safe.t -> (tool_approval_outcome, string) result
-(** Decode the [{settled, remembered}] answer of
+(** Check the caller, target and decision before interpreting the outcome of
     [POST /api/v1/keepers/tool-approval]. Both true is an error. *)

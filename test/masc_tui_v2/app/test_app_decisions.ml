@@ -58,15 +58,63 @@ let decisions () =
   in
   List.iter (unknown approve Cmd.Get_gate_pending)
     [ conflicting; `Null; `Assoc []; response ~target:"other" (); response ~decision:"reject" () ];
-  let ask = Cmd.Post_ask_answer { keeper = "alpha"; ask_id = "q";
+  let workspace : Wire_common.expected_workspace =
+    { base_path = "/project"; masc_root = "/project/.masc" }
+  in
+  let expected_workspace = Some workspace in
+  let expected_actor = "operator-admin" in
+  let scope = Wire_common.encode_expected_workspace workspace in
+  let other = Wire_common.encode_expected_workspace { workspace with masc_root = "/another" } in
+  let ask = Cmd.Post_ask_answer { keeper = "alpha"; expected_actor; expected_workspace; ask_id = "q";
                                   answers = [ "part-1", Ask_wrote "ok"; "part-2", Ask_skipped ] } in
-  let answer ?(recorded = true) ?(count = 2) ?(ask_id = "q") ?(remaining = `Int 0) () =
+  let fields = Yojson.Safe.Util.to_assoc (Cmd.post_request_body ask) in
+  Alcotest.(check bool) "the server derives identity while the client names its workspace" true
+    (not (List.mem_assoc "actor" fields || List.mem_assoc "expected_actor" fields)
+     && List.assoc_opt "expected_workspace" fields = Some scope);
+  let answer ?(recorded = true) ?(count = 2) ?(ask_id = "q") ?(remaining = `Int 0)
+      ?(keeper = "alpha") ?(actor = expected_actor) ?(workspace = scope)
+      ?(ids = ["part-2"; "part-1"]) () =
     `Assoc [ "recorded", `Bool recorded; "ask_id", `String ask_id; "answer_count", `Int count;
-             "actor", `String "operator"; "open_remaining", remaining ]
+             "keeper", `String keeper; "actor", `String actor; "workspace", workspace;
+             "answered_question_ids", `List (List.map (fun id -> `String id) ids);
+             "open_remaining", remaining ]
   in
   List.iter (unknown ask (Cmd.Get_asks { keeper = None; include_resolved = false }))
     [ `String "queued"; `Assoc [ "ok", `Bool true ]; answer ~count:1 (); answer ~ask_id:"other" ();
-      answer ~recorded:false (); answer ~remaining:(`Int (-1)) (); answer ~remaining:(`String "0") () ];
+      answer ~recorded:false (); answer ~remaining:(`Int (-1)) (); answer ~remaining:(`String "0") ();
+      answer ~ids:["part-1"; "part-1"] (); answer ~ids:["part-1"; "part-3"] ();
+      answer ~keeper:"other" (); answer ~actor:"other" (); answer ~workspace:other ();
+      `Assoc (List.remove_assoc "open_remaining" (Yojson.Safe.Util.to_assoc (answer ()))) ];
+  let approval = Cmd.Post_tool_approval {
+    keeper = "alpha"; tool_call_id = "call-a"; approval_id = "approval-a";
+    expected_actor; expected_workspace; decision = Tool_deny;
+  } in
+  let decided ?(keeper = "alpha") ?(call = "call-a") ?(approval_id = "approval-a")
+      ?(actor = expected_actor) ?(workspace = scope) ?(decision = "deny")
+      ?(settled = true) ?(remembered = false) () =
+    `Assoc [ "keeper", `String keeper; "tool_call_id", `String call;
+             "approval_id", `String approval_id; "decision", `String decision;
+             "actor", `String actor; "workspace", workspace;
+             "settled", `Bool settled; "remembered", `Bool remembered ]
+  in
+  List.iter (unknown approval Cmd.Get_tool_approvals)
+    [ decided ~keeper:"other" (); decided ~decision:"approve" (); decided ~actor:"other" ();
+      decided ~workspace:other (); decided ~call:"other" (); decided ~approval_id:"other" ();
+      decided ~remembered:true (); `Assoc [ "settled", `Bool true; "remembered", `Bool false ];
+      `Assoc (("ok", `Bool false) :: Yojson.Safe.Util.to_assoc (decided ())) ];
+  let _, applied, _ = post m approval (decided ()) in
+  let _, later, _ = post m approval (decided ~settled:false ~remembered:true ()) in
+  let _, gone, reread = post m approval (decided ~settled:false ()) in
+  let denied model =
+    match recorded model with
+    | [ d ] -> d.kind = Work_store.Decision_tool_denied && d.keeper = Some "alpha"
+               && String.equal d.target_id "approval-a"
+    | _ -> false
+  in
+  Alcotest.(check bool) "settlement, later retry and no decision stay distinct" true
+    (denied applied && toast Model.Toast_success applied && denied later && toast Model.Toast_info later
+     && recorded gone = [] && toast Model.Toast_warning gone
+     && reread = [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_tool_approvals } ]);
   let _, known, _ = post m ask (answer ()) in
   Alcotest.(check bool) "a measured zero is accepted" true (toast Model.Toast_success known);
   let _, answered, _ = post m ask (answer ~remaining:`Null ()) in
@@ -75,6 +123,26 @@ let decisions () =
      | [ d ] -> d.kind = Work_store.Decision_ask_answered && d.keeper = Some "alpha"
                 && String.equal d.target_id "q" && toast Model.Toast_success answered
      | _ -> false)
+
+let deferred_decisions () =
+  with_writes ~status:202 @@ fun post ->
+  let m = Model.initial ~auth_session:Rbac.admin_session () in
+  let keeper = "alpha" and expected_workspace = None and expected_actor = "operator-admin" in
+  let check req fields refresh =
+    let body = `Assoc (("keeper", `String keeper) :: ("actor", `String expected_actor) :: fields) in
+    let _, after, cmds = post m req body in
+    Alcotest.(check bool) "202 never resolves a question or repeats a write" true
+      (after.work.recent_decisions_24h = [] && cmds = [ Cmd.Http_get { epoch = m.epoch; req = refresh } ])
+  in
+  check (Cmd.Post_tool_approval { keeper; expected_actor; expected_workspace;
+           approval_id = "a"; tool_call_id = "t"; decision = Tool_approve })
+    [ "tool_call_id", `String "t"; "approval_id", `String "a"; "decision", `String "approve";
+      "settled", `Bool true; "remembered", `Bool false ] Cmd.Get_tool_approvals;
+  check (Cmd.Post_ask_answer { keeper; expected_actor; expected_workspace;
+           ask_id = "q"; answers = ["part", Ask_skipped] })
+    [ "ask_id", `String "q"; "answer_count", `Int 1; "recorded", `Bool true;
+      "answered_question_ids", `List [`String "part"]; "open_remaining", `Int 0 ]
+    (Cmd.Get_asks { keeper = None; include_resolved = false })
 
 let gate_writes () =
   with_writes @@ fun post ->
@@ -358,5 +426,6 @@ let suites =
         lost_correction_response;
       Alcotest.test_case "A correction confirms its target, verdict and sharing choice" `Quick harness_corrections;
       Alcotest.test_case "Goal drops require the intended reason, phase and outbox disposition" `Quick goal_drop;
+      Alcotest.test_case "Deferred decisions remain unconfirmed" `Quick deferred_decisions;
       Alcotest.test_case "Ask and Gate replies distinguish resolution from rule and audit" `Quick decisions;
       Alcotest.test_case "Gate and recovery writes distinguish commitment, audit and skipped rows" `Quick gate_writes ] ]

@@ -10,15 +10,22 @@ let active_attention_query (m : Model.t) =
   then m.work.filter_query
   else ""
 
+let decision_actor session access =
+  match Rbac.decide session access, session with
+  | Rbac.Denied reason, _ -> Error reason
+  | Rbac.Allowed, Rbac.Signed_in { principal; _ } -> Ok principal.id
+  | Rbac.Allowed, (Rbac.Probing_health | Rbac.Probing_identity _ | Rbac.Signed_out _ | Rbac.Auth_unavailable _) ->
+      Error Rbac.Probing_auth
+
 let submit_ask_choice ~now (ask : Wire_approvals.ask_row) ~choice_1based (m : Model.t)
     =
   match
-    Rbac.decide m.auth_session
+    decision_actor m.auth_session
       (Rbac.Keeper_answer { viewer_can_answer = ask.viewer_can_answer })
   with
-  | Rbac.Denied reason ->
+  | Error reason ->
       Notice.denied ~now reason m
-  | Rbac.Allowed ->
+  | Ok expected_actor ->
   match ask.questions with
   | [] ->
       ( Model.with_toast ~now ~level:Model.Toast_warning
@@ -50,6 +57,8 @@ let submit_ask_choice ~now (ask : Wire_approvals.ask_row) ~choice_1based (m : Mo
                 req =
                   Cmd.Post_ask_answer
                     {
+                      expected_actor;
+                      expected_workspace = Model.expected_workspace_of m;
                       keeper = ask.keeper;
                       ask_id = ask.ask_id;
                       answers =
@@ -66,7 +75,7 @@ let submit_ask_choice ~now (ask : Wire_approvals.ask_row) ~choice_1based (m : Mo
           in
           (next, [ cmd ]))
 
-let skip_all_ask_questions ~now (ask : Wire_approvals.ask_row) (m : Model.t) =
+let skip_all_ask_questions ~now ~expected_actor (ask : Wire_approvals.ask_row) (m : Model.t) =
   match ask.questions with
   | [] -> (m, [])
   | questions ->
@@ -87,7 +96,8 @@ let skip_all_ask_questions ~now (ask : Wire_approvals.ask_row) (m : Model.t) =
             epoch = m.epoch;
             req =
               Cmd.Post_ask_answer
-                { keeper = ask.keeper; ask_id = ask.ask_id; answers };
+                { expected_actor; expected_workspace = Model.expected_workspace_of m;
+                  keeper = ask.keeper; ask_id = ask.ask_id; answers };
           }
       in
       let next =
@@ -106,14 +116,14 @@ let submit_ask_modal ~now (m : Model.t) =
     Option.map
       (fun modal ->
         let access = Rbac_policy.route_access_of_ask_modal modal in
-        (Rbac.decide m.auth_session access, modal))
+        (decision_actor m.auth_session access, modal))
       m.ask_modal
   in
   match modal_access with
   | None -> (m, [])
-  | Some (Rbac.Denied reason, _) ->
+  | Some (Error reason, _) ->
       Notice.denied ~now reason m
-  | Some (Rbac.Allowed, modal) -> (
+  | Some (Ok expected_actor, modal) -> (
       match Ask_modal_draft.ask_live_status m modal with
       | Model.Ask_live_closed ->
           ( Model.with_toast ~now ~level:Model.Toast_warning
@@ -169,6 +179,8 @@ let submit_ask_modal ~now (m : Model.t) =
                         req =
                           Cmd.Post_ask_answer
                             {
+                              expected_actor;
+                              expected_workspace = Model.expected_workspace_of m;
                               keeper = modal.ask.keeper;
                               ask_id = modal.ask.ask_id;
                               answers;
@@ -200,10 +212,10 @@ let submit_ask_modal ~now (m : Model.t) =
 
 let fast_approve_top ~now (m : Model.t) =
   let entry, access = Rbac_policy.fast_approval_target m in
-  match Rbac.decide m.auth_session access with
-  | Rbac.Denied reason ->
+  match decision_actor m.auth_session access with
+  | Error reason ->
       Notice.denied ~now reason m
-  | Rbac.Allowed ->
+  | Ok expected_actor ->
   match entry with
   | None -> (m, [])
   | Some entry -> (
@@ -220,6 +232,7 @@ let fast_approve_top ~now (m : Model.t) =
                 req =
                   Cmd.Post_tool_approval
                     {
+                      expected_actor;
                       keeper = ta.keeper;
                       tool_call_id = ta.tool_call_id;
                       approval_id = ta.approval_id;
@@ -253,10 +266,10 @@ let fast_approve_top ~now (m : Model.t) =
 
 let fast_deny_top ~now (m : Model.t) =
   let entry, access = Rbac_policy.fast_approval_target m in
-  match Rbac.decide m.auth_session access with
-  | Rbac.Denied reason ->
+  match decision_actor m.auth_session access with
+  | Error reason ->
       Notice.denied ~now reason m
-  | Rbac.Allowed ->
+  | Ok expected_actor ->
   match entry with
   | None -> (m, [])
   | Some entry -> (
@@ -273,6 +286,7 @@ let fast_deny_top ~now (m : Model.t) =
                 req =
                   Cmd.Post_tool_approval
                     {
+                      expected_actor;
                       keeper = ta.keeper;
                       tool_call_id = ta.tool_call_id;
                       approval_id = ta.approval_id;
@@ -283,7 +297,7 @@ let fast_deny_top ~now (m : Model.t) =
           in
           ({ m with attention }, [ cmd ])
       | Attention.Payload_gate g -> Nav_forms.open_inline_modal m (Nav.Gate_reject g.id)
-      | Attention.Payload_ask ask -> skip_all_ask_questions ~now ask m
+      | Attention.Payload_ask ask -> skip_all_ask_questions ~now ~expected_actor ask m
       | Attention.Payload_goal_confirmation g ->
           let next, cmds = Nav_jump.jump_to_goal ~zoomed:true m g.id in
           ( Model.with_toast ~now ~level:Model.Toast_info

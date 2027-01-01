@@ -244,11 +244,14 @@ type config_submission = {
 
 type post_request =
   | Post_ask_answer of {
+      expected_actor : string;
+      expected_workspace : Wire_common.expected_workspace option;
       keeper : string;
       ask_id : string;
       answers : (string * Wire_approvals.ask_response) list;
     }
   | Post_tool_approval of {
+      expected_actor : string;
       keeper : string;
       tool_call_id : string;
       approval_id : string;
@@ -1120,10 +1123,10 @@ let post_request_path = function
   | Post_browser_interact _ -> Wire_browser_lane.browser_lane_interact_path
 
 let post_request_body = function
-  | Post_ask_answer { keeper; ask_id; answers } ->
-      Wire_approvals.encode_ask_answer ~keeper ~ask_id ~answers ()
+  | Post_ask_answer { keeper; ask_id; answers; expected_workspace; expected_actor = _ } ->
+      Wire_approvals.encode_ask_answer ~keeper ~ask_id ~answers ?expected_workspace ()
   | Post_tool_approval
-      { keeper; tool_call_id; approval_id; decision; expected_workspace } ->
+      { keeper; tool_call_id; approval_id; decision; expected_workspace; expected_actor = _ } ->
       Wire_approvals.encode_tool_approval_decision ~keeper ~tool_call_id ~approval_id
         ~decision ?expected_workspace ()
   | Post_gate_resolution { id; approved; reason; via = _ } ->

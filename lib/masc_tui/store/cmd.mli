@@ -263,11 +263,14 @@ type config_submission = {
 
 type post_request =
   | Post_ask_answer of {
+      expected_actor : string;
+      expected_workspace : Wire_common.expected_workspace option;
       keeper : string;
       ask_id : string;
       answers : (string * Wire_approvals.ask_response) list;
     }
   | Post_tool_approval of {
+      expected_actor : string;
       keeper : string;
       tool_call_id : string;
       approval_id : string;

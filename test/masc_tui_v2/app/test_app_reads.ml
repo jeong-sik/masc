@@ -1777,11 +1777,13 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
     [
       ( "Post_ask_answer"
       , Cmd.Post_ask_answer
-          { keeper = "alpha"; ask_id = "ask-1"; answers = [] } );
+          { keeper = "alpha"; expected_actor = "operator"; expected_workspace = None;
+            ask_id = "ask-1"; answers = [ "q", Masc_tui_protocol.Wire_approvals.Ask_skipped ] } );
       ( "Post_tool_approval"
       , Cmd.Post_tool_approval
           {
             keeper = "alpha";
+            expected_actor = "operator";
             tool_call_id = "tc-1";
             approval_id = "ap-1";
             decision = Masc_tui_protocol.Wire_approvals.Tool_approve;

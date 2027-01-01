@@ -484,9 +484,14 @@ let test_wire_work () =
   (* The tool-approval answer, with the fields the route writes in
      server_routes_http_keeper_control.ml. *)
   let approval_answer ~settled ~remembered =
-    Wire_approvals.decode_tool_approval_outcome
+    Wire_approvals.decode_tool_approval_outcome ~keeper:"k1" ~expected_actor:"operator"
+      ~expected_workspace:None ~tool_call_id:"tc-1" ~approval_id:"ap-1"
+      ~decision:Wire_approvals.Tool_approve
       (`Assoc
         [
+          ("keeper", `String "k1");
+          ("tool_call_id", `String "tc-1");
+          ("approval_id", `String "ap-1");
           ("settled", `Bool settled);
           ("remembered", `Bool remembered);
           ("decision", `String "approve");

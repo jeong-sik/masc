@@ -15,7 +15,9 @@ nothing. Neither source numbers nor list order indicate recency or relevance.
 An explicit correction can resolve a disagreement. If the available text
 does not settle which of two incompatible answers applies, keep both.
 
-Return only one JSON object with verdict and sources. Use these verdicts.
+Return one JSON object with verdict and sources. For a conflict also
+include opposing_sources. For any other verdict omit opposing_sources
+or leave it empty.
 
 - supported means the evidence answers an open question or affirms the
   proposition being checked. Cite the most direct answer first.
@@ -23,7 +25,7 @@ Return only one JSON object with verdict and sources. Use these verdicts.
   assumption of the question. Cite the counterevidence first.
 - conflicting means incompatible answers remain. Put the citations for
   one answer in sources and those for the other in opposing_sources.
-  Each side must have its own evidence. Use both arrays only for this verdict.
+  Each side must have its own evidence.
 - insufficient means the evidence cannot answer the question. Cite nothing.
 
 Each array holds integer numbers from memories in decreasing order of

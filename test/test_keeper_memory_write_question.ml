@@ -13,7 +13,7 @@ module Request = Keeper_memory_search_request
 let () = Mirage_crypto_rng_unix.use_default ()
 let keeper = "archivist"
 
-let order endpoint =
+let order ~two_models endpoint =
   Printf.sprintf
     {|[runtime]
 default = "main"
@@ -29,13 +29,19 @@ key = "OPENROUTER_API_KEY"
 [runtime.services.openrouter.models."z-ai/glm-5.3-flash"]
 tools-support = true
 max-context = 128000
+[runtime.services.openrouter.models."deepseek/deepseek-v4-flash"]
+tools-support = true
+max-context = 128000
 [runtime.orders.main]
-steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
+steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }%s]
 |}
     endpoint
+    (if two_models then {|, { service = "openrouter", model = "deepseek/deepseek-v4-flash" }|}
+     else "")
 ;;
 
-let with_reader f =
+let with_reader ?(two_models = false)
+      ?(respond = fun reply i body -> `OK, F.openai_response (reply i body)) f =
   with_temp_dir @@ fun root ->
   let base_path = Unix.realpath root in
   Masc_test_deps.with_workspace base_path @@ fun () ->
@@ -71,10 +77,9 @@ let with_reader f =
     let prompts = Masc_test_deps.source_path "config/prompts" in
     Prompt_registry.set_markdown_dir prompts;
     Prompt_registry.load_prompts_from_directory prompts;
-    let server = F.start_server ~sw ~net ~clock
-        (F.Reply_with (fun i body -> `OK, F.openai_response (reply i body))) in
+    let server = F.start_server ~sw ~net ~clock (F.Reply_with (respond reply)) in
     let config_path = Filename.concat root "runtime.toml" in
-    Fs_compat.save_file config_path (order server.base_url);
+    Fs_compat.save_file config_path (order ~two_models server.base_url);
     (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
     Server_runtime_bootstrap.publish_exact_output_registry ();
     server
@@ -190,6 +195,27 @@ let alternate_only () =
 
 let ask = question "permit" "Is the permit valid today?"
 
+let transport_refusals () =
+  let respond _ i _ =
+    match i with
+    | 0 | 1 | 2 ->
+      `Request_entity_too_large,
+      {|{"error":{"message":"payload too large","type":"invalid_request_error"}}|}
+    | 3 -> `Bad_request, {|{"error":{"message":"bad request","type":"invalid_request_error"}}|}
+    | _ -> fail "unexpected retry"
+  in
+  with_reader ~two_models:true ~respond @@ fun ~fx:_ ~remember ~serve ~search ~events ->
+  let server = serve (fun _ _ -> fail "no usable answer") in
+  let empty = search ask |> success |> json_field "judgment" in
+  check string "the empty store" "no_candidates" (string_field "verdict" empty);
+  check int "no plan for the empty store" 0 (F.post_count server);
+  remember "The permit is valid today.";
+  refused Tool_result.Dependency_unavailable "memory_question_too_large" (search ask);
+  refused Tool_result.Dependency_unavailable "memory_question_expansion_failed" (search ask);
+  check int "both slots had their say on each request" 4 (F.post_count server);
+  check bool "neither failure records evidence" true (List.is_empty (events ()))
+;;
+
 let strict_answers () =
   with_reader @@ fun ~fx:_ ~remember ~serve ~search ~events ->
   let issued = "The permit is valid today." and revoked = "The permit is invalid today." in
@@ -237,7 +263,7 @@ let strict_answers () =
     (match_texts full);
   check (list string) "source grouping reaches the caller" ["a"; "b"; "a"]
     (Json.(member "judgment" full |> member "conflict_sides" |> to_list |> List.map to_string));
-  answer := verdict "refuted" [number revoked];
+  answer := verdict ~opposing:[] "refuted" [number revoked];
   let refuted = search ask |> success in
   check string "counterevidence" "refuted" (string_field "verdict" (json_field "judgment" refuted));
   check (list string) "no substituted source" [revoked] (match_texts refuted)
@@ -363,6 +389,16 @@ let boundaries () =
      Admission.with_admission ~config (fun () ->
        refused Tool_result.Dependency_unavailable "memory_question_order_busy" (search ask))
    | Seats_of (Scheduler_seats _) | Refused_before_seat -> fail "expected an HTTP slot");
+  let module Quota = Runtime_quota_window in
+  Quota.reset_for_testing ();
+  Fun.protect ~finally:Quota.reset_for_testing (fun () ->
+    let scope = Exact_lane_slots.quota_scope_of slot |> Option.get in
+    Quota.note_exhausted ~source:Quota.Provider_quota_refused ~scope
+      ~resets_at:(Time_compat.now () +. 3600.);
+    let held = search ask in
+    refused Tool_result.Dependency_unavailable "memory_question_models_resting" held;
+    check bool "quota held before dispatch" true
+      (held.failure_effect_disposition = Tool_result.Proven_pre_effect));
   check int "no unauthorized or nested dispatch" 0 (F.post_count server)
 ;;
 
@@ -370,6 +406,7 @@ let suites =
   [ "question",
     [ test_case "alternative-only evidence keeps the original version and scope" `Quick alternate_only
     ; test_case "numbered evidence, conflicts and abstention" `Quick strict_answers
+    ; test_case "only unanimous input refusals prove excessive size" `Quick transport_refusals
     ; test_case "original ranking and unseen candidates" `Quick original_page
     ; test_case "unverified and corrupt snapshots keep their own causes" `Quick unconfirmed_snapshot
     ; test_case "withdrawn order receives no evidence" `Quick order_withdrawn

@@ -8,16 +8,17 @@ val refusal_kind : refusal -> string
 val refusal_text : refusal -> string
 val failure_class : refusal -> Tool_result.tool_failure_class
 val refusal_fields : refusal -> (string * Yojson.Safe.t) list
-val effect : refusal -> Tool_result.failure_effect_disposition
+val effect_disposition : refusal -> Tool_result.failure_effect_disposition
+
+type answer
 
 val writer_failure
   :  keeper_name:string
+  -> answer:answer
   -> Librarian_store.stop Librarian_observation_laws.notice
   -> refusal
 (** A final check in the publishing tool lost the writer after [ask].
-    Keep its typed reason, even if the model had already answered. *)
-
-type answer
+    Keep its typed reason and whether any dispatch was admitted. *)
 
 val ask
   :  config:Workspace.config

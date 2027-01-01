@@ -523,7 +523,8 @@ aligns with `matches`. A null rank means the evidence came from outside the
 original candidate page. `selected_count` precedes the caller's `limit`.
 Questions require a limit of 2 through 10 so both sides of one conflict
 fit in a single response. For a conflict the model must submit two
-nonempty, disjoint lists, `sources` and `opposing_sources`. The host
+nonempty, disjoint lists, `sources` and `opposing_sources`. Other verdicts
+require `opposing_sources` to be omitted or empty. The host
 alternates their citations before applying the limit. The labels
 in `judgment.conflict_sides` align with the returned claims. They identify
 the two accounts as grouped by the model. A further question starts a new

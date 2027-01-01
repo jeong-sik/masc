@@ -83,7 +83,7 @@ let failure_class r = match r.problem with
     Tool_result.Dependency_unavailable
 ;;
 
-let effect r =
+let effect_disposition r =
   if r.may_have_sent then Tool_result.Effect_outcome_unknown else Tool_result.Proven_pre_effect
 ;;
 
@@ -111,16 +111,14 @@ let report ~keeper_name ~may_have_sent problem =
     | Exhausted (stage, _, visits) ->
       fst (stage_settings stage) ^ " " ^ Miss.describe ~invalid:"invalid answer" visits
     | Writer_unconfirmed notice -> Yojson.Safe.to_string (`Assoc (writer_fields notice))
-    | Access_denied | Snapshot_failed _ | Snapshot_changed | Order_busy -> snd (description problem)
+    | Snapshot_failed (Observation.Unreadable detail) -> detail
+    | Access_denied | Snapshot_failed (Observation.Undecodable _) | Snapshot_changed | Order_busy ->
+      snd (description problem)
   in
   let refusal = { problem; may_have_sent } in
   Log.Keeper.warn ~keeper_name "memory question %s %s" (refusal_kind refusal)
     (Observability_redact.redact_text detail);
   refusal
-;;
-
-let writer_failure ~keeper_name notice =
-  report ~keeper_name ~may_have_sent:true (Writer_unconfirmed notice)
 ;;
 
 type candidate = { fact : Fact.fact; query_rank : int option }
@@ -138,7 +136,12 @@ type answer =
   ; searches : int
   ; considered : int
   ; more_hits : bool
+  ; dispatched : bool
   }
+
+let writer_failure ~keeper_name ~answer notice =
+  report ~keeper_name ~may_have_sent:answer.dispatched (Writer_unconfirmed notice)
+;;
 
 let rec alternate left right =
   match left with
@@ -324,7 +327,7 @@ let verified (writer : Observation.assessment) =
 ;;
 
 let run ~(config : Workspace.config) ~keeper_name ~(binding : Keeper_memory_writers.binding)
-      ~query ~question ~before_send =
+      ~query ~question ~sent =
   let base_path = config.base_path in
   let* () = authorized ~base_path ~keeper_name in
   let read_current () =
@@ -350,7 +353,8 @@ let run ~(config : Workspace.config) ~keeper_name ~(binding : Keeper_memory_writ
   let* () = confirm () in
   match Observation.snapshot read with
   | None | Some ({ facts = []; _ }, _) ->
-    Ok (read, { judgment = No_candidates; searches = 0; considered = 0; more_hits = false })
+    Ok (read, { judgment = No_candidates; searches = 0; considered = 0; more_hits = false
+              ; dispatched = !sent })
   | Some ({ facts; _ }, _) ->
     let revision = Runtime.catalogue_revision () in
     let order = Keeper_meta_contract.runtime_route_of_keeper_name keeper_name in
@@ -378,7 +382,7 @@ let run ~(config : Workspace.config) ~keeper_name ~(binding : Keeper_memory_writ
     in
     let dispatch () =
       let+ () = check () in
-      before_send ()
+      sent := true
     in
     let ask ~stage ~shape input =
       call ~net ~clock ~base_path ~slots ~check:dispatch ~stage ~shape input
@@ -405,14 +409,13 @@ let run ~(config : Workspace.config) ~keeper_name ~(binding : Keeper_memory_writ
     if Observation.identity fresh <> image then Error Snapshot_changed
     else
       let+ () = check () in
-      fresh, { judgment; searches = List.length queries; considered; more_hits }
+      fresh, { judgment; searches = List.length queries; considered; more_hits; dispatched = !sent }
 ;;
 
 let ask ~config ~keeper_name ~binding ~query ~question =
   (* A measurement can itself send data. Only a failure before every
      successful dispatch preflight proves that no request could leave. *)
   let may_have_sent = ref false in
-  run ~config ~keeper_name ~binding ~query ~question
-    ~before_send:(fun () -> may_have_sent := true)
+  run ~config ~keeper_name ~binding ~query ~question ~sent:may_have_sent
   |> Result.map_error (fun problem -> report ~keeper_name ~may_have_sent:!may_have_sent problem)
 ;;

@@ -667,15 +667,15 @@ let keeper_memory_search_with_outcome
     let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
     let keepers_dir = binding.keepers_dir in
     let source_label = Request.source_name source in
-    let durable_answer ?journal read ~fact_jsons ~fact_total ~coverage ~read_errors ~read_error_fields
+    let durable_answer ?journal ?question read ~fact_jsons ~fact_total ~coverage ~read_errors ~read_error_fields
         ~matched_memory_ids ~verification_report ~observed_search =
       let match_count = List.length fact_jsons in
       let writer = Observation.finish ?journal read in
       let open Result.Syntax in
-      let* () = match intent, writer.warning with
-        | Question _, Some notice ->
-          Error (Question_refused (Question.writer_failure ~keeper_name:meta.name notice))
-        | Question _, None | Lookup, _ -> Ok ()
+      let* () = match question, writer.warning with
+        | Some (_, answer), Some notice ->
+          Error (Question_refused (Question.writer_failure ~keeper_name:meta.name ~answer notice))
+        | Some _, None | None, _ -> Ok ()
       in
       let read_errors =
         writer.incomplete || read_errors || coverage = Query_match.Index_unavailable
@@ -687,9 +687,9 @@ let keeper_memory_search_with_outcome
         ; "match_count", `Int match_count
         ; "matches", `List fact_jsons
         ]
-        @ (match intent with
-           | Request.Question question -> [ "question", `String question ]
-           | Lookup -> if match_count = 0 && not read_errors then ["no_match", `Bool true] else [])
+        @ (match question with
+           | Some (text, _) -> [ "question", `String text ]
+           | None -> if match_count = 0 && not read_errors then ["no_match", `Bool true] else [])
         @ ranking_coverage_fields coverage
         @ read_error_fields @ Observation.fields writer in
       Ok { output; match_count; durable_candidates = Some fact_total; read_errors; matched_memory_ids
@@ -791,7 +791,7 @@ let keeper_memory_search_with_outcome
         let facts, observations =
           List.map (fun fact -> emitted_fact (ordinary_match fact)) selected |> List.split
         in
-        durable_answer read ~fact_jsons:facts
+        durable_answer ~question:(question, answer) read ~fact_jsons:facts
           ~fact_total:(List.length (current_facts (Option.map fst snapshot)))
           ~coverage:Query_match.Complete ~read_errors:false ~read_error_fields:fields
           ~matched_memory_ids:(List.map Keeper_memory_os_types.memory_id selected)
@@ -961,7 +961,8 @@ let keeper_memory_search_with_outcome
             | [] -> Tool_result.Effect_outcome_unknown
             | _ :: _ -> Tool_result.Proven_post_effect in
           disposition, fields, artifacts
-        | Question_refused reason -> Question.effect reason, Question.refusal_fields reason, []
+        | Question_refused reason ->
+          Question.effect_disposition reason, Question.refusal_fields reason, []
         | Cursor_invalid | Cursor_scope_unsupported
         | Snapshot_read_failed _ | Source_revalidate_failed _ | Memory_log_read_failed _ ->
           Tool_result.Proven_pre_effect, [], [] in

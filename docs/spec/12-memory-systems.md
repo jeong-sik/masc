@@ -260,6 +260,22 @@ query and returns the ordered World facts with their zero-based positions
 on that page. `all_terms_count` counts all visible hits matching every term,
 including resources. The complete matches precede partial matches. A null
 count means the query was shortened and full coverage is unknown.
+
+For a sentence question, open `origin=world_question` with the same turn,
+reply and result index. The server checks the owning tool call and its exact
+question against the captured result. The response
+`masc.reply-world-question.v1` carries the question, `read_count`,
+`left_since_count` and `facts` in the order returned to the Keeper. The
+question stays out of the URL. The dashboard requests this check only when
+the operator opens it. This never calls the selection model again.
+
+The selected total is the number of returned facts plus `left_since_count`.
+It cannot exceed `read_count`. An empty page can therefore still show that
+some picks left the readable set. Only the returned versions can lead to
+history, even if some were revised while the model was choosing. Receipt
+order gives no search rank, literal term evidence or proof of use in the
+reply.
+
 The optional `reply_id` selects a specific reply within the turn.
 Only those facts can open `view=history` or an authorized `view=source`.
 A resource has no World fact coordinates. An absent sequence, repeated fact

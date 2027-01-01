@@ -45,10 +45,17 @@ type captured =
       ; all_terms_count : int option
       ; facts : captured_hit list
       }
+  | Question_page of
+      { question : string
+      ; read_count : int
+      ; left_since_count : int
+      ; facts : World_memory_fact_history.captured list
+      }
 
 val captured : input:Yojson.Safe.t -> payload:Yojson.Safe.t -> captured option
 (** For an authenticated, successful captured exchange with unique JSON
-    fields. [None] for a [question]. The request and result must agree. A search attests only the
-    World facts with their zero-based positions among all hits, including
-    resources when counting positions. A resource, missing
-    sequence or contradictory version cannot supply a fact. *)
+    fields. The request and result must agree. A search attests the World
+    facts at their zero-based positions among all hits, including resources.
+    A question records the facts returned after revalidation, in order, and
+    the two counts from the answer. It may have no facts left. Neither
+    a selection nor its order establishes relevance or use by the Keeper. *)

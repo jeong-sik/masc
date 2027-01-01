@@ -18,7 +18,7 @@ type lookup =
   ; fact_version : string
   }
 
-type world_tool = World_fact | World_search
+type world_tool = World_fact | World_search | World_question
 type world_origin = World_tool of world_tool | World_recall
 type world_evidence = History | Source of { event_seq : int }
 type world_view = Capture | Evidence of { fact_id : string; evidence : world_evidence }
@@ -104,6 +104,7 @@ let parse_lookup req =
       else Ok (Automatic_digest { turn_ref; index })
     | [ [ "world_fact" ] ] -> captured_world (World_tool World_fact)
     | [ [ "world_search" ] ] -> captured_world (World_tool World_search)
+    | [ [ "world_question" ] ] -> captured_world (World_tool World_question)
     | [ [ "world_recall" ] ] -> captured_world World_recall
     | [ [ _ ] ] -> Error "invalid origin"
     | _ -> Error "origin must occur exactly once with one value"
@@ -565,7 +566,16 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~manifest ~can_read_sou
            [ "query", `String query
            ; "all_terms_count", Json_encode.option (fun n -> `Int n) all_terms_count
            ; "facts", `List (List.map hit facts) ])
-     | World_fact, World_reader.Search_page _ | World_search, By_id _ -> Error (Not_found World_result))
+     | World_question, World_reader.Question_page {question; read_count; left_since_count; facts} ->
+       respond facts (fun () ->
+         world_capture_json ~schema:"masc.reply-world-question.v1" ~turn_ref ~index
+           [ "question", `String question
+           ; "read_count", `Int read_count
+           ; "left_since_count", `Int left_since_count
+           ; "facts", `List (List.map (fun fact -> `Assoc (captured_fields fact)) facts) ])
+     | World_fact, (World_reader.Search_page _ | Question_page _)
+     | World_search, (By_id _ | Question_page _)
+     | World_question, (By_id _ | Search_page _) -> Error (Not_found World_result))
   | World_recall ->
     let* facts = read_world_recall ~config ~keeper ~turn_ref ~index ~manifest in
     let historical ({fact_id; claim; revision; updated_seq; selection_use = _} : Snapshot.captured_world_fact) =

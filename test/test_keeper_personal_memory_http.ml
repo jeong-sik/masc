@@ -2150,6 +2150,32 @@ let test_world_fact_reply_evidence () =
   store 23 partial_calls (with_terms [ "notice"; "service" ]);
   store 24 partial_calls (with_terms [ "service"; "service" ]);
   store 25 search_calls (change_fact (modify "matched_terms" (`List [`String "service"]) hit));
+  let question = "When can the service go live?" in
+  let asked text = [tool_call (`Assoc ["question", `String text])] in
+  let answer ?(left = 1) ?(read = 2) matches =
+    let picked = `Assoc
+      [ "status", `String "available"; "question", `String question
+      ; "read_count", `Int read; "left_since_count", `Int left
+      ; "semantic_verification", `String "not_performed"; "matches", `List matches ] in
+    let json = modify "workspace_memory" picked page in
+    make_result ~json (Yojson.Safe.to_string json)
+  in
+  let returned =
+    `Assoc [ "entry_type", `String "world_fact"; "target_id", `String fact_id
+           ; "body", `String claim; "lifecycle", `String "working"
+           ; "revision", `Int fact.revision; "updated_seq", `Int fact.updated_seq ] in
+  let question_calls = asked question in
+  store 26 question_calls (answer [returned]);
+  store 27 (asked "What changed?") (answer [returned]);
+  store 28 question_calls (answer ~left:0 [returned; returned]);
+  store 29 question_calls (answer ~left:2 [returned]);
+  store 30 question_calls (answer [List.find (fun row -> not (is_fact row)) rows]);
+  store 31 question_calls (answer ~left:(-1) [returned]);
+  store 32 question_calls (answer []);
+  store 33 question_calls (answer [modify "updated_seq" `Null returned]);
+  store 34 question_calls page_result;
+  store 35 search_calls (answer [returned]);
+  store 36 question_calls (answer [modify "matched_terms" (`List []) returned]);
   let corrected = "publish the new service at six" in
   let next =
     require_ok World_memory_db.error_to_string
@@ -2232,6 +2258,33 @@ let test_world_fact_reply_evidence () =
   check int "the historical search retained its sequence" fact.updated_seq
     (Json.member "updated_seq" sequence |> Json.to_int);
   check string "the ledger verifies that captured version" "complete" (Json.member "status" sequence |> Json.to_string);
+  let response turn = path ~origin:"world_question" turn in
+  let picked_history turn id = response turn ^ "&view=history&fact_id=" ^ id in
+  ignore (expect "private question" worker (response 26) 403 : string);
+  ignore (expect "a question is not a word search" admin (searched 26) 404 : string);
+  ignore (expect "a search is not a question" admin (response 13) 404 : string);
+  ignore (expect "cannot supply a question in the request" admin (response 26 ^ "&question=x") 400 : string);
+  List.iter (fun (turn, label) -> ignore (expect label admin (response turn) 404 : string))
+    [ 27, "different question"; 28, "same fact twice"; 29, "more picks than read"
+    ; 30, "a resource"; 31, "negative count"; 33, "unknown sequence"
+    ; 34, "search result for a question"; 35, "question result for a search"
+    ; 36, "literal search evidence in a question" ];
+  let verified = expect "question after retirement" admin (response 26) 200 |> json_body in
+  check bool "the answer binds its question, counts and returned edition" true
+    (Yojson.Safe.equal verified
+       (`Assoc [ "schema", `String "masc.reply-world-question.v1"
+               ; "turn_ref", Ids.Turn_ref.to_yojson (turn_ref 26)
+               ; "index", `Int 2; "question", `String question
+               ; "read_count", `Int 2; "left_since_count", `Int 1
+               ; "facts", `List [Json.member "fact" (exact 26)] ]));
+  let ledger = expect "retired fact remains tied to its reply" admin (picked_history 26 fact_id) 200 |> json_body in
+  check int "the original version remains available" fact.updated_seq
+    (Json.member "updated_seq" ledger |> Json.to_int);
+  ignore (expect "no access through a different fact" admin (picked_history 26 mismatched_id) 404 : string);
+  let empty = expect "all picks left" admin (response 32) 200 |> json_body in
+  check bool "an empty answer with picks that left" true
+    (Json.member "facts" empty = `List [] && Json.member "left_since_count" empty = `Int 1);
+  ignore (expect "counts cannot authorize any history" admin (picked_history 32 fact_id) 404 : string);
   let history turn id = path turn ^ "&view=history&fact_id=" ^ id in
   ignore (expect "history requires a captured fact ID" admin (path 1 ^ "&view=history") 400 : string);
   ignore (expect "history cannot override the captured revision" admin

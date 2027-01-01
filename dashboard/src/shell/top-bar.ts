@@ -505,7 +505,7 @@ function ProvenancePill({ besideRef }: { readonly besideRef: RefObject<HTMLButto
   `
 }
 
-import { ROUTE, entityPath } from '../routes/paths'
+import { ROUTE, VM_INTERNET_PATH, entityPath } from '../routes/paths'
 
 function DiskPressurePill({ session }: { readonly session: AuthSession }) {
   const { level, label, detail } = diskPressureSummary.value
@@ -549,6 +549,7 @@ export function TopBar(): ReactElement {
   const incidentsOpen = overlay?.kind === 'incidents'
   const lang = currentUiLang()
   const navLabel = resolveCopy(navDef.labelCopy, lang)
+  const vmInternet = resolveCopy({ ko: 'VM 인터넷 · 긴급 차단으로 이동', en: 'VM internet · Go to emergency cutoff' }, lang)
   const incidents = resolveCopy(NAV_ACCESS_COPY.incidents, lang)
   const notifications = resolveCopy(NAV_ACCESS_COPY.notifications, lang)
   const incidentLabel = resolveCopy({
@@ -739,6 +740,12 @@ export function TopBar(): ReactElement {
       `}
 
       <div className="ap-topbar-right">
+        ${canAccessAdmin(session) && html`
+          <button type="button" className="ap-top-btn" aria-label=${vmInternet} title=${vmInternet}
+            onClick=${() => navigate(VM_INTERNET_PATH)}>
+            <${ShellIcon} name="infra" size=${15} />
+            ${resolveCopy({ ko: 'VM 인터넷', en: 'VM internet' }, lang)}
+          </button>`}
         <${ThemePicker} />
         <button
           ref=${paletteRef}

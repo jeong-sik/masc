@@ -54,6 +54,10 @@ export const ROUTE = {
 /** The text of runtime.toml, under the advanced settings. */
 export const RUNTIME_TOML_PATH = `${ROUTE.settings}?section=toml`
 
+/** Only focuses the control. Following this link can never change connectivity. */
+export const VM_INTERNET_SECTION = 'vm-internet'
+export const VM_INTERNET_PATH = `${ROUTE.infraSandboxes}?section=${VM_INTERNET_SECTION}`
+
 /** The models screen with one shared account in sight. */
 export function modelAccountPath(account: string): string {
   return `${ROUTE.models}?account=${encodeURIComponent(account)}`

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { html } from '../../lib/html'
+import { VM_INTERNET_SECTION } from '../../routes/paths'
+import { currentRoute } from '../../routes/router'
 import { formatBinaryBytes as bytes } from './host-storage-card'
 import { formatUnixTs } from './types'
 import { canMonitor, newWorkerMemory, pendingMemory, useWorkspacePool, type PoolAction, type PoolOperation, type PoolView } from './workspace-pool'
@@ -156,22 +158,46 @@ function Review({ action, view, onCancel, onConfirm }: {
   `
 }
 
-/** One press, with no review: it changes one setting, and another press takes it back. */
-function InternetRow({ view, saving, blocked, onPress }: {
-  view: PoolView; saving: PoolAction | null; blocked: boolean; onPress: (action: PoolAction) => void
+/** The switch reports the saved setting. The separate emergency action can only cut access,
+ *  even if a second press arrives after the worker has already confirmed the first one. */
+function InternetRow({ view, saving, applying, failedRead, uncertain, paused, onPress }: {
+  view: PoolView; saving: PoolAction | null; applying: boolean; failedRead: boolean
+  uncertain: boolean; paused: boolean; onPress: (action: 'internet_off' | 'internet_on') => void
 }) {
-  const on = saving === null ? view.internet : saving === 'internet_on'
+  const on = view.internet
+  const blocked = applying || failedRead || saving !== null
+  const failed = view.operation?.phase === 'failed' && turnsInternet(view.operation.action)
+  const label = on ? '허용' : '차단'
+  const status = failedRead ? '상태 확인 필요'
+    : saving === 'internet_off' ? '차단 중…'
+    : saving === 'internet_on' ? '여는 중…'
+    : uncertain || failed ? '적용 확인 필요'
+    : applying ? '워커 작업 중'
+    : paused ? '자동 측정 일시정지' : null
   return html`
-    <div className="fc-line fc-choice">
-      <div>
+    <div className="fc-internet" data-open=${on}>
+      <div className="fc-actions">
         <strong id="fc-internet">VM 인터넷</strong>
-        <span id="fc-internet-scope">모든 VM에 바로 적용합니다. 끄면 열린 연결도 끊습니다. 공개 인터넷만 열리고 이 Mac과 내부망은 계속 막습니다.</span>
+        <button type="button" role="switch" className="ap-switch" aria-labelledby="fc-internet"
+          aria-describedby="fc-internet-state fc-internet-scope"
+          aria-checked=${on} aria-disabled=${blocked} aria-busy=${saving !== null}
+          onClick=${() => { if (!blocked) onPress(on ? 'internet_off' : 'internet_on') }}>
+          <span className="ap-switch-word">${status ? '저장값 · ' : ''}${label}</span>
+        </button>
+        <span id="fc-internet-state" role="status">
+          ${status ? html`<span className="sbx-pill" data-tone="warn">${status}</span>`
+            : view.operation?.phase === 'succeeded' && view.operation.action === (on ? 'internet_on' : 'internet_off')
+              && html`<span className="sbx-pill" data-tone="ok">${label} 적용 · ${formatUnixTs(view.operation.finished_at)}</span>`}
+        </span>
       </div>
-      <button type="button" role="switch" className="ap-switch" aria-labelledby="fc-internet"
-        aria-describedby="fc-internet-scope"
-        aria-checked=${on} aria-disabled=${blocked || saving !== null} aria-busy=${saving !== null}
-        onClick=${() => { if (!blocked && saving === null) onPress(on ? 'internet_off' : 'internet_on') }}>
-        <span className="ap-switch-word" data-other=${on ? '꺼짐' : '켜짐'}>${on ? '켜짐' : '꺼짐'}</span>
+      <div id="fc-internet-scope">
+        ${view.endpoint ? html`<b>${view.endpoint}</b>` : '관리 풀'}의 모든 VM에 적용합니다.
+        ${on ? '차단하면 열려 있는 외부 연결도 즉시 끊깁니다.' : '허용해도 공개 HTTPS만 열리고 Mac과 내부망은 계속 차단됩니다.'}
+      </div>
+      <button type="button" className=${on ? 'btn-danger' : 'btn-ghost'}
+        aria-label="VM 인터넷 긴급 차단" aria-describedby="fc-internet-state fc-internet-scope"
+        disabled=${!on || blocked} onClick=${() => { if (on && !blocked) onPress('internet_off') }}>
+        긴급 차단
       </button>
     </div>
   `
@@ -190,10 +216,21 @@ type Plan = {
 
 export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpen }: Props) {
   const control = useWorkspacePool(refreshKey, onSettled)
+  const route = currentRoute.value
+  const internet = useRef<HTMLDivElement>(null)
+  const requested = route.query.section === VM_INTERNET_SECTION
+  // Reopening the same destination should bring it back even halfway down the VM list.
+  // Focus the group, never a control that another Enter could activate.
+  useEffect(() => {
+    if (!requested) return
+    internet.current?.focus({ preventScroll: true })
+    internet.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [requested, route])
   const [plan, setPlan] = useState<Plan | null>(null)
   const [changed, setChanged] = useState(false)
   const origin = useRef<HTMLButtonElement | null>(null)
   const { view, writing, failure, uncertain, refresh, paused, setPaused } = control
+  const managed = view && (view.selection === 'default' || view.selection === 'manual')
   const worker = view?.worker
   const available = view && !failure ? enabledActions(view) : []
   const underway = writing ?? (view?.operation?.phase === 'running' ? view.operation.action : null)
@@ -234,6 +271,16 @@ export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpe
   `
   return html`
     <section className="fc-console" aria-label="Firecracker 워커">
+      ${(requested || managed) && html`
+      <div ref=${internet} tabIndex=${-1} role="group" aria-label="Firecracker VM 인터넷" className="fc-internet-anchor">
+        ${managed
+          ? html`<${InternetRow} view=${view} saving=${turning} applying=${applying} failedRead=${failure !== null}
+              uncertain=${uncertain !== null} paused=${paused}
+              onPress=${(action: PoolAction) => { void control.start(action, view.revision) }} />`
+          : view && html`<p role="status">${view.selection === 'operator'
+            ? '별도 관리하는 풀입니다. VM 인터넷은 해당 워커에서 관리합니다.'
+            : 'VM 인터넷을 제어할 Firecracker 관리 풀이 없습니다.'}</p>`}
+      </div>`}
       <div className="fc-line">
         <div className="sbx-inline">
           <strong>${canMonitor(worker ?? null) ? '워커와 VM' : 'Linux 워커 준비'}</strong>
@@ -292,9 +339,6 @@ export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpe
           </div>
         </div>
       `}
-      ${view && (view.selection === 'default' || view.selection === 'manual') && html`
-        <${InternetRow} view=${view} saving=${turning} blocked=${applying || failure !== null}
-          onPress=${(action: PoolAction) => { void control.start(action, view.revision) }} />`}
       ${plan && view && canConfirm && html`
         <${Review} action=${plan.action} view=${view} onCancel=${() => { setPlan(null); origin.current?.focus() }}
           onConfirm=${() => start(plan.action)} />`}

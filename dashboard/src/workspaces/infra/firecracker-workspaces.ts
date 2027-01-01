@@ -140,10 +140,10 @@ export function FirecrackerWorkspaces({
     <section className=${shellOnly ? 'sbx-fc wka-card sbx-fc-help' : 'sbx-fc wka-card'} aria-label="Firecracker 작업 공간">
       <h2 className="fc-heading">Firecracker 작업 공간</h2>
       <p>관리 풀은 요청이 오면 VM을 켭니다. VM이 꺼져도 파일은 Keeper별로 보관합니다.</p>
-      ${direct.length > 0 && html`<${DirectGuests} guests=${direct} measuredAt=${measuredAt} />`}
       <${WorkspaceConsole} key=${sessionEpoch.value}
         pools=${pools} complete=${complete} onOpen=${onOpen}
         refreshKey=${refreshKey} onSettled=${onSettled} />
+      ${direct.length > 0 && html`<${DirectGuests} guests=${direct} measuredAt=${measuredAt} />`}
       ${!empty && html`<details className="fc-evidence-log" open=${filtering || undefined}>
       <summary>SSH 연결과 최근 명령 · 풀 ${workspaces.length}개</summary>
       ${workspaces.map((pool, index) => {

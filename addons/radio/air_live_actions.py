@@ -206,6 +206,7 @@ class AirLiveActionsMixin:
         thread_id: str | None = None,
         panel_reply_id: str | None = None,
         request_id: str | None = None,
+        request_choice_id: str | None = None,
         queue_revision: str | None = None,
         now: float | None = None,
         mark_effect=None,
@@ -221,6 +222,7 @@ class AirLiveActionsMixin:
                 break_note=break_note, report=report, allow_station_music=allow_station_music,
                 track_id=track_id, listen_for=listen_for, ask_guest=ask_guest, no_reply=no_reply,
                 question=question, thread_id=thread_id, panel_reply_id=panel_reply_id, request_id=request_id,
+                request_choice_id=request_choice_id,
                 queue_revision=queue_revision, now=now, mark_effect=mark_effect,
             )
 
@@ -332,6 +334,7 @@ class AirLiveActionsMixin:
         thread_id: str | None = None,
         panel_reply_id: str | None = None,
         request_id: str | None = None,
+        request_choice_id: str | None = None,
         now: float | None = None,
         mark_effect=None,
         queue_revision: str | None = None,
@@ -438,6 +441,14 @@ class AirLiveActionsMixin:
             req_id = token(request_id)
             req_row = self.store.check_listener_request(req_id, ch.id, track_id)
 
+        if delivery is None:
+            delivery = st.script_delivery if actor else Delivery.AD_LIB
+        if request_choice_id is not None and (
+            actor is None or track is None or req_row is None or req_row["track_id"] is not None
+            or delivery != Delivery.AD_LIB or clean_guest is not None or approval is not None
+        ):
+            raise Refusal("invalid_input", "A request choice belongs to a live introduction for a written request")
+
         if excerpt_id is not None:
             if not actor or (delivery or st.script_delivery) != Delivery.SCRIPTED:
                 raise ValueError("An excerpt requires a scripted presenter introduction")
@@ -454,9 +465,6 @@ class AirLiveActionsMixin:
                 "ask_guest": clean_guest,
             }
 
-        if delivery is None:
-            delivery = st.script_delivery if actor else Delivery.AD_LIB
-
         if allow_station_music and (not track or request_id or (approval is None and delivery != Delivery.SCRIPTED)):
             raise ValueError("Station alternatives require a scripted song without a listener request")
 
@@ -464,15 +472,16 @@ class AirLiveActionsMixin:
             if not (track and actor):
                 return
             show = current.current_show(at, station.tz())[0]
-            if not (show and show.review_music_breaks):
+            if request_choice_id is None and not (show and show.review_music_breaks):
                 return
             if clean_guest:
                 raise ValueError("Ask the guest without track_id. Hear the answer before choosing a music break.")
-            # A selected recording has already been checked by the store.
-            # A written request can skip review only for a result the host saw.
+            # A listener's own selection has already been checked by the
+            # store. A written request needs the host's explicit choice.
             if request is not None:
                 if delivery == Delivery.AD_LIB and request["track_id"] is None:
-                    self.request_searches.require(request, actor, issued, self.store.controller_generation, track)
+                    self.request_searches.require(request, actor, issued, self.store.controller_generation,
+                                                  track, request_choice_id)
                 return
             if delivery != Delivery.SCRIPTED or break_note is None:
                 raise ValueError(MUSIC_BREAK_GUIDANCE)
@@ -798,6 +807,7 @@ class AirLiveActionsMixin:
         delivery: Delivery | None = None,
         consent: bool = False,
         request_id: str | None = None,
+        request_choice_id: str | None = None,
         queue_revision: str | None = None,
         now: float | None = None,
         mark_effect=None,
@@ -806,8 +816,11 @@ class AirLiveActionsMixin:
             return await self.speak(
                 actor=actor, text=intro, consent=consent, channel=channel, track_id=track_id, delivery=delivery,
                 break_note=break_note, allow_station_music=allow_station_music,
-                request_id=request_id, now=now, mark_effect=mark_effect, queue_revision=queue_revision,
+                request_id=request_id, request_choice_id=request_choice_id,
+                now=now, mark_effect=mark_effect, queue_revision=queue_revision,
             )
+        if request_choice_id is not None:
+            raise Refusal("invalid_input", "A request choice requires a spoken introduction")
         if allow_station_music:
             raise ValueError("Station alternatives require a scripted song introduction")
         if break_note is not None:

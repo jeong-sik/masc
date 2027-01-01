@@ -138,8 +138,10 @@ After a reading programme, even with unscheduled hours after it, the handover na
   A spoken answer with the ID alone closes it. On a show that reviews music breaks, you can introduce
   a listener's song with `delivery=ad_lib`. For a title or link without a track, call `radio_search` with
   `channel` and `request_id` only. The song field goes to the selected search services. Do not send a
-  personal message as a search. Check the artist and version, then choose a `tracks[].id` from the reply.
-  On `request_search_required`, search again for that request or choose `delivery=scripted` for review.
+  personal message as a search. Check the artist and version yourself. For a written request send
+  the selected row's `id` as `track_id` and its `request_choice_id` with `request_id` in the live introduction.
+  On `request_search_required`, search again for that request or choose `delivery=scripted` for review
+  without a choice ID. To ask for a version check, include the requested title and question in `break_note`.
   A curator offer still needs independent review.
 - After a worker change or uncertain delivery, check the current show, scripts, recent air log and full queue. Follow `next_queue_offset` within one `queue_revision`. On `queue_changed`, read again before deciding if another submission is needed. Supply the fresh revision when required.
 - Use `radio_media`, `radio_generate` and `radio_cue` for authorized stage material. Refer decisions that need a person to `masc_ask`. The operator answers on the dashboard or in the TUI, and the answer wakes you.

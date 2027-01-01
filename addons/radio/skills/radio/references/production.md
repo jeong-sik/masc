@@ -32,7 +32,7 @@
 패널이 되물으면 진행자도 자기 생각을 말합니다. 그 자체로 답이 됐으면 거기서 멈춰도 좋아요.
 대담을 맺을 때는 같은 `thread_id`에 `no_reply=true`를 넣고 `ask_guest`를 뺍니다. `channel.explicit_panel_turns`가 켜져 있으면 답을 청할지 직접 맺을지 명시합니다.
 말로만 맺으면 다음 곡은 아직 정해지지 않았습니다. 별도 멘트로 곧바로 노래가 나온다고 예고하지 마세요.
-음악으로 이을 때는 먼저 `radio_search`로 녹음을 확인하세요. 패널의 말에 답하고 그 곡에서 들어 볼 대목까지 한 `text`로 써서 `track_id`와 함께 `radio_speak`로 보냅니다. 신청곡이면 `request_id`도 붙입니다.
+음악으로 이을 때는 먼저 `radio_search`로 녹음을 확인하세요. 패널의 말에 답하고 그 곡에서 들어 볼 대목까지 한 `text`로 써서 `track_id`와 함께 `radio_speak`로 보냅니다. 신청곡이면 `request_id`도 붙입니다. 곡 소개를 검수하는 프로그램에서 글로 온 신청을 즉석 소개할 때는 `channel`과 `request_id`로 검색한 뒤 고른 곡의 `request_choice_id`를 함께 보냅니다.
 상대에게 말을 건네고 싶다면 `channel.next_break.panel_followup`이 있는지 봅니다.
 `basis=prepared`이면 같은 `reply_segment_id`의 `queued` 답을 읽으세요. 아직 나가지 않은 답입니다.
 더 듣고 싶은 대목이 생기면 방송 전에 `suggested_call`에 내 말과 동의를 채워 검수에 맡깁니다.

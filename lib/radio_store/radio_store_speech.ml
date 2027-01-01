@@ -39,6 +39,7 @@ type line = {
   consent : bool;
   intention : Laws.turn;
   delivery : Config.delivery;
+  request_choice_id : string option;
   about : Copy.presenter;
   reflection : Copy.reflection option;
 }
@@ -124,6 +125,10 @@ let introduction (ctx : Clock.context) checks ~actor ~speaker (r : request) sele
     | None, Some _ -> ctx.station.script_delivery
     | None, None -> Config.Ad_lib in
   let scripted = delivery = Config.Scripted in
+  let* () =
+    if Option.is_some said.request_choice_id && (scripted || Option.is_none actor) then
+      invalid "Only a presenter's live introduction takes a request choice"
+    else Ok () in
   let* intention, invites = invitation ctx checks ~actor ~speaker r said in
   let* citation = reference ctx ~actor ~scripted said in
   let* () =
@@ -146,7 +151,8 @@ let introduction (ctx : Clock.context) checks ~actor ~speaker (r : request) sele
     let+ words, follows = Intro.expand ~selected ~previous said.original in
     let about = { Copy.song; follows; request = r.listener; thread = said.thread; invites; citation;
                   excerpt = said.excerpt; continues = said.reply; repeats = None } in
-    { words; consent = said.consent; intention; delivery; about; reflection = said.reflection }
+    { words; consent = said.consent; intention; delivery; request_choice_id = said.request_choice_id;
+      about; reflection = said.reflection }
 
 let select db = function
   | None -> Ok None
@@ -231,7 +237,8 @@ let receive writer ctx ~checks ~actor ~desk ~mark_effect ~fits ~recorded request
       else immediate ()
     | Some line, Some author ->
       let* result = Submission.present writer ctx ~desk ~author ~delivery:line.delivery
-          ~consent:line.consent ~mark_effect ~fits ~words:line.words ~reflection:line.reflection line.about in
+          ~consent:line.consent ~request_choice_id:line.request_choice_id
+          ~mark_effect ~fits ~words:line.words ~reflection:line.reflection line.about in
       match result with
       | No_review -> immediate ()
       | Filed page -> Ok (Filed page)

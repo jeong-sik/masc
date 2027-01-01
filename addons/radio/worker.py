@@ -433,6 +433,7 @@ class RadioWorker:
         allow_station_music: bool | None = (require_bool(args["allow_station_music"], "allow_station_music")
                                if "allow_station_music" in args else None)
         revision = require_str(args["queue_revision"], "queue_revision") if "queue_revision" in args else None
+        request_choice_id = token(args["request_choice_id"]) if "request_choice_id" in args else None
 
         st = self.config.station
         if "webhook_event_id" in args:
@@ -581,6 +582,7 @@ class RadioWorker:
                     track_id=track_id, listen_for=listen_for, ask_guest=ask_guest,
                     no_reply=require_bool(args.get("no_reply", False), "no_reply"),
                     question=question, thread_id=thread_id, request_id=request_id,
+                    request_choice_id=request_choice_id,
                     panel_reply_id=token(args["panel_reply_id"]) if "panel_reply_id" in args else None,
                     self_review=self_review,
                     break_note=break_note, report=report, script_source=script_source,
@@ -599,7 +601,7 @@ class RadioWorker:
                     actor=actor, track_id=track_id, channel=ch_id, intro=intro, queue_revision=revision,
                     break_note=break_note, allow_station_music=allow_station_music,
                     delivery=Delivery(require_enum(args["delivery"], "delivery", set(Delivery))) if "delivery" in args else None,
-                    consent=consent, request_id=request_id, mark_effect=mark_effect,
+                    consent=consent, request_id=request_id, request_choice_id=request_choice_id, mark_effect=mark_effect,
                 )
 
             case "radio_inbox":

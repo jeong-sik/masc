@@ -296,22 +296,25 @@ let recording (row : Radio_store_tracks.kept) =
   { Pages.id = row.id; address = row.address; artist = row.about.de_artist; title = row.about.de_title;
     seconds = row.about.de_seconds; file = row.about.de_file }
 
-let after_search db (asked : lookup) rows =
+type choice = Pages.choice
+let offer db row = Pages.offer db (recording row)
+let choice_id (choice : choice) = choice.choice_id
+
+let after_search db (asked : lookup) choices =
   let+ pending = Command.failed (Database.rows db
     "SELECT id FROM listener_requests WHERE channel = ? AND status = ?"
     [ Db.text asked.channel; Db.text (state_to_string Laws.Pending) ]
     (fun row -> Db.text_at row 0)) in
-  let choices = List.map recording rows in
   fun () -> Pages.delivered db asked choices ~pending
 
-let require_choice db kept ~presenter ~programme track =
+let require_choice db kept ~presenter ~programme ~choice_id track =
   let* asked = written db kept ~presenter ~programme in
   let* current = Command.failed (Radio_store_tracks.find db track) in
-  match current with
-  | Some row when Pages.includes db asked (recording row) -> Ok ()
-  | Some _ | None ->
+  match choice_id, current with
+  | Some choice_id, Some row when Pages.confirms db asked ~choice_id (recording row) -> Ok ()
+  | None, _ | Some _, (Some _ | None) ->
     Command.refused "request_search_required"
-      "Look up this request_id with radio_search and select a returned recording or submit a script for review"
+      "Use radio_search with request_id. Confirm one result with its track_id and request_choice_id or submit a script"
 
 let check db id ~channel ?song () =
   claimable db id ~channel ?song ()

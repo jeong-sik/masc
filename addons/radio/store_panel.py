@@ -784,6 +784,13 @@ class PanelStoreMixin(StoreSession):
 
     # ---- Listener Requests & Reactions ----
 
+    def pending_request_ids(self, channel: str) -> set[str]:
+        rows = self.db.execute(
+            "SELECT id FROM listener_requests WHERE channel=? AND status=?",
+            (channel, RequestStatus.PENDING.value),
+        )
+        return {row["id"] for row in rows}
+
     def pending_request_tracks(self, channel: str) -> set[str]:
         """Never spend a requested recording as unattended filler."""
         rows = self.db.execute(

@@ -16,7 +16,7 @@ from panel_inbox import first_reply_window
 from request_search import SearchPage, WrittenRequest
 import reserve_desk
 from search import AutomaticFiles, ComparisonPool, Gaps, TrackSearcher, Unregistered, _probe_duration_sync
-from song_choices import unified_song_choices
+from song_choices import presented_songs, unified_song_choices
 from station_status import PresenterClock, status_payload
 
 LOG = logging.getLogger("radio.search")
@@ -319,12 +319,13 @@ async def search_songs(
     if compare is None:
         if _can_cross_link(search):
             await _cross_link_top(air, search, tracks[:5], st.country)
-        unified = unified_song_choices(air, tracks, files, ch_id)
+        shown = presented_songs(air, tracks, files, ch_id)
+        unified = [song.fields for song in shown]
         _look_up_songs(air, unified)
         result = {"query": q, "channel": ch_id, "count": len(unified), "tracks": unified, **gaps.reply()}
         reply = _presenter_result(air, hub, actor, revision, files, result)
         if request is not None:
-            return air.request_searches.prepare(air, request, reply, tracks)
+            return air.request_searches.prepare(air, request, reply, shown)
         return reply
     # The faster search may now have an obsolete label, play count
     # or reservation. Project both pages from the same final read.

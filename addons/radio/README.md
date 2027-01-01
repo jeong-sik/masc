@@ -4896,13 +4896,19 @@ when to answer. In one `radio_speak` call send the introduction, consent,
   selected services. The listener's name and note stay out of the search.
   Use `source="catalog"` to search the station's own catalogue. For a personal
   message, answer in words without a search.
-  Check the artist and version, then introduce one of the returned
-  `tracks[].id` values with `delivery="ad_lib"`. The station remembers the
-  last page sent to this presenter for this request in the current programme.
-  A different request, an ordinary search or a related provider ID cannot
-  authorize a recording. After a reconnect, search again. With no suitable
-  result you can still submit an introduction for review with
-  `delivery="scripted"` without a break note.
+  A search is a list of suggestions. The presenter checks the artist and
+  version. To introduce the song live, send `request_id`, `delivery="ad_lib"`,
+  the chosen row's `id` as `track_id`, and that same row's `request_choice_id`
+  with the introduction. Copy the whole value from the response. It has no
+  meaning outside this choice. Neither a position in the results nor a
+  provider ID identifies the presenter's decision.
+  The last complete page sent to this presenter for this request in the
+  current programme replaces earlier choices. After a reconnect or
+  `request_search_required`, search again. With no suitable result you can
+  submit an introduction for review with `delivery="scripted"`. Omit
+  `request_choice_id`. If the editor should check the version, put the
+  requested title and the question in the private `break_note`. The editor
+  does not see the listener's original text.
 - A guest invitation still goes without a song. A recording offered by a
   curator still needs independent review.
 

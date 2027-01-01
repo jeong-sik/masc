@@ -150,8 +150,12 @@ let gaps (page : Find.found) =
     | songs -> [ "unregistered", `List (List.map unregistered songs) ] in
   missed @ rejected
 
-let describe airplay (item : Find.choice) =
+let describe airplay ~offer (item : Find.choice) =
   let* airplay = airplay item.song.id in
+  let* choice = offer item.song in
+  let selection = match choice with
+    | None -> []
+    | Some result -> [ "request_choice_id", text (Requests.choice_id result) ] in
   let original = Song.from_catalog item.song in
   let song = { original with album = item.album; year = item.year; isrc = item.isrc } in
   (* The search response always names both fields. A missing album is
@@ -167,7 +171,7 @@ let describe airplay (item : Find.choice) =
       "recordings", `Assoc sources; "recently_played", `Bool item.rests;
       "auto_sources", `List (List.map (fun service -> text (Track.source_to_string service)) item.automatic);
       "airplay", airplay ] in
-  Ok (`Assoc (Song.keeper_fields song ~tags:item.song.about.de_tags @ album @ isrc @ fields))
+  Ok (`Assoc (Song.keeper_fields song ~tags:item.song.about.de_tags @ album @ isrc @ fields @ selection), choice)
 
 type reply = { fields : Fields.fields; notes : Track.t list; delivered : unit -> unit }
 
@@ -175,25 +179,29 @@ let read ?context db ~by station pages ~airplay =
   let* () = Find.verify pages.origin db ~by station in
   let* () = confirm db pages in
   let* airplay = Command.failed (airplay (ids pages)) in
+  let offer song = match pages.lookup with
+    | Ordinary -> Ok None
+    | Listener _ -> Result.map Option.some (Requests.offer db song) in
   let render page =
     let* choices = Find.choices db station (names page.found.songs) in
-    let+ rows = Masc_result_list.map (describe airplay) choices in
+    let+ shown = Masc_result_list.map (describe airplay ~offer) choices in
+    let rows, selections = List.split shown in
     let fields =
       [ "query", text page.query; "count", `Int (List.length rows); "tracks", `List rows ] @ gaps page.found in
-    fields, List.map (fun (item : Find.choice) -> item.song) choices in
-  let* first, left = Command.failed (render pages.first) in
+    fields, List.map (fun (item : Find.choice) -> item.song.id) choices, List.filter_map Fun.id selections in
+  let* first, left, choices = Command.failed (render pages.first) in
   match pages.second with
   | None ->
     (match pages.lookup with
-     | Ordinary -> Ok { fields = first; notes = names left; delivered = Fun.id }
+     | Ordinary -> Ok { fields = first; notes = left; delivered = Fun.id }
      | Listener (id, asked) ->
        let* current = listener db ~by ~context ~channel:None id in
        if current <> asked then Command.refused "request_changed" "Read this listener request again"
        else
-         let+ delivered = Requests.after_search db asked left in
+         let+ delivered = Requests.after_search db asked choices in
          { fields = ("request_id", text id) :: ("untrusted_listener_data", `Bool true) :: first;
-           notes = names left; delivered })
+           notes = left; delivered })
   | Some page ->
-    let+ second, right = Command.failed (render page) in
+    let+ second, right, _ = Command.failed (render page) in
     { fields = first @ [ "comparison", `Assoc second ];
-      notes = Laws.alternating (names left) (names right); delivered = Fun.id }
+      notes = Laws.alternating left right; delivered = Fun.id }

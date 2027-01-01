@@ -22,7 +22,7 @@ let blank = match Draft.presenter () with
 
 let entry page = Json.to_string (Json.member "script_id" page)
 
-let submit ?(station = config) ?(by = author) ?(outputs = []) ?(fits = Fun.const true)
+let submit ?(station = config) ?(by = author) ?(outputs = []) ?(fits = Fun.const true) ?request_choice_id
     ?(curator = "first") ?(offered = true) ?(delivery = Radio_station.Config.Scripted)
     ?reflection ?(about = blank) ?(consent = true) ?(at = now) db =
   let effects = ref 0 and retired = ref 0 in
@@ -50,7 +50,7 @@ let submit ?(station = config) ?(by = author) ?(outputs = []) ?(fits = Fun.const
       music = (fun _ ~reserve:_ ~planned:_ ~for_request:_ -> Ok ());
     } in
     Submission.present writer ctx ~desk ~author:by
-      ~delivery ~consent ~mark_effect:(fun () -> incr effects)
+      ~delivery ~consent ~request_choice_id ~mark_effect:(fun () -> incr effects)
       ~fits ~words ~reflection about in
   let result = Command.in_one_piece db ~now:(fun () -> at) invoke in
   let count = match result with
@@ -219,8 +219,8 @@ let requested_in_a_planned_show db =
   let selected = require "missing selection" about.song in
   let recording = Radio_station.Track.to_string selected.recording.track in
   let about = { about with song = Some { selected with station_music = None } } in
-  let send ?(offered = false) ?(delivery = Radio_station.Config.Ad_lib) about =
-    submit ~station:reviews_music ~offered ~delivery ~about db in
+  let send ?(offered = false) ?(delivery = Radio_station.Config.Ad_lib) ?request_choice_id about =
+    submit ~station:reviews_music ~offered ~delivery ~about ?request_choice_id db in
   let request ?(channel = "main") ?song () =
     match write db (fun w ->
       Requests.add w ~channel ~listener:"listener" ~query:"Catalogue entry"
@@ -237,7 +237,10 @@ let requested_in_a_planned_show db =
   refused "review_required" (send ~offered:true chosen);
   let module Results = Radio_search.Results in
   let module Catalog = Radio_catalog_cases in
+  let module Speech = Radio_store.Speech in
   let id = require "request" written.request in
+  let other = Radio_curation_cases.register db "fixture0002" 60 in
+  let other_id = Radio_station.Track.to_string other.id in
   let lookup = [ "request_id", `String id; "channel", `String "main"; "source", `String "catalog" ] in
   refused "invalid_input" (Results.request (`Assoc (("query", `String "a different song") :: lookup)));
   refused "invalid_input" (Results.request (`Assoc (("compare_with", `String "another") :: lookup)));
@@ -251,23 +254,61 @@ let requested_in_a_planned_show db =
     let airplay _ = Ok (fun _ -> Ok `Null) in
     accepted (Command.read db (fun reading ->
       Results.read ~context:(context reading) reading ~by Catalog.station pages ~airplay))) in
-  refused "request_search_required" (send written);
+  let choice (page : Results.reply) track =
+    let rows = Json.(member "tracks" (`Assoc page.fields) |> to_list) in
+    let row = List.find_opt (fun row -> Json.(member "id" row |> to_string) = track) rows
+      |> require "the requested edition was not offered" in
+    Json.(member "request_choice_id" row |> to_string) in
+  let mic ?recorded request_choice_id =
+    let proposal = accepted (Speech.request Play (`Assoc [
+      "request_id", `String id; "track_id", `String recording; "request_choice_id", `String request_choice_id;
+      "intro", `String words; "delivery", `String "ad_lib"; "consent", `Bool true ])) in
+    let checks : Speech.checks = {
+      revision = id; needs_intro = true; before = (fun () -> Ok (None, false));
+      guest = Fun.const (Ok false); thread = Fun.const (Ok false); excerpt = Fun.const (Ok false) } in
+    let desk _ : Submission.desk = {
+      actions = { current_settings = true;
+                  inputs = { current = Fun.const (Ok true); usable = Fun.const (Ok true);
+                             refusal = Fun.const None };
+                  retire = (fun _ _ _ -> Alcotest.fail "unexpected script withdrawal") };
+      outputs = []; limits = false; origin = Fun.const (Ok None);
+      question = (fun _ -> Alcotest.fail "unexpected script");
+      follow = (fun _ ~reply:_ -> Alcotest.fail "unexpected panel");
+      music = (fun _ ~reserve:_ ~planned:_ ~for_request:_ -> Ok ()) } in
+    command db (fun writer ->
+      let ctx = Radio_assignment_cases.context (Database.reading writer) reviews_music now in
+      Speech.receive writer ctx ~checks ~actor:(Some author) ~desk ~recorded
+        ~mark_effect:(fun () -> Alcotest.fail "unexpected effect") ~fits:(Fun.const true) proposal) in
   let page = ask () in
-  refused "request_search_required" (send written);
-  Alcotest.(check string) "returned the chosen recording" recording
-    Json.(member "tracks" (`Assoc page.fields) |> index 0 |> member "id" |> to_string);
+  let request_choice_id = choice page recording in
+  refused "request_search_required" (mic request_choice_id);
   page.delivered ();
-  refused "request_search_required" (send (request ()));
-  refused "review_required" (send ~offered:true written);
-  List.iter (fun asked ->
-    match accepted (send asked) with
-    | Submission.No_review -> ()
-    | Filed _ | Repeated _ -> Alcotest.fail "the presenter can introduce a listener's song live")
-    [ chosen; written ];
+  refused "request_search_required" (send written);
+  refused "request_search_required" (send ~request_choice_id (request ()));
+  refused "request_search_required" (mic (choice page other_id));
+  refused "invalid_input" (send ~request_choice_id chosen);
+  refused "invalid_input" (send ~request_choice_id ~delivery:Scripted written);
+  refused "review_required" (send ~request_choice_id ~offered:true written);
+  (match accepted (send chosen) with
+   | Submission.No_review -> ()
+   | Filed _ | Repeated _ -> Alcotest.fail "the listener selected this recording");
+  let start proof = match accepted (mic proof) with
+    | Speech.Record plan -> plan
+    | Preview _ | Immediate _ | Filed _ | Repeated _ -> Alcotest.fail "expected a live recording" in
+  let recorded = start request_choice_id in
+  let fresh = ask () in
+  fresh.delivered ();
+  refused "request_search_required" (mic ~recorded request_choice_id);
+  let latest = choice fresh recording in
+  refused "queue_changed" (mic ~recorded latest);
+  (match accepted (mic ~recorded:(start latest) latest) with
+   | Speech.Immediate _ -> ()
+   | Preview _ | Record _ | Filed _ | Repeated _ -> Alcotest.fail "expected the confirmed recording");
   let delayed = ask () in
   Radio_store.Review_turns.controller_ready db ~generation:1;
   delayed.delivered ();
-  refused "request_search_required" (send written);
+  refused "request_search_required" (mic latest);
+  refused "request_search_required" (mic (choice delayed recording));
   Alcotest.(check (list string)) "no draft for a live introduction or a refusal" [] (scripts db);
   let id = submitted (send ~delivery:Scripted written) in
   Alcotest.(check (list string)) "the presenter can still request review" [id] (scripts db)

@@ -51,4 +51,5 @@ val read :
     channel's history for both pages together. The response includes
     public provider names but no failure details or local paths.
     [notes] gives the order of credit lookups separately. For a listener
-    request, supply a fresh context from the same snapshot. *)
+    request, supply a fresh context from the same snapshot. Its primary
+    results each carry a distinct [request_choice_id] for the presenter. *)

@@ -81,11 +81,15 @@ module Request_pages : sig
     seconds : int;
     file : string option;
   }
+  type choice = private { choice_id : string; recording : recording }
+  val offer : t -> recording -> (choice, string) result
+  (** Issue an opaque value for a single recording. No selection is recorded here. *)
   val controller : t -> int
-  val delivered : t -> lookup -> recording list -> pending:string list -> unit
+  val delivered : t -> lookup -> choice list -> pending:string list -> unit
   (** Accept only for the controller that commissioned this search. A
       replacement page, even an empty one, supersedes its earlier choices. *)
-  val includes : t -> lookup -> recording -> bool
+  val confirms : t -> lookup -> choice_id:string -> recording -> bool
+  (** Check the presenter's returned choice against the delivered recording. *)
 end
 
 val invitations : writing -> (Radio_store_unread.t -> Radio_store_unread.t) -> (unit, string) result

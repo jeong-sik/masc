@@ -4,6 +4,8 @@ type spoken = private {
   original : string;
   consent : bool;
   delivery : Radio_station.Config.delivery option;
+  request_choice_id : string option;
+  (** A presenter's confirmation of one result for a written request. *)
   cue : string option;
   note : string option;
   alternative : bool option;

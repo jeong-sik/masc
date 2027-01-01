@@ -661,11 +661,14 @@ fcntl.flock = notified
         hold.touch()
         both = {"alice": "running", "bob": "running"}
         with self.launcher("ensure", request=self.request()) as launcher:
-            until = time.monotonic() + 10
-            while (seen := self.states()) != both and time.monotonic() < until:
-                time.sleep(0.02)
-            starting = launcher.poll() is None
-            hold.unlink()
+            try:
+                until = time.monotonic() + 10
+                while (seen := self.states()) != both and time.monotonic() < until:
+                    time.sleep(0.02)
+                starting = launcher.poll() is None
+            finally:
+                # Leaving this block waits for the launcher, which waits for this.
+                hold.unlink()
             self.assertEqual(0, launcher.wait(timeout=15))
         self.assertTrue(starting)
         self.assertEqual(both, seen)

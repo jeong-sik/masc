@@ -733,7 +733,9 @@ val runner :
     gets any shorter. Its machine may then take until the deadline, or
     [answer_timeout_sec], to be ready for the command, and the payload gets
     what is left. A call that cannot start in time ends [Transport_failed]
-    with [Request_withheld_at_deadline] and records no lane failure.
+    with [Request_withheld_at_deadline] and records no lane failure. So does
+    one whose machine was not ready by a deadline that came before
+    [answer_timeout_sec].
 
     The probe keeps its own timeout rather than the caller's deadline: every
     Keeper on the endpoint reads its answer, and a probe that timed out would

@@ -471,8 +471,10 @@ idle_sec = 30
     def test_a_service_that_stopped_is_not_waited_for(self):
         wait = runpy.run_path(str(SCRIPTS / "workspace-linux.py"))["wait_ready"]
         with patch.dict(wait.__globals__, STATE=self.state, answer_seconds=3600, service_state=self.service_state):
-            with self.assertRaisesRegex(ValueError, "service stopped"):
-                wait()
+            for state in ("failed", "inactive"):
+                self.service_state.return_value = state, 0
+                with self.subTest(state=state), self.assertRaisesRegex(ValueError, "service stopped"):
+                    wait()
 
     def test_a_stale_pool_socket_cannot_confirm_a_restore(self):
         self.ready.side_effect = [TimeoutError("new service failed"), None]

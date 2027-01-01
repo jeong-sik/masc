@@ -1691,6 +1691,30 @@ class GuestRelayTest(unittest.TestCase):
         self.assertEqual(received[0][-4:], b"file")
         self.assertEqual(json.loads(received[0][:-4])["stdin_len"], 4)
 
+    def test_a_command_that_says_nothing_ends_once_nobody_waits_for_it(self):
+        state = Path(self.enterContext(TemporaryDirectory()))
+        address = str(state / "relay")
+        left = Event()
+
+        # As for a VM that boots: nobody cancels it, and each look asks who still waits.
+        class Waited(Cancellation):
+            def check(self):
+                if left.is_set():
+                    raise Cancelled()
+
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, ThreadPoolExecutor() as pool:
+            listener.bind(address)
+            listener.listen()
+            listener.settimeout(4)
+            command = pool.submit(run_on_guest, address, self.identity, "/masc-work", ["sync"],
+                                  cancellation=Waited(), timeout=600, within=None)
+            connection, _ = listener.accept()
+            with connection, connection.makefile("rb") as incoming:
+                self.receive_request(connection, incoming)
+                left.set()
+                with self.assertRaises(Cancelled):
+                    command.result(timeout=10)
+
     def test_guest_cancellation_interrupts_reading_the_command_result(self):
         state = Path(self.enterContext(TemporaryDirectory()))
         address = str(state / "relay")

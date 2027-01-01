@@ -1387,6 +1387,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const route = selected && savedPassageRoute(wiring, selected, epoch)
   const passages = route && transport.cablePassages ? {
     ...route,
+    savedRevision: wiring.savedPatch?.revision ?? null,
     oldestAt: snapshot?.passageOldestAt ?? null,
     unreadableLines: snapshot?.passageUnreadableLines ?? null,
     read: transport.cablePassages,

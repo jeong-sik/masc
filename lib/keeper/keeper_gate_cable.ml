@@ -4,10 +4,18 @@ module Laws = Tool_cable_laws
 
 type cable =
   { patch_id : string
+  ; patch_revision : Agent_core_sha256.t Lazy.Mutexed.t
   ; cable_id : string
   ; ends : Patchbay_signal.cable_ends
   }
-[@@deriving eq]
+
+(* A separate cable or a patch description can change while the judge
+   works. The law compares the path and judge, not the evidence version. *)
+let equal_cable left right =
+  String.equal left.patch_id right.patch_id
+  && String.equal left.cable_id right.cable_id
+  && Patchbay_signal.equal_cable_ends left.ends right.ends
+;;
 
 type judgment = (Patch_walk_laws.block_reason, string, Patchbay_judges.silence) Laws.judgment
 
@@ -84,7 +92,10 @@ let read (request : Keeper_gate_types.request) =
       { Patchbay_signal.from_end = { from_end with port }; to_end }
     in
     let wired =
-      { Laws.tc_id = { patch_id = patch.id; cable_id = cable.id; ends }
+      { Laws.tc_id =
+          { patch_id = patch.id
+          ; patch_revision = Lazy.Mutexed.from_fun (fun () -> Patchbay_toml.revision patch)
+          ; cable_id = cable.id; ends }
       ; tc_judge = judge
       ; tc_takes = takes
       ; tc_closed = None
@@ -207,7 +218,7 @@ let decide ?destination ~permitted ~waiting (request : Keeper_gate_types.request
   | Laws.Asks_for_unread_patches -> Patches_unread
   | Laws.Waits_unread question -> Waits_unread question
   | Laws.Cable_answers
-      ({ Laws.tc_id = { patch_id; cable_id; ends = _ } as cable; tc_judge; _ }, ended) ->
+      ({ Laws.tc_id = { patch_id; cable_id; _ } as cable; tc_judge; _ }, ended) ->
     let ended = unless_withdrawn ended in
     Option.iter
       (fun host ->

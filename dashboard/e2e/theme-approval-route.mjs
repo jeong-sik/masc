@@ -144,7 +144,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
         unreadQueues: [], newest: [{
           at: other.delivered, subjectKey: 'second-run', channelId: channel.mappingId, keeperName: keeper,
           outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: false,
-          eventRef: other.event, verificationId: null, turnHistory: vars.historyForEvent !== other.event ? null : {
+          patchRevision: patch.revision, eventRef: other.event, verificationId: null, turnHistory: vars.historyForEvent !== other.event ? null : {
             boundary: 'WINDOW_LIMIT', waitCoverage: 'REACHED_DELIVERY', runningSince: null,
             runningRef: null, before: 'outside-delivery', queueSample: null, overlaps: [],
             attempts: [{ turnRef: other.ref, openedAt: other.opened, closedAt: other.closed, callsUntil: other.closed + 1,
@@ -165,7 +165,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
         unreadQueues: [], newest: [{ at: 1782522080, subjectKey: 'channel-review-sample',
           channelId: older && found ? channel.mappingId : null, keeperName: keeper,
           outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: queueSample !== null, eventRef,
-          verificationId: null,
+          patchRevision: 'b'.repeat(64), verificationId: null,
           turnHistory: stage === 'membership' || vars.historyForEvent !== eventRef ? null : {
             boundary: 'LOG_START', waitCoverage: 'REACHED_DELIVERY', runningSince: active ? 1782522102 : null,
             runningRef: active ? turnRef : null, before: null, queueSample,
@@ -376,6 +376,13 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   const fit = () => trace.evaluate(root => [...root.querySelectorAll('section, header, li'), root]
     .every(el => el.scrollWidth <= el.clientWidth + 1))
   await log.getByRole('status').filter({ hasText: '대기열 상태만 자동 갱신' }).waitFor()
+  const version = log.locator('.pb-passage-revision')
+  await version.getByText('배선 판본 · 최근 읽은 저장본과 다름').click()
+  assert.equal(await version.locator('code').innerText(), 'b'.repeat(64))
+  assert.ok(await version.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  await reveal(version)
+  await capture(page, size + '-passage-revision')
+  await version.locator('summary').click()
   assert.equal(passageReads.at(-1).historyForEvent, eventRef)
   stage = 'departed'
   // A reader without this Keeper's history only gets the shared patchbay

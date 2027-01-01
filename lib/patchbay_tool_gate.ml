@@ -42,7 +42,7 @@ let outcome ~call_id (ended : Keeper_gate_cable.ended) : Passage.outcome =
   | Laws.Call_stops Laws.Stop_path_unread ->
       Passage.Refused { detail = "판정한 뒤 패치를 다시 읽지 못함" }
 
-let record ~base_path ~keeper_name ({ patch_id; cable_id; ends } : Keeper_gate_cable.cable)
+let record ~base_path ~keeper_name ({ patch_id; patch_revision; cable_id; ends } : Keeper_gate_cable.cable)
     (envelope : Patchbay_signal.trigger_envelope) ended =
   let origin_turn_ref =
     match Dispatch_caller.current_keeper () with
@@ -52,7 +52,8 @@ let record ~base_path ~keeper_name ({ patch_id; cable_id; ends } : Keeper_gate_c
   in
   Patchbay_keeper_delivery.record_passage
     ~config:(Workspace.default_config base_path)
-    ~now:(Time_compat.now ()) ~patch_id ~cable_id ~ends ~envelope
+    ~now:(Time_compat.now ()) ~patch_id ~patch_revision:(Some (Lazy.Mutexed.force patch_revision))
+    ~cable_id ~ends ~envelope
     ~receiver:(Passage.Tool_run { keeper = keeper_name })
     ?origin_turn_ref
     (outcome ~call_id:envelope.event_id ended);

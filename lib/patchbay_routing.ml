@@ -114,12 +114,12 @@ type exits = {
   walk : Patchbay_walk_host.exits;
 }
 
-let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
+let execute_effect ~(config : Workspace.config) ~now ~revision_for ?happened_at ?outcome
     ~rejection ?origin_turn_ref ~exits ~members_unread
     (effect_ : Patchbay_engine.dispatched_effect) : Patchbay_keeper_delivery.delivery_outcome =
   let line ~patch_id ~cable_id ~ends ~envelope ~receiver outcome =
     Patchbay_keeper_delivery.record_passage ~config ~now ~patch_id ~cable_id ~ends ~envelope ~receiver
-      ?origin_turn_ref
+      ~patch_revision:(revision_for patch_id) ?origin_turn_ref
       (Patchbay_keeper_delivery.passage_outcome_of outcome);
     outcome
   in
@@ -138,7 +138,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
         ~keeper_name ~wake ~cable_id ~operator_authority
         ~record:
           (Patchbay_keeper_delivery.record_wake ~config ~now ~keeper_name ~wake ~patch_id ~cable_id
-             ~ends ~also_via ~envelope ?origin_turn_ref)
+             ~ends ~also_via ~revision_for ~envelope ?origin_turn_ref)
         envelope
   | Patchbay_engine.Withheld_from_keeper
       { keeper_name; patch_id; cable_id; ends; wake; envelope; held } ->
@@ -326,13 +326,13 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
    answers each effect with what became of it. A delivery that is cancelled
    leaves the lines already added as they are, so the screens are told on
    that way out too. *)
-let execute_effects ~config ~now ?happened_at ?outcome ~rejection ?origin_turn_ref ~exits
+let execute_effects ~config ~now ~revision_for ?happened_at ?outcome ~rejection ?origin_turn_ref ~exits
     ~members_unread ~announce effects =
   match
     List.fold_left
       (fun answered effect_ ->
         ( effect_,
-          execute_effect ~config ~now ?happened_at ?outcome ~rejection ?origin_turn_ref ~exits
+          execute_effect ~config ~now ~revision_for ?happened_at ?outcome ~rejection ?origin_turn_ref ~exits
             ~members_unread effect_ )
         :: answered)
       [] effects
@@ -544,6 +544,7 @@ let prior_delivery ~(config : Workspace.config) ~not_before
    second writes the rows and the lines, and uses what the first read. *)
 type pass = {
   passed_at : float;
+  revision_for : string -> Agent_core_sha256.t option;
   unread : string list;
       (* The patch folder or files that could not be read
          ([patches_read]). *)
@@ -555,6 +556,19 @@ type pass = {
     Patchbay_engine.dispatched_effect list ->
     (Patchbay_engine.dispatched_effect * Patchbay_keeper_delivery.delivery_outcome) list;
 }
+
+(* Keep the exact reading that selected the cables. A schedule may write
+   long after the file has changed. Only render a patch that actually
+   leaves a line, at most once for all its cables and receivers. *)
+let revisions patches =
+  let by_id =
+    List.fold_left
+      (fun known (patch : Patchbay_toml.patch_doc) ->
+        StringMap.add patch.id
+          (Lazy.Mutexed.from_fun (fun () -> Patchbay_toml.revision patch)) known)
+      StringMap.empty patches
+  in
+  fun id -> Option.map Lazy.Mutexed.force (StringMap.find_opt id by_id)
 
 (* What the source of a kept row does with the row when a receiver refused
    its event. *)
@@ -826,6 +840,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
   then
       {
         passed_at = now;
+        revision_for = (fun _ -> None);
         unread = patches_unread;
         receiver = Patchbay_keeper_delivery.keeper_receiver;
         effects = [];
@@ -845,8 +860,9 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
             ~not_before:(Option.value happened_at ~default:now) envelope)
       in
       let effects, receiver, members_unread = decide ~step ~enabled_patches ?goal_links envelope in
+      let revision_for = revisions enabled_patches in
       let run effects =
-        execute_effects ~config ~now ?happened_at ?outcome ~rejection
+        execute_effects ~config ~now ~revision_for ?happened_at ?outcome ~rejection
           ?origin_turn_ref
           ~exits:{ addon = emit_for_addon ~config;
                    panel = emit_for_panel ~config;
@@ -861,6 +877,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
       in
       {
         passed_at = now;
+        revision_for;
         unread = patches_unread;
         receiver;
         effects;

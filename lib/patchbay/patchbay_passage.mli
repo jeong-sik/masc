@@ -110,6 +110,9 @@ type outcome =
 type t = {
   at : float;  (** Unix time of the delivery. *)
   patch_id : string;
+  patch_revision : Agent_core_sha256.t option;
+      (** Editable configuration used to select this cable. [None] when
+          the record did not include a version. Never inferred on read. *)
   cable_id : string;
   ends : Patchbay_signal.cable_ends;
       (** The two jacks the cable joined when the line was written. *)

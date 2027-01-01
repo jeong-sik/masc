@@ -32,6 +32,7 @@ const patchbayCablePassagesQuery = graphql`
         newest {
           at
           subjectKey
+          patchRevision
           verificationId
           channelId
           keeperName

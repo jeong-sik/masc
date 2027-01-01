@@ -2051,6 +2051,12 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (view : Graphql_cable_passages.passage_line_view) ->
               view.Graphql_cable_passages.passage_line.envelope.subject_key)
+        ; Schema.field "patchRevision"
+            ~doc:"The editable patch revision used to select this cable. Null if unrecorded."
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (view : Graphql_cable_passages.passage_line_view) ->
+              Option.map Agent_core_sha256.to_hex view.passage_line.patch_revision)
         ; Schema.field "verificationId"
             ~typ:Schema.string
             ~args:Arg.[]

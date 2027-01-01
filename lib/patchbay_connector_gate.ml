@@ -177,8 +177,9 @@ let follow_connector_message ~writer ~(config : Workspace.config)
   | Ok None -> Error Connector_path_not_wired
   | Ok (Some (patch, cable, withheld)) ->
       let now = Time_compat.now () in
+      let patch_revision = Some (Patchbay_toml.revision patch) in
       let record operation_id =
-        Patchbay_keeper_delivery.record_passage ~config ~now ~patch_id:patch.id ~cable_id:cable.id
+        Patchbay_keeper_delivery.record_passage ~config ~now ~patch_id:patch.id ~patch_revision ~cable_id:cable.id
           ~ends:(Patchbay_signal.ends_of_cable cable)
           ~envelope:(Patchbay_connector_path.message_event ~writer ~keeper_name ~operation_id)
           ~receiver:(Patchbay_passage.Connector_turn { keeper = keeper_name })
@@ -206,6 +207,7 @@ let owner_mention_withheld ~config ({ cable; _ } : Patchbay_connector_path.owner
 let record_owner_mention ~(config : Workspace.config) ~keeper_name ~channel_id ~event_id
     ({ patch; cable; channels = _ } : Patchbay_connector_path.owner_mention) outcome =
   Patchbay_keeper_delivery.record_passage ~config ~now:(Time_compat.now ()) ~patch_id:patch.id ~cable_id:cable.id
+    ~patch_revision:(Some (Patchbay_toml.revision patch))
     ~ends:(Patchbay_signal.ends_of_cable cable)
     ~envelope:(Patchbay_connector_path.owner_mention_event ~keeper_name ~channel_id ~event_id)
     ~receiver:(Patchbay_passage.Keeper { name = keeper_name; wake = cable.wake })
@@ -300,6 +302,7 @@ let follow_connector_answer ~writer ~ground ~(config : Workspace.config) ~keeper
               Error (Connector_answer_stays { patch_id = patch.id; why }) )
       in
       Patchbay_keeper_delivery.record_passage ~config ~now:(Time_compat.now ()) ~patch_id:patch.id
+        ~patch_revision:(Some (Patchbay_toml.revision patch))
         ~cable_id:cable.id
         ~ends:(Patchbay_signal.ends_of_cable cable)
         ~envelope:(Patchbay_connector_path.answer_event ~writer ~keeper_name ~operation_id)

@@ -45,6 +45,7 @@ type outcome =
 type t = {
   at : float;
   patch_id : string;
+  patch_revision : Agent_core_sha256.t option;
   cable_id : string;
   ends : Patchbay_signal.cable_ends;
   envelope : Patchbay_signal.trigger_envelope;
@@ -265,7 +266,12 @@ let to_yojson (line : t) : Yojson.Safe.t =
     | Some turn_ref ->
         [ ("origin_turn_ref", Shared_types.Turn_ref.to_yojson turn_ref) ]
   in
-  `Assoc (base @ origin_field)
+  let revision_field =
+    match line.patch_revision with
+    | None -> []
+    | Some revision -> [ ("patch_revision", `String (Agent_core_sha256.to_hex revision)) ]
+  in
+  `Assoc (base @ revision_field @ origin_field)
 
 let of_yojson j =
   let ctx = "passage" in
@@ -275,7 +281,7 @@ let of_yojson j =
       ~allowed:
         [
           "at"; "patch_id"; "cable_id"; "from"; "to"; "event"; "receiver";
-          "outcome"; "origin_turn_ref";
+          "outcome"; "origin_turn_ref"; "patch_revision";
         ]
       fields
   in
@@ -286,6 +292,17 @@ let of_yojson j =
     | None -> Error (ctx ^ ".at: must not be null")
   in
   let* patch_id = require_patch_id ~ctx fields "patch_id" in
+  let* patch_revision =
+    match List.assoc_opt "patch_revision" fields with
+    | None -> Ok None
+    | Some _ ->
+        let* raw = require_string ~ctx fields "patch_revision" in
+        Agent_core_sha256.of_hex raw
+        |> Result.map Option.some
+        |> Result.map_error (fun why ->
+               Printf.sprintf "%s.patch_revision: %s" ctx
+                 (Agent_core_sha256.hex_error_to_string why))
+  in
   let* cable_id = require_non_blank_string ~ctx fields "cable_id" in
   let* from_raw = require_string ~ctx fields "from" in
   let* from_end =
@@ -317,6 +334,7 @@ let of_yojson j =
   {
     at;
     patch_id;
+    patch_revision;
     cable_id;
     ends = { Patchbay_signal.from_end; to_end };
     envelope;

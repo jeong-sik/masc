@@ -20,6 +20,7 @@ function linesWith(line: Partial<WireLine>): Payload {
       refusalDetail: null,
       inQueue: null,
       eventRef: 'event-1',
+      patchRevision: null,
       verificationId: null,
       turnHistory: null,
       ...line,
@@ -91,8 +92,10 @@ describe('decodeUndeliveredReason', () => {
 
 describe('decodeCablePassages', () => {
   it('keeps the event identity separate from the subject and refuses an empty reference', () => {
-    const decoded = decodeCablePassages(linesWith({ subjectKey: 'same-task', eventRef: 'event-b' }))
+    const patchRevision = 'b'.repeat(64)
+    const decoded = decodeCablePassages(linesWith({ subjectKey: 'same-task', eventRef: 'event-b', patchRevision }))
     if (!decoded.ok || decoded.value.kind !== 'lines') throw new Error('Expected a delivery record')
+    expect(decoded.value.newest[0]?.patchRevision).toBe(patchRevision)
     expect(decoded.value.newest[0]?.event).toEqual({ ref: 'event-b', verificationId: null, history: null })
     expect(decodeCablePassages(linesWith({ eventRef: ' ' })).ok).toBe(false)
   })

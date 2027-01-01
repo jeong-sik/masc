@@ -75,6 +75,7 @@ let delivered ~at ~keeper ~event_id : Patchbay_passage.t =
       };
     receiver = Patchbay_passage.Keeper { name = keeper; wake = FC.Wake_carry };
     outcome = Patchbay_passage.Delivered { row_id = Some event_id };
+    patch_revision = None;
     origin_turn_ref = None;
   }
 

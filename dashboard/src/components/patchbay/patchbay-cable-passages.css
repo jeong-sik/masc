@@ -102,6 +102,16 @@ button.pb-cable-passage-subject {
   max-width: 100%;
 }
 
+.pb-passage-revision {
+  min-width: 0;
+  max-width: 100%;
+}
+.pb-passage-revision code {
+  display: block;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.pb-passage-revision summary,
 .pb-passage-selection summary {
   cursor: pointer;
 }
@@ -158,7 +168,7 @@ button.pb-cable-passage-subject {
   min-height: var(--mobile-touch-target-min);
 }
 
-:where(:root[data-mobile="true"]) .pb-passage-selection summary {
+:where(:root[data-mobile="true"]) :is(.pb-passage-selection, .pb-passage-revision) summary {
   line-height: var(--mobile-touch-target-min);
 }
 

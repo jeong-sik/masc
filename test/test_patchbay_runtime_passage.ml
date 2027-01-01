@@ -78,6 +78,63 @@ let test_a_pass_that_fires_announces_the_patchbay () =
   | frames ->
       Alcotest.failf "expected one announcement, heard %d" (List.length frames)
 
+let test_coalesced_wake_keeps_each_planned_revision () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let cable = carry_cable ~id:"shared" ~from:"domain:tasks.out.task_submitted"
+      ~to_:"keeper:watcher.in.inbox" in
+  List.iter (fun name -> write_carry_patch ~config_root ~name [ cable ]) [ "first"; "second" ];
+  let read id =
+    match List.find_opt (fun (doc : Patchbay_toml.patch_doc) -> String.equal id doc.id)
+            (Patchbay_routing.read_patches ~config_root ()).enabled with
+    | Some patch -> patch
+    | None -> Alcotest.failf "missing patch %s" id
+  in
+  let plan event_id =
+    Patchbay_routing.plan ~config ~subject_owner:Patchbay_routing.Owner_in_backlog
+      (task_submitted_envelope ~event_id)
+  in
+  let run (pass : Patchbay_routing.pass) =
+    Alcotest.(check int) "only one wake" 1 (List.length (pass.run pass.effects))
+  in
+  let first, second = read "first", read "second" in
+  let pending = plan "before" in
+  let changed = { first with description = "edited after planning" } in
+  write_raw (Filename.concat (Filename.concat config_root "patches") "first.toml")
+    (Patchbay_toml.to_toml_string changed);
+  run pending;
+  run (plan "after");
+  let lines = passage_lines ~config in
+  let version (doc : Patchbay_toml.patch_doc) =
+    Some (Agent_core_sha256.hex (Patchbay_toml.to_toml_string doc))
+  in
+  let line_for event_id (patch : Patchbay_toml.patch_doc) =
+    match List.filter (fun (line : Patchbay_passage.t) ->
+      String.equal line.envelope.event_id event_id && String.equal line.patch_id patch.id) lines with
+    | [ line ] ->
+      Alcotest.(check (option string)) "version from this patch at planning time"
+        (version patch) (Option.map Agent_core_sha256.to_hex line.patch_revision);
+      line
+    | found -> Alcotest.failf "%s/%s: expected one line, got %d"
+        event_id patch.id (List.length found)
+  in
+  let original = line_for "before" first in
+  let other = line_for "before" second in
+  Alcotest.(check bool) "both lines describe a single delivered row" true
+    (match original.outcome, other.outcome with
+     | Delivered { row_id = Some a }, Delivered { row_id = Some b } -> String.equal a b
+     | _ -> false);
+  let _updated = line_for "after" changed in
+  let _unchanged = line_for "after" second in
+  let fields = Patchbay_passage.to_yojson original |> Yojson.Safe.Util.to_assoc
+    |> List.remove_assoc "patch_revision" in
+  (match Patchbay_passage.of_yojson (`Assoc fields) with
+   | Ok { patch_revision = None; _ } -> ()
+   | _ -> Alcotest.fail "legacy lines must stay readable without inventing revisions");
+  List.iter (fun invalid ->
+    Alcotest.(check bool) "malformed revisions are not legacy records" true
+      (Result.is_error (Patchbay_passage.of_yojson (`Assoc (("patch_revision", invalid) :: fields)))))
+    [ `Null; `String "not-a-revision"; `String (String.make 64 'z') ]
+
 (* A Task submission told through the hook the backlog calls, on two cables:
    one to a Keeper, one to a name no Keeper has. The first adds a queue row
    and a line that names the row. The second adds no row, and a line that
@@ -317,6 +374,7 @@ let test_a_cables_newest_lines_come_first () =
           ~task_id:(Printf.sprintf "task-%d" n);
       receiver = Patchbay_passage.Keeper { name = "watcher"; wake = FC.Wake_carry };
       outcome = Patchbay_passage.Delivered { row_id = None };
+      patch_revision = None;
       origin_turn_ref = None;
     }
   in
@@ -411,6 +469,7 @@ let test_reused_cable_id_keeps_passage_lines_apart_by_ends () =
       envelope = task_submitted ~event_id ~task_id:("task-" ^ event_id);
       receiver = Patchbay_passage.Keeper { name = keeper; wake = FC.Wake_carry };
       outcome = Patchbay_passage.Delivered { row_id = Some event_id };
+      patch_revision = None;
       origin_turn_ref = None;
     }
   in
@@ -510,6 +569,7 @@ let test_a_cables_half_hours_are_those_of_the_last_day () =
           ~task_id:(Printf.sprintf "task-%d" n);
       receiver = Patchbay_passage.Keeper { name = "watcher"; wake = FC.Wake_carry };
       outcome;
+      patch_revision = None;
       origin_turn_ref = None;
     }
   in
@@ -615,6 +675,8 @@ let suites =
   ; ( "passage record"
     , [ Alcotest.test_case "a delivery is a line of the passage record"
             `Quick test_a_delivery_is_a_line_of_the_passage_record
+      ; Alcotest.test_case "a coalesced wake keeps each revision read before a concurrent edit"
+            `Quick test_coalesced_wake_keeps_each_planned_revision
       ; Alcotest.test_case "a cable's newest lines come first" `Quick
             test_a_cables_newest_lines_come_first
       ; Alcotest.test_case

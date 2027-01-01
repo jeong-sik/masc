@@ -55,6 +55,7 @@ type CableInspector =
 
 /** Where the server keeps the record of the picked cable, and what the last read said of the whole record. */
 export interface PassageRecord extends SavedPassageRoute {
+  readonly savedRevision?: string | null
   readonly oldestAt: number | null
   readonly unreadableLines: number | null
   readonly read: ReadCablePassages
@@ -69,6 +70,7 @@ export function SavedCableLog({ passages, startOpen, channelNames, nowSec, group
     <${CablePassageLog}
       key=${passages.logKey}
       patchId=${passages.patchId}
+      savedRevision=${passages.savedRevision}
       cableId=${cable.id}
       fromJack=${cable.fromJack}
       toJack=${cable.toJack}

@@ -159,7 +159,7 @@ let schedule_tick ~(config : Workspace.config) ~now ~due_at ~schedule_id
             when String.equal name keeper_name -> (
               let record =
                 Patchbay_keeper_delivery.record_wake ~config ~now:pass.Patchbay_routing.passed_at ~keeper_name ~wake
-                  ~patch_id ~cable_id ~ends ~also_via ~envelope
+                  ~patch_id ~cable_id ~ends ~also_via ~revision_for:pass.revision_for ~envelope
               in
               match wake with
               | Patchbay_first_class.Wake_steer | Patchbay_first_class.Wake_now

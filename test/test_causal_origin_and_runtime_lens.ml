@@ -610,7 +610,7 @@ let test_patchbay_passage_origin_turn_ref_and_legacy () =
   let turn_ref = Ids.Turn_ref.make ~trace_id:"trace-alpha" ~absolute_turn:14 in
   let receiver = Patchbay_passage.Keeper { name = "beta"; wake = FC.Wake_now } in
   (* Explicit origin_turn_ref *)
-  Patchbay_keeper_delivery.record_passage
+  Patchbay_keeper_delivery.record_passage ~patch_revision:None
     ~config ~now ~patch_id:"p1" ~cable_id:"c1" ~ends
     ~envelope:(mk_envelope ~event_id:"ev-explicit" ~actor:(Some "alpha"))
     ~receiver ~origin_turn_ref:turn_ref
@@ -618,12 +618,12 @@ let test_patchbay_passage_origin_turn_ref_and_legacy () =
   (* No ambient fiber bleed: omitting origin_turn_ref inside an active Keeper turn
      must stay None so stored-row retries and queue drainers never borrow a turn. *)
   Dispatch_caller.with_keeper_turn ~keeper:"alpha" ~turn_ref (fun () ->
-    Patchbay_keeper_delivery.record_passage
+    Patchbay_keeper_delivery.record_passage ~patch_revision:None
       ~config ~now:(now +. 1.0) ~patch_id:"p1" ~cable_id:"c1" ~ends
       ~envelope:(mk_envelope ~event_id:"ev-no-ambient-same-actor" ~actor:(Some "alpha"))
       ~receiver
       (Patchbay_passage.Delivered { row_id = Some "row-2" });
-    Patchbay_keeper_delivery.record_passage
+    Patchbay_keeper_delivery.record_passage ~patch_revision:None
       ~config ~now:(now +. 2.0) ~patch_id:"p1" ~cable_id:"c1" ~ends
       ~envelope:(mk_envelope ~event_id:"ev-no-ambient-other-actor" ~actor:(Some "gamma"))
       ~receiver

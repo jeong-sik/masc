@@ -64,7 +64,7 @@ export async function checkRecipientRecovery({ page, origin, size, capture }) {
         newest: names.map((keeperName, index) => {
           const outside = index === 0 && !older
           return {
-            at, keeperName, eventRef, subjectKey: 'group-case', channelId: null, verificationId: null,
+            at, keeperName, eventRef, subjectKey: 'group-case', channelId: null, verificationId: null, patchRevision: null,
             outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: false,
             turnHistory: !vars.historyForEvent || (older && index !== 0) ? null : {
               boundary: outside ? 'WINDOW_LIMIT' : 'LOG_START', waitCoverage: outside ? 'EARLIER_NEEDED' : 'REACHED_DELIVERY',

@@ -356,9 +356,8 @@ let check_tool_cables ~base_path doc =
   | [] -> Ok ()
   | first :: _ -> Error first
 
-let revision_of_canonical_toml toml = Agent_core_sha256.digest_string toml
-
-let revision doc = revision_of_canonical_toml (Patchbay_toml.to_toml_string doc)
+let revision_of_canonical_toml = Patchbay_toml.revision_of_canonical_toml
+let revision = Patchbay_toml.revision
 
 type replaces =
   | Whatever_is_stored

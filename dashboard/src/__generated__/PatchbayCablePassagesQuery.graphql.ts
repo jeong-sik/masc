@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<961d7d4e3f8a4c29569a6eb80a9541ea>>
- * @relayHash cf00720b64de829a52eee5782303fc00
+ * @generated SignedSource<<f4ecb4f34396de60cb23b26b3017b289>>
+ * @relayHash 3659c8709661076ccdb92d48fed7e094
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 4103749fc95d1b0a43d1d584eceb38893fe5c9cdddda7c966831e39c184f4346
+// @relayRequestID fa568556fbbe6c3387db3b3592cf8cafc87451a2c6b9454ab6711020ab0b265e
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperTurnOutcome = "CANCELLED" | "CLOSE_MISSING" | "COMPLETED" | "ERRORED" | "PROCESS_EXITED" | "ROLLED_OVER" | "SAVE_FAILED" | "STALE_SAVE" | "%future added value";
@@ -51,6 +51,7 @@ export type PatchbayCablePassagesQuery$data = {
       readonly inQueue: boolean | null | undefined;
       readonly keeperName: string | null | undefined;
       readonly outcome: PatchbayPassageOutcome;
+      readonly patchRevision: string | null | undefined;
       readonly refusalDetail: string | null | undefined;
       readonly subjectKey: string;
       readonly turnHistory: {
@@ -297,6 +298,13 @@ v12 = [
                 "args": null,
                 "kind": "ScalarField",
                 "name": "subjectKey",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "patchRevision",
                 "storageKey": null
               },
               {
@@ -592,16 +600,16 @@ return {
     "selections": (v12/*:: as any*/)
   },
   "params": {
-    "cacheID": "cf00720b64de829a52eee5782303fc00",
-    "id": "4103749fc95d1b0a43d1d584eceb38893fe5c9cdddda7c966831e39c184f4346",
+    "cacheID": "3659c8709661076ccdb92d48fed7e094",
+    "id": "fa568556fbbe6c3387db3b3592cf8cafc87451a2c6b9454ab6711020ab0b265e",
     "metadata": {},
     "name": "PatchbayCablePassagesQuery",
     "operationKind": "query",
-    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $fromJack: String!\n  $toJack: String!\n  $limit: Int!\n  $historyForEvent: String\n  $pinnedKeeper: String\n  $page: PatchbayPassagePageInput\n  $earlier: PatchbayEarlierTurnsInput\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, fromJack: $fromJack, toJack: $toJack, limit: $limit, historyForEvent: $historyForEvent, page: $page, earlier: $earlier) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      currentCursor\n      nextCursor\n      newest {\n        at\n        subjectKey\n        verificationId\n        channelId\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n        eventRef\n        turnHistory {\n          queueSample {\n            observedAt\n            current {\n              turnRef\n              startedAt\n              wakeSource\n              pendingTools\n            }\n          }\n          runningSince\n          runningRef\n          boundary\n          waitCoverage\n          before\n          overlaps {\n            activity\n            turn {\n              turnRef\n              openedAt\n              closedAt\n              callsUntil\n              outcome\n            }\n          }\n          attempts {\n            turnRef\n            openedAt\n            closedAt\n            callsUntil\n            outcome\n          }\n        }\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      pinnedKeeperReadable(keeperName: $pinnedKeeper)\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
+    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $fromJack: String!\n  $toJack: String!\n  $limit: Int!\n  $historyForEvent: String\n  $pinnedKeeper: String\n  $page: PatchbayPassagePageInput\n  $earlier: PatchbayEarlierTurnsInput\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, fromJack: $fromJack, toJack: $toJack, limit: $limit, historyForEvent: $historyForEvent, page: $page, earlier: $earlier) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      currentCursor\n      nextCursor\n      newest {\n        at\n        subjectKey\n        patchRevision\n        verificationId\n        channelId\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n        eventRef\n        turnHistory {\n          queueSample {\n            observedAt\n            current {\n              turnRef\n              startedAt\n              wakeSource\n              pendingTools\n            }\n          }\n          runningSince\n          runningRef\n          boundary\n          waitCoverage\n          before\n          overlaps {\n            activity\n            turn {\n              turnRef\n              openedAt\n              closedAt\n              callsUntil\n              outcome\n            }\n          }\n          attempts {\n            turnRef\n            openedAt\n            closedAt\n            callsUntil\n            outcome\n          }\n        }\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      pinnedKeeperReadable(keeperName: $pinnedKeeper)\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "a2ba4a55fa63fa0c808b71d6fa1f0da5";
+(node as any).hash = "1c21f1fce9f8de8fa1adf3177218d40e";
 
 export default node;

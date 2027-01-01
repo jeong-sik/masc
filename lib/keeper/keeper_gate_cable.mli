@@ -13,6 +13,9 @@
 (** A tool cable as one reading of the patches found it. *)
 type cable =
   { patch_id : string
+  ; patch_revision : Agent_core_sha256.t Lazy.Mutexed.t
+        (** Reading that selected the cable. This is evidence only, not
+            part of the cable identity checked after the judge replies. *)
   ; cable_id : string  (** Unique within its patch only. *)
   ; ends : Patchbay_signal.cable_ends
   }

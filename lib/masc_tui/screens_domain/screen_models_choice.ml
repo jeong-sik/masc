@@ -428,11 +428,11 @@ let window ~rows view (choice : Models_choice.t) : Window.t =
           ~hint:
             (match choice.purpose with
             | New_order _ ->
-                say view ~ko:"모델 또는 제공자 이름. 예: sol high 200k"
-                  ~en:"Model or provider name, as in: sol high 200k"
+                say view ~ko:"모델 ID [추론 강도] [크기] · ↑↓ 선택"
+                  ~en:"Model ID [effort] [size] · ↑↓ choose"
             | Change _ | Add _ | Everywhere _ | Describe _ ->
-                say view ~ko:"모델 또는 제공자 이름. 예: sol high"
-                  ~en:"Model or provider name, as in: sol high")
+                say view ~ko:"모델 ID [추론 강도] · ↑↓ 선택"
+                  ~en:"Model ID [effort] · ↑↓ choose")
           choice.query
       in
       let unfit =
@@ -489,4 +489,4 @@ let window ~rows view (choice : Models_choice.t) : Window.t =
       let columns = if List.exists has_context items then [ columns view ] else [] in
       let below = Window.sentences view ~most:explanation_lines unfit @ under_the_list in
       sheet ~above:(chosen view choice @ (search :: columns)) ~items:(List.map (item view choice) items)
-        ~cursor:(Models_choice.cursor choice) ~below selected
+        ~cursor:(Models_choice.cursor ~items choice) ~below selected

@@ -328,7 +328,12 @@ let on_glm text settings purpose =
     | Line (Offered _ | Listed _) | More _ -> false
   in
   let index = List.find_index is_glm (Models_choice.items settings typed) in
-  Models_choice.move settings (Option.get index) typed
+  let first =
+    match Models_choice.under_cursor settings typed with
+    | None -> Models_choice.move settings 1 typed
+    | Some _ -> typed
+  in
+  Models_choice.move settings (Option.get index) first
 
 let unknown settings purpose =
   match Models_decision.decide settings (on_glm "glm-6" settings purpose) with

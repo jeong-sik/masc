@@ -200,7 +200,10 @@ Workspace administrators can change shared orders under **Models** or with
   **Account & Members → My Account → My Model Accounts**. A personal Keeper
   uses the model its owner chose for that account.
 - Press `/` to search. To set a model, effort and context window, enter them
-  on one line, such as `sol high 200k`. The smallest window in an order limits
+  on one line using the full model ID, as in `gpt-6.2-sol high 200k`. For a
+  partial name or multiple matches, choose the row with the arrow keys or
+  click it. Choose the service explicitly for an unlisted model.
+  The smallest window in an order limits
   how much context every step receives.
 - Move a Keeper to an order, set one order for all Keepers, replace a model
   everywhere or remove unused orders. The editor flags missing accounts,

@@ -1363,7 +1363,8 @@ let under_cursor store =
   | None -> Alcotest.fail "the cursor is on a line"
 
 (* Somebody looks for a model the catalog does not know. *)
-let asked () = press (letters "+grok-9" @ [ enter ]) (on (Order "main"))
+let named () = fst (press (letters "+x-ai/grok-9") (on (Order "main")))
+let asked () = press [ down; enter ] (named ())
 let waiting account store =
   match List.assoc_opt account (choice store).listings with
   | Some (Asked request) -> request
@@ -1375,6 +1376,11 @@ let answers result store =
   told (Models_joining.listed ~request result) store
 
 let test_a_server_is_asked () =
+  Alcotest.check requests "typing a model does not choose the first account" []
+    (snd (press [ enter ] (named ())));
+  let second, sent = press [ down; down; enter ] (named ()) in
+  let other = waiting "workshop" second in
+  Alcotest.check requests "the second server can be chosen" [ List_models other ] sent;
   let store, sent = asked () in
   let request = waiting "openrouter-home" store in
   Alcotest.check requests "the server of an account is asked" [ List_models request ] sent;
@@ -1538,7 +1544,7 @@ let test_listed_steps_in_an_unfinished_order () =
     let request = Wire_model_listing.prepare ~revision:original.revision ~account:"openrouter-home" in
     let choice =
       Models_choice.start original (New_order { for_everybody = false; chosen })
-      |> Models_choice.type_text "grok-9"
+      |> Models_choice.type_text "x-ai/grok-9"
       |> Models_choice.look_at original ~service:"openrouter" ~request
     in
     Models_store.show (Model choice) (opened original) |> answers (Ok (Models on_the_server))
@@ -1608,6 +1614,54 @@ let test_no_reviving_a_listing_in_the_save_queue () =
   in
   expired (Models_save.go_on original stopped);
   expired (Models_save.let_go original stopped)
+
+let test_an_offer_that_is_unique_only_before_a_reply () =
+  let blank =
+    let back = List.map (fun _ -> plain Backspace) (letters "x-ai/grok-9") in
+    fst (press back (fst (asked ())))
+  in
+  let model = "gpt-6.3-astra" in
+  let listed : Wire_model_listing.model =
+    { model; window = Some 272_000; takes_tools = Some true; takes_images = None;
+      efforts = None; thinking_switch = false }
+  in
+  let from_account store = answers (Ok (Models [ listed ])) store in
+  let typed = fst (press (letters model) blank) in
+  let service store =
+    Option.map (fun line -> (Models_items.service_of line).name)
+      (Models_choice.current Fixture.settings (choice store))
+  in
+  Alcotest.(check (option string)) "one exact match at first" (Some "codex") (service typed);
+  let no_guess store =
+    Alcotest.(check (option string)) "there is no automatic choice" None (service store);
+    Alcotest.check requests "Enter sends nothing" [] (snd (press [ enter ] store))
+  in
+  no_guess (from_account blank);
+  no_guess (from_account typed);
+  let held = from_account (Models_store.invalidate typed) in
+  no_guess (fst (read Fixture.settings held));
+  let chosen = fst (press [ down; plain Up ] typed) in
+  let kept = from_account chosen in
+  Alcotest.(check (option string)) "a person chose this service" (Some "codex") (service kept);
+  Alcotest.(check bool) "the explicit choice can be saved" true
+    (match snd (press [ enter ] kept) with
+     | [ Models_request.Settings (Write { changes = Edit _; _ }) ] -> true
+     | _ -> false)
+
+let test_a_partial_result_cannot_replace_the_named_model () =
+  let pending, _ = asked () in
+  let only_longer =
+    List.filter (fun (m : Wire_model_listing.model) -> String.equal m.model "x-ai/grok-9-mini")
+      on_the_server
+  in
+  let received = answers (Ok (Models only_longer)) pending in
+  let waiting, sent = press [ enter ] received in
+  Alcotest.check requests "nothing is sent for a partial name" [] sent;
+  Alcotest.(check bool) "a question about a different model did not open" true
+    (Option.is_none (choice waiting).question);
+  let selected, _ = press [ down; enter ] waiting in
+  Alcotest.(check bool) "the person can explicitly ask about that model" true
+    (Option.is_some (choice selected).question)
 
 let test_a_server_that_does_not_answer () =
   let asks_again store =
@@ -1890,6 +1944,8 @@ let () =
           case "are listed" test_a_server_is_asked;
           case "retire old listings" test_late_and_replaced_listings;
           case "a notice waits for the settings" test_notice_while_the_listing_is_in_flight;
+          case "late catalogue ambiguity" test_an_offer_that_is_unique_only_before_a_reply;
+          case "a partial model name still needs a choice" test_a_partial_result_cannot_replace_the_named_model;
           case "a listing conflict reads settings" test_conflict_requests_the_current_settings_once;
           case "the steps of an unfinished order" test_listed_steps_in_an_unfinished_order;
           case "lost listings do not come back in the queue" test_no_reviving_a_listing_in_the_save_queue;

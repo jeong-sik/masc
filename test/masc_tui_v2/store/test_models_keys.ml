@@ -64,7 +64,7 @@ let plain_spec ?effort service model : spec =
   { service; model; effort; thinking = None; accounts = None; request = [] }
 
 let test_a_new_order_takes_the_name_of_its_model () =
-  let keys = letters "ngrok-4.7" @ [ enter ] in
+  let keys = letters "nx-ai/grok-4.7" @ [ enter ] in
   let _, requests = press keys (opened Fixture.settings) in
   Alcotest.check sent "nobody typed a name"
     (writes
@@ -80,7 +80,7 @@ let test_a_new_order_takes_the_name_of_its_model () =
 
 let test_one_model_after_another () =
   let settings = Fixture.settings in
-  let keys = letters "+" @ letters "grok-4.7" @ letters "+" in
+  let keys = letters "+" @ letters "x-ai/grok-4.7" @ letters "+" in
   let store, requests = press keys (on_order "main" settings) in
   let steps = specs settings "main" @ [ plain_spec "openrouter" "x-ai/grok-4.7" ] in
   Alcotest.check sent "the first one is saved at once"
@@ -96,7 +96,7 @@ let test_a_new_order_is_saved_whole () =
   let order steps =
     Set_order { order = "gpt-6.2-sol"; steps; max_context = Some 180_000 }
   in
-  let models = letters "sol high 180k+grok-4.7+" in
+  let models = letters "gpt-6.2-sol high 180k+x-ai/grok-4.7+" in
   let _, requests = press (letters "n" @ models) (opened settings) in
   Alcotest.check sent "no model is saved before the order is" [] requests;
   let made ?(key = "n") keys = snd (press (letters key @ models @ keys) (opened settings)) in
@@ -120,7 +120,7 @@ let test_a_new_order_is_saved_whole () =
        [
          Set_order { order = "grok-4.7"; steps = [ grok ]; max_context = None };
        ])
-    (made (back :: back :: letters "grok-4.7" @ [ enter ]))
+    (made (back :: back :: letters "x-ai/grok-4.7" @ [ enter ]))
 
 let test_the_context_of_every_order_is_one_key_away () =
   let settings = Fixture.settings in
@@ -132,7 +132,7 @@ let test_the_context_of_every_order_is_one_key_away () =
 let test_a_model_is_replaced_from_wherever_a_person_is () =
   let settings = Fixture.settings in
   let ({ service; model; _ } : spec) = List.hd (specs settings "main") in
-  let new_model = letters "grok-4.7" @ [ enter ] in
+  let new_model = letters "x-ai/grok-4.7" @ [ enter ] in
   let _, at_the_step = press (letters "e" @ new_model) (on_step "main" 0 settings) in
   Alcotest.(check bool) "it is saved" true (at_the_step <> []);
   let store, _ = press (letters ("e" ^ model)) (on_order "reviewers" settings) in
@@ -158,15 +158,15 @@ let test_a_model_with_its_effort_and_context () =
   let sol = plain_spec ~effort:Effort_xhigh "codex" "gpt-6.2-sol" in
   Alcotest.check sent "both are saved with the model"
     (order "gpt-6.2-sol" sol (Some 180_000))
-    (new_order "sol xhigh 180k");
-  Alcotest.check sent "in either order" (new_order "sol xhigh 180k") (new_order "sol 180K XHIGH");
+    (new_order "gpt-6.2-sol xhigh 180k");
+  Alcotest.check sent "in either order" (new_order "gpt-6.2-sol xhigh 180k") (new_order "gpt-6.2-sol 180K XHIGH");
   Alcotest.check sent "an arrow chooses another effort"
     (order "gpt-6.2-sol" { sol with effort = Some Effort_max } (Some 180_000))
     (snd
        (press
-          (letters "nsol xhigh 180k" @ [ plain Right; enter ])
+          (letters "ngpt-6.2-sol xhigh 180k" @ [ plain Right; enter ])
           (opened settings)));
-  let added = letters "+grok-4.7 high" @ [ enter ] in
+  let added = letters "+x-ai/grok-4.7 high" @ [ enter ] in
   let steps =
     specs settings "main" @ [ plain_spec ~effort:Effort_high "openrouter" "x-ai/grok-4.7" ]
   in
@@ -193,27 +193,74 @@ let test_a_model_nobody_lists_and_its_service () =
          ])
       requests
   in
-  put_in "codex gpt-nova-7 high 300k";
-  (* Codex is what this order calls first. *)
-  put_in "gpt-nova-7 high 300k"
+  put_in "codex gpt-nova-7 high 300k"
 
-let test_a_model_nobody_lists_goes_where_its_family_is () =
+let test_an_unlisted_model_waits_for_its_service () =
   let settings = Fixture.settings in
-  let put_in text =
-    snd (press (letters ("+" ^ text) @ [ enter ]) (on_order "main" settings))
-    |> List.concat_map (function
-         | Models_request.Settings (Write { changes = Edit changes; _ }) ->
-             List.filter_map
-               (function
-                 | Setting (Describe_model { service; _ }) -> Some service
-                 | _ -> None)
-               changes
-         | _ -> [])
+  let opened = on_order "main" settings in
+  let choose text = fst (press (letters ("+" ^ text)) opened) in
+  let unchosen store =
+    Alcotest.check sent "neither a write nor a guess at an account" [] (snd (press [ enter ] store))
   in
-  let through = Alcotest.(check (list string)) in
-  through "Codex is called first, but has no such models" [ "claude-code" ]
-    (put_in "claude-opus-6 300k");
-  through "and of one that is like nobody's, nothing is saved" [] (put_in "nova-7 300k")
+  List.iter
+    (fun text ->
+       let typed = choose text in
+       unchosen typed;
+       unchosen (read settings typed))
+    [ "gpt-nova-7 high 300k"; "claude-opus-6 300k"; "nova-7 300k"; "claude claude-opus-6 300k" ];
+  unchosen (choose "");
+  unchosen (fst (press (letters "n") opened));
+  unchosen (choose "sol high 180k");
+  unchosen (choose "gpt-6.2");
+  let selected = fst (press [ down ] (choose "claude-opus-6 300k")) in
+  let changed = read { settings with revision = "r2" } selected in
+  unchosen changed;
+  unchosen (read settings changed);
+  let model = "claude-opus-6" in
+  let steps = specs settings "main" @ [ plain_spec "codex" model ] in
+  Alcotest.check sent "a person can name a service other than the one with similar models"
+    (writes
+       [ Setting
+           (Describe_model
+              { service = "codex"; model; max_context = 300_000; tools_support = None;
+                efforts = None; images_support = None });
+         Set_order { order = "main"; steps; max_context = None } ])
+    (snd (press [ enter ] selected));
+  unchosen (fst (press ([ plain Backspace ] @ letters "k") selected));
+  let through = snd (press [ enter ] (choose "claude-code claude-opus-6 300k")) in
+  Alcotest.(check bool) "an exact service id can be entered on the same line" true
+    (match through with
+     | [ Settings (Write { changes = Edit (Setting (Describe_model { service = "claude-code"; _ }) :: _); _ }) ] ->
+         true
+     | _ -> false)
+
+let test_a_search_hit_is_not_the_name () =
+  let settings = Fixture.settings in
+  let add (service : service) =
+    match service.offers with
+    | first :: _ when List.mem service.name [ "codex"; "claude-code" ] ->
+        { service with offers = { first with model = "nova" } :: service.offers }
+    | _ :: _ | [] -> service
+  in
+  let both = { settings with revision = "r2"; services = List.map add settings.services } in
+  let one =
+    { settings with revision = "r3";
+      services = List.map (fun (s : service) -> if s.name = "codex" then add s else s) settings.services }
+  in
+  let named settings = fst (press (letters "+nova") (on_order "main" settings)) in
+  let unchosen label store = Alcotest.check sent label [] (snd (press [ enter ] store)) in
+  unchosen "a refresh does not choose for an ambiguous name" (read one (named both));
+  unchosen "another offer now matches the full name" (read both (named one));
+  unchosen "a lost choice stays lost when the file returns" (read one (read both (named one)));
+  let settings = { both with revision = settings.revision } in
+  let choose name = press (letters ("+" ^ name) @ [ enter ]) (on_order "main" settings) in
+  List.iter
+    (fun name -> Alcotest.check sent "an incomplete or shared name needs a choice" [] (snd (choose name)))
+    [ "nov"; "nova" ];
+  let steps = specs settings "main" @ [ plain_spec "codex" "nova" ] in
+  Alcotest.check sent "the service and name identify one offer"
+    (writes [ Set_order { order = "main"; steps; max_context = None } ])
+    (snd (choose "codex nova"))
 
 let test_a_new_order_does_not_guess_the_service () =
   let keys = letters "ngpt-nova-7 high 300k" @ [ enter ] in
@@ -236,7 +283,7 @@ let test_a_name_can_end_like_an_effort () =
   let settings =
     { Fixture.settings with services = List.map with_max Fixture.settings.services }
   in
-  let _, requests = press (letters "+claude max" @ [ enter ]) (on_order "main" settings) in
+  let _, requests = press (letters "+claude max" @ [ down; enter ]) (on_order "main" settings) in
   Alcotest.check sent "then it is the name"
     (writes
        [
@@ -287,7 +334,7 @@ let test_the_name_of_a_service_is_no_effort () =
     (added "minimax-m3.1-flash max");
   Alcotest.check sent "the low of SiliconFlow"
     (writes [ put_in (plain_spec ~effort:Effort_low "siliconflow" "zai-org/glm-5.4") ])
-    (added "glm-5.4 low");
+    (added "zai-org/glm-5.4 low");
   Alcotest.check sent "an unlisted model needs a tool answer" []
     (added "minimax minimax-m9 max 300k");
   Alcotest.check sent "a model nobody lists after explicit confirmation"
@@ -306,7 +353,7 @@ let test_the_name_of_a_service_is_no_effort () =
 
 let test_a_version_is_no_size () =
   let _, requests =
-    press (letters "nsol 2507" @ [ enter ]) (opened Fixture.settings)
+    press (letters "ngpt-6.2-sol 2507" @ [ enter ]) (opened Fixture.settings)
   in
   let saves : Models_request.t -> bool = function Settings (Write _) -> true | _ -> false in
   Alcotest.(check bool) "nothing is saved with a limit of 2507" false
@@ -320,8 +367,8 @@ let test_what_a_model_does_not_take_is_not_left_out () =
     Alcotest.check sent (text ^ " is not saved without it") [] requests;
     Alcotest.(check bool) "and the list stays open" true (Option.is_some store.panel)
   in
-  refused "astra xhigh";
-  refused "astra 100k";
+  refused "gpt-6.3-astra xhigh";
+  refused "gpt-6.3-astra 100k";
   (* glm-5.4-preview would take it. *)
   refused "glm-5.4 high"
 
@@ -333,7 +380,7 @@ let test_a_job_leaves_the_default_order () =
     (writes [ Set_job_steps { job; steps = Some (specs settings "main") } ])
     requests;
   let with_one from =
-    let _, requests = press (letters "+grok-4.7" @ [ enter ]) from in
+    let _, requests = press (letters "+x-ai/grok-4.7" @ [ enter ]) from in
     Alcotest.check sent "or with one that somebody chose"
       (writes
          [ Set_job_steps { job; steps = Some [ plain_spec "openrouter" "x-ai/grok-4.7" ] } ])
@@ -561,7 +608,7 @@ let test_an_add_on_waits_for_a_model () =
   Alcotest.check sent "a person has it follow the default order"
     (writes [ Set_job_steps { job = name; steps = None } ])
     requests;
-  let _, requests = press (letters "+grok-4.7" @ [ enter ]) row in
+  let _, requests = press (letters "+x-ai/grok-4.7" @ [ enter ]) row in
   Alcotest.check sent "or gives it a model of its own"
     (writes
        [ Set_job_steps { job = name; steps = Some [ plain_spec "openrouter" "x-ai/grok-4.7" ] } ])
@@ -778,7 +825,7 @@ let test_a_line_that_is_looked_for_while_the_settings_change () =
   let settings = Fixture.settings in
   let to_reviewers = letters "/reviewers" @ [ enter ] in
   let store, _ =
-    press ((letters "+grok-4.7" @ [ enter ]) @ to_reviewers) (on_order "main" settings)
+    press ((letters "+x-ai/grok-4.7" @ [ enter ]) @ to_reviewers) (on_order "main" settings)
   in
   let store, _ =
     Models_store.answered
@@ -885,8 +932,8 @@ let () =
           case "a model replaced from any line"
             test_a_model_is_replaced_from_wherever_a_person_is;
           case "a model nobody lists" test_a_model_nobody_lists_and_its_service;
-          case "a model nobody lists, by its family"
-            test_a_model_nobody_lists_goes_where_its_family_is;
+          case "the highlighted model must be uniquely named" test_a_search_hit_is_not_the_name;
+          case "a name cannot select a service" test_an_unlisted_model_waits_for_its_service;
           case "a model nobody lists, in a new order"
             test_a_new_order_does_not_guess_the_service;
           case "a name that ends like an effort" test_a_name_can_end_like_an_effort;

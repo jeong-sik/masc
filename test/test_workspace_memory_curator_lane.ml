@@ -394,6 +394,18 @@ let recorded_coverage base_path =
   operator_status base_path |> member "last_pass" |> member "coverage"
 ;;
 
+let check_depths expected coverage =
+  let open Yojson.Safe.Util in
+  let depth row =
+    (member "per_query" row |> to_int, member "subjects" row |> to_int, member "with_more" row |> to_int)
+  in
+  let observed = match member "search_depths" coverage with
+    | `Null -> []
+    | rows -> List.map depth (to_list rows)
+  in
+  check (list (triple int int int)) "searched subjects and further matches by limit" expected observed
+;;
+
 let check_progress label expected progress =
   let open Yojson.Safe.Util in
   check (pair int int) label expected
@@ -488,8 +500,10 @@ let refusal_delta operation coverage group =
 let test_cross_language_search_before_classification () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let dock = "야간 계류 허용" and light = "등대 수리" in
-    let berth = "The marina permits overnight berthing" and beacon = "Beacon maintenance" in
-    let fixtures = [dock, (berth, "mooring berthing"); light, (beacon, "beacon")] in
+    let berth = "The harbor permits overnight berthing" and beacon = "Harbor beacon maintenance" in
+    (* Two expressions match both sources, but only for one subject. *)
+    let fixtures = [dock, (berth, ["harbor mooring berthing"; "harbor permits"]);
+                    light, (beacon, ["beacon"])] in
     let seen = Atomic.make [] and retried = Atomic.make [] in
     let activity () =
       match Curator.Status.read ~base_path with
@@ -518,15 +532,20 @@ let test_cross_language_search_before_classification () =
       Atomic.set retried (subjects :: Atomic.get retried);
       search_answer (fun subject ->
         let statement = Yojson.Safe.Util.(member "statement" subject |> to_string) in
-        [snd (List.assoc statement fixtures)]) subjects
+        snd (List.assoc statement fixtures)) subjects
     in
     let classify claims body =
       let open Yojson.Safe.Util in
       let batch = classification_input (user_content body) in
       match List.filter_map (fun claim -> List.assoc_opt claim fixtures) claims with
-      | [] -> answered body
-      | _ :: _ :: _ -> too_large
+      | [] ->
+        check_depths [] (visit () |> member "coverage");
+        answered body
+      | _ :: _ :: _ ->
+        check_depths [1, 2, 1] (visit () |> member "coverage");
+        too_large
       | [ expected, _ ] ->
+        check_depths [1, 1, Bool.to_int (expected = berth)] (visit () |> member "coverage");
         check int "only distinct additional sources count" 1
           (visit () |> member "other_sources" |> to_int);
         let subject = member "new_facts" batch |> to_list |> List.hd in
@@ -582,6 +601,7 @@ let test_cross_language_search_before_classification () =
       check (list int) "only the classification was split" [2; 2; 1; 1]
         (List.map List.length (assignments ()));
       check_search_problems (recorded_coverage base_path) 0 [];
+      check_depths [1, 2, 1] (recorded_coverage base_path);
       let ledger = get (Ledger.load ~base_path) in
       check int "no invented replacement claims" 2 (List.length (Ledger.claims ledger));
       check_progress "two joins counted once across failed attempts, without new claims"
@@ -656,6 +676,7 @@ let test_search_reset_and_retry () =
       check int "search refusal did not block the new fact" 2 (claim_count base_path);
       check int "the slot never refused this classification" 0 (set_aside base_path);
       check_search_problems (recorded_coverage base_path) 1 ["refused"];
+      check_depths [World_memory_search.default_limit, 1, 0] (recorded_coverage base_path);
       check bool "no unnecessary replay" false (snapshot base_path).observation_retry;
       Atomic.set available true;
       after_pass ~clock base_path (fun () ->
@@ -946,6 +967,7 @@ let test_withdraw_waiting_requests () =
       commit_facts ~base_path ~keeper_id:"pilot" ["withdraw this fact"];
       blocked (Curator.Classifying { other_sources = 0;
         coverage = { original_only = 0; omitted_neighbors = 0;
+                     search_depths = Curator.Search_depths.empty;
                      search_problems = Workspace_memory_search_plan.Problems.empty } });
       check_walk (work_history base_path) "classify" (0, 0, 0);
       commit_facts ~base_path ~keeper_id:"pilot" []);
@@ -2190,6 +2212,7 @@ let test_evidence_preflight scenario () =
     check int "only the answered subject advanced" (depth + List.length generations) (claim_count base_path);
     match Curator.Status.read ~base_path with
     | Ok (Some { last_pass = Some pass; _ }) ->
+      check_depths (if generations = [] then [] else [depth, 1, 0]) (recorded_coverage base_path);
       check int "recorded omissions describe the admitted answer alone"
         (if scenario = `Fits || scenario = `Busy then depth - 1 else 0) pass.coverage.omitted_neighbors
     | _ -> fail "expected the end of the classification pass"

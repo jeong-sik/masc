@@ -87,9 +87,16 @@ type step_end =
           slot that has not refused it. *)
   | Host_failed of host_step * string  (** The text is shown only. *)
 
+module Search_depths : Map.S with type key = int
+
+type depth_counts = private { subjects : int; with_more : int }
+
 type coverage =
   { original_only : int  (** Subjects searched without a usable plan. *)
   ; omitted_neighbors : int  (** Retrieved references left out of the frame. *)
+  ; search_depths : depth_counts Search_depths.t
+    (** By actual per-expression limit. Count each searched subject once,
+        even if several expressions had additional matches. *)
   ; search_problems : Workspace_memory_search_plan.Problems.t
     (** Distinct observations for the original-only subjects, never a count
         of calls. Does not include failed candidates of a successful search. *)

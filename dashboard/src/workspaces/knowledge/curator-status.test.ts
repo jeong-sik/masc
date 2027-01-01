@@ -595,6 +595,44 @@ it('rechecks a slot wait without a memory change and withdraws the prior slot on
   }
 })
 
+it('keeps the current search separate from recorded depths and isolates invalid counts', async () => {
+  const { owner } = ended({ kind: 'drained' })
+  const prior = { per_query: 3, subjects: 4, with_more: 0 }
+  const current = { per_query: 1, subjects: 2, with_more: 1 }
+  const report = (search_depths: unknown, facts: number, previous: unknown = [prior], original_only = 0) => ({
+    owner: { ...owner,
+      last_pass: { ...owner.last_pass, progress: { subjects: 8, confirmed: 4 },
+        coverage: { original_only: 0, omitted_neighbors: 0, search_depths: previous } },
+      activity: { kind: 'walking_lane', facts, visit: { kind: 'classify', other_sources: 2,
+        coverage: { original_only, omitted_neighbors: 1, search_depths } } },
+    },
+  })
+  answer = report([current], 2)
+  const view = render(html`<${CuratorStatus} />`)
+  const row = (title: string) => view.getByText(title).nextElementSibling!
+  const values = (node: Element) => Array.from(node.querySelectorAll('data'), n => Number(n.value))
+  await view.findByText('비교 자료')
+  for (const label of ['비교 자료', '직전 정리']) fireEvent.click(row(label).querySelector('summary')!)
+  expect(values(view.getByRole('table', { name: '이번 분류 검색 범위' }))).toEqual([1, 2, 1])
+  expect(values(view.getByRole('table', { name: '직전 정리 검색 범위' }))).toEqual([3, 4, 0])
+  expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
+  for (const broken of [[current, current], [{ ...current, with_more: 3 }],
+    [{ ...current, per_query: 0 }], [{ ...current, subjects: 7 }], [], null]) {
+    answer = report(broken, 4)
+    act(() => { rereadMountedViews() })
+    await waitFor(() => expect(values(row('비교 자료'))).toEqual([2, 1]))
+    expect(values(row('직전 정리').querySelector('table')!)).toEqual([3, 4, 0])
+  }
+  answer = report([current], 4, [prior], 3)
+  act(() => { rereadMountedViews() })
+  await waitFor(() => expect(values(row('비교 자료'))).toEqual([2, 3, 1]))
+  expect(row('비교 자료').querySelector('details')).toBeNull()
+  answer = report([current, prior], 6, [{ ...prior, subjects: 5 }])
+  act(() => { rereadMountedViews() })
+  await waitFor(() => expect(values(row('비교 자료').querySelector('summary')!)).toEqual([6, 1]))
+  expect(row('직전 정리').querySelector('details')).toBeNull()
+})
+
 it('refreshes the subject count and only shows retrieved sources during classification', async () => {
   const walking = (facts: number, visit: unknown) => ({
     owner: {

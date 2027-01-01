@@ -751,6 +751,21 @@ The classifier sees the stored statements and their ledger memberships.
 `omitted_neighbors` counts retrieved sources left out to fit the frame.
 Zero does not imply complete recall.
 
+Operator coverage can include `search_depths`, ordered by increasing
+`per_query`. Each row counts searched `subjects` at that limit and the
+subset `with_more` for which at least one expression had a further
+eligible match. This includes original-only searches at the standard
+depth. The same lookup checks one extra ordinal per expression. It
+contributes no source to the result allowance, prompt or omission count.
+Another expression may already have supplied the same source. If the
+selection absorbs the last known extra match, refresh the affected
+ranking even when the displayed neighbors stay the same.
+
+The active classification reports its own search. The last pass counts
+only the batches recorded in the ledger. Direct classification without
+retrieval contributes no counts. The field is absent when there were
+no searches and on older servers. Phase-only responses omit it.
+
 The largest input budget among the slots eligible for this request
 guides how many subjects and optional neighbors to pack. A slot that
 already refused the fact alone cannot enlarge the next request. HTTP

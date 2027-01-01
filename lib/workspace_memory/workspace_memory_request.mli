@@ -7,6 +7,13 @@
     support. *)
 type size = Fill_frame | Up_to of int
 
+type search_depth = private
+  { per_query : int
+  ; has_more : bool
+    (** Some expression matched an eligible source beyond [per_query].
+        A different expression may already have returned that source. *)
+  }
+
 (** One selected fact, the other-Keeper facts ranked as its neighbors, and
     the ledger claims an earlier version of the fact supported before an
     answer merged or revised it into this one (RFC
@@ -17,6 +24,8 @@ type row =
   ; neighbors : Workspace_memory_ledger.pending_fact list
   ; previous_claims : string list
   ; omitted_neighbors : int  (** Retrieved sources that did not fit the frame. *)
+  ; search_depth : search_depth option
+    (** Host observation before fitting evidence. [None] without retrieval. *)
   ; search_problems : Workspace_memory_search_plan.Problems.t
     (** Only the presence of a problem enters the classifier's input. *)
   }
@@ -101,6 +110,8 @@ val prepare
     rankings against the same table.
     Take the requested depth per query, interleave equal ranks and keep one
     occurrence of each source identity. Never put search terms into evidence.
+    The same lookup checks one further ordinal for [search_depth]. This
+    check never contributes a neighbor or an omission to the prompt.
     - [Fill_frame]: the size doubles from one fact until it does not fit, then
       bisects. At most twice the chosen number of distinct facts are ranked.
     - [Up_to n]: the first [n] facts are ranked and measured; only when the

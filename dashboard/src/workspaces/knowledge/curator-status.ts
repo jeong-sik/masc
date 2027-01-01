@@ -43,16 +43,16 @@ const decodeHistory = Schema.decodeUnknownResult(AssignmentHistorySchema.pipe(
   }),
 ))
 
-const assignmentCount = Schema.Int.pipe(Schema.positive())
+const positiveCount = Schema.Int.pipe(Schema.positive())
 const OutcomeSchema = Schema.Union(
   Schema.Struct({
     kind: Schema.Literal('claim_created', 'claim_joined'),
     stage: Schema.Literal('observed', 'consolidated', 'crystallized'),
-    confirmed: assignmentCount,
+    confirmed: positiveCount,
   }),
   Schema.Struct({
     kind: Schema.Literal('conflict_created', 'conflict_joined', 'fact_excluded'),
-    confirmed: assignmentCount,
+    confirmed: positiveCount,
   }),
 )
 type AssignmentOutcome = Schema.Schema.Type<typeof OutcomeSchema>
@@ -64,7 +64,14 @@ const CoverageSchema = Schema.Struct({
   original_only: Schema.NonNegativeInt,
   omitted_neighbors: Schema.NonNegativeInt,
   search_problems: Schema.optional(Schema.Unknown),
+  search_depths: Schema.optional(Schema.Unknown),
 })
+type Coverage = Schema.Schema.Type<typeof CoverageSchema>
+const decodeDepths = Schema.decodeUnknownResult(Schema.NonEmptyArray(Schema.Struct({
+  per_query: positiveCount,
+  subjects: positiveCount,
+  with_more: Schema.NonNegativeInt,
+})))
 
 const QueueSchema = Schema.Struct({
   slot_ids: Schema.NonEmptyArray(Schema.NonEmptyString),
@@ -214,9 +221,9 @@ function progress(raw: unknown) {
   const decoded = decodeProgress(raw)
   if (!decoded.ok) return null
   const { subjects, confirmed } = decoded.value
-  return html`<div className="kn-curator-counts">
+  return { confirmed, view: html`<div className="kn-curator-counts">
     <span>분류 대상 ${count(subjects)}건</span><strong>기록 확인 ${count(confirmed)}건</strong>
-  </div>`
+  </div>` }
 }
 
 // A read can miss whole passes. Only the owner can say how much was recorded.
@@ -319,14 +326,47 @@ function observations(label: string, codes: readonly string[], words: ReadonlyMa
   </ul>`
 }
 
-function limits(coverage: Schema.Schema.Type<typeof CoverageSchema> | undefined, label: string) {
+// The server counts each searched subject once, grouped by limit in
+// ascending order. A direct classification can have no search at all.
+function searchDepths(coverage: Coverage, label: string, maximum?: number) {
+  const decoded = decodeDepths(coverage.search_depths)
+  if (!decoded.ok) return null
+  let searched = 0
+  let more = 0
+  let prior = 0
+  for (const { per_query, subjects, with_more } of decoded.value) {
+    if (!Number.isSafeInteger(per_query) || per_query <= prior || with_more > subjects) return null
+    searched += subjects
+    more += with_more
+    prior = per_query
+  }
+  if (!Number.isSafeInteger(searched) || searched < coverage.original_only ||
+      (maximum !== undefined && searched > maximum)) return null
+  return html`<details className="kn-curator-depths">
+    <summary>검색 범위 · ${more
+      ? html`${count(searched)}건 중 ${count(more)}건에 추가 일치`
+      : html`${count(searched)}건 모두 한도 이내`}</summary>
+    <table aria-label=${label + ' 검색 범위'}>
+      <thead><tr><th scope="col">검색어당 한도</th><th scope="col">대상 기억</th><th scope="col">추가 일치</th></tr></thead>
+      <tbody>${decoded.value.map(row => html`<tr key=${row.per_query}>
+        <th scope="row">${count(row.per_query)}건</th>
+        <td>${count(row.subjects)}건</td><td>${count(row.with_more)}건</td>
+      </tr>`)}</tbody>
+    </table>
+    <span>추가 일치는 한도 밖에도 원문이 더 있는 기억을 한 번씩 셉니다. 그 원문은 다른 검색어로 이미 찾았을 수 있습니다.</span>
+  </details>`
+}
+
+function limits(coverage: Coverage | undefined, label: string, maximum?: number) {
   if (!coverage) return null
   const { original_only, omitted_neighbors } = coverage
-  if (original_only === 0 && omitted_neighbors === 0) return null
+  const depths = searchDepths(coverage, label, maximum)
+  if (original_only === 0 && omitted_neighbors === 0 && !depths) return null
   const problems = decodeReasons(coverage.search_problems)
   return html`<div className="kn-curator-limits">
+    ${depths}
     ${original_only > 0 && html`<span>검색어를 만들지 못한 기억 ${count(original_only)}건은 원문으로만 찾았습니다.</span>`}
-    ${original_only > 0 && problems.ok && observations(label, problems.value, searchProblemWords)}
+    ${original_only > 0 && problems.ok && observations(label + '에서 원문만 검색한 이유', problems.value, searchProblemWords)}
     ${omitted_neighbors > 0 && html`<span>입력 한도로 참고 자료 ${count(omitted_neighbors)}건을 생략했습니다.</span>`}
   </div>`
 }
@@ -570,7 +610,7 @@ export function CuratorStatus() {
       <dt>단계 시작</dt><dd><${TimeAgo} timestamp=${active.since} mode="both" /></dd>
     </div>`,
     visit?.kind === 'classify' && html`<div key="coverage">
-      <dt>비교 자료</dt><dd>다른 원문 ${count(visit.other_sources)}건${limits(visit.coverage, '이번 분류에서 원문만 검색한 이유')}</dd>
+      <dt>비교 자료</dt><dd>다른 원문 ${count(visit.other_sources)}건${limits(visit.coverage, '이번 분류', walk?.facts)}</dd>
     </div>`,
     stage && 'slot_id' in stage && html`<div key="target">
       <dt>실행 대상</dt><dd>${identifiers(stage.kind === 'client' ? '클라이언트 ID' : '모델 후보 ID', [stage.slot_id])}</dd>
@@ -590,15 +630,15 @@ export function CuratorStatus() {
   return line(title, well, html`
     <div className="kn-curator-report">
       <dl aria-label="공유 기억 분류 기록">
-        ${currentProgress && html`<div><dt>이번 정리</dt><dd>${currentProgress}</dd></div>`}
+        ${currentProgress && html`<div><dt>이번 정리</dt><dd>${currentProgress.view}</dd></div>`}
         ${history.ok && assignmentHistory(history.value)}
         ${history.ok && workHistory(owner.work_history, history.value.since, workId, workExpanded,
           () => setWorkExpanded(value => !value))}
         ${history.ok && outcomeRows(history.value, outcomesId, expanded, () => setExpanded(value => !value))}
         <div><dt className=${end && !end.well ? 'kn-curator-warning' : undefined}>직전 정리</dt><dd>${last && end
-          ? html`${previousProgress}
+          ? html`${previousProgress?.view}
               <${TimeAgo} timestamp=${last.ended_at} /> 종료${elapsed(last)} · ${end.words}
-              ${limits(last.coverage, '직전 정리에서 원문만 검색한 이유')}`
+              ${limits(last.coverage, '직전 정리', previousProgress?.confirmed)}`
           : '아직 끝난 정리가 없습니다.'}</dd></div>
       </dl>
       ${details.length > 0 && html`<dl aria-label="공유 기억 정리 상세">${details}</dl>`}

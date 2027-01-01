@@ -426,7 +426,8 @@ module For_testing_sandbox_git : sig
       ["detached"] or ["unread"], and [worked_at_ms] is [null] where the time
       is not known. The latest worked in is first and the ones without a time
       are last. [ask] runs Git in the checkout at [folder_path], the first one
-      of its repository. [last_worked] answers as
+      of its repository, and in the next one where that one is gone or Git
+      fails in it. [last_worked] answers as
       {!Keeper_sandbox_tree_search.last_worked}. Runs in an Eio fiber. *)
   val work_folders :
     ask:(folder_path:string -> string list -> Keeper_sandbox_tree_search.git_answer answered) ->

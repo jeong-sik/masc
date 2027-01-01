@@ -1475,22 +1475,28 @@ let test_work_folders_ask_git_once_for_a_repository () =
     (* Git lists a worktree that was moved by hand where it used to be. *)
     add_worktree ~clone:"repo" ~branch:"moved" "before";
     Unix.rename (at "before") (at "moved");
-    let asked = ref [] in
-    let folders =
-      work_folders ~root
-        ~asked:(fun folder_path -> asked := folder_path :: !asked)
-        [ "beside", 0; "moved", 0; "repo", 0; "retaken", 1 ]
-      |> J.member "folders" |> J.to_list
-      |> List.map (fun folder ->
-        J.(member "path" folder |> to_string, member "branch" folder |> to_string_option))
-      |> List.sort compare
+    let found checkouts =
+      let asked = ref [] in
+      let folders =
+        work_folders ~root ~asked:(fun folder_path -> asked := folder_path :: !asked) checkouts
+        |> J.member "folders" |> J.to_list
+        |> List.map (fun folder ->
+          J.(member "path" folder |> to_string, member "branch" folder |> to_string_option))
+        |> List.sort compare
+      in
+      folders, List.sort String.compare !asked
     in
-    Alcotest.(check (list (pair string (option string)))) "each as its own repository has it"
-      [ "beside", Some "beside"; "moved", None; "repo", Some "main"; "repo/inner", Some "main"
-      ; "retaken", Some "new" ]
-      folders;
-    Alcotest.(check (list string)) "one checkout of each repository is asked" [ "beside"; "retaken" ]
-      (List.sort String.compare !asked))
+    let folders_and_asked = Alcotest.(pair (list (pair string (option string))) (list string)) in
+    Alcotest.check folders_and_asked "each as its own repository has it, from one checkout of it"
+      ( [ "beside", Some "beside"; "moved", None; "repo", Some "main"; "repo/inner", Some "main"
+        ; "retaken", Some "new" ]
+      , [ "beside"; "retaken" ] )
+      (found [ "beside", 0; "moved", 0; "repo", 0; "retaken", 1 ]);
+    Alcotest.check folders_and_asked "the next checkout answers for one that went after the scan"
+      ( [ "beside", Some "beside"; "gone", None; "repo", Some "main"; "repo/inner", Some "main"
+        ; "retaken", Some "new" ]
+      , [ "gone"; "repo"; "retaken" ] )
+      (found [ "gone", 0; "repo", 0; "beside", 0; "retaken", 1 ]))
 
 let test_work_folders_are_the_latest_worked_in_first () =
   let module J = Yojson.Safe.Util in

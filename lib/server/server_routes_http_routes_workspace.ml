@@ -1677,9 +1677,17 @@ let work_folder_reads = 4
 
 module Repository_map = Map.Make (Int)
 
+(* Whether a failure is of the checkout that was asked, so that another one of
+   its repository can answer: it went after the scan, or its own settings are
+   broken. The other failures would meet the next one too. *)
+let another_checkout_can_answer = function
+  | Sandbox_directory_unavailable | Sandbox_repository_unavailable | Sandbox_git_failed _ -> true
+  | Sandbox_invalid_path | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing
+  | Sandbox_history_missing | Sandbox_not_running _ | Sandbox_unreadable _ -> false
+
 (* The work folders of the checkouts a scan found, each with the repository it
    belongs to. Git lists the same ones from every checkout of a repository, so
-   it is asked in one of them.
+   it is asked in one of them, and in one more where that one cannot answer.
 
    Git goes on listing a removed worktree until it is pruned, and takes
    whatever checkout stands there next for it. The scan says whose that one
@@ -1702,7 +1710,14 @@ let folders_of_checkouts ~ask checkouts =
     |> Repository_map.bindings
   in
   let read (repository, (asked, others)) =
-    let answer = worktree_folders ~folder_path:asked ~ask:(ask ~folder_path:asked) in
+    let others = List.rev others in
+    let ask args =
+      match ask ~folder_path:asked args, others with
+      | Error failure, other :: _ when another_checkout_can_answer failure ->
+        ask ~folder_path:other args
+      | ((Ok _ | Error _) as answer), ([] | _ :: _) -> answer
+    in
+    let answer = worktree_folders ~folder_path:asked ~ask in
     let folders =
       List.filter
         (fun { folder_path; folder_head = _ } ->
@@ -1715,7 +1730,7 @@ let folders_of_checkouts ~ask checkouts =
       List.exists (fun folder -> String.equal folder.folder_path folder_path) folders
     in
     let unlisted =
-      List.rev others
+      others
       |> List.filter (fun folder_path -> not (listed folder_path))
       |> List.map (fun folder_path -> { folder_path; folder_head = Folder_unread })
     in

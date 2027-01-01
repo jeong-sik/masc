@@ -3,6 +3,7 @@ module Config = Radio_station.Config
 module Copy = Radio_store.Copy
 module Database = Radio_store.Database
 module Db = Addon_database
+module Excerpt = Radio_store.Excerpt
 module Laws = Radio_scripts_laws
 module Programme = Radio_store.Script_programme
 module Question = Radio_store.Script_question
@@ -28,6 +29,16 @@ let reader ~sw ~report =
 
 let explain r why =
   Printf.sprintf "Script %s revision %d round %d: %s" r.id r.revision r.round why
+
+let settings ~station () =
+  let* path = Option.to_result station ~none:"The station needs its settings for this question" in
+  let+ station = Config.load path in
+  let rights = match Excerpt.rights ~file:(Filename.concat (Filename.dirname path) "report-sources.json") with
+    | Ok rights -> rights
+    | Error _ ->
+      prerr_endline "Radio cannot read report-sources.json. No excerpts are authorized.";
+      Excerpt.none in
+  station, rights
 
 (* Registration belongs to the transaction that took the presenter's words.
    A script in review, even one without an editor invitation, is no request. *)
@@ -88,14 +99,32 @@ let current db ~load ~now r =
        Option.map (fun ctx -> kept, ctx, how, rights) context)
   | Some _ | None -> Ok None
 
-let passage db (ctx : Clock.context) ~rights (kept : Script.kept) id =
+let cited db (ctx : Clock.context) ~rights (kept : Script.kept) id =
   let* show = Shows.prepared db ctx.station ctx.place ~current:true ~host:kept.script.sc_author in
-  let* found = match show with
-    | None -> Ok None
-    | Some prepared -> Shows.cited prepared ~rights id in
+  match show with
+  | None -> Ok None
+  | Some prepared -> Shows.cited prepared ~rights id
+
+let passage db ctx ~rights kept id =
+  let* found = cited db ctx ~rights kept id in
   match found with
   | Some _ -> Ok found
   | None -> Error "The cited excerpt is no longer available for this programme"
+
+let may_send db ~load ~now (asked : Verdict.asked) =
+  Database.snapshot db (fun reading ->
+    let* found = Script.find reading asked.script in
+    match found with
+    | Some kept when kept.script.sc_revision = asked.revision && Laws.awaits_ruling kept.script ->
+      (match Copy.excerpt kept.version.copy with
+       | None -> Ok true
+       | Some id ->
+         let* station, rights = load () in
+         let* context = programme reading ~station ~at:(now ()) kept in
+         match context with
+         | None -> Ok false
+         | Some ctx -> Result.map Option.is_some (cited reading ctx ~rights:(Some rights) kept id))
+    | Some _ | None -> Ok false)
 
 let prepare ?reader db ~load ~now ~max_reply_bytes ~fetch =
   let* requests = pending db None in

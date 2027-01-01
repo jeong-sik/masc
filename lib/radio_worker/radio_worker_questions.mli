@@ -13,10 +13,13 @@ val carries : max_reply_bytes:int -> Yojson.Safe.t -> bool
 
 val answer :
   ?prepare:(unit -> (unit, string) result) ->
+  may_send:(Radio_store.Script_verdict.asked -> (bool, string) result) ->
   Radio_store.Database.t -> now:(unit -> float) -> max_reply_bytes:int -> tool -> Yojson.Safe.t ->
   Mcp_protocol.Mcp_types.tool_result
 (** [List_requests]: the next page, in the order of the request ids.
-    Only the first page of a valid listing calls [prepare]. Report a
+    Only the first page of a valid listing calls [prepare]. Every listing
+    checks [may_send] before disclosing a stored question. An unavailable
+    permission withholds that question without rewriting it. Report a
     preparation error when there are no kept questions to return. A broken
     source must not prevent delivery or settlement of other questions.
     An earlier

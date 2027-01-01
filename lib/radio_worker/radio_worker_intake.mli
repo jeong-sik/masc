@@ -2,6 +2,19 @@
 
 type reader
 
+val settings :
+  station:string option -> unit -> (Radio_station.Config.t * Radio_store.Excerpt.rights, string) result
+(** Load station.toml and the permissions beside it. No permissions are
+    granted by a missing or unreadable file. *)
+
+val may_send :
+  Radio_store.Database.t ->
+  load:(unit -> (Radio_station.Config.t * Radio_store.Excerpt.rights, string) result) ->
+  now:(unit -> float) -> Radio_store.Script_verdict.asked -> (bool, string) result
+(** Check that the current revision still owns this request. A retained
+    excerpt must still belong to this programme and be authorized at
+    delivery, including on a later page or after reopening the station. *)
+
 val reader : sw:Eio.Switch.t -> report:(string -> unit) -> reader
 (** One source reader for the lifetime of the desk. Repeated pages share
     outstanding reads. Close the switch before closing the station file. *)

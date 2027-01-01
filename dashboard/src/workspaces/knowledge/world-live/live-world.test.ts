@@ -1867,6 +1867,39 @@ it('pins only the chosen changes, without sending the filter or claiming a compl
   expect(host.requests[1]?.question).toBe('한 번 더 확인해 줘')
 })
 
+it('keeps other identifiers out of a filtered question but still includes its recorded objection', async () => {
+  resetRouterForTests(ROUTE.knowledgeMemory)
+  const { host, click, view } = openWorld({ revision: 6, initial: {
+    claims: [
+      { claimId: 'lookalike', revision: 2, updatedSeq: 5, claim: 'task-10 승인이 끝났다.', supportingKeepers: ['artist'] },
+      { claimId: 'prefixed', revision: 1, updatedSeq: 4, claim: 'subtask-1을 보류했다.' },
+      { claimId: 'chosen', revision: 3, updatedSeq: 3, claim: 'task-10에 이어 TASK-1을 승인했다.', supportingKeepers: ['art'] },
+      { claimId: 'against', revision: 1, updatedSeq: 2, claim: '승인은 철회됐다.' },
+    ],
+    edges: [{ fromFactId: 'against', toFactId: 'chosen', kind: 'CONTRADICTS', createdSeq: 6 }],
+  } })
+  const field = await view.findByRole('searchbox', { name: '현재 기억 검색' })
+  const find = (value: string) => fireEvent.change(field, { target: { value } })
+  await view.findByRole('heading', { name: 'task-10 승인이 끝났다.' })
+  find('ART')
+  const queue = within(view.getByRole('list', { name: '기록 목록' }))
+  expect(queue.getByRole('button').textContent).toContain('TASK-1을 승인했다.')
+  find('task-1')
+  fireEvent.click(queue.getByRole('button'))
+  click('AI에 질문')
+  click('검색 결과 1건 선택')
+  host.answer = async () => reply('승인 기록에 이견이 있습니다.', [1, 2], [1, 2], ['selector'])
+  click('지금 해설')
+  await view.findByText('승인 기록에 이견이 있습니다.')
+  const asked = host.requests[0]!
+  expect(asked.memory_matches).toBe(1)
+  expect(asked.evidence).toEqual([
+    { kind: 'memory', fact_id: 'chosen', revision: 3 },
+    { kind: 'memory', fact_id: 'against', revision: 1 },
+  ])
+  expect(JSON.stringify(asked)).not.toContain('task-1')
+})
+
 it('keeps a filtered reader question grounded in its matches, with direct objections and no review data', async () => {
   resetRouterForTests(ROUTE.knowledgeMemory)
   const { host, click, view } = openWorld({ revision: 4, initial: {

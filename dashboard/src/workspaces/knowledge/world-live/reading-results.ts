@@ -1,5 +1,4 @@
 import { useContext, useLayoutEffect, useMemo, useReducer, useRef, useState, type RefObject } from 'react'
-import { matchesSearchQuery } from '../../../lib/shortcut-search'
 import { choose, type View } from './map'
 import type { District, RecordView } from './scene'
 import { WorldReviews, type ReviewFilter } from './world-review'
@@ -20,11 +19,35 @@ function phrase(value: string) {
   return value.normalize().replace(/\p{White_Space}+/gu, ' ').trim()
 }
 
-function search(rows: readonly RecordView[], term: string, history: boolean) {
-  if (!term) return rows
-  if (history && /^r\d+$/i.test(term)) return rows.filter(row => row.key === 'memory:' + term.slice(1))
-  return rows.filter(row => matchesSearchQuery(term,
-    [row.line, row.title, row.before, row.opposing, row.detail].map(text => text && phrase(text))))
+// String_util.Memory_term uses runs of ASCII letters and digits. Check
+// the outer ends of the whole phrase, including in mixed Korean text.
+// An interior occurrence must not hide a later complete one in the field.
+const asciiWord = /[a-z0-9]/
+
+function memoryFilter(term: string, history: boolean) {
+  if (!term) return { boundaries: false, apply: (rows: readonly RecordView[]) => rows }
+  if (history && /^r\d+$/i.test(term)) {
+    const key = 'memory:' + term.slice(1)
+    return { boundaries: false, apply: (rows: readonly RecordView[]) => rows.filter(row => row.key === key) }
+  }
+  const needle = term.toLowerCase()
+  const left = asciiWord.test(needle.charAt(0))
+  const right = asciiWord.test(needle.charAt(needle.length - 1))
+  function matches(field: string | null | undefined) {
+    if (!field) return false
+    const text = phrase(field).toLowerCase()
+    for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1)) {
+      if (left && asciiWord.test(text.charAt(at - 1))) continue
+      if (right && asciiWord.test(text.charAt(at + needle.length))) continue
+      return true
+    }
+    return false
+  }
+  return {
+    boundaries: left || right,
+    apply: (rows: readonly RecordView[]) =>
+      rows.filter(row => [row.line, row.title, row.before, row.opposing, row.detail].some(matches)),
+  }
 }
 
 export interface ReadingPosition {
@@ -73,15 +96,16 @@ export function useReadingResults({ district, focus, history, pinned, select, se
 
   const visible = useMemo(() => inOrder(rows, pinned && state === 'ready' ? order : null),
     [rows, pinned, state, order])
-  const matches = useMemo(() => search(visible, term, history), [visible, term, history])
+  const query = useMemo(() => memoryFilter(term, history), [term, history])
+  const matches = useMemo(() => query.apply(visible), [visible, query])
   const { found, additions, unknownMarks } = useMemo(() => {
     const narrow = (items: readonly RecordView[]) => reviewFilter === 'ALL' ? items
       : items.filter(row => reviews?.lookup(row)?.decision === reviewFilter)
     const found = narrow(matches)
-    const additions = visible === rows ? 0 : narrow(search(rows, term, history)).length - found.length
+    const additions = visible === rows ? 0 : narrow(query.apply(rows)).length - found.length
     const unknownMarks = reviewFilter === 'ALL' ? 0 : matches.filter(row => !reviews?.lookup(row)?.decision).length
     return { found, additions, unknownMarks }
-  }, [matches, reviewFilter, reviews, rows, visible, term, history])
+  }, [matches, reviewFilter, reviews, rows, visible, query])
   const index = focus ? found.indexOf(focus) : -1
   const source = origin && index < 0 ? found.find(row => row.key === origin) : undefined
   const outsideReview = !!focus && !source && index < 0 && matches.includes(focus)
@@ -157,6 +181,7 @@ export function useReadingResults({ district, focus, history, pinned, select, se
   }
   return {
     found, index, source, back, related, pick, filter, filterBy, term, count, setCount, list,
+    boundaries: query.boundaries,
     older: index < 0 ? undefined : found[index + 1],
     newer: index < 1 ? undefined : found[index - 1],
     additions, reveal, focusRow, reviewFilter, filterReviews, reviews, outsideReview, nextMatch, unknownMarks,

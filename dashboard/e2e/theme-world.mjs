@@ -279,6 +279,12 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   await choose('glass')
   await page.locator('html[data-dashboard-look="glass"]').waitFor()
   await capture(page, size + '-memory-glass')
+  await searchNow.fill('mis')
+  await index.waitFor({ state: 'detached' })
+  await searchNow.fill('MIST')
+  await tide.waitFor()
+  assert.equal(await index.getByRole('button').count(), 1)
+  assert.equal(questions.length, 0)
   // When the list is the only visible pane there is no matching record
   // to enter through. Opening a draft must not start the observer.
   const localFilter = '야간 승선 장소'

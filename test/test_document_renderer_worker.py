@@ -5,12 +5,14 @@ from datetime import date
 from decimal import Decimal
 import io
 import json
+import os
 from pathlib import Path
 import runpy
 import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -21,7 +23,10 @@ INLINE = runpy.run_path(str(PROGRAM.with_name("hwpx_inline.py")))
 sys.path.append(str(PROGRAM.parent))
 
 import page_blocks  # noqa: E402
+import page_browser  # noqa: E402
 import page_export  # noqa: E402
+import page_letters  # noqa: E402
+import page_look  # noqa: E402
 import sheet_formula  # noqa: E402
 import word_reference  # noqa: E402
 import workbook  # noqa: E402
@@ -357,6 +362,118 @@ class WorkerTests(unittest.TestCase):
         rows = [["", "금액"], ["가", "2"], ["나", "3"], ["합계", "5"], ["작년", "4"]]
         kept, problems = workbook.check_formulas([workbook.Sheet("표", rows, head=1, foot=2)])
         self.assertEqual((kept, [problem.cell for problem in problems]), (1, ["B5"]))
+
+    def test_large_letters_need_less_contrast(self) -> None:
+        for size, weight, expected in (
+            (16, 400, 4.5), (23.9, 400, 4.5), (24, 400, 3), (18, 700, 4.5), (19, 700, 3), (19, 600, 4.5),
+        ):
+            with self.subTest(size=size, weight=weight):
+                self.assertEqual(page_letters.needed(size, weight), expected)
+
+    def test_faint_letters_that_look_alike_are_told_together(self) -> None:
+        def seen(text: str, contrast: float, color: str, needs: float = 4.5) -> page_letters.Letters:
+            return page_letters.Letters(text, needs, True, contrast, color, "#ffffff", 0)
+
+        dim = seen("둘째 화면에도\n  있는 글", 4.496, "#777777")
+        groups = page_letters.grouped(
+            {
+                "light": {4: dim},
+                "dark": {
+                    1: seen("가" * 60, 1.5, "#dddddd"),
+                    4: dim,
+                    7: seen("먼저 보이는 글", 4.496, "#777777"),
+                    9: seen("큰 글", 2.9, "#777777", needs=3),
+                },
+            },
+            {4: 3, 7: 2, 9: 2},
+        )
+        told = page_letters.told(page_letters.Read(groups, None))
+        self.assertEqual(told["count"], 3)
+        self.assertNotIn("stopped", told)
+        faintest, large, both = told["listed"]
+        self.assertEqual((faintest["colors"], faintest["examples"]), (["dark"], ["가" * 39 + "…"]))
+        self.assertNotIn("screen", faintest)
+        self.assertEqual((large["needs"], large["texts"]), (3, 1))
+        self.assertEqual(
+            (both["colors"], both["contrast"], both["screen"], both["texts"], both["examples"]),
+            (["light", "dark"], 4.49, 2, 2, ["둘째 화면에도 있는 글", "먼저 보이는 글"]),
+        )
+
+    def test_a_page_of_faint_letters_is_told_in_part(self) -> None:
+        many = {
+            number: page_letters.Letters("글", 4.5, True, 1 + number / 100, f"#{number:06x}", "#ffffff", 0)
+            for number in range(60)
+        }
+        told = page_letters.told(page_letters.Read(page_letters.grouped({"light": many}, {}), None))
+        self.assertEqual((told["count"], len(told["listed"])), (60, page_letters.MOST_TOLD))
+        self.assertEqual(told["listed"][0]["contrast"], 1)
+
+    def test_the_pictures_stay_when_the_letters_cannot_be_read(self) -> None:
+        """The browser draws two screens and reads the light colors, and fails in the dark."""
+        faint = [0, "흐린 글", 16, 400, True, 2, "#bbbbbb", "#ffffff", 0]
+        answers = {
+            page_look.LAY_THE_WAY: [2, 0], page_look.COUNT_FORMULAS: 0, page_letters.READ_LETTERS: [faint],
+        }
+
+        class Browser:
+            def __enter__(self) -> "Browser":
+                return self
+
+            def __exit__(self, *error: object) -> None:
+                pass
+
+            def within(self, seconds: float) -> contextlib.AbstractContextManager[None]:
+                return contextlib.nullcontext()
+
+            def run(self, program: str) -> object:
+                return next((answer for asked, answer in answers.items() if program[:80] == asked[:80]), None)
+
+            def end_entrances(self) -> None:
+                pass
+
+            def draw_with(self, scale: int) -> None:
+                pass
+
+            def screen_picture(self) -> bytes:
+                return b"drawn"
+
+            def prefer(self, colors: str) -> None:
+                raise page_browser.PageError("the browser ended before it answered")
+
+        with (
+            mock.patch.object(page_export, "open_page", lambda *page: Browser()),
+            mock.patch.object(page_export, "finish_loading"),
+        ):
+            seen = page_look.look({}, "", page_look.SCREENS["laptop"], 1)
+        self.assertEqual(seen.pictures, ((1, b"drawn"), (2, b"drawn")))
+        told = page_letters.told(seen.faint)
+        self.assertEqual(told["stopped"], "the browser ended before it answered")
+        self.assertEqual([(group["colors"], group["examples"]) for group in told["listed"]], [(["light"], ["흐린 글"])])
+
+    def test_a_silent_browser_is_not_waited_for_past_the_limit(self) -> None:
+        browser = page_browser.PageBrowser(b"", {}, "")
+        browser.answers, writes = os.pipe()
+        self.addCleanup(os.close, browser.answers)
+        self.addCleanup(os.close, writes)
+        os.write(writes, b'{"id": 1}\0')
+        with browser.within(0.05):
+            self.assertEqual(browser.receive(), {"id": 1})
+            with self.assertRaisesRegex(page_browser.PageError, "longer than 0.05 seconds"):
+                browser.receive()
+            # An answer that comes after the limit is not read either.
+            os.write(writes, b'{"id": 2}\0')
+            with self.assertRaisesRegex(page_browser.PageError, "longer than 0.05 seconds"):
+                browser.receive()
+        self.assertEqual(browser.receive(), {"id": 2})
+
+    def test_a_browser_that_reads_nothing_is_not_waited_for_past_the_limit(self) -> None:
+        browser = page_browser.PageBrowser(b"", {}, "")
+        reads, browser.commands = os.pipe()
+        os.set_blocking(browser.commands, False)
+        self.addCleanup(os.close, reads)
+        self.addCleanup(os.close, browser.commands)
+        with browser.within(0.05), self.assertRaisesRegex(page_browser.PageError, "longer than 0.05 seconds"):
+            browser.send("Runtime.evaluate", {"expression": "가" * (1 << 20)})
 
     def test_a_sorted_table_keeps_the_formulas_of_its_rows(self) -> None:
         body = range(1, 4)  # rows 2 to 4, over a total in row 5

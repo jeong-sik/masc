@@ -1025,26 +1025,52 @@ type formulas =
   ; unread : int
   }
 
+type reader_colors =
+  | Light
+  | Dark
+
+type faint_group =
+  { reader_colors : reader_colors list
+  ; letters : string
+  ; behind : string
+  ; contrast : float
+  ; needs : float
+  ; screen : int option
+  ; texts : int
+  ; examples : string list
+  }
+
+type faint_letters =
+  { count : int
+  ; listed : faint_group list
+  ; stopped : string option
+  }
+
 type look =
   { pictures : (int * string) list
   ; screens : int
   ; wider_by : int
+  ; faint_letters : faint_letters
   ; formulas : formulas option
   }
 
-let expect_count fields name =
-  let* n = assoc_field fields name >>= expect_int name in
+let expect_natural name json =
+  let* n = expect_int name json in
   if n >= 0 then Ok n else Error (name ^ " must not be negative")
+;;
+
+let expect_count fields name = assoc_field fields name >>= expect_natural name
+
+let optional_field fields name expect =
+  match List.assoc_opt name fields with
+  | None -> Ok None
+  | Some value -> expect name value |> Result.map Option.some
 ;;
 
 let formula_problem_of_json json =
   let* fields = expect_object json in
   let text name = assoc_field fields name >>= expect_string name in
-  let text_if_any name =
-    match List.assoc_opt name fields with
-    | None -> Ok None
-    | Some value -> expect_string name value |> Result.map Option.some
-  in
+  let text_if_any name = optional_field fields name expect_string in
   let* table = text "table" in
   let* cell = text "cell" in
   let* why = text "why" in
@@ -1063,6 +1089,50 @@ let formulas_of_json json =
   if List.length problems > problem_count
   then Error "more problems than problem_count"
   else Ok { kept; problem_count; problems; unread }
+;;
+
+let reader_colors_to_string = function
+  | Light -> "light"
+  | Dark -> "dark"
+;;
+
+let reader_colors_of_json json =
+  expect_string "colors" json
+  >>= function
+  | "light" -> Ok Light
+  | "dark" -> Ok Dark
+  | other -> Error ("unknown colors " ^ other)
+;;
+
+let faint_group_of_json json =
+  let* fields = expect_object json in
+  let field name expect = assoc_field fields name >>= expect name in
+  let* listed = field "colors" expect_list in
+  let* reader_colors = Masc_result_list.map reader_colors_of_json listed in
+  let* letters = field "letters" expect_string in
+  let* behind = field "behind" expect_string in
+  let* contrast = field "contrast" expect_float in
+  let* needs = field "needs" expect_float in
+  let* screen = optional_field fields "screen" expect_natural in
+  let* texts = expect_count fields "texts" in
+  let* shown = field "examples" expect_list in
+  let* examples = Masc_result_list.map (expect_string "examples") shown in
+  if List.is_empty reader_colors
+  then Error "faint letters without the colors that show them"
+  else if List.length examples > texts
+  then Error "more examples than texts"
+  else Ok { reader_colors; letters; behind; contrast; needs; screen; texts; examples }
+;;
+
+let faint_letters_of_json json =
+  let* fields = expect_object json in
+  let* count = expect_count fields "count" in
+  let* listed = assoc_field fields "listed" >>= expect_list "listed" in
+  let* listed = Masc_result_list.map faint_group_of_json listed in
+  let* stopped = optional_field fields "stopped" expect_string in
+  if List.length listed > count
+  then Error "more faint letters than count"
+  else Ok { count; listed; stopped }
 ;;
 
 let validate_look_tar ~first archive =
@@ -1091,6 +1161,11 @@ let validate_look_tar ~first archive =
   in
   let* screens = count "screens" fields in
   let* wider_by = count "wider_by" fields in
+  let* faint_letters =
+    assoc_field fields "faint_letters"
+    >>= faint_letters_of_json
+    |> Result.map_error (fun m -> Output_invalid m)
+  in
   let* formulas =
     match List.assoc_opt "formulas" fields with
     | None -> Ok None
@@ -1121,7 +1196,7 @@ let validate_look_tar ~first archive =
     let+ _ =
       Masc_result_list.map (fun (index, bytes) -> verify_png_bytes ~index bytes) pictures
     in
-    { pictures; screens; wider_by; formulas }
+    { pictures; screens; wider_by; faint_letters; formulas }
 ;;
 
 type workbook_loss =

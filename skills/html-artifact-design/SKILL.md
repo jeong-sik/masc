@@ -29,7 +29,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 
 Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다. 순서는 `references/publishing-a-design.md` 에 있다. 이 페이지는 그린 모습 그대로 보이고 대시보드 테마를 따라가지 않는다. 1절의 차단·금지 규칙은 이 페이지에도 해당하고, 2절부터는 이 스킬의 부품으로 쓰는 문서에 해당한다.
 
-게시한 페이지는 `keeper_artifact_draft`의 `look`이 읽는 사람의 휴대폰(`phone`), 노트북(`laptop`), 큰 화면(`desktop`) 그림으로 돌려준다. 겹친 글, 잘린 표, 빈 장면, 큰 화면에서 지나치게 늘어난 줄과 그림이 보이면 다음 판에서 고친다.
+게시한 페이지는 `keeper_artifact_draft`의 `look`이 읽는 사람의 휴대폰(`phone`), 노트북(`laptop`), 큰 화면(`desktop`) 그림으로 돌려준다. 겹친 글, 잘린 표, 빈 장면, 큰 화면에서 지나치게 늘어난 줄과 그림이 보이면 다음 판에서 고친다. 그림은 밝은 화면만 보여 준다. 어두운 화면까지 재서 읽기 어려운 글자는 `faint_letters`에 나온다. 일부러 흐리게 둔 것이 아니면 글자색을 바꾸거나 바탕색과 글자색을 함께 정한다.
 
 ## 1. `sandbox=""` 실행 환경 규칙
 

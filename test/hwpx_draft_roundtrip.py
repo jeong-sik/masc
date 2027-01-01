@@ -225,6 +225,41 @@ class DraftRoundtrip(unittest.TestCase):
             self.assertEqual(most, area * 4, f"#{color.hex()} is not whole on any picture")
         self.assertEqual(told("wide-phone")["wider_than_screen_px"], 700 - 390)
         self.assertNotIn("formulas", told("wide-phone"))
+        self.assertEqual(told("wide-phone")["faint_letters"], {"count": 0, "listed": []})
+        long_text = "첫 줄만 묻힌 긴 글이 안에서 따로 움직이는 상자에 있다. 가운데로 옮…"
+        for screen in ("phone", "laptop"):
+            with self.subTest("faint letters", screen=screen):
+                faint = told(f"faint-{screen}")["faint_letters"]
+                self.assertEqual(faint["count"], 11)
+                # How opacity is rounded decides the color, and not that it is the same.
+                seen_through = [group for group in faint["listed"] if group["examples"] == ["비치는 글도 뒤가 묻힌다"]]
+                self.assertEqual(
+                    [(group["colors"], group["contrast"], group["letters"] == group["behind"]) for group in seen_through],
+                    [(["light"], 1, True), (["dark"], 1, True)],
+                )
+                solid = [group for group in faint["listed"] if group not in seen_through]
+                self.assertNotIn("stopped", faint)
+                self.assertEqual(
+                    [
+                        (group["colors"], group["letters"], group["behind"], group["needs"], group.get("screen"),
+                         group["texts"], group["examples"])
+                        for group in solid
+                    ],
+                    [
+                        (["dark"], "#ffffff", "#ffffff", 4.5, 1, 1, ["바탕과 색이 같은 글"]),
+                        (["light", "dark"], "#222222", "#222222", 4.5, 1, 2, ["앞만 보이고 뒤는 묻힌 글", long_text]),
+                        (["light", "dark"], "#333333", "#333333", 4.5, 2, 3, ["무늬로 칠한 글", "테두리만 그린 글", "무늬 조각"]),
+                        (["light", "dark"], "#fafafa", "#ffffff", 3, 1, 1, ["테두리만 있는 글"]),
+                        (["dark"], "#eeeeee", "#ffffff", 4.5, 1, 1, ["밝은 상자에 남은 글"]),
+                        (["light", "dark"], "#333333", "#222222", 4.5, 1, 1, ["층 위의 글"]),
+                        # No picture shows a screen that the page has in the dark alone.
+                        (["dark"], "#888888", "#777777", 4.5, None, 1, ["어두운 화면에만 있는 글"]),
+                        (["light", "dark"], "#777777", "#333333", 4.5, 2, 1, ["그림 속 글"]),
+                        (["light", "dark"], "#949494", "#ffffff", 4.5, 1, 3, ["흐린 글", "굵은 글", "바탕이 비치는 글"]),
+                    ],
+                )
+                # As WCAG 2.2 computes them from the colors above, cut after two places.
+                self.assertEqual([group["contrast"] for group in solid], [1, 1, 1, 1.04, 1.16, 1.25, 1.26, 2.82, 3.03])
         formulas = told("budget-laptop")["formulas"]
         self.assertEqual((formulas["kept"], formulas["problem_count"], formulas["unread"]), (4, 2, 1))
         self.assertEqual(

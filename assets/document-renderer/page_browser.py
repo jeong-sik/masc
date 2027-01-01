@@ -9,8 +9,12 @@ import base64
 import fcntl
 import json
 import os
+import select
 import signal
 import subprocess
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from types import TracebackType
 
@@ -36,6 +40,14 @@ BROWSER_READS = 3
 BROWSER_WRITES = 4
 FIRST_FREE_DESCRIPTOR = 10
 READ_BYTES = 1 << 16
+
+# An entrance is over when the reader looks. One that repeats has no end.
+END_ENTRANCES = """(() => {
+  for (const change of document.getAnimations()) {
+    if (!(change.timeline instanceof DocumentTimeline)) continue
+    if (change.effect.getComputedTiming().endTime !== Infinity) change.finish()
+  }
+})()"""
 
 
 class PageError(Exception):
@@ -81,10 +93,14 @@ class PageBrowser:
         self.session: str | None = None
         self.buffer = bytearray()
         self.loaded = False
+        # When to stop waiting for the browser, and why.
+        self.until: tuple[float, str] | None = None
 
     def __enter__(self) -> "PageBrowser":
         browser_in, self.commands = os.pipe()
         self.answers, browser_out = os.pipe()
+        # A browser that reads nothing must not hold up what has a limit.
+        os.set_blocking(self.commands, False)
         # Above every descriptor the browser expects, so that neither dup2
         # below can overwrite the other's source.
         ends = [fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, FIRST_FREE_DESCRIPTOR)
@@ -152,13 +168,19 @@ class PageBrowser:
         data = memoryview(json.dumps(message).encode("utf-8") + b"\0")
         try:
             while data:
-                data = data[os.write(self.commands, data):]
+                self.wait_for([], [self.commands])
+                try:
+                    data = data[os.write(self.commands, data):]
+                except BlockingIOError:
+                    # macOS calls a pipe ready that takes nothing more.
+                    continue
         except BrokenPipeError as exc:
             raise PageError("the browser ended before it answered") from exc
         return self.next_id
 
     def receive(self) -> dict[str, object]:
         while (end := self.buffer.find(b"\0")) < 0:
+            self.wait_for([self.answers], [])
             chunk = os.read(self.answers, READ_BYTES)
             if not chunk:
                 raise PageError("the browser ended before it answered")
@@ -166,6 +188,24 @@ class PageBrowser:
         message = json.loads(bytes(self.buffer[:end]))
         del self.buffer[:end + 1]
         return message
+
+    @contextmanager
+    def within(self, seconds: float) -> Iterator[None]:
+        """Nothing is sent to the browser or read from it after that time."""
+        self.until = (time.monotonic() + seconds, f"it took longer than {seconds:g} seconds")
+        try:
+            yield
+        finally:
+            self.until = None
+
+    def wait_for(self, reads: list[int], writes: list[int]) -> None:
+        if self.until is None:
+            select.select(reads, writes, [])
+            return
+        moment, reason = self.until
+        left = moment - time.monotonic()
+        if left <= 0 or not any(select.select(reads, writes, [], left)):
+            raise PageError(reason)
 
     def step(self) -> dict[str, object]:
         """One message from the browser, after answering what the page asked for."""
@@ -221,18 +261,9 @@ class PageBrowser:
                 raise PageError("the browser opened no page")
         self.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
         self.call("Emulation.setScriptExecutionDisabled", {"value": True})
-        self.call("Emulation.setDeviceMetricsOverride", {
-            "width": self.screen.width, "height": self.screen.height,
-            "deviceScaleFactor": self.screen.scale, "mobile": self.screen.mobile,
-        })
+        self.draw_with(self.screen.scale)
         # Paper is white, whatever the reader's screen prefers.
-        self.call("Emulation.setEmulatedMedia", {
-            "features": [
-                {"name": "prefers-color-scheme", "value": "light"},
-                {"name": "prefers-reduced-motion",
-                 "value": "no-preference" if self.screen.motion else "reduce"},
-            ],
-        })
+        self.prefer("light")
         self.call("Page.enable")
         # about:blank may have fired its own load event while it was set up.
         self.loaded = False
@@ -241,6 +272,26 @@ class PageBrowser:
                 raise PageError(f"the page did not open: {reason}")
         while not self.loaded:
             self.step()
+
+    def draw_with(self, scale: int) -> None:
+        """That many device pixels for one CSS pixel. The page keeps its layout."""
+        self.call("Emulation.setDeviceMetricsOverride", {
+            "width": self.screen.width, "height": self.screen.height,
+            "deviceScaleFactor": scale, "mobile": self.screen.mobile,
+        })
+
+    def prefer(self, colors: str) -> None:
+        """The colors that the reader's device asks for: light or dark."""
+        self.call("Emulation.setEmulatedMedia", {
+            "features": [
+                {"name": "prefers-color-scheme", "value": colors},
+                {"name": "prefers-reduced-motion",
+                 "value": "no-preference" if self.screen.motion else "reduce"},
+            ],
+        })
+
+    def end_entrances(self) -> None:
+        self.run(END_ENTRANCES)
 
     def run(self, program: str) -> object:
         """Evaluate our own program in the page and return its JSON value."""

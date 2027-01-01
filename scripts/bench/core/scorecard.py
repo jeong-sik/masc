@@ -35,6 +35,14 @@ SETTINGS_ID_UNSPECIFIED = "unspecified"
 VALID_PROFILE_KINDS = frozenset({PROFILE_KIND_DEFAULT, PROFILE_KIND_FOCUSED})
 
 
+def dataset_revision(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("dataset_revision must be a nonempty string")
+    return value
+
+
 class MemoryHarness(Enum):
     """Wire identities of the two memory graders and their Librarian arms."""
 
@@ -123,6 +131,7 @@ class EpisodeRecord:
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        dataset_revision(self.dataset_revision)
         if UsageEvidence.read(self) is UsageEvidence.UNCONFIRMED:
             self.input_tokens = self.output_tokens = self.cost_usd = None
 
@@ -149,7 +158,11 @@ def manifest_metadata(manifest_path: Path, manifest: dict[str, Any]) -> dict[str
         raise ValueError(f"{manifest_path}: smoke_fixture must be a boolean")
     if fixture and tier != EVIDENCE_TIER_INTERNAL_SMOKE:
         raise ValueError(f"{manifest_path}: a local fixture cannot be official evidence")
-    return {"manifest": str(manifest_path), "manifest_evidence_tier": tier}
+    metadata = {"manifest": str(manifest_path), "manifest_evidence_tier": tier}
+    revision = dataset_revision(manifest.get("dataset_revision"))
+    if revision is not None:
+        metadata["manifest_dataset_revision"] = revision
+    return metadata
 
 
 def resolve_episode_evidence_tier(ep: EpisodeRecord) -> str:
@@ -1108,7 +1121,7 @@ function renderBreakdowns() {{
     for (const sk of ["held_out", "in_sample_anchor"]) {{
       if (bySplit[sk]) {{
         const s = bySplit[sk];
-        splitRows.push(`<tr><td class="mono">${{esc(c.suite_id)}} (${{esc(c.harness)}}, ${{esc(c.profile_kind || "unspecified")}}${{hasSettings(c) ? ", settings " + esc(c.settings_id) : ""}})</td><td class="mono">${{esc(sk)}}</td><td class="num">${{s.episodes}}</td><td class="num">${{s.scored_episodes}}</td><td class="num">${{s.passed}}</td><td class="num">${{fmtPct(s.run_pass_rate)}}</td><td class="num">${{s.mean_score == null ? "unknown" : s.mean_score.toFixed(3)}}</td></tr>`);
+        splitRows.push(`<tr><td class="mono">${{esc(c.suite_id)}}${{datasetLabel(c)}} (${{esc(c.harness)}}, ${{esc(c.profile_kind || "unspecified")}}${{hasSettings(c) ? ", settings " + esc(c.settings_id) : ""}})</td><td class="mono">${{esc(sk)}}</td><td class="num">${{s.episodes}}</td><td class="num">${{s.scored_episodes}}</td><td class="num">${{s.passed}}</td><td class="num">${{fmtPct(s.run_pass_rate)}}</td><td class="num">${{s.mean_score == null ? "unknown" : s.mean_score.toFixed(3)}}</td></tr>`);
       }}
     }}
   }}

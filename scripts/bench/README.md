@@ -147,6 +147,11 @@ count is partial, an equal count is full and a larger count is inconsistent.
 A missing or conflicting size leaves coverage unknown. Unscored runs
 are reported separately.
 
+The GraphQL field `reliabilityScorecard` includes `datasetRevisions` for
+each cohort. An older report may have grouped several revisions together
+or recorded none. New vending simulations separate the requested numbers
+of days so each horizon has its own one-task coverage.
+
 The scorecard keeps these runs in `masc-memory-fields` and
 `masc-memory-fields-librarian` cohorts so they stay separate from v1.
 The field grader accepts only `internal_smoke`. A suite name selects the

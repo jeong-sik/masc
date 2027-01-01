@@ -7414,6 +7414,7 @@ type ReliabilityCohort {
   arm: String!
   profileKind: String!
   settingsId: String!
+  datasetRevisions: [String!]!
   k: Int!
   passAt1: Float
   passAtK: Float

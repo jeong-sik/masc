@@ -266,6 +266,7 @@ def run_vending_bench(
                 cost_usd=round(total_cost, 6) if all_cost_known else None,
                 tool_calls=[ev["name"] for ev in proxy.recorded_events()],
                 masc_commit_sha=server.masc_commit_sha,
+                dataset_revision=f"vending-{days}d",
                 split_total=1,
                 error=last_error,
                 metadata={
@@ -488,7 +489,7 @@ def run_memory_suite(
                     cost_usd=turn.cost_usd,
                     operation_id=turn.operation_id,
                     masc_commit_sha=server.masc_commit_sha,
-                    dataset_revision=manifest.get("dataset_revision"),
+                    dataset_revision=manifest_meta.get("manifest_dataset_revision"),
                     split_total=split_total,
                     error=turn.error,
                     metadata={

@@ -470,7 +470,7 @@ let test_privacy () =
 (* The selected fields of scorecard.py's v1 report. A smoke run has
    scored successes, the official run was an infrastructure error. *)
 let scorecard ?(episodes = 2) ?(passed = 2) ?(smoke_rate = 1.) ?(k = 3)
-    ?(pass_at_1 = 1.) ?pass_at_k ?pass_hat_k ~official_tag () =
+    ?(pass_at_1 = 1.) ?pass_at_k ?pass_hat_k ?revisions ~official_tag () =
   let metric = function Some p -> `Float p | None -> `Null in
   let evidence ?first ?any ?all tag suite episodes passed rate =
     let scored = if rate = `Null then 0 else episodes in
@@ -499,12 +499,24 @@ let scorecard ?(episodes = 2) ?(passed = 2) ?(smoke_rate = 1.) ?(k = 3)
     evidence ~first:pass_at_1 ?any:pass_at_k ?all:pass_hat_k
       "internal_smoke" "local-smoke" episodes passed (`Float smoke_rate)
   in
+  let internal_summary, rows =
+    match revisions with
+    | None -> internal_summary, [smoke]
+    | Some (first, second) ->
+      let row revisions passed =
+        let rate = Float.of_int passed in
+        let _, cohort = evidence ~first:rate "internal_smoke" "local-smoke" 1 passed (`Float rate) in
+        `Assoc (("dataset_revisions", revisions) :: Json.to_assoc cohort)
+      in
+      let fields = Json.to_assoc internal_summary |> List.remove_assoc "cohorts_count" in
+      `Assoc (("cohorts_count", `Int 2) :: fields), [row first 1; row second 0]
+  in
   `Assoc
     [ "schema", `String "masc.benchmark_scorecard.v1"; "campaign_id", `String "campaign-a"
     ; "generated_at", `Float 1781200000.
     ; "tier_summaries", `Assoc ["official_external", external_summary; "internal_smoke", internal_summary]
-    ; "official_external_cohorts", `List [official]; "internal_smoke_cohorts", `List [smoke]
-    ; "cohorts", `List [smoke; official] ]
+    ; "official_external_cohorts", `List [official]; "internal_smoke_cohorts", `List rows
+    ; "cohorts", `List (rows @ [official]) ]
   |> Yojson.Safe.to_string
 ;;
 
@@ -516,7 +528,7 @@ let test_scorecard () =
            status campaignId generatedAt
            officialExternal { episodes scoredEpisodes unscoredEpisodes passed runPassRate
                               cohorts { suiteId passAt1 passAtK passHatK } }
-           internalSmoke { episodes passed runPassRate cohorts { suiteId passAt1 passAtK passHatK } }
+           internalSmoke { episodes passed runPassRate cohorts { suiteId datasetRevisions passed passAt1 passAtK passHatK } }
          } }|}
     |> data "reliabilityScorecard"
   in
@@ -548,6 +560,8 @@ let test_scorecard () =
   Alcotest.(check (list string)) "only external cohorts" ["terminal-bench-2"]
     (List.map (string "suiteId") (rows "cohorts" official));
   let smoke_cohort = List.hd (rows "cohorts" smoke) in
+  Alcotest.(check int) "absent revisions in an older report" 0
+    (List.length (rows "datasetRevisions" smoke_cohort));
   Alcotest.(check string) "smoke suite" "local-smoke" (string "suiteId" smoke_cohort);
   Alcotest.(check (float 1e-9)) "measured pass@1" 1.
     (Json.member "passAt1" smoke_cohort |> Json.to_number);
@@ -565,6 +579,17 @@ let test_scorecard () =
   save latest (scorecard ~official_tag:"internal_smoke" ());
   unavailable ();
   let smoke = scorecard ~official_tag:"official_external" in
+  let paired revisions = smoke ~passed:1 ~smoke_rate:0.5 ~revisions () in
+  save latest (paired (`List [`String "first"], `List [`String "second"]));
+  let by_revision = read () |> Json.member "internalSmoke" |> rows "cohorts"
+    |> List.map (fun row ->
+        List.map Json.to_string (rows "datasetRevisions" row), number "passed" row) in
+  Alcotest.(check (list (pair (list string) int))) "each revision carries its own pass count"
+    [(["first"], 1); (["second"], 0)] by_revision;
+  List.iter (fun malformed ->
+      save latest (paired (malformed, `List [`String "second"]));
+      unavailable ())
+    [`Null; `List [`Int 1]; `List [`String " "]; `List [`String "first"; `String "first"]];
   (* For one Task, scorecard.py rounds 1 - 159/160 down and 1/160 up. *)
   let one_of_160 =
     smoke ~episodes:160 ~passed:1 ~smoke_rate:0.0063 ~k:1 ~pass_at_1:0.0062 ~pass_at_k:0.0062

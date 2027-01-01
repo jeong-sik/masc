@@ -36,6 +36,7 @@ from scripts.bench.adapters.memory_long_horizon_driver import (
     main as memory_main,
     memory_run_summary,
     run_memory_suite,
+    run_vending_bench,
 )
 from scripts.bench.adapters.multi_keeper_orchestrator import (
     ContainerRunner,
@@ -296,6 +297,9 @@ class TestCatalogAndScorecard(unittest.TestCase):
                 tier({"smoke_fixture": invalid, "evidence_tier": "official_external"})
         with self.assertRaisesRegex(ValueError, "my-tasks.json"):
             tier({"evidence_tier": "official"})
+        for invalid in ("  ", 1, []):
+            with self.assertRaises(ValueError):
+                tier({"dataset_revision": invalid})
 
     def test_manifest_declarations_survive_renames_but_do_not_transfer_to_unverified_inputs(self) -> None:
         recorded = manifest_metadata(Path("tasks.json"), {"evidence_tier": "official_external"})
@@ -782,6 +786,22 @@ class TestAdaptersAndChaos(unittest.TestCase):
             sim.advance_day()
         self.assertFalse(sim.bankrupt)
         self.assertGreater(sim.net_worth_usd(), 500.0)
+
+    def test_vending_horizons_keep_separate_denominators(self) -> None:
+        with (tempfile.TemporaryDirectory() as tmp,
+              mock.patch("scripts.bench.adapters.memory_long_horizon_driver.IsolatedMascServer") as start,
+              mock.patch("scripts.bench.adapters.memory_long_horizon_driver.LoopbackMcpToolProxy") as proxy):
+            server = start.return_value.__enter__.return_value
+            server.masc_commit_sha = "fixture"
+            server.send_and_wait.return_value = KeeperTurnResult("keeper", "day", "timeout", "", 1)
+            proxy.return_value.recorded_events.return_value = []
+            path = Path(tmp) / "vending.jsonl"
+            for days in (30, 90):
+                run_vending_bench(arm="fixture", episodes_jsonl=path, days=days)
+            rows = build_scorecard(load_episodes(path), campaign_id="horizons")["cohorts"]
+            self.assertEqual(len(rows), 2)
+            self.assertEqual([(row["unique_tasks"], row["split_total"]) for row in rows], [(1, 1), (1, 1)])
+            self.assertNotEqual(rows[0]["dataset_revisions"], rows[1]["dataset_revisions"])
 
     def test_toxiproxy_fault_injection_modes(self) -> None:
         report = verify_proxy_fault_injection()
@@ -2351,6 +2371,7 @@ class TestReviewP2Fixes(unittest.TestCase):
         self.assertEqual(ep.output_tokens, 95)
         self.assertAlmostEqual(ep.cost_usd or 0.0, 0.043, places=6)
         self.assertEqual(ep.metadata.get("manifest"), str(smoke_manifest))
+        self.assertEqual(ep.dataset_revision, json.loads(smoke_manifest.read_text(encoding="utf-8"))["dataset_revision"])
         # Driver-produced cooperbench episode with collab_smoke_manifest must stay internal_smoke.
         self.assertEqual(resolve_episode_evidence_tier(ep), EVIDENCE_TIER_INTERNAL_SMOKE)
         sc = build_scorecard([ep], campaign_id="driver-tier-test", k=1)

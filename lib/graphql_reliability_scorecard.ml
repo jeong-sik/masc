@@ -25,6 +25,8 @@ let cohort_typ =
      ; text "arm" (fun (c : R.cohort) -> c.arm)
      ; text "profileKind" (fun (c : R.cohort) -> c.profile_kind)
      ; text "settingsId" (fun (c : R.cohort) -> c.settings_id)
+     ; value "datasetRevisions" (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+         (fun (c : R.cohort) -> c.dataset_revisions)
      ; count "k" (fun (c : R.cohort) -> c.k)
      ; value "passAt1" Schema.float (fun (c : R.cohort) -> c.pass_at_1)
      ; value "passAtK" Schema.float (fun (c : R.cohort) -> c.pass_at_k)

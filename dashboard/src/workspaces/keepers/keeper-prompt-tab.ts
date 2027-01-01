@@ -59,8 +59,9 @@ import {
 } from '../../api/dashboard-turn-records'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { TurnCachePanel } from './turn-cache-panel'
+import { checkedPromptRecord, checkedReading, rememberCacheCheck, type CacheChecks } from './prompt-cache-checks'
 import {
-  captureReading, describeCachePoint, preparationUsage, selectPromptRecord, TURN_RECORD_ORIGIN, type RecordLink,
+  describeCachePoint, preparationUsage, TURN_RECORD_ORIGIN, type RecordLink,
 } from './prompt-cache-reading'
 import {
   keeperTurnRecordsCacheKey,
@@ -149,6 +150,7 @@ interface TimelineTurn {
   readonly turnRow: TurnRecordRow | null
   readonly recordLink: RecordLink
   readonly recordsAvailable: boolean
+  readonly cacheChecks: CacheChecks
   readonly prevCapturedRef: string | null
   readonly turnDiffCounts: TurnDiffCounts | null
 }
@@ -227,6 +229,7 @@ function loadProviderInput(keeper: string, turn: TimelineTurn, reason: PromptRea
 function buildTimeline(
   indexEntries: readonly PromptCaptureIndexEntry[],
   records: TurnRecordsResponse | null,
+  cacheChecks: CacheChecks,
 ): readonly TimelineTurn[] {
   const byRef = new Map<string, { indexEntry: PromptCaptureIndexEntry | null; rows: TurnRecordRow[] }>()
   for (const entry of indexEntries) {
@@ -239,7 +242,7 @@ function buildTimeline(
   }
   const ordered = [...byRef.entries()]
     .map(([turnRef, { indexEntry, rows }]) => {
-      const { row: turnRow, link: recordLink } = selectPromptRecord(indexEntry, rows)
+      const { row: turnRow, link: recordLink } = checkedPromptRecord(indexEntry, rows, cacheChecks)
       const identity = indexEntry ?? turnRow?.record ?? rows[rows.length - 1]!.record
       const traceId = identity.trace_id
       const absoluteTurn = identity.absolute_turn
@@ -276,6 +279,7 @@ function buildTimeline(
     return {
       ...item,
       recordsAvailable: records !== null,
+      cacheChecks,
       prevCapturedRef: prevCaptured?.turn_ref ?? null,
       turnDiffCounts,
     }
@@ -290,7 +294,7 @@ function timelineUsage(keeper: string, turn: TimelineTurn) {
   if (!turn.recordsAvailable || !index) return preparationUsage(record, turn.recordLink, undefined)
   const result = resourceCache.peek<PromptCapture>(captureKey(keeper, index))
   const body = result?.kind === 'value' ? result.data : null
-  return preparationUsage(record, turn.recordLink, captureReading(index, body))
+  return preparationUsage(record, turn.recordLink, checkedReading(index, body, turn.turnRef, turn.cacheChecks))
 }
 
 function formatShortTime(tsSec: number): string {
@@ -479,6 +483,9 @@ function TurnTimeline({
                 ${fill !== null && html`<span className="kpt-badge" data-tone="info">Ctx ${formatSharePercent(fill)}</span>`}
                 ${cache.range === 'unmatched' && html`
                   <span className="kpt-badge" data-tone="unchanged" title=${cache.note}>Cache 준비본 미확인</span>
+                `}
+                ${cache.range === 'conflict' && html`
+                  <span className="kpt-badge" data-tone="unchanged" title=${cache.note}>Cache 집계 불일치</span>
                 `}
                 ${cache.range === 'session' && html`
                   <span className="kpt-badge" data-tone="unchanged" title=${cache.note}>Cache 턴 범위 미확인</span>
@@ -1332,6 +1339,7 @@ export function KeeperPromptView({
 
   const [limit, setLimit] = useState<TurnLimit>(LIMIT_STEPS[0])
   const [prevLimit, setPrevLimit] = useState<TurnLimit | null>(null)
+  const [cacheChecks, setCacheChecks] = useState<CacheChecks>(() => new Map())
   const [selectedTurnRef, setSelectedTurnRef] = useState<string | null>(null)
   const [compareBaseMode, setCompareBaseMode] = useState<'auto' | string>('auto')
   const [view, setView] = useState<View>('blocks')
@@ -1394,7 +1402,9 @@ export function KeeperPromptView({
   const indexEntries = !lostAccess && effectiveIndexObs.kind === 'value' ? effectiveIndexObs.data.entries : []
   const records = !lostAccess && allowTokenRead && effectiveTurnsObs.kind === 'value' ? effectiveTurnsObs.data : null
 
-  const timeline = useMemo(() => buildTimeline(indexEntries, records), [indexEntries, records])
+  const timeline = useMemo(
+    () => buildTimeline(indexEntries, records, cacheChecks), [indexEntries, records, cacheChecks],
+  )
   const capturedTurns = useMemo(() => timeline.filter((t) => t.indexEntry !== null), [timeline])
 
   const limitIdx = LIMIT_STEPS.indexOf(limit)
@@ -1453,6 +1463,16 @@ export function KeeperPromptView({
   const captureObs = resourceCache.observe<PromptCapture>(captureId).value
   const rawProvider = resourceCache.observe<ProviderInputSnapshot>(providerId).value
   const diffObs = resourceCache.observe<PromptDiff>(diffId).value
+
+  // The parent keys this view by Keeper and session epoch. Discard the
+  // comparison history as soon as access is lost within the same session.
+  useEffect(() => {
+    if (lostAccess || !allowTokenRead) {
+      setCacheChecks(old => old.size ? new Map() : old)
+    } else if (currentEntry && captureObs.kind === 'value') {
+      setCacheChecks(old => rememberCacheCheck(old, currentEntry, captureObs.data))
+    }
+  }, [allowTokenRead, lostAccess, currentEntry, captureObs])
 
   // Keep a successful detail while the two lists update. A new preparation
   // has a different key, even when it retries the same turn.

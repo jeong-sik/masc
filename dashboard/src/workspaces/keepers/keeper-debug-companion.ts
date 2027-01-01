@@ -44,7 +44,8 @@ import type { TurnRecordEntry, TurnRecordsResponse } from '../../api/dashboard-t
 import type { Result } from '../../lib/result'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { TurnCachePanel } from './turn-cache-panel'
-import { captureReading, preparationUsage, selectPromptRecord, TURN_RECORD_ORIGIN } from './prompt-cache-reading'
+import { preparationUsage, TURN_RECORD_ORIGIN } from './prompt-cache-reading'
+import { checkedPromptRecord, checkedReading, historyCacheReader, rememberCacheCheck, type CacheChecks } from './prompt-cache-checks'
 import { turnContextWindow } from '../../lib/turn-context-window'
 import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
 import { clearKeeperHistoryAction, resetKeeperAction } from './keeper-lifecycle-api'
@@ -78,7 +79,6 @@ import type { ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { turnChartWindow } from './turn-chart-window'
 import {
   buildTurnCacheHitSeries,
-  computeTurnCacheHit,
   formatTurnCacheHitChipLabel,
   formatTurnCacheHitTooltip,
   turnCacheHitPillTone,
@@ -224,6 +224,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
 
   // Context state — `selectedTurnRef` holds explicit user selection only (`null` follows latest).
   const [promptIndex, setPromptIndex] = useState<readonly PromptCaptureIndexEntry[] | null>(null)
+  const [cacheChecks, setCacheChecks] = useState<CacheChecks>(() => new Map())
   const [selectedTurnRef, setSelectedTurnRef] = useState<string | null>(() => props.focusTurn?.turnRef ?? null)
   const [exactTurn, setExactTurn] = useState<{
     readonly keeperName: string
@@ -297,6 +298,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     setRawTracePage(null)
     setTraceError(null)
     setPromptIndex(null)
+    setCacheChecks(new Map())
     setSelectedTurnRef(null)
     setExactTurn(null)
     setLastPrompt(null)
@@ -349,14 +351,16 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     if (errs.length > 0) setTraceError(errs.join(' · '))
   }, [keeperName, ownershipKey])
 
-  const loadTurnArtifacts = useCallback(async (targetTurnRef: string, hasCapture: boolean, artifactSeq: number, startEpoch: number) => {
+  const loadTurnArtifacts = useCallback(async (
+    targetTurnRef: string, entry: PromptCaptureIndexEntry | undefined, artifactSeq: number, startEpoch: number,
+  ) => {
     const cur = authSession.peek()
     if (!canAccessKeeperPrivateContent(ownership, cur)) return
     // A retry can reuse the turn reference and even its timestamp.
     setLastPrompt(null)
     setProviderInput(null)
     const [capRes, piRes] = await Promise.all([
-      hasCapture ? fetchKeeperPromptCaptureApi(keeperName, targetTurnRef) : Promise.resolve(null),
+      entry ? fetchKeeperPromptCaptureApi(keeperName, targetTurnRef) : Promise.resolve(null),
       fetchKeeperProviderInputApi(keeperName, targetTurnRef),
     ])
     if (
@@ -367,6 +371,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       || !canAccessKeeperPrivateContent(ownership, authSession.peek())
     ) return
     const errs: string[] = []
+    if (entry && capRes?.ok) setCacheChecks(old => rememberCacheCheck(old, entry, capRes.value))
     setLastPrompt(capRes && { turnRef: targetTurnRef, result: capRes })
     if (capRes?.ok === false && capRes.error.kind !== 'not_found') errs.push(`프롬프트 캡처: ${capRes.error.message}`)
     if (piRes.ok) {
@@ -450,10 +455,10 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       void loadExactTurn(targetTurnRef)
     }
     if (allowAdmin && canAccessKeeperPrivateContent(ownership, authSession.peek())) {
-      const capturedRefs = new Set(capturedEntries.map((e) => e.turn_ref))
       const artifactSeq = ++turnArtifactSeqRef.current
       if (targetTurnRef !== null) {
-        await loadTurnArtifacts(targetTurnRef, capturedRefs.has(targetTurnRef), artifactSeq, startEpoch)
+        const entry = capturedEntries.find(e => e.turn_ref === targetTurnRef)
+        await loadTurnArtifacts(targetTurnRef, entry, artifactSeq, startEpoch)
       } else {
         setLastPrompt(null)
         setProviderInput(null)
@@ -473,8 +478,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     setProviderInput(null)
     const artifactSeq = ++turnArtifactSeqRef.current
     const startEpoch = currentSessionEpoch()
-    const hasCapture = promptIndex?.some((e) => e.turn_ref === turnRef) ?? false
-    void loadTurnArtifacts(turnRef, hasCapture, artifactSeq, startEpoch)
+    const entry = promptIndex?.find(e => e.turn_ref === turnRef)
+    void loadTurnArtifacts(turnRef, entry, artifactSeq, startEpoch)
     if (tab === 'context' && !turns?.entries.some(({ record }) => record.turn_ref === turnRef)) {
       void loadExactTurn(turnRef)
     }
@@ -546,6 +551,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       setRawTraces(null)
       setRawTracePage(null)
       setPromptIndex(null)
+      setCacheChecks(new Map())
       setLastPrompt(null)
       setProviderInput(null)
       setCheckpoints(null)
@@ -575,7 +581,11 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   )
 
   const ctxChart = useMemo(() => buildContextFillSeries(turnRecords), [turnRecords])
-  const cacheHitChart = useMemo(() => buildTurnCacheHitSeries(turnRecords), [turnRecords])
+  const readCacheHit = useMemo(
+    () => historyCacheReader(turnRecords, promptIndex, cacheChecks),
+    [turnRecords, promptIndex, cacheChecks],
+  )
+  const cacheHitChart = useMemo(() => buildTurnCacheHitSeries(turnRecords, readCacheHit), [turnRecords, readCacheHit])
   const effectiveTurnRef = selectedTurnRef ?? promptIndex?.[0]?.turn_ref ?? turnRecords[0]?.turn_ref ?? null
   const exactResult = exactTurn?.keeperName === keeperName && exactTurn.epoch === epoch
     && exactTurn.turnRef === effectiveTurnRef ? exactTurn.result : null
@@ -601,9 +611,10 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const promptResult = lastPrompt?.turnRef === effectiveTurnRef ? lastPrompt.result : null
   const selectedIndex = canAdminDebug ? promptIndex?.find(e => e.turn_ref === effectiveTurnRef) : undefined
   const recent = turns?.entries.filter(({ record }) => record.turn_ref === effectiveTurnRef) ?? []
-  const selection = selectPromptRecord(
+  const selection = checkedPromptRecord(
     selectedIndex,
     recent.length || !retainedTurn ? recent : [{ record: retainedTurn, diff_vs_prev: null }],
+    cacheChecks,
   )
   const selectedTurnRecord = selection.row?.record ?? null
   const detail = selectedIndex && promptResult?.ok ? promptResult.value : null
@@ -611,7 +622,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const visiblePrompt = changed ? null : detail
   // Keep a mismatched body distinct from a body that hasn't arrived.
   // Using just the index here would restore the stale turn's numbers.
-  const selectedCache = captureReading(selectedIndex, detail)
+  const selectedCache = checkedReading(selectedIndex, detail, effectiveTurnRef, cacheChecks)
   const unmatched = selectedCache?.state === 'capture_unmatched'
   const selectedUsage = preparationUsage(selectedTurnRecord, selection.link, selectedCache)
   // Until the index is read nobody knows which turns have a capture, and an older index does not know a newer turn.
@@ -766,7 +777,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                   const totalPct = Math.max(2, Math.min(100, Math.round(((r.request_latency_ms ?? 0) / maxLatencyMs) * 100)))
                   const ttfrcPct = Math.max(1, Math.min(totalPct, Math.round(((r.ttfrc_ms ?? 0) / maxLatencyMs) * 100)))
                   const isTurnSelected = effectiveTurnRef === r.turn_ref
-                  const rowCacheHit = computeTurnCacheHit(r)
+                  const rowCacheHit = readCacheHit(r)
                   return html`
                     <button
                       key=${r.turn_ref || r.absolute_turn}
@@ -944,7 +955,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                         <${TurnCachePanel} turnRef=${selectedTurnRecord.turn_ref} cache=${selectedUsage} />
                       </div>
                     `
-                  : effectiveTurnRef !== null && (selectedUsage.main || selection.link === 'unlinked' || selection.link === 'ambiguous')
+                  : effectiveTurnRef !== null && (selectedUsage.main || selectedUsage.range === 'conflict'
+                    || selection.link === 'unlinked' || selection.link === 'ambiguous')
                   ? html`<${TurnCachePanel} turnRef=${effectiveTurnRef} cache=${selectedUsage} />`
                   : selection.link === 'earlier'
                   ? html`<div className="kp-empty" role="status">다시 준비한 프롬프트의 턴 기록을 기다리고 있습니다.</div>`

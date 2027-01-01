@@ -39,7 +39,7 @@ describe('the answer to a confirmed broadcast', () => {
     expect(parseOperatorBroadcastConfirmation(payload)).toEqual(payload)
   })
 
-  it.each([
+  const invalid: Array<[string, unknown]> = [
     ['a denial that was deferred', { ...broadcastDenied('hello'), status: 'deferred' }],
     ['a denial with an execution result', { ...broadcastDenied('hello'), result: committed.result }],
     ['a reason nobody named', rejected('too_busy')],
@@ -49,10 +49,11 @@ describe('the answer to a confirmed broadcast', () => {
     ['a deferred status with a successful delivery', { ...committed, status: 'deferred' }],
     ...[{ seq: 0 }, { error: 'write refused' }, { seq: -1 }, { seq: 0.1 }, { seq: 2 ** 55 }, { request_id: ' ' }, { ok: false },
       { content: '' }, { mention_delivery: { kind: 'unknown' } },
-    ].map(change => ['invalid stored message', {
+    ].map((change): [string, unknown] => ['invalid stored message', {
       ...committed, result: { ...committed.result, result: { ...committed.result.result, ...change } },
     }]),
-  ])('is refused with %s', (_name, payload) => {
+  ]
+  it.each(invalid)('is refused with %s', (_name, payload) => {
     expect(() => parseOperatorBroadcastConfirmation(payload)).toThrow(OperatorActionSchemaDriftError)
   })
 })

@@ -453,6 +453,8 @@ class RadioWorker:
                 before=token(args["before"]) if "before" in args else None,
                 before_revision=require_int(args["before_revision"], "before_revision", minimum=1)
                 if "before_revision" in args else None,
+                aired_phrase=require_str(args["aired_phrase"], "aired_phrase", max_len=64)
+                if "aired_phrase" in args else None,
             )
         if tool in ("radio_script_review", "radio_script_revise", "radio_script_cancel", "radio_script_redispatch"):
             sid = token(args["script_id"])

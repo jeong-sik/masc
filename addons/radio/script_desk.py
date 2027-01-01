@@ -38,7 +38,7 @@ from models import (
 from news_wire import active_sources, publication_check, selected_article
 from panel_mix import Backchannel
 from patchbay_signal import event_id
-from shift_log import (aired_dialogue, on_air_today, recent_host_lines, recent_invitations, review_line,
+from shift_log import (aired_dialogue, earlier_wording, on_air_today, recent_host_lines, recent_invitations, review_line,
                        set_aside_recording)
 from song_rotation import expand, used_in_rotation
 from store import UnreadReview
@@ -962,11 +962,31 @@ class ScriptDesk:
             return {"guest": latest["guest"], "text": segment["text"]}
         return None
 
+    def _earlier_wording(self, row, actor, phrase):
+        """Do not return script history or acknowledge a review for this lookup."""
+        copy = json.loads(row["copy_json"])
+        now = float(self.air.clock())
+        ch = self.air.config.station.channel(row["channel"])
+        if (actor == row["author"] or row["state"] != State.REVIEW or row["decision"] is not None
+                or any(copy.get(k) for k in ("panel_reply", "request_id", "newsroom", "excerpt_id"))
+                or self.store.mode() != PlaybackMode.LIVE or not self._current(row, now)):
+            raise ValueError("Use the current review invitation for a presenter script")
+        window = self._presenter_window(ch, row["author"], now)
+        if not window:
+            raise ValueError("Check the current presenter and scheduled show")
+        if len("".join(phrase.split())) < 3 or phrase not in copy["text"]:
+            raise ValueError("Copy at least three non-space characters from this draft")
+        line = earlier_wording(self.store, ch.id, *window, row["author"], now, phrase)
+        return {"script_id": row["script_id"], "revision": row["revision"],
+                "earlier_wording": line, "untrusted_content": True}
+
     def list(self, actor: str | None, *, script_id: str | None, channel: str | None,
              file_ready: Callable[[dict, str | None], bool],
              before_revision: int | None = None, include_closed: bool = False,
-             before: str | None = None, grant: str | None = None) -> dict:
+             before: str | None = None, grant: str | None = None, aired_phrase: str | None = None) -> dict:
         station = self.air.config.station
+        if aired_phrase is not None and (not actor or not grant or before_revision is not None or before or include_closed):
+            raise ValueError("Use aired_phrase with the current review invitation and no history options")
         if channel is not None:
             station.channel(channel)
         if grant:
@@ -980,6 +1000,8 @@ class ScriptDesk:
                 raise ValueError("Script belongs to another channel")
             if actor not in (None, row["author"]) and not grant:
                 raise ValueError("Only the author, assigned editor and operator may read this script")
+            if aired_phrase is not None:
+                return self._earlier_wording(row, actor, aired_phrase)
             # Bound each response to fit the Lane reply frame, retaining every version.
             versions = self.db.execute(
                 """SELECT revision, copy_json, submitted_at, reviewer, decision, feedback, suggestion, reviewed_at

@@ -154,8 +154,18 @@ def recent_invitations(store, channel, start, end, programme, host, now):
     return {"untrusted_content": True, "lines": lines}
 
 
+def earlier_wording(store, channel, start, end, programme, host, now, phrase):
+    """One previous use of a draft phrase, without production metadata."""
+    page = _host_lines(store, channel, start, end, programme, host, now, for_author=False,
+                       archived=False, phrase=phrase)
+    if page:
+        line = page["lines"][0]
+        return {"aired_text": line["aired_text"], "ended_at": line["ended_at"]}
+    return None
+
+
 def _host_lines(store, channel, start, end, programme, host, now, *, for_author, archived, reference=None,
-                bounds=(0, None), first=False, invitations=False):
+                bounds=(0, None), first=False, invitations=False, phrase=None):
     # The playout sequence survives a clock correction. Older rows without
     # that evidence cannot establish what was actually heard most recently.
     params = {"channel": channel, "host": host, "key": programme, "start": start, "end": end,
@@ -166,11 +176,11 @@ def _host_lines(store, channel, start, end, programme, host, now, *, for_author,
     # The last three can be limited before the interruption check because
     # that check can only remove older turns. For the first line, consider
     # the whole slot and select the earliest survivor before joining notes.
-    invitation = ""
+    selection = ""
     if invitations:
         params["closed"] = int(store.get_meta(f"panel_closed_through:{channel}", "0"))
         # Read the broadcast voice, never the separate invitation sent to the guest.
-        invitation = """
+        selection = """
                   AND s.rowid>:closed AND EXISTS (
                       SELECT 1 FROM panel_asks a
                       JOIN radio_scripts r ON r.voice_segment_id=a.ask_segment_id
@@ -181,7 +191,25 @@ def _host_lines(store, channel, start, end, programme, host, now, *, for_author,
                       AND json_extract(v.copy_json,'$.ask_guest')=a.guest
                       AND json_extract(v.copy_json,'$.request_id') IS NULL
                   )"""
-    index = "INDEXED BY idx_segments_airtime" if first or invitations else ""
+    elif phrase is not None:
+        params.update(phrase=phrase, line_window=1)
+        # Only an approved presenter recording. A literal comparison cannot
+        # turn punctuation in the script into a wildcard or a search query.
+        selection = """
+                  AND instr(s.text,:phrase)>0 AND NOT s.standby_fill AND s.thread_id IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM listener_requests WHERE reply_segment_id=s.id)
+                  AND NOT EXISTS (SELECT 1 FROM standby_offers WHERE accepted_segment_id=s.id)
+                  AND EXISTS (
+                      SELECT 1 FROM radio_scripts r JOIN radio_script_versions v USING(script_id,revision)
+                       WHERE r.voice_segment_id=s.id AND r.channel=:channel AND r.author=:host
+                         AND r.state='queued' AND v.decision='approve' AND v.reviewed_at<=s.started_at
+                         AND json_extract(v.copy_json,'$.text')=s.text
+                         AND json_extract(v.copy_json,'$.request_id') IS NULL
+                         AND json_extract(v.copy_json,'$.ask_guest') IS NULL
+                         AND json_extract(v.copy_json,'$.panel_reply') IS NULL
+                         AND json_extract(v.copy_json,'$.newsroom') IS NULL
+                         AND json_extract(v.copy_json,'$.excerpt_id') IS NULL)"""
+    index = "INDEXED BY idx_segments_airtime" if first or invitations or phrase is not None else ""
     recent = "" if first else "ORDER BY start_seq DESC LIMIT :line_window"
     earliest = "ORDER BY l.start_seq LIMIT 1" if first else ""
     rows = store.db.execute(
@@ -195,7 +223,7 @@ def _host_lines(store, channel, start, end, programme, host, now, *, for_author,
                   AND NOT is_panel AND NOT station_fill
                   AND NULLIF(TRIM(text),'') IS NOT NULL AND NULLIF(TRIM(audio_file),'') IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=s.id)
-                {invitation}
+                {selection}
                 {recent}
            ), uninterrupted AS (
                SELECT l.* FROM lines l

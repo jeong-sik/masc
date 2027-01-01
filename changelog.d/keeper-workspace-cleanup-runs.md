@@ -5,7 +5,9 @@
   starts. No server of the last versions started it. In the workspaces of the
   operator's Remote_ssh Keepers it deletes files and folders outside every git
   repository that did not change for two days. Reading a file does not keep it.
-  An old folder goes from inside a folder that is in use, too.
+  An old folder inside a folder that changed within two days goes too, unless
+  the outer folder is a git repository or a Dune project. What a live process
+  uses stays.
 - Before you start the new version, move the files that you want to keep out of
   those workspaces, or set `remote = false` under `[workspace_cleanup]` in
   `runtime.toml`. That turns the cleanup of these workspaces off and lists

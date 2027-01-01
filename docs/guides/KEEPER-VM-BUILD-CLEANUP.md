@@ -68,6 +68,14 @@ MASC_LIVE_PATHS='{"paths":[]}' python3 - --root <keeper root> \
   --retention-sec 172800 < keeper-remote-workspace-cleanup.py
 ```
 
+`<keeper root>` is the folder of one Keeper, not the `remote_root` that the
+Keepers of an endpoint share. Under `remote_root` of
+`[exec.ssh.endpoints.<name>]` in `runtime.toml` it is `<remote_root>/<keeper>`,
+or `<remote_root>/tenants/<tenant_id>/keepers/<keeper>` when `tenant_id` is set.
+Given the shared folder, the list leaves out files that the server would
+remove. Run it once for each Keeper. If you changed `remote_retention_sec`, give
+that value instead of 172800.
+
 An entry with `"result": "would remove"` goes at the next pass. The empty
 `paths` says that no process uses the root, so the list can name an entry that
 the server would keep because a process uses it. The time counts from the last

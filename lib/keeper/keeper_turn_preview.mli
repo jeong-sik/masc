@@ -258,6 +258,10 @@ val note_stream : writer:writer option -> now:float -> Agent_core.Types.sse_even
     stop changes nothing but the last observed tool. *)
 val status_text : t -> string
 
+val is_startup_wait : preparation_phase -> bool
+(** Startup waits have a separate stream field and require a capable
+    GraphQL reader. Every other preparation uses the original vocabulary. *)
+
 val to_json : t -> Yojson.Safe.t
 (** The preview the observer stream carries, including released-source position
     and [open_activities]. [runtime_id] is the turn's latest candidate, [null]

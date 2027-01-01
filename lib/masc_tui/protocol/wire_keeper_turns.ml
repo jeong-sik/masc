@@ -2,7 +2,8 @@ open Json_decode_fields
 open Wire_common
 open Result.Syntax
 
-let keepers_turns_path = Keeper_turns_graphql_query.get_path
+let keepers_turns_path =
+  Keeper_turns_graphql_query.get_path ^ "&keeperTurnPreparation=addonStartWait"
 
 type turn_lane =
   | Lane_chat

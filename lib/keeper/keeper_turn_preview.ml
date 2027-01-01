@@ -1112,10 +1112,17 @@ let work_context_to_json { task_id; start_reasons } =
     ; "start_reasons", `List (List.map (fun reason -> `String reason) start_reasons)
     ]
 
+let is_startup_wait = function
+  | Addon_start_wait -> true
+  | Task_preparation | World_preparation | Context_preparation | Prompt_preparation
+  | Tool_preparation | Skill_preparation | Lane_inputs_preparation
+  | Workspace_memory_preparation | Wiki_preparation -> false
+;;
+
 let to_json (preview : t) =
   let preparation, startup =
     match preview.preparation with
-    | Some ({ phase = Addon_start_wait; _ } as wait) ->
+    | Some wait when is_startup_wait wait.phase ->
       `Null, [ "startup_preparation", preparation_to_json wait ]
     | Some step -> preparation_to_json step, []
     | None -> `Null, []

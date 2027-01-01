@@ -690,7 +690,12 @@ let handle_get_graphql_playground _request reqd =
    fiber before the handler runs, so the caller is always there. If it is not,
    the request is refused as a missing credential (401), and GraphQL does not
    run without a caller. *)
-let with_graphql_caller state reqd f =
+let accepts_addon_start_wait request =
+  match Server_utils.single_query_param request "keeperTurnPreparation" with
+  | Ok (Some "addonStartWait") -> true
+  | Ok (None | Some _) | Error (`Duplicate _) -> false
+
+let with_graphql_caller state request reqd f =
   match Server_auth_context.current () with
   | Some { caller; state = authz_state } ->
       let config = Mcp_server.workspace_config state in
@@ -711,6 +716,7 @@ let with_graphql_caller state reqd f =
         ; refresh_curator = Server_workspace_memory_curator.request
         ; authz_state
         ; observer_instance_id = Server_observer_instance.id
+        ; include_addon_start_wait = accepts_addon_start_wait request
         }
       in
       f ~config ~caller ~sources
@@ -1127,7 +1133,7 @@ let handle_get_graphql state request reqd =
       respond_graphql_no_store_payload ~prefers_graphql_response request reqd
         `Bad_request response.Graphql_api.http_payload
   | Some (Ok document) ->
-      with_graphql_caller state reqd @@ fun ~config ~caller ~sources ->
+      with_graphql_caller state request reqd @@ fun ~config ~caller ~sources ->
       match Graphql_api.document_query ~find_document:find_graphql_document document with
       | Error response ->
           respond_graphql_no_store_payload ~prefers_graphql_response request reqd
@@ -1190,7 +1196,7 @@ let handle_get_graphql state request reqd =
 
 let handle_post_graphql state request reqd =
   let prefers_graphql_response = prefers_graphql_response_json request in
-  with_graphql_caller state reqd @@ fun ~config ~caller ~sources ->
+  with_graphql_caller state request reqd @@ fun ~config ~caller ~sources ->
   Http.Request.read_body_async reqd (fun body_str ->
     let response =
       Graphql_api.handle_request_http ~config ~caller ~sources

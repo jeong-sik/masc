@@ -29,6 +29,41 @@ import { finishObserver, makeRosterKeeper, setUpKeeperScreens } from './keeper-s
 describe('reading the Keeper roster', () => {
   setUpKeeperScreens()
 
+  it.each([true, false])('reads a whole snapshot across Add-on wait support (server support %s)', async supported => {
+    const keepers = ['alpha', 'beta'].map(name => makeRosterKeeper({ name }))
+    const options: string[][] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isKeepersRosterGqlUrl(url, init)) {
+        return Response.json(makeKeepersRosterGqlEnvelope({ keepers }))
+      }
+      if (isKeepersTurnsGqlUrl(url, init)) {
+        const selection = new URL(url, 'http://localhost').searchParams.getAll('keeperTurnPreparation')
+        options.push(selection)
+        const preparation = supported && selection[0] === 'addonStartWait'
+          ? { phase: 'addon_start_wait', state: 'active', started_at_unix: 123 } : null
+        return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [
+          { keeper_name: 'alpha', status: 'ok', turn: {
+            lane: 'chat', owner_key: 'current', interrupt_token: '1', started_at_unix: 122,
+            preview_observed_through: 3,
+            preview: { status_text: 'preparing', activity: 'preparing', revision: 3, preparation },
+          } },
+          { keeper_name: 'beta', status: 'ok', turn: null },
+        ] }))
+      }
+      throw new Error('Unexpected request')
+    }))
+    await loadKeeperRoster('manual')
+    expect(options).toEqual([['addonStartWait']])
+    const { turns } = readKeeperRosterSources()
+    if (turns.kind !== 'value') throw new Error('Missing turn snapshot')
+    const preview = turns.data.get('alpha')?.active?.preview
+    expect(turns.data.get('beta')?.status).toBe('ok')
+    expect(preview?.activity).toBe('preparing')
+    expect(preview?.preparation).toEqual(supported
+      ? { phase: 'addon_start_wait', state: 'active', started_at_unix: 123 } : null)
+  })
+
   it('sorts and filters Keeper Roster across Companies, Attention, and 24h Wall modes', () => {
     const items = [
       makeRosterKeeper({ name: 'zeta-worker', group: 'zeta', turns_24h: 10, health: 'healthy' }),

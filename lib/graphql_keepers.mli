@@ -11,6 +11,7 @@ type authorized =
   ; reads_keeper : string -> bool
   ; authz_state : Authz_state.t
   ; observer_instance_id : string
+  ; include_addon_start_wait : bool
   ; read_turn_census :
       caller:Keeper_access.caller ->
       Workspace.config ->

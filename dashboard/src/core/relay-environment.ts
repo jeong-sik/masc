@@ -330,13 +330,18 @@ function executeGraphqlOperation(
     const privateVariables = cacheConfig.metadata?.privateVariables === true
     const noStore = privateVariables || cacheConfig.metadata?.noStore === true
     const operationName = params.name || undefined
+    // Keep the same document and id across server versions. The URL also
+    // separates ETags and in-flight reads for the two representations.
+    const preparation = isQuery && cacheConfig.metadata?.keeperTurnPreparation === 'addonStartWait'
+      ? 'keeperTurnPreparation=addonStartWait' : null
 
     const options = { headers: GRAPHQL_CLIENT_HEADERS, signal: controller.signal, timeoutMs, fetchImpl }
     const send = (document: GraphqlDocument) => {
       if (isQuery && !privateVariables) {
-        const path = document.kind === 'id'
+        const documentPath = document.kind === 'id'
           ? graphqlGetPath({ documentId: document.documentId }, variables, operationName)
           : buildGraphqlGetPath(document.text, variables, operationName)
+        const path = preparation ? documentPath + '&' + preparation : documentPath
         if (resolveWorkspaceUrl(path).length <= GRAPHQL_GET_URL_LIMIT) {
           return noStore
             ? apiReadOnce<unknown>({ method: 'GET', path, cache: 'no-store' }, options)
@@ -349,7 +354,10 @@ function executeGraphqlOperation(
         ...(operationName ? { operationName } : {}),
       }
       return isQuery
-        ? apiReadOnce<unknown>({ method: 'POST', path: '/graphql', body, cache: noStore ? 'no-store' : undefined }, options)
+        ? apiReadOnce<unknown>({
+            method: 'POST', path: preparation ? '/graphql?' + preparation : '/graphql',
+            body, cache: noStore ? 'no-store' : undefined,
+          }, options)
         : apiMutate<unknown>('POST', '/graphql', body, options)
     }
 
@@ -432,6 +440,8 @@ export function resetRelayEnvironmentForTest(): void {
 }
 
 export interface FetchRelayQueryOptions<TResponse = unknown> {
+  /** A preparation phase this reader can handle beyond the original enum. */
+  readonly keeperTurnPreparation?: 'addonStartWait'
   readonly signal?: AbortSignal
   /** Total wait for this caller, including a document retry. Only the
    * last subscriber leaving cancels the request. Disabled by default. */
@@ -522,6 +532,7 @@ function runRelayQuery<TQuery extends OperationType>(
 
   const env = opts.environment ?? getRelayEnvironment()
   const metadata: Record<string, unknown> = {}
+  if (opts.keeperTurnPreparation) metadata.keeperTurnPreparation = opts.keeperTurnPreparation
   if (opts.fetchImpl) metadata.fetchImpl = opts.fetchImpl
   if (policy === 'private-input') metadata.privateVariables = true
   if (policy === 'no-store') metadata.noStore = true

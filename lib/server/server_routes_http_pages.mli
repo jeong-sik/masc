@@ -55,6 +55,10 @@ val serve_playground_asset :
     into the binary, so it needs no assets directory. A name the binary does
     not carry answers 404. *)
 
+val accepts_addon_start_wait : Httpun.Request.t -> bool
+(** Only one [keeperTurnPreparation=addonStartWait] query parameter opts in.
+    Older servers ignore it and can execute the same GET or POST document. *)
+
 val handle_graphql :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
 (** Dispatches [GET /graphql] (read query execution with weak ETag / 304 when

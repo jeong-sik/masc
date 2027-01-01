@@ -6,7 +6,7 @@
     [Wire_keeper_turns.keepers_turns_path], [Wire_gate.gate_path],
     [Wire_artifacts.published_artifacts_path], and
     [Wire_artifacts.published_artifact_detail_path] against live
-    [Masc_test_graphql.handle_query] and decodes the server's JSON responses
+    [Graphql_api.handle_query_http] and decodes the server's JSON responses
     through the TUI ATD decoders. *)
 
 open Masc
@@ -85,7 +85,7 @@ let player_caller () : Auth_gate.authenticated =
   }
 
 let exec_get_path ~config ?(caller = Masc_test_deps.operator_caller ())
-    ?reads_keeper ?observer_instance_id path =
+    ?reads_keeper ?observer_instance_id ?(legacy = false) path =
   Alcotest.(check bool)
     "GET path uses /graphql?query=" true
     (String.starts_with ~prefix:"/graphql?query=" path);
@@ -102,9 +102,17 @@ let exec_get_path ~config ?(caller = Masc_test_deps.operator_caller ())
   let variables_json =
     Option.map Yojson.Safe.from_string (Uri.get_query_param uri "variables")
   in
+  let sources = Masc_test_graphql.sources ?reads_keeper ?observer_instance_id () in
+  let sources =
+    if legacy then sources
+    else
+      { sources with include_addon_start_wait =
+          Server_routes_http_pages.accepts_addon_start_wait (Httpun.Request.create `GET path) }
+  in
   let resp =
-    Masc_test_graphql.handle_query ~config ~caller ?reads_keeper ?observer_instance_id
+    Graphql_api.handle_query_http ~config ~caller ~sources
       ~allow_mutations:false ?operation_name ?variables_json ~query ()
+    |> Masc_test_graphql.response_of_http
   in
   (match resp.status with
    | `OK -> ()
@@ -179,6 +187,52 @@ let seed_persisted_keeper ~base_path ~config name =
   ok_or_fail ("replace_snapshot " ^ name)
     (Keeper_meta_store.replace_snapshot config meta)
 
+(* One real Owner, one idle peer. Exercise both generations of the HTTP
+   route with the TUI's actual document and decode the whole snapshot. *)
+let check_preparation_versions ~base_path ~config =
+  let keeper_name = "alpha" in
+  let owner = match Keeper_owner_registry.get ~base_path ~keeper_name with
+    | Ok owner -> owner
+    | Error e -> Alcotest.fail (Keeper_owner_registry.lookup_error_to_string e)
+  in
+  let current = Wire_keeper_turns.keepers_turns_path in
+  let original = Turns_query.get_path in
+  let read ?legacy path =
+    let open Wire_keeper_turns in
+    exec_get_path ~config ~reads_keeper:(fun _ -> true) ?legacy path
+    |> Wire_keeper_turns.decode_keeper_turns |> ok_or_fail "decode both Keepers"
+    |> function
+    | [ { keeper_name = "alpha"; state = Turn_active { preview = Some p; _ }; _ };
+        { keeper_name = "beta"; state = Turn_idle; _ } ] ->
+      Alcotest.(check bool) "visible preparing activity" true
+        (equal_turn_preview_activity p.activity Preview_preparing);
+      Option.map (fun (prep : Wire_keeper_turns.turn_preparation) -> prep.phase) p.preparation
+    | _ -> Alcotest.fail "waiting or idle Keeper is missing"
+  in
+  let inspect phase f =
+    let writer = Keeper_turn_preview.reset ~base_path ~keeper_name ~execution_scope:None
+        ~turn_ref:None ~now:1. ~redaction:Keeper_secret_redaction.empty in
+    Keeper_turn_preview.with_preparation ~writer:(Some writer) ~turn_ref:None ~phase f
+  in
+  let run () =
+    let wait = inspect Addon_start_wait (fun () ->
+      read original, read ~legacy:true current, read current,
+      read (current ^ "&keeperTurnPreparation=other")) in
+    let step = inspect Context_preparation (fun () -> read original, read current) in
+    wait, step
+  in
+  let open Wire_keeper_turns in
+  match Keeper_owner.run_autonomous_turn owner run with
+  | Ok (`Ran ((old_reader, old_route, detail, conflict), (a, b))) ->
+    Alcotest.(check bool) "old readers, old servers and duplicate options retain the basic activity"
+      true (Option.is_none old_reader && Option.is_none old_route && Option.is_none conflict);
+    Alcotest.(check bool) "only a capable reader and server return the wait" true
+      (Option.equal equal_turn_preparation_phase detail (Some Prep_addon_start_wait));
+    Alcotest.(check bool) "ordinary preparations stay visible on both paths" true
+      (Option.equal equal_turn_preparation_phase a (Some Prep_context)
+       && Option.equal equal_turn_preparation_phase b a)
+  | Ok (`Busy _ | `Interrupted) | Error _ -> Alcotest.fail "could not hold a turn"
+
 let test_keeper_turns_roundtrip () =
   with_workspace @@ fun ~base_path ~config ->
   seed_persisted_keeper ~base_path ~config "alpha";
@@ -225,6 +279,7 @@ let test_keeper_turns_roundtrip () =
       | Wire_keeper_turns.Turn_active _ | Wire_keeper_turns.Turn_unavailable _ ->
           Alcotest.failf "expected Turn_idle for %s" r.keeper_name)
     rows;
+  check_preparation_versions ~base_path ~config;
   (* Player caller without CanReadState fails closed. *)
   let denied_json =
     exec_get_path ~config ~caller:(player_caller ())

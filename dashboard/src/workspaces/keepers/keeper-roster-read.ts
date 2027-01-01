@@ -67,7 +67,7 @@ function loadKeeperTurns(reason: FetchReason, expected?: string) {
       const res = await fetchRelaySnapshot<KeeperTurnsRelayQuery>(
         keeperTurnsRelayQuery,
         {},
-        { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+        { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, keeperTurnPreparation: 'addonStartWait' },
       )
       const result = res.ok
         ? mapRelayKeeperTurnsSnapshot(res.value.keeperTurns, readOrder)

@@ -39,6 +39,7 @@ let sources
   ; refresh_curator = (fun ~base_path:(_ : string) -> Workspace_memory_refresh.No_owner)
   ; authz_state
   ; observer_instance_id
+  ; include_addon_start_wait = false
   }
 ;;
 

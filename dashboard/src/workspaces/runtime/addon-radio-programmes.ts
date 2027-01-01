@@ -141,17 +141,20 @@ export function ProgrammeDesk({ session }: { session: RadioVoiceSession }) {
             html`<option key=${item.name} value=${item.name}>${item.credit}</option>`)}
         </select>
       </label>
-      <div className="rset-switches" role="group" aria-label="패널">
-        ${timetable.people.filter(item => item.panel).map(item => html`
-          <label key=${item.name} className="rset-switch" data-changed=${
-            panelists.includes(item.name) !== !!row.saved?.panelists.includes(item.name) || undefined}>
-            <input type="checkbox" checked=${panelists.includes(item.name)}
-              onChange=${(e: ChangeEvent<HTMLInputElement>) => edit(channel, row, {
-                panelists: e.currentTarget.checked ? [...panelists, item.name] : panelists.filter(who => who !== item.name),
-              })} />
-            ${item.credit}
-          </label>
-        `)}
+      <div className="rprog-people" role="group" aria-labelledby="rprog-panel">
+        <span id="rprog-panel">패널</span>
+        <div className="rset-switches">
+          ${timetable.people.filter(item => item.panel).map(item => html`
+            <label key=${item.name} className="rset-switch" data-changed=${
+              panelists.includes(item.name) !== !!row.saved?.panelists.includes(item.name) || undefined}>
+              <input type="checkbox" checked=${panelists.includes(item.name)}
+                onChange=${(e: ChangeEvent<HTMLInputElement>) => edit(channel, row, {
+                  panelists: e.currentTarget.checked ? [...panelists, item.name] : panelists.filter(who => who !== item.name),
+                })} />
+              ${item.credit}
+            </label>
+          `)}
+        </div>
       </div>
       <p className="rv-hint">여기에 없는 사람은 station.toml의 [participants]에 먼저 넣어 주세요.</p>
     `

@@ -179,9 +179,10 @@
 .rprog-channel ol { gap: var(--sp-1); margin: 0; padding: 0; list-style: none; }
 .rprog-channel li { min-width: 0; }
 .rprog-channel li[data-gone="true"] { display: flex; gap: var(--sp-2); }
+.rprog-channel li[data-gone="true"] > button:last-child { flex: none; }
 .rprog-channel li[data-gone="true"] strong { text-decoration: line-through; }
 .radio-voices .rprog-gap { border-style: dashed; background: transparent; }
-.rprog-gap svg { vertical-align: -2px; }
+.rprog-desk .rset-field { align-content: start; }
 .rprog-hour-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 120px)); gap: var(--sp-2); }
 .rprog-save {
   position: sticky;
@@ -203,7 +204,7 @@
 .radio-voices .rprog-row[aria-expanded="true"] { background: var(--brass-soft); border-color: var(--brass-1); }
 .rprog-row span { color: var(--fg-2); font-size: var(--fs-12); }
 .rprog-row .rprog-hours { font-variant-numeric: tabular-nums; }
-.rprog-row .rprog-edited { margin-inline-start: auto; color: var(--brass-fg); }
+.rprog-row .rprog-edited { display: inline-flex; align-items: center; gap: var(--sp-1); margin-inline-start: auto; color: var(--brass-fg); }
 .rprog-row + .rv-form { padding: var(--sp-3) var(--sp-3) var(--sp-4); }
 .rv-health .rv-head { align-items: center; }
 .rv-health .rv-head .rv-hint { flex: 1 1 200px; }

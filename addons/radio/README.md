@@ -74,6 +74,14 @@ participating Keepers through Patchbay cables.
   for an introduction. If the notice is already due, the available time is
   zero. The estimate leaves the search order and reservations unchanged.
 
+  The same presenter can see `programme_end` on an unreserved track even
+  without a booked notice. Its `ends_at` is the scheduled cut in Unix seconds.
+  `seconds_after_track` is the whole time left after the playing track, and
+  each candidate's `handover_margin_seconds` deducts that recording's duration.
+  Allow for both the spoken introduction and the actual switch to the song.
+  Check both margins when present. A new track, a pending review, a guest,
+  a request or a stage takeover can change the opening during a lookup.
+
   Keeper search results, suggested songs and requested tracks include `auto_sources`.
   For a script with music, the detail view in `radio_scripts` shows the current list beside
   `track_id`, outside the saved revision. It lists distinct catalog sources Automatic

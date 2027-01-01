@@ -200,14 +200,64 @@ class ShowSongTests(reserve.ReserveStation):
         self.assertEqual(both["tracks"][0]["notice_margin_seconds"], -21)
         alternative = both["comparison"]["tracks"][0]
         self.assertEqual((alternative["id"], alternative["notice_margin_seconds"]), (short["id"], 17))
+        midnight = reserve._kst_ts(23, 59) + 60 + 86400
+        self.assertEqual(one["programme_end"], both["programme_end"])
+        self.assertEqual(alternative["handover_margin_seconds"], midnight - booked + 17)
         for actor in ("editor", "host-b", "guest-c"):
             outside = await self.call(actor, "radio_search", **ask, compare_with="강가")
             self.assertNotIn("timed_notice", outside)
+            self.assertNotIn("programme_end", outside)
             for page in (outside, outside["comparison"]):
                 self.assertTrue(page["tracks"])
                 self.assertNotIn("notice_margin_seconds", page["tracks"][0])
+                self.assertNotIn("handover_margin_seconds", page["tracks"][0])
         self.assertEqual(self.store.current_segment()["id"], playing)
         self.assertFalse(self.store.next_queued("main"))
+
+    async def test_the_last_track_leaves_a_different_introduction_for_each_recording_without_a_reel(self):
+        self.air.breaks = None
+        end = reserve._kst_ts(23, 59) + 60
+        self.now = end - 181.397 - self.train["seconds"]
+        await self.call("host-a", "radio_play", channel="main", track_id=self.train["id"])
+        track = self.store.current_segment()
+        self.assertEqual(track["track_id"], self.train["id"])
+        short = self.store.upsert_track(track_id="EFGHIJKLMNO", source=TrackSource.YOUTUBE,
+                                        artist="여울", title="강가", seconds=146)
+        self.now = track["ends_at"] - 1
+        status = await self.call("host-a", "radio_status", channel="main", discussion=True)
+        after = status["channel"]["next_break"]["programme_end"]
+        self.assertEqual((after["ends_at"], after["seconds_after_track"]), (end, 181))
+        ask = dict(channel="main", source="catalog", query="먼 바다")
+        page = await self.call("host-a", "radio_search", **ask, compare_with="강가")
+        self.assertNotIn("timed_notice", page)
+        self.assertEqual(page["programme_end"], after)
+        self.assertEqual(page["tracks"][0]["handover_margin_seconds"], -40)
+        other = page["comparison"]["tracks"][0]
+        self.assertEqual((other["id"], other["handover_margin_seconds"]), (short["id"], 35))
+        self.assertFalse(self.store.next_queued("main"))
+        await self.call("host-a", "radio_play", channel="main", track_id=short["id"])
+        reserved = await self.call("host-a", "radio_search", **ask)
+        self.assertNotIn("programme_end", reserved)
+        self.assertNotIn("handover_margin_seconds", reserved["tracks"][0])
+
+    async def test_the_playing_song_can_reach_the_programme_end_during_the_last_provider_check(self):
+        end = reserve._kst_ts(23, 59) + 60
+        self.now = end - self.train["seconds"]
+        await self.call("host-a", "radio_play", channel="main", track_id=self.train["id"])
+        ask = dict(channel="main", source="catalog", query="먼 바다")
+        last = await self.call("host-a", "radio_search", **ask)
+        self.assertEqual(last["programme_end"]["seconds_after_track"], 0)
+        self.assertEqual(last["tracks"][0]["handover_margin_seconds"], -self.sea["seconds"])
+
+        async def change_slot(*_args, **_kwargs):
+            self.now = end
+            await self.air.tick()
+
+        with patch("song_search._can_cross_link", return_value=True), patch(
+                "song_search._cross_link_top", side_effect=change_slot):
+            result = await self.call("host-a", "radio_search", **ask)
+        self.assertNotIn("programme_end", result)
+        self.assertNotIn("handover_margin_seconds", result["tracks"][0])
 
     async def test_request_during_the_last_provider_check_suppresses_timing(self):
         await self.before_campaign(200)
@@ -220,7 +270,9 @@ class ShowSongTests(reserve.ReserveStation):
             found = await self.call("host-a", "radio_search", channel="main", source="catalog", query="강가")
         self.assertEqual(self.store.count_pending_requests("main"), 1)
         self.assertNotIn("timed_notice", found)
+        self.assertNotIn("programme_end", found)
         self.assertNotIn("notice_margin_seconds", found["tracks"][0])
+        self.assertNotIn("handover_margin_seconds", found["tracks"][0])
 
     async def test_search_keeps_the_microphone_for_a_guest_who_has_already_been_invited(self):
         self.rewrite("[station]", "[station]\npanel_ask_timeout_seconds = 300")
@@ -232,6 +284,7 @@ class ShowSongTests(reserve.ReserveStation):
         self.assertNotIn("timed_notice", found)
         for page in (found, found["comparison"]):
             self.assertNotIn("notice_margin_seconds", page["tracks"][0])
+            self.assertNotIn("handover_margin_seconds", page["tracks"][0])
         self.assertTrue(self.air.question_live(self.store.get_panel_ask(ask["id"]), self.now))
 
     async def test_search_drops_the_time_when_a_new_line_is_in_review(self):
@@ -243,6 +296,7 @@ class ShowSongTests(reserve.ReserveStation):
                              delivery="scripted", consent=True)
         pending = await self.call("host-a", "radio_search", **fields)
         self.assertNotIn("timed_notice", pending)
+        self.assertNotIn("programme_end", pending)
         self.assertNotIn("notice_margin_seconds", pending["tracks"][0])
 
     async def test_notice_window_already_open_at_song_end_leaves_no_room_for_another_song(self):
@@ -539,6 +593,7 @@ class DiscussionTiming(desk.ScriptDeskCase):
         found = await self.call("host-a", "radio_search", channel="main", source="catalog", query=self.track["title"])
         self.assertNotIn("timed_notice", found)
         self.assertNotIn("after_discussion", found)
+        self.assertNotIn("programme_end", found)
         self.assertNotIn("notice_margin_seconds", found["tracks"][0])
         for caller in (None, "guest-c", "host-b"):
             self.assertNotIn("after_discussion", await self.next_discussion(caller))

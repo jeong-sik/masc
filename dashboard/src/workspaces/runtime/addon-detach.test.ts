@@ -4,11 +4,12 @@ import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import * as observer from '../../core/observer'
 import { html } from '../../lib/html'
-import { resetShellStateForTests } from '../../shell/shell-state'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
-import { attachedInstanceId } from './addon-detach'
+import { decodePackagePreview } from './addon-attach'
+import { attachedWorker, detachedWorker, observeQueued, restartQueued } from './addon-worker-receipt'
 import { AddonsTab } from './addons-tab'
 
 const json = (body: unknown, status = 200) =>
@@ -30,12 +31,59 @@ const makeUndeclaredWorker = (id: string, title: string) => ({
   configuration: null,
 })
 
-describe('attachedInstanceId', () => {
-  it('reads the new instance out of an attach response', () => {
-    expect(attachedInstanceId({ instance_id: 'new-1' })).toBe('new-1')
-    expect(attachedInstanceId({ instance: { instance_id: 'new-2' } })).toBe('new-2')
-    expect(attachedInstanceId({})).toBeNull()
-    expect(attachedInstanceId(null)).toBeNull()
+describe('worker acknowledgements', () => {
+  const worker = makeUndeclaredWorker('worker-a', 'Worker A')
+  const live = { ...worker, lifecycle: worker.phase }
+  const detached = {
+    ...worker, phase: { kind: 'detached' },
+    lifecycle: { kind: 'detached', release: { kind: 'never_created' } },
+    declaration: { outcome: 'not_declared' },
+  }
+
+  it('checks what ran against the reviewed package, run and binding', () => {
+    const preview = decodePackagePreview({
+      manifest_path: '/pkg/lane.toml', execution_revision: 'e'.repeat(64),
+      package: { id: worker.addon_id, revision: worker.revision, title: worker.title, binding_schema: null },
+      impact: { complete: true, items: [] }, execution: { kind: 'host_process' },
+    })
+    const read = attachedWorker(preview, worker.run_id, { sources: [], limit: 0 })
+    const launched = { ...live, ...preview, incarnation: worker.instance_id, binding: { limit: 0, sources: [] } }
+    expect(read(launched, 200)).toBe(worker.instance_id)
+    expect(() => read({ instance_id: 'someone-else' }, 200)).toThrow()
+    expect(() => read({ instance: launched }, 200)).toThrow()
+    for (const mismatch of [{ run_id: 'elsewhere' }, { addon_id: 'other' }, { manifest_path: '/elsewhere' },
+      { execution_revision: 'old' }, { binding: { sources: [] } }, { incarnation: 'someone-else' }]) {
+      expect(() => read({ ...launched, ...mismatch }, 200)).toThrow()
+    }
+  })
+
+  it('requires a recorded wake or restart for that instance and declaration', () => {
+    const readWake = observeQueued(worker)
+    const wake = { ...live, observation_pending: true }
+    expect(() => readWake(wake, 200)).not.toThrow()
+    expect(() => readWake({ ...wake, observation_pending: false }, 200)).toThrow()
+    expect(() => readWake({ ...wake, instance_id: 'other' }, 200)).toThrow()
+    const configuration = { id: 'observer', revision: '1', source_path: '/a.toml' }
+    const restart = { ...live, configuration, restart_request: { requested_at: 10, held_by: 'missing image' } }
+    const readRestart = restartQueued(restart)
+    expect(readRestart(restart, 200)).toEqual({ requestedAt: 10, heldBy: 'missing image' })
+    expect(() => readRestart({ ...restart, restart_request: null }, 200)).toThrow()
+    expect(() => readRestart({ ...restart, configuration: { ...configuration, revision: '2' } }, 200)).toThrow()
+    expect(() => readRestart({ ...restart, incarnation: 'other' }, 200)).toThrow()
+  })
+
+  it('waits for the terminal release and a known declaration outcome', () => {
+    const read = detachedWorker(worker)
+    expect(read(detached, 200)).toBeNull()
+    expect(() => read(detached, 202)).toThrow()
+    for (const mismatch of [{ phase: { kind: 'detaching' } }, { lifecycle: { kind: 'detached' } },
+      { lifecycle: { kind: 'detached', release: { kind: 'native_released', instance_id: 'other', installation_id: 'a' } } },
+      { declaration: {} }, { declaration: { outcome: 'kept', reason: 'unknown' } },
+      { error: 'failed' }, { ok: 'no' }, { success: false }, { error_code: 'denied' }]) {
+      expect(() => read({ ...detached, ...mismatch }, 200)).toThrow()
+    }
+    expect(read({ ...detached, declaration: { outcome: 'kept', reason: 'changed_during_cleanup' } }, 200))
+      .toContain('파일은 유지')
   })
 })
 
@@ -61,7 +109,8 @@ describe('AddonsTab per-addon detach & observe busy scoping', () => {
     resetAuthStateForTests()
   })
 
-  it('scopes handleDetach busy state per-addon, prevents repeated Enter, and cleans up only the failing addon', async () => {
+  it.each(['worker-a', 'worker-b'])('keeps the unconfirmed result for %s when the other detach succeeds later', async (failedId) => {
+    const otherId = failedId === 'worker-a' ? 'worker-b' : 'worker-a'
     const rack = {
       configuration: { directory: '/ws/.masc/lane-addons', complete: true, issues: [], declarations: [] },
       instances: [
@@ -130,26 +179,71 @@ describe('AddonsTab per-addon detach & observe busy scoping', () => {
     expect(openAdvancedAndGetDetachBtn().disabled).toBe(true)
     expect(openAdvancedAndGetDetachBtn().getAttribute('aria-busy')).toBe('true')
 
-    // Fail worker-a: cleans up only worker-a, keeping worker-b busy.
+    // The second POST may lose its answer first. Its warning belongs to that worker.
     await act(async () => {
-      pendingDetach.get('worker-a')!(json({ error: 'detach failed' }, 500))
+      pendingDetach.get(failedId)!(json({ error: 'detach failed' }, 500))
     })
-    await waitFor(() => expect(container.textContent).toContain('detach failed'))
-    expect(openAdvancedAndGetDetachBtn().disabled).toBe(true)
-    expect(openAdvancedAndGetDetachBtn().getAttribute('aria-busy')).toBe('true')
-
-    // Switching back to worker-a confirms worker-a is re-enabled after its failure.
-    fireEvent.click(moduleBtn('worker-a')!)
-    expect(openAdvancedAndGetDetachBtn().disabled).toBe(false)
+    const warning = `${failedId} 종료 결과를 확인하지 못했습니다`
+    await waitFor(() => expect(container.textContent).toContain(warning))
+    expect(container.textContent).toContain('detach failed')
+    fireEvent.click(moduleBtn(failedId)!)
+    await waitFor(() => expect(openAdvancedAndGetDetachBtn().disabled).toBe(false))
     expect(openAdvancedAndGetDetachBtn().getAttribute('aria-busy')).toBe('false')
 
-    // Complete worker-b cleanly.
-    fireEvent.click(moduleBtn('worker-b')!)
+    fireEvent.click(moduleBtn(otherId)!)
+    expect(openAdvancedAndGetDetachBtn().disabled).toBe(true)
+    expect(openAdvancedAndGetDetachBtn().getAttribute('aria-busy')).toBe('true')
     await act(async () => {
-      pendingDetach.get('worker-b')!(json({ ok: true }))
+      pendingDetach.get(otherId)!(json({
+        ...rack.instances.find(row => row.instance_id === otherId), phase: { kind: 'detached' },
+        lifecycle: { kind: 'detached', release: { kind: 'released', container_id: null, engine: { kind: 'docker', id: 'engine' } } },
+        declaration: { outcome: 'not_declared' },
+      }))
     })
     await waitFor(() => expect(openAdvancedAndGetDetachBtn().disabled).toBe(false))
     expect(detachPosts).toEqual(['worker-a', 'worker-b'])
+    expect(shellToasts.peek().filter(toast => toast.tone === 'success').map(toast => toast.message))
+      .toEqual([`${otherId} 연결을 해제했습니다.`])
+    expect(container.textContent).toContain(warning)
+    fireEvent.click(screen.getByRole('button', { name: `${failedId} 안내 닫기` }))
+    expect(container.textContent).not.toContain(warning)
+  })
+
+  it('rechecks the rack after a mismatched release and never repeats the POST', async () => {
+    const instance = makeUndeclaredWorker('worker-a', 'Worker A')
+    let posts = 0
+    let readsAfter = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isLaneAddonsRelayUrl(url)) {
+        if (posts > 0) readsAfter++
+        return json(laneAddonsRelayData({ configuration: null, instances: [instance], rows: [], coverage: [] }))
+      }
+      if (url.startsWith('/api/v1/lane-addons/asks')) return json({ asks: [] })
+      if (url.startsWith('/api/v1/lane-addons/subscriptions')) {
+        return json({ revision: 'e'.repeat(64), source_revision: null, subscriptions: [] })
+      }
+      if (url.startsWith('/api/v1/lane-addons/detach')) {
+        posts++
+        return json({
+          ...instance, incarnation: 'other', phase: { kind: 'detached' },
+          lifecycle: { kind: 'detached', release: { kind: 'never_created' } },
+          declaration: { outcome: 'not_declared' },
+        })
+      }
+      return json({})
+    }) as typeof fetch
+    const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const moduleBtn = () => container.querySelector<HTMLButtonElement>('button.rack-module[data-instance-id="worker-a"]')
+    await waitFor(() => expect(moduleBtn()).not.toBeNull())
+    fireEvent.click(moduleBtn()!)
+    const details = container.querySelector<HTMLDetailsElement>('details.la-more')
+    if (details) details.open = true
+    fireEvent.click(await screen.findByRole('button', { name: '지금 종료' }))
+    await waitFor(() => expect(container.textContent).toContain('worker-a 종료 결과를 확인하지 못했습니다'))
+    await waitFor(() => expect(readsAfter).toBeGreaterThan(0))
+    expect(shellToasts.peek().some(toast => toast.tone === 'success')).toBe(false)
+    expect(posts).toBe(1)
   })
 
   it.each(['attached', 'failed'])('only sends one observation at a time for a %s worker', async (phase) => {

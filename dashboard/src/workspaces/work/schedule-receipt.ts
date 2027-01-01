@@ -1,3 +1,4 @@
+import { sameJson } from '../../lib/json-equality'
 import { readInstantMs } from '../../lib/format-time'
 import { asNonEmptyString } from '../../lib/json-coerce'
 import { err, ok, type Result } from '../../lib/result'
@@ -27,14 +28,6 @@ function text(value: unknown): value is string {
 function instant(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
     && Number.isFinite(new Date(value * 1000).getTime())
-}
-
-// JSON object order carries no meaning. Array order and object membership do.
-function sameJson(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => sameJson(v, b[i]))
-  return isRecord(a) && isRecord(b) && Object.keys(a).length === Object.keys(b).length
-    && Object.keys(a).every(key => Object.hasOwn(b, key) && sameJson(a[key], b[key]))
 }
 
 function matchesPayload(args: Fields, payload: unknown): boolean {

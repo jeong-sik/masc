@@ -13,7 +13,8 @@ type Input = ReturnType<typeof taskArguments>
 type Outcome =
   | { kind: 'created' | 'recorded'; taskId: string }
   | { kind: 'refused'; detail: string }
-  | { kind: 'uncertain' | 'stale' }
+  | { kind: 'uncertain' }
+  | { kind: 'stale' }
 type Waiting = { id: string; busy: boolean; detail: string }
 const held = signal<{ key: string; attempt: Waiting } | null>(null)
 sessionEpoch.subscribe(() => { held.value = null })

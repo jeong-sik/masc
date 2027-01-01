@@ -158,16 +158,19 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
       match Lane_addon_retained_cleanup.historical_detach ~sw m binding with
       | Ok _ -> () | Error message -> add_issue ~id:owner.Lane_addon_retained_binding.id owner.Lane_addon_retained_binding.source_path message in
     (* Containers a dead server left behind are found by their labels, not by
-       a record. Each engine runtime that a declaration or a retained record
-       uses is swept on the first beat its engine answers, and again on later
-       beats while a refusal in it is one [Lifecycle.heal] says to retry (the
-       removal itself failed). A refusal that waits for a condition, such as a
+       a record. Each engine runtime that a declaration or an unfinished
+       record uses is swept on the first beat its engine answers, and again on
+       later beats while a refusal in it is one [Lifecycle.heal] says to retry
+       (the removal itself failed), even after its last record is detached. A
+       runtime that only detached records name is not asked: its engine may be
+       gone from this host. A refusal that waits for a condition, such as a
        foreign holder, ends the sweep for this process. An engine that does
        not answer is an issue of this beat. *)
     let runtimes_in_use =
       let declared = List.filter_map (fun (d : Lane_addon_config.declaration) ->
         Lane_addon_types.container_runtime d.package) snapshot.declarations in
-      List.sort_uniq Stdlib.compare (declared @ records.runtimes) in
+      let retrying = Hashtbl.to_seq_keys m.Lane_addon_instance.sweep_retries |> List.of_seq in
+      List.sort_uniq Stdlib.compare (declared @ records.runtimes @ retrying) in
     if can_apply then
       List.iter (fun runtime ->
         if not (List.mem runtime m.Lane_addon_instance.swept) then

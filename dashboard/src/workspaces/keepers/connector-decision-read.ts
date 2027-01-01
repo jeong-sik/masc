@@ -337,8 +337,8 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
     setSending(null)
   }, [inputs.page, inputs.pending])
   const canWrite = (row: TimelineDecision) => row.outcome === 'waiting' && readers.has(row.keeper) && !settled.has(row.id)
-    && (row.decision.kind !== 'ask' || row.decision.item.viewerCanAnswer === true)
     && (row.decision.kind !== 'input' || row.decision.item.expires > performance.now())
+    && (row.decision.kind !== 'ask' || row.decision.item.viewerCanAnswer === true)
     && (row.decision.kind === 'gate'
       ? row.decision.inputSource !== null && gateDecisionPath(row.decision.item.decisionRoute, authSession.peek()) !== null
       : canWriteWorkspaceContent(authSession.peek()))

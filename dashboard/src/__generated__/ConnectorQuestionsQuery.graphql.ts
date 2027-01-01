@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<32a16f8fc588bfff3f74e253fb642c84>>
- * @relayHash 2c163364c9a2880979b1a519e31db2e4
+ * @generated SignedSource<<92fdb235539c1d219271f2199bbaf736>>
+ * @relayHash 61a5cd5e0ecd38145032a4fa23cdd878
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 32e9baa6aea273cb134a3e1a646135ca171865a0bfb68eec8172b122e8c73009
+// @relayRequestID 1bbaa2c5c69c06cb5a1bb91dca1d7e5039a88f8c74674a5575f1b7bc3edb3657
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAskMode = "MULTI" | "SINGLE" | "%future added value";
@@ -59,6 +59,7 @@ export type ConnectorQuestionsQuery$data = {
       };
       readonly returnsTo: KeeperAskReturnsTo;
       readonly taskId: string | null | undefined;
+      readonly viewerCanAnswer: boolean;
     }>;
     readonly olderByKeeper: ReadonlyArray<{
       readonly count: number;
@@ -171,6 +172,13 @@ v3 = [
                 "storageKey": null
               },
               (v2/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "viewerCanAnswer",
+                "storageKey": null
+              },
               {
                 "alias": null,
                 "args": null,
@@ -399,16 +407,16 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "2c163364c9a2880979b1a519e31db2e4",
-    "id": "32e9baa6aea273cb134a3e1a646135ca171865a0bfb68eec8172b122e8c73009",
+    "cacheID": "61a5cd5e0ecd38145032a4fa23cdd878",
+    "id": "1bbaa2c5c69c06cb5a1bb91dca1d7e5039a88f8c74674a5575f1b7bc3edb3657",
     "metadata": {},
     "name": "ConnectorQuestionsQuery",
     "operationKind": "query",
-    "text": "query ConnectorQuestionsQuery(\n  $resolvedWithinMinutes: Int\n) {\n  keeperAsks(includeResolved: true, resolvedWithinMinutes: $resolvedWithinMinutes) {\n    __typename\n    ... on KeeperAsksList {\n      returned\n      olderByKeeper {\n        keeperName\n        count\n      }\n      asks {\n        id\n        askId\n        keeperName\n        askedAt\n        taskId\n        goalId\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            allowed\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n            answeredQuestionIds\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n            reason\n          }\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query ConnectorQuestionsQuery(\n  $resolvedWithinMinutes: Int\n) {\n  keeperAsks(includeResolved: true, resolvedWithinMinutes: $resolvedWithinMinutes) {\n    __typename\n    ... on KeeperAsksList {\n      returned\n      olderByKeeper {\n        keeperName\n        count\n      }\n      asks {\n        id\n        askId\n        keeperName\n        viewerCanAnswer\n        askedAt\n        taskId\n        goalId\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            allowed\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n            answeredQuestionIds\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n            reason\n          }\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "e9083f6ac960c1d832380503fa243619";
+(node as any).hash = "538c4fbf7803a161c29fb813b1b1922e";
 
 export default node;

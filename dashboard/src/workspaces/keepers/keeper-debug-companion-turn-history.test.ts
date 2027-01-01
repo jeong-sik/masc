@@ -236,7 +236,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       state: 'measured', scope: 'client_turn', capture_link: 'exact', runtime_id: 'runtime-a',
       input_tokens: 100, cache_read_input_tokens: n, cache_creation_input_tokens: 0,
     })
-    let corrected = false
+    let detail: 'conflict' | 'mismatch' | 'pending' | 'paired' = 'conflict'
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
       if (url.pathname.endsWith('/turn-records')) {
@@ -255,7 +255,10 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       if (url.pathname.endsWith('/prompt-capture')) {
         const ref = url.searchParams.get('turn_ref')
         return jsonResponse(ref === 'trace-cmp#8' ? makeCapture(8, 'turn-8-ctx')
-          : { ...makeCapture(9, 'turn-9-ctx'), capture_id: SHA_A, client_cache: cache(corrected ? 100 : 80) })
+          : {
+              ...makeCapture(9, 'turn-9-ctx'), capture_id: detail === 'mismatch' ? SHA_B : SHA_A,
+              client_cache: detail === 'pending' ? { state: 'unreported' } : cache(detail === 'paired' ? 100 : 80),
+            })
       }
       return jsonResponse({ entries: [], turns: [] })
     }) as typeof fetch
@@ -281,7 +284,25 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       expect(hits).toHaveLength(keep ? 2 : 1)
       expect(hits.some(el => el.textContent?.includes('100%'))).toBe(keep)
     })
-    corrected = true
+    // An unrelated capture can mask a dispute, then a matching body
+    // may arrive without its settlement. Neither event resolves it.
+    detail = 'mismatch'
+    selectTab('컨텍스트')
+    await view.findByTestId('companion-turn-select')
+    choose(9)
+    await view.findByText(/서로 다른 준비본/)
+    expect(average()).toContain('20% (1턴)')
+    choose(8)
+    await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #8'))
+    detail = 'pending'
+    choose(9)
+    await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #9'))
+    expect(view.getByTestId('keeper-cache-panel').dataset.cacheRange).toBe('conflict')
+    expect(average()).toContain(keep ? '60% (2턴)' : '20% (1턴)')
+    selectTab('실행 추적')
+    await waitFor(() => expect(view.getAllByTestId('companion-turn-cache-hit')).toHaveLength(keep ? 2 : 1))
+
+    detail = 'paired'
     selectTab('컨텍스트')
     await view.findByTestId('companion-turn-select')
     choose(9)

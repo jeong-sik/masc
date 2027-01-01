@@ -526,6 +526,38 @@ describe('Keeper → Prompt Time-Machine', () => {
     if (!expected) expect(panel?.querySelector('[role="note"]')).not.toBeNull()
   })
 
+  it('waits for agreement on the disputed preparation after a different body and a pending read', async () => {
+    const page = settledIndex()
+    const capture_id = 'a'.repeat(64)
+    const reading = { ...resolvedTurn, capture_link: 'exact' }
+    let body = capture7({ capture_id, client_cache: { ...reading, cache_read_input_tokens: 543_210 } })
+    serve({
+      index: () => jsonResponse({ ...page, entries: page.entries.map(row => row.absolute_turn === 7
+        ? { ...row, capture_id, client_cache: reading } : row) }),
+      capture7: () => jsonResponse(body),
+      turnRecords: () => jsonResponse(settledRecords()),
+    })
+    mount()
+    const panel = () => container.querySelector('[data-testid="keeper-cache-panel"]')
+    const badge = () => container.querySelector('[data-turn-ref="trace-one#7"] [data-testid="keeper-prompt-turn-cache-hit"]')
+    await waitFor(() => expect(panel()?.getAttribute('data-cache-range')).toBe('conflict'))
+    body = capture7({ capture_id: 'b'.repeat(64), client_cache: reading })
+    click('.refresh-btn')
+    await waitFor(() => expect(container.textContent).toContain('조회 중 캡처가 바뀌었습니다'))
+    expect(badge()).toBeNull()
+    body = capture7({ capture_id, client_cache: { state: 'unreported' } })
+    click('.refresh-btn')
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-block"]')).not.toBeNull())
+    expect(panel()?.getAttribute('data-cache-range')).toBe('conflict')
+    expect(panel()?.querySelector('[role="meter"]')).toBeNull()
+    expect(badge()).toBeNull()
+    body = capture7({ capture_id, client_cache: reading })
+    click('.refresh-btn')
+    await waitFor(() => expect(panel()?.getAttribute('data-cache-range')).toBe('aggregate'))
+    expect(panel()?.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('547559')
+    expect(badge()).not.toBeNull()
+  })
+
   it('distinguishes a missing optional count from a contradictory measurement', async () => {
     const reading = { ...resolvedTurn, cache_creation_input_tokens: undefined }
     serve({

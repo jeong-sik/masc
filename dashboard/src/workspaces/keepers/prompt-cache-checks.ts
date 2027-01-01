@@ -3,27 +3,31 @@ import type { PromptCapture, PromptCaptureIndexEntry } from './prompt-capture-wi
 import { captureReading, selectPromptRecord } from './prompt-cache-reading'
 import { computeTurnCacheHit } from './turn-cache-hit'
 
-type Issue = 'measurement_conflict' | 'capture_unmatched'
-type Check = { readonly state: Issue; readonly captureId: string | undefined }
+type Check = {
+  readonly unmatched: boolean
+  readonly disputed: ReadonlySet<string | undefined>
+}
 export type CacheChecks = ReadonlyMap<string, Check>
 
-// Remember the failed comparison across tab/selection changes, not the
-// prompt body. An unfinished re-read cannot undo a confirmed conflict.
+// A different body can temporarily mask a dispute, never resolve it.
+// Retain only IDs, with one separate bucket for unstamped history.
 export function rememberCacheCheck(
   checks: CacheChecks, entry: PromptCaptureIndexEntry, detail: PromptCapture,
 ): CacheChecks {
-  const result = captureReading(entry, detail)
+  const state = captureReading(entry, detail)?.state
   const prior = checks.get(entry.turn_ref)
-  if (result?.state === 'measurement_conflict' || result?.state === 'capture_unmatched') {
-    if (prior?.state === result.state && prior.captureId === entry.capture_id) return checks
-    const next = new Map(checks)
-    next.set(entry.turn_ref, { state: result.state, captureId: entry.capture_id })
-    return next
-  }
-  if (!prior || (prior.state === 'measurement_conflict' && result?.state !== 'paired'
-    && (!entry.capture_id || entry.capture_id === prior.captureId))) return checks
+  const unmatched = state === 'capture_unmatched'
+  const id = entry.capture_id
+  const hadDispute = prior?.disputed.has(id) ?? false
+  const disputed = state === 'measurement_conflict' || (hadDispute && state !== 'paired')
+  if (unmatched === (prior?.unmatched ?? false) && disputed === hadDispute) return checks
+
+  const ids = new Set(prior?.disputed)
+  if (disputed) ids.add(id)
+  else ids.delete(id)
   const next = new Map(checks)
-  next.delete(entry.turn_ref)
+  if (unmatched || ids.size) next.set(entry.turn_ref, { unmatched, disputed: ids })
+  else next.delete(entry.turn_ref)
   return next
 }
 
@@ -35,7 +39,11 @@ export function checkedReading(
   const prior = turnRef ? checks.get(turnRef) : undefined
   if (!prior || current?.state === 'measurement_conflict' || current?.state === 'capture_unmatched'
     || current?.state === 'paired') return current
-  return { state: prior.state }
+  if (prior.unmatched && !(entry && detail)) return { state: 'capture_unmatched' }
+  if (prior.disputed.has(entry?.capture_id) || (!entry?.capture_id && prior.disputed.size)) {
+    return { state: 'measurement_conflict' }
+  }
+  return current
 }
 
 // The chart and the timeline consume this same decision. Preserve chart
@@ -50,9 +58,9 @@ export function historyCacheReader(
     if (captureReading(entry)?.state === 'capture_unmatched') blocked.add(entry.turn_ref)
   }
   for (const [turnRef, check] of checks) {
-    if (check.state !== 'measurement_conflict' || !check.captureId) continue
+    if (check.unmatched) continue
     const entry = byTurn.get(turnRef)
-    if (entry?.capture_id !== check.captureId || captureReading(entry)?.state === 'capture_unmatched') continue
+    if (!entry?.capture_id || captureReading(entry)?.state === 'capture_unmatched') continue
     const candidates = records.filter(r => r.turn_ref === turnRef).map(record => ({ record }))
     const selection = selectPromptRecord(entry, candidates)
     if (selection.link === 'exact' && selection.row) verified.add(selection.row.record)

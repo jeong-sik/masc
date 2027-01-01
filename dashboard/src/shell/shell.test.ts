@@ -1,7 +1,7 @@
 import { toolReceipt } from '../test-support/keeper-decision'
 import { observerHeaders } from '../../fixtures/observer/headers'
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { h } from '../lib/html'
 import { createCommandSearcher } from '../components/primitives/command-search'
 import { render, act, fireEvent, waitFor, within } from '@testing-library/react'
@@ -134,6 +134,16 @@ const EMPTY_HITL: Readonly<Record<string, object>> = {
 
 const EMPTY_ACTIVE_SCHEDULES = {
   data: gqlScheduledAutomationPageData(),
+}
+
+// The surrounding menu tests can leave a mock with its own calls. A decision
+// needs a fresh queue, including when its preceding read never completes.
+function approvalFetch() {
+  const previous = globalThis.fetch
+  const requests = vi.fn<typeof fetch>()
+  globalThis.fetch = requests
+  onTestFinished(() => { globalThis.fetch = previous })
+  return requests
 }
 
 function hitlJson(payload: object, status = 200): Response {
@@ -2450,7 +2460,7 @@ describe('Proposal A+ Shell components', () => {
       because: '', askedAt: 20, timeoutSec: 30, workspaceId: 'default', pushedToOperator: null,
       viewerCanAnswer: true, revision: 'same:20',
     }
-    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) =>
+    const fetch = approvalFetch().mockImplementation(async (input, init) =>
       String(input).endsWith('/keepers/tool-approval')
         ? hitlJson(toolReceipt(JSON.parse(String(init?.body))))
         : hitlJson({}))
@@ -2483,22 +2493,24 @@ describe('Proposal A+ Shell components', () => {
 
     let finish!: (reply: Response) => void
     const held = new Promise<Response>(resolve => { finish = resolve })
-    const read = vi.spyOn(globalThis, 'fetch')
+    const read = approvalFetch()
       .mockImplementationOnce(() => held)
       .mockImplementationOnce(async () => waits(30))
       .mockImplementationOnce(async () => waits(30))
-    reread()
+    await act(async () => { reread() })
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1))
     expect(locked()).toBe(true)
     await act(async () => { finish(hitlJson({ data: { keeperToolApprovals: null } })) })
     await waitFor(() => expect(hitlSourceStatus.value.approvals.kind).toBe('failed'))
     expect(locked()).toBe(true)
-    reread()
+    await act(async () => { reread() })
     await waitFor(() => expect(pendingApprovals.value[0]?.askedAt).toBe(30))
     expect(locked()).toBe(true)
-    reread()
+    await act(async () => { reread() })
     await waitFor(() => expect(locked()).toBe(false))
-    expect(read.mock.calls.map(([url]) => isKeeperToolApprovalsRead(String(url)))).toEqual([true, true, true])
+    expect(read.mock.calls.map(([url, init]) => [
+      isKeeperToolApprovalsRead(String(url)), init?.method, init?.cache,
+    ])).toEqual(Array.from({ length: 3 }, () => [true, 'GET', 'no-store']))
   })
 
   it('FastApprovalStrip locks on CAS revision drift for the same approvalId and surfaces an error toast on failed approval', async () => {
@@ -2530,15 +2542,19 @@ describe('Proposal A+ Shell components', () => {
     clock.pass(1_000)
 
     // Failed decision surfaces error toast
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    const send = approvalFetch().mockResolvedValueOnce(
       new Response(JSON.stringify({ error: 'stale approval' }), { status: 409, headers: { 'content-type': 'application/json' } }),
     )
     const approveBtn = container.querySelector('.btn-primary') as HTMLButtonElement
     await act(async () => {
       fireEvent.click(approveBtn)
-      await new Promise((r) => setTimeout(r, 20))
     })
-    expect(shellToasts.value.some((t) => t.tone === 'error' && t.message.includes('승인 실패'))).toBe(true)
+    await waitFor(() => {
+      expect(shellToasts.value.some((t) => t.tone === 'error' && t.message.includes('승인 실패'))).toBe(true)
+    })
+    expect(send.mock.calls.map(([url, init]) => [String(url), init?.method])).toEqual([
+      ['/api/v1/keepers/tool-approval', 'POST'],
+    ])
 
     // Revision drift on the same approvalId immediately locks TargetLockedAction
     await act(async () => {

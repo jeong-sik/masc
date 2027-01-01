@@ -1,7 +1,8 @@
-// What a browser knows of a control and shows nobody: what is in it now, the
-// name that a label gives it, which others go off when it goes on, whether anybody
-// can use it, the colour of the words in an empty field, and the parts of a progress
-// bar. Runs inside the laid-out page, so it holds everything it uses.
+// What a browser knows of a control and shows nobody: what is in it now, what else
+// a list offers, the name that a label gives it, which others go off when it goes
+// on, whether anybody can use it, how high a line in it is, the colour of the words
+// in an empty field, and the parts of a progress bar. Runs inside the laid-out page,
+// so it holds everything it uses.
 import type { Area, LayoutBox, Style } from './layout.ts'
 
 /** What is in a control now, where its attributes say what it began with, and what an element is called by others: by those that it names, or by the label around it or for it. `MARK` is the attribute that holds the mark of an element. */
@@ -24,14 +25,22 @@ export function stateOf(e: Element, MARK: string): Style {
     // It can be written in capitals.
     ...(e instanceof HTMLInputElement && e.hasAttribute('type') ? { type: e.type } : {}),
     // A browser draws nothing of one that has no look, and leaves all of it to the styles of the page.
-    ...(e instanceof HTMLInputElement && getComputedStyle(e).appearance === 'none' ? { appearance: 'none' } : {}),
+    ...((e instanceof HTMLInputElement || e instanceof HTMLSelectElement) && getComputedStyle(e).appearance === 'none' ? { appearance: 'none' } : {}),
     // A radio whose page gives it no value has the same one as all of these.
-    ...(radio && !radio.hasAttribute('value') ? { value: '' } : e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? { value: e.value } : e instanceof HTMLSelectElement ? { value: e.selectedOptions[0]?.textContent?.trim() ?? '' } : {}),
+    ...(radio && !radio.hasAttribute('value') ? { value: '' } : e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? { value: e.value } : e instanceof HTMLSelectElement ? { value: e.selectedOptions[0]?.label.trim() ?? '' } : {}),
+    // What a list offers can stand there under names.
+    ...(e instanceof HTMLSelectElement && e.querySelector('optgroup') ? { grouped: '' } : {}),
     // Where several radios of one group say that they are on, only the last one is.
     ...(e instanceof HTMLInputElement && e.checked ? { checked: '' } : {}), ...(radio && forms.length ? { among: `${forms.indexOf(radio.form)} ${radio.name}` } : {}), ...(label ? { 'aria-label': label } : {}),
     // By the mark of the nearest that does it.
     ...(by ? { disabled: by.getAttribute(MARK) ?? '' } : {}),
   }
+}
+
+/** What somebody can choose in a list that opens where they touch it. None for one that lies open. */
+export function offersOf(e: Element): readonly string[] | undefined {
+  if (!(e instanceof HTMLSelectElement) || e.multiple || e.size > 1) return undefined
+  return [...e.options].filter(one => !one.matches(':disabled') && !one.hidden).map(one => one.label.trim())
 }
 
 /** What of these styles is seen. A box to tick and a slider that a browser draws have neither a ground nor an edge, whatever the styles say. */
@@ -51,6 +60,17 @@ export function asWorn<T>(e: HTMLElement, css: string, sets: readonly Sets[], re
   if (before === null) e.removeAttribute('style'); else e.setAttribute('style', before)
   return is
 }
+
+/** How high a line of the words in a control is, where no style says it. That hangs on the fonts that draw them, and nobody can ask for it. So the control is as high as it makes itself for as long as it is read, with nothing around its words. */
+export function lineOf(e: Element): number | undefined {
+  const isList = e instanceof HTMLSelectElement && !e.multiple && e.size <= 1, isWritten = e instanceof HTMLTextAreaElement || (e instanceof HTMLInputElement && !/^(checkbox|radio|range|color|file|image|hidden)$/.test(e.type))
+  if (!(isList || isWritten) || getComputedStyle(e).lineHeight !== 'normal') return undefined
+  // A list that a browser draws keeps 1 px free above its words and below them, whatever the styles say.
+  const rows = e instanceof HTMLTextAreaElement ? e.rows : 1, room = isList && getComputedStyle(e).appearance !== 'none' ? 2 : 0
+  const high = asWorn(e, `${e.getAttribute('style') ?? ''}; height: max-content !important; min-height: 0 !important; max-height: none !important; flex: none !important; field-sizing: fixed !important; padding: 0 !important; border: 0 !important`, [], () => (e.getBoundingClientRect().height - room) / rows)
+  return high > 0 ? high : undefined
+}
+lineOf.uses = [asWorn]
 
 /** The colour of the words that show in an empty field. `sets` is what the page has for them. */
 export function hintOf(e: HTMLElement, sets: readonly Sets[], hex: (css: string) => string): string {

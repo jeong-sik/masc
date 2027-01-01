@@ -3,7 +3,7 @@
 // them lie there, so that somebody who has no browser can lay them out again.
 // Runs inside the laid-out page, so it holds everything it uses.
 import type { Area } from './boxes.ts'
-import { barIn, hintOf, seenOf, stateOf } from './controls.ts'
+import { barIn, hintOf, lineOf, offersOf, seenOf, stateOf } from './controls.ts'
 import { filteredOf } from './filtered.ts'
 import { openNumbers } from './numbers.ts'
 import { pointOf } from './points.ts'
@@ -44,6 +44,10 @@ export interface LayoutBox {
   /** How large it was asked to be and where it was asked to stand, where `style` has only what came of that: `50%`, or `auto`. */
   readonly asked: Style
   readonly attributes: Style
+  /** What somebody can choose in a list that opens where they touch it. */
+  readonly offers?: readonly string[]
+  /** How far the lines in a control are apart, where nothing says it. */
+  readonly tall?: number
   /** A drawing as a file that stands alone. */
   readonly drawing?: string
   /** The address of a picture of it, where a filter changes it. */
@@ -57,7 +61,7 @@ export interface LayoutBox {
 
 /** What is read of every element, and what each is where nothing sets it. Those without such a value are always read. */
 export const PLAIN: Style = {
-  'display': 'block', 'position': 'static', 'float': 'none', 'visibility': 'visible', 'opacity': '1', 'z-index': 'auto', 'order': '0', 'direction': 'ltr', 'writing-mode': 'horizontal-tb',
+  'display': 'block', 'pointer-events': 'auto', 'position': 'static', 'float': 'none', 'visibility': 'visible', 'opacity': '1', 'z-index': 'auto', 'order': '0', 'direction': 'ltr', 'writing-mode': 'horizontal-tb',
   'width': 'auto', 'height': 'auto', 'top': 'auto', 'right': 'auto', 'bottom': 'auto', 'left': 'auto', 'aspect-ratio': 'auto', 'box-sizing': 'border-box',
   'margin-top': '0px', 'margin-right': '0px', 'margin-bottom': '0px', 'margin-left': '0px', 'padding-top': '0px', 'padding-right': '0px', 'padding-bottom': '0px', 'padding-left': '0px',
   'flex-direction': 'row', 'flex-wrap': 'nowrap', 'flex-grow': '0', 'flex-shrink': '1', 'row-gap': 'normal', 'column-gap': 'normal',
@@ -384,9 +388,9 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     numbers.meet(s)
     const mark = e.getAttribute(MARK), svg = e instanceof SVGSVGElement, attributes = { ...Object.fromEntries(e.getAttributeNames().filter(name => !name.startsWith(OURS) && !NOWHERE.test(name)).map(name => [name, e.getAttribute(name) ?? ''])), ...stateOf(e, MARK), ...inked(e, s) }
     // An element in a text has a piece in each of its lines.
-    const isWhole = svg || !/^(inline|contents|ruby)$/.test(s.display) || e.getClientRects().length === 1, style = seenOf(e, wears(s, moves.get(e)))
+    const isWhole = svg || !/^(inline|contents|ruby)$/.test(s.display) || e.getClientRects().length === 1, style = seenOf(e, wears(s, moves.get(e))), offers = offersOf(e), tall = lineOf(e)
     const box: LayoutBox = {
-      ...(mark === null ? {} : { mark }), tag: e.localName, ...(isWhole ? { at: areaOf(e.getBoundingClientRect()) } : {}), style, asked: asks(e), attributes,
+      ...(mark === null ? {} : { mark }), tag: e.localName, ...(isWhole ? { at: areaOf(e.getBoundingClientRect()) } : {}), style, asked: asks(e), attributes, ...(offers ? { offers } : {}), ...(tall === undefined ? {} : { tall: hundredth(tall) }),
       ...(svg ? { drawing: drawingOf(e) } : {}), ...behind(style), ...(changing.has(e) ? { changes: true as const } : {}), kids: e instanceof HTMLProgressElement ? barOf(e) : svg || WHOLE.test(e.localName) ? [] : numbers.inside(() => heldIn(e, s)),
     }
     if (svg) drawings.push(box)
@@ -404,4 +408,4 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
   await Promise.all(drawings.map(async box => Object.assign(box, await filteredOf(box))))
   return { tag: 'html', at: { x: 0, y: 0, w: innerWidth, h: root.scrollHeight }, style: wears(getComputedStyle(root)), asked: {}, attributes: { lang: root.lang }, kids: page }
 }
-readLayout.uses = [backgroundUrls, readRules, openNumbers, pointOf, stateOf, seenOf, hintOf, barIn, filteredOf]
+readLayout.uses = [backgroundUrls, readRules, openNumbers, pointOf, stateOf, offersOf, lineOf, seenOf, hintOf, barIn, filteredOf]

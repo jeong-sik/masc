@@ -88,7 +88,7 @@ let measurements ~counts ~cache json =
     | None, (Timing.Inclusive _ | Exclusive _ | Invalid_inclusive | Invalid_exclusive | Invalid_cache) -> None
     | (Some _, _ | None, No_cache_field) ->
       let input_tokens = Option.value ~default:0 input in
-      if invalid_count || (input_tokens = 0 && output_tokens = 0) then None
+      if invalid_count || Option.is_none counts then None
       else Some { input_tokens; output_tokens; cache_creation_input_tokens = 0;
                   cache_read_input_tokens = Option.value cache_n ~default:0; cost_usd = None }
   in

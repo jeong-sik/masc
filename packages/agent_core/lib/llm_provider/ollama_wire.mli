@@ -78,7 +78,8 @@ val resolve_prompt_tokens
   -> int * int * int option
 
 (** Usage and inference timings from the same sync response or NDJSON
-    terminal chunk. Usage includes cached input. An unmeasured prompt
+    terminal chunk. Usage includes cached input. Explicit zero counts
+    are readings, even when neither direction is positive. An unmeasured prompt
     with a reported cache count cannot yield a compatibility total.
     [timings.prompt_n] counts
     the fresh tokens underlying [prompt_ms] and [prompt_per_second].

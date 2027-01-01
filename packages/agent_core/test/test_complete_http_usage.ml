@@ -407,7 +407,7 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?(withdrawn = f
         let last_delta = ref None and directions = ref [] in
         let replay =
           if stream && (Option.is_some stream_input || Option.is_some cache_priced
-                        || Option.is_some cache_evidence)
+                        || Option.is_some cache_evidence || Option.is_some deltas)
           then Some (Complete_stream_acc.create_stream_acc ())
           else None
         in
@@ -491,6 +491,13 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?(withdrawn = f
              | Error _ -> failf "%s could not replay the delivered events" label
              | Ok replayed ->
                check_withdrawal " replay" replayed;
+               if Option.is_some deltas then (
+                 let pair_of r =
+                   let values = Types.reported_tokens r in
+                   values.reported_input_tokens, values.reported_output_tokens
+                 in
+                 check (pair (option int) (option int)) (label ^ " replayed directions")
+                   (pair_of response) (pair_of replayed));
                check (option (pair (pair int int) (pair int int))) (label ^ " replay")
                  (counts response.usage) (counts replayed.usage);
                let observed (r : Types.api_response) =
@@ -1535,13 +1542,13 @@ let test_gemini_checked_totals () =
 ;;
 
 let test_replaced_ollama_usage () =
-  let run ?reported_cache ?cache_evidence ?decode_rate label fields compatibility expected =
+  let run ?reported_cache ?cache_evidence ?decode_rate ?deltas label fields compatibility expected =
     let body =
       {|{"model":"qwen3:8b","done":false,"message":{"role":"assistant","content":"ok"},"prompt_eval_count":5,"eval_count":2,"eval_duration":1000000000,"prompt_eval_cached_count":2}
 {"model":"qwen3:8b","done":true,"done_reason":"stop","message":{"role":"assistant","content":"."},|}
       ^ fields ^ "}\n"
     in
-    exercise_token_usage ?reported_cache ?cache_evidence ?decode_rate ~compatibility true label
+    exercise_token_usage ?reported_cache ?cache_evidence ?decode_rate ?deltas ~compatibility true label
       (fun base_url -> Provider_config.make ~kind:Provider_config.Ollama ~model_id:"qwen3:8b" ~base_url ())
       body expected
   in
@@ -1565,8 +1572,12 @@ let test_replaced_ollama_usage () =
   run ~reported_cache:4 "matching cache aliases count once"
     {|"prompt_eval_count":5,"cached_tokens":4,"prompt_tokens_details":{"cached_tokens":4}|}
     (Some (5, 0)) [ Some 5, None ];
-  run "explicit terminal zero" {|"prompt_eval_count":0,"eval_count":0|} None
-    [ Some 0, Some 0 ];
+  run ~deltas:[ Some 0, Some 0 ] "explicit terminal zero"
+    {|"prompt_eval_count":0,"eval_count":0|} (Some (0, 0)) [ Some 0, Some 0 ];
+  run ~deltas:[ None, Some 0 ] "only output is explicitly zero"
+    {|"eval_count":0|} (Some (0, 0)) [ None, Some 0 ];
+  run ~deltas:[ Some 0, None ] "only input is explicitly zero"
+    {|"prompt_eval_count":0|} (Some (0, 0)) [ Some 0, None ];
   run ~reported_cache:2 "a timing is not a token reading" {|"eval_duration":20000000|} (Some (5, 2))
     [ Some 5, Some 2 ];
   run ~cache_evidence:(None, Some 8) "a cache reading cannot supply a total"

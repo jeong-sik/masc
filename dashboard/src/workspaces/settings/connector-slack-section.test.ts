@@ -641,6 +641,10 @@ describe('SlackConnectorSection', () => {
     { ...base, gateway: { ...base.gateway!, slackApps: { apps: [], stray_files: [], folder_error: null } } }
   )
 
+  // The same dummy values used when issuing the first app here.
+  const testAppToken = 'xapp-1-a'
+  const testBotToken = 'xoxb-1-b'
+
   it('does not carry a refused draft to a different Keeper', async () => {
     const send = vi.fn(async () => jsonResponse({
       ok: false, token_check: { token: 'bot', outcome: 'refused', detail: 'invalid_auth' },
@@ -651,8 +655,8 @@ describe('SlackConnectorSection', () => {
     const app = view.getByTestId('keeper-slack-app-token') as HTMLInputElement
     const bot = view.getByTestId('keeper-slack-bot-token') as HTMLInputElement
     fireEvent.change(picker, { target: { value: 'sangsu' } })
-    fireEvent.change(app, { target: { value: 'xapp-1-synthetic' } })
-    fireEvent.change(bot, { target: { value: 'xoxb-1-synthetic' } })
+    fireEvent.change(app, { target: { value: testAppToken } })
+    fireEvent.change(bot, { target: { value: testBotToken } })
     fireEvent.submit(view.getByTestId('keeper-slack-bot-form'))
     await view.findByTestId('keeper-slack-bot-form-error')
     expect(bot.value).not.toBe('')
@@ -673,8 +677,8 @@ describe('SlackConnectorSection', () => {
         preselectedKeeper=${keeper} refreshNonce=${0} onMutated=${onMutated} />`
     const view = render(section('sangsu'))
     const input = () => view.getByTestId('keeper-slack-app-token') as HTMLInputElement
-    fireEvent.change(input(), { target: { value: 'xapp-1-synthetic' } })
-    fireEvent.change(view.getByTestId('keeper-slack-bot-token'), { target: { value: 'xoxb-1-synthetic' } })
+    fireEvent.change(input(), { target: { value: testAppToken } })
+    fireEvent.change(view.getByTestId('keeper-slack-bot-token'), { target: { value: testBotToken } })
     fireEvent.submit(view.getByTestId('keeper-slack-bot-form'))
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(1))
     view.rerender(change === 'roster' ? section('sangsu', ['luna']) : section('luna'))
@@ -714,8 +718,8 @@ describe('SlackConnectorSection', () => {
     expect(document.activeElement).toBe(picker)
     // Only a Keeper without a bot can be given one.
     expect(Array.from(picker.options).map((o) => o.value)).toEqual(['', 'new one'])
-    fireEvent.change(view.getByTestId('keeper-slack-app-token'), { target: { value: 'xapp-1-a' } })
-    fireEvent.change(view.getByTestId('keeper-slack-bot-token'), { target: { value: 'xoxb-1-b' } })
+    fireEvent.change(view.getByTestId('keeper-slack-app-token'), { target: { value: testAppToken } })
+    fireEvent.change(view.getByTestId('keeper-slack-bot-token'), { target: { value: testBotToken } })
     const save = view.container.querySelector<HTMLButtonElement>('[data-action="save"]')!
     // Without a Keeper the press says what is missing and sends nothing.
     fireEvent.click(save)
@@ -730,7 +734,7 @@ describe('SlackConnectorSection', () => {
     const added = await view.findByTestId('slack-bot-added')
     expect(document.activeElement).toBe(added)
     expect(posts).toEqual([[expect.stringContaining('/api/v1/gate/connector/slack/apps'),
-      { keeper_name: 'new one', app_token: 'xapp-1-a', bot_token: 'xoxb-1-b' }]])
+      { keeper_name: 'new one', app_token: testAppToken, bot_token: testBotToken }]])
     expect(onMutated).toHaveBeenCalled()
     expect(added.querySelector('a')?.getAttribute('href')).toBe(`#${keeperSlackBotPath('new one')}`)
     expect(view.queryByTestId('slack-add-bot')).toBeNull()
@@ -748,7 +752,7 @@ describe('SlackConnectorSection', () => {
     `
     const view = render(section(withoutBots(listed)))
     fireEvent.change(view.getByLabelText('봇을 붙일 Keeper'), { target: { value: 'sangsu' } })
-    fireEvent.change(view.getByTestId('keeper-slack-app-token'), { target: { value: 'xapp-1-a' } })
+    fireEvent.change(view.getByTestId('keeper-slack-app-token'), { target: { value: testAppToken } })
     fireEvent.change(view.getByTestId('keeper-slack-bot-token'), { target: { value: 'xoxb-' + '1-b' } })
     fireEvent.click(view.container.querySelector('[data-action="save"]')!)
     const reason = (await view.findByTestId('keeper-slack-bot-form-error')).textContent

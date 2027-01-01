@@ -111,8 +111,9 @@ asked twice, and for longer when the Keeper knows of something else at that plac
 that nothing shows of rests, and on a busy Mac it can go on for more than half a minute
 with what it knew. Before the mouse presses an element there, the worker goes by the places
 that the elements have, as in another space below. In a page with more of them than it can
-read, it asks Chrome, too. Chrome tells only of the uppermost of its windows, so nothing is
-pressed in such a page under another window of Chrome.
+read, it asks Chrome, too. That answer can be an old one, so what was not read and has come over
+the element since then can get the press. Chrome tells only of the uppermost of its windows, so
+nothing is pressed in such a page under another window of Chrome.
 
 An app that is not in front leaves undone much of what a click does there. The first
 press only takes the window to the keyboard, and a tool bar or a menu finds no window

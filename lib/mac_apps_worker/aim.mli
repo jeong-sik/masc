@@ -144,7 +144,7 @@ module Make (Mac : S) : sig
   val reachable : t -> spot -> (unit, string) result
   (** In front nothing else lies over it. In the back an event names its window. *)
 
-  val known : spot -> (unit, string) result
+  val known : t -> spot -> (unit, string) result
   (** An error when something [unread] can take it. *)
 
   val towards : t -> window -> towards

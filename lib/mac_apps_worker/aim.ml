@@ -191,8 +191,11 @@ module Make (Mac : S) = struct
         Ok item
       end
 
-  (* In front a window shows, unless the screen itself does not. *)
-  let what_shows_it () = Option.value (Windows_of.state_of_the_screen ()) ~default:"set front to true"
+  (* In front a window shows, unless the screen itself does not. macOS can take it for hidden there all the same. *)
+  let until_it_shows run why =
+    match Windows_of.state_of_the_screen () with
+    | Some state -> why ^ ": " ^ state
+    | None -> if run.front then why else why ^ ": set front to true"
 
   let is_off = function
     | Ok (item : Mac.element Tree.item) -> List.mem Tree.Disabled item.told.marks
@@ -212,9 +215,9 @@ module Make (Mac : S) = struct
       if not run.front then ignore (attend run window : Doubt.t option);
       if shows run first.element ~most:longest_to_come_on comes_on then !last
       else
-        Error (Words.called ~number first.told ^ " is disabled"
-               ^ if run.front || window.on_screen then ""
-               else ", and can be so only while its window does not show: " ^ what_shows_it ())
+        let is_off = Words.called ~number first.told ^ " is disabled" in
+        Error (if run.front || window.on_screen then is_off
+               else until_it_shows run (is_off ^ ", and can be so only while its window does not show"))
 
   (* A sheet is in the picture of its window. A palette has a picture of its own. *)
   let shown_in run element =
@@ -327,9 +330,10 @@ module Make (Mac : S) = struct
     Printf.sprintf "%s lies over the middle of %s: move it away, or give x and y of a part that shows"
       (Words.called over.told) (Words.called item.told)
 
-  let at_one_place (item : Mac.element Tree.item) (other : Mac.element Tree.item) =
-    Printf.sprintf "%s and %s are at the same place, and nothing says which of them is on top while their window does \
-                    not show: %s" (Words.called item.told) (Words.called other.told) (what_shows_it ())
+  let at_one_place run (item : Mac.element Tree.item) (other : Mac.element Tree.item) =
+    until_it_shows run
+      (Printf.sprintf "%s and %s are at the same place, and nothing says which of them is on top while their window \
+                       does not show" (Words.called item.told) (Words.called other.told))
 
   (* The Keeper knows of something in this window that is there, too. *)
   let has_company run ~window element on_screen =
@@ -366,7 +370,7 @@ module Make (Mac : S) = struct
         let by_all_that_is_there () =
           let all, unread = all_that_is_there run ~every:true ~shown_in on_screen in
           Some item.element, Option.map (fun why -> { why; takes_it = true }) unread,
-          Option.map (fun other () -> at_one_place item other) (beside window all item.element) in
+          Option.map (fun other () -> at_one_place run item other) (beside window all item.element) in
         let there, unread, in_the_way =
           (* A page at rest goes on saying what it knew, on a busy Mac for more than half a minute. *)
           if window.on_screen && not (is_pressed && Pages_of.may_rest run.pages window) then by_the_app ()
@@ -444,10 +448,10 @@ module Make (Mac : S) = struct
       let (_ : bool) = until run ~most:longest_uncovering is_clear in
       Option.fold !why ~none:(Ok ()) ~some:Result.error
 
-  let known { unread; _ } = match unread with
+  let known run { unread; _ } = match unread with
     | Some { why; takes_it = true } ->
-      Error (Printf.sprintf "nothing says what else is at this place while its window does not show (%s): %s" why
-               (what_shows_it ()))
+      Error (until_it_shows run
+               (Printf.sprintf "nothing says what else is at this place while its window does not show (%s)" why))
     | Some { why = _; takes_it = false } | None -> Ok ()
 
   let towards run (window : window) =

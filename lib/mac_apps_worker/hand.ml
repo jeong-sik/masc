@@ -87,7 +87,7 @@ module Make (Mac : S) = struct
 
   (* Says what is to doubt about it. *)
   let press (run : Aim_of.t) spot { Steps.button; count; held } =
-    let* () = Aim_of.known spot in
+    let* () = Aim_of.known run spot in
     let doubt = attend run spot in
     let* () = come_to run spot held in
     let rec from click =
@@ -169,8 +169,8 @@ module Make (Mac : S) = struct
 
   let drag (run : Aim_of.t) from to_ held =
     let* start, finish = Aim_of.both run from to_ in
-    let* () = Aim_of.known start in
-    let* () = Aim_of.known finish in
+    let* () = Aim_of.known run start in
+    let* () = Aim_of.known run finish in
     let doubt = attend run start in
     let* () = Aim_of.reachable run finish in
     let* () = come_to run start held in
@@ -218,7 +218,7 @@ module Make (Mac : S) = struct
       let* window = Aim_of.current run in
       let* spot = Aim_of.spot run over in
       (* A wheel does no harm to what can lie over an element. *)
-      let* () = match over with Steps.At _ -> Aim_of.known spot | Element _ -> Ok () in
+      let* () = match over with Steps.At _ -> Aim_of.known run spot | Element _ -> Ok () in
       let* () = come_to run spot [] in
       let { View.scale; frame = _ } = View.of_window run.limits window.frame in
       let points distance = Float.to_int (Float.round (Float.of_int distance /. scale)) in

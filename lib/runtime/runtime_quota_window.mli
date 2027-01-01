@@ -106,7 +106,8 @@ val note_read_without_reset_at : now:float -> scope:scope -> unit
 val note_read_room_left_at : asked_at:float -> scope:scope -> unit
 (** A usage read sent at [asked_at] found room in every window that can
     refuse a call. Its answer can arrive after a call was refused, so only
-    [asked_at] says what the read can answer.
+    [asked_at] says what the read can answer. A non-finite [asked_at] gives
+    no such ordering and the read changes nothing.
 
     What was said of a usage window before [asked_at] no longer holds: a
     stated reset of {!note_exhausted} for [Provider_quota_refused] or of
@@ -154,7 +155,8 @@ val note_succeeded_at : answered_at:float -> scope:scope -> unit
 val note_answered_at : started_at:float -> answered_at:float -> scope:scope -> unit
 (** {!note_succeeded_at} for a call sent at [started_at]. It also ends a
     stated window, of any cause, that was recorded before the call was sent:
-    the account served a call after it was said to be spent. *)
+    the account served a call after it was said to be spent. A non-finite
+    [started_at] has only the effect of {!note_succeeded_at}. *)
 
 type payment_observation
 

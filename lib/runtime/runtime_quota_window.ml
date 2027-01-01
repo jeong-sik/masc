@@ -232,8 +232,10 @@ let of_usage = function
 module Served = Runtime_scope_answers.Make (Scope)
 module Room = Runtime_scope_answers.Make (Scope)
 
-let served_from scope sent_at = Served.remember scope (Float.pred sent_at)
-let room_from scope asked_at = Room.remember scope (Float.pred asked_at)
+(* Check the original time before taking its predecessor. In particular,
+   [Float.pred infinity] is finite and would outrank every later refusal. *)
+let served_from scope sent_at =
+  if Float.is_finite sent_at then Served.remember scope (Float.pred sent_at)
 
 let taken_back scope (stated : stated) =
   not (Served.after_answer scope stated.noted_at)
@@ -371,10 +373,10 @@ let note_observed_exhausted_at ~now ~scope ~source =
    A spent read without a reset is taken back with the calls refused until its
    rest ended, which it explains. A call refused after that rest asked again,
    and this read may be the one it prompted. *)
-let note_read_room_left_at ~asked_at ~scope =
+let record_room_left ~asked_at ~scope =
   let before_it noted_at = Float.compare noted_at asked_at < 0 in
   Stdlib.Mutex.protect mu (fun () ->
-    room_from scope asked_at;
+    Room.remember scope (Float.pred asked_at);
     let ended =
       match live_entry ~scope ~now:asked_at with
       | Some (Until (first, rest)) -> drop_taken_back scope (first :: rest)
@@ -394,6 +396,9 @@ let note_read_room_left_at ~asked_at ~scope =
         Unanswered.remove quota_refusals scope
       | Some _ | None -> ()));
   Runtime_candidate_backpressure.notify_rest_recorded ()
+
+let note_read_room_left_at ~asked_at ~scope =
+  if Float.is_finite asked_at then record_room_left ~asked_at ~scope
 
 let rests_on_usage ~scope ~now =
   Stdlib.Mutex.protect mu (fun () ->

@@ -265,6 +265,17 @@ let test_what_ends_a_stated_window_early () =
     ; "an answer to a call sent later", (fun () -> quota 0.; answer 1.), None
     ; "an answer ends a payment refusal too", (fun () -> payment 0.; quota 2.; answer 3.), None
     ; "an answer to a call that was under way", (fun () -> quota 2.; answer 1.), Some resets_at
+    ; ( "an answer without a start cannot clear a stated payment reset"
+      , (fun () -> payment 0.; answer Float.infinity)
+      , Some resets_at )
+    ; ( "a later refusal survives an answer without a start"
+      , (fun () ->
+          Q.note_answered_at ~scope ~started_at:Float.infinity ~answered_at:noted;
+          quota 5.)
+      , Some resets_at )
+    ; ( "a read without a request time cannot overrule a later refusal"
+      , (fun () -> room Float.infinity; quota 5.)
+      , Some resets_at )
     ; ( "a payment refusal from before the answered call that arrives late"
       , (fun () -> answer 5.; payment 3.)
       , None )
@@ -439,6 +450,14 @@ let test_what_an_account_left_unanswered_outlives_its_rest () =
         (Option.is_some reading.Q.spent || Q.is_exhausted ~scope ~now:ended))
     [ "a refusal", (fun () -> refuse noted), [ payment ]
     ; "a spent usage read", (fun () -> read_spent noted), [ usage ]
+    ; ( "an untimed usage read leaves the earlier spent reading unanswered"
+      , (fun () -> read_spent noted; read_room Float.infinity)
+      , [ usage ] )
+    ; ( "an answer without a start still settles an undated refusal"
+      , (fun () ->
+          refuse noted;
+          Q.note_answered_at ~scope ~started_at:Float.infinity ~answered_at:after_rest)
+      , [] )
     ; ( "a refusal under a spent read's rest"
       , (fun () -> read_spent noted; refuse (noted +. 1.))
       , [ payment; usage ] )

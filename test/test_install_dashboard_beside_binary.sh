@@ -611,6 +611,23 @@ for build in absent old; do
     done
 done
 
+# Losing jq is independent of whether the checkout has changed. An
+# available reader can prove freshness. Without either reader a rebuild
+# cannot repair the installation, so report the missing dependency.
+mkdir "$dir/no-jq"
+printf '#!/bin/sh\nexit 127\n' >"$dir/no-jq/jq"
+chmod +x "$dir/no-jq/jq"
+for run in 1 2; do
+    (cd "$repo" && PATH="$dir/no-jq:$PATH" DUNE_BUILD_DIR="$repo/_build" MASC_TEST_FORBID_DASHBOARD_BUILD=1 \
+        bash scripts/build-dashboard-if-needed.sh) >"$OUT" 2>"$ERR" ||
+        { cat "$ERR" >&2; fail "native verification without jq did not reuse the current Dashboard"; }
+    status=0
+    (cd "$repo" && PATH="$dir/no-jq:$PATH" DUNE_BUILD_DIR="$standalone" MASC_TEST_FORBID_DASHBOARD_BUILD=1 \
+        bash scripts/build-dashboard-if-needed.sh) >"$OUT" 2>"$ERR" || status=$?
+    [ "$status" -eq 2 ] && grep -qF "Install jq" "$ERR" ||
+        { cat "$ERR" >&2; fail "missing jq did not identify the unavailable reader"; }
+done
+
 # Even when the last occurrence looks current, an ambiguous declaration
 # must send the checkout through a fresh Vite build.
 printf '{"schema":"masc.dashboard-build.v1","source_commit":"%s","source_\\u0063ommit":"%s"}\n' \

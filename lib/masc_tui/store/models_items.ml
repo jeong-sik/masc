@@ -24,6 +24,8 @@ let without_maker model =
 
 type listing =
   | Asked of Wire_model_listing.request
+  | Checking_settings of
+      Wire_model_listing.request * (Wire_model_listing.model list, Say.t) result
   | Answered of Wire_model_listing.model list
   | Not_answered of Say.t
 
@@ -64,7 +66,7 @@ let may_meet (model : Wire_model_listing.model) = function
 let answer_of (listings : listings) (account : account) =
   match List.assoc_opt account.name listings with
   | Some (Answered models) -> models
-  | Some (Asked _ | Not_answered _) | None -> []
+  | Some (Asked _ | Checking_settings _ | Not_answered _) | None -> []
 
 (* What two accounts say of one model, as far as both let a call go: either of them
    can be the one that answers. *)

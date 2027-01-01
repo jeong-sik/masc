@@ -60,6 +60,7 @@ let chosen view (choice : Models_choice.t) =
 let listing view : Models_items.listing option -> string = function
   | None -> ""
   | Some (Asked _) -> say view ~ko:"조회 중" ~en:"loading"
+  | Some (Checking_settings _) -> say view ~ko:"설정 확인 필요" ~en:"awaiting settings"
   | Some (Answered models) ->
       let count = List.length models in
       say view ~ko:(Printf.sprintf "모델 %d개" count) ~en:(Printf.sprintf "%d models" count)
@@ -292,6 +293,9 @@ let further (service : service) : Models_items.listing option -> Models_sentence
       Models_sentence.calm
         ~ko:(service.label ^ " 제공자에서 모델 목록을 조회하는 중입니다.")
         ~en:(Printf.sprintf "Fetching available models from %s." service.label)
+  | Some (Checking_settings _) ->
+      Models_sentence.calm ~ko:"모델 목록을 받았습니다. 현재 설정과 대조한 뒤 표시합니다."
+        ~en:"Received the model list. Waiting to confirm the current settings."
   | Some (Answered []) ->
       Models_sentence.calm ~ko:"이 서버에 사용 가능한 모델이 없습니다."
         ~en:"No models available on this server."

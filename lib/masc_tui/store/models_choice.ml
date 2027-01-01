@@ -568,6 +568,11 @@ let on_first t =
   let is_made = has_chosen t && String.equal (String.trim t.query) "" in
   { t with focus = (if is_made then Finish_order else On_line 0) }
 
+let remaining_order t =
+  if t.focus = Listing_expired && has_chosen t then
+    Some { t with focus = Finish_order; query = "" }
+  else None
+
 let ready t =
   match t.purpose, t.focus with
   | New_order { chosen = first :: next; _ }, Finish_order -> Some (first, next)
@@ -706,30 +711,45 @@ let awaits (settings : Wire_models.t) ~(request : Wire_model_listing.request) t 
   | Some (Asked sent) ->
       String.equal sent.listing_id request.listing_id
       && String.equal sent.source_revision request.source_revision
-  | Some (Answered _ | Not_answered _) | None -> false
+  | Some (Checking_settings _ | Answered _ | Not_answered _) | None -> false
 
-let heard settings ~request result t =
+let apply_listing settings ~(request : Wire_model_listing.request) result t =
+  let account = request.account in
+  let waits =
+    Option.fold ~none:false ~some:(is_account account) (under_cursor settings t)
+  in
+  let listing =
+    match result with Ok models -> Answered models | Error why -> Not_answered why
+  in
+  let t = with_listing settings ~account listing t in
+  let is_its = function
+    | Line (Listed _ as line) -> List.mem account (found_on t.listings line)
+    | Line (Offered _ | Written _) | More _ -> false
+  in
+  match List.find_index is_its (items settings t) with
+  | Some index when waits -> { t with focus = On_line index }
+  | Some _ | None -> t
+
+let heard ?(defer = false) settings ~request result t =
   if not (awaits settings ~request t) then t
-  else (
-      let account = request.account in
-      let waits =
-        Option.fold ~none:false ~some:(is_account account) (under_cursor settings t)
-      in
-      let listing =
-        match result with Ok models -> Answered models | Error why -> Not_answered why
-      in
-      let t = with_listing settings ~account listing t in
-      let is_its = function
-        | Line (Listed _ as line) -> List.mem account (found_on t.listings line)
-        | Line (Offered _ | Written _) | More _ -> false
-      in
-      match List.find_index is_its (items settings t) with
-      | Some index when waits -> { t with focus = On_line index }
-      | Some _ | None -> t)
+  else if defer then
+    with_listing settings ~account:request.account (Checking_settings (request, result)) t
+  else apply_listing settings ~request result t
+
+let confirm_listings (settings : Wire_models.t) t =
+  let confirm t = function
+    | _, Checking_settings (request, result) ->
+        if String.equal request.source_revision settings.revision
+           && Option.is_none (Wire_models.unread settings)
+        then apply_listing settings ~request result t
+        else retire_listings t
+    | _, (Asked _ | Answered _ | Not_answered _) -> t
+  in
+  List.fold_left confirm t t.listings
 
 let lost ~reason t =
   let after = function
-    | account, Asked _ -> (account, Not_answered reason)
+    | account, (Asked _ | Checking_settings _) -> (account, Not_answered reason)
     | (_, (Answered _ | Not_answered _)) as listing -> listing
   in
   { t with listings = List.map after t.listings }

@@ -315,7 +315,10 @@ let listed ~request (result : (Wire_model_listing.answer, Say.t) result) : step 
  fun t ->
   match t.panel, Observed.to_option t.settings with
   | Some (Model choice), Some settings ->
-      let heard reply = change (Model (Models_choice.heard settings ~request reply choice)) t in
+      let heard reply =
+        let defer = Observed.is_stale t.settings in
+        change (Model (Models_choice.heard ~defer settings ~request reply choice)) t
+      in
       if not (Models_choice.awaits settings ~request choice) then (t, [])
       else (
         match result with

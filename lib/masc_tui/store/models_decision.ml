@@ -110,8 +110,13 @@ let not_found settings choice =
 
 let why_nothing settings choice =
   if choice.focus = Listing_expired then
-    Say.make ~ko:"설정이 바뀌어 이전 목록에서 고른 모델을 뺐습니다. 다시 조회해 선택하세요."
-      ~en:"Settings changed. Models from the old listing were removed. Look them up again."
+    match remaining_order choice with
+    | Some _ ->
+        Say.make ~ko:"설정이 바뀌어 이전 목록이 만료됐습니다. 다시 조회하거나 Tab으로 남은 순서를 확인하세요."
+          ~en:"The listing expired. Look up models again or press Tab to review the remaining order."
+    | None ->
+        Say.make ~ko:"설정이 바뀌어 이전 목록이 만료됐습니다. 다시 조회해 선택하세요."
+          ~en:"Settings changed. The listing expired. Look up models again."
   else if items settings choice = [] then not_found settings choice
   else Say.make ~ko:"모델을 선택하세요." ~en:"Choose a model."
 

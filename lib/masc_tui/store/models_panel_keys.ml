@@ -78,6 +78,13 @@ let one_more settings (choice : Models_choice.t) =
   | (Change _ | Everywhere _ | Describe _), _ ->
       []
 
+let review_remaining choice =
+  match Models_choice.remaining_order choice with
+  | None -> []
+  | Some kept ->
+      [ on ~key:Tab "Tab" ~ko:"남은 순서 확인" ~en:"Review remaining order"
+          (change (Models_panel.Model kept)) ]
+
 let take_back (choice : Models_choice.t) =
   match choice.purpose, choice.query with
   | New_order { chosen = _ :: _; _ }, "" ->
@@ -124,7 +131,7 @@ let look_further (settings : Wire_models.t) choice (account : account) listing =
   let ko, en =
     match (listing : Models_items.listing option) with
     | None -> ("더 찾기", "Find more")
-    | Some (Asked _ | Answered _ | Not_answered _) -> ("다시 찾기", "Look again")
+    | Some (Asked _ | Checking_settings _ | Answered _ | Not_answered _) -> ("다시 찾기", "Look again")
   in
   let ask : act =
    fun t ->
@@ -143,6 +150,9 @@ let model settings (choice : Models_choice.t) =
   | None, Some (More { account; listing; _ }) -> (
       match listing with
       | Some (Asked _) -> [ give_up ]
+      | Some (Checking_settings _) ->
+          let refresh t = Option.value ~default:(t, []) (Models_store.before_listing t) in
+          [ on ~key:Enter "Enter" ~ko:"설정 확인" ~en:"Check settings" refresh; give_up ]
       | Some (Answered _ | Not_answered _) | None ->
           if Option.is_some (Wire_models.unread settings) then [ give_up ]
           else [ look_further settings choice account listing; give_up ])
@@ -152,6 +162,7 @@ let model settings (choice : Models_choice.t) =
           [ saves settings choice ];
           Option.fold ~none:[] ~some:(turns settings choice) line;
           one_more settings choice;
+          review_remaining choice;
           take_back choice;
           [ give_up ];
         ]

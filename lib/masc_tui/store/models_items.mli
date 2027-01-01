@@ -21,6 +21,8 @@ val without_maker : string -> string
 
 type listing =
   | Asked of Wire_model_listing.request
+  | Checking_settings of
+      Wire_model_listing.request * (Wire_model_listing.model list, Say.t) result
   | Answered of Wire_model_listing.model list
   | Not_answered of Say.t
 (** Which models the server of an account has. *)

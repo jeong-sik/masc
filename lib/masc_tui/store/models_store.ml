@@ -316,25 +316,14 @@ let observe_settings ~after_key_save ~observed_at data t =
     { t with settings; settings_generation = t.settings_generation + 1 }
   else { t with settings = observation; pending_settings_generation = None }
 
-let invalidate t =
-  let panel =
-    match t.panel with
-    | Some (Model choice) ->
-        let reason =
-          Say.make ~ko:"모델 설정을 다시 읽고 있습니다. 읽은 뒤 목록을 다시 조회하세요."
-            ~en:"Refreshing model settings. Ask for this list again after the refresh."
-        in
-        Some (Models_panel.Model (Models_choice.lost ~reason choice))
-    | (Some (Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _
-            | Get_in _ | Joining _ | Check _ | Disconnect _ | Remove_login _) | None) as panel ->
-        panel
-  in
-  { t with panel; settings = Observed.invalidate t.settings }
+let invalidate t = { t with settings = Observed.invalidate t.settings }
 
 let before_listing t =
-  if Observed.is_stale t.settings then
-    Some (t, if Observed.is_loading t.settings then [] else [ Models_request.Settings Read ])
-  else None
+  match t.settings with
+  | Value { freshness = Stale; reading = Reading _; _ } -> Some (t, [])
+  | Value { freshness = Stale; reading = (Idle | Read_failed _); _ } ->
+      Some (t, [ Models_request.Settings Read ])
+  | Value { freshness = Fresh; _ } | Loading _ | Unreported | Failed _ | Absent -> None
 
 let first_return ~now settings =
   List.fold_left
@@ -428,6 +417,16 @@ let arrived ?(after_key_save = false) ~now ~observed_at (settings : Wire_models.
         read_at = Some now;
         wake_at = first_return ~now settings;
       }
+  in
+  (* A second notification during the read leaves even its answer stale.
+     Follow changed revisions immediately, but do not publish a held list yet. *)
+  let t =
+    match t.panel with
+    | Some (Model choice) when not (Observed.is_stale t.settings) ->
+        change (Model (Models_choice.confirm_listings settings choice)) t
+    | Some (Model _ | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _
+           | Get_in _ | Joining _ | Check _ | Disconnect _ | Remove_login _)
+    | None -> t
   in
   let save, requests, landed = Models_save.read settings t.save in
   let t, requests = goes_on settings (save, requests) t in

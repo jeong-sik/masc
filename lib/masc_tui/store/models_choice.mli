@@ -180,12 +180,16 @@ val awaits : Wire_models.t -> request:Wire_model_listing.request -> t -> bool
 (** The account, request and current settings all still match. *)
 
 val heard :
+  ?defer:bool ->
   Wire_models.t ->
   request:Wire_model_listing.request ->
   (Wire_model_listing.model list, Say.t) result ->
   t ->
   t
-(** The reply to the current attempt can move the cursor to the first model it listed. *)
+(** A deferred answer consumes the attempt but is not a choice yet. *)
+
+val confirm_listings : Wire_models.t -> t -> t
+(** After following a fresh settings read, show only the answers for that file. *)
 
 val lost : reason:Say.t -> t -> t
 (** What was asked is answered no more. *)
@@ -194,6 +198,10 @@ val listed_as : t -> line -> Wire_model_listing.model option
 (** As {!Models_items.said_of}. *)
 
 (** {1 Moving and writing} *)
+
+val remaining_order : t -> t option
+(** Select just the independent steps that survived a changed listing. The
+    person must still decide whether to save them. *)
 
 val retire_listings : t -> t
 (** Drop only the listing-dependent draft steps. Enter will not submit a prefix. *)

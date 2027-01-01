@@ -61,8 +61,8 @@ val key_revision_check : (int * string) option -> t -> t
 val reserve : generation:int -> Observed.read -> t -> t
 val discard_settings_reply : generation:int -> t -> t
 val invalidate : t -> t
-(** A server notice retires pending listing requests immediately. A new read
-    of the same file does not reinstate an earlier request. *)
+(** A notice may also concern usage or provider availability. Keep pending
+    attempts but defer their answers until the settings are current again. *)
 
 val before_listing : t -> (t * Models_request.t list) option
 (** Wait for the outstanding settings read or request one if stale.

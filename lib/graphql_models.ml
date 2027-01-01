@@ -336,6 +336,8 @@ let types ~standing ~request_value ~job_lack =
         ; field "sameLoginAs" (all string) (fun (account : Accounts.account) ->
             account.same_login_as)
         ; field "scopeId" string (fun (account : Accounts.account) -> account.scope_id)
+        ; field "routeRevision" (req string) (fun (account : Accounts.account) ->
+            account.route_revision)
         ; field "standing" standing (fun (account : Accounts.account) -> account.standing)
         ; field "accountFactNotedAt" float (fun (account : Accounts.account) ->
             account.account_fact_noted_at)

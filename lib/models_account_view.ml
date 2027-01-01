@@ -40,6 +40,7 @@ type account =
   ; login_command : string option
   ; same_login_as : string list
   ; scope_id : string option
+  ; route_revision : string
   ; standing : Runtime_standing.standing option
   ; account_fact_noted_at : float option
   ; usage : usage list
@@ -211,6 +212,31 @@ let signed_in_as (logins : logins) login =
     logins
 ;;
 
+(* A catalogue entry can keep its name when the endpoint behind it moves.
+   Project only configured routing fields, without credentials, headers,
+   login state or usage. Keep addresses and commands off the wire. *)
+let route_revision (provider : Runtime_schema.provider) =
+  let text s = `String s in
+  let optional = function None -> `Null | Some value -> text value in
+  let transport =
+    match provider.transport with
+    | Http endpoint -> `List [ text "http"; text endpoint ]
+    | Cli command -> `List [ text "cli"; text command ]
+  in
+  `List
+    [ text provider.id
+    ; text provider.protocol
+    ; text (Runtime_schema.show_api_format provider.api_format)
+    ; optional (Option.map Runtime_schema.show_provider_wire_kind provider.wire_kind)
+    ; optional provider.catalog_provider
+    ; transport
+    ; optional provider.request_path
+    ; optional provider.account_home
+    ]
+  |> Yojson.Safe.to_string
+  |> Agent_core_sha256.hex
+;;
+
 let load ~now (config : Runtime_schema.config) =
   let snapshot = Llm_provider.Catalog_snapshot.current () in
   let logins = logins config.providers in
@@ -250,6 +276,7 @@ let load ~now (config : Runtime_schema.config) =
         Option.map
           Runtime_quota_window.scope_id
           (Runtime_credential_selection.account_scope provider)
+    ; route_revision = route_revision provider
     ; standing =
         Option.bind read (fun (account : Runtime_accounts_view.account) -> account.standing)
     ; account_fact_noted_at =

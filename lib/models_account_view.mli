@@ -57,6 +57,10 @@ type account =
         is sent with it, and refused once the file has another one there. [None]
         for an account that is called at its address, and when the home of a
         client cannot be told. *)
+  ; route_revision : string
+    (** Identity of this configured route for a model picker. A change of
+        endpoint or request path can leave the account name and offer intact.
+        Excludes credentials, headers, usage and availability. *)
   ; standing : Runtime_standing.standing option
     (** [None] when no order calls it. *)
   ; account_fact_noted_at : float option

@@ -74,9 +74,11 @@ function catalogueChoice(services: ReturnType<typeof indexModels>, row: Row | un
   const offer = index?.offers.get(row.model)
   if (!index || !offer) return null
   const { service } = index
+  if (service.accounts.length === 0 || !service.accounts.every((account) => account.routeRevision)) return null
   return JSON.stringify([
     service.name, service.kind, service.start, service.undecided,
-    service.accounts.map(({ name, place, enabled, login, scopeId }) => [name, place, enabled, login, scopeId]),
+    service.accounts.map(({ name, place, enabled, login, scopeId, routeRevision }) =>
+      [name, place, enabled, login, scopeId, routeRevision]),
     offer, row.wanted,
   ])
 }
@@ -117,7 +119,10 @@ export function ModelPicker({ uses, takesLimit = false, isPicked, onPick }: Mode
     if (active === 'expired') return -1
     const at = rows.findIndex((row) => row.id === active.id)
     if (active.catalogue !== null) {
-      return !isBlocked && catalogueChoice(services, rows[at]) === active.catalogue ? at : -1
+      // A failed read pauses use of a known file. Only evidence of a
+      // different file or a changed choice should retire the cursor.
+      if (typeof stored.changedRevision === 'string') return -1
+      return catalogueChoice(services, rows[at]) === active.catalogue ? at : -1
     }
     if (active.changed.aborted || active.changed !== fileChanged || active.revision !== stored.revision
       || (active.options !== null && active.options !== services)) return -1
@@ -150,6 +155,7 @@ export function ModelPicker({ uses, takesLimit = false, isPicked, onPick }: Mode
     showIn(list.current, `#${CSS.escape(optionId(next))}`)
   }
   const press = (row: Row) => {
+    if (isBlocked) return
     activate(row)
     if (row.kind === 'more') askForModels(row.account)
     else {
@@ -175,7 +181,7 @@ export function ModelPicker({ uses, takesLimit = false, isPicked, onPick }: Mode
         return goTo(current - 1)
       case 'Enter':
         event.preventDefault()
-        if (!at) return
+        if (isBlocked || !at) return
         press(at)
         // The next name is typed in the place of this one.
         if (at.kind === 'model') input.current?.select()
@@ -233,10 +239,11 @@ export function ModelPicker({ uses, takesLimit = false, isPicked, onPick }: Mode
                     role="option"
                     className="mdl-option"
                     aria-selected=${picked ? 'true' : 'false'}
+                    aria-disabled=${isBlocked ? 'true' : undefined}
                     data-active=${at === current ? 'true' : undefined}
                     data-more=${row.kind === 'more' ? 'true' : undefined}
                     onPointerMove=${() => {
-                      if (at !== current) activate(row.kind === 'model' && row.isTyped ? undefined : row)
+                      if (!isBlocked && at !== current) activate(row.kind === 'model' && row.isTyped ? undefined : row)
                     }}
                     onClick=${() => press(row)}
                   >${row.kind === 'more' ? html`<${MoreWords} row=${row} />` : html`<${ModelWords} row=${row} isPicked=${picked} />`}</div>

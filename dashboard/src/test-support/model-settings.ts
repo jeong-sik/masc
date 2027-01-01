@@ -43,6 +43,7 @@ export function makeAccount(name: string, place: number | null, over: Partial<Mo
     loginCommand: null,
     sameLoginAs: [],
     scopeId: null,
+    routeRevision: `route-${name}`,
     standing: { state: 'VERIFIED', cause: null, until: null },
     accountFactNotedAt: null,
     usage: [],

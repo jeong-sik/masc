@@ -181,6 +181,47 @@ it('requires a service for an unlisted model even when one offers a similar name
   ]])
 })
 
+it('waits through a failed read and keeps a keyboard choice on the same route', async () => {
+  await press(screen.getByRole('button', { name: '새 순서' }))
+  const form = within(screen.getByTestId('models-new-order'))
+  const search = form.getByRole('combobox')
+  const key = (key: string) => act(async () => { fireEvent.keyDown(search, { key }) })
+  await key('ArrowDown')
+  const target = form.getByRole('option', { name: /^sol/ })
+  expect(search.getAttribute('aria-activedescendant')).toBe(target.id)
+  await act(async () => { isBehind.value = true })
+  await key('Enter')
+  await press(target)
+  expect(form.queryByRole('button', { name: 'sol 제거' })).toBeNull()
+  await hold(at('r1'))
+  await act(async () => { isBehind.value = false })
+  await key('Enter')
+  expect(form.getByRole('button', { name: 'sol 제거' })).toBeTruthy()
+})
+
+it('requires another choice if only the HTTP route changed under the same account', async () => {
+  const settings = (revision: string, routeRevision: string) => at(revision, { services: [
+    makeService('router', [makeAccount('r', 0, { routeRevision })], { kind: 'API', offers: [makeOffer('nova')] }),
+  ], orders: [], jobs: [], defaultOrder: null, keepers: [] })
+  await hold(settings('r1', 'original'))
+  await press(screen.getByRole('button', { name: '새 순서' }))
+  const form = within(screen.getByTestId('models-new-order'))
+  const search = form.getByRole('combobox')
+  const key = (key: string) => act(async () => { fireEvent.keyDown(search, { key }) })
+  await key('ArrowDown')
+  const target = () => form.getByRole('option', { name: /^nova/ })
+  expect(search.getAttribute('aria-activedescendant')).toBe(target().id)
+  await hold(settings('r2', 'original'))
+  expect(search.getAttribute('aria-activedescendant')).toBe(target().id)
+  await hold(settings('r3', 'moved'))
+  await key('Enter')
+  expect(search.hasAttribute('aria-activedescendant')).toBe(false)
+  expect(form.queryByRole('button', { name: 'nova 제거' })).toBeNull()
+  await key('ArrowDown')
+  await key('Enter')
+  expect(form.getByRole('button', { name: 'nova 제거' })).toBeTruthy()
+})
+
 it('does not revive a manual choice after a matching offer appears and disappears', async () => {
   const before = at('r1')
   await hold(before)

@@ -214,6 +214,7 @@ private final class PcmOutput {
 @main private struct PcmMain {
     static func main() {
         _ = signal(SIGPIPE, SIG_IGN)
+        if reportRuntimeIfRequested("music-pcm-output") { return }
         do {
             let args = Array(CommandLine.arguments.dropFirst())
             guard args.isEmpty || (args.count == 2 && args[0] == "--output" && !args[1].isEmpty) else { throw AudioFailure("usage: music-pcm-output [--output UID]") }

@@ -270,6 +270,7 @@ struct Options {
 @main enum MusicTransportMain {
     static func main() {
         _ = signal(SIGPIPE, SIG_IGN)
+        if reportRuntimeIfRequested("music-transport") { return }
         do {
             if CommandLine.arguments.dropFirst().first == "audition" {
                 try audition(Array(CommandLine.arguments.dropFirst(2)))

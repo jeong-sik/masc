@@ -7,6 +7,7 @@ import { access, chmod, copyFile, mkdtemp, readFile, rename, rm } from 'node:fs/
 import { constants, realpathSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 
@@ -27,12 +28,11 @@ const clocks = ['AudioFailure', 'WaveLoopClock', 'SourceAudioClock', 'CaptureAud
 
 export const sourceGroups = { audio, midi, ump, sourceMidi, clocks }
 
-// `script` marks a program whose first source holds top-level code instead of
-// an `@main` type. Cubase, which `macOnly` is for, has no Linux version.
+// Cubase needs AppKit and is only part of the macOS install.
 export const programs = {
   'music-native': { sources: [...audio, ...capture, ...midi, 'MusicSession'],
     frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI', 'AudioToolbox'], infoPlist: true },
-  'music-cubase': { sources: ['CubaseProject'], frameworks: ['AppKit'], script: true, macOnly: true },
+  'music-cubase': { sources: ['Program', 'CubaseProject'], frameworks: ['AppKit'], macOnly: true },
   'music-transport': { sources: [...audio, audition, 'MusicTransport'], frameworks: ['AVFoundation', 'CoreAudio'] },
   'music-pcm-output': { sources: [...audio, 'PcmRing', 'PcmOutput'], frameworks: ['AVFoundation', 'CoreAudio'] },
   'music-midi': { sources: [...midi, 'MidiTransport', 'Digest', 'MidiRenderProjection'], frameworks: ['CoreMIDI'] },
@@ -62,8 +62,8 @@ export const programSources = (name, options) => sourcePaths(program(name).sourc
 // `libraries` names the folder beside a program that holds the Swift libraries
 // it loads. Without it they are those of the toolchain that compiled it.
 export function compileArguments(name, output, { libraries } = {}) {
-  const { frameworks, defines = [], script = false, infoPlist = false } = program(name)
-  return [...(script ? [] : ['-parse-as-library']), ...defines.flatMap(value => ['-D', value]), '-O',
+  const { frameworks, defines = [], infoPlist = false } = program(name)
+  return ['-parse-as-library', ...defines.flatMap(value => ['-D', value]), '-O',
     ...programSources(name), '-o', output,
     ...(libraries ? ['-no-toolchain-stdlib-rpath', '-Xlinker', '-rpath', '-Xlinker', `$ORIGIN/${libraries}`] : []),
     ...(linux ? ['-I', join(here, 'native', 'alsa')] : [...frameworks.flatMap(value => ['-framework', value]),
@@ -89,11 +89,26 @@ const madeFrom = name => [fileURLToPath(import.meta.url), ...programSources(name
   ...['Info.plist', 'alsa/alsa.h', 'alsa/module.modulemap'].map(file => join(here, 'native', file))]
   .map(path => relative(here, path))
 
+// Exercise the executable that is about to be installed. A loader error
+// can have a numeric exit status too. A hung process must not stall setup.
+export function checkProgram(file, name) {
+  const child = spawnSync(file, ['--runtime-info'], {
+    stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL',
+  })
+  if (child.error) throw child.error
+  if (child.status !== 0) throw new Error(`${name} ended with ${child.signal ?? child.status}: ${child.stderr.trim()}`)
+  let info
+  try { info = JSON.parse(child.stdout) }
+  catch { throw new Error(`${name} did not return a runtime description`) }
+  const expected = { kind: 'runtime-info', schemaVersion: 1, program: name, pid: child.pid }
+  if (!(child.pid > 0) || !isDeepStrictEqual(info, expected)) throw new Error(`${name} returned a different runtime identity`)
+}
+
 // Most updates change no Swift source, and compiling every program takes
 // minutes. `previous` is the bundle installed before this one: a program that
 // it made from the same files is copied. Any other is left to the compiler, and
 // so is a copy that does not start: an empty or cut file, or one for another
-// processor. A program that starts answers an unknown command with its usage.
+// processor, or another program stored under this name.
 async function copyPrevious(previous, name, built) {
   for (const file of madeFrom(name)) {
     const before = await readFile(join(previous, file)).catch(() => null)
@@ -101,7 +116,7 @@ async function copyPrevious(previous, name, built) {
   }
   try { await copyFile(join(previous, name), built) } catch { return false }
   await chmod(built, 0o755)
-  return spawnSync(built, ['--usage'], { stdio: 'ignore' }).status !== null
+  try { checkProgram(built, name); return true } catch { return false }
 }
 
 // A running program is never overwritten: each one is made beside its place
@@ -113,8 +128,12 @@ export async function installPrograms(directory, { signal, libraries, previous }
     const scratch = await mkdtemp(join(directory, `.${name}.`))
     try {
       const built = join(scratch, name)
-      if (!previous || !await copyPrevious(previous, name, built)) await compileProgram(name, built, { signal, libraries })
-      await chmod(built, 0o755)
+      if (!previous || !await copyPrevious(previous, name, built)) {
+        await compileProgram(name, built, { signal, libraries })
+        await chmod(built, 0o755)
+        // A release build supplies its own libraries after the compile step.
+        if (!libraries) checkProgram(built, name)
+      }
       await rename(built, place)
     } finally { await rm(scratch, { recursive: true, force: true }) }
   }

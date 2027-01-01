@@ -254,6 +254,7 @@ final class MidiClipTransport {
 @main enum MidiClipCommandLine {
     static func main() {
         _ = signal(SIGPIPE, SIG_IGN)
+        if reportRuntimeIfRequested("music-midi-clip") { return }
         do {
             var args = Array(CommandLine.arguments.dropFirst())
             if args == ["destinations"] {

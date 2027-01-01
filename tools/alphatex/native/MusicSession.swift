@@ -389,6 +389,7 @@ static func main() {
 // A parent can close its event pipe while recording still owns files. The
 // write then throws, and Capture finalizes a failed session.
 _ = signal(SIGPIPE, SIG_IGN)
+if reportRuntimeIfRequested("music-native") { return }
 do {
     switch CommandLine.arguments.dropFirst().first {
     case "devices":

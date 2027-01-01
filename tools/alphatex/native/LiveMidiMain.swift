@@ -9,6 +9,7 @@ import Foundation
     }
     static func main() {
         _ = signal(SIGPIPE, SIG_IGN)
+        if reportRuntimeIfRequested("music-midi-live") { return }
         do {
             let args = Array(CommandLine.arguments.dropFirst())
             if args.first == "reservations" {

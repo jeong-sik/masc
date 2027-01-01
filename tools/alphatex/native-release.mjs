@@ -10,7 +10,7 @@ import { access, copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } fro
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { compileArguments, installPrograms, installedPrograms, programSources } from './native-programs.mjs'
+import { checkProgram, compileArguments, installPrograms, installedPrograms, programSources } from './native-programs.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const defaultBase = 'https://github.com/jeong-sik/masc/releases/download'
@@ -53,6 +53,7 @@ export async function pack(archive) {
     for (const path of used) await copyFile(path, join(folder, libraries, basename(path)))
     await copyFile(join(dirname(realpathSync(run('which', ['swiftc']).trim())), '../share/swift/LICENSE.txt'), join(folder, libraries, 'SWIFT-LICENSE.txt'))
     await copyFile(join(here, 'native', 'ICU-LICENSE.txt'), join(folder, libraries, 'ICU-LICENSE.txt'))
+    for (const name of installedPrograms()) checkProgram(join(folder, name), name)
     await writeFile(join(folder, sourcesFile), `${await sourcesDigest()}\n`)
     run('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner', '-czf', archive, '-C', folder, '.'])
   } finally { await rm(folder, { recursive: true, force: true }) }
@@ -80,12 +81,8 @@ export async function installReleased(directory, version, { arch = process.arch,
     if ((await readFile(join(unpacked, sourcesFile), 'utf8')).trim() !== await sourcesDigest()) {
       throw new Error(`the programs of release ${version} were built from other sources than this checkout`)
     }
-    // The system's loader ends a program that lacks a library or a version of
-    // one. A program that starts answers a missing command with its usage.
-    const started = spawnSync(join(unpacked, 'music-native'), { encoding: 'utf8' })
-    if (!started.stdout?.includes('usage: masc-music-native')) {
-      throw new Error(`the music programs do not start; they need glibc 2.35 and the ALSA library (libasound2): ${(started.error?.message ?? started.stderr).trim()}`)
-    }
+    // Check all incoming programs before replacing even the library folder.
+    for (const name of missing) checkProgram(join(unpacked, name), name)
     await rm(join(directory, libraries), { recursive: true, force: true })
     await rename(join(unpacked, libraries), join(directory, libraries))
     for (const name of missing) await rename(join(unpacked, name), join(directory, name))

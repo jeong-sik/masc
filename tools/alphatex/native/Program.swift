@@ -13,6 +13,20 @@ func report(_ message: String) {
 }
 func diagnostic(_ error: Error) { report(String(describing: error)) }
 
+// The installer can exercise the running program and its JSON writer without
+// opening a device, file or GUI. The identity belongs to this entry point.
+func reportRuntimeIfRequested(_ program: String) -> Bool {
+    guard CommandLine.arguments.dropFirst().elementsEqual(["--runtime-info"]) else { return false }
+    do {
+        try emit(["kind": "runtime-info", "schemaVersion": 1, "program": program,
+                  "pid": ProcessInfo.processInfo.processIdentifier])
+    } catch {
+        diagnostic(error)
+        exit(1)
+    }
+    return true
+}
+
 // The caller keeps the returned sources for as long as it wants the signals.
 func onStopSignals(on queue: DispatchQueue = .main, _ stop: @escaping () -> Void) -> [DispatchSourceSignal] {
     [SIGINT, SIGTERM, SIGHUP].map { number in

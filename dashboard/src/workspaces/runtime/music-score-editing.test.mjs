@@ -82,8 +82,13 @@ async function studio(parts, bridge = {}) {
   const sheet = { clock: null, endTick: 3840, sections: [], staves: [] }
   const song = { id: 'duo', title: 'Duo', revision: 'r1', kind: 'phrase', midi, ...describePerformance({ kind: 'phrase', sheet }, midi),
     tracks: [], parts, sheet }
-  const command = vi.fn(async request => request.op === 'list' ? { projects: [song] }
-    : request.op === 'save' ? { ...song, ...request, revision: 'r2' } : song)
+  let current = song, revision = 1
+  const command = vi.fn(async request => {
+    if (request.op === 'list') return { projects: [current] }
+    if (request.op === 'revision') return { revision: current.revision }
+    if (request.op === 'save') current = { ...current, ...request, revision: 'r' + ++revision }
+    return current
+  })
   const host = document.createElement('main')
   document.body.append(host)
   onTestFinished(mountStudio(host, { command, recordDiagnostic: async () => {}, signal: new AbortController().signal, project: song.id,

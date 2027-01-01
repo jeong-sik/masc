@@ -4,6 +4,7 @@
 type choice =
   { schedule : Server_workflow_toml.schedule
   ; has_reply : bool
+  ; recurrence : Schedule_domain.recurrence
   }
 
 val export
@@ -26,9 +27,18 @@ val plan
   :  config:Workspace.config
   -> keeper_caller:Keeper_access.caller
   -> Server_workflow_toml.t
-  -> (Server_settings_plan.row list, string) result
+  -> (Server_settings_plan.row list * Patchbay_patch_store.replacement_check, string) result
 (** Project the file's patches over the ones here. An edit to a schedule
-    is compared against its registration and the route it would take. *)
+    is compared against its registration and the route it would take.
+    Reject a patch that strands a wake left on Patchbay. *)
+
+val before_replace_patch
+  :  config:Workspace.config
+  -> keeper_caller:Keeper_access.caller
+  -> Patchbay_patch_store.replacement_check
+(** Under the patch lock, check the current route of each wake whose cable
+    this replacement removes. Returning to the queue may have failed or
+    have been left out of the selection. *)
 
 val apply
   :  config:Workspace.config
@@ -37,6 +47,7 @@ val apply
   -> Server_workflow_toml.schedule list
   -> Server_settings_apply.chosen list
   -> Server_settings_apply.applied list
-(** Called after document saves. Only already stored cables count. Take
+(** Queue edits run before patch saves, Patchbay edits after them.
+    Only already stored cables count. Take
     the patch lock through the change to a Patchbay wake. The schedule
     store compares the instance under its own lock and keeps its timing. *)

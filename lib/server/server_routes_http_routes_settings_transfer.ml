@@ -442,9 +442,27 @@ let requested_draft body =
 let workflow_choice (c : Server_workflow_schedules.choice) =
   `Assoc [ "id", `String c.schedule.id; "keeper", `String c.schedule.keeper
          ; "delivery", `String (Server_workflow_toml.delivery_name c.schedule.delivery)
+         ; "recurrence", Schedule_domain.recurrence_to_yojson c.recurrence
          ; "has_reply", `Bool c.has_reply
          ; "urgency", Option.fold ~none:`Null ~some:(fun u -> `String u)
              (Server_workflow_toml.urgency_name c.schedule.delivery) ]
+;;
+
+let workflow_plan (file : Server_workflow_toml.t) rows =
+  let patches =
+    match Settings_bundle.find_section file.documents Item.Patches with
+    | None -> []
+    | Some section ->
+      List.filter_map (fun (doc : Settings_bundle.document) ->
+        match Server_workflow_toml.read_patch doc with
+        | Error _ -> None
+        | Ok patch ->
+          Some (`Assoc [ "name", `String (Settings_bundle.Document_name.to_string doc.name)
+                       ; "enabled", `Bool patch.enabled; "cables", `Int (List.length patch.cables) ]))
+        section.documents
+  in
+  `Assoc [ "ok", `Bool true; "rows", `List (List.map plan_row_to_yojson rows)
+         ; "patches", `List patches ]
 ;;
 
 let workflow_routes router =
@@ -479,7 +497,7 @@ let workflow_routes router =
       let* field = requested_object [ "toml" ] body |> bad in
       let* file = workflow_file (field "toml") |> bad in
       let+ rows = Workflow.preview ~config ~keeper_caller file |> bad in
-      plan_to_yojson, rows))
+      workflow_plan file, rows))
   |> route "/api/v1/settings/workflow/apply" (fun reqd ~config ~agent ~keeper_caller body ->
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       let* field = requested_object [ "toml"; "selected" ] body in

@@ -41,7 +41,8 @@ type applied =
   }
 
 val apply
-  :  config:Workspace.config
+  :  ?before_replace_patch:Patchbay_patch_store.replacement_check
+  -> config:Workspace.config
   -> agent:string
   -> keeper_caller:Keeper_access.caller
   -> bundled_skills:Builtin_skill_package.package list

@@ -10,7 +10,7 @@ import {
 } from '../../api/settings-secrets'
 import {
   applySettings, previewSettings, SETTINGS_ITEMS, type AccountNotReady, type ArrivalChange, type Outcome,
-  type PlanRow, type Standing,
+  type PlanRow, type Standing, type WorkflowRow,
 } from '../../api/settings-transfer'
 import { SECRET_GROUP_LABEL, SETTINGS_ITEM_LABEL } from './settings-item-label'
 import { readMoveFile, type MoveFile } from './settings-move-file'
@@ -199,11 +199,20 @@ function SectionRows({ section, choice, workflow = false }: { readonly section: 
   `
 }
 
-export function WorkflowRows({ rows, choice }: { readonly rows: readonly PlanRow[]; readonly choice: Choice }) {
+export function WorkflowRows({ rows, choice }: { readonly rows: readonly WorkflowRow[]; readonly choice: Choice }) {
   const [showSame, setShowSame] = useState(false)
   const same = rows.filter(row => row.standing.kind === 'same').length
   const shown = showSame ? rows : rows.filter(row => row.standing.kind !== 'same')
-  const sections = sectionsOf({ settings: shown, secrets: [] }, choice)
+  const labels = new Map(shown.flatMap(({ item, name, patch }) => patch === undefined ? [] : [
+    [settingKey({ item, name }), `저장 후 ${patch.enabled ? '켜짐' : '꺼짐'} · 연결 ${patch.cables}개`] as const,
+  ]))
+  const sections = sectionsOf({ settings: shown, secrets: [] }, choice).map(section => ({
+    ...section,
+    lines: section.lines.map(line => {
+      const label = labels.get(line.key)
+      return label === undefined ? line : { ...line, notes: [label, ...line.notes] }
+    }),
+  }))
   return html`
     <p role="status">${countsText(rows) || '비교할 항목이 없습니다.'}</p>
     ${same > 0 && html`<label>

@@ -1907,7 +1907,7 @@ let test_workflow_draft () =
     let routes = List.filter (fun (r : Plan.row) -> r.item = Item.Schedules) plan in
     Alcotest.(check (list string)) "both routes now use their own actual tick" ["written";"written"]
       (List.map outcome_word (workflow_apply config file routes));
-    refuses "a saved route is no longer offered" (draft ~id:"another" [daily])))
+    refuses "a saved route is no longer offered" (draft ~id:"another" [daily]))
 ;;
 
 let test_workflow_rechecks_saved_cable () =
@@ -1940,6 +1940,51 @@ when = "any"
     | Plan.Same | Plan.Change _ | Plan.Add -> Alcotest.fail "the second active path was missed")
 ;;
 
+let test_workflow_preserves_a_live_path () =
+  with_workflow_wake (fun place config before read_current ->
+    let apply file = workflow_apply config file (workflow_preview config file) in
+    let outcomes label expected rows =
+      Alcotest.(check (list string)) label expected (List.map outcome_word rows)
+    in
+    let route label wanted =
+      let current = read_current () in
+      let value = Schedule_domain.payload_to_yojson current.payload in
+      Alcotest.(check bool) label true (Payload.route_of_payload value = Ok wanted)
+    in
+    let file = workflow_file (schedule_file () ^ daily_cable "now") in
+    let first = workflow_preview config file in
+    let priority = workflow_file (schedule_file ~delivery:"queue" () ^ "urgency = 'low'\n") in
+    outcomes "another editor changes the queue" ["written"] (apply priority);
+    outcomes "a stale forward change only adds a cable" ["written"; "conflict"]
+      (workflow_apply config file first);
+    route "still sent to the queue" Payload.Queue_route;
+    outcomes "fresh handoff" ["unchanged"; "written"] (apply file);
+    let returning = schedule_file ~delivery:"queue" () in
+    let disconnect = "\n[patches]\nclock = '''\n[patch]\nname = \"Morning\"\nenabled = false\n'''\n" in
+    let rollback = workflow_file (returning ^ disconnect) in
+    let plan = workflow_preview config rollback in
+    let patch = find_row plan Item.Patches in
+    Alcotest.(check string) "both changes can be saved together" "change" (standing_word patch);
+    let loose = workflow_file ("version = 1\n" ^ disconnect) in
+    Alcotest.(check string) "a patch alone would strand the schedule" "refused"
+      (standing_word (find_row (workflow_preview config loose) Item.Patches));
+    outcomes "unselecting the return also protects the cable" ["refused"]
+      (workflow_apply config rollback [patch]);
+    outcomes "the other editor returns" ["written"] (apply (workflow_file returning));
+    outcomes "the other editor hands it back" ["written"] (apply (workflow_file (schedule_file ())));
+    outcomes "stale return protects the cable even when both were selected" ["conflict"; "refused"]
+      (workflow_apply config rollback plan);
+    route "the new registration still uses Patchbay" Payload.Patchbay_route;
+    let held = read place.config_root "patches/clock.toml" in
+    let cable = Patchbay_toml.parse_stored ~id:"clock" held
+        |> Result.map_error Patchbay_toml.parse_error_to_string |> ok "preserved patch" in
+    Alcotest.(check bool) "still has its active cable" true (cable.enabled && cable.cables <> []);
+    outcomes "return first, then disconnect" ["written"; "written"] (apply rollback);
+    route "can go back" Payload.Queue_route;
+    Alcotest.(check bool) "the request time is not the edit time" true
+      (before.requested_at = (read_current ()).requested_at))
+;;
+
 let test_workflow_change_delivery () =
   with_workflow_wake (fun place config before read_current ->
     schedule_wake place ~id:"once" ~recurrence:Schedule_domain.One_shot;
@@ -1947,9 +1992,9 @@ let test_workflow_change_delivery () =
     let original = Workflow.export ~config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
         [ Item.Schedules ] |> ok "export schedule routing" in
     let exported = workflow_file original.toml in
-    (match exported.schedules with
-     | [{ id = "daily"; keeper = "alpha"; delivery = Workflow_file.Queue (Some Keeper_wake_normal) }] -> ()
-     | _ -> Alcotest.fail "recurring queue wake not exported or one-shot exposed");
+    Alcotest.(check bool) "only the recurring wake with its queue priority" true
+      (exported.schedules =
+        [{ id = "daily"; keeper = "alpha"; delivery = Workflow_file.Queue (Some Keeper_wake_normal) }]);
     List.iter (fun text ->
       match (find_row (rows text) Item.Schedules).standing with
       | Plan.Refused _ -> ()
@@ -1986,6 +2031,14 @@ let test_workflow_change_delivery () =
       ["title";"message";"result_delivery";"keeper_name"];
     Alcotest.(check bool) "the schedule dispatches through its cable" true
       (Payload.route_of_payload (value after) = Ok Payload.Patchbay_route && field after "urgency" = `Null);
+    let module Kept = Masc.Patchbay_kept_sources in
+    (match Kept.schedule_tick ~config ~now:after.due_at ~due_at:after.due_at
+        ~schedule_id:after.schedule_id ~occurrence_id:"first-brief" ~keeper_name:"alpha"
+        ~message:"Read the first record." ~needs_reply:true with
+     | Ok (Kept.Scheduler_wakes { wake_at; settle = _ }) ->
+       Alcotest.(check (float 0.)) "the scheduler can deliver and keep the reply" after.due_at wake_at
+     | Ok (Kept.Tick_only _) -> Alcotest.fail "a patch row cannot carry the reply"
+     | Error why -> Alcotest.fail (Kept.schedule_tick_refusal_to_string why));
     let unchanged = workflow_apply config file (workflow_preview config file) in
     Alcotest.(check (list string)) "applying twice does not reschedule" ["unchanged";"unchanged"]
       (List.map outcome_word unchanged);
@@ -2007,6 +2060,7 @@ let () =
         ; Alcotest.test_case "reject ambiguous inputs" `Quick test_workflow_rejects_ambiguous_files
         ; Alcotest.test_case "generate an editable draft without writing" `Quick test_workflow_draft
         ; Alcotest.test_case "a route uses the reviewed cable" `Quick test_workflow_rechecks_saved_cable
+        ; Alcotest.test_case "neither direction can strand a tick" `Quick test_workflow_preserves_a_live_path
         ; Alcotest.test_case "reroute and restore a recurring Keeper wake" `Quick test_workflow_change_delivery
         ] )
     ; ( "export"

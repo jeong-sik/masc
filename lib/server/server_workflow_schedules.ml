@@ -12,11 +12,13 @@ open Result.Syntax
 type choice =
   { schedule : W.schedule
   ; has_reply : bool
+  ; recurrence : Schedule_domain.recurrence
   }
 
 type current =
   { request : D.schedule_request
   ; route : W.schedule
+  ; message : string
   ; has_reply : bool
   }
 
@@ -26,12 +28,13 @@ let read (request : D.schedule_request) =
   | Lane_act, _ | Keeper_wake, One_shot -> Ok None
   | Keeper_wake, (Daily _ | Cron _ | Interval _) ->
     let* keeper = P.body_required_string view "keeper_name" in
+    let* message = P.body_required_string view "message" in
     let* route = P.body_keeper_wake_route view in
     let* reply = P.body_result_delivery view in
     let* urgency = P.body_optional_string view "urgency" in
     let current delivery =
       Some { request; route = { W.id = request.schedule_id; keeper; delivery }
-           ; has_reply = Option.is_some reply }
+           ; message; has_reply = Option.is_some reply }
     in
     (match Keeper_access.operator_edits_definition ~keeper with
      | Error Keeper_access.Persons_keeper -> Ok None
@@ -73,7 +76,7 @@ let read_current ~config ~keeper_caller =
 
 let export ~config ~keeper_caller =
   let+ rows = read_current ~config ~keeper_caller in
-  List.map (fun row -> { schedule = row.route; has_reply = row.has_reply }) rows
+  List.map (fun row -> { schedule = row.route; has_reply = row.has_reply; recurrence = row.request.recurrence }) rows
 ;;
 
 (* Compare only this wake's effective inputs. A renamed unrelated cable is
@@ -91,12 +94,7 @@ let projected ~config bundle =
   match Settings_bundle.find_section bundle Settings_item.Patches with
   | None -> Ok current
   | Some section ->
-    let* incoming =
-      Masc_result_list.map (fun (doc : Settings_bundle.document) ->
-        let id = Name.to_string doc.name |> Filename.remove_extension in
-        Patch.parse_stored ~id doc.content |> Result.map_error Patch.parse_error_to_string)
-        section.documents
-    in
+    let* incoming = Masc_result_list.map W.read_patch section.documents in
     let replaced (stored : Patch.patch_doc) =
       List.exists (fun (patch : Patch.patch_doc) -> String.equal stored.id patch.id) incoming
     in
@@ -106,8 +104,7 @@ let projected ~config bundle =
 (* Ask the same pure engine that decides a due occurrence. During a
    handoff, require a usable path even with gates shut. A draft with two
    possible timings should not silently choose one at the time of save. *)
-let handoff ~has_reply (route : W.schedule) patches =
-  let* patches = patches in
+let tick_path ~message (route : W.schedule) patches gates =
   let patches = List.filter (fun (p : Patch.patch_doc) ->
     p.enabled && match p.authority with Owned _ -> false | Shared | Operator_authority -> true)
     patches
@@ -115,10 +112,9 @@ let handoff ~has_reply (route : W.schedule) patches =
   let envelope =
     Patchbay_producer.envelope
       (Schedule_due { schedule_id = route.id; occurrence_id = "workflow-preview"
-                    ; keeper_name = route.keeper; message = "" })
+                    ; keeper_name = route.keeper; message })
   in
-  let run gates =
-    Engine.step_trigger ~patches ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None)
+  Engine.step_trigger ~patches ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None)
       ~eval_gate:(fun ~assuming:_ _ -> gates) envelope
     |> List.find_map (function
       | Engine.Wake_keeper { keeper_name; wake; patch_id; cable_id; also_via; _ }
@@ -129,16 +125,22 @@ let handoff ~has_reply (route : W.schedule) patches =
       | Withheld_quorum_short _ | Withheld_gate_unread _ | Withheld_gate_shut _
       | Passed_on _ | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_panel_deliberate _
       | Trigger_patch_walk _ -> None)
-  in
+;;
+
+let handoff ~message ~has_reply (route : W.schedule) patches =
+  let* patches = patches in
+  let run = tick_path ~message route patches in
   match run Gate_shuts with
   | None ->
     let from = FC.out_jack_to_string { owner = FC.Mod_schedule route.id; port = FC.Out_schedule_tick } in
     Error (Printf.sprintf "%s → %s · 활성 패치에서 추가 조건 없이 받은함으로 이어지는 선이 필요합니다."
              from route.keeper)
-  | Some (_, _, FC.Wake_carry, _) when has_reply ->
-    Error "원래 대화에 답할 예약입니다. 즉시 깨움 또는 주기마다 모아서를 고르세요."
   | Some (patch, cable, wake, []) as clear when run Gate_opens = clear ->
-    Ok (patch, cable, FC.wake_mode_to_string wake)
+    (match wake with
+     | FC.Wake_carry when has_reply ->
+       Error "원래 대화에 답할 예약입니다. 즉시 깨움 또는 주기마다 모아서를 고르세요."
+     | Wake_carry | Wake_at_tick | Wake_now | Wake_steer ->
+       Ok (patch, cable, FC.wake_mode_to_string wake))
   | Some _ -> Error "같은 예약과 받은함을 잇는 선이 여러 개입니다. 전환할 선 하나를 남기세요."
 ;;
 
@@ -176,7 +178,7 @@ let compare_route ~keeper_caller ~patches current (route : W.schedule) =
       match route.delivery with
       | W.Queue priority -> Ok (`Queue priority, [])
       | W.Patchbay ->
-        let+ patch, cable, wake = handoff ~has_reply:current.has_reply route (Lazy.force patches) in
+        let+ patch, cable, wake = handoff ~message:current.message ~has_reply:current.has_reply route (Lazy.force patches) in
         `Patchbay, [ patch; cable; wake ]
     in
     let+ payload = P.reroute_recurring_wake request ~destination in
@@ -186,11 +188,13 @@ let compare_route ~keeper_caller ~patches current (route : W.schedule) =
     in
     let seen =
       let fields delivery =
-        [ W.delivery_name delivery; Option.value ~default:"" (W.urgency_name delivery) ]
+        `List [ `String (W.delivery_name delivery)
+              ; Option.fold ~none:`Null ~some:(fun value -> `String value) (W.urgency_name delivery) ]
       in
-      [ request.schedule_instance_id; stored.keeper ] @ fields stored.delivery @ fields route.delivery @ path
-      |> List.map (fun field -> `String field)
-      |> fun fields -> Plan.digest (Yojson.Safe.to_string (`List fields))
+      `List [ `String request.schedule_instance_id; `String stored.keeper
+            ; fields stored.delivery; fields route.delivery
+            ; `List (List.map (fun field -> `String field) path) ]
+      |> Yojson.Safe.to_string |> Plan.digest
     in
     let diff =
       Printf.sprintf "%s\n- %s\n+ %s%s%s" route.keeper (label stored.delivery)
@@ -221,11 +225,51 @@ let check_draft ~config ~keeper_caller routes patch =
     Result.map_error (fun error -> route.id ^ " · " ^ error) eligible) routes
 ;;
 
+(* Only a change to an existing schedule cable needs this read. If the
+   schedule still uses Patchbay, retain each way its occurrence can reach
+   the Keeper, including a waking path for a reply. A peer patch may have
+   taken over already. *)
+let preserve ~rows ~patches ~(existing : Patch.patch_doc) ~(candidate : Patch.patch_doc) =
+  let changed =
+    if not existing.enabled then [] else
+    List.filter_map (fun (c : Patchbay_signal.cable) ->
+      if candidate.enabled && candidate.authority = existing.authority && List.mem c candidate.cables
+      then None else FC.schedule_id_of_module_addr c.from_jack.owner) existing.cables
+  in
+  if changed = [] then Ok () else
+  let* current = Lazy.force rows in
+  let affected = List.filter (fun row ->
+      row.route.delivery = W.Patchbay && List.mem row.route.id changed) current in
+  if affected = [] then Ok () else
+  let* before = Lazy.force patches in
+  let after = candidate :: List.filter (fun (p : Patch.patch_doc) ->
+    not (String.equal p.id existing.id)) before in
+  Masc_result_list.iter (fun row ->
+    let reaches gates rack =
+      match tick_path ~message:row.message row.route rack gates with
+      | None -> false
+      | Some (_, _, wake, _) ->
+        (match wake with
+         | FC.Wake_carry -> not row.has_reply
+         | Wake_now | Wake_at_tick | Wake_steer -> true)
+    in
+    let loses gates = reaches gates before && not (reaches gates after) in
+    if loses Engine.Gate_shuts || loses Engine.Gate_opens then
+      Error (Printf.sprintf "%s → %s · 이 선을 끊으면 예약을 전달할 수 없습니다. 대기열 복귀를 먼저 저장하거나 다른 선을 연결하세요."
+               row.route.id row.route.keeper)
+    else Ok ()) affected
+;;
+
+let before_replace_patch ~config ~keeper_caller ~existing ~candidate =
+  preserve ~rows:(lazy (read_current ~config ~keeper_caller))
+    ~patches:(lazy (active_patches ~config)) ~existing ~candidate
+;;
+
 let plan ~config ~keeper_caller (file : W.t) =
-  if file.schedules = [] then Ok [] else
-  let* rows = read_current ~config ~keeper_caller in
+  let current = lazy (read_current ~config ~keeper_caller) in
+  let* rows = if file.schedules = [] then Ok [] else Lazy.force current in
   let patches = lazy (projected ~config file.documents) in
-  Masc_result_list.map (fun (route : W.schedule) ->
+  let* routes = Masc_result_list.map (fun (route : W.schedule) ->
     let* name = Name.of_string route.id |> Option.to_result ~none:"invalid schedule id" in
     let judgement =
       let* current = find rows route.id in
@@ -238,6 +282,20 @@ let plan ~config ~keeper_caller (file : W.t) =
     in
     Ok { Plan.item = Settings_item.Schedules; name; standing; seen; changes = []; notes = [] })
     file.schedules
+  in
+  let going_back id =
+    List.exists (fun (r : W.schedule) ->
+      String.equal r.id id && match r.delivery with Queue _ -> true | Patchbay -> false)
+      file.schedules
+    && List.exists (fun (r : Plan.row) ->
+      String.equal (Name.to_string r.name) id &&
+      match r.standing with Plan.Change _ -> true | Same | Add | Refused _ -> false) routes
+  in
+  let remaining = lazy (
+    let+ current = Lazy.force current in
+    List.filter (fun row -> not (going_back row.route.id)) current)
+  in
+  Ok (routes, preserve ~rows:remaining ~patches:(lazy (active_patches ~config)))
 ;;
 
 let write ~config current payload =
@@ -255,7 +313,7 @@ let write ~config current payload =
           ~passes_per_run:(P.runner_passes_per_run P.Keeper_wake)
           ~timing_update:Schedule_store.Keep_timing
           ~expected_instance_id:r.schedule_instance_id
-          ~schedule_id:r.schedule_id ~requested_by:r.requested_by ~scheduled_by:r.scheduled_by
+          ~schedule_id:r.schedule_id ~requested_at:r.requested_at ~requested_by:r.requested_by ~scheduled_by:r.scheduled_by
           ~due_at:r.due_at ?expires_at:r.expires_at ~payload ~source:r.source
           ~recurrence:r.recurrence ())
   in

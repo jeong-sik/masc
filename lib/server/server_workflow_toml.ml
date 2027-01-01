@@ -162,6 +162,12 @@ let parse source =
   make sections schedules
 ;;
 
+let read_patch (doc : Bundle.document) =
+  let name = Bundle.Document_name.to_string doc.name in
+  let* id = Filename.chop_suffix_opt ~suffix name |> Option.to_result ~none:"expected a patch name" in
+  Patchbay_toml.parse_stored ~id doc.content |> Result.map_error Patchbay_toml.parse_error_to_string
+;;
+
 let quote = Otoml_strings.quote
 
 (* A quoted value instead of a literal block when TOML would reinterpret a

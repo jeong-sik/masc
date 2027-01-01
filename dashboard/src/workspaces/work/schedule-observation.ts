@@ -3,6 +3,8 @@ import {
   type ScheduleStatus, type UnknownStatus,
 } from './schedule-status'
 import { repeatWords } from './schedule-words'
+import { readRepeat, type ScheduleRepeat } from '../../lib/schedule-repeat'
+export { readRepeat, type ScheduleRepeat } from '../../lib/schedule-repeat'
 import { type ScheduleFailureItem } from './types'
 import { resolveCopy } from '../../lib/copy'
 import { dispatchReading, runReading, scheduleReading, turnReading, type ScheduleReading } from './schedule-run-reading'
@@ -89,12 +91,6 @@ export interface ScheduleRun {
   readonly reaction: ScheduleReaction | null
   readonly error: string | null
 }
-
-export type ScheduleRepeat =
-  | { readonly kind: 'one_shot' }
-  | { readonly kind: 'interval'; readonly seconds: number }
-  | { readonly kind: 'daily'; readonly hour: number; readonly minute: number; readonly second: number; readonly zone: string }
-  | { readonly kind: 'cron'; readonly expression: string; readonly zone: string }
 
 export type ScheduleDefinition =
   | { readonly kind: 'keeper'; readonly keeper: string; readonly message: string; readonly title: string | null
@@ -200,30 +196,6 @@ export interface ScheduleDetail {
   readonly wakes: readonly ScheduleRun[]
   readonly priorWakes: readonly ScheduleRun[]
   readonly retention: number | null
-}
-
-export function readRepeat(raw: unknown): ScheduleRepeat | null {
-  if (!isRecord(raw)) return null
-  const zone = asNonEmptyString(raw.timezone)
-  switch (raw.kind) {
-    case 'one_shot': return { kind: 'one_shot' }
-    case 'interval': {
-      const seconds = asSafeInt(raw.interval_sec)
-      return seconds !== null ? { kind: 'interval', seconds } : null
-    }
-    case 'daily': {
-      const hour = asSafeInt(raw.hour)
-      const minute = asSafeInt(raw.minute)
-      const second = asSafeInt(raw.second)
-      return hour !== null && minute !== null && second !== null && zone
-        ? { kind: 'daily', hour, minute, second, zone } : null
-    }
-    case 'cron': {
-      const expression = asNonEmptyString(raw.expression)
-      return expression && zone ? { kind: 'cron', expression, zone } : null
-    }
-    default: return null
-  }
 }
 
 function readWatch(body: Record<string, unknown>): Extract<ScheduleDefinition, { kind: 'keeper' }>['watch'] | undefined {

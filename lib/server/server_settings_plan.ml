@@ -44,6 +44,7 @@ type context =
   { config : Workspace.config
   ; runtime_config_path : string
   ; bundle : Bundle.t
+  ; before_replace_patch : Patch_store.replacement_check option
   ; groups_here : (string list, string) result Lazy.t
   ; keepers_here : (string list, string) result Lazy.t
   ; ended_schedules : (string list, string) result Lazy.t
@@ -304,7 +305,14 @@ let patch context ~here_text ~name content =
       ~some:(fun here -> String.equal (Patchbay_toml.to_toml_string here) text)
       here
   in
-  let* () = if same then Ok () else check_patch context ~here ~id patch in
+  let* () =
+    if same then Ok ()
+    else
+      let* () = check_patch context ~here ~id patch in
+      match context.before_replace_patch, here with
+      | Some check, Some existing -> check ~existing ~candidate:patch
+      | None, _ | Some _, None -> Ok ()
+  in
   Ok (unchanged text)
 ;;
 
@@ -693,7 +701,7 @@ let judge_section context ~bundled_skills (section : Bundle.section) =
   | Item.Schedules -> documents (schedule context)
 ;;
 
-let context ~(config : Workspace.config) ~bundled_skills bundle =
+let context ?before_replace_patch ~(config : Workspace.config) ~bundled_skills bundle =
   let names_here item =
     lazy
       (Capture.read_here ~config ~bundled_skills item
@@ -704,6 +712,7 @@ let context ~(config : Workspace.config) ~bundled_skills bundle =
     Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:config.base_path
   in
   { config
+  ; before_replace_patch
   ; runtime_config_path
   ; bundle
   ; groups_here = names_here Item.Groups
@@ -726,8 +735,8 @@ let judge ~config ~bundled_skills bundle item =
   | Some section -> judge_section (context ~config ~bundled_skills bundle) ~bundled_skills section
 ;;
 
-let plan ~config ~bundled_skills (bundle : Bundle.t) =
-  let context = context ~config ~bundled_skills bundle in
+let plan ?before_replace_patch ~config ~bundled_skills (bundle : Bundle.t) =
+  let context = context ?before_replace_patch ~config ~bundled_skills bundle in
   List.concat_map (judge_section context ~bundled_skills) bundle.sections
   |> List.map (fun judged -> judged.row)
 ;;

@@ -79,8 +79,8 @@ let draft ~config ~keeper_caller ~patch_id ~wake targets =
 ;;
 
 let preview ~config ~keeper_caller (file : Workflow.t) =
-  let documents = Plan.plan ~config ~bundled_skills:[] file.documents in
-  let+ rows = Routes.plan ~config ~keeper_caller file in
+  let+ rows, before_replace_patch = Routes.plan ~config ~keeper_caller file in
+  let documents = Plan.plan ~before_replace_patch ~config ~bundled_skills:[] file.documents in
   documents @ rows
 ;;
 
@@ -88,10 +88,23 @@ let apply ~config ~agent ~keeper_caller (file : Workflow.t) chosen =
   let schedules, documents =
     List.partition (fun (selection : Apply.chosen) -> selection.item = Item.Schedules) chosen
   in
-  let saved = Apply.apply ~config ~agent ~keeper_caller ~bundled_skills:[] file.documents documents in
-  match schedules with
-  | [] -> saved
-  | _ :: _ ->
-    let routes = Routes.apply ~config ~agent ~keeper_caller file.schedules schedules in
-    saved @ routes
+  let before, after =
+    List.partition (fun (s : Apply.chosen) ->
+      List.exists (fun (route : Workflow.schedule) ->
+        String.equal s.name route.id &&
+        match route.delivery with Queue _ -> true | Patchbay -> false)
+        file.schedules) schedules
+  in
+  let change = function
+    | [] -> []
+    | selected -> Routes.apply ~config ~agent ~keeper_caller file.schedules selected
+  in
+  (* A return to the queue precedes any removal. Check the actual remaining
+     users under the patch lock even if a return was not selected or failed. *)
+  let returned = change before in
+  let before_replace_patch = Routes.before_replace_patch ~config ~keeper_caller in
+  let saved = Apply.apply ~before_replace_patch ~config ~agent ~keeper_caller
+      ~bundled_skills:[] file.documents documents in
+  let handed_off = change after in
+  returned @ saved @ handed_off
 ;;

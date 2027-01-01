@@ -1,5 +1,6 @@
 (** Admin operations on one workflow. Settings retain their own storage
-    and locks. A schedule edit runs last against the patches actually saved. *)
+    and locks. Queue returns go first. A handoff to Patchbay runs last,
+    against the patches actually saved. *)
 
 type exported =
   { toml : string

@@ -8,6 +8,7 @@
  */
 
 import { apiMutate, apiReadOnce } from '../core/transport'
+import { readRepeat, type ScheduleRepeat } from '../lib/schedule-repeat'
 import { asString } from '../lib/json-coerce'
 import { isRecord } from '../lib/type-guards'
 
@@ -315,6 +316,7 @@ export interface WorkflowSchedule {
   readonly delivery: 'queue' | 'patchbay'
   readonly urgency: string | null
   readonly hasReply: boolean
+  readonly repeat: Exclude<ScheduleRepeat, { kind: 'one_shot' }>
 }
 
 export type DraftWake = 'now' | 'at_tick' | 'carry'
@@ -330,8 +332,10 @@ function workflowSchedule(raw: unknown): WorkflowSchedule {
   if (!isRecord(raw) || typeof raw.has_reply !== 'boolean'
       || (raw.delivery !== 'queue' && raw.delivery !== 'patchbay')
       || typeof raw.id !== 'string' || !raw.id.trim()) throw new Error('Expected a recurring wake')
+  const repeat = readRepeat(raw.recurrence)
+  if (!repeat || repeat.kind === 'one_shot') throw new Error('Expected a recurrence')
   return {
-    id: raw.id, keeper: decodeText(raw.keeper, 'Keeper'), delivery: raw.delivery,
+    repeat, id: raw.id, keeper: decodeText(raw.keeper, 'Keeper'), delivery: raw.delivery,
     hasReply: raw.has_reply, urgency: raw.urgency === null ? null : decodeText(raw.urgency, 'urgency'),
   }
 }
@@ -371,13 +375,32 @@ export function exportWorkflow(items: readonly WorkflowItem[], signal: AbortSign
   )
 }
 
+interface WorkflowPatch {
+  readonly enabled: boolean
+  readonly cables: number
+}
+
+export interface WorkflowRow extends PlanRow {
+  readonly patch?: WorkflowPatch
+}
+
 export function previewWorkflow(toml: string, signal: AbortSignal) {
-  return apiReadOnce<readonly PlanRow[]>(
+  return apiReadOnce<readonly WorkflowRow[]>(
     { method: 'POST', path: '/api/v1/settings/workflow/preview', body: { toml }, cache: 'no-store' },
     {
       signal,
       decode: (raw) => {
         if (!isRecord(raw) || raw.ok !== true) throw new Error('Expected the workflow preview')
+        const patches = new Map<string, WorkflowPatch>()
+        for (const entry of decodeList(raw.patches, 'patches', value => value)) {
+          if (!isRecord(entry) || typeof entry.enabled !== 'boolean'
+              || typeof entry.cables !== 'number' || !Number.isSafeInteger(entry.cables) || entry.cables < 0) {
+            throw new Error('Expected a patch summary')
+          }
+          const name = decodeText(entry.name, 'patch name')
+          if (patches.has(name)) throw new Error('Repeated patch')
+          patches.set(name, { enabled: entry.enabled, cables: entry.cables })
+        }
         const rows = decodePlan(raw)
         const names = new Set<string>()
         for (const row of rows) {
@@ -385,7 +408,12 @@ export function previewWorkflow(toml: string, signal: AbortSignal) {
           if (names.has(key) || !WORKFLOW_ITEMS.some(item => item === row.item)) throw new Error('Unexpected preview row')
           names.add(key)
         }
-        return rows
+        return rows.map(row => {
+          if (row.item !== 'patches' || row.standing.kind === 'refused') return row
+          const patch = patches.get(row.name)
+          if (!patch) throw new Error('Missing patch summary')
+          return { ...row, patch }
+        })
       },
     },
   )

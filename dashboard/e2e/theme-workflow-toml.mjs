@@ -5,9 +5,9 @@ import { parse } from 'smol-toml'
 import { resizeDashboard } from './theme-inspection.mjs'
 
 const schedules = [
-  { id: 'office-morning-brief', keeper: 'reports', urgency: 'normal', has_reply: true, delivery: 'queue' },
-  { id: 'office-ledger', keeper: 'ledger', urgency: null, has_reply: false, delivery: 'queue' },
-  { id: 'afternoon', keeper: 'reports', urgency: null, has_reply: false, delivery: 'patchbay' },
+  { id: 'office-morning-brief', keeper: 'reports', recurrence: { kind: 'cron', expression: '15 8 * * 1', timezone: 'Asia/Seoul' }, urgency: 'normal', has_reply: true, delivery: 'queue' },
+  { id: 'office-ledger', keeper: 'ledger', recurrence: { kind: 'daily', hour: 8, minute: 5, second: 0, timezone: 'Asia/Seoul' }, urgency: null, has_reply: false, delivery: 'queue' },
+  { id: 'afternoon', keeper: 'reports', recurrence: { kind: 'interval', interval_sec: 900 }, urgency: null, has_reply: false, delivery: 'patchbay' },
 ]
 const original = 'version = 1\n' + schedules.map(s =>
   `\n[[schedules]]\nid = "${s.id}"\nkeeper = "${s.keeper}"\ndelivery = "${s.delivery}"\n` +
@@ -65,7 +65,7 @@ export async function checkWorkflowToml({ page, origin, size, capture }) {
     const answer = {
       export: { toml: original, schedules, omitted: 0, lock_warnings: [] },
       draft: { toml: prepared },
-      preview: { rows: plan },
+      preview: { rows: plan, patches: [{ name: 'office-start.toml', enabled: true, cables: 2 }] },
       apply: { rows: plan.map(({ name, item }, i) => ({ name, item, outcome: { kind: i === 2 ? 'conflict' : 'written' } })) },
     }[action]
     if (request.method() !== 'POST' || !answer) return route.abort()
@@ -101,6 +101,7 @@ export async function checkWorkflowToml({ page, origin, size, capture }) {
   await capture(page, size + '-workflow-file')
   await action('compare').click()
   await action('all').waitFor()
+  await page.getByText('저장 후 켜짐 · 연결 2개', { exact: true }).waitFor()
   assert.ok(await action('apply').isDisabled())
   await action('all').check()
   await action('text').fill(source + '\n# reviewed')

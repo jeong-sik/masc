@@ -76,7 +76,8 @@ val digest : string -> string
 (** What {!row.seen} says of a text. A Skill folder has its revision there. *)
 
 val plan
-  :  config:Workspace.config
+  :  ?before_replace_patch:Patchbay_patch_store.replacement_check
+  -> config:Workspace.config
   -> bundled_skills:Builtin_skill_package.package list
   -> Settings_bundle.t
   -> row list

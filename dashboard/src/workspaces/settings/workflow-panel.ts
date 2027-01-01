@@ -4,7 +4,7 @@ import { html } from '../../lib/html'
 import { holdUnsaved } from '../../core/unsaved'
 import {
   WORKFLOW_ITEMS, applyWorkflow, draftWorkflow, exportWorkflow, previewWorkflow,
-  type DraftWake, type Outcome, type PlanRow, type WorkflowItem, type WorkflowSchedule,
+  type DraftWake, type Outcome, type WorkflowRow, type WorkflowItem, type WorkflowSchedule,
 } from '../../api/settings-transfer'
 import { SETTINGS_ITEM_LABEL } from './settings-item-label'
 import { canBeSaved, settingKey, wentWell, WorkflowRows } from './settings-import-panel'
@@ -33,9 +33,9 @@ type Step =
   | { kind: 'replace'; next: Document }
   | { kind: 'compare' }
   | { kind: 'error'; message: string }
-  | { kind: 'review'; rows: readonly PlanRow[] }
-  | { kind: 'saving'; rows: readonly PlanRow[] }
-  | { kind: 'result'; rows: readonly PlanRow[]; outcomes: ReadonlyMap<string, Outcome> }
+  | { kind: 'review'; rows: readonly WorkflowRow[] }
+  | { kind: 'saving'; rows: readonly WorkflowRow[] }
+  | { kind: 'result'; rows: readonly WorkflowRow[]; outcomes: ReadonlyMap<string, Outcome> }
 
 function download(text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/toml;charset=utf-8' }))
@@ -65,6 +65,7 @@ export function WorkflowPanel() {
   const rows = 'rows' in step ? step.rows : []
   const available = rows.filter(canBeSaved)
   const chosen = available.filter(row => selected.has(settingKey(row)))
+  const enabled = chosen.filter(row => row.patch?.enabled).length
   const outcomes = step.kind === 'result' ? step.outcomes : new Map<string, Outcome>()
   const saved = [...outcomes.values()].filter(wentWell).length
 
@@ -236,7 +237,7 @@ export function WorkflowPanel() {
         ${step.kind === 'edit' && html`<p>비교하면 항목별 차이와 저장할 수 없는 이유를 확인할 수 있습니다.</p>`}
         ${'rows' in step && html`
           ${step.kind === 'review' && available.length > 0 && html`
-            <p>저장할 항목을 고르세요. 켜진 패치는 저장하면 동작합니다. 예약은 선택한 패치를 저장한 뒤 다시 검사합니다. 항목별로 저장되며 실패한 항목은 따로 표시합니다.</p>
+            <p>저장할 항목을 고르세요. 대기열 복귀 → 설정 문서 → 패치베이 전환 순으로 저장합니다. 켜진 패치는 즉시 동작합니다. 실패한 항목은 따로 표시합니다.</p>
             <label><input type="checkbox" checked=${chosen.length === available.length}
               onChange=${() => setSelected(new Set(chosen.length === available.length ? [] : available.map(settingKey)))}
               data-testid="workflow-all" /> 저장 가능한 항목 모두 선택</label>
@@ -251,8 +252,11 @@ export function WorkflowPanel() {
         `}
       </div>
       <div className="wf-dock">
-        <span>${step.kind === 'review' ? `변경 ${available.length}개 중 ${chosen.length}개 선택`
-          : step.kind === 'result' ? `반영 확인 ${saved}개` : changed ? '편집 중' : '서버 저장 전'}</span>
+        <span role="status">${step.kind === 'review'
+          ? `변경 ${available.length}개 중 ${chosen.length}개 선택${enabled ? ` · 저장 후 켜짐 ${enabled}개` : ''}`
+          : step.kind === 'result'
+            ? `반영 확인 ${saved}개${outcomes.size > saved ? ` · 확인 필요 ${outcomes.size - saved}개` : ''}`
+            : step.kind === 'draft' ? '초안 만드는 중…' : changed ? '편집 중' : '서버 저장 전'}</span>
         <div className="wf-actions">
           <button type="button" className="btn-ghost" disabled=${locked || !source.text.trim()} onClick=${compare}
             data-testid="workflow-compare">${step.kind === 'compare' ? '비교 중…' : 'rows' in step ? '다시 비교' : '변경 비교'}</button>

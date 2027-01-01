@@ -32,6 +32,7 @@ type place =
   ; agent : string
   ; keeper_caller : Keeper_access.caller
   ; config_root : string
+  ; before_replace_patch : Patch_store.replacement_check option
   }
 
 (* One document to write: [here] is the text its judgement was made against. *)
@@ -196,7 +197,7 @@ let patch_revision ~id text =
   |> Result.map_error (fun error -> Refused (Patchbay_toml.parse_error_to_string error))
 ;;
 
-let write_patch { config; agent; _ } { name; here; text } =
+let write_patch { config; agent; before_replace_patch; _ } { name; here; text } =
   let id = stem name in
   let caller = Patchbay_toml.Operator (Patchbay_toml.Owner.of_string agent) in
   let store () =
@@ -207,7 +208,12 @@ let write_patch { config; agent; _ } { name; here; text } =
         patch_revision ~id judged |> Result.map (fun revision -> Patch_store.Revision revision)
     in
     let* toml = Plan.patch_submission ~id text |> refuse in
-    match Patch_store.save ~config ~caller ~replaces ~id ~toml with
+    let save =
+      match before_replace_patch with
+      | None -> Patch_store.save
+      | Some before_replace -> Patch_store.save_with_check ~before_replace
+    in
+    match save ~config ~caller ~replaces ~id ~toml with
     | Patch_store.Saved (_ : Patchbay_toml.patch_doc) -> Ok Written
     | Patch_store.Save_already_exists _ | Patch_store.Save_revision_conflict _ -> Error Conflict
     | Patch_store.Save_validation_failure reason
@@ -630,11 +636,12 @@ let apply_document place (judged : Plan.judged list) (chosen : chosen) =
     { chosen; outcome })
 ;;
 
-let apply ~(config : Workspace.config) ~agent ~keeper_caller ~bundled_skills bundle chosen =
+let apply ?before_replace_patch ~(config : Workspace.config) ~agent ~keeper_caller ~bundled_skills bundle chosen =
   let place =
     { config
     ; agent
     ; keeper_caller
+    ; before_replace_patch
     ; config_root =
         Config_dir_resolver.config_root_path_for_base_path ~base_path:config.base_path
     }

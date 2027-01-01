@@ -3,6 +3,7 @@ import { html } from '../../lib/html'
 import { PATCH_SLUG_MAX_LEN, validatePatchSlug } from '../../lib/patchbay-slug'
 import { WAKE_OPTIONS } from '../../patchbay/patchbay-model'
 import type { DraftWake, WorkflowSchedule } from '../../api/settings-transfer'
+import { repeatWords } from '../work/schedule-words'
 import { toggled } from './toggled'
 
 interface Props {
@@ -22,7 +23,7 @@ export function WorkflowScheduleDraft({ schedules, locked, create, close }: Prop
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const queue = schedules.filter(row => row.delivery === 'queue')
   const needle = query.toLowerCase().trim()
-  const shown = queue.filter(row => [row.keeper, row.id].some(text => text.toLowerCase().includes(needle)))
+  const shown = queue.filter(row => [row.keeper, row.id, repeatWords(row.repeat) ?? ''].some(text => text.toLowerCase().includes(needle)))
   const picked = queue.filter(row => selected.has(row.id))
   const needsReply = picked.some(row => row.hasReply)
   const hidden = picked.filter(row => !shown.includes(row)).length
@@ -47,7 +48,7 @@ export function WorkflowScheduleDraft({ schedules, locked, create, close }: Prop
       </div>
       <p>대기열로 직접 보내는 예약 ${queue.length}개 · 이미 연결된 예약 ${schedules.length - queue.length}개</p>
       ${queue.length === 0 ? html`<p>옮길 수 있는 반복 예약이 없습니다.</p>` : html`
-        <input type="search" value=${query} placeholder="예약 ID 또는 Keeper 검색" aria-label="예약 검색" disabled=${locked}
+        <input type="search" value=${query} placeholder="Keeper, 예약 ID, 반복 시각 검색" aria-label="예약 검색" disabled=${locked}
           onInput=${(event: SyntheticEvent<HTMLInputElement>) => setQuery(event.currentTarget.value)} />
         <div className="wf-title">
           <label><input type="checkbox" checked=${all} onChange=${chooseShown} disabled=${locked || !shown.length} />
@@ -60,8 +61,9 @@ export function WorkflowScheduleDraft({ schedules, locked, create, close }: Prop
             <label key=${row.id}>
               <input type="checkbox" value=${row.id} checked=${selected.has(row.id)}
                 onChange=${() => setSelected(before => toggled(before, row.id))} disabled=${locked} />
-              <span>${row.id} → <strong>${row.keeper}</strong>
+              <span><strong>${row.keeper}</strong> · ${repeatWords(row.repeat)}
                 ${row.hasReply && ' · 원래 대화에 답장'}${row.urgency !== null && ` · 긴급도 ${row.urgency}`}
+                <span className="wf-schedule-id mono">${row.id}</span>
               </span>
             </label>`)}
         </div>

@@ -34,6 +34,9 @@ val parse : string -> (t, string) result
 val document_items : Settings_item.t list
 (** The settings documents the workflow may carry, excluding schedules. *)
 
+val read_patch : Settings_bundle.document -> (Patchbay_toml.patch_doc, string) result
+(** Read a patch document with exactly the id used for the write. *)
+
 val render : t -> (string, string) result
 (** Writes full TOML documents as single values so their comments, quoting
     and any keys named like workflow fields survive an edit. *)

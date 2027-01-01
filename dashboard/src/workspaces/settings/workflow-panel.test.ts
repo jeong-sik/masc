@@ -8,8 +8,8 @@ import { WorkflowPanel } from './workflow-panel'
 
 const toml = 'version = 1\n[[schedules]]\nid = "a.m."\nkeeper = "reports"\ndelivery = "queue"\n'
 const revised = toml.replace('"queue"', '"patchbay"')
-const a = { id: 'a.m.', keeper: 'reports', urgency: 'normal', has_reply: true, delivery: 'queue' }
-const b = { id: 'noon', keeper: 'news', urgency: null, has_reply: false, delivery: 'queue' }
+const a = { id: 'a.m.', keeper: 'reports', recurrence: { kind: 'daily', hour: 8, minute: 30, second: 0, timezone: 'Asia/Seoul' }, urgency: 'normal', has_reply: true, delivery: 'queue' }
+const b = { id: 'noon', keeper: 'news', recurrence: { kind: 'interval', interval_sec: 900 }, urgency: null, has_reply: false, delivery: 'queue' }
 const wired = { ...b, id: 'evening', delivery: 'patchbay' }
 const exported = { ok: true, toml, schedules: [a, b, wired], omitted: 1, lock_warnings: [] }
 const patch = { item: 'patches', name: 'morning.toml', seen: null }
@@ -17,6 +17,7 @@ const wake = { item: 'schedules', name: 'a.m.', seen: 'b'.repeat(64) }
 const notes = { notes: [], changes: [] }
 const preview = {
   ok: true,
+  patches: [{ name: patch.name, enabled: true, cables: 1 }],
   rows: [
     { ...patch, ...notes, standing: { kind: 'add' } },
     { ...wake, ...notes, standing: { kind: 'change', diff: 'reports\n- queue\n+ patchbay' } },
@@ -79,6 +80,7 @@ describe('워크플로 TOML', () => {
     fireEvent.click(ui().getByRole('checkbox', { name: /그대로인 항목/ }))
     expect(ui().getByText('noon')).toBeTruthy()
     expect(ui().getByText('수신자 확인 필요')).toBeTruthy()
+    expect(ui().getByText('저장 후 켜짐 · 연결 1개')).toBeTruthy()
     fireEvent.click(ui().getByRole('checkbox', { name: /a\.m\./ }))
     expect(button('apply').disabled).toBe(false)
     input(revised + '# changed')
@@ -94,6 +96,7 @@ describe('워크플로 TOML', () => {
     press('compose')
     const panel = within(await ui().findByTestId('workflow-composer'))
     expect(panel.queryByText(/evening/)).toBeNull()
+    expect(panel.getByRole('checkbox', { name: /a\.m\./ }).parentElement?.textContent).toContain('08:30')
     fireEvent.input(panel.getByRole('textbox'), { target: { value: 'morning' } })
     fireEvent.change(panel.getByRole('combobox'), { target: { value: 'carry' } })
     fireEvent.click(panel.getByRole('checkbox', { name: /a\.m\./ }))
@@ -126,6 +129,7 @@ describe('워크플로 TOML', () => {
     ])
     expect(container.querySelector('[data-outcome="written"]')).toBeTruthy()
     expect(container.querySelector('[data-outcome="conflict"]')).toBeTruthy()
+    expect(container.querySelector('.wf-dock')?.textContent).toContain('확인 필요 1개')
     expect(button('apply').disabled).toBe(true)
     press('compare')
     await ui().findByTestId('workflow-all')

@@ -974,6 +974,28 @@ let test_settings_transfer_routes () =
   check string "Keeper round-trips without changes" "same"
     (row unchanged |> member "standing" |> member "kind" |> to_string);
   let changed = "version = 1\n[keepers]\nalpha = '''\n[keeper]\ninstructions = \"Second edition\"\nalways_allow = false\n'''\n" in
+  let new_patch = {|version = 1
+[patches]
+daily = '''
+[patch]
+name = "Morning"
+enabled = false
+[[cables]]
+id = "start"
+from = "schedule:daily.out.tick"
+to = "keeper:alpha.in.inbox"
+wake = "now"
+when = "any"
+'''
+|} in
+  let reviewed = post_workflow "preview" new_patch [] in
+  check int "new patch preview" 200 reviewed.status;
+  (match Yojson.Safe.from_string reviewed.body |> member "patches" |> to_list with
+   | [patch] ->
+     check string "the patch that will be stored" "daily.toml" (patch |> member "name" |> to_string);
+     check bool "still off" false (patch |> member "enabled" |> to_bool);
+     check int "one cable" 1 (patch |> member "cables" |> to_int)
+   | _ -> fail "a new patch needs one preview");
   let seen_workflow = row (post_workflow "preview" changed []) |> member "seen" in
   let accept text =
     post_workflow "apply" text [ "selected", `List [ chosen seen_workflow ] ]

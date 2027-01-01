@@ -190,16 +190,23 @@ to its page after the letters that follow it, so there the worker waits until ea
 and each break shows.
 
 Some other apps say that they take a text, and leave the field as it was. When neither the
-caret nor the text has changed after three seconds, the worker types there, too. A field
-that does not tell both gets only keys, as nobody could say whether it has the text. A page
-can be busy for that long, so there the step fails. It also fails when a field still holds
-what it did before, or nothing, after it was filled. What comes next would send that. When
-a field hides its text, no longer tells it, or has made something else of it, as of a phone
-number that gets its dashes, the answer says so and the run goes on.
+caret nor the text has changed after three seconds, the step fails. The app could still put
+the text in, and keys would write it a second time. The Keeper looks at the field, and the
+next text goes in there key by key. A field that does not tell both gets only keys from the
+start.
+
+A fill fails, too, when the field still holds what it did before, holds nothing, or does not
+say what it holds. What comes next would send that. When a field hides its text, or has made
+something else of it, as of a phone number that gets its dashes, the answer says so and the
+run goes on. A new password can be as long as the old one. The worker empties such a field
+first, and sees the new one come in.
 
 After the keys for a page the worker compares the whole field with what it should hold. The
 step fails when the old text is still there. A terminal in a page hands every key to its
-shell and says that its field is empty, so that alone does not hold up the run.
+shell, and its field stays empty. There the worker compares pictures of the window from
+before and after the keys. When more than a caret has changed, the run goes on, and the
+answer says that the field does not show the text. When nothing has, the step fails. A page
+at rest draws nothing, so there it fails, too, and the answer says why.
 
 An app that has just opened something can be busy with it, as a chat with a long history
 is, and answers nobody in that time. A look, and the last one of a run, wait some seconds

@@ -110,7 +110,7 @@ final class Canvas: NSView {
     }
 }
 
-/// It says that it takes a text as a whole, and leaves everything as it is. Keys write in it.
+/// It says that it takes a text as a whole, and leaves everything as it is. Only keys write in it.
 final class KeysOnly: NSTextView {
     override func setAccessibilitySelectedText(_ text: String?) { Diary.note("ignored", ["text": text ?? ""]) }
 }

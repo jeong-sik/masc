@@ -155,6 +155,9 @@ module Make (Mac : S) = struct
       if Eye.Squares.is_empty moving then None else Some (window, moving) in
     run.restless <- Option.bind run.restless still_moving
 
+  let what_never_rests run =
+    Option.bind (Result.to_option (window run)) (fun window -> Option.bind run.restless (of_its_size window))
+
   (* -- The steps. -- *)
 
   let only ?doubt ?outcome said = Ok { Aim.said; doubt; outcome }
@@ -330,7 +333,7 @@ module Make (Mac : S) = struct
     | Hover over -> alone (act run (fun aim -> Hand_of.hover aim over))
     | Scroll { over; right; down } -> alone (act run (fun aim -> Hand_of.scroll aim run.eye over ~right ~down))
     | Fill { element; text } -> alone (act run (fun aim -> Typing_of.fill aim element text))
-    | Type text -> alone (act run (fun aim -> Typing_of.text aim text))
+    | Type text -> alone (act run (fun aim -> Typing_of.text aim run.eye ?besides:(what_never_rests run) text))
     | Press { key; called; times } -> alone (act run (fun aim -> Typing_of.key aim key ~called ~times))
     | Menu { path; of_ } -> alone (act run (fun aim -> Hand_of.menu aim path of_))
     | Wait time -> wait run time; alone (only ("waited " ^ Words.seconds time))

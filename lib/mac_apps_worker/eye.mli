@@ -54,6 +54,9 @@ module Make (Mac : S) : sig
   (** Whether the window looks different from now, each time that it is asked. A text
       that has gone on by a point is enough. [None] when macOS gives no picture. *)
 
+  val moves : t -> ?besides:Squares.t -> window -> (unit -> bool) option
+  (** The same for more than the caret of a text, and for the window without these parts of it. *)
+
   val keep : t -> window list -> unit
   (** These are all the windows there are. *)
 end

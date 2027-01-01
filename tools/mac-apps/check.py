@@ -218,14 +218,18 @@ def texts_go_in_as_they_are(s: Stage) -> None:
 
 
 @behind
-def what_ignores_a_text_gets_it_with_keys(s: Stage) -> None:
+def what_ignores_a_text_gets_keys_the_next_time(s: Stage) -> None:
+    """It says that it takes one. The Keeper looks before the text goes in again."""
     look = s.look()
-    ran = s.run(click(look.number('text area "Keys only"')), write("aB 한"), click(look.number('button "Save"')))
-    s.went_well(ran)
-    s.expect([row["text"] for row in s.target.rows("ignored")] == ["aB 한"], "it says that it takes one", s.target.rows())
-    s.expect(s.texts() == {"Keys only": "aB 한"}, "and has it once", s.texts())
+    steps = click(look.number('text area "Keys only"')), write("aB 한"), click(look.number('button "Save"'))
+    first = s.run(*steps)
+    s.expect(first.failure is not None and not s.target.rows("text", "pressed"), "the first run goes no further",
+             [first.failure, s.target.rows("text", "pressed")])
+    s.went_well(s.run(*steps))
+    s.expect([row["text"] for row in s.target.rows("ignored")] == ["aB 한"], "only the first text comes as a whole",
+             s.target.rows())
+    s.expect(s.texts() == {"Keys only": "aB 한"}, "the field has it once", s.texts())
     s.expect(s.target.names("pressed") == ["Save"], "before the next step", s.target.rows("pressed", "text"))
-    s.fact("it takes so many seconds", round(ran.seconds, 2))
 
 
 @behind
@@ -1359,17 +1363,34 @@ def shown_over_the_app_in_front(s: Stage) -> Answer:
     return look
 
 
-def a_run_goes_on_where_a_page_does_not_show_a_text(s: Stage) -> None:
-    """It hides a password, and the field of a terminal stays empty."""
+def a_run_goes_on_where_a_field_does_not_show_its_text(s: Stage) -> None:
+    """It hides a password, and a terminal shows its command somewhere else. Nothing is sent when it got no key."""
     with electron(s) as diary:
         look = shown_over_the_app_in_front(s)
-        secret = step("fill", element=look.number('secure text field "Secret"'), text="s3cret")
-        s.went_well(s.worker.run(look.window, secret, click(look.number('button "Send"'))))
+        secret, send = look.number('secure text field "Secret"'), click(look.number('button "Send"'))
+        for password in ("s3cret", "h1dden"):
+            s.went_well(s.worker.run(look.window, step("fill", element=secret, text=password), send))
         rows = [row for row in diary.rows("text", "pressed") if row["name"] in ("Secret", "Send")]
-        s.expect([(row["what"], row.get("holds")) for row in rows[-2:]] == [("text", "s3cret"), ("pressed", None)],
-                 "the page has the password before the button is pressed", rows)
-        s.went_well(s.worker.run(look.window, click(look.number('text area "Shell"')), write("ls -l"), press("Enter")))
+        s.expect([row.get("holds", "Send") for row in rows] == ["s3cret", "Send", "", "h1dden", "Send"],
+                 "the page has each password before the button is pressed, and is empty between the two", rows)
+        s.went_well(s.worker.run(look.window, click(secret), press("Meta+a"), write("kept 1"), send))
+        rows = [row for row in diary.rows("text", "pressed") if row["name"] in ("Secret", "Send")]
+        s.expect([row.get("holds", "Send") for row in rows[-2:]] == ["kept 1", "Send"],
+                 "and the one that is typed over the last of them", rows[-8:])
+        command = click(look.number('text area "Shell"')), write("ls -l"), press("Enter")
+        s.went_well(s.worker.run(look.window, *command))
         s.expect([row["holds"] for row in diary.rows("command")] == ["ls -l"], "the terminal gets its command once",
+                 diary.rows("key", "command"))
+        deaf = s.worker.run(look.window, click(look.number('text field "Deaf"')), write("ls -l"), send)
+        s.expect(deaf.failure is not None and diary.names("pressed").count("Send") == 3,
+                 "nothing is sent from a field that stays empty", [deaf.failure, diary.rows("pressed")])
+        put_up_cover(s.cover)
+        s.expect(rests(s, "Electron", look.window), "the page rests")
+        unseen = s.worker.run(look.window, *command)
+        s.expect("nothing of this window shows" in (unseen.failure or ""), "the run says why it sees no command there",
+                 unseen.failure)
+        s.went_well(s.worker.run(look.window, press("Enter"), front=True))
+        s.expect([row["holds"] for row in diary.rows("command")] == ["ls -l"] * 2, "it goes on in front",
                  diary.rows("key", "command"))
 
 
@@ -1506,7 +1527,7 @@ def pages_are_used_from_another_space(s: Stage) -> None:
 SCENARIOS: tuple[Scenario, ...] = (
     a_window_tells_what_is_in_it, elements_are_pressed, what_lies_over_a_button_is_not_pressed_for_it,
     whoever_approves_a_run_reads_what_it_presses,
-    texts_go_in_as_they_are, what_ignores_a_text_gets_it_with_keys,
+    texts_go_in_as_they_are, what_ignores_a_text_gets_keys_the_next_time,
     the_pointer_reaches_a_canvas, keys_reach_what_takes_no_text, a_list_scrolls_and_opens, the_menu_bar_is_chosen_from,
     what_has_no_target_finds_the_window, pop_up_menus_open, a_combo_box_is_filled_in_and_chosen_from,
     sheets_and_popovers_belong_to_their_window, a_run_goes_on_in_another_window,
@@ -1526,7 +1547,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     a_run_that_is_called_off_lets_go, whoever_is_in_the_app_of_a_run_that_is_called_off_types_on,
     a_worker_does_not_outlive_masc, text_edit_saves_a_file, a_panel_saves_a_file, files_of_one_name_are_told_apart,
     a_calculator_calculates, apps_of_macos_are_seen, a_folder_has_all_of_its_files_for_the_next_step,
-    a_file_is_chosen_by_its_name, a_run_goes_on_where_a_page_does_not_show_a_text, an_electron_app_is_used,
+    a_file_is_chosen_by_its_name, a_run_goes_on_where_a_field_does_not_show_its_text, an_electron_app_is_used,
     nothing_else_is_pressed_on_a_busy_mac,
     a_window_of_the_same_app_lies_over_the_page, a_page_that_is_covered_from_the_start_comes_in_front,
     browsers_are_used, pages_are_used_from_another_space,

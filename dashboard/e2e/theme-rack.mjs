@@ -674,27 +674,54 @@ async function checkScrolledWires(page, patch, capture) {
     const r = socket.getBoundingClientRect()
     return Math.abs(end.x - r.left - r.width / 2) < 1
   }, patch.cables[0])
-  const { height, picks } = await corridor.evaluate(el => {
+  // A wire turning down to its jack has to cross the level runs below it,
+  // and the sizes of the cards decide where. Look for room along the visible
+  // level run of each wire instead of at one fixed point.
+  const { height, stroke, wires } = await corridor.evaluate(el => {
     const box = el.getBoundingClientRect()
-    const x = box.left + box.width / 2
-    const picks = []
-    for (const path of el.closest('.pb-chassis').querySelectorAll('.pb-cable-hit')) {
-      const point = k => path.getPointAtLength(k * path.getTotalLength()).matrixTransform(path.getScreenCTM())
-      const a = point(1 / 3)
-      const b = point(2 / 3)
-      if (x < Math.min(a.x, b.x) || x > Math.max(a.x, b.x) || Math.abs(a.y - b.y) > 0.1) continue
-      const y = point(0.5).y
-      const hit = document.elementFromPoint(x, y)
-      picks.push({ x, y, id: path.dataset.pbWire, hit: hit?.getAttribute('data-pb-wire') })
-    }
-    return { height: box.height, picks }
+    const centre = box.left + box.width / 2
+    const paths = [...el.closest('.pb-chassis').querySelectorAll('.pb-cable-hit')]
+    const wires = paths.flatMap(path => {
+      const length = path.getTotalLength()
+      const matrix = path.getScreenCTM()
+      const point = d => path.getPointAtLength(d).matrixTransform(matrix)
+      const { y } = point(length / 2)
+      if (Math.abs(point(length / 3).y - point(2 * length / 3).y) > 0.1) return []
+      const level = []
+      for (let d = 0; d < length; d++) {
+        const p = point(d)
+        if (p.x > box.left && p.x < box.right && Math.abs(p.y - y) <= 0.1) level.push(p.x)
+      }
+      if (!level.length) return []
+      let free = []
+      let run = []
+      for (const x of level) {
+        if (document.elementFromPoint(x, y) === path) run.push(x)
+        else run = []
+        if (run.length > free.length) free = [...run]
+      }
+      const left = Math.min(...level)
+      const right = Math.max(...level)
+      return [{ id: path.dataset.pbWire, y, left, right, central: left <= centre && centre <= right,
+        free: free.length, x: free[free.length >> 1] }]
+    })
+    return { height: box.height, stroke: parseFloat(getComputedStyle(paths[0]).strokeWidth), wires }
   })
-  console.info('Patchbay shelf travel', before.travel, 'height', height, 'parallel targets', picks)
+  console.info('Patchbay shelf travel', before.travel, 'height', height, 'pointer stroke', stroke, 'level runs', wires)
   await capture(page, 'phone-rack-scrolled')
   assert.equal(height, before.height)
-  assert.ok(picks.length >= 2, 'Need parallel runs across the centre of the rack')
-  for (const { id, hit } of picks) assert.equal(hit, id, 'A neighbouring wire covered ' + id)
-  const { id, x, y } = picks[0]
+  assert.ok(stroke > 0, 'Wire has no pointer stroke')
+  for (const [i, a] of wires.entries()) {
+    for (const b of wires.slice(i + 1)) {
+      if (Math.min(a.right, b.right) < Math.max(a.left, b.left)) continue
+      assert.ok(Math.abs(a.y - b.y) >= stroke, 'The pointer strokes of ' + a.id + ' and ' + b.id + ' overlap along their level runs')
+    }
+  }
+  const central = wires.filter(w => w.central)
+  assert.ok(central.length >= 2, 'Need parallel runs across the centre of the rack')
+  // Crossings may interrupt a run, but one stretch has to fit a finger.
+  for (const { id, free } of central) assert.ok(free >= 44, id + ' has only ' + free + 'px without another wire on top')
+  const { id, x, y } = central[0]
   await page.mouse.click(x, y)
   await rack.locator('[data-pb-wire="' + id + '"][aria-pressed="true"]').waitFor({ state: 'attached' })
 }

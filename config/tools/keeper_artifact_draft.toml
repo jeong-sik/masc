@@ -10,8 +10,9 @@ revision authors, Task and Goal references. The server sizes each page.
 Follow next_cursor with the same query. Restart the search if results change.
 Each candidate and publish result includes read_latest. Pass that object as
 the entire input to this tool to read the latest publication. This uses
-action=published and artifact_id. Compare the returned revision if it matters
-which version you read.
+action=published and artifact_id. The result pairs id and expected_revision
+in publish_fields for revising a standalone report with keeper_artifact_publish.
+Continue shared edits here with the draft target and draft_revision.
 url is a dashboard path, not a link a person can open. When the workspace has
 a public address, find, published and publish also return public_url: the
 dashboard page on that address, which asks for a login. published also reports
@@ -249,12 +250,14 @@ description = "publish: optional updated publication summary (defaults to latest
 [[params]]
 name = "task_id"
 type = "string"
-description = "publish: optional Task reference to bind (omit to preserve previous link)."
+nullable = true
+description = "For publish, omit to keep the Task link, give an id to set it, or pass JSON null to remove it from the new revision only."
 
 [[params]]
 name = "goal_id"
 type = "string"
-description = "publish: optional Goal reference to bind (omit to preserve previous link)."
+nullable = true
+description = "For publish, omit to keep the Goal link, give an id to set it, or pass JSON null to remove it from the new revision only."
 
 [[one_of]]
 description = "Find published artifacts across the current workspace."

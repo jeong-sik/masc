@@ -12,7 +12,7 @@ let run_tool_raw (tool : Agent_core.Tool.t) input =
   | Ok output -> output.Agent_core.Llm_provider.Types.content
   | Error error -> Alcotest.fail error.Agent_core.Llm_provider.Types.message
 let run_tool tool input = Yojson.Safe.from_string (run_tool_raw tool input)
-let test_discovery_bundle () = with_base (fun base_path ->
+let with_bundle f = with_base (fun base_path ->
   Masc_test_deps.with_workspace base_path (fun () ->
     Config_dir_resolver.reset ();
     Fun.protect ~finally:Config_dir_resolver.reset (fun () ->
@@ -25,9 +25,15 @@ let test_discovery_bundle () = with_base (fun base_path ->
           ~config:(Workspace.default_config base_path) ~meta
           ~publication_recovery:{ provider = Keeper_publication_recovery_availability.non_runtime_provider; keeper_name = meta.name }
           ~ctx_snapshot:(Keeper_context_runtime.create ~eio:true ~system_prompt:"artifact discovery fixture") ~turn_ctx_cell:ctx () in
-      Fun.protect ~finally:bundle.cleanup (fun () ->
-        let tool = match List.find_opt (fun (tool : Agent_core.Tool.t) -> tool.schema.name = "keeper_artifact_draft") bundle.tools with
-          | Some tool -> tool | None -> Alcotest.fail "Keeper bundle does not offer the draft tool" in
+      let named name =
+        match List.find_opt (fun (tool : Agent_core.Tool.t) -> tool.schema.name = name) bundle.tools with
+        | Some tool -> tool
+        | None -> Alcotest.failf "Keeper bundle does not offer %s" name in
+      Fun.protect ~finally:bundle.cleanup (fun () -> f ~base_path named))))
+
+let test_discovery_bundle () =
+  with_bundle (fun ~base_path named ->
+        let tool = named "keeper_artifact_draft" in
         let request = Published_artifact.request_of_json (`Assoc ["title", `String "shared report"; "summary", `String "fixture";
           "format", `String "markdown"; "content", `String "other author's exact source"]) |> require in
         let artifact, _ = Published_artifact_store.publish ~base_path ~author:"first-author" request
@@ -62,8 +68,7 @@ let test_discovery_bundle () = with_base (fun base_path ->
           Tool_output.artifact_manifest_mime reference.mime;
         Alcotest.(check bool) "manifest exceeds the inline limit" true
           (reference.bytes > Common.max_tool_result_wire_bytes);
-        let reader = match List.find_opt (fun (tool : Agent_core.Tool.t) -> tool.schema.name = "keeper_artifact_read") bundle.tools with
-          | Some tool -> tool | None -> Alcotest.fail "Keeper bundle does not offer the artifact reader" in
+        let reader = named "keeper_artifact_read" in
         let bytes = Buffer.create reference.bytes in
         let rec collect offset pages =
           let wire = run_tool_raw reader (`Assoc ["sha256", `String (Agent_core_sha256.to_hex reference.sha256);
@@ -104,10 +109,86 @@ let test_discovery_bundle () = with_base (fun base_path ->
           (member "id" latest |> Yojson.Safe.Util.to_string);
         Alcotest.(check int) "restored latest revision" 2
           (member "revision" latest |> Yojson.Safe.Util.to_int);
+        let fields = member "publish_fields" data in
+        Alcotest.(check string) "paged source keeps the publication id" artifact.id
+          (member "id" fields |> Yojson.Safe.Util.to_string);
+        Alcotest.(check int) "paged source protects the revision actually read" 2
+          (member "expected_revision" fields |> Yojson.Safe.Util.to_int);
         Alcotest.(check string) "restored exact published bytes" source
-          (member "content" data |> Yojson.Safe.Util.to_string)))))
+          (member "content" data |> Yojson.Safe.Util.to_string))
+
+let test_revision_links () =
+  with_bundle (fun ~base_path named ->
+    let publish = named "keeper_artifact_publish" and draft = named "keeper_artifact_draft" in
+    let receipt tool args =
+      match Tool_output.artifact_result_envelope_of_json (run_tool tool args) with
+      | Tool_output.Decoded_artifact_result_envelope { structured_content; _ } -> structured_content
+      | Tool_output.Not_artifact_result_envelope -> Alcotest.fail "missing publication receipt"
+      | Tool_output.Invalid_artifact_result_envelope { detail } -> Alcotest.fail detail in
+    let report fields =
+      `Assoc (["title", `String "Progress"; "summary", `String "Report";
+               "format", `String "markdown"; "content", `String "# Progress\n"] @ fields) in
+    let first = receipt publish (report ["task_id", `String "task-1"; "goal_id", `String "goal-1"]) in
+    let id = member "artifact" first |> member "id" |> Yojson.Safe.Util.to_string in
+    let read () = receipt draft (member "read_latest" first) in
+    let revise source links =
+      report (Yojson.Safe.Util.to_assoc (member "publish_fields" source) @ links) in
+    (* Check the typed reason before the model projection folds policy
+       refusals and publication conflicts into the same error class. *)
+    let refusal args =
+      let schema = Keeper_runtime_schemas_toml.artifact_publish in
+      match Tool_input_validation.validate ~schema:schema.input_schema ~name:schema.name ~args () with
+      | Error rejection -> `Input rejection.violation
+      | Ok args ->
+        let exec = Keeper_artifact_publish.handle ~base_path ~public_base:None
+            ~author:"other-editor" ~args in
+        match exec.disposition with
+        | Tool_result.Failed reason -> `Publish reason
+        | Tool_result.Completed () | Tool_result.Deferred () -> Alcotest.fail "invalid revision was accepted" in
+    let original = read () in
+    (match refusal (report ["artifact_id", `String id; "expected_revision", `Int 1]) with
+     | `Input (Tool_input_validation.Unsupported_fields { fields = ["artifact_id"] }) -> ()
+     | _ -> Alcotest.fail "the read-only field should be refused before dispatch");
+    (match refusal (revise original ["task_id", `Bool false]) with
+     | `Input (Tool_input_validation.Field_errors
+         [{ path = "/task_id"; expected = Agent_core.Tool_input_validation.Expected_types _; _ }]) -> ()
+     | _ -> Alcotest.fail "a boolean should fail the Task type check");
+    (match refusal (revise original ["task_id", `String " "]) with
+     | `Publish Tool_result.Policy_rejection -> ()
+     | _ -> Alcotest.fail "a blank link should fail the publication policy");
+    ignore (receipt publish (revise original ["task_id", `Null]));
+    (match refusal (revise original ["goal_id", `Null]) with
+     | `Publish Tool_result.Workflow_rejection -> ()
+     | _ -> Alcotest.fail "a stale revision should reach the store and conflict");
+    ignore (receipt publish (revise (read ()) ["task_id", `String "task-2"; "goal_id", `Null]));
+    (* This text-only draft has no file references. Its view arrives inline. *)
+    let opened = run_tool draft (`Assoc ["action", `String "open"; "artifact_id", `String id;
+                                        "revision", `Int 3]) in
+    let publish_draft fields =
+      receipt draft (`Assoc (["action", `String "publish"; "target", member "target" opened;
+                             "draft_revision", member "rev" opened] @ fields)) in
+    ignore (publish_draft ["goal_id", `String "goal-2"]);
+    ignore (publish_draft ["task_id", `Null]);
+    let recovered = publish_draft ["task_id", `Null; "recover_publication", `Int 5] in
+    Alcotest.(check bool) "recovery leaves the same publication" true
+      (member "already_current" recovered |> Yojson.Safe.Util.to_bool);
+    ignore (publish_draft ["goal_id", `Null]);
+    let artifact, _, _ = Published_artifact_store.read ~base_path ~id ~revision:None
+      |> Result.map_error Published_artifact_store.error_message |> require in
+    let history = List.rev_map (fun (r : Published_artifact.revision) ->
+      r.revision, r.task_id, r.goal_id) artifact.revisions in
+    Alcotest.(check (list (triple int (option string) (option string))))
+      "only explicit changes affect the new revision, including metadata-only drafts"
+      [ 1, Some "task-1", Some "goal-1"
+      ; 2, None, Some "goal-1"
+      ; 3, Some "task-2", None
+      ; 4, Some "task-2", Some "goal-2"
+      ; 5, None, Some "goal-2"
+      ; 6, None, None ] history)
+
 let () = Eio_main.run (fun env ->
   Process_eio.init ~cwd_default:(Eio.Stdenv.fs env) ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
   Fun.protect ~finally:Process_eio.reset_for_testing (fun () ->
     Alcotest.run "Keeper draft bundle"
-      ["runtime", ["workspace discovery through model bundle", `Quick, test_discovery_bundle]]))
+      ["runtime", ["workspace discovery through model bundle", `Quick, test_discovery_bundle;
+                   "read and revise Task and Goal links", `Quick, test_revision_links]]))

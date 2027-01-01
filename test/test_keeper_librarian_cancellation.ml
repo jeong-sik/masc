@@ -131,6 +131,148 @@ let test_cancel ?(observer_checks = true) ?(closed_pool = false) ~base_path ~reg
    | None -> Domain_pool_ref.clear_for_tests ()
    | Some pool -> Domain_pool_ref.set pool)
 
+module Lane = Keeper_memory_lane
+module Seats = Llm_provider.Slot_scheduler
+module Store = Keeper_chat_operation_store
+module Queue = Keeper_chat_operation_queue
+
+let ok = function Ok v -> v | Error detail -> Alcotest.fail detail
+let stored = function Ok v -> v | Error e -> Alcotest.fail (Store.error_to_string e)
+
+type replacement_case = While_queued | Before_http | Still_running | Event_remains | Unreadable
+
+let test_replacement ~base_path ~registry case () =
+  let open Alcotest in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = env#net and clock = env#clock in
+  Eio_context.with_test_env ~net ~clock ~mono_clock:env#mono_clock ~sw @@ fun () ->
+  Masc_http_client.with_scoped_pool ~sw ~env @@ fun () ->
+  Fixture.with_official_client_runtimes @@ fun () ->
+  let keeper_id = match case with
+    | While_queued -> "replacement-waiting"
+    | Before_http -> "replacement-http"
+    | Still_running -> "replacement-running"
+    | Event_remains -> "replacement-event"
+    | Unreadable -> "replacement-unreadable" in
+  let base_path = Filename.concat base_path keeper_id in
+  Fs_compat.mkdir_p base_path;
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:None : string);
+  Fun.protect ~finally:Keeper_registry.For_testing.clear @@ fun () ->
+  let meta = Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name", `String keeper_id; "trace_id", `String ("trace-" ^ keeper_id)]) |> ok in
+  Keeper_meta_store.replace_snapshot config meta |> ok;
+  ignore (Keeper_registry.For_testing.register ~base_path keeper_id meta);
+  let events = match case with
+    | Event_remains | Before_http ->
+      Keeper_event_queue.enqueue Keeper_event_queue.empty
+        { post_id = "wake"; urgency = Normal; arrived_at = 1.; payload = Bootstrap }
+    | While_queued | Still_running | Unreadable -> Keeper_event_queue.empty in
+  let persist = Keeper_event_queue_persistence.persist ~base_path ~keeper_name:keeper_id in
+  persist events;
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let path = Store.path_for_keeper ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path)
+      ~keeper_name:keeper_id in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let store = Store.open_or_create ~path |> stored in
+  Fun.protect ~finally:(fun () -> ignore (Store.close store)) @@ fun () ->
+  let submit name =
+    let operation_id = Keeper_chat_operation.Operation_id.of_string name |> ok in
+    ignore (Queue.submit store ~now:1. ~operation_id ~source:(`Assoc ["kind", `String "dashboard"])
+      ~input:(`Assoc ["message", `String "check the plan"]) |> stored);
+    operation_id in
+  let original = submit "original" in
+  ignore (Queue.claim_next store ~now:2. |> stored);
+  let working_context = Keeper_librarian_context_io.capture ~base_path ~keepers_dir ~keeper_name:keeper_id in
+  check bool "capture reads the queues" true (working_context.unavailable = []);
+  let sources = match case with
+    | Event_remains | Before_http -> [`String "s1"; `String "s2"]
+    | While_queued | Still_running | Unreadable -> [`String "s1"] in
+  let input : Librarian.input =
+    { turn_ref = Ids.Turn_ref.make ~trace_id:keeper_id ~absolute_turn:1
+    ; goal_context = Librarian.No_task
+    ; keeper_id = Masc_test_deps.keeper_id_fixture keeper_id
+    ; keeper_instructions = "Keep the outstanding question."
+    ; working_context } in
+  let answer =
+    `Assoc [ Librarian.wire_field_working_contexts,
+      `List [`Assoc ["merge_contexts", `List []; "sources", `List sources;
+                    "context", `String "The plan needs review."; "next_steps", `List []]] ] in
+  let server = Fixture.start_server ~sw ~net ~clock
+      (Fixture.Reply_with (fun _ _ -> `Internal_server_error, "{}")) in
+  let cli = Fixture.cli_primary_runtime in
+  let http = "replacement-fixture" in
+  ignore (Fixture.publish_registry ~lane_id:"librarian_exact"
+    ~slot_ids:(match case with Before_http | While_queued -> [http] | Still_running | Event_remains | Unreadable -> [])
+    ~official_clients:[cli]
+    (Fixture.resolver_snapshot ~source:keeper_id [{ Fixture.id = http; base_url = server.base_url }])
+    : Runtime_exact_output_registry.t);
+  let client_ran = ref false and wrote = ref false in
+  let cli_runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ =
+    client_ran := true;
+    Ok (Yojson.Safe.to_string answer) in
+  Lane.init ~sw;
+  let launch, begin_pass = Eio.Promise.create () in
+  let next, started_next = Eio.Promise.create () in
+  let enqueue work = Lane.submit ~base_path ~keeper_name:keeper_id work in
+  let run () =
+    Eio.Promise.await launch;
+    Runtime.run_best_effort ~cli_runner ~base_path ~keepers_dir ~keeper_id
+      ~on_context_committed:(fun _ -> wrote := true) input in
+  let replace () =
+    (* The second question has identical prose but a distinct execution. *)
+    if case <> Still_running then
+      ignore (Keeper_chat_operation_settlement.succeed_running store ~now:3.
+        ~operation_id:original ~outcome_ref:"answered" |> stored);
+    ignore (submit "another");
+    if case = Before_http then persist Keeper_event_queue.empty;
+    if case = Unreadable then Sys.rename path (path ^ ".away");
+    ignore (enqueue (fun () -> Eio.Promise.resolve started_next ())) in
+  let await_next () =
+    Fixture.await_within_fixture_budget ~clock ~failure:"successor never ran" next in
+  (match case with
+   | While_queued ->
+     let runtime = Masc.Runtime.get_runtime_by_id cli |> Option.get in
+     let seats = Exact_lane_slots.account_scheduler runtime |> Option.get in
+     let rec busy remaining f =
+       if remaining = 0 then f ()
+       else Seats.with_permit ~admission_class:Standard seats (fun () -> busy (remaining - 1) f)
+     in
+     busy (Seats.snapshot seats).max_slots (fun () ->
+       ignore (enqueue run);
+       Eio.Promise.resolve begin_pass ();
+       Eio.Time.with_timeout_exn clock Fixture.fixture_wait_seconds (fun () ->
+         while (Seats.snapshot seats).queue_length = 0 do Eio.Fiber.yield () done);
+       replace ();
+       await_next ();
+       check int "the new pass starts before the seat frees" 0 (Seats.snapshot seats).queue_length)
+   | Before_http | Still_running | Event_remains | Unreadable ->
+     ignore (enqueue run);
+     replace ();
+     Eio.Promise.resolve begin_pass ();
+     await_next ());
+  let retired = match case with
+    | While_queued | Before_http -> true
+    | Still_running | Event_remains | Unreadable -> false in
+  check bool "only confirmed departures skip the client" (not retired) !client_ran;
+  check int "only the earlier failed HTTP attempt reached the provider"
+    (if case = While_queued then 1 else 0) (Fixture.post_count server);
+  if retired then check bool "no context committed for the old input" false !wrote;
+  let history = Runs.replay (Filename.concat (Filename.dirname base_path) Runs.storage_filename) in
+  let recorded r = List.filter (fun (v : Runs.run) -> v.actor = keeper_id) (Runs.list_runs r) in
+  let actual = recorded registry in
+  check bool "live and replayed run agree" true (actual = recorded history);
+  match actual with
+  | [{ status = Runs.Completed { outcome; selected_slot; output; _ }; _ }] ->
+    if retired then (
+      check bool "superseded pass ended without a provider failure" true (outcome = Runs.Cancelled);
+      check (option string) "preserve any prior call" (if case = While_queued then Some http else None) selected_slot;
+      check string "the receipt identifies a withdrawal" "sources_departed"
+        Yojson.Safe.Util.(member "reason" output |> to_string))
+    else check bool "a newer wake alone cannot retire a question" true (outcome = Runs.Succeeded)
+  | _ -> fail "expected a completed working-context run"
+
 let () =
   let base_path = Filename.temp_dir "librarian-cancellation-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
@@ -155,4 +297,15 @@ let () =
         ; Alcotest.test_case "completion observer requests cancellation without checking" `Quick
             (test_cancel ~observer_checks:false ~base_path ~registry After_completion)
         ; Alcotest.test_case "failed completion observer requests cancellation without checking" `Quick
-            (test_cancel ~observer_checks:false ~base_path ~registry After_failed_completion) ] ])
+            (test_cancel ~observer_checks:false ~base_path ~registry After_failed_completion) ]
+      ; "working-context replacement",
+        [ Alcotest.test_case "all inputs left during account wait" `Quick
+            (test_replacement ~base_path ~registry While_queued)
+        ; Alcotest.test_case "inputs left before HTTP dispatch" `Quick
+            (test_replacement ~base_path ~registry Before_http)
+        ; Alcotest.test_case "the captured question still runs" `Quick
+            (test_replacement ~base_path ~registry Still_running)
+        ; Alcotest.test_case "an original queue event remains after the question ends" `Quick
+            (test_replacement ~base_path ~registry Event_remains)
+        ; Alcotest.test_case "an unreadable queue does not settle a question" `Quick
+            (test_replacement ~base_path ~registry Unreadable) ] ])

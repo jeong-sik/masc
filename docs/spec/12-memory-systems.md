@@ -183,6 +183,17 @@ The `librarian_memory` provider receives the rendered question. Neither
 that lane nor `workspace_memory_curator` keeps a per-question record in
 `Exact_lane_run_registry`. Its `librarian_exact` history belongs to
 the separate working-context pass. See `Lane_run_identity.keeps_run_records`.
+
+When another working-context pass is queued for the same Keeper, the
+current pass checks its original event revisions and chat execution
+identities while waiting for capacity and before each outgoing call.
+If both queues can be read and every captured source has left, it releases
+its place and records `cancelled` with output reason `sources_departed`.
+Any earlier model attempts stay in the run record. A running question
+still counts as pending. Missing stores and partial captures cannot prove
+departure. The successor captures the queues again. An in-flight model
+call, original events, and the durable Memory read position are unaffected.
+
 Check the Keeper journal or World ledger for durable changes and
 [background model usage](#background-model-usage) for aggregate attempts.
 Conversation history and journal entries can contain private text. A

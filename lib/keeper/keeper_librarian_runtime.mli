@@ -47,7 +47,9 @@ val run_best_effort
     order the lane gives them. An HTTP slot the request cannot be written for
     is left out before the walk. The run record names the slot that
     answered, else the slot the walk stopped at, else the last slot it
-    visited. *)
+    visited. A pending successor can retire this pass if both queues
+    confirm that all captured inputs left. The run records cancellation
+    with its prior visits, without a write or a provider failure. *)
 
 module For_testing : sig
   val cause_input_refusals

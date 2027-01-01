@@ -354,9 +354,20 @@ let run_best_effort
                 |> Result.map (fun material -> material.rendered)
                 |> Result.map_error (fun detail -> Prompt_render_failed detail)
               in
+              let replacement =
+                match inp.working_context.sources, inp.working_context.unavailable with
+                | [], _ | _ :: _, _ :: _ -> None
+                | _ :: _, [] ->
+                  Some (Keeper_memory_lane.watch_latest ~base_path ~keeper_name:keeper_id
+                    ~obsolete:(fun () ->
+                      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                        Keeper_librarian_context_io.sources_departed
+                          ~base_path ~keeper_name:keeper_id inp.working_context)))
+              in
               let* (proposed, exact_output), served_slot =
                 Exact_lane_slot_capture.with_capture slot_capture (fun () ->
                   Keeper_librarian_walk.execute
+                    ?replacement
                     ~resolved
                     ~requirement:working_context_requirement
                     ~validate:(Keeper_librarian.working_contexts_of_json_result inp)
@@ -471,6 +482,14 @@ let run_best_effort
                    [ "memory_write", `String "skipped_context_only"
                    ; "exact_output", exact_output
                    ]);
+              Eio.Fiber.check ()
+            | Error (Lane_failed error) when Keeper_librarian_walk.withdrawn error ->
+              (* The successor owns the next capture and any empty-queue
+                 settlement. Retain prior visits but write no stale answer. *)
+              complete
+                ?selected_slot:(Keeper_librarian_walk.selected_slot error)
+                Exact_lane_run_registry.Cancelled
+                (`Assoc [ "reason", `String "sources_departed" ]);
               Eio.Fiber.check ()
             | Error error ->
               let evidence = extraction_failure_evidence error in

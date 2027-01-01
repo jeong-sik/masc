@@ -37,6 +37,20 @@ let declaration rack lane =
   |> Option.to_result ~none:(key lane ^ " · 설치한 Add-on에서 선택한 출력이 아닙니다.")
 ;;
 
+type path =
+  { patch_id : string
+  ; walk_id : string
+  ; keeper : string
+  ; reviewer : string option
+  }
+
+(* A walk on disk can outlive its host's authorization. Check the hosts
+   of the actual walk and its review, just as an enabled patch save does. *)
+let admitted path =
+  let eligible = Patchbay_patch_store.is_operator_keeper in
+  eligible path.keeper && Option.fold ~none:true ~some:eligible path.reviewer
+;;
+
 let receiving ~config (lane : Schema.addon_lane) ~run_id patches gates =
   let request_id = "workflow-preview" in
   let event = Patchbay_exact_ring.envelope
@@ -45,7 +59,11 @@ let receiving ~config (lane : Schema.addon_lane) ~run_id patches gates =
   Engine.step_trigger ~patches ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None)
     ~eval_gate:(fun ~assuming:_ _ -> gates) event
   |> List.filter_map (function
-    | Engine.Trigger_patch_walk { patch_id; walk; _ } -> Some (patch_id, FC.slug_to_string walk.id)
+    | Engine.Trigger_patch_walk { patch_id; walk; reviewer; _ } ->
+      let reviewer = match reviewer with
+        | Patchbay_walks.Not_reviewed -> None
+        | Reviewed_by review -> Some review.keeper in
+      Some { patch_id; walk_id = FC.slug_to_string walk.id; keeper = walk.keeper; reviewer }
     | Wake_keeper _ | Withheld_from_keeper _ | Withheld_goal_links_unread _
     | Withheld_delivery_unread _ | Withheld_no_member _ | Withheld_loop _
     | Withheld_quorum_short _ | Withheld_gate_unread _ | Withheld_gate_shut _
@@ -64,12 +82,19 @@ let handoff rack lane ~run_id =
     if paths = [] then
       Error (key lane ^ " · 활성 패치에서 추가 조건 없이 실행 절차로 이어지는 선이 필요합니다.")
     else
-      let* compared = Masc_result_list.map (fun (id, walk) ->
-        let+ patch = List.find_opt (fun (p : Patch.patch_doc) -> String.equal p.id id) patches
+      let possible = List.sort_uniq Stdlib.compare (paths @ run Gate_opens) in
+      let* compared = Masc_result_list.map (fun path ->
+        let* () =
+          if admitted path then Ok ()
+          else Error (path.patch_id ^ " / " ^ path.walk_id ^
+                      " · 실행 담당자와 검토자 모두 운영자 Keeper여야 합니다.") in
+        let+ patch = List.find_opt (fun (p : Patch.patch_doc) -> String.equal p.id path.patch_id) patches
             |> Option.to_result ~none:"실행 절차의 패치를 찾을 수 없습니다." in
         let revision = Agent_core_sha256.to_hex (Patchbay_patch_store.revision patch) in
-        `List [ `String id; `String walk; `String revision ]) (run Gate_opens) in
-      let names = List.map (fun (id, walk) -> id ^ " / " ^ walk) paths in
+        `List [ `String path.patch_id; `String path.walk_id; `String revision ]) possible in
+      let names = List.map (fun path ->
+        let condition = if List.mem path paths then "" else " (조건부)" in
+        path.patch_id ^ " / " ^ path.walk_id ^ " · " ^ path.keeper ^ condition) possible in
       Ok (key lane ^ " → " ^ String.concat ", " names,
           `List [ `String d.revision; `String (Agent_core_sha256.to_hex d.source_revision); `List compared ])
 ;;
@@ -90,7 +115,8 @@ let preserve rack ~models ~(existing : Patch.patch_doc) ~(candidate : Patch.patc
         let after = candidate :: List.filter (fun (p : Patch.patch_doc) ->
           not (String.equal p.id existing.id)) before in
         let run = receiving ~config:rack.config lane ~run_id:d.run_id in
-        let loses gates = run before gates <> [] && run after gates = [] in
+        let reaches patches gates = List.exists admitted (run patches gates) in
+        let loses gates = reaches before gates && not (reaches after gates) in
         if not (loses Gate_shuts || loses Gate_opens) then Ok () else
         let* rules = Lazy.force models in
         if List.exists (fun (rule : Rules.t) -> Schema.equal_addon_lane rule.lane lane) rules then Ok ()

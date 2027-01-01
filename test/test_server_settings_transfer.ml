@@ -1962,6 +1962,7 @@ let test_workflow_owns_only_output_tables () =
 
 let test_workflow_patchbay_output () =
   with_workflow_models (fun place config contents _save job ->
+    Masc_test_rbac_fixture.with_fixture ~base_path:place.base ~operator_keepers:["alpha"] @@ fun _people ->
     put place.config_root "keepers/alpha.toml" keeper;
     put place.masc_root "grade.json"
       {|{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}|};
@@ -1973,14 +1974,14 @@ let test_workflow_patchbay_output () =
     let file = workflow_file ("version = 1\n" ^ grade_release) in
     let status file = standing_word (find_row (workflow_preview config file) Item.Runtime) in
     Alcotest.(check string) "no receiver" "refused" (status file);
-    let patch instructions = Printf.sprintf {|
+    let patch ?(host = "alpha") instructions = Printf.sprintf {|
 [patch]
 name = "Judging"
 enabled = true
 operator_authority = true
 [[walks]]
 id = "grader"
-keeper = "alpha"
+keeper = %S
 tools = []
 instructions = %S
 [[cables]]
@@ -1989,7 +1990,7 @@ from = "addon:world/observer.out.exact:grade"
 to = "walk:grader.in.run"
 wake = "now"
 when = "any"
-|} instructions in
+|} host instructions in
     let wire = put place.config_root "patches/judging.toml" in
     let old = contents () in
     let together = workflow_file ("version = 1\n" ^ grade_release ^
@@ -1997,6 +1998,8 @@ when = "any"
     let proposed = output_change config together in
     Alcotest.(check (list string)) "the model table stays if the proposed patch was not saved" ["refused"]
       (List.map outcome_word (workflow_apply config together [proposed]));
+    wire (patch ~host:"retired" "Review.");
+    Alcotest.(check string) "a wire to an unregistered host cannot take over" "refused" (status file);
     wire (patch "Review.");
     let compared = output_change config file in
     wire (patch "Grade.");

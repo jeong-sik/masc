@@ -22,6 +22,8 @@ export interface KeeperFleetEdges {
   readonly degraded_sources: readonly FleetSource[]
   readonly nodes: readonly string[]
   readonly edges: readonly FleetEdge[]
+  /** Local deadline derived from the latest HTTP response, never from cached JSON. */
+  readonly revalidateAtMs?: number
 }
 
 function hasNoUnknownKeys(raw: Record<string, unknown>, keys: readonly string[]): boolean {
@@ -80,5 +82,18 @@ export function decodeKeeperFleetEdges(raw: unknown): KeeperFleetEdges {
 }
 
 export function fetchKeeperFleetEdges(signal: AbortSignal) {
-  return apiGet('/api/v1/keepers/fleet-edges', { signal, decode: decodeKeeperFleetEdges })
+  return apiGet<KeeperFleetEdges>('/api/v1/keepers/fleet-edges', {
+    signal,
+    decode(raw, status, _instance, headers) {
+      if (status !== 200) return invalid()
+      const data = decodeKeeperFleetEdges(raw)
+      const remaining = headers?.get('x-masc-revalidate-after-ms')
+      if (remaining == null) return data
+      const ms = Number(remaining)
+      if (!data.edges.length || !/^[1-9]\d*$/.test(remaining) || ms > data.window_s * 1000 + 1) {
+        return invalid()
+      }
+      return { ...data, revalidateAtMs: Date.now() + ms }
+    },
+  })
 }

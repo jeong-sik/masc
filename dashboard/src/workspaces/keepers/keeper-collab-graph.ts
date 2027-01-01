@@ -67,6 +67,18 @@ function read(key: string, reason: FetchReason) {
   })
 }
 
+function expiryDelay({ revalidateAtMs, window_s, edges }: KeeperFleetEdges): number {
+  const now = Date.now()
+  if (revalidateAtMs !== undefined) return Math.max(0, revalidateAtMs - now)
+
+  // Older servers only expose the latest member. Respect the cache TTL
+  // when that timestamp cannot account for all dependencies.
+  const last = (Math.min(...edges.map(edge => edge.last_at)) + window_s) * 1000
+  if (last < now) return ttlMs
+  const incomplete = edges.some(edge => edge.weight > 1 || edge.kind === 'patchbay')
+  return Math.min(incomplete ? ttlMs : window_s * 1000 + 1, last - now + 1)
+}
+
 // One cache entry across all visible slots. Passive slots borrow its value and
 // never subscribe to the Observer. A new live grant catches up even inside TTL.
 function useFleetSnapshot(key: string, mode: SlotStreamMode) {
@@ -117,17 +129,12 @@ function useFleetSnapshot(key: string, mode: SlotStreamMode) {
     }
   }, [key, mode])
 
-  // Even without new notices an edge can age out. A grouped edge can lose
-  // weight before its newest event expires, so recheck such weights by minute.
+  // A grouped contribution or the sender turn proving a delivery may
+  // expire without an Observer frame, well before the newest visible event.
   useEffect(() => {
     if (mode !== 'live' || snapshot.kind !== 'value' || snapshot.stale || !snapshot.data.edges.length) return
-    const { window_s, edges } = snapshot.data
-    const expiry = Math.min(...edges.map(edge => edge.last_at)) + window_s
-    const ceiling = edges.some(edge => edge.weight > 1) ? 60_000 : window_s * 1000
-    // A link can expire inside the cache TTL. Only the first live pane
-    // still seeing this exact value starts the expiry read.
-    const untilExpiry = expiry * 1000 - Date.now()
-    const delay = untilExpiry < 0 ? ttlMs : Math.min(ceiling, untilExpiry + 1)
+    const delay = expiryDelay(snapshot.data)
+    // Only the first live pane still showing this exact value re-reads.
     const timer = setTimeout(() => {
       if (resourceCache.peek(key) !== snapshot || graphCacheKey() !== key) return
       resourceCache.invalidateKey(key)
@@ -240,6 +247,7 @@ function GraphSnapshot(props: KeeperCollabGraphPaneProps & { readonly cacheKey: 
     return data?.edges.filter(edge => eligible.has(edge.source) && eligible.has(edge.target)) ?? []
   }, [data, rosterItems, session])
   const paused = streamMode === 'paused_hidden' || streamMode === 'disconnected'
+  const untimed = data && data.edges.length > 0 && data.revalidateAtMs === undefined
   const partial = data && (data.truncated || data.degraded_sources.length > 0)
   return html`
     <section className="kp-collab" data-testid="keeper-collab-graph" aria-label="협업 그래프">
@@ -254,7 +262,7 @@ function GraphSnapshot(props: KeeperCollabGraphPaneProps & { readonly cacheKey: 
         <div className="kp-collab-legend">
           <strong>${data.window_s === 3600 ? '최근 1시간' : `최근 ${Math.ceil(data.window_s / 60)}분`}</strong>
           ${Object.entries(kinds).map(([kind, label]) => html`<span key=${kind} data-kind=${kind}>${label}</span>`)}
-          ${snapshot.kind === 'value' && (snapshot.stale || streamMode !== 'live') && html`
+          ${snapshot.kind === 'value' && (snapshot.stale || streamMode !== 'live' || untimed) && html`
             <time>${formatTimeHms(snapshot.updatedAt / 1000)} 기준</time>
           `}
         </div>

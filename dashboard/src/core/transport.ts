@@ -102,8 +102,11 @@ export interface ApiRequestOptions<T> {
   readonly headers?: Record<string, string>
   readonly signal?: AbortSignal
   readonly fetchImpl?: typeof fetch
-  /** Instance and status belong to the bytes being decoded, including on 304 reuse. */
-  readonly decode?: (raw: unknown, status: number, observerInstance?: string | null) => T
+  /** Instance and status describe the body. Headers come from the current
+   * response, including a 304 revalidating a previously cached body. */
+  readonly decode?: (
+    raw: unknown, status: number, observerInstance?: string | null, headers?: Pick<Headers, 'get'>,
+  ) => T
   readonly envelope?: 'flat' | 'v2' | 'ok_data'
   /** Optional per-attempt total deadline (headers + body). Disabled (0) by default. */
   readonly timeoutMs?: number
@@ -123,6 +126,7 @@ interface EtagCacheEntry {
 }
 
 interface RawGetOutcome {
+  readonly headers: Pick<Headers, 'get'>
   readonly observerInstance: string | null
   readonly status: number
   readonly ok: boolean
@@ -510,6 +514,7 @@ function decodeWirePayload<T>(
   parsedBody: unknown,
   opts: ApiRequestOptions<T>,
   observerInstance: string | null,
+  headers: Pick<Headers, 'get'>,
 ): Result<T, ApiError> {
   let payload: unknown = parsedBody
   if (opts.envelope === 'v2') {
@@ -524,7 +529,7 @@ function decodeWirePayload<T>(
 
   if (opts.decode) {
     try {
-      return ok(opts.decode(payload, status, observerInstance))
+      return ok(opts.decode(payload, status, observerInstance, headers))
     } catch (cause) {
       return err({
         kind: 'decode',
@@ -690,6 +695,7 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
               putEtagEntry(fetchImpl, etagKey, validCachedEtag)
             }
             return ok({
+              headers: response.headers,
               observerInstance: validCachedEtag.observerInstance,
               status: validCachedEtag.status,
               ok: true,
@@ -765,6 +771,7 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
             ok: response.ok,
             parsedBody,
             observerInstance: response.headers.get(OBSERVER_INSTANCE_HEADER),
+            headers: response.headers,
             fromCache304: false,
           })
         } finally {
@@ -829,7 +836,7 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
       if (!outcome.ok) {
         return err(httpFailure(outcome.status, outcome.parsedBody))
       }
-      return decodeWirePayload(outcome.status, outcome.parsedBody, opts, outcome.observerInstance)
+      return decodeWirePayload(outcome.status, outcome.parsedBody, opts, outcome.observerInstance, outcome.headers)
     } finally {
       if (timeoutTimer !== null) clearTimeout(timeoutTimer)
       if (onAbortWait !== null) controller.signal.removeEventListener('abort', onAbortWait)
@@ -950,7 +957,9 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
         return err(httpFailure(response.status, parsedBody))
       }
 
-      return decodeWirePayload(response.status, parsedBody, opts, response.headers.get(OBSERVER_INSTANCE_HEADER))
+      return decodeWirePayload(
+        response.status, parsedBody, opts, response.headers.get(OBSERVER_INSTANCE_HEADER), response.headers,
+      )
     } finally {
       // The server can commit even if the reply is lost or unreadable. A
       // reconciliation GET must never join a read from before this attempt.

@@ -1864,6 +1864,7 @@ let an_app_goes_by_a_text_before_the_next_step () =
   let save = click [ on (number_of told "button \"Save\"") ] in
   went_well (S.run [ fill "Code" "00100"; fill "Town" "Ostia" ]);
   check string "the text of the run stays" "Ostia" (held town);
+  check string "and the one before it" "00100" (held code);
   List.iter (fun (writes, whole) ->
       went_well (S.run [ writes; save ]);
       check string "all of it is saved" whole !saved) [ fill "Code" "00200", "00200"; write "1", "002001" ]

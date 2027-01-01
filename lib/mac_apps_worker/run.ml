@@ -121,11 +121,11 @@ module Make (Mac : S) = struct
 
   (* How long the window rests before a step. An element says itself whether it can be used, and when its app presses it
      nobody has to know where it is. But an app waits for the end of a text before it goes by it, and can fill in
-     another field then. *)
+     another field then. A menu can paste one. *)
   let still_before run ~after (next : Steps.t option) =
     let has_written = match (after : Steps.t) with
-      | Fill _ | Type _ | Press _ -> true
-      | Open _ | Click _ | Drag _ | Hover _ | Scroll _ | Menu _ | Wait _ | Wait_for_quiet _ | Wait_for_text _
+      | Fill _ | Type _ | Press _ | Menu _ -> true
+      | Open _ | Click _ | Drag _ | Hover _ | Scroll _ | Wait _ | Wait_for_quiet _ | Wait_for_text _
       | Wait_for_window _ | Picture _ -> false in
     let is_for_its_app number press =
       let element = Result.fold (window run) ~error:(Fun.const None) ~ok:(fun (window : window) ->

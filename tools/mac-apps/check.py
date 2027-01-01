@@ -1067,7 +1067,9 @@ def hover_over_all(s: Stage, name: str, window: int) -> list[str]:
         if ran.failure is not None and "look at the window again" in ran.failure:
             s.worker.look(window)
         elif ran.failure is not None:
-            failures.append(ran.failure)
+            # Safari puts a button in the place of the icon of a tab while the pointer is over it.
+            if "no longer there" not in ran.failure:
+                failures.append(ran.failure)
             left = left[1:]
     s.fact(f"{name}: elements, and those that nobody tried", [len(numbers), len(left)])
     s.fact(f"{name}: something else is told to be there", others)

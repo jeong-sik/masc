@@ -38,8 +38,21 @@ const {pathToFileURL}=require('node:url'),assert=require('node:assert/strict'),f
     const both=await choose('change-both',1);
     assert((await seen.innerText()).includes('18:13:25'));
     const corrected=await choose('change-corrected',0);
+    const afterClose=[];
+    for(const key of ['closed','revised','restored']){
+     await visitClose(key);
+     await q.fill("GBABC0700020");
+     const n=await seen.count();
+     assert.equal(n,key==='revised'?0:1);
+     if(n) assert((await seen.innerText()).includes("SoundCloud"));
+     afterClose.push(n);
+    }
+    async function visitClose(key){
+     await page.goto(pathToFileURL(out+'/change-'+key+'.html').href);
+     await page.click('button[data-view="programmes"]');
+    }
     assert.equal(errors.length,0);
-    metrics.push({width,parent,other,both,corrected,overflow:delta,errors});
+    metrics.push({width,parent,other,both,corrected,afterClose,overflow:delta,errors});
    } finally {await context.close()}
   }
  } finally {await browser.close()}

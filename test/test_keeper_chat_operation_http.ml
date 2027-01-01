@@ -938,6 +938,73 @@ let test_direct_request_index_reads_durable_history () =
               (requests no_match = [] && field "next_cursor" no_match = `Null)))))
 ;;
 
+let test_side_questions_stay_separate_after_reopen () =
+  let module Body = Server_keeper_chat_operation_input in
+  let module Input = Keeper_chat_operation_payload in
+  let module Store = Keeper_chat_operation_store in
+  let module Queue = Keeper_chat_operation_queue in
+  let get = function Ok value -> value | Error detail -> fail detail in
+  let stored = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
+  let operator = match Authz_types.User_id.of_string "user-9" with
+    | Ok user -> user | Error _ -> fail "invalid test user" in
+  let keeper_name = "receiver" in
+  let parse id fields =
+    `Assoc (["request_id", `String id; "name", `String keeper_name; "message", `String "Status?"] @ fields)
+    |> Yojson.Safe.to_string
+    |> Server_keeper_chat_request.parse_keeper_chat_stream_request
+         ~media_store:(Agent_core.History.Memory_store.create ())
+    |> get
+  in
+  let question id = parse id ["reply_mode", `String "side_question"] in
+  let first = question "one" in
+  let instructions =
+    match Server_keeper_chat_request.turn_instructions_for_request first with
+    | Some text when String.trim text <> "" -> text
+    | Some _ | None -> fail "the requested reply style was not resolved" in
+  (* A custom client can ask for exactly the same wording. Its request
+     still belongs to the normal composer. *)
+  let ordinary id = parse id ["turn_instructions", `String instructions] in
+  let source = get (Body.operation_source_of_payload first
+      ~thread_id:(Ag_ui.keeper_thread_id keeper_name)
+      ~principal:(Authz_types.Principal.Human operator)
+      ~person:(Body.Writer operator) ~user_row_origin:Keeper_chat_store.Needs_append) in
+  let base_path = temp_base "chat-side-questions" in
+  let with_store f =
+    let path = Filename.concat base_path "operations.sqlite" in
+    let store = stored (Store.open_or_create ~path) in
+    Fun.protect ~finally:(fun () -> stored (Store.close store)) (fun () -> f store) in
+  let submit store (payload : Server_keeper_chat_request.keeper_chat_stream_request) =
+    stored (Queue.submit store ~now:100. ~operation_id:payload.request_id ~source
+      ~input:(Body.operation_input_of_payload payload)) in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
+    with_store (fun store ->
+      List.iter (fun payload ->
+        match submit store payload with
+        | Queue.Accepted _ -> ()
+        | Existing _ -> fail "expected a new operation")
+        [ first; question "two"; ordinary "btw-three"; ordinary "four" ]);
+    with_store (fun store ->
+      (match submit store first with
+       | Queue.Existing _ -> ()
+       | Accepted _ -> fail "reopening submitted the question twice");
+      match stored (Queue.list_queued store ~after_sequence:None ~limit:10) with
+      | [a; b; c; d] ->
+          let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+          let queued operation =
+            Api.For_testing.public_operation_json ~redaction operation
+            |> field "input" |> Input.input_of_json |> get in
+          check bool "the panel receives its exact mode after reloading" true
+            ((queued a).guidance = Input.Side_question && (queued b).guidance = Input.Side_question);
+          check bool "custom instructions stay ordinary despite the id and text" true
+            ((queued c).guidance = Input.Ordinary (Some instructions));
+          let batched head rest =
+            Option.is_some (get (Keeper_chat_operation_batch.select head (head :: rest))) in
+          check bool "two questions each own their answer" false (batched a [b]);
+          check bool "an ordinary turn stops at a question" false (batched c [a]);
+          check bool "ordinary messages can still share a turn" true (batched c [d])
+      | _ -> fail "four requests must survive the reopen"))
+;;
+
 let test_public_operation_source_integrity_tracks_actual_redaction () =
   let base_path = temp_base "keeper-source-integrity" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
@@ -1344,6 +1411,7 @@ let () =
             "the judged Keeper is the served Keeper"
             `Quick
             test_the_judged_keeper_is_the_served_keeper
+        ; test_case "side questions after queue reopen" `Quick test_side_questions_stay_separate_after_reopen
         ; test_case "operation source identity records actual redaction" `Quick
             test_public_operation_source_integrity_tracks_actual_redaction
         ; test_case "exact operation routes" `Quick test_exact_routes

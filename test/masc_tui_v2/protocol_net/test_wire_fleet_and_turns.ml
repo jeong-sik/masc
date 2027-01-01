@@ -411,7 +411,6 @@ let test_wire_fleet () =
         mode =
           Wire_chat_submit.Steer
             { control_token = "ctrl-42"; operation_id = "op-122" };
-        turn_instructions = None;
         since_seq = None;
         attachments = [];
       }
@@ -435,7 +434,6 @@ let test_wire_fleet () =
         message = "Queue me";
         origin = Wire_chat_submit.Origin_bare;
         mode = Wire_chat_submit.Follow_up;
-        turn_instructions = None;
         since_seq = None;
         attachments = [];
       }

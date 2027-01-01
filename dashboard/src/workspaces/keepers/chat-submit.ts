@@ -38,7 +38,7 @@ export type ChatSubmitMode =
  * Strictly omits `channel` (`Origin_bare`), attaches `admission_intent` for `⌘↵` Steer
  * targeting this tab's running request by operation id (the batch execution id once bound)
  * or the Keeper's autonomous turn by its interrupt token (`null` when neither runs — the new
- * message's own id never matches a running turn), and adds concise `/btw` turn instructions.
+ * message's own id never matches a running turn), and selects the recorded `/btw` reply mode.
  */
 export function buildChatStreamRequestBody(params: {
   readonly keeper: string
@@ -67,7 +67,7 @@ export function buildChatStreamRequestBody(params: {
       operation_id: params.mode.target?.kind === 'operation' ? params.mode.target.operationId : null,
     }
   } else if (params.mode.kind === 'btw') {
-    body.turn_instructions = 'Answer concisely as an ephemeral /btw side-query.'
+    body.reply_mode = 'side_question'
     if (params.mode.surfaceContext) body.surface_context = params.mode.surfaceContext
   }
   if (params.attachments && params.attachments.length > 0) {

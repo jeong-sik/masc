@@ -75,7 +75,7 @@ let inline_action_title ~lang ~knowledge ~board_draft (kind : Nav.inline_action_
            ~ko:("메시지 전송 · " ^ target)
            ~en:("Send Turn · " ^ target))
   | Nav.Btw_query ->
-      Say.resolve lang (Say.make ~ko:"임시 질문 (/btw)" ~en:"Side-Query (/btw)")
+      Say.resolve lang (Say.make ~ko:"/btw 질문 · 대화에 기록" ~en:"/btw question · saved in chat")
   | Nav.Gate_reject id ->
       Say.resolve lang
         (Say.make ~ko:("게이트 거절 · " ^ id) ~en:("Gate Reject · " ^ id))

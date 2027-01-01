@@ -231,7 +231,7 @@ Type a `/` command in the focused composer and press `Enter`
 | `/music [midi <path>]` | Open the music workbench (sequencer/arranger via `masc-alphatex --music`) or import a MIDI file |
 | `/score [N]` | Open the N-th newest alphaTex score from chat (default `1`; accepted directly, unlisted in `/` popup) |
 | `/discord-reply` | Reply to a recorded Discord message in the current Keeper chat |
-| `/btw <question>` | Ask an ephemeral side-query to the target Keeper without polluting chat history |
+| `/btw <question>` | Ask the target Keeper for a short answer in a separate panel. The question and answer are recorded in chat. Closing the panel leaves the history intact. |
 | `/wake [name]` | Smart wake / bring online / resume the target Keeper (same logic as `W`) |
 | `/up [name]` (alias `/boot [name]`) | Bring the target Keeper online (auto-resumes if paused, otherwise boots) |
 | `/resume [name]` | Explicitly resume a paused or stopped Keeper (with idempotent `operator_operation_id` and `expected_workspace`) |

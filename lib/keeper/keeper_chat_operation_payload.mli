@@ -92,10 +92,12 @@ type decoded_source =
           with [None]. *)
   }
 
+type guidance = Ordinary of string option | Side_question
+
 type decoded_input =
   { message : string
   ; user_blocks : Keeper_multimodal_input.user_input_block list
-  ; turn_instructions : string option
+  ; guidance : guidance
   ; surface_context : Yojson.Safe.t option
   ; attachments : Keeper_chat_store.attachment list
   }
@@ -165,6 +167,18 @@ val source_to_json_with_person_caller :
   sender_keeper:Keeper_identity.Keeper_id.t option ->
   user_row_origin:Keeper_chat_store.user_row_origin ->
   (Yojson.Safe.t, string) result
+
+val guidance_of_fields :
+  mode:Yojson.Safe.t option -> instructions:string option -> (guidance, string) result
+(** A side question has an explicit mode. Text instructions on existing
+    operations and on custom clients are always ordinary messages. *)
+
+val render_guidance : guidance -> (string option, string) result
+(** Resolve the answer style when preparing the turn. No rendered template
+    or wording is needed to identify a queued request. *)
+
+val encode_input : decoded_input -> Yojson.Safe.t
+(** Includes the mode in the durable operation and thus its identity. *)
 
 val input_to_json :
   message:string ->

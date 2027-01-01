@@ -196,8 +196,8 @@ export function buildKeeperSlashCommands(opts: BuildKeeperSlashOptions): readonl
       id: 'slash:btw',
       label: '/btw',
       category: '대화',
-      description: '임시 사이드 질의 열기 (대화 기록 미포함)',
-      keywords: ['btw', '사이드', '질의', 'side', 'ephemeral'],
+      description: '옆 창에서 짧은 답을 요청합니다. 대화에 기록됩니다.',
+      keywords: ['btw', '사이드', '질의', 'side'],
       onSelect: () => {
         onClearTriggerText(false)
         if (onOpenBtw) {

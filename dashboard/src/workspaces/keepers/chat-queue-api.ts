@@ -40,6 +40,12 @@ function decodeQueuedChatOperation(raw: unknown): QueuedChatOperation {
   ) {
     throw new Error('Queued Keeper chat operation has an invalid contract')
   }
+  if (input.reply_mode !== undefined && input.reply_mode !== 'side_question') {
+    throw new Error('Queued Keeper chat operation has an unknown reply mode')
+  }
+  if (input.reply_mode === 'side_question' && input.turn_instructions != null) {
+    throw new Error('Queued Keeper chat operation has conflicting instructions')
+  }
   const files = Array.isArray(input.attachments) ? input.attachments : []
   return {
     operationId,
@@ -47,7 +53,9 @@ function decodeQueuedChatOperation(raw: unknown): QueuedChatOperation {
     createdAt,
     message: input.message,
     written: hasNoWords(input.user_blocks) ? '' : input.message,
-    isSideQuestion: typeof input.turn_instructions === 'string',
+    // The side panel accepts text only. Keep files with their message in
+    // the full composer, including custom instructions from older clients.
+    isSideQuestion: input.reply_mode === 'side_question' && files.length === 0,
     attachments: files.flatMap((file) => decodeAttachmentRef(file) ?? []),
     writer: writerOf(raw.source),
     state: raw.state,

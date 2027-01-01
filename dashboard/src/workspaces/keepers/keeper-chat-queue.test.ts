@@ -393,7 +393,7 @@ describe('the queue of a Keeper chat', () => {
     // 4. Bare `/btw` opens the side-query box instead of sending `/btw` to Keeper
     fireEvent.input(input, { target: { value: '/btw' } })
     fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(container.textContent).toContain('/btw Ephemeral Side-Query'))
+    await waitFor(() => expect(container.textContent).toContain('질문과 답변은 Keeper 대화에 기록됩니다.'))
     expect(streamCalls.length).toBe(2)
 
     releaseFirstStream()

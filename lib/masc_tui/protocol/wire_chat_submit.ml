@@ -6,6 +6,7 @@ type chat_origin =
 
 type submit_mode =
   | Follow_up
+  | Side_question
   | Steer of {
       control_token : string;
       operation_id : string;
@@ -23,14 +24,13 @@ type chat_submit_request = {
   message : string;
   origin : chat_origin;
   mode : submit_mode;
-  turn_instructions : string option;
   since_seq : int option;
   attachments : chat_attachment list;
 }
 
 let encode_chat_submit_request req =
   (* Strict allowlist in [server_keeper_chat_request.ml]:
-     [request_id; name; message; turn_instructions; channel; attachments;
+     [request_id; name; message; reply_mode; channel; attachments;
      since_seq; admission_intent]. *)
   let channel_field =
     match req.origin with
@@ -40,6 +40,7 @@ let encode_chat_submit_request req =
   let admission_field =
     match req.mode with
     | Follow_up -> []
+    | Side_question -> [ ("reply_mode", `String "side_question") ]
     | Steer { control_token; operation_id } ->
         [
           ( "admission_intent"
@@ -62,11 +63,6 @@ let encode_chat_submit_request req =
                 ("operation_id", `Null);
               ] );
         ]
-  in
-  let instructions_field =
-    match req.turn_instructions with
-    | None -> []
-    | Some instr -> [ ("turn_instructions", `String instr) ]
   in
   let since_seq_field =
     match req.since_seq with
@@ -93,5 +89,5 @@ let encode_chat_submit_request req =
        ("name", `String req.keeper_name);
        ("message", `String req.message);
      ]
-    @ channel_field @ instructions_field @ since_seq_field @ admission_field
+    @ channel_field @ since_seq_field @ admission_field
     @ attachments_field)

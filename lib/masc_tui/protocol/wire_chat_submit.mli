@@ -8,6 +8,7 @@ type chat_origin =
 
 type submit_mode =
   | Follow_up
+  | Side_question
   | Steer of {
       control_token : string;
       operation_id : string;
@@ -16,8 +17,9 @@ type submit_mode =
       control_token : string;
       interrupt_token : string;
     }
-(** [Follow_up] sends no [admission_intent]: the server queues the message
-    behind whatever turn holds the Keeper. [Steer] cuts exactly
+(** [Follow_up] and [Side_question] queue behind the current turn.
+    [Side_question] asks for a short answer in a panel. The server records
+    the question and answer as chat. [Steer] cuts exactly
     [operation_id], an operation this client submitted. The server resolves
     that id against its operation store and cuts it only while it is the one
     running. [Steer_autonomous_turn] cuts the autonomous turn the Owner
@@ -34,7 +36,6 @@ type chat_submit_request = {
   message : string;
   origin : chat_origin;
   mode : submit_mode;
-  turn_instructions : string option;
   since_seq : int option;
   attachments : chat_attachment list;
 }
@@ -42,5 +43,5 @@ type chat_submit_request = {
 val encode_chat_submit_request : chat_submit_request -> Yojson.Safe.t
 (** Encode a strict allowlist request body for [POST /api/v1/keepers/chat/stream].
     Emits only server-declared keys ([request_id], [name], [message], optional
-    [channel], [turn_instructions], [since_seq], [attachments], and structured
+    [channel], [reply_mode], [since_seq], [attachments], and structured
     [admission_intent] object for [Steer]). *)

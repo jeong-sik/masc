@@ -51,7 +51,7 @@ type keeper_chat_stream_request = {
   name : string;
   message : string;
   user_blocks : user_input_block list;
-  turn_instructions : string option;
+  guidance : Masc.Keeper_chat_operation_payload.guidance;
   surface_context : Yojson.Safe.t option;
   channel : string;
   channel_user_id : string;

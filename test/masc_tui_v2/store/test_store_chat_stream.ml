@@ -185,7 +185,15 @@ let test_cancelled_run_settles_without_an_error () =
          String.equal tx.request_id request_id
          && Drafts.equal_tx_state tx.state Drafts.Confirming_delivery)
        m_cancelled.drafts.pending_txs);
-  let m_btw, _ = Update.execute_slash ~now:t0 m_hist (Slash.Btw "ping") in
+  let m_btw, btw_cmds = Update.execute_slash ~now:t0 m_hist (Slash.Btw "ping") in
+  Alcotest.(check bool) "a side question names its reply mode" true
+    (List.exists
+       (function
+         | Cmd.Http_post_stream
+             { req = Cmd.Stream_keeper_chat { request; is_btw = true }; _ } ->
+             request.mode = Wire_chat_submit.Side_question && request.message = "ping"
+         | _ -> false)
+       btw_cmds);
   let btw_id =
     match m_btw.drafts.btw with
     | Drafts.Btw_sending { request_id; _ } -> request_id
@@ -989,6 +997,7 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
   let queued (request : Wire_chat_submit.chat_submit_request) =
     match request.mode with
     | Wire_chat_submit.Follow_up -> true
+    | Wire_chat_submit.Side_question -> false
     | Wire_chat_submit.Steer _ | Wire_chat_submit.Steer_autonomous_turn _ -> false
   in
   let warned (m : Model.t) =
@@ -1049,7 +1058,7 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
         "ctrl-1" control_token;
       Alcotest.(check string) "steer names A, this TUI's own request"
         a.request_id operation_id
-  | Wire_chat_submit.Steer_autonomous_turn _ | Wire_chat_submit.Follow_up ->
+  | Wire_chat_submit.Steer_autonomous_turn _ | Wire_chat_submit.Follow_up | Wire_chat_submit.Side_question ->
       Alcotest.fail "the steer chord must cut this TUI's own streaming request");
   Alcotest.(check bool) "own steer raises no fallback warning" false (warned m4);
   let interrupt model operation_id =
@@ -1091,7 +1100,7 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
         "ctrl-1" control_token;
       Alcotest.(check string) "autonomous steer names the Owner's turn token"
         "autonomous-turn" interrupt_token
-  | Wire_chat_submit.Steer _ | Wire_chat_submit.Follow_up ->
+  | Wire_chat_submit.Steer _ | Wire_chat_submit.Follow_up | Wire_chat_submit.Side_question ->
       Alcotest.fail "the steer chord must cut a running autonomous turn");
   Alcotest.(check bool) "autonomous steer raises no fallback warning" false
     (warned h1);

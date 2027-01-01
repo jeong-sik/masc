@@ -40,8 +40,8 @@ let test_copilot_parse_accepts_operator_workspace () =
   check string "channel" "copilot" payload.channel;
   check string "workspace id" "session-7" payload.channel_workspace_id;
   check string "user id optional" "" payload.channel_user_id;
-  check (option string) "turn instructions" (Some "focus on overview")
-    payload.turn_instructions;
+  check bool "custom instructions stay ordinary" true
+    (payload.guidance = Keeper_chat_operation_payload.Ordinary (Some "focus on overview"));
   check bool "connector context" true
     (Server_routes_http_keeper_stream.For_testing.has_connector_context payload);
   check bool "external speaker" false

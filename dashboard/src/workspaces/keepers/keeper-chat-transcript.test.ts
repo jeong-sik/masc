@@ -251,14 +251,15 @@ describe('the transcript of a Keeper chat', () => {
 
     // 5. /btw input ignores Korean IME composing Enter and submits on committed Enter
     fireEvent.click(chat.getByRole('button', { name: '/btw 사이드 질의' }))
-    const btwInput = chat.getByPlaceholderText('임시 사이드 질문을 입력하세요…') as HTMLInputElement
+    const btwInput = chat.getByPlaceholderText('옆 창에서 물어볼 내용을 입력하세요…') as HTMLInputElement
     fireEvent.input(btwInput, { target: { value: '한글 질문' } })
     fireEvent.keyDown(btwInput, { key: 'Enter', isComposing: true })
     expect(streamCalls).toHaveLength(1)
 
     fireEvent.keyDown(btwInput, { key: 'Enter', isComposing: false })
     await waitFor(() => expect(streamCalls).toHaveLength(2))
-    expect(streamCalls[1]!.turn_instructions).toContain('/btw')
+    expect(streamCalls[1]!.reply_mode).toBe('side_question')
+    expect(streamCalls[1]).not.toHaveProperty('turn_instructions')
   })
 
   it('keeps Memory recovery tools collapsed and Chat display actions accessible', () => {

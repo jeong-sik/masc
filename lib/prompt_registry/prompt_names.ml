@@ -196,6 +196,7 @@ let keeper_codex_native_read = "keeper.codex.native_read"
 let keeper_antigravity_native_none = "keeper.antigravity.native_none"
 let keeper_official_client_resume = "keeper.official_client.resume"
 
+let keeper_side_question = "keeper.side_question"
 let keeper_fork = "keeper.fork"
 let keeper_fork_panel = "keeper.fork.panel"
 let keeper_fork_channel = "keeper.fork.channel"

@@ -36,7 +36,7 @@ type keeper_chat_stream_request = {
   name : string;
   message : string;
   user_blocks : user_input_block list;
-  turn_instructions : string option;
+  guidance : Keeper_chat_operation_payload.guidance;
   surface_context : Yojson.Safe.t option;
   channel : string;
   channel_user_id : string;
@@ -165,9 +165,7 @@ let combined_turn_instructions ~turn_instructions ~surface_context =
       else Some (ti ^ "\n\n" ^ ctx_text)
 
 let turn_instructions_for_request payload =
-  combined_turn_instructions
-    ~turn_instructions:payload.turn_instructions
-    ~surface_context:payload.surface_context
+  Keeper_invocation_contract.direct_message_turn_instructions payload.direct_message
 
 let direct_message_of_request payload = payload.direct_message
 
@@ -196,6 +194,7 @@ let parse_keeper_chat_stream_request ?stored_files ~media_store body_str =
         [ "message"
         ; "user_blocks"
         ; "turn_instructions"
+        ; "reply_mode"
         ; "surface_context"
         ; "channel"
         ; "channel_user_id"
@@ -263,6 +262,10 @@ let parse_keeper_chat_stream_request ?stored_files ~media_store body_str =
         let value = String.trim value in
         Ok (if String.equal value "" then None else Some value)
       | Some _ -> Error "turn_instructions must be a string"
+    in
+    let* guidance =
+      Keeper_chat_operation_payload.guidance_of_fields
+        ~mode:(List.assoc_opt "reply_mode" fields) ~instructions:turn_instructions
     in
     let* surface_context =
       match List.assoc_opt "surface_context" fields with
@@ -334,6 +337,7 @@ let parse_keeper_chat_stream_request ?stored_files ~media_store body_str =
             ~content:message
         else message
       in
+      let* turn_instructions = Keeper_chat_operation_payload.render_guidance guidance in
       let combined_turn_instructions =
         combined_turn_instructions ~turn_instructions ~surface_context
       in
@@ -357,7 +361,7 @@ let parse_keeper_chat_stream_request ?stored_files ~media_store body_str =
         ; name
         ; message
         ; user_blocks
-        ; turn_instructions
+        ; guidance
         ; surface_context
         ; channel
         ; channel_user_id

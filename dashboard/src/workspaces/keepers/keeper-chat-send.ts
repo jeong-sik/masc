@@ -390,7 +390,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     chat.onMutated()
   }
 
-  /** What `/btw`, `/승인` and `/거절` do. They never reach the Keeper as a message. `null` when the text is a message. */
+  /** The slash commands are consumed here. A `/btw` question is sent as recorded chat. `null` when the text is a message. */
   const commandOf = (text: string, submittedText: string): (() => Promise<unknown>) | null => {
     if (/^\/btw(?:\s|$)/.test(text)) {
       const question = text.slice('/btw'.length).trim()

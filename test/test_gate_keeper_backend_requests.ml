@@ -301,7 +301,8 @@ let test_parse_keeper_chat_stream_request_accepts_copilot_context () =
       check string "channel" "copilot" payload.channel;
       check string "workspace id" "session-7" payload.channel_workspace_id;
       check string "user id optional" "" payload.channel_user_id;
-      check (option string) "turn instructions" (Some "focus on overview") payload.turn_instructions;
+      check bool "custom instructions" true
+        (payload.guidance = Keeper_chat_operation_payload.Ordinary (Some "focus on overview"));
       check bool "surface context absent" true (Option.is_none payload.surface_context)
   | Error err -> fail ("expected copilot context to parse: " ^ err)
 
@@ -312,7 +313,8 @@ let test_parse_keeper_chat_stream_request_formats_surface_context () =
   match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Ok payload ->
       check string "channel" "copilot" payload.channel;
-      check (option string) "turn instructions" None payload.turn_instructions;
+      check bool "no custom instructions" true
+        (payload.guidance = Keeper_chat_operation_payload.Ordinary None);
       check bool "surface context present" true (Option.is_some payload.surface_context)
   | Error err -> fail ("expected surface context to parse: " ^ err)
 

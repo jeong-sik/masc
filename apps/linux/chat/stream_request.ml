@@ -7,6 +7,7 @@ let make ~keeper ~request_id ~message : t =
     message = Some message;
     user_blocks = None;
     turn_instructions = None;
+    reply_mode = None;
     surface_context = None;
     channel = None;
     channel_user_id = None;

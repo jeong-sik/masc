@@ -18,6 +18,7 @@ const WHY = 'Keeper owner is not ready'
 const [keeper] = keeperRosterRows([{ name: KEEPER, ownership: { kind: 'operator' } }])
 
 interface Posted {
+  readonly reply_mode?: 'side_question'
   readonly request_id: string
   readonly message: string
   readonly user_blocks?: readonly { readonly attachment_id?: string }[]
@@ -64,6 +65,7 @@ interface Waiting {
   readonly attachments?: readonly object[]
   readonly user_blocks?: readonly object[]
   readonly turn_instructions?: string
+  readonly reply_mode?: 'side_question'
 }
 
 const waitingRow = ({ id, writer, attachments = [], ...input }: Waiting, index: number) => ({
@@ -153,7 +155,7 @@ const cancelWaiting = async () => {
   await waitFor(() => expect(screen.queryByTestId('chat-queue-strip')).toBeNull())
 }
 const toggleSideQuestion = () => fireEvent.click(screen.getByRole('button', { name: '/btw 사이드 질의' }))
-const sideBox = () => screen.queryByPlaceholderText<HTMLInputElement>('임시 사이드 질문을 입력하세요…')
+const sideBox = () => screen.queryByPlaceholderText<HTMLInputElement>('옆 창에서 물어볼 내용을 입력하세요…')
 const openSideQuestion = () => {
   toggleSideQuestion()
   return sideBox()!
@@ -437,6 +439,7 @@ describe('a waiting message that is cancelled', () => {
   it('is in the box of its writer again with its files, and goes out as another request', async () => {
     const posted = serve([answered], undefined, [{
       id: 'op-waiting', message: 'look at this', writer: ME, attachments: [NOTE],
+      turn_instructions: 'Answer briefly.',
       user_blocks: [{ type: 'text', text: 'look at this' }, { type: 'attachment', attachment_id: FILE }],
     }])
     open()
@@ -579,8 +582,19 @@ describe('a waiting message that is cancelled', () => {
     expect(rows()).toHaveLength(0)
   })
 
+  it('keeps a normal queued draft even when its id and custom instructions resemble /btw', async () => {
+    serve([], undefined, [{
+      id: 'btw-ordinary', message: 'full message', writer: ME,
+      turn_instructions: 'Answer concisely as an ephemeral /btw side-query.',
+    }])
+    open()
+    await cancelWaiting()
+    expect(box().value).toBe('full message')
+    expect(sideBox()).toBeNull()
+  })
+
   it('is in the side-question box again when it was asked beside the conversation', async () => {
-    serve([], undefined, [{ id: 'op-side', message: 'what is\nit doing?', writer: ME, turn_instructions: 'Answer briefly.' }])
+    serve([], undefined, [{ id: 'op-side', message: 'what is\nit doing?', writer: ME, reply_mode: 'side_question' }])
     open()
     write('half a message')
     await cancelWaiting()
@@ -592,7 +606,7 @@ describe('a waiting message that is cancelled', () => {
   it('is in the side-question box again when another one was asked there since', async () => {
     const queue: Waiting[] = []
     const wait: Answer = (posted, signal) => {
-      queue.push({ id: posted.request_id, message: posted.message, writer: ME, turn_instructions: 'Answer briefly.' })
+      queue.push({ id: posted.request_id, message: posted.message, writer: ME, reply_mode: posted.reply_mode })
       return running(posted, signal)
     }
     const posted = serve([wait, running], undefined, queue)
@@ -609,8 +623,8 @@ describe('a waiting message that is cancelled', () => {
   it('goes back to the side-question input alone when it was asked there', async () => {
     const queue: Waiting[] = []
     let stream!: ReadableStreamDefaultController
-    serve([({ request_id, message }) => {
-      queue.push({ id: request_id, message, writer: ME, turn_instructions: 'Answer briefly.' })
+    serve([({ request_id, message, reply_mode }) => {
+      queue.push({ id: request_id, message, writer: ME, reply_mode })
       return events(new ReadableStream({
         start(controller) {
           stream = controller

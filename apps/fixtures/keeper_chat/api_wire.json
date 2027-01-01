@@ -315,6 +315,36 @@
   },
   "chat_stream_requests": [
     {
+      "case": "short recorded answer in the side panel",
+      "body": "{\"request_id\":\"side-1\",\"name\":\"wire-fixture\",\"message\":\"Brief status?\",\"reply_mode\":\"side_question\"}",
+      "outcome": {
+        "accepted": {
+          "request_id": "side-1",
+          "name": "wire-fixture",
+          "message": "Brief status?",
+          "admission_intent": null,
+          "since_seq": null,
+          "user_blocks": [],
+          "attachments": [],
+          "reply_mode": "side_question"
+        }
+      }
+    },
+    {
+      "case": "side question and arbitrary instructions conflict",
+      "body": "{\"request_id\":\"side-2\",\"name\":\"wire-fixture\",\"message\":\"question\",\"reply_mode\":\"side_question\",\"turn_instructions\":\"custom\"}",
+      "outcome": {
+        "error": "side_question cannot be combined with turn_instructions"
+      }
+    },
+    {
+      "case": "an unsupported reply mode is refused",
+      "body": "{\"request_id\":\"side-3\",\"name\":\"wire-fixture\",\"message\":\"question\",\"reply_mode\":\"unrecorded\"}",
+      "outcome": {
+        "error": "unsupported Keeper chat reply_mode"
+      }
+    },
+    {
       "case": "queue only, trims names and instructions but preserves message",
       "body": "{\"request_id\":\"request-1\",\"name\":\" wire-fixture \",\"message\":\"  첫 줄\\n둘째 줄  \",\"turn_instructions\":\"  Be brief. \"}",
       "outcome": {
@@ -505,14 +535,14 @@
       "case": "duplicate top-level field",
       "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"name\":\"other\",\"message\":\"Send a chart\"}",
       "outcome": {
-        "error": "request body fields mismatch (repeated=[name]); accepted fields: request_id, name, message, user_blocks, turn_instructions, surface_context, channel, channel_user_id, channel_user_name, channel_workspace_id, attachments, since_seq, admission_intent"
+        "error": "request body fields mismatch (repeated=[name]); accepted fields: request_id, name, message, user_blocks, turn_instructions, reply_mode, surface_context, channel, channel_user_id, channel_user_name, channel_workspace_id, attachments, since_seq, admission_intent"
       }
     },
     {
       "case": "unknown top-level field",
       "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"unexpected\":true}",
       "outcome": {
-        "error": "request body fields mismatch (unknown=[unexpected]); accepted fields: request_id, name, message, user_blocks, turn_instructions, surface_context, channel, channel_user_id, channel_user_name, channel_workspace_id, attachments, since_seq, admission_intent"
+        "error": "request body fields mismatch (unknown=[unexpected]); accepted fields: request_id, name, message, user_blocks, turn_instructions, reply_mode, surface_context, channel, channel_user_id, channel_user_name, channel_workspace_id, attachments, since_seq, admission_intent"
       }
     },
     {
@@ -526,7 +556,7 @@
       "case": "missing request_id",
       "body": "{\"name\":\"wire-fixture\",\"message\":\"Send a chart\"}",
       "outcome": {
-        "error": "request body fields mismatch (missing=[request_id]); accepted fields: request_id, name, message, user_blocks, turn_instructions, surface_context, channel, channel_user_id, channel_user_name, channel_workspace_id, attachments, since_seq, admission_intent"
+        "error": "request body fields mismatch (missing=[request_id]); accepted fields: request_id, name, message, user_blocks, turn_instructions, reply_mode, surface_context, channel, channel_user_id, channel_user_name, channel_workspace_id, attachments, since_seq, admission_intent"
       }
     },
     {

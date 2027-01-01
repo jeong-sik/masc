@@ -25,7 +25,7 @@ import type { BtwQueryState, KeeperRosterItem } from './types'
 const IDLE: BtwQueryState = { status: 'idle', prompt: '', reply: '', error: null }
 const CUT_OFF = '작업이 끝나기 전에 스트림 연결이 끊어졌습니다.'
 
-/** `/btw`: one question beside the conversation. Its answer never joins the transcript. */
+/** `/btw` displays a short answer beside the conversation. It uses the same recorded chat. */
 export interface BtwQuery {
   readonly state: BtwQueryState
   readonly inputRef: RefObject<HTMLInputElement | null>
@@ -177,16 +177,17 @@ export function KeeperChatBtwBox({ btw, draft }: { readonly btw: BtwQuery; reado
       onPaste=${/* The message box around it would take a pasted file. */ (e: ReactClipboardEvent) => e.stopPropagation()}
     >
       <div className="kp-card-head">
-        <h3>/btw Ephemeral Side-Query</h3>
+        <h3>/btw 질문</h3>
         <button type="button" className="btn-ghost" onClick=${close}>닫기</button>
       </div>
+      <p className="ap-muted">질문과 답변은 Keeper 대화에 기록됩니다. 창을 닫아도 기록은 남습니다.</p>
       <div className="kp-lifecycle-bar">
         <input
           ref=${inputRef}
           type="text"
           className="kp-input"
-          aria-label="임시 사이드 질문"
-          placeholder="임시 사이드 질문을 입력하세요…"
+          aria-label="/btw 질문"
+          placeholder="옆 창에서 물어볼 내용을 입력하세요…"
           value=${question}
           onInput=${(e: SyntheticEvent<HTMLInputElement>) => typeSideQuestion(draft, e.currentTarget.value)}
           onKeyDown=${(e: ReactKeyboardEvent) => {

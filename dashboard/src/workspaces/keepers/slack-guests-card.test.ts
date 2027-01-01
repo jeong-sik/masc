@@ -837,19 +837,45 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     expect(sent.map(r => r.method)).toEqual(['GET', 'POST'])
   })
 
-  it('keeps the guests in reach and offers no code while the invitations cannot be read', async () => {
+  it('keeps guests visible but does not issue until the list of unused invitations is readable', async () => {
     const { sent } = guestServer({
       list: () => jsonResp({ owner: OWNER, grants: [PERSON], invitations: null }),
-      code: () => jsonResp({ code: 'guest_invitation_not_saved', error: 'the invitation was not saved' }, 500),
     })
     const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
     expect((await view.findByTestId('slack-invitations-unread')).textContent).toContain('읽지 못했습니다')
     expect(view.container.textContent).toContain(PERSON.slack_user_id)
+    expect(button(view.container, 'take-code')?.disabled).toBe(true)
     await act(async () => { fireEvent.click(button(view.container, 'take-code')!) })
-    expect(view.getByTestId('slack-guest-banner').textContent).toContain('저장하지 못해')
     expect(button(view.container, 'copy-code')).toBeNull()
-    expect(view.getByTestId('slack-invitations-unread')).toBeTruthy()
+    expect(sent.map(r => r.method)).toEqual(['GET'])
+  })
+
+  it.each(['lost', 'not saved'] as const)('holds a second issue after %s until a read returns actual references', async result => {
+    let reads = 0
+    const { sent } = guestServer({
+      list: () => {
+        reads++
+        const invitations = reads === 2 ? null : reads === 1 ? [] : [pending]
+        return jsonResp({ owner: OWNER, grants: [PERSON], invitations })
+      },
+      code: () => {
+        if (result === 'lost') throw new TypeError('answer lost after saving')
+        return jsonResp({ code: 'guest_invitation_not_saved', error: 'the invitation was not saved' }, 500)
+      },
+    })
+    const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'take-code')?.disabled).toBe(false))
+    await act(async () => { fireEvent.click(button(view.container, 'take-code')!) })
+    expect(await view.findByTestId('slack-invitations-unread')).toBeTruthy()
+    expect(view.getByTestId('slack-guest-banner').textContent).toContain(result === 'lost' ? '확인' : '저장하지 못해')
+    expect(button(view.container, 'take-code')?.disabled).toBe(true)
+    await act(async () => { fireEvent.click(button(view.container, 'take-code')!) })
     expect(sent.map(r => r.method)).toEqual(['GET', 'POST', 'GET'])
+    await act(async () => { fireEvent.click(button(view.container, 'reload')!) })
+    expect((await view.findByTestId('slack-invitation')).textContent).toContain(pending.invitation_id)
+    expect(button(view.container, 'take-code')?.disabled).toBe(false)
+    expect(button(view.container, 'copy-code')).toBeNull()
+    expect(sent.map(r => r.method)).toEqual(['GET', 'POST', 'GET', 'GET'])
   })
 
   it.each(['lost', 'partial', 'unclassified 500'] as const)('reads the saved reference after a %s issue response without issuing again', async failure => {
@@ -1063,6 +1089,27 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     await act(async () => { finish(old()) })
     expect(view.queryByTestId('slack-invitation')).toBeNull()
     expect(button(view.container, 'revoke')).toBeTruthy()
+  })
+
+  it('waits for a previous panel to finish issuing before checking the same Keeper', async () => {
+    let finish!: (response: Response) => void
+    const invitations: typeof pending[] = []
+    const { sent } = guestServer({ invitations, code: () => new Promise(resolve => { finish = resolve }) })
+    const card = () => render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
+    const first = card()
+    await first.findByTestId('slack-guest-empty')
+    await act(async () => { fireEvent.click(button(first.container, 'take-code')!) })
+    first.unmount()
+    const next = card()
+    await act(async () => {})
+    expect(button(next.container, 'take-code')).toBeNull()
+    expect(sent.map(request => request.method)).toEqual(['GET', 'POST'])
+    invitations.push(pending)
+    await act(async () => { finish(jsonResp(issued)) })
+    expect((await next.findByTestId('slack-invitation')).textContent).toContain(pending.invitation_id)
+    expect(button(next.container, 'copy-code')).toBeNull()
+    expect(next.container.textContent).not.toContain(issued.code)
+    expect(sent.map(request => request.method)).toEqual(['GET', 'POST', 'GET'])
   })
 
   it('reads a change during issuance after the write, without restoring a consumed code', async () => {

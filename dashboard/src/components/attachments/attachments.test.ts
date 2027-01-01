@@ -651,6 +651,12 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(ATT_ID_A)
     })
+
+    // The download lets go of its address a second later. A test that ended
+    // before that would leave the call to whichever test runs then.
+    await waitFor(() => {
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-download')
+    }, { timeout: 3_000 })
   })
 
   it('auto-loads WAV audio player card, renders 9-format <DocumentPreviewCard> for PDF, and keeps download fallback for non-document binaries in <AttachmentGallery>', async () => {

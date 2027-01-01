@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<78fdf4f46a409c59d09c81516f5ff144>>
- * @relayHash c88ef11980b83450390af07aa8a95a94
+ * @generated SignedSource<<2c4fba9d075936ec393b790855946719>>
+ * @relayHash ea6e4146ff730e25d96247c7738690aa
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 4b0614965254f9d0c4eccb28cc2f9098b8e26dec8afc74b0d7e5e622e5762f46
+// @relayRequestID 367ff5af906ff9e72797ef6b6b497a0d202721b03d5f3142956d561f012b79ee
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperCostRecordsRead = "COMPLETE" | "FAILED" | "PARTIAL" | "%future added value";
@@ -20,14 +20,21 @@ export type PulseDataKeeperCostsQuery$data = {
     readonly keepers: ReadonlyArray<{
       readonly costSamples: {
         readonly reported: number;
+        readonly unread: number;
         readonly unreported: number;
       };
       readonly keeperName: string;
       readonly recordsRead: KeeperCostRecordsRead;
       readonly sampleCount: number;
+      readonly tokensSamples: {
+        readonly reported: number;
+        readonly unread: number;
+        readonly unreported: number;
+      };
       readonly totalCostUsd: number | null | undefined;
       readonly totalTokens: number | null | undefined;
     }>;
+    readonly windowMinutes: number;
   };
 };
 export type PulseDataKeeperCostsQuery = {
@@ -46,6 +53,29 @@ var v0 = [
 v1 = [
   {
     "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "reported",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "unreported",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "unread",
+    "storageKey": null
+  }
+],
+v2 = [
+  {
+    "alias": null,
     "args": [
       {
         "kind": "Variable",
@@ -58,6 +88,13 @@ v1 = [
     "name": "keeperCosts",
     "plural": false,
     "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "windowMinutes",
+        "storageKey": null
+      },
       {
         "alias": null,
         "args": null,
@@ -106,24 +143,19 @@ v1 = [
             "args": null,
             "concreteType": "KeeperCostSampleCounts",
             "kind": "LinkedField",
+            "name": "tokensSamples",
+            "plural": false,
+            "selections": (v1/*:: as any*/),
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "KeeperCostSampleCounts",
+            "kind": "LinkedField",
             "name": "costSamples",
             "plural": false,
-            "selections": [
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "reported",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "unreported",
-                "storageKey": null
-              }
-            ],
+            "selections": (v1/*:: as any*/),
             "storageKey": null
           }
         ],
@@ -139,7 +171,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "PulseDataKeeperCostsQuery",
-    "selections": (v1/*:: as any*/),
+    "selections": (v2/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -148,19 +180,19 @@ return {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
     "name": "PulseDataKeeperCostsQuery",
-    "selections": (v1/*:: as any*/)
+    "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "c88ef11980b83450390af07aa8a95a94",
-    "id": "4b0614965254f9d0c4eccb28cc2f9098b8e26dec8afc74b0d7e5e622e5762f46",
+    "cacheID": "ea6e4146ff730e25d96247c7738690aa",
+    "id": "367ff5af906ff9e72797ef6b6b497a0d202721b03d5f3142956d561f012b79ee",
     "metadata": {},
     "name": "PulseDataKeeperCostsQuery",
     "operationKind": "query",
-    "text": "query PulseDataKeeperCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    keepers {\n      keeperName\n      recordsRead\n      totalCostUsd\n      totalTokens\n      sampleCount\n      costSamples {\n        reported\n        unreported\n      }\n    }\n  }\n}\n"
+    "text": "query PulseDataKeeperCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    windowMinutes\n    keepers {\n      keeperName\n      recordsRead\n      totalCostUsd\n      totalTokens\n      sampleCount\n      tokensSamples {\n        reported\n        unreported\n        unread\n      }\n      costSamples {\n        reported\n        unreported\n        unread\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "56a497d739ecd7654503c1ecb0caaf9f";
+(node as any).hash = "18fae167532fb114bb2f851985277874";
 
 export default node;

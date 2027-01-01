@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<7ccab19ca00b9325678b2e57d77f105b>>
- * @relayHash aa249421461bbc2a067bba66c242a8b2
+ * @generated SignedSource<<7628bf8366fa8a513f74d495f26106a3>>
+ * @relayHash 6a91ca7f12ee8a6ef703dcd0692f0bec
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 4160e86479ee933682078cb85933a58be498b1bc33529db575d4bf11a0531840
+// @relayRequestID 2d4f6952fc66533eec9dae5778bdb22ed821fa596d11b123fd7996a0ea625f2d
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperCostRecordsRead = "COMPLETE" | "FAILED" | "PARTIAL" | "%future added value";
@@ -36,6 +36,7 @@ export type UsageKeepersCostsQuery$data = {
       readonly totalCostUsd: number | null | undefined;
       readonly totalTokens: number | null | undefined;
     }>;
+    readonly windowMinutes: number;
   };
 };
 export type UsageKeepersCostsQuery = {
@@ -89,6 +90,13 @@ v2 = [
     "name": "keeperCosts",
     "plural": false,
     "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "windowMinutes",
+        "storageKey": null
+      },
       {
         "alias": null,
         "args": null,
@@ -191,16 +199,16 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "aa249421461bbc2a067bba66c242a8b2",
-    "id": "4160e86479ee933682078cb85933a58be498b1bc33529db575d4bf11a0531840",
+    "cacheID": "6a91ca7f12ee8a6ef703dcd0692f0bec",
+    "id": "2d4f6952fc66533eec9dae5778bdb22ed821fa596d11b123fd7996a0ea625f2d",
     "metadata": {},
     "name": "UsageKeepersCostsQuery",
     "operationKind": "query",
-    "text": "query UsageKeepersCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    keepers {\n      keeperName\n      recordsRead\n      sampleCount\n      totalTokens\n      totalCostUsd\n      cacheHitPct\n      p95LatencyMs\n      tokensSamples {\n        reported\n        unreported\n        unread\n      }\n      costSamples {\n        reported\n        unreported\n        unread\n      }\n    }\n  }\n}\n"
+    "text": "query UsageKeepersCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    windowMinutes\n    keepers {\n      keeperName\n      recordsRead\n      sampleCount\n      totalTokens\n      totalCostUsd\n      cacheHitPct\n      p95LatencyMs\n      tokensSamples {\n        reported\n        unreported\n        unread\n      }\n      costSamples {\n        reported\n        unreported\n        unread\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "3cca4aeb2c504e9e18788e251dc150b9";
+(node as any).hash = "eecb3830534968f4ef920e101b884b9a";
 
 export default node;

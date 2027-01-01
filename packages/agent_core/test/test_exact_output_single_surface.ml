@@ -315,11 +315,15 @@ let openai_response ?(finish_reason = "stop") content =
     (Yojson.Safe.to_string (`String finish_reason))
 ;;
 
-let ollama_response content =
-  let encoded_content = Yojson.Safe.to_string (`String content) in
-  Printf.sprintf
-    {|{"model":"surface","created_at":"2026-07-22T00:00:00Z","message":{"role":"assistant","content":%s},"done":true,"done_reason":"stop","prompt_eval_count":1,"eval_count":1}|}
-    encoded_content
+let ollama_response ?(counts = [ "prompt_eval_count", `Int 1; "eval_count", `Int 1 ]) content =
+  Yojson.Safe.to_string
+    (`Assoc
+       ([ "model", `String "surface"
+        ; "created_at", `String "2026-07-22T00:00:00Z"
+        ; "message", `Assoc [ "role", `String "assistant"; "content", `String content ]
+        ; "done", `Bool true
+        ; "done_reason", `String "stop"
+        ] @ counts))
 ;;
 
 let anthropic_response ?(stop_reason = "end_turn") content =
@@ -1141,9 +1145,17 @@ let test_success_carries_the_usage_the_wire_reported () =
   run ~id:"openai-input-only" ~kind:Provider_config.OpenAI_compat ~path:"/v1/chat/completions"
     ~json_mode:true ~response:(openai_body {|,"usage":{"prompt_tokens":5}|}) ~visit_usage:None
     (Some { Types.zero_api_usage with input_tokens = 5 });
-  run ~id:"ollama-explicit-zero" ~kind:Provider_config.Ollama ~path:"/api/chat" ~json_mode:true
-    ~response:{|{"model":"surface","message":{"content":"{\"name\":\"accepted\"}"},"done":true,"done_reason":"stop","prompt_eval_count":0,"eval_count":0}|}
-    ~visit_usage:(Some Types.zero_api_usage) None;
+  let ollama ?visit_usage id counts expected =
+    run ?visit_usage ~id ~kind:Provider_config.Ollama ~path:"/api/chat" ~json_mode:true
+      ~response:(ollama_response ~counts {|{"name":"accepted"}|}) expected
+  in
+  let zero = Some Types.zero_api_usage in
+  ollama "ollama-explicit-zero" [ "prompt_eval_count", `Int 0; "eval_count", `Int 0 ] zero;
+  (* A missing direction can show zero on the answer. It contributes no subtotal. *)
+  ollama ~visit_usage:None "ollama-output-only" [ "eval_count", `Int 0 ] zero;
+  ollama ~visit_usage:None "ollama-input-only" [ "prompt_eval_count", `Int 0 ] zero;
+  ollama "ollama-absent" [] None;
+  ollama "ollama-invalid" [ "prompt_eval_count", `Int (-1); "eval_count", `Int 0 ] None;
   run
     ~id:"openai-usage-json-mode"
     ~kind:Provider_config.OpenAI_compat
@@ -1169,13 +1181,7 @@ let test_success_carries_the_usage_the_wire_reported () =
       (anthropic_body
          {|,"usage":{"input_tokens":20,"output_tokens":9,"cache_creation_input_tokens":30,"cache_read_input_tokens":50}|})
     (Some (usage ~input:100 ~output:9 ~cache_creation:30 ~cache_read:50));
-  run
-    ~id:"ollama-usage"
-    ~kind:Provider_config.Ollama
-    ~path:"/api/chat"
-    ~json_mode:true
-    ~response:
-      {|{"model":"surface","created_at":"2026-07-22T00:00:00Z","message":{"role":"assistant","content":"{\"name\":\"accepted\"}"},"done":true,"done_reason":"stop","prompt_eval_count":33,"eval_count":4}|}
+  ollama "ollama-usage" [ "prompt_eval_count", `Int 33; "eval_count", `Int 4 ]
     (Some (usage ~input:33 ~output:4 ~cache_creation:0 ~cache_read:0));
   run
     ~id:"openai-no-usage"

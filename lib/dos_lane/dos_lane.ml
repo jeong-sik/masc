@@ -1774,7 +1774,7 @@ let press_timed_on st ~who ~keys timed =
       |> Result.map_error (fun message -> Unreadable (message ^ ", so nothing was pressed"))
     in
     note_activity ~who ("press " ^ names);
-    let (_ : int list), ran =
+    let (_ : Dos_keymap.finger list), ran =
       List.fold_left
         (fun (down, ran) deed ->
           match deed with

@@ -36,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusProperties
+import androidx.compose.ui.focus.FocusPropertiesModifierNode
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -266,14 +268,22 @@ fun AnnotatedString.Builder.append(
 
 // -- What people fill in --
 
-/** The line that somebody writes comes into sight with the edge of the box around it. By itself it would stand on the keyboard, with that edge below. */
-private class ShowsItsEdge : Modifier.Node(), BringIntoViewModifierNode {
-  override suspend fun bringIntoView(childCoordinates: LayoutCoordinates, boundsProvider: () -> Rect?) = bringIntoView {
-    val box = requireLayoutCoordinates()
+/** The line that somebody writes stays in sight with the edge of the box around it. By itself it would stand on the keyboard, with that edge below. */
+private class ShowsItsEdge : Modifier.Node(), BringIntoViewModifierNode, FocusPropertiesModifierNode {
+  private fun withEdge(line: Rect): Rect {
     val around = with(requireDensity()) { 16.dp.toPx() }
-    boundsProvider()?.translate(box.localPositionOf(childCoordinates, Offset.Zero))?.let { line ->
-      Rect(line.left, max(0f, line.top - around), line.right, min(box.size.height.toFloat(), line.bottom + around))
-    }
+    return Rect(line.left, max(0f, line.top - around), line.right, min(requireLayoutCoordinates().size.height.toFloat(), line.bottom + around))
+  }
+
+  /** While somebody writes. */
+  override suspend fun bringIntoView(childCoordinates: LayoutCoordinates, boundsProvider: () -> Rect?) = bringIntoView {
+    boundsProvider()?.translate(requireLayoutCoordinates().localPositionOf(childCoordinates, Offset.Zero))?.let(::withEdge)
+  }
+
+  /** While the keyboard rises. */
+  override fun applyFocusProperties(focusProperties: FocusProperties) {
+    val line = focusProperties.focusRect
+    if (line !== FocusProperties.UnsetFocusRect) focusProperties.focusRect = withEdge(line)
   }
 }
 

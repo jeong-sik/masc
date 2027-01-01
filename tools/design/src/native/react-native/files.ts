@@ -27,7 +27,7 @@ const UNDRAWN = /<(fe(?:ComponentTransfer|ConvolveMatrix|DiffuseLighting|Displac
 /** What a view can use that is in a file of the design. */
 const OURS: ReadonlyMap<string, string> = new Map([['Folds', './folds'], ['Tick', './tick'], ['Tiles', './tiles']])
 /** Styles that the file of every page has. */
-const SHARED = ['screen', 'canvas', 'below', 'held'] as const
+const SHARED = ['screen', 'canvas', 'below', 'clock', 'held'] as const
 
 export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(), tells = false }: Given): Made {
   const theme = theming(faces, named), whole = `${typeFor(name)}Screen`, file = `${whole}.tsx`, lost = new Map<string, Loss>()
@@ -59,9 +59,11 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
   }
   // Only what ends above the keyboard scrolls to the field that somebody writes in. iOS has a word for that, and Android a view.
   const nodes = nodesOf(screen), isTyped = nodes.some(isWritten), outside = isTyped ? 'KeyboardAvoidingView' : 'View', bars = isHeldWritten(screen) ? 'KeyboardAvoidingView' : 'View'
-  for (const one of ['ScrollView', 'StatusBar', outside, ...(isTyped ? ['Platform'] : []), ...(held.length ? [bars] : []), ...(ends ? ['View'] : [])]) sheet.use(one)
+  for (const one of ['ScrollView', 'StatusBar', outside, ...(isTyped ? ['Platform'] : []), ...(held.length ? [bars] : []), 'View']) sheet.use(one)
   const own = [
     `screen: { flex: 1, backgroundColor: ${valued(ground)} },`,
+    '// What moves up ends below the clock, as it ends below the bar of a browser.',
+    `clock: { position: 'absolute', top: 0, right: 0, left: 0, backgroundColor: ${valued(ground)} },`,
     ...(held.length ? ["held: { position: 'absolute', right: 0, left: 0, pointerEvents: 'box-none' },"] : []),
     ...(ends ? [`canvas: { backgroundColor: ${valued(ground)} },`, '// The room below the page goes on in the colour that the page ends in.', `below: { position: 'absolute', right: 0, bottom: 0, left: 0, height: '50%', backgroundColor: ${valued(ends)} },`] : []),
   ]
@@ -70,6 +72,7 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
       ...element(outside, [...(isTyped ? ["enabled={Platform.OS === 'android'}", 'behavior="padding"'] : []), 'style={styles.screen}'], [
         `<StatusBar barStyle="${isDark(screen.ground) ? 'light' : 'dark'}-content" />`, ...(ends ? ['<View style={styles.below} />'] : []),
         ...element('ScrollView', [isTyped && 'automaticallyAdjustKeyboardInsets', 'contentContainerStyle={{ paddingTop: top, paddingBottom: bottom }}'], ends ? element('View', ['style={styles.canvas}'], page) : page),
+        '<View style={[styles.clock, { height: top }]} />',
         ...(held.length ? element(bars, [isHeldWritten(screen) && 'behavior="height"', 'style={[styles.held, { top, bottom }]}'], held) : []),
       ]),
     ])]), '}',

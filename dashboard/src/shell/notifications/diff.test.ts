@@ -312,6 +312,16 @@ describe('NotificationDiffer · Tasks', () => {
 describe('NotificationDiffer · asks', () => {
   const open = (askId: string) => ({ askId, keeper: 'sangsu', promptSummary: '이거 맞나요?' })
 
+  it('observes one Keeper leaving even while a namesake waits for the other', () => {
+    const first = open('shared')
+    const second = { ...first, keeper: 'beta' }
+    const differ = new NotificationDiffer()
+    expect(differ.ingestOpenAsks([first, second])).toEqual([])
+    expect(differ.ingestOpenAsks([second])).toEqual([first])
+    expect(differ.ingestOpenAsks([])).toEqual([second])
+    expect(askSeed(first, null, 1).id).not.toBe(askSeed(second, null, 1).id)
+  })
+
   it('returns the asks that left the open set, and only those', () => {
     const differ = new NotificationDiffer()
     expect(differ.ingestOpenAsks([open('ask-1'), open('ask-2')])).toEqual([])
@@ -326,7 +336,7 @@ describe('askSeed', () => {
   it('names an answer and opens the ask in the Inbox', () => {
     const seed = askSeed(row, { state: 'answered', at: Date.parse('2026-12-11T07:00:00Z') }, OBSERVED)
     expect(seed).toMatchObject({
-      id: 'ask:answered:ask-9',
+      id: 'ask:answered:["keeper_ask","sangsu","ask-9"]',
       kind: 'ask',
       title: { ko: 'Ask 답변 도착 · sangsu', en: 'Question answered · sangsu' },
       href: '/work/inbox',
@@ -341,7 +351,7 @@ describe('askSeed', () => {
   it('names a withdrawal', () => {
     const seed = askSeed(row, { state: 'withdrawn', at: null, reason: '전제가 사라졌다' }, OBSERVED)
     expect(seed).toMatchObject({
-      id: 'ask:withdrawn:ask-9',
+      id: 'ask:withdrawn:["keeper_ask","sangsu","ask-9"]',
       title: { ko: 'Ask 철회 · sangsu', en: 'Question withdrawn · sangsu' },
       at: OBSERVED,
     })
@@ -352,7 +362,7 @@ describe('askSeed', () => {
   it('says only that the ask left when the resolution could not be read', () => {
     const seed = askSeed(row, null, OBSERVED)
     expect(seed).toMatchObject({
-      id: 'ask:settled:ask-9',
+      id: 'ask:settled:["keeper_ask","sangsu","ask-9"]',
       title: { ko: '질문 대기 종료 · sangsu', en: 'Question no longer pending · sangsu' },
       href: '/work/inbox',
     })

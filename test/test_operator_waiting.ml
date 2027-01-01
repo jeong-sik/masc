@@ -45,7 +45,7 @@ let change_name change =
 
 (* An installation with an operator's Keeper and a person's, its Gate queue
    loaded as a starting server loads it. *)
-let with_workspace f =
+let with_workspace ?(operator_keepers = [ operator_keeper ]) f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Unix.realpath (Filename.temp_dir "operator-waiting-" "") in
@@ -56,7 +56,7 @@ let with_workspace f =
       Queue.For_testing.reset_runtime_state ();
       Fs_compat.remove_tree base_path)
     (fun () ->
-       Fixture.with_fixture ~base_path ~operator_keepers:[ operator_keeper ] (fun t ->
+       Fixture.with_fixture ~base_path ~operator_keepers (fun t ->
          Fixture.create_person_keeper t ~owner:t.worker_user_id ~keeper_id:"keeper-w"
            ~engine_name:person_keeper;
          let config = Workspace.default_config base_path in
@@ -100,6 +100,20 @@ let ask ~base_path ~keeper_name ask_id =
   |> ok Keeper_ask.invalid_ask_to_string
   |> Keeper_ask_store.record_ask ~base_path
   |> ok Fun.id
+;;
+
+let test_shared_id_in_different_journals () =
+  let other = "second-asker" and id = "shared" in
+  with_workspace ~operator_keepers:[ operator_keeper; other ] @@ fun ~clock ~base_path ~config ->
+  ask ~base_path ~keeper_name:operator_keeper id;
+  watching ~clock ~config @@ fun ~expect ~expect_quiet ->
+  ask ~base_path ~keeper_name:other id;
+  expect "new question in the second journal" "began question shared of second-asker: Which way?";
+  Keeper_ask_store.withdraw ~base_path ~keeper_name:operator_keeper ~ask_id:id
+    ~reason:"no longer needed" ~now:1100.0
+  |> ok Keeper_ask_store.withdraw_failure_to_string;
+  expect "only the first question was withdrawn" "ended question shared of asker: Which way?";
+  expect_quiet "the second question is still open"
 ;;
 
 let test_a_question_is_told_from_the_asking_to_its_end () =
@@ -518,7 +532,7 @@ let test_a_notice_opens_the_item_and_goes_when_the_wait_ends () =
     match started () with
     | [ [ "-title"; "\\MASC"; "-subtitle"; "\\Question from asker"
         ; "-message"; "\\[urgent] Which way? / When  exactly?"; "-group"; group
-        ; "-open"; "http://127.0.0.1:8935/dashboard#/work/inbox/ask-1"
+        ; "-open"; "http://127.0.0.1:8935/dashboard#/work/inbox/ask-1?keeper=asker"
         ; "-sound"; "default" ] ] -> group
     | starts -> failf "the notice: %s" (String.concat " ; " (List.map (String.concat " ") starts))
   in
@@ -568,6 +582,7 @@ let () =
         ; test_case "independent installation waits" `Quick test_installation_waits_have_distinct_destinations
         ; test_case "a held tool call, until it is decided" `Quick
             test_a_held_tool_call_is_told_until_it_is_decided
+        ; test_case "the same Ask ID in two journals" `Quick test_shared_id_in_different_journals
         ; test_case "a Gate request no judge takes" `Quick
             test_a_gate_request_is_told_when_no_judge_takes_it
         ; test_case "a blocked judge replaces a manual notice at the same address" `Quick

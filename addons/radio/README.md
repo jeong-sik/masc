@@ -840,6 +840,23 @@ infers when someone read a draft. If the final invitation has no matching
 receipt, only the queue wait is shown. Inconsistent clock order, guest
 answers, listener requests and newsroom copy have no presenter timings.
 
+In **실제 대담**, read both sides of an exchange and how the presenter picked
+it up. When the very next start on the same channel is the original host
+continuing the same programme and thread, the desk appends that completed
+scripted line from the same day's **방송 원고**. It uses start order even
+when a clock correction puts two timestamps out of order. An intervening
+start, even a skipped spot, keeps the exchange at two voices. A missing or
+withdrawn answer cannot supply a return.
+
+The last four columns in `dialogue.csv` give the return time, words,
+seconds from the guest's end to the host's start, and seconds from the
+guest's end to the recording entering the queue. A negative final value
+means it was queued before the guest finished. An overlap leaves both
+intervals blank. If the review or queue timestamps run backwards, the
+registration offset stays blank but the aired words and a valid return
+gap remain visible. These are station timestamps. They cannot establish
+how the conversation sounded or what a receiver played.
+
 Use **송출 기록 공백** to find the longest continuous gaps in each programme,
 including readings. An announcement between two gaps separates them. Each
 card covers the elapsed part of the effective schedule and lists gaps of

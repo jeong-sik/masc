@@ -130,7 +130,7 @@ def _gaps(timeline, channel, start, end):
 def _presenter_timing(row):
     """Split time at invitation creation, confirmed delivery and queue entry."""
     revision = row["presenter_revision"]
-    if revision is None:
+    if revision is None or not row["presenter_clock_valid"]:
         return "", (None, None, None, None, None)
     notified = row["review_notified_at"]
     delivered = row["review_delivered_at"]
@@ -302,8 +302,33 @@ class Book:
         self.section("news", "오늘의 안건", "원문과 취재 날짜를 대조하세요. 취재 후보와 추천 기사에는 아직 방송하지 않은 자료가 포함됩니다.",
                      cards, ("채널", "구분", "발언 시각", "매체", "보도일", "제목 또는 요지", "출처"), rows)
 
+    def presenter_return(self, reply, line):
+        """Only use completed presenter copy already in this edition's spoken log."""
+        if not line or not line["words"] or line["presenter_revision"] is None:
+            return "", ("", "", None, None)
+        start = self.when(line["started_at"])
+        elapsed = line["started_at"] - reply["ends_at"]
+        gap = offset = None
+        detail = "시계 보정으로 간격 미상"
+        if elapsed >= 0:
+            gap = round(elapsed, 3)
+            detail = f"패널 발언 종료 후 {gap}초 만에 시작"
+            if line["presenter_clock_valid"]:
+                offset = round(line["queued_at"] - reply["ends_at"], 3) or 0.0
+                if line["queued_at"] == line["started_at"]:
+                    detail = f"패널 발언 종료 {gap}초 후 등록과 함께 시작"
+                elif offset:
+                    detail += f" · 녹음 등록은 종료 {abs(offset)}초 " + ("전" if offset < 0 else "후")
+                else:
+                    detail += " · 패널 발언 종료 시점에 녹음 등록"
+            else:
+                detail += " · 녹음 등록 시점 미확인"
+        label = f'{line["speaker_name"] or self.station.name} · {start} · {detail}'
+        return paragraph(label, line["words"]), (start, line["words"], gap, offset)
+
     def playback(self, air):
         songs, tracks, pairs, dialogue, voices, spoken = [], [], [], [], [], []
+        by_start = {item["start_seq"]: item for item in air if item["start_seq"]}
         outcomes = {"playing": "진행 중", "finished": "종료", "skipped": "중간 종료"}
         providers = {"spotify": "Spotify", "apple_music": "Apple Music", "youtube": "YouTube", "soundcloud": "SoundCloud"}
         for row in air:
@@ -332,15 +357,19 @@ class Book:
                 start = self.when(row["question_at"], "%m.%d %H:%M:%S")
                 elapsed = row["started_at"] - row["question_end"]
                 gap = round(elapsed, 3) if elapsed >= 0 else ""
-                timing = f"답변까지 {gap:g}초" if elapsed >= 0 else "시계 보정으로 간격 미상"
+                timing = f"패널 발언까지 {gap:g}초" if elapsed >= 0 else "시계 보정으로 간격 미상"
                 body = (paragraph(f'{row["presenter"]} · {start}', row["question"])
                         + paragraph(f"{person} · {at}", row["words"]))
+                continuation, columns = self.presenter_return(row, by_start.get(row["return_seq"]))
                 pairs.append(card(channel, at[:5], f'{row["presenter"]} × {person}',
-                                  f'{row["turn_index"]}번째 문답 · {timing}', body))
+                                  f'{row["turn_index"]}번째 대화 · {timing}', body + continuation))
                 dialogue.append([channel, row["turn_index"], start, row["presenter"], row["question"], at, person,
-                                 row["words"], gap])
-        self.section("dialogue", "실제 대담", "질문과 답변이 모두 끝난 문답입니다. 답변이 나간 날짜에 기록합니다.",
-                     pairs, ("채널", "순서", "질문 시작", "진행", "질문", "답변 시작", "패널", "답변", "간격(초)"), dialogue)
+                                 row["words"], gap, *columns])
+        self.section("dialogue", "실제 대담", "패널이 말한 날에 기록합니다. 같은 대화에서 진행자가 곧바로 이어받은 "
+                     "검수 원고는 끝까지 송출한 뒤 함께 보입니다. 간격은 방송국에서 기록한 시각으로 계산합니다.",
+                     pairs, ("채널", "순서", "질문 시작", "진행", "질문", "답변 시작", "패널", "답변", "간격(초)",
+                             "진행 재개 시각", "이어받은 말", "패널 종료부터 진행 재개(초)",
+                             "패널 종료 기준 녹음 등록(초, 음수는 종료 전)"), dialogue)
         self.section("playlist", "선곡표", "방송국에서 시작한 곡과 그 직전 소개입니다. 개인 기기의 재생 성공 여부는 별도로 확인합니다.",
                      songs, ("채널", "시작", "종료 또는 예정", "상태", "담당", "가수", "곡명", "서비스", "링크", "소개 시각", "소개"), tracks)
         self.section("spoken", "방송 원고", "끝까지 나간 멘트입니다. 진행 원고의 검수 전달은 알림 수신이 확인된 시각입니다. "
@@ -533,7 +562,7 @@ def render(edition, air, reviews, days) -> Publication:
     book.unlogged(timeline)
     book.log(air)
     stats = (("시간대", len(edition.programmes)), ("취재 후보·추천", len(edition.headlines)),
-             ("완료한 문답", pairs), ("시작한 곡", songs))
+             ("완료한 대화", pairs), ("시작한 곡", songs))
     live = page(edition, book.tabs, stats, days, local=True)
     archive = BytesIO()
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as output:

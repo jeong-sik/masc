@@ -151,7 +151,7 @@ async def capture(air, now: float, *, tomorrow=False) -> Edition:
 # Only airtime credits describe what played. Do not recover a missing credit
 # from mutable search metadata or export private paths, requests or receipts.
 _AIR = """
-    SELECT s.channel, s.kind, s.status, s.speaker_name, s.title, s.started_at, s.ends_at, s.station_fill, s.is_panel,
+    SELECT s.start_seq, s.channel, s.kind, s.status, s.speaker_name, s.title, s.started_at, s.ends_at, s.station_fill, s.is_panel,
            CASE WHEN s.status='finished' AND s.ends_at<=:cut AND s.kind='voice'
                      AND s.duration>0 AND s.ends_at>=s.started_at+s.duration THEN s.text END words,
            c.artist, c.title song, t.source, t.url, s.track_id, p.category,
@@ -159,10 +159,24 @@ _AIR = """
            CASE WHEN v.ends_at<=:cut THEN v.started_at END intro_at,
            a.turn_index, q.started_at question_at, q.ends_at question_end, q.speaker_name presenter,
            CASE WHEN q.ends_at<=:cut THEN q.text END question,
+           -- Take the very next start on this channel before checking who spoke.
+           -- A song, interrupted line or clock correction must never be skipped.
+           CASE WHEN s.is_panel=1 AND s.start_seq>0 AND q.start_seq>0
+                     AND a.host=q.speaker AND a.guest=s.speaker AND a.thread_id=s.thread_id
+                     AND q.thread_id=s.thread_id AND q.programme_key=s.programme_key THEN (
+               SELECT CASE WHEN n.kind='voice' AND n.is_panel=0 AND n.speaker=a.host
+                                 AND n.thread_id=s.thread_id AND n.programme_key=s.programme_key
+                            THEN n.start_seq END
+                 FROM segments n INDEXED BY idx_segments_start_seq
+                -- Seek past this reply before testing the partial index's positive bound.
+                WHERE n.start_seq>s.start_seq AND n.start_seq>0 AND n.channel=s.channel
+                ORDER BY n.start_seq LIMIT 1
+           ) END return_seq,
            max(coalesce(q.ends_at, s.ends_at), coalesce(v.ends_at, s.ends_at), s.ends_at) AS complete_at,
            json_extract(r.copy_json, '$.panel_report') report,
-           CASE WHEN s.is_panel=0 AND d.author=s.speaker AND r.submitted_at<=r.reviewed_at
-                     AND r.reviewed_at<=s.created_at AND s.created_at<=s.started_at
+           r.submitted_at<=r.reviewed_at AND r.reviewed_at<=s.created_at
+               AND s.created_at<=s.started_at AS presenter_clock_valid,
+           CASE WHEN s.is_panel=0 AND d.author=s.speaker
                      AND json_extract(r.copy_json, '$.request_id') IS NULL
                      AND json_type(r.copy_json, '$.panel_reply') IS NULL
                      AND json_type(r.copy_json, '$.newsroom') IS NULL THEN r.revision END AS presenter_revision,

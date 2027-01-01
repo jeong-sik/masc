@@ -292,6 +292,110 @@ class DailyTests(NewsDeskCase):
         self.assertIn("이렇게 답하겠습니다.", dialogue[1])
         self.assertNotIn("녹음 밖 요청", str(dialogue))
 
+    async def returning_host(self, *, early=False, intervening_channel=None):
+        self.enable()
+        opening = await self.air.speak(actor="host-a", channel="main", consent=True, delivery=Delivery.AD_LIB,
+                                       text="평일 점심은 손님이 더 바빠요.", ask_guest="guest-c")
+        ask = opening["panel_ask"]
+        answer = await self.air.panel_reply(actor="guest-c", ask_id=ask["ask_id"], decision="accept",
+                                            text="밖에서 줄 서는 사람은요?", consent=True)
+        self.clock.advance(8)
+        await self.air.tick()
+        reply = answer["segment"]["id"]
+        self.assertEqual(self.store.current_segment()["id"], reply)
+        words = "저는 문 앞의 줄을 잊고 있었네요."
+        draft = await self.air.speak(actor="host-a", channel="main", consent=True, delivery=Delivery.SCRIPTED,
+                                     thread_id=ask["thread_id"], no_reply=True, text=words)
+        desk, script = self.air.scripts, draft["script_id"]
+        event = desk._get(script)["review_event_id"]
+
+        async def approve():
+            await desk.review("news-ed", script, 1, Verdict.APPROVE, None, None, event, lambda: None)
+
+        if early:
+            await approve()
+            self.assertEqual(self.store.current_segment()["id"], reply)
+        self.clock.advance(8)
+        if not early:
+            await self.air.tick()
+            self.clock.advance(7.25)
+        if intervening_channel:
+            other = self.store.enqueue_segment(channel=intervening_channel, kind=SegmentKind.SPOT,
+                                               duration=1, now=self.clock())
+            self.assertTrue(self.store.start_segment(other["id"], self.clock()))
+            self.clock.advance(.125)
+            self.store.finish_segment(other["id"], SegmentStatus.SKIPPED, self.clock())
+        if not early:
+            await approve()
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(reply)["status"], "finished")
+        self.assertEqual(self.store.current_segment()["text"], words)
+        return words
+
+    async def test_dialogue_adds_the_return_only_after_it_airs_and_times_it_from_the_reply(self):
+        words = await self.returning_host()
+        await self.refresh()
+        self.assertEqual(self.csv("dialogue")[1][9:], [""] * 4)
+        self.clock.advance(8)
+        await self.air.tick()
+        await self.refresh()
+        row = self.csv("dialogue")[1]
+        # The idle channel starts the late recording immediately, before the next tick.
+        self.assertEqual(row[9:], ["18:10:23", words, "7.25", "7.25"])
+        self.assertEqual((row[4], row[7]), ("평일 점심은 손님이 더 바빠요.", "밖에서 줄 서는 사람은요?"))
+        self.assertEqual(self.csv("spoken")[1][5], words)
+
+    async def test_early_recording_and_an_intervening_start_are_distinct(self):
+        words = await self.returning_host(early=True, intervening_channel="lounge")
+        self.clock.advance(8)
+        await self.air.tick()
+        await self.refresh()
+        self.assertEqual(self.csv("dialogue")[1][10:], [words, "0.125", "-8.0"])
+
+    async def test_interrupted_spot_on_this_channel_breaks_adjacency(self):
+        words = await self.returning_host(intervening_channel="main")
+        self.clock.advance(8)
+        await self.air.tick()
+        # The clock has moved back. By timestamp this spot would appear BEFORE
+        # the guest, but it really started between the guest and presenter.
+        self.store.db.execute(
+            """UPDATE segments SET started_at=(SELECT started_at-1 FROM segments WHERE is_panel=1)
+               WHERE channel='main' AND kind='spot' AND status='skipped'""")
+        await self.refresh()
+        self.assertEqual(self.csv("dialogue")[1][9:], [""] * 4)
+        self.assertEqual(self.csv("spoken")[1][5], words)
+
+    async def test_another_programme_or_thread_cannot_supply_the_host_return(self):
+        await self.returning_host()
+        started = self.store.current_segment()
+        self.clock.advance(8)
+        await self.air.tick()
+        for field in ("speaker", "thread_id", "programme_key"):
+            with self.subTest(field=field):
+                self.store.db.execute(f"UPDATE segments SET {field}='elsewhere' WHERE id=?", (started["id"],))
+                await self.refresh()
+                self.assertEqual(self.csv("dialogue")[1][9:], [""] * 4)
+                self.store.db.execute(f"UPDATE segments SET {field}=? WHERE id=?", (started[field], started["id"]))
+
+    async def test_overlap_preserves_sequence_but_does_not_report_a_negative_gap(self):
+        words = await self.returning_host()
+        start = self.store.current_segment()["started_at"]
+        self.clock.advance(8)
+        await self.air.tick()
+        self.store.db.execute("UPDATE segments SET ends_at=? WHERE is_panel=1", (start + .25,))
+        await self.refresh()
+        self.assertEqual(self.csv("dialogue")[1][10:], [words, "", ""])
+
+    async def test_clock_reversal_before_start_hides_registration_but_keeps_the_return(self):
+        words = await self.returning_host()
+        segment = self.store.current_segment()["id"]
+        self.clock.advance(8)
+        await self.air.tick()
+        self.store.db.execute("UPDATE segments SET created_at=started_at+1 WHERE id=?", (segment,))
+        await self.refresh()
+        self.assertEqual(self.csv("dialogue")[1][10:], [words, "7.25", ""])
+        self.assertEqual(self.csv("spoken")[1][8:], [""] * 5)
+
     async def test_private_book_is_escaped_and_no_recordings_are_archived(self):
         self.enable()
         await self.prepare('=1+1 <script>notExecuted()</script>')

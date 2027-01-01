@@ -1,0 +1,29 @@
+{
+  "base": "4d220df2e7daa46b04868980c37c2b765cea245e",
+  "head": "92f4b7a908c365e6ccfb03a8663a6017f74a7463",
+  "files": {
+    "studio-web/piano-roll.mjs": {
+      "base": "b888899bf322914dbbe200d52237bdc9d2e3d90b",
+      "change": "bb8b82eb59cbcf275527b963cb1642df49f67124",
+      "table": [
+        [
+          386,
+          1,
+          "      if (gridChanged || item.index !== index || item.track.notes !== t.notes) changed.push(item)"
+        ],
+        [
+          272,
+          1,
+          "    for (const n of track.notes) {",
+          "      const y = height - 7 - (high === low ? 0.5 : (n.pitch - low) / (high - low)) * (height - 15)",
+          "      ctx.fillRect(n.tick * scale, Math.round(y), Math.max(1.5, n.duration * scale - 0.6), 2)",
+          "    }"
+        ],
+        [
+          167,
+          37
+        ]
+      ]
+    }
+  }
+}

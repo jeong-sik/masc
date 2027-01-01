@@ -8,15 +8,28 @@ import threading
 # One piece of the weights at a time lets macOS hand over cached files before
 # the next piece. All of them at once drove a busy 128 GB Mac to critical pressure.
 LOAD_PIECE_BYTES = 500_000_000
-SPARE_PAGES = ("Pages free", "Pages speculative", "File-backed pages")
+BYTES_PER_GB = 1_000_000_000
 
 
-def spare_gb() -> float:
-    """Memory macOS can give up at once: free pages and cached files, not other programs' data."""
-    report = subprocess.run(["/usr/bin/vm_stat"], capture_output=True, text=True, check=True, timeout=5).stdout
-    page = int(re.search(r"page size of (\d+) bytes", report)[1])
-    counts = dict(re.findall(r"^(.+?):\s+(\d+)\.$", report, re.M))
-    return sum(int(counts[name]) for name in SPARE_PAGES) * page / 1e9
+def estimated_room_bytes() -> int:
+    """Estimate free and potentially reclaimable file memory from one vm_stat snapshot."""
+    try:
+        report = subprocess.run(["/usr/bin/vm_stat"], capture_output=True, text=True, check=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError("Could not measure memory for this voice") from exc
+    sizes = re.findall(r"page size of (\d+) bytes", report)
+    if len(sizes) != 1 or int(sizes[0]) == 0:
+        raise ValueError("Missing or ambiguous vm_stat page size")
+
+    def pages(label):
+        values = re.findall(rf"^{re.escape(label)}:[ \t]+(\d+)\.[ \t]*$", report, re.M)
+        if len(values) != 1:
+            raise ValueError(f"Missing or ambiguous vm_stat counter: {label}")
+        return int(values[0])
+
+    # vm_stat's "Pages free" excludes speculative reads. XNU counts those
+    # in pageable external memory, reported here as "File-backed pages".
+    return int(sizes[0]) * (pages("Pages free") + pages("File-backed pages"))
 
 
 def load_model(weights):
@@ -62,10 +75,10 @@ def load_drama(driver, collect):
         with lock:
             if release_timer:
                 release_timer.cancel()
+            if model is None and estimated_room_bytes() < driver.room_gb * BYTES_PER_GB:
+                raise ValueError("Not enough estimated memory for this voice")
             try:
                 if model is None:
-                    if spare_gb() < driver.room_gb:
-                        raise ValueError("Not enough spare memory for this voice")
                     model = load_model(driver.weights)
                 words = f"[{preset.style}] {text}" if preset.style else text
                 return collect((chunk.audio, chunk.sample_rate) for chunk in model.generate(

@@ -164,7 +164,8 @@ style = "반쯤 빈정거리며"
         self.model = Mock()
         self.model.generate.return_value = [SimpleNamespace(audio=b"pcm", sample_rate=44100)]
         self.load_model = self.enterContext(patch("voice_drama.load_model", return_value=self.model))
-        self.spare = self.enterContext(patch("voice_drama.spare_gb", return_value=40))
+        self.vm_stat = self.enterContext(patch("voice_drama.subprocess.run"))
+        self.vm_stat.return_value = self.memory_report(500_000, 2_000_000)
         self.freed = self.enterContext(patch("voice_drama.free_cache"))
         self.timers = []
 
@@ -185,6 +186,15 @@ style = "반쯤 빈정거리며"
                 timer.join()
 
         self.enterContext(patch("voice_drama.threading.Timer", Timer))
+
+    @staticmethod
+    def memory_report(free, files, speculative=0, size=16384):
+        return SimpleNamespace(stdout=(
+            f"Mach Virtual Memory Statistics: (page size of {size} bytes)\n"
+            f"Pages free:                     {free}.\n"
+            f"Pages speculative:              {speculative}.\n"
+            f"File-backed pages:              {files}.\n"
+        ))
 
     def driver(self, text=None):
         self.settings.write_text(text or self.toml)
@@ -222,16 +232,36 @@ style = "반쯤 빈정거리며"
         self.line(render, driver)
         self.assertEqual(self.load_model.call_count, 2)
 
+    def test_missing_or_ambiguous_memory_never_starts_a_load(self):
+        driver = self.driver()
+        render = load_driver(driver)
+        report = self.memory_report(500_000, 2_000_000).stdout
+        for bad in ("", report.replace("16384", "0"), report.replace("Pages free:", "Other:"),
+                    report.replace("File-backed pages:", "Other:"), report + "Pages free: 100000.\n"):
+            with self.subTest(report=bad), self.assertRaises(ValueError):
+                self.vm_stat.return_value = SimpleNamespace(stdout=bad)
+                self.line(render, driver)
+        self.vm_stat.side_effect = OSError("vm_stat unavailable")
+        with self.assertRaises(ValueError):
+            self.line(render, driver)
+        self.load_model.assert_not_called()
+        self.assertEqual(self.timers, [])
+
     def test_without_room_the_line_is_refused_and_the_next_one_tries_again(self):
         driver = self.driver()
         with patch("voice_server.collect", side_effect=list):
             render = load_driver(driver)
-        self.spare.return_value = 10
+        # 24 decimal GB at 4096 bytes per page. A single page is missing.
+        minimum = driver.room_gb * 1_000_000_000 // 4096
+        free = 100_000
+        self.vm_stat.return_value = self.memory_report(free, minimum - free - 1, speculative=500_000, size=4096)
         with self.assertRaises(ValueError):
             self.line(render, driver)
         self.load_model.assert_not_called()
-        self.spare.return_value = 30
+        self.assertEqual(self.timers, [])
+        self.vm_stat.return_value = self.memory_report(free, minimum - free, size=4096)
         self.assertEqual(self.line(render, driver), [(b"pcm", 44100)])
         # A model that is already in memory needs no more room.
-        self.spare.return_value = 1
+        self.vm_stat.side_effect = AssertionError("a warm model must not ask for another allocation")
         self.assertEqual(self.line(render, driver), [(b"pcm", 44100)])
+        self.assertEqual(self.vm_stat.call_count, 2)

@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 from models import LocalVoiceEngine
+from voice_drama import InsufficientVoiceMemory, MemoryEstimateUnavailable
 from voice_server import Driver, load_driver
 
 
@@ -238,14 +239,37 @@ style = "반쯤 빈정거리며"
         report = self.memory_report(500_000, 2_000_000).stdout
         for bad in ("", report.replace("16384", "0"), report.replace("Pages free:", "Other:"),
                     report.replace("File-backed pages:", "Other:"), report + "Pages free: 100000.\n"):
-            with self.subTest(report=bad), self.assertRaises(ValueError):
+            with self.subTest(report=bad), self.assertRaises(MemoryEstimateUnavailable):
                 self.vm_stat.return_value = SimpleNamespace(stdout=bad)
                 self.line(render, driver)
         self.vm_stat.side_effect = OSError("vm_stat unavailable")
-        with self.assertRaises(ValueError):
+        with self.assertRaises(MemoryEstimateUnavailable):
             self.line(render, driver)
         self.load_model.assert_not_called()
         self.assertEqual(self.timers, [])
+
+    def test_refusal_after_a_partial_load_leaves_cache_cleanup_in_place(self):
+        driver = self.driver()
+        with patch("voice_server.collect", side_effect=list):
+            render = load_driver(driver)
+        self.load_model.side_effect = [RuntimeError("load interrupted"), self.model]
+        with self.assertRaises(RuntimeError):
+            self.line(render, driver)
+        cleanup, = self.timers
+        self.vm_stat.return_value = self.memory_report(0, 0)
+        with self.assertRaises(InsufficientVoiceMemory):
+            self.line(render, driver)
+        self.vm_stat.return_value = SimpleNamespace(stdout="")
+        with self.assertRaises(MemoryEstimateUnavailable):
+            self.line(render, driver)
+        self.load_model.assert_called_once()
+        self.assertFalse(cleanup.cancelled)
+        self.assertEqual(self.timers, [cleanup])
+        cleanup.expire()
+        self.freed.assert_called_once()
+        self.vm_stat.return_value = self.memory_report(500_000, 2_000_000)
+        self.assertEqual(self.line(render, driver), [(b"pcm", 44100)])
+        self.assertEqual(self.load_model.call_count, 2)
 
     def test_without_room_the_line_is_refused_and_the_next_one_tries_again(self):
         driver = self.driver()
@@ -255,7 +279,7 @@ style = "반쯤 빈정거리며"
         minimum = driver.room_gb * 1_000_000_000 // 4096
         free = 100_000
         self.vm_stat.return_value = self.memory_report(free, minimum - free - 1, speculative=500_000, size=4096)
-        with self.assertRaises(ValueError):
+        with self.assertRaises(InsufficientVoiceMemory):
             self.line(render, driver)
         self.load_model.assert_not_called()
         self.assertEqual(self.timers, [])

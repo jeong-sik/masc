@@ -11,20 +11,29 @@ LOAD_PIECE_BYTES = 500_000_000
 BYTES_PER_GB = 1_000_000_000
 
 
+# The local voice service logs exception types only, never the caller's text.
+class MemoryEstimateUnavailable(ValueError):
+    """The host did not return a usable memory estimate."""
+
+
+class InsufficientVoiceMemory(ValueError):
+    """The host reported less room than configured for this voice."""
+
+
 def estimated_room_bytes() -> int:
     """Estimate free and potentially reclaimable file memory from one vm_stat snapshot."""
     try:
         report = subprocess.run(["/usr/bin/vm_stat"], capture_output=True, text=True, check=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError) as exc:
-        raise ValueError("Could not measure memory for this voice") from exc
+        raise MemoryEstimateUnavailable("Could not measure memory for this voice") from exc
     sizes = re.findall(r"page size of (\d+) bytes", report)
     if len(sizes) != 1 or int(sizes[0]) == 0:
-        raise ValueError("Missing or ambiguous vm_stat page size")
+        raise MemoryEstimateUnavailable("Missing or ambiguous vm_stat page size")
 
     def pages(label):
         values = re.findall(rf"^{re.escape(label)}:[ \t]+(\d+)\.[ \t]*$", report, re.M)
         if len(values) != 1:
-            raise ValueError(f"Missing or ambiguous vm_stat counter: {label}")
+            raise MemoryEstimateUnavailable(f"Missing or ambiguous vm_stat counter: {label}")
         return int(values[0])
 
     # vm_stat's "Pages free" excludes speculative reads. XNU counts those
@@ -73,10 +82,12 @@ def load_drama(driver, collect):
     def render(preset, text, lang):
         nonlocal model, release_timer
         with lock:
+            # A failed load may have filled the allocator cache. A refused
+            # line must leave its cleanup timer in place.
+            if model is None and estimated_room_bytes() < driver.room_gb * BYTES_PER_GB:
+                raise InsufficientVoiceMemory("Not enough estimated memory for this voice")
             if release_timer:
                 release_timer.cancel()
-            if model is None and estimated_room_bytes() < driver.room_gb * BYTES_PER_GB:
-                raise ValueError("Not enough estimated memory for this voice")
             try:
                 if model is None:
                     model = load_model(driver.weights)

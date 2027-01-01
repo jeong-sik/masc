@@ -585,6 +585,72 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
   await inspector.getByRole('button', { name: '설정 닫기' }).click()
 }
 
+async function checkShelfBranches(page, size, capture, fan) {
+  // Observe the very first frame with all the paths. Waiting for the wires
+  // to line up would miss stale endpoints during a corridor height change.
+  const first = await page.evaluateHandle(cables => {
+    const state = { ends: null }
+    function sample() {
+      const root = document.querySelector('[data-testid="patchbay-chassis"]')
+      const paths = cables.map(c => root?.querySelector('[data-pb-wire="' + c.id + '"]'))
+      if (!root?.querySelector('[data-pb-corridor]') || paths.some(p => !p)) {
+        requestAnimationFrame(sample)
+        return
+      }
+      const jacks = new Map([...root.querySelectorAll('[data-pb-jack]')].map(el => [el.dataset.pbJack, el]))
+      state.ends = cables.flatMap(({ fromJack, toJack }, i) => [fromJack, toJack].map((jack, end) => {
+        const path = paths[i]
+        const point = path.getPointAtLength(end * path.getTotalLength()).matrixTransform(path.getScreenCTM())
+        const box = jacks.get(jack).getBoundingClientRect()
+        return { jack, distance: Math.hypot(point.x - box.x - box.width / 2, point.y - box.y - box.height / 2) }
+      }))
+    }
+    requestAnimationFrame(sample)
+    return state
+  }, fan.cables)
+  await page.getByTestId('patchbay-patch-select').selectOption(fan.id)
+  await page.getByTestId('patchbay-cable-fan-dawn').waitFor({ state: 'attached' })
+  if (await page.getByTestId('pb-connected').count()) {
+    await page.getByTestId('pb-view-horizontal').or(page.getByTestId('pb-all-modules')).click()
+  }
+  await page.waitForFunction(state => state.ends !== null, first)
+  const { ends } = await first.jsonValue()
+  await first.dispose()
+  console.info('Patchbay first frame', size, ends.length, 'ends, max offset', Math.max(...ends.map(e => e.distance)))
+  for (const { jack, distance } of ends) assert.ok(distance < 1, jack + ' missed its wire by ' + distance + 'px')
+
+  const shelf = page.getByTestId('patchbay-chassis')
+  const corridor = shelf.locator('[data-pb-corridor]')
+  await corridor.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await page.mouse.move(0, 0)
+  // Each wire needs a real hit target inside the visible corridor, with
+  // no neighbouring pointer stroke at that point.
+  const targets = await shelf.evaluate(root => {
+    const paths = [...root.querySelectorAll('.pb-cable-hit')]
+    const { top, bottom } = root.querySelector('[data-pb-corridor]').getBoundingClientRect()
+    return paths.map(path => {
+      const length = path.getTotalLength()
+      const matrix = path.getScreenCTM()
+      const radius = parseFloat(getComputedStyle(path).strokeWidth) / 2
+      if (!(radius > 0)) throw Error('Wire has no pointer stroke')
+      for (let d = 0; d < length; d += radius) {
+        const p = path.getPointAtLength(d)
+        const { x, y } = p.matrixTransform(matrix)
+        if (y > top + radius && y < bottom - radius && document.elementFromPoint(x, y) === path
+          && !paths.some(other => other !== path && other.isPointInStroke(p))) {
+          return { id: path.dataset.pbWire, x, y }
+        }
+      }
+      throw Error('Cannot pick branch ' + path.dataset.pbWire)
+    })
+  })
+  assert.deepEqual(targets.map(t => t.id).sort(), fan.cables.map(c => c.id).sort())
+  await capture(page, size + '-rack-fan-out')
+  const { x, y, id } = targets[0]
+  await page.mouse.click(x, y)
+  await shelf.locator('[data-pb-wire="' + id + '"][aria-pressed="true"]').waitFor({ state: 'attached' })
+}
+
 // The long Keeper sends one signal and receives another. A short name
 // should stay on one line while the other end wraps on the narrow rack.
 export async function checkRackNames({ page, origin, size, capture, choose }) {
@@ -770,8 +836,9 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   assert.ok(await page.getByTestId('patchbay-save-btn').isDisabled(), 'Restoring the two filters should restore the saved draft')
   assert.deepEqual(saves, [])
 
-  // Each output has its own row and its own destination, so none should cross another.
   await choose('glass')
+  await checkShelfBranches(page, size, capture, fan)
+  // Each output has its own row and its own destination, so none should cross another.
   await page.getByTestId('patchbay-patch-select').selectOption(office.id)
   await mode.and(page.locator('[data-mode="view"]')).waitFor()
   await checkOfficeSettings(page, size, capture, origin, office)
@@ -862,36 +929,6 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await connected.getByTestId('patchbay-cable-docs').waitFor({ state: 'attached' })
   assert.equal(await wires.count(), office.cables.length)
   assert.equal(saves.length, 1, 'Only the explicit save should have issued a write')
-
-  await page.getByTestId('patchbay-patch-select').selectOption(fan.id)
-  await page.getByTestId('patchbay-cable-fan-dawn').waitFor({ state: 'attached' })
-  if (await connected.count()) {
-    await page.getByTestId('pb-view-horizontal').or(page.getByTestId('pb-all-modules')).click()
-  }
-  const corridor = shelf.locator('[data-pb-corridor]')
-  await corridor.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
-  // Find a place to pick every branch without hitting a neighbour, even on
-  // a phone where the receiver bank scrolls past the side of the chassis.
-  await page.waitForFunction(ids => {
-    const root = document.querySelector('[data-testid="patchbay-chassis"]')
-    const paths = ids.map(id => root.querySelector('[data-cable-id="' + id + '"] .pb-cable-hit'))
-    if (paths.some(path => !path)) return false
-    const { top, bottom } = root.querySelector('[data-pb-corridor]').getBoundingClientRect()
-    return paths.every(path => {
-      const length = path.getTotalLength()
-      const matrix = path.getScreenCTM()
-      const radius = parseFloat(getComputedStyle(path).strokeWidth) / 2
-      if (!(radius > 0)) return false
-      for (let d = 0; d < length; d += radius) {
-        const p = path.getPointAtLength(d)
-        const { y } = p.matrixTransform(matrix)
-        if (y > top + radius && y < bottom - radius
-          && !paths.some(other => other !== path && other.isPointInStroke(p))) return true
-      }
-      return false
-    })
-  }, fan.cables.map(c => c.id))
-  await capture(page, size + '-rack-fan-out')
 }
 
 export async function wireContrast(rack, name, state) {

@@ -31,6 +31,7 @@ it('opens the question in the Inbox when the form cannot be loaded', async () =>
   const view = render(h(FastApprovalStrip, {}))
   await act(async () => { fireEvent.click(view.getByRole('button', { name: /Shift\+J$/ })) })
   await waitFor(() => expect(currentRoute.value.path).toBe('/work/inbox/ask-7'))
+  expect(currentRoute.value.query.keeper).toBe('sangsu')
 })
 
 it('tells a refused answer on the screen the operator is on, and keeps the choice, when the form cannot be loaded', async () => {

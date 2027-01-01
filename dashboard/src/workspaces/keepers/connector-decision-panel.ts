@@ -7,7 +7,7 @@ import { askReturnNote } from '../../lib/ask-return-note'
 import { approvalPhaseView, decisionSourceBadge } from '../../lib/gate-approval-labels'
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
-import { entityPath, ROUTE } from '../../routes/paths'
+import { entityPath, inboxItemPath, ROUTE } from '../../routes/paths'
 import { ApprovalInputPreview, GateInputPreview } from '../work/approval-input-preview'
 import { resolveOutsideTextEnvelope } from '../work/outside-text-question'
 import { formatIdentityArguments } from './connector-identity-arguments'
@@ -199,7 +199,7 @@ export function DecisionPanel({ row, controls }: Props) {
   }
   const taskId = row.scopes.find(scope => scope.group === 'task')?.label
   const goalId = row.scopes.find(scope => scope.group === 'goal')?.label
-  const inbox = decision.kind === 'ask' ? entityPath(ROUTE.workInbox, row.requestId) : ROUTE.workInbox
+  const inbox = decision.kind === 'ask' ? inboxItemPath('keeper_ask', row.requestId, row.keeper) : ROUTE.workInbox
   return html`<div className="ct-content ct-decision" data-state=${row.outcome}>
     ${decision.kind === 'ask'
       ? html`<${Ask} row=${row} ask=${decision.item} controls=${controls} />`

@@ -6,7 +6,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests, startObserverStream, subscribeObserverFrames } from '../../core/observer'
 import { setServerBoot } from '../../core/server-boot'
 import { html } from '../../lib/html'
-import { entityPath, ROUTE } from '../../routes/paths'
+import { inboxItemPath } from '../../routes/paths'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { DecisionPanel } from './connector-decision-panel'
@@ -403,6 +403,6 @@ describe('connector timeline Gate decisions', () => {
         freeText: { allowed: true, hint: null }, choices: [] }],
       resolution: { __typename: 'KeeperAskOpen', open: true },
     }] })
-    expect((await view.findByRole('link', { name: '승인 · 질문' })).getAttribute('href')).toBe('#' + entityPath(ROUTE.workInbox, askId))
+    expect((await view.findByRole('link', { name: '승인 · 질문' })).getAttribute('href')).toBe('#' + inboxItemPath('keeper_ask', askId, 'studio'))
   })
 })

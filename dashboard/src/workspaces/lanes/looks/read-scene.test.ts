@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { askTarget } from '../../../api/keeper-ask-target'
 import type { OpenKeeperAsk } from '../../../api/keeper-asks-read'
 import { keeperRosterRows } from '../../../test-support/keeper-rows'
 import type { KeeperRosterItem, KeeperWaitingSummary } from '../../keepers/types'
@@ -500,7 +501,7 @@ describe('filtered pictures', () => {
     expect(flowIds(focused)).toEqual(['direct', 'team'])
     expect(isGone(focused.flows![0]!.receivers[0]!.end)).toBe(false)
     expect(focused.flows?.[1]?.receivers[0]?.end.keepers).toEqual(['ash'])
-    expect(focused.asks?.[0]?.id).toBe('q')
+    expect(focused.asks?.[0]?.id).toBe(askTarget({ keeper: 'other', askId: 'q' }))
     const noTurn = read({ ...input, turns: 'unseen' }, focused)
     expect(noTurn.keepers).toEqual([])
     expect(noTurn.flows).toEqual([])
@@ -627,8 +628,13 @@ describe('the scene over time', () => {
     const asks = [ask('undated', null), ask('late', 20), ask('early', 10)]
     const scene = read({ asks })
     const snapshot = read({ asks, askAgesHold: false }, scene)
-    expect(snapshot.asks?.map(a => [a.id, a.askedAt])).toEqual([['early', null], ['late', null], ['undated', null]])
-    expect(scene.asks?.map((one) => one.id)).toEqual(['early', 'late', 'undated'])
+    const keys = ['early', 'late', 'undated'].map(askId => askTarget({ keeper: 'ember', askId }))
+    expect(snapshot.asks?.map(a => [a.id, a.askedAt])).toEqual(keys.map(key => [key, null]))
+    expect(scene.asks?.map((one) => one.id)).toEqual(keys)
+    const one = ask('same', 10)
+    const two = { ...one, keeper: 'ash' }
+    const shared = read({ asks: [one, two] })
+    expect(new Set(shared.asks?.map(row => row.id))).toEqual(new Set([askTarget(one), askTarget(two)]))
     expect(scene.asks?.[0]).toMatchObject({ text: 'early?', questionCount: 2, canAnswer: false })
   })
 })

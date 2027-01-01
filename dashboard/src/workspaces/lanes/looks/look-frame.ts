@@ -8,6 +8,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { deepestActiveElement } from '../../../lib/focus-scope'
 import { useFocusScope } from '../../../lib/use-focus-scope'
 import { sessionEpoch } from '../../../core/auth'
+import { askTarget } from '../../../api/keeper-ask-target'
 import { html } from '../../../lib/html'
 import { reducedMotion } from '../../../lib/user-prefs'
 import { useDisplayedPicture } from '../../../lib/workspace-picture'
@@ -153,7 +154,8 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
   const opened = open.value
   const lastAsk = useRef<PendingAskItem | null>(null)
   const askOpen = opened?.kind === 'ask'
-    ? pendingAsks.value.find(({ askId }) => askId === opened.id) ?? (lastAsk.current?.askId === opened.id ? lastAsk.current : null)
+    ? pendingAsks.value.find(ask => askTarget(ask) === opened.id)
+      ?? (lastAsk.current && askTarget(lastAsk.current) === opened.id ? lastAsk.current : null)
     : null
   // A question that was answered elsewhere stays readable until its card is closed.
   lastAsk.current = askOpen

@@ -76,7 +76,7 @@ const press = (target: HTMLElement | null) => act(async () => { fireEvent.click(
 const key = (target: Element | Window, init: KeyboardEventInit) => act(async () => { fireEvent.keyDown(target, init) })
 const SHIFT_J = { key: 'J', code: 'KeyJ', shiftKey: true }
 const inboxShows = (askId: string | null) =>
-  act(() => { visibleInboxAsk.value = askId === null ? null : { askId, epoch: sessionEpoch.peek() } })
+  act(() => { visibleInboxAsk.value = askId === null ? null : { askId, keeper: 'sangsu', epoch: sessionEpoch.peek() } })
 const tones = () => shellToasts.value.map((toast) => toast.tone)
 
 /** Keeps each answer on its way until the test gives the server's reply to it. */
@@ -347,6 +347,17 @@ describe('a question on the line under the top bar', () => {
     expect(panel.textContent).toContain('지금 배포할까요?')
     expect(button('배포', panel)).toMatchObject({ disabled: true })
     expect(button('보내기', panel)).toBeNull()
+  })
+
+  it('takes the current right to answer even when the form stayed open across a read', async () => {
+    await show(ask())
+    const panel = await openForm()
+    await press(button('배포', panel))
+    asks = [ask({ viewerCanAnswer: false })]
+    await readAsks()
+    expect(button('보내기', panel)).toBeNull()
+    expect(button('배포', panel)).toMatchObject({ disabled: true })
+    expect(posted).toEqual([])
   })
 
   it('leaves the question the Inbox shows to the Inbox, and keeps what was put down for it here', async () => {

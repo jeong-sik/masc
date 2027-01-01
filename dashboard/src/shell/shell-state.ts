@@ -1121,13 +1121,13 @@ export const pendingAddonAsks = computed<readonly LaneAddonAskRow[]>(() => {
   return canAccessMemberWorkspace(authSession.value) && read.kind === 'value' ? read.data.asks : []
 })
 /** The answer form actually shown in this session, including desktop split panes. */
-export const visibleInboxAsk = signal<{ readonly askId: string; readonly epoch: number } | null>(null)
+export const visibleInboxAsk = signal<{ readonly keeper: string; readonly askId: string; readonly epoch: number } | null>(null)
 export { lastInboxRequest }
 /** Set while a look on the Lanes screen shows every open question in this session. */
 export const asksOnStage = signal<{ readonly epoch: number } | null>(null)
-/** What is put down for the open questions, by ask id, in one session. `ask-progress.ts` reads and writes it. */
+/** What is put down for the open questions, by Keeper and ask id, in one session. `ask-progress.ts` reads and writes it. */
 export const askProgress = signal<{ readonly epoch: number; readonly of: ReadonlyMap<string, AskProgress> } | null>(null)
-/** The questions that were answered on this page, by ask id. A list that was read before still has them. */
+/** The questions that were answered on this page, by Keeper and ask id. A list that was read before still has them. */
 export const recordedAsks = signal<ReadonlySet<string>>(new Set())
 export const pendingGateApprovals = signal<readonly PendingGateItem[]>([])
 export const pendingVerifications = signal<readonly PendingVerificationItem[]>([])

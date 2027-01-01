@@ -598,7 +598,7 @@ function scheduleFailureKey(id: string, instance: string | undefined): string {
 function inboxEntryPath(entry: InboxEntry): string {
   switch (entry.kind) {
     case 'tool_approval': return inboxItemPath(entry.kind, entry.item.approvalId)
-    case 'keeper_ask': return inboxItemPath(entry.kind, entry.item.askId)
+    case 'keeper_ask': return inboxItemPath(entry.kind, entry.item.askId, entry.item.keeper)
     case 'addon_ask': return inboxItemPath(entry.kind, addonAskKey(entry.item))
     case 'channel_gate': return inboxItemPath(entry.kind, entry.item.id)
     case 'goal_confirmation': return inboxItemPath(entry.kind, entry.goal.goalId)
@@ -829,6 +829,45 @@ function overText(entry: InboxEntry, decisions: readonly GateResolvedAuditRow[])
   }
 }
 
+// An old link names only an ask ID. Once it has resolved, a refresh must
+// never make it point to another Keeper's question at the same address.
+function useAskLink(
+  epoch: number, id: string | undefined, keeper: string | undefined,
+  asks: readonly KeeperAskItem[], current: boolean,
+  load: (reason: FetchReason, sources: readonly InboxSource[]) => Promise<unknown>,
+) {
+  type Pin = { key: string | null; ambiguous: boolean }
+  type Visit = { epoch: number; id: string; pin: Pin | null }
+  const legacyId = keeper === undefined ? id : undefined
+  const [visit, setVisit] = useState<Visit | null>(null)
+  useEffect(() => {
+    if (legacyId === undefined || !isEpochCurrent(epoch)) {
+      setVisit(null)
+      return
+    }
+    // A manual read first supersedes an earlier GET and marks any kept
+    // value stale. Only then can a current list resolve this address.
+    void load('manual', ['keeper_ask'])
+    setVisit({ epoch, id: legacyId, pin: null })
+  }, [epoch, legacyId, load])
+  const matches = legacyId === undefined ? [] : asks.filter(ask => ask.askId === legacyId)
+  const active = visit?.epoch === epoch && visit.id === legacyId ? visit : null
+  let pin = active?.pin
+  if (active && !pin && current) {
+    pin = { key: matches.length === 1 ? askTarget(matches[0]!) : null, ambiguous: matches.length > 1 }
+    setVisit({ ...active, pin })
+  }
+  // The address, unlike the row key, does not change as the read lands.
+  // A reader who moved focus or chose the list must stay there.
+  const address = id !== undefined && keeper !== undefined
+    ? askTarget({ askId: id, keeper })
+    : `legacy-ask:${id}`
+  return {
+    address, key: pin?.key ?? address, pending: legacyId !== undefined && !pin,
+    choices: pin?.ambiguous ? matches : [],
+  }
+}
+
 export function InboxTab(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
   const inboxRootRef = useRef<HTMLDivElement>(null)
@@ -899,13 +938,29 @@ export function InboxTab(props: WorkspaceViewProps) {
     schedule_failure: canReadMember && isCurrent(scheduleFailuresObs),
     audit: canReadMember && isCurrent(gateObs, gate?.auditError),
   }
+  const rejectedSourceEpoch = useRef(new Map<InboxSource, number>())
+
+  const loadInbox = useCallback(async (reason: FetchReason, sources = availableSources) => {
+    if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
+    return Promise.all(sources.map(async (source) => {
+      const rejected = rejectedSourceEpoch.current
+      if (reason === 'sse' && rejected.get(source) === epoch) return
+      const result = await refreshInboxSource(source, reason)
+      if (!isEpochCurrent(epoch)) return
+      if (result.kind === 'failed' && result.error.status === 401) rejected.set(source, epoch)
+      if (result.kind === 'value') rejected.delete(source)
+      return result
+    }))
+  }, [availableSources, epoch])
+
   const [requestedFilter, setFilter] = useState<InboxFilter>('all')
   const linkedSource = canReadMember && props.entityId ? linkedInboxSource(props.route.query.source) : null
-  const linkedKey = linkedSource && props.entityId
-    ? linkedSource === 'schedule_failure'
-      ? scheduleFailureKey(props.entityId, props.route.query.instance)
-      : `${keyPrefixBySource[linkedSource]}:${props.entityId}`
-    : null
+  const questionLink = useAskLink(epoch, linkedSource === 'keeper_ask' ? props.entityId : undefined,
+    props.route.query.keeper, asks, current.keeper_ask, loadInbox)
+  const linkedKey = !linkedSource || !props.entityId ? null
+    : linkedSource === 'keeper_ask' ? questionLink.key
+    : linkedSource === 'schedule_failure' ? scheduleFailureKey(props.entityId, props.route.query.instance)
+    : `${keyPrefixBySource[linkedSource]}:${props.entityId}`
   const filter = linkedSource ?? requestedFilter
   const filterCurrent = filter === 'all' ? availableSources.every((source) => current[source]) : current[filter]
   // What the list shows. The cache marks a value stale while a re-read of it
@@ -974,21 +1029,6 @@ export function InboxTab(props: WorkspaceViewProps) {
     if (beginInboxDecision(epoch, about)) clearNews(about)
   }
   const end = (about: string | null) => endInboxDecision(epoch, about)
-  const rejectedSourceEpoch = useRef(new Map<InboxSource, number>())
-
-  const loadInbox = useCallback(async (reason: FetchReason, sources = availableSources) => {
-    if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
-    return Promise.all(sources.map(async (source) => {
-      const rejected = rejectedSourceEpoch.current
-      if (reason === 'sse' && rejected.get(source) === epoch) return
-      const result = await refreshInboxSource(source, reason)
-      if (!isEpochCurrent(epoch)) return
-      if (result.kind === 'failed' && result.error.status === 401) rejected.set(source, epoch)
-      if (result.kind === 'value') rejected.delete(source)
-      return result
-    }))
-  }, [availableSources, epoch])
-
   useEffect(() => {
     setDecided(new Set())
     setRejectReasons({})
@@ -1047,7 +1087,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       list.push({ kind: 'tool_approval', key: `tool:${item.approvalId}`, waitingSinceMs: waitingSinceAskedAt(item.askedAt), item })
     }
     for (const item of asks) {
-      list.push({ kind: 'keeper_ask', key: `ask:${item.askId}`, waitingSinceMs: waitingSinceAskedAt(item.askedAt), item })
+      list.push({ kind: 'keeper_ask', key: askTarget(item), waitingSinceMs: waitingSinceAskedAt(item.askedAt), item })
     }
     for (const item of addonAsks) {
       list.push({ kind: 'addon_ask', key: `addon:${addonAskKey(item)}`, waitingSinceMs: waitingSinceAskedAt(item.asked_at), item })
@@ -1068,7 +1108,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   }, [approvals, asks, addonAsks, gates, goals, scheduleFailures, gateReadAtMs])
   const recorded = recordedAsks.value
   const entries = useMemo(
-    () => readEntries.filter((entry) => !decided.has(decisionTarget(entry)) && !(entry.kind === 'keeper_ask' && recorded.has(entry.item.askId))),
+    () => readEntries.filter((entry) => !decided.has(decisionTarget(entry)) && !(entry.kind === 'keeper_ask' && recorded.has(askTarget(entry.item)))),
     [readEntries, decided, recorded],
   )
   useEffect(() => {
@@ -1111,24 +1151,25 @@ export function InboxTab(props: WorkspaceViewProps) {
   })
   const selectedTarget = selectedEntry && decisionTarget(selectedEntry)
   const phase = decisions?.get(selectedTarget)
-  const isDeciding = phase === 'sending' || (selectedEntry?.kind === 'keeper_ask' && askProgressOf(selectedEntry.item.askId).sending)
+  const isDeciding = phase === 'sending' || (selectedEntry?.kind === 'keeper_ask' && askProgressOf(selectedEntry.item).sending)
   // Only a list that was read tells that an item left it.
   const isOver = selectedEntry !== null && !isWaiting && !isDeciding
     && observations[selectedEntry.kind].kind === 'value' && problemOf(selectedEntry.kind) === null
   const shownEntry = detailVisible && filter !== 'audit' ? selectedEntry : null
-  const askOnScreen = shownEntry?.kind === 'keeper_ask' ? shownEntry.item.askId : null
+  const askOnScreen = shownEntry?.kind === 'keeper_ask' ? shownEntry.item : null
   useEffect(() => {
     if (askOnScreen === null) return
-    const owner = { askId: askOnScreen, epoch }
+    const owner = { askId: askOnScreen.askId, keeper: askOnScreen.keeper, epoch }
     visibleInboxAsk.value = owner
     return () => { if (visibleInboxAsk.peek() === owner) visibleInboxAsk.value = null }
   }, [askOnScreen, epoch])
-  const linkedItemAbsent = Boolean(linkedSource && current[linkedSource] && !selectedEntry)
+  const linkedAddress = linkedSource === 'keeper_ask' ? questionLink.address : linkedKey
+  const linkedItemAbsent = Boolean(linkedSource && !questionLink.pending && current[linkedSource] && !selectedEntry)
   // The page keeps saying so through a re-read that is not late: on a phone
   // the detail would otherwise drop back to the list and return each time.
-  const showLinkedItemAbsent = Boolean(linkedSource && shown[linkedSource] && !selectedEntry)
-  const shownKey = shownEntry?.key ?? null
-  const { headingRef, focusNext } = useItemFocus({ epoch, linkedKey, shownKey, isLinkedAbsent: linkedItemAbsent })
+  const showLinkedItemAbsent = Boolean(linkedSource && !questionLink.pending && shown[linkedSource] && !selectedEntry)
+  const shownKey = shownEntry?.key === linkedKey ? linkedAddress : shownEntry?.key ?? null
+  const { headingRef, focusNext } = useItemFocus({ epoch, linkedKey: linkedAddress, shownKey, isLinkedAbsent: linkedItemAbsent })
   const isToolApprovalSelected = shownEntry?.kind === 'tool_approval' && !isOver
   const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now())
   useEffect(() => {
@@ -1320,7 +1361,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   }
 
   const handleAnswerAsk = async (ask: KeeperAskItem) => {
-    const key = `ask:${ask.askId}`
+    const key = askTarget(ask)
     clearNews(key)
     await sendPutDown(ask, (outcome, keep) => {
       keep()
@@ -2115,10 +2156,19 @@ export function InboxTab(props: WorkspaceViewProps) {
         <${MasterDetail}
           splitId="work-inbox"
           master=${masterPane}
-          detail=${linkedSource && showLinkedItemAbsent ? html`<${LinkedItemAbsent} kind=${linkedItemKind[linkedSource]} id=${props.entityId!} class="wk-notice wk-notice--warn wk-inset" />` : detailPane}
+          detail=${linkedSource && showLinkedItemAbsent
+            ? questionLink.choices.length ? html`
+                <div className="wk-notice wk-notice--warn wk-inset" role="status">
+                  같은 번호의 질문이 있습니다. Keeper를 선택하세요.
+                  <ul>${questionLink.choices.map(ask => html`<li key=${askTarget(ask)}>
+                    <a href=${'#' + inboxItemPath('keeper_ask', ask.askId, ask.keeper)}>${ask.keeper}</a>
+                  </li>`)}</ul>
+                </div>`
+              : html`<${LinkedItemAbsent} kind=${linkedItemKind[linkedSource]} id=${props.entityId!} class="wk-notice wk-notice--warn wk-inset" />`
+            : detailPane}
           hasSelection=${selectedEntry !== null || showLinkedItemAbsent}
-          selectionKey=${selectedKey}
-          linkedKey=${linkedKey}
+          selectionKey=${selectedKey === linkedKey ? linkedAddress : selectedKey}
+          linkedKey=${linkedAddress}
           showMasterOnUnlink=${true}
           onReturnToList=${leaveLinkedItem}
           onDetailVisibilityChange=${setDetailVisible}

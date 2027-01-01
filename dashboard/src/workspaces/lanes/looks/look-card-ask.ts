@@ -4,6 +4,7 @@ import { batch } from '@preact/signals-react'
 import { useLayoutEffect } from 'react'
 import { MarkdownContent } from '../../../components/common/markdown-renderer'
 import { askReturnNote } from '../../../lib/ask-return-note'
+import { askTarget } from '../../../api/keeper-ask-target'
 import { html } from '../../../lib/html'
 import { nowMs1sSignal } from '../../../lib/now-signal'
 import {
@@ -24,10 +25,10 @@ export interface AskCardProps {
 }
 
 /** The card on the screen now. An answer can come back after the person left the screen, and after they came back to it. */
-let up: { readonly askId: string; readonly close: () => void } | null = null
+let up: { readonly key: string; readonly close: () => void } | null = null
 
 const send = (ask: PendingAskItem) => sendPutDown(ask, (outcome, keep) => {
-  const card = up?.askId === ask.askId ? up : null
+  const card = up?.key === askTarget(ask) ? up : null
   batch(() => {
     if (outcome.kind === 'recorded') card?.close()
     keep()
@@ -37,12 +38,12 @@ const send = (ask: PendingAskItem) => sendPutDown(ask, (outcome, keep) => {
 
 export function AskCard({ ask, faces, onClose }: AskCardProps) {
   useLayoutEffect(() => {
-    const mine = { askId: ask.askId, close: onClose }
+    const mine = { key: askTarget(ask), close: onClose }
     up = mine
     return () => { if (up === mine) up = null }
-  }, [ask.askId, onClose])
-  const { draft, sending, refusal } = askProgressOf(ask.askId)
-  const closed = whyAskClosed(ask.askId)
+  }, [ask.keeper, ask.askId, onClose])
+  const { draft, sending, refusal } = askProgressOf(ask)
+  const closed = whyAskClosed(ask)
   const message = closed ?? refusal?.message ?? null
   const answered = answersOf(ask.questions, draft)
   const unread = hasUnreadQuestion(ask)
@@ -64,7 +65,7 @@ export function AskCard({ ask, faces, onClose }: AskCardProps) {
               questions=${ask.questions}
               draft=${draft}
               locked=${sending || closed !== null}
-              onAnswer=${(questionId: string, answer: Partial<AskAnswerDraft>) => putDownAnswer(ask.askId, questionId, answer)}
+              onAnswer=${(questionId: string, answer: Partial<AskAnswerDraft>) => putDownAnswer(ask, questionId, answer)}
             />
           `
         : ask.questions.map((question) => html`

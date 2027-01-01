@@ -4,6 +4,7 @@ import { signal } from '@preact/signals-react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../../core/auth'
+import { askTarget } from '../../../api/keeper-ask-target'
 import { h } from '../../../lib/html'
 import { FastApprovalStrip } from '../../../shell/fast-approval-strip'
 import {
@@ -23,7 +24,7 @@ import { LookFrame } from './look-frame'
 import type { FlowScene } from '../../../flow-views/scene'
 
 const NOW = 1_800_000_000
-const QUESTION: Thing = { kind: 'ask', id: 'ask-1' }
+const QUESTION: Thing = { kind: 'ask', id: askTarget({ askId: 'ask-1', keeper: 'ada' }) }
 const ask = (more: Partial<PendingAskItem> = {}): PendingAskItem => ({
   askId: 'ask-1', keeper: 'ada', askedAt: NOW - 300, context: null, prompt: '어느 쪽으로 갈까요?', questionCount: 1,
   questions: [{
@@ -57,7 +58,7 @@ async function look() {
   }
   const scene = signal<FlowScene>({
     dayStartsAt: NOW - 86_400, keepers: [], groups: [], flows: [], diskPct: null, laying: [],
-    asks: [{ id: 'ask-1', keeper: 'ada', askedAt: NOW - 300, text: '어느 쪽으로 갈까요?', questionCount: 1, canAnswer: true }],
+    asks: [{ id: QUESTION.id, keeper: 'ada', askedAt: NOW - 300, text: '어느 쪽으로 갈까요?', questionCount: 1, canAnswer: true }],
   })
   const question = signal<MoveQuestion | null>(null)
   const moves = {

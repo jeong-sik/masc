@@ -1,3 +1,5 @@
+import { askTarget, type AskTarget as Target } from './keeper-ask-target'
+export { askTarget } from './keeper-ask-target'
 import { DEFAULT_POST_TIMEOUT_MS } from '../config/constants'
 import { authSession } from '../core/auth'
 import { runOutboxMutation } from '../core/mutation-outbox'
@@ -13,11 +15,6 @@ export type AskResponse =
   | { readonly kind: 'skipped' }
 
 export type AskAnswers = readonly { readonly question_id: string; readonly response: AskResponse }[]
-type Target = { readonly keeper: string; readonly askId: string }
-
-export function askTarget(ask: Target): string {
-  return JSON.stringify(['keeper_ask', ask.keeper, ask.askId])
-}
 
 /** The response contains the IDs accepted by the store, not the answers.
  * A question can appear only once, independently of submission order. */

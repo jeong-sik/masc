@@ -493,11 +493,12 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => {
       viewportWidth.value = 390
       pendingAsks.value = [ask, other]
-      visibleInboxAsk.value = { epoch: sessionEpoch.peek(), askId: ask.askId }
+      visibleInboxAsk.value = { epoch: sessionEpoch.peek(), askId: ask.askId, keeper: ask.keeper }
       render(h(FastApprovalStrip, {}), { container })
     })
     fireEvent.click(container.querySelector('.ap-fast-strip--ask button')!)
     expect(currentRoute.value.entityId).toBe(other.askId)
+    expect(currentRoute.value.query.keeper).toBe(other.keeper)
     await act(async () => { pendingAsks.value = [ask] })
     expect(container.querySelector('.ap-fast-strip--ask')).toBeNull()
     await act(async () => { visibleInboxAsk.value = null })

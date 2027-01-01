@@ -227,15 +227,18 @@ export function entityPath(tabPath: string, entityId: string): string {
 export type InboxItemSource =
   | 'tool_approval' | 'keeper_ask' | 'addon_ask' | 'channel_gate' | 'goal_confirmation' | 'schedule_failure'
 
-/** A Keeper question uses its id alone. Every other item names its list.
+/** Keeper links include the owner. Older links can carry just the ID.
  * A schedule name can be reused, so a failure also names the registration. */
 export function inboxItemPath(...address:
   | [source: Exclude<InboxItemSource, 'schedule_failure'>, id: string]
+  | [source: 'keeper_ask', id: string, keeper: string]
   | [source: 'schedule_failure', id: string, instance: string]
 ): string {
   const [source, id, instance] = address
   const path = entityPath(ROUTE.workInbox, id)
-  if (source === 'keeper_ask') return path
+  if (source === 'keeper_ask') {
+    return instance === undefined ? path : `${path}?keeper=${encodeURIComponent(instance)}`
+  }
   const params = new URLSearchParams({ source })
   if (source === 'schedule_failure') params.set('instance', instance)
   return `${path}?${params}`

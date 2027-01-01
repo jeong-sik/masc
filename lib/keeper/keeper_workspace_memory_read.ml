@@ -82,11 +82,13 @@ let source_fields ~reads_keeper ~base_path facts =
     ]
 ;;
 
-(* The version of a shared fact this answer shows. *)
-let version_fields (fact : World_memory_types.world_fact) =
+(* Version and direct conflicts of a shared fact at the same read.
+   The IDs are pointers to check, never additional search or model hits. *)
+let version_fields ~conflicting_fact_ids (fact : World_memory_types.world_fact) =
   [ "revision", `Int fact.revision
   ; "updated_seq", `Int fact.updated_seq
   ; "lifecycle", `String (World_memory_types.lifecycle_to_string fact.lifecycle)
+  ; "conflicting_fact_ids", `List (List.map (fun id -> `String id) conflicting_fact_ids)
   ]
 ;;
 
@@ -96,7 +98,13 @@ let world_data json =
 ;;
 
 let world_error e =
-  failure ~failure_class:Tool_result.Dependency_unavailable (World_memory_db.error_to_string e)
+  (* The decoder can fail before projection. A storage diagnostic can
+     contain an unknown value from a record this Keeper may never see. *)
+  let safe = match e with
+    | World_memory_db.Invalid_state _ -> World_memory_db.Invalid_state "Cannot verify the World records."
+    | Db_unavailable _ -> World_memory_db.Db_unavailable "Cannot read the World store."
+  in
+  failure ~failure_class:Tool_result.Dependency_unavailable (World_memory_db.error_to_string safe)
 ;;
 
 let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
@@ -178,7 +186,7 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
          | Fact_hit (row, fact) ->
            `Assoc
              (World_memory_types.search_hit_fields row
-              @ version_fields fact
+              @ version_fields ~conflicting_fact_ids:row.conflicting_fact_ids fact
               @ fields fact)
        in
        world_data
@@ -247,7 +255,7 @@ let confirmed ~keeper_name read =
          "Cannot confirm access to this shared memory view.")
 ;;
 
-let shared_facts ~reads_keeper ~base_path =
+let shared_snapshot ~reads_keeper ~base_path =
   match Workspace_memory_ledger.read_source ~base_path with
   | Error detail -> Error (failure ~failure_class:Tool_result.Dependency_unavailable detail)
   | Ok Curator_ledger ->
@@ -256,7 +264,9 @@ let shared_facts ~reads_keeper ~base_path =
          "This workspace has no World Memory to ask about yet. query and view read the Curator ledger.")
   | Ok World_database ->
     (match World_memory_snapshot.read ~base_path () with
-     | Ok snapshot -> Ok (World_memory_snapshot.shared_facts ~reads_keeper snapshot.facts)
+     | Ok snapshot ->
+       let facts = World_memory_snapshot.shared_facts ~reads_keeper snapshot.facts in
+       Ok (facts, snapshot.edges)
      | Error e -> Error (world_error e))
 ;;
 
@@ -266,7 +276,8 @@ let shared_facts ~reads_keeper ~base_path =
 let rows_now ~keeper_name ~base_path (picked : World_memory_types.world_fact list) =
   confirmed ~keeper_name (fun ~reads_keeper ->
     let open Result.Syntax in
-    let+ facts = shared_facts ~reads_keeper ~base_path in
+    let+ facts, edges = shared_snapshot ~reads_keeper ~base_path in
+    let conflicting_ids = World_memory_view.conflicting_ids ~facts edges in
     let now =
       List.fold_left
         (fun found (fact : World_memory_types.world_fact) ->
@@ -287,7 +298,7 @@ let rows_now ~keeper_name ~base_path (picked : World_memory_types.world_fact lis
             ; "target_id", `String fact.fact_id
             ; "body", `String fact.claim
             ]
-            @ version_fields fact
+            @ version_fields ~conflicting_fact_ids:(conflicting_ids fact) fact
             @ fields fact))
       current)
 ;;
@@ -305,7 +316,8 @@ let may_send ~keeper_name facts =
 
 let answer_question ~keeper_name ~base_path question =
   let open Result.Syntax in
-  let* facts = confirmed ~keeper_name (shared_facts ~base_path) in
+  let* facts = confirmed ~keeper_name (fun ~reads_keeper ->
+    Result.map fst (shared_snapshot ~reads_keeper ~base_path)) in
   let* picked =
     Workspace_memory_reader.pick
       ~keeper_name

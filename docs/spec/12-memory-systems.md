@@ -1415,6 +1415,30 @@ changes to resource summaries and facets. A resource tag outside the World
 facet contract stays searchable but is omitted from the briefing's topic
 list. Edges are read separately.
 
+Each World fact returned by `query` or `question` includes
+`conflicting_fact_ids`. Open these World IDs with `id` to check a direct
+objection even if its wording differs or it fell outside the page.
+The list contains each active, readable peer linked by a `Contradicts`
+edge in either direction once. It includes no peer text or edge reason.
+An empty list says only that the reader has no such recorded link.
+Older responses and indexed resources do not carry this field.
+
+World edges require two distinct fact IDs. A write to the same ID at
+both ends is refused. Older self-references remain in storage and have
+no peer to show. A search fails on an unknown edge kind only when
+both endpoints are visible and it would return one of the facts.
+This leaves unrelated facts and resources, including a resource with
+the same ID, searchable. A full inventory still needs the complete
+relation list. The Keeper receives the failure class without the raw
+database diagnostic, which can refer to a record outside its scope.
+
+Search reads the links in the transaction that supplies the visible
+documents. A question rechecks links and permissions when the selected
+facts are read back. A peer can have arrived while the model was answering.
+These pointers do not enter the model's numbered list or add to
+`matches`, `read_count`, or `left_since_count`. They do not establish
+which claim is correct. The separate Curator classification still applies.
+
 Active World reads can reuse unfiltered database rows on the same
 SQLite connection while its data version is unchanged. Every projection
 checks permissions again, once per owner within that projection. This

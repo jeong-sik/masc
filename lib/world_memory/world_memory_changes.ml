@@ -126,7 +126,7 @@ let dated_relation ~history ~edges ~seq ~from_scope ~to_scope
     && is_active_lifecycle b.version_lifecycle
   in
   if String.equal edge.from_fact_id source.fact_id && String.equal edge.to_fact_id target.fact_id
-     && not (String.equal edge.from_fact_id edge.to_fact_id)
+     && Result.is_ok (check_edge_endpoints ~from_fact_id:edge.from_fact_id ~to_fact_id:edge.to_fact_id)
      && a.version_scope = from_scope && b.version_scope = to_scope
      && is_active_lifecycle a.version_lifecycle && (replaces_retired || active_pair)
   then Some { edge; from_claim = a.version_text; to_claim = b.version_text; replaces_retired }

@@ -204,6 +204,9 @@ type world_edge =
   ; created_seq : int
   }
 
+val check_edge_endpoints : from_fact_id:string -> to_fact_id:string -> (unit, string) result
+(** An edge relates two distinct facts, including when read back from storage. *)
+
 val world_edge_to_json : world_edge -> Yojson.Safe.t
 
 type index_entry_kind =
@@ -308,6 +311,9 @@ type search_hit =
   ; matched_terms : Workspace_memory_terms.evidence
       (** The query's literal matches on a partial hit. Omitted on complete
           hits and when the query was shortened. *)
+  ; conflicting_fact_ids : string list
+      (** Directly conflicting active World facts visible in the same read.
+          Always empty for resources, even if their ID equals a fact ID. *)
   }
 
 val search_hit_fields : search_hit -> (string * Yojson.Safe.t) list

@@ -36,7 +36,10 @@ type hit =
     Each hit is checked against the same projection that wrote the index.
     Inconsistent text on a visible row fails the read. A public hit omits
     local IDs. Partial matches disclose only literal query words verified
-    against this document, including its facets. *)
+    against this document, including its facets. A fact's conflicting
+    World IDs come from the same visible snapshot, before pagination.
+    An unknown link between visible facts fails the page only when
+    one of those facts is returned. Resource IDs are independent. *)
 
 type page =
   { terms : Workspace_memory_terms.t

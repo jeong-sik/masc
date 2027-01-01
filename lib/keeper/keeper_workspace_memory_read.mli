@@ -13,6 +13,10 @@ val handle
     ledger's own ids. [view=conflicts] lists the same
     visible pairs or groups as [view=index], without claims or resources.
     Search hits identify the visible World revision and write sequence.
+    On [query] and [question] fact hits, [conflicting_fact_ids] names
+    every active readable World fact linked by a direct contradiction
+    in either direction. Such a link is independent of the search ranking
+    or the model selection. Only [matches] contribute to their counts.
     Search and detail reads report the distinct states of a World fact's
     original ordinary sources. [curator_sources] reports their classification
     from one separately observed reader-visible Curator ledger per page. An

@@ -90,6 +90,11 @@ let move base_path now fact_id to_lifecycle =
   |> ignore
 ;;
 
+let contradict base_path now from_fact_id to_fact_id =
+  Facts.add_edge ~base_path ~now ~actor:keeper_name ~from_fact_id ~to_fact_id
+    ~kind:World.Contradicts ~reason:"recorded disagreement" |> world |> ignore
+;;
+
 (* --- What a model was sent --- *)
 
 let said_by role body =
@@ -159,6 +164,10 @@ let answered (execution : Keeper_tool_execution.t) =
 
 let ask base_path text = snd (answered (call base_path (question text)))
 let count key page = Json.(member key page |> to_int)
+let peers page =
+  Json.(member "matches" page |> to_list |> List.map (fun hit ->
+    member "conflicting_fact_ids" hit |> to_list |> List.map to_string))
+;;
 
 let bodies page =
   Json.(member "matches" page |> to_list |> List.map (fun row -> member "body" row |> to_string))
@@ -373,6 +382,8 @@ let with_an_owner_who_decides f =
 let test_only_what_the_keeper_may_read_is_sent_and_shown () =
   with_an_owner_who_decides @@ fun ~server ~base_path ~set_readers ~stop_records:_ ->
   ignore (remember base_path ~scope:("keeper:" ^ keeper_name) 3. "A note of the pilot alone");
+  let id claim = World.fact_id_of_claim ~scope:(World.Shared "workspace") ~claim in
+  contradict base_path 4. (id shared) (id withheld);
   let while_answering = ref (fun () -> ()) in
   let model =
     server (fun _ body ->
@@ -384,12 +395,17 @@ let test_only_what_the_keeper_may_read_is_sent_and_shown () =
   let page = ask base_path "Where can we moor?" in
   check (list string) "a memory the Keeper may not read is not among the answers" [ shared ] (bodies page);
   check int "nor counted" 1 (count "read_count" page);
+  check (list (list string)) "nor hinted at by a link" [[]] (peers page);
   set_readers Authz_keeper_event.Shared_pool;
-  check (list string) "one it may read is" [ shared; withheld ] (bodies (ask base_path "Where can we moor?"));
+  let permitted = ask base_path "Where can we moor?" in
+  check (list string) "one it may read is" [ shared; withheld ] (bodies permitted);
+  check (list (list string)) "each names the other while both are visible"
+    [[id withheld]; [id shared]] (peers permitted);
   (* The owner takes the memory back while the model answers. *)
   (while_answering := fun () -> set_readers Authz_keeper_event.Owner_only);
   let page = ask base_path "Where can we moor?" in
   check (list string) "what was taken back is not shown" [ shared ] (bodies page);
+  check (list (list string)) "revocation during selection also withdraws the conflict ID" [[]] (peers page);
   check int "and the Keeper is told that one left" 1 (count "left_since_count" page);
   check (list (list string)) "what each request held"
     [ [ shared ]; [ shared; withheld ]; [ shared; withheld ] ]
@@ -531,10 +547,14 @@ let test_a_memory_that_changed_meanwhile_is_shown_as_it_stands () =
   with_fixture @@ fun ~server ~base_path ->
   let ended = remember base_path 1. "The ferry leaves at nine" in
   let confirmed = remember base_path 2. "Bicycles ride for free" in
+  let updated = "The ferry charges for bikes after six" in
+  contradict base_path 2.5 ended confirmed;
   let model =
     server (fun _ _ ->
       move base_path 3. ended World.Superseded;
       move base_path 4. confirmed World.Canonical;
+      let peer = remember base_path 5. updated in
+      contradict base_path 6. peer confirmed;
       picks [ 1; 2 ])
   in
   publish_models base_path [ model ];
@@ -548,6 +568,9 @@ let test_a_memory_that_changed_meanwhile_is_shown_as_it_stands () =
      fail "wrong facts after revalidation");
   check (list string) "the one that ended is left out" [ "Bicycles ride for free" ] (bodies page);
   check int "and counted" 1 (count "left_since_count" page);
+  check int "a later conflict is not part of the original model input" 2 (count "read_count" page);
+  check (list (list string)) "the returned fact carries only the current conflicting ID"
+    [[World.fact_id_of_claim ~scope:(World.Shared "workspace") ~claim:updated]] (peers page);
   check (list string) "the other has its new state" [ "canonical" ]
     Json.(member "matches" page |> to_list |> List.map (fun row -> member "lifecycle" row |> to_string))
 ;;

@@ -458,6 +458,11 @@ type world_edge =
   ; created_seq : int
   }
 
+let check_edge_endpoints ~from_fact_id ~to_fact_id =
+  if String.equal from_fact_id to_fact_id then Error "a World edge needs two distinct facts"
+  else Ok ()
+;;
+
 let world_edge_to_json (e : world_edge) =
   `Assoc
     [ "from_fact_id", `String e.from_fact_id
@@ -734,6 +739,7 @@ type search_hit =
   ; body : string
   ; score : float
   ; matched_terms : Workspace_memory_terms.evidence
+  ; conflicting_fact_ids : string list
   }
 
 let search_hit_fields (h : search_hit) =

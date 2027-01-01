@@ -66,6 +66,16 @@ let check_conflicts base_path expected =
   check pairs "the index names both shared, active endpoints" expected (List.map endpoints rows)
 ;;
 
+let conflicting_ids base_path query fact_id =
+  let page = read base_path (`Assoc ["query", `String query]) in
+  match items "matches" page with
+  | [hit] ->
+    check string "the search still returns only the requested fact" fact_id (field "target_id" hit);
+    check int "a reference does not inflate the number of matches" 1 Json.(member "total_matches" page |> to_int);
+    List.map Json.to_string (items "conflicting_fact_ids" hit)
+  | _ -> fail "expected one matching fact"
+;;
+
 let test_open_both_sides () =
   with_workspace @@ fun base_path ->
   let mine = publish base_path keeper_name 1. "Shop opens at nine" in
@@ -73,8 +83,18 @@ let test_open_both_sides () =
   let hidden = publish base_path ~scope:"keeper:reader" keeper_name 3. "Personal note" in
   link base_path 4. hidden World.Contradicts mine;
   link base_path 5. other World.Contradicts hidden;
+  (match Masc.World_memory_facts.add_edge ~base_path ~now:5.5 ~actor:keeper_name
+           ~from_fact_id:mine ~to_fact_id:mine ~kind:World.Contradicts ~reason:"same record" with
+   | Error (Masc.World_memory_db.Invalid_state _) -> ()
+   | Ok _ | Error (Db_unavailable _) -> fail "a fact cannot be its own opposing witness");
   check_conflicts base_path [];
+  check (list string) "even the reader's own private conflict stays private" []
+    (conflicting_ids base_path "nine" mine);
   link base_path 6. mine World.Contradicts other;
+  check (list string) "the outgoing peer has none of the queried words" [other]
+    (conflicting_ids base_path "nine" mine);
+  check (list string) "a canonical fact still names the incoming challenge" [mine]
+    (conflicting_ids base_path "noon" other);
   let counts = read base_path inventory in
   check int "shared facts" 2 Json.(counts |> member "fact_count" |> to_int);
   check int "canonical facts" 1 Json.(counts |> member "canonical_count" |> to_int);
@@ -106,7 +126,10 @@ let test_open_both_sides () =
   open_fact from_id mine mine_sources;
   open_fact to_id other [];
   check bool "even the reader's private fact stays outside shared memory" false
-    Json.(read base_path (detail hidden) |> member "found" |> to_bool)
+    Json.(read base_path (detail hidden) |> member "found" |> to_bool);
+  link base_path 7. other World.Contradicts mine;
+  check (list string) "reciprocal links name a fact once" [other]
+    (conflicting_ids base_path "nine" mine)
 ;;
 
 let test_recover_a_world_id () =
@@ -371,6 +394,8 @@ let test_same_id_new_kind_and_stale_index () =
   check bool "the earlier body and facet are gone" true
     (matches "Obsolete" = [] && matches "sunrise" = []);
   check string "only the new resource kind remains" "mcp_resource" (field "entry_type" (only "timetable"));
+  check bool "an indexed resource never has World fact links" false
+    (List.mem_assoc "conflicting_fact_ids" (Json.to_assoc (only "timetable")));
   check (list string) "matching IDs in separate namespaces still yield two documents"
     ["mcp_resource"; "world_fact"]
     (matches "harbour" |> List.map (field "entry_type") |> List.sort String.compare);
@@ -767,11 +792,15 @@ let test_retired_peers () =
   link base_path 4. first World.Refines middle;
   link base_path 5. middle World.Supersedes last;
   check_conflicts base_path [];
+  let peers () = conflicting_ids base_path "Closed" middle in
+  check (list string) "supersession and refinement alone are not conflicts" [] (peers ());
   link base_path 6. first World.Contradicts middle;
   link base_path 7. middle World.Contradicts last;
   check_conflicts base_path [first, middle; middle, last];
+  check (list string) "both active peers are named" (List.sort String.compare [first; last]) (peers ());
   retire base_path 8. first World.Superseded;
   check_conflicts base_path [middle, last];
+  check (list string) "a superseded conflict cannot cast doubt on a current hit" [last] (peers ());
   let remaining = read base_path (detail middle) |> items "edges" in
   check (list (pair (pair string string) string)) "only links to the active peer remain"
     [ (middle, last), World.edge_kind_to_string World.Supersedes
@@ -779,6 +808,7 @@ let test_retired_peers () =
     (List.map (fun edge -> endpoints edge, field "kind" edge) remaining);
   retire base_path 9. last World.Molted;
   check_conflicts base_path [];
+  check (list string) "no remaining conflicts" [] (peers ());
   List.iter (fun id ->
     check bool "a retired ID no longer opens" false
       Json.(read base_path (detail id) |> member "found" |> to_bool)) [first; last];
@@ -822,19 +852,53 @@ let test_curator_and_corrupt_world () =
   check string "Curator IDs still open a group" "conflict" (field "kind" group);
   check int "both Curator members" 2 (items "members" group |> List.length);
   let a = publish base_path keeper_name 1. "Open at nine" in
-  let b = publish base_path keeper_name 2. "Open at noon" in
+  let b = publish base_path "writer" 2. "Open at noon" in
+  let c = publish base_path keeper_name 2.5 "The clinic is upstairs" in
+  let guide : Masc.World_memory_index.input =
+    { entry_id = a; kind = Wiki_page; title = "Route to the office"
+    ; uri = "masc://wiki/guide"; summary = "Directions"; facets = []; sha256 = None } in
+  ignore (Masc.World_memory_index.put ~base_path ~now:2.7 ~actor:keeper_name guide |> world);
   check_conflicts base_path [];
   link base_path 3. a World.Contradicts b;
   let module Sqlite = Masc_sqlite3.Sqlite3 in
-  let db = Sqlite.db_open (Masc.World_memory_db.db_path ~base_path) in
-  Fun.protect ~finally:(fun () -> ignore (Sqlite.db_close db : bool)) (fun () ->
-    let rc = Sqlite.exec db "UPDATE world_edges SET kind = 'invalid'" in
-    if not (Sqlite.Rc.is_success rc) then fail (Sqlite.errmsg db));
+  let change_storage sql =
+    let db = Sqlite.db_open (Masc.World_memory_db.db_path ~base_path) in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite.db_close db : bool)) (fun () ->
+      let rc = Sqlite.exec db sql in
+      if not (Sqlite.Rc.is_success rc) then fail (Sqlite.errmsg db))
+  in
+  let unaffected () =
+    let guide = read base_path (`Assoc ["query", `String "directions"]) |> items "matches" in
+    check (list (pair string string)) "the resource shares an ID but has no fact links"
+      ["wiki_page", a] (List.map (fun row -> field "entry_type" row, field "target_id" row) guide);
+    check (list string) "an unrelated fact remains readable" [] (conflicting_ids base_path "clinic" c)
+  in
+  change_storage "INSERT INTO world_edges SELECT from_fact_id, from_fact_id, kind, reason, created_seq FROM world_edges";
+  unaffected ();
+  check_conflicts base_path [a, b];
+  check (list string) "a legacy self-link neither masks the peer nor claims a second one"
+    [b] (conflicting_ids base_path "nine" a);
+  check bool "legacy links do not block the storage preflight" true
+    (List.for_all (fun (_, result) -> Result.is_ok result)
+       (Masc.World_memory_rows.check ~base_path |> world));
+  change_storage "UPDATE world_edges SET kind = 'unreadable-sentinel' WHERE from_fact_id <> to_fact_id";
+  unaffected ();
+  let search reads_keeper limit =
+    Masc.World_memory_search.find ~reads_keeper ~base_path ~query:"nine" ~limit |> world
+  in
+  check bool "a damaged relation to a hidden fact cannot influence the reader's answer" true
+    (match (search (String.equal keeper_name) 1).hits with
+     | [Masc.World_memory_search.Fact_hit ({ conflicting_fact_ids = []; _ }, fact)] -> fact.fact_id = a
+     | _ -> false);
+  let counted = search (Fun.const true) 0 in
+  check bool "a count does not attest the links of unreturned facts" true
+    (counted.total_matches = 1 && counted.hits = []);
   List.iter (fun args ->
     let result = Reader.handle ~keeper_name ~base_path ~args in
-    check bool "a corrupt relation fails the read even with a usable Curator ledger" true
-      (result.disposition = Tool_result.Failed Tool_result.Dependency_unavailable))
-    [inventory; index; conflicts; detail a]
+    check bool "a bad link on either returned fact fails without exposing the stored value" true
+      (result.disposition = Tool_result.Failed Tool_result.Dependency_unavailable
+       && not (String_util.contains_substring result.raw_output "unreadable-sentinel")))
+    [inventory; index; conflicts; detail a; `Assoc ["query", `String "nine"]; `Assoc ["query", `String "noon"]]
 ;;
 
 let () =

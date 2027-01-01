@@ -36,6 +36,15 @@ val contradictions
   -> World_memory_types.world_edge list
   -> World_memory_types.world_edge list
 
+val conflicting_ids
+  :  facts:World_memory_types.world_fact list
+  -> World_memory_types.world_edge list
+  -> World_memory_types.world_fact
+  -> string list
+(** Index {!contradictions} once for the active shared facts visible to a
+    reader. Each endpoint names the other, once per distinct World ID.
+    A match can have a conflict outside a page or a model's selection. *)
+
 (** [Missing] when {!World_memory_db.presence} is [Absent], else the
     database read. [Error] when the database exists but cannot be read, at
     all or at its file. [reads_keeper] says for one Keeper by name whether this

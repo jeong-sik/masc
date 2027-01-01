@@ -30,6 +30,11 @@ export const hasLine = (node: Node): boolean => node.is === 'words' || node.is =
 
 /** Whether it shows where it ends by itself, whatever it holds. */
 export const isOutlined = (node: Node): boolean => !isBare(node.look) || node.over.length > 0 || node.under.length > 0 || isPressed(node)
+/**
+ * Whether something that it holds can stand over its own edges, however deep in there that is. A page draws those under all that a box holds.
+ * What goes into a slot can be anything, and what is cut off at the edges ends there.
+ */
+export const isCovered = (node: Node): boolean => !node.look.cuts && (node.is === 'slot' || node.over.length > 0 || kidsOf(node).some(kid => Object.values(kid.apart).some(by => by < 0) || isCovered(kid)))
 /** Whether something opens on it, over what is around it. */
 export const isOpening = ({ over }: Node): boolean => over.some(one => one.opens)
 const holdsOpening = (node: Node): boolean => nodesIn(node).some(isOpening)

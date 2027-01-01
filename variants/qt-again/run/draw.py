@@ -1,6 +1,6 @@
 """Draws the Qt screen that somebody wrote from the files for other apps alone, holds its words against where screen.json has them, and presses what can be pressed: draw.py <app folder> <screen.json> <out>"""
 import json, os, re, sys
-os.environ["QT_QPA_PLATFORM"], os.environ["QT_QUICK_BACKEND"] = "offscreen", "software"
+os.environ["QT_QPA_PLATFORM"], os.environ["QSG_RHI_BACKEND"] = "xcb", "opengl"
 folder, told, out = sys.argv[1:4]
 sys.path.insert(0, folder)
 import main as theirs
@@ -29,17 +29,22 @@ def nodes(one):
 plain = lambda text: re.sub(r"&(amp|lt|gt);", lambda m: {"amp": "&", "lt": "<", "gt": ">"}[m[1]], re.sub(r"<[^>]+>", "", text)).strip()
 
 page = [("".join(run["text"] for run in node["runs"]).strip(), node) for node in nodes(json.load(open(told))["body"])]
-for width in (360, 390, 440):
-    window.setWidth(width); wait(300)
+NOTHING, SYLLABLES = "\u200b", re.compile(r"(?<=[\uac00-\ud7a3])(?=[\uac00-\ud7a3])")
+for width in (360, 390, 440, -390):
+    # The last time a Korean word may go on in the next line, as in a browser.
+    if width < 0:
+        for one in items(window.contentItem()):
+            if one.inherits("QQuickText") and one.property("text") and "<" not in one.property("text"): one.setProperty("text", SYLLABLES.sub(NOTHING, one.property("text")))
+    window.setWidth(abs(width)); wait(300)
     flick = next(one for one in items(window.contentItem()) if one.inherits("QQuickFlickable"))
     window.setHeight(int(flick.property("contentHeight"))); wait(500)
-    window.grabWindow().save(f"{out}/qt.{width}.png")
+    window.grabWindow().save(f"{out}/qt.{width if width > 0 else 'syllables'}.png")
     texts = [one for one in items(window.contentItem()) if one.inherits("QQuickText") and one.isVisible() and one.property("text")]
     print(width, "high", flick.property("contentHeight"), "texts", len(texts))
-    if width != 390: continue
+    if abs(width) != 390: continue
     left, near = list(page), 0
     for one in texts:
-        text, box = plain(one.property("text")), one.parentItem()
+        text, box = plain(one.property("text")).replace(NOTHING, ""), one.parentItem()
         at = box.mapToScene(QPointF(0, 0)); found = next((pair for pair in left if pair[0] == text), None)
         if not found: print("   not on the page:", text[:40]); continue
         left.remove(found); node = found[1]; its = node["at"]
@@ -65,5 +70,5 @@ for one in every:
         was = one.property("checked"); press(one, one.width() - 8); print("tick", one.property("text"), was, "->", one.property("checked"))
 fields = [one for one in every if one.inherits("QQuickTextField")]
 for one in fields:
-    was = one.property("text"); press(one); QTest.keyClicks(window, "24"); wait(100); print("field", repr(was), "->", repr(one.property("text")))
+    was = one.property("text"); press(one); [QTest.keyClick(window, key) for key in "24"]; wait(100); print("field", repr(was), "->", repr(one.property("text")))
 window.grabWindow().save(f"{out}/qt.pressed.png")

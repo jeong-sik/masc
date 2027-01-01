@@ -4,7 +4,7 @@ import { type Choices, choicesOf } from '../choices.ts'
 import { block, call, type Code, fine, indented, naming, number, openedAs } from '../code.ts'
 import { sideOf, TICK } from '../fields.ts'
 import { type Across, BARE, type Component, type Drawing, type Edges, type End, type Field, type FieldKind, FILLS, type Free, type Grid, type Inset, leadOf, type Made, type Node, nodesOf, type Part, type Row, type Run, type Screen, type Share, type Sides, type Size, type Slot, type Stack, type Track, type Type, type Use, type Words } from '../screen.ts'
-import { type Choice, chosenIn, isChoice, isEmpty, isFill, isHeldWritten, isHighSeen, isLettered, isOpening, isWritten, kidsOf, leastOf, liftOf } from '../seen.ts'
+import { type Choice, chosenIn, isChoice, isCovered, isEmpty, isFill, isHeldWritten, isHighSeen, isLettered, isOpening, isWritten, kidsOf, leastOf, liftOf } from '../seen.ts'
 import { canBreak, spillOf } from '../rows.ts'
 import type { Miss } from '../styles.ts'
 import { changed, nameFor, quoted } from './code.ts'
@@ -253,7 +253,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
     if (isHugging) code = block(call('Fit', [least.width !== undefined && `least: ${number(least.width)}`, most.width !== undefined && `most: ${number(most.width)}`, isRoot && own?.fills.includes('width') && `fills: ${FILLS_BY.width}`]).replace('()', ''), code)
     // What it holds does not make it as large as that by itself.
     if (ratio !== undefined) code = changed(code, [...(node.is === 'drawing' || node.is === 'picture' || isEmpty(node) ? [] : [`.frame(maxWidth: .infinity, maxHeight: .infinity${holdsAt(node) === '.center' ? '' : `, alignment: ${holdsAt(node)}`})`]), `.aspectRatio(${fine(ratio)}, contentMode: .fit)`])
-    const worn = wornBy(node, ink, picture, missAt(node))
+    const worn = wornBy(node, isCovered(node), ink, picture, missAt(node))
     code = changed(code, [...framesOf(node, way, across, isRoot), ...partsOf(node, way), ...under.toReversed().flatMap(one => freeOf(one, 'background', node)), ...worn.behind, ...worn.above, ...over.flatMap(one => freeOf(one, 'overlay', node, false, opened)), ...worn.whole, ...(isWritten(node) && (paddingOf(pad).length || node.height.is !== 'hug') ? [call('.focusesOnTap', [pad.bottom !== 0 && `edge: ${number(pad.bottom)}`])] : [])])
     if (list) code = opening(list, name, code)
     if (means.button || means.link !== undefined) code = changed(block(means.does === undefined ? 'Button {} label:' : `Button(action: ${means.does})`, look.ground.length ? code : changed(code, ['.contentShape(Rectangle())'])), [`.buttonStyle(${means.disabled ? 'AsDrawn()' : '.plain'})`])

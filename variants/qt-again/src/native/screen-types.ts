@@ -191,7 +191,7 @@ export type Words = Placed & {
   /** Its lines are about as long as each other: as short as they can be without one more. */
   readonly balanced?: true
   readonly mostRows?: number
-  /** A line ends only between words, also in Korean. */
+  /** A line ends only between words, also in Korean. Without that, Korean goes on in the next line from any letter, as in a browser. */
   readonly byWord: boolean
   /** Where they stand in a box that is higher than they are, unless that is its top. */
   readonly down?: Exclude<End, 'start'>
@@ -202,7 +202,7 @@ export type Drawing = Placed & { readonly is: 'drawing'; readonly svg: string }
 export type FieldKind = 'text' | 'long text' | 'password' | 'choice' | 'check' | 'one of' | 'range' | 'other'
 /** Something that a list offers. `made` is what that is made of in a component. */
 export interface Offer { readonly text: string; readonly made?: Made }
-export type Field = Placed & { readonly is: 'field'; readonly kind: FieldKind; readonly type: Type; readonly value: string; readonly hint: string; readonly hintInk: Hex; readonly on: boolean; /** Of all fields that have the same here one is on at a time, and `value` is what this one is called among them. */ readonly among?: string; /** What a slider goes from and to. */ readonly ends?: readonly [from: number, to: number]; /** The colour of what is ticked, or drawn out so far, where it is not the one that a browser has for that. */ readonly accent?: Hex; /** In a component, the name under which whoever uses it keeps what is in it, and what `hint` is made of. */ readonly keeps?: string; readonly made?: Made; /** What a list offers, in its order. */ readonly offers?: readonly Offer[]; /** The other fonts that some of what a list says is in, and in a component every letter of that at any of its places, both as in a run. */ readonly also?: readonly Type[]; readonly letters?: string }
+export type Field = Placed & { readonly is: 'field'; readonly kind: FieldKind; readonly type: Type; readonly value: string; readonly hint: string; readonly hintInk: Hex; readonly on: boolean; /** Of all fields that have the same here one is on at a time, and `value` is what this one is called among them. */ readonly among?: string; /** What a slider goes from and to. */ readonly ends?: readonly [from: number, to: number]; /** The colour of what is ticked, or drawn out so far. Without one it is #0075ff, as in a browser, where what is not ticked is white with an edge of 1 px in #767676. */ readonly accent?: Hex; /** In a component, the name under which whoever uses it keeps what is in it, and what `hint` is made of. */ readonly keeps?: string; readonly made?: Made; /** What a list offers, in its order. */ readonly offers?: readonly Offer[]; /** The other fonts that some of what a list says is in, and in a component every letter of that at any of its places, both as in a run. */ readonly also?: readonly Type[]; readonly letters?: string }
 /** Where a component shows what stands in it at each of its places. */
 export type Slot = Placed & { readonly is: 'slot'; readonly takes: string }
 export type Node = Stack | Grid | Words | Picture | Drawing | Field | Slot

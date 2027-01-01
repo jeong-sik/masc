@@ -20,7 +20,7 @@ let read ~config (request : D.schedule_request) =
         (match Keeper_access.operator_edits_definition ~keeper with
          | Ok () -> Ok true
          | Error Persons_keeper -> Ok false
-         | Error (Authorization_unread _ as err) ->
+         | Error (Authorization_unread as err) ->
            Error (Keeper_access.definition_refusal_to_string ~keeper err))
     in
     Ok (if shared then

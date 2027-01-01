@@ -7,23 +7,50 @@ function lane() {
   const root = document.createElement('div')
   const view = arrangementView(root, document.createElement('div'), () => ({ tracks: ['blue'] }), {})
   onTestFinished(view.close)
-  const grid = { ppq: 100, length: 1000, selected: 'a', mute: new Set(), solo: new Set(), marks: () => [] }
-  const draw = notes => view.draw({ ...grid, tracks: [{ id: 'a', name: 'Keys', channel: 0, notes }] })
+  const grid = { ppq: 100, selected: 'a', mute: new Set(), solo: new Set(), marks: () => [] }
+  const draw = (notes, length = 1000) => view.draw({ ...grid, length, tracks: [{ id: 'a', name: 'Keys', channel: 0, notes }] })
   draw([])
   const canvas = root.querySelector('.ms-track-lane canvas')
   const marks = []
-  const clearRect = vi.fn(() => { marks.length = 0 })
+  let interval
+  const clearRect = vi.fn(() => { marks.length = 0; interval = undefined })
   const context = {
     setTransform() {}, clearRect,
     fillRect(x, y, width, height) {
+      if (y === 3 && height > 2) interval = [x, x + width]
       if (height === 2 && y > 3) marks.push({ from: x, to: x + width, y })
     },
   }
   vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 35))
   vi.spyOn(canvas, 'getContext').mockReturnValue(context)
   const covers = (x, row) => marks.some(({ from, to, y }) => from <= x && x < to && row === y)
-  return { draw, marks, clearRect, covers }
+  return { draw, marks, clearRect, covers, interval: () => interval }
 }
+
+it('spans the earliest attack through the longest release across moved notes', () => {
+  const { draw, interval, covers } = lane()
+  const held = { tick: 300, duration: 600, pitch: 48 }
+  const start = { tick: 100, duration: 50, pitch: 72 }
+  const last = { tick: 700, duration: 50, pitch: 60 }
+  draw([held, start, last])
+  expect(interval()).toEqual([10, 90])
+  expect(covers(85, 28)).toBe(true)
+  // The same number of notes can move and change the scale in one edit.
+  const reordered = [last, { ...start, tick: 200 }, held]
+  draw(reordered, 2000)
+  expect(interval()).toEqual([10, 45])
+  expect(covers(11, 8)).toBe(true)
+  draw(reordered)
+  expect(interval()).toEqual([20, 90])
+  expect(covers(11, 8)).toBe(false)
+  draw([start, last])
+  expect(interval()).toEqual([10, 75])
+  expect(covers(85, 28)).toBe(false)
+  draw([])
+  expect(interval()).toBeUndefined()
+  draw([last])
+  expect(interval()).toEqual([70, 75])
+})
 
 it('keeps rests and pitch rows separate even after notes cross in both directions', () => {
   const { draw, marks, covers } = lane()

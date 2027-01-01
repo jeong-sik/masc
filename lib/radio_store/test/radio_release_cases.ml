@@ -18,12 +18,12 @@ let config = { Radio_aircheck_cases.station with review_prepared_replies = false
 let context db = Radio_assignment_cases.context db config now
 let latest db = require "missing script" (ok (Script.find db Draft.draft))
 
-let approve ?feedback db ~author copy =
+let approve ?actor ?feedback db ~author copy =
   let programme = require "no programme" (context db).programme in
   let notice = Draft.submit db ~author ~programme copy in
   Radio_author_cases.received db notice;
   let station = Retakes.create db in
-  let _ = accepted (Retake.decide ?feedback ~origin station notice 110.) in
+  let _ = accepted (Retake.decide ?actor ?feedback ~origin station notice 110.) in
   station
 
 (* The whole way of a presenter's script: a patch says yes, and the booth
@@ -58,6 +58,78 @@ let record station =
 let from_a_patch db =
   Alcotest.(check bool) "the approval of a patch is recorded" true (ok (record (judged db)));
   Alcotest.(check bool) "and waits in the queue" true (Option.is_some (latest db).voice)
+
+let from_an_invitation db =
+  let actor = Some Radio_store.Script_verdict.output in
+  let station = approve ~actor db ~author:"rin" (Draft.presenter ()) in
+  Alcotest.(check bool) "the invitation identifies the review" true (ok (record station));
+  Alcotest.(check bool) "the invited review releases the voice" true (Option.is_some (latest db).voice)
+
+(* Keep the already selected copy, then change only the evidence that
+   authorized the decision. Test both a new scan and the waiting reader. *)
+let withheld db station change =
+  let selected = Retake.only station now in
+  Draft.change db change [];
+  Retake.empty "no other reader may start" station now;
+  let started = Retakes.run station ~now:(fun () -> now) ~retry_seconds:Retake.retry_seconds selected
+      (fun _ -> Alcotest.fail "the stale candidate started recording") in
+  Alcotest.(check bool) "the claim was refused" false (ok started);
+  let allowed = ok (Database.snapshot db (fun db ->
+    Release.material db (Retake.desk station) (latest db))) in
+  Alcotest.(check bool) "no material cleared for release" true (allowed = Release.Withheld);
+  Alcotest.(check bool) "the queue stays empty" true (Option.is_none (latest db).voice)
+
+let no_evidence db =
+  withheld db (judged db) "DELETE FROM radio_script_verdicts"
+
+let wrong_request db =
+  withheld db (judged db) "UPDATE radio_script_verdicts SET request_id = 'another-script-1-1'"
+
+let wrong_revision db =
+  withheld db (judged db) "UPDATE radio_script_verdicts SET revision = revision + 1"
+
+let different_decision db =
+  withheld db (judged db) "UPDATE radio_script_verdicts SET outcome = 'revise'"
+
+let unsettled db =
+  withheld db (judged db) "UPDATE radio_script_verdicts SET settled_at = NULL"
+
+let different_review db =
+  withheld db (judged db) "UPDATE radio_script_verdicts SET settled_at = settled_at + 1"
+
+let waiting_for_sources db =
+  withheld db (judged db)
+    "INSERT INTO radio_script_patch_requests(script_id, revision, round, requested_at) \
+     SELECT script_id, revision, round + 1, settled_at FROM radio_script_verdicts"
+
+let conflicting_reviews db =
+  withheld db (approve db ~author:"rin" (Draft.presenter ()))
+    "INSERT INTO radio_script_patch_requests(script_id, revision, round, requested_at) \
+     SELECT script_id, revision, 1, submitted_at FROM radio_script_versions"
+
+let new_round_during_recording db =
+  let station = judged db in
+  let selected = Retake.only station now in
+  let clock () = now in
+  let result = Retakes.run station ~now:clock ~retry_seconds:Retake.retry_seconds selected (fun attempt ->
+    (* A second approval even has the same timestamp and note. Only its
+       request identifies which recording owns this turn. *)
+    Draft.change db
+      "UPDATE radio_script_versions SET reviewer = NULL, decision = NULL, feedback = NULL, reviewed_at = NULL" [];
+    let another = Radio_verdict_cases.ask db (latest db) in
+    let _, current = Radio_verdict_cases.settle db another (Radio_verdict_cases.answer "approve") in
+    Alcotest.(check int) "the second round was settled" 2 another.round;
+    Alcotest.(check bool) "the script and decision are identical" true (selected.version = current.version);
+    let inspected = ok (Retakes.inspect attempt (fun _ _ -> Alcotest.fail "another voice was asked")) in
+    Alcotest.(check bool) "the first reader was retired" true (Option.is_none inspected);
+    let queued = ok (Release.with_approval attempt ~now:clock
+        (fun _ -> Alcotest.fail "the first recording reached the queue writer")) in
+    Alcotest.(check bool) "the first recording cannot publish" true (Option.is_none queued);
+    Ok Retakes.Settled) in
+  Alcotest.(check bool) "reconsider the next approval" true (ok result);
+  Alcotest.(check bool) "still no voice" true (Option.is_none (latest db).voice);
+  Alcotest.(check bool) "the new approval owns its own recording" true (ok (record station));
+  Retake.empty "nothing left to record" station now
 
 let presenter ?song ?request ?thread () =
   match Draft.presenter () with
@@ -172,7 +244,7 @@ let review db =
   let allowed ?(prepared = false) ?(curator = "another") () =
     let offer : Copy.offer = { proposals = [{ edition = "morning"; curator }]; deadline = 500 } in
     let desk = Retake.desk ~prepared ~origin:(fun _ _ -> Ok (Some offer)) station in
-    match ok (Release.material desk approved) with
+    match ok (Database.snapshot db (fun db -> Release.material db desk approved)) with
     | Withheld -> false
     | Ready song -> Alcotest.(check bool) "the current offer is used" true
         ((require "missing selection" song).offer = Some offer); true in

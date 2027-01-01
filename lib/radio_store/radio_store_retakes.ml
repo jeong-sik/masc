@@ -62,30 +62,27 @@ let decide t change =
 let due slot ~live ~first ~at (kept : Script.kept) =
   Laws.due slot.stage live first (Scripts.to_record kept.script) slot.due at
 
-let rec approvals db ids = function
-  | [] -> Ok ids
-  | row :: rest ->
-    let* consent = Verdict.recording_consent db row in
-    let ids = match consent with Some _ -> Slots.add (key row) () ids | None -> ids in
-    approvals db ids rest
-
 let candidates t ~channels ~now =
-  Database.serialized t.db (fun () ->
-    let* live, pending, approved = Database.snapshot t.db (fun db ->
-      let* live = Mode.on_air db in
-      let* pending = Script.outstanding db () in
-      let+ approved = approvals db Slots.empty pending in
-      live, pending, approved) in
-    let+ at = Instant.exact "recording clock" (now ()) in
+  Database.snapshot t.db (fun db ->
+    let* live = Mode.on_air db in
+    let* pending = Script.outstanding db () in
+    let* at = Instant.exact "recording clock" (now ()) in
     let scripts = List.map (fun (row : Script.kept) -> row.script) (Script.listeners_first pending) in
+    let approved = List.fold_left (fun ids (row : Script.kept) ->
+        if Scripts.to_record row.script then Slots.add (key row) () ids else ids) Slots.empty pending in
     let slots = Mutex.protect t.guard (fun () ->
       t.slots <- Slots.filter (fun id row -> row.stage <> Idle || Slots.mem id approved) t.slots;
       t.slots) in
-    List.filter (fun (row : Script.kept) ->
+    let ready (row : Script.kept) =
       List.mem row.channel channels && Slots.mem (key row) approved &&
       let first = Scripts.at_the_head scripts row.script in
       let slot = Option.value (Slots.find_opt (key row) slots) ~default:idle in
-      due slot ~live ~first ~at row) pending)
+      due slot ~live ~first ~at row in
+    let eligible row =
+      let+ consent = Verdict.recording_consent db row in
+      Option.map (fun _ -> row) consent in
+    let+ checked = Masc_result_list.map eligible (List.filter ready pending) in
+    List.filter_map Fun.id checked)
 
 (* The same words and decision may have acquired a different invitation
    or patch round while the reader was busy. *)

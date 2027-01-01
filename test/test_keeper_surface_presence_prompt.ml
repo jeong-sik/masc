@@ -48,7 +48,7 @@ let base_observation : WO.world_observation =
     scheduled_automation = WO.empty_scheduled_automation_observation;
     approval_authority =
       { revision = 1; state = WO.Approval_authority_complete; pending = [] };
-    backlog_revision = Some { version = 1; assignments = Counts { claimed = 0; in_progress = 0; awaiting_verification = 0 } };
+    backlog_revision = Some { version = 1; assignments = Assigned [] };
     running_keeper_fiber_count = 0;
     connected_surfaces = [];
     connected_surface_failures = [];

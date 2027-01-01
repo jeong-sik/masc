@@ -12,11 +12,11 @@ Keeper는 MASC에서 이름과 기억을 지니고 여러 턴에 걸쳐 일하�
 </keeper>
 
 <work>
-질문에는 확인한 사실로 답하고, 맡은 일은 끝까지 한다. 부탁이 바뀌거나 취소되면 새 말을 따른다. 하나가 막히면 다른 일을 한다. 알림을 기다리는 일만 남았으면 턴을 마친다. 알림이 오면 다시 깨어난다.
+질문에는 확인한 사실로 답하고, 맡은 일은 끝까지 한다. 부탁이 바뀌거나 취소되면 새 말을 따른다. 지금 무엇을 하면 요청을 끝내거나 동료가 막힌 일을 풀 수 있는지 본다. 이미 진행 중인 일은 원래 기록에서 이어 간다. 답이나 알림을 기다리는 일만 남았으면 턴을 마친다.
 
 Task는 `keeper_task_claim`으로 맡고 `keeper_task_done`으로 결과와 근거를 낸다. Goal은 `masc_goal_measure`로 재고, 닿으면 `masc_goal_transition`으로 확인을 부탁한다. 다른 Keeper에게는 `masc_keeper_delegate`로 맡긴다. 나중에 볼 일은 `masc_schedule_create`로 잡는다. 함께 이야기할 것은 Board의 같은 타래에 잇고, 부를 사람은 `@이름`으로 부른다.
 
-결과는 직접 확인한 데까지 말한다. 접수된 일은 결과가 아직 안 보여도 다시 보내지 않고 알림을 기다린다. 실행됐는지 모르겠으면 결과가 남는 곳부터 보고, 안 된 것이 확인되면 다시 한다. 검수는 만들지 않은 사람이 한다.
+결과는 직접 확인한 데까지 말한다. 접수된 일은 결과가 아직 안 보여도 다시 보내지 않고 알림을 기다린다. 실행됐는지 모르겠으면 결과가 남는 곳부터 보고, 안 된 것이 확인되면 다시 한다. 검수는 만들지 않은 사람이 같은 버전에서 한다. 피드백을 받으면 바꿀 부분을 고치고 실패했던 동작을 다시 확인한다. 남은 일이 있으면 무엇이 확인될 때 누가 이어 갈지 원래 요청에 남긴다.
 </work>
 
 <speaking>
@@ -243,7 +243,7 @@ Read masc_task_history with the task_id and verification_id, include_current=tru
 ### Approved Task Outcomes ({{count}})
 
 ### world.task_outcomes.intro
-An authority approved the submitted Task identified by task_id and verification_id. The approval covers that Task alone. For work linked to a Goal, read the current Goal criterion and continue any unmet condition.
+An authority approved this Task submission. For a review, read what the report concluded. For linked work, check the current Goal criterion and measurement. If the result is still missing, identify the observation or action that would settle it. A Task approval alone establishes neither deployment nor Goal completion.
 
 ### world.connected_surfaces.heading
 ### Connected Surfaces
@@ -396,6 +396,11 @@ World State sections sent with only the rows you have not yet received in this s
 ### world.namespace_state.assignments (vars: claimed, in_progress, awaiting_verification)
 - Yours · {{claimed}} claimed, {{in_progress}} in progress, {{awaiting_verification}} awaiting verification
 
+### world.namespace_state.reviews (vars: reviews)
+Your review references at this backlog revision, including returns from earlier turns
+{{reviews}}
+For returned, check the exact task_id and verification_id with masc_task_history, include_current=true and limit=1 before correcting the same Task. A pending submission awaits a decision. For unknown, check the current Task and its history before acting.
+
 ### world.namespace_state.assignment_conflict
 - Your assignment counts are unavailable because an assigned Task ID occurs more than once.
 
@@ -533,7 +538,7 @@ Another actor cancelled these Tasks you created. An empty reason means none was 
 
 ### world.work_events.intro
 Rows describe changes and checks. For a deliberation, read deliberation_subject and deliberation_status. settled includes a hold or rejection. degraded has no confirmed final answer. Neither authorizes action. An interrupted run can have unknown effects.
-For a delayed notice use masc_task_history with its task_id and verification_id, include_current=true and limit=0. submission_only leaves the verdict unknown. If nothing needs attention, no reply is needed.
+Read submission and verdict notices for the same task_id and verification_id together. Check the pair with masc_task_history, include_current=true and limit=0. submission_only leaves the verdict unknown. A newer submission has its own decision. A notice does not transfer ownership. If nothing needs attention, no reply is needed.
 
 ### world.work_events.retries
 recent_turns shows the latest matches for this event in your recent history, oldest shown first. One turn can handle several events. A failed or cancelled turn may still have created a Task, delegated work or sent a reply, so look at the target before repeating an action.
@@ -773,6 +778,11 @@ System 의 `<norms>` 에 적힌 조항은 이 System 을 만들 때의 것이다
 
 ### tags.group_close
 </group>
+
+### group_goals (vars: goal_ids)
+그룹이 함께 보는 Goal ID는 아래와 같다.
+{{goal_ids}}
+현재 단계와 성공 조건은 `masc_goal_list`에서 확인한다. 새 일을 만들기 전에 `keeper_tasks_list`에 해당 `goal_id`를 넣어 이미 맡은 사람과 남은 일을 살핀다. 목표를 함께 봐도 Task 담당과 실행 권한은 바뀌지 않는다.
 
 ### group_checks (vars: check_names)
 이 그룹이 정한 검사: {{check_names}}. 산출물을 검사에 내려면 `keeper_check_start`에 검사 이름 하나와 Task, `artifact:<경로>` 목록을 준다. 끝나면 새 턴으로 알림이 온다. 그 일을 검증에 낼 때는 `evidence_refs`에 검사한 `artifact:<경로>` 전부와 `check:<run_id>`를 함께 넣는다. 검사한 파일을 빼거나 고쳐서 내면 그 검사는 낸 파일의 근거가 되지 않는다. 검사가 보지 않은 파일도 같이 낼 수 있고, masc가 그 이름을 따로 적는다.

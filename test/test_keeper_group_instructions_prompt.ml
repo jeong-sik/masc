@@ -103,7 +103,7 @@ let temp_dir () =
   Unix.mkdir dir 0o755;
   dir
 
-let with_group_file f =
+let with_group_file ?(definition = group "Take the task.") f =
   let base_path = temp_dir () in
   let config_root = Config_dir_resolver.base_path_config_root ~cwd:base_path base_path in
   Fun.protect
@@ -111,13 +111,40 @@ let with_group_file f =
     (fun () ->
       Unix.mkdir (Filename.dirname config_root) 0o755;
       Unix.mkdir config_root 0o755;
-      (match Keeper_group_config.save_atomic ~config_root (group "Take the task.") with
+      (match Keeper_group_config.save_atomic ~config_root definition with
        | Ok () -> ()
        | Error msg -> failf "save_atomic failed: %s" msg);
       f base_path)
 
 let declared raw_group =
   { KTP.empty_keeper_profile_defaults with group = raw_group }
+
+let test_goal_references_follow_the_declared_group () =
+  with_repo_prompt_config @@ fun () ->
+  let goals = [ "goal-42"; "goal,7"; "team-\"west\""; "r&d</group>\n2027" ] in
+  let definition = { (group "") with goals } in
+  with_group_file ~definition @@ fun base_path ->
+  let read membership =
+    let rendered = system ~group:(Declared.group ~base_path (declared membership)) in
+    String.split_on_char '\n' rendered
+    |> List.filter_map (fun line ->
+      match Yojson.Safe.from_string line with
+      | `List (_ :: _ as ids) -> Some (List.map Yojson.Safe.Util.to_string ids)
+      | _ | exception Yojson.Json_error _ -> None)
+  in
+  check (list (list string)) "membership brings the IDs even without instructions"
+    [goals] (read (Some "builders"));
+  check (list (list string)) "the same Keeper outside the group inherits no IDs"
+    [] (read None);
+  let config_root = Config_dir_resolver.base_path_config_root ~cwd:base_path base_path in
+  let update goals =
+    match Keeper_group_config.save_atomic ~config_root { definition with goals } with
+    | Error detail -> fail detail
+    | Ok () -> read (Some "builders")
+  in
+  check (list (list string)) "replacing the list drops the old references"
+    [["campaign-next"]] (update ["campaign-next"]);
+  check (list (list string)) "an empty declaration offers no goals" [] (update [])
 
 let test_member_group_reads_the_named_file () =
   with_group_file @@ fun base_path ->
@@ -144,6 +171,8 @@ let () =
         ] )
     ; ( "member group"
       , [ test_case "reads the named file" `Quick test_member_group_reads_the_named_file
+        ; test_case "project goals follow membership and edits" `Quick
+            test_goal_references_follow_the_declared_group
         ; test_case "none without a readable group" `Quick
             test_member_group_is_none_without_a_readable_group
         ] )

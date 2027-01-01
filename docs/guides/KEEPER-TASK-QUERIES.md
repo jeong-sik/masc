@@ -1,5 +1,36 @@
 # Reading tasks without scanning the backlog
 
+## Choosing the next action
+
+The group block of a newly rendered Keeper prompt carries the Goal IDs
+declared in `[group].goals`, even when the group has no instructions.
+Read the current criterion, phase and latest measurement with
+`masc_goal_list` for the relevant ID. A reference can outlive an active
+Goal. It does not assign a Task or change who can claim one.
+
+Before opening another Task, look for the work that would supply the
+missing evidence. Check ongoing work with `keeper_tasks_list` by Goal and
+read the contract of the relevant Task. Help the existing owner when the
+work is already in progress. Record the remaining question and who can
+resolve it on the original request.
+
+The turn's Namespace State also lists your outstanding review references
+from one primary backlog revision. These survive delivery of a notification.
+They carry no review text.
+
+| Review | Next action |
+| --- | --- |
+| `pending` | Wait for a decision on this submission. Check its history if a later notice arrived. |
+| `returned` | Read the exact Task and verification together with `include_current=true` and `limit=1`. If still returned to you, address the finding, repeat the affected check and resubmit the same Task. |
+| `unknown` | Resolve the conflicting Task and review records before acting. No verification ID is provided for this row. |
+
+A recovered backlog or conflicting assignment cannot establish a current
+review. If a Task changes hands, its previous rejection is historical
+context. Approval of a review report says that the report was accepted.
+Read its actual conclusion before acting on the work it evaluated.
+
+## Selecting tasks
+
 `keeper_tasks_list` applies explicit filters before pagination and before building
 the recent-task window. All supplied predicates are ANDed. The response's
 `matching_count` counts the filtered tasks, not the whole workspace.

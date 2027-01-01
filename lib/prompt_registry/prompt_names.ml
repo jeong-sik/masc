@@ -145,6 +145,7 @@ let keeper_tags_instructions_open = "keeper.tags.instructions_open"
 let keeper_tags_instructions_close = "keeper.tags.instructions_close"
 let keeper_tags_group_open = "keeper.tags.group_open"
 let keeper_tags_group_close = "keeper.tags.group_close"
+let keeper_group_goals = "keeper.group_goals"
 let keeper_group_checks = "keeper.group_checks"
 let keeper_capability_probe = "keeper.capability_probe"
 let lane_cli_probe_librarian_system = "lane_cli_probe.librarian.system"
@@ -361,6 +362,7 @@ let keeper_world_namespace_state_backlog_revision =
 ;;
 
 let keeper_world_namespace_state_assignments = "keeper.world.namespace_state.assignments"
+let keeper_world_namespace_state_reviews = "keeper.world.namespace_state.reviews"
 let keeper_world_namespace_state_assignment_conflict =
   "keeper.world.namespace_state.assignment_conflict"
 ;;

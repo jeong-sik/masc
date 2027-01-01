@@ -1223,6 +1223,82 @@ let test_listing_follows_the_selected_settings () =
       Json.(member "models" answer |> to_list |> List.map (fun row -> member "model" row |> to_string)))
 ;;
 
+let test_a_provider_must_confirm_the_whole_list () =
+  with_route (fun { fx; post; write; serve; on_disk; _ } ->
+    let headers = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+    let returns = ref (200, {|{"data":[]}|}) in
+    let address = serve (fun _ _ -> !returns) ^ "/v1" in
+    write (file_at address);
+    let before = on_disk () in
+    let request =
+      Printf.sprintf
+        {|{"account":"own","listing_id":"019ae144-abc1-7012-9012-abcdef987651","expected_revision":%S}|}
+        (revision before)
+    in
+    let list_models () = post ~path:listed ~headers request in
+    let complete = {|{"data":[{"id":"one"}]}|} in
+    List.iter
+      (fun reply ->
+        returns := reply;
+        let status, answer = list_models () in
+        check int (Yojson.Safe.to_string answer) 400 status;
+        check string "refused" "model_settings_refused" (code answer);
+        check bool "no list to use" true Json.(member "models" answer = `Null))
+      [ 202, complete
+      ; 206, complete
+      ; 200, {|{"error":"unavailable","data":[]}|}
+      ; 200, {|{"errors":[{"message":"partial"}],"data":[{"id":"one"}]}|}
+      ; 200, {|{"ok":false,"data":[{"id":"one"}]}|}
+      ; 200, {|{"success":false,"data":[]}|}
+      ; 200, {|{"data":[],"data":[{"id":"other"}]}|}
+      ; 200, {|{"data":[{"id":"one","id":"other"}]}|}
+      ; 200, {|{"data":[{"id":"one"},{"id":"one","context_length":1024}]}|}
+      ; 200, {|{"data":[{"id":"one","error":"failed"}]}|}
+      ; 200, {|{"data":[{"id":"one","context_length":true}]}|}
+      ; 200, {|{"data":[{"id":"one","max_model_len":-1}]}|}
+      ; 200, {|{"data":[{"id":"one","supported_parameters":["tools",null]}]}|}
+      ; 200, {|{"data":[{"id":"one","supported_parameters":["tools"],"supported_parameters":[]}]}|}
+      ; 200, {|{"data":[{"id":"one","architecture":{"input_modalities":["image"],"input_modalities":[]}}]}|}
+      ];
+    returns := (200, {|{"data":[]}|});
+    let status, empty = list_models () in
+    check int "an empty list was received" 200 status;
+    check int "zero offered" 0 (List.length Json.(member "models" empty |> to_list));
+    returns := (200, {|{"data":[{"id":"one","context_length":null,"supported_parameters":null}]}|});
+    let status, plain = list_models () in
+    check int "unknown capabilities are allowed" 200 status;
+    (match Json.(member "models" plain |> to_list) with
+     | [ item ] ->
+         check string "the returned model" "one" Json.(member "model" item |> to_string);
+         check bool "unknown tool support" true Json.(member "takes_tools" item = `Null)
+     | _ -> fail "expected the single model");
+    check string "reading does not change the settings" before (on_disk ()))
+;;
+
+let test_a_model_is_unique_across_pages () =
+  let module D = Runtime_model_discovery in
+  let connection : D.connection =
+    { protocol = Anthropic; endpoint = "https://example.invalid"; provider = Anonymous_endpoint;
+      credential = None }
+  in
+  let list_with last =
+    let get ~url =
+      match Uri.get_query_param (Uri.of_string url) "after_id" with
+      | None -> Ok {|{"data":[{"id":"one"}],"has_more":true,"last_id":"one"}|}
+      | Some "one" -> Ok last
+      | Some _ -> fail "unexpected page"
+    in
+    D.discover_with ~get connection
+  in
+  check bool "a second page cannot redefine an earlier model" true
+    (list_with {|{"data":[{"id":"one"}]}|} = Error D.Invalid_response);
+  match list_with {|{"data":[{"id":"two"}],"has_more":false}|} with
+  | Ok models ->
+      check (list string) "in provider order" [ "one"; "two" ]
+        (List.map (fun (model : D.model) -> model.id) models)
+  | Error reason -> fail (D.error_message reason)
+;;
+
 let test_an_account_lists_its_models () =
   with_route (fun { fx; post; write; serve; _ } ->
     let ask account =
@@ -1391,6 +1467,8 @@ let () =
             test_an_answer_lifts_the_mark_in_every_order
         ; test_case "a pinned check keeps a replacement refusal" `Quick test_pinned_check_keeps_replacement_refusal
         ; test_case "a listing follows the selected settings" `Quick test_listing_follows_the_selected_settings
+        ; test_case "a provider confirms the complete list" `Quick test_a_provider_must_confirm_the_whole_list
+        ; test_case "a model is unique across pages" `Quick test_a_model_is_unique_across_pages
         ; test_case "an account lists its models" `Quick test_an_account_lists_its_models
         ; test_case
             "an account lists the levels of a step there"

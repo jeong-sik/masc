@@ -28,6 +28,40 @@ let optional_reference fields key =
   | None -> Ok None
   | Some (`String value) when safe_text value -> Ok (Some value)
   | Some _ -> Error Invalid_connection
+let response_body ~status ~body =
+  if status = 200 then Ok body
+  else if status >= 200 && status < 300 then Error Invalid_response
+  else Error (Http_error status)
+
+let distinct fields =
+  let keys = List.map fst fields in
+  List.length keys = List.length (List.sort_uniq String.compare keys)
+
+let valid_result fields =
+  let affirmative key = match List.assoc_opt key fields with
+    | None | Some (`Bool true) -> true
+    | Some _ -> false in
+  let no_error = match List.assoc_opt "error" fields with
+    | None | Some `Null -> true
+    | Some _ -> false in
+  let no_errors = match List.assoc_opt "errors" fields with
+    | None | Some `Null | Some (`List []) -> true
+    | Some _ -> false in
+  distinct fields && affirmative "ok" && affirmative "success" && no_error && no_errors
+
+let optional_size fields name =
+  match List.assoc_opt name fields with
+  | None | Some `Null -> Ok None
+  | Some (`Int n) when n > 0 -> Ok (Some n)
+  | Some _ -> Error Invalid_response
+
+let declared_tools fields =
+  match List.assoc_opt "supported_parameters" fields with
+  | None | Some `Null -> Ok None
+  | Some (`List values) when List.for_all (function `String v -> safe_text v | _ -> false) values ->
+    Ok (Some (List.mem (`String "tools") values))
+  | Some _ -> Error Invalid_response
+
 let image_input_metadata fields =
   let* explicit = match List.assoc_opt "supports_image_input" fields with
     | None | Some `Null -> Ok None
@@ -35,7 +69,7 @@ let image_input_metadata fields =
     | Some _ -> Error Invalid_response in
   let* modalities = match List.assoc_opt "architecture" fields with
     | None | Some `Null -> Ok None
-    | Some (`Assoc architecture) ->
+    | Some (`Assoc architecture) when distinct architecture ->
       (match List.assoc_opt "input_modalities" architecture with
        | None | Some `Null -> Ok None
        | Some (`List values) when List.for_all (function `String _ -> true | _ -> false) values ->
@@ -48,8 +82,7 @@ let image_input_metadata fields =
   | None, None -> Ok None
 let connection_of_json = function
   | `Assoc fields ->
-    let keys = List.map fst fields in
-    let* () = if List.length keys = List.length (List.sort_uniq String.compare keys)
+    let* () = if distinct fields
       then Ok () else Error Invalid_connection in
     let* key = optional_reference fields "key" in
     let* api_key_env = optional_reference fields "api_key_env" in
@@ -87,27 +120,26 @@ let connection_of_json = function
      | _ -> Error Invalid_connection)
   | _ -> Error Invalid_connection
 let model protocol = function
-  | `Assoc fields ->
+  | `Assoc fields when valid_result fields ->
     let id = string fields (match protocol with Ollama -> "name" | Openai | Anthropic | Kimi -> "id") in
     (match id with
      | None -> Error Invalid_response
      | Some id ->
        (* Only explicit window fields count. Parameter counts do not become
           windows. *)
-       let contexts = ["context_length"; "max_model_len"] |> List.filter_map (fun key ->
-         match List.assoc_opt key fields with Some (`Int value) when value > 0 -> Some value | _ -> None)
-         |> List.sort_uniq Int.compare in
-       let context = match contexts with [value] -> Some value | _ -> None in
-       let tools = match List.assoc_opt "supported_parameters" fields with
-         | Some (`List values) when List.for_all (function `String _ -> true | _ -> false) values ->
-           Some (List.mem (`String "tools") values)
-         | _ -> None in
+       let* context = optional_size fields "context_length" in
+       let* limit = optional_size fields "max_model_len" in
+       let context = match context, limit with
+         | Some a, Some b when a <> b -> None
+         | Some value, _ | None, Some value -> Some value
+         | None, None -> None in
+       let* tools = declared_tools fields in
        let* supports_image_input = image_input_metadata fields in
        Ok {id; context; tools; supports_image_input})
   | _ -> Error Invalid_response
 let parse_page protocol body =
   try match Yojson.Safe.from_string body with
-  | `Assoc fields ->
+  | `Assoc fields when valid_result fields ->
     let* rows = match List.assoc_opt (match protocol with Ollama -> "models" | Openai | Anthropic | Kimi -> "data") fields with
       | Some (`List rows) -> Ok rows | _ -> Error Invalid_response in
     let* reversed = List.fold_left (fun result row ->
@@ -162,6 +194,13 @@ let messages_model_list_uri base =
     else path ^ "/v1/models" in
   Uri.with_path base path
 
+module Model_ids = Set.Make (String)
+
+let add_model ids (model : model) =
+  let* ids = ids in
+  if Model_ids.mem model.id ids then Error Invalid_response
+  else Ok (Model_ids.add model.id ids)
+
 let discover_with ~get connection =
   if not (endpoint_valid connection.endpoint) then Error Invalid_connection else
   let base = Uri.of_string connection.endpoint in
@@ -170,17 +209,18 @@ let discover_with ~get connection =
     | Openai -> Uri.with_path base (model_list_base_path base ^ "/models")
     | Anthropic | Kimi -> messages_model_list_uri base in
   let max_pages = 50 in
-  let rec pages page_count seen cursor all =
+  let rec pages page_count seen cursor ids all =
     if page_count >= max_pages then Error Invalid_response else
     let url = match cursor with None -> base | Some id -> Uri.add_query_param' base ("after_id", id) in
     let* body = get ~url:(Uri.to_string url) in
     let* models, next = parse_page connection.protocol body in
+    let* ids = List.fold_left add_model (Ok ids) models in
     let all = List.rev_append models all in
     match next with
     | None -> Ok (List.rev all |> List.map (with_catalog_image_input connection))
     | Some cursor when List.mem cursor seen -> Error Repeated_page
-    | Some cursor -> pages (page_count + 1) (cursor :: seen) (Some cursor) all in
-  pages 0 [] None []
+    | Some cursor -> pages (page_count + 1) (cursor :: seen) (Some cursor) ids all in
+  pages 0 [] None Model_ids.empty []
 let resolve_credential connection =
   let selected = match connection.provider, connection.credential with
     | Anonymous_endpoint, None -> Ok (Llm_provider.Secret.of_string "")
@@ -219,6 +259,5 @@ let list_models ~sw ~net connection =
   let timeout_s = Option.map (fun _ -> probe_timeout_s) clock in
   let get ~url = match Llm_provider.Http_client.get_sync ?clock ?timeout_s ~sw ~net ~url ~headers () with
     | Error _ -> Error Request_failed
-    | Ok response when response.status >= 200 && response.status < 300 -> Ok response.body
-    | Ok response -> Error (Http_error response.status) in
+    | Ok response -> response_body ~status:response.status ~body:response.body in
   discover_with ~get connection

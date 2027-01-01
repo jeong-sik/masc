@@ -125,9 +125,8 @@ let observe ~sw ~net connection ~model ~load =
     ~kind ~api_key:(Llm_provider.Secret.header_value key) in
   let result = function
     | Error _ -> Error Discovery.Request_failed
-    | Ok (response : Llm_provider.Http_client.raw_sync_response)
-        when response.status >= 200 && response.status < 300 -> Ok response.body
-    | Ok response -> Error (Discovery.Http_error response.status) in
+    | Ok (response : Llm_provider.Http_client.raw_sync_response) ->
+      Discovery.response_body ~status:response.status ~body:response.body in
   let clock = Eio_context.get_clock_opt () in
   let get_timeout_s = Option.map (fun _ -> 15.0) clock in
   let post_timeout_s = Option.map (fun _ -> if load then 60.0 else 15.0) clock in

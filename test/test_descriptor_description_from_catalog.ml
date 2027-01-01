@@ -95,13 +95,15 @@ let test_every_descriptor_reads_its_own_authored_sentence () =
 ;;
 
 type authored_slot =
-  | Top_level
+  | Public_file of string
   | Projection
 
 (* The past offenders, pinned against the slot of their own file. An empty
-   descriptor list would let the walk above pass for nothing; these cannot. *)
+   descriptor list would let the walk above pass for nothing; these cannot.
+   Execute describes the public inputs, including the search that is already
+   an argv by the time it reaches tool_execute. *)
 let pinned =
-  [ "tool_execute", Top_level
+  [ "tool_execute", Public_file "Execute"
   ; "masc_wiki_list", Projection
   ]
 ;;
@@ -109,12 +111,11 @@ let pinned =
 let test_past_offenders_read_their_own_file () =
   List.iter
     (fun (name, slot) ->
-       let loaded = load_embedded name in
        let expected =
          match slot with
-         | Top_level -> loaded.schema.description
+         | Public_file public_name -> (load_embedded public_name).schema.description
          | Projection ->
-           (match loaded.keeper_projection with
+           (match (load_embedded name).keeper_projection with
             | Some (projection : Masc_domain.tool_schema) -> projection.description
             | None -> fail ("tools/" ^ name ^ ".toml declares no keeper_projection table"))
        in

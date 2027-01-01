@@ -5,10 +5,10 @@ Run one sandbox command with argv, command or git_grep.
 When available, use Read for ranges, Grep for single-line searches, Edit for \
 exact patches and Write for whole files.
 
-For committed files prefer git_grep. Put directories or globs in paths \
-before searching. On a partial clone it can fetch missing file contents \
-from origin in one batch. Use request_effect for that network access. \
-Example: {"git_grep":{"commit":"HEAD","pattern":"panel|wire","paths":["dashboard/*.css"]}}.
+For committed files prefer git_grep with paths scoped before searching. \
+On a partial clone, request_effect allows the Gate to consider one batch \
+fetch of missing files from origin. Example for a cold checkout: \
+{"intent":"request_effect","git_grep":{"commit":"HEAD","pattern":"panel|wire","paths":["dashboard/*.css"]}}.
 
 intent=auto requests no permission. Writes persist where the Gate allows \
 them. Observation-only commands cannot open sockets. Check ok, status and \

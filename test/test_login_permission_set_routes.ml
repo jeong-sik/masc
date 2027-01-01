@@ -695,6 +695,38 @@ let a_revision_that_was_given_up_is_shown_and_made_again () =
     Alcotest.(check string) "the new revision grants the read" "allowed" (memory ()))
 ;;
 
+let the_preset_creates_a_read_only_set () =
+  with_installation (fun t ->
+    let admin = Some t.admin in
+    let offered = Ps.list t.routes (read admin) in
+    let preset =
+      match member "read_only" offered with
+      | Some (`Assoc fields) -> fields
+      | Some _ | None -> Alcotest.fail "no read-only preset"
+    in
+    let permissions = `List [ List.assoc "permission" preset ] in
+    let scope =
+      `Assoc
+        [ "runtimes", `List [ `String "rt-1" ]
+        ; "allowed_effects", `List [ List.assoc "effect" preset ]
+        ]
+    in
+    let body =
+      Yojson.Safe.to_string
+        (`Assoc [ "name", `String "observer"; "permissions", permissions; "scope", scope ])
+    in
+    let id = created (Ps.create t.routes (request admin) ~body) in
+    let saved = List.assoc id (listed (Ps.list t.routes (read admin))) in
+    Alcotest.check json_testable "only read permission"
+      (`List [ `String "CanReadState" ]) (List.assoc "permissions" saved);
+    Alcotest.check json_testable "only read effect on the requested runtime"
+      (`Assoc
+         [ "runtimes", `List [ `String "rt-1" ]
+         ; "allowed_effects", `List [ `String "read_state" ]
+         ])
+      (List.assoc "scope" saved))
+;;
+
 let every_name_the_list_offers_can_be_saved () =
   with_installation (fun t ->
     let admin = Some t.admin in
@@ -742,6 +774,10 @@ let () =
             "a revision that was given up is shown and made again"
             `Quick
             a_revision_that_was_given_up_is_shown_and_made_again
+        ; Alcotest.test_case
+            "the preset creates a read-only set on the chosen runtime"
+            `Quick
+            the_preset_creates_a_read_only_set
         ; Alcotest.test_case
             "every name the list offers can be saved"
             `Quick

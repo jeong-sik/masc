@@ -24,7 +24,10 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { sessionEpoch } from '../../core/auth'
+import { classifyOutboxApiError } from '../../core/mutation-outbox'
+import { useLatestRead, useOneWrite } from '../../lib/use-request'
+import { savedAs, sameEdition } from './permission-set-match'
 import { useUnnamedReads } from '../../core/followed-reads'
 import { pushShellToast } from '../../shell/shell-state'
 import './account-ux.css'
@@ -42,6 +45,7 @@ import {
   serializePermissionSetDraft,
   type PatReach,
   type PermissionSetList,
+  type PermissionSetWirePayload,
   type PermissionSetRecord,
 } from './wire'
 
@@ -62,7 +66,7 @@ const EFFECT_WORDS: Readonly<Record<string, string>> = Object.freeze({
 type ReachMode = 'all' | 'only'
 
 interface EditorState {
-  readonly editingId: string | null
+  readonly source: PermissionSetRecord | null
   readonly name: string
   readonly permissions: ReadonlySet<string>
   readonly runtimeMode: ReachMode
@@ -74,7 +78,7 @@ interface EditorState {
 /** A new set starts with everything a Member has. */
 function emptyEditor(list: PermissionSetList): EditorState {
   return {
-    editingId: null,
+    source: null,
     name: '',
     permissions: new Set(list.memberPermissions),
     runtimeMode: 'all',
@@ -86,7 +90,7 @@ function emptyEditor(list: PermissionSetList): EditorState {
 
 function editorFromRecord(record: PermissionSetRecord, list: PermissionSetList): EditorState {
   return {
-    editingId: record.id,
+    source: record,
     name: record.name,
     permissions: new Set(record.permissions),
     runtimeMode: record.scope.runtimes === 'all' ? 'all' : 'only',
@@ -129,15 +133,15 @@ interface PermissionSetFormProps {
   readonly editor: EditorState
   readonly error: string | null
   readonly saving: boolean
+  readonly frozen: boolean
+  readonly blocked: boolean
   readonly onChange: (change: EditorChange) => void
-  /** Fills the form in, so what was wrong with it no longer is. */
-  readonly onPreset: (change: EditorChange) => void
   readonly onReset: () => void
   readonly onSubmit: (event: SyntheticEvent) => Promise<void>
 }
 
 function PermissionSetForm({
-  list, editor, error, saving, onChange, onPreset, onReset, onSubmit,
+  list, editor, error, saving, frozen, blocked, onChange, onReset, onSubmit,
 }: PermissionSetFormProps): ReactElement {
   const togglePermission = (name: string) => {
     onChange((prev) => {
@@ -158,16 +162,18 @@ function PermissionSetForm({
   }
 
   const applyPresetReadOnly = () => {
-    onPreset((prev) => ({
+    const selection = list.readOnly
+    if (!selection) return
+    onChange((prev) => ({
       ...prev,
-      permissions: new Set(['CanReadState']),
+      permissions: new Set([selection.permission]),
       effectMode: 'only',
-      effects: new Set(['read_state']),
+      effects: new Set([selection.effect]),
     }))
   }
 
   const applyPresetMemberDefault = () => {
-    onPreset((prev) => ({
+    onChange((prev) => ({
       ...prev,
       permissions: new Set(list.memberPermissions),
       runtimeMode: 'all',
@@ -177,7 +183,7 @@ function PermissionSetForm({
     }))
   }
 
-  const existingAdminPerms = [...editor.permissions].filter((name) => !list.memberPermissions.includes(name))
+  const unlistedPermissions = [...editor.permissions].filter((name) => !list.memberPermissions.includes(name))
 
   return html`
     <form
@@ -188,20 +194,22 @@ function PermissionSetForm({
     >
       <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
         <strong>
-          ${editor.editingId === null
+          ${editor.source === null
             ? '새 권한 묶음 만들기'
-            : html`묶음 수정: <code className="mono">${editor.editingId}</code>`}
+            : html`묶음 수정: <code className="mono">${editor.source.id}</code>`}
         </strong>
         <div className="ap-acct-actions">
-          <button type="button" className="btn-ghost" data-action="preset-read-only" onClick=${applyPresetReadOnly}>
+          <button type="button" className="btn-ghost" data-action="preset-read-only"
+            disabled=${frozen || !list.readOnly} onClick=${applyPresetReadOnly}>
             읽기만으로 채우기
           </button>
-          <button type="button" className="btn-ghost" data-action="preset-member-default" onClick=${applyPresetMemberDefault}>
+          <button type="button" className="btn-ghost" data-action="preset-member-default" disabled=${frozen} onClick=${applyPresetMemberDefault}>
             구성원 기본으로 채우기
           </button>
         </div>
       </div>
 
+      ${!list.readOnly && html`<p className="ap-muted">서버에서 읽기 전용 구성을 확인할 수 없습니다. 권한과 동작을 직접 선택하세요.</p>`}
       ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
 
       <label className="ap-field">
@@ -210,6 +218,7 @@ function PermissionSetForm({
           type="text"
           className="ap-input"
           data-field="permission-set-name"
+          disabled=${frozen}
           required
           placeholder="예: 읽기만, Claude 계정만"
           value=${editor.name}
@@ -220,7 +229,7 @@ function PermissionSetForm({
         />
       </label>
 
-      <fieldset style=${{ border: 'none', padding: 0, margin: 0 }}>
+      <fieldset disabled=${frozen} style=${{ border: 'none', padding: 0, margin: 0 }}>
         <legend style=${{ fontWeight: 500, marginBottom: 'var(--sp-1)' }}>허용할 구성원 권한 (교집합)</legend>
         <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
           ${list.memberPermissions.map((perm) => html`
@@ -236,11 +245,11 @@ function PermissionSetForm({
             </label>
           `)}
         </div>
-        ${existingAdminPerms.length > 0 && html`
+        ${unlistedPermissions.length > 0 && html`
           <div style=${{ marginTop: 'var(--sp-2)' }}>
-            <span className="ap-muted">이 묶음에 남아 있는 관리자 전용 권한 (구성원에게만 교집합으로 쓰여 실제 부여되지 않음):</span>
+            <span className="ap-muted">이 묶음에 남아 있지만 현재 구성원 권한 목록에 없는 항목</span>
             <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)', marginTop: 'var(--sp-1)' }}>
-              ${existingAdminPerms.map((perm) => html`
+              ${unlistedPermissions.map((perm) => html`
                 <label key=${perm} className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
                   <input
                     type="checkbox"
@@ -257,7 +266,7 @@ function PermissionSetForm({
         `}
       </fieldset>
 
-      <fieldset style=${{ border: 'none', padding: 0, margin: 0 }}>
+      <fieldset disabled=${frozen} style=${{ border: 'none', padding: 0, margin: 0 }}>
         <legend style=${{ fontWeight: 500, marginBottom: 'var(--sp-1)' }}>모델 범위</legend>
         <div style=${{ display: 'flex', gap: 'var(--sp-3)', marginBottom: 'var(--sp-1)' }}>
           <label className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
@@ -299,7 +308,7 @@ function PermissionSetForm({
         `}
       </fieldset>
 
-      <fieldset style=${{ border: 'none', padding: 0, margin: 0 }}>
+      <fieldset disabled=${frozen} style=${{ border: 'none', padding: 0, margin: 0 }}>
         <legend style=${{ fontWeight: 500, marginBottom: 'var(--sp-1)' }}>허용 Effect 범위</legend>
         <div style=${{ display: 'flex', gap: 'var(--sp-3)', marginBottom: 'var(--sp-1)' }}>
           <label className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
@@ -342,14 +351,14 @@ function PermissionSetForm({
       </fieldset>
 
       <div className="ap-acct-actions">
-        <button type="submit" className="btn-primary" disabled=${saving} data-action="save-permission-set">
-          ${saving ? '저장 중…' : editor.editingId === null ? '묶음 만들기' : '수정 저장'}
+        <button type="submit" className="btn-primary" disabled=${blocked} data-action="save-permission-set">
+          ${saving ? '저장 중…' : editor.source === null ? '묶음 만들기' : '수정 저장'}
         </button>
-        ${editor.editingId !== null && html`
+        ${editor.source !== null && html`
           <button
             type="button"
             className="btn-ghost"
-            disabled=${saving}
+            disabled=${frozen}
             onClick=${onReset}
           >
             취소
@@ -363,65 +372,59 @@ function PermissionSetForm({
 export function PermissionSetsTab(): ReactElement {
   const epoch = sessionEpoch.value
   const [list, setList] = useState<PermissionSetList | null>(null)
-  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
-  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set())
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
-  /** null is a new set nobody has changed yet. */
+  const [removalError, setRemovalError] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState<PermissionSetRecord | null>(null)
   const [edited, setEdited] = useState<EditorState | null>(null)
   const [query, setQuery] = useState('')
-  const mountedRef = useRef(true)
-  const loadAbortRef = useRef<AbortController | null>(null)
   const sectionRef = useRef<HTMLElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const { run: read, loading } = useLatestRead()
+  const { run: write, running, drop, inFlight } = useOneWrite<'save' | 'delete'>()
+  const busy = running !== null
+  const blocked = busy || loading || error !== null || list === null
 
-  const reload = useCallback(async () => {
-    loadAbortRef.current?.abort()
-    const ctrl = new AbortController()
-    loadAbortRef.current = ctrl
-    const startEpoch = currentSessionEpoch()
-    setLoading(true)
-    setError(null)
-    const res = await listPermissionSets(undefined, ctrl.signal)
-    if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-    if (res.ok) {
-      setList(res.value)
-    } else if (res.error.kind !== 'epoch_stale' && res.error.kind !== 'aborted') {
-      setError(res.error.message)
-    }
-    setLoading(false)
-  }, [])
+  const reload = useCallback(async (): Promise<PermissionSetList | null> => {
+    let result: PermissionSetList | null = null
+    await read(async (signal, wanted) => {
+      const res = await listPermissionSets(undefined, signal)
+      if (!wanted()) return
+      if (res.ok) {
+        result = res.value
+        setList(result)
+        setConfirming(old => {
+          if (!old) return null
+          const current = res.value.sets.find(row => row.id === old.id)
+          return current && !deletionBlockWords(current) && sameEdition(current, old) ? old : null
+        })
+      }
+      setError(res.ok ? null : res.error.message)
+    })
+    return result
+  }, [read])
 
   useEffect(() => {
-    mountedRef.current = true
+    drop()
     setList(null)
     setError(null)
     setFormError(null)
-    setSaving(false)
-    setBusyIds(new Set())
-    setConfirmDeleteId(null)
+    setRemovalError(null)
+    setConfirming(null)
     setEdited(null)
     void reload()
-    return () => {
-      mountedRef.current = false
-      loadAbortRef.current?.abort()
-    }
-  }, [reload, epoch])
+  }, [drop, reload, epoch])
   useUnnamedReads(() => { void reload() })
 
   const sets = list?.sets ?? []
   const editor = edited ?? (list === null ? null : emptyEditor(list))
+  const opened = editor?.source
+  const changed = !!opened && !sameEdition(sets.find(record => record.id === opened.id), opened)
 
   const changeEditor = (change: EditorChange) => {
-    if (list === null) return
-    setEdited((prev) => change(prev ?? emptyEditor(list)))
-  }
-
-  const applyPreset = (change: EditorChange) => {
+    if (list === null || inFlight()) return
     setFormError(null)
-    changeEditor(change)
+    setEdited(prev => change(prev ?? emptyEditor(list)))
   }
 
   const resetEditor = () => {
@@ -431,75 +434,63 @@ export function PermissionSetsTab(): ReactElement {
 
   const handleSubmit = async (event: SyntheticEvent) => {
     event.preventDefault()
-    if (saving || editor === null) return
+    if (blocked || changed || !editor) return
     const draft = {
       name: editor.name,
       permissions: [...editor.permissions],
       runtimes: editor.runtimeMode === 'all' ? ('all' as const) : parseRuntimeIds(editor.runtimeIdsText),
       allowedEffects: editor.effectMode === 'all' ? ('all' as const) : [...editor.effects],
     }
+    let sent: PermissionSetWirePayload
     try {
-      serializePermissionSetDraft(draft)
+      sent = serializePermissionSetDraft(draft)
     } catch (err) {
       setFormError(err instanceof Error ? err.message : '입력을 확인하세요.')
       return
     }
-    const startEpoch = currentSessionEpoch()
-    setSaving(true)
-    setFormError(null)
-    setError(null)
-    try {
-      const editingId = editor.editingId
-      const res = editingId === null
-        ? await createPermissionSet(draft)
-        : await revisePermissionSet(editingId, draft)
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+    await write('save', async wanted => {
+      setFormError(null)
+      setRemovalError(null)
+      setConfirming(null)
+      const res = opened ? await revisePermissionSet(opened.id, draft) : await createPermissionSet(draft)
+      if (!wanted()) return
       if (!res.ok) {
-        setFormError(res.error.message)
+        const uncertain = classifyOutboxApiError(res.error) === 'reconciling'
+        setFormError(uncertain ? '저장 결과를 확인하지 못했습니다. 최신 목록을 확인하세요.' : res.error.message)
+        await reload()
         return
       }
-      pushShellToast(
-        editingId === null
-          ? `권한 묶음 생성: ${draft.name.trim()}`
-          : `권한 묶음 수정: ${draft.name.trim()}`,
-        'success',
-      )
-      setEdited(null)
-      await reload()
-    } finally {
-      if (mountedRef.current) setSaving(false)
-    }
+      const id = opened?.id ?? res.value
+      const current = await reload()
+      if (!wanted()) return
+      const saved = current?.sets.find(row => row.id === id)
+      if (!saved || (!opened && sets.some(row => row.id === id)) || !savedAs(saved, sent)) {
+        setFormError('저장 응답을 받았지만 현재 목록에서 같은 권한과 범위를 확인하지 못했습니다. 다시 저장하기 전에 목록을 확인하세요.')
+        return
+      }
+      pushShellToast(`권한 묶음을 ${opened ? '수정' : '생성'}했습니다 (${saved.name}).`, 'success')
+      resetEditor()
+    })
   }
 
-  const handleDelete = async (record: PermissionSetRecord) => {
-    const startEpoch = currentSessionEpoch()
-    setBusyIds((prev) => {
-      const next = new Set(prev)
-      next.add(record.id)
-      return next
-    })
-    setError(null)
-    try {
+  const handleDelete = (record: PermissionSetRecord) => {
+    if (blocked || !confirming || !sameEdition(record, confirming) || deletionBlockWords(record)) return
+    return write('delete', async wanted => {
+      setConfirming(null)
+      setRemovalError(null)
       const res = await deletePermissionSet(record.id)
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      if (!res.ok) {
-        setError(res.error.message)
-        return
+      if (!wanted()) return
+      const current = await reload()
+      if (!wanted()) return
+      if (!res.ok && classifyOutboxApiError(res.error) === 'rejected') {
+        setRemovalError(res.error.message)
+      } else if (!res.ok || !current || current.sets.some(row => row.id === record.id)) {
+        setRemovalError(`권한 묶음 삭제 결과를 확인하지 못했습니다 (${record.name}). 최신 목록을 확인하세요.`)
+      } else {
+        pushShellToast(`권한 묶음을 삭제했습니다 (${record.name}).`, 'success')
+        if (edited?.source?.id === record.id) resetEditor()
       }
-      pushShellToast(`권한 묶음 삭제: ${record.name}`, 'success')
-      setConfirmDeleteId(null)
-      if (edited?.editingId === record.id) resetEditor()
-      await reload()
-    } finally {
-      if (mountedRef.current) {
-        setBusyIds((prev) => {
-          if (!prev.has(record.id)) return prev
-          const next = new Set(prev)
-          next.delete(record.id)
-          return next
-        })
-      }
-    }
+    })
   }
 
   const filteredSets = sets.filter((record) => matchesEveryWord(query, [
@@ -532,30 +523,34 @@ export function PermissionSetsTab(): ReactElement {
           </p>
         </div>
         <div className="ap-acct-actions">
-          ${editor !== null && editor.editingId !== null && html`
+          ${editor !== null && editor.source !== null && html`
             <button
               type="button"
               className="btn-ghost"
               data-action="reset-permission-set-form"
+              disabled=${busy}
               onClick=${resetEditor}
             >
               새 묶음 만들기
             </button>
           `}
-          <${RefreshButton} onRefresh=${reload} />
+          <${RefreshButton} onRefresh=${async () => { await reload() }} />
         </div>
       </header>
 
       ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
 
+      ${removalError && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${removalError}</div>`}
+
       ${list !== null && editor !== null && html`
         <${PermissionSetForm}
           list=${list}
           editor=${editor}
-          error=${formError}
-          saving=${saving}
+          error=${changed ? '수정 중인 권한 묶음이 바뀌거나 삭제됐습니다. 최신 목록에서 다시 선택하세요.' : formError}
+          saving=${running === 'save'}
+          frozen=${busy}
+          blocked=${blocked || changed}
           onChange=${changeEditor}
-          onPreset=${applyPreset}
           onReset=${resetEditor}
           onSubmit=${handleSubmit}
         />
@@ -584,10 +579,9 @@ export function PermissionSetsTab(): ReactElement {
             : html`
               <ul className="ap-acct-list">
                 ${filteredSets.map((record) => {
-                  const busy = busyIds.has(record.id)
                   const heldCount = record.holders.length
                   const deletionBlock = deletionBlockWords(record)
-                  const isConfirmingDelete = confirmDeleteId === record.id
+                  const isConfirmingDelete = confirming?.id === record.id
                   return html`
                     <li
                       key=${record.id}
@@ -630,19 +624,19 @@ export function PermissionSetsTab(): ReactElement {
                           <button
                             type="button"
                             className="btn-ghost"
-                            disabled=${busy}
+                            disabled=${blocked}
                             data-action="edit-permission-set"
-                            onClick=${() => { setEdited(editorFromRecord(record, list)); setFormError(null); setConfirmDeleteId(null) }}
+                            onClick=${() => { setEdited(editorFromRecord(record, list)); setFormError(null); setConfirming(null) }}
                           >
                             수정
                           </button>
                           <button
                             type="button"
                             className="btn-ghost ap-danger-btn"
-                            disabled=${busy || deletionBlock !== null}
+                            disabled=${blocked || deletionBlock !== null}
                             title=${deletionBlock ?? '권한 묶음 삭제'}
                             data-action="open-delete-permission-set"
-                            onClick=${() => setConfirmDeleteId((prev) => (prev === record.id ? null : record.id))}
+                            onClick=${() => setConfirming(prev => prev?.id === record.id ? null : record)}
                           >
                             삭제
                           </button>
@@ -664,13 +658,13 @@ export function PermissionSetsTab(): ReactElement {
                             <button
                               type="button"
                               className="btn-primary ap-danger-solid"
-                              disabled=${busy}
+                              disabled=${blocked}
                               data-action="confirm-delete-permission-set"
                               onClick=${() => { void handleDelete(record) }}
                             >
                               삭제 확인
                             </button>
-                            <button type="button" className="btn-ghost" onClick=${() => setConfirmDeleteId(null)}>
+                            <button type="button" className="btn-ghost" onClick=${() => setConfirming(null)}>
                               취소
                             </button>
                           </div>

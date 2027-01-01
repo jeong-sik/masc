@@ -25,12 +25,11 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, what: native-tests }
-          - { os: macos-26, what: menus-iphone }
-          - { os: ubuntu-24.04, what: menus-rn }
-          - { os: ubuntu-24.04, what: menus-flutter }
-          - { os: ubuntu-24.04, what: menus-android }
-          - { os: ubuntu-24.04, what: code-of }
-          - { os: ubuntu-24.04, what: code-of-was }
+          - { os: ubuntu-24.04, what: press-android }
+          - { os: ubuntu-24.04, what: press-flutter }
+          - { os: ubuntu-24.04, what: press-rn }
+          - { os: macos-26, what: press-iphone }
+          - { os: ubuntu-24.04, what: press-android-was }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

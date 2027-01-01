@@ -29,7 +29,7 @@ function onlyIn(node: Node): Node | undefined {
 /** It takes the place that the box around it had. */
 const unboxed = (node: Node, kid: Node): Node => {
   const { mark = node.mark, called = node.called, use = node.use } = kid, { self, ...rest } = kid
-  return { ...rest, ...(mark === undefined ? {} : { mark }), ...(called === undefined ? {} : { called }), ...(use === undefined ? {} : { use }), width: node.width, apart: add(add(node.apart, node.pad), kid.apart), pushes: node.pushes, ...(node.self === undefined ? {} : { self: node.self }), means: isNone(kid.means) ? node.means : kid.means } as Node
+  return { ...rest, ...(mark === undefined ? {} : { mark }), ...(called === undefined ? {} : { called }), ...(use === undefined ? {} : { use }), ...(node.through === 'all' ? { through: node.through } : {}), width: node.width, apart: add(add(node.apart, node.pad), kid.apart), pushes: node.pushes, ...(node.self === undefined ? {} : { self: node.self }), means: isNone(kid.means) ? node.means : kid.means } as Node
 }
 
 /** The same room before every thing but the first is the room between them. That of something that a part was given is its own. */

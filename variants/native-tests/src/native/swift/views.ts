@@ -116,6 +116,12 @@ extension Text {
     let text = font(even ? face.font(size).monospacedDigit() : face.font(size)).tracking(tracking).foregroundStyle(ink).italic(italic).baselineOffset(raised)
     return switch lined { case .under(let ink): text.underline(color: ink); case .through(let ink): text.strikethrough(color: ink); case nil: text }
   }
+  /// Words with a colour behind them.
+  init(_ words: String, on ground: Color) {
+    var all = AttributedString(words)
+    all.backgroundColor = ground
+    self.init(all)
+  }
   /// Words that are set in more than one way, one after the other.
   init(of runs: Text...) { self = runs.dropFirst().reduce(runs[0]) { Text("\($0)\($1)") } }
 }
@@ -145,6 +151,24 @@ extension FocusedValues {
 /// A button as the design has it. The plain one of the system makes what is off paler than that.
 struct AsDrawn: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+/// A list that opens where somebody touches it. \`label\` is how it looks while it is closed, with what is chosen.
+struct Choice<Label: View>: View {
+  @Binding private var chosen: String
+  private let offers: [String], label: Label
+  init(_ chosen: Binding<String>, among offers: [String], @ViewBuilder label: () -> Label) {
+    _chosen = chosen
+    (self.offers, self.label) = (offers, label())
+  }
+  var body: some View {
+    Menu {
+      Picker(selection: $chosen) { ForEach(offers.indices, id: \.self) { Text(verbatim: offers[$0]).tag(offers[$0]) } } label: { EmptyView() }.pickerStyle(.inline)
+    } label: { label.contentShape(Rectangle()) }
+    .menuOrder(.fixed)
+    .menuStyle(.button)
+    .buttonStyle(AsDrawn())
+  }
 }
 
 /// A box to tick as a browser draws it, or a round one of several. One that is off is grey, and shows what is behind it.

@@ -1964,9 +1964,22 @@ let test_workflow_owns_only_output_tables () =
     | _ -> Alcotest.fail "off must leave the job in the file")
 ;;
 
+let install_workflow_quiz (place : place) =
+  put place.masc_root "grade.json"
+    {|{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}|};
+  put place.masc_root "package.toml"
+    (addon_package ^ Printf.sprintf
+      "[world]\nexact_protocol = %d\n[world.exact_outputs.grade]\nschema = 'grade.json'\n"
+      Masc.Lane_addon_types.exact_protocol);
+  put place.config_root "lane-addons/observer.toml" addon
+;;
+
 let test_workflow_personal_output () =
   with_workflow_models (fun place config contents _save _job ->
     Masc_test_rbac_fixture.with_fixture ~base_path:place.base @@ fun people ->
+    install_workflow_quiz place;
+    let before, _ = Workflow.output_options ~config |> ok "operator assignments" in
+    Alcotest.(check int) "one output on an active installation" 1 (List.length before);
     let original = contents () in
     let edit = workflow_file ("version = 1\n" ^ grade_table ^ "enabled = false\nmax_output_tokens = 3000\n") in
     let compared = output_change config edit in
@@ -1996,6 +2009,8 @@ let test_workflow_personal_output () =
       |> ok "retain private binding";
     let exported = Workflow.export ~config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn [Item.Runtime]
         |> ok "export only shared jobs" in
+    let choices, _ = Workflow.output_options ~config |> ok "shared assignments" in
+    Alcotest.(check int) "the draft menu also excludes private outputs" 0 (List.length choices);
     let remaining = (workflow_file exported.toml).outputs in
     Alcotest.(check (list string)) "only the unrelated assignment is visible" ["other"]
       (List.map (fun (rule : Server_workflow_model_rules.t) -> rule.lane.declaration_id) remaining);
@@ -2003,6 +2018,12 @@ let test_workflow_personal_output () =
       (standing_word (find_row (workflow_preview config edit) Item.Runtime));
     Alcotest.(check (list string)) "the original preview no longer permits a save" ["refused"]
       (List.map outcome_word (workflow_apply config edit [compared]));
+    let transfer = workflow_file ("version = 1\n" ^ grade_release) in
+    let lock = File_lock_eio.lock_file_path (Patchbay_toml.patches_dir ~config_root:place.config_root) in
+    Alcotest.(check bool) "the rack has not been locked" false (Sys.file_exists lock);
+    Alcotest.(check (list string)) "private output cannot be released" ["refused"]
+      (List.map outcome_word (workflow_apply config transfer [compared]));
+    Alcotest.(check bool) "owner refusal precedes the shared patch lock" false (Sys.file_exists lock);
     Alcotest.(check string) "kept the person's model" original (contents ()))
 ;;
 
@@ -2033,13 +2054,7 @@ let test_workflow_patchbay_output () =
   with_workflow_models (fun place config contents _save job ->
     Masc_test_rbac_fixture.with_fixture ~base_path:place.base ~operator_keepers:["alpha"] @@ fun _people ->
     put place.config_root "keepers/alpha.toml" keeper;
-    put place.masc_root "grade.json"
-      {|{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}|};
-    put place.masc_root "package.toml"
-      (addon_package ^ Printf.sprintf
-        "[world]\nexact_protocol = %d\n[world.exact_outputs.grade]\nschema = 'grade.json'\n"
-        Masc.Lane_addon_types.exact_protocol);
-    put place.config_root "lane-addons/observer.toml" addon;
+    install_workflow_quiz place;
     let file = workflow_file ("version = 1\n" ^ grade_release) in
     let status file = standing_word (find_row (workflow_preview config file) Item.Runtime) in
     Alcotest.(check string) "no receiver" "refused" (status file);
@@ -2062,8 +2077,35 @@ when = "any"
 |} host instructions in
     let wire = put place.config_root "patches/judging.toml" in
     let old = contents () in
-    let together = workflow_file ("version = 1\n" ^ grade_release ^
-        "[patches]\njudging = '''\n" ^ patch "Review." ^ "'''\n") in
+    put place.config_root "keepers/retired.toml" keeper;
+    let outputs, hosts = Workflow.output_options ~config |> ok "available hosts and requests" in
+    Alcotest.(check (list string)) "registered hosts only" ["alpha"] hosts;
+    let choice = match outputs with
+      | [choice] -> choice
+      | _ -> Alcotest.fail "only the installed output should be offered" in
+    Alcotest.(check bool) "the operator sees that this model is off" false choice.enabled;
+    let instructions = "Grade honestly.\nQuote \"rules\" and ''' intact." in
+    let compose ?(keeper = "alpha") ?(instructions = instructions) row =
+      Workflow.draft_output ~config ~patch_id:"judging" ~keeper ~instructions row in
+    List.iter (fun edit ->
+      Alcotest.(check bool) "a stale or incomplete selection cannot become a draft" true (Result.is_error edit))
+      [ compose ~keeper:"retired" choice; compose ~instructions:" " choice
+      ; compose { choice with run_id = "elsewhere" }; compose { choice with enabled = true } ];
+    let together = workflow_file (compose choice |> ok "compose the handoff") in
+    Alcotest.(check string) "draft leaves the model in place" old (contents ());
+    Alcotest.(check bool) "draft never writes the patch" false
+      (Sys.file_exists (Filename.concat place.config_root "patches/judging.toml"));
+    (match Bundle.find_section together.documents Item.Patches with
+     | Some { documents = [doc]; _ } ->
+       let saved = Workflow_file.read_patch doc |> ok "editable patch" in
+       (match saved.walks with
+        | [walk] ->
+          Alcotest.(check string) "instructions as typed" instructions walk.instructions;
+          Alcotest.(check bool) "no tools, sites, or memories" true
+            (walk.tools = [] && walk.sites = [] && walk.memory = Memory_none);
+          Alcotest.(check bool) "operator authority is explicit" true (Patchbay_toml.has_operator_authority saved)
+        | _ -> Alcotest.fail "one walk")
+     | _ -> Alcotest.fail "one patch");
     let proposed = output_change config together in
     Alcotest.(check (list string)) "the model table stays if the proposed patch was not saved" ["refused"]
       (List.map outcome_word (workflow_apply config together [proposed]));
@@ -2081,9 +2123,12 @@ when = "any"
       | Conflict | Unchanged -> Alcotest.fail (outcome_word row)) both;
     Alcotest.(check bool) "releasing an output takes effect with a new patch" true
       (Option.is_none (job "observer/grade"));
+    let available, _ = Workflow.output_options ~config |> ok "assigned after the handoff" in
+    Alcotest.(check int) "no model left to release" 0 (List.length available);
     let restore = workflow_file ("version = 1\n" ^ grade_table ^ "enabled = false\n") in
     expect_model_save config restore (output_change config restore);
     let restored = contents () in
+    Alcotest.(check bool) "never reuse an existing patch id" true (Result.is_error (compose choice));
     wire (patch ~host:"retired" "Review.");
     Alcotest.(check string) "a wire to an unregistered host cannot take over" "refused" (status file);
     wire (patch "Review.");

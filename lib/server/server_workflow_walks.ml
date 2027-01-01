@@ -31,10 +31,14 @@ let declares (lane : Schema.addon_lane) (d : Addon.declaration) =
 
 let key lane = Schema.exact_lane_key (Schema.Addon lane)
 
-let declaration rack lane =
-  let* rows = Lazy.force rack.declarations in
+let find_declaration rack lane =
+  let+ rows = Lazy.force rack.declarations in
   List.find_opt (declares lane) rows
-  |> Option.to_result ~none:(key lane ^ " · 설치한 Add-on에서 선택한 출력이 아닙니다.")
+;;
+
+let declaration rack lane =
+  let* current = find_declaration rack lane in
+  Option.to_result ~none:(key lane ^ " · 설치한 Add-on에서 선택한 출력이 아닙니다.") current
 ;;
 
 type path =

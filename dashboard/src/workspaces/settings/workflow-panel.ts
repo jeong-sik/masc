@@ -3,12 +3,14 @@ import { useEffect, useRef, useState, type ChangeEvent, type SyntheticEvent } fr
 import { html } from '../../lib/html'
 import { holdUnsaved } from '../../core/unsaved'
 import {
-  WORKFLOW_ITEMS, applyWorkflow, draftWorkflow, exportWorkflow, previewWorkflow,
+  WORKFLOW_ITEMS, applyWorkflow, draftWorkflow, draftWorkflowOutput, exportWorkflow, previewWorkflow, workflowOutputOptions,
+  type OutputDraft, type OutputOptions,
   type DraftWake, type Outcome, type WorkflowRow, type WorkflowItem, type WorkflowSchedule,
 } from '../../api/settings-transfer'
 import { SETTINGS_ITEM_LABEL, WORKFLOW_MODEL_LABEL } from './settings-item-label'
 import { canBeSaved, settingKey, wentWell, WorkflowRows } from './settings-import-panel'
 import { toggled } from './toggled'
+import { WorkflowOutputDraft } from './workflow-output-draft'
 import { WorkflowScheduleDraft } from './workflow-schedule-draft'
 import './workflow-panel.css'
 
@@ -26,6 +28,10 @@ holdUnsaved({
   isHeld: () => draft.peek().text !== draft.peek().original,
   forget: () => { draft.value = blank },
 })
+
+type Composer =
+  | { kind: 'schedules'; rows: readonly WorkflowSchedule[] }
+  | { kind: 'output'; options: OutputOptions }
 
 type Step =
   | { kind: 'edit' }
@@ -55,7 +61,7 @@ function itemLabel(item: WorkflowItem) {
 export function WorkflowPanel() {
   const [items, setItems] = useState<ReadonlySet<WorkflowItem>>(new Set<WorkflowItem>(['patches', 'schedules']))
   const [step, setStep] = useState<Step>({ kind: 'edit' })
-  const [choices, setChoices] = useState<readonly WorkflowSchedule[] | null>(null)
+  const [composer, setComposer] = useState<Composer | null>(null)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const request = useRef<AbortController | null>(null)
   const file = useRef<HTMLInputElement>(null)
@@ -99,7 +105,7 @@ export function WorkflowPanel() {
   }
 
   function openDocument(next: Document) {
-    setChoices(null)
+    setComposer(null)
     edit(next)
     requestAnimationFrame(() => {
       editor.current?.focus({ preventScroll: true })
@@ -129,7 +135,7 @@ export function WorkflowPanel() {
     const result = await exportWorkflow(['schedules'], signal)
     if (signal.aborted) return
     if (!result.ok) return setStep({ kind: 'error', message: result.error.message })
-    setChoices(result.value.schedules)
+    setComposer({ kind: 'schedules', rows: result.value.schedules })
     setStep({ kind: 'edit' })
   }
 
@@ -139,6 +145,26 @@ export function WorkflowPanel() {
     if (signal.aborted) return
     if (!result.ok) return setStep({ kind: 'error', message: result.error.message })
     replace({ text: result.value, original: '', notes: [], name: `새 패치 ${patch} · 반복 예약 ${targets.length}개` })
+  }
+
+  async function composeOutput() {
+    const signal = start('read')
+    const result = await workflowOutputOptions(signal)
+    if (signal.aborted) return
+    if (!result.ok) return setStep({ kind: 'error', message: result.error.message })
+    setComposer({ kind: 'output', options: result.value })
+    setStep({ kind: 'edit' })
+  }
+
+  async function createOutput(input: OutputDraft) {
+    const signal = start('draft')
+    const result = await draftWorkflowOutput(input, signal)
+    if (signal.aborted) return
+    if (!result.ok) return setStep({ kind: 'error', message: result.error.message })
+    replace({
+      text: result.value, original: '', name: `새 패치 ${input.patch} · ${input.target.installation_id} / ${input.target.output} → ${input.keeper}`,
+      notes: ['운영자 권한을 쓰는 새 패치입니다. 변경 비교에서 패치와 출력별 모델 배정을 함께 선택하세요.'],
+    })
   }
 
   async function pick(event: ChangeEvent<HTMLInputElement>) {
@@ -196,12 +222,16 @@ export function WorkflowPanel() {
           <input ref=${file} type="file" accept=".toml,application/toml,text/plain" hidden disabled=${locked}
             data-testid="workflow-file" onChange=${pick} />
           <button type="button" className="btn-ghost" disabled=${locked} onClick=${() => file.current?.click()}>파일 열기</button>
-          ${choices === null && html`
+          ${!composer && html`
             <button type="button" className="btn-ghost" disabled=${locked} onClick=${compose}
-              data-testid="workflow-compose">반복 예약으로 배선 만들기</button>`}
+              data-testid="workflow-compose">반복 예약으로 배선 만들기</button>
+            <button type="button" className="btn-ghost" disabled=${locked} onClick=${composeOutput}
+              data-testid="workflow-output">Add-on 출력을 패치로 넘기기</button>`}
         </div>
-        ${choices !== null && html`
-          <${WorkflowScheduleDraft} schedules=${choices} locked=${locked} create=${create} close=${() => setChoices(null)} />`}
+        ${composer?.kind === 'schedules' && html`
+          <${WorkflowScheduleDraft} schedules=${composer.rows} locked=${locked} create=${create} close=${() => setComposer(null)} />`}
+        ${composer?.kind === 'output' && html`
+          <${WorkflowOutputDraft} options=${composer.options} locked=${locked} create=${createOutput} close=${() => setComposer(null)} />`}
         ${step.kind === 'replace' && html`
           <div className="wf-alert" role="alert" ref=${replacement} tabIndex=${-1}>
             <p>${step.next.name ? `편집 중인 내용을 지우고 ${step.next.name} 내용을 여시겠어요?` : '편집 중인 내용을 지울까요?'}</p>
@@ -237,8 +267,8 @@ export function WorkflowPanel() {
         <details>
           <summary>Add-on 출력에 모델을 쓰거나 패치베이로 넘기기</summary>
           <p>‘Add-on 출력별 모델 배정’을 불러오면 runtime.addon_exact_lanes 아래에서 출력마다 모델 순서와 응답 한도를 바꿀 수 있습니다. enabled = false는 해당 출력을 끕니다.</p>
-          <p>모델이 맡은 출력은 랙의 연결 목록에 표시되지 않습니다. Lane Add-on 선언에서 설치 ID와 run_id를 확인하세요. [patches]에 out.exact에서 실행 절차로 가는 선을 적으면 먼저 배선을 저장합니다.</p>
-          <p>해당 모델 표를 [[patchbay_outputs]]로 교체하고 installation_id, output, run_id를 넣으세요. 변경 비교에서 운영자 권한과 실행 담당자를 확인한 뒤 새 패치와 모델 배정을 함께 선택하세요.</p>
+          <p>새 배선이 필요하면 위에서 ‘Add-on 출력을 패치로 넘기기’를 선택하세요. 출력을 고르고 담당자, 새 패치 ID와 지시를 입력하면 전환 요청도 함께 생성합니다.</p>
+          <p>이미 실행 절차로 연결돼 있다면 해당 모델 표를 [[patchbay_outputs]]로 교체하고 installation_id, output, run_id를 넣으세요. 같은 Add-on의 선언도 바꿀 경우 선언을 먼저 저장한 뒤 전환 요청을 다시 비교하세요.</p>
           <p>파일에 적은 모델 배정과 전환을 한 번에 저장합니다. 다른 모델과 공급자 계정은 그대로 둡니다.</p>
         </details>
         ${source.name && html`<p className="wf-sub">${source.name}${changed && ' · 편집 중'}</p>`}

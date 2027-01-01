@@ -907,6 +907,7 @@ let test_settings_transfer_routes () =
       (dispatch ~method_ ~headers:worker ~body router path).status)
     [ "GET", items; "POST", export; "POST", preview; "POST", apply
     ; "POST", workflow "export"; "POST", workflow "draft"; "POST", workflow "preview"; "POST", workflow "apply"
+    ; "POST", workflow "output-options"; "POST", workflow "output-draft"
     ; "POST", secrets "export"; "POST", secrets "preview"; "POST", secrets "apply" ];
   let uncached label response =
     check bool label true (List.mem ("cache-control", "no-store") response.headers) in
@@ -924,6 +925,15 @@ let test_settings_transfer_routes () =
   in
   check int "a draft needs an actual schedule" 400 unknown_target.status;
   uncached "draft replies are uncached" unknown_target;
+  let options = post_to (workflow "output-options") {|{"extra":true}|} in
+  check int "options take no input" 400 options.status;
+  uncached "output options are uncached" options;
+  let stale_output =
+    post_to (workflow "output-draft")
+      {|{"patch":"morning","installation_id":"missing","run_id":"office","output":"grade","enabled":true,"keeper":"alpha","instructions":"Judge."}|}
+  in
+  check int "draft only for a current assignment" 400 stale_output.status;
+  uncached "output drafts are uncached" stale_output;
   let post = post_to export in
   let exported = post body in
   check int "Admin export" 200 exported.status;

@@ -415,12 +415,14 @@ let workflow_file = function
   | _ -> Error "toml must be a string"
 ;;
 
+let draft_text = function
+  | `String s when not (String.equal (String.trim s) "") -> Ok s
+  | _ -> Error "expected non-empty text"
+;;
+
 let requested_draft body =
   let* field = requested_object [ "patch"; "wake"; "schedules" ] body in
-  let text = function
-    | `String s when not (String.equal (String.trim s) "") -> Ok s
-    | _ -> Error "expected a non-empty name"
-  in
+  let text = draft_text in
   let target row =
     let* fields = Json_decode_fields.object_fields ~context:"schedule"
         ~required:[ "id"; "keeper" ] row in
@@ -438,6 +440,33 @@ let requested_draft body =
     let+ targets = Masc_result_list.map target names in
     patch_id, wake, targets
   | _ -> Error "expected schedules"
+;;
+
+let output_options (outputs, keepers) =
+  let row (choice : Server_workflow_outputs.choice) =
+    `Assoc [ "installation_id", `String choice.lane.declaration_id
+           ; "output", `String choice.lane.output
+           ; "run_id", `String choice.run_id; "enabled", `Bool choice.enabled ]
+  in
+  `Assoc [ "ok", `Bool true; "outputs", `List (List.map row outputs)
+         ; "keepers", `List (List.map (fun name -> `String name) keepers) ]
+;;
+
+let requested_output_draft body =
+  let* field = requested_object
+    [ "patch"; "keeper"; "instructions"; "installation_id"; "output"; "run_id"; "enabled" ] body in
+  let text key = draft_text (field key) in
+  let* declaration_id = text "installation_id" in
+  let* output = text "output" in
+  let* lane = Runtime_schema.addon_lane ~declaration_id ~output in
+  let* run_id = text "run_id" in
+  let* enabled = match field "enabled" with
+    | `Bool value -> Ok value
+    | _ -> Error "expected the current job's enabled flag" in
+  let* patch_id = text "patch" in
+  let* keeper = text "keeper" in
+  let+ instructions = text "instructions" in
+  patch_id, keeper, instructions, { Server_workflow_outputs.lane; run_id; enabled }
 ;;
 
 let workflow_choice (c : Server_workflow_schedules.choice) =
@@ -482,6 +511,7 @@ let workflow_routes router =
       router
   in
   let bad result = Result.map_error (fun reason -> `Bad_request, reason) result in
+  let as_file text = `Assoc [ "ok", `Bool true; "toml", `String text ] in
   let exported (file : Workflow.exported) =
     `Assoc [ "ok", `Bool true; "toml", `String file.toml; "omitted", `Int file.omitted
            ; "schedules", `List (List.map workflow_choice file.choices)
@@ -497,7 +527,17 @@ let workflow_routes router =
     respond reqd (fun () ->
       let* patch_id, wake, targets = requested_draft body |> bad in
       let+ toml = Workflow.draft ~config ~keeper_caller ~patch_id ~wake targets |> bad in
-      (fun text -> `Assoc [ "ok", `Bool true; "toml", `String text ]), toml))
+      as_file, toml))
+  |> route "/api/v1/settings/workflow/output-options" (fun reqd ~config ~agent:_ ~keeper_caller:_ body ->
+    respond reqd (fun () ->
+      let* _ = requested_object [] body |> bad in
+      let+ options = Workflow.output_options ~config |> bad in
+      output_options, options))
+  |> route "/api/v1/settings/workflow/output-draft" (fun reqd ~config ~agent:_ ~keeper_caller:_ body ->
+    respond reqd (fun () ->
+      let* patch_id, keeper, instructions, choice = requested_output_draft body |> bad in
+      let+ toml = Workflow.draft_output ~config ~patch_id ~keeper ~instructions choice |> bad in
+      as_file, toml))
   |> route "/api/v1/settings/workflow/preview" (fun reqd ~config ~agent:_ ~keeper_caller body ->
     respond reqd (fun () ->
       let* field = requested_object [ "toml" ] body |> bad in

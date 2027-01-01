@@ -33,6 +33,34 @@ id = "${s.id}"
 keeper = "${s.keeper}"
 delivery = "patchbay"
 `).join('')}`
+const target = { installation_id: 'quiz-host', output: 'grade', run_id: 'office', enabled: false }
+const instructions = '제출한 답을 채점 기준과 비교하고 요청한 형식으로 결과를 보내세요.'
+const handoff = `version = 1
+
+[patches]
+quiz-review = '''
+[patch]
+name = "quiz-review"
+enabled = true
+operator_authority = true
+[[walks]]
+id = "answer"
+keeper = "examiner"
+instructions = "${instructions}"
+tools = []
+[[cables]]
+id = "request"
+from = "addon:office/quiz-host.out.exact:grade"
+to = "walk:answer.in.run"
+wake = "now"
+when = "any"
+'''
+
+[[patchbay_outputs]]
+installation_id = "quiz-host"
+output = "grade"
+run_id = "office"
+`
 const plan = [
   { item: 'patches', save_group: 'patches', name: 'office-start.toml', seen: null, standing: { kind: 'add' } },
   ...schedules.slice(0, 2).map((s, i) => ({
@@ -65,6 +93,8 @@ export async function checkWorkflowToml({ page, origin, size, capture }) {
     const answer = {
       export: { toml: original, schedules, omitted: 0, lock_warnings: [] },
       draft: { toml: prepared },
+      'output-options': { outputs: [{ ...target, output: 'author', enabled: true }, target], keepers: ['examiner'] },
+      'output-draft': { toml: handoff },
       preview: { rows: plan, patches: [{ name: 'office-start.toml', enabled: true, operator_authority: false, cables: 2 }] },
       apply: { rows: plan.map(({ name, item }, i) => ({ name, item, outcome: { kind: i === 2 ? 'conflict' : 'written' } })) },
     }[action]
@@ -126,4 +156,28 @@ export async function checkWorkflowToml({ page, origin, size, capture }) {
   })
   await visibleDock(page)
   await capture(page, size + '-workflow-outcome')
+
+  await action('output').click()
+  const outputs = action('output-form')
+  await outputs.getByRole('radio', { name: /grade/ }).check()
+  await outputs.getByLabel('새 패치 ID').fill('quiz-review')
+  await outputs.getByLabel('실행 지시').fill(instructions)
+  assert.ok(await action('generate-output').isDisabled())
+  await outputs.getByLabel('실행 담당 Keeper').selectOption('examiner')
+  await outputs.evaluate(el => el.scrollIntoView({ block: 'center' }))
+  await visibleDock(page)
+  await capture(page, size + '-workflow-output')
+  await action('generate-output').click()
+  const replace = page.getByRole('button', { name: '새 내용으로 교체' })
+  await replace.waitFor()
+  assert.equal(await action('text').inputValue(), source + '\n# reviewed')
+  await replace.click()
+  await outputs.waitFor({ state: 'hidden' })
+  assert.equal(parse(parse(await action('text').inputValue()).patches['quiz-review']).walks[0].keeper, 'examiner')
+  assert.deepEqual(requests.at(-1), {
+    action: 'output-draft', body: { ...target, patch: 'quiz-review', keeper: 'examiner', instructions },
+  })
+  assert.equal(requests.filter(row => row.action === 'apply').length, 1)
+  assert.ok(await action('apply').isDisabled())
+  await visibleDock(page)
 }

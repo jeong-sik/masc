@@ -125,6 +125,47 @@ describe('워크플로 TOML', () => {
     expect(requests.at(-1)).toEqual({ path: 'apply', body: { toml: release, selected: [models] } })
   })
 
+  it('requires an explicit host, keeps edited instructions and requests only the chosen output draft', async () => {
+    const selected = { installation_id: 'lesson.v2', output: 'grade', run_id: 'desk', enabled: false }
+    const source = 'version = 1\n[[patchbay_outputs]]\ninstallation_id = "lesson.v2"\noutput = "grade"\nrun_id = "desk"\n'
+    answers['output-options'] = () => response({ ok: true, keepers: ['examiner', 'assistant'], outputs: [
+      { ...selected, output: 'author', enabled: true }, selected,
+    ] })
+    answers['output-draft'] = () => response({ ok: true, toml: source })
+    input('version = 1\n# keep')
+    press('output')
+    const panel = within(await ui().findByTestId('workflow-output-form'))
+    expect(panel.getAllByRole('radio').every(r => !(r as HTMLInputElement).checked)).toBe(true)
+    fireEvent.click(panel.getByRole('radio', { name: /grade/ }))
+    expect(panel.getByText(/지금은 꺼진 출력/)).toBeTruthy()
+    fireEvent.input(panel.getByLabelText('새 패치 ID'), { target: { value: 'check-answer' } })
+    const instructions = '채점 기준과 비교하세요.\n정답을 인용하세요.'
+    fireEvent.input(panel.getByLabelText('실행 지시'), { target: { value: instructions } })
+    expect(button('generate-output').disabled).toBe(true)
+    fireEvent.change(panel.getByLabelText('실행 담당 Keeper'), { target: { value: 'assistant' } })
+    press('generate-output')
+    await ui().findByText('계속 편집')
+    expect(editor().value).toBe('version = 1\n# keep')
+    fireEvent.click(ui().getByText('새 내용으로 교체'))
+    expect(editor().value).toBe(source)
+    expect(button('apply').disabled).toBe(true)
+    expect(requests).toEqual([
+      { path: 'output-options', body: {} },
+      { path: 'output-draft', body: { ...selected, patch: 'check-answer', keeper: 'assistant', instructions } },
+    ])
+  })
+
+  it('does not let a duplicate model name choose between different runs', async () => {
+    const item = { installation_id: 'quiz', output: 'grade', run_id: 'desk', enabled: true }
+    answers['output-options'] = () => response({ ok: true, keepers: ['judge'], outputs: [
+      item, { ...item, run_id: 'other' },
+    ] })
+    press('output')
+    await ui().findByRole('alert')
+    expect(ui().queryByTestId('workflow-output-form')).toBeNull()
+    expect(requests.map(r => r.path)).toEqual(['output-options'])
+  })
+
   it('rejects a full runtime document offered as a workflow change', async () => {
     answers.preview = () => response({ ok: true, patches: [], rows: [
       { ...notes, item: 'runtime', save_group: 'runtime', name: 'runtime.toml', seen: 'a'.repeat(64), standing: { kind: 'change', diff: 'unexpected' } },

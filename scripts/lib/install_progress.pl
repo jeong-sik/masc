@@ -68,12 +68,12 @@ sub width {
 
 sub start_step {
     my ($name) = @_;
-    return { name => $name, started => now(), tail => [], recent => [], undone => [] };
+    return { name => $name, started => now(), recent => [], undone => [] };
 }
 
 my $started = now();
 my $step = start_step('getting ready');
-my (@warned, @next);
+my (@diagnostics, @warned, @next);
 my $installed;
 
 sub draw {
@@ -87,6 +87,9 @@ sub draw {
 }
 
 sub end_step {
+    # Each step and the work between steps can fail independently.
+    # Keep diagnostics since the most recent step boundary.
+    @diagnostics = ();
     return unless $step;
     my $mark = @{$step->{undone}} ? paint(33, '!') : paint(32, '✓');
     my $took = paint(2, duration(now() - $step->{started}));
@@ -96,8 +99,9 @@ sub end_step {
 
 sub printed {
     my ($text) = @_;
-    push @{$step->{tail}}, $text;
-    shift @{$step->{tail}} if @{$step->{tail}} > FAILED_LINES;
+    push @diagnostics, $text;
+    shift @diagnostics if @diagnostics > FAILED_LINES;
+    return unless $step;
     push @{$step->{recent}}, $text;
     shift @{$step->{recent}} if @{$step->{recent}} > WARNING_LINES;
 }
@@ -133,7 +137,7 @@ sub consume {
     for my $raw (@lines) {
         # A tool may leave its last line unfinished before an event.
         my ($before, $record) = split /\x1e/, $raw, 2;
-        printed(decode('UTF-8', $before)) if $step && defined($before) && $before =~ /\S/;
+        printed(decode('UTF-8', $before)) if defined($before) && $before =~ /\S/;
         next unless defined $record;
         my ($kind, $text) = split /\t/, decode('UTF-8', $record), 2;
         event($kind // '', $text // '');
@@ -158,9 +162,9 @@ sub read_log {
 sub finish {
     my ($status, $log) = @_;
     my $stopped = $status ? $step : undef;
-    if ($stopped) {
-        line('  ' . paint(31, '✗') . " $stopped->{name}");
-        line("      $_") for @{$stopped->{tail}};
+    if ($status) {
+        line('  ' . paint(31, '✗') . " $stopped->{name}") if $stopped;
+        line("      $_") for @diagnostics;
     } else {
         end_step();
     }
@@ -169,12 +173,13 @@ sub finish {
     my $summary;
     if (!$status) {
         $summary = "MASC is installed$where";
-    } elsif (!$stopped) {
+    } elsif (defined($installed) && !$stopped) {
         $summary = "MASC is installed$where, but not all of it is set up";
     } elsif (defined $installed) {
         $summary = "The programs are$where, but the install stopped at $stopped->{name}";
     } else {
-        $summary = "The install stopped at $stopped->{name}";
+        $summary = 'The install stopped';
+        $summary .= " at $stopped->{name}" if $stopped;
     }
     line(paint($status ? 31 : 32, $summary) . '  ' . duration(now() - $started));
     my @left = grep { !$stopped || $_ != $stopped } @warned;

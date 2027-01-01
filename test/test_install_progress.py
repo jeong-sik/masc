@@ -77,6 +77,7 @@ class InstallOnATerminal(unittest.TestCase):
         status, shown = on_terminal(install.command(), install.env)
         self.assertEqual(status, 0, shown)
         self.assertTrue((install.prefix / "masc").is_file())
+        self.assertIn(f"MASC is installed in {install.prefix}", shown)
         # This workspace has no settings yet, so the image is built with the shipped ones.
         self.assertEqual(document_calls(install), [["document-renderer-setup"]])
         [log] = install.logs()
@@ -162,7 +163,25 @@ class InstallOnATerminal(unittest.TestCase):
         self.assertNotEqual(status, 0)
         self.assertEqual(status, plain.returncode)
         self.assertIn(PRINTED_BY_A_STEP, shown)
+        self.assertNotIn("MASC is installed", shown)
         self.assertFalse((install.prefix / "masc").exists())
+
+    def test_a_prefix_lock_failure_after_preflight_does_not_report_an_install(self):
+        install = self.install()
+        # The lock needs the parent directory. A regular file in its place
+        # prevents creation even when the test can override permissions.
+        parent = install.prefix / "occupied"
+        parent.write_text("keep")
+        install.prefix = parent / "bin"
+        status, shown = on_terminal(install.command(), install.env)
+        self.assertEqual(status, 1, shown)
+        self.assertEqual(parent.read_text(), "keep")
+        self.assertIn(f"could not lock {install.prefix}", shown)
+        self.assertIn("The install stopped", shown)
+        self.assertNotIn("MASC is installed", shown)
+        [log] = install.logs()
+        self.assertIn(PRINTED_BY_A_STEP, log.read_text())
+        self.assertNotIn(PRINTED_BY_A_STEP, shown)
 
     def test_the_image_is_built_with_the_settings_of_the_workspace(self):
         install = self.install()
@@ -301,6 +320,24 @@ class ProgressOfACommand(unittest.TestCase):
 
     def test_a_command_ended_by_a_signal_gives_its_status(self):
         self.assertEqual(self.run_steps("kill -TERM $$").returncode, 128 + signal.SIGTERM)
+
+    def test_a_failure_before_the_first_step_shows_its_reason(self):
+        result = self.run_steps("printf 'checkout refused' >&2; exit 14")
+        self.assertEqual(result.returncode, 14)
+        self.assertIn("checkout refused", result.stdout)
+        self.assertIn("The install stopped at getting ready", result.stdout)
+        self.assertNotIn("MASC is installed", result.stdout)
+
+    def test_a_failure_after_the_copy_finished_reports_the_prefix_and_remaining_work(self):
+        result = self.run_steps(
+            "printf '\\036step\\tcopy\\ncopy output\\n\\036installed\\t/opt/masc\\n\\036done\\tcopy\\n'\n"
+            "printf '\\036next\\trestart MASC\\n'\n"
+            "printf 'workspace unavailable' >&2; exit 17")
+        self.assertEqual(result.returncode, 17)
+        self.assertIn("MASC is installed in /opt/masc, but not all of it is set up", result.stdout)
+        self.assertIn("workspace unavailable", result.stdout)
+        self.assertIn("restart MASC", result.stdout)
+        self.assertNotIn("copy output", result.stdout)
 
     def test_stopping_the_display_waits_for_the_installers_rollback(self):
         script = (

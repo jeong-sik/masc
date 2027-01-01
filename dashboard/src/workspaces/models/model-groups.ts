@@ -280,6 +280,15 @@ export function readTyped(services: readonly ServiceIndex[], text: string): Type
   return shorter.length === 0 ? whole : [whole, ...shorter].find(isNamed) ?? shorter.at(-1) ?? whole
 }
 
+/** Text search may find several similar names. Only one literal match
+ * identifies a model and the service to use without another choice. */
+export function exactModel(groups: readonly Group[], typed: Typed): ModelRow | undefined {
+  const found = groups.flatMap(({ rows }) => rows).filter((row): row is ModelRow =>
+    row.kind === 'model' && !row.isTyped
+      && (typed.name === row.model || typed.name === `${row.service} ${row.model}`))
+  return found.length === 1 ? found[0] : undefined
+}
+
 /** Whether a model takes what was typed after its name. */
 const takesWanted = (settings: ModelSettings, { typed, takesLimit }: Search, row: ModelRow): boolean =>
   (typed.effort === null || takesEffort(howItThinks(settings, row), typed.effort)) && (row.wanted.limit === null || takesLimit)
@@ -338,10 +347,9 @@ export function groupsFor(
     }))
     .filter((row) => takesWanted(settings, search, row))
   if (others.length === 0) return left
-  const hasMatch = left.some((group) => group.rows.some((row) => row.kind === 'model'))
-  const note = hasMatch ? null : say(
-    '목록에 없는 모델입니다. 사용할 제공자를 클릭하거나 방향키로 고른 뒤 Enter를 누르세요.',
-    'This model is unlisted. Click a service or select one with the arrow keys and press Enter.',
+  const note = exactModel(left, typed) ? null : say(
+    '사용할 모델과 제공자를 클릭하거나 방향키로 고른 뒤 Enter를 누르세요.',
+    'Click a model and service or select one with the arrow keys and press Enter.',
   )
   return [...left, { id: '', head: say('목록에 없는 이름으로 호출하기', 'Call it by this name'), rows: others, note }]
 }

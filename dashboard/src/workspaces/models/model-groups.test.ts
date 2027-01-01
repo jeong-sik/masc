@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { makeAccount, makeOffer, makeOrder, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
 import type { ListedModel } from './connect/listed-models'
 import type { Listings } from './listings'
-import { groupsFor, indexModels, NOT_TAKEN, readTyped, unfitServices, type Group, type ModelRow } from './model-groups'
+import { exactModel, groupsFor, indexModels, NOT_TAKEN, readTyped, unfitServices, type Group, type ModelRow } from './model-groups'
 import type { ModelAccount, ModelSettings, ModelUsage } from './model-types'
 import { placesOfModel } from './parts'
 import { foundApartAt } from './replace-edit'
@@ -105,6 +105,19 @@ it('does not infer a service from the prefix of an offer or an account listing',
   const services = three.services.map(({ name }) => name)
   expect(through('gpt-nova-7')).toEqual(services)
   expect(through('llama-9', new Map([['three', { kind: 'listed', models: [model('llama-8')] }]]))).toEqual(services)
+})
+
+it('prefers a single literal name over a partial match and does not choose between services', () => {
+  const offered = makeSettings({ services: [
+    makeService('first', [], { offers: [makeOffer('nova-one'), makeOffer('sol')] }),
+    makeService('second', [], { offers: [makeOffer('nova'), makeOffer('sol')] }),
+  ] })
+  const services = indexModels(offered.services, new Map())
+  const direct = (name: string) => exactModel(groups(offered, new Map(), name), readTyped(services, name))
+  expect(direct('nov')).toBeUndefined()
+  expect(direct('nova')?.service).toBe('second')
+  expect(direct('sol')).toBeUndefined()
+  expect(direct('first sol')?.service).toBe('first')
 })
 
 const none: Listings = new Map()

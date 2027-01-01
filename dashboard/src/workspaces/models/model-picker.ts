@@ -7,7 +7,7 @@ import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { connectRefusalWords } from './connect/connect-refusals'
 import { useListings } from './listings'
-import { groupsFor, indexModels, readTyped, unfitServices, type ModelRow, type MoreRow, type Row } from './model-groups'
+import { exactModel, groupsFor, indexModels, readTyped, unfitServices, type ModelRow, type MoreRow, type Row } from './model-groups'
 import type { ModelSettings, StepUse } from './model-types'
 import { useModels } from './models-view'
 import type { ModelRef, Wanted } from './step-draft'
@@ -72,7 +72,12 @@ export function ModelPicker({ uses, takesLimit = false, isPicked, onPick }: Mode
    * The row the keys are at, by its id: when the list changes, no other model comes under them. `null` until they, the
    * pointer or a search move it: it is at the model that is chosen.
    */
-  const [active, setActive] = useState<string | null>(null)
+  const [active, setActive] = useState<{
+    readonly id: string
+    readonly changed: AbortSignal
+    readonly revision: string
+    readonly options: ReturnType<typeof indexModels> | null
+  } | null>(null)
   const listId = useId()
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -82,10 +87,24 @@ export function ModelPicker({ uses, takesLimit = false, isPicked, onPick }: Mode
   const groups = groupsFor(stored, now, services, { typed, uses, takesLimit })
   const rows = groups.flatMap((group) => group.rows)
   const unfit = unfitServices(services, typed.name, uses)
-  // The row that asks an account gives way to what was found there.
-  const current = active === null
-    ? rows.findIndex((row) => query.trim() === '' && row.kind === 'model' && isPicked(row.service, row.model))
-    : rows.findIndex((row) => row.id === active || (row.kind === 'model' && row.after === active))
+  const activate = (row: Row | undefined) => setActive(row ? {
+    id: row.id, changed: fileChanged, revision: stored.revision,
+    // A request row can give way to its reply. A model selection is from
+    // this particular list, even if the same ID returns after a refresh.
+    options: row.kind === 'more' ? null : services,
+  } : null)
+  const current = (() => {
+    if (!active) return query.trim() === ''
+      ? rows.findIndex((row) => row.kind === 'model' && isPicked(row.service, row.model))
+      : -1
+    if (active.changed.aborted || active.changed !== fileChanged || active.revision !== stored.revision
+      || (active.options !== null && active.options !== services)) return -1
+    const at = rows.findIndex((row) => row.id === active.id)
+    if (at !== -1 || active.options !== null) return at
+    const exact = query.trim() === '' ? undefined : exactModel(groups, typed)
+    return rows.findIndex((row) => row.kind === 'model' && row.after === active.id
+      && (query.trim() === '' || row === exact))
+  })()
   /** What the accounts said that were asked, the same thing once. A list has only its options read out, so it is told outside of it. */
   const told = [...new Set(groups.flatMap((group) => [...group.rows.flatMap((row) => (row.kind === 'more' ? noListWords(stored, row) : [])), group.note ?? []].flat()))]
   const optionId = (index: number) => `${listId}-${index}`
@@ -100,11 +119,11 @@ export function ModelPicker({ uses, takesLimit = false, isPicked, onPick }: Mode
 
   const goTo = (index: number) => {
     const next = Math.max(0, Math.min(index, rows.length - 1))
-    setActive(rows[next]?.id ?? null)
+    activate(rows[next])
     showIn(list.current, `#${CSS.escape(optionId(next))}`)
   }
   const press = (row: Row) => {
-    setActive(row.id)
+    activate(row)
     if (row.kind === 'more') askForModels(row.account)
     else {
       const listed = row.listed ?? null
@@ -159,10 +178,7 @@ export function ModelPicker({ uses, takesLimit = false, isPicked, onPick }: Mode
             setQuery(next)
             const search = { typed: readTyped(services, next), uses, takesLimit }
             // A manual name identifies no service, even if a similar model is already in the order.
-            const match = groupsFor(stored, now, services, search)
-              .flatMap((group) => group.rows)
-              .find((row) => row.kind === 'model' && !row.isTyped)
-            setActive(match?.id ?? null)
+            activate(exactModel(groupsFor(stored, now, services, search), search.typed))
           }}
           onKeyDown=${onKeyDown}
         />
@@ -193,7 +209,7 @@ export function ModelPicker({ uses, takesLimit = false, isPicked, onPick }: Mode
                     data-active=${at === current ? 'true' : undefined}
                     data-more=${row.kind === 'more' ? 'true' : undefined}
                     onPointerMove=${() => {
-                      if (at !== current) setActive(row.kind === 'model' && row.isTyped ? null : row.id)
+                      if (at !== current) activate(row.kind === 'model' && row.isTyped ? undefined : row)
                     }}
                     onClick=${() => press(row)}
                   >${row.kind === 'more' ? html`<${MoreWords} row=${row} />` : html`<${ModelWords} row=${row} isPicked=${picked} />`}</div>

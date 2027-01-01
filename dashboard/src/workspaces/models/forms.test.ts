@@ -155,6 +155,11 @@ it('requires a service for an unlisted model even when one offers a similar name
   const form = within(screen.getByTestId('models-new-order'))
   const search = form.getByRole('combobox')
   const key = async (key: string) => act(async () => { fireEvent.keyDown(search, { key }) })
+  await type(search, 'nova')
+  expect(form.getByRole('option', { name: /^nova-one/ })).toBeTruthy()
+  await key('Enter')
+  expect(form.queryByRole('button', { name: /nova-one 제거/ })).toBeNull()
+  expect(search.hasAttribute('aria-activedescendant')).toBe(false)
   await type(search, 'nova-new 160k')
   const similar = form.getByRole('option', { name: /beta/ })
   fireEvent.pointerMove(similar)
@@ -174,6 +179,28 @@ it('requires a service for an unlisted model even when one offers a similar name
     { change: 'describe_model', service: 'alpha', model: 'nova-next', max_context: 192_000 },
     { change: 'set_order', steps: [{ service: 'alpha', model: 'nova-next' }] },
   ]])
+})
+
+it('does not revive a manual choice after a matching offer appears and disappears', async () => {
+  const before = at('r1')
+  await hold(before)
+  await press(screen.getByRole('button', { name: '새 순서' }))
+  const form = within(screen.getByTestId('models-new-order'))
+  const search = form.getByRole('combobox')
+  const key = (key: string) => act(async () => { fireEvent.keyDown(search, { key }) })
+  await type(search, 'nova 192k')
+  await key('ArrowDown')
+  expect(search.getAttribute('aria-activedescendant')).toBe(form.getByRole('option', { name: /codex/ }).id)
+  await hold(at('r2', { services: before.services.map((service) => service.name === 'codex'
+    ? { ...service, offers: [...service.offers, makeOffer('nova')] } : service) }))
+  expect(form.getByRole('option', { name: /^nova/ })).toBeTruthy()
+  await hold(before)
+  await key('Enter')
+  expect(form.queryByRole('button', { name: /nova 제거/ })).toBeNull()
+  expect(search.hasAttribute('aria-activedescendant')).toBe(false)
+  await key('ArrowDown')
+  await key('Enter')
+  expect(form.getByRole('button', { name: 'nova 제거' })).toBeTruthy()
 })
 
 /** Two Keepers, and `writer` on an order that is given. */

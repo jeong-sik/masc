@@ -91,7 +91,13 @@ type no_lease =
 
 val no_lease_to_string : no_lease -> string
 
-val borrow : ?for_pool_command:bool -> sw:Eio.Switch.t -> t -> (lease, no_lease) result
+type pool_open =
+  | Command
+  | Preflight of unit Eio.Promise.t
+      (** The dispatch owns this hold across the probe and its check commands.
+          It resolves the promise on the first payload channel or on abandon. *)
+
+val borrow : ?pool_open:pool_open -> sw:Eio.Switch.t -> t -> (lease, no_lease) result
 (** The open connection, or the next one once it has opened, until [sw]
     finishes. Reads both files first, so a replaced key counts from the next
     command on. Commands that come while a connection opens wait for that
@@ -103,6 +109,13 @@ val borrow : ?for_pool_command:bool -> sw:Eio.Switch.t -> t -> (lease, no_lease)
     When opening a connection for a Firecracker pool command, ask the
     worker to keep the probed guest until the first command is ready or
     the borrower leaves. A standalone health probe makes no such request. *)
+
+val probe_for_dispatch :
+  lease -> until:unit Eio.Promise.t -> on_ended:(unit -> unit) ->
+  (Exec_ssh_protocol.probe, no_lease) result
+(** A pool preflight on an already open master needs a fresh guest answer.
+    Open a probe channel over this lease and hold it until the same dispatch
+    takes over or leaves. [on_ended] returns its probe slot after SSH exits. *)
 
 val first_answer : lease -> Exec_ssh_protocol.probe option
 (** What the shim answered, when {!borrow} waited for the connection to open.

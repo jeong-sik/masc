@@ -57,7 +57,7 @@ def await_result(invoke, seconds=30):
     raise AssertionError("compute smoke did not reach its expected state")
 
 
-def exercise_queue(ssh, overview, inventory):
+def exercise_queue(ssh, overview, inventory, start_keeper):
     # Keep two real leases pinned with their shim input withheld. Deliver
     # each frame once, only after this same SSH command receives its grant.
     def start(stack, owner, *, action="run", control=()):
@@ -137,6 +137,47 @@ def exercise_queue(ssh, overview, inventory):
     print(f"Workspace queue PASS: same SSH request granted in {elapsed:.3f}s, one disconnect, five isolated writes.")
     print("Workspace handoff PASS: one generation from the probe through the first command, "
           "next Keeper admitted while the SSH master stayed open.")
+
+    def counts():
+        hours = overview()["history"]["hours"]
+        return [sum(h[field] for h in hours) for field in ("boots", "probes", "requests")]
+
+    # Drive the ordinary Keeper in one server process. The first tool
+    # opens the master. Both later tools must refresh on the same master.
+    # Keep a later owner queued throughout each tool's readiness checks.
+    with ExitStack() as stack:
+        keeper, base = start_keeper(stack)
+        active = [(name, start(stack, name)) for name in ("dispatch-a", "dispatch-b")]
+        for _, proc in active:
+            granted(proc)
+        for index, label in enumerate(("Execute cold", "Execute refresh", "Read refresh")):
+            assert overview()["capacity"]["busy"] == 2
+            boots, probes, requests = counts()
+            keeper.stdin.write(b"n")
+            keeper.stdin.flush()
+            await_result(lambda: waiting() == 1 or keeper.poll() is not None)
+            assert keeper.poll() is None, (label, keeper.returncode)
+            name = f"dispatch-next-{index}"
+            later = start(stack, name)
+            await_result(lambda: waiting() == 2)
+            owner, first = active.pop(0)
+            run(first, owner)
+            granted(later)
+            marker = base / f".checked-dispatch-{index}"
+            await_result(lambda: marker.exists() or keeper.poll() is not None)
+            assert marker.read_text() == "edited on a later boot", label
+            active.append((name, later))
+            assert not waiting() and {vm["id"] for vm in inventory()} == {n for n, _ in active}
+            now, checked, granted_runs = counts()
+            # One boot for the tool and one for the next owner. At least
+            # five readiness commands, the payload and the next owner's run.
+            assert now == boots + 2 and checked > probes and granted_runs >= requests + 7, (
+                label, now - boots, checked - probes, granted_runs - requests)
+            print(f"Workspace dispatch PASS: {label}, one tool boot, {checked - probes} probe(s), "
+                  f"{granted_runs - requests - 1} tool channels, next Keeper admitted.")
+        assert keeper.wait(timeout=30) == 0
+        for name, proc in active:
+            run(proc, name)
 
 
 def exercise_terminal(ssh, overview, stale, disconnect):
@@ -305,6 +346,16 @@ remote_root = "/masc-work"
         subprocess.run([root / "_build/default/test/firecracker/test_firecracker_smoke.exe",
                         base, stage, *arguments], check=True, env=env, timeout=90)
 
+    def start_keeper(stack):
+        (base / ".firecracker-smoke").write_text(str(base.resolve()) + "\n")
+        child = stack.enter_context(subprocess.Popen(
+            [root / "_build/default/test/firecracker/test_firecracker_smoke.exe", base, "workspace-handoff"],
+            env=dict(env, MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED="true", MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC="0",
+                     MASC_KEEPER_SSH_PREFLIGHT_READ_TTL_SEC="0"),
+            stdin=subprocess.PIPE))
+        stack.callback(child.kill)
+        return child, base
+
     def visit(stage):
         started = time.monotonic()
         drive(stage, *([state] if pool else []))
@@ -344,7 +395,7 @@ remote_root = "/masc-work"
         ssh = ["ssh", "-F", "none", "-T", "-i", str(key), "-p", str(port), "-o", "BatchMode=yes",
                "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
                "-o", f"UserKnownHostsFile={known_hosts}", f"{user}@127.0.0.1"]
-        exercise_queue(ssh, overview, inventory)
+        exercise_queue(ssh, overview, inventory, start_keeper)
         await_result(lambda: capacity() == before)
         assert not inventory(), "queued work left a VM after returning capacity"
         exercise_terminal(ssh, overview, second,

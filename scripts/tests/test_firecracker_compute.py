@@ -877,6 +877,36 @@ class WorkspaceTest(unittest.TestCase):
                 handoff.join()
                 self.assertEqual(worker.recv(1), b"")
 
+    def test_server_keeps_a_probed_guest_until_the_run_has_joined(self):
+        self.guest()
+        self.backend.can_start.set()
+        self.server.specs = compute_workspaces.Workspace("small", "2g", 30)
+        received = Event()
+        heard = self.jobs.workspaces.heard
+
+        def probe_finished(name):
+            heard(name)
+            received.set()
+
+        with mock.patch.object(self.jobs.workspaces, "heard", probe_finished):
+            master = self.request("alpha", "open")
+            self.borrow(master)
+            master.sendall(workspace_ssh.FIRST_RUN)
+            self.assertTrue(received.wait(timeout=3))
+        # The probe response has been read. If the server immediately
+        # detached, it would have returned this guest to the idle pool.
+        command = self.request("alpha")
+        self.borrow(command)
+        before = self.report()["activity"]["1"]
+        self.assertEqual(before["users"], 2)
+        self.assertIsNone(before["idle_for_sec"])
+        master.sendall(b"-")
+        self.assertEqual(master.recv(1), b"")
+        until(lambda: self.report()["activity"]["1"]["users"] == 1)
+        command.close()
+        until(lambda: self.report()["capacity"]["idle"] == 1)
+        self.assertEqual(self.backend.generations, [("alpha", "2g")])
+
     def test_a_stalled_pool_master_cannot_pin_the_probed_vm(self):
         self.guest()
         self.backend.can_start.set()

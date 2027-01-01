@@ -326,6 +326,59 @@ type 'lane remote =
 type t = keeper_lane remote
 type check_box = check_lane remote
 
+(* A tool prepares its target before it builds the runner. Its SSH probe
+   and the check commands each have a shorter switch. Keep the handoff
+   with the tool, keyed by the fully bound endpoint so siblings and other
+   Keepers cannot release it. A child fiber cannot re-open a closed scope. *)
+type probe_hold =
+  { target : shared_state
+  ; until : unit Eio.Promise.t
+  ; end_probe : unit Eio.Promise.u
+  }
+
+let dispatch_holds : probe_hold list option Atomic.t Eio.Fiber.key = Eio.Fiber.create_key ()
+
+let release_holds holds = List.iter (fun hold -> Eio.Promise.resolve hold.end_probe ()) holds
+
+let with_workspace_dispatch f =
+  match Fs_compat.execution_context () with
+  | Non_eio -> f ()
+  | Eio_fiber ->
+    match Eio.Fiber.get dispatch_holds with
+    | Some _ -> f ()
+    | None ->
+      let holds = Atomic.make (Some []) in
+      Fun.protect
+        ~finally:(fun () -> Option.iter release_holds (Atomic.exchange holds None))
+        (fun () -> Eio.Fiber.with_binding dispatch_holds holds f)
+;;
+
+let replace_hold target next =
+  match Eio.Fiber.get dispatch_holds with
+  | None -> None
+  | Some holds ->
+    let replaced =
+      Lockfree_atomic.update_with_commit holds (function
+        | None -> { next_state = None; result = None }
+        | Some active ->
+          let previous, others = List.partition (fun h -> h.target == target) active in
+          let active = match next with None -> others | Some hold -> hold :: others in
+          { next_state = Some active; result = Some previous })
+    in
+    Option.iter release_holds replaced;
+    Option.bind replaced (fun _ -> Option.map (fun h -> h.until) next)
+;;
+
+let take_over target = ignore (replace_hold target None : unit Eio.Promise.t option)
+
+let start_probe_hold target =
+  match target.workspace_channels with
+  | None -> None
+  | Some _ ->
+    let until, end_probe = Eio.Promise.create () in
+    replace_hold target (Some { target; until; end_probe })
+;;
+
 let keeper (t : t) = match t.principal with Keeper_principal identity -> identity
 
 let log_keeper_name : type lane. lane remote -> string option =
@@ -1230,13 +1283,18 @@ let ask_shim_over_ssh t (openssh : openssh) =
   | Error detail -> Error (unreachable t detail)
   | Ok connection ->
     Eio.Switch.run @@ fun sw ->
+    let until = start_probe_hold t.shared in
+    let pool_open = Option.map (fun until -> Keeper_ssh_connection.Preflight until) until in
     let session = take_session ~sw t.shared.ssh_probe_session in
-    (match Keeper_ssh_connection.borrow ~sw connection with
+    (match Keeper_ssh_connection.borrow ?pool_open ~sw connection with
      | Error no_lease -> Error (probe_failure_of_opening t no_lease)
      | Ok lease ->
-       (match Keeper_ssh_connection.first_answer lease with
-        | Some probe -> Ok probe
-        | None ->
+       (match Keeper_ssh_connection.first_answer lease, until with
+        | Some probe, _ -> Ok probe
+        | None, Some until ->
+          Keeper_ssh_connection.probe_for_dispatch lease ~until ~on_ended:(hand_over session)
+          |> Result.map_error (probe_failure_of_opening t)
+        | None, None ->
           let waited_sec = answer_sec () in
           (match
              Keeper_ssh_connection.run lease
@@ -2088,9 +2146,12 @@ module Stdio_request = struct
         | None -> Error (Probe_unavailable "probe completed without a decoded answer")
 
   let with_lease prepared use =
+    with_workspace_dispatch @@ fun () ->
     Eio.Switch.run (fun sw ->
       let _channel, pool = take_channel ~sw prepared.endpoint.shared in
-      let admit_ready = Option.map (fun slots () -> ignore (take_session ~sw slots : session)) pool in
+      let admit_ready = Option.map (fun slots () ->
+        take_over prepared.endpoint.shared;
+        ignore (take_session ~sw slots : session)) pool in
       match probe_answer prepared.endpoint with
       | Error refusal -> Error refusal
       | Ok answer ->
@@ -2440,7 +2501,7 @@ let with_output_files capture_dir run =
           outcome))
 ;;
 
-let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
+let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture) ?(checking = false)
       ?(mode = Exec_ssh_protocol.Effect) ?(live_paths = false)
       ?capture_dir ?on_receipt ?deadline ~request_root ~timeout_sec t =
   (* A real remote exit/signal is [Ran]; a transport that failed before or
@@ -2535,15 +2596,19 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
              due for replacement by the time the slot is free. *)
           let session, pool = take_channel ~sw t.shared in
           let admit_ready = Option.map (fun slots () ->
+            if not checking then take_over t.shared;
             match start_within deadline ~overhead:finish_allowance_sec ~timeout_sec
                     (fun () -> take_session ~sw slots) with
             | Start (slot, _) -> Ok slot
             | Withheld detail -> Error detail) pool
           in
           unavailable Connection_not_ready;
+          let pool_open =
+            if checking then None else Option.map (fun _ -> Keeper_ssh_connection.Command) pool
+          in
           let* lease =
             Result.bind (ssh_connection t openssh) (fun connection ->
-              Keeper_ssh_connection.borrow ~for_pool_command:(Option.is_some pool) ~sw connection
+              Keeper_ssh_connection.borrow ?pool_open ~sw connection
               |> Result.map_error (opening_detail t.transport))
             |> Result.map_error (fun detail ->
               ( Connection_not_ready
@@ -3018,7 +3083,7 @@ let refused_by_shim (failure : Masc_exec.Sandbox_target.transport_failure) recei
 let run_preflight_command_at ~purpose t ~request_root ~cwd ~error_code argv =
   let receipt = ref None in
   let run =
-    runner_for_root ~purpose ~request_root
+    runner_for_root ~purpose ~checking:true ~request_root
       ~on_receipt:(fun observation -> receipt := Some observation)
       ~timeout_sec:(answer_sec ()) t
   in

@@ -384,7 +384,9 @@ let read_files t =
     Error (Files_unreadable (Printexc.to_string exn))
 ;;
 
-let borrow ?(for_pool_command = false) ~sw t =
+type pool_open = Command | Preflight of unit Eio.Promise.t
+
+let borrow ?pool_open ~sw t =
   check_domain t;
   let held = ref None in
   let probe = ref None in
@@ -415,11 +417,13 @@ let borrow ?(for_pool_command = false) ~sw t =
       held := Some connection;
       release_probe ();
       let handoff =
-        if for_pool_command then (
+        match pool_open with
+        | None -> None
+        | Some (Preflight until) -> Some until
+        | Some Command ->
           let finished, signal = Eio.Promise.create () in
           probe := Some signal;
-          Some finished)
-        else None
+          Some finished
       in
       start t connection ~handoff;
       ask_again_once_open connection
@@ -433,6 +437,74 @@ let borrow ?(for_pool_command = false) ~sw t =
   in
   let* files = read_files t in
   follow ~waited:false (Plan.want t.plan files ~fresh)
+;;
+
+(* A fresh probe on a warm master needs its own channel. It speaks the same
+   opening protocol as the master, but EOF on this channel releases just
+   the probe. Its borrower can finish before the dispatch takes over. *)
+let probe_for_dispatch lease ~until ~on_ended =
+  let t = lease.owner in
+  check_domain t;
+  let ended () = logged "the end of a pool probe" on_ended in
+  match Eio.Switch.get_error t.sw, !(lease.held) with
+  | Some _, _ | None, None ->
+    ended ();
+    Error (No_connection { cause = Cut_off; said = "" })
+  | None, Some connection ->
+    let answer, publish = Eio.Promise.create () in
+    let phase = ref Eio_process_capture.Spawning in
+    let said = Exec_buffer.create ~head_cap:said_bytes ~tail_cap:said_bytes in
+    let fail cause =
+      let ended = { cause; said = Exec_buffer.render said } in
+      ignore (Eio.Promise.try_resolve publish (Error (No_connection ended)) : bool)
+    in
+    let probe ~input ~output =
+      write_request output "+";
+      match first_line input with
+      | None -> ()
+      | Some line ->
+        match Exec_ssh_protocol.parse_probe line with
+        | Error _ -> fail (Not_a_shim (Exec_policy.truncate_for_log line))
+        | Ok probe ->
+          Eio.Promise.resolve_ok publish probe;
+          Eio.Promise.await until
+    in
+    let bound () =
+      (* Bound both an unresponsive ssh and a caller that never hands
+         over. The latter must not block other probes on this master. *)
+      let limit = t.limits.answers_within_sec in
+      Eio.Fiber.first
+        (fun () ->
+          Eio.Promise.await until;
+          sleep_out t phase limit;
+          Cut_off)
+        (fun () ->
+          match within t phase limit (fun () -> Eio.Promise.await answer) with
+          | None -> No_answer
+          | Some _ ->
+            sleep_out t phase limit;
+            Cut_off)
+    in
+    let run () =
+      Eio.Switch.run @@ fun sw ->
+      let (), status =
+        spawned t ~sw ~phase ~on_stderr_chunk:(Exec_buffer.add_string said)
+          (t.machine.ssh ~control:(command_control lease.socket) @ [ t.machine.open_command ])
+          probe
+      in
+      Ssh_exited status
+    in
+    t.plan <- Plan.join t.plan connection;
+    Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
+      let cause =
+        try Watched_work.run ~watcher:bound run with
+        | exn -> Host_failure (Printexc.to_string exn)
+      in
+      adopt t (Plan.leave t.plan connection);
+      ended ();
+      fail cause;
+      `Stop_daemon);
+    Eio.Promise.await answer
 ;;
 
 (* ── One command ───────────────────────────────────────────────────────── *)

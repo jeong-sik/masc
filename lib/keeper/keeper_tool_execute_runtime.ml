@@ -785,6 +785,7 @@ let run_authorized attempt command (authorization : Keeper_gate.authorization) ~
 ;;
 
 let run call ~factory ~gate ~shell_ir_rewrite ~projection =
+  Keeper_sandbox_remote.with_workspace_dispatch @@ fun () ->
   let open Result.Syntax in
   let receipts = Receipts.create () in
   let timeout_sec = Keeper_tool_execute_input.typed_input_timeout_sec call.input in

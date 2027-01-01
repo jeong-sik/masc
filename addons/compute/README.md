@@ -237,14 +237,17 @@ MASC limits SSH channels on each Keeper's connection while the guest starts.
 Commands take the shared endpoint slot only once the guest is ready, before
 the first input byte. Both limits use `max_concurrent_sessions`.
 
-When opening a pool master for a command, the server sends `+` on the
-master's stdin while SSH connects. If the worker sees it when the opening
-probe finishes, that probe keeps its VM until the command has a channel
-or its caller leaves. The server sends `-` to release it. The guest never
-sees these bytes. A disconnected master also releases the probe, and a
-stalled handoff expires after one configured `idle_sec` interval. A standalone
-probe or a late marker leaves the guest eligible for immediate reuse by
-another Keeper. The master itself can remain open through an idle stop.
+When a Keeper tool opens a pool master or refreshes readiness on an
+existing one, the server sends `+` on the opening channel's stdin. If
+the worker sees it when the probe finishes, the VM stays with the tool
+through the directory, tool and disk checks until its first payload
+channel is ready or the caller leaves. The server sends `-` on a new
+master or closes the temporary probe channel on an existing master.
+The guest never sees these bytes. A disconnect or timeout also releases
+the probe. Even if the caller stalls, the worker waits at most one
+configured `idle_sec` interval. A standalone probe or a late marker leaves
+the guest eligible for immediate reuse by another Keeper. The master
+itself can remain open through an idle stop.
 
 Closing SSH, the caller's readiness timeout or stopping the worker drops the
 wait. Workspace requests are never persisted or replayed. The operator's

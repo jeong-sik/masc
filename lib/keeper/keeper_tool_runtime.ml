@@ -779,8 +779,12 @@ let rec handle ?prepared_file ctx ~descriptor ~args =
   | Ok () ->
     let run () =
       match descriptor.Keeper_tool_descriptor.executor with
-      | Filesystem -> handle_filesystem ?prepared_file ctx descriptor args
-      | Shell_ir -> handle_shell_ir ctx ~dispatch:(handle ctx) ~defer descriptor args
+      | Filesystem ->
+        Keeper_sandbox_remote.with_workspace_dispatch (fun () ->
+          handle_filesystem ?prepared_file ctx descriptor args)
+      | Shell_ir ->
+        Keeper_sandbox_remote.with_workspace_dispatch (fun () ->
+          handle_shell_ir ctx ~dispatch:(handle ctx) ~defer descriptor args)
       | In_process -> handle_in_process ctx descriptor args
     in
     (match Keeper_workspace_trace.with_tool

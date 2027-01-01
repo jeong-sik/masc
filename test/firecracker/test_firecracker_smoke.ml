@@ -126,7 +126,8 @@ else:
 print(size, end="")
 |}
 
-let tools ~visit ~pool_state ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) =
+let tools ?under_pressure ~visit ~pool_state ~(config : Workspace.config)
+    ~(meta : Keeper_meta_contract.keeper_meta) () =
   let open Yojson.Safe.Util in
   Prompt_defaults.init ();
   let meta = { meta with always_allow = Some true } in
@@ -155,6 +156,31 @@ let tools ~visit ~pool_state ~(config : Workspace.config) ~(meta : Keeper_meta_c
       ["mode", `String "patch"; "old_string", `String initial; "new_string", `String edited]
   in
   let file = ["path", `String path] in
+  let execute argv = Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
+      ~config ~meta ~turn_sandbox_factory ~result_projection
+      ~shell_ir_rewrite:Keeper_shell_tool_command.refuse_reserved_command
+      ~args:(`Assoc ["argv", `List (List.map (fun arg -> `String arg) argv)]) ()
+      |> answer "Execute" in
+  let read () = Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+      ~config ~meta ~turn_sandbox_factory
+      ~fits_ceiling:(Tool_projection.within_ceiling ~model_projection:result_projection)
+      ~args:(`Assoc file) |> answer "Read" in
+  let compete next =
+    expect "readiness checks must run for every competing dispatch"
+      (Env_config_sandbox.Preflight.enabled () && Env_config_sandbox.Preflight.ssh_ttl_sec () = 0
+       && Env_config_sandbox.Preflight.ssh_read_ttl_sec () = 0);
+    List.iteri (fun i tool ->
+      next ();
+      let bytes = match tool with
+        | `Execute -> member "output" (execute ["cat"; path])
+        | `Read -> member "content" (read ())
+      in
+      expect "the contended tool did not read this Keeper's disk" (bytes = `String edited);
+      let marker = Filename.concat config.base_path (Printf.sprintf ".checked-dispatch-%d" i) in
+      Out_channel.with_open_text (marker ^ ".tmp") (fun out -> output_string out edited);
+      Sys.rename (marker ^ ".tmp") marker)
+      [`Execute; `Execute; `Read]
+  in
   let run () =
     let written = Keeper_tool_filesystem_runtime.handle_file_write_with_outcome
         ~config ~meta ~turn_sandbox_factory
@@ -165,17 +191,9 @@ let tools ~visit ~pool_state ~(config : Workspace.config) ~(meta : Keeper_meta_c
         ~args:(`Assoc (file @ change))
         () |> answer operation in
     expect "file change used another backend" (member "via" written = `String via);
-    let read = Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
-        ~config ~meta ~turn_sandbox_factory
-        ~fits_ceiling:(Tool_projection.within_ceiling ~model_projection:result_projection)
-        ~args:(`Assoc file) |> answer "Read" in
+    let read = read () in
     expect "Read did not see the written guest bytes"
       (member "via" read = `String via && member "content" read = `String content);
-    let execute argv = Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
-        ~config ~meta ~turn_sandbox_factory ~result_projection
-        ~shell_ir_rewrite:Keeper_shell_tool_command.refuse_reserved_command
-        ~args:(`Assoc ["argv", `List (List.map (fun arg -> `String arg) argv)]) ()
-        |> answer "Execute" in
     let executed = execute ["cat"; path] in
     (match visit with
      | Local_guest ->
@@ -195,7 +213,8 @@ let tools ~visit ~pool_state ~(config : Workspace.config) ~(meta : Keeper_meta_c
       Firecracker_origin_smoke.exercise ~state ~config ~meta ~turn_sandbox_factory ~path) pool_state;
     report (Printf.sprintf "Keeper %s, Read and Execute through %s" operation via)
   in
-  Eio_guard.protect ~finally:(fun () -> Keeper_sandbox_factory.cleanup factory) run
+  Eio_guard.protect ~finally:(fun () -> Keeper_sandbox_factory.cleanup factory)
+    (fun () -> match under_pressure with Some next -> compete next | None -> run ())
 ;;
 
 (* The test supplies a single approved target and its pinned loopback SSH
@@ -394,7 +413,7 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
     expect "a planned stop lost what a program left behind had written" (later = "later");
     check_closed_network restarted;
     report "new boot, loopback only, stale route refusal, empty scratch and retained work bytes";
-    tools ~visit:Local_guest ~pool_state:None ~config ~meta
+    tools ~visit:Local_guest ~pool_state:None ~config ~meta ()
   in
   let run () = match stage with
     | Leave_guest ->
@@ -421,6 +440,7 @@ let () =
     | [_; base; "workspace-write"; state] -> base, `Workspace (First_ssh, Some state)
     | [_; base; "workspace-resume"; state] -> base, `Workspace (Resumed_ssh, Some state)
     | [_; base; "workspace-terminal"; generation] -> base, `Terminal generation
+    | [_; base; "workspace-handoff"] -> base, `Handoff
     | [_; base; "leave-guest"] -> base, `Host Leave_guest
     | [_; base; "recover"] -> base, `Host Recover
     | [_; base; "network"] -> base, `Host (Network None)
@@ -447,7 +467,13 @@ let () =
         match stage with
         | `Host stage -> exercise ~base_path ~fs ~net ~clock ~stage
         | `Terminal generation -> disconnect_terminal ~sw ~clock ~base_path ~generation
+        | `Handoff ->
+          Ssh_stand_in.as_server ~sw (fun () ->
+            let config = Workspace.default_config base_path in
+            let under_pressure () = Eio.Flow.read_exact (Eio.Stdenv.stdin env) (Cstruct.create 1) in
+            tools ~under_pressure ~visit:Resumed_ssh ~pool_state:None ~config
+              ~meta:(declared_keeper ~base_path) ())
         | `Workspace (visit, pool_state) ->
           Ssh_stand_in.as_server ~sw (fun () ->
             let config = Workspace.default_config base_path in
-            tools ~visit ~pool_state ~config ~meta:(declared_keeper ~base_path))))
+            tools ~visit ~pool_state ~config ~meta:(declared_keeper ~base_path) ())))

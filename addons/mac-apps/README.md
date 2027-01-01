@@ -153,8 +153,11 @@ bring a window up over theirs: a new one, one that was open already, or that in 
 opens or closes. Or macOS goes to its space. After such a step their window is on top again,
 in the space that they were in. While they only look on, another window than that of the run
 can stay on top until the run is over: some close when they lose the keyboard, and the run can
-go on there. When the run is over, or is called off, the last window that they went to has the
-keyboard again, also when that is the one of the run.
+go on there. When they come back from another app, theirs is on top of it. When the run is over,
+or is called off, the last window that they went to has the keyboard again, also when that is
+the one of the run. So that is the case, too, when they are in another app by then, and come
+back later. Somebody who opens the app again, as from a launcher, can find another window of
+it alone in front, as macOS has it. That one stays, as after a click on it.
 
 With `front` macOS goes to the space of the window. When the run is over, each display shows
 again what it did, and the window that somebody was in has the keyboard. Somebody who has
@@ -179,7 +182,9 @@ what it sees:
   stays. So the browser stays in front when a link opens there while somebody works.
 
 It is the same for another window of the same app that comes up over theirs. There a click or
-a shortcut counts from a second before the last thing that the run did.
+a shortcut counts from a second before the last thing that the run did, and a shortcut only
+until that window is there. What they use after that is for theirs, or takes them to another
+app.
 
 A step that waits counts as many short ones there. macOS tells of a key only at the end of
 the half second that it was in, and the worker waits for that before it says that nobody

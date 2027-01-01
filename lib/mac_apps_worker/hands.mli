@@ -27,7 +27,12 @@ module Make (Mac : S) : sig
   val are_writing : unit -> bool
   (** What they did last was with a key. *)
 
-  val what_they_did : t -> Clock.t -> sure:bool -> since:float -> pressed_since:float -> deed
+  val what_they_did :
+    t -> Clock.t -> sure:bool -> since:float -> pressed_since:float -> shortcuts_until:float -> deed
   (** So far as macOS has told. To be [sure] it waits until that is all that they have
-      done by now. A press before [pressed_since] does not count. *)
+      done by now. A press before [pressed_since] does not count, and the keys of a
+      shortcut after [shortcuts_until] are for something else: they count as nothing. *)
+
+  val have_pressed_since : Clock.t -> float -> bool
+  (** So far as macOS has told. *)
 end

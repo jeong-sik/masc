@@ -48,6 +48,13 @@ module Make (Mac : S) = struct
     | Ok _ -> Ok []
     | Error trouble -> Error trouble
 
+  (* The numbers of those that the app lists, and of the one with the keyboard. *)
+  let listed_and_in_use ~pid = match Mac.read (Mac.app pid) [ "AXWindows"; "AXFocusedWindow" ] with
+    | Ok [ windows; focused ] ->
+      Ok (List.filter_map Mac.window_of (Value.elements windows), Option.bind (Value.element focused) Mac.window_of)
+    | Ok _ -> Ok ([], None)
+    | Error trouble -> Error trouble
+
   let is_among listed (window : window) = match listed with
     | Ok listed -> List.mem_assoc window.number listed
     | Error _ -> false

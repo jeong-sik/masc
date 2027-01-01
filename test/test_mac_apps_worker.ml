@@ -864,25 +864,27 @@ let what_comes_up_stays_until_they_write () =
   let number = number_of (S.look 1) "button \"New\"" in
   S.Mac.bring_up S.notes.pid;
   S.Mac.raise_window 2;
+  S.keep_looking_at_their_hands ();
   S.new_note.does <- [ "AXPress", (fun () ->
       S.Mac.after 0.2 (fun () -> ignore (S.Mac.window S.notes ~number:3 ~title:"Drafts" S.frame [] : element));
       Ok ()) ];
-  let on_top_in_a_run ~they_write =
+  let on_top_in_a_run they_do =
     S.Mac.by_hand ();
     S.Mac.sleep 2.;
     let on_top = ref [] in
     let note () = on_top := !on_top @ [ S.on_top () ] in
     S.Mac.after 2. note;
-    if they_write then S.Mac.after 2.5 (fun () -> S.Mac.on_sleep := S.Mac.writes);
+    S.Mac.after 2.5 they_do;
     S.Mac.after 4. note;
     went_well (S.run [ click [ on number ]; wait 4_000 ]);
     S.Mac.on_sleep := ignore;
     check int "theirs is on top afterwards" 2 (S.on_top ());
     check (option int) "and has the keyboard" (Some 2) S.notes.main;
+    S.Mac.close 3;
     !on_top in
-  check (list int) "the run can go on in it" [ 3; 3 ] (on_top_in_a_run ~they_write:false);
-  S.Mac.close 3;
-  check (list int) "until they write" [ 3; 2 ] (on_top_in_a_run ~they_write:true)
+  check (list int) "the run can go on in it" [ 3; 3 ] (on_top_in_a_run ignore);
+  check (list int) "also when they save theirs" [ 3; 3 ] (on_top_in_a_run (fun () -> S.Mac.by_a_shortcut ignore));
+  check (list int) "until they write" [ 3; 2 ] (on_top_in_a_run (fun () -> S.Mac.on_sleep := S.Mac.writes))
 
 (* Somebody can open it with Return. *)
 let what_comes_up_long_after_a_step_stays () =
@@ -907,6 +909,88 @@ let what_lay_over_their_window_stays_there () =
   went_well (S.run [ click (there (10., 10.)) ]);
   check int "the same one is on top" 1 (S.on_top ());
   check (option int) "and theirs has the keyboard" (Some 2) S.notes.main
+
+(* Somebody works in another window of the app than the run. What the run presses in its own one brings up a third. *)
+module Drafts_over_theirs () = struct
+  include Scene ()
+
+  let (_ : element) = Mac.window notes ~number:2 ~title:"Recipes" { frame with left = 300. } []
+  let new_one = click [ on (number_of (look 1) "button \"New\"") ]
+  let () =
+    Mac.bring_up notes.pid;
+    Mac.raise_window 2
+
+  let come_up seconds ~meanwhile =
+    new_note.does <- [ "AXPress", (fun () ->
+        Mac.after seconds (fun () ->
+            ignore (Mac.window notes ~number:3 ~title:"Drafts" frame [] : element);
+            meanwhile ());
+        Ok ()) ]
+
+  (* The window on top, and the one with the keyboard. *)
+  let where_they_are () = on_top (), notes.main
+end
+
+let where = Alcotest.(pair int (option int))
+
+(* It comes up while they look on, or when they have gone already. By the switcher all windows of the app come with
+   them. When they open the app, and a run has told it that it is in front, none does. *)
+let whoever_comes_back_has_their_window_on_top () =
+  List.iter (fun (comes_up, way, by_a_shortcut, during_the_run) ->
+      let module S = Drafts_over_theirs () in
+      S.keep_looking_at_their_hands ();
+      S.come_up comes_up ~meanwhile:ignore;
+      let go_to what = if by_a_shortcut then S.Mac.by_a_shortcut what else begin S.Mac.by_hand (); what () end in
+      let come_back () =
+        go_to (fun () -> S.Mac.bring_up ~its_windows_come:(way = By_the_switcher) S.notes.pid) in
+      let in_the_run = ref (2, Some 2) in
+      S.Mac.after 1. (fun () -> go_to (fun () -> S.Mac.bring_up S.terminal.pid));
+      if during_the_run then begin
+        S.Mac.after 4. come_back;
+        S.Mac.after 5.5 (fun () -> in_the_run := S.where_they_are ())
+      end;
+      went_well (S.run [ S.new_one; wait 6_000 ]);
+      if not during_the_run then begin
+        check int "nothing comes up over the app that they are in" 70 (S.on_top ());
+        come_back ();
+        S.Mac.sleep 1.;
+        S.Work.look_after S.worker
+      end;
+      check where "while the run goes on" (2, Some 2) !in_the_run;
+      check where "and afterwards" (2, Some 2) (S.where_they_are ()))
+    (List.concat_map (fun (comes_up, way) ->
+         List.concat_map (fun by_a_shortcut ->
+             [ comes_up, way, by_a_shortcut, true; comes_up, way, by_a_shortcut, false ]) [ true; false ])
+       [ 0.2, By_the_switcher; 1.5, By_the_switcher; 1.5, By_opening_it ])
+
+(* They press something in it, or in theirs just before it comes up. *)
+let whoever_is_in_a_window_stays_there_when_the_run_comes () =
+  List.iter (fun (they_press, theirs) ->
+      let module S = Drafts_over_theirs () in
+      S.come_up 0.3 ~meanwhile:ignore;
+      S.Mac.after they_press S.Mac.by_hand;
+      went_well (S.run [ S.new_one; wait 3_000; step "waitForWindow" [ "title", `String "Drafts" ]; wait 2_000 ]);
+      check where "it is on top, with the keyboard" (theirs, Some theirs) (S.where_they_are ())) [ 1.5, 3; 0.2, 2 ]
+
+(* Nobody can tell in the meantime what has come up, or which window has the keyboard. *)
+let what_comes_up_in_a_busy_app_goes_back_later () =
+  let module S = Drafts_over_theirs () in
+  S.come_up 0.2 ~meanwhile:(fun () -> S.Mac.busy := Some (S.notes.pid, !S.Mac.time +. 6.));
+  went_well (S.run [ S.new_one; wait 10_000 ]);
+  check where "theirs is on top, with the keyboard" (2, Some 2) (S.where_they_are ())
+
+let what_comes_up_goes_back_when_the_worker_ends () =
+  List.iter (fun have_left ->
+      let module S = Drafts_over_theirs () in
+      S.come_up 0.2 ~meanwhile:ignore;
+      if have_left then S.Mac.after 1. (fun () -> S.Mac.by_hand (); S.Mac.bring_up S.terminal.pid);
+      let at_the_end = ref (0, None) in
+      S.Mac.after 3. (fun () ->
+          S.Work.stop S.worker;
+          if have_left then S.Mac.bring_up S.notes.pid;
+          at_the_end := S.where_they_are ());
+      let (_ : answer) = S.run [ S.new_one; wait 4_000 ] in
+      check where "theirs is on top, with the keyboard" (2, Some 2) !at_the_end) [ false; true ]
 
 (* On macOS 26 a run cannot give its window the keyboard without that. *)
 let what_comes_up_by_a_press_does_not_stay_over_theirs () =
@@ -3357,6 +3441,22 @@ let an_item_is_chosen_by_its_titles () =
   List.iter (fun path -> stops_at 0 (S.run [ choose path ])) [ [ "File"; "Close" ]; [ "File"; "Share" ]; [ "File"; "Print" ] ];
   check int "and nothing else" 2 (List.length !S.pressed)
 
+(* An app can wait for the end of a text before it goes by it. *)
+let a_text_from_a_menu_is_taken_before_the_next_step () =
+  let module S = Scene () in
+  let known = ref "" and saved = ref "" in
+  let paste () =
+    S.Mac.write_over S.body ", rye";
+    S.Mac.after 0.15 (fun () -> known := held S.body);
+    Ok () in
+  add S.window (S.button "Save" (at 720. 330. 100. 20.) ~does:(fun () -> saved := !known; Ok ()));
+  let bar = element "AXMenuBar" [] in
+  add bar (entry "Edit" ~opens:(menu [ entry "Paste" ~does:paste ]));
+  set S.notes.itself "AXMenuBar" (Element bar);
+  let save = click [ on (number_of (S.look 1) "button \"Save\"") ] in
+  went_well (S.run [ choose [ "Edit"; "Paste" ]; save ]);
+  check string "all of it is saved" "Slow bread, rye" !saved
+
 (* Until Command goes down, the menu bar of an app in the back stands as it did when it was in front. *)
 let an_item_is_chosen_by_how_it_stands_now () =
   let module S = Scene () in
@@ -4741,6 +4841,11 @@ let () =
       case "whoever goes somewhere stays there" whoever_goes_somewhere_stays_there;
       case "what comes up stays until they write" what_comes_up_stays_until_they_write;
       case "what comes up long after a step stays" what_comes_up_long_after_a_step_stays;
+      case "whoever comes back has their window on top" whoever_comes_back_has_their_window_on_top;
+      case "whoever is in a window stays there when the run comes"
+        whoever_is_in_a_window_stays_there_when_the_run_comes;
+      case "what comes up in a busy app goes back later" what_comes_up_in_a_busy_app_goes_back_later;
+      case "what comes up goes back when the worker ends" what_comes_up_goes_back_when_the_worker_ends;
       case "what comes up by a press does not stay over theirs" what_comes_up_by_a_press_does_not_stay_over_theirs;
       case "what lay over their window stays there" what_lay_over_their_window_stays_there;
       case "whoever leaves the app of a run sees the other one" whoever_leaves_the_app_of_a_run_sees_the_other_one;
@@ -4891,6 +4996,7 @@ let () =
     "menus", [
       case "an item is chosen by its titles" an_item_is_chosen_by_its_titles;
       case "an item is chosen by how it stands now" an_item_is_chosen_by_how_it_stands_now;
+      case "a text from a menu is taken before the next step" a_text_from_a_menu_is_taken_before_the_next_step;
       case "a menu path must identify one enabled command" a_menu_path_must_identify_one_enabled_command;
       case "only a primary may disambiguate dynamic titles" only_a_primary_may_disambiguate_dynamic_titles;
       case "a shortcut absent from the menu reports uncertainty" a_shortcut_absent_from_the_menu_reports_uncertain_delivery;

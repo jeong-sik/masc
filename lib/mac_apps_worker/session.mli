@@ -34,7 +34,8 @@ module Make (Mac : S) : sig
       used the mouse or the keyboard. Keys alone do not take anybody to the app of the
       run, or to another window of it, shortly after the run has done something. While
       they only look on, another window of the app stays over theirs until the turn is
-      over. An app that another run has is left to that one, in front, too. *)
+      over, or until they come back from another app. An app that another run has is left
+      to that one, in front, too. *)
 
   val does : t -> (unit -> 'a) -> 'a
   (** What is done here is for the app, and what comes up in the next seconds can have
@@ -79,8 +80,9 @@ module Make (Mac : S) : sig
   (** The app with this pid, which macOS starts for the run, or gives a file to. *)
 
   val keyboards_to_give_back : turns -> unit -> unit
-  (** Of whoever is in the app of a run now. To be asked for before {!Ending.now}, which
-      cuts the runs short, and called after it. *)
+  (** Of whoever is in the app of a run now, or has been there in its turn: theirs is on
+      top of what has come of the run. To be asked for before {!Ending.now}, which cuts
+      the runs short, and called after it. *)
 
   val in_time : t -> (unit, string) result
   (** An error when its [longest] seconds are over. Those that it waits for its turns

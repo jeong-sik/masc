@@ -413,7 +413,11 @@ module Make () = struct
     if it.gone then Error Gone
     else match List.assoc_opt action it.does, it.window with
       | Some what, _ -> what ()
-      | None, Some number when action = "AXRaise" && is_a_window it -> raise_window number; Ok ()
+      | None, Some number when action = "AXRaise" && is_a_window it ->
+        raise_window number;
+        (* In the back, too, the app works in that one from then on. *)
+        Option.iter (fun app -> app.main <- Some number) (app_of (fst (with_number number)).pid);
+        Ok ()
       | None, (Some _ | None) -> Error Not_offered
 
   let may_write it name = List.mem name it.takes

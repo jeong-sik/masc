@@ -23,17 +23,21 @@ module Make (Mac : S) = struct
     let { mouse; keys } = Mac.last_used () in
     keys < mouse
 
-  let what_they_did hands (clock : Clock.t) ~sure ~since ~pressed_since =
+  let have_pressed_since (clock : Clock.t) since = clock.now () -. (Mac.last_used ()).mouse >= since
+
+  let what_they_did hands (clock : Clock.t) ~sure ~since ~pressed_since ~shortcuts_until =
     let asked = clock.now () in
+    (* Of the last key. What is held for a shortcut counts among the others, also as it goes up again. *)
+    let wrote () =
+      let at = clock.now () -. (Mac.last_used ()).keys in
+      if hands.shortcut > shortcuts_until && at <= hands.shortcut +. glance then neg_infinity else at in
     let told () =
-      let { mouse; keys } = Mac.last_used () and now = clock.now () in
-      if hands.shortcut >= since || now -. mouse >= pressed_since then Some Went_somewhere
+      if (hands.shortcut >= since && hands.shortcut <= shortcuts_until) || have_pressed_since clock pressed_since
+      then Some Went_somewhere
       (* A press in the same half second would have been told of, too. *)
-      else if now -. asked >= soonest_told && now -. keys > asked -. half_second then Some Wrote
+      else if clock.now () -. asked >= soonest_told && wrote () > asked -. half_second then Some Wrote
       else None in
     match Clock.find clock ~every:moment ~most:(if sure then longest_to_be_told else 0.) told with
     | Some deed -> deed
-    | None ->
-      let { mouse; keys } = Mac.last_used () in
-      if clock.now () -. Float.min mouse keys >= since then Wrote else Nothing
+    | None -> if wrote () >= since || have_pressed_since clock since then Wrote else Nothing
 end

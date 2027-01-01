@@ -20,6 +20,10 @@ module Make (Mac : S) : sig
       part of another, and of those in another space only the one that it uses
       there. *)
 
+  val listed_and_in_use : pid:int -> (int list * int option, trouble) result
+  (** The numbers of the windows of an app in the space that shows, and of the one with
+      the keyboard, which can be a part of another. The app is asked once for both. *)
+
   val is_in_a_space : window -> bool
   (** Of this display or that one, shown or not. *)
 

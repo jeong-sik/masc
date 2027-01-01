@@ -94,10 +94,14 @@ The 0.6B checkpoint supports named speakers only.
 Drama 3 acts a line instead of reading it, and needs about 28 GB of memory
 while it speaks. The process starts without the model. It loads the model for
 the first line, which took 32 to 84 seconds on an M3 Max, and lets it go after
-`idle_seconds` without a line. When macOS cannot give up `room_gb` of free
-pages and cached files, the line is refused and the station goes on to the
-speaker's next voice. Set `timeout_seconds` in `station.toml` long enough for
-the load and the line together.
+`idle_seconds` without a line. Before loading, the driver estimates memory
+from the free and file-backed page counts in one macOS `vm_stat` report.
+Speculative reads are already included in the file-backed count. Some file
+pages may stay in use, so passing this check cannot guarantee a successful load.
+When the estimate is unavailable or below `room_gb` (decimal GB), the driver
+refuses the line and the station goes on to the speaker's next voice.
+Set `timeout_seconds` in `station.toml` long enough for the load and the line
+together.
 
 ```toml
 [drama]

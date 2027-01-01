@@ -1230,7 +1230,7 @@ jobs:
           if-no-files-found: error
 
   radio-change-installer:
-    if: inputs.target == 'radio-change-installer' && inputs.candidate_sha == '20d10fd5a10fb7c6ff4821f6f30d2c0c5620f4d9'
+    if: inputs.target == 'radio-change-installer' && inputs.candidate_sha == '861331ccf4650999f6942e6f39fb190bc0c4cf87'
     name: Verify the station installer with its own worker
     runs-on: ubuntu-24.04
     permissions:
@@ -1242,7 +1242,7 @@ jobs:
           ref: ${{ inputs.candidate_sha }}
           persist-credentials: false
       - name: Confirm the station revision
-        run: test "$(git rev-parse HEAD)" = "20d10fd5a10fb7c6ff4821f6f30d2c0c5620f4d9"
+        run: test "$(git rev-parse HEAD)" = "861331ccf4650999f6942e6f39fb190bc0c4cf87"
       - uses: ./.github/actions/setup-ocaml-toolchain
       - uses: ./.github/actions/pin-ocaml-deps
       - uses: ./.github/actions/install-ocaml-deps

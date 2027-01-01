@@ -8,7 +8,7 @@ export function ApprovalRecheck() {
     return html`<span role="status">승인 요청을 다시 확인하는 중입니다.</span>`
   }
   return html`
-    <button type="button" className="btn-ghost ap-fast-btn" onClick=${() => recheckToolApprovals()}>
+    <button type="button" className="btn-ghost ap-fast-btn" onClick=${() => void recheckToolApprovals()}>
       승인 목록 다시 읽기
     </button>
   `

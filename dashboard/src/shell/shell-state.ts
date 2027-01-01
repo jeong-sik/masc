@@ -1671,9 +1671,19 @@ export function readPendingHitlNow(fetchImpl?: typeof fetch): Promise<void> {
   return refreshPendingHitl(fetchImpl)
 }
 
-export function recheckToolApprovals(fetchImpl?: typeof fetch): void {
-  if (!canAccessMemberWorkspace(authSession.peek())) return
-  void runHitlSource('approvals', currentSessionEpoch(), activeWorkspaceId.peek(), fetchImpl, undefined, 'recheck')
+/** Only a newly accepted list can release an approval the strip has locked.
+ * A refused or superseded GET can leave both the old rows and their status in place. */
+export async function recheckToolApprovals(fetchImpl?: typeof fetch): Promise<readonly PendingApprovalItem[] | null> {
+  if (!canAccessMemberWorkspace(authSession.peek())) return null
+  const epoch = currentSessionEpoch()
+  const workspace = activeWorkspaceId.peek()
+  const before = hitlSourceStatus.peek().approvals
+  await runHitlSource('approvals', epoch, workspace, fetchImpl, undefined, 'recheck')
+  const status = hitlSourceStatus.peek().approvals
+  if (!isEpochCurrent(epoch) || activeWorkspaceId.peek() !== workspace
+    || !canAccessMemberWorkspace(authSession.peek()) || inflightHitlBySource.has('approvals')
+    || status === before || status.kind !== 'ok') return null
+  return pendingApprovals.peek()
 }
 
 type ToolDecisionResult =
@@ -1732,7 +1742,7 @@ async function submitToolDecision(
       })
       if (rechecking) batch(() => {
         awaitToolRead(startEpoch, target)
-        recheckToolApprovals(fetchImpl)
+        void recheckToolApprovals(fetchImpl)
       })
       return { ok: false, message, tone: unconfirmed ? 'warning' : 'error', rechecking }
     }

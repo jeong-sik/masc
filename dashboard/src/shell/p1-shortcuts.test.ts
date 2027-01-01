@@ -70,6 +70,31 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     mobileMoreOpen.value = false
   })
 
+  it.each([{ keeper: 'beta' }, { toolCallId: 'call-b' }])(
+    'a replacement call under the same approval number rejects the previous press (%j)', async change => {
+      const original = {
+        approvalId: 'same', keeper: 'alpha', toolCallId: 'call-a', tool: 'read', args: '{}',
+        question: 'Run?', because: 'policy', askedAt: 1_700_000_000, timeoutSec: 600,
+        workspaceId: activeWorkspaceId.peek(), pushedToOperator: null, viewerCanAnswer: true, revision: 'same:1',
+      }
+      const clock = stillClock()
+      pendingApprovals.value = [original]
+      const view = render(html`<${FastApprovalStrip} />`)
+      const first = view.container.querySelector<HTMLButtonElement>('.btn-primary')!
+      clock.pass(1_000)
+      fireEvent.pointerDown(first)
+      const replacement = { ...original, ...change }
+      await act(async () => { pendingApprovals.value = [replacement] })
+      fireEvent.keyDown(window, { key: 'y', code: 'KeyY' })
+      expect(submitMock).not.toHaveBeenCalled()
+      clock.pass(1_000)
+      fireEvent.click(first)
+      expect(submitMock).not.toHaveBeenCalled()
+      fireEvent.click(view.container.querySelector<HTMLButtonElement>('.btn-primary')!)
+      expect(submitMock).toHaveBeenCalledExactlyOnceWith(replacement, 'approve')
+    },
+  )
+
   it('FastApprovalStrip accepts Shift+Y/N and macOS Option+Y/N via event.code while typing', async () => {
     const ws = activeWorkspaceId.peek()
     pendingApprovals.value = [

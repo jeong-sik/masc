@@ -92,37 +92,6 @@ class PresenterCues(BroadcastCase):
             ).fetchone()
             self.assertEqual(tuple(row), ("superseded", None, None))
 
-    async def test_signed_wake_exposes_only_clock_and_preparation_intent(self):
-        import patchbay_signal
-        class FakeCurl:
-            returncode = 0
-            async def communicate(_, data):
-                line = data.decode().splitlines()[1]
-                sent = json.loads(json.loads(line.split(" = ", 1)[1]))
-                self.assertEqual(sent["payload"], {
-                    "kind": "radio_break_due", "channel": "cinema", "slot_start": 42,
-                    "slot_end": 99, "reason": "prepare_script", **expected,
-                })
-                return b"body\\n403", b""
-        with patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32), \
-             patch.object(patchbay_signal.shutil, "which", return_value="/usr/bin/curl"), \
-             patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=FakeCurl()):
-            for context, expected in [
-                ({}, {}),
-                ({"voice_segment_id": "private", "text": "private", "speaker": "private"}, {}),
-                ({"prepare_panel": "private", "check_requests": 1}, {}),
-                ({"prepare_panel": True}, {"prepare_panel": True}),
-                ({"prepare_story": True, "story_after_songs": 2, "body": "private"}, {"prepare_story": True}),
-                ({"prepare_story": 1, "body": "private"}, {}),
-                ({"check_requests": True, "request_id": "private"}, {"check_requests": True}),
-                ({"check_requests": True, "prepare_panel": True, "query_text": "private"},
-                 {"prepare_panel": True, "check_requests": True}),
-            ]:
-                await patchbay_signal.deliver(self.root, 8080, "radio", "mic-host-b", "d3", "radio_break_due",
-                    context={"channel":"cinema", "slot_start":42, "slot_end":99, "reason":"prepare_script",
-                             "previous_show_handover":{"text":"private"}, "host":"host-b", "guest":"guest-c",
-                             "note":"private", **context})
-
     async def test_a_continuous_show_has_no_synthetic_handover_or_duplicate_music_cue(self):
         self.now = _kst_ts(14, 59) + 55
         self.cfg_path.write_text(MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0])

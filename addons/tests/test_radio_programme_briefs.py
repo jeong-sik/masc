@@ -9,7 +9,6 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_news_handoff import NewsDeskCase
 from models import LiveConfig, PlaybackMode, StationConfig, TrackSource
-from patchbay_signal import delivery_body
 from store import RadioStore
 from signal_delivery import pump_signals_once
 
@@ -132,10 +131,14 @@ class PreparationTests(NewsDeskCase):
         with patch("signal_delivery.deliver", return_value=("accepted", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertEqual(send.await_count, 1)
-            wire = json.loads(delivery_body("evt", signal["kind"],
-                                            context=send.call_args.kwargs["context"], script_ref=None))["payload"]
-            self.assertEqual(wire, {**self.slot, "kind": signal["kind"], "slot_end": brief["slot_end"],
-                                    "reason": "music_research"})
+            # This suite has no executable. ReservedCalls sends this shape to a
+            # real receiver and verifies that the edition and recipient stay private.
+            self.assertEqual(send.call_args.args[3:6], ("desk-news-cal", signal["id"], "radio_newsroom_brief"))
+            context = send.call_args.kwargs["context"]
+            self.assertEqual(context, {**self.slot, "slot_end": brief["slot_end"], "reason": "music_research",
+                                       "source": "editorial", "recipient": "news-cal",
+                                       "edition": json.loads(signal["payload_json"])["edition"]})
+            self.assertNotIn(self.copy, str(context))
             self.air.briefs.request_music()
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertEqual(send.await_count, 1)

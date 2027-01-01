@@ -6,7 +6,7 @@ from test_radio_reserve import ReserveStation
 from radio_fixture import _kst_ts
 from air import AirEngine
 from models import PlaybackMode, SignalKind, TrackSource
-from patchbay_signal import delivery_body, event_id
+from patchbay_signal import event_id
 from search import TrackSearcher
 from store import RadioStore
 from signal_delivery import deliver_signal
@@ -49,9 +49,10 @@ class DeskStation(ReserveStation):
             await deliver_signal(self.air, self.home, 0, "radio", signal)
             send.assert_awaited_once()
         args = send.await_args
-        self.assertEqual(args.args[3], binding)
-        body = json.loads(delivery_body(*args.args[4:6], context=args.kwargs["context"], script_ref=None))
-        self.assertEqual(body["payload"], {"kind": SignalKind.NEWSROOM_BRIEF, "reason": reason, "channel": "main"})
+        self.assertEqual(args.args[3:6], (binding, signal["id"], SignalKind.NEWSROOM_BRIEF))
+        context = args.kwargs["context"]
+        self.assertEqual(context, json.loads(signal["payload_json"]))
+        self.assertEqual((context["channel"], context["source"], context["reason"]), ("main", "music", reason))
         self.assertFalse(self.store.signal_pending(signal["id"]))
 
     async def ask(self):

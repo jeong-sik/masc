@@ -407,12 +407,13 @@
   cursor: pointer;
 }
 
-.kp-wall-stream-badge.is-shared:hover {
+.kp-wall-stream-badge.is-shared:hover,
+.kp-wall-stream-badge.is-shared_snapshot:hover {
   border-color: var(--brass-border);
   color: var(--fg-1);
 }
 
-.kp-wall-stream-badge.is-shared:focus-visible {
+.kp-wall-stream-badge:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }

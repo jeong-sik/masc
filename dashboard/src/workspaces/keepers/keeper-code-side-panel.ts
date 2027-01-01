@@ -216,6 +216,7 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
   const [refreshing, setRefreshing] = useState(false)
 
   const mountedRef = useRef(true)
+  const prevLiveSyncRef = useRef(liveSync)
   const refreshSeqRef = useRef(0)
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const selectedRef = useRef<OpenChange | null>(selected)
@@ -303,7 +304,13 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
   }, [keeperName])
 
   useEffect(() => {
+    const resumedFromPaused = !prevLiveSyncRef.current && liveSync
+    prevLiveSyncRef.current = liveSync
     if (!liveSync) return undefined
+
+    if (resumedFromPaused) {
+      runRefresh(currentSessionEpoch())
+    }
 
     const scheduleRefresh = () => {
       if (!mountedRef.current) return
@@ -445,12 +452,12 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
           >${liveStatus.label}</span>
         </div>
         <div className="kp-code-panel-head-actions">
-          ${!liveSync && html`
+          ${(embedded || !liveSync) && html`
             <button
               type="button"
               className="btn-ghost"
               data-testid="code-panel-manual-refresh"
-              disabled=${refreshing}
+              aria-busy=${refreshing}
               onClick=${() => runRefresh(currentSessionEpoch())}
             >새로고침</button>
           `}

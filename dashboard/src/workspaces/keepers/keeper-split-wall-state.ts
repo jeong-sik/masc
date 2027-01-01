@@ -89,6 +89,8 @@ export function canActivateSplitWall(state: SplitWallState): boolean {
 
 export function parseSplitWallLayout(raw: unknown): SplitWallLayout | null {
   if (raw === '1+1' || raw === '2-col' || raw === '1+2' || raw === '2x2') return raw
+  // Preserve pre-4A sessionStorage entries written under the same key with `layout: '2-pane'`.
+  if (raw === '2-pane') return '2-col'
   return null
 }
 

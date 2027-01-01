@@ -1721,4 +1721,108 @@ describe('KeeperSplitWall & SplitWallTile', () => {
       stopObserverStream()
     }
   })
+
+  it('triggers catch-up refreshes on paused/shared -> live transition for code_diff & patchbay_monitor and keeps refresh/status controls mounted across pointerDown + focus + click', async () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const emptySnapshot: PatchbaySnapshot = {
+      groups: [],
+      refusedGroups: [],
+      unresolvedKeepers: [],
+      patches: [],
+      refusedPatches: [],
+      shutGuestPaths: [],
+      templates: [],
+      refusedTemplates: [],
+      availableTools: [],
+      availableAddons: [],
+      outJacks: [],
+      goalThroughput: { linkedGoalIds: [] },
+      passageReadError: null,
+      passageUnreadQueues: [],
+      passageOldestAt: null,
+      passageUnreadableLines: null,
+    }
+
+    let gammaCheckoutsFetches = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/api/v1/git/checkouts') && url.includes('keeper=gamma')) {
+        gammaCheckoutsFetches += 1
+        return Response.json({ folders: [{ path: '.', label: 'repo', changes_count: gammaCheckoutsFetches }] })
+      }
+      if (url.includes('/api/v1/git/changes')) {
+        return Response.json({ files: [] })
+      }
+      return Response.json({ ok: true })
+    }))
+
+    const loadPatchbay = vi.fn(async () => ok(emptySnapshot))
+    resourceCache.invalidateKey(WORKBENCH_PATCHBAY_CACHE_KEY)
+
+    const keepers = ['alpha', 'beta', 'gamma', 'delta'].map((name) =>
+      makeRosterKeeper({ name, ownership: { kind: 'operator' } }),
+    )
+
+    const view = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alpha', 'beta', 'gamma', 'delta']}
+        rosterItems=${keepers}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        layout="2x2"
+        paneKinds=${{ gamma: 'code_diff', delta: 'patchbay_monitor' }}
+        patchbayTransport=${{ loadSnapshot: loadPatchbay }}
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    const gammaTile = view.getByTestId('split-wall-tile-gamma')
+    const deltaTile = view.getByTestId('split-wall-tile-delta')
+
+    // Wait for secondary slots gamma (code_diff) & delta (patchbay_monitor) to finish initial shared_snapshot reads
+    await waitFor(() => {
+      expect(within(gammaTile).getByTestId('code-panel-manual-refresh')).toBeTruthy()
+      expect(within(deltaTile).getByTestId('patchbay-monitor-empty')).toBeTruthy()
+    })
+    expect(gammaTile.getAttribute('data-stream-mode')).toBe('shared_snapshot')
+    expect(deltaTile.getAttribute('data-stream-mode')).toBe('shared_snapshot')
+    const initialGammaFetches = gammaCheckoutsFetches
+    expect(initialGammaFetches).toBeGreaterThanOrEqual(1)
+    expect(loadPatchbay).toHaveBeenCalledTimes(1)
+
+    // P2-2: pointerDown + focus + click on paused code_diff refresh button MUST keep the exact button
+    // mounted/focused in the DOM (no unmount before click) and trigger refresh cleanly!
+    const refreshBtn = within(gammaTile).getByTestId('code-panel-manual-refresh') as HTMLButtonElement
+    fireEvent.pointerDown(refreshBtn)
+    refreshBtn.focus()
+    fireEvent.focus(refreshBtn)
+    expect(refreshBtn.isConnected).toBe(true)
+    expect(gammaTile.getAttribute('data-stream-mode')).toBe('live')
+    expect(document.activeElement).toBe(refreshBtn)
+    const afterPromotionGammaFetches = gammaCheckoutsFetches
+    // P2-1: promoting gamma shared_snapshot -> live immediately triggers a catch-up read
+    await waitFor(() => expect(gammaCheckoutsFetches).toBeGreaterThan(initialGammaFetches))
+    fireEvent.click(refreshBtn)
+    await waitFor(() => expect(gammaCheckoutsFetches).toBeGreaterThan(afterPromotionGammaFetches))
+    expect(within(gammaTile).getByTestId('code-panel-manual-refresh')).toBe(refreshBtn)
+
+    // P2-2 + P2-1: stream mode badge on delta stays the exact same <button> DOM node across
+    // pointerDown + focus + click (no button->span swap) and triggers catch-up read on patchbay_monitor!
+    const deltaBadge = within(deltaTile).getByTestId('workbench-slot-stream-mode') as HTMLButtonElement
+    expect(deltaBadge.tagName).toBe('BUTTON')
+    expect(deltaBadge.getAttribute('data-stream-mode')).toBe('shared_snapshot')
+    fireEvent.pointerDown(deltaBadge)
+    deltaBadge.focus()
+    fireEvent.focus(deltaBadge)
+    fireEvent.click(deltaBadge)
+    expect(deltaBadge.isConnected).toBe(true)
+    expect(within(deltaTile).getByTestId('workbench-slot-stream-mode')).toBe(deltaBadge)
+    expect(deltaBadge.getAttribute('data-stream-mode')).toBe('live')
+    expect(document.activeElement).toBe(deltaBadge)
+    await waitFor(() => expect(loadPatchbay).toHaveBeenCalledTimes(2))
+  })
 })

@@ -151,6 +151,7 @@ export function KeeperWorkbenchPatchbayPane(props: KeeperWorkbenchPatchbayPanePr
   const [filter, setFilter] = useState<MonitorFilter>('all')
   const [refreshing, setRefreshing] = useState(false)
   const mountedRef = useRef(true)
+  const prevStreamModeRef = useRef<SlotStreamMode>(streamMode)
   const refreshSeqRef = useRef(0)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -195,11 +196,24 @@ export function KeeperWorkbenchPatchbayPane(props: KeeperWorkbenchPatchbayPanePr
   }, [canRead, epoch, runRead])
 
   // Live Observer subscription ONLY when this slot holds a `'live'` stream grant.
+  // Also triggers a coalesced catch-up read when transitioning from a paused/shared mode back to `'live'`.
   useEffect(() => {
+    const resumedToLive = prevStreamModeRef.current !== 'live' && streamMode === 'live'
+    prevStreamModeRef.current = streamMode
     if (!canRead || streamMode !== 'live') return undefined
 
+    let cancelled = false
+    if (resumedToLive) {
+      // Invalidate synchronously across all resuming slots in this commit before
+      // scheduling the microtask read so concurrent slots coalesce into ONE GraphQL read.
+      resourceCache.invalidateKey(WORKBENCH_PATCHBAY_CACHE_KEY)
+      queueMicrotask(() => {
+        if (!cancelled && mountedRef.current) void runRead('sse')
+      })
+    }
+
     const scheduleSseRefresh = () => {
-      if (!mountedRef.current) return
+      if (cancelled || !mountedRef.current) return
       // Invalidate synchronously on event receipt (before the 350ms debounce) so
       // two concurrent 'live' patchbay_monitor slots share the same invalidationGen
       // and coalesce cleanly inside resourceCache instead of queuing a duplicate read.
@@ -207,7 +221,7 @@ export function KeeperWorkbenchPatchbayPane(props: KeeperWorkbenchPatchbayPanePr
       if (timerRef.current !== null) clearTimeout(timerRef.current)
       timerRef.current = setTimeout(() => {
         timerRef.current = null
-        void runRead('sse')
+        if (!cancelled && mountedRef.current) void runRead('sse')
       }, PATCHBAY_REFRESH_DEBOUNCE_MS)
     }
 
@@ -220,6 +234,7 @@ export function KeeperWorkbenchPatchbayPane(props: KeeperWorkbenchPatchbayPanePr
     const unsubResync = subscribeObserverResync(() => scheduleSseRefresh())
 
     return () => {
+      cancelled = true
       if (timerRef.current !== null) {
         clearTimeout(timerRef.current)
         timerRef.current = null

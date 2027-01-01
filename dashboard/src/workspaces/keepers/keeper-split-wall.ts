@@ -857,11 +857,11 @@ export function SplitWallTile(props: SplitWallTileProps) {
             </div>
             <div className="kp-wall-tile-pills">
               <span className="kp-pill" data-tone=${healthTone}>${healthLabel}</span>
-              ${streamMode === 'shared_snapshot' && onFocusSlot
+              ${onFocusSlot
                 ? html`
                     <button
                       type="button"
-                      className="kp-wall-stream-badge is-shared"
+                      className=${`kp-wall-stream-badge is-${streamMode}`}
                       data-testid="workbench-slot-stream-mode"
                       data-stream-mode=${streamMode}
                       title=${streamModeTitle}
@@ -1170,7 +1170,6 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
     },
     {
       id: 'keepers:workbench-slot-focus',
-      allowInEditable: (event) => event.altKey && !event.ctrlKey && !event.metaKey && /^Digit[1-4]$/.test(event.code),
       enabled: pinnedNames.length > 0,
     },
   )
@@ -1210,7 +1209,7 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
     ? '탭이 비활성화되어 모든 워크벤치 스트림을 일시정지했습니다.'
     : !streamPlan.observerLive
       ? 'Observer SSE 연결이 끊겨 스냅샷만 표시 중입니다.'
-      : `HTTP/1.1 연결 보호(2+1 불변식): 최대 ${streamPlan.effectiveCap}개 슬롯만 실시간 구독하고 나머지 ${streamPlan.sharedSnapshotCount}개 슬롯은 공유 스냅샷으로 절약합니다.`
+      : `동시 실시간 구독 보호(2+1 정책): 최대 ${streamPlan.effectiveCap}개 슬롯만 실시간 갱신하고 나머지 ${streamPlan.sharedSnapshotCount}개 슬롯은 공유 스냅샷을 사용해 백그라운드 재조회와 연결 점유를 억제합니다.`
 
   return html`
     <section

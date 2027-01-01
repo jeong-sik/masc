@@ -56,7 +56,8 @@ describe('keeper-split-wall-state (4-preset workbench & PaneKind persistence)', 
       expect(parseSplitWallLayout(resolved.query.preset)).toBe(preset)
     }
     expect(splitWallPath()).toBe('/keepers?view=wall')
-    expect(parseSplitWallLayout('2-pane')).toBeNull()
+    // Legacy '2-pane' aliases cleanly to '2-col'; unknown values remain strictly rejected
+    expect(parseSplitWallLayout('2-pane')).toBe('2-col')
     expect(parseSplitWallLayout('3x3')).toBeNull()
 
     for (const kind of WORKBENCH_PANE_KINDS) {
@@ -182,7 +183,13 @@ describe('keeper-split-wall-state (4-preset workbench & PaneKind persistence)', 
     expect(parseSplitWallState('{broken')).toEqual(EMPTY_SPLIT_WALL_STATE)
     expect(parseSplitWallState('[]')).toEqual(EMPTY_SPLIT_WALL_STATE)
     expect(parseSplitWallState(JSON.stringify({ pinned: ['a', 'b'], active: true, layout: '3x3' }))).toEqual(EMPTY_SPLIT_WALL_STATE)
-    expect(parseSplitWallState(JSON.stringify({ pinned: ['a', 'b'], active: true, layout: '2-pane' }))).toEqual(EMPTY_SPLIT_WALL_STATE)
+    // Legacy '2-pane' persisted under the same sessionStorage key migrates cleanly to '2-col' without wiping pins
+    expect(parseSplitWallState(JSON.stringify({ pinned: ['a', 'b'], active: true, layout: '2-pane' }))).toEqual({
+      pinned: ['a', 'b'],
+      active: true,
+      layout: '2-col',
+      paneKinds: {},
+    })
     expect(parseSplitWallState(JSON.stringify({ pinned: [123], active: false, layout: '2-col' }))).toEqual(EMPTY_SPLIT_WALL_STATE)
     expect(parseSplitWallState(JSON.stringify({ pinned: ['a', 'b'], active: 'yes', layout: '2-col' }))).toEqual(EMPTY_SPLIT_WALL_STATE)
     expect(parseSplitWallState(JSON.stringify({

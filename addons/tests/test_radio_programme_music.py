@@ -16,8 +16,10 @@ from clock_model import Action, Request
 from clock_shadow import LOG_NAME, ClockShadow
 from models import ControlCommand, LiveConfig, ReplyDecision, SegmentKind, SegmentStatus, TrackSource
 from script_desk import Verdict
+from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
+from worker import RadioWorker
 
 
 class ProgrammeMusicTests(unittest.IsolatedAsyncioTestCase):
@@ -81,6 +83,16 @@ sha256 = "{self.signal}"
         self.now = ts
         await self.air.tick()
         return self.store.current_segment("cinema")
+
+    async def music_status(self, actor="host-b"):
+        search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
+        worker = RadioWorker(self.store, self.config, search, self.air)
+        reply = await worker.call("lane_call", {
+            "tool": "radio_status", "arguments": {"channel": "cinema"},
+            "caller": {"kind": "keeper", "name": actor},
+        })
+        self.assertFalse(reply.get("isError"), reply)
+        return reply["structuredContent"]["channel"]["programme_music"]
 
     async def talk(self, **extra):
         return await self.air.speak(actor="host-b", channel="cinema", consent=True,
@@ -404,8 +416,18 @@ sha256 = "{self.master(500)}"
 """)
         await self.air.music.refresh()
         self.assertFalse(self.air.music.error)
+        self.assertNotIn("panel_signal", await self.music_status("guest-c"))
+        self.assertEqual((await self.music_status())["panel_signal"]["title"], "Blue signal")
         first = await self.at(_kst_ts(16, 20))
+        await self.at(first["started_at"] + 1)
+        preview = await self.music_status()
+        self.assertEqual(preview["signal"]["title"], "Blue signal")
+        self.assertEqual(preview["panel_signal"]["title"], "Green signal")
+        self.assertAlmostEqual(preview["panel_signal"]["beat_seconds"], 60 / 92)
         second = await self.at(first["ends_at"])
+        self.assertAlmostEqual(second["duration"], preview["panel_signal"]["seconds"])
+        await self.at(second["started_at"] + 1)
+        self.assertIsNone((await self.music_status())["panel_signal"])
         third = await self.at(second["ends_at"])
         self.assertEqual([x["title"] for x in (first, second, third)], ["Blue signal", "Green signal", "Usual"])
 
@@ -580,6 +602,11 @@ sha256 = "{other}"
         held = self.air._available_signal(channel, self.config.station, self.now, "show", preparing=True)
         self.assertEqual(before.sha256, self.signal)
         self.assertEqual(held.sha256, other)
+        selection = await self.music_status()
+        self.assertEqual(selection["signal"]["seconds"], before.seconds)
+        self.assertEqual(selection["panel_signal"]["seconds"], held.seconds)
+        self.assertIsNone(self.store.current_segment("cinema"))
+        self.assertIsNone(self.store.next_queued("cinema"))
 
     async def test_a_song_reused_as_a_signal_stays_out_of_both_sides_of_the_answer(self):
         self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, StationClip(

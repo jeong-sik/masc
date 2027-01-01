@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 import sys
 from zoneinfo import ZoneInfo
@@ -19,17 +22,26 @@ from voice import SpeechTiming, VoiceSynthesizer
 
 
 def publication_companion(folder: Path) -> str:
-    """A version handshake only, for packaging tests that build no binaries.
+    """Exercise the planner of this build. Mutating a test copy must never touch PATH."""
+    program = shutil.which("masc-addon-worker")
+    if program is None:
+        raise RuntimeError("The station publisher tests need this build's masc-addon-worker on PATH")
+    copy = folder / "fixture-addon-worker"
+    if not copy.exists():
+        shutil.copyfile(program, copy)
+        copy.chmod(0o700)
+    return str(copy)
 
-    The programs suite exercises the real companion, routes, signals and desk.
-    """
-    program = folder / "fixture-addon-worker"
-    program.write_text("""#!/bin/sh
-[ "$#" -eq 2 ] && [ "$1" = radio-patchbay ] && [ "$2" = --protocol ] || exit 2
-echo '{"radio_patchbay": 1}'
-""", encoding="utf-8")
-    program.chmod(0o700)
-    return str(program)
+
+def station_plan(station: str, *, program: str | Path = "masc-addon-worker", policy: str | None = None, **fields) -> dict:
+    request = {"action": "wiring", "installation": "radio", "station": station,
+               "policy": (RADIO_DIR / "patchbay.toml").read_text() if policy is None else policy,
+               **fields}
+    result = subprocess.run([program, "radio-patchbay", "--plan"],
+                            input=json.dumps(request), capture_output=True, text=True, timeout=10)
+    if result.returncode:
+        raise ValueError(result.stderr)
+    return json.loads(result.stdout)
 
 
 MULTI_CHANNEL_TOML = """

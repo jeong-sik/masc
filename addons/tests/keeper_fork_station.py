@@ -1,6 +1,6 @@
 """Run the compiled Keeper timeline test against a temporary Radio worker.
 
-Pass the path to test_keeper_fork_timeline.exe. The worker uses its normal
+Pass the paths to the timeline test and the add-on worker. The station uses its normal
 MCP decoder, desk and playout clock. Speech synthesis and the model are
 test doubles. No running MASC installation or network service is needed.
 """
@@ -10,27 +10,25 @@ import asyncio
 import json
 import os
 from pathlib import Path
-import runpy
 import sys
 import tomllib
 import unittest
 
+from radio_fixture import station_plan
 from radio_script_desk_case import EDITOR, ScriptDeskCase
 import radio_mcp
 
 
 class Station(ScriptDeskCase):
     timeline: Path
+    companion: Path
 
     async def exercise(self, *, review=False, decline=False, withdraw=False, lose_ack=False,
                        consent=True, withdraw_after_preflight=False):
         guest = "guest-c"
         steer = review or decline
-        installer = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts/install-radio.py"))
-        wiring = installer["_render_outputs_and_cables"](
-            "radio", self.cfg_live.station, steer=steer,
-        )
-        outputs, declarations, patch = wiring.outputs, wiring.webhooks, wiring.patch
+        wiring = station_plan(self.cfg.read_text(), program=self.companion, steer=steer)
+        outputs, declarations, patch = wiring["outputs"], wiring["webhooks"], wiring["patch"]
         self.air.wired_outputs.update(tomllib.loads(outputs)["world"]["outputs"])
         self.store.configure_returns(self.cfg_live.station, self.air.wired_outputs)
         ask = await self.review_invitation(ad_lib=not review)
@@ -215,7 +213,10 @@ class Station(ScriptDeskCase):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("timeline", type=Path)
-    Station.timeline = parser.parse_args().timeline.resolve(strict=True)
+    parser.add_argument("companion", type=Path)
+    options = parser.parse_args()
+    Station.timeline = options.timeline.resolve(strict=True)
+    Station.companion = options.companion.resolve(strict=True)
     suite = unittest.TestSuite(Station(name) for name in vars(Station) if name.startswith("test_"))
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     sys.exit(not result.wasSuccessful())

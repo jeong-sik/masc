@@ -6,9 +6,8 @@ import sys
 import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from radio_fixture import _kst_ts
+from radio_fixture import _kst_ts, station_plan
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, WORDS, ScriptDeskCase
-from test_radio_web import _load_script
 from models import (PlaybackMode,
                     RequestStatus, SegmentKind, TrackSource)
 
@@ -827,15 +826,13 @@ class Requests(ScriptDeskCase):
         self.assertIsNone(self.store.get_newsroom_item(item["item"]["id"])["aired_segment_id"])
 
     async def test_installation_cable_ids_and_guest_routing(self):
-        installer = _load_script("install-radio.py")
         config = STATION.replace("host-a", "review-1").replace(
             "[participants]", '[participants]\nstandby_hosts = ["relief-e", "host-b"]',
         )
         self.cfg.write_text(config, encoding="utf-8")
         self.cfg_live.reload_strict()
-        wiring = installer._render_outputs_and_cables(
-            "radio", self.cfg_live.station, ("group:evening-desk.in.dispatch_one",))
-        cables = tomllib.loads(wiring.patch)["cables"]
+        wiring = station_plan(self.cfg.read_text(), review_to=["group:evening-desk.in.dispatch_one"])
+        cables = tomllib.loads(wiring["patch"])["cables"]
         self.assertEqual(len({c["id"] for c in cables}), len(cables))
         routes = {c["from"]: c["to"] for c in cables}
         self.assertEqual(routes["addon:radio/radio.out.panel-guest-c"], "keeper:guest-c.in.inbox")

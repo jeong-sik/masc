@@ -1,0 +1,16 @@
+# Ordered public signals that accept an inbound station webhook. The
+# corresponding output must already exist in lane.toml. The audio stream
+# and exact questions do not take webhook credentials.
+[shared]
+webhooks = ["cue", "requests", "request_received", "programme_ended", "script_review"]
+
+# Used only when a cable is created. An operator's existing cable keeps
+# its destination and wake setting. A wake mode grants no guest authority.
+[wake]
+mic = "now"
+script = "now"
+panel = "now"
+desk = "now"
+return = "steer"
+requests = "carry"
+script_review = "now"

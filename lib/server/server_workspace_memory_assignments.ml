@@ -14,10 +14,14 @@ module Counts = Map.Make (struct
   let compare = Stdlib.compare
 end)
 
-type t = int Counts.t
-let empty = Counts.empty
-let add = Counts.union (fun _ a b -> Some (a + b))
-let confirmed counts = Counts.fold (fun _ n total -> total + n) counts 0
+type t = { outcomes : int Counts.t; join_support_gains : int }
+let empty = { outcomes = Counts.empty; join_support_gains = 0 }
+let add left right =
+  { outcomes = Counts.union (fun _ a b -> Some (a + b)) left.outcomes right.outcomes
+  ; join_support_gains = left.join_support_gains + right.join_support_gains }
+;;
+let confirmed counts = Counts.fold (fun _ n total -> total + n) counts.outcomes 0
+let join_support_gains counts = counts.join_support_gains
 
 let fields action =
   let kind name = "kind", `String name in
@@ -31,13 +35,13 @@ let fields action =
 ;;
 
 let to_json counts =
-  `List (Counts.bindings counts |> List.map (fun (action, n) ->
+  `List (Counts.bindings counts.outcomes |> List.map (fun (action, n) ->
     `Assoc (fields action @ [ "confirmed", `Int n ])))
 ;;
 
 (* Interpret each applied assignment once, before writing the log. Use
    precisely the same action for its payload and for the candidate count. *)
-let entries changes =
+let entries (batch : Ledger.applied_batch) =
   let emit totals (change : Ledger.applied_assignment) =
     let write action key summary fact payload =
       let totals = Counts.update action
@@ -69,5 +73,6 @@ let entries changes =
       write Excluded "excluded" (Printf.sprintf "Excluded fact (%s)" reason)
         fact [ "reason", `String reason ]
   in
-  List.fold_left_map emit empty changes
+  let outcomes, rows = List.fold_left_map emit Counts.empty batch.changes in
+  { outcomes; join_support_gains = batch.join_support_gains }, rows
 ;;

@@ -128,38 +128,45 @@ let stage_of ~supporting_keepers ~has_source_bound =
   | [] | [ _ ] -> Observed
   | _ :: _ :: _ -> if has_source_bound then Crystallized else Consolidated
 
+type support =
+  { keepers : String_set.t
+  ; facts : int
+  ; file_bound : bool
+  }
+
+let no_support = { keepers = String_set.empty; facts = 0; file_bound = false }
+
+let support_for groups id =
+  Option.value (String_map.find_opt id groups) ~default:no_support
+;;
+
+let include_member groups id fact =
+  let prior = support_for groups id in
+  String_map.add id
+    { keepers = String_set.add (fact_keeper_id fact) prior.keepers
+    ; facts = prior.facts + 1
+    ; file_bound = prior.file_bound || fact_is_source_bound fact }
+    groups
+;;
+
+let collect_support t ~wanted =
+  Fact_map.fold (fun fact disposition groups ->
+    match disposition with
+    | Claim_member id when wanted id -> include_member groups id fact
+    | Claim_member _ | Conflict_member _ | Excluded _ -> groups)
+    t.dispositions String_map.empty
+;;
+
+let provenance claim_id claim { keepers; facts; file_bound } =
+  let supporting_keepers = String_set.elements keepers in
+  let stage = stage_of ~supporting_keepers ~has_source_bound:file_bound in
+  { claim_id; claim; stage; supporting_keepers; support_count = facts; has_source_bound = file_bound }
+;;
+
 let claim_provenance_table t =
-  let grouped =
-    Fact_map.fold
-      (fun fact disposition acc ->
-         match disposition with
-         | Claim_member id ->
-           let keeper = fact_keeper_id fact in
-           let sb = fact_is_source_bound fact in
-           let prev_keepers, prev_count, prev_sb =
-             match String_map.find_opt id acc with
-             | Some entry -> entry
-             | None -> String_set.empty, 0, false
-           in
-           String_map.add
-             id
-             (String_set.add keeper prev_keepers, prev_count + 1, prev_sb || sb)
-             acc
-         | Conflict_member _ | Excluded _ -> acc)
-      t.dispositions
-      String_map.empty
-  in
-  String_map.mapi
-    (fun claim_id claim ->
-       let keepers_set, support_count, has_source_bound =
-         match String_map.find_opt claim_id grouped with
-         | Some entry -> entry
-         | None -> String_set.empty, 0, false
-       in
-       let supporting_keepers = String_set.elements keepers_set in
-       let stage = stage_of ~supporting_keepers ~has_source_bound in
-       { claim_id; claim; stage; supporting_keepers; support_count; has_source_bound })
-    t.claims
+  let groups = collect_support t ~wanted:(fun _ -> true) in
+  String_map.mapi (fun id text -> provenance id text (support_for groups id)) t.claims
+;;
 
 let claim_provenance t ~claim_id =
   String_map.find_opt claim_id (claim_provenance_table t)
@@ -1042,19 +1049,45 @@ type applied_assignment =
   | Conflict_joined of { fact : fact_ref; conflict_id : string }
   | Fact_excluded of { fact : fact_ref; reason : string }
 
+type applied_batch = { changes : applied_assignment list; join_support_gains : int }
+
+(* [apply_plan] only adds dispositions. Read prior support once, restricted
+   to the actual destinations, then add the plan's sources. Comparing sets
+   avoids attributing the gain to an arbitrary one of several new sources. *)
+let batch_support current ledger plan =
+  let members = List.filter_map (fun ({ fact; _ } : assignment) ->
+    match disposition ledger fact with
+    | Some (Claim_member id) -> Some (id, fact)
+    | Some (Conflict_member _ | Excluded _) | None -> None) plan.ordered in
+  match members with
+  | [] -> String_map.empty, 0
+  | _ :: _ ->
+    let touched = List.fold_left (fun ids (id, _) -> String_set.add id ids) String_set.empty members in
+    let before = collect_support current ~wanted:(fun id -> String_set.mem id touched) in
+    let after = List.fold_left (fun groups (id, fact) -> include_member groups id fact) before members in
+    let gains = String_map.fold (fun id group total ->
+      let previous = (support_for before id).keepers in
+      let added = String_set.cardinal (String_set.diff group.keepers previous) in
+      (* The creator of a new group supplies its first supporter. *)
+      total + if String_map.mem id current.claims then added else added - 1) after 0 in
+    let resolved = String_map.filter_map (fun id group ->
+      Option.map (fun text -> provenance id text group) (claim_text ledger id)) after in
+    resolved, gains
+;;
+
 (* Resolve the whole group before reporting anyone's corroboration stage.
    A join can change the stage of its creator in this same plan. *)
 let apply_plan_locked ~base_path plan =
   update_with_result ~base_path (fun current ->
     let* ledger = apply_plan current plan |> Result.map_error apply_error_to_string in
-    let provenance = lazy (claim_provenance_table ledger) in
+    let provenance, join_support_gains = batch_support current ledger plan in
     let recorded ({ fact; decision } : assignment) =
       let membership = disposition ledger fact in
       let missing = Error "assignment lacks a matching ledger destination" in
       let claim () =
         match membership with
         | Some (Claim_member id) ->
-          String_map.find_opt id (Lazy.force provenance)
+          String_map.find_opt id provenance
           |> Option.to_result ~none:"assigned claim lacks provenance"
         | Some (Conflict_member _ | Excluded _) | None -> missing
       in
@@ -1083,4 +1116,4 @@ let apply_plan_locked ~base_path plan =
          | Some (Claim_member _ | Conflict_member _) | None -> missing)
     in
     let+ changes = Masc_result_list.map recorded plan.ordered in
-    ledger, changes)
+    ledger, { changes; join_support_gains })

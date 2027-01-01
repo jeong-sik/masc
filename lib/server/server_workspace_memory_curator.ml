@@ -556,8 +556,8 @@ let record_answer ~base_path plan =
         ~author:"workspace-memory-curator"
         ~expected_changes:(List.length assignments)
         ~apply_and_entries:(fun () ->
-          let+ ledger, changes = Ledger.apply_plan_locked ~base_path plan in
-          let outcomes, entries = Assignments.entries changes in
+          let+ ledger, batch = Ledger.apply_plan_locked ~base_path plan in
+          let outcomes, entries = Assignments.entries batch in
           (ledger, outcomes), entries)
     in
     applied_ledger, Option.map (fun committed_at -> { outcomes; committed_at }) committed_at)
@@ -1224,7 +1224,8 @@ module Status = struct
                ; "committed_at", `String last.committed_at ]
     in
     `Assoc [ "since", time since; "confirmed", `Int (Assignments.confirmed totals)
-           ; "batches", `Int batches; "latest", latest; "outcomes", Assignments.to_json totals ]
+           ; "batches", `Int batches; "latest", latest; "outcomes", Assignments.to_json totals
+           ; "join_support_gains", `Int (Assignments.join_support_gains totals) ]
   ;;
 
   let coverage_json (coverage : coverage) =

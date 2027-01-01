@@ -25,6 +25,7 @@ const AssignmentHistorySchema = Schema.Struct({
   confirmed: Schema.NonNegativeInt,
   batches: Schema.NonNegativeInt,
   outcomes: Schema.optional(Schema.Unknown),
+  join_support_gains: Schema.optional(Schema.Unknown),
   latest: Schema.NullOr(Schema.Struct({
     committed_at: Schema.String,
     confirmed: Schema.Int.pipe(Schema.positive()),
@@ -278,7 +279,7 @@ function outcomeKey(row: AssignmentOutcome) {
 // Each confirmed assignment must appear in exactly one count. Reject an
 // inconsistent breakdown independently of the receipt and the current pass.
 function outcomeRows(
-  { confirmed, outcomes }: AssignmentHistory,
+  { confirmed, outcomes, join_support_gains: gains }: AssignmentHistory,
   id: string,
   expanded: boolean,
   toggle: () => void,
@@ -292,13 +293,29 @@ function outcomeRows(
     || rows.value.reduce((total, row) => total + row.confirmed, 0) !== confirmed) return unavailable
   let claims = 0
   let multiple = 0
+  let joins = 0
+  let joinsWithPeers = 0
   for (const row of rows.value) {
     if ('stage' in row) {
       claims += row.confirmed
       if (support[row.stage].multiple) multiple += row.confirmed
+      if (row.kind === 'claim_joined') {
+        joins += row.confirmed
+        if (support[row.stage].multiple) joinsWithPeers += row.confirmed
+      }
     }
   }
+  // The locked ledger compares supporters before and after each batch.
+  // Joining an already multi-Keeper claim need not add another Keeper.
+  const supportChange = gains === undefined || joins === 0 ? null
+    : typeof gains === 'number' && Number.isSafeInteger(gains) && gains >= 0 && gains <= joinsWithPeers
+      ? html`<div className="kn-curator-counts" role="group" aria-label="주장별 지지 변화">
+          <span>합류 ${count(joins)}건</span>
+          <strong>새 지지 ${count(gains)}건</strong>
+        </div>`
+      : html`<div>지지 Keeper 추가 건수를 확인할 수 없습니다.</div>`
   return html`<div><dt>누적 내역</dt><dd>
+    ${supportChange}
     <button type="button" className="btn-ghost kn-btn-compact kn-curator-toggle"
       aria-expanded=${expanded} aria-controls=${expanded ? id : undefined} onClick=${toggle}>
       <span aria-hidden="true">${expanded ? '▾' : '▸'}</span>
@@ -314,6 +331,7 @@ function outcomeRows(
         </li>`)}
       </ul>
       <span>묶음을 기록할 때의 근거입니다. 같은 주장에 속한 기억도 각각 셉니다.</span>
+      ${supportChange && html`<div>각 주장에 새로 합류한 Keeper마다 새 지지 1건을 셉니다. 이미 지지한 Keeper가 근거를 보태면 합류 건수만 늘어납니다.</div>`}
     </div>`}
   </dd></div>`
 }

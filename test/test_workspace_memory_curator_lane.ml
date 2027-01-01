@@ -3006,7 +3006,10 @@ let test_assignment_support () =
           else ["claim_created", Some "observed", 1; "claim_joined", Some "observed", 1;
                 "fact_excluded", None, 1]
         in
-        check_outcomes "support uses the final typed groups" expected (assignment_history base_path);
+        let history = assignment_history base_path in
+        check_outcomes "support uses the final typed groups" expected history;
+        check int "a second Keeper adds support but a second fact alone does not"
+          (if file then 1 else 0) (member "join_support_gains" history |> Yojson.Safe.Util.to_int);
         check int "the assignments concern one claim" 1 (claim_count base_path)))
   in
   exercise ~file:false;

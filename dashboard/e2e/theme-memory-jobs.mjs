@@ -32,6 +32,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   const history = {
     since: new Date(Date.parse(started) - 3600_000).toISOString(), confirmed: 27, batches: 4,
     latest: { confirmed: 6, committed_at: new Date(Date.parse(started) - 60_000).toISOString() },
+    join_support_gains: 0,
     outcomes: [
       { kind: 'claim_created', stage: 'observed', confirmed: 12 },
       { kind: 'claim_joined', stage: 'observed', confirmed: 14 },
@@ -113,6 +114,8 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert(await revisit.isVisible())
   const recorded = snapshot => [snapshot.confirmed, snapshot.batches, snapshot.latest.confirmed]
   const breakdown = region.getByRole('list', { name: '확정 당시 분류 내역' })
+  const supportChange = region.getByRole('group', { name: '주장별 지지 변화' })
+  const support = () => supportChange.locator('data').evaluateAll(nodes => nodes.map(n => Number(n.value)))
   const toggle = row('누적 내역').getByRole('button')
   const checkSummary = async (claims, multiple, expanded) => {
     assert.deepEqual(await toggle.locator('data').evaluateAll(nodes => nodes.map(n => Number(n.value))),
@@ -130,6 +133,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
     .evaluateAll(nodes => nodes.map(node => node.dateTime))
   assert.deepEqual(await values('누적 분류'), recorded(history))
   await checkSummary(27, 1, false)
+  assert.deepEqual(await support(), [15, history.join_support_gains])
   assert.deepEqual(await values('직전 정리'), [disabled.subjects, disabled.confirmed])
   assert.deepEqual(await values('직전 수집'), previous)
   const retention = pass => row(pass).getByRole('status').getByText(/이전 근거를 철회하지 않습니다/)
@@ -148,6 +152,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   const updated = {
     since: history.since, confirmed: history.confirmed + progress.confirmed, batches: history.batches + 2,
     latest: { confirmed: 5, committed_at: new Date().toISOString() },
+    join_support_gains: 2,
     outcomes: [
       { kind: 'claim_created', stage: 'observed', confirmed: 14 },
       { kind: 'claim_joined', stage: 'observed', confirmed: 15 },
@@ -191,6 +196,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.equal(await searchProblems.getByRole('listitem').count(), 2)
   assert.deepEqual(await values('이번 정리'), [progress.subjects, progress.confirmed])
   assert.deepEqual(await values('누적 분류'), recorded(updated))
+  assert.deepEqual(await support(), [18, updated.join_support_gains])
   await checkSummary(32, 3, true)
   await checkOutcomes(updated)
   assert.deepEqual(await values('직전 정리'), [disabled.subjects, disabled.confirmed])
@@ -267,6 +273,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   await region.getByRole('status').waitFor()
   assert.equal(await region.locator('details, dl, code, time, data').count(), 0)
   assert.equal(await breakdown.count(), 0)
+  assert.equal(await supportChange.count(), 0)
   assert.equal(await queues.count(), 0)
   assert.equal(await searchProblems.count(), 0)
   assert.equal(await reasons.count(), 0)

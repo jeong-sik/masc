@@ -901,10 +901,79 @@ let test_curator_and_corrupt_world () =
     [inventory; index; conflicts; detail a; `Assoc ["query", `String "nine"]; `Assoc ["query", `String "noon"]]
 ;;
 
+let profile_relations () =
+  let module Db = Masc.World_memory_db in
+  let module Facts = Masc.World_memory_facts in
+  let module Search = Masc.World_memory_search in
+  let actor = "writer" and hidden = "withheld" and now = 100. in
+  let reads_keeper = String.equal actor in
+  let exercise size = with_workspace @@ fun base_path ->
+    let write f = Db.write ~base_path ~actor ~now (fun db -> f db; Ok ()) |> world in
+    let keep i = i mod 7 <> 1 in
+    let visible = List.init size Fun.id |> List.filter keep |> List.length in
+    let claim i =
+      Printf.sprintf "전체기록 %06d %s" i (if i = 0 then "남쪽갑문" else "운항일지") in
+    let ids = Array.init size (fun i -> World.fact_id_of_claim ~scope:(World.Shared "workspace") ~claim:(claim i)) in
+    let peers = Hashtbl.create size in
+    Array.iter (fun id -> Hashtbl.add peers id []) ids;
+    write (fun db ->
+      Array.iteri (fun i fact_id ->
+        let keeper_id = if keep i then actor else hidden in
+        let provenance = World.Proposed_by { keeper_id; source_fact_ids = ["item"]; board_threads = [] } in
+        let fact = Masc.World_memory_write.fact ~scope:"workspace" ~claim:(claim i)
+            ~facets:[] ~provenance |> require in
+        ignore (Facts.put_on db ~fact_id ~actor:keeper_id ~now ~category:Fact ~lifecycle:Working fact |> world)) ids);
+    let reason = String.make 200 'a' in
+    let connect db delta =
+      let kind = if delta = 1 || delta = 4 then World.Contradicts else World.Refines in
+      Array.iteri (fun i from_fact_id ->
+        let j = (i + delta) mod size in
+        let to_fact_id = ids.(j) in
+        ignore (Facts.add_edge_on db ~actor ~now ~from_fact_id ~to_fact_id ~kind ~reason |> world);
+        if kind = World.Contradicts && keep i && keep j then (
+          let add a b = Hashtbl.replace peers a (b :: Hashtbl.find peers a) in
+          add from_fact_id to_fact_id; add to_fact_id from_fact_id)) ids
+    in
+    let queries =
+      [ "one", "남쪽갑문", 5, 1; "page", "전체기록", 5, visible;
+        "count", "전체기록", 0, visible; "missing", "북쪽갑문", 5, 0 ] in
+    let order = Hashtbl.create 4 in
+    let measure degree pass (key, query, limit, total) =
+      let bytes = Gc.allocated_bytes () and clock = Unix.gettimeofday () and cpu = Sys.time () in
+      let page = Search.find ~base_path ~reads_keeper ~query ~limit |> world in
+      let time = Unix.gettimeofday () -. clock and elapsed = Sys.time () -. cpu in
+      let allocated = Gc.allocated_bytes () -. bytes in
+      if page.total_matches <> total || List.length page.hits <> min total limit then
+        failf "wrong page for %s (%d/%d, expected %d)" key (List.length page.hits) page.total_matches total;
+      let count = ref 0 in
+      let identity = List.map (function
+        | Search.Resource_hit _ -> fail "unexpected resource"
+        | Search.Fact_hit (hit, fact) ->
+          let expected = Hashtbl.find peers fact.fact_id |> List.sort_uniq String.compare in
+          if expected <> hit.conflicting_fact_ids then fail "wrong number, order or visibility of direct peers";
+          count := !count + List.length expected;
+          fact.fact_id) page.hits in
+      (match Hashtbl.find_opt order key with
+       | None -> Hashtbl.add order key identity
+       | Some first when first = identity -> ()
+       | Some _ -> fail "adding edges changed the ranked page");
+      if pass > 0 then Printf.eprintf "EDGE_TRIAL,%d,%d,%s,%d,%d,%d,%d,%.5f,%.5f,%.0f\n%!"
+        size (size * degree) key pass total (List.length identity) !count (time *. 1000.) (elapsed *. 1000.) allocated
+    in
+    List.iter (fun (degree, new_steps) ->
+      if new_steps <> [] then write (fun db -> List.iter (connect db) new_steps);
+      for pass = 0 to 12 do
+        List.iter (measure degree pass) (if pass mod 2 = 0 then queries else List.rev queries)
+      done) [0, []; 1, [1]; 4, [2;3;4]]
+  in
+  List.iter exercise [128; 2000]
+;;
+
 let () =
   run "Keeper shared memory reads"
     [ "conflicts",
-      [ test_case "Curator source groups and conflicts remain separate from World edges" `Quick
+      [ test_case "read a page with a fixed authority as links accumulate" `Quick profile_relations
+      ; test_case "Curator source groups and conflicts remain separate from World edges" `Quick
           test_visible_curator_classification_of_world_sources
       ; test_case "visible term coverage" `Quick test_term_coverage_and_privacy
       ; test_case "visible literal evidence ranks independently of stem relatives" `Quick

@@ -534,10 +534,12 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   })
   const resultBytes = Buffer.byteLength(longResult)
   assert(resultBytes > logLimit)
+  let originalReady = false
   await page.route(url => url.origin === origin && url.pathname === base + 'tool-result', route => {
     const query = new URL(route.request().url()).searchParams
     originalRequests.push([route.request().method(), query.get('execution_id')])
     assert.equal(query.has('question') || query.has('query'), false)
+    if (!originalReady) return route.fulfill({ json: { state: 'pending', keeper, execution_id: 'station' } })
     return route.fulfill({ json: {
       state: 'page', keeper, execution_id: 'station', is_error: false, recorded_bytes: resultBytes,
       source_id: 'd'.repeat(64), body_sha256: createHash('sha256').update(longResult).digest('hex'),
@@ -648,8 +650,12 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   assert.deepEqual(originalRequests, [])
   assert.equal(await asked.getByText(/후보 7건 검토/).count(), 0)
   await asked.getByRole('button', { name: '실행 원본에서 판정 확인' }).click()
-  await asked.getByText(/근거가 서로 엇갈립니다.*후보 7건 검토/).waitFor()
+  await asked.getByText('실행 원본이 아직 준비되지 않았습니다.').waitFor()
   assert.deepEqual(originalRequests, [['GET', 'station']])
+  originalReady = true
+  await asked.getByRole('button', { name: '원본 다시 확인' }).click()
+  await asked.getByText(/근거가 서로 엇갈립니다.*후보 7건 검토/).waitFor()
+  assert.deepEqual(originalRequests, [['GET', 'station'], ['GET', 'station']])
   assert.equal(await activities.getByText(/관측 기록의 세부 수치/).count(), 0)
   assert.deepEqual(memoryRequests, [samples.find(item => item.index.absolute_turn === 1).index.turn_ref])
   assert.equal(await activities.locator('[data-outcome=failed]').count(), 1)

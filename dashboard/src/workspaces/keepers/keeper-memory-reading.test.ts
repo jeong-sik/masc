@@ -574,30 +574,38 @@ it('recovers only a complete judgment from the same recorded execution after the
   const call = { turnRef, tool: 'keeper_memory_search', input, output, truncatedTo: cut, resultBytes: bytes(raw) }
   const requests: URL[] = []
   const source = 'c'.repeat(64)
+  let changedSource = true
+  let pending = true
+  let release!: () => void
+  const reply = new Promise<void>(resolve => { release = resolve })
   vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(path instanceof Request ? path.url : String(path), window.location.origin)
     if (url.pathname === '/api/v1/keepers/test/tool-result') {
       requests.push(url)
       const id = url.searchParams.get('execution_id')!
       const next = url.searchParams.has('offset')
+      if (id === 'late') await reply
+      if (id === 'pending' && pending) {
+        return Response.json({ keeper: 'test', execution_id: id, state: 'pending' })
+      }
       const body = id === 'other' ? JSON.stringify({ ...result, question: '다른 질문' }) : raw
       const half = Math.floor(body.length / 2)
       const offset = next ? bytes(body.slice(0, half)) : 0
       const content = next ? body.slice(half) : body.slice(0, half)
       return Response.json({
         keeper: 'test', execution_id: id, state: 'page', is_error: false,
-        source_id: next && id === 'changed' ? 'd'.repeat(64) : source, recorded_bytes: bytes(body),
+        source_id: next && id === 'changed' && changedSource ? 'd'.repeat(64) : source, recorded_bytes: bytes(body),
         page: { ok: true, offset, next_offset: offset + bytes(content), total_bytes: bytes(body),
           encoding: 'utf-8', content, eof: next },
       })
     }
     return toolCallsReply(toolCallsRead(path, init)!, { from: 90, until: 110, calls:
-      ['valid', 'changed', 'other'].map(executionId => ({ ...call, executionId })) })
+      ['valid', 'changed', 'other', 'pending', 'late'].map(executionId => ({ ...call, executionId })) })
   }))
   const view = render(html`<${MemoryTurnTools} keeper="test" turnRef=${turnRef} />`)
   fireEvent.click(view.getByRole('button', { name: '기억 도구 기록 보기' }))
   const list = await view.findByRole('list', { name: '기억 도구 실행 기록' })
-  const [valid, changed, other] = within(list).getAllByRole('listitem')
+  const [valid, changed, other, waiting, late] = within(list).getAllByRole('listitem')
   expect(requests).toEqual([])
   const open = (row: HTMLElement) => fireEvent.click(within(row).getByRole('button', { name: '실행 원본에서 판정 확인' }))
   open(valid!)
@@ -607,13 +615,29 @@ it('recovers only a complete judgment from the same recorded execution after the
   expect(Number(requests[1]!.searchParams.get('offset'))).toBe(bytes(raw.slice(0, Math.floor(raw.length / 2))))
   expect(requests.some(url => url.searchParams.has('question') || url.searchParams.has('query'))).toBe(false)
   open(changed!)
-  expect(await within(changed!).findByText(/원본 전체를 확인할 수 없습니다/)).toBeTruthy()
+  const retry = await within(changed!).findByRole('button', { name: '실행 원본 다시 불러오기' })
+  expect(within(changed!).queryByText(/모델 판단/)).toBeNull()
   open(other!)
   expect(await within(other!).findByText(/같은 질문의 판정과 근거 수를 확인할 수 없습니다/)).toBeTruthy()
   expect(within(list).getAllByText(/모델 판단/)).toHaveLength(1)
   expect(list.textContent).not.toContain('별도 검수표')
+  changedSource = false
+  fireEvent.click(retry)
+  expect(await within(changed!).findByText(/모델 판단.*2건 반환/)).toBeTruthy()
+  expect(requests.filter(url => url.searchParams.get('execution_id') === 'changed')
+    .map(url => url.searchParams.has('offset'))).toEqual([false, true, false, true])
+  open(waiting!)
+  const check = await within(waiting!).findByRole('button', { name: '원본 다시 확인' })
+  expect(within(waiting!).queryByText(/모델 판단/)).toBeNull()
+  pending = false
+  fireEvent.click(check)
+  expect(await within(waiting!).findByText(/모델 판단.*2건 반환/)).toBeTruthy()
+  open(late!)
+  await waitFor(() => expect(requests.at(-1)?.searchParams.get('execution_id')).toBe('late'))
   act(() => { bumpPermissionRevision() })
   await waitFor(() => expect(view.queryByRole('list', { name: '기억 도구 실행 기록' })).toBeNull())
+  await act(async () => { release(); await reply })
+  expect(requests.filter(url => url.searchParams.get('execution_id') === 'late')).toHaveLength(1)
   expect(view.queryByText(/모델 판단/)).toBeNull()
 })
 

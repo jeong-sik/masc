@@ -25,6 +25,7 @@ import {
   gqlScheduledAutomationPageData,
   gqlScheduledAutomationUnavailableData,
 } from '../../test-support/gate-graphql'
+import { scheduleGet } from '../../test-support/schedule-get'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
 
 vi.mock(import('../../core/transport'), async (importOriginal) => ({
@@ -161,6 +162,8 @@ function registered(input: unknown) {
     ...lookup.request,
     schedule_id: input.schedule_id,
     schedule_instance_id: 'new-instance',
+    requested_by: { id: makeSignedInSession().accountId, kind: 'human_operator' },
+    scheduled_by: { id: makeSignedInSession().accountId, kind: 'human_operator' },
     prior_instance_ids: [],
     due_at: due, next_due_at: due, due_at_iso: input.due_at_iso, next_due_at_iso: input.due_at_iso,
     payload: { kind: 'masc.keeper_wake', body: { keeper_name: KEEPER, message: input.message } },
@@ -282,6 +285,41 @@ describe('Keeper schedules card', () => {
     expect(fireEvent.keyDown(create, { key: 'Enter', repeat: true, isComposing: true })).toBe(true)
   })
 
+  it('lets the operator correct only the Keeper spelling after a refusal before storage', async () => {
+    answerPage(listing([]))
+    const view = renderCard()
+    await waitFor(() => expect(pagesAsked()).toHaveLength(1))
+    fireEvent.click(button(view.container, '새 예약'))
+    fireEvent.change(field('keeper'), { target: { value: 'Porter' } })
+    fireEvent.change(field('message'), { target: { value: 'Do not lose this prompt' } })
+    fireEvent.change(document.querySelector('.wk-schedule-form input[type="date"]')!, { target: { value: '2030-01-02' } })
+    fireEvent.change(field('when'), { target: { value: '03:04' } })
+    vi.mocked(apiMutate).mockImplementation(async (_method, _url, input) => {
+      const data = registered(input)
+      if (isRecord(input) && input.keeper_name === 'Porter') {
+        return err({ kind: 'validation', status: 400, code: null, message: 'Invalid Keeper name', retryable: false,
+          body: { ok: false, data: { status: 'error', message: 'Invalid Keeper name' },
+            schedule_creation: { schedule_id: data.schedule_id, tool_name: 'masc_schedule_create',
+              effect_disposition: 'proven_pre_effect' } } }) as never
+      }
+      return ok({ ok: true, data }) as never
+    })
+    submitDialog()
+    await waitFor(() => expect(document.querySelector('.wk-schedule-form [role="alert"]')).not.toBeNull())
+    expect(field('message').value).toBe('Do not lose this prompt')
+    expect(field('keeper').matches(':disabled')).toBe(false)
+    expect(apiMutate).toHaveBeenCalledTimes(1)
+    fireEvent.change(field('keeper'), { target: { value: KEEPER } })
+    submitDialog()
+    await waitFor(() => expect(document.querySelector('.wk-schedule-form')).toBeNull())
+    const calls = vi.mocked(apiMutate).mock.calls
+    expect(calls).toHaveLength(2)
+    const first = calls[0]![2]
+    expect(first).toMatchObject({ keeper_name: 'Porter', message: 'Do not lose this prompt' })
+    if (!isRecord(first)) throw new Error('Expected a creation request')
+    expect(calls[1]![2]).toEqual({ ...first, keeper_name: KEEPER })
+  })
+
   it('keeps the id and the message when a success lacks a row, then recognizes the earlier creation', async () => {
     answerPage(listing([]))
     const view = renderCard()
@@ -298,14 +336,31 @@ describe('Keeper schedules card', () => {
     expect(apiMutate).toHaveBeenCalledTimes(1)
     const input = vi.mocked(apiMutate).mock.calls[0]![2]
     const existing = registered(input)
-    const data = { status: 'error', error_kind: 'schedule_already_exists', schedule_id: existing.schedule_id,
-      existing_instance_id: existing.schedule_instance_id, existing }
-    vi.mocked(apiMutate).mockResolvedValueOnce(
-      err({ kind: 'validation', status: 400, message: 'duplicate', body: { ok: false, data } }) as never,
-    )
-    submitDialog()
-    await waitFor(() => expect(document.querySelector('.wk-schedule-form')).toBeNull())
-    expect(vi.mocked(apiMutate).mock.calls[1]![2]).toEqual(input)
+    const reads: string[] = []
+    const actor = { kind: 'human_operator', id: makeSignedInSession().accountId }
+    const answers = [
+      { requested_by: actor, scheduled_by: { ...actor, id: 'another-operator' } },
+      { requested_by: { ...actor, kind: 'automated_actor' }, scheduled_by: actor },
+      { requested_by: actor, scheduled_by: actor },
+    ]
+    const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) =>
+      scheduleGet(JSON.parse(String(init?.body)), id => {
+        reads.push(id)
+        return { ...existing, ...answers.shift() }
+      }))
+    try {
+      for (let index = 1; index <= 3; index++) {
+        await waitFor(() => expect(button(document.body, '등록 결과 확인').getAttribute('aria-disabled')).toBe('false'))
+        expect(field('message').value).toBe('Only once')
+        submitDialog()
+        await waitFor(() => expect(reads).toHaveLength(index))
+      }
+      await waitFor(() => expect(document.querySelector('.wk-schedule-form')).toBeNull())
+    } finally {
+      request.mockRestore()
+    }
+    expect(apiMutate).toHaveBeenCalledTimes(1)
+    expect(reads).toEqual(Array(3).fill(existing.schedule_id))
     expect(shellToasts.value.map(t => t.tone)).toEqual(['info'])
   })
 

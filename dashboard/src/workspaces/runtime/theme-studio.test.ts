@@ -17,6 +17,7 @@ import { RoutedScreen } from '../../test-support/routed-screen'
 import { AddonsTab } from './addons-tab'
 import { AddonSchedulesCard, SCHEDULE_CANCEL_TOOL_PATH, SCHEDULE_CREATE_TOOL_PATH, SCHEDULE_UPDATE_TOOL_PATH } from './addon-schedules-card'
 import { THEME_BRIEF_LIMIT, THEME_STUDIO_PACKAGE } from './theme-studio-contract'
+import { scheduleGet } from '../../test-support/schedule-get'
 import { cancelledLane, storedLane } from '../../test-support/lane-schedule'
 import type { LaneAddonInstanceRow } from './types'
 
@@ -36,6 +37,7 @@ interface Fixture {
   worker?: Partial<LaneAddonInstanceRow> | null
   declaration?: Partial<LaneAddonFixtureDeclaration>
   create?: (id: string) => Response
+  lookup?: (id: string) => unknown
   edit?: () => void
   cancel?: () => void
   check?: () => Promise<Response>
@@ -107,6 +109,7 @@ function serve(read: () => Response | Promise<Response> = () => schedules(), fix
     if (init?.method !== 'POST' || gql) return Response.json({})
     const body: unknown = JSON.parse(String(init.body))
     if (!isRecord(body)) throw new Error('Expected an object in the request')
+    if (path === '/mcp' && fixture.lookup) return scheduleGet(body, fixture.lookup)
     writes.push({ path, body })
     if (path === modelPath) {
       settings = { ...settings, revision: 'r2', jobs: [makeJob(job, order.steps, { answersNow: order.answersNow })] }
@@ -338,11 +341,14 @@ it.each([false, true])('recovers a lost reply without creating another schedule 
   const stored = new Set<string>()
   let visible = !delayed
   const { writes } = serve(() => schedules(...(visible ? [...stored].map(id => saved(id, brief)) : [])), {
+    lookup(id) {
+      if (!stored.has(id)) throw new Error('Wrong schedule ID')
+      visible = true
+      return storedLane({ schedule_id: id, installation_id: installation, action: { kind: 'compose', brief } },
+        `original-${id}`, operator.accountId, Date.parse('2026-12-27T23:59:00Z'), Date.parse('2026-12-28T00:00:00Z'), daily)
+    },
     create(id) {
-      if (stored.has(id)) {
-        visible = true
-        return Response.json({ ok: false, message: '이미 등록한 예약' }, { status: 400 })
-      }
+      if (stored.has(id)) throw new Error('Retried a create instead of looking it up')
       stored.add(id)
       if (stored.size === 1) throw new TypeError('Lost reply after storing')
       return Response.json({ ok: true, data: { schedule_id: id } }, { status: 201 })
@@ -361,7 +367,7 @@ it.each([false, true])('recovers a lost reply without creating another schedule 
   await waitFor(() => expect(view.queryByTestId('addon-schedule-form')).toBeNull())
   const id = view.getByTestId('addon-schedule-row').getAttribute('data-schedule-id')
   expect(isUuid(id)).toBe(true)
-  expect(writes.map(entry => entry.body.schedule_id)).toEqual(delayed ? [id, id] : [id])
+  expect(writes.map(entry => entry.body.schedule_id)).toEqual([id])
   expect(stored.size).toBe(1)
   const another = beginDaily(view, brief)
   await act(async () => fireEvent.click(another))

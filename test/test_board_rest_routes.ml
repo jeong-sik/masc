@@ -515,10 +515,10 @@ let test_schedule_create_actor_comes_from_auth () =
   with_authenticated_activity_router
     ~prefix:"schedule-create-http-actor-"
   @@ fun ~fx:_ ~base_path:_ ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_post ~worker:_ ~worker_actor:_ ->
-  let body ?(due = ("due_in_sec", `Int 3600)) extra =
+  let body ?(keeper = "http-keeper") ?(due = ("due_in_sec", `Int 3600)) extra =
     `Assoc
       ([ "schedule_id", `String "sched-http-create"
-       ; "keeper_name", `String "http-keeper"
+       ; "keeper_name", `String keeper
        ; "message", `String "wake"
        ; due
        ; "allow_unregistered_keeper", `Bool true
@@ -531,7 +531,7 @@ let test_schedule_create_actor_comes_from_auth () =
       ~path:"/api/v1/tools/masc_schedule_create"
       ~extra_headers:[ "X-Masc-Agent", "forged-header-actor" ] ~body ()
   in
-  let forged_status, _ =
+  let forged_status, forged =
     post (body [ "scheduled_by_id", `String "forged-body-actor" ])
   in
   check int "a body naming an actor is refused" 400 forged_status;
@@ -539,13 +539,23 @@ let test_schedule_create_actor_comes_from_auth () =
   check int "a past creation is refused" 400 status;
   let check_failure expected reply =
     let open Yojson.Safe.Util in
+    check bool "creation failed" false (reply |> member "ok" |> to_bool);
+    check string "failure data" "error" (reply |> member "data" |> member "status" |> to_string);
     let receipt = member "schedule_creation" reply in
     check string "the schedule" "sched-http-create" (receipt |> member "schedule_id" |> to_string);
     check string "the tool" "masc_schedule_create" (receipt |> member "tool_name" |> to_string);
     check string "admission" expected (receipt |> member "effect_disposition" |> to_string)
   in
+  check_failure "proven_pre_effect" forged;
   check_failure "proven_pre_effect" past;
-  check int "nothing stored for the forged body" 0
+  let status, invalid_name = post (body ~keeper:"Porter" []) in
+  check int "an invalid Keeper spelling is refused" 400 status;
+  check_failure "proven_pre_effect" invalid_name;
+  let status, ambiguous = post (body [ "schedule_id", `String "other"; "unknown", `Int 1 ]) in
+  check int "ambiguous draft is refused" 400 status;
+  check bool "the server does not guess the id" true
+    (Yojson.Safe.Util.member "schedule_creation" ambiguous = `Null);
+  check int "no refused draft reached the ledger" 0
     (List.length (Schedule_store.read_state config).schedules);
   let status, _ = post (body []) in
   check int "create accepted" 201 status;

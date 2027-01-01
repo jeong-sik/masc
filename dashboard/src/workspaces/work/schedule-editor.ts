@@ -5,6 +5,7 @@ import { preventRepeatedEnter } from '../../lib/keyboard'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type SubmitEvent as ReactSubmitEvent, type SyntheticEvent } from 'react'
 import { DialogOverlay } from '../../components/common/dialog'
 import type { ScheduleRow } from './schedule-observation'
+import { pendingScheduleCreation } from './schedule-lookup'
 import { newWhenEdit, storedWhenEdit, whenEditArguments, type WhenEdit } from './schedule-when'
 import { ScheduleWhenEditor } from './schedule-when-editor'
 // The dialog's own styles, so a screen outside Work can open it.
@@ -118,8 +119,11 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
 }) {
   const row = 'row' in dialog ? dialog.row : null
   const definition = row?.definition
-  // Keep the original id if the response is lost and the person resubmits.
+  // Recheck the original body even after its first due time. A later run
+  // may tell us where to look without proving which draft created it.
   const [creationId] = useState(() => dialog.kind === 'create' ? randomUuid() : null)
+  const sent = useRef<Record<string, unknown> | null>(null)
+  const checking = pendingScheduleCreation(creationId)
   const [time, setTime] = useState(() => (row === null ? newWhenEdit(Date.now()) : storedWhenEdit(row, Date.now())))
   const [validation, setValidation] = useState<{ field?: ScheduleField; message: string } | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
@@ -163,6 +167,10 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
     event.preventDefault()
     if (busy || !(event.currentTarget instanceof HTMLFormElement)) return
     setValidation(null)
+    if (checking) {
+      if (sent.current) void onSubmit(sent.current)
+      return
+    }
     try {
       const data = new FormData(event.currentTarget)
       const reason = formText(data, 'reason').trim()
@@ -174,6 +182,7 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
       // The fieldset is disabled while saving. Keep one Tab stop in the dialog,
       // including when Enter submitted from a field rather than the button.
       submitRef.current?.focus()
+      if (dialog.kind === 'create') sent.current = body
       void onSubmit(body)
     } catch (err) {
       setValidation(err instanceof ScheduleFieldError ? err : { message: err instanceof Error ? err.message : String(err) })
@@ -189,7 +198,7 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
           <h2 id="schedule-dialog-title">${titles[dialog.kind]}</h2>
           ${row && html`<p>${row.summary ?? row.scheduleId}</p>`}
         </header>
-        <fieldset disabled=${busy}>
+        <fieldset disabled=${busy || checking}>
           ${edit ? html`
             ${definition?.kind === 'lane' ? html`
               <div className="wk-field">
@@ -252,7 +261,7 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
             onKeyDown=${preventRepeatedEnter} onClick=${onClose}>닫기</button>
           <button type="submit" ref=${submitRef} aria-disabled=${busy} onKeyDown=${preventRepeatedEnter}
             className=${edit ? 'btn-primary' : 'wk-btn-danger'}>
-            ${busy ? '저장 중…' : dialog.kind === 'edit' ? '변경 저장' : dialog.kind === 'create' ? '예약 등록' : titles[dialog.kind]}
+            ${checking ? (busy ? '조회 중…' : '등록 결과 확인') : busy ? '저장 중…' : dialog.kind === 'edit' ? '변경 저장' : dialog.kind === 'create' ? '예약 등록' : titles[dialog.kind]}
           </button>
         </footer>
       </form>

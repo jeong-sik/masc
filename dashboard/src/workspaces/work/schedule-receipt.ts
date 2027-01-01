@@ -4,7 +4,8 @@ import { asNonEmptyString } from '../../lib/json-coerce'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { WEEK_DAYS } from './schedule-calendar'
-import { parseActorKind, readDefinition, readRepeat, type ScheduleRepeat, type ScheduleRow } from './schedule-observation'
+import { parseActorKind, readDefinition, readRepeat, scheduleStatus, type ScheduleRepeat, type ScheduleRow } from './schedule-observation'
+import { parseScheduleStatus } from './schedule-status'
 import { nextRuns } from './schedule-when'
 import { calendarZone } from './schedule-zone'
 
@@ -18,6 +19,14 @@ export interface ScheduleWritten {
 }
 
 type Fields = Readonly<Record<string, unknown>>
+export interface ScheduleAuthor {
+  readonly id: string
+  readonly kind: 'human_operator' | 'automated_actor'
+}
+
+function byActor(value: unknown, actor: ScheduleAuthor): boolean {
+  return text(actor.id) && isRecord(value) && value.id === actor.id && value.kind === actor.kind
+}
 type Timing = ScheduleWritten['timing']
 type Previous = Pick<ScheduleRow, 'scheduleId' | 'scheduleInstanceId' | 'repeat' | 'nextDueAt' | 'dueAt' | 'expiresAtUnix'>
 
@@ -114,7 +123,7 @@ function checkTime(args: Fields, prior: Previous | null, row: Fields): Timing | 
 }
 
 export function scheduleReceipt(
-  kind: ScheduleWriteKind, prior: Previous | null, args: Fields, response: unknown, operator?: string,
+  kind: ScheduleWriteKind, prior: Previous | null, args: Fields, response: unknown, author?: ScheduleAuthor,
 ): Result<ScheduleWritten, string> {
   const id = args.schedule_id
   const unconfirmed = err('예약 원장에서 이 요청의 결과를 확인하지 못했습니다. 다시 보내기 전에 예약을 확인하세요.'
@@ -122,10 +131,10 @@ export function scheduleReceipt(
   if (!text(id) || !isRecord(response) || response.ok !== true || !isRecord(response.data)
     || response.error != null || response.error_code != null
     || (response.success !== undefined && response.success !== true)) return unconfirmed
-  return savedSchedule(kind, prior, args, id, response.data, false, unconfirmed, operator)
+  return savedSchedule(kind, prior, args, id, response.data, false, unconfirmed, author)
 }
 
-export function duplicateSchedule(args: Fields, response: unknown, operator?: string): Result<ScheduleWritten, string> | null {
+export function duplicateSchedule(args: Fields, response: unknown, author?: ScheduleAuthor): Result<ScheduleWritten, string> | null {
   const id = args.schedule_id
   if (!text(id) || !isRecord(response) || response.ok !== false || !isRecord(response.data)
     || (response.success !== undefined && response.success !== false)) return null
@@ -136,20 +145,35 @@ export function duplicateSchedule(args: Fields, response: unknown, operator?: st
   }
   const review = err('이미 등록된 예약입니다. 현재 초안과 일치하는지 확인하지 못했습니다. 변경하려면 기존 예약을 수정하세요. · ' + id)
   if (!isRecord(data.existing) || data.existing.schedule_instance_id !== data.existing_instance_id) return review
-  return savedSchedule('create', null, args, id, data.existing, true, review, operator)
+  return savedSchedule('create', null, args, id, data.existing, true, review, author)
+}
+
+/** A read after a lost response can also see a row owned by another
+ * account. The reader may be authorized to inspect both rows. */
+export function observedSchedule(args: Fields, data: unknown, author: ScheduleAuthor): Result<ScheduleWritten, string> {
+  const id = args.schedule_id
+  const unknown = err('요청한 예약과 일치하는 등록 기록을 확인하지 못했습니다.')
+  if (!text(id) || !isRecord(data)
+    || 'error' in data || 'error_code' in data || ('ok' in data && data.ok !== true)
+    || ('success' in data && data.success !== true)) return unknown
+  const matched = savedSchedule('create', null, args, id, data, true, unknown, author)
+  if (matched.ok || data.schedule_id !== id || !text(data.schedule_instance_id)
+    || !byActor(data.scheduled_by, author) || !byActor(data.requested_by, author)) return matched
+  const status = parseScheduleStatus(data.status)
+  if (typeof status !== 'string') return unknown
+  return err(`같은 번호와 작성자의 현재 예약 상태는 ${scheduleStatus(status)[0]}입니다. 최초 요청과 일치하는지는 확인하지 못했습니다. 예약 이력을 확인하세요.`)
 }
 
 function savedSchedule(
   kind: ScheduleWriteKind, prior: Previous | null, args: Fields, id: string, data: Fields,
-  recovered: boolean, unconfirmed: Result<never, string>, operator?: string,
+  recovered: boolean, unconfirmed: Result<never, string>, author?: ScheduleAuthor,
 ): Result<ScheduleWritten, string> {
   const row = kind === 'cancel' ? data.schedule : data
   if (!isRecord(row) || row.schedule_id !== id || !text(row.schedule_instance_id)) return unconfirmed
-  if (operator !== undefined && (!text(operator) || !isRecord(row.requested_by)
-    || row.requested_by.kind !== 'human_operator' || row.requested_by.id !== operator)) return unconfirmed
+  if (author && !byActor(row.requested_by, author)) return unconfirmed
   const instance = row.schedule_instance_id
   if (kind === 'create') {
-    if (prior || !instant(row.created_at) || row.edited_at !== null
+    if (!author || !byActor(row.scheduled_by, author) || prior || !instant(row.created_at) || row.edited_at !== null
         || !Array.isArray(row.prior_instance_ids) || row.prior_instance_ids.length !== 0) return unconfirmed
   } else {
     if (!prior || id !== prior.scheduleId || !text(prior.scheduleInstanceId)

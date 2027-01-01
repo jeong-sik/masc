@@ -34,6 +34,57 @@ afterEach(() => {
   resetAuthStateForTests()
 })
 
+it.each(['confirmed', 'other schedule', 'other tool', 'unknown'])(
+  'allows editing after a matching pre-effect refusal only (%s)', async condition => {
+    const args = { schedule_id: 'first', keeper_name: 'reviewer', message: 'Original',
+      recurrence_kind: 'one_shot', due_at_iso: '2030-01-01T00:00:00Z' }
+    const writes: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (_input, init) => {
+      const body = JSON.parse(String(init?.body))
+      writes.push(body)
+      return Response.json({ ok: false, message: 'too early', data: { status: 'error', error_kind: 'due_already_past' },
+        schedule_creation: {
+          schedule_id: condition === 'other schedule' ? 'second' : args.schedule_id,
+          tool_name: condition === 'other tool' ? 'masc_schedule_lane_act_create' : 'masc_schedule_create',
+          effect_disposition: condition === 'unknown' ? 'effect_outcome_unknown' : 'proven_pre_effect',
+        },
+      }, { status: 400 })
+    }))
+    expect((await writeSchedule('create', null, args)).ok).toBe(false)
+    const later = { ...args, due_at_iso: '2031-01-01T00:00:00Z' }
+    expect((await writeSchedule('create', null, later)).ok).toBe(false)
+    expect(writes).toEqual(condition === 'confirmed' ? [args, later] : [args])
+  })
+
+it('does not repeat a creation even if its terminal row has already been removed', async () => {
+  const requests: string[] = []
+  const args = { schedule_id: 'removed', keeper_name: 'reviewer', message: 'Original',
+    recurrence_kind: 'one_shot', due_at_iso: '2030-01-01T00:00:00Z' }
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+    if (parseGraphqlRequest(input, init)) {
+      return Response.json({ data: gqlScheduledAutomationPageData([], { activeOnlySelector: false }) })
+    }
+    const body = JSON.parse(String(init?.body))
+    if (String(input).endsWith('/mcp')) {
+      requests.push(body.params.name)
+      expect(body.params.arguments).toEqual({ schedule_id: args.schedule_id })
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: {
+        isError: true, content: [{ type: 'text', text: 'No longer retained' }],
+      } })
+    }
+    requests.push('create')
+    throw new TypeError('Lost reply')
+  }))
+  expect((await writeSchedule('create', null, args)).ok).toBe(false)
+  await loadSchedulePage(history, 'manual')
+  expect((await writeSchedule('create', null, { ...args, message: 'Changed' })).ok).toBe(false)
+  expect(requests).toEqual(['create'])
+  for (let attempt = 0; attempt < 2; attempt++) {
+    expect((await writeSchedule('create', null, args)).ok).toBe(false)
+  }
+  expect(requests).toEqual(['create', 'masc_schedule_get', 'masc_schedule_get'])
+})
+
 it('requires a new observation of the same live instance for an uncertain cancellation', async () => {
   let rows = [row()]
   let writes = 0

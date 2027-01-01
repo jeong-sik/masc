@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it } from 'vitest'
-import { duplicateSchedule, scheduleReceipt } from './schedule-receipt'
+import { duplicateSchedule, observedSchedule, scheduleReceipt } from './schedule-receipt'
+import { scheduleStatus } from './schedule-observation'
 import { scheduleWriteTone } from './schedule-write'
 
 const time = '2030-01-02T03:04:05.987Z'
 const due = Math.floor(Date.parse(time) / 1000)
 const message = { keeper_name: 'porter', message: 'Review', title: 'Brief', delivery: 'queue' }
 const create = { ...message, schedule_id: 'brief', recurrence_kind: 'one_shot', due_at_iso: time }
+const actor = { id: 'owner', kind: 'human_operator' } as const
 const stored = {
+  requested_by: actor, scheduled_by: actor,
   schedule_id: create.schedule_id, schedule_instance_id: 'v1', status: 'scheduled', prior_instance_ids: [],
   payload: { kind: 'masc.keeper_wake', body: message }, recurrence: { kind: 'one_shot' },
   requested_at: due - 65, created_at: due - 64, edited_at: null, expires_at: null,
@@ -24,11 +27,12 @@ const confirmed = (data: unknown) => ({ ok: true, data })
 
 describe('schedule replies', () => {
   it('checks the operator’s exact Keeper, message, delivery and requested whole second', () => {
-    const register = (row: unknown) => scheduleReceipt('create', null, create, confirmed(row)).ok
+    const register = (row: unknown) => scheduleReceipt('create', null, create, confirmed(row), actor).ok
     expect(register(stored)).toBe(true)
-    expect(scheduleReceipt('create', null, { ...create, message: '  Review\n' }, confirmed(stored)).ok).toBe(true)
-    expect(scheduleReceipt('create', null, create, { ...confirmed(stored), error: 'unavailable' }).ok).toBe(false)
+    expect(scheduleReceipt('create', null, { ...create, message: '  Review\n' }, confirmed(stored), actor).ok).toBe(true)
+    expect(scheduleReceipt('create', null, create, { ...confirmed(stored), error: 'unavailable' }, actor).ok).toBe(false)
     for (const changed of [
+      { ...stored, requested_by: { ...actor, kind: 'automated_actor' } }, { ...stored, scheduled_by: { ...actor, id: 'other' } },
       {}, null, { ...stored, schedule_id: 'elsewhere' }, { ...stored, schedule_instance_id: '' }, edited,
       { ...stored, status: 'cancelled' }, { ...stored, cancellation: {} },
       { ...stored, next_due_at: due + 1 }, { ...stored, due_at: due + 1, next_due_at: due + 1 },
@@ -45,7 +49,7 @@ describe('schedule replies', () => {
       ...message, schedule_id: 'brief', recurrence_kind: 'daily', recurrence_timezone: zone,
       recurrence_hour: 9, recurrence_minute: 0, recurrence_second: 0, recurrence_start_date: '2030-01-07',
     }, confirmed({ ...stored, due_at: at, next_due_at: at,
-      recurrence: { kind: 'daily', hour: 9, minute: 0, second: 0, timezone: zone } }))
+      recurrence: { kind: 'daily', hour: 9, minute: 0, second: 0, timezone: zone } }), actor)
     expect(daily('KST', first).ok).toBe(true)
     expect(daily('KST', first - 86400).ok).toBe(false)
     const different = daily('Asia/Seoul', first + 3600)
@@ -110,12 +114,26 @@ describe('schedule replies', () => {
 
   it('an unreadable reservation or a changed draft cannot recover the initial save', () => {
     const data = { status: 'error', error_kind: 'schedule_already_exists', schedule_id: 'brief' }
-    expect(duplicateSchedule(create, { ok: false, data })?.ok).toBe(false)
+    expect(duplicateSchedule(create, { ok: false, data }, actor)?.ok).toBe(false)
     const reply = { ok: false, data: { ...data, existing_instance_id: 'v1', existing: stored } }
-    const recovered = duplicateSchedule(create, reply)
+    const recovered = duplicateSchedule(create, reply, actor)
     expect(recovered?.ok && scheduleWriteTone(recovered.value)).toBe('info')
-    expect(duplicateSchedule({ ...create, message: 'new' }, reply)?.ok).toBe(false)
-    expect(duplicateSchedule({ ...create, schedule_id: 'other' }, reply)).toBeNull()
+    expect(duplicateSchedule({ ...create, message: 'new' }, reply, actor)?.ok).toBe(false)
+    expect(duplicateSchedule({ ...create, schedule_id: 'other' }, reply, actor)).toBeNull()
+  })
+
+  it('reports a later state of the same author and ID without accepting it as a creation receipt', () => {
+    const completed = { ...stored, status: 'succeeded' }
+    const read = (data: unknown) => observedSchedule(create, data, actor)
+    const evidence = read(completed)
+    expect(evidence.ok).toBe(false)
+    if (!evidence.ok) expect(evidence.error).toContain(scheduleStatus('succeeded')[0])
+    for (const unrelated of [{ schedule_id: 'other' }, { scheduled_by: { ...actor, id: 'other' } },
+      { requested_by: { ...actor, kind: 'automated_actor' } }, { status: 'invented' }, { error: 'lost' }]) {
+      const other = read({ ...completed, ...unrelated })
+      expect(other.ok).toBe(false)
+      if (!other.ok) expect(other.error).not.toContain(scheduleStatus('succeeded')[0])
+    }
   })
 
   it('only recovers an existing operator request with a verified initial occurrence', () => {
@@ -125,7 +143,7 @@ describe('schedule replies', () => {
       status: 'error', error_kind: 'schedule_already_exists', schedule_id: 'brief', existing_instance_id: 'v1',
       existing: { ...stored, requested_by: { id, kind }, due_at: at, next_due_at: at,
         recurrence: { kind: 'daily', hour: 9, minute: 0, second: 0, timezone: 'Asia/Seoul' } },
-    } }, 'owner')?.ok
+    } }, actor)?.ok
     const next = Date.parse('2030-01-03T00:00:00Z') / 1000
     expect(recover('owner', 'human_operator', next)).toBe(true)
     expect(recover('other', 'human_operator', next)).toBe(false)

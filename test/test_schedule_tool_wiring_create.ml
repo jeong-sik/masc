@@ -801,6 +801,13 @@ let test_published_create_with_missing_acknowledgement () =
   | Ok _ | Error _ -> fail "expected exactly one durable schedule"
 ;;
 
+let check_pre_effect label (result : Tool_result.result) =
+  check bool (label ^ " stops before storage") true
+    (match result with
+     | Tool_result.Failed { effect_disposition = Tool_result.Proven_pre_effect; _ } -> true
+     | Tool_result.Failed _ | Tool_result.Completed _ | Tool_result.Deferred _ -> false)
+;;
+
 let test_create_refuses_a_due_time_behind_the_clock () =
   with_config
   @@ fun config ->
@@ -815,10 +822,7 @@ let test_create_refuses_a_due_time_behind_the_clock () =
   in
   check_refusal "a past due time"
     Schedule_contract_values.Refusal_due_already_past refused;
-  check bool "service refused before storage" true
-    (match refused with
-     | Tool_result.Failed { effect_disposition = Tool_result.Proven_pre_effect; _ } -> true
-     | _ -> false);
+  check_pre_effect "past due time" refused;
   let open Yojson.Safe.Util in
   check string "the refusal echoes the due time it read" "2026-09-15T03:36:00Z"
     (Tool_result.data refused |> member "due_at_iso" |> to_string);
@@ -912,6 +916,7 @@ let check_smallest_interval action ~ticks_per_run args =
   in
   let below = minimum - 1 in
   let refused = create below in
+  check_pre_effect "interval too short" refused;
   check_refusal "interval below the smallest one"
     Schedule_contract_values.Refusal_argument_out_of_range refused;
   let open Yojson.Safe.Util in
@@ -959,6 +964,7 @@ let test_create_and_update_refuse_expiry_before_reachable_due () =
          ())
   in
   let check_expiry_refusal label result =
+    check_pre_effect label result;
     check_refusal label Schedule_contract_values.Refusal_argument_out_of_range result;
     let open Yojson.Safe.Util in
     let data = Tool_result.data result in

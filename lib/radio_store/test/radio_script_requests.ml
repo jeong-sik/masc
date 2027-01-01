@@ -164,6 +164,9 @@ let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
     let* author = or_nothing author in
     let* there = Script.outstanding db ?channel ?programme ?author () in
     Ok (`List [ ids there; ids (List.filter Script.is_presenters there) ])
+  | `List [ `String "queued song"; `String channel; `Bool station_songs; `Bool for_request ] ->
+    Result.map (fun queued -> `Bool queued) (Script.queued_song db ~channel ~station_songs ~for_request)
+  | `List [ `String "line"; `String programme ] -> Result.map ids (Script.in_line db ~programme ())
   | `List [ `String "script channels" ] -> Result.map sorted (Script.channels db)
   | `List [ `String "to record"; `String channel ] -> Result.map ids (Script.to_record db ~channel)
   | `List [ `String "latest words"; `String channel; `String author ] ->
@@ -182,9 +185,9 @@ let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
     let* request = or_nothing request in
     let* since = instant_or_nothing since in
     requests_kept db ~channel ~request ~open_only ~since ~stand_in
-  | `List [ `String "next song kept"; `String channel; but; `Bool stand_in ] ->
+  | `List [ `String "next song kept"; `String channel; but; `Bool stand_in; `Bool for_request ] ->
     let* but = or_nothing but in
-    yes (Script.next_song_kept db ~channel ?but ~stand_in ())
+    yes (Script.next_song_kept db ~channel ?but ~stand_in ~for_request ())
   | `List [ `String "script of story"; `String story ] -> Result.map (or_null id) (Script.of_story db story)
   | `List [ `String "script of piece"; `String piece ] ->
     let* kept = Script.of_piece db piece in

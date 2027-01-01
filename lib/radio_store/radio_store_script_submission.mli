@@ -9,13 +9,23 @@ type desk = {
   (** What the patch is asked about this script. *)
   origin : Radio_store_copy.song -> (Radio_store_copy.offer option, string) result;
   follow : Radio_store_copy.presenter -> reply:string -> (unit, Radio_store_command.trouble) result;
-  music : Radio_store_copy.song -> reserve:bool -> planned:bool -> (unit, Radio_store_command.trouble) result;
+  music :
+    Radio_store_copy.song -> reserve:bool -> planned:bool -> for_request:bool ->
+    (unit, Radio_store_command.trouble) result;
   (** Check the guest turn on every new pick. When [reserve] is true,
       check the next song and rotation. When [planned] is true check
-      the music breaks still in review or queued in this show. *)
+      the music breaks still in review or queued in this show. For a
+      listener's request ([for_request]) only another listener's song
+      stands in the way. The presenter's own pick airs after it. *)
 }
 
 type outcome = No_review | Repeated of Yojson.Safe.t | Filed of Yojson.Safe.t
+
+val check_song_slot :
+  Radio_store_database.t -> Radio_store_clock.context -> ?except:string -> Radio_store_copy.t ->
+  (unit, Radio_store_command.trouble) result
+(** Check a new or returning song before writing the version or opening
+    another round. [except] is the draft being resubmitted. *)
 
 val unreserved :
   Radio_store_database.t -> desk -> channel:string -> listener:string option ->

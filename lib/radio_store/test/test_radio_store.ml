@@ -906,6 +906,8 @@ let () =
         station "only the author can revise, and the patch is asked about the new words" Radio_revision_cases.resubmit;
         station "the later of two scripts comes back first" Radio_revision_cases.returned_first;
         station "reselection replaces the recording and editorial choices" Radio_revision_cases.reselect;
+        station "an unjudged pick can be dropped but not replaced" Radio_revision_cases.unjudged_pick;
+        station "an unjudged introduction must reclaim its slot on revision" Radio_revision_cases.unjudged_request;
         station "revising an introduction preserves the listener's song" Radio_revision_cases.requested ];
       "presenter submissions", [
         case "a lost receipt survives reopening, but only in its own programme" (fun ~state ~file:_ ->
@@ -914,6 +916,7 @@ let () =
         station "changed attribution and private notes do not duplicate the copy" Radio_submission_cases.recredited;
         station "an introduction sent back for edits must be revised" Radio_submission_cases.returned;
         station "words that nobody judged are asked about again" Radio_submission_cases.unjudged_words;
+        station "a resubmitted request must reclaim its slot" Radio_submission_cases.retry_needs_the_slot;
         station "and so is an introduction for a listener" Radio_submission_cases.unjudged_song ];
       "author actions", [
         station "withdrawal and the next invitation commit together" Radio_author_cases.cancel_and_advance;
@@ -928,6 +931,7 @@ let () =
         station "an approval counts once" Radio_verdict_cases.approval;
         station "new words are asked about anew" Radio_verdict_cases.rewrite;
         station "a script that nobody judged lets the next one through" Radio_verdict_cases.unjudged;
+        station "a listener's song does not wait for the presenter's pick" Radio_verdict_cases.requested;
         station "an end without a usable answer" Radio_verdict_cases.faults;
         station "a cited source is part of the question" Radio_verdict_cases.sourced;
         station "a script decided while its question was open" Radio_verdict_cases.overtaken;

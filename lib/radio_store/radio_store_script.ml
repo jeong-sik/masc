@@ -192,9 +192,27 @@ let outstanding db ?channel ?programme ?author () =
   let conditions, values = given [ "s.channel = ?", channel; "s.programme = ?", programme; "s.author = ?", author ] in
   found db (all_of (("s.state IN " ^ waiting_states) :: conditions) ^ " ORDER BY s.rowid") values
 
+(* An editor has it, or has accepted it and its sound is due. *)
+let has_its_turn kept =
+  kept.script.sc_state = Laws.In_review
+  && (Option.is_some kept.version.event || Option.is_some kept.script.sc_decision)
+
+let listeners_first there =
+  let song kept = Option.is_some (Copy.song kept.version.copy) in
+  let asked kept = Option.is_some (Copy.request kept.version.copy) in
+  let requested = List.filter_map (fun kept ->
+      if Laws.keeps_place kept.script && song kept && asked kept then Some kept.script.sc_programme else None) there in
+  let gives_way kept =
+    let copy = kept.version.copy in
+    song kept && not (asked kept) && not (has_its_turn kept)
+    && Option.is_none (Copy.thread copy) && Option.is_none (Copy.follows copy)
+    && List.mem kept.script.sc_programme requested in
+  let after, before = List.partition gives_way there in
+  before @ after
+
 let in_line db ?channel ?programme ?author () =
   let+ there = outstanding db ?channel ?programme ?author () in
-  List.filter (fun kept -> Laws.keeps_place kept.script) there
+  List.filter (fun kept -> Laws.keeps_place kept.script) (listeners_first there)
 
 let is_presenters kept = match kept.version.copy with
   | Copy.Presents _ -> true
@@ -208,7 +226,8 @@ let to_record db ~channel =
   Result.map (List.filter (fun kept -> Laws.to_record kept.script)) (outstanding db ~channel ())
 
 let beside_it db kept =
-  Result.map (List.map (fun kept -> kept.script)) (outstanding db ~programme:kept.script.sc_programme ())
+  let+ there = outstanding db ~programme:kept.script.sc_programme () in
+  List.map (fun kept -> kept.script) (listeners_first there)
 
 let at_the_head db kept =
   Result.map (fun scripts -> Laws.at_the_head scripts kept.script) (beside_it db kept)
@@ -312,11 +331,45 @@ let promised kept =
     Some (id, line)
   | (In_review | Sent_back | Queued | Cancelled), _, _ -> None
 
-let next_song_kept db ~channel ?but ~stand_in () =
-  let another kept = not (Option.equal String.equal but (Some kept.script.sc_id)) in
-  let keeps kept =
-    Laws.keeps_the_turn stand_in (Option.is_some (Copy.song kept.version.copy)) kept.script && another kept in
-  Result.map (List.exists keeps) (outstanding db ~channel ())
+let patch_round db kept ~open_only =
+  let* rows =
+    Database.rows db
+      "SELECT EXISTS (SELECT 1 FROM radio_script_patch_rounds WHERE script_id=? AND revision=? \
+       AND (NOT ? OR settled_at IS NULL))"
+      [ Db.text kept.script.sc_id; Db.number kept.script.sc_revision; Column.flag open_only ]
+      (fun row -> Column.flag_at row 0) in
+  Db.only rows
+
+let next_song_kept db ~channel ?but ~stand_in ~for_request () =
+  let counts kept =
+    not (Option.equal String.equal but (Some kept.script.sc_id))
+    && Option.is_some (Copy.song kept.version.copy)
+    && (not for_request || Option.is_some (Copy.request kept.version.copy)) in
+  let rec held = function
+    | [] -> Ok false
+    | kept :: rest when not (counts kept) -> held rest
+    | kept :: _ when Laws.keeps_the_turn stand_in true kept.script -> Ok true
+    | kept :: rest ->
+      (* A retry reserves its turn as soon as the presenter submits it.
+         The worker can still be preparing the question for that round. *)
+      let* waiting =
+        if Laws.unjudged kept.script then patch_round db kept ~open_only:true else Ok false in
+      if waiting then Ok true else held rest in
+  Result.bind (outstanding db ~channel ()) held
+
+let queued_song db ~channel ~station_songs ~for_request =
+  let* rows =
+    Database.rows db
+      "SELECT EXISTS (SELECT 1 FROM segments s \
+       WHERE s.channel=? AND s.status=? AND s.kind=? \
+         AND (? OR NOT EXISTS (SELECT 1 FROM station_plays p WHERE p.category='reserve' AND \
+           p.segment_id=COALESCE((SELECT i.intro_segment_id FROM track_intros i WHERE i.track_segment_id=s.id),s.id))) \
+         AND (NOT ? OR EXISTS (SELECT 1 FROM listener_requests r \
+                                 WHERE r.reply_segment_id=s.id AND r.channel=s.channel)))"
+      [ Db.text channel; Db.text (Piece.status_to_string Queued); Db.text (Piece.sort_to_string Track);
+        Column.flag station_songs; Column.flag for_request ]
+      (fun row -> Column.flag_at row 0) in
+  Db.only rows
 
 let of_story db id =
   let* there =
@@ -444,6 +497,10 @@ let notice_key db kept =
   else Ok (version_key kept)
 
 let invite_the_editor db ~installation kept ?instead_of ?(recover = false) ~at () =
+  let* () =
+    let* assigned = patch_round (Database.reading db) kept ~open_only:false in
+    if assigned || Laws.to_record kept.script then Error "This revision cannot be invited for an editorial decision"
+    else Ok () in
   let key = version_key kept in
   let* key = match instead_of with
     | None -> Ok key

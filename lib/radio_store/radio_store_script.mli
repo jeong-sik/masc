@@ -58,11 +58,15 @@ val outstanding :
 (** Those that wait for an editor or for their author, in the order in which
     they were written. *)
 
+val listeners_first : kept list -> kept list
+(** In each programme a listener's song goes before the presenter's own pick,
+    unless an editor already has or accepted that pick. Others keep their order. *)
+
 val in_line :
   Radio_store_database.t -> ?channel:string -> ?programme:string -> ?author:string -> unit ->
   (kept list, string) result
-(** {!outstanding} without those that nobody could judge. Their authors have
-    them, but nothing waits for them. *)
+(** {!outstanding} without those that nobody could judge, {!listeners_first}.
+    Their authors have them, but nothing waits for them. *)
 
 val is_presenters : kept -> bool
 (** Neither news nor the answer of a guest. *)
@@ -74,8 +78,8 @@ val to_record : Radio_store_database.t -> channel:string -> (kept list, string) 
 (** Those that an editor has accepted and that have no sound yet. *)
 
 val at_the_head : Radio_store_database.t -> kept -> (bool, string) result
-(** First script in line of the programme, including a rewrite. Recordings go to
-    the queue in this order. One that nobody could judge has no place in it. *)
+(** First script in line of the programme, including a rewrite, in the order of
+    {!in_line}. Recordings go to the queue in this order. One that nobody could judge has no place in it. *)
 
 val for_the_editor : Radio_store_database.t -> kept -> (bool, string) result
 (** Whether an editor may read it now. What a patch was asked about is not for
@@ -117,10 +121,17 @@ val promised : kept -> (string * Radio_store_piece.kept) option
 (** Which request these queued words or their song answer. Only a pair's
     song is its answer. A script still in review has no such piece. *)
 
+val queued_song :
+  Radio_store_database.t -> channel:string -> station_songs:bool -> for_request:bool -> (bool, string) result
+(** Whether a recording in the live queue reserves the next slot, with or
+    without a script. A request only waits for another request. *)
+
 val next_song_kept :
-  Radio_store_database.t -> channel:string -> ?but:string -> stand_in:bool -> unit -> (bool, string) result
+  Radio_store_database.t -> channel:string -> ?but:string -> stand_in:bool -> for_request:bool -> unit ->
+  (bool, string) result
 (** Whether an outstanding script has the next song. [but]: one that does not
-    count. [stand_in]: see {!Laws.keeps_the_turn}. *)
+    count. [stand_in]: see {!Laws.keeps_the_turn}. [for_request]: only another
+    listener's song counts, since the presenter's own pick airs after it. *)
 
 val of_story : Radio_store_database.t -> string -> (kept option, string) result
 (** The one that keeps this story of the newsroom. *)
@@ -160,6 +171,7 @@ val invite_the_editor :
   Radio_store_database.writing -> installation:string -> kept -> ?instead_of:string -> ?recover:bool -> at:float -> unit ->
   (string, string) result
 (** Sends the last version to the editor and gives the id of the signal.
+    A revision handed to the patch or waiting for recording cannot be invited.
     [instead_of] names a previous signal. [recover] enables watching
     only a first invitation made on air with current settings. *)
 

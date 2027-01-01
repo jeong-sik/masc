@@ -73,10 +73,11 @@ let receive ?recorded ?(writes = false) ?(inviting = true) db ~at proposal consu
         outputs = []; limits = false; follow;
         question = (fun kept -> Ok (Radio_verdict_cases.question kept));
         origin = Radio_release_cases.origin reading;
-        music = (fun song ~reserve ~planned ->
+        music = (fun song ~reserve ~planned ~for_request ->
           let selected = require "no selection in the plan" plan.selected in
           Alcotest.(check bool) "reserve the selected recording" true
             (reserve && not planned && Copy.matches selected song.recording);
+          Alcotest.(check bool) "say when a listener asked for it" (Option.is_some plan.listener) for_request;
           Ok ()) } in
     let* intake = Speech.receive writer ctx ~checks ~actor:(Some host) ~desk
         ~mark_effect ~fits:(Fun.const true) ~recorded proposal in

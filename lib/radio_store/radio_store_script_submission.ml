@@ -24,7 +24,7 @@ type desk = {
   question : Script.kept -> (Verdict.question, string) result;
   origin : Copy.song -> (Copy.offer option, string) result;
   follow : Copy.presenter -> reply:string -> (unit, Command.trouble) result;
-  music : Copy.song -> reserve:bool -> planned:bool -> (unit, Command.trouble) result;
+  music : Copy.song -> reserve:bool -> planned:bool -> for_request:bool -> (unit, Command.trouble) result;
 }
 
 type outcome = No_review | Repeated of Yojson.Safe.t | Filed of Yojson.Safe.t
@@ -63,7 +63,7 @@ let music db (ctx : Clock.context) desk ~scripted ~planned (about : Copy.present
     else
       let* live = Command.failed (Radio_store_mode.on_air db) in
       let reserve = Laws.check_reservation desk.limits station.one_song_ahead live in
-      desk.music song ~reserve ~planned
+      desk.music song ~reserve ~planned ~for_request:(Option.is_some about.request)
 
 let check_note db ctx ~current ~author = function
   | None -> Ok ()
@@ -101,6 +101,25 @@ let again writer desk kept ~at ~mark_effect =
   let* (_ : Verdict.asked) = Verdict.ask_again writer kept question ~at in
   filed writer desk kept
 
+let check_song_slot db (ctx : Clock.context) ?except copy =
+  let planned = match ctx.place.on_air.show with
+    | Some show -> show.sh_about.review_music_breaks
+    | None -> false in
+  let for_request = Option.is_some (Copy.request copy) in
+  if Option.is_none (Copy.song copy) || not (ctx.station.one_song_ahead || (planned && for_request))
+  then Ok ()
+  else
+    let channel = ctx.place.channel.id in
+    let* live = Command.failed (Radio_store_mode.on_air db) in
+    if not live then Ok ()
+    else
+      let station_songs = List.is_empty ctx.station.timed_minutes in
+      let* queued = Command.failed (Script.queued_song db ~channel ~station_songs ~for_request) in
+      let* taken = if queued then Ok true else
+        Command.failed (Script.next_song_kept db ~channel ?but:except ~stand_in:false ~for_request ()) in
+      if taken then Command.refused "next_song_reserved" "Wait for the booked song to start or be withdrawn"
+      else Ok ()
+
 let check_follow desk (about : Copy.presenter) =
   match about.continues with
   | None -> Ok ()
@@ -120,6 +139,7 @@ let submit writer (ctx : Clock.context) ~desk ~author ~scripted ~planned ~mark_e
     match prior with
     (* Nobody judged these words, and their author stands by them. *)
     | Pending kept when Laws.unjudged kept.script ->
+      let* () = check_song_slot db ctx ~except:kept.script.sc_id kept.version.copy in
       let* kept = Command.failed (again writer desk kept ~at:ctx.at ~mark_effect) in
       Result.map (fun result -> Filed result) (page kept)
     | Pending kept -> Result.map (fun result -> Repeated result) (page kept)
@@ -130,6 +150,7 @@ let submit writer (ctx : Clock.context) ~desk ~author ~scripted ~planned ~mark_e
     | New ->
       let* () = check_follow desk about in
       let* () = check_note db ctx ~current:desk.actions.current_settings ~author reflection in
+      let* () = check_song_slot db ctx copy in
       let* () = music db ctx desk ~scripted ~planned about in
       let* () = request db desk ~channel about in
       let* kept = Command.failed (first writer ~author ctx desk programme copy ~mark_effect) in

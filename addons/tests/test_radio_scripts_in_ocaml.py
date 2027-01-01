@@ -31,7 +31,7 @@ import test_radio_panel_in_ocaml as panel  # noqa: E402
 import test_radio_report_excerpt as excerpts  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from inputs import SpeechUnavailable  # noqa: E402
-from models import PlaybackMode, PresenterReview, SegmentStatus, SignalKind, binding_id, identity  # noqa: E402
+from models import PlaybackMode, PresenterReview, SegmentStatus, SignalKind, TrackSource, binding_id, identity  # noqa: E402
 from patchbay_signal import event_id  # noqa: E402
 from radio_mcp import frame_bytes, response  # noqa: E402
 from radio_script_desk_case import ScriptDeskCase  # noqa: E402
@@ -265,6 +265,13 @@ class Station(news.Station, panel.Station):
                                                host=panel.optional(author))
                 return [[row["script_id"] for row in rows if programme in (None, row["programme"])],
                         [row["script_id"] for row in presenters]]
+            case ["line", str() as programme]:
+                rows = store.db.execute(
+                    """SELECT s.script_id, s.programme, s.state, v.copy_json, v.decision, v.review_event_id
+                       FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
+                       WHERE s.programme=? AND (s.state='in_review' OR s.state='changes_requested'
+                                                AND v.decision IS NOT NULL) ORDER BY s.rowid""", (programme,)).fetchall()
+                return [row["script_id"] for row in desk._in_line(rows)]
             case ["script channels"]:
                 return sorted(desk.pending_channels())
             case ["to record", str() as channel]:
@@ -287,8 +294,11 @@ class Station(news.Station, panel.Station):
                 return sorted(desk.reserved_requests(
                     channel, 0.0, only=panel.optional(only), include_queued=not open_only,
                     submitted_since=panel.instant(since), for_fill=stand_in))
-            case ["next song kept", str() as channel, but, bool() as stand_in]:
-                return self.bare.next_song_reserved(channel, replacing_script=panel.optional(but), for_fill=stand_in)
+            case ["next song kept", str() as channel, but, bool() as stand_in, bool() as for_request]:
+                return self.bare.next_song_reserved(channel, replacing_script=panel.optional(but), for_fill=stand_in,
+                                                    for_request=for_request)
+            case ["queued song", str() as channel, bool() as station_songs, bool() as for_request]:
+                return store.queued_song(channel, station_songs=station_songs, requested_only=for_request)
             case ["script of story", str() as story]:
                 row = desk._news_reservation(story)
                 return row and row["script_id"]
@@ -432,7 +442,18 @@ class Work(panel.Work):
                 self.clock += self.rng.choice((0.25, 1.0, 5.0, 20.0, 40.0, -3.0))
                 for request in self.catalog() if step == 0 else self.step():
                     requests.append(request)
-                    answers.append(json.loads(json.dumps(self.station.answer(request))))
+                    answer = self.station.answer(request)
+                    answers.append(json.loads(json.dumps(answer)))
+                    # Replay a late invitation at the same instant, before recording.
+                    # Keep the random draws and the station clock unchanged.
+                    match request, answer:
+                        case ["verdict", name, _, ["accepts", *_], _, _, at], {"ok": _}:
+                            retry = ["to the editor", name, INSTALLATION, None, at]
+                            refused = self.station.answer(retry)
+                            if "refused" not in refused:
+                                raise AssertionError(f"An approved script was invited again: {name}")
+                            requests.append(retry)
+                            answers.append(refused)
         finally:
             self.station.store.close()
         return requests, answers
@@ -641,6 +662,14 @@ class Work(panel.Work):
                          ["run", f"INSERT INTO track_intros VALUES({sql(song)}, {sql(voice)})"]]
         offered = rng.choice((False, False, None, self.offer())) if song else False
         requests.append(["recorded", name, revision, voice, song, offered, self.now()])
+        if song:
+            if request_id := copy.get("request_id"):
+                requests.append(["run", "INSERT INTO listener_requests(id, channel, listener_name, query_text, "
+                                        "reply_segment_id, created_at, updated_at) "
+                                        f"VALUES({sql(str(request_id))}, {sql(channel)}, '청취자', '신청', {sql(song)}, 0, 0) "
+                                        "ON CONFLICT(id) DO UPDATE SET channel = excluded.channel, "
+                                        "reply_segment_id = excluded.reply_segment_id"])
+            requests += self.songs_in_the_queue(channel)
         if isinstance(reply, dict):
             requests.append(["decide", reply["ask_id"], [
                 "answers", voice, reply["callout_guest"], reply["share_for_review"]], self.now()])
@@ -744,7 +773,7 @@ class Work(panel.Work):
         if rng.random() < 0.3:
             for stand_in in (False, True):
                 requests += [["requests kept", channel, copy["request_id"], False, None, stand_in],
-                             ["next song kept", channel, None, stand_in]]
+                             ["next song kept", channel, None, stand_in, rng.random() < 0.5]]
         spoken, voice = self.said(name, revision, channel, author, copy)
         return [*requests, *spoken], voice
 
@@ -904,9 +933,14 @@ class Work(panel.Work):
         rng = self.rng
         programmes, authors = (None, None, self.programmes[channel]), (None, None, "ann", "ben.b", "dee")
         return [["outstanding", channel, rng.choice(programmes), rng.choice(authors)], ["script channels"],
+                ["line", self.programmes[channel]],
                 ["to record", channel], ["latest words", channel, rng.choice(("ann", "ben.b", "dee"))],
                 ["all scripts", rng.choice((None, channel)), rng.choice(authors),
                  rng.choice((None, self.script_name())), rng.choice((3, 50))]]
+
+    def songs_in_the_queue(self, channel: str) -> list[Request]:
+        return [["queued song", channel, station_songs, for_request]
+                for station_songs in (False, True) for for_request in (False, True)]
 
     def looks_at_the_reserves(self, channel: str) -> list[Request]:
         rng = self.rng
@@ -919,8 +953,9 @@ class Work(panel.Work):
         return [["songs kept", channel],
                 ["requests kept", channel, rng.choice((None, None, "request-1")), rng.random() < 0.3,
                  since, rng.random() < 0.3],
-                ["next song kept", channel, rng.choice((None, self.script_name())), rng.random() < 0.5],
-                ["script of story", story], ["questions waiting"],
+                ["next song kept", channel, rng.choice((None, self.script_name())), rng.random() < 0.5,
+                 rng.random() < 0.5],
+                *self.songs_in_the_queue(channel), ["script of story", story], ["questions waiting"],
                 ["script of piece", self.piece_name("kind IN ('voice', 'track')")],
                 ["news waits", channel, rng.choice((None, "ben.b", "ann"))]]
 
@@ -1173,6 +1208,45 @@ host = "host-a"
         self.assertEqual(revised["revision"], 2)
         self.assertIsNotNone(self.event(revised))
         self.assertEqual(await self.waiting(), [])
+
+    async def test_unjudged_song_must_reclaim_the_slot_for_either_way_back(self):
+        self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\none_song_ahead = true", 1))
+        self.cfg_live.reload_strict()
+
+        def song(track_id, title):
+            self.store.upsert_track(track_id=track_id, source=TrackSource.YOUTUBE,
+                                    artist="하늘", title=title, seconds=140)
+            request = self.store.add_listener_request(channel="main", listener_name="listener",
+                                                      query_text=title, track_id=track_id, now=self.now)
+            return dict(text=f"이어서 하늘의 {title}입니다.", channel="main", consent=True,
+                        request_id=request["id"], track_id=track_id)
+
+        earlier = song("ABCDEFGHIJK", "먼 바다")
+        later = song("ZZYYXXWWVVU", "언덕")
+        first = await self.call("host-a", "radio_speak", **earlier)
+        question, = await self.waiting()
+        self.assertTrue(await self.bring(question["request_id"], status="invalid_output"))
+        self.assertFalse(self.air.scripts.next_song_reserved("main", for_request=True))
+
+        second = await self.call("host-a", "radio_speak", **later)
+        edit = dict(script_id=first["script_id"], revision=1, text="하늘의 먼 바다를 들으시죠.", consent=True)
+        for tool, args in (("radio_speak", earlier), ("radio_script_revise", edit)):
+            denied = await self.call("host-a", tool, **args, rejected=True)
+            self.assertEqual(denied["code"], "next_song_reserved")
+        self.assertEqual(self.air.scripts._get(first["script_id"])["revision"], 1)
+        next_question, = await self.waiting()
+        self.assertNotEqual(next_question["request_id"], question["request_id"])
+        await self.call("host-a", "radio_script_cancel", script_id=second["script_id"], revision=1)
+        retried = await self.call("host-a", "radio_speak", **earlier)
+        self.assertEqual((retried["script_id"], retried["judgment"]["round"]), (first["script_id"], 2))
+        # The new question has not even been read by the native worker.
+        denied = await self.call("host-a", "radio_speak", **later, rejected=True)
+        self.assertEqual(denied["code"], "next_song_reserved")
+        retry_question, = await self.waiting()
+        self.assertTrue(await self.bring(retry_question["request_id"], status="invalid_output"))
+        revised = await self.call("host-a", "radio_script_revise", **edit)
+        self.assertEqual(revised["revision"], 2)
+        self.assertTrue(self.air.scripts.next_song_reserved("main", for_request=True))
 
     async def test_unjudged_copy_rejoins_only_on_submission_and_withdrawal_ends_it(self):
         words = "창가의 눈이 녹고 있습니다."

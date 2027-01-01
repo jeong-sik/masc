@@ -2,10 +2,13 @@
 
 import asyncio
 import json
+from pathlib import Path
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radio_fixture import _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, ScriptDeskCase
-from models import (PlaybackMode,
+from models import (PlaybackMode, PresenterReview, RequestStatus,
                     SegmentKind, SegmentStatus, TrackSource)
 from station_breaks import Rotation, StationBreaks, StationClip
 
@@ -581,15 +584,220 @@ class SongRotation(ScriptDeskCase):
         self.assertEqual(self.store.current_segment("cinema")["track_id"], second)
         self.assertEqual(self.store.current_segment("main")["track_id"], second)
 
-    async def test_one_song_ahead_leaves_a_later_request_pending_and_allows_cancellation(self):
+    def another_song(self):
+        return self.store.upsert_track(track_id="ZZYYXXWWVVU", source=TrackSource.YOUTUBE,
+                                       artist="노을", title="골목", seconds=140)["id"]
+
+    def queue(self):
+        return [segment["id"] for segment in self.store.queued_segments()]
+
+    async def test_an_introduction_on_air_keeps_its_song_before_the_listeners_song(self):
         second = self.next_song_policy()
-        ref = await self.draft(track_id=second)
+        own = await self.draft(track_id=self.another_song())
+        picked = await self.review(EDITOR, **own, decision="approve")
         rid = self.request()
-        result = await self.call("host-a", "radio_speak", **self.speech, request_id=rid, rejected=True)
+        ref = await self.draft(request_id=rid)
+        item = await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(self.store.current_segment()["id"], picked["voice_segment_id"])
+        self.assertEqual(self.queue(), [picked["track_segment_id"], item["voice_segment_id"], item["track_segment_id"]])
+        self.now = self.store.current_segment()["ends_at"]
+        await self.air.tick()
+        result = await self.call("host-a", "radio_speak", **{**self.speech, "track_id": second}, rejected=True)
         self.assertEqual(result["code"], "next_song_reserved")
-        self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
+
+    async def test_a_queued_pick_follows_the_listeners_song(self):
+        on_air = self.next_song_policy()
+        await self.call("host-a", "radio_play", channel="main", track_id=on_air)
+        own = await self.draft(track_id=self.another_song())
+        picked = await self.review(EDITOR, **own, decision="approve")
+        rid = self.request()
+        ref = await self.draft(request_id=rid)
+        item = await self.review(EDITOR, **ref, decision="approve")
+        order = [item["voice_segment_id"], item["track_segment_id"],
+                 picked["voice_segment_id"], picked["track_segment_id"]]
+        self.assertEqual(self.queue(), order)
+        self.assertEqual([s["id"] for s in self.store.queued_segments(limit=2, offset=1)], order[1:3])
+        self.assertEqual([s["id"] for s in self.store.queued_segments(only_ids=tuple(order[1:]))], order[1:])
+        for index, segment in enumerate(order):
+            self.now = self.store.current_segment()["ends_at"]
+            await self.air.tick()
+            self.assertEqual(self.store.current_segment()["id"], segment)
+            if index == 0:
+                self.open_worker()
+                self.assertEqual(self.queue(), order[1:])
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "played")
+
+    async def next_item(self):
+        self.now = self.store.current_segment()["ends_at"]
+        await self.air.tick()
+        return self.store.current_segment()["id"]
+
+    async def test_cancelling_the_displaced_pick_cannot_split_the_announced_request(self):
+        second = self.next_song_policy()
+        await self.call("host-a", "radio_speak", channel="main", text="먼저 소식입니다.", consent=True,
+                        delivery="ad_lib")
+        own = await self.draft(track_id=second)
+        pick = await self.review(EDITOR, **own, decision="approve")
+        line = await self.call("host-a", "radio_speak", channel="main", text="잠시 뒤에 다시 만나요.",
+                               consent=True, delivery="ad_lib")
+        rid = self.request()
+        answer = await self.call("host-a", "radio_speak", **self.speech, delivery="ad_lib", request_id=rid)
+        self.assertEqual(await self.next_item(), answer["voice_segment"]["id"])
+        self.air.scripts.cancel_unplayed(pick["voice_segment_id"], "withdrawn", self.now)
+        song = answer["track_segment"]["id"]
+        self.assertEqual(self.queue(), [song, line["voice_segment"]["id"]])
+        self.open_worker()
+        self.assertEqual(await self.next_item(), song)
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "played")
+        self.assertEqual(await self.next_item(), line["voice_segment"]["id"])
+
+    async def test_closing_a_request_during_its_introduction_preserves_the_pair(self):
+        on_air = self.next_song_policy()
+        await self.call("host-a", "radio_play", channel="main", track_id=on_air)
+        own = await self.draft(track_id=self.another_song())
+        pick = await self.review(EDITOR, **own, decision="approve")
+        rid = self.request()
+        answer = await self.call("host-a", "radio_speak", **self.speech, delivery="ad_lib", request_id=rid)
+        self.assertEqual(await self.next_item(), answer["voice_segment"]["id"])
+        self.store.update_listener_request(rid, status=RequestStatus.DISMISSED, now=self.now)
+        self.assertEqual(self.queue(), [answer["track_segment"]["id"],
+                                        pick["voice_segment_id"], pick["track_segment_id"]])
+
+    async def test_a_listener_song_does_not_part_a_back_announcement_from_its_song(self):
+        second = self.next_song_policy()
+        third = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                        artist="바람", title="등대", seconds=168)["id"]
+        await self.call("host-a", "radio_play", channel="main", track_id=third)
+        ref = await self.draft(track_id=second, text="방금 {previous_song}였습니다. 이어서 {song}.")
+        pick = await self.review(EDITOR, **ref, decision="approve")
+        answer = await self.call("host-a", "radio_speak", **self.speech, delivery="ad_lib", request_id=self.request())
+        self.assertEqual(self.queue(), [pick["voice_segment_id"], pick["track_segment_id"],
+                                          answer["voice_segment"]["id"], answer["track_segment"]["id"]])
+
+    async def test_a_listeners_song_is_reviewed_while_the_presenters_pick_is_rewritten(self):
+        on_air = self.next_song_policy()
+        await self.call("host-a", "radio_play", channel="main", track_id=on_air)
+        own = await self.draft(track_id=self.another_song())
+        rid = self.request()
+        ref = await self.draft(request_id=rid)
+        # The editor already has the presenter's pick.
+        self.assertIsNone(self.event(ref))
+        await self.review(EDITOR, **own, decision="revise", feedback=NOTE)
+        self.assertIsNotNone(self.event(ref))
+        edit = await self.call("host-a", "radio_script_revise", **own, text="골목을 걷던 저녁입니다. 노을의 골목.", consent=True)
+        own["revision"] = edit["revision"]
+        self.assertFalse(edit["next_for_review"])
+        self.assertIsNone(self.event(own))
+        item = await self.review(EDITOR, **ref, decision="approve")
+        self.assertIsNotNone(self.event(own))
+        picked = await self.review(EDITOR, **own, decision="approve")
+        self.assertEqual(self.queue(), [item["voice_segment_id"], item["track_segment_id"],
+                                        picked["voice_segment_id"], picked["track_segment_id"]])
+
+    async def test_a_request_with_the_patch_does_not_take_the_editors_invitation(self):
+        self.next_song_policy()
+        own = await self.draft(track_id=self.another_song())
+        self.air.scripts.presenter_review = PresenterReview.PATCH
+        request = await self.draft(request_id=self.request())
+        self.assertIsNone(self.event(request))
+        await self.review(EDITOR, **own, decision="revise", feedback=NOTE)
+        self.assertIsNone(self.event(request))
+
+        # Only the new revision needs an invitation after the station switches back.
+        self.air.scripts.presenter_review = PresenterReview.INVITATION
+        edit = await self.call("host-a", "radio_script_revise", **own,
+                               text="골목을 걷던 저녁입니다. 노을의 골목.", consent=True)
+        own["revision"] = edit["revision"]
+        self.assertTrue(edit["next_for_review"])
+        self.assertIsNotNone(self.event(own))
+        self.assertIsNone(self.event(request))
+
+    async def test_a_sent_back_pick_does_not_hold_a_new_request(self):
+        self.next_song_policy()
+        own = await self.draft(track_id=self.another_song())
+        await self.review(EDITOR, **own, decision="revise", feedback=NOTE)
+        ref = await self.draft(request_id=self.request())
+        self.assertIsNotNone(self.event(ref))
+        item = await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(self.store.current_segment()["id"], item["voice_segment_id"])
+
+    async def test_one_listeners_song_is_booked_at_a_time(self):
+        second = self.next_song_policy()
+        first, later = self.request(), self.request()
+        ref = await self.draft(request_id=first)
+        for args in (dict(request_id=later), dict(track_id=second)):
+            result = await self.call("host-a", "radio_speak", **{**self.speech, **args}, rejected=True)
+            self.assertEqual(result["code"], "next_song_reserved")
+        self.assertEqual(self.store.get_listener_request(later)["status"], "pending")
         await self.call("host-a", "radio_script_cancel", **ref)
-        await self.draft(request_id=rid)
+        await self.draft(request_id=later)
+
+    async def test_a_listeners_song_enters_a_show_that_plans_its_music_breaks(self):
+        self.next_song_policy()
+        self.cfg.write_text(self.cfg.read_text().replace(
+            'title = "All-Day Main"', 'title = "All-Day Main"\n  review_music_breaks = true'))
+        self.cfg_live.reload_strict()
+        note = "이야기를 마친 뒤에 듣습니다."
+        own = await self.draft(track_id=self.another_song(), break_note=note)
+        first, later = self.request(), self.request()
+        await self.review(EDITOR, **own, decision="revise", feedback=NOTE)
+        ref = await self.draft(request_id=first, break_note=note)
+        self.assertIsNotNone(self.event(ref))
+        result = await self.call("host-a", "radio_speak", **self.speech, request_id=later, break_note=note, rejected=True)
+        self.assertEqual(result["code"], "next_song_reserved")
+
+    async def test_a_queued_conversation_separates_the_two_songs(self):
+        on_air = self.next_song_policy()
+        await self.call("host-a", "radio_play", channel="main", track_id=on_air)
+        own = await self.draft(track_id=self.another_song())
+        pick = await self.review(EDITOR, **own, decision="approve")
+        question = self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, speaker="host-a",
+                                              duration=9, thread_id="conversation", now=self.now)["id"]
+        ref = await self.draft(request_id=self.request())
+        item = await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(self.queue(), [pick["voice_segment_id"], pick["track_segment_id"], question,
+                                        item["voice_segment_id"], item["track_segment_id"]])
+
+    async def test_a_later_conversation_does_not_undo_the_booking(self):
+        on_air = self.next_song_policy()
+        await self.call("host-a", "radio_play", channel="main", track_id=on_air)
+        own = await self.draft(track_id=self.another_song())
+        pick = await self.review(EDITOR, **own, decision="approve")
+        asked = await self.draft(request_id=self.request())
+        item = await self.review(EDITOR, **asked, decision="approve")
+        question = self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, speaker="host-a",
+                                              duration=9, thread_id="conversation", now=self.now)["id"]
+        self.assertEqual(self.queue(), [item["voice_segment_id"], item["track_segment_id"],
+                                        pick["voice_segment_id"], pick["track_segment_id"], question])
+
+    async def test_an_unreviewed_introduction_and_a_conversation_keep_their_songs(self):
+        on_air = self.next_song_policy()
+        await self.call("host-a", "radio_play", channel="main", track_id=on_air)
+        for thread in (None, "conversation"):
+            with self.subTest(thread=thread):
+                own = self.another_song()
+                intro = self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, speaker="host-a",
+                                                   duration=9, thread_id=thread, now=self.now)["id"]
+                track = self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, speaker="host-a",
+                                                   duration=140, track_id=own, thread_id=thread, now=self.now)["id"]
+                self.store.attach_intro(track, intro)
+                asked = self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, speaker="host-a",
+                                                   duration=181, track_id=self.track["id"], now=self.now)
+                self.store.attach_listener_request(self.request(), asked)
+                self.assertEqual(self.queue()[-3:], [intro, track, asked["id"]])
+
+    async def test_a_booked_pick_does_not_use_up_the_time_left_for_a_listener_song(self):
+        second = self.next_song_policy()
+        _, _, end = self.cfg_live.station.channel("main").current_show(self.now, self.cfg_live.station.tz())
+        # Room for the listener's song, and not for both songs.
+        self.now = end - self.track["seconds"] - 60
+        await self.call("host-a", "radio_speak", channel="main", text="먼저 소식입니다.", consent=True,
+                        delivery="ad_lib")
+        own = await self.draft(track_id=second)
+        pick = await self.review(EDITOR, **own, decision="approve")
+        answer = await self.call("host-a", "radio_speak", **self.speech, delivery="ad_lib", request_id=self.request())
+        self.assertEqual(self.queue()[:2], [answer["voice_segment"]["id"], answer["track_segment"]["id"]])
+        self.assertIn(pick["voice_segment_id"], self.queue())
 
     async def test_one_song_ahead_serializes_two_picks_and_counts_direct_playback(self):
         second = self.next_song_policy()
@@ -623,10 +831,16 @@ class SongRotation(ScriptDeskCase):
 
     async def test_one_song_ahead_rechecks_during_synthesis_and_cleans_up_unaired_copy(self):
         second = self.next_song_policy()
-        self.voice.on_before_finish = lambda: self.store.enqueue_segment(
-            channel="main", kind=SegmentKind.TRACK, speaker="host-a", duration=125, track_id=second,
-            programme_key=self.air._programme_key(self.cfg_live.station.channel("main"), self.now), now=self.now)
-        rid = self.request()
+        rid, earlier = self.request(), self.store.add_listener_request(
+            listener_name="another", query_text="아침", track_id=second, now=self.now)["id"]
+
+        def another_listeners_song():
+            song = self.store.enqueue_segment(
+                channel="main", kind=SegmentKind.TRACK, speaker="host-a", duration=125, track_id=second,
+                programme_key=self.air._programme_key(self.cfg_live.station.channel("main"), self.now), now=self.now)
+            self.store.attach_listener_request(earlier, song)
+
+        self.voice.on_before_finish = another_listeners_song
         result = await self.call("host-a", "radio_speak", **self.speech, delivery="ad_lib",
                                  request_id=rid, rejected=True)
         self.assertEqual(result["code"], "next_song_reserved")

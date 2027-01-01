@@ -2226,13 +2226,28 @@ upgrading the worker and receiver. The default is false. When enabled,
 review, revision, or the queue on this channel. A transient catalog or
 programme change holds the spot until the clock retires it. An approval
 receipt confirms the booking. It does not ask for another pick.
+
+When you decide to play a listener's song, send its `request_id` and
+`track_id` together. With one song ahead you can take one request alongside
+your own pick. It can go to the editor first if your pick is waiting for a
+rewrite or has yet to reach the editor. A review already assigned to an
+editor and a recording already approved keep their turn.
+
+The listener's introduction and song play ahead of your waiting, reviewed
+pick. The clock keeps a conversation together. It also protects introductions
+already on air, those tied to the preceding song and those without a reviewed
+script. Once the listener's introduction starts, the song stays next even
+if the displaced pick is cancelled. The presenter can leave the pick for
+later if it no longer fits before the end of the programme.
+
 In live mode the current song draft in review or revision identifies its
 own reservation in `radio_scripts.song_reservation` as `presenter_pick` or
 `listener_request`. An editor can review that song while older mail waits.
 When the song starts or the booking is withdrawn, check requests and the
-latest conversation before choosing again. A refusal with
-`next_song_reserved` leaves the listener request pending. Live speech,
-panel turns, other channels and existing reservations continue. The
+latest conversation before choosing again. For a request, a refusal with
+`next_song_reserved` means another listener's song is booked. The request
+stays pending. Live speech, panel turns, other channels and existing
+reservations continue. The
 `one_play_per_day` and `song_cooldown_hours` settings independently control repeats.
 
 During the final four minutes, a presenter who has spoken on air can
@@ -3735,7 +3750,13 @@ the judgment. Editing the patch changes who can receive the next question.
 After a restart the host can list the original question again. If the host
 cannot obtain a judgment, the author can change the words or submit the same
 words for another round. A late answer cannot approve that new round.
+An unjudged draft keeps the recording and its request, but frees the next
+song slot. Resubmitting or revising it checks that slot again. If another
+request has taken the slot, wait until its song starts or is withdrawn.
+The new round reserves the slot as soon as the station accepts it, including
+the time it takes the worker to read sources.
 Recording checks the exact approval and follows submission order.
+A listener's song goes before the presenter's own pick that is not approved yet.
 Withdrawing a script closes the station's question and clears its stored
 request body there. It cannot recall a request already in flight or erase
 the host's retained request, receipts or a provider's copy.

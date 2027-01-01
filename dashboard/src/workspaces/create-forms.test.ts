@@ -6,6 +6,7 @@ import { resourceCache } from '../core/resource-cache'
 import { html } from '../lib/html'
 import { resetShellStateForTests, shellToasts } from '../shell/shell-state'
 import { makeSignedInSession } from '../test-support/auth-session'
+import { isWorkspacePathsRead, workspacePathsReply } from '../test-support/workspace-paths-graphql'
 import { fakeBoard } from '../test-support/board-graphql'
 import { graphqlOperation } from '../test-support/graphql-request'
 import { renderInShell } from '../test-support/relay-shell'
@@ -27,8 +28,16 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', undefined)
   const board = fakeBoard([])
   vi.stubGlobal('fetch', vi.fn<typeof fetch>((input, init) => {
+    if (isWorkspacePathsRead(input, init)) return Promise.resolve(workspacePathsReply('/ws'))
     const operation = graphqlOperation(input, init)
-    if (operation === 'BoardPostComposerCreateMutation' || (init?.method === 'POST' && String(input).endsWith('/mcp'))) {
+    const task = init?.method === 'POST' && String(input).endsWith('/mcp')
+    if (task) {
+      expect(JSON.parse(String(init?.body)).params).toMatchObject({
+        name: 'masc_add_task',
+        arguments: { title: 'Draft', expected_workspace: { base_path: '/ws', masc_root: '/ws/.masc' } },
+      })
+    }
+    if (operation === 'BoardPostComposerCreateMutation' || task) {
       return new Promise((resolve) => {
         refuse = () => resolve(Response.json({ error: 'the store is closed' }, { status: 409 }))
       })

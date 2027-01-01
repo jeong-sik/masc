@@ -180,7 +180,8 @@ let test_creation_request_lookup () =
   let title = "title", `String "same title" in
   let request path = dispatch config "masc_add_task" (title :: scope path) in
   let open Yojson.Safe.Util in
-  let success = function
+  let success (reply : Tool_result.result) =
+    match reply with
     | Tool_result.Completed result ->
       check bool "acknowledged" true (member "ok" result.data |> to_bool);
       check string "request" "monthly" (member "creation_request_id" result.data |> to_string);

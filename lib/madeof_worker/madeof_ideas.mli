@@ -8,7 +8,7 @@ module Laws = Madeof_ideas_laws
 
 type sheet = private { text : string; ids : string list }
 (** A Markdown text and the unambiguous spellings of its fact numbers.
-    Only a table data row with content beyond its first cell is a fact.
+    Reject partial tables and ambiguous or empty data rows with their line number.
     A number in emphasis or code also accepts its plain spelling. *)
 
 val sheet : string -> (sheet, string) result

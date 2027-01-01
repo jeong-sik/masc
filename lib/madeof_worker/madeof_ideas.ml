@@ -36,32 +36,66 @@ let spellings text cell id =
     let source = String.trim (String.sub text first (last - first + 1)) in
     if String.equal source id then [ id ] else [ id; source ]
 
-let fact_numbers text =
-  let row ids = function
-    | ((`Data ((cell, _) :: others), _), _) when List.exists has_words others ->
-      (match fact_number cell with
-       | Some id when nonblank id ->
-         List.rev_append (spellings text cell (String.trim id)) ids
-       | Some _ | None -> ids)
-    | ((`Data _ | `Header _ | `Sep _), _), _ -> ids
+module Number_map = Map.Make (String)
+
+(* A table may not interrupt a paragraph. A missing closing pipe can
+   therefore turn the rest of the table into prose. Only Cmarkit can
+   admit a row. Check that it accounted for every apparent row too. *)
+let fact_rows text =
+  let lines =
+    String_util.replace_substring ~needle:"\r\n" ~by:"\n" text
+    |> String.map (function '\r' -> '\n' | c -> c)
+    |> String.split_on_char '\n'
   in
-  let block _folder ids = function
-    | Block.Ext_table (table, _) ->
-      Cmarkit.Folder.ret (List.fold_left row ids (Block.Table.rows table))
+  let rows = Array.of_list (List.map (fun line ->
+      if String.starts_with ~prefix:"|" (String.trim line) then
+        Error "is outside a table. Leave a blank line after prose and put | at both ends of every row"
+      else Ok []) lines) in
+  let mark meta result =
+    let loc = Cmarkit.Meta.textloc meta in
+    let first = fst (Cmarkit.Textloc.first_line loc) and last = fst (Cmarkit.Textloc.last_line loc) in
+    Array.fill rows (first - 1) (last - first + 1) result
+  in
+  let row ((kind, meta), _) = match kind with
+    | `Header _ | `Sep _ -> mark meta (Ok [])
+    | `Data ((cell, _) :: others) when List.exists has_words others ->
+      (match fact_number cell with
+       | Some id when nonblank id -> mark meta (Ok (spellings text cell (String.trim id)))
+       | Some _ | None -> mark meta (Error "needs a plain fact number, optionally in emphasis or inline code"))
+    | `Data _ -> mark meta (Error "needs content after the fact number")
+  in
+  let block _folder () = function
+    | Block.Ext_table (table, _) -> List.iter row (Block.Table.rows table); Cmarkit.Folder.ret ()
+    | Block.Code_block (_, meta) | Block.Ext_math_block (_, meta) -> mark meta (Ok []); Cmarkit.Folder.ret ()
     | _ -> Cmarkit.Folder.default
   in
-  Cmarkit.Doc.of_string ~strict:false ~locs:true text
-  |> Cmarkit.Folder.fold_doc (Cmarkit.Folder.make ~block ()) []
-  |> List.rev
+  Cmarkit.Doc.of_string ~strict:false ~locs:true text |> Cmarkit.Folder.fold_doc (Cmarkit.Folder.make ~block ()) ();
+  rows
+
+let fact_numbers text =
+  let rows = fact_rows text in
+  let rec visit i seen ids =
+    if i = Array.length rows then Ok (List.rev ids) else
+    let line = i + 1 in
+    match rows.(i) with
+    | Error why -> Error (Printf.sprintf "line %d %s" line why)
+    | Ok names ->
+      match List.find_map (fun name ->
+          Option.map (fun prior -> name, prior) (Number_map.find_opt name seen)) names with
+      | Some (name, prior) ->
+        Error (Printf.sprintf "line %d repeats fact number “%s” from line %d" line name prior)
+      | None ->
+        let seen = List.fold_left (fun seen name -> Number_map.add name line seen) seen names in
+        visit line seen (List.rev_append names ids) in
+  visit 0 Number_map.empty []
 
 let sheet text =
   if String.length text > most_bytes then Error (Printf.sprintf "must have at most %d bytes" most_bytes)
   else if not (String_util.is_valid_utf8 text) then Error "must be UTF-8 text"
   else match fact_numbers text with
-    | [] -> Error "must have a Markdown table with a numbered fact"
-    | ids when List.length ids <> List.length (List.sort_uniq String.compare ids) ->
-      Error "must give each fact a distinct number across all tables"
-    | ids -> Ok { text; ids }
+    | Error why -> Error why
+    | Ok [] -> Error "must have a Markdown table with a numbered fact"
+    | Ok ids -> Ok { text; ids }
 
 (* -- Answers. -- *)
 

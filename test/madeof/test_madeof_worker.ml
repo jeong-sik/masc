@@ -257,6 +257,28 @@ let a_restart_loses_nothing state_folder =
   Alcotest.(check string) "the same call is the same page" name (gather client page);
   names "and asks nobody again" [ "idea_2"; "idea_3" ] (outputs (waiting client))
 
+let no_part_of_a_table_disappears state_folder =
+  run state_folder @@ fun client ->
+  ignore (observe client);
+  let header = "| 번호 | 사실 |\n| --- | --- |\n" in
+  let first = header ^ "| F1 | 하나 |\n" and later = "| F3 | 셋 |\n| F4 | 넷 |\n" in
+  let refuse text line detail =
+    let args = [ "question", `String "어느 사실인가"; "facts", `String text ] in
+    let rejected, why = of_keeper client "madeof_ideas" args in
+    check "the page is refused before asking a model" true rejected;
+    let points_to part = check why true (String_util.contains_substring why part) in
+    points_to (Printf.sprintf "line %d" line);
+    points_to detail in
+  refuse ("표입니다.\n" ^ first ^ later) 2 "blank line";
+  refuse (first ^ "\n둘째 표:\n" ^ header ^ later) 6 "blank line";
+  refuse (first ^ "| F2 | 둘\n" ^ later) 4 "both ends";
+  refuse (first ^ "| F2 | 둘 | (추정)\n" ^ later) 4 "both ends";
+  refuse (first ^ "| [F2](https://example.invalid) | 둘 |\n" ^ later) 4 "plain fact number";
+  refuse (first ^ "| F2[^1] | 둘 |\n" ^ later ^ "\n[^1]: 각주\n") 4 "plain fact number";
+  refuse (first ^ "| **F1** | 둘 |\n" ^ later) 4 "F1";
+  refuse (first ^ "| F2 |   |\n" ^ later) 4 "content";
+  names "no partial gathering was created" [] (outputs (waiting client))
+
 let facts_are_numbered_by_data_rows state_folder =
   let header = "| 번호 | 사실 |\n| --- | --- |\n" in
   let example = "```markdown\n" ^ header ^ "| F9 | 예시 |\n```\n" in
@@ -270,6 +292,7 @@ let facts_are_numbered_by_data_rows state_folder =
       refused client "madeof_ideas" ~files:file (("facts_file", `String "example") :: List.remove_assoc "facts" page);
       names "no questions about examples, empty rows or ambiguous numbers" [] (outputs (waiting client));
       let text = example ^ "\n" ^ sheet ^ "| `A|B` | 첫 번째 관찰 |\n\n" ^ header ^ "| F 3 | 다른 관찰 |\n" in
+      let text = String.concat "\r\n" (String.split_on_char '\n' text) in
       let name = gather client (with_facts text) in
       List.iter (fun (part, id) ->
           let before = asked part (waiting client) in
@@ -400,6 +423,7 @@ let () =
       case "a page goes on when nobody can answer" a_page_goes_on_when_nobody_can_answer;
       case "a restart loses nothing" a_restart_loses_nothing ];
     "what it is given", [
+      case "a malformed row never truncates a fact sheet" no_part_of_a_table_disappears;
       case "only data rows number the facts" facts_are_numbered_by_data_rows;
       case "a sheet can be a file" a_sheet_can_be_a_file;
       case "an installation brings its preset" an_installation_brings_its_preset;

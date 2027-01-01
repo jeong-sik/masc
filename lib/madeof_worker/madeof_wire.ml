@@ -49,7 +49,7 @@ let facts =
       | Some sheet, None -> Ok (Written sheet)
       | None, Some file -> Ok (Stored file)
       | None, None | Some _, Some _ -> Error "Give the facts as facts or as facts_file, one of them")
-    (let+ written = may "facts" (told "A Markdown text with a table whose first column numbers each fact"
+    (let+ written = may "facts" (told "A Markdown table or tables, separated from preceding text by a blank line. Put | at both ends of each row. Use a unique plain number in the first cell (emphasis or inline code is allowed), with fact text after it."
                                    (checked Ideas.sheet text))
      and+ file = may "facts_file" (told "Or the same as a file that masc keeps, by its sha256 or the id of the \
                                          attachment, so that nobody has to copy a long sheet"

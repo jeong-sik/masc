@@ -190,6 +190,8 @@ type held_verification_reason = {
   reason_cursor : int;
 }
 
+type goal_due_date_base = Due_date_read of string option | Due_date_sent
+
 type inline_modal_state = {
   kind : Nav.inline_action_kind;
   fields : modal_form_field list;
@@ -206,6 +208,7 @@ type inline_modal_state = {
   note_prefill_id : int option;
   goal_standing : goal_proof_read;
   prompt_as_read : Wire_prompts.prompt_item option;
+  goal_due_date_base : goal_due_date_base;
   error : string option;
 }
 

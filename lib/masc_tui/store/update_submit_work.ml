@@ -216,11 +216,29 @@ let goal_measure form ~id =
         ~spec
       |> Result.map Option.some
 
+let goal_due_date (form : Form.t) =
+  let typed = Form.optional_text form "goal_due_date" in
+  match (form.modal.goal_due_date_base, typed) with
+  | Model.Due_date_read stored, _ when Option.equal String.equal typed stored ->
+      Wire_goals.Keep_due_date
+  | (Model.Due_date_read _ | Model.Due_date_sent), None -> Wire_goals.Clear_due_date
+  | (Model.Due_date_read _ | Model.Due_date_sent), Some date ->
+      Wire_goals.Set_due_date date
+
+(* A save that carried a date may have landed without a receipt, so the value
+   the form opened with no longer tells what is stored. *)
+let after_sending due_date (form : Form.t) =
+  match due_date with
+  | Wire_goals.Keep_due_date -> form
+  | Wire_goals.Clear_due_date | Wire_goals.Set_due_date _ ->
+      { form with modal = { form.modal with goal_due_date_base = Model.Due_date_sent } }
+
 let save_goal (form : Form.t) ~id =
   let* measure = goal_measure form ~id in
   let* priority = Form.priority form "goal_priority" in
   let* expected_workspace = Form.expected_workspace form ~before:"saving a goal" in
-  Form.post_numbered form (fun modal_submission_id ->
+  let due_date = goal_due_date form in
+  Form.post_numbered (after_sending due_date form) (fun modal_submission_id ->
     Cmd.Post_goal_upsert
        {
          modal_submission_id;
@@ -229,7 +247,7 @@ let save_goal (form : Form.t) ~id =
          measure;
          procedure = Form.text form "goal_procedure";
          priority;
-         due_date = Form.optional_text form "goal_due_date";
+         due_date;
          expected_workspace;
        })
 

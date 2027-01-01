@@ -471,7 +471,7 @@ type post_request =
       measure : Goal_measure.t option;
       procedure : string;
       priority : int option;
-      due_date : string option;
+      due_date : Wire_goals.due_date_change;
       expected_workspace : Wire_common.expected_workspace;
     }
   | Post_board_author of {
@@ -1264,7 +1264,7 @@ let post_request_body = function
     ->
       let arguments =
         Wire_goals.encode_goal_upsert ?id ~title ?measure ~procedure ?priority
-          ?due_date ~expected_workspace ()
+          ~due_date ~expected_workspace ()
       in
       Wire_mcp_tools.encode_mcp_tools_call_body
         ~id:(`String (Printf.sprintf "tui-goal-upsert-%d" modal_submission_id))

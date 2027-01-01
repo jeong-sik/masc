@@ -43,10 +43,17 @@ let decode ~id ~title ~measure ~procedure ~priority ~due_date =
     let* actual_date = required_nullable_string_field goal "due_date" in
     let* encoded = required_object_field goal "measure" in
     let* actual_measure = Goal_measure.of_yojson encoded in
+    let due_date_saved =
+      match id, due_date with
+      | Some _, Wire_goals.Keep_due_date -> true
+      | None, Wire_goals.Keep_due_date | (Some _ | None), Wire_goals.Clear_due_date ->
+          Option.is_none actual_date
+      | (Some _ | None), Wire_goals.Set_due_date date ->
+          Option.equal String.equal actual_date (Some (String.trim date))
+    in
     if actual_priority < 1 || actual_priority > 5
        || Option.exists (fun p -> p <> actual_priority) priority
-       || ((Option.is_none id || Option.is_some due_date)
-           && not (Option.equal String.equal actual_date (Option.map String.trim due_date)))
+       || not due_date_saved
        || Option.exists (fun m -> not (Goal_measure.equal actual_measure m)) measure
     then Error "The saved Goal does not match the submitted fields"
     else Ok { goal_id; events = delivery ~action data })

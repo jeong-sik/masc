@@ -527,7 +527,10 @@ let inline_modal_for kind =
           };
           {
             Model.key = "goal_due_date";
-            label = Say.make ~ko:"마감일 (선택)" ~en:"Due date (optional)";
+            label =
+              (if is_edit then
+                 Say.make ~ko:"마감일 (비우면 지움)" ~en:"Due date (blank clears it)"
+               else Say.make ~ko:"마감일 (선택)" ~en:"Due date (optional)");
             value = "";
             required = false;
             secret = false;
@@ -984,6 +987,7 @@ let inline_modal_for kind =
     Model.note_prefill_id = None;
     Model.goal_standing = Model.No_goal_read;
     Model.prompt_as_read = None;
+    Model.goal_due_date_base = Model.Due_date_read None;
     Model.error = None;
   }
 

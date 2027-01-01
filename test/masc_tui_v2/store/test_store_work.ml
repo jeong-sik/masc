@@ -482,6 +482,74 @@ let check_task_creation ~workspace m_tasks =
   Alcotest.(check bool) "the matching success closes the draft" true
     (Option.is_none saved.inline_modal)
 
+let test_goal_edit_due_date () =
+  let workspace : Wire_common.workspace_identity =
+    { instance_id = Some "work"; base_path = "/repo"; masc_root = "/repo/.masc"; workspace_sha256 = None }
+  in
+  let type_date value (m : Model.t) =
+    match m.inline_modal with
+    | Some ({ submitting = false; _ } as modal) ->
+        let fields =
+          List.map
+            (fun (f : Model.modal_form_field) ->
+              if String.equal f.key "goal_due_date" then { f with value } else f)
+            modal.fields
+        in
+        { m with inline_modal = Some { modal with fields } }
+    | _ -> Alcotest.fail "the Goal form is not open for editing"
+  in
+  let edit ?typed stored =
+    let base = Model.initial ~auth_session:Rbac.admin_session () in
+    let goal = { (sample_goal ~phase:Wire_goals.Executing ()) with due_date = stored } in
+    let m =
+      { base with
+        nav = { base.nav with workspace = Nav.Work; sidebar_focused = false };
+        server_identity = { base.server_identity with workspace = Some workspace };
+        work =
+          Work_store.empty
+          |> Work_store.apply_planning ~observed_at:t0
+               (Tui_planning_fixture.snapshot ~goals:[ goal ] ~tasks:[])
+          |> Work_store.set_tab Nav.Work_pipeline }
+    in
+    let opened, _ = Update.step ~now:t0 m (Msg.Key_event (char_key "e")) in
+    match typed with
+    | None -> opened
+    | Some value -> type_date value opened
+  in
+  let send m =
+    match Update.step ~now:t0 m (Msg.Key_event (key Keymap.Input.Enter)) with
+    | next, [ Cmd.Http_post { req = (Cmd.Post_goal_upsert { modal_submission_id; _ } as req); _ } ] ->
+        let arguments =
+          Yojson.Safe.Util.(Cmd.post_request_body req |> member "params" |> member "arguments" |> to_assoc)
+        in
+        next, modal_submission_id, List.assoc_opt "due_date" arguments
+    | _ -> Alcotest.fail "expected one Goal save"
+  in
+  let check name expected m =
+    let _, _, sent = send m in
+    Alcotest.(check (option string)) name expected (Option.map Yojson.Safe.to_string sent)
+  in
+  let stored = Some "2027-01-31" in
+  check "an untouched date is left out" None (edit stored);
+  check "an untouched blank is left out" None (edit None);
+  check "a blanked date is cleared" (Some "null") (edit ~typed:"" stored);
+  check "spaces count as blank" (Some "null") (edit ~typed:"  " stored);
+  check "a new date is sent" (Some {|"2027-02-28"|}) (edit ~typed:"2027-02-28" stored);
+  let unanswered m =
+    let pending, modal_submission_id, _ = send m in
+    let reply =
+      Msg.Reply_goal_upsert
+        { modal_submission_id; id = Some "g-1"; result = Ok (Wire_mcp_write.Unconfirmed "no receipt") }
+    in
+    fst (Update.step ~now:t0 pending (Msg.Http_reply { epoch = pending.epoch; reply }))
+  in
+  let cleared = unanswered (edit ~typed:"" stored) in
+  check "retrying an unconfirmed clear sends it again" (Some "null") cleared;
+  check "putting the date back after an unconfirmed clear sends it" (Some {|"2027-01-31"|})
+    (type_date "2027-01-31" cleared);
+  check "a retry leaves out a date no save carried" None (unanswered (edit stored));
+  check "a retry leaves out a blank no save carried" None (unanswered (edit None))
+
 let test_work_and_board_crud_requests_and_guards () =
   (* 2. MCP 2026-07-28 envelope, goal measure parsing, and strict allowlist encoders *)
   (match Wire_goals.parse_goal_measure_input ~kind:"done_when" ~spec:"All CRUD wired" with
@@ -524,7 +592,7 @@ let test_work_and_board_crud_requests_and_guards () =
                   ~spec:"All routes tested"));
         procedure = "Check board:post-1 and test suite";
         priority = Some 2;
-        due_date = None;
+        due_date = Wire_goals.Keep_due_date;
         expected_workspace = ws;
       }
   in
@@ -1181,6 +1249,8 @@ let suites =
   ; ( "goals_and_verification"
     , [ Alcotest.test_case "block and unblock the selected Goal in the observed workspace"
             `Quick test_goal_block
+      ; Alcotest.test_case "a Goal edit keeps, clears or replaces the due date"
+          `Quick test_goal_edit_due_date
       ; Alcotest.test_case "record only for the measured goal, criterion and workspace"
             `Quick test_goal_measurement
       ; Alcotest.test_case "Task selection preserves filtered row identity"

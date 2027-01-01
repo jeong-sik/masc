@@ -83,13 +83,17 @@ val parse_goal_measure_input :
 (** Parse operator modal fields into a closed {!Goal_measure.t} matching
     [config/tools/masc_goal_upsert.toml] ([done_when], [count], [quantity]). *)
 
+type due_date_change = Keep_due_date | Clear_due_date | Set_due_date of string
+(** What a save does to the stored due date. The tool keeps the date when the
+    field is absent and removes it when the field is null. *)
+
 val encode_goal_upsert :
   ?id:string ->
   title:string ->
   ?measure:Goal_measure.t ->
   procedure:string ->
   ?priority:int ->
-  ?due_date:string ->
+  ?due_date:due_date_change ->
   expected_workspace:Wire_common.expected_workspace ->
   unit ->
   Yojson.Safe.t

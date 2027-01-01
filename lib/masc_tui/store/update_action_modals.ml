@@ -197,7 +197,7 @@ let open_goal_upsert_modal (m : Model.t) ?(goal : Wire_goals.goal option) () =
               | _ -> f)
             modal0.fields
         in
-        { modal0 with fields }
+        { modal0 with fields; goal_due_date_base = Model.Due_date_read g.due_date }
   in
   let nav =
     {

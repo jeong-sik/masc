@@ -493,7 +493,7 @@ type post_request =
       measure : Goal_measure.t option;
       procedure : string;
       priority : int option;
-      due_date : string option;
+      due_date : Wire_goals.due_date_change;
       expected_workspace : Wire_common.expected_workspace;
     }
   | Post_board_author of {

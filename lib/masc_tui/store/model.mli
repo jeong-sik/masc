@@ -206,6 +206,10 @@ type held_verification_reason = {
   reason_cursor : int;
 }
 
+type goal_due_date_base = Due_date_read of string option | Due_date_sent
+(** What a Goal edit form knows of the stored due date: the value it opened
+    with, or nothing certain once a save from it carried a date change. *)
+
 type inline_modal_state = {
   kind : Nav.inline_action_kind;
   fields : modal_form_field list;
@@ -234,6 +238,10 @@ type inline_modal_state = {
   (** The prompt a [Nav.Prompt_override_form] saves over: as the list had it
       when the form opened, or as the server answered a save with it because
       it had changed. [None] in every other form. *)
+  goal_due_date_base : goal_due_date_base;
+  (** An untouched [Due_date_read] date stays out of the save. After
+      [Due_date_sent] every save carries the date shown. [Due_date_read None]
+      outside [Nav.Goal_upsert_form]. *)
   error : string option;
 }
 

@@ -99,21 +99,32 @@ Apple Container 문서 변환, 엑셀 편집, 맥 앱, VM 인터넷처럼 새로
 | 저장소 | `repositories.toml`에서 `default_branch`가 없는 줄에 기본 브랜치를 적습니다. |
 | TRPG | [앞 판으로 되돌리기](trpg-table.md#앞-판으로-되돌리기)를 따릅니다. |
 
-그다음 서버를 멈추고 v0.96.0을 설치해 켭니다. 읽지 못하는 Keeper 기록이 있으면 서버가 켜지지 않습니다. 켜기 전에 v0.96.0의 명령으로 먼저 확인하고, **줄마다 맨 앞의 이름을 봅니다.**
+그다음 서버를 멈추고 v0.96.0을 설치합니다. 새로 켜기 전에 서버가 멈춘 상태에서 저장소를 검사합니다.
 
 ```sh
 masc-deployment-preflight-helper validate-stores --base-path <작업 공간>
 ```
 
-`masc restart`가 실패했을 때 화면에 나오는 것은 로그의 마지막 20줄입니다. 앞줄이 잘릴 수 있으니 로그 파일 전체나 위 명령의 결과를 봅니다.
+`rows=N refused=M`에서 `M`은 읽지 못한 항목 수입니다. 읽지 못한 항목이 있으면 마지막 오류에도 `(official-client session state=1)`처럼 이름과 수가 나옵니다. 부팅을 막을 수 있는 네 저장소는 사전 검사와 기동 로그에 아래 이름으로 표시됩니다.
 
-- **`official_client_session`만 있으면** 아래 명령으로 켭니다. Claude Code·Codex·ACP의 세션 연결 파일을 옆으로 옮기고, 해당 Keeper는 새 대화로 이어 갑니다. 지난 대화 기록과 기억은 그대로입니다.
+| 사전 검사 | 기동 로그 |
+| --- | --- |
+| `official-client session state` | `official_client_session` |
+| `keeper event queue` | `event_queue` |
+| `memory OS current snapshot` | `memory_current` |
+| `keeper meta` | `keeper_meta` |
+
+사전 검사는 `keeper turn records` 같은 사전 검사 전용 저장소와 Lane Add-on 저장소도 확인합니다. 이 저장소에서 읽지 못한 항목이 있으면 사전 검사는 실패하지만, 그 항목 때문에 부팅이 거절되거나 아래 격리 명령으로 파일이 옮겨지지는 않습니다.
+
+서버를 켭니다. 기동이 거절되면 **로그 파일 전체에서 `<이름> keeper=...` 줄**을 찾아 격리 여부를 판단합니다. `masc restart` 화면에는 로그의 마지막 20줄만 나옵니다.
+
+- **부팅을 막은 항목이 모두 `official_client_session`이면** 아래 명령으로 켭니다. Claude Code·Codex·ACP의 세션 연결 파일을 옆으로 옮기고, 해당 Keeper는 새 대화로 이어 갑니다. 지난 대화 기록과 기억은 그대로입니다.
 
   ```sh
   masc restart --accept-store-quarantine --base-path <작업 공간>
   ```
 
-- **다른 이름이 하나라도 있으면 이 명령을 쓰지 않습니다.** 이 명령은 읽지 못한 기록을 모두 옮깁니다. `event_queue`는 Keeper가 아직 받지 않은 일, `memory_current`는 기억, `keeper_meta`는 Keeper 자체의 기록입니다. `event_queue`가 나오면 새 버전으로 다시 켜서, 위 표의 「walk의 답」대로 한 뒤 되돌립니다. 나머지는 파일을 복사해 두고 까닭부터 찾습니다.
+- **다른 종류의 기록도 부팅을 막고 있으면** 위 명령을 쓰기 전에 원인을 확인합니다. 위 명령은 부팅을 막는 다른 종류의 파일도 옮깁니다. `event_queue`는 Keeper가 아직 받지 않은 일, `memory_current`는 기억, `keeper_meta`는 Keeper 자체의 기록입니다. walk 때문에 `event_queue`에서 막혔다면 새 버전으로 다시 켜서 위 표의 「walk의 답」대로 한 뒤 되돌립니다. 그 밖의 경우에는 파일을 복사해 두고 까닭부터 찾습니다.
 
 되돌린 뒤에는 다음을 읽지 못합니다.
 

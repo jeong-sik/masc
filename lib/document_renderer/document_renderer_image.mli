@@ -58,8 +58,12 @@ val installed :
 
 val setup :
   ?command:string ->
+  ?nameserver:(unit -> (Ipaddr.t, string) result) ->
   runtime:Lane_addon_types.runtime ->
   unit ->
   (setup_outcome, setup_error) result
 (** Build {!image_name} into [runtime]'s image store, unless {!installed}
-    already finds it there. [command] stands in for {!command}. *)
+    already finds it there. Apple Container's builder VM resolves names through
+    [nameserver]; when that is [Error], nothing is built and its text is the
+    reason. [command] stands in for {!command}, and [nameserver] for
+    {!Env_config_sandbox.Runtime.microvm_dns}. *)

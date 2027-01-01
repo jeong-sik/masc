@@ -158,11 +158,14 @@ let test_container_isolation_args () =
   Alcotest.(check bool) "no volume flag" false (List.mem "-v" args)
 ;;
 
+let nameserver = "192.0.2.53"
+
 (* Apple container as the renderer asks it. The image and each VM are files
-   beside this program. A VM boots the image its tag named at create, or the one
-   in [moved-to]. With [create-breaks] there, create makes the VM and then
-   fails. The worker answers with what it was given, and like the real one it
-   needs a /tmp it can write on a read-only root. *)
+   beside this program. A build finds its packages only through [nameserver]. A
+   VM boots the image its tag named at create, or the one in [moved-to]. With
+   [create-breaks] there, create makes the VM and then fails. The worker answers
+   with what it was given, and like the real one it needs a /tmp it can write on
+   a read-only root. *)
 let apple_container =
   {|#!/usr/bin/env python3
 import json, pathlib, sys
@@ -177,6 +180,7 @@ if argv[:2] == ['system', 'status']:
     emit({'status': 'running', 'paths': {'appRoot': '/fixture'}})
 elif argv[0] == 'build':
     assert (pathlib.Path(argv[-1]) / 'Dockerfile').is_file(), argv
+    if '--dns' not in argv or after('--dns') != (root / 'nameserver').read_text(): sys.exit(1)
     image.write_text(json.dumps({'tag': after('--tag'), 'digest': 'sha256:' + 'a' * 64, 'labels': labels()}))
 elif argv[:2] == ['image', 'inspect']:
     if not image.exists(): sys.exit(1)
@@ -225,6 +229,7 @@ let with_apple_container fn =
   with_temp_base (fun dir ->
     let program = Filename.concat dir "container" in
     write_file program apple_container;
+    write_file (Filename.concat dir "nameserver") nameserver;
     Unix.chmod program 0o700;
     Eio_main.run (fun env ->
       Process_eio.init
@@ -243,6 +248,7 @@ let with_apple_container fn =
 let build_apple_image program =
   Document_renderer_image.setup
     ~command:program
+    ~nameserver:(fun () -> Ok (Ipaddr.of_string_exn nameserver))
     ~runtime:Lane_addon_types.Apple_container
     ()
 ;;
@@ -280,6 +286,22 @@ let test_apple_container_converts_a_document () =
      | Document_renderer.Reply_refused _ | Document_renderer.Reply_unavailable _ ->
        Alcotest.fail "the worker must answer");
     Alcotest.(check (list string)) "the VM is gone" [] (vms_in dir))
+;;
+
+let test_no_usable_nameserver_builds_no_apple_image () =
+  with_apple_container (fun ~dir ~program _ ->
+    (match
+       Document_renderer_image.setup
+         ~command:program
+         ~nameserver:(fun () -> Error "the host names no usable resolver")
+         ~runtime:Lane_addon_types.Apple_container
+         ()
+     with
+     | Error (Document_renderer_image.Image_not_built { reason; image = _ }) ->
+       Alcotest.(check string) "why" "the host names no usable resolver" reason
+     | Ok _ -> Alcotest.fail "a builder that resolves no name cannot build the image");
+    Alcotest.(check bool) "nothing was built" false
+      (Sys.file_exists (Filename.concat dir "image.json")))
 ;;
 
 let test_an_apple_vm_of_another_image_is_not_started () =
@@ -1270,6 +1292,8 @@ let () =
     ; ( "apple_container"
       , [ Alcotest.test_case "a document is converted in a VM" `Quick
             test_apple_container_converts_a_document
+        ; Alcotest.test_case "without a usable nameserver no image is built" `Quick
+            test_no_usable_nameserver_builds_no_apple_image
         ; Alcotest.test_case "a VM of another image is not started" `Quick
             test_an_apple_vm_of_another_image_is_not_started
         ; Alcotest.test_case "a VM whose create failed is removed" `Quick

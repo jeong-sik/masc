@@ -65,6 +65,8 @@ Apple Silicon Mac에서는 Docker 대신 Apple Container로 변환할 수 있다
    masc document-renderer-setup
    ```
 
+   이미지는 빌드용 VM에서 만들고, 이 VM이 인터넷에서 프로그램을 받는다. DNS는 `[sandbox] microvm_dns`의 주소를 쓴다. 비워 두면 이 Mac의 첫 번째 DNS를 쓴다. 쓸 수 있는 주소가 없으면 이유를 알려 주고 만들지 않는다.
+
 되돌리려면 `docker`로 바꾸고 3번을 다시 실행한다.
 
 프로그램에서는 `GET /api/v1/published-artifact-exports/<id>?format=<형식>&revision=<번호>`를 부른다.

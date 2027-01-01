@@ -109,7 +109,22 @@ let write_context context files =
     files
 ;;
 
-let setup ?command:engine_command ~runtime () =
+(* Apple Container builds in a VM of its own. Given no nameserver that VM asks
+   the gateway of its network, which does not answer on every Mac, and then the
+   recipe can download nothing. It gets the one the workspace's other guests
+   boot with; Apple replaces a builder VM that was made with another. *)
+let nameserver_arguments ~nameserver = function
+  | Lane_addon_types.Docker -> Ok []
+  | Lane_addon_types.Apple_container ->
+    Result.map (fun address -> [ "--dns"; Ipaddr.to_string address ]) (nameserver ())
+;;
+
+let setup
+      ?command:engine_command
+      ?(nameserver = Env_config_sandbox.Runtime.microvm_dns)
+      ~runtime
+      ()
+  =
   let engine_command = Option.value engine_command ~default:(command runtime) in
   let run = run_command engine_command in
   match installed ~run runtime with
@@ -124,16 +139,17 @@ let setup ?command:engine_command ~runtime () =
          | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
            Error (Local_io_failure.detail exn)
          | () ->
-           run
-             [ "build"
-             ; "--quiet"
-             ; "--label"
-             ; image_label ^ "=" ^ image_digest
-             ; "--tag"
-             ; image_name
-             ; context
-             ]
-           |> Result.map_error (fun detail -> engine_command ^ " build " ^ detail)
+           Result.bind (nameserver_arguments ~nameserver runtime) (fun dns ->
+             run
+               ([ "build"; "--quiet" ]
+                @ dns
+                @ [ "--label"
+                  ; image_label ^ "=" ^ image_digest
+                  ; "--tag"
+                  ; image_name
+                  ; context
+                  ])
+             |> Result.map_error (fun detail -> engine_command ^ " build " ^ detail))
        in
        (match Fs_compat.remove_tree context with
         | () -> ()

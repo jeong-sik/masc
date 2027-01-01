@@ -231,24 +231,8 @@ let tail_promotions (value : Machine.t) =
 
 let tail_promo_seq (value : Machine.t) = Option.map fst (tail_promotions value)
 
-let image value =
-  Option.map (fun store -> (Store.memory store).revision, Log_line.snapshot_after (Store.tail store))
-    (store_of_machine value)
-;;
-
-(* Only this writer has both the prior image and the installed line.
-   A rewrite applies exactly the logged effects to its basis. *)
-let notify_snapshot ~keepers_dir ~keeper_id ~was store =
-  let module Commits = Keeper_memory_commit_notifications in
-  let revision = (Store.memory store).revision in
-  match was, Store.tail store with
-  | Some ((_, digest) as before), Committed c
-    when revision = c.revision && digest = c.basis
-         && Option.is_some (Librarian_rewrite.source c.cause c.effects) ->
-    Commits.notify_rewrite ~keepers_dir ~keeper_id ~before ~after:(revision, c.after) ~effects:c.effects
-  | None, _ | Some _, (Started _ | Committed _) ->
-    Commits.notify_committed { keepers_dir; keeper_id; store = Ordinary; revision }
-;;
+let installed store = (Store.memory store).revision, Log_line.snapshot_after (Store.tail store)
+let image value = Option.map installed (store_of_machine value)
 
 (* Announce a new snapshot, including one installed by adoption or boot.
    [was] is the writer's exact image before this step. A store that was
@@ -267,8 +251,8 @@ let announce t ~was ~was_promo_seq (value : Machine.t) =
         Log.Keeper.warn ~keeper_name:t.place.keeper_id
           "persistent memory FTS5 sync failed: %s"
           (Keeper_memory_search_index.error_to_string err));
-     notify_snapshot ~keepers_dir:(safe_realpath t.place.memory_dir)
-       ~keeper_id:t.place.keeper_id ~was store
+     Keeper_memory_commit_notifications.notify_ordinary ~keepers_dir:(safe_realpath t.place.memory_dir)
+       ~keeper_id:t.place.keeper_id ~before:was ~after:(installed store) (Store.last_rewrite store)
    | Some _ | None -> ());
   match t.on_world_promotions, tail_promotions value with
   | Some cb, Some (seq, promos) when not (Option.equal Int.equal was_promo_seq (Some seq)) ->

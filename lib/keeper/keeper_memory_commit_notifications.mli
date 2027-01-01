@@ -42,12 +42,18 @@ val subscribe_with_rewrites : (event -> rewrite option -> unit) -> (unit -> unit
     [None] requires invalidating a dependent in-flight request even for
     a revision previously announced with a proof. *)
 
-val notify_rewrite :
-  keepers_dir:string -> keeper_id:string -> before:snapshot -> after:snapshot ->
-  effects:Librarian_effects.t -> unit
-(** Only the ordinary writer supplies the effects of the installed line.
-    Adjacent versions with different digests are required. Opening and
-    recovery use [notify_committed]. *)
+val rewrite :
+  before:snapshot -> after:snapshot -> effects:Librarian_effects.t -> rewrite option
+(** Project one ordinary snapshot change into its two images and affected
+    ordinary IDs. [None] unless versions are adjacent and digests differ.
+    The store exposes this proof only after confirming installation. *)
+
+val notify_ordinary :
+  keepers_dir:string -> keeper_id:string -> before:snapshot option -> after:snapshot ->
+  rewrite option -> unit
+(** Publish an installed image once. Only a proof spanning exactly the
+    writer's preceding and resulting images can travel with the notice.
+    Opening, recovery and any mismatch give a bare invalidation. *)
 
 val notify_committed : event -> unit
 (** Called by snapshot persistence owners only, after a successful authoritative

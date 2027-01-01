@@ -741,7 +741,12 @@ before admission, with one exception for ordinary Memory.
 
 The open writer must have vouched for the collected snapshot and journal.
 Each subsequent rewrite must start at the exact revision and digest last
-confirmed and advance one revision. From the authorized read, the Curator
+confirmed and advance one revision. After installing a snapshot the open
+store retains the two images and affected ordinary IDs of that rewrite.
+Compacting the journal to a checkpoint in the same writer event preserves
+this evidence. The writer publishes it only if both ends match the images
+before and after the event. A checkpoint on disk cannot supply that proof
+when the store opens or recovers. From the authorized read, the Curator
 tracks ordinary fact IDs by Keeper. Additions, removals and named successors
 lose eligibility under their IDs for the rest of the pass. Restoring the
 same words cannot revive an input. A touch changes only the last observation

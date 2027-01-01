@@ -30,6 +30,8 @@ type entry = {
   created_at_unix : float option;
 }
 
+type reads = private { generation : int; checking : string list }
+
 type t = {
   items : entry list;
   selected_id : string option;
@@ -39,9 +41,20 @@ type t = {
   triage_scroll_offset : int;
   auto_advance : bool;
   in_flight_ids : string list;
+  ask_reads : reads;
+  tool_reads : reads;
 }
 
 val empty : t
+
+val after_decision : check:string option -> reads -> reads
+(** Advance the list generation. Keep any uncertain decisions blocked until
+    a fresh list for this generation confirms which rows still wait. *)
+
+val confirmed_read : reads -> reads
+val is_checking : id:string -> t -> bool
+val busy : id:string -> t -> bool
+(** Sending a decision or waiting for a list that can settle it. *)
 
 val rebuild :
   asks:Wire_approvals.ask_row list ->
@@ -51,12 +64,11 @@ val rebuild :
   t ->
   t
 (** Rebuild the sorted queue from authoritative server slices while preserving
-    [selected_id] / [triage_index], [auto_advance], and [in_flight_ids] for
-    still-present items. *)
+    selection and pending submissions. A missing row is not a write response. *)
 
 val top_fast_path : ?query:string -> ?eligible:(entry -> bool) -> t -> entry option
-(** Highest-urgency item (within [filtered_items ~query t]) not currently in
-    flight that satisfies [eligible], when supplied. *)
+(** Highest-urgency item (within [filtered_items ~query t]) that is not busy
+    and satisfies [eligible], when supplied. *)
 
 val current_triage_item : t -> entry option
 (** Currently focused item for rapid 1-key Inbox / Ask triage. *)
@@ -83,13 +95,13 @@ val set_auto_advance : bool -> t -> t
 val is_in_flight : id:string -> t -> bool
 val mark_in_flight : id:string -> t -> t
 val clear_in_flight : id:string -> t -> t
-val clear_all_in_flight : t -> t
-(** Drop all in-flight markers when leaving an epoch whose replies are
-    abandoned. *)
+val detach_epoch : t -> t
+(** Drop in-flight markers when the old replies are abandoned. Visible
+    Keeper decisions that lost their response wait for a new list. *)
 val advance_past_in_flight : ?query:string -> t -> t
 (** When [auto_advance] is enabled and the highlighted triage item (within
-    [filtered_items ~query t]) is in-flight, move [selected_id] and
-    [triage_index] to the next non-in-flight filtered item so selection and
+    [filtered_items ~query t]) is busy, move [selected_id] and
+    [triage_index] to the next available filtered item so selection and
     strip advance together without ever silently jumping to an unrelated row. *)
 
 val advance_after_resolution : ?query:string -> resolved_id:string -> t -> t

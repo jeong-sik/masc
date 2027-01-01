@@ -1675,8 +1675,8 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
       ("Get_health", Cmd.Get_health);
       ("Get_keeper_turns", Cmd.Get_keeper_turns);
       ( "Get_asks"
-      , Cmd.Get_asks { keeper = None; include_resolved = false } );
-      ("Get_tool_approvals", Cmd.Get_tool_approvals);
+      , Cmd.Get_asks 0 );
+      ("Get_tool_approvals", Cmd.Get_tool_approvals 0);
       ("Get_gate_pending", Cmd.Get_gate_pending);
       ("Get_board_hearths", Cmd.Get_board_hearths);
       ("Get_wiki_page", Cmd.Get_wiki_page { page = "home" });

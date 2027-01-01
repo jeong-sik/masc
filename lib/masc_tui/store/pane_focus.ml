@@ -33,7 +33,7 @@ let active_focus_scope m =
                       m.Model.attention
                   with
                   | Some { payload = Attention.Payload_ask _; id; _ } ->
-                      not (Attention.is_in_flight ~id m.Model.attention)
+                      not (Attention.busy ~id m.Model.attention)
                   | Some
                       {
                         payload =
@@ -44,7 +44,12 @@ let active_focus_scope m =
                       }
                   | None ->
                       false
-                else Option.is_some (Work_store.selected_open_ask m.Model.work)
+                else
+                  match Work_store.selected_open_ask m.Model.work with
+                  | None -> false
+                  | Some ask ->
+                      let id = Attention.ask_id ~keeper:ask.keeper ~ask_id:ask.ask_id in
+                      not (Attention.busy ~id m.Model.attention)
               then Nav.Ask_choice_focused
               else Nav.Workspace_focused m.Model.nav.Model.workspace)
 
@@ -68,7 +73,7 @@ let focus_scope_chain m =
         match
           Attention.current_filtered_item ~query:m.Model.work.filter_query m.Model.attention
         with
-        | Some e -> not (Attention.is_in_flight ~id:e.id m.Model.attention)
+        | Some e -> not (Attention.busy ~id:e.id m.Model.attention)
         | None -> false
       else false
     else Option.is_some (Fast_approval_strip.fast_approval_strip_item m)

@@ -402,9 +402,10 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       reply
         (Reply_schedule_history
            (query, read (Wire_schedules.decode_schedule_history query)))
-  | Get_asks _ -> reply (Reply_asks (read Wire_approvals.decode_asks_snapshot))
-  | Get_tool_approvals ->
-      reply (Reply_tool_approvals (read Wire_approvals.decode_tool_approvals))
+  | Get_asks generation ->
+      reply (Reply_asks (generation, read Wire_approvals.decode_asks_snapshot))
+  | Get_tool_approvals generation ->
+      reply (Reply_tool_approvals (generation, read Wire_approvals.decode_tool_approvals))
   | Get_gate_pending -> reply (Reply_gate_snapshot (read Wire_gate.decode_gate_snapshot))
   | Get_shop_receipts { target; generation; before_seq } ->
       let result = read (Wire_wardrobe.decode_receipts ?before_seq target) in

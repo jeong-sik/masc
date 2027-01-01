@@ -38,8 +38,8 @@ type get_request =
   | Get_schedules of { cursor : string option }
   | Get_schedule_page of Wire_schedules.schedule_page_query
   | Get_schedule_history of Wire_schedules.schedule_history_query
-  | Get_asks of { keeper : string option; include_resolved : bool }
-  | Get_tool_approvals
+  | Get_asks of int
+  | Get_tool_approvals of int
   | Get_gate_pending
   | Get_shop_receipts of { target : Wire_wardrobe.target; generation : int; before_seq : int option }
   | Get_memory_scene of Wire_wardrobe.scene_request
@@ -818,9 +818,8 @@ let get_request_path = function
   | Get_schedules { cursor } -> Wire_schedules.schedules_path ?cursor ()
   | Get_schedule_page query -> Wire_schedules.schedule_page_path query
   | Get_schedule_history query -> Wire_schedules.schedule_history_path query
-  | Get_asks { keeper; include_resolved } ->
-      Wire_approvals.keeper_asks_path ?keeper ~include_resolved ()
-  | Get_tool_approvals -> Wire_approvals.keeper_tool_approvals_path
+  | Get_asks _ -> Wire_approvals.keeper_asks_path ()
+  | Get_tool_approvals _ -> Wire_approvals.keeper_tool_approvals_path
   | Get_gate_pending -> Wire_gate.gate_path
   | Get_shop_receipts { target; before_seq; _ } -> Wire_wardrobe.receipts_path ?before_seq target
   | Get_memory_scene request -> Wire_wardrobe.scene_path request
@@ -1416,7 +1415,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_chat_operation_events _
   | Get_schedules _
   | Get_asks _
-  | Get_tool_approvals
+  | Get_tool_approvals _
   | Get_gate_pending
   | Get_board_hearths
   | Get_wiki_page _

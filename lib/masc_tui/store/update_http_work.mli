@@ -59,12 +59,14 @@ val schedule_history :
 
 val asks :
   now:Clock.Mono.t ->
+  generation:int ->
   (Wire_approvals.ask_row list, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val tool_approvals :
   now:Clock.Mono.t ->
+  generation:int ->
   (Wire_approvals.held_tool_approval list, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

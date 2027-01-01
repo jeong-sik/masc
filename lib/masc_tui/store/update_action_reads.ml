@@ -157,7 +157,7 @@ let find_actionable_ask (m : Model.t) =
         Attention.current_filtered_item ~query:m.work.filter_query m.attention
       with
       | Some { payload = Attention.Payload_ask ask; id; _ }
-        when not (Attention.is_in_flight ~id m.attention) ->
+        when not (Attention.busy ~id m.attention) ->
           Some ask
       | Some
           {
@@ -174,7 +174,7 @@ let find_actionable_ask (m : Model.t) =
   else
     match Attention.current_triage_item m.attention with
     | Some { payload = Attention.Payload_ask ask; id; _ }
-      when not (Attention.is_in_flight ~id m.attention) ->
+      when not (Attention.busy ~id m.attention) ->
         Some ask
     | Some
         {
@@ -189,11 +189,13 @@ let find_actionable_ask (m : Model.t) =
     | None when Option.is_some m.attention.selected_id -> None
     | None -> (
         match Work_store.selected_open_ask m.work with
-        | Some ask -> Some ask
+        | Some ask ->
+            let id = Attention.ask_id ~keeper:ask.keeper ~ask_id:ask.ask_id in
+            if Attention.busy ~id m.attention then None else Some ask
         | None ->
             List.find_map
               (fun (e : Attention.entry) ->
-                if Attention.is_in_flight ~id:e.id m.attention then None
+                if Attention.busy ~id:e.id m.attention then None
                 else
                   match e.payload with
                   | Attention.Payload_ask ask -> Some ask

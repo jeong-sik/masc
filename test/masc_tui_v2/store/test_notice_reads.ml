@@ -1939,8 +1939,8 @@ let test_unknown_topic_rereads_the_screen_and_records_the_name_once () =
 let test_unknown_topic_reads_the_rail_on_every_screen () =
   let rail =
     List.map Cmd.get_request_path
-      [ Cmd.Get_asks { keeper = None; include_resolved = false };
-        Cmd.Get_tool_approvals; Cmd.Get_gate_pending; Cmd.Get_planning ]
+      [ Cmd.Get_asks 0;
+        Cmd.Get_tool_approvals 0; Cmd.Get_gate_pending; Cmd.Get_planning ]
   in
   List.iter
     (fun (label, ws) ->
@@ -1990,7 +1990,7 @@ let tell_fleet (m : Model.t) =
    an approval may wait among them. *)
 let test_dropped_notices_reread_every_screen () =
   let settled, _ =
-    receive (on_workspace Nav.Knowledge) (Msg.Reply_tool_approvals (Ok []))
+    receive (on_workspace Nav.Knowledge) (Msg.Reply_tool_approvals (0, Ok []))
   in
   let settled, _ =
     receive settled
@@ -2008,7 +2008,7 @@ let test_dropped_notices_reread_every_screen () =
       Alcotest.(check bool) (what ^ " every screen draws are read again") true
         (Cmd.reads req cmds))
     [
-      ("the approvals", Cmd.Get_tool_approvals);
+      ("the approvals", Cmd.Get_tool_approvals 0);
       ("the Keepers", Cmd.Get_keepers_roster);
       ("the disks", Cmd.Get_sandboxes);
     ];

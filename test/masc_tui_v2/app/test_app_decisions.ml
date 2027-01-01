@@ -79,7 +79,7 @@ let decisions () =
              "answered_question_ids", `List (List.map (fun id -> `String id) ids);
              "open_remaining", remaining ]
   in
-  List.iter (unknown ask (Cmd.Get_asks { keeper = None; include_resolved = false }))
+  List.iter (unknown ask (Cmd.Get_asks 1))
     [ `String "queued"; `Assoc [ "ok", `Bool true ]; answer ~count:1 (); answer ~ask_id:"other" ();
       answer ~recorded:false (); answer ~remaining:(`Int (-1)) (); answer ~remaining:(`String "0") ();
       answer ~ids:["part-1"; "part-1"] (); answer ~ids:["part-1"; "part-3"] ();
@@ -97,12 +97,27 @@ let decisions () =
              "actor", `String actor; "workspace", workspace;
              "settled", `Bool settled; "remembered", `Bool remembered ]
   in
-  List.iter (unknown approval Cmd.Get_tool_approvals)
+  List.iter (unknown approval (Cmd.Get_tool_approvals 1))
     [ decided ~keeper:"other" (); decided ~decision:"approve" (); decided ~actor:"other" ();
       decided ~workspace:other (); decided ~call:"other" (); decided ~approval_id:"other" ();
       decided ~remembered:true (); `Assoc [ "settled", `Bool true; "remembered", `Bool false ];
       `Assoc (("ok", `Bool false) :: Yojson.Safe.Util.to_assoc (decided ())) ];
-  let _, applied, _ = post m approval (decided ()) in
+  let check_refresh before expected commands =
+    match commands with
+    | [ Cmd.Http_get { epoch; req } ] ->
+        let keys req =
+          Masc_tui_app.Executor_bus.get_request_keys ~epoch ~path:(Cmd.get_request_path req)
+            ~requested_at:Clock.Mono.zero req
+        in
+        let a, one = keys before and b, two = keys req in
+        Alcotest.(check bool) "post-decision reads and replies cannot join the old read" true
+          (req = expected && String.equal (Cmd.get_request_path before) (Cmd.get_request_path req)
+           && not (Option.equal String.equal a b)
+           && not (Masc_tui_app.Executor_bus.equal_bus_key one two))
+    | _ -> Alcotest.fail "expected one fresh read after a decision"
+  in
+  let _, applied, reads = post m approval (decided ()) in
+  check_refresh (Cmd.Get_tool_approvals 0) (Cmd.Get_tool_approvals 1) reads;
   let _, later, _ = post m approval (decided ~settled:false ~remembered:true ()) in
   let _, gone, reread = post m approval (decided ~settled:false ()) in
   let denied model =
@@ -114,8 +129,9 @@ let decisions () =
   Alcotest.(check bool) "settlement, later retry and no decision stay distinct" true
     (denied applied && toast Model.Toast_success applied && denied later && toast Model.Toast_info later
      && recorded gone = [] && toast Model.Toast_warning gone
-     && reread = [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_tool_approvals } ]);
-  let _, known, _ = post m ask (answer ()) in
+     && reread = [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_tool_approvals 1 } ]);
+  let _, known, checks = post m ask (answer ()) in
+  check_refresh (Cmd.Get_asks 0) (Cmd.Get_asks 1) checks;
   Alcotest.(check bool) "a measured zero is accepted" true (toast Model.Toast_success known);
   let _, answered, _ = post m ask (answer ~remaining:`Null ()) in
   Alcotest.(check bool) "a complete recorded submission enters the activity log" true
@@ -137,12 +153,12 @@ let deferred_decisions () =
   check (Cmd.Post_tool_approval { keeper; expected_actor; expected_workspace;
            approval_id = "a"; tool_call_id = "t"; decision = Tool_approve })
     [ "tool_call_id", `String "t"; "approval_id", `String "a"; "decision", `String "approve";
-      "settled", `Bool true; "remembered", `Bool false ] Cmd.Get_tool_approvals;
+      "settled", `Bool true; "remembered", `Bool false ] (Cmd.Get_tool_approvals 1);
   check (Cmd.Post_ask_answer { keeper; expected_actor; expected_workspace;
            ask_id = "q"; answers = ["part", Ask_skipped] })
     [ "ask_id", `String "q"; "answer_count", `Int 1; "recorded", `Bool true;
       "answered_question_ids", `List [`String "part"]; "open_remaining", `Int 0 ]
-    (Cmd.Get_asks { keeper = None; include_resolved = false })
+    (Cmd.Get_asks 1)
 
 let gate_writes () =
   with_writes @@ fun post ->

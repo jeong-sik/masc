@@ -74,10 +74,10 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_work.schedule_page ~now query result m
   | Msg.Reply_schedule_history (query, result) ->
       Update_http_work.schedule_history ~now query result m
-  | Msg.Reply_asks result ->
-      Update_http_work.asks ~now result m
-  | Msg.Reply_tool_approvals result ->
-      Update_http_work.tool_approvals ~now result m
+  | Msg.Reply_asks (generation, result) ->
+      Update_http_work.asks ~now ~generation result m
+  | Msg.Reply_tool_approvals (generation, result) ->
+      Update_http_work.tool_approvals ~now ~generation result m
   | Msg.Reply_shop_receipts { target; generation; before_seq; result } ->
       Update_http_work.shop_receipts ~now ~target ~generation ~before_seq result m
   | Msg.Reply_memory_scene (request, result) -> Memory_scene_view.metadata ~now m request result

@@ -35,13 +35,16 @@ let attention_row (m : Model.t) (entry : Attention.entry) =
     | Health.Goal_confirmation _ -> Say.make ~ko:"[목표]" ~en:"[GOAL]"
   in
   let sending = Attention.is_in_flight ~id:entry.id m.attention in
+  let checking = Attention.is_checking ~id:entry.id m.attention in
   let state =
-    if sending then Say.make ~ko:" (전송 중)" ~en:" (in flight)" else Say.literal ""
+    if sending then Say.make ~ko:" (전송 중)" ~en:" (in flight)"
+    else if checking then Say.make ~ko:" (재확인 필요)" ~en:" (refresh required)"
+    else Say.literal ""
   in
   let keeper = Option.fold ~none:"" ~some:(fun name -> " @" ^ name) entry.keeper in
   let summary = one_line (String.trim entry.summary) in
   Page.Text
-    ( (if sending then Quiet else Status Theme.Status_attention),
+    ( (if sending || checking then Quiet else Status Theme.Status_attention),
       Printf.sprintf "  %s%s %s%s%s" (Say.resolve m.lang kind) keeper entry.title
         (Say.resolve m.lang state)
         (if String.equal summary "" then "" else Typography.sep_dot ^ summary) )

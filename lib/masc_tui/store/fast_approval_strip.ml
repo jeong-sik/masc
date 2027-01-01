@@ -48,7 +48,7 @@ let fast_approval_strip_item m =
               Attention.current_filtered_item ~query:m.Model.work.filter_query
                 m.Model.attention
             with
-            | Some e when not (Attention.is_in_flight ~id:e.id m.Model.attention) -> (
+            | Some e when not (Attention.busy ~id:e.id m.Model.attention) -> (
                 match e.payload with
                 | Attention.Payload_tool_approval _
                 | Attention.Payload_gate _
@@ -62,7 +62,7 @@ let fast_approval_strip_item m =
             && Model.equal_pulse_pane (Model.active_pulse_pane m) Model.Pulse_attention
           then
             match Attention.current_filtered_item ~query:"" m.Model.attention with
-            | Some e when not (Attention.is_in_flight ~id:e.id m.Model.attention) ->
+            | Some e when not (Attention.busy ~id:e.id m.Model.attention) ->
                 Some e
             | Some _ | None -> None
           else if

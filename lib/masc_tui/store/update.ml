@@ -853,8 +853,8 @@ let clear_work_reads (work : Work_store.t) =
   in
   {
     work with
-    asks = clear work.asks;
-    tool_approvals = clear work.tool_approvals;
+    asks = Observed.settle Observed.answer_not_ready work.asks;
+    tool_approvals = Observed.settle Observed.answer_not_ready work.tool_approvals;
     gate_pending = clear work.gate_pending;
     gate_snapshot = clear work.gate_snapshot;
     planning_goals = clear work.planning_goals;
@@ -1073,7 +1073,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
           |> Fleet_turns.mark_fleet_reading_stale
           |> Fleet_roster.clear_roster_read_order;
         drafts = Drafts.detach_streams ~now after.drafts;
-        attention = Attention.clear_all_in_flight after.attention;
+        attention = Attention.detach_epoch after.attention;
         work = clear_work_reads after.work |> Work_store.detach_harness;
         nav;
         inline_modal;
@@ -1202,9 +1202,9 @@ let reserve_work_reads ~now (m : Model.t) cmds =
                  | Some (current, row, view) when Int.equal current.generation query.generation ->
                      { work with schedule_history = Some (current, row, start view) }
                  | Some _ | None -> work)
-             | Cmd.Get_asks { keeper = None; include_resolved = false } ->
+             | Cmd.Get_asks generation when Int.equal generation m.attention.ask_reads.generation ->
                  { work with asks = start work.asks }
-             | Cmd.Get_tool_approvals ->
+             | Cmd.Get_tool_approvals generation when Int.equal generation m.attention.tool_reads.generation ->
                  { work with tool_approvals = start work.tool_approvals }
              | Cmd.Get_gate_pending ->
                  { work with

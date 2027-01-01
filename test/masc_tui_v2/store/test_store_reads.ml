@@ -59,7 +59,7 @@ let test_fetch_failure_lands_on_panel_slot () =
   in
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let m1 =
-    step_reply (Msg.Reply_asks (Error (Msg.Decode_error "asks[0]: drift"))) m0
+    step_reply (Msg.Reply_asks (0, Error (Msg.Decode_error "asks[0]: drift"))) m0
   in
   (match m1.work.asks with
   | Observed.Failed { retryable; _ } ->
@@ -67,9 +67,9 @@ let test_fetch_failure_lands_on_panel_slot () =
   | Observed.Loading _ | Observed.Value _ | Observed.Absent
   | Observed.Unreported ->
       Alcotest.fail "a panel that never loaded shows the fetch failure");
-  let m2 = step_reply (Msg.Reply_asks (Ok [])) m1 in
+  let m2 = step_reply (Msg.Reply_asks (0, Ok [])) m1 in
   let m3 =
-    step_reply (Msg.Reply_asks (Error (Msg.Transport Health.Timeout))) m2
+    step_reply (Msg.Reply_asks (0, Error (Msg.Transport Health.Timeout))) m2
   in
   match m3.work.asks with
   | Observed.Value { data; _ } as obs ->
@@ -807,9 +807,9 @@ let test_a_write_refresh_turns_the_slots_it_rereads_stale () =
     let reread =
       List.filter_map
         (function
-          | Cmd.Http_get { req = Cmd.Get_asks { keeper = None; include_resolved = false }; _ } ->
+          | Cmd.Http_get { req = Cmd.Get_asks 0; _ } ->
               Some ("asks", Observed.is_stale m.work.asks)
-          | Cmd.Http_get { req = Cmd.Get_tool_approvals; _ } ->
+          | Cmd.Http_get { req = Cmd.Get_tool_approvals 0; _ } ->
               Some ("tool approvals", Observed.is_stale m.work.tool_approvals)
           | Cmd.Http_get { req = Cmd.Get_gate_pending; _ } ->
               Some ("gate",

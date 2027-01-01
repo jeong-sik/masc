@@ -799,7 +799,7 @@ let suites =
                 "approval requested dispatches Get_tool_approvals" true
                 (List.exists
                    (function
-                     | Cmd.Http_get { req = Cmd.Get_tool_approvals; _ } -> true
+                     | Cmd.Http_get { req = Cmd.Get_tool_approvals 0; _ } -> true
                      | _ -> false)
                    cmds_apr1);
               let m_s4, _ =

@@ -91,6 +91,21 @@ export async function checkGuitarKeys(page, app, directory) {
 
   // The timeline spans at least four measures, even for this two-bar draft.
   if (await el('tracks').isHidden()) await el('toggleTracks').click()
+  const ruler = el('ruler').locator('canvas')
+  // After the phone resize and the paste, read the area above the tick
+  // mark that contains the second bar number. Click that number to seek.
+  const label = await ruler.evaluate(canvas => {
+    const { width, height } = canvas.getBoundingClientRect()
+    const x = width / 4, ratio = canvas.width / width
+    const ink = canvas.getContext('2d').getImageData(
+      (x + 2) * ratio, (height - 20) * ratio, 12 * ratio, 12 * ratio,
+    )
+    return { x: x + 6, y: height - 13, drawn: ink.data.some(value => value !== 0) }
+  })
+  assert(label.drawn, 'The ruler should show the bar number after the timeline grows')
+  await ruler.click({ position: { x: label.x, y: label.y } })
+  const at = Number(await el('seek').inputValue())
+  assert(at >= 3840 && at < 4320, 'The number should seek into the first eighth of bar 2')
   const lane = el('tracks').locator('canvas[data-range]')
   await lane.scrollIntoViewIfNeeded()
   const { x, y, width, height } = await lane.boundingBox()

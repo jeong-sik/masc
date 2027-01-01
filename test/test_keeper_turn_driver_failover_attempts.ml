@@ -1648,7 +1648,7 @@ let test_a_busy_candidate_can_serve_after_a_spare_refusal () =
   let module Effect = Masc.Keeper_provider_attempt_effect in
   let busy = Keeper_provider_refusal.core_error
       (Keeper_provider_refusal.Account_busy { provider = "shared"; account_id = "shared" }) in
-  let run ~failure ~effect =
+  let run ~failure ~disposition =
     let eligible = ref [] in
     let attempts = ref [] in
     let result =
@@ -1662,7 +1662,7 @@ let test_a_busy_candidate_can_serve_after_a_spare_refusal () =
           attempts := runtime_id :: !attempts;
           match idx, runtime_id with
           | 0, "primary" | 1, "secondary" -> attempt_rejected_before_dispatch busy
-          | 2, "spare" -> Error failure, None, effect, Masc.Keeper_attempt_dispatch.Dispatched
+          | 2, "spare" -> Error failure, None, disposition, Masc.Keeper_attempt_dispatch.Dispatched
           | 3, "primary" -> attempt_without_effect (Ok ()) None
           | _ -> Alcotest.failf "unexpected dispatch %d to %s" idx runtime_id)
         [ "primary"; "secondary"; "spare" ]
@@ -1670,15 +1670,15 @@ let test_a_busy_candidate_can_serve_after_a_spare_refusal () =
     List.rev !attempts, List.rev !eligible, Result.is_ok result
   in
   List.iter (fun (label, failure) ->
-    let attempts, eligible, answered = run ~failure ~effect:Effect.No_effect_observed in
+    let attempts, eligible, answered = run ~failure ~disposition:Effect.No_effect_observed in
     Alcotest.(check (list string)) label ["primary"; "secondary"; "spare"; "primary"] attempts;
     Alcotest.(check (list bool)) "passed accounts do not send one another back to the queue"
       [true; true; false; false] eligible;
     Alcotest.(check bool) "the primary answered after admission" true answered)
     [ "invalid spare credential", access_error_from_http 401
     ; "small context on the spare", context_overflow_error "small spare" ];
-  List.iter (fun effect ->
-    let attempts, _, answered = run ~failure:(access_error_from_http 401) ~effect in
+  List.iter (fun disposition ->
+    let attempts, _, answered = run ~failure:(access_error_from_http 401) ~disposition in
     Alcotest.(check (list string)) "an effect rules out another call"
       ["primary"; "secondary"; "spare"] attempts;
     Alcotest.(check bool) "no answer after a possible effect" false answered)

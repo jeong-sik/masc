@@ -42,8 +42,49 @@ let invalid detail = Keeper_chat_operation_store.Invalid_input detail
 
 let matches ~digest observed = if String.equal digest observed then L.Matching else L.Conflict
 
-let decide ~keeper ~busy ~offer ~operation_id ~digest ~(turn:Op.t option) ~(fork:S.row option) store =
+type request = Turn_only | Native of offer option
+
+type observation =
+  | Prior_turn of Op.t * string
+  | Unreadable of string
+  | Observed of
+      { operation_id : Id.t; digest : string; turn : Op.t option; fork : S.row option
+      ; offer : offer option; busy : bool; pending : bool }
+
+let observe_both ~base_path ~keeper ~busy ~offer ~operation_id ~digest ~turn store =
+  let installed = Option.map R.store (Keeper_fork_installation.find ~base_path) in
+  let directory = Common.masc_dir_from_base_path ~base_path in
   let operation = Id.to_string operation_id in
+  let conflict = Keeper_chat_operation_store.Idempotency_conflict operation_id in
+  match S.dialogue_record installed ~directory ~keeper ~operation with
+  | Error Input_conflict -> Error conflict
+  | Error ((Unavailable _ | Corrupt _ | Stale_revision | Receipt_mismatch
+            | Invalid _ | Invalid_transition) as error) -> Ok (Unreadable (S.describe error))
+  | Ok fork ->
+    let+ pending = match offer,turn,fork with
+      | Some o,None,None ->
+        if String.equal keeper o.snapshot.keeper && String.equal digest o.dialogue.digest
+           && String.equal operation (D.operation o.dialogue.address)
+        then Keeper_fork_order.pending_turn store o.dialogue.address
+        else Error conflict
+      | None,_,_ | Some _,Some _,_ | Some _,None,Some _ -> Ok false in
+    Observed {operation_id; digest; turn; fork; offer; busy; pending}
+;;
+
+let observe ~base_path ~keeper ~busy ~request ~operation_id ~source ~input store =
+  let* digest = Op.admission_digest ~source ~input |> Result.map_error invalid in
+  let* turn = Keeper_chat_operation_store.get store operation_id in
+  match request,turn with
+  | Turn_only,Some op ->
+    (* Reading back a committed turn creates no work and needs no fork
+       authority, even if the supervisor is down. *)
+    Ok (Prior_turn (op,digest))
+  | Turn_only,None | Native _,_ ->
+    let offer = match request with Turn_only -> None | Native offer -> offer in
+    observe_both ~base_path ~keeper ~busy ~offer ~operation_id ~digest ~turn store
+;;
+
+let decide_both ~operation_id ~digest ~(turn:Op.t option) ~(fork:S.row option) ~offer ~busy ~pending =
   let conflict () = Error (Keeper_chat_operation_store.Idempotency_conflict operation_id) in
   let ordinary = match turn with
     | None -> L.Unseen
@@ -52,13 +93,6 @@ let decide ~keeper ~busy ~offer ~operation_id ~digest ~(turn:Op.t option) ~(fork
     | None -> L.Unseen
     | Some {input={source=Dialogue d;_};_} -> matches ~digest d.digest
     | Some {input={source=(Thought _ | Panel_delivery _ | Panel _);_};_} -> L.Conflict in
-  let* pending = match offer,turn,fork with
-    | Some o,None,None ->
-      if String.equal keeper o.snapshot.keeper && String.equal digest o.dialogue.digest
-         && String.equal operation (D.operation o.dialogue.address)
-      then Keeper_fork_order.pending_turn store o.dialogue.address
-      else conflict ()
-    | None,_,_ | Some _,Some _,_ | Some _,None,Some _ -> Ok false in
   let returned = Option.exists (fun (row:S.row) -> L.handed_back row.phase) fork in
   match L.native_route ordinary channel returned (Option.is_some offer) busy pending with
   | Queue_turn -> Ok Queue
@@ -71,16 +105,13 @@ let decide ~keeper ~busy ~offer ~operation_id ~digest ~(turn:Op.t option) ~(fork
   | Refuse_operation -> conflict ()
 ;;
 
-let choose ~base_path ~keeper ~busy ~offer ~operation_id ~source ~input store =
-  let* digest = Op.admission_digest ~source ~input |> Result.map_error invalid in
-  let* turn = Keeper_chat_operation_store.get store operation_id in
-  let installed = Option.map R.store (Keeper_fork_installation.find ~base_path) in
-  let directory = Common.masc_dir_from_base_path ~base_path in
-  match S.dialogue_record installed ~directory ~keeper ~operation:(Id.to_string operation_id) with
-  | Error Input_conflict -> Error (Keeper_chat_operation_store.Idempotency_conflict operation_id)
-  | Error ((Unavailable _ | Corrupt _ | Stale_revision | Receipt_mismatch
-            | Invalid _ | Invalid_transition) as error) -> Ok (Journal_fault (S.describe error))
-  | Ok fork -> decide ~keeper ~busy ~offer ~operation_id ~digest ~turn ~fork store
+let decide = function
+  | Prior_turn (op,digest) ->
+    if String.equal op.admission_digest digest then Ok (Existing op)
+    else Error (Keeper_chat_operation_store.Idempotency_conflict op.operation_id)
+  | Unreadable detail -> Ok (Journal_fault detail)
+  | Observed {operation_id; digest; turn; fork; offer; busy; pending} ->
+    decide_both ~operation_id ~digest ~turn ~fork ~offer ~busy ~pending
 ;;
 
 let commit ~base_path ~meta offer =

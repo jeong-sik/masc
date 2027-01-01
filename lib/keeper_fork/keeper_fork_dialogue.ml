@@ -61,16 +61,10 @@ let network a = match a.route with Slack _ -> "slack" | Discord _ -> "discord"
 
 (* Slack timestamps identify a message within its channel. The event
    envelope and the app_mention copy intentionally name the same input. *)
-let slack_prefix = "slack-msg-"
-let discord_prefix = "discord-msg-"
-let is_channel_operation id =
-  String.starts_with ~prefix:slack_prefix id || String.starts_with ~prefix:discord_prefix id
-;;
-
-let discord_operation ~message = discord_prefix ^ message
+let discord_operation ~message = "discord-msg-" ^ message
 
 let slack_operation ~team ~channel ~message =
-  slack_prefix ^ hash (`List [text team; text channel; text message])
+  "slack-msg-" ^ hash (`List [text team; text channel; text message])
 ;;
 
 let operation a = match a.route with

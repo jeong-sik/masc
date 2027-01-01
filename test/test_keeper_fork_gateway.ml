@@ -3,12 +3,26 @@
 open Masc
 open Keeper_fork_lab
 module S = Keeper_fork_store
+module Owner = Keeper_owner_registry
+module Id = Keeper_chat_operation.Operation_id
 
 let check label = Alcotest.(check bool) label true
 let require_db r = require (Result.map_error S.describe r)
 let field name (r:Gate_protocol.message_request) = List.assoc name r.metadata
 let source = field "status_source"
 let message = "When is the show?"
+
+let ordinary_request ~base_path ~source ~message operation_id =
+  Owner.submit_operation ~base_path ~keeper_name:keeper ~operation_id ~source
+    ~input:(Keeper_fork_channel.input ~message)
+;;
+
+let conflict operation_id = function
+  | Error (Owner.Command_rejected (Operation_rejected (Idempotency_conflict other))) ->
+    check "the conflict belongs to this request" (Id.equal operation_id other)
+  | Error why -> Alcotest.fail (Owner.command_error_to_string why)
+  | Ok _ -> Alcotest.fail "a second producer claimed the operation"
+;;
 
 let parked ~sw lab =
   let hooks : Keeper_fork_runner.hooks =
@@ -92,6 +106,16 @@ let ingress () =
        && D.operation late<>D.operation sibling);
     original in
   check "recovery without the scheduler" (fork (submit ~eligible:false first)=original);
+  (* Even an exact copy of the connector's input cannot turn a fork into
+     an ordinary operation or let a generic caller acknowledge its receipt. *)
+  let row = require_db (S.get lab.database ~keeper ~id:original) |> Option.get in
+  let source = match row.input.source with
+    | Dialogue d -> d.source
+    | Thought _ | Panel _ | Panel_delivery _ -> Alcotest.fail "expected a dialogue" in
+  let id = require (Id.of_string (D.operation first)) in
+  conflict id (ordinary_request ~base_path ~source ~message id);
+  conflict id (ordinary_request ~base_path ~source ~message:"another request" id);
+  check "the connector can still recover it" (fork (submit first)=original);
   settle lab ~confirmed:true;
   let confirmed = submit first in
   check "confirmed delivery" (confirmed.status=Done && fork confirmed=original);
@@ -99,6 +123,37 @@ let ingress () =
   let uncertain = submit second in
   check "uncertain delivery has a confirmed admission and never reports Done"
     (uncertain.status=Accepted && field "delivery_state" uncertain="delivery_unconfirmed")
+;;
+
+let ordinary_identity () =
+  with_runtime ~port:1 @@ fun ~sw:_ lab _ ->
+  let base_path = lab.base_path in
+  let deliver = ordinary_request ~base_path ~source:(`Assoc ["source",`String "operator"]) in
+  let accepted id =
+    deliver ~message id |> Result.map_error Owner.command_error_to_string |> require in
+  let ids = List.map (fun key -> require (Id.of_string key))
+      ["task-call"; D.discord_operation ~message:"unused";
+       D.slack_operation ~team:"team" ~channel:"room" ~message:"42.0"] in
+  let first = List.map (fun id ->
+    let result = accepted id in
+    check "ordinary first admission" (not result.existing);
+    id,result.operation.sequence) ids in
+  (* The fork journal exists but cannot establish absence. A previously
+     committed ordinary receipt is still readable without that journal. *)
+  let path = Filename.concat (Common.masc_dir_from_base_path ~base_path) S.database_filename in
+  let mode = (Unix.stat path).st_perm in
+  let fresh = require (Id.of_string "new-operation") in
+  Fun.protect ~finally:(fun () -> Unix.chmod path mode) (fun () ->
+    Unix.chmod path 0o640;
+    List.iter (fun (id,sequence) ->
+      let replay = accepted id in
+      check "same ordinary receipt" (replay.existing && replay.operation.sequence = sequence);
+      conflict id (deliver ~message:"changed" id)) first;
+    match deliver ~message fresh with
+    | Error (Owner.Command_rejected (Store_fenced _)) -> ()
+    | Error why -> Alcotest.fail (Owner.command_error_to_string why)
+    | Ok _ -> Alcotest.fail "a new claim requires both records");
+  check "no hidden write while fenced" (not (accepted fresh).existing)
 ;;
 
 (* A turn that answers several conversations, or none, has no channel. It can
@@ -122,5 +177,6 @@ let a_turn_without_a_channel_forks () =
 let () =
   Alcotest.run "channel admission" ["gate",[
     Alcotest.test_case "routing and durable acknowledgements" `Quick ingress;
+    Alcotest.test_case "ordinary identity across journal failure" `Quick ordinary_identity;
     Alcotest.test_case "a turn without a channel forks" `Quick a_turn_without_a_channel_forks]]
 ;;

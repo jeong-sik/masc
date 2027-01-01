@@ -18,51 +18,61 @@ let persist_turn (a : Actor.t) ~operation_id ~source ~input =
   { Keeper_operation_inventory.operation; existing; queued_count = queued_count a }
 ;;
 
-(* Both stores have a single intake writer, this mailbox. Neither the
-   journal lookup nor the commit calls back into the Owner. *)
-let submit_channel (a : Actor.t) ~operation_id ~source ~input ~offer =
+module Admission = Keeper_fork_admission
+module Inventory = Keeper_operation_inventory
+
+type _ producer =
+  | Ordinary : Inventory.operation_acceptance producer
+  | Connector : Admission.offer option -> Inventory.connector_acceptance producer
+
+(* An operation id identifies one occurrence across both stores. It says
+   nothing about who can claim it. This mailbox is the single intake
+   writer from the observation through the commit. *)
+let admit (type response) (producer : response producer) (a : Actor.t)
+    ~operation_id ~source ~input : (response, Keeper_owner_error.error) result =
   let open Result.Syntax in
+  let request = match producer with
+    | Ordinary -> Admission.Turn_only
+    | Connector offer -> Admission.Native offer in
+  let turn (acceptance : Inventory.operation_acceptance) : response =
+    match producer with
+    | Ordinary -> acceptance
+    | Connector _ -> Inventory.Ordinary_turn acceptance in
   let* () = Store.recover a in
   let base_path = a.owner.base_path in
+  let fork (receive : unit -> (Admission.receipt, Keeper_owner_error.error) result)
+      : (response, Keeper_owner_error.error) result =
+    match producer with
+    | Ordinary ->
+      Error (Keeper_owner_error.Operation_rejected
+               (Keeper_chat_operation_store.Idempotency_conflict operation_id))
+    | Connector _ ->
+      let+ receipt = receive () in
+      Inventory.Channel_fork receipt in
   let busy = Handle.busy a.owner in
-  let* route = Store.read a ~label:"locate original channel operation" (fun store ->
-    Keeper_fork_admission.choose ~base_path ~keeper:(Actor.keeper_name a)
-      ~busy ~offer ~operation_id ~source ~input store) in
+  let* observed = Store.read a ~label:"locate original Keeper operation" (fun store ->
+    Admission.observe ~base_path ~keeper:(Actor.keeper_name a)
+      ~busy ~request ~operation_id ~source ~input store) in
+  let* route = Admission.decide observed
+    |> Result.map_error Keeper_owner_error.owner_error_of_operation_error in
   match route with
-  | Keeper_fork_admission.Journal_fault detail -> Error (Keeper_owner_error.Store_fenced detail)
-  | Queue ->
-    let+ accepted = persist_turn a ~operation_id ~source ~input in
-    Keeper_operation_inventory.Ordinary_turn accepted
+  | Admission.Journal_fault detail -> Error (Keeper_owner_error.Store_fenced detail)
+  | Queue -> Result.map turn (persist_turn a ~operation_id ~source ~input)
   | Existing operation ->
-    Ok (Keeper_operation_inventory.Ordinary_turn
-          { operation; existing = true; queued_count = queued_count a })
-  | Reuse receipt -> Ok (Keeper_operation_inventory.Channel_fork receipt)
+    Ok (turn { operation; existing = true; queued_count = queued_count a })
+  | Reuse receipt -> fork (fun () -> Ok receipt)
   | Start candidate ->
-    let+ receipt = Keeper_fork_admission.submit ~base_path ~meta:(Actor.meta a) candidate
-      |> Result.map_error Keeper_owner_error.owner_error_of_operation_error in
-    Keeper_operation_inventory.Channel_fork receipt
-;;
-
-let submit_turn a ~operation_id ~source ~input =
-  if not (Keeper_fork_dialogue.is_channel_operation (Operation_id.to_string operation_id)) then
-    persist_turn a ~operation_id ~source ~input
-  else
-    (* A generic producer must get an operation. Only the native connector
-       can acknowledge a fork. *)
-    match submit_channel a ~operation_id ~source ~input ~offer:None with
-    | Ok (Keeper_operation_inventory.Ordinary_turn acceptance) -> Ok acceptance
-    | Ok (Keeper_operation_inventory.Channel_fork _) ->
-      Error (Keeper_owner_error.Operation_rejected (Keeper_chat_operation_store.Idempotency_conflict operation_id))
-    | Error _ as error -> error
+    fork (fun () -> Admission.submit ~base_path ~meta:(Actor.meta a) candidate
+      |> Result.map_error Keeper_owner_error.owner_error_of_operation_error)
 ;;
 
 let submit a ~operation_id ~source ~input =
-  Actor.unless_leaving a (fun () -> submit_turn a ~operation_id ~source ~input)
+  Actor.unless_leaving a (fun () -> admit Ordinary a ~operation_id ~source ~input)
 ;;
 
 let submit_connector a ~operation_id ~source ~input ~offer ~answer =
   let response = Actor.unless_leaving a (fun () ->
-    submit_channel a ~operation_id ~source ~input ~offer) in
+    admit (Connector offer) a ~operation_id ~source ~input) in
   answer response;
   match response with
   | Ok (Keeper_operation_inventory.Ordinary_turn _) -> Slot.start_next_turn a

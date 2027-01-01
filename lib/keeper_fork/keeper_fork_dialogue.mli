@@ -34,7 +34,6 @@ val slack_operation : team:string -> channel:string -> message:string -> string
     the turn keeps that name, so the receipt the connector holds finds the
     turn. *)
 val discord_operation : message:string -> string
-val is_channel_operation : string -> bool
 val key : address -> string Keeper_fork_laws.conversation_key
 val same_queue : address -> address -> bool
 val audience : t -> string

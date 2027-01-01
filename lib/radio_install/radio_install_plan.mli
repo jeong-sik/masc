@@ -3,6 +3,7 @@
     any caller can enter the publication transaction. *)
 
 type previous = {
+  commit : string;
   declaration : string;
   command : string list;
   inputs : (string * Yojson.Safe.t) list;
@@ -21,10 +22,10 @@ type t = {
 }
 
 val previous :
-  root:string -> declaration:string -> installed:string -> releases:string ->
+  declaration:string -> installed:string -> releases:string ->
   (previous, string) result
 (** Recover a verified package's previous inputs from its manifest and
-    source record. Only an ancestor of this checkout can be upgraded. *)
+    source record. Each staged checkout must include [commit]. *)
 
 val make :
   options:Radio_install_options.t -> staging:string -> source:string ->

@@ -20,7 +20,7 @@ let upgrade ~root ~random (request : Options.upgrade) =
     let* enabled = Table.flag ~default:true doc "enabled" in
     if not enabled then Ok "The installed radio is turned off, so it stays as it is."
     else
-      let* previous = Plan.previous ~root ~declaration ~installed ~releases:(Release.releases home) in
+      let* previous = Plan.previous ~declaration ~installed ~releases:(Release.releases home) in
       let* options = Options.for_upgrade request ~installed:previous.command in
       let run options = Release.run ~root ~random ~options ~previous:(Some previous) in
       let* plan = run options in

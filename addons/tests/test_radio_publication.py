@@ -647,6 +647,33 @@ exclude_actor = false
         self.assertEqual(added, ["return-new-a", "return-new-b", "return-new-c"])
         self.assertIn(", ".join(added), refusal)
 
+    def test_checkout_moving_back_after_ancestry_check_cannot_downgrade_the_station(self):
+        older = self.git("rev-parse", "HEAD")
+        self.release("Already live")
+        current = self.install()
+        files = self.declaration, self.patch, Path(current["manifest_path"])
+        before = [path.read_bytes() for path in files]
+        real = shlex.quote(shutil.which("git", path=self.env["PATH"]))
+        switch = shlex.join(["-C", str(self.repo), "switch", "-q", "--detach", older])
+        moved = shlex.quote(str(self.base / "moved"))
+        wrapper = self.installer.with_name("git")
+        wrapper.write_text(f"""#!/bin/sh
+set -eu
+for arg do
+    if [ "$arg" = merge-base ] && [ ! -f {moved} ]; then
+        {real} "$@"
+        {real} {switch}
+        : > {moved}
+        exit 0
+    fi
+done
+exec {real} "$@"
+""")
+        wrapper.chmod(0o700)
+        self.assertIn("HEAD changed during staging", self.upgrade(refused=True))
+        self.assertEqual(self.git("rev-parse", "HEAD"), older)
+        self.assertEqual([path.read_bytes() for path in files], before)
+
     def test_an_upgrade_that_could_lose_something_leaves_the_station_alone(self):
         first = self.git("rev-parse", "HEAD")
         self.release("What the station runs")

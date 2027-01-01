@@ -67,6 +67,12 @@ let write staging (name, text) =
 
 let stage ~staging ~options ~root ~previous ~declaration ~patch ~replacing =
   let* source = Source.stage ~root ~staging in
+  let* () = match previous with
+    | None -> Ok ()
+    | Some (prior : Plan.previous) ->
+      let* included = Source.contains ~root ~descendant:(Source.head source) ~commit:prior.commit in
+      if included then Ok ()
+      else Table.error "The installed radio has changes that this checkout lacks (%s)." (String.sub prior.commit 0 11) in
   let* programs = Programs.stage ~source:(Source.source source) ~staging ~options in
   let* plan = Programs.with_checked programs (fun () ->
     Plan.make ~options ~staging ~source:(Source.manifest source) ~previous ~declaration ~patch ~replacing) in

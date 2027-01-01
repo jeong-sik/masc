@@ -11,6 +11,7 @@ module Text = Radio_station.Text
 open Result.Syntax
 
 type previous = {
+  commit : string;
   declaration : string;
   command : string list;
   inputs : (string * Yojson.Safe.t) list;
@@ -39,7 +40,7 @@ let document name text =
   let* root = Otoml_strings.parse text in
   Table.table name root
 
-let previous ~root ~declaration ~installed ~releases =
+let previous ~declaration ~installed ~releases =
   let* manifest = Publish.declared_manifest ~declaration ~installed in
   let package = Filename.dirname manifest in
   let* digest = Option.to_result ~none:(declaration ^ " names no package that this script published.")
@@ -48,23 +49,20 @@ let previous ~root ~declaration ~installed ~releases =
   then Error "The installation does not name the published lane.toml"
   else
     let* commit = Source.installed_commit ~package in
-    let* included = Source.contains ~root ~descendant:"HEAD" ~commit in
-    if not included then Table.error "The installed radio has changes that this checkout lacks (%s)." (String.sub commit 0 11)
+    let* text = read manifest in
+    let* doc = document "lane.toml" text in
+    let* command = Table.texts Result.ok doc "command" in
+    let* world = Table.inside doc "world" in
+    let* outputs = Table.inside world "outputs" in
+    let* ports = Publish.installed_text (package / "radio-ports.toml") in
+    let* policy = Publish.installed_text (package / "patchbay.toml") in
+    let* actual = Source.digest package in
+    if not (String.equal digest actual) then Error "The previous radio package does not match its digest"
     else
-      let* text = read manifest in
-      let* doc = document "lane.toml" text in
-      let* command = Table.texts Result.ok doc "command" in
-      let* world = Table.inside doc "world" in
-      let* outputs = Table.inside world "outputs" in
-      let* ports = Publish.installed_text (package / "radio-ports.toml") in
-      let* policy = Publish.installed_text (package / "patchbay.toml") in
-      let* actual = Source.digest package in
-      if not (String.equal digest actual) then Error "The previous radio package does not match its digest"
-      else
-        let add name = Option.map (fun value -> name, `String value) in
-        let inputs = [ "declaration", `String installed; "published_outputs", strings (List.map fst outputs.fields) ] @
-          List.filter_map Fun.id [ add "previous_ports" ports; add "previous_policy" policy ] in
-        Ok { declaration = installed; command; inputs }
+      let add name = Option.map (fun value -> name, `String value) in
+      let inputs = [ "declaration", `String installed; "published_outputs", strings (List.map fst outputs.fields) ] @
+        List.filter_map Fun.id [ add "previous_ports" ports; add "previous_policy" policy ] in
+      Ok { commit; declaration = installed; command; inputs }
 
 let invoke ~package ~input args =
   let program = Programs.worker ~package in

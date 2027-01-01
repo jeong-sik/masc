@@ -12,7 +12,9 @@ open Result.Syntax
 
 let ( / ) = Filename.concat
 let declaration (home : Options.location) = home.config_dir / "lane-addons" / (home.installation ^ ".toml")
-let releases (home : Options.location) = home.workspace / "packages" / ("." ^ home.installation ^ ".published")
+let layout (home : Options.location) =
+  Publish.layout ~workspace:home.workspace ~installation:home.installation ~declaration:(declaration home)
+let releases home = (layout home).releases
 let patch (home : Options.location) = home.config_dir / "patches" / (home.installation ^ ".toml")
 
 type t = {
@@ -139,10 +141,12 @@ let retire ~(options : Options.t) ~digest ~upgrade ~dry_run =
   else
     let home = options.location in
     let workspace = home.workspace and installation = home.installation in
-    let public = workspace / "packages" / installation in
-    let* () = Result.map_error (fun reason ->
-      "Radio published, but branch staging could not be retired. Keep other installers stopped and rerun this publisher. " ^ reason)
-        (Publish.retire_branch_staging ~public) in
+    let* () = match (layout home).public with
+      | None -> Ok ()
+      | Some public ->
+        Result.map_error (fun reason ->
+          "Radio published, but branch staging could not be retired. Keep other installers stopped and rerun this publisher. " ^ reason)
+          (Publish.retire_branch_staging ~public) in
     (* Only a manual install specifies how many releases to keep. *)
     if upgrade then Ok None
     else Ok (Some (Retention.prune_after_promotion ~workspace ~installation ~releases:(releases home)

@@ -26,6 +26,12 @@ val keep_clock_owner :
 (** A separate clock must be kept explicitly. Reject moving its socket
     while the installed station still listens on the old one. *)
 
+type layout = private { releases : string; public : string option }
+
+val layout : workspace:string -> installation:string -> declaration:string -> layout
+(** Only the workspace's default declaration owns the legacy public link.
+    A different configuration has a separate store and retention policy. *)
+
 val stage_publication :
   workspace:string -> installation:string -> releases:string -> declaration:string ->
   (unit, string) result

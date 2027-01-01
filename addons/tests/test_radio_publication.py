@@ -250,6 +250,33 @@ class PublishTests(unittest.TestCase):
         self.assertEqual({p.name for p in published.iterdir()}, {f"{4:064x}", summary["digest"]})
         self.assertEqual({p.name for p in receiver.iterdir()}, {f"{3:064x}", f"{4:064x}"})
 
+    def test_retention_cannot_retire_another_configuration_of_the_same_station(self):
+        def publish(port, *root):
+            args = [*root, "--web-port", str(port), "--keep-releases", "1"]
+            preview = self.install(*args, "--dry-run")
+            result = self.install(*args, "--publish", preview["publish_id"])
+            self.assertEqual(result["gc"]["errors"], [])
+            manifest = Path(result["manifest_path"])
+            os.utime(manifest.parent, (port, port))
+            return manifest
+
+        other = ["--config-dir", str(self.base / "studio-config")]
+        first = publish(19000)
+        main_link = self.workspace / "packages/radio"
+        target = main_link.resolve(strict=True)
+        custom = publish(19001, *other)
+        self.assertNotEqual(first.parent.parent, custom.parent.parent)
+        self.assertTrue(first.is_file())
+        latest = publish(19002)
+        self.assertFalse(first.exists())
+        self.assertTrue(custom.is_file())
+        updated = publish(19003, *other)
+        self.assertFalse(custom.exists())
+        self.assertEqual(main_link.resolve(strict=True), target)
+        for cfg, active in ((self.workspace / "config", latest), (Path(other[1]), updated)):
+            declared = tomllib.loads((cfg / "lane-addons/radio.toml").read_text())
+            self.assertEqual(Path(declared["manifest_path"]).resolve(strict=True), active)
+
     def test_an_upgrade_does_not_restore_a_removed_webhook(self):
         self.install()
         # Leave every output in the station, but take one webhook out of its declaration.

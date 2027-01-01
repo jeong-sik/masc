@@ -154,10 +154,11 @@ let report pruned previous errors : Yojson.Safe.t =
 
 let prune_after_promotion ~workspace ~installation ~releases ~declaration ~active_digest ~data_dir ~keep_releases =
   let skip reason = report [] false ["Skipped GC: " ^ reason] in
+  let layout = Publish.layout ~workspace ~installation ~declaration in
   if keep_releases < 1 then skip "keep-releases must be an integer >= 1"
   else if not (digest active_digest) then skip "invalid active package digest"
   else if Result.is_error (Radio_station.Text.slug installation)
-          || not (String.equal releases (workspace / "packages" / ("." ^ installation ^ ".published")))
+          || not (String.equal releases layout.releases)
   then skip "unexpected radio release directory"
   else match io (fun () -> Publish.active_manifest_path declaration) with
     | Error _ -> skip ("could not parse " ^ declaration)
@@ -173,14 +174,15 @@ let prune_after_promotion ~workspace ~installation ~releases ~declaration ~activ
           let removed = if names = [] then removed else (releases, strings names) :: removed in
           removed, List.rev_append failures errors in
       let receiver root = root, root / "public-receiver" / "releases", true in
-      let receivers = match data_dir with
-        | Some root when not (String.equal workspace root) -> [receiver root; receiver workspace]
-        | None | Some _ -> [receiver workspace] in
+      let receivers = match layout.public, data_dir with
+        | None, _ -> []
+        | Some _, Some root when not (String.equal workspace root) -> [receiver root; receiver workspace]
+        | Some _, _ -> [receiver workspace] in
       let pruned, errors = List.fold_left collect ([], []) ((workspace, releases, false) :: receivers) in
       let previous, errors = match io (fun () ->
-        match store ~root:workspace ~releases with
-        | None -> Ok false
-        | Some store -> cleanup_archive store ~installation ~declaration)
+        match layout.public, store ~root:workspace ~releases with
+        | Some _, Some store -> cleanup_archive store ~installation ~declaration
+        | None, _ | _, None -> Ok false)
       with
       | Ok removed -> removed, errors
       | Error why -> false, ("Failed to remove previous archive: " ^ why) :: errors in

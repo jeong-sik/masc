@@ -102,6 +102,18 @@ let with_publication_lock ~config_dir ~dry_run work =
 let archive_name installation = "." ^ installation ^ ".previous"
 let releases_name installation = "." ^ installation ^ ".published"
 
+type layout = { releases : string; public : string option }
+
+let layout ~workspace ~installation ~declaration =
+  let packages = workspace / "packages" in
+  let name = releases_name installation in
+  let primary = workspace / "config" / "lane-addons" / (installation ^ ".toml") in
+  if String.equal declaration primary then
+    { releases = packages / name; public = Some (packages / installation) }
+  else
+    let scope = Digestif.SHA256.(to_hex (digest_string declaration)) in
+    { releases = packages / (name ^ "." ^ scope); public = None }
+
 let pending_adoption archive =
   match existing archive with
   | None -> Ok false
@@ -128,13 +140,16 @@ let managed_release ~declaration ~releases =
 
 let stage_publication ~workspace ~installation ~releases ~declaration =
   let* name = Radio_station.Text.slug installation in
-  if not (String.equal releases (workspace / "packages" / releases_name name)) then
+  let store = layout ~workspace ~installation ~declaration in
+  if not (String.equal releases store.releases) then
     Error "Radio releases must belong to this installation"
   else
     let* parent = ensure_safe_subdir ~parent:workspace ~name:"packages" in
     io (fun () -> with_directory parent (fun fd ->
-      let* _ = child parent fd (releases_name name) in
-      let public = parent / name in
+      let* _ = child parent fd (Filename.basename releases) in
+      match store.public with
+      | None -> Ok ()
+      | Some public ->
       match existing public with
       | None ->
         Unix.symlink (releases_name name) public;

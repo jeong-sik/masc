@@ -1118,6 +1118,42 @@ let test_broadcast_station_routes_media_speech_and_qc () =
       | Trigger_addon_act _ | Trigger_panel_deliberate _ | Trigger_patch_walk _ -> false)
       (step (judged ~task_id:"show-task" ~producer:"maker" S.Verdict_approved)))
 
+let script_judge = "preset-radio-script-judge"
+
+let test_script_judge_answers_the_radio () =
+  let radio = Lane_addon_manifest.load ~path:"../addons/radio/lane.toml"
+    |> Result.fold ~ok:Fun.id ~error:(fun error -> Alcotest.fail (Lane_addon_manifest.error_to_string error)) in
+  Alcotest.(check bool) "its questions may take more than one answer of the worker" true
+    (radio.host_request_listing = Masc.Lane_addon_types.Pages);
+  match radio.exact_outputs with
+  | [ output ] ->
+      let asked installation_id = P.Addon_exact_requested {
+        event_id = "asked"; run_id = "radio"; installation_id; output_id = output.name;
+        request_id = "script-1-1";
+        request_ref = {kind = FC.Exact_request_ref; id = "radio/radio:script-1-1"; revision_digest = "asked"} } in
+      (match route_preset script_judge [] (asked "radio") with
+       | [Patchbay_engine.Trigger_patch_walk _] -> ()
+       | _ -> Alcotest.fail "a script is judged by one walk, and nobody else is told");
+      Alcotest.(check int) "another station is not its business" 0
+        (List.length (route_preset script_judge [] (asked "another")))
+  | outputs -> Alcotest.failf "the radio asks one question, not %d" (List.length outputs)
+
+(* masc runs without the radio: no producer rings the judge's jack then, and
+   the patches beside it carry their events as they do alone. *)
+let test_patches_beside_the_script_judge () =
+  let groups = [roster "workers" ["w1"]] in
+  let woken patches producer =
+    Patchbay_engine.step_trigger ~patches ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens)
+      ~rosters:groups ~owner_of_subject:(fun ~subject_key:_ -> None) (P.envelope producer)
+    |> wake_names in
+  List.iter (fun (what, expected, producer) ->
+      let alone = woken [make_and_review ()] producer in
+      Alcotest.(check (list string)) what expected alone;
+      Alcotest.(check (list string)) (what ^ ", beside the judge") alone
+        (woken [preset script_judge; make_and_review ()] producer))
+    [ "a new Task", ["w1"], created ~created_by:"coordinator" "task-2";
+      "an approval", ["coordinator"], verdict ~producer:"w1" ~verification_id:"vrf-1" S.Verdict_approved ]
+
 (* The outputs that stand for a person who has not chosen yet press nobody. *)
 let test_design_studio_routes_choices_and_releases () =
   let groups = [roster "design-builders" ["builder-a"; "builder-b"];
@@ -1166,6 +1202,10 @@ let () =
           Alcotest.test_case "tool failure rescue gate" `Quick test_tool_failure_rescue_gate;
           Alcotest.test_case "broadcast station requests, media, speech, and QC" `Quick
             test_broadcast_station_routes_media_speech_and_qc;
+          Alcotest.test_case "a radio script is judged by one walk" `Quick
+            test_script_judge_answers_the_radio;
+          Alcotest.test_case "patches beside the script judge" `Quick
+            test_patches_beside_the_script_judge;
           Alcotest.test_case "Design Studio choices and releases" `Quick
             test_design_studio_routes_choices_and_releases;
         ] );

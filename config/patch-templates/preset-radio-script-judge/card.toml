@@ -1,0 +1,5 @@
+[card]
+order = 12
+category = "pipeline"
+short_label = "라디오 대본 판정"
+summary = "라디오가 방송에 낼 대본을 물으면 walk 하나가 출처 원문과 맞춰 보고 승인하거나 고칠 것을 적습니다. 켜기 전에 판정할 운영 Keeper 를 고릅니다. 대본을 쓰는 Keeper 를 고르면 자기 대본을 스스로 승인하게 됩니다."

@@ -1264,13 +1264,12 @@ let pressing args =
 ;;
 
 let handle_press ~tool_name ~start_time ~base_path ~who args =
-  after_announcing @@
-  of_lane_run ~base_path ~tool_name ~start_time
+  let hold_id = get_string_opt args "hold_id" in
+  let result =
     (off_domain @@ fun () ->
       let keys = get_string_list args "keys" in
       let steps = Tool_defaults.read get_int args Tool_defaults.Masc_dos_press.steps in
       let until_ready = Tool_defaults.read get_bool args Tool_defaults.Masc_dos_press.until_ready in
-      let hold_id = get_string_opt args "hold_id" in
       let* press = pressing args in
       match press, get_string_opt args "expected_program", hold_id with
       | Until_ready, None, Some id when keys = [] ->
@@ -1286,7 +1285,13 @@ let handle_press ~tool_name ~start_time ~base_path ~who args =
         Dos_lane.press_into ~saves_name ~who ~keys ~steps ~until_ready
       | Timed timed, None, _ -> Dos_lane.press_timed ?hold_id ~who ~keys timed
       | Timed timed, Some saves_name, _ -> Dos_lane.press_timed_into ?hold_id ~saves_name ~who ~keys timed)
-
+  in
+  let extra =
+    match hold_id, result with
+    | Some id, Ok _ -> [ "hold_id", `String id ]
+    | None, _ | Some _, Error _ -> []
+  in
+  after_announcing (of_lane_run ~extra ~base_path ~tool_name ~start_time result)
 ;;
 
 (* [masc_dos_press] for a caller that chose the keys from what one program

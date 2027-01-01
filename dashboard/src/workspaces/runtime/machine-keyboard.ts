@@ -157,22 +157,42 @@ export type PressResult = {
   saveIssue: 'failed' | 'unconfirmed' | null
 }
 
-export function pressResult(machine: keyof typeof machines, move: KeyMove | TypedMove, answer: unknown): PressResult | null {
-  if (!isRecord(answer) || answer.ok !== true) return null
+function accepted(answer: unknown): answer is Record<string, unknown> {
+  return isRecord(answer) && answer.ok === true && !('error' in answer)
+    && !('effect_disposition' in answer) && !('auth_error_code' in answer)
+}
+
+export function controllerReleased(answer: unknown): boolean {
+  return accepted(answer) && isRecord(answer.data) && !('error' in answer.data)
+    && !('keys_pressed' in answer.data) && answer.data.controller === null
+}
+
+function saveIssue(data: Record<string, unknown>, required: boolean): PressResult['saveIssue'] {
+  const { unsaved, autosave } = data
+  if ((Array.isArray(unsaved) && unsaved.length > 0) || (isRecord(autosave) && autosave.saved === false)) return 'failed'
+  if (!Array.isArray(unsaved)) return 'unconfirmed'
+  if (autosave === undefined && !required) return null
+  return isRecord(autosave) && autosave.saved === true && !('error' in autosave) ? null : 'unconfirmed'
+}
+
+export function holdReleaseResult(id: string, answer: unknown): PressResult | null {
+  if (!accepted(answer) || !isRecord(answer.data) || 'error' in answer.data
+      || answer.data.hold_id !== id || answer.data.keys_pressed !== 0 || answer.data.steps_run !== 0) return null
+  return { taken: 0, saveIssue: saveIssue(answer.data, true) }
+}
+
+export function pressResult(
+  machine: keyof typeof machines, move: KeyMove | TypedMove, answer: unknown, holdId?: string,
+): PressResult | null {
+  if (!accepted(answer)) return null
   // MSX acknowledges the entire move. DOS reports even a single press.
   if (machine === 'msx') return { taken: move.keys.length, saveIssue: null }
-  if (!isRecord(answer.data)) return null
-  const { keys_pressed: taken, unsaved, autosave } = answer.data
+  if (!isRecord(answer.data) || 'error' in answer.data || answer.data.hold_id !== holdId) return null
+  const { keys_pressed: taken } = answer.data
   if (typeof taken !== 'number' || !Number.isSafeInteger(taken) || taken < 1 || taken > move.keys.length) return null
   // A timed DOS move is one chord or a sequence committed together.
   // Never retry part of a chord as ordinary text.
   if ('hold_frames' in move && taken !== move.keys.length) return null
-  if ((Array.isArray(unsaved) && unsaved.length > 0) || (isRecord(autosave) && autosave.saved === false)) {
-    return { taken, saveIssue: 'failed' }
-  }
-  // No autosave is needed after exit, and a continuing hold may defer it.
-  if (!Array.isArray(unsaved) || (autosave !== undefined && !(isRecord(autosave) && autosave.saved === true))) {
-    return { taken, saveIssue: 'unconfirmed' }
-  }
-  return { taken, saveIssue: null }
+  // A continuing hold can defer its autosave, as can a machine that exited.
+  return { taken, saveIssue: saveIssue(answer.data, false) }
 }

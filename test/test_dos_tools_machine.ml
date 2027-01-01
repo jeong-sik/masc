@@ -365,12 +365,14 @@ let test_a_viewer_ends_only_its_hold () =
     check string "first hold" "9" (keys_seen (down "first"));
     let second = down "second" in
     check string "a new press begins" "9╣9" (keys_seen second);
+    check string "receipt names the second hold" "second" (string_field "hold_id" second);
     check bool "late cleanup cannot end the new press" false (is_completed (release "first"));
     let same = down "second" in
     check string "the new press continued" (keys_seen second) (keys_seen same);
     let ended = release "second" in
     check int "no extra time" (int_field "steps" same) (int_field "steps" ended);
     check int "no extra press" 0 (int_field "keys_pressed" ended);
+    check string "the release names the hold it actually ended" "second" (string_field "hold_id" ended);
     check bool "the release saves progress" true (member "autosave" (Tool_result.data ended) <> None);
     check string "the key was released" "9╣9╣9" (keys_seen (down "third")))
 ;;

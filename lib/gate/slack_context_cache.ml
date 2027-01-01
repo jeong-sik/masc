@@ -31,6 +31,8 @@ type t =
   { max_entries : int
   ; mu : Mutex.t
   ; mutable entries : entry Key_map.t
+  ; sender_notices : (string * string * string, unit) Hashtbl.t
+  ; sender_notice_order : (string * string * string) Queue.t
   ; mutable next_seq : int
   }
 
@@ -40,6 +42,8 @@ let create ~max_entries () =
   { max_entries
   ; mu = Mutex.create ()
   ; entries = Key_map.empty
+  ; sender_notices = Hashtbl.create max_entries
+  ; sender_notice_order = Queue.create ()
   ; next_seq = 0
   }
 
@@ -102,6 +106,19 @@ let lookup ?registration t ~keeper_name ~team_id ~user_id =
           Key_map.add key { entry with last_used_seq = t.next_seq } t.entries;
         entry.entities)
 
+let claim_sender_notice t ~keeper_name ~channel_id ~message_ts =
+  let key = keeper_name, channel_id, message_ts in
+  with_mu t (fun () ->
+    if Hashtbl.mem t.sender_notices key then false
+    else (
+      if Queue.length t.sender_notice_order = t.max_entries then
+        Hashtbl.remove t.sender_notices (Queue.take t.sender_notice_order);
+      Hashtbl.add t.sender_notices key ();
+      Queue.add key t.sender_notice_order;
+      true))
+
 let clear t =
   with_mu t (fun () ->
-    t.entries <- Key_map.empty)
+    t.entries <- Key_map.empty;
+    Hashtbl.clear t.sender_notices;
+    Queue.clear t.sender_notice_order)

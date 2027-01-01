@@ -63,6 +63,31 @@ let a_refused_mention_sends_one_notice_across_both_events () =
     [ "U0STRANGER", "sender_not_linked"; "U0MEMBER1", "sender_not_allowed" ]
 ;;
 
+let a_refused_dm_and_unmentioned_thread_each_send_one_notice () =
+  Rig.with_rig @@ fun rig ->
+  let user_id = "U0STRANGER" in
+  let ts = "1710000000.000241" in
+  let dm =
+    Rig.message ~channel_id:"D0GUEST" ~thread_ts:None ~conversation:(Some Gw.Direct_message)
+      ~mentions_bot:false ~user_id ~ts ()
+  in
+  check string "DM refused" "sender_not_linked" (Rig.receipt_label (rig.own_app dm));
+  rig.drain ();
+  check int "one DM notice" 1 (List.length !(rig.ephemerals));
+  let reply =
+    Gw.Message_create
+      { channel_id = Rig.channel; thread_ts = Some "1710000000.000001"; user_id; user_name = None
+      ; text = "a reply"; blocks = Slack_block_text.none; ts; parent_user_id = Some Rig.own_bot
+      ; mentioned_user_ids = []; mentions_bot = false; bot_id = None; files = []
+      ; conversation = Some Gw.Public_channel; team_id = Some Rig.team; sender_team_id = Some Rig.team
+      ; context_entities = [] }
+  in
+  check string "reply refused" "sender_not_linked"
+    (Rig.receipt_label (rig.own_app_thread ~bot_user_id:Rig.own_bot reply));
+  rig.drain ();
+  check int "one more notice for the thread in a different channel" 2 (List.length !(rig.ephemerals))
+;;
+
 let a_linked_allowed_writer_reaches_a_turn () =
   Rig.with_rig @@ fun rig ->
   check string "admitted" "durable"
@@ -423,6 +448,8 @@ let () =
     ; ( "turn"
       , [ test_case "an unlinked writer" `Quick an_unlinked_writer_is_told_to_ask_for_a_guest_code_and_no_turn_runs
         ; test_case "one notice per refused mention" `Quick a_refused_mention_sends_one_notice_across_both_events
+        ; test_case "one notice for a DM and for an unmentioned reply" `Quick
+            a_refused_dm_and_unmentioned_thread_each_send_one_notice
         ; test_case "a linked allowed writer" `Quick a_linked_allowed_writer_reaches_a_turn
         ; test_case "named as admission keeps it" `Quick
             a_turn_is_asked_for_under_the_name_admission_keeps

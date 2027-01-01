@@ -86,7 +86,7 @@ type t =
   ; other_approvals : Keeper_tool_approval_registry.t
         (** The waits reached by [submit_other]. *)
   ; own_app : Gw.slack_event -> receipt  (** Through [keeper]'s own app, in [team]. *)
-  ; own_app_thread : Gw.slack_event -> receipt
+  ; own_app_thread : ?bot_user_id:string -> Gw.slack_event -> receipt
   ; with_bot : Gw.slack_event -> receipt
         (** Through [keeper]'s own app in [team], whose bot is [own_bot]:
             a channel message there can be offered to a fork. *)
@@ -284,8 +284,9 @@ let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id) ?read_profile
           ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; own_app_thread =
-        Server_slack_event_intake.submit_thread_message ~app:own_app_gateway ~context_cache ~deliver:mark ~user_directory
-          ~post_ephemeral ingress ~dispatch_for_delivery ~clock ~base_dir
+        (fun ?bot_user_id ->
+          Server_slack_event_intake.submit_thread_message ~app:own_app_gateway ~context_cache ~deliver:mark ~user_directory
+            ?bot_user_id ~post_ephemeral ingress ~dispatch_for_delivery ~clock ~base_dir)
     ; with_bot =
         Server_slack_event_intake.submit_event ~app:own_app_gateway ~context_cache
           ~bot_user_id:own_bot ~deliver:mark ~user_directory ~mention_channels

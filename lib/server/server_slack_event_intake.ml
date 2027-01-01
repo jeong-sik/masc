@@ -154,7 +154,7 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
             { keeper_name; grant_id; sender_team_id; user_id }
         | Guest_by_code _, None | (Information _ | Linked_by_code _ | Owner_by_code _), _ -> ()
       in
-      Server_slack_controls.tell_sender ~ingress ~post_ephemeral:(ephemeral authorize) ~keeper_name ~channel_id
+      Server_slack_controls.tell_sender ~context_cache ~ingress ~post_ephemeral:(ephemeral authorize) ~keeper_name ~channel_id
         ~thread_ts ~event_id ~user_id ~after_notice (Server_slack_sender_gate.notice_text notice)
     in
     let is_app_mention, direct_mention =

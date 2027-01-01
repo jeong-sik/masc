@@ -40,5 +40,11 @@ val lookup :
 (** Return only the exact registration and account's viewing context.
     An unregistered lookup never matches a registered entry. *)
 
+val claim_sender_notice :
+  t -> keeper_name:string -> channel_id:string -> message_ts:string -> bool
+(** Claim the notice for this Slack message once per cache lifetime, until
+    its entry is evicted. The notice history is bounded independently of
+    viewing-context entries. *)
+
 val clear : t -> unit
-(** Drop every cached entry. *)
+(** Drop all viewing-context and sender-notice entries. *)

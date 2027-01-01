@@ -218,7 +218,7 @@ let receive writer ctx ~checks ~actor ~desk ~mark_effect ~fits ~recorded request
     let* () = Submission.unreserved db desk ~channel:plan.channel ~listener:plan.listener in
     let* () = match song with
       | None -> Ok ()
-      | Some song -> desk.music song ~reserve:true ~planned:false in
+      | Some song -> desk.music song ~reserve:true ~planned:false ~for_request:(Option.is_some plan.listener) in
     match plan.speech, recorded with
     | Some _, None -> Ok (Record plan)
     | Some _, Some _ | None, _ -> Ok (Immediate { writer; context = ctx; plan; used = false }) in

@@ -531,7 +531,7 @@ class AirLiveActionsMixin:
                 if actor and track and reserve_desk.origin(self, current, actor, track, at):
                     raise ValueError("An offered recording requires a scripted introduction and independent review")
                 if track_id:
-                    self.scripts.check_unreserved(ch.id, track_id, at)
+                    self.scripts.check_unreserved(ch.id, track_id, at, for_request=req_row is not None)
                 if req_row:
                     self.scripts.check_request_available(ch.id, req_row["id"], at)
             # Every provider needs room for at least the playout minimum.
@@ -839,7 +839,7 @@ class AirLiveActionsMixin:
         speaker = actor or eff_host or st.default_host or "station"
         with self.store.transaction():
             self.check_queue(actor, ch.id, ts, queue_revision)
-            self.scripts.check_unreserved(ch.id, track_id, ts)
+            self.scripts.check_unreserved(ch.id, track_id, ts, for_request=req_row is not None)
             self._check_presenter_opening(ch, ts, requested_seconds=track["seconds"] if req_row else 0.0)
             if req_row:
                 self.scripts.check_request_available(ch.id, req_row["id"], ts)

@@ -2189,12 +2189,20 @@ upgrading the worker and receiver. The default is false. When enabled,
 review, revision, or the queue on this channel. A transient catalog or
 programme change holds the spot until the clock retires it. An approval
 receipt confirms the booking. It does not ask for another pick.
+A listener's song does not wait for the presenter's own pick. Submit it
+with its `request_id` at any time. It takes the next song, and the
+presenter's pick follows. It goes to the editor before a pick that is
+waiting for a rewrite or has not reached the editor yet. Whatever is on
+air finishes first, including the song of an introduction that has begun.
+A pick that closes a conversation keeps its place, and so does a
+conversation that is already queued. One listener's song is booked at a time.
 In live mode the current song draft in review or revision identifies its
 own reservation in `radio_scripts.song_reservation` as `presenter_pick` or
 `listener_request`. An editor can review that song while older mail waits.
 When the song starts or the booking is withdrawn, check requests and the
-latest conversation before choosing again. A refusal with
-`next_song_reserved` leaves the listener request pending. Live speech,
+latest conversation before choosing again. For a request, a refusal with
+`next_song_reserved` means another listener's song is booked. The request
+stays pending. Live speech,
 panel turns, other channels and existing reservations continue. The
 `one_play_per_day` and `song_cooldown_hours` settings independently control repeats.
 
@@ -3678,6 +3686,7 @@ After a restart the host can list the original question again. If the host
 cannot obtain a judgment, the author can change the words or submit the same
 words for another round. A late answer cannot approve that new round.
 Recording checks the exact approval and follows submission order.
+A listener's song goes before the presenter's own pick that is not approved yet.
 Withdrawing a script closes the station's question and clears its stored
 request body there. It cannot recall a request already in flight or erase
 the host's retained request, receipts or a provider's copy.

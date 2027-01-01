@@ -63,7 +63,7 @@ let candidates t ~channels ~now =
       let+ pending = Script.outstanding db () in
       live, pending) in
     let+ at = Instant.exact "recording clock" (now ()) in
-    let scripts = List.map (fun (row : Script.kept) -> row.script) pending in
+    let scripts = List.map (fun (row : Script.kept) -> row.script) (Script.listeners_first pending) in
     let approved = List.fold_left (fun ids (row : Script.kept) ->
         if Scripts.to_record row.script then Slots.add (key row) () ids else ids) Slots.empty pending in
     let slots = Mutex.protect t.guard (fun () ->

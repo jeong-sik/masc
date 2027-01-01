@@ -108,7 +108,7 @@ If `standby_unfilled` is true, the first round of relief offers ended without a 
 
 ## Preparing a panel segment
 
-`radio_script_queued` confirms an existing booking. Check `radio_status` before picking music. When `channel.next_break.song_reserved` is true, let that song start or be withdrawn before selecting another. Use the time to read requests and prepare for the next exchange. Speak the reason for choosing this recording or one concrete point to hear. The separate `listen_for` note stays on screen.
+`radio_script_queued` confirms an existing booking. Check `radio_status` before picking music. When `channel.next_break.song_reserved` is true, let that song start or be withdrawn before selecting another yourself. A listener's song does not wait for it: submit it with `request_id` at once, and it airs before your own waiting pick. Use the time to read requests and prepare for the next exchange. Speak the reason for choosing this recording or one concrete point to hear. The separate `listen_for` note stays on screen.
 
 Start from the scheduled topic and the people actually available. A presenter can offer a thought and let the guest disagree. Use `ask_guest` to invite them. After an aired answer, `channel.next_break.panel_comment` can offer a reviewed response without asking for another turn or adding music. Either the desk or the guest can bring current sources. Check the original, publication and event dates, distinguish facts from interpretations, and agree on spoiler boundaries. Share the revised brief, disagreements and open questions with the participants. Leave room for the live answer.
 

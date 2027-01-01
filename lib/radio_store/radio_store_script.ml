@@ -192,9 +192,24 @@ let outstanding db ?channel ?programme ?author () =
   let conditions, values = given [ "s.channel = ?", channel; "s.programme = ?", programme; "s.author = ?", author ] in
   found db (all_of (("s.state IN " ^ waiting_states) :: conditions) ^ " ORDER BY s.rowid") values
 
+(* An editor has it, or has accepted it and its sound is due. *)
+let has_its_turn kept =
+  kept.script.sc_state = Laws.In_review
+  && (Option.is_some kept.version.event || Option.is_some kept.script.sc_decision)
+
+let listeners_first there =
+  let song kept = Option.is_some (Copy.song kept.version.copy) in
+  let asked kept = Option.is_some (Copy.request kept.version.copy) in
+  let requested = List.filter_map (fun kept ->
+      if Laws.keeps_place kept.script && song kept && asked kept then Some kept.script.sc_programme else None) there in
+  let gives_way kept =
+    song kept && not (asked kept) && not (has_its_turn kept) && List.mem kept.script.sc_programme requested in
+  let after, before = List.partition gives_way there in
+  before @ after
+
 let in_line db ?channel ?programme ?author () =
   let+ there = outstanding db ?channel ?programme ?author () in
-  List.filter (fun kept -> Laws.keeps_place kept.script) there
+  List.filter (fun kept -> Laws.keeps_place kept.script) (listeners_first there)
 
 let is_presenters kept = match kept.version.copy with
   | Copy.Presents _ -> true
@@ -208,7 +223,8 @@ let to_record db ~channel =
   Result.map (List.filter (fun kept -> Laws.to_record kept.script)) (outstanding db ~channel ())
 
 let beside_it db kept =
-  Result.map (List.map (fun kept -> kept.script)) (outstanding db ~programme:kept.script.sc_programme ())
+  let+ there = outstanding db ~programme:kept.script.sc_programme () in
+  List.map (fun kept -> kept.script) (listeners_first there)
 
 let at_the_head db kept =
   Result.map (fun scripts -> Laws.at_the_head scripts kept.script) (beside_it db kept)
@@ -312,10 +328,12 @@ let promised kept =
     Some (id, line)
   | (In_review | Sent_back | Queued | Cancelled), _, _ -> None
 
-let next_song_kept db ~channel ?but ~stand_in () =
+let next_song_kept db ~channel ?but ~stand_in ~for_request () =
   let another kept = not (Option.equal String.equal but (Some kept.script.sc_id)) in
+  let counts kept = not for_request || Option.is_some (Copy.request kept.version.copy) in
   let keeps kept =
-    Laws.keeps_the_turn stand_in (Option.is_some (Copy.song kept.version.copy)) kept.script && another kept in
+    Laws.keeps_the_turn stand_in (Option.is_some (Copy.song kept.version.copy)) kept.script
+    && another kept && counts kept in
   Result.map (List.exists keeps) (outstanding db ~channel ())
 
 let of_story db id =

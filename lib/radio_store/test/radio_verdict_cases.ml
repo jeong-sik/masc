@@ -93,6 +93,34 @@ let unjudged db =
   let _, kept = settle db again (answer "approve" ~sources:[ source ]) in
   Alcotest.(check bool) "the second one counts" true (Laws.to_record kept.script)
 
+(* The presenter's own pick does not hold up a song that a listener asked for. *)
+let requested db =
+  let copy ?(request = "") track =
+    Printf.sprintf
+      {|{"text":"Listen","track_id":"%s","recording":{"id":"%s","source":"youtube","artist":"A","title":"B","seconds":200}%s}|}
+      track track request in
+  let own = ask db (script db ~id:"own" ~copy:(copy "ABCDEFGHIJK") ()) in
+  let talk = ask db (script db ~id:"talk" ()) in
+  let _elsewhere = write db (fun w ->
+    Script.add w ~id:"elsewhere" ~channel:"night" ~author:"rin" ~programme:"late" ~context:[]
+      (ok (Copy.of_string (copy "ABCDEFGHIJK"))) ~at:100.) in
+  let asked = ask db
+      (script db ~id:"asked" ~copy:(copy "ZZYYXXWWVVU" ~request:{|,"request_id":"request-1"|}) ()) in
+  let due () =
+    List.map (fun (kept : Script.kept) -> kept.script.sc_id)
+      (ok (Radio_store.Retakes.candidates (Radio_store.Retakes.create db) ~channels:[ "main" ] ~now:(fun () -> 103.))) in
+  Alcotest.(check (list string)) "only the presenter's pick goes back" [ "talk"; "asked"; "own" ] (line db);
+  Alcotest.(check bool) "another programme keeps its order" true
+    (ok (Script.at_the_head db (find db "elsewhere")));
+  let _ = settle db asked (answer "approve") in
+  Alcotest.(check (list string)) "the words before it are still with the patch" [] (due ());
+  let _ = settle db talk (answer "revise") in
+  Alcotest.(check (list string)) "a rewrite keeps its place" [] (due ());
+  write db (fun w -> Result.map (ignore : bool -> unit) (Script.withdraw w "talk" ~reason:"withdrawn" ~at:103.));
+  Alcotest.(check (list string)) "recorded while the pick is with the patch" [ "asked" ] (due ());
+  let _ = settle db own (answer "approve") in
+  Alcotest.(check (list string)) "an accepted pick has its turn" [ "own" ] (due ())
+
 let faults db =
   let check id ?copy ?sources result expected =
     let asked, kept = settle db (ask db ?sources (script db ~id ?copy ())) result in

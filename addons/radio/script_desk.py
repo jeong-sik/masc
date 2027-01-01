@@ -247,25 +247,48 @@ class ScriptDesk:
                ORDER BY round DESC LIMIT 1""", (row["script_id"], row["revision"]),
         ).fetchone()
 
+    @staticmethod
+    def _in_line(rows: list[Row]) -> list[Row]:
+        """A listener's song goes before the presenter's own pick, unless that pick already has its turn.
+
+        An editor has it, or it is approved and its recording is due.
+        """
+        if len(rows) < 2:
+            return rows
+        copies = {row["script_id"]: json.loads(row["copy_json"]) for row in rows}
+        if not any(copy["track_id"] and copy["request_id"] for copy in copies.values()):
+            return rows
+
+        def gives_way(row: Row) -> bool:
+            copy = copies[row["script_id"]]
+            has_its_turn = row["state"] == State.REVIEW and (row["review_event_id"] or row["decision"])
+            return bool(copy["track_id"] and not copy["request_id"] and not has_its_turn)
+
+        return sorted(rows, key=gives_way)
+
     def _first(self, programme: str, *, editor: bool = False) -> str | None:
-        """Recording stays in submission order. The editor has a separate line."""
-        row = self.db.execute(
-            """SELECT s.script_id FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
+        """Recordings take their turn in this order. The editor has a separate line."""
+        rows = self.db.execute(
+            """SELECT s.script_id, s.state, v.copy_json, v.decision, v.review_event_id,
+                      EXISTS (SELECT 1 FROM radio_script_patch_rounds p
+                              WHERE p.script_id=s.script_id AND p.revision=s.revision) AS with_patch
+               FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.programme=? AND (s.state=? OR (s.state=? AND v.decision IS NOT NULL))
-                 AND (NOT ? OR NOT EXISTS (SELECT 1 FROM radio_script_patch_rounds p
-                                          WHERE p.script_id=s.script_id AND p.revision=s.revision))
-               ORDER BY s.rowid LIMIT 1""", (programme, State.REVIEW, State.CHANGES, editor),
-        ).fetchone()
-        return row["script_id"] if row else None
+               ORDER BY s.rowid""", (programme, State.REVIEW, State.CHANGES),
+        ).fetchall()
+        return next((row["script_id"] for row in self._in_line(rows) if not (editor and row["with_patch"])), None)
 
     def _pending(self, script_id: str, revision: int, state: State, now: float,
                  *, admitted_voice: str | None = None, recording: bool = False) -> dict:
         row = self._get(script_id)
         if row["revision"] != revision or State(row["state"]) != state:
             raise ValueError("Stale script revision or decision. Read radio_scripts again.")
-        # A patch can return the later of two drafts to its author first.
-        returned = state == State.CHANGES and self._patch_request(row) is not None
-        if (self._stale_reason(row, json.loads(row["copy_json"]), now, admitted_voice=admitted_voice)
+        copy = json.loads(row["copy_json"])
+        # A patch can return the later of two drafts to its author first. A presenter can
+        # also rewrite their own pick while a listener's song is ahead of it.
+        returned = state == State.CHANGES and (
+            self._patch_request(row) is not None or ("newsroom" not in copy and "panel_reply" not in copy))
+        if (self._stale_reason(row, copy, now, admitted_voice=admitted_voice)
                 or (not returned and self._first(row["programme"], editor=not recording) != script_id)):
             raise ValueError("Review the first outstanding script of the current programme")
         return row
@@ -273,7 +296,7 @@ class ScriptDesk:
     def _host_copies(self, channel: str, *, programme: str | None = None, host: str | None = None):
         """Read outstanding host drafts in order, including requested rewrites."""
         return self.db.execute(
-            """SELECT s.*, v.copy_json, v.submitted_at, v.reviewed_at, v.decision FROM radio_scripts s
+            """SELECT s.*, v.copy_json, v.submitted_at, v.reviewed_at, v.decision, v.review_event_id FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.channel=? AND s.state IN (?, ?) AND json_type(v.copy_json, '$.newsroom') IS NULL
                  AND json_type(v.copy_json, '$.panel_reply') IS NULL
@@ -281,9 +304,13 @@ class ScriptDesk:
                ORDER BY s.rowid""", (channel, State.REVIEW, State.CHANGES, programme, programme, host, host),
         )
 
-    def _first_host_copy(self, channel: str, *, programme: str | None = None, host: str | None = None) -> Row | None:
-        return next((row for row in self._host_copies(channel, programme=programme, host=host)
-                     if row["state"] != State.CHANGES or row["decision"] is not None), None)
+    def _judged_host_copies(self, channel: str, *, programme: str | None = None, host: str | None = None) -> list[Row]:
+        """Host drafts that hold a place. One that nobody could judge is back with its author."""
+        return [row for row in self._host_copies(channel, programme=programme, host=host)
+                if row["state"] != State.CHANGES or row["decision"] is not None]
+
+    def _first_host_copy(self, channel: str, *, programme: str) -> Row | None:
+        return next(iter(self._in_line(self._judged_host_copies(channel, programme=programme))), None)
 
     def can_offer_panel_return(self, ch: ChannelConfig, host: str, exchange: dict, now: float) -> bool:
         """The desk can take a presenter script responding to this finished answer."""
@@ -341,7 +368,7 @@ class ScriptDesk:
 
     def host_call_key(self, channel: str, host: str, key: str) -> str:
         """A submission can end a host call before the editor receives it."""
-        row = self._first_host_copy(channel, host=host) or self.db.execute(
+        row = next(iter(self._judged_host_copies(channel, host=host)), None) or self.db.execute(
             """SELECT s.script_id, s.revision FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.channel=? AND s.author=? AND json_type(v.copy_json, '$.newsroom') IS NULL
@@ -1312,7 +1339,7 @@ class ScriptDesk:
                     raise ValueError("The channel is outside its programme")
                 self.air._check_music_turn(ch, key, now)
                 if station.limits_song_repeats or (station.one_song_ahead and self.store.mode() == PlaybackMode.LIVE):
-                    self.check_unreserved(channel, track["id"], now)
+                    self.check_unreserved(channel, track["id"], now, for_request=bool(copy["request_id"]))
             if (source := copy.get("newsroom")) and "id" in source:
                 if not self._news_item(source, script_id):
                     raise ValueError("This newsroom item is already closed")
@@ -1324,7 +1351,10 @@ class ScriptDesk:
                 st = self.air.config.station
                 show = st.channel(channel).current_show(now, st.tz())[0]
                 if show and show.review_music_breaks:
-                    self._check_planned_music(channel, programme, author, now)
+                    if copy["request_id"]:
+                        self._check_listeners_turn(channel)
+                    else:
+                        self._check_planned_music(channel, programme, author, now)
             self.db.execute(
                 """INSERT INTO radio_scripts(script_id, channel, author, programme, context_json,
                    revision, state) VALUES(?, ?, ?, ?, ?, 1, ?)""",
@@ -1581,9 +1611,10 @@ class ScriptDesk:
             return self.store.cancel_queued(channel)
 
     def next_song_reserved(self, channel: str, *, replacing_script: str | None = None,
-                           excluding: tuple[str, ...] = (), for_fill: bool = False) -> bool:
+                           excluding: tuple[str, ...] = (), for_fill: bool = False, for_request: bool = False) -> bool:
         """An edit can reverse a temporary mismatch. Only actual withdrawal frees the slot.
 
+        With `for_request` only another listener's song counts. The presenter's own pick airs after it.
         With `for_fill` an approved song without audio does not count: a station song can cover its wait
         if it is over by `fill_deadline`.
         """
@@ -1591,21 +1622,31 @@ class ScriptDesk:
             return False
         # With timed notices a station song covers the wait. It does not take the presenter's slot.
         if self.store.queued_song(channel, station_songs=not self.air.config.station.timed_minutes,
-                                  excluding=excluding):
+                                  requested_only=for_request, excluding=excluding):
             return True
         rows = self.db.execute(
             """SELECT s.state, v.decision FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.channel=? AND s.state IN (?,?) AND json_extract(v.copy_json, '$.track_id') IS NOT NULL
-                 AND s.script_id IS NOT ?""",
-            (channel, State.REVIEW, State.CHANGES, replacing_script),
+                 AND s.script_id IS NOT ? AND (NOT ? OR json_extract(v.copy_json, '$.request_id') IS NOT NULL)""",
+            (channel, State.REVIEW, State.CHANGES, replacing_script, for_request),
         )
         return any(not (for_fill and self._awaiting_recording(row)) for row in rows)
 
-    def check_unreserved(self, channel: str, track_id: str, now: float, *, replacing_script: str | None = None):
-        if self.air.config.station.one_song_ahead and self.next_song_reserved(channel, replacing_script=replacing_script):
+    def _check_listeners_turn(self, channel: str) -> None:
+        if self.next_song_reserved(channel, for_request=True):
+            raise Refusal("next_song_reserved",
+                          "Another listener's song is already in review or queued. Check radio_scripts and "
+                          "radio_status. Leave this request pending until that song starts or is withdrawn.")
+
+    def check_unreserved(self, channel: str, track_id: str, now: float, *, replacing_script: str | None = None,
+                         for_request: bool = False):
+        one_ahead = self.air.config.station.one_song_ahead
+        if one_ahead and for_request:
+            self._check_listeners_turn(channel)
+        elif one_ahead and self.next_song_reserved(channel, replacing_script=replacing_script):
             raise Refusal("next_song_reserved",
                           "The next song is already in review or queued. Check radio_scripts and radio_status. "
-                          "Leave listener requests pending until that song starts or is withdrawn.")
+                          "Choose another after it starts or is withdrawn. A listener's song can be submitted now.")
         if track_id in self.reserved_tracks(channel, now):
             if self.air.config.station.song_cooldown_hours:
                 raise ValueError("This song is reserved or has aired recently on this channel. Choose a different song.")
@@ -1705,12 +1746,12 @@ class ScriptDesk:
                     with self.store.transaction():
                         self._cancel_pair(row, reason, now)
         rows = self.db.execute(
-            """SELECT s.*, v.copy_json, v.submitted_at, v.reviewed_at, v.decision, v.feedback FROM radio_scripts s
-               JOIN radio_script_versions v USING(script_id,revision)
+            """SELECT s.*, v.copy_json, v.submitted_at, v.reviewed_at, v.decision, v.feedback, v.review_event_id
+               FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
                WHERE s.channel=? AND s.state IN (?,?) ORDER BY s.rowid""", (channel, State.REVIEW, State.CHANGES),
         ).fetchall()
         stale = []
-        first = None
+        hosts = []
         for row in rows:
             copy = json.loads(row["copy_json"])
             reason = self._stale_reason(row, copy, now)
@@ -1718,9 +1759,9 @@ class ScriptDesk:
                 reason = self._cast_reason(row, copy, now) or self._recording_reason(row, copy)
             if reason:
                 stale.append((row, reason))
-            elif (first is None and "newsroom" not in copy and "panel_reply" not in copy
+            elif ("newsroom" not in copy and "panel_reply" not in copy
                   and (row["state"] != State.CHANGES or row["decision"] is not None)):
-                first = row
+                hosts.append(row)
         if stale:
             with self.store.transaction():
                 for row, reason in stale:
@@ -1728,7 +1769,7 @@ class ScriptDesk:
                 for programme in {r["programme"] for r, _ in stale}:
                     self._wake_next(programme, now)
         self._recover_review(channel, now, rows)
-        return self._waiting_host(first, now)
+        return self._waiting_host(next(iter(self._in_line(hosts)), None), now)
 
     def _stale_reason(self, row: dict, copy: dict, now: float, *, admitted_voice: str | None = None) -> str | None:
         if not self._current(row, now):
@@ -2119,6 +2160,9 @@ class ScriptDesk:
                 )
                 self.db.execute("UPDATE radio_scripts SET state=? WHERE script_id=?", (State.CHANGES, script_id))
                 self._signal(row, SignalKind.SCRIPT_CHANGES, now)
+                if self._first(row["programme"], editor=True) != script_id:
+                    # A listener's song does not wait for this rewrite.
+                    self._wake_next(row["programme"], now)
                 result = self._summary(self._get(script_id))
             elif suggestion is not None:
                 raise ValueError("Suggested wording requires a revision and fresh host consent")

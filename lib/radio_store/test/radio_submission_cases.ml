@@ -45,7 +45,7 @@ let submit ?(station = config) ?(by = author) ?(outputs = []) ?(fits = Fun.const
       outputs; limits = false; origin;
       question = (fun kept -> Ok (Radio_verdict_cases.question kept));
       follow = (fun _ ~reply:_ -> Alcotest.fail "not a panel continuation");
-      music = (fun _ ~reserve:_ ~planned:_ -> Ok ());
+      music = (fun _ ~reserve:_ ~planned:_ ~for_request:_ -> Ok ());
     } in
     Submission.present writer ctx ~desk ~author:by
       ~delivery:Radio_station.Config.Scripted ~consent ~mark_effect:(fun () -> incr effects)

@@ -24,7 +24,7 @@ type desk = {
   question : Script.kept -> (Verdict.question, string) result;
   origin : Copy.song -> (Copy.offer option, string) result;
   follow : Copy.presenter -> reply:string -> (unit, Command.trouble) result;
-  music : Copy.song -> reserve:bool -> planned:bool -> (unit, Command.trouble) result;
+  music : Copy.song -> reserve:bool -> planned:bool -> for_request:bool -> (unit, Command.trouble) result;
 }
 
 type outcome = No_review | Repeated of Yojson.Safe.t | Filed of Yojson.Safe.t
@@ -63,7 +63,7 @@ let music db (ctx : Clock.context) desk ~scripted ~planned (about : Copy.present
     else
       let* live = Command.failed (Radio_store_mode.on_air db) in
       let reserve = Laws.check_reservation desk.limits station.one_song_ahead live in
-      desk.music song ~reserve ~planned
+      desk.music song ~reserve ~planned ~for_request:(Option.is_some about.request)
 
 let check_note db ctx ~current ~author = function
   | None -> Ok ()

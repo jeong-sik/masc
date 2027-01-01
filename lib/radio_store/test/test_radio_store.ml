@@ -905,6 +905,7 @@ let () =
         station "an approval counts once" Radio_verdict_cases.approval;
         station "new words are asked about anew" Radio_verdict_cases.rewrite;
         station "a script that nobody judged lets the next one through" Radio_verdict_cases.unjudged;
+        station "a listener's song does not wait for the presenter's pick" Radio_verdict_cases.requested;
         station "an end without a usable answer" Radio_verdict_cases.faults;
         station "a cited source is part of the question" Radio_verdict_cases.sourced;
         station "a script decided while its question was open" Radio_verdict_cases.overtaken;

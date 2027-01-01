@@ -265,6 +265,13 @@ class Station(news.Station, panel.Station):
                                                host=panel.optional(author))
                 return [[row["script_id"] for row in rows if programme in (None, row["programme"])],
                         [row["script_id"] for row in presenters]]
+            case ["line", str() as programme]:
+                rows = store.db.execute(
+                    """SELECT s.script_id, s.state, v.copy_json, v.decision, v.review_event_id
+                       FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
+                       WHERE s.programme=? AND (s.state='in_review' OR s.state='changes_requested'
+                                                AND v.decision IS NOT NULL) ORDER BY s.rowid""", (programme,)).fetchall()
+                return [row["script_id"] for row in desk._in_line(rows)]
             case ["script channels"]:
                 return sorted(desk.pending_channels())
             case ["to record", str() as channel]:
@@ -287,8 +294,9 @@ class Station(news.Station, panel.Station):
                 return sorted(desk.reserved_requests(
                     channel, 0.0, only=panel.optional(only), include_queued=not open_only,
                     submitted_since=panel.instant(since), for_fill=stand_in))
-            case ["next song kept", str() as channel, but, bool() as stand_in]:
-                return self.bare.next_song_reserved(channel, replacing_script=panel.optional(but), for_fill=stand_in)
+            case ["next song kept", str() as channel, but, bool() as stand_in, bool() as for_request]:
+                return self.bare.next_song_reserved(channel, replacing_script=panel.optional(but), for_fill=stand_in,
+                                                    for_request=for_request)
             case ["script of story", str() as story]:
                 row = desk._news_reservation(story)
                 return row and row["script_id"]
@@ -744,7 +752,7 @@ class Work(panel.Work):
         if rng.random() < 0.3:
             for stand_in in (False, True):
                 requests += [["requests kept", channel, copy["request_id"], False, None, stand_in],
-                             ["next song kept", channel, None, stand_in]]
+                             ["next song kept", channel, None, stand_in, rng.random() < 0.5]]
         spoken, voice = self.said(name, revision, channel, author, copy)
         return [*requests, *spoken], voice
 
@@ -904,6 +912,7 @@ class Work(panel.Work):
         rng = self.rng
         programmes, authors = (None, None, self.programmes[channel]), (None, None, "ann", "ben.b", "dee")
         return [["outstanding", channel, rng.choice(programmes), rng.choice(authors)], ["script channels"],
+                ["line", self.programmes[channel]],
                 ["to record", channel], ["latest words", channel, rng.choice(("ann", "ben.b", "dee"))],
                 ["all scripts", rng.choice((None, channel)), rng.choice(authors),
                  rng.choice((None, self.script_name())), rng.choice((3, 50))]]
@@ -919,7 +928,8 @@ class Work(panel.Work):
         return [["songs kept", channel],
                 ["requests kept", channel, rng.choice((None, None, "request-1")), rng.random() < 0.3,
                  since, rng.random() < 0.3],
-                ["next song kept", channel, rng.choice((None, self.script_name())), rng.random() < 0.5],
+                ["next song kept", channel, rng.choice((None, self.script_name())), rng.random() < 0.5,
+                 rng.random() < 0.5],
                 ["script of story", story], ["questions waiting"],
                 ["script of piece", self.piece_name("kind IN ('voice', 'track')")],
                 ["news waits", channel, rng.choice((None, "ben.b", "ann"))]]

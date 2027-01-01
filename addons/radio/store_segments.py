@@ -125,12 +125,16 @@ class SegmentsStoreMixin(StoreSession):
             (json.dumps(ids),),
         )}
 
-    def queued_song(self, channel: str, *, station_songs: bool = True, excluding: Sequence[str] = ()) -> bool:
+    _REQUESTED_SONG = """EXISTS (
+        SELECT 1 FROM listener_requests r WHERE r.reply_segment_id=s.id AND r.status='pending')"""
+
+    def queued_song(self, channel: str, *, station_songs: bool = True, requested_only: bool = False,
+                    excluding: Sequence[str] = ()) -> bool:
         where, args = self._queued(channel, excluding)
         return self.db.execute(
             f"""SELECT 1 FROM segments s {where} AND s.kind=?
-                   AND (? OR NOT {self._STATION_SONG}) LIMIT 1""",
-            (*args, SegmentKind.TRACK, station_songs),
+                   AND (? OR NOT {self._STATION_SONG}) AND (NOT ? OR {self._REQUESTED_SONG}) LIMIT 1""",
+            (*args, SegmentKind.TRACK, station_songs, requested_only),
         ).fetchone() is not None
 
     def playout_identity(self, channel: str, *, station_songs: bool = True) -> list[tuple]:
@@ -206,6 +210,33 @@ class SegmentsStoreMixin(StoreSession):
             with self.playout_queue(cid) as segments:
                 yield ids, segments
 
+    # A listener's song takes the place of the presenter's first own pick that has
+    # not begun. A song whose introduction is on air comes next. A song that ends a
+    # conversation stays with it, and so does an introduction about the song before it.
+    # Nothing moves across a conversation that is already queued.
+    _REQUESTS_FIRST = f"""
+        WITH waiting(song, head, requested) AS (
+            SELECT s.rowid, COALESCE(i.rowid, s.rowid), {_REQUESTED_SONG}
+              FROM segments s
+              LEFT JOIN track_intros p ON p.track_segment_id = s.id
+              LEFT JOIN segments i ON i.id = p.intro_segment_id
+             WHERE s.channel = ? AND s.status = 'queued' AND s.kind = 'track'
+               AND s.speaker IS NOT 'station' AND s.thread_id IS NULL
+               AND (i.id IS NULL OR i.status = 'queued')
+               AND NOT EXISTS (
+                   SELECT 1 FROM radio_scripts d JOIN radio_script_versions v USING(script_id, revision)
+                    WHERE d.voice_segment_id = i.id
+                      AND json_extract(v.copy_json, '$.previous_segment_id') IS NOT NULL)
+        ), moved(song, head, place) AS (
+            SELECT asked.song, asked.head, MIN(pick.head)
+              FROM waiting asked JOIN waiting pick ON NOT pick.requested AND pick.head < asked.head
+             WHERE asked.requested AND NOT EXISTS (
+                   SELECT 1 FROM segments c
+                    WHERE c.channel = ? AND c.status = 'queued' AND c.thread_id IS NOT NULL
+                      AND c.rowid > pick.head AND c.rowid < asked.head)
+             GROUP BY asked.song
+        )"""
+
     def _ordered_queue(self, channel: str, *, limit: int | None = None, offset: int = 0,
                        only_ids: tuple[str, ...] | None = None) -> sqlite3.Cursor:
         cid = slug(channel, "channel")
@@ -222,7 +253,9 @@ class SegmentsStoreMixin(StoreSession):
         bounds = () if limit is None else (limit, offset)
         return self.db.execute(
             f"""
+            {self._REQUESTS_FIRST}
             SELECT s.* FROM segments s
+            LEFT JOIN moved m ON s.rowid IN (m.head, m.song)
             LEFT JOIN panel_asks a ON s.is_panel = 1 AND a.reply_segment_id = s.id
                 AND a.channel = s.channel AND a.state = ?
             LEFT JOIN segments q ON q.id = a.ask_segment_id AND q.channel = s.channel
@@ -234,10 +267,10 @@ class SegmentsStoreMixin(StoreSession):
                 AND (q.ends_at IS NULL OR s.created_at <= q.ends_at)
             WHERE s.channel = ? AND s.status = ? {subset}
             ORDER BY (s.id = (SELECT value FROM meta WHERE key=?)) DESC,
-                     COALESCE(q.rowid, s.rowid), s.rowid
+                     COALESCE(m.place, q.rowid, s.rowid), m.place IS NULL, s.rowid
             {page}
             """,
-            (AskState.ANSWERED.value, SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value,
+            (cid, cid, AskState.ANSWERED.value, SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value,
              SegmentStatus.FINISHED.value, cid, cid, SegmentStatus.QUEUED.value, *params,
              f"panel_reserve_song:{cid}", *bounds),
         )

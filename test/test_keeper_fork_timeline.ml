@@ -333,7 +333,7 @@ let lost_ack ~consumed ~base_path ~open_db ~child =
   check "no resurrection after consumption" (entries ~base_path = (if consumed then [] else [selection]))
 ;;
 
-(* Optional peer for addons/tests/keeper_fork_station.py. The original
+(* Peer for addons/tests/keeper_fork_station.py. The original
    private proposal stays blocked until the real Radio worker has made a
    decision and the parent can read that result from its own queue. *)
 let station ~base_path ~open_db ~child:_ =

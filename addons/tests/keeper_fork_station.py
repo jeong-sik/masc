@@ -26,16 +26,26 @@ class Station(ScriptDeskCase):
     async def exercise(self, *, review=False, decline=False, withdraw=False, lose_ack=False,
                        consent=True, withdraw_after_preflight=False):
         guest = "guest-c"
-        if review or decline:
-            self.air.wired_outputs.add("return-guest-c")
-            self.store.configure_returns(self.cfg_live.station, self.air.wired_outputs)
+        steer = review or decline
+        installer = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts/install-radio.py"))
+        outputs, declarations, patch, _ = installer["_render_outputs_and_cables"](
+            "radio", self.cfg_live.station, steer=steer,
+        )
+        self.air.wired_outputs.update(tomllib.loads(outputs)["world"]["outputs"])
+        self.store.configure_returns(self.cfg_live.station, self.air.wired_outputs)
         ask = await self.review_invitation(ad_lib=not review)
         signal, event = self.reserve_invitation(ask)
         source = self.store.db.execute(
             "SELECT binding,return_binding,kind,payload_json FROM signals WHERE id=?", (signal,)
         ).fetchone()
-        output = source["return_binding"] or source["binding"]
-        self.assertEqual(output, "return-guest-c" if review or decline else "panel-guest-c")
+        self.assertEqual(bool(source["return_binding"]), steer)
+        sent = source["return_binding"] or source["binding"]
+        binding, = (row for row in tomllib.loads(declarations)["webhooks"] if row["id"] == sent)
+        output = binding["output_id"]
+        cable, = (row for row in tomllib.loads(patch)["cables"]
+                  if row["from"] == f"addon:radio/radio.out.{output}")
+        self.assertEqual(cable["to"], f"keeper:{guest}.in.inbox")
+        self.assertEqual(cable["wake"], "steer" if steer else "now")
         private = json.loads(source["payload_json"])
         context = None if private.get("kind_only") == 1 else {"channel": private["channel"]}
         body = delivery_body(signal, source["kind"], context=context, script_ref=None)
@@ -46,11 +56,6 @@ class Station(ScriptDeskCase):
                   {"decision": "accept", "text": "북소리가 잠깐 비는 순간이 달라요.", "consent": consent})
         if consent is None:
             del choice["consent"]
-        installer = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts/install-radio.py"))
-        _, declarations, _, _ = installer["_render_outputs_and_cables"](
-            "radio", self.cfg_live.station, steer=bool(source["return_binding"]),
-        )
-        binding, = (row for row in tomllib.loads(declarations)["webhooks"] if row["output_id"] == output)
         message = {
             "event": event, "output": output,
             "binding": binding,

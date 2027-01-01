@@ -493,15 +493,17 @@ comparing time and tokens. Repeat on held-out tasks before changing production.
 
 ### Exercise the station and parent queue together
 
-With the compiled timeline test, run this from the source root.
+Run the station test from the source root. Dune reuses the Keeper timeline
+executable. The Python peer uses the standard library and a temporary station.
 
 ```sh
-python3 -B addons/tests/keeper_fork_station.py _build/default/test/test_keeper_fork_timeline.exe
+dune build @@test/runtest-test_keeper_fork_station
 ```
 
 The test holds a private proposal of one Keeper until a panel result of
-the same Keeper is readable in the parent queue. It checks the
-invitation body, model input, MCP calls, recording, review, refusal,
+the same Keeper is readable in the parent queue. It gives the Keeper the
+installer's actual declaration for the output chosen by the worker, including
+a return line. It checks the invitation body, model input, MCP calls, recording, review, refusal,
 withdrawal before and after preflight, missing or denied consent and a lost station acknowledgement. It then
 reopens both stores and verifies the two results in reverse ticket order.
 For accepted answers it advances the test station from music through the

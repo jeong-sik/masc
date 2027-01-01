@@ -2,6 +2,7 @@ name = "keeper_memory_search"
 domain = "memory"
 description = """
 Search Keeper memory. Nothing is restored. Check dates, scope, basis and original evidence before use.
+For a question about ordinary current claims, supply query and question. A model expands the search and judges the evidence. judgment.verdict is supported, refuted, conflicting, insufficient or no_candidates. Check the returned claims. No candidates or insufficient evidence cannot prove absence.
 BM25 ranks claims together before the limit. An exact case-sensitive file path or basename addresses a file directly. On current pages, selection_evidence.match_reasons describes literal coverage in result order. index_only means no literal term matched. Additional English stem matches (deploy, deploys) follow the original hits and can differ in meaning. Use full identifiers, commit hashes and version labels. ASCII letters and digits require word boundaries. Korean suffixes still match.
 Ordinary current facts have memory_id for supersession. Use only current_memory_snapshot IDs as derivation premises. first_seen and last_seen date memory records and can be inherited. Check the source for event time. Matching file claims are rechecked. source_verification.invalidated_sources reports removals. Page invalidated_sources_artifact with keeper_artifact_read if needed.
 Check ranking_unavailable, incomplete source_verification and memory_log_unreadable_lines before inferring absence. total_candidates counts durable rows submitted for ranking, excluding unverified files and messages. Removed facts pre-dating the commit log are missing."""
@@ -11,6 +12,11 @@ name = "query"
 type = "string"
 required = true
 description = "Case-insensitive terms separated by ASCII whitespace. An explicit blank browses durable stores."
+
+[[params]]
+name = "question"
+type = "string"
+description = "Full question for evidence selection. Requires a nonblank query, current scope and no cursor. Sends the question and candidate ordinary claims to models in this Keeper's order. Excludes files, history and personal observations."
 
 [[params]]
 name = "limit"
@@ -29,4 +35,4 @@ current (default) has ordinary and file claims. absorbed points to a replacement
 [[params]]
 name = "cursor"
 type = "string"
-description = "For truncated current results, pass next_cursor with the same query. Restart without it if memory or ranking coverage changes."
+description = "For paged current searches without question, pass next_cursor with the same query. Restart without it if memory or ranking coverage changes."

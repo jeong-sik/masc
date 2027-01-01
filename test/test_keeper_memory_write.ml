@@ -8,5 +8,6 @@ let () =
        ; Test_keeper_memory_write_recall.suites
        ; Test_keeper_memory_write_sources.suites
        ; Test_keeper_memory_write_search.suites
+       ; Test_keeper_memory_write_question.suites
        ; Test_keeper_memory_write_failures.suites
        ])

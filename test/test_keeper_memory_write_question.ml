@@ -1,0 +1,277 @@
+(* The actual writer, search tool, FTS index and Exact HTTP transport. The
+   loopback provider supplies decisions, never replacement memory text. *)
+open Alcotest
+open Masc
+open Test_keeper_memory_write_fixture
+module F = Exact_output_fixture
+module Fact = Keeper_memory_os_types
+module Json = Yojson.Safe.Util
+module Rbac = Masc_test_rbac_fixture
+module Registry = Runtime_exact_output_registry
+module Request = Keeper_memory_search_request
+
+let () = Mirage_crypto_rng_unix.use_default ()
+let keeper = "archivist"
+
+let order endpoint =
+  Printf.sprintf
+    {|[runtime]
+default = "main"
+[providers.openrouter]
+protocol = "openai-compatible-http"
+endpoint = "%s"
+max-concurrent = 1
+connect-timeout-s = 60.0
+exact-body-timeout-s = 60.0
+[providers.openrouter.credentials]
+type = "env"
+key = "OPENROUTER_API_KEY"
+[runtime.services.openrouter.models."z-ai/glm-5.3-flash"]
+tools-support = true
+max-context = 128000
+[runtime.orders.main]
+steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
+|}
+    endpoint
+;;
+
+let with_reader f =
+  with_temp_dir @@ fun root ->
+  let base_path = Unix.realpath root in
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  Masc_test_deps.with_process_env "OPENROUTER_API_KEY" (Some "synthetic-loopback") @@ fun () ->
+  let old = Runtime_config_commit.For_testing.snapshot () in
+  let startup = Runtime_startup_state.get () in
+  let catalog = Llm_provider.Catalog_snapshot.current () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.clear_fs ();
+    ignore (Registry.unpublish ());
+    Runtime_config_commit.For_testing.restore old;
+    Runtime_startup_state.set startup;
+    Llm_provider.Catalog_snapshot.publish catalog)
+  @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Rbac.with_fixture ~base_path ~operator_keepers:[keeper] @@ fun fx ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env in
+  Eio_context.with_test_env ~net ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw @@ fun () ->
+  let config = Workspace.default_config base_path in
+  Masc_test_deps.ensure_memory_writer ~sw ~config keeper;
+  let writers = Option.get (Keeper_memory_writers.find ~base_path) in
+  let remember ?(basis = Fact.Observed Fact.Transcript) claim =
+    match Librarian_writers.write writers keeper ~by:Librarian_effects.Keeper ~trace:"memory-test"
+            (Remember { claim; category = Fact.Preference; basis }) with
+    | Written _ -> ()
+    | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _
+    | Recovery_required _ | Unavailable _ -> fail "the writer refused the fixture"
+  in
+  let serve reply =
+    Llm_provider.Catalog_snapshot.reset ();
+    let prompts = Masc_test_deps.source_path "config/prompts" in
+    Prompt_registry.set_markdown_dir prompts;
+    Prompt_registry.load_prompts_from_directory prompts;
+    let server = F.start_server ~sw ~net ~clock
+        (F.Reply_with (fun i body -> `OK, F.openai_response (reply i body))) in
+    let config_path = Filename.concat root "runtime.toml" in
+    Fs_compat.save_file config_path (order server.base_url);
+    (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
+    Server_runtime_bootstrap.publish_exact_output_registry ();
+    server
+  in
+  let search ?(name = keeper) args =
+    Keeper_tool_memory_runtime.keeper_memory_search_with_outcome
+      ~config ~meta:(make_meta name) ~ctx_work:(empty_ctx ()) ~args ()
+  in
+  let events () =
+    let keepers_dir = (Keeper_memory_writers.binding ~base_path).keepers_dir in
+    events_for ~keepers_dir ~keeper_id:keeper
+  in
+  f ~fx ~remember ~serve ~search ~events
+;;
+
+let input body =
+  let message =
+    Yojson.Safe.from_string body |> Json.member "messages" |> Json.to_list
+    |> List.find (fun m -> Json.member "role" m = `String "user")
+  in
+  let text = match Json.member "content" message with
+    | `String text -> text
+    | `List blocks -> List.map (string_field "text") blocks |> String.concat ""
+    | _ -> fail "missing Exact input"
+  in
+  List.hd (String.split_on_char '\n' text) |> Yojson.Safe.from_string
+;;
+
+let sources body =
+  input body |> Json.member "memories" |> Json.to_assoc
+  |> List.map (fun (n, row) -> string_field "text" row, int_of_string n)
+;;
+
+let plan lines = `Assoc [ "alternative_lines", `String lines ]
+let verdict word numbers =
+  `Assoc [ "verdict", `String word; "sources", `List (List.map (fun i -> `Int i) numbers) ]
+;;
+let raw (out : Keeper_tool_execution.t) = Yojson.Safe.from_string out.raw_output
+let success out =
+  if Option.is_some (failure_class_of out) then fail out.raw_output;
+  raw out
+;;
+let refused class_ kind out =
+  check_failure_class "typed refusal" class_ out;
+  let response = raw out in
+  check string "reason" kind (string_field "error_kind" response);
+  List.iter (fun key ->
+    check bool "neither results nor absence" true (Json.member key response = `Null))
+    [ "matches"; "no_match"; "retrieval_id"; "judgment" ]
+;;
+let question ?(extra = []) query text =
+  `Assoc (("query", `String query) :: ("question", `String text) :: extra)
+;;
+
+let alternate_only () =
+  with_reader @@ fun ~fx ~remember ~serve ~search ~events ->
+  let query = "야간 주차" and ask = "해가 진 뒤 차를 어디 두면 됩니까?" in
+  let target = "일몰 이후 차량은 지하 3층에 세운다." in
+  let decoy = "야간 주차 안내판 디자인 시안" in
+  remember target;
+  remember decoy;
+  remember ~basis:(personal_memory_fixture_basis ()) "야간 주차 차량 개인 배정 77번";
+  let server = serve (fun i body ->
+    match i with
+    | 0 ->
+      (* The writer handles a request without changing a single claim.
+         A long question must survive such a new observation interval. *)
+      let writers = Option.get (Keeper_memory_writers.find ~base_path:fx.base_path) in
+      (match Librarian_writers.write writers keeper ~by:Librarian_effects.Keeper ~trace:"check"
+               (Retract { id = Fact.memory_id_of_claim "not stored"; reason = "already gone" }) with
+       | Already_absent -> ()
+       | Written _ | Already_done | Already_held | Refused _ | Not_a_snapshot _
+       | Recovery_required _ | Unavailable _ -> fail "expected an unchanged snapshot");
+      plan "차량\n일몰\n차량"
+    | 1 -> verdict "supported" [List.assoc target (sources body)]
+    | _ -> fail "unexpected dispatch") in
+  let before = search (`Assoc [ "query", `String query ]) |> success in
+  check (list string) "only the decoy is a literal hit" [decoy] (match_texts before);
+  check int "lookup is local" 0 (F.post_count server);
+  let args = question ~extra:["limit", `Int 1] query ask in
+  let result = search args |> success in
+  let judgments = json_field "judgment" result in
+  check string "verdict" "supported" (string_field "verdict" judgments);
+  check bool "outside original page" true (json_field "query_ranks" judgments = `List [`Null]);
+  check (list string) "stored evidence" [target] (match_texts result);
+  (match F.request_bodies server with
+   | [first; second] ->
+     check string "original anchor" query (string_field "query" (input first));
+     check string "search intent" ask (string_field "question" (input first));
+     check bool "the planner gets no memories" true (Json.member "memories" (input first) = `Null);
+     check string "unchanged question" ask (string_field "question" (input second));
+     check (list string) "one of each ordinary claim, no personal claim"
+       (List.sort String.compare [target; decoy])
+       (sources second |> List.map fst |> List.sort String.compare)
+   | _ -> fail "expected planning then evidence");
+  let recorded = string_field "retrieval_id" result in
+  let matching (event : Events.event) =
+    Option.exists (fun (v : Events.observed_version) -> String.equal v.retrieval_id recorded)
+      event.observed_version
+  in
+  match List.filter matching (events ()), Request.captured ~input:args ~payload:result with
+  | [{ memory_id; observed_version = Some v; _ }], Some capture ->
+    check string "the sidecar records the selected row only" (Fact.memory_id_of_claim target) memory_id;
+    check bool "turn capture proves the same version" true
+      (Request.ordinary_event capture ~retrieval_id:recorded ~memory_id ~fact_version:v.fact_version
+       = Some (Events.Retrieved {query}));
+    check bool "a different question cannot claim this receipt" true
+      (Option.is_none (Request.captured ~input:(question query "다른 질문") ~payload:result))
+  | _ -> fail "the selected evidence lost its receipt"
+;;
+
+let ask = question "permit" "Is the permit valid today?"
+
+let strict_answers () =
+  with_reader @@ fun ~fx:_ ~remember ~serve ~search ~events ->
+  remember "The permit is valid today.";
+  remember "The permit is invalid today.";
+  let answer = ref (verdict "insufficient" []) in
+  let expansion = ref (plan "") in
+  let server = serve (fun _ body ->
+    match Json.member "memories" (input body) with
+    | `Null -> !expansion
+    | _ -> !answer) in
+  let first = search ask |> success in
+  check string "abstention" "insufficient" (string_field "verdict" (json_field "judgment" first));
+  check bool "abstention proves no absence" true (Json.member "no_match" first = `Null);
+  let none = search (question "nohit" "Is anything known?") |> success in
+  check string "nothing for a reader to judge" "no_candidates"
+    (string_field "verdict" (json_field "judgment" none));
+  check int "no judgment on empty input" 3 (F.post_count server);
+  List.iter (fun bad ->
+    answer := bad;
+    refused Tool_result.Dependency_unavailable "memory_question_judgment_failed" (search ask))
+    [ verdict "supported" [3]; verdict "refuted" []; verdict "conflicting" [1]
+    ; verdict "conflicting" [1;1]; verdict "insufficient" [2]; verdict "other" []
+    ; `Assoc ["verdict", `String "supported"; "sources", `List [`Int 1]; "text", `String "invented"] ];
+  expansion := plan "one\n\ntwo";
+  refused Tool_result.Dependency_unavailable "memory_question_expansion_failed" (search ask);
+  check bool "no events for invalid or absent evidence" true (List.is_empty (events ()));
+  expansion := plan "";
+  answer := verdict "conflicting" [2;1];
+  let conflict = search ask |> success in
+  let rows = F.request_bodies server |> List.rev |> List.hd |> sources in
+  let name n = List.find (fun (_, i) -> i = n) rows |> fst in
+  check (list string) "both sides in reader order" [name 2; name 1] (match_texts conflict);
+  answer := verdict "refuted" [1];
+  let refuted = search ask |> success in
+  check string "counterevidence" "refuted" (string_field "verdict" (json_field "judgment" refuted));
+  check (list string) "no substituted source" [name 1] (match_texts refuted)
+;;
+
+let changed ~during_plan =
+  with_reader @@ fun ~fx ~remember ~serve ~search ~events ->
+  remember "The permit is valid today.";
+  let server = serve (fun i _ ->
+    match i with
+    | 0 -> if during_plan then Rbac.stop_log fx; plan ""
+    | 1 -> remember "The permit was revoked."; verdict "supported" [1]
+    | _ -> fail "unexpected dispatch") in
+  if during_plan then (
+    refused Tool_result.Policy_rejection "memory_question_access_denied" (search ask);
+    check int "a revoked account receives no candidates" 1 (F.post_count server))
+  else
+    refused Tool_result.Dependency_unavailable "memory_question_snapshot_unconfirmed" (search ask);
+  check bool "no stale receipt" true (List.is_empty (events ()))
+;;
+
+let boundaries () =
+  with_reader @@ fun ~fx ~remember ~serve ~search ~events:_ ->
+  remember "The permit is valid today.";
+  let server = serve (fun _ _ -> fail "no request expected") in
+  let person = "private-owner" in
+  Rbac.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:person ~engine_name:person;
+  refused Tool_result.Policy_rejection "memory_question_access_denied" (search ~name:person ask);
+  List.iter (fun args ->
+    refused Tool_result.Policy_rejection "invalid_memory_search_arguments" (search args))
+    [ question " " "Why?"; question "valid" "　"
+    ; question ~extra:["cursor", `String "invalid"] "valid" "Why?"
+    ; question ~extra:["source", `String "history"] "valid" "Why?" ];
+  let order = Runtime_order_slots.resolve ~order:None |> Result.get_ok in
+  let slot = List.hd (Exact_lane_slots.of_resolved_lane order) in
+  let module Admission = Llm_provider.Provider_admission in
+  let seat = Exact_lane_slots.seats ~admission_class:Llm_provider.Admission_class.Standard slot in
+  (match seat with
+   | Seats_of (Admission.Endpoint_seats config) ->
+     Admission.with_admission ~config (fun () ->
+       refused Tool_result.Dependency_unavailable "memory_question_order_busy" (search ask))
+   | Seats_of (Scheduler_seats _) | Refused_before_seat -> fail "expected an HTTP slot");
+  check int "no unauthorized or nested dispatch" 0 (F.post_count server)
+;;
+
+let suites =
+  [ "question",
+    [ test_case "alternative-only evidence keeps the original version and scope" `Quick alternate_only
+    ; test_case "numbered evidence, conflicts and abstention" `Quick strict_answers
+    ; test_case "loss of authorization withholds the candidates" `Quick (fun () -> changed ~during_plan:true)
+    ; test_case "writer change withholds the judgment" `Quick (fun () -> changed ~during_plan:false)
+    ; test_case "invalid scope, private owner and held parent seat" `Quick boundaries
+    ]
+  ]

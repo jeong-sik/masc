@@ -9,15 +9,20 @@ val max_results : int
 (** Maximum number of rows in one search response, including history. *)
 
 type cursor_error = Invalid | Unsupported_scope
+type intent = Lookup | Question of string
+
 type t = private
   { query : string
+  ; intent : intent
   ; limit : int
   ; source : source
   ; cursor : ((string * int) option, cursor_error) result
   }
 
 val parse : Yojson.Safe.t -> (t, string) result
-(** Cursor errors stay separate so the caller can record refusals by source. *)
+(** A question requires a nonblank search and reads only ordinary current
+    claims. It cannot continue a lexical page. Lookup cursor errors stay
+    separate so the caller can record refusals by source. *)
 
 val current_page_cursor : revision:string -> offset:int -> string
 

@@ -52,6 +52,11 @@ val input : (string * Workspace_memory_ledger.pending_fact) list -> Yojson.Safe.
 (** New statements, request-local IDs and the shared search resource bounds.
     No source paths, ledger IDs, Keeper names or previously classified text. *)
 
+val alternate_queries : original:string -> string list Argument_shape.t
+(** The same [alternative_lines] field for a single search without a
+    Curator ledger identity. Enforce the shared word and byte allowances
+    before removing index-equivalent spellings, including the original. *)
+
 val originals : because:(problem * problem list) -> Workspace_memory_ledger.pending_fact list -> t
 (** If expansion failed, look up the stored words at the standard depth.
     This differs from the model choosing no alternatives. *)

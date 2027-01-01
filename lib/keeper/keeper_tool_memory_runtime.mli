@@ -23,6 +23,12 @@ val keeper_memory_search_with_outcome
     stores. [limit] is an integer from 1 through 10, default 5. Malformed
     arguments are refused before matching or revalidating any file claim.
 
+    Adding [question] to a nonblank [query] requests a model judgment
+    over ordinary current claims alone. No cursor or other scope is
+    accepted. The tool returns stored claims, ordered by the model, and a
+    verdict over the candidates it saw. Insufficient evidence never
+    certifies absence. A failed question returns no lexical substitute.
+
     A file-bound claim in [current] or [all] can also be found by its full
     stored path or basename, compared with exact case. The whole query may
     name the file, or one whitespace-delimited term may name it. Lookup uses

@@ -1978,7 +1978,9 @@ let internal_descriptors : t list =
       ~name:"keeper_memory_search"
       ~description:memory_search_schema.description
       ~input_schema:memory_search_schema.input_schema
-      (* Concurrent: file reads and pure ranking, plus a revalidate whose
+      (* Concurrent: questions walk the Keeper's order with per-request
+         candidates and no wait behind the parent turn. File reads and
+         pure ranking, plus a revalidate whose
          write-during-read is serialized by the source-store file lock;
          Retrieved-event and decision-log appends ride the per-path mutex,
          and the log-once flag is an Atomic. The audit that promoted this

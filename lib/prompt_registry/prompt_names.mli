@@ -141,6 +141,8 @@ val librarian_working_contexts_rule : string
 val workspace_memory_curator : string
 val workspace_memory_search : string
 val workspace_memory_reader : string
+val keeper_memory_expand : string
+val keeper_memory_evidence : string
 
 val panel_judge : string
 val panel_judge_output : string

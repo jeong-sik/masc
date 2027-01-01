@@ -497,6 +497,40 @@ does not hide an earlier statement that shares its words. A history-only lookup
 requires every literal term within the message and respects the conversation
 boundary. `total_candidates` counts durable rows submitted for ranking.
 
+An operator Keeper can add a nonblank `question` to a nonblank `query`
+to check the meaning of its own current ordinary claims. For example,
+`{"query":"dock access","question":"Can visitors enter the dock today?"}`.
+Only `source=current` without a cursor accepts this form. It excludes
+file claims, personal observations, other Keepers and history. A plain
+query never calls a model.
+
+The Keeper's assigned order supplies the Exact models for two steps.
+The first sees the query and question and proposes alternate wording
+under the same word and byte allowances as the Curator. One transient
+FTS index ranks the original query and each distinct alternative
+independently. Each search contributes up to one maximum-sized result
+page before deduplication by memory ID. The second model sees the question
+and the numbered candidates in store order. It returns a verdict and
+distinct source numbers. The host returns the stored rows in that order
+and records retrieval receipts for just the rows returned.
+
+`judgment.verdict` can be `supported`, `refuted`, `conflicting` (evidence
+from both sides), `insufficient` (the model abstained) or `no_candidates`
+(no evidence judgment was requested). The last two do not establish absence.
+`considered_count` counts the unique rows offered for judgment. `more_hits`
+signals that some search had hits beyond its candidate page. `query_ranks`
+aligns with `matches`. A null rank means the evidence came from outside the
+original candidate page. `selected_count` precedes the caller's `limit`.
+If `truncated` is true, the returned rows may show only one side of a
+conflict. Ask again with a larger limit or inspect the original claims.
+
+Each dispatch requires a confirmed writer image, the operator's grant
+and the same published order. The tool checks them again before returning.
+If the parent turn holds the only available model seat, the question
+returns a busy error. A refused or malformed answer can advance to the
+next available model. On failure the question returns a typed error
+without a verdict or matches.
+
 At each end of a query term an ASCII letter or digit must coincide with the
 end of an ASCII alphanumeric run. Thus `task-1` finds `task-1을` and excludes
 `task-10`. Use the complete name for `KeeperBoardQuery`, the full hash for
@@ -716,6 +750,7 @@ section is diagnostic and does not change the health grade.
 | `librarian_memory` | `read_range`, `read_item_alone`, `make_room`, `molt` |
 | `workspace_memory_curator` | `plan_search`, `classify` |
 | `workspace_memory_reader` | `pick_memories` |
+| `keeper_memory_search` (asking Keeper's order) | `expand_question`, `weigh_evidence` |
 
 The [provider wait event](../guides/provider-admission-fairness.md#verify-the-effect)
 uses the same `lane` and `operation` labels for waits reported within these

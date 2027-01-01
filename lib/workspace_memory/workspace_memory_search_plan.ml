@@ -189,6 +189,12 @@ let terms_shape =
           Limits.max_words Limits.max_query_bytes)
 ;;
 
+let alternate_queries ~original =
+  terms_shape
+  |> Shape.checked (fun lines ->
+    alternatives lines |> Result.map_error explain |> Result.map (distinct ~original))
+;;
+
 let depth_shape =
   Shape.whole ~least:1 ~most:Limits.max_limit
   |> Shape.told

@@ -10,6 +10,8 @@ type operation =
   | Plan_search
   | Classify
   | Pick_memories
+  | Expand_question
+  | Weigh_evidence
 [@@deriving enumerate]
 
 type transport = Http_model | Cli_model [@@deriving enumerate]
@@ -22,17 +24,20 @@ type measure = Reported | Unreported | Not_dispatched | Input | Output | Cache_r
 [@@deriving enumerate]
 
 let labels operation =
+  let standalone = Standalone_lane.to_id in
   let lane, name =
     match operation with
-    | Read_range -> Standalone_lane.Librarian_memory, "read_range"
-    | Read_item_alone -> Standalone_lane.Librarian_memory, "read_item_alone"
-    | Make_room -> Standalone_lane.Librarian_memory, "make_room"
-    | Molt -> Standalone_lane.Librarian_memory, "molt"
-    | Plan_search -> Standalone_lane.Workspace_memory_curator, "plan_search"
-    | Classify -> Standalone_lane.Workspace_memory_curator, "classify"
-    | Pick_memories -> Standalone_lane.Workspace_memory_reader, "pick_memories"
+    | Read_range -> standalone Librarian_memory, "read_range"
+    | Read_item_alone -> standalone Librarian_memory, "read_item_alone"
+    | Make_room -> standalone Librarian_memory, "make_room"
+    | Molt -> standalone Librarian_memory, "molt"
+    | Plan_search -> standalone Workspace_memory_curator, "plan_search"
+    | Classify -> standalone Workspace_memory_curator, "classify"
+    | Pick_memories -> standalone Workspace_memory_reader, "pick_memories"
+    | Expand_question -> "keeper_memory_search", "expand_question"
+    | Weigh_evidence -> "keeper_memory_search", "weigh_evidence"
   in
-  [ "lane", Standalone_lane.to_id lane; "operation", name ]
+  [ "lane", lane; "operation", name ]
 ;;
 
 let transport_label transport =

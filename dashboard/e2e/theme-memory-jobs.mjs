@@ -170,7 +170,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   const work = {
     since: updated.since,
     search: { dispatched: 9, granted: 3, stopped: 2, wait_ms: 720145.25 },
-    classify: { dispatched: 11, granted: 4, stopped: 1, wait_ms: 90590 },
+    classify: { dispatched: 11, granted: 4, stopped: 1, wait_ms: 119000 },
     search_reuses: 1,
     withdrawals: { input_committed: 2, read_scope_changed: 1 },
     input_checks: { neighbor: 2, continuity: 1 },
@@ -257,7 +257,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   const next = { subjects: 11, confirmed: 0 }
   const after = {
     ...work, classify: { ...work.classify, dispatched: work.classify.dispatched + 1 },
-    withdrawals: { input_committed: 3, read_scope_changed: 1 },
+    withdrawals: { input_committed: 3, read_scope_changed: 1, future_reason: 1 },
     input_checks: { neighbor: 3, conflict: 1, continuity: 2 },
     continuity_checks: { ...work.continuity_checks, read_outside_chain: 1 },
   }
@@ -287,7 +287,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.equal(await continuity.getByRole('listitem').count(), 1)
   assert.deepEqual(await values('이번 정리'), [next.subjects, next.confirmed])
   assert.deepEqual(await workValues(), [observedWalk(work.search), observedWalk(after.classify)])
-  assert.deepEqual(await totals(), [work.search_reuses, 4])
+  assert.deepEqual(await totals(), [work.search_reuses, 5])
   assert.deepEqual(await values('누적 분류'), recorded(updated))
   await checkSummary(32, 3, false)
   assert.deepEqual(await values('직전 정리'), [progress.subjects, progress.confirmed])

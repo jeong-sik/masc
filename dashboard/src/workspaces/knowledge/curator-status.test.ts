@@ -234,11 +234,34 @@ it('keeps wait outcomes, calls and overlapping withdrawal checks separate across
   expect(numbers(view.getByRole('table'))[0]).toBe(8)
   expect(numbers(view.getByRole('group', { name: '검색어 재사용과 철회' }))).toEqual([2, 3])
   expect(view.getByRole('button', { expanded: true })).toBeTruthy()
+  await refresh(report({
+    ...work,
+    search: { ...search, wait_ms: 60_000 },
+    classify: { ...classify, wait_ms: 119_000, id: 'private-keeper' },
+    withdrawals: { ...work.withdrawals, 'private-keeper': 4 },
+    input_checks: { ...work.input_checks, 'new-check': 1 },
+    future: 'private-keeper',
+  }))
+  const waits = Array.from(view.getByRole('table').querySelectorAll('tbody tr'), row =>
+    row.querySelectorAll('td')[1]!.querySelector('data')!)
+  expect(waits.map(d => Number(d.value))).toEqual([60_000, 119_000])
+  expect(waits[0]!.textContent).not.toEqual(waits[1]!.textContent)
+  expect(numbers(view.getByRole('group', { name: '검색어 재사용과 철회' }))).toEqual([1, 7])
+  expect(numbers(view.getByRole('list', { name: '철회 사유' }))).toEqual([2, 1])
+  expect(view.container.textContent).not.toContain('private-keeper')
+  expect(view.container.textContent).not.toContain('new-check')
   for (const fields of [
-    { since: latest.committed_at }, { search_reuses: 3 },
+    { search_reuses: 3 }, { withdrawals: { input_committed: -1 } }, { withdrawals: { 'new-reason': 0.5 } },
     { input_checks: { neighbor: 1 } }, { continuity_checks: { read_unverified: 2 } },
-    { withdrawals: { 'private-keeper': 1 } }, { search: { ...search, granted: 0, stopped: 0 } },
-    { classify: { ...classify, wait_ms: -1 } }, { classify: { ...classify, id: 'private-keeper' } },
+  ]) {
+    await refresh(report({ ...work, ...fields }))
+    expect(numbers(view.getByRole('table'))).toEqual([5, 4035.2, 2, 1, 6, 0.6, 0, 1])
+    expect(view.queryByRole('group', { name: '검색어 재사용과 철회' })).toBeNull()
+    expect(view.queryByRole('list')).toBeNull()
+  }
+  for (const fields of [
+    { since: latest.committed_at }, { search: { ...search, granted: 0, stopped: 0 } },
+    { classify: { ...classify, wait_ms: -1 } },
   ]) {
     await refresh(report({ ...work, ...fields }))
     expect(view.queryByRole('table')).toBeNull()

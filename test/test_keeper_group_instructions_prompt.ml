@@ -139,6 +139,15 @@ let test_goal_references_follow_the_declared_group () =
     [goals] (read (Some "builders"));
   check (list (list string)) "the same Keeper outside the group inherits no IDs"
     [] (read None);
+  let override = "operator-layout-351" in
+  (match Prompt_registry.set_override Prompt_names.keeper_group_goals override with
+   | Ok () -> ()
+   | Error detail -> fail detail);
+  let created = system ~group:(Some definition) in
+  check bool "creation retains an older operator override without a variable" true
+    (contains ~needle:override created);
+  check (list (list string)) "creation still supplies the declaration" [goals]
+    (reference_lists created);
   let config_root = Config_dir_resolver.base_path_config_root ~cwd:base_path base_path in
   let update goals =
     match Keeper_group_config.save_atomic ~config_root { definition with goals } with
@@ -197,13 +206,32 @@ let test_member_group_reads_the_named_file () =
   | None -> fail "expected the builders group"
 
 let test_member_group_is_none_without_a_readable_group () =
+  with_repo_prompt_config @@ fun () ->
   with_group_file @@ fun base_path ->
-  let none label raw_group =
-    check bool label true (Option.is_none (Declared.group ~base_path (declared raw_group)))
+  let new_team = { (group "incoming-owner") with id = must_id "ghost"; goals = ["incoming-id"] } in
+  let capture raw =
+    let profile = declared raw in
+    profile, Declared.for_turn ~base_path profile
   in
-  none "no group declared" None;
-  none "group file is gone" (Some "ghost");
-  none "stored value is not a group id" (Some "Bad Slug")
+  let missing = capture (Some "ghost") in
+  let config_root = Config_dir_resolver.base_path_config_root ~cwd:base_path base_path in
+  (match Keeper_group_config.save_atomic ~config_root new_team with
+   | Ok () -> ()
+   | Error msg -> fail msg);
+  let none label (profile_defaults, snapshot) =
+    let rendered =
+      Prompt.render_system_prompt ~workspace_root:base_path ~meta ~profile_defaults
+        ~group:(Declared.With_world snapshot) []
+    in
+    check bool label false (contains ~needle:new_team.instructions rendered);
+    check (list string) label [] (Declared.goal_ids snapshot)
+  in
+  none "no group declared" (capture None);
+  none "a file created after observation waits for the next turn" missing;
+  none "stored value is not a group id" (capture (Some "Bad Slug"));
+  let _, fresh = capture (Some "ghost") in
+  check (list string) "a fresh turn sees the newly configured Goal"
+    new_team.goals (Declared.goal_ids fresh)
 
 let () =
   run "keeper_group_instructions_prompt"

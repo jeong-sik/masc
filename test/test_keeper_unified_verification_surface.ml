@@ -1299,6 +1299,46 @@ let test_completion_authority_rejection_has_own_prompt_layer () =
          pending_board_events = [ sample_completion_authority_rejection ] })
 ;;
 
+let test_follow_up_with_a_recorded_system () =
+  Masc_test_deps.init_unified_tool_registry ();
+  init_runtime_default_for_tests ();
+  let key = Prompt_names.keeper_world_review_follow_up in
+  let policy = "operator-review-policy-5127" in
+  (match Prompt_registry.set_override key policy with
+   | Error detail -> fail detail
+   | Ok () -> ());
+  Fun.protect ~finally:(fun () -> Prompt_registry.clear_prompt_override key) @@ fun () ->
+  let module Inputs = Masc.Keeper_world_observation_inputs in
+  let task = Keeper_id.Task_id.of_string "task-rejected" |> Result.get_ok in
+  let assignments = Inputs.Assigned [task, Inputs.Returned_for_correction "verification-rejected"] in
+  let open_return = { base_observation with backlog_revision = Some { version = 2; assignments } } in
+  let notice = [sample_completion_authority_rejection] in
+  let system = system_of_text "recorded-system-438" in
+  let delivery observation =
+    let prompt = build_prompt ~meta:minimal_meta observation in
+    let request =
+      Masc.Keeper_run_prompt.assemble_request_context ~skill_catalog:None
+        ~checkpoint_owner:Runtime_execution.Official_client ~system ~post_tool_round:false
+        ~previous_assembly:None ~dynamic_context_partition:(Some prompt.world_partition)
+        ~existing_extra_system_context:None
+        ~blocks:[Prompt_block_id.Dynamic_context, prompt.world_state]
+    in
+    List.filter_map (fun (id, text) ->
+      if contains_sub policy text then (
+        check bool "the procedure accompanies the verification it concerns" true
+          (contains_sub "verification-rejected" text);
+        Some (Prompt_block_id.equal id Prompt_block_id.Completion_authority))
+      else None) request.blocks
+  in
+  check (list bool) "no review leaves the shared request untouched" [] (delivery base_observation);
+  check (list bool) "a rejection survives a missing backlog revision" [true]
+    (delivery { base_observation with backlog_revision = None; pending_board_events = notice });
+  check (list bool) "the decision carries the policy without a copy in the backlog" [true]
+    (delivery { open_return with pending_board_events = notice });
+  check (list bool) "once delivered, the current return retains the policy in World" [false]
+    (delivery open_return)
+;;
+
 let test_approved_outcome_renders_once_without_a_rejection () =
   Masc_test_deps.init_unified_tool_registry ();
   init_runtime_default_for_tests ();
@@ -1961,6 +2001,8 @@ let () =
           test_case
             "prompt: completion authority rejection has its own layer"
             `Quick test_completion_authority_rejection_has_own_prompt_layer;
+          test_case "a recorded System receives the current review procedure with its evidence"
+            `Quick test_follow_up_with_a_recorded_system;
           test_case "prompt: approved outcome appears once, separate from rejection" `Quick
             test_approved_outcome_renders_once_without_a_rejection;
           test_case

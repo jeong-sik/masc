@@ -139,7 +139,14 @@ let run_case source () =
    | Current | Revised | Empty -> ());
   let group_goals =
     match source, goal with
-    | Current, Some goal -> [goal.id]
+    | Current, Some goal ->
+      (* An operator displays titles only. Keep their layout and supply
+         the omitted ID as data on that same group row. *)
+      let key = Prompt_names.keeper_world_active_goals_row in
+      (match Prompt_registry.set_override key "{{title}}" with
+       | Error detail -> fail detail
+       | Ok () -> Eio.Switch.on_release sw (fun () -> Prompt_registry.clear_prompt_override key));
+      [goal.id]
     | Current, None | (Revised | Measurement_unavailable | Goal_unavailable | Empty), _ -> []
   in
   let prepared = prepare ~group_goals config in
@@ -207,7 +214,7 @@ let run_case source () =
             match Yojson.Safe.from_string line with
             | (`Assoc _ as row) when Json.member "group_reference" row = `Bool true ->
               Some (Json.member "goal_id" row |> Json.to_string,
-                    Json.member "title" row |> Json.to_string)
+                    Json.member "row" row |> Json.to_string)
             | _ | exception Yojson.Json_error _ -> None)
      in
      check (list (pair string string)) "receiver sees group membership on the current Goal"

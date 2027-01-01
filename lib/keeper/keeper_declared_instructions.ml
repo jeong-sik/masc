@@ -18,9 +18,12 @@ let group ~base_path declared =
 
 type turn_group = { definition : Keeper_group_config.t option }
 
-let for_turn ~base_path declared =
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
-  { definition = group ~base_path declared }
+let for_turn ~base_path (declared : Keeper_types_profile.keeper_profile_defaults) =
+  match declared.group with
+  | None -> { definition = None }
+  | Some _ ->
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
+    { definition = group ~base_path declared }
 ;;
 
 let goal_ids snapshot =

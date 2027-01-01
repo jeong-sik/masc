@@ -407,27 +407,22 @@ type goal_summary =
   ; summary_held_task_link : held_task_link
   }
 
-module Group_goal_ids = Set.Make (String)
+module Group_goal_ids = Set_util.StringSet
 
 (* Mark the existing row in place. An ID that has no row stays a declaration,
    never a second catalog or a claim about the Goal's phase. *)
 let format_goal_summaries ~group_goals summaries =
   let row remaining summary =
     let id = summary.summary_goal_id and title = summary.summary_title in
+    let key, fields =
+      if String.equal title "" then
+        Prompt_names.keeper_world_active_goals_row_untitled, [ "goal_id", id ]
+      else
+        Prompt_names.keeper_world_active_goals_row, [ "goal_id", id; "title", title ]
+    in
     if Group_goal_ids.mem id remaining then
-      let goal =
-        `Assoc [ "goal_id", `String id; "title", `String title; "group_reference", `Bool true ]
-        |> Yojson.Safe.to_string |> Keeper_prompt.escape_json_tags
-      in
-      Group_goal_ids.remove id remaining, goal
-    else
-      remaining,
-      (if String.equal title "" then
-         render_fragment Prompt_names.keeper_world_active_goals_row_untitled
-           [ "goal_id", id ]
-       else
-         render_fragment Prompt_names.keeper_world_active_goals_row
-           [ "goal_id", id; "title", title ])
+      Group_goal_ids.remove id remaining, Keeper_prompt.group_goal_row ~key fields
+    else remaining, render_fragment key fields
   in
   let remaining, rows =
     List.fold_left_map row (Group_goal_ids.of_list group_goals) summaries
@@ -1187,6 +1182,12 @@ let scheduled_wake_prior_attempts ~base_path ~keeper_name ~not_before
     events
 ;;
 
+(* A native continuation may still hold an earlier System. Keep the procedure
+   with the rejection, or with the backlog references once it was delivered. *)
+let review_follow_up () =
+  render_fragment Prompt_names.keeper_world_review_follow_up []
+;;
+
 let format_completion_authority_rejection_observations
     (events : Keeper_world_observation.pending_board_event list) =
   let rows =
@@ -1230,6 +1231,8 @@ let format_completion_authority_rejection_observations
          [ "count", string_of_int (List.length rows) ]
        ^ "\n"
        ^ render_fragment Prompt_names.keeper_world_completion_authority_intro []
+       ^ "\n"
+       ^ review_follow_up ()
        ^ "\n"
        ^ String.concat "" rows
        ^ "\n")
@@ -1761,8 +1764,7 @@ let active_work_goal_ids summaries =
 ;;
 
 let group_reference_section ids =
-  Keeper_prompt.group_goal_references
-    ~on_error:(fun key detail -> fragment_text key (Error detail)) ids
+  Keeper_prompt.group_goal_references ids
   |> Option.map (fun text -> text ^ "\n\n")
 ;;
 
@@ -1790,7 +1792,7 @@ let format_active_goal_summaries ?(group_goals = []) catalog =
 (* A notification can have been consumed or overtaken. The current primary
    assignment supplies the IDs for looking up the decision, never its prose.
    Count from the same rows, including a returned Task as in progress. *)
-let format_assignments (assignments : Keeper_world_observation_inputs.assignments) =
+let format_assignments ~has_rejection (assignments : Keeper_world_observation_inputs.assignments) =
   let module Inputs = Keeper_world_observation_inputs in
   match assignments with
   | Conflicting_rows ->
@@ -1829,6 +1831,7 @@ let format_assignments (assignments : Keeper_world_observation_inputs.assignment
       counts ^ "\n" ^
       render_fragment Prompt_names.keeper_world_namespace_state_reviews
         [ "reviews", Yojson.Safe.to_string (`List (List.rev reviews)) |> Keeper_prompt.escape_json_tags ]
+      ^ (if has_rejection then "" else "\n" ^ review_follow_up ())
 ;;
 
 let format_goal_observation_summaries = function
@@ -2212,6 +2215,9 @@ let prepare_prompt
   let autonomous_trigger = autonomous_trigger_lines ~decision:turn_decision in
   let board_events = List.filter Keeper_world_observation.is_board_context_event
       observation.pending_board_events in
+  let rejections =
+    format_completion_authority_rejection_observations observation.pending_board_events
+  in
   let content_of : Keeper_context_layers.layer_id -> string option = function
     | Keeper_context_layers.Direct_input_source -> None
     (* 1. Active goals — stable turn context. Titles render when the caller
@@ -2333,7 +2339,9 @@ let prepare_prompt
                  Prompt_names.keeper_world_namespace_state_backlog_revision
                  [ "revision", string_of_int revision.version ]
                ^ "\n");
-            Buffer.add_string ubuf (format_assignments revision.assignments ^ "\n"));
+            Buffer.add_string ubuf
+              (format_assignments ~has_rejection:(Option.is_some rejections)
+                 revision.assignments ^ "\n"));
          if observation.unclaimed_task_count > 0
          then
            Buffer.add_string
@@ -2459,8 +2467,7 @@ let prepare_prompt
        its reason, the approval with its correlation keys. *)
     | Keeper_context_layers.Completion_authority ->
       combine_prompt_sections
-        [ format_completion_authority_rejection_observations
-            observation.pending_board_events
+        [ rejections
         ; format_task_outcome_observations observation.pending_board_events
         ]
     (* 6b. Cancellations of Tasks this Keeper authored — the author's only

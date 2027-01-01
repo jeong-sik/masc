@@ -1,18 +1,18 @@
 name = "masc_goal_measure"
 domain = "work"
 description = """
-Record an explicit observation of a Goal's declared metric. Supply the exact
-current criterion_revision from masc_goal_list, supporting evidence and exactly
-one of observed_value (text) or window (a quantity over an interval). Use a
-window for comparable measurements. Do not substitute visits for users or
-zero for missing data. A window receipt compares only consecutive equal
-intervals with the same source, scope, unit and criterion revision. This records a reported value; it does not prove
-that the target was reached or change the Goal phase. The receipt returns
-measurement_status=reported_only, the actual goal_at_recording from the same
-transaction, and completion_effect=unchanged. Report its phase accurately:
-measurement is not verification or completion. Goal completion requires
-separate verifier proof and final human confirmation; Task approval does
-not substitute for either."""
+Replace the Goal's latest reading with an observation of its declared metric.
+Read the current criterion_revision and procedure with masc_goal_list. For a
+count, report the total for the declared scope as of the observation. Keep
+one Task's contribution, exclusions and pending checks on that Task.
+Supply evidence and exactly one of observed_value (text) or window (a
+quantity over an interval). Use a window for comparable measurements. Do
+not substitute visits for users or zero for missing data. The receipt compares
+only consecutive equal intervals with the same source, scope, unit and
+criterion revision. It returns measurement_status=reported_only, the actual
+goal_at_recording and completion_effect=unchanged. Goal completion requires
+separate verifier proof and final human confirmation. A Task approval
+establishes neither."""
 defer_loading = true
 
 [[params]]
@@ -28,7 +28,7 @@ required = true
 [[params]]
 name = "observed_value"
 type = "string"
-description = "Free text report. Omit when providing a window."
+description = "Complete reading in text, including the observation cutoff for a running count. Omit when providing a window."
 
 [[params]]
 name = "window"

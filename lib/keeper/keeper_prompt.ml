@@ -94,20 +94,36 @@ let escape_json_tags json =
   String.split_on_char '<' json |> String.concat "\\u003c"
 ;;
 
-let group_goal_references ?(on_error = invalid_prompt) = function
+(* An operator can omit a variable in a valid override. Keep the data,
+   using the variables of the very template we rendered. Looking for the
+   value in the output would mistake part of a title for an ID. *)
+let render_reference key fields =
+  match Prompt_registry.resolve_and_render_prompt_template key fields with
+  | Error detail -> key ^ ": " ^ detail, fields
+  | Ok (resolved, text) ->
+    let omitted =
+      List.filter (fun (variable, _) ->
+          not (Prompt_registry.resolution_references_variable resolved ~variable)) fields
+    in
+    text, omitted
+;;
+
+let group_goal_row ~key fields =
+  let text, omitted = render_reference key fields in
+  let data = List.map (fun (name, value) -> name, `String value) omitted in
+  `Assoc (("group_reference", `Bool true) :: ("row", `String text) :: data)
+  |> Yojson.Safe.to_string |> escape_json_tags
+;;
+
+let group_goal_references = function
   | [] -> None
   | ids ->
     let encoded =
       `List (List.map (fun id -> `String id) ids)
       |> Yojson.Safe.to_string |> escape_json_tags
     in
-    let key = Prompt_names.keeper_group_goals in
-    (match
-       Prompt_registry.resolve_and_render_prompt_template
-         ~required_variables:[ "goal_ids" ] key [ "goal_ids", encoded ]
-     with
-     | Ok (_, text) -> Some (String.trim text)
-     | Error detail -> Some (on_error key detail ^ "\n" ^ encoded))
+    let text, omitted = render_reference Prompt_names.keeper_group_goals [ "goal_ids", encoded ] in
+    Some (String.concat "\n" (String.trim text :: List.map snd omitted))
 ;;
 
 let build_keeper_system_prompt
@@ -158,7 +174,7 @@ let build_keeper_system_prompt
   (* The group the keeper belongs to. Its instructions are the operator's text
      for every member, so they go between the group tags as written, behind
      the keeper's own role. Standalone prompts include references here.
-     For a turn [Keeper_declared_instructions.for_turn] puts them in World. *)
+     For a turn, World carries the references from the same snapshot. *)
   let group_block =
     let declaration =
       match group with

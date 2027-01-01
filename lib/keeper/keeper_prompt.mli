@@ -12,12 +12,15 @@ val escape_json_tags : string -> string
 (** Escape a literal opening angle bracket in serialized JSON, so a value
     cannot close the surrounding tag and still round-trips through JSON. *)
 
-val group_goal_references :
-  ?on_error:(string -> string -> string) -> string list -> string option
+val group_goal_references : string list -> string option
 (** Group IDs for which this prompt gives no active row. [None] when
-    empty. IDs remain JSON values even if a declaration contains markup.
-    Invalid templates refuse a standalone System. World can supply [on_error]
-    to carry a diagnostic for the key and failure alongside the IDs. *)
+    empty. An operator's earlier template without [goal_ids] keeps its
+    wording and the IDs follow as JSON, also in a standalone System. *)
+
+val group_goal_row : key:string -> (string * string) list -> string
+(** Render an active Goal through the same operator template as any other
+    Goal. Quote it as a group reference, retaining any data fields the
+    template omitted. *)
 
 val build_keeper_system_prompt :
   instructions:string ->

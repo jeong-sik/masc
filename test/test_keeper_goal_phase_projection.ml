@@ -683,7 +683,7 @@ let test_group_goal_scope_follows_the_current_catalog () =
            let open Yojson.Safe.Util in
            match Yojson.Safe.from_string line with
            | (`Assoc _ as row) when member "group_reference" row = `Bool true ->
-             (member "goal_id" row |> to_string, member "title" row |> to_string) :: rows, refs
+             (member "row" row |> to_string) :: rows, refs
            | `List ids -> rows, List.map to_string ids :: refs
            | _ | exception Yojson.Json_error _ -> rows, refs)
            ([], [])
@@ -692,8 +692,13 @@ let test_group_goal_scope_follows_the_current_catalog () =
   in
   write_goals config [other; proof; awaiting; { active with priority = 1 }];
   let assembly, partition, text, rows, refs = read () in
-  check (list (pair string string)) "members stay in catalog order and retain their data"
-    [active.id, active.title; proof.id, proof.title] rows;
+  (match rows with
+   | [executing; verifying] ->
+     List.iter (fun (row, (goal : Goal_store.goal)) ->
+       check bool "the marked Goal retains its ID and title in catalog order" true
+         (contains_in row goal.id && contains_in row goal.title))
+       [executing, active; verifying, proof]
+   | _ -> fail "the issued group references do not correspond to the active and verifying Goals");
   check (list (list string)) "only unlisted declarations remain, in group order"
     [[absent; awaiting.id]] refs;
   check bool "a different team's Goal with a shared ID prefix remains visible" true
@@ -708,7 +713,7 @@ let test_group_goal_scope_follows_the_current_catalog () =
     (List.exists (fun block -> contains_in block proof.id) (awaiting_blocks assembly));
   Fs_compat.save_file (Goal_store.goals_path config) "invalid JSON";
   let _, _, unavailable, rows, refs = read () in
-  check (list (pair string string)) "no group member becomes active on a read failure" [] rows;
+  check (list string) "no group member becomes active on a read failure" [] rows;
   check (list (list string)) "a read failure preserves the declaration only" [group_goals] refs;
   check bool "the previous catalog is not reused" false (contains_in unavailable other.title)
 ;;

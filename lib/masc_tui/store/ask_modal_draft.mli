@@ -29,8 +29,10 @@ val ask_modal_open :
 (** Shows the window at its first question, on the answer that was left there.
     [preselect_choice_1based] marks a choice of that question. *)
 
+val owner : Model.ask_modal -> Answer_guard.ask_owner
+
 val forget_ask :
-  lane_addon_declaration_id:string option -> ask_id:string -> Model.t -> Model.t
+  owner:Answer_guard.ask_owner -> ask_id:string -> Model.t -> Model.t
 (** The server has the answers of this Ask, so nothing is left to finish. *)
 
 val ask_modal_current_question : Model.ask_modal -> Wire_approvals.ask_question option

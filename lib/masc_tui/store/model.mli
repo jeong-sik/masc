@@ -254,9 +254,7 @@ type ask_question_draft = {
 
 module Ask_draft_key : sig
   type t = {
-    lane_addon_declaration_id : string option;
-    (** The installation that asks. Its [ask_id] is its own, so another
-        installation or a Keeper can have the same one. *)
+    owner : Answer_guard.ask_owner;
     ask_id : string;
     question_id : string;
   }

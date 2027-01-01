@@ -44,7 +44,7 @@ let submit_ask_choice ~now (ask : Wire_approvals.ask_row) ~choice_1based (m : Mo
       | Some choice ->
           (* Honest in-flight tracking: mark in-flight and advance triage cursor
              without optimistically deleting the item before server ack. *)
-          let attn_id = "ask:" ^ ask.ask_id in
+          let attn_id = Attention.ask_id ~keeper:ask.keeper ~ask_id:ask.ask_id in
           let attention =
             m.attention
             |> Attention.mark_in_flight ~id:attn_id
@@ -79,7 +79,7 @@ let skip_all_ask_questions ~now ~expected_actor (ask : Wire_approvals.ask_row) (
   match ask.questions with
   | [] -> (m, [])
   | questions ->
-      let attn_id = "ask:" ^ ask.ask_id in
+      let attn_id = Attention.ask_id ~keeper:ask.keeper ~ask_id:ask.ask_id in
       let answers =
         List.map
           (fun (q : Wire_approvals.ask_question) ->
@@ -127,8 +127,8 @@ let submit_ask_modal ~now (m : Model.t) =
       match Ask_modal_draft.ask_live_status m modal with
       | Model.Ask_live_closed ->
           ( Model.with_toast ~now ~level:Model.Toast_warning
-              (Say.make ~ko:"이미 응답되었거나 철회된 질문입니다"
-                 ~en:"This Ask was already answered or withdrawn")
+              (Say.make ~ko:"현재 이 질문에 답할 수 없습니다. 질문 목록을 다시 확인하세요."
+                 ~en:"This question is unavailable. Check the current list.")
               m
           , [] )
       | Model.Ask_live_in_flight ->
@@ -152,7 +152,7 @@ let submit_ask_modal ~now (m : Model.t) =
                   { m with ask_modal = Some jumped }
               , [] )
           | Ok answers ->
-              let attn_id = "ask:" ^ modal.ask.ask_id in
+              let attn_id = Attention.ask_id ~keeper:modal.ask.keeper ~ask_id:modal.ask.ask_id in
               let attention =
                 match modal.lane_addon_declaration_id with
                 | Some _ -> m.attention
@@ -308,15 +308,17 @@ let fast_deny_top ~now (m : Model.t) =
 
 let question_of_window (modal : Model.ask_modal) =
   Answer_guard.Question
-    { ask_id = modal.ask.ask_id; addon = modal.lane_addon_declaration_id }
+    { ask_id = modal.ask.ask_id; owner = Ask_modal_draft.owner modal }
 
 let request_of_entry (entry : Attention.entry) =
   match entry.payload with
   | Attention.Payload_tool_approval approval ->
-      Answer_guard.Tool_approval approval.approval_id
+      Answer_guard.Tool_approval
+        { keeper = approval.keeper; tool_call_id = approval.tool_call_id;
+          approval_id = approval.approval_id }
   | Attention.Payload_gate gate -> Answer_guard.Gate gate.id
   | Attention.Payload_ask ask ->
-      Answer_guard.Question { ask_id = ask.ask_id; addon = None }
+      Answer_guard.Question { ask_id = ask.ask_id; owner = Answer_guard.Keeper ask.keeper }
   | Attention.Payload_goal_confirmation goal -> Answer_guard.Goal goal.id
 
 let verification_in_front (m : Model.t) =
@@ -443,7 +445,7 @@ let focus_attention_entry_in_inbox (m : Model.t) (entry : Attention.entry) =
         let rec find_ask i = function
           | [] -> None
           | (a : Wire_approvals.ask_row) :: rest ->
-              if String.equal a.ask_id ask.ask_id then Some i
+              if String.equal a.ask_id ask.ask_id && String.equal a.keeper ask.keeper then Some i
               else find_ask (i + 1) rest
         in
         (match find_ask 0 asks with

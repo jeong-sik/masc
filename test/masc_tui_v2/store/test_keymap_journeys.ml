@@ -442,7 +442,7 @@ let test_journeys_tab_multipane_dives_safety () =
       (Option.equal Nav.equal_overlay m_inb_y.nav.overlay (Some Nav.Ask_answer)
        &&
        match m_inb_y.ask_modal with
-       | Some am -> String.equal ("ask:" ^ am.ask.ask_id) expected_item1_id
+       | Some am -> String.equal (Attention.ask_id ~keeper:am.ask.keeper ~ask_id:am.ask.ask_id) expected_item1_id
        | None -> false);
     Alcotest.(check bool)
       "J13 Work_inbox item 1 (Ask) Y emits 0 Post_ask_answer before confirmation"
@@ -458,8 +458,8 @@ let test_journeys_tab_multipane_dives_safety () =
       "J13 Work_inbox item 1 Y resolves selected item (NOT item 0)" true
       (has_cmd
          (function
-           | Cmd.Http_post { req = Cmd.Post_tool_approval { approval_id; _ }; _ } ->
-               String.equal ("tool:" ^ approval_id) expected_item1_id
+           | Cmd.Http_post { req = Cmd.Post_tool_approval { keeper; tool_call_id; approval_id; _ }; _ } ->
+               String.equal (Attention.tool_id ~keeper ~tool_call_id ~approval_id) expected_item1_id
            | Cmd.Http_post { req = Cmd.Post_gate_resolution { id; _ }; _ } ->
                String.equal ("gate:" ^ id) expected_item1_id
            | _ -> false)

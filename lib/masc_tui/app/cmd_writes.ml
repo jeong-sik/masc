@@ -129,10 +129,10 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
           ~decode:(Wire_approvals.decode_ask_recorded ~keeper ~expected_actor ~expected_workspace
                      ~ask_id ~question_ids:(List.map fst answers))
       in
-      decided Decision_ask_answered ~attention_id:("ask:" ^ ask_id) ~keeper ~target_id:ask_id
+      decided Decision_ask_answered ~attention_id:(Attention.ask_id ~keeper ~ask_id) ~keeper ~target_id:ask_id
         ~send (Say.make ~ko:"답변 기록됨" ~en:"Answer recorded")
   | Post_tool_approval { keeper; expected_actor; expected_workspace; tool_call_id; approval_id; decision } ->
-      let attention_id = "tool:" ^ approval_id in
+      let attention_id = Attention.tool_id ~keeper ~tool_call_id ~approval_id in
       let result =
         Executor_http.post_and_decode ~expected_status:200 ~wait t ~path ~body
           ~decode:(Wire_approvals.decode_tool_approval_outcome ~keeper ~expected_actor ~expected_workspace

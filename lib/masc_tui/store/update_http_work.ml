@@ -392,7 +392,16 @@ let work_mutation ?(level = Model.Toast_success) ~now
       let m =
         match decision_kind, target_id with
         | Some Work_store.Decision_ask_answered, Some ask_id ->
-            Ask_modal_draft.forget_ask ~lane_addon_declaration_id:None ~ask_id m
+            (match keeper with
+             | Some name ->
+                 let keep (row : Wire_approvals.ask_row) =
+                   not (String.equal row.keeper name && String.equal row.ask_id ask_id
+                        && row.resolution = Wire_approvals.Ask_open)
+                 in
+                 let work = { m.work with asks = Observed.map (List.filter keep) m.work.asks } in
+                 Ask_modal_draft.forget_ask ~owner:(Answer_guard.Keeper name) ~ask_id
+                   { m with work }
+             | None -> m)
         | Some Work_store.Decision_ask_answered, None
         | Some
             ( Work_store.Decision_tool_approved
@@ -432,7 +441,7 @@ let work_mutation ?(level = Model.Toast_success) ~now
         match m.ask_modal, attention_id with
         | Some modal, Some id
           when Option.is_none modal.lane_addon_declaration_id
-               && String.equal id ("ask:" ^ modal.ask.ask_id) ->
+               && String.equal id (Attention.ask_id ~keeper:modal.ask.keeper ~ask_id:modal.ask.ask_id) ->
             let nav =
               match m.nav.overlay with
               | Some Nav.Ask_answer -> { m.nav with overlay = None }
@@ -485,7 +494,7 @@ let work_mutation ?(level = Model.Toast_success) ~now
           , Some modal
           , Some id )
           when Option.is_none modal.lane_addon_declaration_id
-               && String.equal id ("ask:" ^ modal.ask.ask_id) ->
+               && String.equal id (Attention.ask_id ~keeper:modal.ask.keeper ~ask_id:modal.ask.ask_id) ->
             Some
               {
                 modal with
@@ -594,10 +603,17 @@ let tool_approval ~now
               "denial" )
       in
       let resolve ~level label =
+        (* An unrelated read can rebuild attention from these same rows. *)
+        let keep (row : Wire_approvals.held_tool_approval) =
+          let id = Attention.tool_id ~keeper:row.keeper ~tool_call_id:row.tool_call_id
+                     ~approval_id:row.approval_id in
+          not (String.equal id attention_id)
+        in
+        let tool_approvals = Observed.map (List.filter keep) m.work.tool_approvals in
         let work =
           Work_store.record_decision ~at_unix:m.freshness.last_wall_unix
             ~kind:decision_kind ~target_id:approval_id ~keeper:(Some keeper)
-            ~summary:(Say.resolve m.lang label) m.work
+            ~summary:(Say.resolve m.lang label) { m.work with tool_approvals }
         in
         let attention_query =
           if

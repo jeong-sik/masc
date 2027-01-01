@@ -129,7 +129,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
         (answers = [ ("q-deploy", Wire_approvals.Ask_chose [ "full" ]) ])
   | None -> Alcotest.fail "expected Post_ask_answer on Enter after quick-pick");
   Alcotest.(check bool) "Ask marked in-flight after modal submit" true
-    (Attention.is_in_flight ~id:"ask:ask-single-1" m_sub1.attention);
+    (Attention.is_in_flight ~id:(Attention.ask_id ~keeper:"alpha" ~ask_id:"ask-single-1") m_sub1.attention);
   Alcotest.(check bool) "Ask modal stays open with submitting=true until HTTP ack"
     true
     (Option.equal Nav.equal_overlay m_sub1.nav.overlay (Some Nav.Ask_answer)
@@ -146,7 +146,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
              Msg.Reply_work_mutation
                {
                  label = Say.literal "Ask answered";
-                 attention_id = Some "ask:ask-single-1";
+                 attention_id = Some (Attention.ask_id ~keeper:"alpha" ~ask_id:"ask-single-1");
                  decision_kind = Some Work_store.Decision_ask_answered;
                  target_id = Some "ask-single-1";
                  keeper = Some "alpha";
@@ -269,7 +269,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
              Msg.Reply_work_mutation
                {
                  label = Say.literal "Ask answer";
-                 attention_id = Some "ask:ask-multi-q";
+                 attention_id = Some (Attention.ask_id ~keeper:"alpha" ~ask_id:"ask-multi-q");
                  decision_kind = Some Work_store.Decision_ask_answered;
                  target_id = Some "ask-multi-q";
                  keeper = Some "alpha";
@@ -281,7 +281,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
     "HTTP POST error keeps modal open, clears submitting, surfaces error, preserves ALL 3 drafts"
     true
     (Option.equal Nav.equal_overlay m_all_err.nav.overlay (Some Nav.Ask_answer)
-     && (not (Attention.is_in_flight ~id:"ask:ask-multi-q" m_all_err.attention))
+     && (not (Attention.is_in_flight ~id:(Attention.ask_id ~keeper:"alpha" ~ask_id:"ask-multi-q") m_all_err.attention))
      &&
      match m_all_err.ask_modal with
      | Some am ->
@@ -312,7 +312,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
              Msg.Reply_work_mutation
                {
                  label = Say.literal "Ask answer";
-                 attention_id = Some "ask:ask-multi-q";
+                 attention_id = Some (Attention.ask_id ~keeper:"alpha" ~ask_id:"ask-multi-q");
                  decision_kind = Some Work_store.Decision_ask_answered;
                  target_id = Some "ask-multi-q";
                  keeper = Some "alpha";
@@ -332,7 +332,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
              Msg.Reply_work_mutation
                {
                  label = Say.literal "Ask answer";
-                 attention_id = Some "ask:ask-multi-q";
+                 attention_id = Some (Attention.ask_id ~keeper:"alpha" ~ask_id:"ask-multi-q");
                  decision_kind = Some Work_store.Decision_ask_answered;
                  target_id = Some "ask-multi-q";
                  keeper = Some "alpha";
@@ -362,7 +362,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
            answers)
   | None -> Alcotest.fail "expected Post_ask_answer skipping all questions");
   Alcotest.(check bool) "N marks ask in-flight" true
-    (Attention.is_in_flight ~id:"ask:ask-multi-q" m_skip_all.attention);
+    (Attention.is_in_flight ~id:(Attention.ask_id ~keeper:"alpha" ~ask_id:"ask-multi-q") m_skip_all.attention);
 
   (* 10. Live Status Guard: closed or in-flight Ask disables submission *)
   let m_closed =
@@ -386,7 +386,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
   let m_inflight =
     {
       m_pick_b with
-      attention = Attention.mark_in_flight ~id:"ask:ask-single-1" m_pick_b.attention;
+      attention = Attention.mark_in_flight ~id:(Attention.ask_id ~keeper:"alpha" ~ask_id:"ask-single-1") m_pick_b.attention;
     }
   in
   Alcotest.(check bool) "ask_live_status = Ask_live_in_flight" true
@@ -521,7 +521,7 @@ let ask_answer_reply result (m : Model.t) =
           ; reply =
               Msg.Reply_work_mutation
                 { label = Say.literal "Ask answer"
-                ; attention_id = Some "ask:ask-multi-q"
+                ; attention_id = Some (Attention.ask_id ~keeper:"alpha" ~ask_id:"ask-multi-q")
                 ; decision_kind = Some Work_store.Decision_ask_answered
                 ; target_id = Some "ask-multi-q"
                 ; keeper = Some "alpha"
@@ -620,6 +620,43 @@ let test_a_question_of_the_same_name_is_another_question () =
     (Some [ ("q-deploy", Wire_approvals.Ask_chose [ "full" ]) ])
     (ready (open_ask answered))
 
+let test_same_id_different_keepers () =
+  let alpha = mk_multi_question_ask () in
+  let beta = { alpha with keeper = "beta" } in
+  let both = m_with_asks [ alpha; beta ] in
+  Alcotest.(check int) "both requests are listed" 2 (List.length both.attention.items);
+  let replace (m : Model.t) asks =
+    { m with work = Work_store.apply_asks ~observed_at:t0 asks m.work }
+    |> Model.rebuild_attention
+  in
+  let original = with_unsent_answers () in
+  let swapped = replace original [ beta ] in
+  check_sent "beta does not keep alpha open" None swapped;
+  let beta_window =
+    Ask_modal_draft.ask_modal_open swapped (Ask_modal_draft.ask_modal_for beta)
+  in
+  check_sent "alpha's draft was not copied to beta" None beta_window;
+  let beta_written =
+    press beta_window
+      ([ char_key "b"; char_key "]"; char_key "a"; char_key "c"; char_key "]" ]
+       @ write "later")
+  in
+  let reply = ask_answer_reply (Ok ()) beta_written in
+  let submission m = find_ask_post (snd (step m ctrl_enter)) in
+  (match submission reply with
+   | Some (keeper, id, sent) ->
+       Alcotest.(check (pair string string)) "only beta's answer remains"
+         ("beta", beta.ask_id) (keeper, id);
+       Alcotest.check answers "the late answer left beta's words alone"
+         (Some [ "q1", Wire_approvals.Ask_chose [ "prod" ];
+                 "q2", Wire_approvals.Ask_chose [ "lint"; "smoke" ];
+                 "q3", Wire_approvals.Ask_wrote "later" ])
+         (Some sent)
+   | None -> Alcotest.fail "a reply for alpha closed beta's window");
+  let back = replace reply [ alpha ] in
+  check_sent "alpha's accepted draft was removed" None
+    (Ask_modal_draft.ask_modal_open back (Ask_modal_draft.ask_modal_for alpha))
+
 let test_only_what_is_marked_is_sent () =
   let several = mk_multi_question_ask () in
   let ask =
@@ -664,6 +701,8 @@ let suites =
     , [ Alcotest.test_case
             "Part 1: Ask Answer Modal (single/multi-select, multi-q, UTF-8 free-text, skip, live guard, entry points)"
             `Quick test_part1_ask_modal_and_honest_surfaces
+      ; Alcotest.test_case "shared question IDs keep separate windows and replies"
+          `Quick test_same_id_different_keepers
       ; Alcotest.test_case "answers outlive their window" `Quick
           test_answers_outlive_their_window
       ; Alcotest.test_case "answers go when they are over" `Quick

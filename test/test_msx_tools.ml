@@ -1639,35 +1639,24 @@ let test_press_that_raises_releases_its_keys () =
   else Printf.printf "not run: this host has no /dev/full, so a failing write is unchecked\n%!"
 ;;
 
-(* A program in place of the BIOS. Below the picture it writes the next one: a
-   character in the corner becomes B and the sprite goes to x = 200. Before the
-   display starts again it takes both back. A step ends between the two, and the
-   observation has to be that of the picture, where neither was ever seen. *)
-let test_observation_is_of_the_picture () =
-  with_workspace @@ fun base_path ->
-  let out v = [ 0x3e; v; 0xd3; 0x99 ] in
-  let reg (r, v) = out v @ out (0x80 lor r) in
-  let poke (a, v) = out (a land 0xff) @ out (0x40 lor (a lsr 8)) @ [ 0x3e; v; 0xd3; 0x98 ] in
-  let wait_for_the_end_of_the_picture = [ 0xdb; 0x99; 0x07; 0x30; 0xfb ] in
-  (* 40 lines: the frame ends 28 below the picture, and the next one starts 42
-     later. *)
-  let wait_40_lines = [ 0x11; 0x30; 0x01; 0x1b; 0x7a; 0xb3; 0x20; 0xfb ] in
-  let name_table = 0x1800 in
-  let observe ~regs ~sprites ~fixed =
-    let corner = name_table and sprite_x = sprites + 1 in
-    let start =
-      [ 0xf3 ]
-      @ List.concat_map reg ((8, 0x08) :: regs)
-      @ List.concat_map poke (((corner, 0x41) :: (sprites, 80) :: (sprite_x, 100) :: fixed))
+(* Z80 code for a program that draws by itself, in place of the BIOS. *)
+module Vdp_program = struct
+  let out v = [ 0x3e; v; 0xd3; 0x99 ]
+  let reg (r, v) = out v @ out (0x80 lor r)
+  let poke (a, v) = out (a land 0xff) @ out (0x40 lor (a lsr 8)) @ [ 0x3e; v; 0xd3; 0x98 ]
+  let wait_for_the_end_of_the_picture = [ 0xdb; 0x99; 0x07; 0x30; 0xfb ]
+
+  (* A turn of the loop is 30 of the 228 cycles of a line. *)
+  let wait_lines n =
+    let turns = n * 228 / 30 in
+    [ 0x11; turns land 0xff; turns lsr 8; 0x1b; 0x7a; 0xb3; 0x20; 0xfb ]
+
+  (* [start] once and then [loop] for ever. What is seen after three frames. *)
+  let observe base_path ~start ~loop =
+    let start = 0xf3 :: start in
+    let program =
+      start @ loop @ [ 0xc3; List.length start land 0xff; List.length start lsr 8 ]
     in
-    let loop =
-      wait_for_the_end_of_the_picture
-      @ List.concat_map poke [ (corner, 0x42); (sprite_x, 200) ]
-      @ wait_40_lines
-      @ List.concat_map poke [ (corner, 0x41); (sprite_x, 100) ]
-      @ [ 0xc3; List.length start land 0xff; List.length start lsr 8 ]
-    in
-    let program = start @ loop in
     let main =
       String.init 32768 (fun i ->
         match List.nth_opt program i with Some byte -> Char.chr byte | None -> '\000')
@@ -1687,6 +1676,32 @@ let test_observation_is_of_the_picture () =
      | Ok _ -> ()
      | Error error -> fail (Msx_lane.error_to_string error));
     Msx_lane.step ~frames:3 |> lane_observation "three frames"
+  ;;
+end
+
+(* Below the picture the program writes the next one: a character in the corner
+   becomes B and the sprite goes to x = 200. Before the display starts again it
+   takes both back. A step ends between the two, and the observation has to be
+   that of the picture, where neither was ever seen. *)
+let test_observation_is_of_the_picture () =
+  with_workspace @@ fun base_path ->
+  let open Vdp_program in
+  let name_table = 0x1800 in
+  let observe ~regs ~sprites ~fixed =
+    let corner = name_table and sprite_x = sprites + 1 in
+    let start =
+      List.concat_map reg ((8, 0x08) :: regs)
+      @ List.concat_map poke (((corner, 0x41) :: (sprites, 80) :: (sprite_x, 100) :: fixed))
+    in
+    let loop =
+      wait_for_the_end_of_the_picture
+      @ List.concat_map poke [ (corner, 0x42); (sprite_x, 200) ]
+      (* The frame ends 28 lines below the picture, and the next picture starts
+         42 later. *)
+      @ wait_lines 40
+      @ List.concat_map poke [ (corner, 0x41); (sprite_x, 100) ]
+    in
+    Vdp_program.observe base_path ~start ~loop
   in
   let sprite ~pattern : Msx_lane.sprite = { index = 0; x = 100; y = 80; pattern; color = 15 } in
   let tiles =
@@ -1707,6 +1722,27 @@ let test_observation_is_of_the_picture () =
   check (list string) "SCREEN 5 has no tiles" [] bitmap.tiles;
   check bool "SCREEN 5: the sprite where it was shown" true
     (bitmap.sprites = [ sprite ~pattern:4 ])
+;;
+
+(* SCREEN 5 above and SCREEN 1 from the middle on: a row without tiles keeps its
+   place, so the number of a row is its place on the screen. *)
+let test_tiles_below_a_bitmap () =
+  with_workspace @@ fun base_path ->
+  let open Vdp_program in
+  let bitmap = List.concat_map reg [ (0, 0x06); (2, 0x1f) ] in
+  let tiles = List.concat_map reg [ (0, 0); (2, 0x06) ] in
+  let last_row = 0x1800 + (23 * 32) in
+  let seen =
+    Vdp_program.observe base_path
+      ~start:(List.concat_map reg [ (1, 0x40); (8, 0x0a) ] @ bitmap @ poke (last_row, 0x41))
+      (* The display starts 70 lines after the end of the last one. *)
+      ~loop:(wait_for_the_end_of_the_picture @ bitmap @ wait_lines (70 + 96) @ tiles)
+  in
+  check int "a row for every eight lines" 24 (List.length seen.tiles);
+  check string "no tiles on the bitmap" "" (List.hd seen.tiles);
+  check string "the tiles of the last row" "41.." (String.sub (List.nth seen.tiles 23) 0 4);
+  check string "and its text" ("A" ^ String.make 31 ' ')
+    (List.nth (String.split_on_char '\n' seen.screen_text) 23)
 ;;
 
 (* F406: a roms_dir that holds cbios_main_msx2.rom but not the other two used
@@ -2391,6 +2427,7 @@ let () =
         ; test_case "disk boot smoke (host ROMs)" `Quick test_disk_boot_smoke
         ; test_case "an observation is of the picture" `Quick
             test_observation_is_of_the_picture
+        ; test_case "tiles below a bitmap" `Quick test_tiles_below_a_bitmap
         ; test_case "incomplete BIOS triple is refused by name" `Quick
             test_incomplete_bios_triple_is_refused
         ; test_case "registration" `Quick test_registration

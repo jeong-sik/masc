@@ -214,13 +214,18 @@ class ShowSongTests(reserve.ReserveStation):
         self.assertEqual(self.store.current_segment()["id"], playing)
         self.assertFalse(self.store.next_queued("main"))
 
+    async def last_track(self, room):
+        end = reserve._kst_ts(23, 59) + 60
+        self.now = end - room - self.train["seconds"] - 6
+        await self.air.speak(actor="host-a", channel="main", text="저녁 막차입니다. {song}.",
+                             track_id=self.train["id"], consent=True)
+        track = await self.boundary()
+        self.assertEqual((track["track_id"], track["ends_at"]), (self.train["id"], end - room))
+        return end, track
+
     async def test_the_last_track_leaves_a_different_introduction_for_each_recording_without_a_reel(self):
         self.air.breaks = None
-        end = reserve._kst_ts(23, 59) + 60
-        self.now = end - 181.397 - self.train["seconds"]
-        await self.call("host-a", "radio_play", channel="main", track_id=self.train["id"])
-        track = self.store.current_segment()
-        self.assertEqual(track["track_id"], self.train["id"])
+        end, track = await self.last_track(181.397)
         short = self.store.upsert_track(track_id="EFGHIJKLMNO", source=TrackSource.YOUTUBE,
                                         artist="여울", title="강가", seconds=146)
         self.now = track["ends_at"] - 1
@@ -235,15 +240,14 @@ class ShowSongTests(reserve.ReserveStation):
         other = page["comparison"]["tracks"][0]
         self.assertEqual((other["id"], other["handover_margin_seconds"]), (short["id"], 35))
         self.assertFalse(self.store.next_queued("main"))
-        await self.call("host-a", "radio_play", channel="main", track_id=short["id"])
+        await self.air.speak(actor="host-a", channel="main", text="여울의 강가입니다. {song}.",
+                             track_id=short["id"], consent=True)
         reserved = await self.call("host-a", "radio_search", **ask)
         self.assertNotIn("programme_end", reserved)
         self.assertNotIn("handover_margin_seconds", reserved["tracks"][0])
 
     async def test_the_playing_song_can_reach_the_programme_end_during_the_last_provider_check(self):
-        end = reserve._kst_ts(23, 59) + 60
-        self.now = end - self.train["seconds"]
-        await self.call("host-a", "radio_play", channel="main", track_id=self.train["id"])
+        end, _ = await self.last_track(0)
         ask = dict(channel="main", source="catalog", query="먼 바다")
         last = await self.call("host-a", "radio_search", **ask)
         self.assertEqual(last["programme_end"]["seconds_after_track"], 0)

@@ -515,12 +515,12 @@ let test_schedule_create_actor_comes_from_auth () =
   with_authenticated_activity_router
     ~prefix:"schedule-create-http-actor-"
   @@ fun ~fx:_ ~base_path:_ ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_post ~worker:_ ~worker_actor:_ ->
-  let body extra =
+  let body ?(due = ("due_in_sec", `Int 3600)) extra =
     `Assoc
       ([ "schedule_id", `String "sched-http-create"
        ; "keeper_name", `String "http-keeper"
        ; "message", `String "wake"
-       ; "due_in_sec", `Int 3600
+       ; due
        ; "allow_unregistered_keeper", `Bool true
        ]
        @ extra)
@@ -535,10 +535,23 @@ let test_schedule_create_actor_comes_from_auth () =
     post (body [ "scheduled_by_id", `String "forged-body-actor" ])
   in
   check int "a body naming an actor is refused" 400 forged_status;
+  let status, past = post (body ~due:("due_at_iso", `String "2001-01-01T00:00:00Z") []) in
+  check int "a past creation is refused" 400 status;
+  let check_failure expected reply =
+    let open Yojson.Safe.Util in
+    let receipt = member "schedule_creation" reply in
+    check string "the schedule" "sched-http-create" (receipt |> member "schedule_id" |> to_string);
+    check string "the tool" "masc_schedule_create" (receipt |> member "tool_name" |> to_string);
+    check string "admission" expected (receipt |> member "effect_disposition" |> to_string)
+  in
+  check_failure "proven_pre_effect" past;
   check int "nothing stored for the forged body" 0
     (List.length (Schedule_store.read_state config).schedules);
   let status, _ = post (body []) in
   check int "create accepted" 201 status;
+  let status, duplicate = post (body []) in
+  check int "duplicate is also HTTP 400" 400 status;
+  check_failure "effect_outcome_unknown" duplicate;
   match (Schedule_store.read_state config).schedules with
   | [ stored ] ->
     check string "scheduler is the credential owner" admin_actor

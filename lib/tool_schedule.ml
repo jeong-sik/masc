@@ -1594,11 +1594,25 @@ let handle_write
         Some (fun () -> duplicate_schedule ~config:ctx.config ~keeper_caller ~caller ~schedule_id ~payload)
       | New_row { schedule_id = None } | Stored_row _ -> None
     in
-    Result.map_error (refusal_of_service_error ?on_duplicate) written
+    Ok (written, on_duplicate)
   in
   match result with
-  | Error refusal -> refusal_result ~tool_name ~start_time refusal
-  | Ok request -> ok ~tool_name ~start_time (schedule_request_json request)
+  | Error refusal ->
+    (* Preparation stopped before the schedule service was called. *)
+    refusal_result ~effect_disposition:Tool_result.Proven_pre_effect ~tool_name ~start_time refusal
+  | Ok (Error error, on_duplicate) ->
+    (* Preserve the service boundary before rendering a refusal. A failed
+       store operation may have published its new row before returning. *)
+    let effect_disposition =
+      match error with
+      | Schedule_service.Invalid_request _
+      | Schedule_service.Creation_rejected _
+      | Schedule_service.Due_already_past _ -> Tool_result.Proven_pre_effect
+      | Schedule_service.Store_error _ -> Tool_result.Effect_outcome_unknown
+    in
+    refusal_result ~effect_disposition ~tool_name ~start_time
+      (refusal_of_service_error ?on_duplicate error)
+  | Ok (Ok request, _) -> ok ~tool_name ~start_time (schedule_request_json request)
 ;;
 
 let handle_create ~keeper_caller ~tool_name ~start_time ctx args =

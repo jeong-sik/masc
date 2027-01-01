@@ -30,12 +30,12 @@ let activity_result_json ~ok ~message =
   `Assoc [ ("ok", `Bool ok); ("message", `String message) ]
 ;;
 
+let activity_result_fields ~ok ~message ~data =
+  [ "ok", `Bool ok; "message", `String message; "data", data ]
+;;
+
 let activity_result_json_with_data ~ok ~message ~data =
-  `Assoc
-    [ ("ok", `Bool ok)
-    ; ("message", `String message)
-    ; ("data", data)
-    ]
+  `Assoc (activity_result_fields ~ok ~message ~data)
 ;;
 
 let activity_result_json_with_tool_result ?submission_id result =
@@ -63,6 +63,29 @@ let schedule_write_tool_name = function
   | Schedule_update -> "masc_schedule_update"
   | Schedule_lane_act_create -> "masc_schedule_lane_act_create"
   | Schedule_lane_act_update -> "masc_schedule_lane_act_update"
+;;
+
+(* A 400 covers invalid input and failures while publishing the ledger.
+   Only the producer can certify that a particular create never began. *)
+let schedule_write_reply tool args (result : Tool_result.result) =
+  let fields =
+    activity_result_fields ~ok:(Tool_result.is_success result)
+      ~message:(Tool_result.message result) ~data:(Tool_result.data result)
+  in
+  match tool, result with
+  | (Schedule_create | Schedule_lane_act_create), Tool_result.Failed failure ->
+    (match Tool_schedule.string_opt args "schedule_id" with
+     | Some id when not (Tool_schedule.has_duplicate_field "schedule_id" args) ->
+       `Assoc (("schedule_creation", `Assoc [
+         "tool_name", `String failure.tool_name;
+         "schedule_id", `String id;
+         "effect_disposition",
+           `String (Tool_result.failure_effect_disposition_to_string failure.effect_disposition)
+       ]) :: fields)
+     | Some _ | None -> `Assoc fields)
+  | (Schedule_note_add | Schedule_update | Schedule_lane_act_update), Tool_result.Failed _
+  | _, (Tool_result.Completed _ | Tool_result.Deferred _) ->
+    `Assoc fields
 ;;
 
 let schedule_write_handler = function
@@ -210,8 +233,7 @@ let handle_schedule_write_request
         in
         activity_result_json_with_tool_result ?submission_id result
       | Schedule_create | Schedule_update | Schedule_lane_act_create | Schedule_lane_act_update ->
-        activity_result_json_with_data ~ok ~message:(Tool_result.message result)
-          ~data:(Tool_result.data result)
+        schedule_write_reply schedule_tool args result
     in
     respond_json_value_with_cors ~status request reqd body
   with

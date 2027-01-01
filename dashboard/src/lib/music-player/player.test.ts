@@ -102,18 +102,19 @@ const begun = (heard: Heard, times = 1) => vi.waitFor(() => expect(heard.begins)
 const failed = (heard: Heard) => vi.waitFor(() => expect(heard.failures).toHaveLength(1), PATIENCE)
 
 describe('the player of a page', () => {
-  it('prepares one suspended context without loading sound and lets the first player take it', async () => {
+  it('prepares one suspended processor and lets the first player take it without another load', async () => {
     const preview = player(), transport = player()
+    const load = vi.spyOn(speakers, 'load')
     preview.player.prepare()
     preview.player.prepare()
     transport.player.prepare()
     expect(speakers.contexts).toHaveLength(0)
-    await vi.waitFor(() => expect(speakers.contexts).toHaveLength(1))
+    await vi.waitFor(() => expect(speakers.contexts[0]?.processors.size).toBe(1))
     const device = speakers.contexts[0]!
     expect(device.state).toBe('suspended')
     expect(device.nodes.size).toBe(0)
-    expect(device.processors.size).toBe(0)
-    expect(fetch).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledWith('/sound.wasm')
+    expect(thread.ears).toHaveLength(0)
     const wake = vi.spyOn(device, 'resume')
     transport.player.play(as(scale), plain, 0)
     expect(wake).toHaveBeenCalledTimes(1)
@@ -121,11 +122,120 @@ describe('the player of a page', () => {
     await begun(transport.heard)
     await speakers.pass(6000)
     expect(keys()).toContain(60)
+    expect(load).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledOnce()
     transport.player.play(as(scale), plain, 480)
     await begun(transport.heard, 2)
     expect(wake).toHaveBeenCalledTimes(1)
     expect(speakers.contexts).toHaveLength(1)
     transport.player.close()
+  })
+
+  it('wakes inside the click even while the processor is loading and plays only the last note', async () => {
+    const { load } = speakers
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const pending = vi.fn(async () => { await gate; return load() })
+    speakers.load = pending
+    const { player: one, heard } = player()
+    one.prepare()
+    await vi.waitFor(() => expect(pending).toHaveBeenCalledOnce())
+    one.play(as(scale), plain, 0)
+    expect(speakers.awake).toBe(true)
+    one.play(as(scale), plain, 1440)
+    expect(heard.begins).toBe(0)
+    release()
+    await begun(heard)
+    await speakers.pass(SECOND)
+    expect(keys()).toEqual([65])
+    expect(pending).toHaveBeenCalledOnce()
+    expect(heard.failures).toEqual([])
+    one.close()
+  })
+
+  it('discards a failed silent load and plays on the first click with a new context', async () => {
+    const { load } = speakers
+    speakers.load = () => Promise.reject(new Error('not yet available'))
+    const report = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const { player: one, heard } = player()
+      one.prepare()
+      await vi.waitFor(() => expect(speakers.contexts[0]?.state).toBe('closed'))
+      expect(heard.failures).toEqual([])
+      expect(speakers.awake).toBe(false)
+      speakers.load = load
+      one.play(as(scale), plain, 1440)
+      await begun(heard)
+      await speakers.pass(SECOND)
+      expect(keys()).toEqual([65])
+      expect(speakers.contexts).toHaveLength(2)
+      one.close()
+    } finally { report.mockRestore() }
+  })
+
+  it('reports a failed load claimed by a click and retries when the musician plays again', async () => {
+    const { load } = speakers
+    let reject!: (error: Error) => void
+    const pending = new Promise<void>((_, fail) => { reject = fail })
+    const loading = vi.fn(() => pending)
+    speakers.load = loading
+    const { player: one, heard } = player()
+    one.prepare()
+    await vi.waitFor(() => expect(loading).toHaveBeenCalledOnce())
+    one.play(as(scale), plain, 0)
+    reject(new Error('load failed'))
+    await failed(heard)
+    expect(heard.failures).toEqual([['load failed', false]])
+    expect(speakers.awake).toBe(false)
+    speakers.load = load
+    one.play(as(scale), plain, 1440)
+    await begun(heard)
+    await speakers.pass(SECOND)
+    expect(keys()).toEqual([65])
+    one.close()
+  })
+
+  it('retries the program after an unavailable download without starting a second device', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 503 }))
+    const report = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const { player: one, heard } = player()
+      one.prepare()
+      await vi.waitFor(() => expect(report).toHaveBeenCalledOnce())
+      expect(speakers.awake).toBe(false)
+      expect(heard.failures).toEqual([])
+      one.play(as(scale), plain, 0)
+      await begun(heard)
+      await speakers.pass(6000)
+      expect(keys()).toEqual([60])
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(speakers.contexts).toHaveLength(1)
+      one.close()
+    } finally { report.mockRestore() }
+  })
+
+  it('does not discard another player when a closed preparation fails late', async () => {
+    const { load } = speakers
+    let reject!: (error: Error) => void
+    const pending = new Promise<void>((_, fail) => { reject = fail })
+    const first = player(), next = player()
+    const loading = vi.fn(() => pending)
+    speakers.load = loading
+    first.player.prepare()
+    await vi.waitFor(() => expect(loading).toHaveBeenCalledOnce())
+    first.player.close()
+    speakers.load = load
+    next.player.prepare()
+    await vi.waitFor(() => expect(speakers.contexts[1]?.processors.size).toBe(1))
+    reject(new Error('the old score was closed'))
+    await vi.waitFor(() => expect(speakers.contexts[0]?.state).toBe('closed'))
+    next.player.play(as(scale), plain, 1440)
+    await begun(next.heard)
+    await speakers.pass(SECOND)
+    expect(keys()).toEqual([65])
+    expect(speakers.contexts).toHaveLength(2)
+    expect(first.heard.failures).toEqual([])
+    next.player.close()
   })
 
   it('drops preparation on close before or after creation, and a click can get there first', async () => {
@@ -134,9 +244,12 @@ describe('the player of a page', () => {
     pending.close()
     const unused = player().player
     unused.prepare()
-    await vi.waitFor(() => expect(speakers.contexts).toHaveLength(1))
+    // Keep the second context independent of the module cache for the
+    // first one, as it is in separate AudioWorkletGlobalScopes.
+    await vi.waitFor(() => expect(speakers.contexts[0]?.processors.size).toBe(1))
     unused.close()
     expect(speakers.contexts[0]!.state).toBe('closed')
+    vi.resetModules()
     const immediate = player()
     immediate.player.prepare()
     immediate.player.play(as(scale), plain, 0)

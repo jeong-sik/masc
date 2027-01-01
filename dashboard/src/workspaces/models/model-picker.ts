@@ -1,6 +1,6 @@
 /** Every model a person can choose, by the service it is called through, narrowed by what they type. */
 
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type SyntheticEvent } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type SyntheticEvent } from 'react'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
@@ -65,6 +65,22 @@ export interface ModelPickerProps {
   readonly onPick: (ref: ModelRef, wanted: Wanted) => void
 }
 
+/** Only a keyboard choice from the configured catalogue can follow a reorder.
+ * A new model with the same name, a changed route or an account reply requires
+ * a fresh choice. Ignore usage and standing changes on the same accounts. */
+function catalogueChoice(services: ReturnType<typeof indexModels>, row: Row | undefined): string | null {
+  if (row?.kind !== 'model' || row.isTyped || row.listed || row.foundOn?.length) return null
+  const index = services.find(({ service }) => service.name === row.service)
+  const offer = index?.offers.get(row.model)
+  if (!index || !offer) return null
+  const { service } = index
+  return JSON.stringify([
+    service.name, service.kind, service.start, service.undecided,
+    service.accounts.map(({ name, place, enabled, login, scopeId }) => [name, place, enabled, login, scopeId]),
+    offer, row.wanted,
+  ])
+}
+
 export function ModelPicker({ uses, takesLimit = false, isPicked, onPick }: ModelPickerProps) {
   const { stored, now, isBlocked, fileChanged } = useModels()
   const [query, setQuery] = useState('')
@@ -77,7 +93,8 @@ export function ModelPicker({ uses, takesLimit = false, isPicked, onPick }: Mode
     readonly changed: AbortSignal
     readonly revision: string
     readonly options: ReturnType<typeof indexModels> | null
-  } | null>(null)
+    readonly catalogue: string | null
+  } | 'expired' | null>(null)
   const listId = useId()
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -87,24 +104,34 @@ export function ModelPicker({ uses, takesLimit = false, isPicked, onPick }: Mode
   const groups = groupsFor(stored, now, services, { typed, uses, takesLimit })
   const rows = groups.flatMap((group) => group.rows)
   const unfit = unfitServices(services, typed.name, uses)
-  const activate = (row: Row | undefined) => setActive(row ? {
+  const activate = (row: Row | undefined, byKey = false) => setActive(row ? {
     id: row.id, changed: fileChanged, revision: stored.revision,
-    // A request row can give way to its reply. A model selection is from
-    // this particular list, even if the same ID returns after a refresh.
+    // Request rows can give way to the answer from their own account.
     options: row.kind === 'more' ? null : services,
+    catalogue: byKey ? catalogueChoice(services, row) : null,
   } : null)
   const current = (() => {
     if (!active) return query.trim() === ''
       ? rows.findIndex((row) => row.kind === 'model' && isPicked(row.service, row.model))
       : -1
+    if (active === 'expired') return -1
+    const at = rows.findIndex((row) => row.id === active.id)
+    if (active.catalogue !== null) {
+      return !isBlocked && catalogueChoice(services, rows[at]) === active.catalogue ? at : -1
+    }
     if (active.changed.aborted || active.changed !== fileChanged || active.revision !== stored.revision
       || (active.options !== null && active.options !== services)) return -1
-    const at = rows.findIndex((row) => row.id === active.id)
     if (at !== -1 || active.options !== null) return at
     const exact = query.trim() === '' ? undefined : exactModel(groups, typed)
     return rows.findIndex((row) => row.kind === 'model' && row.after === active.id
       && (query.trim() === '' || row === exact))
   })()
+  useLayoutEffect(() => {
+    // After a disappearance, returning to the original settings must not
+    // reselect this model or fall back to a different selected option.
+    if (active && active !== 'expired' && active.catalogue !== null && current === -1) setActive('expired')
+  }, [active, current])
+
   /** What the accounts said that were asked, the same thing once. A list has only its options read out, so it is told outside of it. */
   const told = [...new Set(groups.flatMap((group) => [...group.rows.flatMap((row) => (row.kind === 'more' ? noListWords(stored, row) : [])), group.note ?? []].flat()))]
   const optionId = (index: number) => `${listId}-${index}`
@@ -119,7 +146,7 @@ export function ModelPicker({ uses, takesLimit = false, isPicked, onPick }: Mode
 
   const goTo = (index: number) => {
     const next = Math.max(0, Math.min(index, rows.length - 1))
-    activate(rows[next])
+    activate(rows[next], true)
     showIn(list.current, `#${CSS.escape(optionId(next))}`)
   }
   const press = (row: Row) => {

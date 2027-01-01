@@ -1,0 +1,133 @@
+import { formatDurationCompound } from '../../lib/format-time'
+import { html } from '../../lib/html'
+import { Schema } from '../../lib/wire-schema'
+
+export const count = (n: number) => html`<data value=${n}>${n.toLocaleString('ko-KR')}</data>`
+
+// A newer server may add reasons. Keep the counts and stage usable
+// without displaying unrecognised wire values as diagnoses.
+export const withdrawalWords = new Map<string, string>([
+  ['read_scope_changed', '기억을 읽을 수 있는 범위가 달라져 요청을 거두었습니다.'],
+  ['pass_retired', '정리 작업이 중단되거나 새로 시작되어 이전 요청을 거두었습니다.'],
+  ['lane_changed', '정리에 사용할 모델 구성이 바뀌어 요청을 거두었습니다.'],
+  ['input_committed', '참고한 기억 저장소에서 쓰기 알림을 받아 요청을 거두었습니다.'],
+])
+
+export const inputCheckWords = new Map<string, string>([
+  ['subject', '분류하려던 기억이 변경 대상에 포함됐습니다.'],
+  ['neighbor', '비교하려고 찾은 원문이 변경 대상에 포함됐습니다.'],
+  ['conflict', '인용한 충돌에 같은 기록들이 남았는지 확인할 수 없었습니다.'],
+  ['previous_claims', '이전 주장과의 연결이 유지됐는지 확인할 수 없었습니다.'],
+  ['continuity', '일반 기억의 저장 이력이 이어지는지 확인할 수 없었습니다.'],
+  ['source_bound', '파일에 연결된 기억의 저장소가 갱신됐습니다.'],
+])
+
+export const continuityWords = new Map<string, string>([
+  ['read_unverified', '읽은 기억의 기준 버전을 확인할 수 없었습니다.'],
+  ['notice_without_proof', '쓰기 알림에 저장 전후를 대조할 정보가 없었습니다.'],
+  ['disconnected_notices', '수집 중 받은 쓰기 알림의 앞뒤 버전이 이어지지 않았습니다.'],
+  ['read_outside_chain', '수집 중 받은 쓰기 알림에서 읽은 버전을 찾지 못했습니다.'],
+  ['predecessor_mismatch', '수집 후 받은 쓰기 알림의 이전 버전이 마지막으로 확인한 버전과 달랐습니다.'],
+])
+
+const counter = Schema.NonNegativeInt.pipe(Schema.filter<number>(Number.isSafeInteger))
+const WalkSchema = Schema.Struct({
+  dispatched: counter,
+  granted: counter,
+  stopped: counter,
+  wait_ms: Schema.Finite.pipe(Schema.filter<number>(ms => ms >= 0)),
+})
+type Walk = Schema.Schema.Type<typeof WalkSchema>
+const completed = WalkSchema.pipe(Schema.filter<Walk>(w =>
+  w.granted > 0 || w.stopped > 0 || w.wait_ms === 0,
+))
+
+const counts = (words: ReadonlyMap<string, string>) => Schema.Record({
+  key: Schema.NonEmptyString.pipe(Schema.filter<string>(key => words.has(key))),
+  value: counter.pipe(Schema.positive()),
+})
+const WorkSchema = Schema.Struct({
+  since: Schema.String,
+  search: completed,
+  classify: completed,
+  search_reuses: counter,
+  withdrawals: counts(withdrawalWords),
+  input_checks: counts(inputCheckWords),
+  continuity_checks: counts(continuityWords),
+})
+type Counts = Readonly<Record<string, number>>
+type Work = Schema.Schema.Type<typeof WorkSchema>
+const total = (rows: Counts) => Object.values(rows).reduce((sum, n) => sum + n, 0)
+
+// Each failed check occurs at most once per affected pass. A pass may
+// have multiple failures, so their sum can exceed the number of passes.
+function covers(rows: Counts, passes: number) {
+  return total(rows) >= passes && Object.values(rows).every(n => n <= passes)
+}
+
+const decodeWork = Schema.decodeUnknownResult(WorkSchema.pipe(Schema.filter<Work>(w => {
+  const changed = w.withdrawals.input_committed ?? 0
+  return Number.isSafeInteger(total(w.withdrawals))
+    && w.search_reuses <= changed
+    && covers(w.input_checks, changed)
+    && covers(w.continuity_checks, w.input_checks.continuity ?? 0)
+})), { onExcessProperty: 'error' })
+
+function walkRow(label: string, walk: Walk) {
+  const { dispatched, wait_ms, granted, stopped } = walk
+  const elapsed = wait_ms > 0 && wait_ms < 1000 ? '1초 미만' : formatDurationCompound(wait_ms / 1000)
+  return html`<tr>
+    <th scope="row">${label}</th>
+    <td>${count(dispatched)}</td>
+    <td><data value=${wait_ms}>${elapsed}</data></td>
+    <td>${count(granted)}</td>
+    <td>${count(stopped)}</td>
+  </tr>`
+}
+
+function reasons(label: string, rows: Counts, words: ReadonlyMap<string, string>) {
+  if (Object.keys(rows).length === 0) return null
+  return html`<div className="kn-curator-checks">
+    <strong>${label}</strong>
+    <ul className="kn-curator-outcomes" aria-label=${label}>
+      ${Object.entries(rows).map(([key, n]) => html`<li key=${key}>
+        <span>${words.get(key)}</span><strong>${count(n)}회</strong>
+      </li>`)}
+    </ul>
+  </div>`
+}
+
+export function workHistory(raw: unknown, since: string, id: string, expanded: boolean, toggle: () => void) {
+  if (raw === undefined) return null
+  const decoded = decodeWork(raw)
+  if (!decoded.ok || decoded.value.since !== since) {
+    return html`<div><dt>누적 실행</dt><dd>같은 기간의 실행 기록을 확인할 수 없습니다.</dd></div>`
+  }
+  const work = decoded.value
+  const withdrawn = total(work.withdrawals)
+  return html`<div className="kn-curator-work"><dt>누적 실행</dt><dd>
+    <table aria-label="검색어 생성과 분류의 호출 및 대기">
+      <thead><tr>
+        <th scope="col">작업</th><th scope="col">호출</th><th scope="col">대기 시간</th>
+        <th scope="col">대기 후 배정</th><th scope="col">대기 중단</th>
+      </tr></thead>
+      <tbody>${walkRow('검색어 생성', work.search)}${walkRow('분류', work.classify)}</tbody>
+    </table>
+    <div className="kn-curator-counts" role="group" aria-label="검색어 재사용과 철회">
+      <span>검색어 재사용 ${count(work.search_reuses)}회</span>
+      <button type="button" className="btn-ghost kn-btn-compact kn-curator-toggle"
+        aria-expanded=${expanded} aria-controls=${expanded ? id : undefined} onClick=${toggle}>
+        <span aria-hidden="true">${expanded ? '▾' : '▸'}</span>
+        <span>철회 ${count(withdrawn)}회 · 집계 상세</span>
+      </button>
+    </div>
+    ${expanded && html`<div id=${id} className="kn-curator-work-detail">
+      <p>호출은 모델에 요청을 보내거나 클라이언트를 실행한 횟수입니다. 실패한 호출도 실행이 끝나면 포함됩니다.</p>
+      <p>여러 계정에 동시에 대기해도 한 번으로 셉니다. 자리를 받거나 중단된 대기만 합산합니다.</p>
+      ${reasons('철회 사유', work.withdrawals, withdrawalWords)}
+      ${work.withdrawals.input_committed && html`<p>한 번의 철회에서 여러 검사가 실패할 수 있습니다.</p>`}
+      ${reasons('입력 확인 실패', work.input_checks, inputCheckWords)}
+      ${reasons('저장 이력 확인 실패', work.continuity_checks, continuityWords)}
+    </div>`}
+  </dd></div>`
+}

@@ -24,10 +24,11 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: native-tests }
+          - { os: ubuntu-24.04, what: links-rn }
           - { os: ubuntu-24.04, what: links-android }
           - { os: ubuntu-24.04, what: links-flutter }
-          - { os: ubuntu-24.04, what: links-rn }
+          - { os: ubuntu-24.04, what: native-tests }
+          - { os: ubuntu-24.04, what: native-tests-was }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

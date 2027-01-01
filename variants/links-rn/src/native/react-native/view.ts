@@ -123,7 +123,7 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
       const style: Style = { ...by.style, ...apartFrom(theirs, around), ...(around['letterSpacing'] !== undefined && theirs['letterSpacing'] === undefined ? { letterSpacing: 0 } : {}), ...(ground === undefined ? {} : { backgroundColor: ink(ground) }) }
       if (raised) missAt(node)('words above or below the line of the others', 'They stand on the same line.', 'approximated')
       const its = wears(run === main ? 'words' : type.weight > main.type.weight ? 'strong' : to === undefined ? 'part' : 'link', style, by.set), isOne = to !== undefined && !isLink
-      return its === undefined && !isOne ? [says.shown(text, made)] : element('Text', [its, isOne && 'role="link"'], [says.shown(text, made)])
+      return its === undefined && !isOne ? [says.shown(text, made)] : element(use('Text'), [its, isOne && 'role="link"'], [says.shown(text, made)])
     }
     // A line that stays alone can be as high as its letters. React Native leaves the room above words out when it looks for the line that they stand on.
     const lead = leadOf(runs), high = Math.max(...runs.map(run => tall(run.type))), over = high - lead, isLow = over > FAINT, isAlone = straight || (isLevel && node.rows === 1), by = isAlone ? over / 2 : Math.ceil(over)

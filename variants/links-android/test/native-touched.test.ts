@@ -183,8 +183,8 @@ test('a touch that goes through something of a page reaches the same in an app, 
 test('a link among words can be pressed in every kind of code, and one that is off or is no link cannot', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), frame = frameOf('390'), folder = await mkdtemp(join(tmpdir(), 'design-linked-'))
   t.after(async () => { await eyes.close(); await rm(folder, { recursive: true, force: true }) })
-  // Two stand in a sentence, which goes on in another line within one of them. Some are all that stands on their line, one is in a component, and one leads back to the top. One takes a touch in words that let it through. One line is no link, and has a colour behind all of it.
-  const parts = [{ name: 'day-note', html: '<p>{day}은 쉬어요. <a href="{to}">다른 날 보기</a></p>' }]
+  // Two stand in a sentence, which goes on in another line within one of them. Some are all that stands on their line, one leads back to the top, and one is in a component that has no other words than lines which end between two of them. One takes a touch in words that let it through. One line is no link, and has a colour behind all of it.
+  const parts = [{ name: 'day-note', html: '<p style="word-break: keep-all">{day}은 쉬어요. <a href="{to}">다른 날 보기</a></p>' }]
   const html = `<style>* { margin: 0 } body { font: 16px/24px sans-serif } .pale { pointer-events: none } .pale a { pointer-events: auto }</style>
     <p>담기를 누르면 <a href="/terms">이용약관</a>과 <a href="/privacy">개인정보를 어떻게 모으고 쓰고 지우는지 적은 글</a>에 동의해요.</p>
     <ul><li><a href="#today">오늘의 빵</a></li><li><a href="#week">이번 주의 빵</a></li></ul><p><a href="">맨 위로</a></p><p><mark>오늘은 일찍 닫아요</mark></p>

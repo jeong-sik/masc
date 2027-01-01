@@ -47,6 +47,28 @@ test("a return can only use the current station's paired outputs and ordered seg
   ]) assert.throws(() => fragments(altered, "tv"));
 });
 
+test("live media has a single timeline, one map, and one duration per complete file", async () => {
+  const { fragments } = await studio;
+  const regular = live(3, 2);
+  const tag = "#EXTINF:2.000000,";
+  const dated = regular.replace(tag, "#EXTINF:1.984000,\n#EXT-X-PROGRAM-DATE-TIME:2026-12-31T00:00:00.000Z");
+  assert.deepEqual(fragments(dated.replaceAll("\n", "\r\n"), "tv", 4),
+    { files: ["tv-000000004.m4s"], seconds: 2, next: 5 });
+  for (const invalid of [
+    "#EXT-X-MEDIA-SEQUENCE:3", "#EXT-X-MEDIA-SEQUENCE:99", "#EXT-X-TARGETDURATION:1",
+    '#EXT-X-MAP:URI="init_tv.mp4"', '#EXT-X-MAP:URI="init_radio.mp4"',
+    "#EXT-X-GAP", "#EXT-X-BYTERANGE:16", "#EXT-X-KEY:METHOD=NONE", tag,
+  ]) assert.throws(() => fragments(regular.replace(tag, invalid + "\n" + tag), "tv"), /playlist/);
+  for (const invalid of [
+    regular.replace(tag, ""), regular.replace(tag, "#EXTINF:0,"),
+    regular.replace(tag, "#EXTINF:2.5,"), regular + tag,
+    regular.replace("SEQUENCE:3", "SEQUENCE:+3"),
+    regular.replace("#EXT-X-TARGETDURATION:2\n", "") + "#EXT-X-TARGETDURATION:2\n",
+    live(Number.MAX_SAFE_INTEGER, 1),
+  ]) assert.throws(() => fragments(invalid, "tv"), /playlist/);
+  for (const next of [3.5, NaN, "4"]) assert.throws(() => fragments(regular, "tv", next), /window/);
+});
+
 test("the indicated buffer ends at the first gap and drops belong to this player", async () => {
   const { playbackStats } = await studio;
   const media = {

@@ -7,22 +7,40 @@ export function returnPath(links) {
 
 export function fragments(text, name, next) {
   const lines = text.split(/\r?\n/);
-  const first = Number(text.match(/^#EXT-X-MEDIA-SEQUENCE:(\d+)$/m)?.[1]);
-  const seconds = Number(text.match(/^#EXT-X-TARGETDURATION:(\d+)$/m)?.[1]);
-  const items = lines.filter(row => row && !row.startsWith("#"));
-  if (lines[0] !== "#EXTM3U" || !Number.isSafeInteger(first) || !seconds || seconds > 6 ||
-      !lines.includes('#EXT-X-MAP:URI="init_' + name + '.mp4"') ||
-      lines.some(line => /^#EXT-X-(?:DISCONTINUITY|KEY|ENDLIST)/.test(line)) ||
-      !items.length || !items.every((file, i) => {
-        const part = file.match(/^(tv|radio)-(\d+)\.m4s$/);
-        return part?.[1] === name && Number(part[2]) === first + i;
-      })) throw new Error("Unexpected studio playlist");
+  const invalid = () => { throw new Error("Unexpected studio playlist"); };
+  if (lines[0] !== "#EXTM3U" || !["tv", "radio"].includes(name)) invalid();
+
+  // Only the studio's rolling fMP4 format is supported. Every EXTINF
+  // binds to one complete file, under one initialization and sequence.
+  let first, seconds, mapped = false, pending = false;
+  const items = [];
+  for (const row of lines.slice(1)) {
+    if (!row || (row.startsWith("#") && !row.startsWith("#EXT"))) continue;
+    if (row === "#EXT-X-INDEPENDENT-SEGMENTS" ||
+        /^#EXT-X-(?:VERSION|PROGRAM-DATE-TIME):/.test(row)) continue;
+    const sequence = row.match(/^#EXT-X-MEDIA-SEQUENCE:([0-9]+)$/);
+    const target = row.match(/^#EXT-X-TARGETDURATION:([0-9]+)$/);
+    const duration = row.match(/^#EXTINF:([0-9]+(?:\.[0-9]{1,6})?),$/);
+    if (sequence && first === undefined) first = Number(sequence[1]);
+    else if (target && seconds === undefined) seconds = Number(target[1]);
+    else if (!mapped && row === '#EXT-X-MAP:URI="init_' + name + '.mp4"') mapped = true;
+    else if (duration && !pending && mapped && Number.isSafeInteger(first) &&
+             seconds >= 1 && seconds <= 6 && Number(duration[1]) > 0 &&
+             Math.round(Number(duration[1])) <= seconds) pending = true;
+    else {
+      const part = row.match(/^(tv|radio)-([0-9]+)\.m4s$/);
+      if (!pending || part?.[1] !== name || Number(part[2]) !== first + items.length) invalid();
+      items.push(row);
+      pending = false;
+    }
+  }
+  if (pending || !items.length || !Number.isSafeInteger(first + items.length)) invalid();
 
   // Join three complete segments from the edge. Never skip a gap or
   // follow another presentation when the window rolls past a slow tab.
   const end = first + items.length;
   const start = next ?? Math.max(first, end - 3);
-  if (start < first || start > end) throw new Error("Lost the live window");
+  if (!Number.isSafeInteger(start) || start < first || start > end) throw new Error("Lost the live window");
   return { files: items.slice(start - first), next: end, seconds };
 }
 

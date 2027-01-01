@@ -1542,6 +1542,7 @@ let with_payload_scan f =
       let scan change =
         Unix.utimes root 1. 1.;
         Tool_blob_maintenance.For_testing.live_references_resilient ~base_path ~scope
+          ~after_missing:(fun _ _ -> ())
           ~after_readdir:(fun path -> if String.equal path root then change ())
       in
       f base_path root scan)
@@ -1596,6 +1597,130 @@ let test_unstable_payloads_stop_the_scan () =
   refuses_unstable_payloads [ update; Unix.rmdir ];
   refuses_unstable_payloads [ update; (fun path -> Unix.utimes path 3. 3.) ]
 
+module Runs = Masc.Exact_lane_run_registry
+
+(* Replay a full lane with inline values so only the two runs involved
+   in the race need payload files or durable writes. Completing the older
+   run then exercises the registry's ordinary eviction path. *)
+let full_lane ~base_path =
+  let root = Common.masc_dir_from_base_path ~base_path in
+  let log = Filename.concat root Runs.storage_filename in
+  Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_excl; Open_binary ] 0o600 log (fun out ->
+    for i = 1 to Runs.max_completed_retained do
+      let id = Printf.sprintf "filled-%d" i in
+      Printf.fprintf out
+        {|{"event":"register","id":%S,"started_at":%d.0,"registration":{"lane":%S,"actor":"writer","input":{"kind":"row","value":null}}}
+{"event":"complete","id":%S,"completion":{"outcome":"succeeded","origin":"producer","elapsed_s":0.1,"output":{"kind":"row","value":null},"selected_slot":null,"usage":null}}
+|}
+        id (i + 1) (Runs.lane_id Runs.Librarian) id
+    done);
+  Runs.replay log
+
+let test_only_the_registry_can_confirm_a_missing_run () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let named = put store "input retained beside an evicted run" in
+      let root =
+        Filename.concat (Common.masc_dir_from_base_path ~base_path) Runs.payload_dirname
+      in
+      let registry = full_lane ~base_path in
+      let scope = Server_tool_blob_scope.for_registry registry in
+      let register run_id value =
+        Runs.register_running registry ~run_id ~lane:Runs.Librarian ~actor:"writer"
+          ~started_at:1. ~input:(Runs.Exact_input value)
+      in
+      register "a-reader"
+        (`Assoc [ "output_ref", `String (O.encode_for_agent_core (O.Stored named)) ]);
+      let id = "z-old" in
+      let old = Filename.concat root id in
+      let evict () =
+        match Runs.mark_completed registry ~run_id:id ~outcome:Runs.Succeeded
+                ~elapsed_s:0.1 ~selected_slot:None ~output:`Null () with
+        | Error error -> Alcotest.fail (Runs.completion_error_to_string error)
+        | Ok () ->
+          Alcotest.(check bool) "the registry removed the old directory" false
+            (Sys.file_exists old)
+      in
+      let scan ?(after_missing = fun _ _ -> ()) change =
+        (* The root list is stable and includes both runs. Change the
+           second while the scanner is inside the first. *)
+        let after_readdir path =
+          if String.equal path (Filename.concat root "a-reader") then change ()
+        in
+        Tool_blob_maintenance.For_testing.live_references_resilient
+          ~base_path ~scope ~after_readdir ~after_missing
+      in
+      let refuses_missing ?after_missing change =
+        match scan ?after_missing change with
+        | Error (Tool_blob_maintenance.Durable_source_stat_failed { path; _ })
+          when String.equal path old -> ()
+        | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)
+        | Ok _ -> Alcotest.fail "a disappearance without a current removal passed the scan"
+      in
+      let first change = function
+        | Tool_blob_maintenance.For_testing.First -> change
+        | Recheck -> ignore
+      in
+      register id `Null;
+      (match scan evict with
+       | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)
+       | Ok (live, _) ->
+         Alcotest.(check bool) "a retained run still protects its input" true
+           (Tool_blob_maintenance.fold_live_sha256 live ~init:false ~f:(fun found sha256 ->
+              found || Agent_core_sha256.equal sha256 named.sha256)));
+      (* Last scan's removal cannot account for this name any more. *)
+      Unix.mkdir old 0o700;
+      refuses_missing (fun () -> Unix.rmdir old);
+      register id `Null;
+      (* Reuse defeats the first removal even when the registry evicts
+         the replacement too. Let the registry retire its durable
+         directory lease with the second removal. *)
+      refuses_missing ~after_missing:(first (fun _ ->
+        register id (`String "new use of the same id");
+        evict ())) evict;
+      (* Freeze a writer between publishing the new input and appending
+         its registration. Even if the only observation is the previous
+         eviction, the second lookup must find this directory again. *)
+      let previous = put store "old result named only by the new input" in
+      let idle = put store "another old result that no input names" in
+      set_mtime store previous (long_ago ());
+      set_mtime store idle (long_ago ());
+      let bytes =
+        Yojson.Safe.to_string
+          (`Assoc [ "output_ref", `String (O.encode_for_agent_core (O.Stored previous)) ])
+      in
+      let input = Filename.concat old ("input-" ^ Agent_core_sha256.hex bytes ^ ".json") in
+      register id `Null;
+      refuses_missing ~after_missing:(first (fun path ->
+        if String.equal path old then (
+          Unix.mkdir old 0o700;
+          Fs_compat.save_file input bytes))) evict;
+      Alcotest.(check bool) "the new input arrived in the gap" true (Sys.file_exists input);
+      ignore (sweep_ok ~base_path);
+      Alcotest.(check (list bool)) "the next scan keeps only the named old result"
+        [ true; false ] (List.map (on_disk store) [ previous; idle ]);
+      (* Both lookups see ENOENT. Register before the last root check.
+         Only the still-open registry observation can catch this write. *)
+      register id `Null;
+      let after_missing lookup path =
+        match lookup with
+        | Tool_blob_maintenance.For_testing.First -> ()
+        | Recheck ->
+          if String.equal path old then register id (Yojson.Safe.from_string bytes)
+      in
+      refuses_missing ~after_missing evict;
+      Alcotest.(check bool) "the registration finished after the second miss" true
+        (Sys.file_exists old && Option.is_some (Runs.get registry ~run_id:id));
+      let replace_root _ =
+        Unix.rename root (root ^ "-moved");
+        Unix.mkdir root 0o700
+      in
+      match scan ~after_missing:(first replace_root) evict with
+      | Error (Tool_blob_maintenance.Durable_source_stat_failed { path; _ })
+        when String.equal root path -> ()
+      | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)
+      | Ok _ -> Alcotest.fail "used the previous root's evidence after replacement")
+
 (* One pass of the server's own loop, with the days the configuration gives. *)
 let test_the_server_deletes_unused_results () =
   with_temp_dir (fun base_path ->
@@ -1640,6 +1765,8 @@ let () =
             test_payload_published_during_listing
         ; Alcotest.test_case "missing, replaced or busy payload stores stop the scan" `Quick
             test_unstable_payloads_stop_the_scan
+        ; Alcotest.test_case "only a current registry eviction explains a missing run" `Quick
+            test_only_the_registry_can_confirm_a_missing_run
         ; Alcotest.test_case "a use after the scan keeps the result" `Quick
             test_a_use_after_the_scan_keeps_the_result
         ; Alcotest.test_case "a put beside the deletion never loses its file" `Quick

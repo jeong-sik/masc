@@ -145,6 +145,18 @@ val payload_dirname : string
 (** Payload ownership is scoped to the same storage generation as the log.
     Replay cleanup never traverses a different generation's payload root. *)
 
+val with_payload_removals
+  :  t
+  -> root:string
+  -> (unit -> 'a)
+  -> 'a * (string -> bool)
+(** [with_payload_removals t ~root read] returns [read ()] and the names
+    this registry actually removed from its own payload root during that
+    read. Any registration overlapping the read rules the id out, even
+    one already writing when the read began. The end of the observation
+    and entry to registration share one lock. A missing path, a failed
+    removal or a startup cleanup does not count. No lock spans [read]. *)
+
 val max_completed_retained : int
 (** How many completed runs survive a replay, PER LANE. Running entries are
     kept regardless, so this bounds finished work only; the bound is applied

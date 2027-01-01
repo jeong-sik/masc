@@ -62,7 +62,10 @@ let keeper_directory ~root ~path =
 
 let request_records name =
   M.Store { name; classification = M.In_scope M.Request_records }
-let payload_tree name = M.Store { name; classification = M.In_scope M.Payload_tree }
+let payload_tree ?(retention = M.No_evictions) name =
+  M.Store { name; classification = M.In_scope (M.Payload_tree retention) }
+;;
+
 let file name = M.Store { name; classification = M.In_scope M.File }
 let excluded reason name = M.Store { name; classification = M.Excluded reason }
 let no_reference = excluded M.Writes_no_reference
@@ -147,7 +150,7 @@ let lane_addons =
     }
 ;;
 
-let classify entry =
+let classify ~registry entry =
   let name = Masc_entry.name entry in
   match (entry : Masc_entry.t) with
   | Gate -> tree name
@@ -261,7 +264,11 @@ let classify entry =
   | Exact_lane_runs -> no_reference name
   (* Exact-lane inputs embed Librarian working contexts, HITL tool inputs,
      and Board attention requests, which can carry tool blob references. *)
-  | Exact_lane_run_payloads -> payload_tree name
+  | Exact_lane_run_payloads ->
+    let during_scan ~root read =
+      Exact_lane_run_registry.with_payload_removals (registry ()) ~root read
+    in
+    payload_tree ~retention:(M.Observed_evictions { during_scan }) name
   (* A row names its deliverable by content address only. The bundle goes
      to the checker box and is never put in the blob store: a submission
      is compared with it by packing its own snapshot again. *)
@@ -394,9 +401,9 @@ let others =
   ]
 ;;
 
-let workspace =
+let workspace ~registry =
   List.map dated_store Dated_jsonl.Store.Root.all
-  @ List.map classify Masc_entry.all
+  @ List.map (classify ~registry) Masc_entry.all
   @ others
 ;;
 
@@ -486,8 +493,8 @@ let config_keepers =
   ]
 ;;
 
-let scope =
-  { M.workspace
+let make_scope ~registry =
+  { M.workspace = workspace ~registry
   ; config_keepers_dir =
       (fun ~base_path -> Config_dir_resolver.keepers_dir_for_base_path ~base_path)
   ; config_keepers
@@ -511,3 +518,6 @@ let scope =
       Workspace_verification_store.submitted_evidence_blob_of_yojson
   }
 ;;
+
+let scope = make_scope ~registry:Exact_lane_run_registry.global
+let for_registry registry = make_scope ~registry:(fun () -> registry)

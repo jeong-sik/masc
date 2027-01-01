@@ -519,12 +519,69 @@ type projection_state =
   ; cached_list : run list option Atomic.t
   }
 
+(* Each scan observes registrations and successful removals in its own
+   interval. The mutex covers the names in memory, never a directory read, a
+   registry operation or a call out to the scanner. *)
+module Payload_removals = struct
+  type event = Removed | Registering
+
+  type t =
+    { mutex : Stdlib.Mutex.t
+    ; mutable readers : event String_map.t ref list
+    ; writers : (string, unit) Hashtbl.t
+    }
+
+  let create () = { mutex = Stdlib.Mutex.create (); readers = []; writers = Hashtbl.create 8 }
+
+  let locked t f = Stdlib.Mutex.protect t.mutex f
+
+  let removed t name =
+    locked t (fun () ->
+      List.iter (fun names ->
+        match String_map.find_opt name !names with
+        | Some Registering -> ()
+        | Some Removed | None -> names := String_map.add name Removed !names)
+        t.readers)
+  ;;
+
+  (* Register before publishing bytes. Readers opening during the write
+     also see the id. Each writer adds and removes one binding, so one
+     writer finishing leaves a concurrent use of the same id visible. *)
+  let registering t name write =
+    locked t (fun () ->
+      Hashtbl.add t.writers name ();
+      List.iter (fun names -> names := String_map.add name Registering !names) t.readers);
+    Fun.protect
+      ~finally:(fun () -> locked t (fun () -> Hashtbl.remove t.writers name))
+      write
+  ;;
+
+  let observe t read =
+    let names = ref String_map.empty in
+    locked t (fun () ->
+      Hashtbl.iter (fun id () -> names := String_map.add id Registering !names) t.writers;
+      t.readers <- names :: t.readers);
+    let result =
+      Fun.protect
+        ~finally:(fun () ->
+          (* Close under the writer admission lock after all the reader's
+             filesystem checks. The map is immutable from this point. *)
+          locked t (fun () ->
+            t.readers <- List.filter (fun entry -> entry != names) t.readers))
+        read
+    in
+    let observed = !names in
+    result, (fun id -> String_map.find_opt id observed = Some Removed)
+  ;;
+end
+
 type t =
   { store : Store.t
   ; path : string option
   ; failed_completions : failed_completion String_map.t Atomic.t
   ; projection : projection_state Atomic.t
   ; observation_mutex : Cross_context_mutex.t
+  ; payload_removals : Payload_removals.t
   ; startup_observation : startup_observation
   ; mutable pending_evictions : int
   }
@@ -554,6 +611,13 @@ let storage_filename = Masc_entry.(name Exact_lane_runs)
    second registration of one id whose append then fails leaves the first
    registration's file as it was. *)
 let payload_dirname = Masc_entry.(name Exact_lane_run_payloads)
+
+let with_payload_removals t ~root read =
+  match t.path with
+  | Some path when String.equal root (Filename.concat (Filename.dirname path) payload_dirname) ->
+    Payload_removals.observe t.payload_removals read
+  | Some _ | None -> read (), (fun _ -> false)
+;;
 
 type payload_kind =
   | Input_payload
@@ -919,7 +983,9 @@ let apply_projection_delta t ~run_id ~(delta : Store.mutation_delta) =
          then
            ignore
              (remove_payload_dir ~log_path ~run_id:evicted_id
-                ~on_unlink:(fun () -> ()) ~on_directory_removed:(fun () -> ())))
+                ~on_unlink:(fun () -> ())
+                ~on_directory_removed:(fun () ->
+                  Payload_removals.removed t.payload_removals evicted_id)))
       evicted
 ;;
 
@@ -1071,6 +1137,7 @@ let make ?path store =
   ; failed_completions = Atomic.make failed_completions
   ; projection = Atomic.make (initial_projection_of_store store failed_completions)
   ; observation_mutex = Cross_context_mutex.create ()
+  ; payload_removals = Payload_removals.create ()
   ; startup_observation =
       { replay = Store.replay_status store; payload_sweep = Not_attempted }
   ; pending_evictions = 0
@@ -1102,6 +1169,7 @@ let startup_observation t = t.startup_observation
 let register_running t ~run_id ~lane ~actor ~started_at ~input =
   if not (run_id_is_a_segment run_id)
   then invalid_arg (Printf.sprintf "exact lane run id %S is not a path segment" run_id);
+  Payload_removals.registering t.payload_removals run_id @@ fun () ->
   (* Outside the lock: the file name carries its digest, so this write shares
      nothing with another run's or with this run's earlier files. *)
   let input_source =

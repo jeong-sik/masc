@@ -7,3 +7,7 @@
     unclassified entry has no deletable blob. *)
 
 val scope : Tool_blob_maintenance.scope
+
+val for_registry : Exact_lane_run_registry.t -> Tool_blob_maintenance.scope
+(** The server scope bound to a particular run registry. {!scope} resolves
+    the server's installed registry when the payload scan begins. *)

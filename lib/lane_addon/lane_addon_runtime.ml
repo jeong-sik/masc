@@ -414,18 +414,20 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
                   if another_owner then Lane_addon_declaration_files.Leave_declaration (Lane_addon_declaration_files.Declaration_kept Lane_addon_declaration_files.Applied_by_another_instance)
                   else Lane_addon_declaration_files.Remove_declaration owner in
             let* remove_declaration = prepare removing in
-            let* detaching, outcome = Lane_addon_operation.runtime_result (Lane_addon_retained_cleanup.historical_detach ~sw ~wait:true m binding) in
-            (match outcome with
-             | Lane_addon_retained_cleanup.Already_detached | Lane_addon_retained_cleanup.Finished (Lifecycle.Detached _) ->
-                 let* outcome = remove_declaration () in
-                 let* detaching = Lane_addon_operation.runtime_result (Lane_addon_json.object_ detaching) in
-                 Ok (answer detaching outcome)
-             | Lane_addon_retained_cleanup.Finished (Lifecycle.Failed failed) ->
-                 Error (Lane_addon_operation.Runtime_failed (Lifecycle.failed_to_string failed))
-             | Lane_addon_retained_cleanup.Finished (Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Detaching _) | Lane_addon_retained_cleanup.Started ->
-                 Error (Lane_addon_operation.Runtime_failed "cleanup did not finish; the declaration was kept")
-             | Lane_addon_retained_cleanup.In_progress ->
-                 Error (Lane_addon_operation.Request_rejected "cleanup of this instance is already in progress; repeat Detach once it ends"))
+            let* outcome = Lane_addon_operation.runtime_result (Lane_addon_retained_cleanup.historical_detach ~sw ~wait:true m binding) in
+            let* fields = match outcome with
+              | Lane_addon_retained_cleanup.Already_detached -> Ok binding.binding_fields
+              | Lane_addon_retained_cleanup.Finished (Lifecycle.Detached _ as terminal) ->
+                  let record = Lane_addon_retained_binding.replace_state binding.binding_fields terminal in
+                  Lane_addon_operation.runtime_result (Lane_addon_json.object_ record)
+              | Lane_addon_retained_cleanup.Finished (Lifecycle.Failed failed) ->
+                  Error (Lane_addon_operation.Runtime_failed (Lifecycle.failed_to_string failed))
+              | Lane_addon_retained_cleanup.Finished (Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Detaching _) | Lane_addon_retained_cleanup.Started ->
+                  Error (Lane_addon_operation.Runtime_failed "cleanup did not finish; the declaration was kept")
+              | Lane_addon_retained_cleanup.In_progress ->
+                  Error (Lane_addon_operation.Request_rejected "cleanup of this instance is already in progress; repeat Detach once it ends") in
+            let+ outcome = remove_declaration () in
+            answer fields outcome
         | Some e ->
             let* remove_declaration = prepare (match e.Lane_addon_instance.configuration with
               | None -> Files.Leave_declaration Files.Not_declared

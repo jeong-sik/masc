@@ -4,7 +4,7 @@ import { html } from '../../lib/html'
 import { drawnText } from '../../components/common/approval-payload-view'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { askReturnNote } from '../../lib/ask-return-note'
-import { approvalPhaseView, decisionSourceBadge } from '../../lib/gate-approval-labels'
+import { approvalPhaseView, decisionSourceBadge, KEEPER_ANSWER_LOCKED } from '../../lib/gate-approval-labels'
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { entityPath, inboxItemPath, ROUTE } from '../../routes/paths'
@@ -104,6 +104,8 @@ function Ask({ row, controls, ask }: Props & { ask: TimelineAsk }) {
   }
   return html`<fieldset className="ct-decision-form" disabled=${!controls.fresh(row) || controls.sending !== null}>
     ${body}
+    ${ask.viewerCanAnswer !== true && html`<p className="ct-notice">${ask.viewerCanAnswer === false
+      ? KEEPER_ANSWER_LOCKED : '이 질문에 답할 권한을 확인하지 못했습니다.'}</p>`}
     ${writable && askReturnNote(ask.returnsTo) && html`<p className="ct-notice">${askReturnNote(ask.returnsTo)}</p>`}
     ${writable && html`<div className="ct-submit">
       <span>

@@ -228,6 +228,7 @@ it('routes connector timeline ask answers through mutationOutbox and shares reco
   const askRow = {
     id: 'ask-node-1',
     askId: 'ask-99',
+    viewerCanAnswer: true,
     keeperName: 'studio',
     askedAt: 400,
     taskId: null,

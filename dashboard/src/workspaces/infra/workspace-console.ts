@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { html } from '../../lib/html'
 import { VM_INTERNET_SECTION } from '../../routes/paths'
-import { currentRoute } from '../../routes/router'
 import { formatBinaryBytes as bytes } from './host-storage-card'
-import { formatUnixTs } from './types'
+import { formatUnixTs, type WorkspaceViewProps } from './types'
 import { canMonitor, newWorkerMemory, pendingMemory, useWorkspacePool, type PoolAction, type PoolOperation, type PoolView } from './workspace-pool'
 import { WorkspaceInventory, type Bindings } from './workspace-inventory-view'
 import { hostNotice, ResourceStamp, WorkerResources } from './workspace-resources'
@@ -36,7 +35,7 @@ function retryHint({ action, progress: { step } }: PoolOperation): string {
     return '서비스 상태 확인이 필요합니다. 워커에서 작업이나 복구가 계속 진행 중일 수 있습니다. 워커를 강제로 끄지 마세요. 상태 확인을 눌러 빌드가 일치하면 실행 점검을 하세요.'
   }
   if (turnsInternet(action) && step === 'worker') {
-    return '워커에서 바뀌었는지 확인하지 못했습니다. 워커가 켜져 있으면 ‘실행 점검’을 눌러 화면에 보이는 값으로 맞추세요. 이 스위치가 없던 빌드의 워커면 ‘워커 서비스와 게스트 업데이트’를 먼저 하세요.'
+    return '워커가 바뀐 설정을 확인해 주지 않았습니다. 연결을 끊으려면 ‘긴급 차단’을 다시 누르세요. ‘실행 점검’은 저장값이 허용이면 인터넷을 다시 엽니다. 인터넷 설정을 지원하지 않는 워커는 ‘워커 서비스와 게스트 업데이트’를 먼저 하세요.'
   }
   switch (step) {
     case 'preflight': return 'Mac의 지원 여부와 Lima, 설치된 게스트 실행 파일을 확인하세요.'
@@ -206,7 +205,11 @@ function InternetRow({ view, saving, applying, failedRead, uncertain, paused, on
   `
 }
 
-interface Props extends Bindings { refreshKey: number; onSettled: () => void }
+interface Props extends Bindings {
+  route?: WorkspaceViewProps['route']
+  refreshKey: number
+  onSettled: () => void
+}
 type Plan = {
   revision: string; action: PoolAction
   state: NonNullable<PoolView['worker']>['state'] | undefined
@@ -217,12 +220,11 @@ type Plan = {
   pid: number | undefined
 }
 
-export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpen }: Props) {
+export function WorkspaceConsole({ route, refreshKey, onSettled, pools, complete, onOpen }: Props) {
   const control = useWorkspacePool(refreshKey, onSettled)
   const { view, writing, failure, uncertain, refresh, paused, setPaused } = control
-  const route = currentRoute.value
   const internet = useRef<HTMLDivElement>(null)
-  const requested = route.query.section === VM_INTERNET_SECTION
+  const requested = route?.query.section === VM_INTERNET_SECTION
   const ready = view !== null
   // Reopening the same destination should bring it back even halfway down the VM list.
   // Focus the group, never a control that another Enter could activate.

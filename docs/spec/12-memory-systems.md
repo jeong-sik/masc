@@ -758,10 +758,11 @@ eligible match. This includes original-only searches at the standard
 depth. For a limit of k there is more while at least k+1 matches
 remain eligible. For trigram-only searches read one extra hit. If that
 hit can become a subject before any shown hit, check how long another
-match survives. The transient table for these pages puts pending sources
-in selection order followed by outside sources. An unscored lookup
-of the (k+1)st eligible match in reverse insertion order gives the last
-selection size with more. The batch records ranked expressions and
+match survives. The transient table orders rows so that one direction
+visits outside sources first, then pending sources from last to first.
+It preserves input already in either order. An unscored lookup of the
+(k+1)st eligible match in that direction gives the last selection
+size with more. The batch records ranked expressions and
 supplemental eligibility lookups separately.
 BM25 ties still follow the original input order. For short and mixed
 queries the matches are already in memory. Read past the page for the

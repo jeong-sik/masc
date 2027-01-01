@@ -128,6 +128,28 @@ module Short_gram = struct
     end)
 end
 
+(* Outside sources outlast every subject. Keep already ordered input
+   in either direction: reversing a long run of equal scores would
+   repeatedly displace the lowest ordinal during the top-k scan. *)
+type traversal = Forward | Backward
+
+let compare_lifetime a b =
+  match a, b with
+  | Some i, Some j -> Int.compare i j
+  | Some _, None -> -1
+  | None, Some _ -> 1
+  | None, None -> 0
+;;
+
+let ordered positions direction =
+  let rec check i =
+    i >= Array.length positions
+    || (let c = compare_lifetime positions.(i - 1) positions.(i) in
+        (match direction with Forward -> c >= 0 | Backward -> c <= 0) && check (i + 1))
+  in
+  check 1
+;;
+
 (* Matching rows and their term counts for the life of one in-memory
    index (RFC curator-ranks-each-short-term-once). A term shorter than three
    code points cannot match FTS5 trigrams, so it is compared with the claims
@@ -141,17 +163,20 @@ type short_term_rows =
   { claims : string array
   ; owners : string array
   ; positions : int option array
-  ; track_remainder : bool
+  ; longest_first : traversal option
   ; mutable eligibility_probes : int
   ; mutable lengths : Fts5_query.lengths option
   ; rows_of_term : (string, Fts5_query.posting array) Hashtbl.t
   }
 
 let short_term_rows ~track_remainder ~subject_position texts =
+  let positions = Array.init (List.length texts) subject_position in
   { claims = Array.of_list (List.map snd texts)
   ; owners = Array.of_list (List.map fst texts)
-  ; positions = Array.init (List.length texts) subject_position
-  ; track_remainder
+  ; positions
+  ; longest_first =
+      (if not track_remainder then None
+       else Some (if ordered positions Forward then Forward else Backward))
   ; eligibility_probes = 0
   ; lengths = None
   ; rows_of_term = Hashtbl.create 1024
@@ -284,20 +309,23 @@ let page_sql =
   ^ " ORDER BY bm25(memory_search), ordinal LIMIT ?4"
 ;;
 
-(* A page of k has more exactly while at least k+1 rows qualify. For
-   tracked tables descending rowid visits the longest-lived matches first (see
-   [populate]). The (k+1)st in this order gives the last prefix with
-   more. Only check that position if the first unshown hit can leave
-   before the page changes. *)
-let lifetime_sql = "SELECT ordinal" ^ eligible_rows ^ " ORDER BY rowid DESC LIMIT 1 OFFSET ?4"
+(* A page of k has more exactly while at least k+1 rows qualify. The
+   (k+1)st longest-lived match gives the last prefix with more. Only
+   check that position if the first unshown hit can leave before the
+   page changes. *)
+let lifetime_sql =
+  let scan order = "SELECT ordinal" ^ eligible_rows ^ " ORDER BY rowid " ^ order ^ " LIMIT 1 OFFSET ?4" in
+  let forward = scan "ASC" and backward = scan "DESC" in
+  function Forward -> forward | Backward -> backward
+;;
 
 let select_page db ~memo ~limit ~bind =
   let count = Array.length memo.claims in
-  let depth = if memo.track_remainder then min count limit + 1 else limit in
+  let depth = match memo.longest_first with None -> limit | Some _ -> min count limit + 1 in
   let* ranked = select_scored db ~count page_sql (bind depth) in
-  match List.drop limit ranked with
-  | [] -> Ok (complete ranked)
-  | (extra, _) :: _ ->
+  match memo.longest_first, List.drop limit ranked with
+  | None, _ | Some _, [] -> Ok (complete ranked)
+  | Some direction, (extra, _) :: _ ->
     let hits = List.take limit ranked in
     let+ remainder =
       match memo.positions.(extra) with
@@ -310,7 +338,7 @@ let select_page db ~memo ~limit ~bind =
         else (
           memo.eligibility_probes <- memo.eligibility_probes + 1;
           let* witness = Sql.first db ~operation:"check remaining memory matches"
-              lifetime_sql (bind limit) (checked_ordinal ~count) in
+              (lifetime_sql direction) (bind limit) (checked_ordinal ~count) in
           match witness with
           | Some ordinal -> Ok (Remainder.add Remainder.empty memo.positions.(ordinal))
           | None -> Error (Index_unavailable "memory index lost an eligible match"))
@@ -380,29 +408,24 @@ let search db ~(memo : short_term_rows) ~filter (words : Fts5_query.words) =
        | All_rows -> complete sorted
        | Excluding { limit; _ } ->
          let hits = List.take limit sorted in
-         if not memo.track_remainder then complete hits
+         if Option.is_none memo.longest_first then complete hits
          else { hits; remainder = observe Remainder.empty (List.drop limit sorted) })
 ;;
 
-(* SQLite assigns ascending rowids in insertion order. Insert subjects
-   in selection order, then outside sources. Traverse backwards only
-   for eligibility. A forward score scan of an ordered backlog can thus
-   keep its early ties. Source identities and ties use [ordinal]. *)
+(* SQLite assigns ascending rowids in insertion order. Only unordered
+   inputs need a permutation. For those, insert subjects in selection
+   order, then outside sources. Source identities and ties use [ordinal]. *)
 let populate db memo =
   let count = Array.length memo.claims in
   let ordinals =
-    if not memo.track_remainder then Seq.init count Fun.id
-    else (
+    match memo.longest_first with
+    | None | Some Forward -> Seq.init count Fun.id
+    | Some Backward when ordered memo.positions Backward -> Seq.init count Fun.id
+    | Some Backward ->
       let order = Array.init count Fun.id in
-      let by_position i j =
-        match memo.positions.(i), memo.positions.(j) with
-        | Some a, Some b -> Int.compare a b
-        | Some _, None -> -1
-        | None, Some _ -> 1
-        | None, None -> 0
-      in
+      let by_position i j = compare_lifetime memo.positions.(i) memo.positions.(j) in
       Array.stable_sort by_position order;
-      Array.to_seq order)
+      Array.to_seq order
   in
   Sql.run_each db ~operation:"insert memory text"
     "INSERT INTO memory_search(ordinal, owner, claim, subject_position) VALUES (?1, ?2, ?3, ?4)"

@@ -967,7 +967,7 @@ again only after they change or the session is compacted. See [Skill selection a
 
 To go from `v0.95.1` to `v0.96.0`, follow
 [the ordered upgrade guide (Korean)](guides/upgrade-0.95-to-0.96.ko.md).
-For the step from `v0.96.0` to `v0.97.0`, which is not published yet, see
+For the step from `v0.96.0` to `v0.97.0`, see
 [its guide (Korean)](guides/upgrade-0.96-to-0.97.ko.md).
 
 Before upgrading to a build that reads `[system_one]`, check the

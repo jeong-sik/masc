@@ -57,8 +57,9 @@ val originals : because:(problem * problem list) -> Workspace_memory_ledger.pend
     This differs from the model choosing no alternatives. *)
 
 val response : selected:(string * Workspace_memory_ledger.pending_fact) list -> t Argument_shape.t
-(** The schema lists only the selected local IDs and sets the exact row
-    count. The reader also checks that each fact occurs only once. *)
+(** The schema lists only the selected local IDs, sets the exact row count
+    and tells the caller how the searches in a row share each allowance.
+    The reader checks the sums and that each fact occurs only once. *)
 
 type violation =
   | Wrong_count

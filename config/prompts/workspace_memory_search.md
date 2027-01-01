@@ -19,18 +19,24 @@ a separate search over other Keepers' current statements.
 Avoid repeating a search with different spacing or ASCII capitalization.
 The classifier already sees all subjects in its final batch. Search depth
 counts only sources outside that batch.
-Follow limits_per_subject for each subject. All alternative strings together
-must fit alternative_words whitespace-separated words and alternative_bytes
-UTF-8 bytes, even if two expressions run the same search. For each row
-check that per_query times (1 + the number of distinct extra searches)
-does not exceed total_results. The 1 is the original statement.
+
+Use short search phrases. Before returning the plan, check each row against
+limits_per_subject. Count every whitespace-separated word and every UTF-8
+byte across all alternatives, including repeats. Two phrases of three and
+four words spend seven words in that row. Drop the least useful phrases
+until the sums fit alternative_words and alternative_bytes. Keep the row
+even if the list becomes empty.
+
+Only the result count includes the original statement. With two distinct
+extra searches, allow for three searches. Choose per_query so that
+per_query times (1 + the number of distinct extra searches) fits total_results.
 
 Think about how someone else might have described this event, including
 exceptions and contrary observations. Supply focused alternative wording,
 synonyms and translations when useful. Keep distinctive names, identifiers,
 conditions and units accurate. Use ordinary text. The index looks for any
 whitespace-separated term, so avoid generic words. Order alternatives by
-usefulness. An empty array means the original is sufficient to search.
+usefulness. An empty array requests only the original search.
 Do not provide evidence, explanations, source references or decisions.
 
 ## Subjects

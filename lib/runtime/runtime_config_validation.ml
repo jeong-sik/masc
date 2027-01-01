@@ -181,8 +181,8 @@ let lanes_of_decls
   let runs id = List.exists (fun (r : t) -> String.equal r.id id) runtimes in
   Ok
     (List.map
-       (fun ({ Runtime_schema.id; steps } : Runtime_schema.lane_decl) ->
-          Runtime_lane.filter ~keep:runs (Runtime_lane.of_steps ~id steps))
+       (fun ({ Runtime_schema.id; steps; takes_spare } : Runtime_schema.lane_decl) ->
+          Runtime_lane.filter ~keep:runs (Runtime_lane.of_steps ~takes_spare ~id steps))
        lane_decls)
 ;;
 

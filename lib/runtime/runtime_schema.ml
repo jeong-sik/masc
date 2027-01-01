@@ -570,6 +570,7 @@ type binding =
 type lane_decl =
   { id : string
   ; steps : Runtime_lane.step list
+  ; takes_spare : bool
   }
 [@@deriving show, eq]
 
@@ -633,6 +634,10 @@ type order =
   ; steps : answered_step list
   ; max_context : int option
     (** The most this order takes up, in place of the cap of all orders. *)
+  ; takes_spare : bool
+    (** Whether a turn that nobody here answers goes on in
+        [\[runtime\].spare]. An order that says [spare = false] keeps what its
+        Keepers read to the accounts it names. *)
   }
 [@@deriving show, eq]
 
@@ -721,6 +726,7 @@ let lane_of_order (order : order) : lane_decl =
            ; order = step.start
            })
         order.steps
+  ; takes_spare = order.takes_spare
   }
 ;;
 
@@ -1053,6 +1059,7 @@ let alone (config : config) provider binding : config =
   ; lane_decls =
       [ { id = runtime_id
         ; steps = [ { Runtime_lane.runtime_ids = [ runtime_id ]; order = Runtime_lane.Fixed } ]
+        ; takes_spare = true
         }
       ]
   ; exact_output_lane_decls = []

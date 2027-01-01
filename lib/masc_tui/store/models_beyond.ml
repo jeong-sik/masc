@@ -222,8 +222,8 @@ let is_as_written (edit : Models_edit.t) order =
   | Set (Set_context_cap { tokens = Some _ }) -> true
   | Set
       ( Set_context_cap { tokens = None }
-      | Rename_order _ | Set_default _ | Set_spare _ | Describe_model _ | Forget_model _
-      | Enable_account _ | Label_account _ | Limit_account _ | Disconnect_account _
+      | Rename_order _ | Set_default _ | Set_spare _ | Set_takes_spare _ | Describe_model _
+      | Forget_model _ | Enable_account _ | Label_account _ | Limit_account _ | Disconnect_account _
       | Enable_job _ | Limit_job _ )
   | Limit_order { tokens = None; _ }
   | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | New_order _

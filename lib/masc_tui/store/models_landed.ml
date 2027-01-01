@@ -29,6 +29,10 @@ let setting (settings : Wire_models.t) = function
       is_there settings name && not (is_there settings order)
   | Set_default { order } -> settings.default_order = Some order
   | Set_spare { order } -> settings.spare_order = order
+  | Set_takes_spare { order; takes_spare } ->
+      Option.fold ~none:false
+        ~some:(fun (o : order) -> Bool.equal o.takes_spare takes_spare)
+        (order_named settings order)
   | Set_context_cap { tokens } -> settings.context_cap = tokens
   | Describe_model { service; model; max_context; tools_support; efforts; images_support }
     -> (

@@ -40,6 +40,7 @@ export type Change =
   | { readonly change: 'remove_order'; readonly order: string }
   | { readonly change: 'set_default'; readonly order: string }
   | { readonly change: 'set_spare'; readonly order: string | null }
+  | { readonly change: 'set_takes_spare'; readonly order: string; readonly takes_spare: boolean }
   | { readonly change: 'assign'; readonly keepers: readonly string[]; readonly order: string | null }
   | { readonly change: 'replace_model'; readonly service: string; readonly model: string; readonly with: ReplacementBody }
   | { readonly change: 'set_service'; readonly service: string; readonly accounts: readonly string[]; readonly start: ServiceStartName }

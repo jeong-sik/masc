@@ -51,6 +51,7 @@ export const modelsScreenQueryNode = graphql`
         }
         resumesAt
         spareUnreached
+        takesSpare
         goesOnToSpare
       }
       services {

@@ -48,6 +48,7 @@ type order = {
   steps : step list;
   answers_now : position option;
   resumes_at : float option;
+  takes_spare : bool;
   goes_on_to_spare : bool;
   spare_unreached : int list;
 }

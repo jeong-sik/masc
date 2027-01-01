@@ -497,8 +497,8 @@ let passing_over settings unable = function
 let agreed_to_lose = function
   | Set (Disconnect_account { account = _; with_steps }) -> with_steps
   | Set
-      ( Rename_order _ | Set_default _ | Set_spare _ | Set_context_cap _ | Describe_model _
-      | Forget_model _ | Enable_account _ | Label_account _ | Limit_account _ | Enable_job _
+      ( Rename_order _ | Set_default _ | Set_spare _ | Set_takes_spare _ | Set_context_cap _
+      | Describe_model _ | Forget_model _ | Enable_account _ | Label_account _ | Limit_account _ | Enable_job _
       | Limit_job _ )
   | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | New_order _
   | Limit_order _ | Remove_order _ | Remove_orders _
@@ -512,7 +512,7 @@ let afresh = function
   | Set (Disconnect_account { account; with_steps = _ }) ->
       Set (Disconnect_account { account; with_steps = [] })
   | ( Set
-        ( Rename_order _ | Set_default _ | Set_spare _ | Set_context_cap _
+        ( Rename_order _ | Set_default _ | Set_spare _ | Set_takes_spare _ | Set_context_cap _
         | Describe_model _ | Forget_model _ | Enable_account _ | Label_account _
         | Limit_account _ | Enable_job _ | Limit_job _ )
     | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | New_order _

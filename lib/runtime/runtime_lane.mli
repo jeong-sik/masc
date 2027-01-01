@@ -30,14 +30,22 @@ type step =
 type t =
   { id : string
   ; steps : step list
+  ; takes_spare : bool
+    (** Whether a walk that nobody here answers may go on into the spare lane
+        ([spare] of the order, on unless it says [false]). *)
   }
 
 (** A lane of one step. *)
 val make : ?order:order -> id:string -> string list -> t
 
-val of_steps : id:string -> step list -> t
+val of_steps : ?takes_spare:bool -> id:string -> step list -> t
 val id : t -> string
 val steps : t -> step list
+val takes_spare : t -> bool
+
+(** The lane that calls [runtime_ids] one after another in the place of its
+    steps. All else it says stays. *)
+val in_sequence : runtime_ids:string list -> t -> t
 
 (** [Spread_by_keeper] when any step spreads. *)
 val order : t -> order
@@ -62,7 +70,8 @@ type walk = private
 val own_walk : ?keeper_name:string -> t -> walk
 
 (** [lane]'s candidates, then [spare]'s in [spare]'s own order, each once,
-    keeping only the spare candidates [admit] takes. *)
+    keeping only the spare candidates [admit] takes. [lane]'s alone when it
+    does not take the spare. *)
 val with_spare : ?keeper_name:string -> admit:(string -> bool) -> t -> spare:t -> walk
 
 (** [own], then [spare]. *)

@@ -115,6 +115,41 @@ let test_an_operator_walk_goes_on_into_the_spare_lane () =
     Alcotest.(check (list string)) "a walk that keeps to its assignment has no spare"
       [ "own_a.wide_model"; "own_b.wide_model" ] own_only.Keeper_walk_order.order)
 
+(* What the Keepers of such an order read stays with the accounts it names, also
+   while every one of them rests. The other orders go on as before. *)
+let test_an_order_off_the_spare_keeps_its_turns_to_itself () =
+  let toml =
+    runtime_toml_spare_lane
+    ^ {|
+[runtime.orders.apart]
+spare = false
+steps = [
+  { service = "own_a", model = "wide_model" },
+  { service = "own_b", model = "wide_model" },
+]
+|}
+  in
+  with_spare_lane ~toml (fun () ->
+    let walk assignment =
+      match
+        Keeper_walk_order.assignment_walk_order ~spill:Runtime.Operator_keeper_spill
+          ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) assignment
+      with
+      | Error _ -> Alcotest.fail "the lane resolves"
+      | Ok walk -> walk.Keeper_walk_order.order
+    in
+    let own = [ "own_a.wide_model"; "own_b.wide_model" ] in
+    Alcotest.(check (list string)) "its own candidates alone" own (walk "apart");
+    List.iter
+      (fun id ->
+         Runtime_candidate_backpressure.note_rate_limit
+           ~candidate:(spare_lane_candidate id) ~retry_after:(Some 3600.))
+      own;
+    let calls_another id = not (List.exists (String.equal id) own) in
+    Alcotest.(check bool) "nobody else while they rest" false
+      (List.exists calls_another (walk "apart"));
+    Alcotest.(check bool) "another order goes on" true (List.exists calls_another (walk "mine")))
+
 (* Without [runtime].spare an operator Keeper's walk is the walk it always was. *)
 let test_without_a_spare_an_operator_walk_keeps_its_lane () =
   with_runtime_config runtime_toml_with_lane (fun () ->
@@ -1512,6 +1547,8 @@ let suites =
             test_an_operator_walk_goes_on_into_the_spare_lane
       ; Alcotest.test_case "a short 429 on a lone candidate sends an operator turn to the spare"
             `Quick test_a_short_429_on_a_lone_candidate_sends_an_operator_turn_to_the_spare
+      ; Alcotest.test_case "an order off the spare keeps its turns to itself" `Quick
+          test_an_order_off_the_spare_keeps_its_turns_to_itself
       ; Alcotest.test_case "without a spare an operator walk keeps its lane" `Quick
             test_without_a_spare_an_operator_walk_keeps_its_lane
       ; Alcotest.test_case "an effect fence holds the walk before the spare" `Quick

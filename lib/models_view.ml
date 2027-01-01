@@ -29,6 +29,7 @@ type order =
   ; steps : step list
   ; answers_now : position option
   ; resumes_at : float option
+  ; takes_spare : bool
   ; goes_on_to_spare : bool
   ; spare_unreached : int list
   }
@@ -374,6 +375,7 @@ let order_view ~now ~step_of readings (order : Runtime_schema.order) =
     ; steps
     ; answers_now
     ; resumes_at
+    ; takes_spare = order.takes_spare
     ; goes_on_to_spare = false
     ; spare_unreached = []
     }
@@ -771,13 +773,13 @@ let load ~now ~(config : Workspace.config) ~described ~asked ~patches =
       ( Option.bind spare (fun spare -> List.assoc_opt spare positions)
       , snapshot.rs_resolve_assignment order.name )
     with
-    | Some places, `Lane lane ->
+    | Some places, `Lane lane when order.takes_spare ->
       let walk = Runtime.lane_walk ~spill:Operator_keeper_spill lane in
       { order with
         goes_on_to_spare = not (List.is_empty walk.spare)
       ; spare_unreached = unreached readings ~walked:(Runtime_lane.walk_ids walk) places
       }
-    | Some _, `Missing | None, (`Lane _ | `Missing) -> order
+    | Some _, (`Lane _ | `Missing) | None, (`Lane _ | `Missing) -> order
   in
   (* A server that waits for settings gives nobody a route. These have them. *)
   let assignments, target_of =

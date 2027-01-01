@@ -290,7 +290,7 @@ let answered_by step (s : step) : position =
   let account = (List.hd s.calls).account in
   { step; account; runtime_id = account ^ ".model" }
 
-let order ?context_limit ?answers_now ?resumes_at
+let order ?context_limit ?answers_now ?resumes_at ?(takes_spare = true)
     ?(goes_on_to_spare = true) ?(spare_unreached = []) ?window name steps : order =
   {
     name;
@@ -299,6 +299,7 @@ let order ?context_limit ?answers_now ?resumes_at
     steps;
     answers_now;
     resumes_at;
+    takes_spare;
     goes_on_to_spare;
     spare_unreached;
   }

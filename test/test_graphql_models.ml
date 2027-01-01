@@ -174,7 +174,7 @@ let with_jobs ?(text = settings_with_jobs) f =
 let query =
   {|{ modelSettings {
       generatedAt revision running changedRevision refusal contextCap defaultOrder spareOrder
-      orders { name contextLimit window resumesAt goesOnToSpare spareUnreached
+      orders { name contextLimit window resumesAt takesSpare goesOnToSpare spareUnreached
         steps { service model effort thinking ownAccounts window refusal
           request { key valueJson }
           calls { account runtimeId enabled standing { state cause until { at by } } } }
@@ -810,6 +810,21 @@ let test_a_spare_with_nobody_new_is_not_gone_on_into () =
   check json "and none of them for want of a window" (`List []) (member "spareUnreached" main);
   check json "so its Keeper calls each once" (`List [ place "main" "second" second ])
     (keeper_of settings "follower" |> member "nextAfter")
+;;
+
+let test_an_order_off_the_spare_waits_for_its_own () =
+  with_settings ~text:(with_part "[runtime.orders.main]\n" "[runtime.orders.main]\nspare = false\n")
+  @@ fun ~config ~config_path:_ ->
+  let now = Unix.gettimeofday () in
+  List.iter (spend ~resets_at:(now +. 3600.)) [ first; second ];
+  let settings = settings config in
+  let main = order_of settings "main" in
+  check json "the order says so" (`Bool false) (member "takesSpare" main);
+  check json "no turn goes on" (`Bool false) (member "goesOnToSpare" main);
+  check json "and not for want of a window" (`List []) (member "spareUnreached" main);
+  let follower = keeper_of settings "follower" in
+  check json "its Keeper calls nobody else" `Null (member "next" follower);
+  check (float 1.) "and waits for its own" (now +. 3600.) (follower |> member "resumesAt" |> to_float)
 ;;
 
 (* A turn is built for the windows of its own order. *)
@@ -2126,6 +2141,10 @@ let () =
             "a spare with nobody new is not gone on into"
             `Quick
             test_a_spare_with_nobody_new_is_not_gone_on_into
+        ; test_case
+            "an order off the spare waits for its own"
+            `Quick
+            test_an_order_off_the_spare_waits_for_its_own
         ; test_case
             "a narrow spare is not gone on into"
             `Quick

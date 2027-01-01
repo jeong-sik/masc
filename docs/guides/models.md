@@ -140,6 +140,21 @@ called every step of its own order, its turn goes on with the steps of the spare
 that its own order does not have. A step that takes less text than the narrowest
 step of its own order is left out.
 
+An order can stay off the spare one. Use this when its Keepers read something that
+only the accounts of that order may see:
+
+```toml
+[runtime.orders.household]
+spare = false
+steps = [
+  { service = "claude-code", model = "claude-sonnet-5-6", accounts = ["claude-second"] },
+]
+```
+
+When none of its accounts answers, its Keepers wait or the turn fails, and nobody
+else is called. On the Models screen this is **Stay off the spare order** in the menu
+of the order.
+
 ### People with an account of their own
 
 On a server that people sign in to, a person can connect their own account. They

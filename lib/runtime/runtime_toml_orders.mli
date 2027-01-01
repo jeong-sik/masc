@@ -46,6 +46,9 @@ val row_of_step : Runtime_schema.order_step -> (string * Toml_line_editor.value)
 val max_context_key : string
 (** The [\[runtime\]] key of the cap, and an order's key for its own. *)
 
+val takes_spare_key : string
+(** An order's key that says whether its turns go on in the spare order. *)
+
 val ask_account :
   orders:Runtime_schema.orders ->
   service:Runtime_service.t ->

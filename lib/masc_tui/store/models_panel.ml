@@ -176,6 +176,17 @@ let item ~ko ~en does = { words = Say.make ~ko ~en; now = ""; does }
 let value settings ~ko ~en value =
   { words = Say.make ~ko ~en; now = Models_value.now settings value; does = Write value }
 
+(* Nothing to choose while there is no spare order, except to take the word back. *)
+let going_on (settings : Wire_models.t) name =
+  let turn takes_spare = Save (Set (Set_takes_spare { order = name; takes_spare })) in
+  let is_it (o : order) = String.equal o.name name in
+  match List.find_opt is_it settings.orders, settings.spare_order with
+  | Some { takes_spare = false; _ }, (Some _ | None) ->
+      [ item ~ko:"예비 순서로 넘어가기" ~en:"Go on to the spare order" (turn true) ]
+  | Some { takes_spare = true; _ }, Some spare when not (String.equal spare name) ->
+      [ item ~ko:"예비 순서로 넘어가지 않기" ~en:"Stay off the spare order" (turn false) ]
+  | Some { takes_spare = true; _ }, (Some _ | None) | None, (Some _ | None) -> []
+
 let order_menu (settings : Wire_models.t) order =
   let is which = Option.equal String.equal which (Some order) in
   let everybody_is_here =
@@ -205,6 +216,9 @@ let order_menu (settings : Wire_models.t) order =
          else
            item ~ko:"예비 순서로 지정" ~en:"Set as spare order"
              (Save (Set (Set_spare { order = Some order }))));
+      ];
+      going_on settings order;
+      [
         item ~ko:"이름 변경" ~en:"Rename" (Write (Name_of_order order));
         item ~ko:"삭제" ~en:"Delete" (Remove order);
       ];

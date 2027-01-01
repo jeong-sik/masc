@@ -26,7 +26,7 @@ let answer =
         "calls": [], "refusal": "the catalog does not say how large its window is" }
     ],
     "answersNow": null, "resumesAt": 1797914400.0,
-    "goesOnToSpare": true, "spareUnreached": []
+    "takesSpare": true, "goesOnToSpare": true, "spareUnreached": []
   }],
   "services": [{
     "name": "claude-code", "label": "Claude Code", "kind": "CLIENT", "start": "BY_KEEPER",

@@ -194,6 +194,11 @@ let change json =
     let* _ = only [ "order" ] in
     let+ order = Fields.required_nullable_nonblank_string_field json "order" in
     Set_spare order
+  | "set_takes_spare" ->
+    let* _ = only [ "order"; "takes_spare" ] in
+    let* order = nonempty json "order" in
+    let+ takes_spare = Fields.required_bool_field json "takes_spare" in
+    Set_takes_spare { order; takes_spare }
   | "assign" ->
     let* _ = only [ "keepers"; "order" ] in
     let* order = Fields.required_nullable_nonblank_string_field json "order" in
@@ -354,6 +359,8 @@ let change_fields : change -> string * json_fields = function
   | Remove_order order -> "remove_order", [ "order", text order ]
   | Set_default order -> "set_default", [ "order", text order ]
   | Set_spare order -> "set_spare", [ "order", Json_encode.option text order ]
+  | Set_takes_spare { order; takes_spare } ->
+    "set_takes_spare", [ "order", text order; "takes_spare", `Bool takes_spare ]
   | Assign { keepers; order } ->
     ( "assign"
     , [ "keepers", texts (List.map Keeper_id.Keeper_name.to_string keepers)

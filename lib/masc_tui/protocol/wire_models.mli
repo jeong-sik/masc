@@ -75,9 +75,10 @@ type order = {
   steps : step list;
   answers_now : position option;
   resumes_at : float option;
-  goes_on_to_spare : bool;
-      (** Whether a turn of this order that nobody in it answers goes on to the
+  takes_spare : bool;
+      (** Whether the order lets a turn that nobody in it answers go on to the
           spare one. *)
+  goes_on_to_spare : bool;  (** Whether such a turn does go on there. *)
   spare_unreached : int list;
       (** The steps of the spare order, counted from 0, that a turn of this order
           does not go on to: it may be longer than they read at once. *)

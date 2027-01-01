@@ -44,9 +44,12 @@ type order =
     (** When [answers_now] is [None], the first of the times the providers
         stated at which a turn is answered. [None] too when that takes a
         person. *)
+  ; takes_spare : bool
+    (** Whether the order lets a turn that nobody here answers go on in the
+        spare one. *)
   ; goes_on_to_spare : bool
-    (** Whether a turn that nobody here answers goes on in the spare order.
-        [false] when there is none, for the spare order itself, when it has
+    (** Whether such a turn does go on there. [false] when the order does not
+        let it, when there is no spare, for the spare order itself, when it has
         nobody for this one but those already called here, and while the server
         runs none of these settings ({!file}). *)
   ; spare_unreached : int list

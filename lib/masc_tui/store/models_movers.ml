@@ -28,7 +28,7 @@ let moves (settings : Wire_models.t) (edit : Models_edit.t) =
   | Remove_order { keepers_to = None; _ }
   | Remove_orders _
   | Set
-      ( Rename_order _ | Set_spare _ | Set_context_cap _ | Describe_model _ | Forget_model _
+      ( Rename_order _ | Set_spare _ | Set_takes_spare _ | Set_context_cap _ | Describe_model _ | Forget_model _
       | Enable_account _ | Label_account _ | Limit_account _ | Disconnect_account _
       | Enable_job _ | Limit_job _ )
   | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _

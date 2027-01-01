@@ -50,7 +50,7 @@ let prioritize ~name_of ~keeper_name choice lane =
     (* The person chose a model, so every account that answers it comes before
        another model does. *)
     let first, rest = List.partition chosen (ordered ~keeper_name lane) in
-    Ok (Runtime_lane.make ~id:choice.route (first @ rest)))
+    Ok (Runtime_lane.in_sequence ~runtime_ids:(first @ rest) lane))
   else Error stale
 ;;
 

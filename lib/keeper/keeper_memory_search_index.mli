@@ -4,8 +4,8 @@
     supplied texts, asks it for every text holding any whitespace-separated term of
     the query, and drops the table. SQLite supplies trigram candidates and
     BM25 scores. {!String_util.Memory_term} defines the lexical boundaries.
-    For indexed ASCII alphabetic words, SQLite's Porter tokenizer also
-    retrieves related forms. Literal evidence never includes a word solely
+    For an indexed ASCII alphabetic word absent from this corpus, SQLite's
+    Porter tokenizer retrieves related forms. Literal evidence never includes a word solely
     because its stem matched. Per-Keeper cached
     ranking checks the supplied facts against the stored content digest.
 

@@ -490,6 +490,11 @@ let test_transient_ranks_like_the_persistent_index () =
     ; "redeploys on tuesday"
     ; "CAFÉ by the lake"
     ; "xcafé"
+    ; "The operator is responsible for the local ferry terminal."
+    ; "operation"
+    ; "suboperator"
+    ; "new"
+    ; "daily news"
     ]
   in
   let facts = List.map fact claims in
@@ -517,7 +522,15 @@ let test_transient_ranks_like_the_persistent_index () =
       "migration RC db"; "release 가 CI"; "absent DB"; "absent ZZ"; "schema CI";
       "pipeline service migration 보류한다 policy release 끝났다 notes CI";
       "cat"; "task-1"; "CAT task-1"; "cat cat schema DB"; "task-1 CI"; "ask-1";
-      "deploy"; "deployed task-1"; "café"; "CAFÉ deploy" ];
+      "deploy"; "deployed task-1"; "café"; "CAFÉ deploy"; "operator"; "news";
+      "operator deploy"; "OPERATOR operator deployed" ];
+  Alcotest.(check (list string)) "stem siblings never crowd an existing word out of a page"
+    [List.nth claims 17] (List.map fst (persistent ~limit:1 "operator"));
+  Alcotest.(check (list string)) "an ordinary word cannot hide a longer word with the same stem"
+    ["daily news"] (List.map fst (persistent "news"));
+  Alcotest.(check (list string)) "fallback is per word, also when the query has an exact match"
+    (List.sort String.compare [List.nth claims 17; "gamma deploys on friday"])
+    (List.sort String.compare (List.map fst (persistent "operator deploy")));
   Alcotest.(check (list string)) "a related form without a trigram match still answers"
     ["gamma deploys on friday"] (List.map fst (persistent "deployed"));
   Alcotest.(check (list string)) "an interior occurrence cannot remove a Unicode fold"

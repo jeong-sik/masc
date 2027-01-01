@@ -782,6 +782,14 @@ async function checkChatPositions({ page, origin, base, capture, size }) {
   const reply_id = 'forecast'
   const turn_ref = 'forecast#9'
   const now = Math.floor(Date.now() / 1000)
+  const searchId = 'station-deploy'
+  const search = {
+    query: 'deploy', source: 'current', match_count: 1, truncated: false,
+    matches: [{ store: 'current_memory_snapshot', memory_id: 'sha256:' + 'd'.repeat(64),
+      text: 'The team deploys the sensor on Friday.' }],
+    selection_evidence: { eligible_matches: 1, page_offset: 0, source_unverified: 0, source_changed: 0,
+      duplicate_matches_removed: 0, match_reasons: ['index_only'] },
+  }
   const parts = [
     { kind: 'system_prompt', text: '관측 데이터를 확인하세요.' },
     { role: 'user', text: '오늘 기록을 비교해 주세요.' },
@@ -789,13 +797,16 @@ async function checkChatPositions({ page, origin, base, capture, size }) {
     { role: 'tool', blocks: ['북쪽 관측소', '남쪽 관측소'].map((content, n) =>
       ({ type: 'tool_result', tool_use_id: 'station-' + n, is_error: false, content })) },
     { role: 'user', origin: 'outside_context', text: '관측은 매일 오전 9시입니다.' },
+    { role: 'assistant', blocks: [{ type: 'tool_use', name: 'keeper_memory_search', id: searchId, input: { query: search.query } }] },
+    { role: 'tool', call: searchId, blocks: [{ type: 'tool_result', tool_use_id: searchId, is_error: false,
+      content: JSON.stringify(search), tool_result_json: search }] },
   ].map((sample, index) => {
     const text = sample.kind ? sample.text : JSON.stringify({
-      role: sample.role, content_blocks: sample.blocks ?? [{ type: 'text', text: sample.text }],
+      role: sample.role, tool_call_id: sample.call, content_blocks: sample.blocks ?? [{ type: 'text', text: sample.text }],
     })
     const part = { index, kind: sample.kind ?? 'message', role: sample.role, origin: sample.origin,
       bytes: Buffer.byteLength(text), sha256: createHash('sha256').update(text).digest('hex') }
-    return { text, part }
+    return { text, part, memory_search_tool_use_id: sample.call }
   })
   const reads = []
   await page.route(url => url.origin === origin && url.pathname.startsWith(base), route => {
@@ -820,7 +831,7 @@ async function checkChatPositions({ page, origin, base, capture, size }) {
         parts: parts.map(row => row.part),
         automatic_memory_digest: { part_index: 4, snapshot_revision: 9,
           facts: [{ memory_id: 'sha256:' + 'a'.repeat(64), fact_version: 'sha256:' + 'f'.repeat(64) }] },
-        wire_message_rows: { chat: { history_length: 4, system_prefix: true, source_by_row: [0, 1, 2, 2, 3] } },
+        wire_message_rows: { chat: { history_length: 6, system_prefix: true, source_by_row: [0, 1, 2, 2, 3, 4, 5] } },
       } })
     }
     if (url.pathname === base + 'reply-evidence/part') {
@@ -854,4 +865,11 @@ async function checkChatPositions({ page, origin, base, capture, size }) {
   await row(6).getByRole('button').click()
   await evidence.getByText('관측은 매일 오전 9시입니다.', { exact: true }).waitFor()
   assert.deepEqual(reads, [3, 4])
+  await row(8).getByRole('button').click()
+  const hits = evidence.getByRole('list', { name: '기억 검색 반환 순서' })
+  await hits.getByText(search.matches[0].text, { exact: true }).waitFor()
+  await hits.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  assert(await hits.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+  assert.deepEqual(reads, [3, 4, 6])
+  await capture(page, size + '-keeper-memory-spelling')
 }

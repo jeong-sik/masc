@@ -554,7 +554,9 @@ let test_memory_term_boundaries () =
   let deploy = response "deploy" in
   Alcotest.(check (list string)) "an English inflection still finds the action"
     ["alpha deploys tuesday"] (match_texts deploy);
-  check_current_search_selection ~eligible:1 ~offset:0 ~reasons:["query_terms"] deploy;
+  check_current_search_selection ~eligible:1 ~offset:0 ~reasons:["index_only"] deploy;
+  check_current_search_selection ~eligible:1 ~offset:0 ~reasons:["query_terms"]
+    (response "deploy tuesday");
   let partial = response "cat alpha" in
   check_current_search_selection ~eligible:3 ~offset:0
     ~reasons:["query_terms"; "query_terms"; "query_terms"] partial;

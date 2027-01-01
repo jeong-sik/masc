@@ -2,7 +2,7 @@
 
 type coverage = Complete | Index_unavailable
 
-type reason = Unfiltered | Whole_query | All_terms | Query_terms
+type reason = Unfiltered | Whole_query | All_terms | Query_terms | Index_only
 
 type 'a t =
   { hits : ('a * reason) list

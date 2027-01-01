@@ -230,6 +230,35 @@ let test_term_coverage_and_privacy () =
   | _ -> fail "expected one Unicode trigram hit"
 ;;
 
+let test_spelling_before_stemming () =
+  with_workspace @@ fun base_path ->
+  let module Search = Masc.World_memory_search in
+  let lookup reads_keeper =
+    let page = world (Search.find ~reads_keeper ~base_path ~query:"operator"
+        ~limit:Search.default_limit) in
+    List.map (function
+      | Search.Fact_hit (hit, _) -> hit.target_id, hit.score
+      | Search.Resource_hit _ -> fail "unexpected resource") page.hits
+  in
+  let reader = String.equal keeper_name in
+  let related = ["operation"; "operate"; "operating"; "operative"; "one operation"] in
+  List.iteri (fun i word -> ignore (publish base_path keeper_name (Float.of_int (i + 1)) word)) related;
+  ignore (publish base_path keeper_name 6. "cooperator");
+  let fallback = lookup reader in
+  check int "the related words can fill a page" Search.default_limit (List.length fallback);
+  let exact = publish base_path "writer" 7.
+      "The operator responsible for the long distance passenger line is named in the agreement." in
+  check (list string) "a short stem sibling cannot displace the requested word"
+    [exact] (List.map fst (lookup (Fun.const true)));
+  check (list (pair string (float 0.))) "an unreadable exact spelling cannot suppress or reorder the fallback"
+    fallback (lookup reader);
+  let page = read base_path (`Assoc ["query", `String "operator"]) in
+  check (list string) "the literal record remains on the Keeper's first page"
+    [exact] (List.map (field "target_id") (items "matches" page));
+  check (list int) "its displayed position is backed by the literal word"
+    [0] (List.map Json.to_int (items "all_terms_positions" page))
+;;
+
 let test_coverage_does_not_override_rank () =
   with_workspace @@ fun base_path ->
   let put i text = publish base_path keeper_name (float_of_int i) text in
@@ -810,6 +839,8 @@ let () =
       [ test_case "Curator source groups and conflicts remain separate from World edges" `Quick
           test_visible_curator_classification_of_world_sources
       ; test_case "visible term coverage" `Quick test_term_coverage_and_privacy
+      ; test_case "a visible exact spelling suppresses only its own fallback" `Quick
+          test_spelling_before_stemming
       ; test_case "term coverage follows ranked hits across a page" `Quick test_coverage_does_not_override_rank
       ; test_case "a reply keeps the words searched at the time" `Quick test_recorded_search_words
       ; test_case "trigram frequency excludes private resources before pagination" `Quick

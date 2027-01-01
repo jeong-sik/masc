@@ -245,14 +245,24 @@ module Memory_term = struct
     | Some (false, false) -> contains_substring_ci text term
     | Some edges -> Option.is_some (query_term_from term edges text 0)
 
-  let has_interior_ci ~term =
+  type occurrences = Absent | Interior_only | Aligned_only | Both
+
+  let observe_ci ~term =
     let find = query_term_from term (false, false) in
-    let rec check text pos =
-      match find text pos with
-      | None -> false
-      | Some at -> not (aligned_at text ~token:term ~at) || check text (at + 1)
+    let rec check seen text pos =
+      if seen = Both then Both
+      else match find text pos with
+      | None -> seen
+      | Some at ->
+        let next = match seen, aligned_at text ~token:term ~at with
+          | (Absent | Aligned_only), true -> Aligned_only
+          | (Absent | Interior_only), false -> Interior_only
+          | Interior_only, true | Aligned_only, false | Both, _ -> Both
+        in
+        check next text (at + 1)
     in
-    if needs_boundaries term then fun text -> check text 0 else Fun.const false
+    if String.length term = 0 then fun seen _ -> seen
+    else fun seen text -> check seen text 0
 end
 
 let contains_query_term_ci haystack term =

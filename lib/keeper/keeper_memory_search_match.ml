@@ -1,7 +1,7 @@
 module Names = Set.Make (String)
 
 type coverage = Complete | Index_unavailable
-type reason = Unfiltered | Whole_query | All_terms | Query_terms
+type reason = Unfiltered | Whole_query | All_terms | Query_terms | Index_only
 
 type 'a t =
   { hits : ('a * reason) list
@@ -40,7 +40,8 @@ let select ?file_path_of ~rank ~claim_of ~query items =
       let reason =
         if direct item || String_util.Memory_term.contains_ci claim query then Whole_query
         else if terms <> [] && List.for_all holds terms then All_terms
-        else Query_terms
+        else if List.exists holds terms then Query_terms
+        else Index_only
       in
       item, reason
     in

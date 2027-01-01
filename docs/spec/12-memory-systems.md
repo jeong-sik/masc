@@ -373,7 +373,12 @@ end of an ASCII alphanumeric run. Thus `task-1` finds `task-1을` and excludes
 a commit or the complete label for `v0.96.0`. Korean search remains literal
 within a word. For indexed English words made entirely of letters the
 [SQLite Porter tokenizer](https://www.sqlite.org/fts5.html#porter_tokenizer)
-retrieves whole words with the same stem. It can find `deploys` for `deploy`.
+retrieves whole words with the same stem only if the requested word
+has no aligned occurrence in the indexed corpus. This is per term.
+It can find `deploys` for `deploy` even in a query containing other known
+words. When `operator` occurs, `operation` cannot displace it. When only
+`operation` occurs, this spelling fallback can return it despite the
+difference in meaning. To search a specific variation, enter that form.
 The same index is used for Discord recall after restricting personal claims
 to the sender and conversation. A shared vocabulary is built only from the
 documents this reader can read.
@@ -392,7 +397,8 @@ A duplicate of a match or a miss counts once. Keeper search computes
 frequencies over the indexed claims. If ranking fails, a partial literal scan keeps store order
 and indicates incomplete coverage. For current results the ordered
 `selection_evidence.match_reasons` distinguishes `whole_query`, `all_terms`,
-`query_terms` and `unfiltered`. A hit can share a term with an unrelated event.
+`query_terms` (some literal terms), `index_only` (none) and `unfiltered`.
+A hit can share a term with an unrelated event.
 It returns exact fact identities and derivation support. The
 `keeper_memory_retract` tool accepts one of those ordinary-current identities
 plus a non-empty reason, atomically removes it, and records every derived fact

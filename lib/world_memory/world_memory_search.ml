@@ -251,19 +251,19 @@ let reader_scores documents expression =
 ;;
 
 let rank plan terms (documents, raw, excluded) =
-  (* The captured FTS hits are already authorized. Detect collisions
-     only in these rows. Hidden documents cannot choose the scorer. *)
-  let collision term =
-    let interior = Fts5_query.interior ~term in
-    Ok (Seq.exists (fun key ->
+  (* Hidden documents can neither suppress a fallback nor choose the
+     scorer. Only inspect already authorized trigram candidates. *)
+  let probe term =
+    let inspect = Fts5_query.probe_field ~term in
+    Ok (Hashtbl.fold (fun key _ seen ->
       let row, _ = Hashtbl.find documents key in
-      interior row.title || interior row.body || interior row.facets)
-      (Hashtbl.to_seq_keys raw))
+      inspect (inspect (inspect seen row.title) row.body) row.facets)
+      raw String_util.Memory_term.Absent)
   in
   let module Vocabulary = Fts5_query.Vocabulary in
   let* words =
     if not (Vocabulary.needed plan) || Hashtbl.length documents = 0 then
-      Fts5_query.for_corpus plan ~related:(fun _ -> Ok []) ~collision
+      Fts5_query.for_corpus plan ~related:(fun _ -> Ok []) ~probe
     else
       (* The shared FTS index also covers other readers. Build the
          vocabulary from this read's checked documents, field by field. *)
@@ -271,10 +271,13 @@ let rank plan terms (documents, raw, excluded) =
         let texts = Hashtbl.to_seq_values documents
           |> Seq.concat_map (fun (row, _) -> List.to_seq [row.title; row.body; row.facets]) in
         let available result = Result.map_error (fun detail -> World_memory_db.Db_unavailable detail) result in
-        let* () = Sql.transaction db Sqlite_statement.Write (fun () ->
-          available (Vocabulary.replace db texts)) in
-        Fts5_query.for_corpus plan ~related:(fun term -> available (Vocabulary.related db term))
-          ~collision)
+        let prepare = lazy (Sql.transaction db Sqlite_statement.Write (fun () ->
+          available (Vocabulary.replace db texts))) in
+        let related term =
+          let* () = Lazy.force prepare in
+          available (Vocabulary.related db term)
+        in
+        Fts5_query.for_corpus plan ~related ~probe)
   in
   let+ scores =
     match Fts5_query.matching words with

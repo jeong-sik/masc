@@ -33,18 +33,21 @@ end
 
 val for_corpus :
   words -> related:(string -> (string list, 'error) result) ->
-  collision:(string -> (bool, 'error) result) -> (words, 'error) result
-(** Count terms with disallowed interior occurrences or related English
-    forms against the text. Each family has one document frequency.
-    Probe each distinct spelling before exclusions and limits. *)
+  probe:(string -> (String_util.Memory_term.occurrences, 'error) result) ->
+  (words, 'error) result
+(** Probe each distinct spelling before exclusions and limits. Request
+    related English words only for terms with no aligned occurrence
+    in this corpus. Count a fallback family as one document frequency. *)
 
 val occurrences : words -> term:string -> string -> int
 (** Count aligned starts of a term or its forms. The original query
     remains the sole input to literal evidence. *)
 
-val interior : term:string -> string -> bool
-(** Detect a rejected indexed occurrence with the case folding used
-    when counting. This does not broaden literal evidence. *)
+val probe_field :
+  term:string -> String_util.Memory_term.occurrences ->
+  string -> String_util.Memory_term.occurrences
+(** Accumulate the term's indexed occurrences using the same case folding
+    as the scorer. This does not broaden literal evidence. *)
 
 val counted_terms : words -> (string * int) list
 (** The counted terms and multiplicities used by both scoring paths, in

@@ -61,7 +61,7 @@ end
 (* SQLite records every trigram occurrence. A term with an interior
    occurrence needs a new document frequency, even if the offending row
    will never be shown. Do not also keep its uncorrected SQLite score. *)
-let for_corpus words ~related ~collision =
+let for_corpus words ~related ~probe =
   let module Terms = Set_util.StringMap in
   let open Result.Syntax in
   let rec loop seen indexed counted forms = function
@@ -74,12 +74,18 @@ let for_corpus words ~related ~collision =
         match Terms.find_opt key seen with
         | Some verify -> Ok (verify, seen, forms)
         | None ->
-          let* variants = if Vocabulary.alphabetic key then related key else Ok [] in
-          match variants with
-          | _ :: _ -> Ok (true, Terms.add key true seen, Terms.add key variants forms)
-          | [] ->
-            let+ verify = collision key in
-            verify, Terms.add key verify seen, forms
+          let* occurrences = probe key in
+          let open String_util.Memory_term in
+          (* Porter can give different words, e.g. operator and operation,
+             the same stem. Never let a fallback compete with the spelling
+             the caller gave us, even if another spelling is more frequent. *)
+          let+ variants = match occurrences with
+            | (Absent | Interior_only) when Vocabulary.alphabetic key -> related key
+            | Absent | Interior_only | Aligned_only | Both -> Ok []
+          in
+          let verify = occurrences = Both || occurrences = Interior_only || variants <> [] in
+          let forms = if variants = [] then forms else Terms.add key variants forms in
+          verify, Terms.add key verify seen, forms
       in
       if verify then loop seen indexed (term :: counted) forms rest
       else loop seen (term :: indexed) counted forms rest
@@ -117,7 +123,12 @@ let indexed predicate ~term =
   fun text -> test (fold_indexed text)
 ;;
 
-let interior ~term = indexed String_util.Memory_term.has_interior_ci ~term
+let probe_field ~term =
+  let observe = String_util.Memory_term.observe_ci ~term:(fold_indexed term) in
+  fun seen text ->
+    if seen = String_util.Memory_term.Both then seen
+    else observe seen (fold_indexed text)
+;;
 
 let occurrences words ~term =
   match Set_util.StringMap.find_opt term words.forms with

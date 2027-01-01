@@ -46,9 +46,10 @@ module Memory_term : sig
   val iter_words : (string -> unit) -> string -> unit
   (** Visit whole ASCII alphanumeric runs in ASCII lowercase. A run
       containing digits is one identifier, never two English words. *)
-  val has_interior_ci : term:string -> string -> bool
-  (** Whether a literal occurrence would count in a trigram index but
-      fail the endpoint rule, even when another occurrence is valid. *)
+  type occurrences = Absent | Interior_only | Aligned_only | Both
+  val observe_ci : term:string -> occurrences -> string -> occurrences
+  (** Accumulate aligned and rejected starts across fields. A rejected
+      start must neither suppress a spelling fallback nor affect BM25. *)
 end
 
 val contains_all_query_terms_ci : string -> string -> bool

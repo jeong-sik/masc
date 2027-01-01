@@ -33,13 +33,14 @@ type fact_identity =
 
 (* Lexical evidence describes the selected claim. It does not decide
    which of a revision and its predecessor is still useful. *)
-type lexical_match = Query_match.reason = Unfiltered | Whole_query | All_terms | Query_terms
+type lexical_match = Query_match.reason = Unfiltered | Whole_query | All_terms | Query_terms | Index_only
 
 let lexical_match_to_string = function
   | Unfiltered -> "unfiltered"
   | Whole_query -> "whole_query"
   | All_terms -> "all_terms"
   | Query_terms -> "query_terms"
+  | Index_only -> "index_only"
 ;;
 
 (* [first_seen] is the stored insertion time. Every current fact has one, so

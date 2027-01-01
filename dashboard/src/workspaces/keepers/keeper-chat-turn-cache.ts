@@ -1,92 +1,93 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { TurnRecordsResponse } from '../../api/dashboard-turn-records'
-import { subscribeObserverResync } from '../../core/observer'
+import { isEpochCurrent } from '../../core/auth'
+import { useFollowedReads } from '../../core/followed-reads'
 import { resourceCache } from '../../core/resource-cache'
-import type { ApiError } from '../../core/transport'
-import { err } from '../../lib/result'
+import { HISTORY_READS, loadTurnRecords } from './keeper-turn-history-read'
 import { indexTurnCacheHitsByRef, keeperTurnRecordsCacheKey, type TurnCacheHitMetric } from './turn-cache-hit'
 import type { ChatTranscriptEntry } from './types'
 
 const TURN_RECORD_ROWS = 60
 
-/** The newest turn that a reply on screen has finished. */
-function latestCompletedTurn(entries: readonly ChatTranscriptEntry[]): string | null {
-  for (let i = entries.length - 1; i >= 0; i -= 1) {
-    const entry = entries[i]!
-    const isSettled =
-      !entry.deliveryState
-      || entry.deliveryState === 'Delivered'
-      || entry.deliveryState === 'Cut_recovered'
-      || entry.deliveryState === 'Failed'
-    if (entry.role === 'assistant' && entry.turnRef && isSettled) return entry.turnRef
+// History supplies Delivered explicitly. An unknown or in-flight reply
+// cannot borrow an earlier attempt's measurement for the same reference.
+function completedTurn(entry: ChatTranscriptEntry): string | null {
+  if (entry.role !== 'assistant' || !entry.turnRef) return null
+  switch (entry.deliveryState) {
+    case 'Delivered':
+    case 'Cut_recovered':
+    case 'Failed':
+      return entry.turnRef
+    case 'Queued':
+    case 'Sending':
+    case 'Pending_processing':
+    case 'Confirming_delivery':
+    case 'Streaming':
+    case undefined:
+      return null
   }
-  return null
 }
 
-/** How much of each turn's prompt came from the provider's cache, by turn. The
- *  records are read again when a turn they do not name finishes on screen. */
+function latestReply(entries: readonly ChatTranscriptEntry[]) {
+  for (let i = entries.length - 1; i >= 0; --i) {
+    const entry = entries[i]!
+    if (completedTurn(entry)) return entry
+  }
+  return undefined
+}
+
 export function useTurnCacheHits(
   keeperName: string,
   epoch: number,
-  canRead: boolean,
+  enabled: boolean,
   entries: readonly ChatTranscriptEntry[],
-): ReadonlyMap<string, TurnCacheHitMetric> {
+): (entry: ChatTranscriptEntry) => TurnCacheHitMetric | null {
   const cacheKey = keeperTurnRecordsCacheKey(keeperName, TURN_RECORD_ROWS)
   const records = resourceCache.observe<TurnRecordsResponse>(cacheKey).value
-  const knownTurns = useMemo<ReadonlySet<string>>(() => {
-    if (!canRead || records.kind !== 'value') return new Set()
-    const refs = new Set<string>()
-    for (const row of records.data.entries) {
-      if (row.record.turn_ref) refs.add(row.record.turn_ref)
-    }
-    return refs
-  }, [canRead, records])
-  const hits = useMemo<ReadonlyMap<string, TurnCacheHitMetric>>(
-    () => (canRead && records.kind === 'value' ? indexTurnCacheHitsByRef(records.data.entries) : new Map()),
-    [canRead, records],
-  )
-  const latestTurn = useMemo(() => (canRead ? latestCompletedTurn(entries) : null), [canRead, entries])
-  const isMissing = latestTurn !== null && !knownTurns.has(latestTurn)
+  const latest = enabled ? latestReply(entries) : undefined
+  const id = latest?.id
+  const turnRef = latest?.turnRef
+  // A retry can finish with the same turn number. A new reply still
+  // needs its own read even when the cached page contains that number.
+  const target = useMemo(() => id && turnRef ? { keeperName, epoch, id, turnRef } : null,
+    [keeperName, epoch, id, turnRef])
+  // A fast refresh can clear and confirm the same target in a single
+  // React batch. Commit each answer independently of the reply identity.
+  const [confirmed, setConfirmed] = useState<{ target: NonNullable<typeof target> } | null>(null)
+  const sequence = useRef(0)
+  const reload = useCallback(async (reason: 'mount' | 'sse' | 'manual') => {
+    const request = ++sequence.current
+    setConfirmed(null)
+    if (!target || !isEpochCurrent(target.epoch)) return
+    if (reason === 'sse' && resourceCache.accessDenied(cacheKey)) return
+    // A newly completed reply or an explicit change notice supersedes a
+    // cached page, even while its TTL is fresh. Join a queued re-read.
+    if (reason !== 'manual') resourceCache.invalidateKey(cacheKey)
+    const wanted = () => sequence.current === request && isEpochCurrent(target.epoch)
+      && !resourceCache.accessDenied(cacheKey)
+    const result = await loadTurnRecords(target.keeperName, TURN_RECORD_ROWS, reason, wanted)
+    if (wanted() && result.kind === 'value') setConfirmed({ target })
+  }, [cacheKey, target])
 
-  const [retry, setRetry] = useState(0)
-  const isStale = records.kind === 'value' && records.stale === true
-  const wasStale = useRef(false)
   useEffect(() => {
-    if (isStale && !wasStale.current) setRetry((n) => n + 1)
-    wasStale.current = isStale
-  }, [isStale])
-  useEffect(() => subscribeObserverResync(() => {
-    setRetry((n) => n + 1)
-  }), [])
+    void reload('mount')
+    return () => { sequence.current++ }
+  }, [reload])
 
-  const attempted = useRef<string | null>(null)
-  useEffect(() => {
-    attempted.current = null
-    wasStale.current = false
-  }, [keeperName, epoch])
-  useEffect(() => {
-    if (!canRead || !isMissing || !latestTurn) return
-    const attempt = `${keeperName}:${epoch}:${latestTurn}:${retry}`
-    if (attempted.current === attempt) return
-    attempted.current = attempt
-    // Always invalidate before fetching so a newly completed turn never coalesces into a stale in-flight read
-    resourceCache.invalidateKey(cacheKey)
-    void resourceCache.fetch(
-      cacheKey,
-      (signal) => import('./keeper-turn-evidence-api').then(
-        ({ fetchKeeperTurnRecordsApi }) => fetchKeeperTurnRecordsApi(keeperName, TURN_RECORD_ROWS, signal),
-        (cause: unknown) => err<ApiError, TurnRecordsResponse>({
-          kind: 'network',
-          status: null,
-          code: 'chunk_load_failed',
-          message: cause instanceof Error ? cause.message : String(cause),
-          retryable: true,
-          cause,
-        }),
-      ),
-      { ttlMs: 12_000, topics: ['keeper_turn', 'keeper_turns', 'keeper-prompt'], reason: 'mount' },
-    )
-  }, [canRead, keeperName, epoch, cacheKey, isMissing, latestTurn, retry])
+  useFollowedReads(HISTORY_READS, cause => {
+    if (target) void reload(cause === 'maybe_behind' ? 'manual' : 'sse')
+  }, keeperName, () => {
+    if (!target) return false
+    // Suppress a superseded read during the notice coalescing delay.
+    sequence.current++
+    setConfirmed(null)
+    return true
+  })
 
-  return hits
+  const hits = useMemo(() => target && confirmed?.target === target && records.kind === 'value' && !records.refreshError
+    ? indexTurnCacheHitsByRef(records.data.entries) : null, [target, confirmed, records])
+  return useCallback((entry: ChatTranscriptEntry) => {
+    const ref = completedTurn(entry)
+    return ref ? hits?.get(ref) ?? null : null
+  }, [hits])
 }

@@ -39,6 +39,10 @@ val accepts_input_prompt_link : Httpun.Request.t -> bool
 (** Turn records and provider manifests can expose their preparation
     receipt to an explicitly opted-in reader. This changes no permissions. *)
 
+val accepts_turn_evidence : Httpun.Request.t -> bool
+(** Exactly one [keeperTurnEvidence=retained] opts into the retained
+    turn reference check independently of prompt preparation receipts. *)
+
 val int_param : name:string -> string option -> (int option, string) result
 (** [int_param ~name raw] reads a query value as decimal digits with an
     optional leading [-]. An absent value is [Ok None]; one that does not

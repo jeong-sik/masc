@@ -53,6 +53,7 @@ describe('keeper-turn-diagnostics-relay (Query.keeperTurnDiagnostics)', () => {
       absolute_turn: 7,
       turn_ref: turnRef,
       prompt_capture_id: 'c'.repeat(64),
+      turn_ref_status: 'multiple',
     }
     const cacheHeaders: Array<RequestCache | undefined> = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -60,6 +61,8 @@ describe('keeper-turn-diagnostics-relay (Query.keeperTurnDiagnostics)', () => {
       const parsed = parseTurnRecordGql(input, init)
       expect(new URL(String(input), 'http://localhost').searchParams.getAll('keeperInputPreparation'))
         .toEqual(['promptCaptureId'])
+      expect(new URL(String(input), 'http://localhost').searchParams.getAll('keeperTurnEvidence'))
+        .toEqual(['retained'])
       expect(parsed).toEqual({ keeper, turnRef })
       return jsonRes(turnRecordRelayData(keeper, turnRef, record))
     }))
@@ -69,6 +72,7 @@ describe('keeper-turn-diagnostics-relay (Query.keeperTurnDiagnostics)', () => {
     if (ready.ok) {
       expect(ready.value.keeper).toBe(keeper)
       expect(ready.value.turn_ref).toBe(turnRef)
+      expect(ready.value.turn_ref_status).toBe('multiple')
       expect(ready.value.prompt_capture_id).toBe(record.prompt_capture_id)
     }
     expect(cacheHeaders).toEqual(['no-store'])

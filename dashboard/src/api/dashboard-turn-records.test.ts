@@ -60,6 +60,13 @@ describe('keeper turn record response', () => {
   it('distinguishes an absent, unavailable and issued preparation and rejects malformed IDs', () => {
     const read = (link: Record<string, unknown>) =>
       decodeTurnRecordsResponse(writerPayload({ ...writerRows[0]!, ...link }))?.entries[0]?.record
+    expect(read({})).not.toHaveProperty('turn_ref_status')
+    for (const state of ['unique', 'multiple', 'unverified']) {
+      expect(read({ turn_ref_status: state })?.turn_ref_status).toBe(state)
+    }
+    for (const value of [null, 1, false, 'once', {}, ['unique']]) {
+      expect(read({ turn_ref_status: value })).toBeUndefined()
+    }
     expect(read({})).not.toHaveProperty('prompt_capture_id')
     expect(read({ prompt_capture_id: null })?.prompt_capture_id).toBeNull()
     const id = 'a'.repeat(64)

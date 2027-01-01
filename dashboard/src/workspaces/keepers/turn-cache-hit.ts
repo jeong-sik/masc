@@ -20,6 +20,7 @@ import { reportedInputScope, type ReportedInputScope } from '../../lib/turn-usag
 import { isCount } from '../../lib/type-guards'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { turnChartWindow } from './turn-chart-window'
+import { groupTurnRecords, selectPromptRecord } from './turn-record-selection'
 
 export type TurnCacheHitScope = ReportedInputScope
 
@@ -126,10 +127,9 @@ export function formatTurnCacheHitTooltip(metric: TurnCacheHitMetric): string {
 
 export function indexTurnCacheHitsByRef(rows: readonly TurnRecordRow[]): ReadonlyMap<string, TurnCacheHitMetric> {
   const map = new Map<string, TurnCacheHitMetric>()
-  for (const row of rows) {
-    const ref = row.record.turn_ref
-    if (!ref) continue
-    const metric = computeTurnCacheHit(row.record)
+  for (const [ref, candidates] of groupTurnRecords(rows)) {
+    const { row } = selectPromptRecord(null, candidates)
+    const metric = computeTurnCacheHit(row?.record)
     if (metric) map.set(ref, metric)
   }
   return map

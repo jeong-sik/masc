@@ -394,7 +394,7 @@ describe('the debug companion', () => {
       if (trGql !== null && trGql.turnRef === 'trace#1') {
         exactTurnReads.push(turnRef)
         return reply(turnRecordRelayData(keeper.name, turnRef, {
-          ...sourceTurn, keeper: keeper.name, trace_id: 'trace', absolute_turn: 1, turn_ref: turnRef,
+          ...sourceTurn, turn_ref_status: 'unique', keeper: keeper.name, trace_id: 'trace', absolute_turn: 1, turn_ref: turnRef,
           usage_scope: 'per_request', input_tokens: 100_000, output_tokens: 1_000,
           cache_read_input_tokens: 85_000, cache_creation_input_tokens: undefined,
         }))
@@ -583,6 +583,7 @@ describe('the debug companion', () => {
         diff_vs_prev: null,
         record: {
           ...baseRecord,
+          turn_ref_status: 'unique',
           keeper: keeper.name,
           turn_ref: 'trace-c#3',
           trace_id: 'trace-c',
@@ -599,6 +600,7 @@ describe('the debug companion', () => {
         diff_vs_prev: null,
         record: {
           ...baseRecord,
+          turn_ref_status: 'unique',
           keeper: keeper.name,
           turn_ref: 'trace-c#2',
           trace_id: 'trace-c',
@@ -616,6 +618,7 @@ describe('the debug companion', () => {
         diff_vs_prev: null,
         record: {
           ...baseRecord,
+          turn_ref_status: 'unique',
           keeper: keeper.name,
           turn_ref: 'trace-c#1',
           trace_id: 'trace-c',
@@ -702,6 +705,7 @@ describe('the debug companion', () => {
     const chat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     await waitFor(() => expect(chat.container.textContent).toContain('Unavailable usage answer'))
     // Hidden by default until toggled in 표시 ▾ menu
+    expect(requestedEndpoints.some(url => url.includes('/turn-records'))).toBe(false)
     expect(chat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')).toHaveLength(0)
     fireEvent.click(chat.getByTestId('chat-display-menu'))
     fireEvent.click(await chat.findByTestId('chat-toggle-cache-hit'))

@@ -224,7 +224,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     const entries = [9, 8].map(turn => ({
       diff_vs_prev: null,
       record: {
-        ...fixture, keeper: 'albini', trace_id: 'trace-cmp', turn_ref: `trace-cmp#${turn}`,
+        ...fixture, keeper: 'albini', turn_ref_status: 'unique', trace_id: 'trace-cmp', turn_ref: `trace-cmp#${turn}`,
         absolute_turn: turn, ts: 1_800_000_000 + turn, runtime_profile: 'runtime-a',
         usage_scope: turn === 9 ? scope : 'per_request', input_provenance: 'measured_request',
         prompt_capture_id: turn === 9 && exact ? SHA_A : undefined,
@@ -319,7 +319,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     const row = (turn: number, read: number) => ({
       diff_vs_prev: null,
       record: {
-        ...base, keeper: 'albini', trace_id: 'trace-cmp', turn_ref: `trace-cmp#${turn}`,
+        ...base, keeper: 'albini', turn_ref_status: 'unique', trace_id: 'trace-cmp', turn_ref: `trace-cmp#${turn}`,
         absolute_turn: turn, ts: 1_800_000_000 + turn,
         usage_scope: 'per_request', input_provenance: 'measured_request',
         input_tokens: 100, output_tokens: 5, cache_read_input_tokens: read, cache_creation_input_tokens: 0,

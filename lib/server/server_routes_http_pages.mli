@@ -62,6 +62,10 @@ val accepts_addon_start_wait : Httpun.Request.t -> bool
 val accepts_input_prompt_link : Httpun.Request.t -> bool
 (** Only one [keeperInputPreparation=promptCaptureId] query parameter opts in. *)
 
+val accepts_turn_evidence : Httpun.Request.t -> bool
+(** Exactly one [keeperTurnEvidence=retained] opts into the retained
+    turn reference check independently of prompt preparation receipts. *)
+
 val handle_graphql :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
 (** Dispatches [GET /graphql] (read query execution with weak ETag / 304 when

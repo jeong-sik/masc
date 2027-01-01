@@ -317,12 +317,12 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const reads = useChatRefresh()
   const btw = useBtwQuery(keeper, { scope, operations, draft })
   const queue = useChatQueue(keeperName, epoch, { scope, messages, draft, btw, composerRef, refresh: reads.refresh })
-  const cacheHits = useTurnCacheHits(keeperName, epoch, canReadChat, entries)
   const discord = useDiscordReply(epoch, canAdminKeeper && 'accountId' in session, entries)
   const panel = useChatSidePanel({ keeperName, epoch, canReadPrivate, entries, composerRef })
   const panelWidth = useSidePanelWidth()
   const expansion = useTranscriptExpansion(scope)
   const { prefs, updatePrefs } = expansion
+  const readCacheHit = useTurnCacheHits(keeperName, epoch, canReadChat && prefs.cacheHit === 'shown', entries)
   const autonomous = useAutonomousTurns(keeperName, epoch, prefs.internal === 'shown' && canReadChat)
   const liveTurn = useLiveTurn(keeper, props.turnSnapshot)
   const { turn } = liveTurn
@@ -739,7 +739,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         prefs=${prefs}
         names=${names}
         cards=${cards}
-        cacheHit=${msg.role === 'assistant' && msg.turnRef ? cacheHits.get(msg.turnRef) ?? null : null}
+        cacheHit=${readCacheHit(msg)}
         delegation=${msg.turnRef && delegations.has(msg.id)
           ? { keeper: keeperName, turn: msg.turnRef, epoch, openTurn: panel.openCompanionForTurn,
               followApproval: delegations.get(msg.id) === 'waiting', expansion }

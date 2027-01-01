@@ -128,6 +128,12 @@ let accepts_input_prompt_link request =
   | Ok (None | Some _) | Error (`Duplicate _) -> false
 ;;
 
+let accepts_turn_evidence request =
+  match single_query_param request "keeperTurnEvidence" with
+  | Ok (Some "retained") -> true
+  | Ok (None | Some _) | Error (`Duplicate _) -> false
+;;
+
 (* [int_of_string_opt] alone also reads [0x10], [1_000] and [+5]. *)
 let decimal_int raw =
   let digits =

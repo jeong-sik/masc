@@ -1,4 +1,5 @@
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
+import type { RecordLink } from './turn-record-selection'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { isCount } from '../../lib/type-guards'
 import { matchesCapture, type CodexResume, type PromptCacheReading, type PromptCapture, type PromptCaptureIndexEntry } from './prompt-capture-wire'
@@ -76,40 +77,7 @@ export function describeCachePoint(p: CachePoint): string {
   return `${p.label} · ${formatSharePercent(p.hitPct)} · 읽기 ${p.cacheRead.toLocaleString('ko-KR')} / 입력 ${p.inputTokens.toLocaleString('ko-KR')} tok`
 }
 
-export type RecordLink = 'standalone' | 'exact' | 'turn' | 'earlier' | 'unlinked' | 'ambiguous' | 'missing'
-
 export const TURN_RECORD_ORIGIN = '이전 형식의 요청 기록입니다. 턴 번호만 일치하며 준비본 ID는 없습니다.'
-
-// A retry can reuse the turn, clock and block digests. Only the handoff
-// receipt selects a request. A legacy timestamp can rule a row out but
-// never promote it from turn-level history to an exact match.
-export function selectPromptRecord<T extends { readonly record: TurnRecordEntry }>(
-  entry: PromptCaptureIndexEntry | null | undefined, rows: readonly T[],
-): { row: T | null; link: RecordLink } {
-  if (!rows.length) return { row: null, link: 'missing' }
-  const checked = (row: T, link: 'exact' | 'standalone'): { row: T | null; link: RecordLink } => {
-    switch (row.record.prompt_capture_issue) {
-      case 'duplicate': return { row: null, link: 'ambiguous' }
-      case 'unverified': return { row: null, link: 'unlinked' }
-      case undefined: return { row, link }
-    }
-  }
-  if (!entry) return checked(rows[rows.length - 1]!, 'standalone')
-  const candidates = rows.filter(({ record }) => record.turn_ref === entry.turn_ref)
-  const exact = entry.capture_id === undefined ? [] : candidates.filter(
-    ({ record }) => record.prompt_capture_id === entry.capture_id,
-  )
-  if (exact.length === 1) return checked(exact[0]!, 'exact')
-  if (exact.length > 1) return { row: null, link: 'ambiguous' }
-  if (candidates.some(({ record }) => record.prompt_capture_id !== undefined)) {
-    return { row: null, link: 'unlinked' }
-  }
-  if (candidates.length !== 1) return { row: null, link: 'ambiguous' }
-  const legacy = candidates[0]!
-  return legacy.record.ts < entry.captured_at
-    ? { row: null, link: 'earlier' }
-    : { row: legacy, link: 'turn' }
-}
 
 export function preparationUsage(
   record: TurnRecordEntry | null, link: RecordLink, reading: CaptureReading,

@@ -12,6 +12,7 @@ let keeper_turn_record_lookup_response ~config ~keeper_name req =
   let error status code detail = Some (status, Server_refusal.json ~code detail) in
   let lookup turn_ref =
     let include_prompt_link = Server_utils.accepts_input_prompt_link req in
+    let include_turn_evidence = Server_utils.accepts_turn_evidence req in
     let reading =
       Eio_guard.with_named_switch "keeper-exact-turn-record" (fun () ->
         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
@@ -20,7 +21,8 @@ let keeper_turn_record_lookup_response ~config ~keeper_name req =
               ~keeper:keeper_name Dated_jsonl.Store.Keeper.Turn_records
           in
           let store = Dated_jsonl.open_store location in
-          let encode = Server_keeper_turn_records.client_encoder ~store ~include_prompt_link in
+          let encode = Server_keeper_turn_records.client_encoder ~store ~include_prompt_link
+              ~include_turn_evidence in
           Server_keeper_turn_records.read_exact ~store ~keeper:keeper_name ~turn_ref
           |> Result.map (fun (record, skipped) -> Option.map encode record, skipped)))
     in
@@ -117,6 +119,7 @@ let handle_records_get state req reqd name =
     | Ok limit ->
     let limit = limit |> max 1 |> min Limits.trajectory_max_limit in
     let include_prompt_link = Server_utils.accepts_input_prompt_link req in
+    let include_turn_evidence = Server_utils.accepts_turn_evidence req in
     let config = Mcp_server.workspace_config state in
     let turn_record_freshness_slo_s =
       Env_config_keeper.KeeperKeepalive.interval_sec ()
@@ -136,7 +139,8 @@ let handle_records_get state req reqd name =
         match Server_keeper_turn_records.read ~store ~limit with
         | Error error -> Error error
         | Ok (records, skipped_rows) ->
-          let encode = Server_keeper_turn_records.client_encoder ~store ~include_prompt_link in
+          let encode = Server_keeper_turn_records.client_encoder ~store ~include_prompt_link
+              ~include_turn_evidence in
           let block_json = Turn_record.prompt_block_to_json in
           let entries =
             Turn_record.entries_with_diffs records

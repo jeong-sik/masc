@@ -1580,7 +1580,10 @@ let resolve_keys names =
       | Error _ -> acc
       | Ok resolved ->
         (match Dos_machine.key_of_string name with
-         | Ok word -> Ok ((name, word) :: resolved)
+         | Ok word ->
+           (* Literal LF meant Ctrl+Enter in older replay ledgers. *)
+           let name = if name = "\n" && word = 0x1C0D then "enter" else name in
+           Ok ((name, word) :: resolved)
          | Error message -> Error (Invalid_request message)))
     (Ok [])
     names
@@ -1757,7 +1760,17 @@ let type_text ~who ~text ~steps ~until_ready =
       match clamp_steps steps with
       | Error e -> Error e
       | Ok budget ->
-        let names = List.init (String.length text) (fun i -> String.make 1 text.[i]) in
+        let length = String.length text in
+        let rec key_names i acc =
+          if i = length then List.rev acc
+          else
+            match text.[i] with
+            | '\r' when i + 1 < length && text.[i + 1] = '\n' ->
+              key_names (i + 2) ("enter" :: acc)
+            | '\r' | '\n' -> key_names (i + 1) ("enter" :: acc)
+            | c -> key_names (i + 1) (String.make 1 c :: acc)
+        in
+        let names = key_names 0 [] in
         (match resolve_keys names with
          | Error e -> Error e
          | Ok resolved ->

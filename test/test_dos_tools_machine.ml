@@ -277,6 +277,34 @@ let test_a_sequence_has_a_length () =
             [ ("text", `String (String.make 257 'a')) ])))
 ;;
 
+let test_type_treats_line_endings_as_enter () =
+  with_workspace (fun base_path ->
+    install_program ~base_path "echo.com" echo_com;
+    boot ~base_path "echo.com";
+    let result =
+      dispatch ~base_path "masc_dos_type"
+        [ ("text", `String "a\r\nb\nc\rd") ]
+    in
+    check bool "type succeeds" true (is_completed result);
+    check int "one key per line ending" 7 (int_field "keys_pressed" result);
+    check (list string) "the ledger records unambiguous Enter keys"
+      [ "a"; "enter"; "b"; "enter"; "c"; "enter"; "d" ]
+      (List.map (fun entry -> entry.Dos_lane.key_name) (Dos_lane.ledger ()));
+    let result =
+      dispatch ~base_path "masc_dos_press" [ ("keys", `List [ `String "\n" ]) ]
+    in
+    check bool "press accepts literal LF" true (is_completed result);
+    let expected_name =
+      match Dos_machine.key_of_string "\n" with
+      | Ok 0x1C0D -> "enter"
+      | Ok 0x1C0A -> "\n"
+      | _ -> fail "literal LF must resolve to Enter or Ctrl+Enter"
+    in
+    check (list string) "literal LF keeps its resolved meaning in the ledger"
+      [ "a"; "enter"; "b"; "enter"; "c"; "enter"; "d"; expected_name ]
+      (List.map (fun entry -> entry.Dos_lane.key_name) (Dos_lane.ledger ())))
+;;
+
 (* A fault while the program boots is still a
    load: the machine is installed and the loader holds the controller, so the
    answer is a result whose [boot] says it faulted, not an error that reads as
@@ -662,6 +690,7 @@ let suites =
       ; test_case "linked core is the pinned one" `Quick
             test_the_linked_core_is_the_pinned_one
       ; test_case "press" `Quick test_press_reaches_the_guest_and_the_ledger
+      ; test_case "type line endings" `Quick test_type_treats_line_endings_as_enter
       ; test_case "click reaches the guest" `Quick
             test_click_reaches_the_guest_and_the_ledger
       ; test_case "one ceiling" `Quick test_a_sequence_spends_one_ceiling_not_one_per_key

@@ -147,7 +147,7 @@ walk 는 웹 검색만 할 수 있고 주소를 열지 못한다(`lib/patch_walk
 
 - 넷 다 배선하는 사람에게 맡기는 것은 운영자가 2026-12-31 에 정했다. 자기 대본은 질문 `askc219dcb70b2b652f`, 인용 구간과 곡 추천과 기사는 질문 `askde5c6dfb6cf5adb3` 이다. 넷 다 판정하는 사람의 이름을 보는 규칙이다. 방송국이 그 이름을 알려면 패치의 영수증을 읽어야 한다.
 - 다른 날 다시 쓰는 곡 소개의 승인(`reviewed_intro`)에서도 쓴 사람과 검수자를 비교하는 조건을 지운다. 소개가 시작되기 전에 승인됐다는 조건은 남는다.
-- 라디오 안내서에 적는다. 대본을 쓰는 Keeper 를 판정 walk 의 `keeper` 로 두면 그 Keeper 의 지시문과 기억으로 자기 대본을 승인하게 된다. 인용 구간을 만들거나, 곡을 추천하거나, 기사를 쓰는 Keeper 를 두어도 자기 것이 든 대본을 승인하게 된다.
+- 라디오 안내서에 적는다. 대본을 쓰는 Keeper 를 판정 walk 의 `keeper` 로 두면 그 Keeper 의 지시문으로 자기 대본을 승인하게 된다. 인용 구간을 만들거나, 곡을 추천하거나, 기사를 쓰는 Keeper 를 두어도 자기 것이 든 대본을 승인하게 된다.
 
 ### 4.4 판정을 못 받았을 때
 
@@ -168,9 +168,9 @@ walk 는 웹 검색만 할 수 있고 주소를 열지 못한다(`lib/patch_walk
 
 ### 4.5 잭과 배선
 
-퀴즈 RFC §3.4 C4 는 `runtime.toml` 에 표가 없는 출력의 요청을 `out.exact:<출력>` 으로 울린다. 패치의 walk 가 답하면 호스트가 그 영수증을 읽어 요청의 결과로 적는다. 라디오에 맞춰 바꿀 것은 없다. 아직 구현되지 않았다.
+퀴즈 RFC §3.4 C4 는 `runtime.toml` 에 표가 없는 출력의 요청을 `out.exact:<출력>` 으로 울린다. 패치의 walk 가 답하면 호스트가 그 영수증을 읽어 요청의 결과로 적는다. 라디오에 맞춰 바꿀 것은 없다.
 
-운영자가 긋는 배선의 예다. `editor` 와 `host-a` 는 자리 이름이다.
+운영자가 긋는 배선의 예다. `editor` 와 `host-a` 는 자리 이름이다. 판정 쪽은 `config/patch-templates/preset-radio-script-judge` 템플릿에 있다.
 
 ```toml
 [patch]
@@ -181,8 +181,8 @@ operator_authority = true
 [[walks]]
 id = "script-editor"
 keeper = "editor"
-tools = ["masc_web_search"]
-memory = "digest"
+tools = []
+memory = "none"
 instructions = """
 대본과 출처 원문을 맞춰 본다. 지어낸 것이 있는지, 소리로 들을 수 있는지, 들을 까닭이 있는지 본다.
 말투는 쓴 사람의 것이다. 요청에 적힌 스키마에 맞는 JSON 하나만 답한다.
@@ -200,7 +200,7 @@ to = "keeper:host-a.in.inbox"
 wake = "now"
 ```
 
-walk 는 검수 Keeper 의 지시문과 기억 요약을 빌린다. 그 Keeper 의 턴은 열지 않는다.
+walk 는 검수 Keeper 의 지시문과 모델을 빌린다. 그 Keeper 의 턴은 열지 않는다. 기억은 읽지 않는다. 기억을 읽는 walk 의 답은 그 Keeper 의 받은함으로만 가고 Add-on 에는 갈 수 없다(`lib/patchbay/patchbay_walks.ml` 의 `Digest_answer_elsewhere`). 최근에 나간 말과 앞 판의 지적은 요청에 있다.
 
 ### 4.6 심의도 답한다
 

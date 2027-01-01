@@ -6,6 +6,10 @@ runtime = "host_process"
 contributions = ["observe"]
 command = ["python3", "-B", "worker.py", "--state-dir", "{state_dir}", "--max-reply-bytes", "{max_reply_bytes}"]
 
+[world]
+exact_protocol = 1
+host_request_pages = true
+
 [world.state]
 mode = "persistent"
 
@@ -50,6 +54,11 @@ read_tools = [
 
 [world.skills]
 directory = "skills"
+
+# A patch answers on out.exact:script_verdict. The Python station never asks.
+[world.exact_outputs.script_verdict]
+description = "방송에 낼 대본을 판정합니다. 지금 방송은 아직 묻지 않으니 모델을 정하지 않아도 됩니다."
+schema = "schemas/script-verdict.json"
 
 [world.outputs.air]
 lanes = ["radio/air"]

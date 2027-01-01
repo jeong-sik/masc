@@ -117,6 +117,13 @@ class RadioWorker:
         tool_description("lane_tool_effects", "Private observation effects for the host.", {
             **closed({}), "x-io.github.jeong-sik/masc.observation-effects": {"version": 1},
         }, True),
+        # The package declares a question that only the OCaml station asks. The
+        # host expects these two of every package that declares one.
+        tool_description("lane_host_requests", "Questions this station waits for: none.",
+                         closed({"after": {"type": "string"}}), True),
+        tool_description("lane_host_result", "Take the answer to a question of this station.",
+                         closed({"request_id": {"type": "string"}, "result": {"type": "object"}},
+                                ("request_id", "result"))),
         *(
             export_tool(name, desc, schema)
             for name, (desc, schema) in TOOL_SPECS.items()
@@ -815,6 +822,12 @@ class RadioWorker:
                 # The host asks this last. With this answer it offers the tools.
                 after_send(self.host_has_tools.set if host_ready is None else host_ready)
                 return tool_result({"tools": {"radio_status": "reads_only"}})
+            if name == "lane_host_requests":
+                fields(args, (), ("after",))
+                return tool_result({"requests": []})
+            if name == "lane_host_result":
+                fields(args, ("request_id", "result"))
+                return tool_result({"accepted": False})
             if operator:
                 fields(args, OPERATOR["required"])
                 actor = None

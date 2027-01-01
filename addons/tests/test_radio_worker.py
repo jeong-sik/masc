@@ -568,6 +568,13 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
                 {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {
                     "name": "lane_tool_effects", "arguments": {},
                 }},
+                {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {
+                    "name": "lane_host_requests", "arguments": {},
+                }},
+                {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
+                    "name": "lane_host_result",
+                    "arguments": {"request_id": "script-1-1", "result": {"status": "invalid_output"}},
+                }},
             ]
             proc = run_stdio(
                 [sys.executable, "-B", str(RADIO_DIR / "worker.py"), "--state-dir", str(state_dir), "--no-youtube"],
@@ -575,11 +582,17 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
                 text=True, capture_output=True, check=True, timeout=15,
             )
             responses = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
-            self.assertEqual([r["id"] for r in responses], [1, 2, 3, 4, 5])
+            self.assertEqual([r["id"] for r in responses], [r["id"] for r in reqs])
             effects = next(t for t in responses[1]["result"]["tools"] if t["name"] == "lane_tool_effects")
             self.assertEqual(effects["inputSchema"]["x-io.github.jeong-sik/masc.observation-effects"], {"version": 1})
             self.assertEqual(responses[4]["result"]["structuredContent"], {"tools": {"radio_status": "reads_only"}})
-            tool_names = {t["name"] for t in responses[1]["result"]["tools"]}
+            # A station that asks nothing still answers the host, which would
+            # otherwise never offer its tools.
+            self.assertEqual([r["result"]["structuredContent"] for r in responses[5:]],
+                             [{"requests": []}, {"accepted": False}])
+            listed = [t["name"] for t in responses[1]["result"]["tools"]]
+            self.assertEqual([listed.count(name) for name in ("lane_host_requests", "lane_host_result")], [1, 1])
+            tool_names = set(listed)
             self.assertIn("radio_status", tool_names)
             self.assertIn("radio_search", tool_names)
             self.assertNotIn("radio_configure", tool_names)

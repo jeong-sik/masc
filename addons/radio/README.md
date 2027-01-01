@@ -3515,6 +3515,34 @@ With the ports above, open `http://127.0.0.1:19425/station` on the host to
 check the station name. Both ports listen on loopback. Route the public
 origin through a proxy to port 19424, preserving its public Host header.
 
+### Let a patch judge the scripts
+
+The package declares the question `script_verdict`. It leaves from the jack
+`addon:radio/radio.out.exact:script_verdict`, and a walk that a cable connects to
+that jack answers it. The template `config/patch-templates/preset-radio-script-judge`
+connects one.
+
+The station on air, which runs in Python, does not ask this question yet. Keep the
+`script_review` cable to your editors until the station runs in OCaml. Both cables
+can stay connected: each script is reviewed once.
+
+- The walk judges with the instructions and the models of the Keeper that its
+  `keeper` names. Name a Keeper who writes scripts, and that Keeper approves their
+  own. The same goes for a Keeper who prepares passages, recommends songs or writes
+  news: they approve scripts that hold their own work. The station does not look at
+  who judged.
+- Leave `memory = "none"`. A walk that reads its Keeper's memory answers only that
+  Keeper's inbox, and a patch that connects one to an add-on's question is not saved.
+- The question holds the draft, its earlier versions with what was said of them,
+  the text of the source, the listener's request, and what the channel said lately.
+  All of that goes to the provider of the model that the walk runs on.
+- Only a walk answers. A deliberation or an inbox on this jack gets the question,
+  and the script keeps waiting.
+- An approval counts when it gives a reason, when it confirms every source of the
+  script, and when the station could fetch the text of each of them.
+- With a table `[runtime.addon_exact_lanes.radio.script_verdict]` in `runtime.toml`,
+  the models of that table answer and the jack stays silent.
+
 ### Run the station independently of MASC
 
 For continuous playout, run the published station under a separate OS

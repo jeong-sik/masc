@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "description": "One judgment of a presenter's script, before it is recorded and aired.",
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["approve", "revise", "reselect"],
+      "description": "approve: record exactly these words. revise: the author changes the words. reselect: the author picks another song; only for a script that introduces one."
+    },
+    "note": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Why, in the language of the script. The author reads it, also after an approval."
+    },
+    "sources": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "description": "The url of each entry of sources whose text was compared with the draft, copied exactly. An approval names all of them, and none of them may say not_fetched. Empty when the draft cites none."
+    },
+    "excerpt": {
+      "type": "string",
+      "description": "The excerpt_id of the draft when its passage was compared with the words around it. Empty when the draft has none, or when excerpt is null: such a draft cannot be approved."
+    }
+  },
+  "required": ["verdict", "note", "sources", "excerpt"],
+  "additionalProperties": false
+}

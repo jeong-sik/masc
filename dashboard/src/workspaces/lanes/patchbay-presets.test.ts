@@ -45,7 +45,7 @@ describe('patchbay-presets cartridge invariants', () => {
       // The server refuses a patch with walks, judges or a port that acts for a Keeper without it; no other preset asks.
       const needsAuthority = patchRequiresOperatorAuthority({ ...preset.patch, operatorAuthority: false })
       expect(preset.patch.operatorAuthority, preset.id).toBe(needsAuthority)
-      expect(preset.patch.cables.length).toBeGreaterThanOrEqual(2)
+      expect(preset.patch.cables.length, preset.id).toBeGreaterThan(0)
 
       const prior: PatchbayCable[] = []
       for (const cable of preset.patch.cables) {

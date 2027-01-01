@@ -1,8 +1,8 @@
 (** The public Board threads behind one complete proposal. A comment is
     evidence only after the Board confirms it belongs to that public post.
     Two different posts can still share a producing turn, linked
-    conversation or attachment. Only digests of recorded identities
-    are stored. No source text is compared. *)
+    conversation, file or source URL. Only digests of recorded identities
+    are stored. No source text is compared or URL fetched. *)
 type t
 
 val trace :
@@ -14,8 +14,9 @@ val trace :
 
 val disjoint : t -> t -> bool
 (** True when both proposals have complete records and share no recorded
-    origin. Older post-only proofs still round-trip but cannot establish
-    independence for a new automatic promotion. *)
+    origin. The comparison covers direct links on cited posts and comments.
+    It does not follow a chain through uncited posts. Older post-only proofs
+    still round-trip but cannot establish independence for a new promotion. *)
 
 val union : t list -> t list -> t list
 (** Preserve each complete proposal as a unit, deduplicating replays. *)

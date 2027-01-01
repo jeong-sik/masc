@@ -633,30 +633,28 @@ let normalize_board_post_meta ?(attachments = []) args =
   if Stdlib.List.length base_fields = 0 then None else Some (`Assoc base_fields)
 ;;
 
+let source_url fields =
+  match List.assoc_opt "url" fields with
+  | Some (`String raw) ->
+    let url = String.trim raw in
+    if String.equal url "" then None else Some url
+  | _ -> None
+;;
+
 let source_entries_arg args =
   let source_entry = function
     | `Assoc fields ->
-      (match List.assoc_opt "url" fields with
-       | Some (`String raw_url) ->
-         let url = String.trim raw_url in
-         if String.equal url ""
-         then None
-         else (
-           let quote =
-             match List.assoc_opt "quote" fields with
-             | Some (`String value) ->
-               let normalized = normalize_source_string value in
-               if String.equal normalized "" then None else Some normalized
-             | _ -> None
-           in
-           Some
-             (`Assoc
-                 (("url", `String url)
-                  ::
-                  (match quote with
-                   | Some value -> [ "quote", `String value ]
-                   | None -> []))))
-       | _ -> None)
+      Option.map
+        (fun url ->
+          let quote =
+            match List.assoc_opt "quote" fields with
+            | Some (`String value) ->
+              let normalized = normalize_source_string value in
+              if String.equal normalized "" then [] else ["quote", `String normalized]
+            | _ -> []
+          in
+          `Assoc (("url", `String url) :: quote))
+        (source_url fields)
     | _ -> None
   in
   match Json_util.assoc_member_opt "sources" args with
@@ -689,6 +687,26 @@ let merge_sources_into_meta meta_json sources =
   let fields = assoc_replace "sources" (`List sources) fields in
   let fields = assoc_replace "has_external_sources" (`Bool true) fields in
   Some (`Assoc fields)
+;;
+
+let source_urls_for_evidence meta =
+  let matching key = List.filter (fun (field, _) -> String.equal field key) in
+  let rec read acc = function
+    | [] -> Some (List.rev acc)
+    | `Assoc fields :: rest ->
+      (match matching "url" fields, source_url fields with
+       | [_], Some url -> read (url :: acc) rest
+       | _ -> None)
+    | _ :: _ -> None
+  in
+  match meta with
+  | None -> Some []
+  | Some (`Assoc fields) ->
+    (match matching "sources" fields, matching "has_external_sources" fields with
+     | ([] | [_, `List []]), ([] | [_, `Bool false]) -> Some []
+     | [_, `List (_ :: _ as sources)], ([] | [_, `Bool true]) -> read [] sources
+     | _ -> None)
+  | Some _ -> None
 ;;
 
 (** {1 Yojson-error boundary}

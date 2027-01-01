@@ -96,4 +96,7 @@ val normalize_board_post_meta :
     Raw [meta.attachments] is never copied into the persisted carrier. *)
 val source_entries_arg : Yojson.Safe.t -> Yojson.Safe.t list option
 val merge_sources_into_meta : Yojson.Safe.t option -> Yojson.Safe.t list -> Yojson.Safe.t option
+val source_urls_for_evidence : Yojson.Safe.t option -> string list option
+(** Recorded URLs only. Malformed or ambiguous source lists are unknown.
+    Neither the Board post body nor a quoted passage supplies a URL. *)
 val with_yojson_boundary : tool_name:string -> start_time:Tool_timing.started -> (unit -> Tool_result.result) -> Tool_result.result

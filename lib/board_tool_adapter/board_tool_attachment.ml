@@ -278,36 +278,55 @@ let to_json = function
        @ name_field name)
 ;;
 
+let stored_entry = function
+  | `Assoc fields ->
+    let field name = List.assoc_opt name fields in
+    let name =
+      match field "name" with
+      | Some (`String name) when valid_name name -> Some name
+      | Some _ | None -> None
+    in
+    (match decode_kind (field "kind"), field "url", field "artifact" with
+     | Some kind, Some (`String url), None when valid_https_url url ->
+       Some (Url { kind; url; name })
+     | Some kind, None, Some artifact ->
+       (match kind with
+        | Youtube -> None
+        | Image | Video | External_link | File | Audio | Score | Midi ->
+          (match Tool_output.normalized_artifact_ref_of_json artifact with
+           | Tool_output.Decoded_normalized_artifact_ref reference ->
+             Some (Artifact { kind; reference; name })
+           | Tool_output.Not_normalized_artifact_ref
+           | Tool_output.Invalid_normalized_artifact_ref _ -> None))
+     | Some _, Some _, _ | Some _, None, None | None, _, _ -> None)
+  | _ -> None
+;;
+
 let of_post_meta meta =
-  let entry = function
-    | `Assoc fields ->
-      let field name = List.assoc_opt name fields in
-      let name =
-        match field "name" with
-        | Some (`String name) when valid_name name -> Some name
-        | Some _ | None -> None
-      in
-      (match decode_kind (field "kind"), field "url", field "artifact" with
-       | Some kind, Some (`String url), None when valid_https_url url ->
-         Some (Url { kind; url; name })
-       | Some kind, None, Some artifact ->
-         (match kind with
-          | Youtube -> None
-          | Image | Video | External_link | File | Audio | Score | Midi ->
-            (match Tool_output.normalized_artifact_ref_of_json artifact with
-             | Tool_output.Decoded_normalized_artifact_ref reference ->
-               Some (Artifact { kind; reference; name })
-             | Tool_output.Not_normalized_artifact_ref
-             | Tool_output.Invalid_normalized_artifact_ref _ -> None))
-       | Some _, Some _, _ | Some _, None, None | None, _, _ -> None)
-    | _ -> None
-  in
   match meta with
   | Some (`Assoc fields) ->
     (match List.assoc_opt "attachments" fields with
-     | Some (`List entries) -> List.filter_map entry entries
+     | Some (`List entries) -> List.filter_map stored_entry entries
      | Some _ | None -> [])
   | Some _ | None -> []
+;;
+
+let for_evidence meta =
+  let rec read acc = function
+    | [] -> Some (List.rev acc)
+    | raw :: rest ->
+      (match stored_entry raw with
+       | Some item when Yojson.Safe.equal (to_json item) raw -> read (item :: acc) rest
+       | Some _ | None -> None)
+  in
+  match meta with
+  | None -> Some []
+  | Some (`Assoc fields) ->
+    (match List.filter (fun (key, _) -> String.equal key "attachments") fields with
+     | [] -> Some []
+     | [_, `List entries] -> read [] entries
+     | _ -> None)
+  | Some _ -> None
 ;;
 
 let post_attachment_lines meta =

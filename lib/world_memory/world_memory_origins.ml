@@ -16,16 +16,19 @@ type 'a evidence =
   ; turns : 'a
   ; conversations : 'a
   ; attachments : 'a
+  ; urls : 'a
   }
 
 type t = Posts_only of digests | Linked of digests evidence
 
-let map f { posts; turns; conversations; attachments } =
-  { posts = f posts; turns = f turns; conversations = f conversations; attachments = f attachments }
+let map f { posts; turns; conversations; attachments; urls } =
+  { posts = f posts; turns = f turns; conversations = f conversations
+  ; attachments = f attachments; urls = f urls }
 ;;
 
 let empty =
-  { posts = Keys.empty; turns = Keys.empty; conversations = Keys.empty; attachments = Keys.empty }
+  { posts = Keys.empty; turns = Keys.empty; conversations = Keys.empty
+  ; attachments = Keys.empty; urls = Keys.empty }
 ;;
 
 (* Check the *actual* parent and the comment under the same Board locks.
@@ -48,19 +51,35 @@ let confirmed_thread store (ref_ : Memory.board_ref) =
 ;;
 
 let include_post roots ((post : Board.post), added) =
+  let open Option.Syntax in
   let add keys id = Keys.add (Digest.digest_of_bytes id) keys in
+  let* media = Board_tool_attachment.for_evidence post.meta_json in
+  let* sources = Board_tool_format.source_urls_for_evidence post.meta_json in
+  let rec files keys = function
+    | [] -> Some keys
+    | id :: rest ->
+      let* sha = Attachment_store.parse_id id |> Result.to_option in
+      files (add keys (Attachment_store.id_of_sha256 sha)) rest
+  in
+  let* files_on_post = files roots.attachments post.attachment_ids in
+  let* files_on_thread = files files_on_post added in
+  let attachments, urls =
+    List.fold_left (fun (attachments, urls) -> function
+      | Board_tool_attachment.Artifact { reference; _ } ->
+        add attachments (Attachment_store.id_of_sha256 reference.sha256), urls
+      | Url { url; _ } -> attachments, add urls url)
+      (files_on_thread, List.fold_left add roots.urls sources) media
+  in
   let turns = match post.origin with
     | Some { turn_ref = Some turn; _ } -> add roots.turns (Ids.Turn_ref.to_string turn)
     | Some { turn_ref = None; _ } | None -> roots.turns
   in
-  let conversations = match post.thread_id with
-    | Some id when String.trim id <> "" -> add roots.conversations id
-    | Some _ | None -> roots.conversations
+  let conversations = match Option.map String.trim post.thread_id with
+    | Some "" | None -> roots.conversations
+    | Some id -> add roots.conversations id
   in
-  { posts = add roots.posts (Board.Post_id.to_string post.id)
-  ; turns; conversations
-  ; attachments = List.fold_left add (List.fold_left add roots.attachments post.attachment_ids) added
-  }
+  Some { posts = add roots.posts (Board.Post_id.to_string post.id)
+       ; turns; conversations; attachments; urls }
 ;;
 
 let trace ~find source_ids =
@@ -82,11 +101,12 @@ let trace ~find source_ids =
           match fact.basis with
           | Observed (Transcript | Personal _) -> None
           | Observed (Board source) ->
-            (match Option.bind board (fun store -> confirmed_thread store source) with
+            let confirmed = Option.bind board (fun store -> confirmed_thread store source) in
+            (match Option.bind confirmed (include_post roots) with
              | None -> None
-             | Some confirmed ->
+             | Some roots ->
                Hashtbl.add marks id `Done;
-               visit (include_post roots confirmed) rest)
+               visit roots rest)
           | Derived [] -> None
           | Derived paths ->
             Hashtbl.add marks id `Visiting;
@@ -117,6 +137,7 @@ let disjoint a b =
   | Linked a, Linked b ->
     separate a.posts b.posts && separate a.turns b.turns
     && separate a.conversations b.conversations && separate a.attachments b.attachments
+    && separate a.urls b.urls
   | Posts_only _, _ | Linked _, Posts_only _ -> false
 ;;
 
@@ -126,14 +147,16 @@ let posts_field = "posts"
 let turns_field = "turns"
 let conversations_field = "conversations"
 let attachments_field = "attachments"
+let urls_field = "urls"
 
 let encode roots = `List (List.map (fun (root : Digest.digest) -> `String (root :> string)) roots)
 
 let to_json = function
   | Posts_only roots -> encode roots
-  | Linked { posts; turns; conversations; attachments } ->
+  | Linked { posts; turns; conversations; attachments; urls } ->
     `Assoc [ posts_field, encode posts; turns_field, encode turns
-           ; conversations_field, encode conversations; attachments_field, encode attachments ]
+           ; conversations_field, encode conversations; attachments_field, encode attachments
+           ; urls_field, encode urls ]
 ;;
 
 let decode roots =
@@ -157,14 +180,15 @@ let of_json json =
   match json with
   | `List (_ :: _ as roots) -> Result.map (fun roots -> Posts_only roots) (decode roots)
   | `Assoc _ ->
-    let required = [posts_field; turns_field; conversations_field; attachments_field] in
+    let required = [posts_field; turns_field; conversations_field; attachments_field; urls_field] in
     let* _ = Json_decode_fields.object_fields ~context:"Board origins" ~required ~optional:[] json in
     let read key = Result.bind (Json_decode_fields.required_list_field json key) decode in
     let* posts = read posts_field in
     let* turns = read turns_field in
     let* conversations = read conversations_field in
     let* attachments = read attachments_field in
+    let* urls = read urls_field in
     if posts = [] then invalid
-    else Ok (Linked { posts; turns; conversations; attachments })
+    else Ok (Linked { posts; turns; conversations; attachments; urls })
   | `List [] | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> invalid
 ;;

@@ -165,6 +165,43 @@ export function observeStudioGestures(host, unsupported) {
   }
 }
 
+// Only the position and shape of the marks appear in the track overview.
+function sameLane(a, b) {
+  return a === b || (a.length === b.length && a.every((n, i) => {
+    const other = b[i]
+    return n === other || (n.tick === other.tick && n.duration === other.duration && n.pitch === other.pitch)
+  }))
+}
+
+function paintLaneNotes({ ctx, width, height }, notes, scale, low, high) {
+  // When even the shortest marks cannot fit side by side, keep one
+  // overlapping span per pixel row. An edit can move a note backwards
+  // in time, so check both ends before joining. Never fill a gap.
+  const minWidth = 1.5
+  const spans = notes.length * minWidth > width ? new Map() : null
+  for (const n of notes) {
+    const y = Math.round(height - 7 - (high === low ? 0.5 : (n.pitch - low) / (high - low)) * (height - 15))
+    const x = n.tick * scale
+    const size = Math.max(minWidth, n.duration * scale - 0.6)
+    if (!spans) {
+      ctx.fillRect(x, y, size, 2)
+      continue
+    }
+    const right = x + size, span = spans.get(y)
+    if (!span) {
+      spans.set(y, { left: x, right })
+    } else if (x <= span.right && right >= span.left) {
+      span.left = Math.min(span.left, x)
+      span.right = Math.max(span.right, right)
+    } else {
+      ctx.fillRect(span.left, y, span.right - span.left, 2)
+      span.left = x
+      span.right = right
+    }
+  }
+  if (spans) for (const [y, span] of spans) ctx.fillRect(span.left, y, span.right - span.left, 2)
+}
+
 // One row per actual track. The strip shows its sounding interval and pitches;
 // it does not synthesize clips or claim clip boundaries absent from the file.
 export function arrangementView(root, ruler, palette, actions) {
@@ -233,10 +270,7 @@ export function arrangementView(root, ruler, palette, actions) {
     ctx.fillRect(x, 3, w, height - 6)
     ctx.globalAlpha = 0.85
     ctx.fillRect(x, 3, Math.max(w, 1), 2)
-    for (const n of track.notes) {
-      const y = height - 7 - (high === low ? 0.5 : (n.pitch - low) / (high - low)) * (height - 15)
-      ctx.fillRect(n.tick * scale, Math.round(y), Math.max(1.5, n.duration * scale - 0.6), 2)
-    }
+    paintLaneNotes(result, track.notes, scale, low, high)
     ctx.globalAlpha = 1
   }
   const laneLabel = name => name + ' 구간 선택. 위아래로 트랙 이동, 좌우로 마디 이동, Shift+좌우로 선택.' +
@@ -350,7 +384,7 @@ export function arrangementView(root, ruler, palette, actions) {
         rows.set(t.id, item)
       }
       live.add(t.id)
-      if (gridChanged || item.index !== index || item.track.notes !== t.notes) changed.push(item)
+      if (gridChanged || item.index !== index || !sameLane(item.track.notes, t.notes)) changed.push(item)
       if (item.index !== index) {
         writeLabel(item.number, String(index + 1).padStart(2, '0'))
         item.row.style.setProperty('--track', trackColor(index))

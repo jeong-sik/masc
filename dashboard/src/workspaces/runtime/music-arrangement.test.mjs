@@ -1,0 +1,71 @@
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { arrangementView } from '../../../../tools/alphatex/studio-web/piano-roll.mjs'
+
+// A tick maps to a tenth of a pixel. Record the note marks separately
+// from the background, the heading and the grid.
+function lane() {
+  const root = document.createElement('div')
+  const view = arrangementView(root, document.createElement('div'), () => ({ tracks: ['blue'] }), {})
+  onTestFinished(view.close)
+  const grid = { ppq: 100, length: 1000, selected: 'a', mute: new Set(), solo: new Set(), marks: () => [] }
+  const draw = notes => view.draw({ ...grid, tracks: [{ id: 'a', name: 'Keys', channel: 0, notes }] })
+  draw([])
+  const canvas = root.querySelector('.ms-track-lane canvas')
+  const marks = []
+  const clearRect = vi.fn(() => { marks.length = 0 })
+  const context = {
+    setTransform() {}, clearRect,
+    fillRect(x, y, width, height) {
+      if (height === 2 && y > 3) marks.push({ from: x, to: x + width, y })
+    },
+  }
+  vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 35))
+  vi.spyOn(canvas, 'getContext').mockReturnValue(context)
+  const covers = (x, row) => marks.some(({ from, to, y }) => from <= x && x < to && row === y)
+  return { draw, marks, clearRect, covers }
+}
+
+it('keeps rests and pitch rows separate even after notes cross in both directions', () => {
+  const { draw, marks, covers } = lane()
+  const notes = Array.from({ length: 200 }, (_, i) => [
+    { tick: i < 100 ? 800 - i : i, pitch: 48, duration: 1 },
+    { tick: 400 + i, pitch: 72, duration: 1 },
+  ]).flat()
+  draw(notes)
+  const low = 28, high = 8
+  expect([10.5, 20, 70.5, 81].every(x => covers(x, low))).toBe(true)
+  expect(covers(45, low)).toBe(false)
+  expect(covers(45, high)).toBe(true)
+  expect(covers(15, high)).toBe(false)
+  expect(marks.length).toBeLessThan(notes.length / 2)
+  draw([{ tick: 800, pitch: 48, duration: 1 }, { tick: 400, pitch: 72, duration: 1 }])
+  expect(covers(15, low)).toBe(false)
+  expect(covers(81, low)).toBe(true)
+  draw([])
+  expect(marks).toHaveLength(0)
+})
+
+it('keeps the overview on velocity edits and paints moves, stretches and undo', () => {
+  const { draw, covers, clearRect } = lane()
+  const original = { tick: 100, pitch: 48, duration: 40, velocity: 80 }
+  const loud = { ...original, velocity: 110 }
+  const moved = { ...loud, tick: 600 }
+  const higher = { ...moved, pitch: 72 }
+  const fixed = { tick: 900, pitch: 60, duration: 20 }
+  draw([original, fixed])
+  expect(covers(11, 28)).toBe(true)
+  clearRect.mockClear()
+  draw([loud, fixed])
+  expect(clearRect).not.toHaveBeenCalled()
+  draw([moved, fixed])
+  expect(covers(11, 28)).toBe(false)
+  expect(covers(61, 28)).toBe(true)
+  draw([higher, fixed])
+  expect(covers(61, 8)).toBe(true)
+  expect(covers(70, 8)).toBe(false)
+  draw([{ ...higher, duration: 150 }, fixed])
+  expect(covers(70, 8)).toBe(true)
+  draw([original, fixed])
+  expect(covers(70, 8)).toBe(false)
+  expect(covers(11, 28)).toBe(true)
+})

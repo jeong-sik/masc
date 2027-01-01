@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { html } from '../../lib/html'
-import { formatTimestampKo } from '../../lib/format-time'
+import { calendarDayUtc, formatTimestampKo, unixSecondsToDate } from '../../lib/format-time'
 import { isRecord } from '../../lib/type-guards'
 import type { Library } from './addon-library'
 import { WorkshopReference, mayRead } from './addon-workshop-reference'
@@ -32,9 +32,11 @@ interface Shelf {
 }
 
 const text = (value: unknown) => typeof value === 'string' && value.trim() ? value : null
-const dayOf = (at: number) => {
-  const d = new Date(at * 1000)
-  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(part => String(part).padStart(2, '0')).join('-')
+function dayOf(at: number): string | null {
+  const date = unixSecondsToDate(at)
+  const year = date.getFullYear()
+  if (!Number.isFinite(year) || year < 0 || year > 9999) return null
+  return [year, date.getMonth() + 1, date.getDate()].map((part, i) => String(part).padStart(i ? 2 : 4, '0')).join('-')
 }
 
 function itemOf(raw: unknown): ShelfItem | null {
@@ -42,11 +44,16 @@ function itemOf(raw: unknown): ShelfItem | null {
   const key = text(raw.key), run = text(raw.run), title = text(raw.title), id = key ?? run
   const stated = raw.work ?? null
   const work = works.find(value => value === stated) ?? null
-  const workedAt = typeof raw.worked_at === 'number' && Number.isFinite(new Date(raw.worked_at * 1000).getTime()) ? raw.worked_at : null
-  const revised = typeof raw.revised === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.revised) ? raw.revised : null
+  const workedAt = raw.worked_at ?? null
+  const revised = raw.revised ?? null
+  if (workedAt !== null && typeof workedAt !== 'number') return null
+  if (revised !== null && (typeof revised !== 'string' || !calendarDayUtc(revised))) return null
+  if ((raw.key != null && !key) || (raw.run != null && !run)) return null
+  if ((raw.asked != null && typeof raw.asked !== 'string') || (raw.headline != null && typeof raw.headline !== 'string')) return null
   // A page is public, or there is a work that says why it is not.
   if (!id || !title || (stated !== null && !work) || (raw.published ? !key : !work || !run)) return null
   const worked = workedAt === null ? null : dayOf(workedAt)
+  if (workedAt !== null && !worked) return null
   return { id, key, run, title, asked: text(raw.asked), published: raw.published, work, headline: text(raw.headline), workedAt,
     day: revised && worked ? (revised > worked ? revised : worked) : revised ?? worked }
 }
@@ -63,15 +70,17 @@ export function shelfOf(instanceId: string, rows: readonly Record<string, unknow
     ? [{ observedAt: row.observed_at, shelf: row.fields.shelf }] : [])
   const [source] = sources
   if (!source) return null
-  if (sources.length !== 1 || typeof source.observedAt !== 'number' || !Number.isFinite(source.observedAt)) return 'unreadable'
+  if (sources.length !== 1 || typeof source.observedAt !== 'number' || !Number.isFinite(unixSecondsToDate(source.observedAt).valueOf())) return 'unreadable'
   const space = text(source.shelf.space)
   if (!space || !Array.isArray(source.shelf.items)) return 'unreadable'
   const items: ShelfItem[] = []
   const seen = new Set<string>()
+  const runs = new Set<string>()
   for (const raw of source.shelf.items) {
     const item = itemOf(raw)
-    if (!item || seen.has(item.id)) return 'unreadable'
+    if (!item || seen.has(item.id) || (item.run !== null && runs.has(item.run))) return 'unreadable'
     seen.add(item.id)
+    if (item.run !== null) runs.add(item.run)
     items.push(item)
   }
   return { space, observedAt: source.observedAt, items: items.sort(newestFirst) }
@@ -83,9 +92,10 @@ const filterName = (filter: Filter) => filter === 'all' ? '전체' : filter === 
 const passes = (item: ShelfItem, filter: Filter) => filter === 'all' || (filter === 'published' ? item.published : item.work === filter)
 
 function dayName(day: string) {
-  const [year = 0, month = 1, date = 1] = day.split('-').map(Number)
-  return new Date(year, month - 1, date).toLocaleDateString('ko-KR', {
-    year: year === new Date().getFullYear() ? undefined : 'numeric', month: 'long', day: 'numeric' })
+  const date = new Date(day)
+  return date.toLocaleDateString('ko-KR', {
+    timeZone: 'UTC', year: date.getUTCFullYear() === new Date().getFullYear() ? undefined : 'numeric',
+    month: 'long', day: 'numeric' })
 }
 
 export function ShelfPanel({ shelf, library, target, detail, refresh }: {

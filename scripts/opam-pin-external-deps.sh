@@ -608,8 +608,11 @@ if $do_install; then
   # install-ocaml-deps/install.sh. A stale runner index then 404s every deb
   # this install asks for (run 40038962695, step exit 10), so refresh here as
   # well before the first apt-get can run. Same shape as #45174: a warning, not
-  # a hard failure, so an air-gapped mirror still gets its chance.
+  # a hard failure, so an air-gapped mirror still gets its chance. A machine
+  # without apt, such as a Mac, has no index to refresh, and asking sudo for
+  # one only stops the install at a password prompt.
   refresh_apt_index() {
+    command -v apt-get >/dev/null 2>&1 || return 0
     local started_at
     started_at="$(date +%s)"
     echo "Refreshing apt package index..."

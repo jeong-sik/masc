@@ -105,9 +105,10 @@ let draft_output ~config ~patch_id ~keeper ~instructions (choice : Outputs.choic
   let current (row : Outputs.choice) =
     Runtime_schema.equal_addon_lane row.lane choice.lane
     && String.equal row.run_id choice.run_id && Bool.equal row.enabled choice.enabled
+    && Bool.equal row.patch_only choice.patch_only
   in
   let* () =
-    if not (List.exists current outputs.available) then Error "출력, 모델 배정 또는 소유권을 확인할 수 없습니다. 목록을 다시 불러오세요."
+    if not (List.exists current outputs.available) then Error "출력 경로, 모델 배정 또는 소유권을 확인할 수 없습니다. 목록을 다시 불러오세요."
     else if not (List.mem keeper hosts) then Error "등록된 운영자 Keeper를 선택하세요."
     else Ok ()
   in

@@ -10,13 +10,15 @@ type choice =
   { lane : Runtime_schema.addon_lane
   ; run_id : string
   ; enabled : bool
+  ; patch_only : bool
   }
 
 type choices = { available : choice list; unreadable : int }
 
 val choices : config:Workspace.config -> (choices, string) result
 (** Current model assignments on enabled shared installations. A model
-    explicitly turned off stays distinguishable from an active one. If the
+    explicitly turned off stays distinguishable from an active one. A
+    [patch_only] output with a table is blocked even when it is off. If the
     owner of an installation cannot be established, only the number of
     affected outputs is returned. *)
 

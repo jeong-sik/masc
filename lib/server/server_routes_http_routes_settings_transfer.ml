@@ -166,14 +166,15 @@ let applied_to_yojson rows =
     ]
 ;;
 
-let requested_object names body =
+let requested_fields ?(optional = []) required body =
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error _ -> Error "expected a JSON object"
-  | json ->
-    let* fields =
-      Json_decode_fields.object_fields ~context:"request" ~required:names json
-    in
-    Ok (fun name -> List.assoc name fields)
+  | json -> Json_decode_fields.object_fields ~context:"request" ~required ~optional json
+;;
+
+let requested_object names body =
+  let+ fields = requested_fields names body in
+  fun name -> List.assoc name fields
 ;;
 
 let bundle_of_yojson json =
@@ -446,7 +447,8 @@ let output_options ((outputs : Server_workflow_outputs.choices), keepers) =
   let row (choice : Server_workflow_outputs.choice) =
     `Assoc [ "installation_id", `String choice.lane.declaration_id
            ; "output", `String choice.lane.output
-           ; "run_id", `String choice.run_id; "enabled", `Bool choice.enabled ]
+           ; "run_id", `String choice.run_id; "enabled", `Bool choice.enabled
+           ; "patch_only", `Bool choice.patch_only ]
   in
   `Assoc [ "ok", `Bool true; "outputs", `List (List.map row outputs.available)
          ; "unreadable", `Int outputs.unreadable
@@ -454,8 +456,15 @@ let output_options ((outputs : Server_workflow_outputs.choices), keepers) =
 ;;
 
 let requested_output_draft body =
-  let* field = requested_object
+  let* fields = requested_fields ~optional:[ "patch_only" ]
     [ "patch"; "keeper"; "instructions"; "installation_id"; "output"; "run_id"; "enabled" ] body in
+  let* patch_only =
+    match List.assoc_opt "patch_only" fields with
+    | None -> Ok false
+    | Some (`Bool current) -> Ok current
+    | Some _ -> Error "patch_only must be a boolean"
+  in
+  let field key = List.assoc key fields in
   let text key = draft_text (field key) in
   let* declaration_id = text "installation_id" in
   let* output = text "output" in
@@ -467,7 +476,7 @@ let requested_output_draft body =
   let* patch_id = text "patch" in
   let* keeper = text "keeper" in
   let+ instructions = text "instructions" in
-  patch_id, keeper, instructions, { Server_workflow_outputs.lane; run_id; enabled }
+  patch_id, keeper, instructions, { Server_workflow_outputs.lane; run_id; enabled; patch_only }
 ;;
 
 let workflow_choice (c : Server_workflow_schedules.choice) =

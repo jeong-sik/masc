@@ -2207,7 +2207,16 @@ when = "any"
     rejected off retire;
     Alcotest.(check string) "the last receiving patch was left in place" before (cable ());
     let recover = Workflow.draft_output ~config ~patch_id:"recover" ~keeper:"alpha"
-        ~instructions:"Review." choice |> ok "draft a handoff for a conflicting table" in
+        ~instructions:"Review." in
+    Alcotest.(check bool) "a change in the package route invalidates an earlier choice" true
+      (Result.is_error (recover choice));
+    let options, _ = Workflow.output_options ~config |> ok "read the package route again" in
+    let blocked = match options.available with
+      | [selected] -> selected
+      | _ -> Alcotest.fail "the conflict must be available for repair" in
+    Alcotest.(check bool) "a disabled model is still a conflict on this route" true
+      (blocked.patch_only && not blocked.enabled);
+    let recover = recover blocked |> ok "draft a handoff for a conflicting table" in
     ignore (output_change config (workflow_file recover));
     expect_model_save config file (output_change config file);
     Alcotest.(check bool) "the working walk can take over from a conflicting table" true
@@ -2217,6 +2226,9 @@ when = "any"
     expect_model_save config sibling (output_change config sibling);
     Alcotest.(check bool) "a different output of the same package can still use a model" true
       (Option.is_some (job "observer/explain") && Option.is_none (job "observer/grade"));
+    let after, _ = Workflow.output_options ~config |> ok "assignment on the other output" in
+    Alcotest.(check (list (pair string bool))) "the route belongs to one output" [("explain", false)]
+      (List.map (fun (row : Server_workflow_outputs.choice) -> row.lane.output, row.patch_only) after.available);
     put place.config_root "patches/other-judge.toml" (patch "Review the answer.");
     (match (edited_patch ()).standing with
      | Plan.Change _ -> ()

@@ -117,6 +117,12 @@ export function keeperChoiceWord(
   if (field.full_key !== NETWORK_FIELD || choice !== 'inherit'
     || chosenIn(fields, drafts, PROFILE_FIELD).value !== 'remote_ssh') return configFieldChoiceWord(field, choice)
   const endpoint = chosenIn(fields, drafts, ENDPOINT_FIELD)
+  // A free-text field also covers a runtime file the server could not
+  // read. Only a name in its current endpoint list can identify a machine.
+  const kind = endpoint.field?.kind
+  if (kind?.type !== 'enum' || !endpoint.value || !kind.values.includes(endpoint.value)) {
+    return sshInternetWord('unknown')
+  }
   return sshInternetWord(endpoint.field?.workspace_pools?.includes(endpoint.value) ? 'pool' : 'machine')
 }
 

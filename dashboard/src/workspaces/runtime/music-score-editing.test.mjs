@@ -112,6 +112,18 @@ async function studio(parts, bridge = {}) {
 const lead = notes => ({ id: 'lead', name: 'Lead', channel: 0, program: 27, notes })
 const second = notes => ({ id: 'second', name: 'Second', channel: 1, program: 27, notes })
 
+async function chooseVariationKeeper(edit) {
+  edit('varyMenu').open = true
+  const picker = edit('keeper')
+  await vi.waitFor(() => expect([...picker.options].some(option => option.value === 'music-sensei')).toBe(true))
+  expect(picker.disabled).toBe(false)
+  expect(picker.value).toBe('')
+  expect(edit('varySend').disabled).toBe(true)
+  picker.value = 'music-sensei'
+  picker.dispatchEvent(new Event('change'))
+  expect(edit('varySend').disabled).toBe(false)
+}
+
 it('asks for the instruments of a song when it opens, also for a part that has no note yet', async () => {
   const bringInstruments = vi.fn(), play = vi.fn()
   await studio([lead([]), { id: 'kit', name: 'Kit', channel: 9, program: 8, notes: [note('a', 0, 36)] }],
@@ -331,8 +343,7 @@ it('saves, asks a Keeper for a variation of the selected bars, and puts the answ
   bar(2)
   field('cutNotes').click()
   bar(1)
-  edit('varyMenu').open = true
-  await vi.waitFor(() => expect(edit('keeper').value).toBe('music-sensei'))
+  await chooseVariationKeeper(edit)
   edit('wish').value = '셋잇단을 넣어 줘'
   edit('varyForm').requestSubmit()
   await vi.waitFor(() => expect(notify).toHaveBeenCalledOnce())
@@ -722,8 +733,7 @@ it('has a Keeper vary bars of drums, and offers the answer only in their place',
   })
   bar(1)
   expect(edit('varyMenu').hidden).toBe(false)
-  edit('varyMenu').open = true
-  await vi.waitFor(() => expect(edit('keeper').value).toBe('music-sensei'))
+  await chooseVariationKeeper(edit)
   edit('wish').value = '마지막 박에 필인'
   edit('varyForm').requestSubmit()
   const panel = name => host.querySelector('[data-el=arrangePanel] [data-k=' + name + ']')
@@ -749,8 +759,7 @@ it('does not send the bars when the song could not be saved first', async () => 
   bar(2)
   field('cutNotes').click()
   bar(1)
-  edit('varyMenu').open = true
-  await vi.waitFor(() => expect(edit('keeper').value).toBe('music-sensei'))
+  await chooseVariationKeeper(edit)
   command.mockRejectedValueOnce(new Error('디스크가 가득 찼습니다.'))
   edit('wish').value = '더 단순하게'
   edit('varyForm').requestSubmit()
@@ -772,8 +781,7 @@ it('keeps the wish and the menu until the request is there, and sends the same o
     arrangements: { action, notify: vi.fn(async () => {}) }, keeperAccess: { list: async () => ({ items: ['music-sensei'], next_offset: null }) },
   })
   bar(1)
-  edit('varyMenu').open = true
-  await vi.waitFor(() => expect(edit('keeper').value).toBe('music-sensei'))
+  await chooseVariationKeeper(edit)
   edit('wish').value = '더 단순하게'
   edit('varyForm').requestSubmit()
   await vi.waitFor(() => expect(edit('varyHint').textContent).toBe('서버에 닿지 못했습니다.'))

@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { recordingReceipt } from '../capture-receipt.mjs'
 import { giveUpAfter, killPrograms, startProgram } from '../test/helpers/line-program.mjs'
 import { breaks, captureEnd, playbackEnd, ramp, rate, record, root, sounds, value, wave } from '../test/helpers/loopback-card.mjs'
 
@@ -84,6 +85,16 @@ try {
     assert.equal(notes.length, 2)
     const [on, off] = notes.map(row => Number(BigInt(row.hostTime) - BigInt(first.hostTime)) / 1e9)
     assert.ok(on > 0 && off < elapsed + 0.2 && Math.abs(off - on - 0.25) < 0.05, `notes at ${on} and ${off} s`)
+    const events = take.json()
+    const receipt = recordingReceipt(events[0], { directory, input: found.id, midi: through.id })
+    for (const event of events.slice(1, -1)) receipt.observe(event)
+    const final = events.at(-1)
+    assert.equal(final.kind, 'stopped')
+    receipt.stopped(final)
+    const saved = await receipt.saved(final.session)
+    assert.equal(saved.frames, BigInt(samples.length))
+    assert.equal(saved.packets, BigInt(session.midiPacketCount))
+    console.log(`PASS checked the live recording against ${saved.audio.length} saved blocks and ${saved.packets} MIDI packets`)
     console.log(`PASS recorded ${samples.length} samples without a gap, with a note on their clock`)
   })
 

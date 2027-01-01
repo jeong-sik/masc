@@ -757,6 +757,24 @@ let slack_token_check_response (failure : Server_slack_app_token_check.failure) 
       ; "token_check", Server_slack_app_token_check.failure_json failure
       ] )
 
+type slack_app_change = App_saved | App_removed | App_file_absent | Orphan_removed
+
+(* The connector may already be online through a different Keeper. Only
+   this mutation says which app changed. The ordinary status read never
+   includes a change, and a save says nothing about a socket's hello. *)
+let slack_app_receipt ~keeper_name change =
+  let result =
+    match change with
+    | App_saved -> "saved"
+    | App_removed -> "removed"
+    | App_file_absent -> "file_absent"
+    | Orphan_removed -> "orphan_removed"
+  in
+  let receipt = `Assoc [ "keeper_name", `String keeper_name; "result", `String result ] in
+  let snapshot = Channel_gate_slack_state.snapshot () in
+  Channel_gate_connector.snapshot_status_json ~channel:Channel_gate_slack_state.channel
+    { snapshot with details = ("slack_app_change", receipt) :: snapshot.details }
+
 (** POST /api/v1/gate/connector/slack/apps
 
     Admin-session-only upsert/rotation for a Keeper's dedicated Slack app.
@@ -828,7 +846,7 @@ let handle_gate_connector_slack_app_upsert
                              (match
                                 Server_slack_in_process_gateway.reload_keeper_app ~state checked
                               with
-                              | Ok () -> (`OK, Channel_gate_slack_state.status_json ())
+                              | Ok () -> (`OK, slack_app_receipt ~keeper_name App_saved)
                               | Error detail ->
                                 (`Service_unavailable, Channel_gate.error_json detail))
                          in
@@ -869,10 +887,11 @@ let remove_slack_app_file ~(config : Workspace.config) ~keeper_name ~removal =
   let unavailable = Error (`Service_unavailable, "cannot verify the Slack app's Keeper") in
   let remove () =
     match Server_slack_keeper_apps.delete_app_file ~config ~keeper_name ~removal with
-    | Ok true -> Ok ()
+    | Ok true ->
+      Ok (match removal with Keeper_app -> App_removed | Orphan_only -> Orphan_removed)
     | Ok false ->
       (match removal with
-       | Keeper_app -> Ok ()
+       | Keeper_app -> Ok App_file_absent
        | Orphan_only -> Error (`Not_found, "no orphan Slack app for this Keeper"))
     | Error Keeper_conflict -> Error (`Conflict, "Keeper configured or lifecycle change in progress")
     | Error Names_unread -> unavailable
@@ -914,9 +933,9 @@ let handle_gate_connector_slack_app_delete state request reqd =
             Eio.Cancel.protect (fun () ->
               match remove_slack_app_file ~config ~keeper_name ~removal with
               | Error (status, detail) -> (status, Channel_gate.error_json detail)
-              | Ok () ->
+              | Ok change ->
                 Server_slack_in_process_gateway.stop_keeper_app ~keeper_name;
-                (`OK, Channel_gate_slack_state.status_json ())))
+                (`OK, slack_app_receipt ~keeper_name change)))
       in
       respond_json_value_with_cors ~status request reqd response_json)
 

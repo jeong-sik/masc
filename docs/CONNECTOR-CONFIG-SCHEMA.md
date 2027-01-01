@@ -678,19 +678,27 @@ workspace id and name, `error`, `granted_scopes`), with `stray_files` and
   unusable metadata returns `503`. These preflight errors leave the previous
   app in place. A successful save writes the private file atomically and
   reloads the gateway. Its first connection consumes the URL obtained at
-  save time once. Each reconnect requests a new URL. `200` acknowledges the
-  reload. A matching Socket Mode `hello` still has to open the app. If the
-  supervisor has stopped after a save, `503` reports that the file was
-  written but the live gateway could not start.
+  save time once. Each reconnect requests a new URL. On `200` the status
+  snapshot includes `"slack_app_change":{"keeper_name":"sol","result":"saved"}`
+  for the Keeper that was updated. A supervisor that has yet to start may
+  only have the app in memory. A matching Socket Mode `hello` still has to
+  open the app. If the supervisor has stopped after a save, `503` reports
+  that the file was written but the live gateway could not start.
 - `DELETE /api/v1/gate/connector/slack/apps` with the strict JSON body
   `{ "keeper_name" }` (or the query `?keeper=<name>`) removes the file, stops
-  the Keeper's Socket Mode fiber and drops its app; the Keeper no longer
+  the Keeper's Socket Mode fiber and drops its app. The Keeper no longer
   reaches Slack. It answers `503` while app discovery runs at startup, `404`
   for an unknown Keeper and `200` with the token-free Slack status JSON.
   To remove a listed orphan, send `{"keeper_name":"ghost","orphan_only":true}`.
   The server checks the Keeper again before deletion. A restored Keeper or
   a lifecycle change in progress returns `409`, and a missing file returns
   `404`. A successful removal releases its app ID and clears the stale warning.
+  The `slack_app_change` in a `200` reply names the Keeper and reports
+  `removed` for an app file that was deleted, `file_absent` when the Keeper's
+  file was already missing, or `orphan_removed` for an orphan file that was
+  deleted. Ordinary status reads and unsuccessful writes omit this field.
+  After an interruption, read the list of apps again before deciding whether
+  to repeat the write.
 - Tokens never appear in a response, an error or a log line. A saved file is
   added to every Keeper's secret redaction list.
 - In the Dashboard an Admin saves, replaces or removes a Keeper's app on that

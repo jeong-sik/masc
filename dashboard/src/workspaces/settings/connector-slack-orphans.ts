@@ -6,7 +6,7 @@ import { apiGet, apiMutate } from '../../core/transport'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { pushShellToast } from '../../shell/shell-state'
-import { SLACK_APPS_PATH } from '../keepers/keeper-slack-bot-form'
+import { changeUncertain, readSlackAppChange, SLACK_APPS_PATH } from '../runtime/gate-slack-app-change'
 
 type Orphan = { keeper_name: string; file_name: string }
 type Check =
@@ -17,8 +17,8 @@ type Check =
 
 // stray_files includes unrelated directory entries. Only the server can
 // identify an app and supply the Keeper name for the orphan-only DELETE.
-function decodeOrphans(raw: unknown): Orphan[] {
-  if (!isRecord(raw) || !Array.isArray(raw.orphan_apps)) throw new Error('Missing orphan_apps')
+function decodeOrphans(raw: unknown, status: number): Orphan[] {
+  if (status !== 200 || !isRecord(raw) || raw.ok === false || !Array.isArray(raw.orphan_apps)) throw new Error('Missing orphan_apps')
   const names = new Set<string>()
   return raw.orphan_apps.map((app: unknown) => {
     if (!isRecord(app) || typeof app.keeper_name !== 'string' || !app.keeper_name.trim()
@@ -65,22 +65,23 @@ export function SlackOrphanCleanup({ status, onMutated }: {
         return
       }
       setCheck({ kind: 'deleting', target })
-      // Let a confirmed write refresh the parent even if this tab closes.
-      const res = await apiMutate<unknown>('DELETE', SLACK_APPS_PATH, {
+      const res = await apiMutate('DELETE', SLACK_APPS_PATH, {
         keeper_name: target.keeper_name, orphan_only: true,
-      }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+      }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS, decode: readSlackAppChange(target.keeper_name) })
       if (!isEpochCurrent(epoch)) return
-      if (res.ok && isRecord(res.value) && res.value.channel === 'slack'
-        && typeof res.value.status === 'string' && res.value.ok !== false) {
-        onMutated()
-        if (!active()) return
+      if (res.ok || changeUncertain(res.error)) onMutated()
+      if (!active()) return
+      if (res.ok && res.value === 'orphan_removed') {
         setCheck({ kind: 'idle' })
         pushShellToast(target.file_name + ' 파일을 삭제했습니다.', 'success')
-      } else if (active()) {
-        const message = !res.ok && (res.error.status === 409 || res.error.status === 404)
+      } else {
+        const reason = !res.ok && (res.error.status === 409 || res.error.status === 404)
           ? '파일이나 Keeper 등록 상태가 바뀌었습니다. 다시 확인해 주세요.'
           : '삭제를 확인하지 못했습니다. 다시 확인해 주세요.'
-        setCheck({ kind: 'error', message: target.file_name + ' · ' + message })
+        const message = target.file_name + ' · ' + reason
+        setCheck({ kind: 'error', message })
+        // The refreshed list can replace this editor, including its alert.
+        if (res.ok || changeUncertain(res.error)) pushShellToast(message, 'error')
       }
     } finally {
       if (flight.current === controller) flight.current = null

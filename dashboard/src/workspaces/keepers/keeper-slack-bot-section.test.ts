@@ -45,6 +45,15 @@ function jsonResponse(payload: unknown, status = 200): Response {
   })
 }
 
+function change(keeper: string, result: 'saved' | 'removed' | 'file_absent' | 'orphan_removed') {
+  return {
+    channel: 'slack',
+    status: 'disconnected',
+    slack_app_change: { keeper_name: keeper, result },
+    slack_apps: { apps: result === 'saved' ? [keeperApp(keeper)] : [], stray_files: [], folder_error: null },
+  }
+}
+
 function keeperApp(keeperName: string, overrides: Partial<SlackAppRow> = {}): SlackAppRow {
   return {
     keeper_name: keeperName,
@@ -136,7 +145,7 @@ describe('KeeperSlackBotSection', () => {
 
   it('registers a bot with the Keeper and its two tokens only, rejects a bare prefix, and never shows the tokens back', async () => {
     answerConnector(slackRow([]))
-    const sent = recordRequests(() => jsonResponse({ ok: true }))
+    const sent = recordRequests(() => jsonResponse(change('sol', 'saved')))
     const view = render(html`<${KeeperSlackBotSection} keeperName="sol" />`)
 
     await view.findByTestId('keeper-slack-bot-none')
@@ -160,6 +169,32 @@ describe('KeeperSlackBotSection', () => {
     expect(view.container.innerHTML).not.toContain(APP_TOKEN)
     expect(view.container.innerHTML).not.toContain(BOT_TOKEN)
     await waitFor(() => expect(vi.mocked(fetchGateConnectorsGql)).toHaveBeenCalledTimes(2))
+  })
+
+  it.each([
+    ['a connector read', () => jsonResponse({ channel: 'slack', status: 'connected' })],
+    ['a different Keeper', () => jsonResponse(change('other', 'saved'))],
+    ['a deletion', () => jsonResponse(change('sol', 'removed'))],
+    ['a contradictory snapshot', () => jsonResponse({ ...change('sol', 'saved'), slack_apps: change('sol', 'removed').slack_apps })],
+    ['an accepted request', () => jsonResponse(change('sol', 'saved'), 202)],
+    ['an interrupted reload', () => jsonResponse({ error: `supervisor stopped ${APP_TOKEN} ${BOT_TOKEN}` }, 503)],
+    ['a connection loss', () => { throw new TypeError('connection closed') }],
+  ] as const)('rechecks the connector without crediting or repeating a save after %s', async (_why, reply) => {
+    answerConnector(slackRow([]))
+    const sent = recordRequests(reply)
+    const view = render(html`<${KeeperSlackBotSection} keeperName="sol" />`)
+    await view.findByTestId('keeper-slack-bot-none')
+    fireEvent.click(action(view, 'open-form'))
+    typeTokens(view, APP_TOKEN, BOT_TOKEN)
+    fireEvent.submit(view.getByTestId('keeper-slack-bot-form'))
+    const alert = await view.findByTestId('keeper-slack-bot-form-error')
+    expect(alert.textContent).not.toContain(APP_TOKEN)
+    expect(alert.textContent).not.toContain(BOT_TOKEN)
+    await waitFor(() => expect(fetchGateConnectorsGql).toHaveBeenCalledTimes(2))
+    expect(sent).toHaveLength(1)
+    expect((view.getByTestId('keeper-slack-app-token') as HTMLInputElement).value).toBe('')
+    expect((view.getByTestId('keeper-slack-bot-token') as HTMLInputElement).value).toBe('')
+    expect(mockPushShellToast).not.toHaveBeenCalled()
   })
 
   it('names the other Keeper when the same Slack app has different tokens', async () => {
@@ -215,9 +250,9 @@ describe('KeeperSlackBotSection', () => {
     expect(Array.from(options!.querySelectorAll('code'), node => node.textContent)).toContain('groups:read')
   })
 
-  it('removes a bot only after the second click', async () => {
+  it.each(['removed', 'file_absent'] as const)('confirms %s only after the second click', async result => {
     answerConnector(slackRow([keeperApp('sangsu')]))
-    const sent = recordRequests(() => jsonResponse({ ok: true }))
+    const sent = recordRequests(() => jsonResponse(change('sangsu', result)))
     const view = render(html`<${KeeperSlackBotSection} keeperName="sangsu" />`)
 
     await view.findByTestId('keeper-slack-bot-app')
@@ -226,12 +261,35 @@ describe('KeeperSlackBotSection', () => {
     view.getByTestId('keeper-slack-bot-remove-confirm')
 
     fireEvent.click(action(view, 'confirm-remove'))
-    await waitFor(() => expect(view.getByTestId('keeper-slack-bot-feedback').textContent).toContain('제거했습니다'))
+    const feedback = await view.findByTestId('keeper-slack-bot-feedback')
+    expect(feedback.getAttribute('role')).toBe('status')
+    expect(feedback.textContent).toContain(result === 'removed' ? '제거했습니다' : '이미 없었습니다')
     expect(sent).toEqual([{
       url: '/api/v1/gate/connector/slack/apps',
       method: 'DELETE',
       body: { keeper_name: 'sangsu' },
     }])
+  })
+
+  it.each([
+    ['a different Keeper', () => jsonResponse(change('other', 'removed'))],
+    ['orphan cleanup', () => jsonResponse(change('sangsu', 'orphan_removed'))],
+    ['a remaining app', () => jsonResponse({ ...change('sangsu', 'removed'), slack_apps: change('sangsu', 'saved').slack_apps })],
+    ['an accepted request', () => jsonResponse(change('sangsu', 'removed'), 202)],
+    ['an empty response', () => new Response(null, { status: 204 })],
+    ['an interrupted removal', () => jsonResponse({ error: 'failed' }, 500)],
+  ] as const)('reads back after %s without confirming removal', async (_why, reply) => {
+    answerConnector(slackRow([keeperApp('sangsu')]))
+    const sent = recordRequests(reply)
+    const view = render(html`<${KeeperSlackBotSection} keeperName="sangsu" />`)
+    await view.findByTestId('keeper-slack-bot-app')
+    fireEvent.click(action(view, 'remove'))
+    fireEvent.click(action(view, 'confirm-remove'))
+    const feedback = await view.findByTestId('keeper-slack-bot-feedback')
+    expect(feedback.getAttribute('role')).toBe('alert')
+    await waitFor(() => expect(fetchGateConnectorsGql).toHaveBeenCalledTimes(2))
+    expect(mockPushShellToast).not.toHaveBeenCalled()
+    expect(sent).toHaveLength(1)
   })
 
   it('places role="alert" strictly on the remove-confirm warning span outside action buttons', async () => {
@@ -276,7 +334,7 @@ describe('KeeperSlackBotSection', () => {
     await waitFor(() => expect(sent).toHaveLength(1))
     view.unmount()
     await act(async () => {
-      pending.resolve?.(jsonResponse({ ok: true }))
+      pending.resolve?.(jsonResponse(change('luna', 'removed')))
     })
 
     await waitFor(() => expect(vi.mocked(fetchGateConnectorsGql)).toHaveBeenCalledTimes(2))
@@ -288,7 +346,7 @@ describe('KeeperSlackBotSection', () => {
       .mockResolvedValueOnce(ok([slackRow([keeperApp('luna')])]))
       .mockResolvedValueOnce(err({ kind: 'server', status: 503, code: 'unavailable', message: 'restarting', retryable: true }))
       .mockResolvedValue(ok([slackRow([])]))
-    const sent = recordRequests(() => jsonResponse({ ok: true }))
+    const sent = recordRequests(() => jsonResponse(change('luna', 'removed')))
     const view = render(html`<${KeeperSlackBotSection} keeperName="luna" />`)
 
     await view.findByTestId('keeper-slack-bot-app')
@@ -327,7 +385,7 @@ describe('KeeperSlackBotSection', () => {
     expect(action(invalid, 'open-form').disabled).toBe(true)
   })
 
-  it('closes the form and drops the typed tokens when the session changes mid-save', async () => {
+  it.each(['session', 'Keeper'] as const)('closes the form and drops typed tokens when the %s changes mid-save', async cause => {
     answerConnector(slackRow([]))
     const pending: { resolve?: (res: Response) => void } = {}
     recordRequests(() => new Promise<Response>((resolve) => { pending.resolve = resolve }))
@@ -339,13 +397,12 @@ describe('KeeperSlackBotSection', () => {
     fireEvent.submit(view.getByTestId('keeper-slack-bot-form'))
     await waitFor(() => expect((view.getByTestId('keeper-slack-app-token') as HTMLInputElement).disabled).toBe(true))
 
-    act(() => {
-      bumpSessionEpoch()
-    })
+    if (cause === 'session') act(() => { bumpSessionEpoch() })
+    else view.rerender(html`<${KeeperSlackBotSection} keeperName="next" />`)
     await waitFor(() => expect(view.queryByTestId('keeper-slack-bot-form')).toBeNull())
 
     await act(async () => {
-      pending.resolve?.(jsonResponse({ ok: true }))
+      pending.resolve?.(jsonResponse(change('sol', 'saved')))
     })
     expect(view.queryByTestId('keeper-slack-bot-feedback')).toBeNull()
     expect(mockPushShellToast).not.toHaveBeenCalled()

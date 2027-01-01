@@ -373,6 +373,11 @@ describe('ConnectorPolicyEditor', () => {
 
 describe('SlackConnectorSection', () => {
   const orphan = { keeper_name: 'orphan', file_name: 'orphan.toml' }
+  const orphanRemoved = {
+    channel: 'slack', status: 'connected',
+    slack_app_change: { keeper_name: 'orphan', result: 'orphan_removed' },
+    slack_apps: { apps: [{ keeper_name: 'sangsu' }], stray_files: ['notes.toml'], folder_error: null },
+  }
   const cleanupView = (onMutated: () => void, canAdmin = true, refreshNonce = 0, row = sampleSlackRow()) =>
     html`<${SlackConnectorSection} row=${row} canAdmin=${canAdmin} keeperNames=${['sangsu', 'luna']}
       refreshNonce=${refreshNonce} onMutated=${onMutated} />`
@@ -388,7 +393,7 @@ describe('SlackConnectorSection', () => {
     const calls: { url: string; method: string; body: unknown }[] = []
     globalThis.fetch = vi.fn(async (url: RequestInfo | URL, opts?: RequestInit) => {
       calls.push({ url: String(url), method: opts?.method ?? 'GET', body: opts?.body && JSON.parse(String(opts.body)) })
-      return opts?.method === 'DELETE' ? jsonResponse({ channel: 'slack', status: 'connected' })
+      return opts?.method === 'DELETE' ? jsonResponse(orphanRemoved)
         : jsonResponse({ orphan_apps: [orphan, { file_name: 'sangsu.toml', keeper_name: 'sangsu' },
           { file_name: 'other.toml', keeper_name: 'other' }] })
     }) as typeof fetch
@@ -411,6 +416,7 @@ describe('SlackConnectorSection', () => {
     fireEvent.click(view.getByRole('button', remove))
     fireEvent.click(view.getByRole('button', confirm))
     await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(mockPushShellToast).toHaveBeenCalledWith(expect.stringContaining('orphan.toml'), 'success')
     expect(calls.slice(1)).toEqual([{ url, method: 'DELETE', body: { keeper_name: 'orphan', orphan_only: true } }])
     expect(view.queryByRole('button', remove)).toBeNull()
     expect(view.queryByRole('button', confirm)).toBeNull()
@@ -442,8 +448,15 @@ describe('SlackConnectorSection', () => {
     fireEvent.click(view.getByRole('button', inspect))
     await view.findByRole('alert')
     expect(view.queryByRole('button', remove)).toBeNull()
-    for (const failure of [jsonResponse({ error: 'Keeper assigned' }, 409), jsonResponse({ channel: 'slack' }),
-      jsonResponse({ channel: 'slack', status: 'connected', ok: false })]) {
+    const uncertain = [
+      jsonResponse({ channel: 'slack', status: 'connected' }),
+      jsonResponse({ ...orphanRemoved, ok: false }),
+      jsonResponse({ ...orphanRemoved, slack_app_change: { keeper_name: 'other', result: 'orphan_removed' } }),
+      jsonResponse({ ...orphanRemoved, slack_app_change: { keeper_name: 'orphan', result: 'removed' } }),
+      jsonResponse({ ...orphanRemoved, slack_apps: { apps: [], stray_files: ['orphan.toml'] } }),
+      jsonResponse(orphanRemoved, 202), jsonResponse({}, 503),
+    ]
+    for (const failure of [jsonResponse({ error: 'Keeper assigned' }, 409), ...uncertain]) {
       globalThis.fetch = vi.fn(async (_url: RequestInfo | URL, opts?: RequestInit) =>
         opts?.method === 'DELETE' ? failure : jsonResponse({ orphan_apps: [orphan] })) as typeof fetch
       fireEvent.click(view.getByRole('button', inspect))
@@ -453,7 +466,8 @@ describe('SlackConnectorSection', () => {
       expect(view.queryByRole('button', confirm)).toBeNull()
       expect(view.queryByRole('button', remove)).toBeNull()
     }
-    expect(onMutated).not.toHaveBeenCalled()
+    expect(onMutated).toHaveBeenCalledTimes(uncertain.length)
+    expect(mockPushShellToast.mock.calls.some(([, tone]) => tone === 'success')).toBe(false)
   })
 
   it('does not inspect an unreadable folder or offer a candidate for unrelated directory entries', async () => {
@@ -487,7 +501,7 @@ describe('SlackConnectorSection', () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(2)
     view.unmount()
     if (!same) bumpSessionEpoch()
-    await act(async () => { finish(jsonResponse({ channel: 'slack', status: 'connected' })) })
+    await act(async () => { finish(jsonResponse(orphanRemoved)) })
     expect(onMutated).toHaveBeenCalledTimes(same ? 1 : 0)
     expect(mockPushShellToast).not.toHaveBeenCalled()
   })
@@ -631,7 +645,11 @@ describe('SlackConnectorSection', () => {
     const posts: unknown[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === 'POST') posts.push([String(input), JSON.parse(String(init.body))])
-      return jsonResponse({ ok: true })
+      return jsonResponse({
+        channel: 'slack', status: 'disconnected',
+        slack_app_change: { keeper_name: 'new one', result: 'saved' },
+        slack_apps: { apps: [{ keeper_name: 'new one', phase: 'verifying', connected: false }], stray_files: [] },
+      })
     }) as typeof fetch
     const onMutated = vi.fn()
     const view = render(html`
@@ -672,8 +690,9 @@ describe('SlackConnectorSection', () => {
     const apps = listed.gateway!.slackApps!
     const withFirstBot = { ...listed, gateway: { ...listed.gateway!, slackApps: { ...apps, apps: apps.apps.filter((app) => app.keeper_name === 'sangsu') } } }
     expect(withFirstBot.gateway.slackApps.apps).toHaveLength(1)
+    const onMutated = vi.fn()
     const section = (row: GateConnectorRow) => html`
-      <${SlackConnectorSection} row=${row} canAdmin=${true} keeperNames=${keeperNames} refreshNonce=${0} onMutated=${vi.fn()} />
+      <${SlackConnectorSection} row=${row} canAdmin=${true} keeperNames=${keeperNames} refreshNonce=${0} onMutated=${onMutated} />
     `
     const view = render(section(withoutBots(listed)))
     fireEvent.change(view.getByLabelText('봇을 붙일 Keeper'), { target: { value: 'sangsu' } })
@@ -682,6 +701,8 @@ describe('SlackConnectorSection', () => {
     fireEvent.click(view.container.querySelector('[data-action="save"]')!)
     const reason = (await view.findByTestId('keeper-slack-bot-form-error')).textContent
 
+    expect(onMutated).toHaveBeenCalledTimes(1)
+    expect(view.queryByTestId('slack-bot-added')).toBeNull()
     view.rerender(section(withFirstBot))
     expect(view.getByTestId('slack-dedicated-app-row')).toBeTruthy()
     expect(view.getByTestId('keeper-slack-bot-form-error').textContent).toBe(reason)

@@ -223,7 +223,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn("would change: add cue. Publish", self.upgrade(refused=True))
         self.assertEqual(self.declaration.read_text(encoding="utf-8"), edited)
 
-    def test_upgrade_adds_the_request_output_only_if_the_old_package_lacked_it(self):
+    def test_omitted_request_webhook_and_tampered_package_block_an_upgrade(self):
         station = self.multi_channel_station()
         self.install("--data-dir", str(station.parent), "--steer")
         patch = self.patch.read_bytes()
@@ -241,15 +241,42 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.declaration.read_text(encoding="utf-8"), without)
         self.assertEqual(self.patch.read_bytes(), patch)
 
-        # In an older installation the package itself also lacked the output.
+        # Editing the immutable package cannot impersonate a previous release.
         manifest = package.read_text(encoding="utf-8")
         start = manifest.index("[world.outputs.request_received]")
         package.write_text(manifest[:start] + manifest[manifest.index("\n[", start):], encoding="utf-8")
+        self.upgrade(refused=True)
+        self.assertEqual(self.declaration.read_text(encoding="utf-8"), without)
+        self.assertEqual(self.patch.read_bytes(), patch)
+
+    def test_upgrade_adds_the_request_and_programme_outputs_to_a_verified_older_release(self):
+        station = self.multi_channel_station()
+        source = self.repo / "addons/radio/lane.toml"
+        policy = self.repo / "addons/radio/patchbay.toml"
+        current, current_policy = source.read_text(), policy.read_text()
+        missing = {"request_received", "programme_ended"}
+        earlier = current
+        for name in sorted(missing):
+            start = earlier.index(f"[world.outputs.{name}]")
+            earlier = earlier[:start] + earlier[earlier.index("\n[", start):]
+        source.write_text(earlier)
+        hooks = tomllib.loads(current_policy)["shared"]["webhooks"]
+        policy.write_text(current_policy.replace(json.dumps(hooks), json.dumps([h for h in hooks if h not in missing])))
+        self.release("An earlier release without listener or programme notices")
+        self.install("--data-dir", str(station.parent), "--steer")
+        patch = self.patch.read_bytes()
+        old = tomllib.loads(self.declaration.read_text())
+        self.assertFalse(missing.intersection(h["id"] for h in old["webhooks"]))
+        source.write_text(current)
+        policy.write_text(current_policy)
+        self.release("A release with both notices")
         self.upgrade()
         updated = tomllib.loads(self.declaration.read_text(encoding="utf-8"))
         current = tomllib.loads(Path(updated["manifest_path"]).read_text(encoding="utf-8"))
-        self.assertIn("request_received", current["world"]["outputs"])
-        self.assertEqual(updated["webhooks"], tomllib.loads(original)["webhooks"])
+        self.assertTrue(missing.issubset(current["world"]["outputs"]))
+        self.assertEqual([h for h in updated["webhooks"] if h["id"] not in missing], old["webhooks"])
+        self.assertEqual([h["id"] for h in updated["webhooks"] if h["id"] in missing],
+                         [name for name in hooks if name in missing])
         self.assertEqual(self.patch.read_bytes(), patch)
 
     def test_an_upgrade_names_reordered_or_duplicate_webhooks_and_keeps_the_installation(self):
@@ -1096,6 +1123,7 @@ command = ["inside-literal"]
 [world.outputs.cue]
 [world.outputs.requests]
 [world.outputs.request_received]
+[world.outputs.programme_ended]
 [world.outputs.script_review]
 [outputs.main]
 id = "keep-subtable-id"
@@ -1340,7 +1368,9 @@ command = ["keep-subtable-cmd"]
                     line, = (cable for cable in doc["cables"] if cable["id"] == output)
                     self.assertEqual(line["to"], f"keeper:{role['guest']}.in.inbox")
             self.assertIn("request_received", manifest["world"]["outputs"])
-            for ordinary in ("cue", "requests", "request_received", "mic-host-b", "script-host-b", "return-host-a"):
+            self.assertIn("programme_ended", manifest["world"]["outputs"])
+            for ordinary in ("cue", "requests", "request_received", "programme_ended", "mic-host-b", "script-host-b",
+                             "return-host-a"):
                 self.assertNotIn("fork", by_output[ordinary])
             cues = [c for c in doc["cables"] if c["wake"] == "steer"]
             people = ["host-a", "host-b", "guest-c"]

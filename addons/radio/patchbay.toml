@@ -2,7 +2,7 @@
 # corresponding output must already exist in lane.toml. The audio stream
 # and exact questions do not take webhook credentials.
 [shared]
-webhooks = ["cue", "requests", "request_received", "script_review"]
+webhooks = ["cue", "requests", "request_received", "programme_ended", "script_review"]
 
 # Used only when a cable is created. An operator's existing cable keeps
 # its destination and wake setting. A wake mode grants no guest authority.

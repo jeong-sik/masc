@@ -306,7 +306,7 @@ export function applySettings(bundle: unknown, rows: readonly PlanRow[], signal?
 
 /** A same-workspace edit. Messages, return channels and the arguments of direct Add-on actions stay on the server. */
 export const WORKFLOW_ITEMS = [
-  'patches', 'schedules', 'lane_subscriptions', 'lane_addons', 'groups', 'keepers',
+  'patches', 'schedules', 'lane_subscriptions', 'lane_addons', 'runtime', 'groups', 'keepers',
 ] as const satisfies readonly SettingsItem[]
 export type WorkflowItem = (typeof WORKFLOW_ITEMS)[number]
 
@@ -406,6 +406,7 @@ export function previewWorkflow(toml: string, signal: AbortSignal) {
         for (const row of rows) {
           const key = row.item + '/' + row.name
           if (names.has(key) || !WORKFLOW_ITEMS.some(item => item === row.item)) throw new Error('Unexpected preview row')
+          if (row.item === 'runtime' && row.name !== 'runtime.addon_exact_lanes') throw new Error('Unexpected runtime settings')
           names.add(key)
         }
         return rows.map(row => {

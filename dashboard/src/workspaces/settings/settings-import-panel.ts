@@ -12,7 +12,7 @@ import {
   applySettings, previewSettings, SETTINGS_ITEMS, type AccountNotReady, type ArrivalChange, type Outcome,
   type PlanRow, type Standing, type WorkflowRow,
 } from '../../api/settings-transfer'
-import { SECRET_GROUP_LABEL, SETTINGS_ITEM_LABEL } from './settings-item-label'
+import { SECRET_GROUP_LABEL, SETTINGS_ITEM_LABEL, WORKFLOW_MODEL_LABEL } from './settings-item-label'
 import { readMoveFile, type MoveFile } from './settings-move-file'
 import { toggled } from './toggled'
 import './settings-import-panel.css'
@@ -193,7 +193,7 @@ function SectionRows({ section, choice, workflow = false }: { readonly section: 
     <details data-item=${section.id} open=${failed || (workflow && section.lines.some(canBeSaved))}>
       <summary>${section.label} · ${countsText(section.lines)}</summary>
       <ul className="set-import-rows">
-        ${section.lines.map((line) => html`<${LineRow} key=${line.key} line=${line} choice=${choice} route=${workflow && section.id === 'schedules'} />`)}
+        ${section.lines.map((line) => html`<${LineRow} key=${line.key} line=${line} choice=${choice} route=${workflow && (section.id === 'schedules' || section.id === 'runtime')} />`)}
       </ul>
     </details>
   `
@@ -208,6 +208,7 @@ export function WorkflowRows({ rows, choice }: { readonly rows: readonly Workflo
   ]))
   const sections = sectionsOf({ settings: shown, secrets: [] }, choice).map(section => ({
     ...section,
+    label: section.id === 'runtime' ? WORKFLOW_MODEL_LABEL : section.label,
     lines: section.lines.map(line => {
       const label = labels.get(line.key)
       return label === undefined ? line : { ...line, notes: [label, ...line.notes] }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, within } from '@testing-library/react'
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core'
 import { html } from '../../lib/html'
@@ -69,7 +69,7 @@ describe('워크플로 TOML', () => {
   it('loads just the checked stores and makes a new comparison mandatory after every edit', async () => {
     fireEvent.click(ui().getByRole('checkbox', { name: '패치' }))
     press('load')
-    await vi.waitFor(() => expect(editor().value).toBe(toml))
+    await waitFor(() => expect(editor().value).toBe(toml))
     expect(requests).toEqual([{ path: 'export', body: { items: ['schedules'] } }])
     expect(container.textContent).toContain('개인 소유 항목 1개')
     input(revised)
@@ -92,6 +92,43 @@ describe('워크플로 TOML', () => {
     expect(requests.map(r => r.path)).toEqual(['export', 'preview', 'export'])
   })
 
+  it('reviews only the Add-on model tables and displays the walk before selection', async () => {
+    const models = { item: 'runtime', name: 'runtime.addon_exact_lanes', seen: 'c'.repeat(64) }
+    const table = 'version = 1\n[runtime.addon_exact_lanes.quiz.grade]\nenabled = false\n'
+    const release = 'version = 1\n[[patchbay_outputs]]\ninstallation_id = "quiz"\noutput = "grade"\nrun_id = "world"\n'
+    const change = { kind: 'change', diff: 'quiz/grade → judging / grader\n- enabled = false' }
+    answers.export = () => response({ ...exported, toml: table, schedules: [] })
+    answers.preview = () => response({ ok: true, patches: [], rows: [{ ...models, ...notes, standing: change }] })
+    answers.apply = () => response({ ok: true, rows: [{ ...models, outcome: { kind: 'written' } }] })
+    for (const name of ['패치', /반복 예약의 전달 방식/, 'Add-on 출력별 모델 배정']) {
+      fireEvent.click(ui().getByRole('checkbox', { name }))
+    }
+    press('load')
+    await waitFor(() => expect(editor().value).toBe(table))
+    expect(requests[0]).toEqual({ path: 'export', body: { items: ['runtime'] } })
+    input(release)
+    press('compare')
+    await ui().findByTestId('workflow-all')
+    expect(container.querySelector('[data-item="runtime"] summary')?.textContent).toContain('Add-on 출력별 모델 배정')
+    expect(container.querySelector('[data-item="runtime"] pre')?.textContent).toContain('judging / grader')
+    expect(button('apply').disabled).toBe(true)
+    fireEvent.click(ui().getByRole('checkbox', { name: /runtime\.addon_exact_lanes/ }))
+    press('apply')
+    await ui().findByTestId('workflow-result')
+    expect(requests.at(-1)).toEqual({ path: 'apply', body: { toml: release, selected: [models] } })
+  })
+
+  it('rejects a full runtime document offered as a workflow change', async () => {
+    answers.preview = () => response({ ok: true, patches: [], rows: [
+      { ...notes, item: 'runtime', name: 'runtime.toml', seen: 'a'.repeat(64), standing: { kind: 'change', diff: 'unexpected' } },
+    ] })
+    input(revised)
+    press('compare')
+    await ui().findByRole('alert')
+    expect(button('apply').disabled).toBe(true)
+    expect(ui().queryByTestId('workflow-all')).toBeNull()
+  })
+
   it('composes from the actual targets and blocks carrying an original reply, even after filtering', async () => {
     press('compose')
     const panel = within(await ui().findByTestId('workflow-composer'))
@@ -107,7 +144,7 @@ describe('워크플로 TOML', () => {
     expect(button('generate').disabled).toBe(true)
     fireEvent.change(panel.getByRole('combobox'), { target: { value: 'at_tick' } })
     press('generate')
-    await vi.waitFor(() => expect(editor().value).toBe(revised))
+    await waitFor(() => expect(editor().value).toBe(revised))
     expect(requests).toEqual([
       { path: 'export', body: { items: ['schedules'] } },
       { path: 'draft', body: { patch: 'morning', wake: 'at_tick', schedules: [
@@ -164,7 +201,7 @@ describe('워크플로 TOML', () => {
     let release!: (response: Response) => void
     answers.export = () => new Promise(resolve => { release = resolve })
     press('load')
-    await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+    await waitFor(() => expect(release).toBeTypeOf('function'))
     render(null, { container })
     bumpSessionEpoch()
     render(html`<${WorkflowPanel} />`, { container })

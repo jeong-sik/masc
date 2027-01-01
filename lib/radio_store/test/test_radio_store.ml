@@ -894,7 +894,9 @@ let () =
         station "an introduction sent back for edits must be revised" Radio_submission_cases.returned;
         station "words that nobody judged are asked about again" Radio_submission_cases.unjudged_words;
         station "a resubmitted request must reclaim its slot" Radio_submission_cases.retry_needs_the_slot;
-        station "and so is an introduction for a listener" Radio_submission_cases.unjudged_song ];
+        station "and so is an introduction for a listener" Radio_submission_cases.unjudged_song;
+        station "only a listener's selected recording allows a live introduction in a planned show"
+          Radio_submission_cases.requested_in_a_planned_show ];
       "author actions", [
         station "withdrawal and the next invitation commit together" Radio_author_cases.cancel_and_advance;
         station "the next presenter was asked about already" Radio_author_cases.cancel_before_a_presenter;

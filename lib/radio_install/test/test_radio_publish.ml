@@ -209,20 +209,31 @@ let test_declaration_sync files =
 
 let test_clock files =
   install files;
-  let manifest = (plan files 'a').manifest and address = files.workspace / "air" in
-  put manifest (Printf.sprintf "command = [\"station\", \"--station-socket\", %s]\n" (quote address));
+  let manifest = (plan files 'a').manifest and address = files.workspace / "air=one" in
+  let separate = ["--station-socket"; address] and attached = ["--station-socket=" ^ address] in
+  let command args =
+    put manifest ("command = [" ^ String.concat ", " (List.map quote ("station" :: args)) ^ "]\n") in
   let keep ?station_socket ?(embedded_clock = false) () =
     Publish.keep_clock_owner ~declaration:files.declaration ~station_socket ~embedded_clock in
-  refused (keep ());
-  ok (keep ~station_socket:address ());
   let move () = keep ~station_socket:(files.workspace / "other") () in
   let station = Unix.socket ~cloexec:true Unix.PF_UNIX Unix.SOCK_STREAM 0 in
   Fun.protect ~finally:(fun () -> Unix.close station) (fun () ->
     Unix.bind station (Unix.ADDR_UNIX address);
-    Unix.listen station 1;
-    refused (move ()));
+    Unix.listen station 4;
+    List.iter (fun args ->
+        command args;
+        refused (keep ());
+        ok (keep ~station_socket:address ());
+        refused (move ())) [separate; attached]);
   Unix.unlink address;
   ok (move ());
+  List.iter (fun args ->
+      command args;
+      refused (keep ());
+      refused (keep ~station_socket:address ()))
+    [separate @ attached; attached @ separate; ["--station-socket=relative"]; ["--station-socket"]];
+  command ["--station-socket-backup=" ^ address];
+  ok (keep ());
   Unix.unlink manifest;
   refused (keep ());
   ok (keep ~station_socket:address ());

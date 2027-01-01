@@ -63,6 +63,10 @@ val for_upgrade : upgrade -> installed:string list -> (t, string) result
 val station_text : t -> (string, string) result
 (** Read station.toml again under the original file policy. *)
 
+val installed_socket : string list -> (string option, string) result
+(** Accept one absolute station socket, passed separately or after an
+    equals sign. A malformed or repeated option leaves the owner unknown. *)
+
 val worker_command : t -> template:string list -> (string list, string) result
 (** Supply the checkout's lane.toml command. Keep the launch template and
     append only the validated station arguments. Reject option drift on upgrade. *)

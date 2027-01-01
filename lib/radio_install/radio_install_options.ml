@@ -316,6 +316,27 @@ let parse ~upgrade args =
     let* parsed = evaluate ~installed:false ~name term args in
     Option.value ~default:(Ok Help) parsed
 
+let split_option word =
+  match String.index_opt word '=' with
+  | None -> word, None
+  | Some at ->
+    String.sub word 0 at, Some (String.sub word (at + 1) (String.length word - at - 1))
+
+let installed_socket command =
+  let invalid = Error "The live manifest names no unique absolute station socket." in
+  let rec find found = function
+    | [] -> Ok found
+    | word :: tail ->
+      match split_option word, tail with
+      | ("--station-socket", Some address), rest
+      | ("--station-socket", None), address :: rest ->
+        if Option.is_some found || Filename.is_relative address || String.contains address '\000'
+        then invalid
+        else find (Some address) rest
+      | ("--station-socket", None), [] -> invalid
+      | _ -> find found tail in
+  find None command
+
 (* The launcher and package-relative companion are supplied by the checkout.
    The interpreter and every argument after the station boundary belong to
    the installation. Only complete option names can designate that boundary. *)
@@ -325,9 +346,7 @@ let station_arguments = function
     let rec find = function
       | [] -> Error "The installed radio command has no station options."
       | (key :: tail as args) ->
-        let name = match String.index_opt key '=' with
-          | Some index -> String.sub key 0 index
-          | None -> key in
+        let name, _ = split_option key in
         match name with
         | "--station-socket" | "--base-path" -> Ok (interpreter, args)
         | _ -> find tail in

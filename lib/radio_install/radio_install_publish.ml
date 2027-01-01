@@ -167,24 +167,17 @@ let retire_branch_staging ~public =
 
 (* The service and its controller use the same socket. Moving one while
    the other is still running would leave the station without a controller. *)
-let live_station_socket declaration =
+let live_command declaration =
   let* path = active_manifest_path declaration in
   match path with
-  | None -> Ok None
+  | None -> Ok []
   | Some path ->
     let* text = installed_text path in
     let* text = Option.to_result ~none:("the live manifest is missing: " ^ path) text in
     let* doc = document path text in
     let* command = Table.texts Result.ok doc "command" in
-    let rec socket = function
-      | [] -> Ok None
-      | "--station-socket" :: address :: rest
-        when not (Filename.is_relative address) && not (String.contains address '\000')
-             && not (List.mem "--station-socket" rest) -> Ok (Some address)
-      | "--station-socket" :: _ -> Error ("the live manifest names no unique station socket: " ^ path)
-      | _ :: rest -> socket rest in
     if List.is_empty command then Error ("the live manifest has no command: " ^ path)
-    else socket command
+    else Ok command
 
 let station_listens path =
   io (fun () ->
@@ -210,16 +203,19 @@ let keep_clock_owner ~declaration ~station_socket ~embedded_clock =
     | None -> Ok ()
     | Some _ -> Error "Choose either --station-socket or --embedded-clock."
   else
-    match live_station_socket declaration, station_socket with
-    | Ok None, _ | Error _, Some _ -> Ok ()
+    let* installed = match live_command declaration, station_socket with
+    | Ok command, _ -> Radio_install_options.installed_socket command
+    | Error _, Some _ -> Ok None
     | Error why, None ->
       Table.error "Cannot tell whether the live installation drives a separate station: %s. \
-                   Pass --station-socket with its socket to keep one, or --embedded-clock for a clock in MASC." why
-    | Ok (Some live), None ->
+                   Pass --station-socket with its socket to keep one, or --embedded-clock for a clock in MASC." why in
+    match installed, station_socket with
+    | None, _ -> Ok ()
+    | Some live, None ->
       Table.error "The live installation drives the separate station at %s. Pass --station-socket %s to keep it. \
                    To return the clock to MASC, stop and disable that station service first, then pass --embedded-clock."
         live (shell_word live)
-    | Ok (Some live), Some next ->
+    | Some live, Some next ->
       if String.equal live next then Ok ()
       else
         let* listening = station_listens live in

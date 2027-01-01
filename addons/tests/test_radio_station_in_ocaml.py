@@ -8,8 +8,10 @@ and what each channel has on at instants around clock changes must be the same.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+import hashlib
 import json
 from pathlib import Path
 import random
@@ -26,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 import test_radio_publication as publication  # noqa: E402
 from models import ChannelConfig, SlotFormat, StationConfig  # noqa: E402
+from store import RadioStore  # noqa: E402
 
 PROGRAM = "masc-addon-worker"
 STATIONS = 240
@@ -518,6 +521,8 @@ class PublishedReview(unittest.TestCase):
     install = publication.PublishTests.install
     refusal = publication.PublishTests.refusal
     upgrade = publication.PublishTests.upgrade
+    release = publication.PublishTests.release
+    current_source_stamp = publication.PublishTests.current_source_stamp
 
     def setUp(self):
         publication.PublishTests.setUp(self)
@@ -541,7 +546,121 @@ name = "Main"
 default_host = "host-a"
 """, encoding="utf-8")
         settings.chmod(0o600)
+        self.settings = settings
+        self.state = self.base / "state"
         self.flags = ["--data-dir", str(station), "--no-youtube", "--presenter-review", "script_verdict"]
+
+    def session(self, calls):
+        """Start the worker selected by the current declaration and close its controller on EOF."""
+        declaration = tomllib.loads(self.declaration.read_text())
+        installed = Path(declaration["manifest_path"])
+        record = json.loads(installed.with_name("source.json").read_text())
+        self.assertEqual(record["commit"], self.git("rev-parse", "HEAD"))
+        manifest = tomllib.loads(installed.read_text())
+        values = {"{state_dir}": str(self.state), "{max_reply_bytes}": str(manifest["resources"]["max_reply_bytes"])}
+        command = [values.get(arg, arg) for arg in manifest["command"]]
+        commands = "".join(json.dumps({"jsonrpc": "2.0", "id": index, "method": "tools/call",
+                                       "params": {"name": name, "arguments": arguments}}) + "\n"
+                           for index, (name, arguments) in enumerate(calls))
+        # Never announce a ready delivery host. The worker can answer reads
+        # and private questions without sending a single invitation.
+        self.assertNotIn("lane_tool_effects", [name for name, _ in calls])
+        env = {**self.env, "PYTHONPATH": "", "MASC_RADIO_SOURCE": self.current_source_stamp()}
+        run = subprocess.run(command, cwd=installed.parent, env=env, capture_output=True, text=True,
+                             input=commands, timeout=ANSWER_SECONDS)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        replies = [json.loads(line) for line in run.stdout.splitlines()]
+        self.assertEqual([reply["id"] for reply in replies], list(range(len(calls))))
+        return [reply["result"] for reply in replies]
+
+    def test_restarted_worker_uses_the_published_panel_and_keeps_the_listener_request(self):
+        owner = json.dumps(['["configuration","radio"]', "radio"], separators=(",", ":")).encode()
+        native = self.workspace / "lane-addons/native-state" / hashlib.sha256(b"native:" + owner).hexdigest()
+        native.mkdir(parents=True, mode=0o700)
+        (native / "owner").write_bytes(owner)
+        (native / "owner").chmod(0o600)
+        self.state = native / "state"
+        with closing(RadioStore(self.state)) as store:
+            request = store.add_listener_request(listener_name="Listener", query_text="Evening news", note="After work")
+            database = store.db_path
+
+        def closed_database():
+            # Only compare files across publisher calls, never across a running clock.
+            self.assertEqual((native / "owner").read_bytes(), owner)
+            self.assertTrue(database.is_file())
+            return {file.name: (file.stat().st_ino, hashlib.sha256(file.read_bytes()).digest())
+                    for file in (database, Path(f"{database}-wal"), Path(f"{database}-journal")) if file.exists()}
+
+        def read_panel(available, preparable):
+            def ask(tool, **fields):
+                return "lane_call", {"tool": tool, "caller": {"kind": "keeper", "name": "host-a"},
+                                     "arguments": {"channel": "main", **fields}}
+
+            replies = self.session([("lane_observe", {"binding": {"sources": []}, "sources": []}),
+                                    ask("radio_status", discussion=True), ask("radio_requests")])
+            for reply in replies:
+                self.assertFalse(reply["isError"], reply)
+            observation, status, inbox = [reply["structuredContent"] for reply in replies]
+            reading, = observation["rows"]
+            self.assertEqual(reading["fields"]["radio_version"], "same")
+            channel = status["channel"]
+            self.assertCountEqual([p["handle"] for p in channel["available_panelists"]], available)
+            self.assertCountEqual([p["handle"] for p in channel["preparable_panelists"]], preparable)
+            pending, = inbox["requests"]
+            self.assertEqual(pending["request_id"], request["id"])
+            for key in ("channel", "listener_name", "query_text", "note", "status", "created_at"):
+                self.assertEqual(pending[key], request[key], key)
+
+        self.judge.write_text(judge_patch((JACK, JUDGE)))
+        station = tomllib.loads(self.settings.read_text())
+        station["station"]["auto_dj_enabled"] = False
+        first = ["guest-b"]
+        both = [*first, "guest-c"]
+        station["participants"]["panelists"] = first
+        self.settings.write_text(document(station))
+        options = [*self.flags, "--steer", "--prepare-panel"]
+        seed = closed_database()
+        initial = self.install(*options)
+        self.assertEqual(closed_database(), seed)
+        read_panel(first, first)
+
+        # A roster change alone makes the guest visible. The old package
+        # still has no private output for preparing that guest's answer.
+        station["participants"]["panelists"] = both
+        self.settings.write_text(document(station))
+        read_panel(both, first)
+        before = closed_database()
+        self.release("Publish the additional guest")
+        add = [*options, "--connect-guest", "guest-c"]
+        previous, patch_before = self.declaration.read_bytes(), self.patch.read_bytes()
+        preview = self.install(*add, "--dry-run")
+        self.assertEqual(closed_database(), before)
+        self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), (previous, patch_before))
+        with self.patch.open("a") as patch:
+            patch.write('\n[[cables]]\nid = "extra"\nfrom = "addon:radio/radio.out.script-host-a"\n'
+                        'to = "keeper:reader.in.inbox"\nwake = "steer"\nwhen = "any"\nexclude_actor = false\n')
+        edited = self.patch.read_bytes()
+        self.install(*add, "--publish", preview["publish_id"], refused=True)
+        self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), (previous, edited))
+        self.assertEqual(closed_database(), before)
+
+        self.upgrade()
+        self.assertEqual(closed_database(), before)
+        active = tomllib.loads(self.declaration.read_text())
+        self.assertNotEqual(active["manifest_path"], initial["manifest_path"])
+        grant = {"kind": "radio_panel", "guest": "guest-c"}
+        self.assertCountEqual([w["output_id"] for w in active["webhooks"] if w.get("fork") == grant],
+                              ["panel-guest-c", "return-guest-c"])
+        wires = tomllib.loads(self.patch.read_text())["cables"]
+        policy = Path(active["manifest_path"]).with_name("patchbay.toml")
+        wake = tomllib.loads(policy.read_text())["wake"]
+        added = [{"id": f"{role}-guest-c", "from": f"addon:radio/radio.out.{role}-guest-c",
+                  "to": "keeper:guest-c.in.inbox", "wake": wake[role], "when": "any", "exclude_actor": False}
+                 for role in ("panel", "return")]
+        self.assertCountEqual(wires, tomllib.loads(edited.decode())["cables"] + added)
+        read_panel(both, both)
+        with closing(RadioStore(self.state)) as store:
+            self.assertEqual(store.get_listener_request(request["id"]), request)
 
     def test_an_additional_recipient_without_a_walk_invalidates_publication(self):
         extra = self.patch.with_name("additional.toml")
@@ -582,12 +701,7 @@ default_host = "host-a"
         before = self.judge.read_bytes(), self.patch.read_bytes()
         self.upgrade()
         self.assertEqual((self.judge.read_bytes(), self.patch.read_bytes()), before)
-        state = self.base / "state"
-        values = {"{state_dir}": str(state), "{max_reply_bytes}": str(manifest["resources"]["max_reply_bytes"])}
-        command = [values.get(arg, arg) for arg in manifest["command"]]
         script = "오늘은 오래된 극장의 마지막 상영을 이야기합니다."
-        # Do not advertise a connected host for signal delivery. The test reads
-        # and settles requests on the private controller connection only.
         tools = [
             ("lane_host_requests", {}),
             ("lane_host_result", {"request_id": "script-1-1", "result": {"status": "invalid_output"}}),
@@ -595,17 +709,7 @@ default_host = "host-a"
                            "arguments": {"text": script, "consent": True, "channel": "main"}}),
             ("lane_host_requests", {}),
         ]
-        def session(calls):
-            commands = "".join(json.dumps({"jsonrpc": "2.0", "id": index, "method": "tools/call",
-                                           "params": {"name": name, "arguments": arguments}}) + "\n"
-                               for index, (name, arguments) in enumerate(calls))
-            run = subprocess.run(command, cwd=installed.parent, env=self.env, capture_output=True, text=True,
-                                 input=commands, timeout=ANSWER_SECONDS, check=True)
-            replies = [json.loads(line) for line in run.stdout.splitlines()]
-            self.assertEqual([reply["id"] for reply in replies], list(range(len(calls))))
-            return [reply["result"] for reply in replies]
-
-        empty, unknown, draft, page = session(tools)
+        empty, unknown, draft, page = self.session(tools)
         for reply in (empty, unknown, draft, page):
             self.assertFalse(reply["isError"], reply)
         self.assertEqual(empty["structuredContent"], {"requests": []})
@@ -625,8 +729,8 @@ default_host = "host-a"
         settle = ("lane_host_result", {"request_id": question["request_id"], "result": answer})
         detail = ("lane_call", {"caller": {"kind": "keeper", "name": "host-a"}, "tool": "radio_scripts",
                                 "arguments": {"script_id": first["script_id"]}})
-        relisted, one, repeat, final, read = session([("lane_host_requests", {}), settle, settle,
-                                                     ("lane_host_requests", {}), detail])
+        relisted, one, repeat, final, read = self.session([("lane_host_requests", {}), settle, settle,
+                                                          ("lane_host_requests", {}), detail])
         for reply in (relisted, one, repeat, final, read):
             self.assertFalse(reply["isError"], reply)
         self.assertEqual(relisted["structuredContent"]["requests"], [question])

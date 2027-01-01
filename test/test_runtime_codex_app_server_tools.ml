@@ -431,11 +431,35 @@ let test_token_usage_of_this_turn_reaches_the_result () =
         check string "text still lands" "MASC_SUBSCRIPTION_OK" result.text)
 ;;
 
+(* A reported read and write can each fit an OCaml int even when their
+   sum cannot. Exercise both positions through the app-server protocol. *)
+let boundary_frame ~last_write ~total_write =
+  let counts write =
+    `Assoc
+      [ "inputTokens", `Int max_int
+      ; "cachedInputTokens", `Int (max_int - 1)
+      ; "cacheWriteInputTokens", `Int write
+      ; "outputTokens", `Int 0
+      ; "reasoningOutputTokens", `Int 0
+      ; "totalTokens", `Int max_int ]
+  in
+  Yojson.Safe.to_string (`Assoc
+    [ "method", `String "thread/tokenUsage/updated"
+    ; "params", `Assoc
+        [ "threadId", `String "thread-1"; "turnId", `String "turn-1"
+        ; "tokenUsage", `Assoc [ "last", counts last_write; "total", counts total_write ] ] ])
+;;
+
 (* #47538: a breakdown without [cacheWriteInputTokens] reported no cache
    write, so the count keeps it unreported instead of a reported zero. A
    breakdown that sends the field keeps the count it sent. Each breakdown is
    read on its own: the field in one says nothing about the other. *)
 let test_cache_write_stays_unreported_unless_the_frame_sends_it () =
+  let exact : Runtime_codex_turn.token_usage =
+    { input_tokens = max_int; cached_input_tokens = max_int - 1
+    ; cache_write_input_tokens = Some 1; output_tokens = 0
+    ; reasoning_output_tokens = 0; total_tokens = max_int }
+  in
   List.iter
     (fun (label, frame, expected_last, expected_thread_total) ->
        with_fixture
@@ -460,7 +484,9 @@ let test_cache_write_stays_unreported_unless_the_frame_sends_it () =
                | Some (Runtime_codex_turn.Thread_count { last = Runtime_codex_turn.Context_estimate _; _ })
                | Some Runtime_codex_turn.Thread_count_replaced
                | None -> fail (label ^ ": the turn's request frame was not kept as its count"))))
-    [ ( "no cacheWriteInputTokens"
+    [ ( "partition exactly fills the largest input"
+      , boundary_frame ~last_write:1 ~total_write:1, exact, exact )
+    ; ( "no cacheWriteInputTokens"
       , unreported_cache_write_token_usage_updated
       , { fixture_last_usage with cache_write_input_tokens = None }
       , { fixture_thread_total with cache_write_input_tokens = None } )
@@ -663,6 +689,8 @@ let test_a_breakdown_whose_counts_do_not_nest_fails_closed () =
     ; "more reasoning than output", reasoning_over_output_token_usage_updated
     ; "output without input", output_without_input_token_usage_updated
     ; "cache reads and writes above the input", cache_over_input_token_usage_updated
+    ; "last overflows by one", boundary_frame ~last_write:2 ~total_write:1
+    ; "thread total overflows by one", boundary_frame ~last_write:1 ~total_write:2
     ; "a thread total with more reasoning than output"
     , total_reasoning_over_output_token_usage_updated
     ]

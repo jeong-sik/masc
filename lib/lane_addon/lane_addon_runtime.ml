@@ -86,17 +86,23 @@ let authorized_installation m ~access ~keeper_caller ~scope id =
     ~access ~keeper_caller ~scope visibility in
   installation
 
+(* An exact-instance read checks the caller before even reporting a
+   missing request id. Keep the installation that admitted this read. *)
+let read_action m ~access ~keeper_caller ~config ~instance_id read_request_id =
+  let* installation = authorized_installation m ~access ~keeper_caller
+      ~scope:Keeper_access_scope.Private_read instance_id in
+  let* request_id = read_request_id () in
+  let* reading = Lane_addon_operation.runtime_result
+      (Lane_addon_action_dispatch.retained_action ~config ~instance_id ~request_id) in
+  match reading with
+  | Lane_addon_action_dispatch.Action_held receipt -> Ok (Some (Lane_addon_action.to_json receipt), installation)
+  | No_action_held -> Ok (None, installation)
+  | No_instance_record -> Error (Lane_addon_operation.Request_rejected "Lane action history unavailable")
+
 let lookup_action ~access ~keeper_caller ~config ~instance_id ~request_id =
   Eio_context.run_on_owner_domain (fun () ->
-    let m = Lane_addon_instance.manager config in
-    let* installation = authorized_installation m ~access ~keeper_caller
-        ~scope:Keeper_access_scope.Private_read instance_id in
-    let* reading = Lane_addon_operation.runtime_result
-        (Lane_addon_action_dispatch.retained_action ~config ~instance_id ~request_id) in
-    match reading with
-    | Lane_addon_action_dispatch.Action_held receipt -> Ok (Some (Lane_addon_action.to_json receipt), installation)
-    | No_action_held -> Ok (None, installation)
-    | No_instance_record -> Error (Lane_addon_operation.Request_rejected "Lane action history unavailable"))
+    read_action (Lane_addon_instance.manager config) ~access ~keeper_caller ~config ~instance_id
+      (fun () -> Ok request_id))
 
 let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~keeper_caller ?judged_keeper ~config ~operation json = Eio_context.run_on_owner_domain (fun () ->
   let reader = { Lane_addon_visibility.access; keeper_caller } in
@@ -129,7 +135,7 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
     match
       match operation with
       | Lane_addon_operation.List_live | Lane_addon_operation.Inspect | Lane_addon_operation.Inspect_live | Lane_addon_operation.Slice | Lane_addon_operation.Attach | Lane_addon_operation.Evidence -> None
-      | Lane_addon_operation.Action_status -> None (* [lookup_action] authorizes the read and returns its attribution. *)
+      | Lane_addon_operation.Action_status -> None (* [read_action] authorizes the read and returns its attribution. *)
       | Lane_addon_operation.Observe -> Some Keeper_access_scope.Private_read
       | Lane_addon_operation.Detach | Lane_addon_operation.Restart | Lane_addon_operation.Act -> Some Keeper_access_scope.Private_mutate
       | Lane_addon_operation.Retain -> Some Keeper_access_scope.Operator_admin
@@ -144,8 +150,9 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
   | Lane_addon_operation.Act -> unattributed (Lane_addon_action_dispatch.enqueue_action ?caller m args)
   | Lane_addon_operation.Action_status ->
       let* instance_id = Lane_addon_operation.request_result (Lane_addon_json.text args "instance_id") in
-      let* request_id = Lane_addon_operation.request_result (Lane_addon_json.text args "request_id") in
-      let* receipt, installation = lookup_action ~access ~keeper_caller ~config ~instance_id ~request_id in
+      let* receipt, installation =
+        read_action m ~access ~keeper_caller ~config ~instance_id (fun () ->
+          Lane_addon_operation.request_result (Lane_addon_json.text args "request_id")) in
       (match receipt with
        | Some value -> Ok (value, [installation])
        | None -> Error (Lane_addon_operation.Request_rejected "unknown action request"))

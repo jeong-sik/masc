@@ -1532,6 +1532,10 @@ let test_private_reads_survive_retirement () = with_fixture (fun env _sw config 
   check Alcotest.int "owner can read durable rows after host manager restart" 1
     (unwrap (call owner Lane_addon_operation.Slice []) |> member "rows" |> Yojson.Safe.Util.to_list |> List.length);
   denied Lane_addon_operation.Inspect ["instance_id",`String id];
+  denied Lane_addon_operation.Action_status ["instance_id",`String id];
+  denied Lane_addon_operation.Action_status ["instance_id",`String id; "request_id",`String "unrecorded"];
+  check bool "the owner still needs a request id" true
+    (Result.is_error (call owner Lane_addon_operation.Action_status ["instance_id",`String id]));
   denied Lane_addon_operation.Evidence ["instance_id",`String id;"row_ids",`List [`String row_id]];
   check Alcotest.int "historical inspection excludes private bindings" 0
     (unwrap (call foreign Lane_addon_operation.Inspect []) |> member "instances" |> Yojson.Safe.Util.to_list |> List.length))

@@ -96,6 +96,9 @@ let keeper_owner visibility =
 let installation_keeper_owner ~config ~installation_id =
   keeper_owner (installation_visibility ~config ~installation_id)
 
+let installation_keeper_owner_now ~config ~installation_id =
+  keeper_owner (installation_visibility_now ~config ~installation_id)
+
 let installation_keeper_owner_for_provision ~config ~installation_id =
   let* current = installation_keeper_owner ~config ~installation_id in
   let* records = Lane_addon_instance.offload (fun () -> Lane_addon_store.bindings (Lane_addon_store.of_config config)) in

@@ -555,7 +555,9 @@ signing key must still match the receipt. The signed body carries a
 notice. The guest name and question stay out of it. A shared cue and
 any connection without the declaration use the ordinary Keeper inbox.
 The cable must actually have delivered the event to this guest. Only
-the station can confirm an open question and accept its reply.
+the station can confirm an open question and accept its reply. A queued
+read or reply checks the line again when its turn at the station arrives.
+Rotating the key during that wait prevents dispatch.
 
 The dashboard shows the guest and preserves it on edits to the
 same line. Change the routing in the station configuration and publish

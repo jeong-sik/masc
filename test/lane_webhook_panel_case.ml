@@ -43,7 +43,7 @@ contributions=["observe"]
 [world.tools]
 invocation="host_context"
 callers="keeper"
-export=["radio_inbox"]
+export=["radio_inbox","radio_panel_reply"]
 read_tools=["radio_inbox"]
 [resources]
 cpus=0.5
@@ -70,14 +70,15 @@ sources=[]
 |} installation path binding_id output keeper)
 ;;
 
-let receive config (c : B.connection) =
+let receive config (c : B.connection) delivery =
   let origin : Inbox.origin =
     { run_id=c.run_id; installation_id=c.installation_id; binding_id; output_id=output
     ; protocol=c.protocol; identity=c.identity; principal_fingerprint=c.principal_fingerprint
     ; configuration_revision=c.configuration_revision; authority_revision=c.authority_revision } in
-  let body = {|{"delivery_id":"question","payload":{"kind":"radio_panel_ask","channel":"fm"}}|} in
+  let body = Printf.sprintf
+    {|{"delivery_id":%S,"payload":{"kind":"radio_panel_ask","channel":"fm"}}|} delivery in
   let row,_ = Inbox.admit ~config ~origin ~observed_at:(Unix.gettimeofday ())
-      ~source:(Sender (Named "question")) ~repeat:Same_bytes ~context:Plain ~handoff:Offer ~body
+      ~source:(Sender (Named delivery)) ~repeat:Same_bytes ~context:Plain ~handoff:Offer ~body
     |> Result.map_error Inbox.error_to_string |> ok in
   let principal_at_selection = bound (B.keeper_subject keeper) in
   ok (Inbox.drain ~config ~accept:(fun delivery ->
@@ -102,15 +103,17 @@ let lose_reply (lab:Lab.t) event =
   change uncertain (Acknowledge (Option.get (S.receipt uncertain)))
 ;;
 
-let reader calls (connection : Lane_addon_runtime.For_testing.connection) =
+let station ~before_dispatch calls (connection : Lane_addon_runtime.For_testing.connection) =
   let schema = Yojson.Safe.from_string
     {|{"type":"object","properties":{"webhook_event_id":{"type":"string"}},"x-io.github.jeong-sik/masc.webhook-recipient":true}|} in
-  let tool = ok (Mcp.tool_of_yojson (`Assoc ["name",`String "radio_inbox"; "inputSchema",schema])) in
-  { connection with exported_tools=(fun () -> [tool]);
+  let tool name = ok (Mcp.tool_of_yojson (`Assoc ["name",`String name; "inputSchema",schema])) in
+  let tools = [tool "radio_inbox"; tool "radio_panel_reply"] in
+  { connection with exported_tools=(fun () -> tools);
     call_exported_tool=(fun ~on_result ~on_dispatch ~authorize ~principal ~name ~arguments ->
       let invoke = function
         | Some (Call.Checked_webhook_recipient {event_id;recheck}) ->
           let open Result.Syntax in
+          before_dispatch ();
           let* () = recheck () |> Result.map_error (fun why -> Call.Host_refusal why) in
           let* () = on_dispatch () |> Result.map_error (fun why -> Call.Host_refusal why) in
           check bool "the original reader and event" true
@@ -138,22 +141,46 @@ let replace ~worker_backend ~attach ~detach_all ~await () =
   let root = Common.masc_dir_from_base_path ~base_path in
   let directory = Lane_addon_config.directory ~config_root:(Filename.concat root "config") in
   Fs_compat.mkdir_p directory;
-  ignore (installation_key ~root ~installation_id:installation ~binding_id "station-fixture");
+  let secret = "station-fixture" in
+  let key = installation_key ~root ~installation_id:installation ~binding_id secret in
   let calls = ref [] in
+  let waiting = ref (fun () -> ()) in
+  let before_dispatch () = !waiting () in
   Lane_addon_runtime.For_testing.reset ();
-  Lane_addon_runtime.For_testing.with_backend (worker_backend (reader calls)) @@ fun () ->
+  Lane_addon_runtime.For_testing.with_backend (worker_backend (station ~before_dispatch calls)) @@ fun () ->
   let install version =
     publish directory base_path version;
     attach ~config ~directory installation;
     let resolve () = B.resolve_inbound ~config ~installation_id:installation ~binding_id in
     await clock (fun () -> Result.is_ok (resolve ()));
+    await clock (fun () -> List.mem "radio_inbox" (Lane_addon_exports.exported_tool_names ~config));
     B.inbound_connection (bound (resolve ())) in
   Eio.Time.with_timeout_exn clock 15. @@ fun () ->
   Fun.protect ~finally:(fun () -> detach_all ~clock ~config ~directory) @@ fun () ->
   let before = install "first-package" in
-  let event = receive config before in
+  let event = receive config before "question" in
   let held = lose_reply lab event in
   check bool "the uncertain reply holds the conversation" true (S.held held);
+  let panel = Server_keeper_fork_radio.panel ~sw ~config in
+  let pending =
+    let event = receive config before "next" in
+    let host = ok (Keeper_fork_access.capture ~base_path ~keeper) in
+    let input = Keeper_fork_access.input host ~parent:event ~subject:"radio_panel_ask"
+        ~context:event ~source:(Panel_delivery {installation;output;event}) in
+    match saved (S.submit lab.database ~now:3. input) with
+    | Created row -> row
+    | Existing _ -> fail "two distinct invitations shared a ticket" in
+  let refused row = match panel.capture row with
+    | Refusal _ -> ()
+    | Not_available | Question _ -> fail "an obsolete invitation must lose its authority" in
+  (* The worker was busy. Its turn comes after the operator rotated the
+     signing key, even though the initial check found the original key. *)
+  let reached = ref false in
+  waiting := (fun () -> reached := true; write key "replacement");
+  refused pending;
+  check bool "the new key stopped the read before dispatch" true (!reached && !calls = []);
+  waiting := (fun () -> ());
+  write key secret;
   detach_all ~clock ~config ~directory;
   let after = install "second-package" in
   check bool "changing only the manifest path changes the authority" true
@@ -161,8 +188,7 @@ let replace ~worker_backend ~attach ~detach_all ~await () =
   check bool "the new package cannot prepare an answer for an earlier receipt" true
     (B.retained_fork ~config ~installation_id:installation ~binding_id
        ~output_id:output ~authority_revision:before.authority_revision = Error B.Authority_changed);
-  let panel = Server_keeper_fork_radio.panel ~sw ~config in
-  await clock (fun () -> List.mem "radio_inbox" (Lane_addon_exports.exported_tool_names ~config));
+  refused pending;
   let evidence = match panel.observe held with
     | Some value -> value
     | None -> fail "no evidence of closure from the replacement station" in

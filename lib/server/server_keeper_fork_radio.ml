@@ -157,7 +157,16 @@ let same_host ~base_path (original : Access.t) (row : Store.row) =
   check (original.same_owner ()) "Keeper lifecycle changed during the invitation"
 ;;
 
-let before_rpc ~base_path original row () =
+(* A previous recording can delay the RPC after the initial check.
+   Recheck local authority inside the worker turn, without another RPC
+   or taking the configuration lock. *)
+let same_line ~config d original row =
+  let* _ = require_line ~config d in
+  same_host ~base_path:config.base_path original row
+;;
+
+let before_rpc ~(config : Workspace.config) d original row () =
+  let base_path = config.base_path in
   let verify () =
     let* runner = Keeper_fork_workspace.find ~base_path
         |> Option.to_result ~none:"fork supervisor is no longer serving" in
@@ -165,7 +174,7 @@ let before_rpc ~base_path original row () =
       Store.can_issue (Runner.store runner) row Authorized)
       |> Result.map_error Store.describe in
     let* () = check allowed "fork reservation is no longer active" in
-    same_host ~base_path original row
+    same_line ~config d original row
   in
   verify () |> Result.map_error (fun why -> Lane_addon_call_context.Rejected why)
 ;;
@@ -174,7 +183,7 @@ let inbox ~(config : Workspace.config) ~keeper ~owner ~tools (reader : Export.t)
   let verify () =
     let base_path = config.base_path in
     match owner with
-    | Some (host,row) -> same_host ~base_path host row
+    | Some (host,row) -> same_line ~config d host row
     | None ->
       (* A prior lifetime can leave an unresolved destination. Only a
          current reader may observe closure. No draft is recovered here. *)
@@ -197,11 +206,6 @@ let inbox ~(config : Workspace.config) ~keeper ~owner ~tools (reader : Export.t)
       |> Result.map_error (fun _ -> Unready) in
   let* () = check (Option.exists (fun current -> current.origin = d.origin) original)
       "delivery changed during the read" |> Result.map_error (fun why -> Refused why) in
-  let* () = match owner with
-    | None -> Ok ()
-    | Some _ ->
-      require_line ~config d |> Result.map (fun _ -> ())
-      |> Result.map_error (fun why -> Refused why) in
   let* () = if List.exists (fun candidate -> candidate == reader)
       (exports ~config ~keeper d).exports then Ok () else Error Unready in
   let+ () = verify () |> Result.map_error (fun why -> Refused why) in
@@ -290,12 +294,12 @@ let prepare ~(config : Workspace.config) (row : Store.row) ~compute =
       | Ok (Some {delivery=current;writer=candidate;_}) ->
         (* A replacement can serve new questions. It cannot receive an
            answer generated against another owner's private snapshot. *)
-        let* () = check (candidate == writer && route current = route d)
+        let* () = check (candidate == writer && current.origin = d.origin)
             "radio worker changed during preparation"
             |> Result.map_error (fun why -> Radio.Before_effect why) in
         let* () = same_host ~base_path:config.base_path original intent
             |> Result.map_error (fun why -> Radio.Before_effect why) in
-        let recheck = before_rpc ~base_path:config.base_path original intent in
+        let recheck = before_rpc ~config d original intent in
         call ~config ~keeper ~tools ~recheck ~route:(route d) ~read:false writer arguments
         |> Result.map_error (function
           | Unready -> Radio.Before_effect "station unavailable before dispatch"

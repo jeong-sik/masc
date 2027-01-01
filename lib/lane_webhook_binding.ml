@@ -136,7 +136,7 @@ let retained_fork ~config ~installation_id ~binding_id ~authority_revision ~outp
     (* An arriving HTTP request needs an active installation. Here the
        receipt already names the issuing configuration. Do not turn a
        temporary worker outage into a withdrawal of an invitation. *)
-    let owner = Lane_addon_installation_keeper.installation_keeper_owner ~config ~installation_id in
+    let owner = Lane_addon_installation_keeper.installation_keeper_owner_now ~config ~installation_id in
     let* connection, _ = Systhread_host.run ~label:"webhook-private-line" (fun () ->
       materialize ~declaration ~owner ~principal
         ~read_key:(read_key ~base_path:config.base_path) item) in

@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } 
 import { DialogOverlay } from '../../components/common/dialog'
 import { authSession, canWriteWorkspaceContent, isEpochCurrent } from '../../core/auth'
 import {
-  checkCreation, editorScope, leaveCheckedDraft, pendingGoalCreation, rememberChanges, startCreation,
+  acknowledgeStoredGoal, checkCreation, discardGoalText, editorScope,
+  pendingGoalCreation, rememberChanges, startCreation,
 } from './goal-creation'
 import { saveGoal, type GoalEventStatus } from './goal-save'
 import { html } from '../../lib/html'
@@ -158,10 +159,11 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onOpenStor
             ${attempt.phase === 'checking' && '저장 여부 확인 중…'}
             ${attempt.phase === 'sending' && '저장 중…'}
             ${attempt.phase === 'absent' && html`
-              <p>이 번호의 목표가 없습니다. 같은 번호로 다시 저장할 수 있습니다.</p>
+              <p>조회 시점에 이 번호의 목표가 없었습니다. 다시 저장할 때도 같은 번호를 씁니다.
+                초안을 버리면 입력한 내용만 지우고, 늦게 저장된 목표가 있는지 다시 확인합니다.</p>
               <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => {
                 if (!canSave() || write.inFlight()) return
-                leaveCheckedDraft(id)
+                discardGoalText(id)
                 onClose()
               }}>초안 버리기</button>
             `}
@@ -169,7 +171,7 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onOpenStor
               <p>이 번호에는 “${attempt.storedTitle}” 목표가 있습니다. 이전 입력과 일치하는지 확인할 수 없습니다.</p>
               <button type="button" className="btn-ghost" onClick=${() => {
                 if (!canSave() || write.inFlight()) return
-                leaveCheckedDraft(id)
+                acknowledgeStoredGoal(id)
                 onOpenStored(id)
               }}>저장된 목표 열기</button>
             `}

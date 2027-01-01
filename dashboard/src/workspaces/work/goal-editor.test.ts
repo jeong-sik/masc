@@ -180,6 +180,36 @@ describe('Goal editor', () => {
     expect(pendingGoalCreation()).toBeNull()
   })
 
+  it('keeps the request ID after discarding the text when the first save finishes late', async () => {
+    const { editor, id } = await loseCreation()
+    const call = vi.mocked(callMcpToolResult)
+    let stored = false
+    const read = async () => stored
+      ? lookup(id, [{ ...submitted, id, criterion_revision: 'r1' }])
+      : lookup(id, [], false)
+    call.mockImplementation(read)
+    recheck(editor)
+    const discard = await editor.findByRole('button', { name: '초안 버리기' })
+    stored = true
+    fireEvent.click(discard)
+    expect(editor.close).toHaveBeenCalledOnce()
+    editor.unmount()
+    expect(pendingGoalCreation()).toMatchObject({ id, draft: null, expected: null, phase: 'waiting' })
+    expect(recoveryRecords().map(key => sessionStorage.getItem(key))).toEqual([id])
+    expect(newGoalTarget()).toEqual({ kind: 'create', id })
+    const next = openEditor(newGoalTarget())
+    expect(next.queryByDisplayValue(submitted.title)).toBeNull()
+    expect(next.getByRole('button', { name: '목표 저장' })).toHaveProperty('disabled', true)
+    call.mockImplementation(read)
+    recheck(next)
+    fireEvent.click(await next.findByRole('button', { name: '저장된 목표 열기' }))
+    expect(next.openStored).toHaveBeenCalledWith(id)
+    expect(next.saved).not.toHaveBeenCalled()
+    expect(call.mock.calls.map(([name]) => name)).toEqual(['masc_goal_upsert', 'masc_goal_list', 'masc_goal_list'])
+    expect(call.mock.calls.slice(1).map(([, args]) => args.goal_id)).toEqual([id, id])
+    expect(pendingGoalCreation()).toBeNull()
+  })
+
   it('keeps checking the original ID after partial, unrelated and unavailable answers', async () => {
     const { editor, id } = await loseCreation()
     const row = { ...submitted, id, criterion_revision: 'r1' }

@@ -70,9 +70,17 @@ function forget(attempt: Attempt) {
   held.value = null
 }
 
-export function leaveCheckedDraft(id: string) {
+// An absent read can race with the first POST. Dropping the words must
+// keep the ID reserved for another check, even if the page is reloaded.
+export function discardGoalText(id: string) {
   const attempt = held.peek()
-  if (attempt?.id === id && (attempt.phase === 'absent' || attempt.phase === 'different')) forget(attempt)
+  if (attempt?.id !== id || !active(attempt) || attempt.phase !== 'absent') return
+  held.value = { ...attempt, draft: null, expected: null, phase: 'waiting' }
+}
+
+export function acknowledgeStoredGoal(id: string) {
+  const attempt = held.peek()
+  if (attempt?.id === id && attempt.phase === 'different') forget(attempt)
 }
 
 export function rememberChanges(id: string, draft: Draft) {

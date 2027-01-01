@@ -16,7 +16,8 @@ let value item =
   let* key = Table.required Result.ok item "key" in
   let given = function
     | "boolean", value -> Option.map (fun flag -> Edit.Flag flag) (Table.flag_of value)
-    | "integer", value -> Option.map (fun number -> Edit.Number number) (Table.whole_of value)
+    | "integer", value ->
+      Option.bind (Table.whole_of value) (fun number -> if Edit.exact number then Some (Edit.Number number) else None)
     | "text", value -> Option.map (fun text -> Edit.Text text) (Table.text_of value)
     | _ -> None in
   match List.map given (List.remove_assoc "key" item.fields) with

@@ -4,6 +4,9 @@
 
 type value = Flag of bool | Number of int | Text of string
 
+val exact : int -> bool
+(** Whether a page, which counts in JavaScript, can hold this number. *)
+
 val settings : string -> ((string * value) list, string) result
 (** What a page can show and change: the flags, whole numbers and texts that
     are right in the table [station]. A number that JavaScript would round is

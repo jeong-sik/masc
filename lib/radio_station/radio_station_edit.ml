@@ -30,7 +30,6 @@ let written = function Flag flag -> Lines.Bool flag | Number number -> Lines.Int
 let change text values =
   let* now = settings text in
   let edit (key, value) = match List.assoc_opt key now, value with
-    | Some (Number _), Number number when not (exact number) -> Table.error "station.%s is too large for a page" key
     | Some (Flag _), Flag _ | Some (Number _), Number _ | Some (Text _), Text _ ->
       Ok ([ "station" ], key, Some (written value))
     | Some (Flag _), (Number _ | Text _) -> Table.error "station.%s must be true or false" key

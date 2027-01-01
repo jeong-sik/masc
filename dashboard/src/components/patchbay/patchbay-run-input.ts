@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { html } from '../../lib/html'
 import type { ReadRunContext, RunContext, TurnComposition } from '../../patchbay/run-context'
 import { BLOCK_NAMES, MEMORY_BLOCK_IDS } from '../../workspaces/keepers/keeper-prompt-blocks'
-import { Comparison, type ComparisonInput } from './patchbay-comparison'
+import { CAPTURED_MEMORY_NAMES, Comparison, type ComparisonInput } from './patchbay-comparison'
 import { Swarm } from './patchbay-swarm'
 import './patchbay-run-input.css'
 
@@ -20,9 +20,9 @@ function MemorySources({ view }: { readonly view: RunContext }) {
   const memory = captured?.memory
   const world = captured?.world
   const facts = [
-    ...(memory?.facts.map(item => ({ source: '일반 기억', id: item.memoryId, version: item.factVersion,
+    ...(memory?.facts.map(item => ({ source: CAPTURED_MEMORY_NAMES.memory, id: item.memoryId, version: item.factVersion,
       part: memory.partIndex })) ?? []),
-    ...(world?.facts.map(item => ({ source: '공유 기억', id: item.factId, version: 'r' + item.revision + ' · ' + item.updatedSeq,
+    ...(world?.facts.map(item => ({ source: CAPTURED_MEMORY_NAMES.world, id: item.factId, version: 'r' + item.revision + ' · ' + item.updatedSeq,
       part: world.partIndex })) ?? []),
   ]
   return html`
@@ -31,8 +31,8 @@ function MemorySources({ view }: { readonly view: RunContext }) {
         ${captured && html`<span>${captured.replyRequest ? '응답에 연결된 요청' : '전송 전 요청'} · ${count(captured.bodyBytes)} B · ${captured.partCount}개 부분</span>`}
       </header>
       ${memory || world ? html`
-        <p>일반 기억 ${memory ? memory.facts.length + '건 · 개정 ' + memory.snapshotRevision : '미확인'} ·
-          공유 기억 ${world ? world.facts.length + '건' : '미확인'}</p>
+        <p>${CAPTURED_MEMORY_NAMES.memory} ${memory ? memory.facts.length + '건 · 개정 ' + memory.snapshotRevision : '미확인'} ·
+          ${CAPTURED_MEMORY_NAMES.world} ${world ? world.facts.length + '건' : '미확인'}</p>
         ${facts.length > 0 && html`
           <details>
             <summary>근거 ID와 버전 ${facts.length}건</summary>

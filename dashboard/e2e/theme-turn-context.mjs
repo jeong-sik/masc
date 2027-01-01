@@ -133,6 +133,8 @@ export async function contextFixture(page, origin, keeper, turnRef, otherRef) {
     const comparison = trace.getByRole('region', { name: '두 실행의 관측값' })
     await comparison.getByText('직렬화된 모델 요청 본문 다름').waitFor()
     await comparison.getByText('−250', { exact: true }).waitFor()
+    await comparison.getByText(/일반 기억 · 동일 1 · 버전 변경 0/).waitFor()
+    await comparison.getByText(/공유 기억 · 동일 0 · 버전 변경 1/).waitFor()
     await comparison.getByRole('row', { name: /시작 대기/ }).getByText('−17초').waitFor()
     const id = comparison.getByRole('row', { name: /수신 턴/ }).getByText('#12', { exact: true })
     assert.equal(await id.evaluate(node => {

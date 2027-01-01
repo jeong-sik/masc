@@ -13,6 +13,8 @@ import './patchbay-comparison.css'
 
 export type ComparisonInput = { readonly board: PinBoard; readonly run: RecordedRun }
 
+export const CAPTURED_MEMORY_NAMES = { memory: '일반 기억', world: '공유 기억' } as const
+
 const scopes = { per_request: '개별 요청', turn_total: '턴 전체', conversation_cumulative: '대화 누계', unavailable: '범위 미확인' }
 const unknown = '미확인'
 const count = (n: number) => n.toLocaleString('ko-KR', { maximumFractionDigits: 3 })
@@ -106,9 +108,9 @@ function ComparisonTable({ from, to }: { readonly from: RunSample; readonly to: 
       <strong>반복된 구성과 기억</strong>
       <p>같은 종류·크기·해시의 블록 ${match ? match.names.length + '개 · ' + bytes(match.bytes) : unknown}
         ${match?.names.length ? ' (' + match.names.map(id => BLOCK_NAMES[id].label).join(', ') + ')' : ''}</p>
-      <p>개인 기억 · ${versions(memory)}</p>
-      <p>공유 지식 · ${versions(world)}</p>
-      <p>양쪽 요청에 기록된 근거 ID와 버전을 대조합니다. 반복된 바이트가 모두 생략 가능하다는 뜻은 아닙니다.</p>
+      <p>${CAPTURED_MEMORY_NAMES.memory} · ${versions(memory)}</p>
+      <p>${CAPTURED_MEMORY_NAMES.world} · ${versions(world)}</p>
+      <p>양쪽의 보관 입력에 기록된 근거 ID와 버전을 대조합니다. 반복된 바이트가 모두 생략 가능하다는 뜻은 아닙니다.</p>
     </section>
   `
 }

@@ -84,9 +84,12 @@ export function KeeperReplyWireOrder({ rows, snapshot, omitted, target, selected
     const row = details.current?.querySelector<HTMLElement>(`[data-keeper-wire-row="${target.rowNumber}"]`)
     if (!row) return
     reached.current = target
-    row.focus({ preventScroll: true })
-    row.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
-  }, [target, open, activePage])
+    const input = target.index !== undefined && target.index === selectedIndex
+      ? row.querySelector<HTMLButtonElement>('button[aria-current="true"]') : null
+    const destination = input ?? row
+    destination.focus({ preventScroll: true })
+    destination.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
+  }, [target, open, activePage, selectedIndex])
   return html`
     <details className="kp-wire-order" ref=${details}
       onToggle=${(event: SyntheticEvent) => {

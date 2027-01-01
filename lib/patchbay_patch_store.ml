@@ -558,11 +558,26 @@ let submit ~publish ~accepted ~(config : Workspace_utils.config)
                 } in
               Saved (accepted doc existing)))
 
+type replacement_check =
+  existing:Patchbay_toml.patch_doc -> candidate:Patchbay_toml.patch_doc -> (unit, string) result
+
 (* A write whose end could not be confirmed may have changed the file, so it
    counts as a change. *)
-let save ~config ~caller ~replaces ~id ~toml =
+let save_with_check ~(before_replace : replacement_check) ~config ~caller ~replaces ~id ~toml =
+  let publish ~config_root ~caller ~existing ~group_members ~is_operator_keeper ~receiver candidate =
+    let check =
+      match existing with
+      | None -> Ok ()
+      | Some existing -> before_replace ~existing ~candidate
+    in
+    match check with
+    | Error reason -> Error (Patchbay_toml.Save_rejected reason)
+    | Ok () ->
+        Patchbay_toml.save_atomic ~config_root ~caller ~existing ~group_members
+          ~is_operator_keeper ~receiver candidate
+  in
   let outcome =
-    submit ~publish:Patchbay_toml.save_atomic ~accepted:(fun doc _ -> doc)
+    submit ~publish ~accepted:(fun doc _ -> doc)
       ~config ~caller ~replaces ~id ~toml
   in
   (match outcome with
@@ -574,6 +589,8 @@ let save ~config ~caller ~replaces ~id ~toml =
   | Save_authority_denied _ ->
       ());
   outcome
+
+let save = save_with_check ~before_replace:(fun ~existing:_ ~candidate:_ -> Ok ())
 
 let check ~config ~caller ~replaces ~id ~toml =
   submit ~publish:Patchbay_toml.check_save ~accepted:(fun doc _ -> doc)

@@ -10,7 +10,7 @@ import {
 } from '../../api/settings-secrets'
 import {
   applySettings, previewSettings, SETTINGS_ITEMS, type AccountNotReady, type ArrivalChange, type Outcome,
-  type PlanRow, type Standing,
+  type PlanRow, type Standing, type WorkflowRow,
 } from '../../api/settings-transfer'
 import { SECRET_GROUP_LABEL, SETTINGS_ITEM_LABEL } from './settings-item-label'
 import { readMoveFile, type MoveFile } from './settings-move-file'
@@ -46,9 +46,9 @@ interface Section {
   readonly lines: readonly Line[]
 }
 
-const settingKey = ({ item, name }: Pick<PlanRow, 'item' | 'name'>) => `${item}/${name}`
+export const settingKey = ({ item, name }: Pick<PlanRow, 'item' | 'name'>) => `${item}/${name}`
 const secretKey = (name: string) => `secrets/${name}`
-const canBeSaved = ({ standing }: { readonly standing: Standing }) => standing.kind === 'add' || standing.kind === 'change'
+export const canBeSaved = ({ standing }: { readonly standing: Standing }) => standing.kind === 'add' || standing.kind === 'change'
 
 const savable = ({ settings, secrets }: Compared): readonly string[] => [
   ...settings.filter(canBeSaved).map(settingKey),
@@ -72,7 +72,7 @@ const OUTCOME_LABEL: Readonly<Record<Outcome['kind'], string>> = {
   unconfirmed: '저장됐는지 확인하지 못함',
 }
 
-const wentWell = ({ kind }: Outcome) => kind === 'written' || kind === 'unchanged'
+export const wentWell = ({ kind }: Outcome) => kind === 'written' || kind === 'unchanged'
 
 function changeText(change: ArrivalChange): string {
   switch (change.kind) {
@@ -138,7 +138,7 @@ function sectionsOf({ settings, secrets }: Compared, { chosen, outcomes }: Choic
   ].filter(({ lines }) => lines.length > 0)
 }
 
-function countsText(lines: readonly Line[]): string {
+function countsText(lines: readonly Pick<Line, 'standing'>[]): string {
   return STANDINGS
     .map((kind) => ({ kind, count: lines.filter((line) => line.standing.kind === kind).length }))
     .filter(({ count }) => count > 0)
@@ -153,7 +153,7 @@ interface Choice {
   readonly outcomes: ReadonlyMap<string, Outcome>
 }
 
-function LineRow({ line, choice }: { readonly line: Line; readonly choice: Choice }) {
+function LineRow({ line, choice, route }: { readonly line: Line; readonly choice: Choice; readonly route: boolean }) {
   const outcome = choice.outcomes.get(line.key)
   return html`
     <li className="set-import-row" data-standing=${line.standing.kind}>
@@ -173,28 +173,53 @@ function LineRow({ line, choice }: { readonly line: Line; readonly choice: Choic
       ${line.standing.kind === 'refused' && html`<div className="ap-error">${line.standing.reason}</div>`}
       ${line.notes.map((note) => html`<div key=${note} className="set-import-change">${note}</div>`)}
       ${line.standing.kind === 'change' && html`
-        <details>
-          <summary>바뀌는 줄</summary>
-          <${UnifiedDiffView} diffText=${line.standing.diff} />
-        </details>
+        ${route ? html`<pre className="wf-route-change">${line.standing.diff}</pre>` : html`
+          <details>
+            <summary>바뀌는 줄</summary>
+            <${UnifiedDiffView} diffText=${line.standing.diff} />
+          </details>`}
       `}
     </li>
   `
 }
 
 /** Opened by itself only where something does not go in. */
-function SectionRows({ section, choice }: { readonly section: Section; readonly choice: Choice }) {
+function SectionRows({ section, choice, workflow = false }: { readonly section: Section; readonly choice: Choice; readonly workflow?: boolean }) {
   const failed = section.lines.some((line) => {
     const outcome = choice.outcomes.get(line.key)
     return line.standing.kind === 'refused' || (outcome !== undefined && !wentWell(outcome))
   })
   return html`
-    <details data-item=${section.id} open=${failed}>
+    <details data-item=${section.id} open=${failed || (workflow && section.lines.some(canBeSaved))}>
       <summary>${section.label} · ${countsText(section.lines)}</summary>
       <ul className="set-import-rows">
-        ${section.lines.map((line) => html`<${LineRow} key=${line.key} line=${line} choice=${choice} />`)}
+        ${section.lines.map((line) => html`<${LineRow} key=${line.key} line=${line} choice=${choice} route=${workflow && section.id === 'schedules'} />`)}
       </ul>
     </details>
+  `
+}
+
+export function WorkflowRows({ rows, choice }: { readonly rows: readonly WorkflowRow[]; readonly choice: Choice }) {
+  const [showSame, setShowSame] = useState(false)
+  const same = rows.filter(row => row.standing.kind === 'same').length
+  const shown = showSame ? rows : rows.filter(row => row.standing.kind !== 'same')
+  const labels = new Map(shown.flatMap(({ item, name, patch }) => patch === undefined ? [] : [
+    [settingKey({ item, name }), `저장 후 ${patch.enabled ? '켜짐' : '꺼짐'} · 연결 ${patch.cables}개`] as const,
+  ]))
+  const sections = sectionsOf({ settings: shown, secrets: [] }, choice).map(section => ({
+    ...section,
+    lines: section.lines.map(line => {
+      const label = labels.get(line.key)
+      return label === undefined ? line : { ...line, notes: [label, ...line.notes] }
+    }),
+  }))
+  return html`
+    <p role="status">${countsText(rows) || '비교할 항목이 없습니다.'}</p>
+    ${same > 0 && html`<label>
+      <input type="checkbox" checked=${showSame} onChange=${() => setShowSame(!showSame)} />
+      그대로인 항목 ${same}개도 보기
+    </label>`}
+    ${sections.map((section) => html`<${SectionRows} key=${section.id} section=${section} choice=${choice} workflow />`)}
   `
 }
 

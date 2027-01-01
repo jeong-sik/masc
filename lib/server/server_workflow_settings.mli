@@ -1,0 +1,40 @@
+(** Admin operations on one workflow. Settings retain their own storage
+    and locks. Queue returns go first. A handoff to Patchbay runs last,
+    against the patches actually saved. *)
+
+type exported =
+  { toml : string
+  ; lock_warnings : string list
+  ; omitted : int
+  ; choices : Server_workflow_schedules.choice list
+  }
+
+val export
+  :  config:Workspace.config
+  -> keeper_caller:Keeper_access.caller
+  -> Settings_item.t list
+  -> (exported, string) result
+
+val draft
+  :  config:Workspace.config
+  -> keeper_caller:Keeper_access.caller
+  -> patch_id:string
+  -> wake:Patchbay_first_class.wake_mode
+  -> (string * string) list
+  -> (string, string) result
+(** Pairs of schedule id and Keeper from the read. Generate ordinary,
+    editable TOML for a new patch and those queue wakes. No writes. *)
+
+val preview
+  :  config:Workspace.config
+  -> keeper_caller:Keeper_access.caller
+  -> Server_workflow_toml.t
+  -> (Server_settings_plan.row list, string) result
+
+val apply
+  :  config:Workspace.config
+  -> agent:string
+  -> keeper_caller:Keeper_access.caller
+  -> Server_workflow_toml.t
+  -> Server_settings_apply.chosen list
+  -> Server_settings_apply.applied list

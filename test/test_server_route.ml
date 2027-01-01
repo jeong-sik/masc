@@ -898,6 +898,7 @@ let test_settings_transfer_routes () =
   let items = "/api/v1/settings/transfer/items" and export = "/api/v1/settings/transfer/export" in
   let preview = "/api/v1/settings/transfer/preview" and apply = "/api/v1/settings/transfer/apply" in
   let secrets path = "/api/v1/settings/transfer/secrets/" ^ path in
+  let workflow path = "/api/v1/settings/workflow/" ^ path in
   let body = {|{"items":["keepers"]}|} in
   List.iter (fun (method_, path) ->
     check int "no credential" 401 (dispatch ~method_ ~body router path).status;
@@ -905,6 +906,7 @@ let test_settings_transfer_routes () =
     check int "a Worker reads no settings file" 403
       (dispatch ~method_ ~headers:worker ~body router path).status)
     [ "GET", items; "POST", export; "POST", preview; "POST", apply
+    ; "POST", workflow "export"; "POST", workflow "draft"; "POST", workflow "preview"; "POST", workflow "apply"
     ; "POST", secrets "export"; "POST", secrets "preview"; "POST", secrets "apply" ];
   let uncached label response =
     check bool label true (List.mem ("cache-control", "no-store") response.headers) in
@@ -916,6 +918,12 @@ let test_settings_transfer_routes () =
     (Yojson.Safe.from_string listed.body |> member "items" |> to_list
      |> List.map (fun row -> row |> member "item" |> to_string));
   let post_to path body = dispatch ~method_:"POST" ~headers:admin_post ~body router path in
+  let unknown_target =
+    post_to (workflow "draft")
+      {|{"patch":"morning","wake":"now","schedules":[{"id":"missing","keeper":"alpha"}]}|}
+  in
+  check int "a draft needs an actual schedule" 400 unknown_target.status;
+  uncached "draft replies are uncached" unknown_target;
   let post = post_to export in
   let exported = post body in
   check int "Admin export" 200 exported.status;
@@ -953,6 +961,55 @@ let test_settings_transfer_routes () =
     check int "a choice that does not read writes nothing" 400
       (send apply [ "selected", `List selected ]).status)
     [ []; [ chosen (`Int 1) ]; [ chosen (`String "cut") ]; [ chosen seen; chosen seen ] ];
+  let workflow_file = post_to (workflow "export") body in
+  check int "workflow export" 200 workflow_file.status;
+  uncached "workflow export is uncached" workflow_file;
+  let toml = Yojson.Safe.from_string workflow_file.body |> member "toml" |> to_string in
+  let post_workflow name toml fields =
+    post_to (workflow name) (Yojson.Safe.to_string (`Assoc (("toml", `String toml) :: fields)))
+  in
+  let unchanged = post_workflow "preview" toml [] in
+  check int "workflow preview" 200 unchanged.status;
+  uncached "workflow preview is uncached" unchanged;
+  check string "Keeper round-trips without changes" "same"
+    (row unchanged |> member "standing" |> member "kind" |> to_string);
+  let changed = "version = 1\n[keepers]\nalpha = '''\n[keeper]\ninstructions = \"Second edition\"\nalways_allow = false\n'''\n" in
+  let new_patch = {|version = 1
+[patches]
+daily = '''
+[patch]
+name = "Morning"
+enabled = false
+[[cables]]
+id = "start"
+from = "schedule:daily.out.tick"
+to = "keeper:alpha.in.inbox"
+wake = "now"
+when = "any"
+'''
+|} in
+  let reviewed = post_workflow "preview" new_patch [] in
+  check int "new patch preview" 200 reviewed.status;
+  (match Yojson.Safe.from_string reviewed.body |> member "patches" |> to_list with
+   | [patch] ->
+     check string "the patch that will be stored" "daily.toml" (patch |> member "name" |> to_string);
+     check bool "still off" false (patch |> member "enabled" |> to_bool);
+     check int "one cable" 1 (patch |> member "cables" |> to_int)
+   | _ -> fail "a new patch needs one preview");
+  let seen_workflow = row (post_workflow "preview" changed []) |> member "seen" in
+  let accept text =
+    post_workflow "apply" text [ "selected", `List [ chosen seen_workflow ] ]
+  in
+  check int "unknown workflow fields cannot be applied" 400 (accept (changed ^ "\n[[typo]]\n")).status;
+  let wrote = accept changed in
+  check int "workflow apply" 200 wrote.status;
+  uncached "the workflow outcome is uncached" wrote;
+  check string "updated through the Keeper save" "written"
+    (row wrote |> member "outcome" |> member "kind" |> to_string);
+  check string "the old comparison cannot replace the update" "conflict"
+    (row (accept toml) |> member "outcome" |> member "kind" |> to_string);
+  check string "read back the new Keeper" "same"
+    (row (post_workflow "preview" changed []) |> member "standing" |> member "kind" |> to_string);
   let secret_env = Keeper_secret_projection.set_env_entry ~base_path ~keeper_name:"alpha"
     ~scope:Keeper_secret_projection.Keeper_secret ~name:"FIXTURE" ~value:"fixture-value" in
   check (result unit string) "the Keeper has a secret" (Ok ()) secret_env;

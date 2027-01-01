@@ -23,6 +23,7 @@ export const SETTINGS_PAGE_TITLES = {
   sandbox: { ko: '샌드박스', en: 'Sandbox' },
   server: { ko: '서버 · 네트워크', en: 'Server & Network' },
   records: { ko: '기록 남기기 · 지표 보내기', en: 'Keeping records & sending metrics' },
+  workflow: { ko: '워크플로 TOML', en: 'Workflow TOML' },
   file: { ko: '설정 파일', en: 'Settings file' },
   answers: NAV_SUBTAB_COPY['model-answers'],
 } as const satisfies Record<string, BilingualCopy>

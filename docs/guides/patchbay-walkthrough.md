@@ -761,6 +761,8 @@ Keeper와 출처를 확인하고, 승인을 받을 작업을 골라 **패치에 
 
 ### 예약 회차가 전해지는 방식
 
+관리자가 여러 예약을 한 번에 옮기려면 [워크플로 TOML 안내](patchbay-workflow-toml.md)를 따르세요.
+
 `schedule:<id>.out.tick`은 `delivery = "patchbay"`로 만든 Keeper 깨움 예약의 회차가 오면 신호가 발생합니다.
 
 - `now` · `at_tick` 케이블이면 스케줄러가 예약 줄을 그 Keeper의 대기열에 직접 넣습니다. 패치를 거치지 않는 예약이 받는 줄과 같습니다. Patchbay는 줄을 더하지 않고 통과 기록에 한 줄만 남깁니다.

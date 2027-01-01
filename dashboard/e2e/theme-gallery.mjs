@@ -44,6 +44,7 @@ import { checkWorldAccess } from './world-access.mjs'
 import { checkAccountMenu } from './account-menu.mjs'
 import { checkConstitution } from './theme-constitution.mjs'
 import { checkMemoryJobs } from './theme-memory-jobs.mjs'
+import { checkWorkflowToml } from './theme-workflow-toml.mjs'
 import { checkPatchPlan } from './theme-patch-plan.mjs'
 import { checkRackHandbook } from './theme-rack-handbook.mjs'
 import { checkApprovalRoute } from './theme-approval-route.mjs'
@@ -232,6 +233,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
         console.info('Interrupted request', label, name, request.timing().startTime, request.failure()?.errorText)
       })
     }
+    if (journey === 'workflow-toml') return await checkWorkflowToml({ page, origin, size, capture })
     if (journey === 'runtime-cache') return await checkRuntimeCache({ page, origin, size, capture })
     if (journey === 'model-accounts') return await checkModelAccounts({ page, origin, size, capture })
     if (journey === 'keeper-prompt') return await checkKeeperPrompt({ page, origin, size, capture, notify: fixtures.notifyDataset })
@@ -557,6 +559,7 @@ try {
   const leftOut = given.filter(name => name.startsWith('-')).map(name => name.slice(1))
   // Targeted operator check. The scheduled gallery still covers the empty
   // Sandboxes preflight in the route tour without provisioning any worker.
+  if (names.includes('workflow-toml')) journeys.push('workflow-toml')
   if (names.includes('runtime-cache')) journeys.push('runtime-cache')
   if (names.includes('firecracker')) journeys.push('firecracker')
   if (names.includes('skill-marketplaces')) journeys.push('skill-marketplaces')

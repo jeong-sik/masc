@@ -132,6 +132,21 @@ val save :
     patch walks look at the patches again
     ({!Lane_addon_configuration_pass.routes_changed}). *)
 
+type replacement_check =
+  existing:Patchbay_toml.patch_doc -> candidate:Patchbay_toml.patch_doc -> (unit, string) result
+
+val save_with_check :
+  before_replace:replacement_check ->
+  config:Workspace_utils.config ->
+  caller:Patchbay_toml.caller ->
+  replaces:replaces ->
+  id:string ->
+  toml:string ->
+  save_outcome
+(** Like {!save}, with one extra read-only precondition on the actual
+    replacement, after the revision and authority checks under the patch
+    lock. The check must not acquire that lock again. *)
+
 val check :
   config:Workspace_utils.config ->
   caller:Patchbay_toml.caller ->

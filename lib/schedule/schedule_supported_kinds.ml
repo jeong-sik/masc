@@ -44,11 +44,15 @@ type keeper_wake_urgency_spec =
   ; value : keeper_wake_urgency
   }
 
+let keeper_wake_urgency_to_string = function
+  | Keeper_wake_immediate -> "immediate"
+  | Keeper_wake_normal -> "normal"
+  | Keeper_wake_low -> "low"
+;;
+
 let keeper_wake_urgencies =
-  [ { label = "immediate"; value = Keeper_wake_immediate }
-  ; { label = "normal"; value = Keeper_wake_normal }
-  ; { label = "low"; value = Keeper_wake_low }
-  ]
+  [ Keeper_wake_immediate; Keeper_wake_normal; Keeper_wake_low ]
+  |> List.map (fun value -> { label = keeper_wake_urgency_to_string value; value })
 ;;
 
 let keeper_wake_urgency_of_string value =

@@ -76,6 +76,7 @@ import { useCopyConfigKey } from './use-copy-config-key'
 import { ChangeCards, changeValueText, fieldChanges, ReloadPill } from './settings-change-preview'
 import { SettingsExportPanel } from './settings-export-panel'
 import { SettingsImportPanel } from './settings-import-panel'
+import { WorkflowPanel } from './workflow-panel'
 import { sayWhenEditsApply, SettingsSaveBar, whenASaveApplies, whenEditsApply, type EditNotice } from './settings-save-bar'
 import { SaveDock, SavePreview } from './settings-save-dock'
 import { besideSearchOrder, rowShowing } from './settings-search-order'
@@ -96,9 +97,9 @@ const HOME_ID = 'home'
 const HOME_TITLE = '한눈에 보기'
 
 /** Pages that list no setting of runtime.toml, so they wait for none. */
-const PAGES_WITHOUT_FIELDS: ReadonlySet<SettingsPageId | null> = new Set(['storage', 'prompts', 'presets', 'file'])
+const PAGES_WITHOUT_FIELDS: ReadonlySet<SettingsPageId | null> = new Set(['storage', 'prompts', 'presets', 'workflow', 'file'])
 /** Pages that hold more than settings: cards, lists or an editor of their own. */
-const PAGES_WITH_A_PANEL: ReadonlySet<SettingsPageId> = new Set(['connectors', 'storage', 'repositories', 'prompts', 'presets', 'file'])
+const PAGES_WITH_A_PANEL: ReadonlySet<SettingsPageId> = new Set(['connectors', 'storage', 'repositories', 'prompts', 'presets', 'workflow', 'file'])
 
 function memberPage(id: string) {
   return SETTINGS_MEMBER_PAGES.find((page) => page.subroute === id)
@@ -835,6 +836,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           onNavigate=${props.onNavigate}
         />`
         : pageId === 'storage' ? html`<${SharedStoragePanel} keeper=${routeQuery.keeper} />`
+          : pageId === 'workflow' && !adminLocked ? html`<${WorkflowPanel} key=${epoch} />`
           : pageId === 'file' ? html`
             <div className="set-card-b" data-testid="settings-file-panel">
               <${RuntimeConfigTab} />

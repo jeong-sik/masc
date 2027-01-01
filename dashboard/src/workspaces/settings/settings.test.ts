@@ -1546,6 +1546,27 @@ describe('workspaces/settings', () => {
     expect(container.querySelector('[data-field-key="server.log_level"] .set-field-key')?.textContent).toBe('server.log_level')
   })
 
+  it('opens workflow TOML for an admin without reading any workflow until asked', async () => {
+    const paths: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      paths.push(String(input))
+      return jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1, data: SAMPLE_SCHEMA })
+    }) as typeof fetch
+    const open = () => {
+      resetRouterForTests('/settings?section=workflow')
+      render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    }
+    open()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="workflow-panel"]')).not.toBeNull())
+    expect(container.querySelector('nav a[aria-current="page"]')?.textContent?.trim()).toBe('워크플로 TOML')
+    render(null, { container })
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    open()
+    expect(container.querySelector('[data-testid="workflow-panel"]')).toBeNull()
+    expect(container.querySelector('a[href*="section=workflow"]')).toBeNull()
+    expect(paths.filter(path => path.startsWith('/api/v1/settings/workflow/'))).toEqual([])
+  })
+
   it('edits the file itself on its page', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).startsWith('/api/v1/config/schema')) {

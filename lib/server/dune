@@ -57,6 +57,7 @@
   ;; Server_candle_broadcast installs the ledger's append observer.
   masc.masc_candle_store
   masc.toml_line_editor
+  masc.otoml_strings
   masc.build_commit
   masc.keeper_types_profile_sandbox
   masc_string_util

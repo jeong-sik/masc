@@ -1,6 +1,7 @@
-(** Terminal results of the workspace's MCP writes. An unverified response
-    is a decoding error. Only the server's own refusal is [Refused]. *)
-type 'a outcome = Recorded of 'a | Refused of string
+(** A matching receipt confirms a write. Only a typed precondition or policy
+    refusal is [Refused]. For a tool failure with an uncertain outcome, keep
+    its explanation for redaction and display. *)
+type 'a outcome = Recorded of 'a | Refused of string | Unconfirmed of string
 
 val without_failure : Yojson.Safe.t -> (unit, string) result
 

@@ -452,6 +452,15 @@ let check_task_creation ~workspace m_tasks =
     let reply = Msg.Reply_task_create { modal_submission_id; result } in
     edit (Msg.Http_reply { epoch = first.epoch; reply }) m
   in
+  let uncertain = Ok (Wire_mcp_write.Unconfirmed
+      {|{"message":"backlog locked","access_token":{"value":"hidden-value"}}|}) in
+  let pending = reply second_id uncertain second in
+  Alcotest.(check bool) "an uncertain draft explains why without the credential" true
+    (match pending.inline_modal with
+     | Some { submitting = false; error = Some detail; _ } ->
+         Text_util.contains_ci ~needle:"backlog locked" detail
+         && not (Text_util.contains_ci ~needle:"hidden-value" detail)
+     | _ -> false);
   let accepted = Ok (Wire_mcp_write.Recorded "task-001") in
   let declined = Ok (Wire_mcp_write.Refused "goal closed") in
   let unavailable = Error (Msg.Http_error { status = 503; body = "busy"; api_error = None }) in
@@ -461,14 +470,14 @@ let check_task_creation ~workspace m_tasks =
     | Some { submitting = true; submission_id; error = None; _ } ->
         Alcotest.(check int) "late answer leaves the next submission pending" second_id submission_id
     | _ -> Alcotest.fail "an earlier request changed the new form")
-    [ accepted; declined; unavailable ];
+    [ accepted; declined; unavailable; uncertain ];
   List.iter (fun result ->
     let rejected = second |> reply first_id accepted |> reply second_id result in
     match rejected.inline_modal with
     | Some { submitting = false; error = Some _; _ } ->
         check_creation ~priority:3 [ "contract", `Assoc [ proof ] ] rejected
     | _ -> Alcotest.fail "the current failure must leave the same evidence ready to retry")
-    [ declined; unavailable ];
+    [ declined; unavailable; uncertain ];
   let saved = second |> reply first_id declined |> reply second_id accepted in
   Alcotest.(check bool) "the matching success closes the draft" true
     (Option.is_none saved.inline_modal)

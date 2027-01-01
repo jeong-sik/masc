@@ -76,7 +76,25 @@ let creation () =
       response task_create tool (created ~id:"earlier" ());
       response task_create tool (created ~goal:"other" ());
       response task_create tool (created ~ws:{ workspace with base_path = "/other" } ());
-      refused ~failure:(`String "runtime_failure") (`String "save unavailable") ]
+    ];
+  List.iter (fun failure ->
+    let reason = "backlog unavailable\nAuthorization: Bearer hidden-value" in
+    let reply, model, cmds = send (refused ~failure:(`String failure) (`String reason)) in
+    let safe detail = Text_util.contains_ci ~needle:"backlog unavailable" detail
+      && not (Text_util.contains_ci ~needle:"hidden-value" detail) in
+    Alcotest.(check bool) "an uncertain tool failure preserves only the safe diagnosis" true
+      (match reply, model.toast, model.incidents.entries with
+       | Msg.Reply_task_create { result = Ok (Wire_mcp_write.Unconfirmed _); _ },
+         Some { level = Model.Toast_warning; message; _ }, { source = Health.Source_client_http; detail; _ } :: _ ->
+           safe (Say.resolve Say.Lang_en message) && safe detail
+           && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds)
+       | _ -> false))
+    ["runtime_failure"; "dependency_unavailable"];
+  let reply, _, _ = send (refused ~failure:(`String "workflow_rejection") data) in
+  Alcotest.(check bool) "a refusal with a creation receipt leaves the outcome unknown" true
+    (match reply with
+     | Msg.Reply_task_create { result = Ok (Wire_mcp_write.Unconfirmed _); _ } -> true
+     | _ -> false)
 
 let deferred () =
   with_writes ~status:202 @@ fun post ->

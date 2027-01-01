@@ -492,9 +492,26 @@ let board_create ~now ~modal_submission_id result m =
            in
            unconfirmed next cmds)
 
+let mcp_failure_detail reason =
+  let text =
+    match Masc_tui_protocol.Wire_common.parse_response_json reason with
+    | Ok ((`Assoc _ | `List _) as json) ->
+        Secret_patterns.redact_json_by ~masks_key:Secret_key_name.is_secret
+          ~on_string:Chat_secrets.scrub_secrets_in_text json
+        |> Yojson.Safe.to_string
+    | Ok (`String value) -> value
+    | Ok (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _) | Error _ -> reason
+  in
+  Chat_secrets.scrub_secrets_in_text text
+  |> Text_util.sanitize_single_line |> Chat_secrets.scrub_secrets_in_text
+
 let numbered_mcp ~now ~modal_submission_id ~kind ~notice result m =
   let for_modal =
     submitted_modal ~modal_submission_id ~accept:(Nav.equal_inline_action_kind kind) m
+  in
+  let unknown =
+    Say.make ~ko:"반영 여부 미확인 · 다시 보내기 전에 최신 기록을 확인하세요."
+      ~en:"Write unconfirmed · check the current record before resubmitting."
   in
   match result with
   | Ok (Masc_tui_protocol.Wire_mcp_write.Recorded receipt) ->
@@ -502,12 +519,17 @@ let numbered_mcp ~now ~modal_submission_id ~kind ~notice result m =
       apply_with_level ~now ~level ~label ~ack_scope:Msg.Ack_close_modal_and_refresh
         ~for_modal (Ok ()) m
   | Ok (Masc_tui_protocol.Wire_mcp_write.Refused reason) ->
-      refused ~now ~for_modal ~reason m
-  | Error err ->
-      let unknown =
-        Say.make ~ko:"반영 여부 미확인 · 다시 보내기 전에 최신 기록을 확인하세요."
-          ~en:"Write unconfirmed · check the current record before resubmitting."
+      refused ~now ~for_modal ~reason:(mcp_failure_detail reason) m
+  | Ok (Masc_tui_protocol.Wire_mcp_write.Unconfirmed reason) ->
+      let detail = mcp_failure_detail reason in
+      let short = Masc_tui_term.Grapheme.truncate_to_width ~max_width:240 ~ellipsis:"..." detail in
+      let notice = Say.concat ~sep:" · " [unknown; Say.literal short] in
+      let incidents, _ =
+        Incidents.push ~occurred_at_unix:m.freshness.last_wall_unix ~source:Health.Source_client_http
+          ~summary:unknown ~detail ~status:Health.Resolved m.incidents
       in
+      retain_and_refresh ~now ~for_modal notice { m with incidents } []
+  | Error err ->
       submitted_write_error ~now ~label:(Msg.http_error_summary err) ~for_modal ~unknown err m
 
 let with_record_id id notice =

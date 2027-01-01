@@ -378,8 +378,7 @@ let emit_usage_metrics_and_log
     outcome_str
 ;;
 
-let emit_resolved_cost_event
-      ~config
+let resolved_cost_event
       ~meta
       ~task_id
       ~keeper_turn_id
@@ -387,8 +386,7 @@ let emit_resolved_cost_event
       ~(result : Keeper_agent_run.run_result)
       ~(usage_resolution : Keeper_usage_resolution.t)
   =
-  Keeper_hooks_agent_core.emit_cost_event
-    ~masc_root:(Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path)
+  Keeper_turn_spend_ledger.prepare
     ~agent_name:meta.Keeper_meta_contract.name
     ~task_id
     ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
@@ -527,7 +525,11 @@ let handle
      response of the winner, and every attempt that lost to it, is spend
      beside it. *)
   let observed_at = Time_compat.now () in
-  let starting_cursor = lifecycle.KEC.updated_meta.runtime.usage_cursor in
+  let recovery =
+    Keeper_unsettled_spend.prepare settled_start
+      ~cursor:lifecycle.KEC.updated_meta.runtime.usage_cursor ~observed_at
+  in
+  let starting_cursor = Keeper_unsettled_spend.cursor recovery in
   let turn_spend =
     Keeper_turn_spend.resolve_turn
       ~cursor:starting_cursor
@@ -550,6 +552,30 @@ let handle
            ~basis:Keeper_usage_resolution.Unavailable
            ~observation:None
            ~observed_at)
+  in
+  let winner, attempts =
+    match result.final_agent_core_turn_ordinal, turn_spend.turn_reading with
+    | Some agent_core_turn_ordinal, reading ->
+      let task_id = match reading with
+        | Some resolved -> Keeper_turn_spend.task_id resolved.reading
+        | None -> Option.map Keeper_id.Task_id.to_string meta.current_task_id in
+      [resolved_cost_event ~meta ~task_id ~keeper_turn_id ~agent_core_turn_ordinal
+         ~result ~usage_resolution], turn_spend.other_readings
+    | None, None -> [], turn_spend.other_readings
+    | None, Some reading ->
+      (* A client count can outlive a stopped response. Without a terminal
+         ordinal the attempt still owns that reading. *)
+      [], turn_spend.other_readings @ [reading]
+  in
+  let events = winner @ Keeper_turn_spend_ledger.attempts ~agent_name:meta.name
+      ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+      ~keeper_turn_id attempts in
+  let live = turn_spend.other_readings @ Option.to_list turn_spend.turn_reading in
+  let usage_cursor, publication =
+    match Keeper_unsettled_spend.stage recovery ~agent_name:meta.name
+            ~cursor:usage_cursor ~live events with
+    | Ok staged -> staged
+    | Error reason -> raise (Owner_meta_commit_failed ("invalid resolved cost row: " ^ reason))
   in
   (* The activity event keeps the turn's resolution. Log other attempts'
      regressions too, without claiming a reset was observed. *)
@@ -584,10 +610,13 @@ let handle
       ~is_autonomous_turn:(Keeper_execution_outcome.is_autonomous execution_outcome)
       result
   in
+  (* A recovered attempt contributes to totals, never to this turn's
+     winner, excluded readings or first-request evidence. *)
+  let beside_turn = Keeper_unsettled_spend.readings recovery @ turn_spend.other_readings in
   let updated_meta =
     KUM.with_attempt_spend
       updated_meta
-      ~resolved:turn_spend.other_readings
+      ~resolved:beside_turn
       ~usage_cursor
   in
   (* Cost coverage consumes only actual readings, once, after token updates.
@@ -596,7 +625,7 @@ let handle
     let open Result.Syntax in
     let cost =
       let* delta = Keeper_turn_spend.cost_coverage
-        ~resolved:(turn_spend.other_readings @ Option.to_list turn_spend.turn_reading) spend in
+        ~resolved:(beside_turn @ Option.to_list turn_spend.turn_reading) spend in
       Keeper_cost_coverage.add updated_meta.runtime.usage.total_cost_usd delta
     in
     match cost with
@@ -713,57 +742,13 @@ let handle
   Keeper_unified_metrics_support.record_keeper_total_cost_usd
     ~keeper_name:updated_meta.name
     ~total_cost_usd:updated_meta.runtime.usage.total_cost_usd.known_cost_usd;
-  (* The spend rows follow the commit that moved the cursor. Written before
-     it, a failed commit left rows whose spend the next turn resolved again
-     from the old cursor.
-
-     The turn's start goes back only when every reading the turn holds has a
-     resolved row in the file. Otherwise the next execution reads the ledger.
-     That read settles raw rows only above the Keeper's newest resolved row,
-     so a reading whose row failed beside one that landed stays unsettled
-     (#47973). *)
-  let row_written write =
-    let written = ref false in
-    run_usage_projection (fun () ->
-      match write () with
-      | Ok () -> written := true
-      | Error (_ : Keeper_hooks_agent_core.append_failure) -> ());
-    !written
-  in
-  let turn_reading_recorded =
-    match result.final_agent_core_turn_ordinal, turn_spend.turn_reading with
-    | Some agent_core_turn_ordinal, reading ->
-      let task_id = match reading with
-        | Some resolved -> Keeper_turn_spend.task_id resolved.reading
-        | None -> Option.map Keeper_id.Task_id.to_string meta.current_task_id in
-      row_written (fun () ->
-        emit_resolved_cost_event
-          ~config
-          ~meta
-          ~task_id
-          ~keeper_turn_id
-          ~agent_core_turn_ordinal
-          ~result
-          ~usage_resolution)
-    (* No provider turn ended the run, so no turn row is written. A turn that
-       read nothing leaves nothing to settle. A reading with no row is held
-       only by its raw row, which the next execution's read settles. *)
-    | None, None -> true
-    | None, Some (_ : Keeper_turn_spend.resolved) -> false
-  in
-  let other_readings_recorded =
-    row_written (fun () ->
-      Keeper_turn_spend_ledger.write
-        ~masc_root:(Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path)
-        ~agent_name:meta.name
-        ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-        ~keeper_turn_id
-        turn_spend.other_readings)
-  in
-  (match settled_start with
-   | Some start when turn_reading_recorded && other_readings_recorded ->
-     Keeper_unsettled_spend.record_committed start
-   | Some _ | None -> ());
+  (* The publication and the counters were committed together. A crash or
+     a failed append leaves the exact resolved amounts for the next read. *)
+  run_usage_projection (fun () ->
+    let masc_root = Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path in
+    match Keeper_unsettled_spend.publish ~masc_root publication, settled_start with
+    | Ok (), Some start -> Keeper_unsettled_spend.record_committed start
+    | Ok (), None | Error _, _ -> ());
   (* Single source of truth for success-path terminal FSM transitions.
      Completion-contract observations never rewrite a successful runtime turn
      into a failed Keeper lifecycle transition. *)

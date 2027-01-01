@@ -684,14 +684,21 @@ let with_owned_keeper f =
 ;;
 
 let spend_rows config =
-  Dated_jsonl.read_recent
-    (Cost_ledger.store_of_masc_root
-       (Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path))
-    10
-  |> List.map (fun json ->
-    match Cost_ledger.of_json json with
-    | Ok row -> row
-    | Error error -> failf "cost row: %s" (Cost_ledger.decode_error_to_string error))
+  (* Include the first settlement even when a series of raw reports and
+     retries has pushed it out of the most recent rows. *)
+  let store = Cost_ledger.store_of_masc_root
+      (Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path) in
+  let rows = ref [] in
+  let add = function
+    | Dated_jsonl.Malformed_json _ -> fail "malformed fixture ledger row"
+    | Dated_jsonl.Parsed json ->
+      (match Cost_ledger.of_json json with
+       | Ok row -> rows := row :: !rows
+       | Error error -> failf "cost row: %s" (Cost_ledger.decode_error_to_string error))
+  in
+  match Dated_jsonl.iter_all_entries_result store add with
+  | Ok () -> List.rev !rows
+  | Error error -> fail (Dated_jsonl.read_error_to_string error)
 ;;
 
 let row_turn (row : Cost_ledger.t) =
@@ -770,6 +777,7 @@ let test_a_refused_commit_writes_no_rows () =
      | Error (Keeper_turn_spend_commit.Commit_rejected _) -> ()
      | Error (Keeper_turn_spend_commit.Cost_observation_rejected error) ->
        fail (Keeper_cost_coverage.error_to_string error)
+     | Error (Keeper_turn_spend_commit.Invalid_publication detail) -> fail detail
      | Error Keeper_turn_spend_commit.Keeper_removed ->
        fail "an unknown Keeper read as removed");
     check int "no rows" 0 (List.length (spend_rows config)))
@@ -779,6 +787,7 @@ let created_at = "2020-01-01T00:00:00Z"
 
 let start_execution config (meta : Keeper_meta_contract.keeper_meta) =
   Keeper_unsettled_spend.settle_before_execution
+    ~cursor:meta.runtime.usage_cursor
     ~masc_root:(Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path)
     ~agent_name:meta.name
     ~created_at
@@ -883,11 +892,194 @@ let test_a_refused_commit_keeps_the_start () =
      with
      | Error (Keeper_turn_spend_commit.Commit_rejected _) -> ()
      | Ok _
-     | Error (Keeper_turn_spend_commit.Cost_observation_rejected _ | Keeper_turn_spend_commit.Keeper_removed) ->
+     | Error (Keeper_turn_spend_commit.Cost_observation_rejected _ | Keeper_turn_spend_commit.Invalid_publication _ | Keeper_turn_spend_commit.Keeper_removed) ->
        fail "a Keeper without an Owner was not refused");
     leave_raw_row config unowned;
     ignore (start_execution config unowned : Keeper_unsettled_spend.settled_start option);
     check int "the next execution settled the raw row" 1 (List.length (resolved_rows config)))
+;;
+
+(* A counter belongs to a session, a cost row to its original attempt.
+   Losing the task or using the live turn id would make the same total
+   look right under the wrong work. *)
+let counter_report ~turn ~session ~position input =
+  let sample = { (usage ~input ~output:(input / 10)) with
+                 cache_read_input_tokens = Some (input / 2) } in
+  report ~conversation_id:session ~position ~response_id:("resp-" ^ string_of_int turn)
+    (Keeper_client_usage_report.Running_count sample)
+;;
+
+let raw_counter config (meta : Keeper_meta_contract.keeper_meta) ~turn ~run r =
+  let module Report = Keeper_client_usage_report in
+  let usage = match r.Report.count with
+    | Running_count sample -> Some sample
+    | Count_replaced -> None
+  in
+  match Keeper_hooks_agent_core.emit_cost_event
+    ~masc_root:(Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path)
+    ~agent_name:meta.name ~task_id:(Some "task-from-cut")
+    ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+    ~keeper_turn_id:turn ~agent_core_turn_ordinal:r.official_turn ~model:r.model
+    ~usage ~usage_projection:(Cost_ledger.Raw_observation r.usage_scope)
+    ~response_id:r.response_id ~conversation:(r.conversation_id, r.position)
+    ~spend_observation:(Keeper_spend_observation.Client_report r)
+    ~runtime_attempt:(run, "codex", 0) ()
+  with
+  | Ok () -> ()
+  | Error _ -> fail "raw counter did not land"
+;;
+
+let finish_counter config meta ~turn ~run ~start r =
+  let attempt = Keeper_turn_spend.start_attempt Keeper_turn_spend.empty
+      ~routing_run_id:run ~runtime_id:"codex" ~lane_attempt_index:0 in
+  match Keeper_turn_spend_commit.commit ~config ~keeper_turn_id:turn
+          ~before:meta ~attempt_spend:(Keeper_turn_spend.attempts (observe attempt r))
+          ~settled_start:start (Keeper_turn_spend_commit.count_turn meta) with
+  | Error error -> fail (Keeper_turn_spend_commit.error_to_string error)
+  | Ok committed -> committed
+;;
+
+let stored_meta config (meta : Keeper_meta_contract.keeper_meta) =
+  match Keeper_meta_store.read_meta config meta.name with
+  | Ok (Some saved) -> saved
+  | Ok None -> fail "missing committed keeper"
+  | Error why -> fail why
+;;
+
+let check_counter_ledger config expected =
+  let spends = List.map (fun (row : Cost_ledger.t) ->
+    match row.source, row.usage_projection, row.usage with
+    | Auto_trajectory id, Resolved_attempt_delta a, Usage_reported u ->
+       id.keeper_turn_id, (a.routing_run_id, u.input_tokens)
+    | (Manual_cli | Auto_trajectory _),
+      (Raw_observation _ | Resolved_delta | Resolved_attempt_delta _),
+      (Usage_reported _ | Usage_missing | Usage_partial _) ->
+       fail "unexpected recovered row") (resolved_rows config)
+    |> List.sort compare
+  in
+  check (list (pair int (pair string int))) "spend under original run and turn" expected spends
+;;
+
+let test_cancelled_counter ~resume () =
+  with_owned_keeper (fun config meta ->
+    let seed = counter_report ~turn:1 ~session:"old" ~position:Fresh 100 in
+    let before = finish_counter config meta ~turn:1 ~run:"seed"
+        ~start:(start_execution config meta) seed in
+    let cut turn run amounts =
+      ignore (start_execution config before : Keeper_unsettled_spend.settled_start option);
+      List.iter (fun amount -> raw_counter config before ~turn ~run
+        (counter_report ~turn ~session:"old" ~position:Resumed amount)) amounts
+    in
+    cut 2 "cut-a" [100; 160; 160; 200];
+    cut 3 "cut-b" [220; 240];
+    let current = if resume
+      then counter_report ~turn:4 ~session:"old" ~position:Resumed 270
+      else counter_report ~turn:4 ~session:"new" ~position:Fresh 30 in
+    let after = finish_counter config before ~turn:4 ~run:"live"
+        ~start:(start_execution config before) current in
+    let after = stored_meta config after in
+    check int "both cancelled increases and active spend, once"
+      (meta.runtime.usage.total_input_tokens + 270) after.runtime.usage.total_input_tokens;
+    check int "output conserved"
+      (meta.runtime.usage.total_output_tokens + 27) after.runtime.usage.total_output_tokens;
+    check int "no synthetic completed turns"
+      (meta.runtime.usage.total_turns + 2) after.runtime.usage.total_turns;
+    check int "each unpriced reading covered once"
+      (meta.runtime.usage.total_cost_usd.unpriced_readings + 4)
+      after.runtime.usage.total_cost_usd.unpriced_readings;
+    let expected = [1, ("seed", 100); 2, ("cut-a", 100); 3, ("cut-b", 40); 4, ("live", 30)] in
+    check_counter_ledger config expected;
+    let tasks = resolved_rows config |> List.filter_map (fun (r : Cost_ledger.t) -> r.task_id) in
+    check (list string) "original tasks" ["task-from-cut"; "task-from-cut"] tasks;
+    (* Even after another conversation won, the old one cannot charge
+       the two cancelled increases again. *)
+    let next = counter_report ~turn:5 ~session:"old" ~position:Resumed 300 in
+    let final = finish_counter config after ~turn:5 ~run:"again"
+        ~start:(start_execution config after) next in
+    let rest = if resume then 30 else 60 in
+    check_counter_ledger config (expected @ [5, ("again", rest)]);
+    check int "resumed from the last paid position"
+      (after.runtime.usage.total_input_tokens + rest) final.runtime.usage.total_input_tokens)
+;;
+
+let test_retry_beside_a_newer_cut () =
+  with_owned_keeper (fun config meta ->
+    let first = counter_report ~turn:1 ~session:"old" ~position:Fresh 120 in
+    let start = start_execution config meta in
+    raw_counter config meta ~turn:1 ~run:"first" first;
+    Dated_jsonl.set_append_guard (fun _ -> ());
+    let stored =
+      Fun.protect ~finally:(fun () -> Dated_jsonl.set_append_guard (fun append -> append ()))
+        (fun () ->
+           let posted = finish_counter config meta ~turn:1 ~run:"first" ~start first in
+           let stored = stored_meta config posted in
+           ignore (start_execution config stored : Keeper_unsettled_spend.settled_start option);
+           stored)
+    in
+    check_counter_ledger config [];
+    let cut = counter_report ~turn:2 ~session:"old" ~position:Resumed 180 in
+    raw_counter config stored ~turn:2 ~run:"second" cut;
+    (* A process that would have written the old row before the new
+       commit now stops. No resolved row can hide the newer cut. *)
+    ignore (start_execution config stored : Keeper_unsettled_spend.settled_start option);
+    check_counter_ledger config [];
+    let start = start_execution config stored in
+    let third = counter_report ~turn:3 ~session:"new" ~position:Fresh 30 in
+    let done_ = finish_counter config stored ~turn:3 ~run:"third" ~start third in
+    check_counter_ledger config [1, ("first", 120); 2, ("second", 60); 3, ("third", 30)];
+    check int "the failed append and its retry were accounted once"
+      (meta.runtime.usage.total_input_tokens + 210) done_.runtime.usage.total_input_tokens;
+    let receipts = Keeper_usage_resolution.publications done_.runtime.usage_cursor in
+    check int "only the latest batch is kept" 3 (List.length receipts);
+    let unreadable cursor =
+      let invalid = { done_ with runtime = { done_.runtime with usage_cursor = cursor } } in
+      Result.is_error (Keeper_meta_json.current_write_json invalid)
+    in
+    let with_rows = Keeper_usage_resolution.with_publications done_.runtime.usage_cursor in
+    let receipt = List.hd receipts in
+    check bool "a repeated inference identity cannot be republished twice" true
+      (unreadable (with_rows (receipt :: receipts)));
+    let foreign = match receipt.payload with
+      | `Assoc fields ->
+        `Assoc (("agent", `String "another-keeper") :: List.remove_assoc "agent" fields)
+        |> Keeper_spend_publication.of_json |> Result.get_ok
+      | _ -> fail "expected an object"
+    in
+    check bool "a Keeper cannot republish someone else's row" true
+      (unreadable (with_rows [foreign])))
+;;
+
+let test_interrupted_publication ~allow_last () =
+  with_owned_keeper (fun config meta ->
+    let first = counter_report ~turn:1 ~session:"old" ~position:Fresh 120 in
+    raw_counter config meta ~turn:1 ~run:"cancelled" first;
+    let start = start_execution config meta in
+    let next = counter_report ~turn:2 ~session:"old" ~position:Resumed 160 in
+    raw_counter config meta ~turn:2 ~run:"live" next;
+    let left = ref true in
+    Dated_jsonl.set_append_guard (fun append ->
+      if !left then left := false else if allow_last then append ());
+    let committed =
+      Fun.protect ~finally:(fun () -> Dated_jsonl.set_append_guard (fun append -> append ()))
+        (fun () -> finish_counter config meta ~turn:2 ~run:"live" ~start next)
+    in
+    let stored = stored_meta config committed in
+    check_counter_ledger config (if allow_last then [2, ("live", 40)] else []);
+    let expected = [1, ("cancelled", 120); 2, ("live", 40)] in
+    let rec restart = function
+      | 0 -> ()
+      | remaining ->
+        ignore (start_execution config stored : Keeper_unsettled_spend.settled_start option);
+        check_counter_ledger config expected;
+        restart (remaining - 1)
+    in
+    restart 2;
+    let next = counter_report ~turn:3 ~session:"old" ~position:Resumed 170 in
+    let final = finish_counter config stored ~turn:3 ~run:"later"
+        ~start:(start_execution config stored) next in
+    check_counter_ledger config (expected @ [3, ("later", 10)]);
+    check int "republication never reapplies spend"
+      (meta.runtime.usage.total_input_tokens + 170) final.runtime.usage.total_input_tokens)
 ;;
 
 let resolve_turn t =
@@ -1001,6 +1193,14 @@ let () =
             test_a_winner_that_read_nothing_has_no_turn_reading
         ; test_case "an empty attempt in between changes nothing" `Quick
             test_an_empty_attempt_in_between_changes_nothing
+        ] )
+    ; ( "interrupted counters"
+      , [ test_case "missing publication and a newer cut survive another restart" `Quick
+            test_retry_beside_a_newer_cut
+        ; test_case "session switches and later resumes" `Quick (test_cancelled_counter ~resume:false)
+        ; test_case "same session continues after two cuts" `Quick (test_cancelled_counter ~resume:true)
+        ; test_case "commit before any row landed" `Quick (test_interrupted_publication ~allow_last:false)
+        ; test_case "a later row landed before restart" `Quick (test_interrupted_publication ~allow_last:true)
         ] )
     ; ( "failed turn"
       , [ test_case "a failed turn's spend joins the totals" `Quick

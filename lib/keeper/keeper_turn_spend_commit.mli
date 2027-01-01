@@ -10,6 +10,7 @@ type error =
   | Keeper_removed  (** The Owner removed the Keeper's metadata during the commit. *)
   | Commit_rejected of Keeper_owner_registry.command_error
   | Cost_observation_rejected of Keeper_cost_coverage.error
+  | Invalid_publication of string
 
 val error_to_string : error -> string
 
@@ -27,10 +28,10 @@ val commit
   -> Keeper_meta_contract.keeper_meta
   -> (Keeper_meta_contract.keeper_meta, error) result
 (** [commit ~config ~keeper_turn_id ~before ~attempt_spend after] resolves
-    every reading of [attempt_spend] against the cursor [before] holds, adds
+    any cancelled counters first, then [attempt_spend] against their cursor, adds
     the spend and the cursor it leaves to [after], and commits [after] over
     [before] through the Keeper's Owner. Only a commit that holds writes the
-    resolved rows under [keeper_turn_id]; a failed one writes none, so the
+    resolved rows under their respective turn ids; a failed one writes none, so the
     next turn, resolving from the same cursor, does not count them twice.
     [settled_start] is the turn's own, from its settlement: a commit that
     holds and writes every row into the file hands it to

@@ -39,7 +39,7 @@ let with_running_keeper name f =
   @@ fun () -> f config meta
 ;;
 
-let handle ?(spend = []) ?settled_start ?usage ?(usage_reported = true)
+let handle ?(keeper_turn_id = 1) ?(spend = []) ?settled_start ?usage ?(usage_reported = true)
       ?inference_telemetry ~stop_reason config meta =
   let result =
     { (run_result ~stop_reason ?usage ()) with
@@ -60,7 +60,7 @@ let handle ?(spend = []) ?settled_start ?usage ?(usage_reported = true)
       ~latency_ms:1
       ~degraded_retry_applied:None
       ~degraded_retry_deferred:None
-      ~keeper_turn_id:1
+      ~keeper_turn_id
       ~spend
       ~settled_start
       (Masc.Keeper_execution_outcome.create ~lane:Masc.Keeper_execution_outcome.Direct result)
@@ -213,15 +213,15 @@ let test_a_request_for_input () =
 (* A success whose rows land hands the execution's start back, so the Keeper's
    next execution does not read the ledger and the raw row left after it stays
    unsettled. A success whose rows the ledger declines keeps the start, so the
-   next execution reads the ledger and settles that row. So does a success no
-   provider turn ended: no turn row holds its reading, and the next
-   execution's read settles the reading's raw row. *)
+   next execution reads the ledger and settles that row. Without a terminal
+   ordinal a reading belongs to its original attempt. *)
 let check_resolved_rows ~stop_reason ~turn_reads ~appends_declined ~expected
       (config : Masc.Workspace.config) (meta : KMC.keeper_meta)
   =
   let masc_root = Common.masc_dir_from_base_path ~base_path:config.base_path in
   let start_execution () =
     Masc.Keeper_unsettled_spend.settle_before_execution
+      ~cursor:meta.runtime.usage_cursor
       ~masc_root
       ~agent_name:meta.name
       ~created_at:meta.created_at
@@ -360,6 +360,62 @@ let test_a_streamed_reading_with_no_terminal_usage () =
     [ member "usage" snapshot; decision ]
 ;;
 
+let test_resume_after_cancelled_turn () =
+  with_running_keeper "resume-cut"
+  @@ fun (config : Masc.Workspace.config) (meta : KMC.keeper_meta) ->
+  let masc_root = Masc.Workspace.masc_dir config in
+  let runtime_id = "test_provider.test-model" in
+  let old : Masc.Keeper_client_usage_report.counts =
+    { input_tokens = 260; output_tokens = 3; cache_read_input_tokens = Some 170
+    ; cache_creation_input_tokens = None; cost_usd = None } in
+  let start : Masc.Keeper_client_usage_report.t =
+    { official_turn = 1; response_id = "first"; model = "test-model"
+    ; conversation_id = "conversation"; position = Fresh
+    ; usage_scope = Runtime_usage_scope.Conversation_cumulative
+    ; count = Running_count old; vendor_total_tokens = None } in
+  let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+  (match Masc.Keeper_hooks_agent_core.emit_cost_event
+    ~masc_root ~agent_name:meta.name ~task_id:None ~trace_id ~keeper_turn_id:1
+    ~agent_core_turn_ordinal:1 ~model:start.model ~usage:(Some old)
+    ~usage_projection:(Cost_ledger.Raw_observation start.usage_scope)
+    ~response_id:start.response_id ~conversation:(start.conversation_id, start.position)
+    ~spend_observation:(Masc.Keeper_spend_observation.Client_report start)
+    ~runtime_attempt:("cancelled-run", runtime_id, 0) () with
+   | Ok () -> ()
+   | Error _ -> Alcotest.fail "missing raw reading");
+  let settled_start = Masc.Keeper_unsettled_spend.settle_before_execution
+      ~masc_root ~agent_name:meta.name ~created_at:meta.created_at
+      ~cursor:meta.runtime.usage_cursor in
+  let next = { start with position = Resumed; response_id = "second"; official_turn = 2
+                      ; count = Running_count
+                          { old with input_tokens = 400; output_tokens = 7
+                                   ; cache_read_input_tokens = Some 290 } } in
+  let live = Spend.start_attempt Spend.empty ~routing_run_id:"new-run" ~runtime_id
+      ~lane_attempt_index:0 in
+  let spend = Spend.observe_client_report live next |> Result.get_ok |> Spend.attempts in
+  let updated = handle ~keeper_turn_id:2 ~spend ?settled_start ~stop_reason:completed
+      ~usage_reported:false config meta in
+  let usage = member "usage" (only_metrics_row config meta.name) in
+  check "the following turn sees only its own input and reads"
+    (member "input_tokens" usage = `Int 140 && member "cache_read_tokens" usage = `Int 120);
+  check "the cancelled reading is not an additional completed turn"
+    (updated.runtime.usage.total_turns = meta.runtime.usage.total_turns + 1);
+  check "the Owner includes both inputs exactly once"
+    (updated.runtime.usage.total_input_tokens = meta.runtime.usage.total_input_tokens + 400);
+  let settled = Dated_jsonl.read_recent (Cost_ledger.store_of_masc_root masc_root) 10
+    |> List.filter_map (fun json ->
+         let row = Result.get_ok (Cost_ledger.of_json json) in
+         match row.usage_projection with
+         | Raw_observation _ -> None
+         | Resolved_delta | Resolved_attempt_delta _ ->
+           let measure = Cost_ledger.observed_usage row json in
+           Some (member "keeper_turn_id" json, measure.input, Cost_ledger.observed_cache_tokens json))
+  in
+  check "the attempt and the winner keep separate token counts and unknown writes"
+    (List.sort compare settled = [`Int 1, Some 260, (Some 170, None);
+                                  `Int 2, Some 140, (Some 120, None)])
+;;
+
 let test_rows_written () =
   with_running_keeper "start-rows-written"
     (check_resolved_rows ~stop_reason:completed ~turn_reads:false ~appends_declined:false
@@ -444,6 +500,7 @@ let suites =
       ] )
   ; ( "the start of the next execution"
     , [ case "the rows were written" test_rows_written
+      ; case "a resumed winner owns only the increase after a cancelled turn" test_resume_after_cancelled_turn
       ; case "streamed spend and missing terminal usage" test_a_streamed_reading_with_no_terminal_usage
       ; case "the ledger declined the rows" test_rows_declined
       ; case "no turn row holds the reading" test_no_turn_row

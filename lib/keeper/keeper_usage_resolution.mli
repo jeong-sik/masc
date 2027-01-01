@@ -35,6 +35,12 @@ type cursor =
 (** The latest cumulative sample per runtime and conversation. *)
 type cursors
 
+val publications : cursors -> Keeper_spend_publication.t list
+val with_publications : cursors -> Keeper_spend_publication.t list -> cursors
+(** A commit that advances a counter keeps its rows through publication.
+    After a successful ledger check the next Owner commit drops acknowledged
+    rows. If the ledger could not be checked it carries all of them forward. *)
+
 val empty_cursors : cursors
 val find_cursor : cursors -> runtime_id:string -> conversation_id:string -> cursor option
 val set_cursor : ?checkpoint:Agent_core_sha256.t -> cursors -> cursor -> cursors
@@ -50,7 +56,8 @@ val confirmed_cursor :
 (** The stored field uses null for no cursor, an object for one, and a
     list of objects for multiple conversations. A confirmed cursor adds
     [settlement_sha256]. The parser rejects duplicate
-    runtime/conversation identities. *)
+    runtime/conversation identities. A batch to publish wraps the positions
+    and their corresponding ledger rows in one object. *)
 val cursors_to_json : cursors -> Yojson.Safe.t
 val cursors_of_json : Yojson.Safe.t -> (cursors, string) result
 

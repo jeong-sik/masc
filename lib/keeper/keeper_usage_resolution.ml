@@ -47,18 +47,25 @@ type stored_cursor =
   ; checkpoint : Agent_core_sha256.t option
   }
 
-type cursors = stored_cursor Cursor_map.t
+type cursors =
+  { positions : stored_cursor Cursor_map.t
+  ; publications : Keeper_spend_publication.t list
+  }
 
-let empty_cursors = Cursor_map.empty
+let publications t = t.publications
+let with_publications t publications = { t with publications }
+let empty_cursors = { positions = Cursor_map.empty; publications = [] }
+
 let find_cursor cursors ~runtime_id ~conversation_id =
-  Option.map (fun stored -> stored.cursor) (Cursor_map.find_opt (runtime_id, conversation_id) cursors)
+  Option.map (fun stored -> stored.cursor) (Cursor_map.find_opt (runtime_id, conversation_id) cursors.positions)
 ;;
 let set_cursor ?checkpoint cursors (cursor : cursor) =
-  Cursor_map.add (cursor.runtime_id, cursor.conversation_id) { cursor; checkpoint } cursors
+  { cursors with positions = Cursor_map.add (cursor.runtime_id, cursor.conversation_id)
+      { cursor; checkpoint } cursors.positions }
 ;;
 
 let confirmed_cursor cursors ~runtime_id ~conversation_id ~checkpoint =
-  match Cursor_map.find_opt (runtime_id, conversation_id) cursors with
+  match Cursor_map.find_opt (runtime_id, conversation_id) cursors.positions with
   | Some { cursor; checkpoint = Some saved } when Agent_core_sha256.equal saved checkpoint ->
     Some cursor
   | Some _ | None -> None
@@ -283,14 +290,25 @@ let stored_cursor_of_json json =
 
 let cursor_of_json json = Result.map (fun stored -> stored.cursor) (stored_cursor_of_json json)
 
-let cursors_to_json cursors =
-  match Cursor_map.bindings cursors with
+let positions_to_json positions =
+  match Cursor_map.bindings positions with
   | [] -> `Null
   | [_, stored] -> stored_cursor_to_json stored
   | bindings -> `List (List.map (fun (_, stored) -> stored_cursor_to_json stored) bindings)
 ;;
 
-let cursors_of_json json =
+let cursors_to_json { positions; publications } =
+  let positions = positions_to_json positions in
+  match publications with
+  | [] -> positions
+  | _ ->
+    `Assoc
+      [ "positions", positions
+      ; "committed_rows", `List (List.map (fun (r : Keeper_spend_publication.t) -> r.payload) publications)
+      ]
+;;
+
+let positions_of_json json =
   let entries = match json with `Null -> [] | `List entries -> entries | entry -> [ entry ] in
   List.fold_left
     (fun result entry ->
@@ -300,7 +318,37 @@ let cursors_of_json json =
        if Cursor_map.mem key cursors
        then Error "duplicate usage cursor identity"
        else Ok (Cursor_map.add key stored cursors))
-    (Ok empty_cursors) entries
+    (Ok Cursor_map.empty) entries
+;;
+
+module Publication_keys = Set.Make (struct
+  type t = Cost_ledger.inference_key
+  let compare = Cost_ledger.compare_inference_key
+end)
+
+let cursors_of_json json =
+  match json with
+  | `Assoc fields when List.mem_assoc "committed_rows" fields ->
+    let* fields = Json_decode_fields.object_fields ~context:"usage publication"
+        ~required:[ "positions"; "committed_rows" ] ~optional:[] json in
+    let* positions = positions_of_json (List.assoc "positions" fields) in
+    let* publications =
+      match List.assoc "committed_rows" fields with
+      | `List (_ :: _ as entries) ->
+        let* _, rev = List.fold_left (fun result entry ->
+          let* keys, rows = result in
+          let* row = Keeper_spend_publication.of_json entry in
+          if Publication_keys.mem row.key keys
+          then Error "duplicate committed usage row"
+          else Ok (Publication_keys.add row.key keys, row :: rows))
+          (Ok (Publication_keys.empty, [])) entries in
+        Ok (List.rev rev)
+      | _ -> Error "expected a non-empty list of committed rows"
+    in
+    Ok { positions; publications }
+  | _ ->
+    let* positions = positions_of_json json in
+    Ok { positions; publications = [] }
 ;;
 
 let status_of_string value =

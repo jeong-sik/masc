@@ -2,8 +2,10 @@ type error =
   | Keeper_removed
   | Commit_rejected of Keeper_owner_registry.command_error
   | Cost_observation_rejected of Keeper_cost_coverage.error
+  | Invalid_publication of string
 
 let error_to_string = function
+  | Invalid_publication detail -> "invalid resolved cost row: " ^ detail
   | Keeper_removed -> "Keeper Owner removed metadata during the turn commit"
   | Commit_rejected error -> Keeper_owner_registry.command_error_to_string error
   | Cost_observation_rejected error -> Keeper_cost_coverage.error_to_string error
@@ -31,15 +33,25 @@ let commit
       ~settled_start
       after
   =
+  let observed_at = Time_compat.now () in
+  let recovery = Keeper_unsettled_spend.prepare settled_start
+      ~cursor:before.runtime.usage_cursor ~observed_at in
   let resolved, usage_cursor =
     Keeper_turn_spend.resolve
-      ~cursor:before.runtime.usage_cursor
-      ~observed_at:(Time_compat.now ())
-      attempt_spend
+      ~cursor:(Keeper_unsettled_spend.cursor recovery) ~observed_at attempt_spend
   in
-  let after = Keeper_unified_metrics.with_attempt_spend after ~resolved ~usage_cursor in
   let open Result.Syntax in
-  let* cost = Keeper_turn_spend.cost_coverage ~resolved attempt_spend
+  let events = Keeper_turn_spend_ledger.attempts ~agent_name:before.name
+      ~trace_id:(Keeper_id.Trace_id.to_string before.runtime.trace_id)
+      ~keeper_turn_id resolved in
+  let* usage_cursor, publication =
+    Keeper_unsettled_spend.stage recovery ~agent_name:before.name
+      ~cursor:usage_cursor ~live:resolved events
+    |> Result.map_error (fun e -> Invalid_publication e)
+  in
+  let accounted = Keeper_unsettled_spend.readings recovery @ resolved in
+  let after = Keeper_unified_metrics.with_attempt_spend after ~resolved:accounted ~usage_cursor in
+  let* cost = Keeper_turn_spend.cost_coverage ~resolved:accounted attempt_spend
     |> Result.map_error (fun error -> Cost_observation_rejected error) in
   let* total_cost_usd = Keeper_cost_coverage.add after.runtime.usage.total_cost_usd cost
     |> Result.map_error (fun error -> Cost_observation_rejected error) in
@@ -58,20 +70,9 @@ let commit
     Keeper_unified_metrics_support.record_keeper_total_cost_usd
       ~keeper_name:committed.name
       ~total_cost_usd:committed.runtime.usage.total_cost_usd.known_cost_usd;
-    let written =
-      Keeper_turn_spend_ledger.write
-        ~masc_root:(Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path)
-        ~agent_name:before.name
-        ~trace_id:(Keeper_id.Trace_id.to_string before.runtime.trace_id)
-        ~keeper_turn_id
-        resolved
-    in
-    (* The start goes back only when every resolved row is in the file.
-       Otherwise the next execution reads the ledger. That read settles raw
-       rows only above the Keeper's newest resolved row, so a reading whose
-       row failed beside one that landed stays unsettled (#47973). *)
-    (match written, settled_start with
+    let masc_root = Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path in
+    (match Keeper_unsettled_spend.publish ~masc_root publication, settled_start with
      | Ok (), Some start -> Keeper_unsettled_spend.record_committed start
-     | Ok (), None | Error (_ : Keeper_hooks_agent_core.append_failure), _ -> ());
+     | Ok (), None | Error _, _ -> ());
     Ok committed
 ;;

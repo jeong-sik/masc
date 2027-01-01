@@ -106,10 +106,9 @@ type turn_settlement =
         (** What each dispatched attempt reported about its spend, on either
             outcome: a failed turn and a lost attempt spent too. *)
   ; settled_start : Keeper_unsettled_spend.settled_start option
-        (** Present when the turn started with nothing of its Keeper left to
-            settle in the ledger. The commit of [spend] hands it to
-            {!Keeper_unsettled_spend.record_committed} once every resolved
-            row is in the file. *)
+        (** The ledger suffix observed before this execution, including
+            any cancelled attempts that must share its cursor commit.
+            [None] if no read could be established. *)
   }
 
 (** The settlement of a turn that ended before

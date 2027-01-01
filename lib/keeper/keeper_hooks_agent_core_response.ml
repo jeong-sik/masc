@@ -283,20 +283,15 @@ let log_turn
    scope, whether or not earlier reports of the attempt arrived. A count this
    hook cannot place (no dispatched attempt; a client response no report
    preceded) is written under no scope rather than a guessed one. *)
-let raw_row_scope ~usage =
-  let usage_missing =
-    match usage with
-    | Keeper_hooks_agent_core_cost_events.Sample None -> true
-    | Sample (Some _) | Partial _ -> false
-  in
-  function
-  | Some (Client_stream_attempt { reported = true }) when not usage_missing -> None
-  | Some (Client_stream_attempt _) | None -> Some Runtime_usage_scope.Usage_scope_unavailable
+let raw_row_scope ~usage = function
   | Some Agent_core_attempt ->
-    Some
-      (if usage_missing
-       then Runtime_usage_scope.Usage_scope_unavailable
-       else Runtime_usage_scope.Per_request)
+    Some (Keeper_hooks_agent_core_cost_events.agent_core_scope usage)
+  | Some (Client_stream_attempt { reported = true }) ->
+    (match usage with
+     | Sample None -> Some Runtime_usage_scope.Usage_scope_unavailable
+     | Sample (Some _) | Partial _ -> None)
+  | Some (Client_stream_attempt { reported = false }) | None ->
+    Some Runtime_usage_scope.Usage_scope_unavailable
 ;;
 
 let write_raw_row

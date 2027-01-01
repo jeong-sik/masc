@@ -80,6 +80,19 @@ type reading =
   | Sample of Keeper_usage_resolution.sample option
   | Partial of Cost_ledger.observed_usage
 
+val agent_core_scope : reading -> Runtime_usage_scope.t
+(** The scope of a raw Agent Core response, shared by recording and
+    recovery. Even a partial observation comes from one provider request.
+    With no reported fields there is no scope. *)
+
+val publish : masc_root:string -> agent_name:string -> assembled_cost_event_payload ->
+  (unit, append_failure) result
+(** Publish an event prepared before an Owner commit. *)
+
+val retry_publication : masc_root:string -> Keeper_spend_publication.t ->
+  (unit, append_failure) result
+(** Append the original payload verbatim after a restart. *)
+
 val emit_cost_event
   :  masc_root:string
   -> agent_name:string

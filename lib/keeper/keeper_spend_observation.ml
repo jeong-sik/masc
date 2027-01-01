@@ -52,9 +52,10 @@ let to_json = function
 ;;
 
 let member name fields =
-  match List.assoc_opt name fields with
-  | Some value -> Ok value
-  | None -> Error (name ^ " is missing")
+  match List.filter_map (fun (k, v) -> if String.equal name k then Some v else None) fields with
+  | [value] -> Ok value
+  | [] -> Error (name ^ " is missing")
+  | _ :: _ :: _ -> Error (name ^ " is duplicated")
 ;;
 
 let string_of name fields =

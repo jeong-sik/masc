@@ -223,11 +223,37 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
     if status <> 200 then check bool "a refused draft stays private" true (Json.member "text" answer = `Null);
     answer, List.map sent requests
   in
-  let put ?(keeper = "writer") ?(scope = "workspace") ?(now = 201.) fact_id claim =
+  let put ?(keeper = "writer") ?(scope = "workspace") ?(now = 201.)
+      ?(source_fact_ids = ["local-fact"]) fact_id claim =
     Masc.World_memory_facts.put ~base_path ~now ~actor:keeper ~fact_id ~claim ~scope
       ~category:Fact ~facets:[] ~lifecycle:Working
-      ~provenance:(Proposed_by { keeper_id = keeper; source_fact_ids = [ "local-fact" ]; board_threads = [] })
+      ~provenance:(Proposed_by { keeper_id = keeper; source_fact_ids; board_threads = [] })
     |> written
+  in
+  (* The World fact keeps its wording and revision while the source
+     classification changes in a different store. *)
+  let source_fixture () =
+    let module Ledger = Masc.Workspace_memory_ledger in
+    let original keeper_id claim : Ledger.pending_fact =
+      { fact = Ledger.Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex claim }; claim }
+    in
+    let first = original "writer" "synthetic-private early sailing" in
+    let id = Masc.Keeper_memory_os_types.memory_id_of_claim first.claim in
+    let fact = put ~source_fact_ids:[id] "wf-departure" "오전에 출항합니다" in
+    let save ?(owner = "writer") ~disputed () =
+      let second = original owner "synthetic-private late sailing" in
+      let create, attach =
+        if disputed then Ledger.Create_conflict "synthetic-private dispute", Ledger.Join_new_conflict first.fact
+        else Ledger.Create_claim first.claim, Ledger.Join_new_claim first.fact
+      in
+      let assignments : Ledger.assignment list =
+        [ { fact = first.fact; decision = create }; { fact = second.fact; decision = attach } ] in
+      match Ledger.apply Ledger.empty ~selected:[first; second] assignments with
+      | Error error -> fail (Ledger.apply_error_to_string error)
+      | Ok ledger ->
+        (match Ledger.save ~base_path ledger with Ok () -> () | Error detail -> fail detail)
+    in
+    fact, id, save
   in
   let versions = Array.init 8 (fun i -> put "wf-harbor" (Printf.sprintf "항구 %d" (i + 1))) in
   let memory n = change versions.(n - 1) in
@@ -263,6 +289,9 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
     while_waiting ~stream ~change:revise ~expect:`Refused reading;
     let source, revoke = add_shared_keeper () in
     while_waiting ~stream ~change:revoke ~expect:`Refused (focus source);
+    let observed, _, save = source_fixture () in
+    save ~disputed:false ();
+    while_waiting ~stream ~change:(save ~disputed:true) ~expect:`Refused (focus observed);
     let sign_out () =
       let session = Authz_browser_session.Cookie.session_id fx.admin_session in
       match Authz_browser_session.sign_out fx.zone ~user_id:fx.admin_user_id session with
@@ -786,5 +815,46 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
         ["Foot traffic"; "One direction only"] (List.map (field "title") rows);
       List.iter (fun row ->
         check bool "explicitly no readable active edition" true
-          (List.assoc_opt "current_revision" (Json.to_assoc row) = Some `Null)) rows) calls
+          (List.assoc_opt "current_revision" (Json.to_assoc row) = Some `Null)) rows) calls;
+    let observed, local_id, save = source_fixture () in
+    let chosen = scene ~matches:1 [current observed] in
+    let claims = [select [1]; narrate "출처에 이견이 있습니다." [1]; supported] in
+    let observe expected =
+      let receipt, sent = request 200 chosen claims in
+      let verify items =
+        match items with
+        | [item] ->
+          check string "source classification at this read" expected (field "curator_sources" item);
+          check int "the observation stays with the requested version" observed.revision
+            Json.(member "revision" item |> to_int);
+          check bool "no relation invented" true (Json.member "relations" item = `Null)
+        | _ -> fail "expected one source classification"
+      in
+      check (list int) "the receipt identifies a selected current source" [1]
+        (numbers "memory_classifications" receipt);
+      verify (entries "memory_classifications" receipt);
+      List.iter (fun prompt ->
+        let key = if field "stage" prompt = "select" then "catalog" else "evidence" in
+        verify (entries key prompt);
+        check bool "no internal IDs, ledger wording or private observations at the model" false
+          (List.exists (String_util.contains_substring (Yojson.Safe.to_string prompt))
+             [local_id; "synthetic-private"; observed.fact_id])) sent
+    in
+    save ~disputed:true ();
+    observe "in_conflict";
+    let past, prompts = request 200 (scene ~focus:(`Int 1) [change observed])
+        [narrate "출항 시각을 기록했습니다." [1]; supported] in
+    check bool "today's classification does not rewrite history" true
+      (entries "memory_classifications" past = []
+       && List.for_all (fun prompt -> List.for_all (fun record ->
+            not (List.mem_assoc "curator_sources" (Json.to_assoc record))) (entries "evidence" prompt)) prompts);
+    save ~owner:"unregistered" ~disputed:true ();
+    observe "unresolved";
+    save ~disputed:false ();
+    observe "one_claim";
+    on_response := (function 1 -> save ~disputed:true () | _ -> ());
+    ignore (request 409 chosen [select [1]]);
+    on_response := (function 3 -> save ~disputed:false () | _ -> ());
+    ignore (request 409 chosen claims);
+    on_response := ignore
 ;;

@@ -183,6 +183,14 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   await page.route(url => url.origin === origin && url.pathname === observer, route => {
     const asked = route.request().postDataJSON()
     questions.push(asked)
+    const groups = new Map([
+      ['west-tide', 'in_conflict'], ['west-tide-limit', 'one_claim'], ['pier', 'unresolved'],
+    ])
+    const classifications = selected => selected.flatMap(n => {
+      const source = asked.evidence[n - 1]
+      if (source.kind !== 'memory' || !source.fact_id) return []
+      return [{ n, revision: source.revision, curator_sources: groups.get(source.fact_id) }]
+    })
     const editions = selected => selected.flatMap(n => {
       const source = asked.evidence[n - 1]
       if (source.kind !== 'memory' || !source.seq) return []
@@ -196,6 +204,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
         if (asked.memory_matches !== undefined) return route.fulfill({ json: {
           text: '고른 기록은 썰물에도 부두를 쓴다고 합니다. 직접 연결된 기록은 이때 부두를 비우라고 합니다.',
           selected: sources, sources, reviewed_memory: [],
+          memory_classifications: classifications(sources),
           runtime_id: 'gallery-fixture', selector_runtime_ids: ['gallery-picker'],
           reviewer_runtime_id: 'gallery-reader',
         } })
@@ -203,6 +212,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
         return route.fulfill({ json: {
           text: '기억 전체에서 썰물 때의 이용 규정 두 건을 찾았습니다. 서로 다른 내용을 담고 있습니다.',
           selected: [...sources, pier], sources, reviewed_memory: [pier],
+          memory_classifications: classifications([...sources, pier]),
           runtime_id: 'gallery-fixture', selector_runtime_ids: ['gallery-picker'],
           reviewer_runtime_id: 'gallery-reader',
         } })
@@ -226,6 +236,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
           : 'dawn은 야간 운항 재개를 목표로 항구 등불을 점검하는 일에 참여하고 있습니다.',
       sources: comparison || current ? [1, 2] : memory ? [1] : [3, 1], runtime_id: 'gallery-fixture',
       selected, memory_editions: editions(selected), selector_runtime_ids: [], reviewer_runtime_id: 'gallery-reader',
+      memory_classifications: classifications(selected),
     }
     // Stream the first answer across the actual proxy. The remaining
     // questions exercise a server that still returns one JSON document.
@@ -843,6 +854,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   assert.equal(questions[5].compare_to, undefined)
   assert(await world.evaluate(el => el.scrollWidth <= el.clientWidth))
   await world.locator('.wl-report').scrollIntoViewIfNeeded()
+  await world.getByRole('list', { name: '해설의 근거' }).getByText(/출처 간 이견/).waitFor()
   await capture(page, size + '-world-current')
   assert.deepEqual(proposalReads, [])
   await hit('제안 출처 대조')
@@ -899,6 +911,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   await report.locator('summary').click()
   const checked = report.getByRole('list', { name: '인용 외에 검토한 기억' })
   await checked.getByRole('link', { name: '서쪽 부두가 다시 열렸다.' }).waitFor()
+  await checked.getByText(/분류 미확인/).waitFor()
   assert.equal(await report.getByRole('list', { name: '해설의 근거' }).getByRole('link').count(), 2)
   assert.equal(await checked.getByRole('link').count(), 1)
   assert.equal(questions.length, 7)

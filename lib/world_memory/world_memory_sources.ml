@@ -74,6 +74,13 @@ let of_ledger ledger =
 type alignment = One_claim | Multiple_claims | In_conflict | Unresolved
 [@@deriving enumerate]
 
+let alignment_to_string = function
+  | One_claim -> "one_claim"
+  | Multiple_claims -> "multiple_claims"
+  | In_conflict -> "in_conflict"
+  | Unresolved -> "unresolved"
+;;
+
 let alignment t (fact : world_fact) =
   if is_private_scope fact.scope then Unresolved
   else
@@ -97,4 +104,20 @@ let alignment t (fact : world_fact) =
       if List.exists conflict rows then In_conflict
       else if rows <> [] && List.for_all classified rows then Multiple_claims
       else Unresolved
+;;
+
+let originals facts =
+  List.concat_map (fun (fact : world_fact) -> proposals_of_provenance fact.provenance) facts
+  |> List.concat_map (fun (p : proposal) ->
+       List.map (fun id -> p.keeper_id, id) p.source_fact_ids)
+;;
+
+let observe ~base_path ~reads_keeper ~sources =
+  if List.exists (fun (_, id) -> Keeper_memory_os_types.is_ordinary_memory_id id) sources
+  then
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      match Ledger.read_curator_for_reader ~base_path ~reads_keeper with
+      | Ok ledger -> alignment (of_ledger ledger)
+      | Error _ -> Fun.const Unresolved)
+  else Fun.const Unresolved
 ;;

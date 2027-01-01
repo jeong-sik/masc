@@ -39,27 +39,12 @@ module Evidence = Keeper_workspace_memory_evidence
 let source_fields ~reads_keeper ~base_path facts =
   let module World = World_memory_types in
   let proposals (fact : World.world_fact) = World.proposals_of_provenance fact.provenance in
-  let sources =
-    List.concat_map proposals facts
-    |> List.concat_map (fun (p : World.proposal) ->
-      List.map (fun id -> p.keeper_id, id) p.source_fact_ids)
-  in
   let module Sources = World_memory_sources in
-  let observe, curator =
+  let sources = Sources.originals facts in
+  let observe, alignment =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       let observe = Workspace_memory_context.observe_originals ~base_path ~reads_keeper ~sources in
-      let curator =
-        if List.exists (fun (_, id) -> Keeper_memory_os_types.is_ordinary_memory_id id) sources
-        then
-          match Workspace_memory_ledger.read_curator_for_reader ~reads_keeper ~base_path with
-          | Ok ledger -> Some (Sources.of_ledger ledger)
-          | Error _ -> None
-        else None
-      in
-      observe, curator)
-  in
-  let alignment fact =
-    Option.fold ~none:Sources.Unresolved ~some:(fun t -> Sources.alignment t fact) curator
+      observe, Sources.observe ~base_path ~reads_keeper ~sources)
   in
   let of_proposal (p : World.proposal) =
     match p.source_fact_ids with

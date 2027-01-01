@@ -3,6 +3,7 @@ import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCur
 import { PERIOD_WORDS } from '../../../components/common/period-switch'
 import { formatTimeHmMs, formatTimestampKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
+import { SOURCE_GROUPS } from '../../../lib/world-memory-sources'
 import { useLatestRead } from '../../../lib/use-request'
 import { description, materials, narrate, recordCaption, reportTurns, sameScene, type Mode, type ReportTurns, type Selection, type Story } from './narration'
 import type { ObservationProgress } from './observation'
@@ -92,6 +93,14 @@ function turnCaption(row: RecordView, current?: RecordView) {
   </dl>`
 }
 
+function sourceCaption(story: Story, row: RecordView) {
+  const group = story.classifications.get(row)
+  if (group === undefined) return null
+  return html`<small className=${group === 'in_conflict' ? 'wl-warning' : undefined}>
+    해설 당시 출처 · ${SOURCE_GROUPS[group]}
+  </small>`
+}
+
 function Report({ edition, point, turns, scene, lost }: Pointer & {
   edition: Edition; turns: ReportTurns; scene: Scene; lost: boolean
 }) {
@@ -133,6 +142,7 @@ function Report({ edition, point, turns, scene, lost }: Pointer & {
       ${story.sources.map((row, i) => html`<li key=${row.key}>
         <a href=${row.versionHref ?? row.href}>${PLACES[row.place]} · ${row.title}</a>${' '}
         ${row.place !== 'turn' && html`<small>${recordCaption(row)}</small>`}
+        ${sourceCaption(story, row)}
         ${!point ? null : ended.has(row.key) ? html`<small> · 턴 종료</small>`
           : html`<button type="button" className="btn-ghost btn-sm" aria-label=${`근거 ${i + 1} 지도에서 보기`}
             aria-disabled=${scene[row.place].state !== 'ready'}
@@ -151,9 +161,13 @@ function Report({ edition, point, turns, scene, lost }: Pointer & {
         <ul aria-label="인용 외에 검토한 기억">
           ${story.reviewedMemory.map(row => html`<li key=${row.key}>
             <a href=${row.versionHref ?? row.href}>${row.title}</a> <small>${recordCaption(row)}</small>
+            ${sourceCaption(story, row)}
           </li>`)}
         </ul>
       </div>`}
+      ${story.classifications.size > 0 && html`<small>
+        출처 분류는 해설을 만들 때 확인한 원본들의 관계입니다. 같은 주장으로 묶여도 사실 여부나 독립적인 확인 횟수는 알 수 없습니다.
+      </small>`}
       <small>모델의 판단에는 오류가 있을 수 있습니다. 위 링크에서 원본을 확인하세요.</small>
     </details>
   </article>`

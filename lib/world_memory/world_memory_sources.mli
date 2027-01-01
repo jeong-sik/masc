@@ -17,6 +17,20 @@ val shared_claim : t -> shared_claims
 type alignment = One_claim | Multiple_claims | In_conflict | Unresolved
 [@@deriving enumerate]
 
+val alignment_to_string : alignment -> string
+
+val originals : world_fact list -> (string * string) list
+(** Original (proposer, local ID) pairs. Keep these on the host. *)
+
+val observe
+  :  base_path:string
+  -> reads_keeper:(string -> bool)
+  -> sources:(string * string) list
+  -> world_fact -> alignment
+(** For a reader's selected facts, project their Curator classifications
+    from one permission-filtered read. Missing or unreadable membership
+    yields [Unresolved]. Without an ordinary source ID no file is read. *)
+
 val alignment : t -> world_fact -> alignment
 (** Use an index of the reader's visible ledger. [One_claim] requires the
     same resolution as {!proposed_claim}. A visible conflict takes precedence

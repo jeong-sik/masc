@@ -3,10 +3,11 @@ import { useEffect, useId, useMemo, useState } from 'react'
 import type { AutomaticWorldRecall, CapturedWorldFactVersion } from '../../api/dashboard-provider-input'
 import { isCount, isRecord } from '../../lib/type-guards'
 import { parseUniqueJson } from '../../lib/json-unique'
+import { SOURCE_GROUPS } from '../../lib/world-memory-sources'
 import { apiGet } from '../../core/transport'
 import { useMemoryDisclosure, type CapturedReply, type MemoryOpenRequest } from './keeper-reply-memory-formation'
 import {
-  consistentLinks, decodeWorldFact, distinctFact, recordedQuestion, ORIGINAL_STATES, SOURCE_GROUPS,
+  consistentLinks, decodeWorldFact, distinctFact, recordedQuestion, ORIGINAL_STATES,
   type CapturedWorldFact, type PageFact, type QuestionPage,
 } from './keeper-world-page'
 import { WorldFactActions } from './keeper-reply-world-history'

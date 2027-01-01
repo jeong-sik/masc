@@ -480,6 +480,75 @@ describe('a waiting message that is cancelled', () => {
     expect(screen.queryByText('from somebody')).toBeNull()
   })
 
+  it('keeps an ambiguous caption separate from the files until its writer chooses to include it', async () => {
+    const posted = serve([answered], undefined, [{
+      id: 'with-caption', writer: ME, message: '이 파일에서 표만 확인해 주세요', attachments: [NOTE],
+      user_blocks: [{ type: 'document', attachment_id: FILE }],
+    }])
+    open()
+    await cancelWaiting()
+    expect(box().value).toBe('')
+    expect(screen.getByText('note.txt')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '문구 넣기' }))
+    expect(box().value).toBe('이 파일에서 표만 확인해 주세요')
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    await waitFor(() => expect(posted).toHaveLength(1))
+    expect(posted[0]!.request_id).not.toBe('with-caption')
+    expect(posted[0]!.message).toBe('이 파일에서 표만 확인해 주세요')
+    expect(posted[0]!.user_blocks?.map(b => b.attachment_id)).toContain(FILE)
+  })
+
+  it.each([
+    { reason: 'a corrupt attachment', attachments: [NOTE, {}], user_blocks: [] },
+    { reason: 'an unmatched reference', attachments: [NOTE], user_blocks: [{ type: 'image', attachment_id: 'missing' }] },
+    { reason: 'an unrecognized block', attachments: [NOTE], user_blocks: [{ type: 'other' }] },
+    { reason: 'inline bytes with a stored-looking id', attachments: [{ ...NOTE, data: 'YQ==' }], user_blocks: [] },
+    { reason: 'a duplicate file', attachments: [NOTE, NOTE], user_blocks: [] },
+    { reason: 'a remote image', attachments: [], user_blocks: [{ type: 'image', url: 'https://example.invalid/p.png' }] },
+    { reason: 'unrepresentable words', attachments: [], user_blocks: [{ type: 'text', text: 'other words' }] },
+  ])('keeps the rest of the queue usable with $reason and never restores a partial draft', async ({ attachments, user_blocks }) => {
+    const queue = [
+      { id: 'bad', writer: ME, message: 'do not drop the rest', attachments, user_blocks },
+      { id: 'good', writer: ME, message: 'the other message' },
+    ]
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    vi.stubGlobal('confirm', confirm)
+    serve([], undefined, queue)
+    open()
+    await openWaiting()
+    const drop = await screen.findByRole('button', { name: '복원 없이 취소' })
+    expect(screen.getByRole('button', { name: '취소' })).toBeTruthy()
+    fireEvent.click(drop)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(queue.map(q => q.id)).toEqual(['bad', 'good'])
+    fireEvent.click(drop)
+    await waitFor(() => expect(screen.queryByRole('button', { name: '복원 없이 취소' })).toBeNull())
+    expect(queue.map(q => q.id)).toEqual(['good'])
+    expect(screen.queryByText('note.txt')).toBeNull()
+    expect(box().value).toBe('')
+    const cancel = await screen.findByRole<HTMLButtonElement>('button', { name: '취소' })
+    await waitFor(() => expect(cancel.disabled).toBe(false))
+    fireEvent.click(cancel)
+    await waitFor(() => expect(box().value).toBe('the other message'))
+    expect(confirm).toHaveBeenCalledTimes(2)
+  })
+
+  it('restores the authored file order instead of the attachment lookup order', async () => {
+    const second = `att_${'b'.repeat(64)}`
+    const posted = serve([answered], undefined, [{
+      id: 'two-files', writer: ME, message: 'compare', attachments: [
+        { ...NOTE, id: second, data: `/api/v1/attachments/${second}`, name: 'other.txt' }, NOTE,
+      ],
+      user_blocks: [{ type: 'text', text: 'compare' }, { type: 'attachment', attachment_id: FILE },
+        { type: 'document', attachment_id: second }],
+    }])
+    open()
+    await cancelWaiting()
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    await waitFor(() => expect(posted).toHaveLength(1))
+    expect(posted[0]!.user_blocks?.map(b => b.attachment_id)).toEqual([undefined, FILE, second])
+  })
+
   it('has no words again when it was files alone, which the server puts in words of its own', async () => {
     serve([], undefined, [{
       id: 'op-waiting', message: `[attachment attached: ${FILE}]`, writer: ME, attachments: [NOTE],

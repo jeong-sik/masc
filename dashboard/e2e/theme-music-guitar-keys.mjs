@@ -1,27 +1,35 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 
-// Capture only dispatch through the focused editor, in the browser’s clock.
+// Use the browser's clock for key dispatch and the next frame callback.
 // Each round checks the actual selection or written fret at both ends.
 async function measureSwitches(paper, label, switchBackAndForth) {
   const sample = await paper.evaluateHandle(node => {
     const events = new AbortController(), { signal } = events
-    const costs = []
+    const costs = [], frames = []
     let start
     window.addEventListener('keydown', event => {
       if (event.target === node && event.isTrusted) start = performance.now()
     }, { capture: true, signal })
     window.addEventListener('keydown', event => {
-      if (event.target === node && event.isTrusted) costs.push(performance.now() - start)
+      if (event.target !== node || !event.isTrusted) return
+      const pressed = start
+      costs.push(performance.now() - pressed)
+      requestAnimationFrame(() => frames.push(performance.now() - pressed))
     }, { signal })
-    return () => { events.abort(); return costs }
+    return () => {
+      events.abort()
+      // Preserve the pace of the key sequence. Several keys can share a frame.
+      return new Promise(resolve => requestAnimationFrame(() => resolve({ costs, frames })))
+    }
   })
   try {
     for (let n = 0; n < 6; n++) await switchBackAndForth()
   } finally {
-    const costs = await sample.evaluate(stop => stop())
+    const { costs, frames } = await sample.evaluate(stop => stop())
     await sample.dispose()
     console.info(label, JSON.stringify(costs))
+    console.info(label + '_FRAME', JSON.stringify(frames))
   }
 }
 
@@ -301,4 +309,37 @@ export async function checkGuitarKeys(page, app, directory) {
   assert.equal(await question.inputValue(), a)
   assert.equal(await coach('keeper').inputValue(), 'music-sensei')
   assert.equal((await sent()).length, latest.length)
+
+  // Hold the last attack of bar 1 into bar 2, on a free string. Pasting
+  // over bar 2 cuts the note in B, although its attack belongs to bar 1.
+  await keys('Escape')
+  await el('stop').click()
+  await el('takes').locator('[data-t=end]').click()
+  await paper.press('ControlOrMeta+c')
+  await third.locator('.ms-sheet-hit').click()
+  await keys('Alt+ArrowDown')
+  await app.locator('[data-tool=palette] button[title="온음표"]').click()
+  assert.equal(Number(await el('duration').inputValue()), 4)
+  await keys('Escape', 'ControlOrMeta+ArrowRight')
+  assert.deepEqual(await chosen(), ['2'])
+  await keys('b', 'ControlOrMeta+v')
+  const checkLength = async beats => {
+    await third.locator('.ms-sheet-hit').click()
+    assert.equal(Number(await el('duration').inputValue()), beats)
+    assert.equal(await fret(), '16')
+  }
+  await checkLength(3.5)
+  for (const [key, beats] of [['a', 4], ['b', 3.5]]) {
+    await paper.press(key)
+    await el('stop').click()
+    await checkLength(beats)
+    await paper.press('i')
+    await el('duration').click()
+    assert.equal(await el('timeUnit').inputValue(), 'beat')
+    assert.equal(Number(await el('tick').inputValue()), 0.5)
+    assert.equal(Number(await el('pitch').inputValue()), 71)
+    await app.screenshot({ path: join(directory, 'desktop-music-guitar-held-' + key + '.png'), animations: 'disabled' })
+    await el('duration').press('Escape')
+    assert(await paper.evaluate(node => document.activeElement === node))
+  }
 }

@@ -7,15 +7,19 @@
 # vendor hands out (Debian, Ubuntu, Amazon Linux, RHEL, Alpine, ...).
 #
 # The build runs inside ocaml/opam containers; nothing is installed on the
-# host. The first run per architecture installs dune, yojson, base64 and uuidm
+# host. A Mac runs them in Apple Container and Linux runs them in Docker. The
+# first run per architecture installs dune, yojson, base64 and uuidm
 # at the versions masc.opam.locked pins (opam resolves their build-only
 # dependencies) into the container and caches it by architecture, compiler,
 # those four versions and builder recipe so matching runs skip the opam step.
 #
 # Usage:
-#   scripts/remote-ssh/build-shim.sh [--arch amd64|arm64|all] [--out DIR] [--notices]
+#   scripts/remote-ssh/build-shim.sh [--arch amd64|arm64|all] [--out DIR] [--dns IP] [--notices]
 #   scripts/remote-ssh/build-shim.sh --arch amd64|arm64 --print-builder-config
-#     Print tag/compiler/packages key-value lines without Docker or filesystem writes.
+#     Print tag/compiler/packages key-value lines without an engine or filesystem writes.
+#
+#   --dns IP is the nameserver of the VM in which Apple Container prepares the
+#   builder image. Without it that VM asks the Mac. Docker does not use it.
 #
 # Output:
 #   <out>/masc-exec-shim-linux-<arch>   (default out: dist/remote-ssh)
@@ -32,6 +36,7 @@ ARCHES="amd64 arm64"
 OUT_DIR="dist/remote-ssh"
 PRINT_BUILDER_CONFIG=false
 NOTICES=false
+DNS=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -55,6 +60,10 @@ while [ $# -gt 0 ]; do
     --out)
       shift
       OUT_DIR="${1:?--out needs a directory}"
+      ;;
+    --dns)
+      shift
+      DNS="${1:?--dns needs an address}"
       ;;
     *)
       echo "unknown argument: $1" >&2
@@ -114,16 +123,46 @@ mkdir -p "$repo_root/$OUT_DIR"
 # The unprivileged image user must be able to write to the Linux bind mount.
 chmod a+rwx "$repo_root/$OUT_DIR"
 
+case "$(uname -s)" in
+  Darwin)
+    engine=container
+    # Each container is a VM of its own there, with 1 GB unless a size is
+    # named. Dune runs a compiler per CPU in it.
+    run_options=(--memory 4g)
+    ;;
+  *)
+    engine=docker
+    run_options=()
+    ;;
+esac
+if ! command -v "$engine" >/dev/null 2>&1; then
+  echo "build-shim: $engine is not on PATH; a Mac builds the shim with Apple Container (https://github.com/apple/container), Linux with Docker" >&2
+  exit 1
+fi
+
 prepare_builder() {
   arch="$1"
   tag="masc-shim-build:$arch-$builder_key"
-  if docker image inspect "$tag" >/dev/null 2>&1; then
+  if "$engine" image inspect "$tag" >/dev/null 2>&1; then
     return 0
   fi
   echo "[build-shim] preparing $tag" >&2
-  docker build --platform "linux/$arch" --tag "$tag" \
-    --build-arg "OCAML_COMPILER=$compiler_version" \
-    --build-arg "SHIM_PACKAGES=$packages" - < "$builder_recipe"
+  build=("$engine" build --platform "linux/$arch" --tag "$tag"
+    --build-arg "OCAML_COMPILER=$compiler_version"
+    --build-arg "SHIM_PACKAGES=$packages")
+  if [ "$engine" = docker ]; then
+    "${build[@]}" - < "$builder_recipe"
+    return
+  fi
+  if [ -n "$DNS" ]; then build+=(--dns "$DNS"); fi
+  # Apple Container takes a directory. The recipe copies nothing from it, so
+  # it holds the recipe alone.
+  context="$(mktemp -d)"
+  cp "$builder_recipe" "$context/Dockerfile"
+  status=0
+  "${build[@]}" "$context" || status=$?
+  rm -rf "$context"
+  return "$status"
 }
 
 build_one() {
@@ -149,7 +188,7 @@ build_one() {
   # the classic non-PIE static form: Alpine's default static-pie segfaults
   # under x86_64 emulation (Docker on Apple Silicon), and the non-PIE form
   # runs everywhere we can test.
-  docker run --rm --platform "linux/$arch" \
+  "$engine" run --rm --platform "linux/$arch" ${run_options[@]+"${run_options[@]}"} \
     -v "$repo_root:/src:ro" \
     -v "$repo_root/$OUT_DIR:/out" \
     -e OCAMLPARAM="_,ccopt=-static,ccopt=-no-pie" \
@@ -181,7 +220,7 @@ build_one() {
 collect_notices() {
   arch="$1"
   echo "[build-shim] collecting the $arch license notices" >&2
-  docker run --rm --platform "linux/$arch" \
+  "$engine" run --rm --platform "linux/$arch" ${run_options[@]+"${run_options[@]}"} \
     -v "$repo_root:/src:ro" \
     -v "$repo_root/$OUT_DIR:/out" \
     -e OCAMLPARAM="_,ccopt=-static,ccopt=-no-pie" \

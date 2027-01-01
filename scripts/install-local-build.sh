@@ -32,9 +32,10 @@
 # the server refuses a shim whose sidecar names other bytes. All of this happens
 # before any binary is replaced. When the shim must be rebuilt, a checkout
 # that is no longer the source of main_eio.exe stops the install with exit
-# status 1 before Docker runs, and the refusal names the --from command that
+# status 1 before the shim is built, and the refusal names the --from command that
 # builds where other sessions do not pull.
-# A failed build (build-shim.sh needs Docker), an architecture
+# A failed build (build-shim.sh needs Apple Container on a Mac and Docker on
+# Linux), an architecture
 # this cannot build or a built shim of another source stops the install with
 # exit status 1. Until the server is published, rollback restores the shim,
 # its checksum sidecar and the previous-shim file. A build refusal gives
@@ -167,9 +168,10 @@
 #                   without locking, building, checking or changing a workspace
 #
 #   A workspace guest exec shim is rebuilt from this checkout
-#   (scripts/remote-ssh/build-shim.sh, which needs Docker) when no CI artifact
-#   is supplied and the workspace shim declares another source. The sha256
-#   sidecar of a release shim replaced by a local build is removed.
+#   (scripts/remote-ssh/build-shim.sh, which needs Apple Container on a Mac and
+#   Docker on Linux) when no CI artifact is supplied and the workspace shim
+#   declares another source. The sha256 sidecar of a release shim replaced by a
+#   local build is removed.
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -926,8 +928,8 @@ require_guest_shim_buildable() {
   # starts, so a checkout that no longer is the source of the server can only
   # build a shim this server refuses. That happens when another session pulls
   # the shared checkout during the Dune build, or when --build-dir holds
-  # another checkout's build. Stop here, before Docker prepares an image and
-  # builds a shim that the check below refuses.
+  # another checkout's build. Stop here, before an image is prepared and
+  # a shim is built that the check below refuses.
   # The --from command keeps the operator's other options, as the --from
   # re-exec forwards them; --skip-build and --build-dir name another build.
   from_command=("$repo/scripts/install-local-build.sh" --from origin/main)
@@ -1097,8 +1099,19 @@ checkout_guest_shim() (
       refuse "No build directory could be made in $repo/dist/remote-ssh"
     fi
     echo "install-local-build: building the $guest_arch guest exec shim from $repo, because the one in $shim_dir declares $installed_source"
-    if ! (cd "$repo" && scripts/remote-ssh/build-shim.sh --arch "$guest_arch" --out "${out#"$repo"/}"); then
-      refuse "scripts/remote-ssh/build-shim.sh --arch $guest_arch failed (the lines above say why; it needs Docker), so no shim was built for $shim"
+    shim_build=(scripts/remote-ssh/build-shim.sh --arch "$guest_arch" --out "${out#"$repo"/}")
+    dns_note=""
+    if [ "$(uname -s)" = Darwin ]; then
+      # Only a builder image that is not there yet needs a nameserver, so a
+      # workspace without a usable one is told so when the build fails.
+      if vm_dns=$("$preflight_helper" microvm-dns --base-path "$workspace_root" 2>"$out/microvm-dns"); then
+        shim_build+=(--dns "$vm_dns")
+      else
+        dns_note="; the VM that prepares its builder image was given no nameserver, because $(cat "$out/microvm-dns")"
+      fi
+    fi
+    if ! (cd "$repo" && "${shim_build[@]}"); then
+      refuse "scripts/remote-ssh/build-shim.sh --arch $guest_arch failed (the lines above say why; it needs Apple Container on a Mac and Docker on Linux), so no shim was built for $shim$dns_note"
     fi
     built="$out/$asset"
     origin="built from $repo"

@@ -141,8 +141,10 @@ scripts/remote-ssh/build-shim.sh                 # amd64 + arm64
 scripts/remote-ssh/build-shim.sh --arch arm64    # one of them
 ```
 
-It writes `dist/remote-ssh/masc-exec-shim-linux-<arch>`; pass the matching file
-to the bootstrap's `--shim`.
+It builds in Apple Container on a Mac and in Docker on Linux, and writes
+`dist/remote-ssh/masc-exec-shim-linux-<arch>`; pass the matching file to the
+bootstrap's `--shim`. On a Mac, `--dns <IP>` names the nameserver of the VM that
+prepares the builder image, for a network whose resolver a VM cannot reach.
 
 Continue only when `file` reports `statically linked` or `static-pie linked`
 and no dynamic interpreter. The build script enforces this check.

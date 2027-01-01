@@ -429,7 +429,7 @@ shim 에는 sidecar 가 없어야 한다. 없으면 부팅이 검증 없이 돌�
 적는다.
 
 ```bash
-# Docker 가 있으면
+# Mac 은 Apple Container, Linux 는 Docker 로 빌드한다
 scripts/remote-ssh/build-shim.sh --arch arm64
 # 결과 dist/remote-ssh/masc-exec-shim-linux-arm64 를 설치
 shim_dir="${base_path:?set it to the --base-path the server runs with}/.masc/microvm/shim"

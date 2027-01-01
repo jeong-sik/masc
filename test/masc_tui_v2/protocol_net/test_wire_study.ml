@@ -92,7 +92,7 @@ let read_pages () =
   let summary = match expected with
     | Results { measures = Some counts; _ } -> counts
     | Results _ | Latest_answer _ | Recorded_awaiting_worker _ -> Alcotest.fail "missing published totals" in
-  let decode = decode_pages target ~summary in
+  let decode = decode_pages target ~summary ~waits:Wire_study_wait.empty in
   let rows = worker_rows () in
   let lane id row = json_field "lane_id" row = `String id in
   let in_session id row = json_field "session_id" (json_field "fields" row) = `String id in
@@ -123,6 +123,62 @@ let read_pages () =
       bytes (`Assoc ["lane_id", `String study.measures_lane;
                      "fields", `Assoc (("invalid", `String "\255")
                        :: Yojson.Safe.Util.to_assoc (json_field "fields" totals))] :: reviews) ]
+
+let grading_waits () =
+  let open Wire_study in
+  let study : Wire_lane_addons.study =
+    { instance_id = "worker"; questions_lane = "quiz/questions"; sessions_lane = "quiz/sessions";
+      measures_lane = "quiz/measures"; review_lane = "quiz/review" } in
+  let target = { study; declaration_id = "course"; ask_id = "s01-ask"; title = "Course" } in
+  let with_field name value json =
+    `Assoc ((name, value) :: List.remove_assoc name (Yojson.Safe.Util.to_assoc json)) in
+  let rows = worker_rows () in
+  let lane row = json_field "lane_id" row in
+  let fields = json_field "fields" in
+  let session = List.find (fun row -> lane row = `String study.sessions_lane
+    && json_field "session_id" (fields row) = `String "s01") rows in
+  let question = List.find (fun row -> lane row = `String study.questions_lane
+    && json_field "item_id" (fields row) = `String "why") rows in
+  let totals = List.find (fun row -> lane row = `String study.measures_lane) rows in
+  let marker = with_field "fields"
+    (with_field "study_pages" (`Assoc ["revision", `String "v1"]) (fields totals)) totals in
+  let refused = parse_json {|{"request_id":"g","reason":{"reason":"provider_unavailable",
+    "detail":"private HTTP 401","until":100},"model":{"job":"course/grade","http_429_observed":true}}|} in
+  let read ?(complete = true) ?(delivery = []) ?(duplicate = false) waiting =
+    let host = `Assoc ["waiting_complete", `Bool complete; "waiting", `List waiting] in
+    let instance = `Assoc [
+      "instance_id", `String study.instance_id; "runtime_presence", `String "live"; "stopping", `Bool false;
+      "configuration", parse_json {|{"id":"course","revision":"v1"}|}; "incarnation", `String "worker";
+      "phase", parse_json {|{"kind":"attached"}|}; "host_requests", host;
+      "package", with_field "exact_outputs" (parse_json {|{"grade":{}}|}) (package 65536) ] in
+    let grade = `Assoc (["state", `String "waiting"; "request_id", `String "g"] @ delivery) in
+    let updated = fields question |> with_field "verdict" (`String "awaiting_judgment")
+        |> with_field "grading" grade |> with_field "judgments" (`List []) in
+    let row = with_field "fields" updated question in
+    let focused = session :: totals :: (if duplicate then [row; row] else [row]) in
+    let qualify row = with_field "lane_id"
+        (`String (study.instance_id ^ "/" ^ Yojson.Safe.Util.to_string (lane row))) row in
+    let body entries = `Assoc ["instances", `List [instance]; "rows", `List (List.map qualify entries)] in
+    let direct = expect_ok "current sheet" (inline (Snapshot target) (body focused)) in
+    let paged = match expect_ok "summary" (decode (Snapshot target) (body [marker])) with
+      | Complete _ -> Alcotest.fail "expected a private study page"
+      | Pages { target; summary; waits; _ } ->
+          expect_ok "private page" (decode_pages target ~summary ~waits (Yojson.Safe.to_string (`List focused))) in
+    Alcotest.(check bool) "a page inherits only the summary's host observations" true (direct = paged);
+    match direct with
+    | Results { round = card :: _; _ } -> card.grading_problem
+    | _ -> Alcotest.fail "the answered question disappeared" in
+  let check = Alcotest.(check bool) in
+  check "only a typed rate limit and no time for an event-driven wait" true
+    (read [refused] = Some (Host_wait (Provider_unavailable { limited = true; authentication = false; denied = false })));
+  check "a timed hold has a host-published instant" true
+    (match read [parse_json {|{"request_id":"g","reason":{"reason":"every_slot_held","until":2000000000}}|}] with
+     | Some (Host_wait (Held_until _)) -> true | _ -> false);
+  check "a partial or ambiguous observation cannot explain the answer" true
+    (List.for_all Option.is_none [read ~complete:false [refused]; read [refused; refused];
+      read ~duplicate:true [refused]; read [with_field "request_id" (`String "other") refused]]);
+  check "a worker refusal takes precedence" true
+    (read ~delivery:["delivery", parse_json {|{"state":"grants_changed"}|}] [refused] = Some Grants_changed)
 
 let resolve_replacement () =
   let open Wire_study in

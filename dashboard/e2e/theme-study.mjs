@@ -18,10 +18,16 @@ const address = {
 const smallPhone = { width: 320, height: 568 }
 const askId = 'morning-ask'
 const installation = 'morning-study'
+const gradeRequest = 'written-judgment'
 const instance = {
-  instance_id: address.instance_id, runtime_presence: 'live', configuration: { id: installation }, stopping: false,
-  package: { resources: { max_reply_bytes: 65536 } },
+  instance_id: address.instance_id, incarnation: address.instance_id, phase: { kind: 'attached' },
+  runtime_presence: 'live', configuration: { id: installation, revision: 'demo' }, stopping: false,
+  package: { resources: { max_reply_bytes: 65536 }, exact_outputs: { grade: {} } },
 }
+const held = { ...instance, host_requests: { waiting_complete: true, waiting: [{
+  request_id: gradeRequest, reason: { reason: 'provider_unavailable', detail: 'private provider response' },
+  model: { job: installation + '/grade', http_429_observed: true },
+}] } }
 const choice = (choice_id, label) => ({ choice_id, label, description: null })
 const reading = {
   question_id: 'citation', header: 'Wiki의 변경 이력', mode: 'single', free_text: { allowed: true },
@@ -80,7 +86,7 @@ function feedback(graded, at) {
       ...attempt(writing, answers[1]), verdict: graded ? 'correct' : 'awaiting_judgment',
       study_note: writingNote,
       key: { kind: 'rubric', points: ['지난 근거를 사용하고 새 자료는 읽지 않는다.'] },
-      grading: graded ? null : { state: 'waiting' },
+      grading: graded ? null : { state: 'waiting', request_id: gradeRequest },
       judgments: graded ? [{ request_id: 'result', rationale: '어떤 자료를 다시 쓰는지 설명했어요.' }] : [],
       sources: [{ kind: 'artifact', source_id: 'Artifact', pin: 'review-plan@2', quote: reviewQuote }],
     }),
@@ -213,7 +219,7 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
   })
   await page.route(onResults, route => {
     reads++
-    return route.fulfill({ json: { instances: [instance], rows: !published ? [] : graded ? paged.summary : feedback(false, at) } })
+    return route.fulfill({ json: { instances: [graded ? instance : held], rows: !published ? [] : graded ? paged.summary : feedback(false, at) } })
   })
   try {
     await choose('cult')
@@ -412,10 +418,20 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     await issued.waitFor()
     assert.deepEqual((await issued.innerText()).match(/\d+/g), ['5', '2', '1'])
     await capture(page, size + '-study-waiting')
+    const wait = panel.getByRole('status', { name: '채점 대기 사유' })
+    await wait.getByText(/HTTP 429/).waitFor()
+    assert.equal(await wait.locator('time').count(), 0)
+    assert.equal(await wait.getByRole('link').getAttribute('href'), '#/models?job=morning-study%2Fgrade')
+    assert(!(await panel.innerText()).includes('private provider response'))
+    await wait.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    await fits(wait)
+    await capture(page, size + '-study-grade-wait')
     assert.deepEqual(posts, [{ ...target, answers }])
     graded = true
     notify({ dataset: 'lane_addons', instance_id: address.instance_id })
     await panel.locator('[data-verdict=correct]').waitFor()
+    await wait.waitFor({ state: 'detached' })
+    await panel.locator('.study-round').evaluate(el => el.scrollIntoView({ block: 'start' }))
     await panel.locator('.study-round .study-guide[data-pose=review]').waitFor()
     assert.deepEqual((await issued.innerText()).match(/\d+/g), ['5', '2', '1'])
     await fits(panel)

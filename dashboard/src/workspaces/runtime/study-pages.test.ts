@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { Buffer } from 'node:buffer'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { observedLoading, resourceCache } from '../../core/resource-cache'
@@ -36,12 +36,12 @@ const payload = Buffer.from(JSON.stringify(round))
 const archive = Buffer.from(JSON.stringify(original))
 const split = payload.indexOf('🧾') + 1
 
-function summary(revision: string, overrides: Record<string, unknown> = {}) {
+function summary(revision: string, overrides: Record<string, unknown> = {}, worker: Record<string, unknown> = {}) {
   const instance = { instance_id: instanceId, configuration: { id: target.declarationId },
     runtime_presence: 'live', stopping: false, package: { resources: { max_reply_bytes: 65536 } } }
   const totals = original.find(row => row.lane_id === address.measures_lane)
   if (!totals) throw new Error('no summary')
-  return json({ instances: [instance], rows: [{ ...totals, lane_id: instanceId + '/' + address.measures_lane,
+  return json({ instances: [{ ...instance, ...worker }], rows: [{ ...totals, lane_id: instanceId + '/' + address.measures_lane,
     fields: { ...totals.fields, study_pages: { revision }, ...overrides } }] })
 }
 
@@ -109,6 +109,99 @@ it('waits for the split UTF-8 answer, opens all records only on request, and sea
   fireEvent.click(view.getByRole('button', { name: '이번 풀이' }))
   expect(answers()).toHaveLength(3)
   expect(calls).toHaveLength(3)
+})
+
+const requestId = 'written-answer'
+const model = { job: 'quiz/grade', http_429_observed: true }
+const refused = { request_id: requestId, model,
+  reason: { reason: 'provider_unavailable', detail: 'private HTTP 401', until: 2_000_000_000 } }
+const serving = {
+  instance_id: instanceId, incarnation: instanceId, configuration: { id: 'quiz', revision: 'current' },
+  runtime_presence: 'live', phase: { kind: 'attached' }, stopping: false,
+  package: { resources: { max_reply_bytes: 65536 }, exact_outputs: { grade: {} } },
+  host_requests: { waiting_complete: true, waiting: [refused] },
+}
+const pendingRows = (grade: Record<string, unknown> = {}, duplicate = false) => round.map(row => {
+  if (row.lane_id === address.sessions_lane) return { ...row, fields: {
+    ...row.fields, counts: { awaiting_judgment: 1, skipped: 1, void: 0 },
+  } }
+  if (row.lane_id !== address.questions_lane || (row.fields.item_id !== 'why' && !duplicate)) return row
+  return { ...row, fields: { ...row.fields, judgments: [], verdict: 'awaiting_judgment',
+    grading: { state: 'waiting', request_id: requestId, ...grade } } }
+})
+const observed = (patch: Record<string, unknown>, grade?: Record<string, unknown>, duplicate = false) =>
+  json({ instances: [{ ...serving, ...patch }], rows: pendingRows(grade, duplicate).map(row =>
+    ({ ...row, lane_id: instanceId + '/' + row.lane_id })) })
+
+it('attributes a refusal to its written answer only while the queue is current, without sending a second answer', async () => {
+  let finish!: (response: Response) => void
+  const refreshing = new Promise<Response>(resolve => { finish = resolve })
+  const request = vi.fn().mockResolvedValueOnce(observed({})).mockReturnValueOnce(refreshing)
+    .mockResolvedValueOnce(observed({}, { delivery: { state: 'grants_changed' } }))
+    .mockResolvedValueOnce(json({ instances: [serving], rows }))
+  vi.stubGlobal('fetch', request)
+  openFeedback(target)
+  const view = render(html`<${StudyDialog} />`)
+  const status = () => view.queryByRole('status', { name: '채점 대기 사유' })
+  const reload = () => fireEvent.click(view.getByRole('button', { name: '다시 읽기' }))
+  const wait = await view.findByRole('status', { name: '채점 대기 사유' })
+  expect(wait.closest('details')?.getAttribute('data-verdict')).toBe('awaiting_judgment')
+  expect(wait.textContent).toContain('HTTP 429')
+  expect(wait.textContent).not.toMatch(/private|401/)
+  expect(wait.querySelector('time')).toBeNull()
+  expect(within(wait).getByRole('link').getAttribute('href')).toBe('#/models?job=quiz%2Fgrade')
+  reload()
+  await waitFor(() => expect(status()).toBeNull())
+  await act(async () => { finish(json({}, 503)) })
+  expect(await view.findByRole('alert')).toBeTruthy()
+  expect(status()).toBeNull()
+  expect(view.container.querySelector('[data-verdict="awaiting_judgment"]')).toBeTruthy()
+  reload()
+  await view.findByText(/권한이 달라져/)
+  expect(status()).toBeNull()
+  reload()
+  await waitFor(() => expect(view.container.querySelector('[data-verdict="void"]')).toBeTruthy())
+  expect(status()).toBeNull()
+  expect(request.mock.calls.map(([url]) => String(url))).toEqual([path, path, path, path])
+})
+
+it('keeps the wait from the page revision that actually supplied the answer', async () => {
+  const until = 2_000_000_060
+  const held = { ...refused, reason: { reason: 'every_slot_held', until } }
+  const fresh = { ...serving, host_requests: { waiting_complete: true, waiting: [held] } }
+  const request = vi.fn().mockResolvedValueOnce(summary('old', {}, serving))
+    .mockResolvedValueOnce(json({ kind: 'study_changed' }))
+    .mockResolvedValueOnce(summary('new', {}, fresh))
+    .mockResolvedValueOnce(json(page(Buffer.from(JSON.stringify(pendingRows())), 'new')))
+  vi.stubGlobal('fetch', request)
+  openFeedback(target)
+  const view = render(html`<${StudyDialog} />`)
+  const wait = await view.findByRole('status', { name: '채점 대기 사유' })
+  expect(wait.querySelector('time')?.dateTime).toBe(new Date(until * 1000).toISOString())
+  expect(wait.textContent).not.toMatch(/429|private|예약된 재시도/)
+  expect(request.mock.calls.map(([url]) => String(url))).toEqual([path, operator, path, operator])
+})
+
+it('never borrows a cause from an ambiguous grade or host report', async () => {
+  const host = serving.host_requests
+  const missed = [observed({ phase: { kind: 'failed' } }), observed({ incarnation: ' ' }),
+    observed({ host_requests: { ...host, waiting_complete: false } }),
+    observed({ host_requests: { ...host, issue: { kind: 'listing_failed' } } }),
+    observed({ host_requests: { ...host, waiting: [refused, refused] } }),
+    observed({}, { request_id: 'different' }), observed({}, { request_id: ' ' }), observed({}, {}, true)]
+  const replies = [...missed, observed({ host_requests: { ...host, waiting: [
+    { ...refused, model: { ...model, job: 'another/grade' } },
+  ] } })]
+  vi.stubGlobal('fetch', vi.fn(async () => replies.shift()))
+  for (const _ of missed) {
+    const read = await loadStudy(target, 'manual')
+    if (read.kind !== 'value') throw new Error('lost the recorded answer')
+    expect([...read.data.waits.values()].filter(Boolean)).toEqual([])
+  }
+  const read = await loadStudy(target, 'manual')
+  if (read.kind !== 'value') throw new Error('lost the recorded answer')
+  expect(read.data.waits.get(requestId)).toMatchObject({ job: null, onNextEvent: true, until: null })
+  expect(read.data.waits.get(requestId)?.label).not.toMatch(/429|401|private/)
 })
 
 it('discards the old prefix and reads the new version from byte zero', async () => {

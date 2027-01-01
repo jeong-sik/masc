@@ -1521,5 +1521,7 @@ let suites =
             Test_wire_study.page_protocol
       ; Alcotest.test_case "Study pages return the published round and the entire review" `Quick
             Test_wire_study.read_pages
+      ; Alcotest.test_case "Study waits follow one grade across inline and paged reads" `Quick
+            Test_wire_study.grading_waits
       ] )
   ]

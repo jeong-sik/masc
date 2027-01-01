@@ -43,7 +43,33 @@ let grade lang = function
   | Awaiting_judgment -> Status Theme.Status_ai, say lang "채점 대기" "Awaiting grade"
   | Void -> Caption, say lang "무효" "Voided"
 
-let solution lang (card : Wire_study.card) =
+let grade_wait lang (reason : Wire_study_wait.reason) =
+  let say = say lang in
+  let waiting message = [Status Theme.Status_attention, message] in
+  match reason with
+  | Provider_unavailable { limited; authentication; denied } ->
+      let codes =
+        [limited, say "한도 초과(HTTP 429)" "Rate limited (HTTP 429)";
+         authentication, say "인증 필요(HTTP 401)" "Authentication required (HTTP 401)";
+         denied, say "접근 거절(HTTP 403)" "Access denied (HTTP 403)"]
+        |> List.filter_map (fun (observed, label) -> if observed then Some label else None) in
+      let label = match codes with
+        | [] -> say "채점 모델 연결 대기" "Waiting for the grading provider"
+        | _ -> say "채점 모델 응답   " "Grading provider   " ^ String.concat " · " codes in
+      waiting label @ [Caption, say
+        "예약된 재시도는 없어요. 모델 연결이 바뀌거나 다른 작업이 끝나면 다시 확인합니다. r은 상태만 갱신해요."
+        "No retry is scheduled. The host checks again on a connection change or another job finishing. r only reloads the status."]
+  | Held_until at -> waiting (say "재시도 가능   " "Retry possible at   " ^ at)
+  | Not_connected -> waiting (say "연결된 채점 모델이나 패치가 없어요." "No grading model or patch is connected.")
+  | Disabled -> waiting (say "채점 모델 연결이 꺼져 있어요." "The grading connection is off.")
+  | No_slots -> waiting (say "사용할 수 있는 채점 모델이 없어요." "No grading model is available.")
+  | Authentication_refused -> waiting (say "채점 모델 계정의 인증을 확인하세요." "Check the grading account credentials.")
+  | Configuration_refused -> waiting (say "채점 모델 설정을 확인하세요." "Check the grading model settings.")
+  | In_progress -> [Caption, say "기존 채점 요청을 처리하고 있어요." "The grading request is in progress."]
+  | Awaiting_patch -> [Caption, say "패치의 채점 결과를 기다립니다." "Waiting for the patch to grade the answer."]
+
+let solution lang ~current (card : Wire_study.card) =
+  let host_wait reason = if current then grade_wait lang reason else [] in
   let say = say lang in
   let response = match card.response with
     | Some choices -> String.concat " · " choices
@@ -72,18 +98,15 @@ let solution lang (card : Wire_study.card) =
   in
   let trouble = match card.grading_problem with
     | None -> []
-    | Some problem ->
-        let message = match problem with
-          | Wire_study.Grants_changed ->
-              say "출처 권한이 바뀌어 채점 요청을 보내지 않았어요."
-                  "Source permissions changed. The grading request was withheld."
-          | Body_unavailable ->
-              say "보관한 채점 요청을 읽을 수 없어요." "The saved grading request is unreadable."
-          | Exceeds_frame ->
-              say "채점 요청이 허용 크기를 넘어요." "The grading request exceeds the frame size."
-          | Grade_failed kind -> say "채점 실패   " "Grading failed   " ^ kind
-        in
-        [Status Theme.Status_critical, message]
+    | Some (Host_wait reason) -> host_wait reason
+    | Some Grants_changed ->
+        [Status Theme.Status_critical, say "출처 권한이 바뀌어 채점 요청을 보내지 않았어요."
+             "Source permissions changed. The grading request was withheld."]
+    | Some Body_unavailable ->
+        [Status Theme.Status_critical, say "보관한 채점 요청을 읽을 수 없어요." "The saved grading request is unreadable."]
+    | Some Exceeds_frame ->
+        [Status Theme.Status_critical, say "채점 요청이 허용 크기를 넘어요." "The grading request exceeds the frame size."]
+    | Some (Grade_failed kind) -> [Status Theme.Status_critical, say "채점 실패   " "Grading failed   " ^ kind]
   in
   [Text, say "내 답   " "Your answer   " ^ response]
   @ trouble
@@ -91,7 +114,7 @@ let solution lang (card : Wire_study.card) =
   @ lesson
   @ [Caption, ""] @ List.concat_map quote card.sources
 
-let card_lines lang ~hidden (card : Wire_study.card) =
+let card_lines lang ~current ~hidden (card : Wire_study.card) =
   let heading =
     if hidden then [ Heading, card.topic ]
     else
@@ -102,7 +125,7 @@ let card_lines lang ~hidden (card : Wire_study.card) =
     if hidden then
       List.map (fun text -> Text, "• " ^ text) card.choices
       @ [ Caption, say lang "답을 먼저 떠올려 보세요." "Try recalling the answer first." ]
-    else solution lang card
+    else solution lang ~current card
   in
   heading @ [ Prompt, card.prompt; Caption, "" ] @ answer
 
@@ -143,10 +166,10 @@ let contents lang (session : Study_session.t) (position : Study_session.position
           [Caption, say lang "아직 복습 기록을 받지 못했어요." "Waiting for a study observation."]
       | None, Review ->
           [banner; Caption, say lang "복습할 문제가 없어요." "No missed questions to review."]
-      | Some pos, Round -> [banner; Caption, ""] @ card_lines lang ~hidden:false pos.card
+      | Some pos, Round -> [banner; Caption, ""] @ card_lines lang ~current:(session.read = Idle) ~hidden:false pos.card
       | Some pos, Review ->
           practice_progress lang session report.review
-          :: card_lines lang ~hidden:(not session.revealed) pos.card
+          :: card_lines lang ~current:false ~hidden:(not session.revealed) pos.card
 
 let review_hint lang session position =
   match position with

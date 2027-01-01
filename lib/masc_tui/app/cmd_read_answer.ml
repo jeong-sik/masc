@@ -270,7 +270,7 @@ let study t ~epoch ~path ~timeout_sec query =
             && endpoint = Executor_state.current_endpoint t then Ok ()
     else Error (Msg.Transport (Health.Protocol_error "study connection changed"))
   in
-  let pages (target : Wire_study.target) ~summary first =
+  let pages (target : Wire_study.target) ~summary ~waits first =
     let instance_id = target.study.instance_id in
     let buffer = Buffer.create 0 in
     let rec read cursor =
@@ -292,7 +292,7 @@ let study t ~epoch ~path ~timeout_sec query =
       | Some next -> Eio.Fiber.yield (); read next
       | None ->
           Executor_http.run_cpu_if_large t ~name:"tui_study_decode" ~bytes:(Buffer.length buffer)
-            (fun () -> Wire_study.decode_pages target ~summary (Buffer.contents buffer))
+            (fun () -> Wire_study.decode_pages target ~summary ~waits (Buffer.contents buffer))
           |> Result.map_error (fun reason -> Msg.Decode_error reason)
     in
     read first
@@ -303,7 +303,7 @@ let study t ~epoch ~path ~timeout_sec query =
         ~path ~decode:(Wire_study.decode query) in
     match initial with
     | Complete reply -> Ok reply
-    | Pages { target; summary; cursor } -> pages target ~summary cursor
+    | Pages { target; summary; cursor; waits } -> pages target ~summary ~waits cursor
   in
   let* () = connected () in
   result

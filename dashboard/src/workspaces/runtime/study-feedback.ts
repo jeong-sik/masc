@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactElement, type SyntheticEve
 import { StudyGuide } from './study-guide'
 import { html } from '../../lib/html'
 import { AnswerList, AnswerNote, attemptKey, verdicts } from './study-answers'
-import type { Feedback, Fraction, StudyResults } from './study-results'
+import type { Feedback, Fraction, GradeWaits, StudyResults } from './study-results'
 import './study.css'
 
 export const ratio = ({ n, d }: Fraction) => d === 0 ? '—' : `${n} / ${d}`
@@ -169,8 +169,9 @@ function Progress({ data }: { data: StudyResults }) {
 type PracticeStart = { readonly item: string } | { readonly topic: string } | null
 type View = { readonly kind: 'round' | 'history' } | { readonly kind: 'recall'; readonly from: PracticeStart }
 
-export function StudyFeedback({ data, askId, onLeave, onHistory, history = 'ready' }: {
+export function StudyFeedback({ data, askId, onLeave, onHistory, history = 'ready', waits = null }: {
   data: StudyResults; askId: string | null; onLeave: () => void
+  waits?: GradeWaits | null
   onHistory?: () => void; history?: 'ready' | 'loading' | 'failed'
 }) {
   const [view, setView] = useState<View>({ kind: askId === null ? 'history' : 'round' })
@@ -219,7 +220,7 @@ export function StudyFeedback({ data, askId, onLeave, onHistory, history = 'read
       ? html`<p role="status">${history === 'failed' ? '전체 기록을 받지 못했습니다. 다시 읽어 주세요.' : '전체 풀이와 주제별 점수를 불러오는 중…'}</p>`
       : view.kind === 'recall' ? html`<${Recall} key=${JSON.stringify(topic)} entries=${deck} startAt=${startAt} onLeave=${onLeave} />` : html`
       ${view.kind === 'history' && html`<${Progress} data=${data} />`}
-      <${AnswerList} key=${view.kind} answers=${answers} review=${data.review}
+      <${AnswerList} key=${view.kind} answers=${answers} review=${data.review} waits=${waits}
         history=${view.kind === 'history' ? { topics: data.topics, practice: (topic: string) => practice({ topic }) } : null}
         onLeave=${onLeave} practice=${(item: string) => practice({ item })} />
     `}

@@ -1,8 +1,10 @@
 import { useDeferredValue, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
-import { entityPath, ROUTE } from '../../routes/paths'
+import { authSession, canAccessAdmin } from '../../core/auth'
+import { entityPath, modelJobPath, ROUTE } from '../../routes/paths'
 import { worldMemoryHash } from '../knowledge/world-memory-location'
-import type { Citation, Feedback, StudyResults, Verdict } from './study-results'
+import { WaitTime } from './addon-wait-time'
+import type { Citation, Feedback, GradeWaits, StudyResults, Verdict } from './study-results'
 
 export const verdicts: Record<Verdict, string> = {
   correct: '✓ 정답', incorrect: '✗ 오답', skipped: '건너뜀',
@@ -52,8 +54,27 @@ function sourceLink({ kind, pin }: Citation): string | null {
   }
 }
 
-export function AnswerNote({ entry, onLeave, practice, showNote }: {
-  entry: Feedback; onLeave: () => void; practice?: string; showNote?: boolean
+function GradeStatus({ entry, waits, onLeave }: { entry: Feedback; waits: GradeWaits | null; onLeave: () => void }) {
+  const grade = entry.grading
+  if (!grade) return null
+  if (grade.kind === 'problem') return html`<p role="status">${grade.message}</p>`
+  if (entry.verdict !== 'awaiting_judgment') return null
+  const wait = grade.requestId && waits?.get(grade.requestId)
+  if (!wait) return html`<p role="status">답안을 저장했습니다. 채점 결과를 기다리고 있습니다.</p>`
+  return html`
+    <div className="study-grade-wait" role="status" aria-label="채점 대기 사유">
+      <b>${wait.label}</b>
+      ${wait.onNextEvent && html`<p>이 요청에는 예약된 재시도가 없습니다. 모델 연결이 바뀌거나 이 Add-on의 다른 작업이 끝나면 다시 확인합니다. ‘다시 읽기’는 상태만 확인합니다.</p>`}
+      ${wait.until !== null && html`<p>재시도 가능 · <${WaitTime} seconds=${wait.until} /></p>`}
+      ${wait.job && canAccessAdmin(authSession.value) && html`
+        <a href=${'#' + modelJobPath(wait.job)} onClick=${onLeave}>채점 모델 연결 확인 →</a>
+      `}
+    </div>
+  `
+}
+
+export function AnswerNote({ entry, onLeave, practice, showNote, waits = null }: {
+  entry: Feedback; onLeave: () => void; practice?: string; showNote?: boolean; waits?: GradeWaits | null
 }) {
   return html`
     <div className="study-note">
@@ -68,7 +89,7 @@ export function AnswerNote({ entry, onLeave, practice, showNote }: {
       ${entry.expected === null && html`<p>${entry.verdict === 'void'
         ? '무효 처리한 문제입니다. 출제 당시의 기준은 적용하지 않습니다.'
         : '출제 당시의 정답과 최종 판정이 달라 원래 답과 해설을 숨겼습니다.'}</p>`}
-      ${entry.grading && html`<p role="status">${entry.grading}</p>`}
+      <${GradeStatus} entry=${entry} waits=${waits} onLeave=${onLeave} />
       ${entry.rationale && html`<p><b>판정 이유</b> ${entry.rationale}</p>`}
       ${entry.explanation && html`<p><b>해설</b> ${entry.explanation}</p>`}
       ${entry.studyNote && html`
@@ -125,8 +146,9 @@ function foundIn(entry: Answer, needle: string) {
 
 // The archive may contain years of citations. Only mount their contents
 // when the person unfolds this answer. The current round starts open.
-function AnswerRow({ entry, open, onLeave, practice, showNote }: {
+function AnswerRow({ entry, open, onLeave, practice, showNote, waits }: {
   entry: Answer; open: boolean; onLeave: () => void; practice: ((item: string) => void) | null; showNote: boolean
+  waits: GradeWaits | null
 }) {
   const [expanded, setExpanded] = useState(open)
   return html`
@@ -139,7 +161,7 @@ function AnswerRow({ entry, open, onLeave, practice, showNote }: {
         <strong>${entry.prompt}</strong>
       </summary>
       ${expanded && html`
-        <${AnswerNote} entry=${entry} onLeave=${onLeave} showNote=${showNote} />
+        <${AnswerNote} entry=${entry} onLeave=${onLeave} showNote=${showNote} waits=${waits} />
         ${practice && html`
           <button type="button" className="btn-ghost" onClick=${() => practice(entry.item)}>이 문제부터 복습</button>
         `}
@@ -148,8 +170,9 @@ function AnswerRow({ entry, open, onLeave, practice, showNote }: {
   `
 }
 
-export function AnswerList({ answers, review, history, onLeave, practice }: {
+export function AnswerList({ answers, review, history, onLeave, practice, waits }: {
   answers: readonly Answer[]; review: readonly Feedback[]
+  waits: GradeWaits | null
   history: { topics: StudyResults['topics']; practice: (topic: string) => void } | null
   onLeave: () => void; practice: (item: string) => void
 }) {
@@ -208,7 +231,7 @@ export function AnswerList({ answers, review, history, onLeave, practice }: {
       `}
     `}
     ${visible.map(entry => html`<${AnswerRow} key=${JSON.stringify([entry.askId, entry.id])}
-      entry=${entry} open=${!history} onLeave=${onLeave} showNote=${noteMatches(entry, needle)}
+      entry=${entry} open=${!history} onLeave=${onLeave} showNote=${noteMatches(entry, needle)} waits=${waits}
       practice=${available.has(attemptKey(entry)) ? practice : null} />`)}
   `
 }

@@ -24,7 +24,9 @@ type expectation =
   | Rubric of string list
   | Withheld  (** The verdict voids or contradicts the original key and explanation. *)
 
-type grading_problem = Grade_failed of string | Grants_changed | Body_unavailable | Exceeds_frame
+type grading_problem =
+  | Grade_failed of string | Grants_changed | Body_unavailable | Exceeds_frame
+  | Host_wait of Wire_study_wait.reason
 
 type study_note = { topic : string; summary : string }
 
@@ -53,12 +55,12 @@ type reply =
 
 type read =
   | Complete of reply
-  | Pages of { target : target; summary : measures; cursor : Wire_study_pages.t }
+  | Pages of { target : target; summary : measures; cursor : Wire_study_pages.t; waits : Wire_study_wait.t }
 
 val path : query -> string
 val decode : query -> Yojson.Safe.t -> (read, string) result
 (** Only the live installation named by a snapshot can start a paged read. *)
 
-val decode_pages : target -> summary:measures -> string -> (reply, string) result
+val decode_pages : target -> summary:measures -> waits:Wire_study_wait.t -> string -> (reply, string) result
 (** Decode the complete UTF-8 array of relative lanes only when the counts
     for all three fractions agree with the published summary. *)

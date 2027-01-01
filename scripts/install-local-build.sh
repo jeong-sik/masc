@@ -829,7 +829,7 @@ else
       # A failed shell directory test also means ENOTDIR, EACCES or a broken
       # symlink. Only actual absence below an existing directory permits a
       # new workspace; every other failed observation stops before replacement.
-      if ! workspace_kind=$("$preflight_helper" install-workspace-kind -- "$workspace_root") ||
+      if ! workspace_kind=$(MASC_LOG_MCP_LEVEL="${MASC_LOG_MCP_LEVEL:-warn}" "$preflight_helper" install-workspace-kind -- "$workspace_root") ||
          { [ "$workspace_kind" != directory ] && [ "$workspace_kind" != absent ]; }; then
         if ! "$preflight_helper" install-workspace-kind --help=plain >/dev/null 2>&1; then
           echo "install-local-build: $preflight_helper cannot provide install-workspace-kind. $build_hint" >&2
@@ -1266,7 +1266,11 @@ if [ "$skip_build" = false ] && [ "$build_dir_given" = false ] &&
   fi
 fi
 step "server, Dashboard and exec shim"
-install_server_and_dashboard "$dashboard_bundle" "$prefix" "$build_dir/$primary_exe" prepare_server_workspace
+# These operations share the preflight binary with the server. During
+# rollback its MCP registry starts again after the final repair command.
+# Preserve diagnostics without appending routine startup lines to it.
+MASC_LOG_MCP_LEVEL="${MASC_LOG_MCP_LEVEL:-warn}" \
+  install_server_and_dashboard "$dashboard_bundle" "$prefix" "$build_dir/$primary_exe" prepare_server_workspace
 step_done
 step "binary copy"
 installed_names=("$primary_asset")

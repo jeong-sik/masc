@@ -5,13 +5,13 @@
 Git, opam, C 컴파일러, Python 3, Node.js 22.18 이상(22.x 또는 24.x), Corepack 및 네이티브
 라이브러리를 먼저 설치합니다.
 
-- Debian/Ubuntu: `pkg-config m4 libgmp-dev libssl-dev libzstd-dev
+- Debian/Ubuntu: `jq util-linux pkg-config m4 libgmp-dev libssl-dev libzstd-dev
   libsqlite3-dev libpq-dev libev-dev libffi-dev zlib1g-dev libncurses-dev`.
 - macOS(Homebrew): Xcode 명령줄 도구가 없다면 `xcode-select --install`을 실행한 뒤, 빌드 셸에서
   아래를 실행합니다.
 
   ```bash
-  brew install pkg-config gmp libpq openssl@3 zstd
+  brew install jq pkg-config gmp libpq openssl@3 zstd
   libpq_prefix="$(brew --prefix libpq)"
   openssl_prefix="$(brew --prefix openssl@3)"
   export PATH="$libpq_prefix/bin:$openssl_prefix/bin:$PATH"

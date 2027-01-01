@@ -35,6 +35,10 @@ case "$1" in
     resolve-workspace)
         printf 'workspace=resolved\nroot=%s\nsource=explicit_cli\n' "$3"
         ;;
+    install-workspace-kind)
+        [ "$2" = -- ] && [ -d "$3" ] || exit 2
+        printf 'directory\n'
+        ;;
     validate-runtime-config)
         echo "runtime.toml refused path=fixture/runtime.toml: fixture refusal"
         exit 1

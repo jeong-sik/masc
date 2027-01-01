@@ -6,7 +6,7 @@
     the names below are its [code]. An authorization log that cannot be read
     answers [503 {code: "credentials_unreadable"}].
 
-    Issuing answers [201 {name, expires_at, link}]. When [transport.http_base_url]
+    Issuing answers [201 {name, hours, expires_at, link}]. When [transport.http_base_url]
     is set but is not an http(s) origin, or no request origin is known, it
     answers [409 {code: "not_ready", missing}]. A name a Keeper has, or an
     active invite already has, answers [409 {code: "name_taken", taken_by}].
@@ -14,18 +14,25 @@
     both be issued.
 
     Listing answers [200 {invites, controller}]: each open invite is
-    [{name, expires_at, expired}], and [controller] says once who holds the
+    [{name, revision, expires_at, expired}], and [controller] says once who holds the
     DOS controller: [{state: "held", name}], [{state: "free"}],
     [{state: "no_machine"}] when no program is loaded, or
     [{state: "unobserved", reason}] when the machine cannot be asked. Every
     invite is listed in all four cases.
 
+    [revision] identifies all open invitations under a name, including any
+    that have expired. A DELETE with [expected_revision] checks this set
+    inside the same lock as issue and revoke. A change gives 409 before
+    either revocation or controller release. [expected_revision=none] can
+    only free a controller when the name has no open invitation. Omitting
+    the condition keeps the name-wide operation for existing clients.
+
     Revoking revokes every open invite under the name and frees the DOS
     controller the name still holds:
-    [200 {name, revoked: true, released_controller}]. A name with no open
+    [200 {name, revision, revoked: true, released_controller}]. A name with no open
     invite and no Keeper that holds the controller -- taken back by a request
     sent before the revoke, or kept by a release that failed -- is freed:
-    [200 {name, revoked: false, released_controller: true}]. Otherwise it
+    [200 {name, revision: "none", revoked: false, released_controller: true}]. Otherwise it
     answers [404 {code: "no_such_invite"}]. *)
 
 (** TUI issue requests carry [expected_workspace] in their JSON body;

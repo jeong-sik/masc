@@ -1,7 +1,7 @@
 (** HTTP routes for invites to the shared machine.
 
     - [POST /api/v1/play/invites] [{name, hours}] issues a [Player]
-      credential and answers [{name, expires_at, link}]. The link carries the
+      credential and answers [{name, hours, expires_at, link}]. The link carries the
       raw token after [#]; this answer is its only copy.
     - [GET /api/v1/play/invites] lists them, and says once who holds the DOS
       controller, including when no machine is loaded or it cannot be asked.
@@ -241,10 +241,40 @@ let issue_multi_account ~zone ~now_ms ~author ~config ~body =
                            ( `Created
                            , `Assoc
                                [ "name", `String raw_name
+                               ; "hours", `Int hours
                                ; "expires_at", `String (iso8601_of_ms expires_at_ms)
                                ; "link", `String link
                                ] ))))))))
 ;;
+
+module By_name = Map.Make (String)
+
+let open_credentials (state : Authz_state.t) =
+  Authz_player_credential_state.bindings state.player_credentials
+  |> List.filter (fun (_, (cred : Authz_player_credential_state.credential)) ->
+       match cred.status with
+       | Open -> true
+       | Revoked -> false)
+
+(* The route addresses every open invitation of one name, even expired
+   ones. Two successive invitations can have the same name and expiry.
+   Use the log's unique IDs in binding order, never the secret or link. *)
+let invite_revision = function
+  | [] -> "none"
+  | ids ->
+    List.map Authz_types.Player_credential_id.to_string ids
+    |> Json_encode.string_list |> Yojson.Safe.to_string
+    |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
+
+let expected_invite_revision request =
+  let fields = Uri.query (Uri.of_string request.Httpun.Request.target) in
+  match List.filter (fun (key, _) -> String.equal key "expected_revision") fields with
+  | [] -> Ok None
+  | [ _, [ "none" ] ] -> Ok (Some "none")
+  | [ _, [ revision ] ] when Result.is_ok (Agent_core_sha256.of_hex revision) ->
+    Ok (Some revision)
+  | _ -> Error (refuse Server_refusal.Code.Invalid_request
+      "expected_revision must occur once and name an invite list or none")
 
 let list_multi_account ~zone ~now_ms ~config =
   match Authz_zone.read zone with
@@ -255,18 +285,23 @@ let list_multi_account ~zone ~now_ms ~config =
   | Ok trusted ->
     let now = now_ms () in
     let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+    let entries = open_credentials state in
+    let revisions =
+      List.fold_left (fun acc (id, (cred : Authz_player_credential_state.credential)) ->
+          By_name.update (Authz_types.Player_name.to_string cred.player_name)
+            (fun ids -> Some (id :: Option.value ~default:[] ids)) acc)
+        By_name.empty entries
+      |> By_name.map (fun ids -> invite_revision (List.rev ids))
+    in
     let invites =
-      Authz_player_credential_state.bindings state.Authz_state.player_credentials
-      |> List.filter_map (fun (_cred_id, (cred : Authz_player_credential_state.credential)) ->
-        match cred.status with
-        | Authz_player_credential_state.Revoked -> None
-        | Authz_player_credential_state.Open ->
-          Some
-            (`Assoc
-               [ "name", `String (Authz_types.Player_name.to_string cred.player_name)
-               ; "expires_at", `String (iso8601_of_ms cred.expires_at_ms)
-               ; "expired", `Bool (cred.expires_at_ms <= now)
-               ]))
+      List.map (fun (_, (cred : Authz_player_credential_state.credential)) ->
+        let name = Authz_types.Player_name.to_string cred.player_name in
+        `Assoc
+          [ "name", `String name
+          ; "revision", `String (By_name.find name revisions)
+          ; "expires_at", `String (iso8601_of_ms cred.expires_at_ms)
+          ; "expired", `Bool (cred.expires_at_ms <= now)
+          ]) entries
     in
     let controller = current_controller ~config in
     (match controller with
@@ -276,7 +311,7 @@ let list_multi_account ~zone ~now_ms ~config =
     `OK, `Assoc [ "invites", `List invites; "controller", controller_json controller ]
 ;;
 
-let revoke_multi_account ~zone ~author ~config ~by ~raw_name =
+let revoke_multi_account ~zone ~author ~config ~by ~raw_name ~expected_revision =
   match Play_invite.Name.of_string raw_name with
   | Error message -> refuse Server_refusal.Code.Invalid_request message
   | Ok name ->
@@ -293,16 +328,18 @@ let revoke_multi_account ~zone ~author ~config ~by ~raw_name =
         | Ok trusted ->
           let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
           let matching =
-            Authz_player_credential_state.bindings state.Authz_state.player_credentials
+            open_credentials state
             |> List.filter_map (fun (cred_id, (cred : Authz_player_credential_state.credential)) ->
-              match cred.status with
-              | Authz_player_credential_state.Open
-                when Authz_types.Player_name.equal cred.player_name player_name -> Some cred_id
-              | Authz_player_credential_state.Open | Authz_player_credential_state.Revoked -> None)
+              if Authz_types.Player_name.equal cred.player_name player_name then Some cred_id else None)
           in
+          let revision = invite_revision matching in
+          if Option.exists (fun seen -> not (String.equal seen revision)) expected_revision then
+            refuse Server_refusal.Code.Revision_conflict "The invitations for this name changed. Read them again."
+          else
+          let target = [ "name", `String holder; "revision", `String revision ] in
           let events = Machine_addon_host.dos_event_batch ~author:by in
           let no_such_invite () =
-            refuse Server_refusal.Code.(Play No_such_invite) ("no invite is named " ^ raw_name)
+            refuse ~fields:target Server_refusal.Code.(Play No_such_invite) ("no invite is named " ^ raw_name)
           in
           let response =
             Fun.protect
@@ -319,13 +356,11 @@ let revoke_multi_account ~zone ~author ~config ~by ~raw_name =
                        | Released ->
                          ( `OK
                          , `Assoc
-                             (("name", `String holder)
-                              :: ("revoked", `Bool false)
-                              :: release_fields Released) )
+                             (target @ (("revoked", `Bool false) :: release_fields Released)) )
                        | Not_held -> no_such_invite ()
                        | Release_failed message as failed ->
                          refuse
-                           ~fields:(("name", `String holder) :: release_fields failed)
+                           ~fields:(target @ release_fields failed)
                            Server_refusal.Code.(Play Release_failed)
                            (Printf.sprintf
                               "%s holds the DOS controller and it could not be released: %s"
@@ -347,9 +382,8 @@ let revoke_multi_account ~zone ~author ~config ~by ~raw_name =
                     | Ok () ->
                       ( `OK
                       , `Assoc
-                          (("name", `String holder)
-                           :: ("revoked", `Bool true)
-                           :: release_fields (release_controller ~config ~events ~holder ~by)) )))
+                          (target @ (("revoked", `Bool true)
+                             :: release_fields (release_controller ~config ~events ~holder ~by))) )))
           in
           Machine_addon_events.drain ();
           response))
@@ -392,9 +426,9 @@ let add_routes router =
              | Some raw_name ->
                one_at_a_time (fun () ->
                  let config = Mcp_server.workspace_config state in
-                 match query_workspace_precondition ~config request with
-                 | Error refusal -> refusal
-                 | Ok _ ->
+                 match query_workspace_precondition ~config request, expected_invite_revision request with
+                 | Error refusal, _ | Ok _, Error refusal -> refusal
+                 | Ok _, Ok expected_revision ->
                    (match Runtime_account_access.current_multi_account_zone (), Server_auth_context.current () with
                     | Some (zone, _), Some { Server_auth_context.caller; _ } ->
                       revoke_multi_account
@@ -403,6 +437,7 @@ let add_routes router =
                         ~config
                         ~by
                         ~raw_name
+                        ~expected_revision
                     | None, (Some _ | None) | Some _, None -> server_starting))
            in
            respond_json_value_with_cors ~status request reqd json)

@@ -176,15 +176,16 @@ let transition () =
 let goal () =
   with_writes @@ fun post ->
   let measure = Result.get_ok (Wire_goals.parse_goal_measure_input ~kind:"done_when" ~spec:"stock entered") in
-  let req = Cmd.Post_goal_upsert {
+  let save due_date = Cmd.Post_goal_upsert {
     modal_submission_id = 9; id = Some "stock"; title = "Count"; measure = Some measure;
-    procedure = "count boxes"; priority = Some 1; due_date = None; expected_workspace = workspace } in
-  let send ?(goal_id = "stock") ?(priority = 1) events =
+    procedure = "count boxes"; priority = Some 1; due_date; expected_workspace = workspace } in
+  let send ?(goal_id = "stock") ?(priority = 1) ?(due_date = Wire_goals.Keep_due_date) ?(saved_date = `Null) events =
+    let req = save due_date in
     let data = `Assoc [ "status", `String "ok"; "action", `String "updated";
       "goal_id", `String goal_id; "event_recordings", `List events;
       "goal", `Assoc [ "id", `String goal_id; "criterion_revision", `String "r2";
         "title", `String "Count"; "measure", Goal_measure.to_yojson measure;
-        "procedure", `String "count boxes"; "priority", `Int priority; "due_date", `Null ] ] in
+        "procedure", `String "count boxes"; "priority", `Int priority; "due_date", saved_date ] ] in
     let reply, after, _ = post (initial ()) req (response req "masc_goal_upsert" data) in
     match reply with
     | Msg.Reply_goal_upsert { modal_submission_id = 9; id = Some "stock"; result } -> result, after
@@ -201,10 +202,15 @@ let goal () =
   saved Model.Toast_warning Wire_goal_save.Deferred (send [deferred]);
   saved Model.Toast_warning Wire_goal_save.Unknown (send []);
   saved Model.Toast_warning Wire_goal_save.Unknown (send [recorded; recorded]);
+  let date = `String "2027-01-31" in
+  saved Model.Toast_success Wire_goal_save.Recorded (send ~saved_date:date [recorded]);
+  saved Model.Toast_success Wire_goal_save.Recorded (send ~due_date:Wire_goals.Clear_due_date [recorded]);
   List.iter (fun (result, after) ->
     Alcotest.(check bool) "wrong target or changed field cannot confirm this save" true
       (Result.is_error result && toast after Model.Toast_warning))
-    [send ~goal_id:"other" [recorded]; send ~priority:2 [recorded]]
+    [send ~goal_id:"other" [recorded]; send ~priority:2 [recorded];
+     send ~due_date:Wire_goals.Clear_due_date ~saved_date:date [recorded];
+     send ~due_date:(Wire_goals.Set_due_date "2027-02-28") ~saved_date:date [recorded]]
 
 let suites =
   [ "work_receipts",

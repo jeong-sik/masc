@@ -345,12 +345,29 @@ let test_terminal_work_receipts () =
   let saved = send "create-goal" "masc_goal_upsert"
       (Wire_goals.encode_goal_upsert ~title ~measure ~procedure ~priority:1 ~expected_workspace:workspace ())
       (Wire_goal_save.decode ~id:None ~title ~measure:(Some measure) ~procedure
-         ~priority:(Some 1) ~due_date:None) in
+         ~priority:(Some 1) ~due_date:Wire_goals.Keep_due_date) in
   Alcotest.(check bool) "the creation event reached the ledger" true (saved.events = Wire_goal_save.Recorded);
   let goal_id = saved.goal_id in
   let goal = match Goal_store.find_goal config ~goal_id with
     | Goal_store.Goal_found value -> value
     | Goal_store.Goal_absent | Goal_store.Store_unavailable _ -> Alcotest.fail "missing saved Goal" in
+  let dated = "Dated stock" in
+  let save_dated request ?id due_date =
+    let receipt = send request "masc_goal_upsert"
+        (Wire_goals.encode_goal_upsert ?id ~title:dated ~measure ~procedure ~priority:1 ~due_date
+           ~expected_workspace:workspace ())
+        (Wire_goal_save.decode ~id ~title:dated ~measure:(Some measure) ~procedure
+           ~priority:(Some 1) ~due_date) in
+    match Goal_store.find_goal config ~goal_id:receipt.goal_id with
+    | Goal_store.Goal_found value -> receipt.goal_id, value.due_date
+    | Goal_store.Goal_absent | Goal_store.Store_unavailable _ -> Alcotest.fail "missing dated Goal" in
+  let id, created = save_dated "dated-create" (Wire_goals.Set_due_date "2027-01-31") in
+  let stored = Alcotest.(check (option string)) in
+  stored "a new Goal stores its date" (Some "2027-01-31") created;
+  stored "an edit that keeps the date leaves it stored" (Some "2027-01-31")
+    (snd (save_dated "dated-keep" ~id Wire_goals.Keep_due_date));
+  stored "an edit that clears the date removes it" None
+    (snd (save_dated "dated-clear" ~id Wire_goals.Clear_due_date));
   let creation_request_id = "stock-task-request" and title = "Count the first shelf" in
   let read_only =
     let allowed_effects = Authz_types.Effect_scope.only

@@ -216,6 +216,19 @@ let goal_measure form ~id =
         ~spec
       |> Result.map Option.some
 
+(* After an earlier submission the stored date may already differ from the one
+   the form opened with, so what the form shows is sent in full. *)
+let goal_due_date (form : Form.t) =
+  let typed = Form.optional_text form "goal_due_date" in
+  let untouched =
+    form.modal.submission_id = 0
+    && Option.equal String.equal typed form.modal.goal_due_date_at_open
+  in
+  match typed with
+  | _ when untouched -> Wire_goals.Keep_due_date
+  | None -> Wire_goals.Clear_due_date
+  | Some date -> Wire_goals.Set_due_date date
+
 let save_goal (form : Form.t) ~id =
   let* measure = goal_measure form ~id in
   let* priority = Form.priority form "goal_priority" in
@@ -229,7 +242,7 @@ let save_goal (form : Form.t) ~id =
          measure;
          procedure = Form.text form "goal_procedure";
          priority;
-         due_date = Form.optional_text form "goal_due_date";
+         due_date = goal_due_date form;
          expected_workspace;
        })
 

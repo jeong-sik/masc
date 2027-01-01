@@ -2363,6 +2363,7 @@ let test_setup_key_inline_modal_masks_secret () =
       note_prefill_id = None;
       goal_standing = Model.No_goal_read;
       prompt_as_read = None;
+      goal_due_date_at_open = None;
       error = None;
     }
   in

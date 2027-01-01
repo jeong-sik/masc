@@ -337,8 +337,10 @@ let parse_goal_measure_input ~kind ~spec =
     | _ ->
         Error "Measure kind must be 'done_when', 'count', or 'quantity'"
 
-let encode_goal_upsert ?id ~title ?measure ~procedure ?priority ?due_date
-    ~expected_workspace () =
+type due_date_change = Keep_due_date | Clear_due_date | Set_due_date of string
+
+let encode_goal_upsert ?id ~title ?measure ~procedure ?priority
+    ?(due_date = Keep_due_date) ~expected_workspace () =
   let opt_str key = function
     | Some v when not (String.equal (String.trim v) "") ->
         [ (key, `String (String.trim v)) ]
@@ -354,6 +356,12 @@ let encode_goal_upsert ?id ~title ?measure ~procedure ?priority ?due_date
     | Some p when p >= 1 && p <= 5 -> [ ("priority", `Int p) ]
     | Some _ | None -> []
   in
+  let due_date_field =
+    match due_date with
+    | Keep_due_date -> []
+    | Clear_due_date -> [ ("due_date", `Null) ]
+    | Set_due_date date -> [ ("due_date", `String (String.trim date)) ]
+  in
   let ws_field =
     [ ("expected_workspace", encode_expected_workspace expected_workspace) ]
   in
@@ -363,5 +371,5 @@ let encode_goal_upsert ?id ~title ?measure ~procedure ?priority ?due_date
     @ measure_field
     @ [ ("procedure", `String (String.trim procedure)) ]
     @ priority_field
-    @ opt_str "due_date" due_date
+    @ due_date_field
     @ ws_field)

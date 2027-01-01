@@ -234,6 +234,9 @@ type inline_modal_state = {
   (** The prompt a [Nav.Prompt_override_form] saves over: as the list had it
       when the form opened, or as the server answered a save with it because
       it had changed. [None] in every other form. *)
+  goal_due_date_at_open : string option;
+  (** The due date a [Nav.Goal_upsert_form] edit opened with. An untouched date
+      stays out of the save; a blanked one clears what is stored. *)
   error : string option;
 }
 

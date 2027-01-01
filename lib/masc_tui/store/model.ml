@@ -206,6 +206,7 @@ type inline_modal_state = {
   note_prefill_id : int option;
   goal_standing : goal_proof_read;
   prompt_as_read : Wire_prompts.prompt_item option;
+  goal_due_date_at_open : string option;
   error : string option;
 }
 

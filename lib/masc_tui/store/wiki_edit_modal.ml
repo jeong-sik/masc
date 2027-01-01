@@ -72,6 +72,7 @@ let open_wiki_edit_modal_for_detail (d : Wire_wiki.wiki_page_detail) m =
       note_prefill_id = None;
       goal_standing = Model.No_goal_read;
       prompt_as_read = None;
+      goal_due_date_at_open = None;
       error = None;
     }
   in

@@ -746,6 +746,54 @@ class HostNotes(ScriptDeskCase):
         self.now += 86400
         self.assertIsNone(await self.host_lines())
 
+    async def test_reviewer_can_locate_an_earlier_use_outside_the_first_and_recent_turns(self):
+        await self.solo_brief()
+        voices = []
+        phrase = "느린 우체통"
+        words = ("편지로 시작합니다.", "느린 우체통은 일 년을 기다려요.", "그날의 도시락입니다.",
+                 "어느새 점심이네요.", "열 번을 고쳐 썼죠.", "아직 부치지 않았어요.")
+        for text in words:
+            ref = await self.draft(track_id=None, text=text)
+            await self.review(EDITOR, **ref, decision="approve", feedback="검수자만 보는 메모")
+            await self.air.tick()
+            voice = self.store.current_segment()
+            self.now = voice["ends_at"]
+            await self.air.tick()
+            voices.append(voice)
+
+        draft = await self.draft(track_id=None, text="그 느린 우체통에 달팽이 우표가 있네요.")
+        event = self.event(draft)
+
+        async def lookup():
+            return await self.call(EDITOR, "radio_scripts", grant=event, aired_phrase=phrase)
+
+        page = await lookup()
+        self.assertEqual(page, {**draft, "untrusted_content": True,
+                                "earlier_wording": {"aired_text": words[1], "ended_at": voices[1]["ends_at"]}})
+        detail = await self.call(EDITOR, "radio_scripts", grant=event)
+        self.assertNotIn(phrase, str(detail["recent_host_lines"]))
+        self.assertNotIn("earlier_wording", str(detail))
+        self.assertNotIn("earlier_wording", str(self.air.public_on_air("main")))
+        self.assertIsNone((await self.call(EDITOR, "radio_scripts", grant=event,
+                                           aired_phrase="달팽이 우표"))["earlier_wording"])
+        for query in ("느린", "도시락", "느린%우체통", "x" * 65):
+            await self.call(EDITOR, "radio_scripts", grant=event, aired_phrase=query, rejected=True)
+        await self.call("host-a", "radio_scripts", script_id=draft["script_id"], aired_phrase=phrase, rejected=True)
+        await self.call(EDITOR, "radio_scripts", grant=event, before_revision=1, aired_phrase=phrase, rejected=True)
+        self.store.db.execute("INSERT INTO newsroom_host_reads(segment_id,shift_id) VALUES (?,?)",
+                              (voices[1]["id"], "press"))
+        self.assertIsNone((await lookup())["earlier_wording"])
+        self.store.db.execute("DELETE FROM newsroom_host_reads WHERE segment_id=?", (voices[1]["id"],))
+        self.assertEqual((await lookup())["earlier_wording"], page["earlier_wording"])
+        self.store.db.execute("UPDATE segments SET programme_key='other' WHERE id=?", (voices[2]["id"],))
+        self.assertIsNone((await lookup())["earlier_wording"])
+        self.store.db.execute("UPDATE segments SET programme_key=? WHERE id=?",
+                              (voices[2]["programme_key"], voices[2]["id"]))
+        self.store.db.execute("UPDATE segments SET status='skipped' WHERE id=?", (voices[1]["id"],))
+        self.assertIsNone((await lookup())["earlier_wording"])
+        await self.review(EDITOR, **draft, decision="revise", feedback="이전 소개를 살려주세요.")
+        await self.call(EDITOR, "radio_scripts", grant=event, aired_phrase=phrase, rejected=True)
+
     async def test_recent_host_lines_require_a_complete_uninterrupted_start(self):
         ref = await self.draft()
         await self.review(EDITOR, **ref, decision="approve")

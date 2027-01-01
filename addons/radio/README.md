@@ -294,6 +294,16 @@ participating Keepers through Patchbay cables.
   introduction with what listeners were told earlier. The first version
   can also be wrong. Check the underlying source before approving a claim.
 
+  For a phrase that may have aired between those lines, the assigned
+  reviewer can call `radio_scripts` again with the same review invitation
+  and `aired_phrase`. Copy the exact phrase from the current draft, including
+  spaces and punctuation, with at least three non-space characters and at
+  most 64 characters in total. This separate read returns `earlier_wording`
+  with just the aired text and end time of the latest matching approved
+  presenter line in this uninterrupted show, or null. It excludes listener
+  requests, panel exchanges, excerpts and newsroom copy. The lookup neither
+  opens the draft for review nor changes the three choices for self-review.
+
   For the next scripted `radio_speak`, optionally send a private `self_review`
   with the chosen line's `voice_segment_id`, an `observation` about what the
   line or reply revealed and a `change` explaining what to keep or adjust. Each note is one line

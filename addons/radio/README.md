@@ -3804,13 +3804,20 @@ jq -n --rawfile station /path/to/radio-data/station.toml \
 
 A running MASC starts the published station at once, which
 pauses the programme for about half a minute, so install between presenter turns.
-An upgrade removes no older package. The next publish by hand does.
+An automatic upgrade keeps older packages. A manual publication can remove
+older packages owned by that configuration, subject to `--keep-releases`.
 Everything below is for a first installation, for changed options and for a
 station with another name.
 
-Use `scripts/install-radio` for a manual installation. The shell entry point
-passes the checkout and your arguments to `masc-addon-worker radio-install`
-on PATH. The OCaml publisher stages the programs, validates the planned
+Before publishing by hand, install MASC from the commit you intend to
+publish. Check that `command -v masc-addon-worker` points to that installation.
+`scripts/install-radio` runs `masc-addon-worker radio-install` from `PATH`.
+The publisher does not check whether its own build matches that commit.
+`--patchbay-worker` selects the copy that goes into the station package.
+If installing MASC already upgraded the station, take a fresh preview
+before making further changes.
+
+The OCaml publisher stages the programs, validates the planned
 wiring, creates any missing signing keys and promotes the package. It
 records the interpreter path for the current broadcast worker without
 starting that interpreter during publication.

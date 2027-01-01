@@ -8,6 +8,7 @@ import { keeperChats } from '../src/test-support/keeper-chats.ts'
 import { measuredIn, placeAt } from '../../tools/design/src/serve/place.ts'
 import { tar } from '../../tools/design/src/carry/tar.ts'
 import { readDesignArea } from './theme-design-near.mjs'
+import { showPage } from './theme-inspection.mjs'
 import { focusTransfers, observeGesture } from './studio-gesture.mjs'
 
 // As long as a note of three directions gets.
@@ -21,7 +22,7 @@ const NOTE = '세 방향을 두고 첫째를 그렸습니다. 첫째는 시각�
 
 // Produce real PNG files locally in the same browser. No project data leaves the fixture.
 async function card(page, colour, title) {
-  await page.setContent(`<html lang="ko"><style>
+  await showPage(page, `<html lang="ko"><style>
     * { box-sizing:border-box } body { margin:0; font:16px/1.5 sans-serif }
     article { width:360px; padding:24px; color:white; background:${colour} }
     h1 { margin:28px 0 0; font-size:34px } p { margin:8px 0 }

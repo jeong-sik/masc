@@ -9,6 +9,7 @@ import { pages } from '../fixtures/design-flow/pages.ts'
 import { designDraftLink } from '../src/routes/paths.ts'
 import { aDraft, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { showPage } from './theme-inspection.mjs'
 
 export async function checkDesignFlow({ page, origin, size, capture }) {
   const installation = 'studio', design = 'basketball', frame = '390'
@@ -16,7 +17,7 @@ export async function checkDesignFlow({ page, origin, size, capture }) {
   const drafts = []
   await page.setViewportSize({ width: 390, height: 844 })
   for (const body of pages) {
-    await page.setContent(body)
+    await showPage(page, body)
     const image = await page.screenshot({ scale: 'css' })
     const picture = await sha256(image)
     const shot = { frame, width: 390, height: 844, picture, glance: picture }

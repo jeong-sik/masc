@@ -4,6 +4,7 @@ import { readPng } from '../../tools/design/src/eyes/png.ts'
 import { designDraftLink } from '../src/routes/paths.ts'
 import { aDraft, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { showPage } from './theme-inspection.mjs'
 
 // All that goes by the window: a first screen of its height, a bar that sticks to its top and one that is fixed to its
 // bottom. What a person can have set otherwise than the browser that draws. And lines whose height is left to the letters,
@@ -87,7 +88,7 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
   const installation = 'studio', design = 'slow-bread', owner = 'bakery'
   const [frame, drawnIn, setTo] = size === 'phone' ? ['390', 'light', 'dark'] : ['1440 dark', 'dark', 'light']
   await page.emulateMedia({ colorScheme: drawnIn, reducedMotion: 'no-preference' })
-  await page.setContent(pageWith('', words))
+  await showPage(page, pageWith('', words))
   const letter = await page.locator('b').boundingBox()
   // As the engine draws a wide page, with one point for a pixel on every screen.
   const picture = await page.screenshot({ fullPage: true, scale: 'css' })

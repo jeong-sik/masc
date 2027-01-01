@@ -6,7 +6,7 @@ import { aDraft, aRound, designStudio, sha256 } from '../src/test-support/design
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { keeperChats } from '../src/test-support/keeper-chats.ts'
 import { FACETS } from '../src/workspaces/design-board/design-answers.ts'
-import { fullyVisible, isMacWebKit, resizeDashboard, tabKey } from './theme-inspection.mjs'
+import { fullyVisible, isMacWebKit, resizeDashboard, showPage, tabKey } from './theme-inspection.mjs'
 
 // 200 characters are the most that `design_show` takes, of a question and of the reason for it.
 const LONGEST_QUESTION = '경기 안내를 동네 게시판에 붙이고 휴대폰으로도 보냅니다. 게시판은 지나가면서 멀리서 보고, '
@@ -48,7 +48,7 @@ export async function drawQuestionSheets(browser) {
     const tab = await browser.newPage({ viewport })
     try {
       for (const [index, html] of sheets.entries()) {
-        await tab.setContent(html)
+        await showPage(tab, html)
         const title = await tab.locator('h1').evaluate(async title => {
           await document.fonts.ready
           const { x, y, width, height } = title.getBoundingClientRect()

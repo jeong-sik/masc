@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { routed } from '../../test-support/routed-screen'
-import { answer, answering, NO_CONTENT, RECORDED_SINCE_MS, writes } from './credentials.test-fixture'
+import { answer, answering, NO_CONTENT, RECORDED_SINCE_MS, wireCredentials, wirePerson, wireSession, writes } from './credentials.test-fixture'
 import { AccountWorkspace } from './index'
 import { wireAccess, wireMember, wireMembers, wirePermissionSet, wirePermissionSets } from './members.test-fixture'
 import { endedWords, formatUtcTime, HELD_WORDS, THIS_BROWSER_ENDS_WORDS } from './words'
@@ -47,6 +47,7 @@ describe('Account → 구성원', () => {
 
   afterEach(() => {
     render(null, { container })
+    bumpSessionEpoch()
     container.remove()
     vi.restoreAllMocks()
   })
@@ -80,6 +81,127 @@ describe('Account → 구성원', () => {
     expect(writes(sent)).toEqual([])
     await press(MEMBER, 'confirm-disable')
     await waitFor(() => expect(writes(sent)).toEqual([DISABLE(MEMBER)]))
+  })
+
+  it.each([
+    ['another member', () => answer({ user_id: ME, status: 'disabled' })],
+    ['the old status', () => answer({ user_id: MEMBER, status: 'active' })],
+    ['a conflicting error', () => answer({ user_id: MEMBER, status: 'disabled', error: 'failed' })],
+    ['an interim answer', () => answer({ user_id: MEMBER, status: 'disabled' }, 202)],
+    ['a lost answer', async () => { throw new Error('connection closed') }],
+  ] as const)('rechecks a disable with %s and sends it only once', async (_what, respond) => {
+    let disabled = false
+    const sent = await openWith({
+      'GET /api/v1/auth/members': () => answer(wireMembers(wireMember(MEMBER, { status: disabled ? 'disabled' : 'active' }))),
+      [DISABLE(MEMBER)]: () => { disabled = true; return respond() },
+    })
+    await press(MEMBER, 'open-disable')
+    const submit = action(MEMBER, 'confirm-disable')!
+    await act(async () => { fireEvent.click(submit); fireEvent.click(submit) })
+    await waitFor(() => expect(action(MEMBER, 'enable')).not.toBeNull())
+    expect(writes(sent)).toEqual([DISABLE(MEMBER)])
+    expect(shellToasts.value.at(-1)).toMatchObject({ tone: 'warning' })
+    expect(shellToasts.value.some(toast => toast.tone === 'success')).toBe(false)
+  })
+
+  it('distinguishes ending a different member’s credentials from a measured count of zero', async () => {
+    const sent = await openWith({
+      [END_ALL(MEMBER)]: () => answer({ user_id: ME, ended_sessions: 0, ended_pats: 0 }),
+    })
+    await press(MEMBER, 'open-end-credentials')
+    await press(MEMBER, 'confirm-end-credentials')
+    await waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('warning'))
+    expect(writes(sent)).toEqual([END_ALL(MEMBER)])
+    expect(action(MEMBER, 'confirm-end-credentials')).toBeNull()
+  })
+
+  it('keeps an unknown credential end locked through failed and interim reads', async () => {
+    let sentEnd = false, membersReady = false, credentialsReady = false
+    const current = wireCredentials({
+      people: [wirePerson(MEMBER)],
+      sessions: [wireSession('after-the-request', { user_id: MEMBER })],
+    })
+    const sent = await openWith({
+      'GET /api/v1/auth/members': () => sentEnd && !membersReady
+        ? answer({ error: 'members unavailable' }, 503)
+        : answer(wireMembers(wireMember(MEMBER), wireMember(ME, { role: 'admin' }))),
+      'GET /api/v1/auth/credentials': () => answer(current, credentialsReady ? 200 : 202),
+      [END_ALL(MEMBER)]: () => { sentEnd = true; throw new Error('response lost') },
+    })
+    const refresh = () => act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="account-members-tab"] .refresh-btn')!)
+    })
+    await press(MEMBER, 'open-end-credentials')
+    await press(MEMBER, 'confirm-end-credentials')
+    await waitFor(() => expect(action(MEMBER, 'open-end-credentials')?.disabled).toBe(true))
+    expect(action(ME, 'open-end-credentials')?.disabled).toBe(false)
+    await press(MEMBER, 'open-end-credentials')
+    expect(action(MEMBER, 'confirm-end-credentials')).toBeNull()
+    membersReady = true
+    await refresh()
+    await waitFor(() => expect(action(MEMBER, 'open-end-credentials')?.disabled).toBe(true))
+    credentialsReady = true
+    await refresh()
+    await waitFor(() => expect(action(MEMBER, 'open-end-credentials')?.disabled).toBe(false))
+    expect(shellToasts.value.at(-1)).toMatchObject({ tone: 'info', message: expect.stringContaining('로그인 1개') })
+    expect(action(MEMBER, 'confirm-end-credentials')).toBeNull()
+    expect(writes(sent)).toEqual([END_ALL(MEMBER)])
+  })
+
+  it.each(['before', 'after'] as const)('preserves the per-member lock on leaving %s an uncertain answer', async when => {
+    let arrive!: (reply: Response) => void
+    const reply = new Promise<Response>(resolve => { arrive = resolve })
+    let reads = 0
+    const sent = await openWith({
+      'GET /api/v1/auth/pats': () => answer({ recorded_since_ms: RECORDED_SINCE_MS, pats: [] }),
+      'GET /api/v1/auth/credentials': () => { reads++; return answer({ error: 'not ready' }, 503) },
+      [END_ALL(MEMBER)]: () => reply,
+    })
+    const visit = async (subroute: 'members' | 'pats') => {
+      await act(async () => {
+        render(routed(AccountWorkspace, { subroute, onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      })
+      if (subroute === 'pats') expect(container.querySelector('[data-testid="account-members-tab"]')).toBeNull()
+      else await waitFor(() => expect(action(MEMBER, 'open-end-credentials')).not.toBeNull())
+    }
+    const fail = () => act(async () => { arrive(answer(null, 202)) })
+    await press(MEMBER, 'open-end-credentials')
+    await press(MEMBER, 'confirm-end-credentials')
+    if (when === 'after') {
+      await fail()
+      await waitFor(() => expect(reads).toBe(1))
+    }
+    await visit('pats')
+    await visit('members')
+    expect(action(MEMBER, 'open-end-credentials')?.disabled).toBe(true)
+    if (when === 'before') await fail()
+    await waitFor(() => expect(reads).toBe(when === 'before' ? 1 : 2))
+    await waitFor(() => expect(action(MEMBER, 'open-end-credentials')?.disabled).toBe(true))
+    expect(action(ME, 'open-disable')?.disabled).toBe(false)
+    await press(MEMBER, 'open-end-credentials')
+    expect(action(MEMBER, 'confirm-end-credentials')).toBeNull()
+    expect(writes(sent)).toEqual([END_ALL(MEMBER)])
+    // Even the same account in another session starts fresh.
+    await visit('pats')
+    await act(async () => { bumpSessionEpoch() })
+    const prior = reads
+    await visit('members')
+    expect(action(MEMBER, 'open-end-credentials')?.disabled).toBe(false)
+    expect(reads).toBe(prior)
+  })
+
+  it('does not report a grant on a member role or a deletion on 200', async () => {
+    const sent = await openWith({
+      [`POST /api/v1/auth/members/${MEMBER}/grant-admin`]: () => answer({ user_id: MEMBER, role: 'member' }),
+      [DELETE(MEMBER)]: () => answer(null),
+    })
+    for (const step of ['grant-admin', 'delete']) {
+      await press(MEMBER, 'open-' + step)
+      await press(MEMBER, 'confirm-' + step)
+      await waitFor(() => expect(action(MEMBER, 'open-' + step)?.disabled).toBe(false))
+    }
+    expect(writes(sent)).toEqual([`POST /api/v1/auth/members/${MEMBER}/grant-admin`, DELETE(MEMBER)])
+    expect(shellToasts.value.map(toast => toast.tone)).toEqual(['warning', 'warning'])
   })
 
   it('ends everything of a person only after the confirmation, and says how much it was', async () => {
@@ -203,6 +325,36 @@ describe('Account → 구성원', () => {
     expect(lastUse('u-founder')).toContain(formatUtcTime(RECORDED_SINCE_MS))
   })
 
+  it('requires an explicit first permission set and abandons the choice after an unconfirmed change', async () => {
+    const sent = await openWith({
+      ...having([wireMember(MEMBER)], wirePermissionSet('ps-first'), wirePermissionSet('ps-picked')),
+      [ATTACH(MEMBER)]: () => new Response(null, { status: 202 }),
+    })
+    const selector = () => row(MEMBER).querySelector<HTMLSelectElement>('[data-action="select-permission-set"]')!
+    expect(selector().value).toBe('')
+    expect(action(MEMBER, 'attach-permission-set')?.disabled).toBe(true)
+    await act(async () => { fireEvent.change(selector(), { target: { value: 'ps-picked' } }) })
+    await press(MEMBER, 'attach-permission-set')
+    await waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('warning'))
+    expect(writes(sent)).toEqual([ATTACH(MEMBER)])
+    expect(sent.find(({ route }) => route === ATTACH(MEMBER))?.body).toBe('{"permission_set_id":"ps-picked"}')
+    await waitFor(() => expect(selector().value).toBe(''))
+    expect(action(MEMBER, 'attach-permission-set')?.disabled).toBe(true)
+  })
+
+  it('does not confirm a revocation under a different cause', async () => {
+    const revoke = `POST /api/v1/auth/members/${MEMBER}/revoke-admin`
+    const sent = await openWith({
+      ...having([wireMember(MEMBER, { role: 'admin' })]),
+      [revoke]: () => answer({ user_id: MEMBER, role: 'member', cause: 'operational' }),
+    })
+    await press(MEMBER, 'open-revoke-admin')
+    await pickCause('security_incident')
+    await act(async () => { fireEvent.submit(container.querySelector('[data-testid="revoke-admin-form"]')!) })
+    await waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('warning'))
+    expect(writes(sent)).toEqual([revoke])
+  })
+
   it('replaces the set of a person in one request', async () => {
     const sent = await openWith({
       ...having([wireMember(MEMBER)], wirePermissionSet('ps-held', { holders: [MEMBER] }), wirePermissionSet('ps-other')),
@@ -292,7 +444,7 @@ describe('Account → 구성원', () => {
     ] as const)('is on the screen before a %s', async (_what, request, open, confirm) => {
       const sent = await openWith({
         [ACCESS(MEMBER)]: () => answer(HAS_EVERYTHING),
-        [request]: () => answer({ user_id: MEMBER, status: 'disabled' }),
+        [request]: () => request === DELETE(MEMBER) ? new Response(null, { status: NO_CONTENT }) : answer({ user_id: MEMBER, status: 'disabled' }),
       })
       const { ends, stays } = await lists(open)
       expect(numbers(ends)).toEqual(ENDS)
@@ -300,7 +452,8 @@ describe('Account → 구성원', () => {
       expect(stays).toContain('keeper-of-the-person')
       expect(writes(sent)).toEqual([])
       await press(MEMBER, confirm)
-      await waitFor(() => expect(writes(sent)).toEqual([request]))
+      await waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('success'))
+      expect(writes(sent)).toEqual([request])
     })
 
     // The guests, the loans and the Slack accounts of a disabled person come back when the person does.

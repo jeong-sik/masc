@@ -325,7 +325,11 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
     expect(playerRow.querySelector('[data-action="attach-permission-set"]')).toBeNull()
     expect(playerRow.querySelector('[data-action="open-detach-permission-set"]')).toBeNull()
 
-    // Attach to unattached member
+    // Even a single available set requires a choice.
+    const free = container.querySelector('[data-member-id="member-free"]')!
+    expect(free.querySelector<HTMLButtonElement>('[data-action="attach-permission-set"]')?.disabled).toBe(true)
+    fireEvent.change(free.querySelector('[data-action="select-permission-set"]')!, { target: { value: 'ps-ro' } })
+    await waitFor(() => expect(free.querySelector<HTMLButtonElement>('[data-action="attach-permission-set"]')?.disabled).toBe(false))
     fireEvent.click(container.querySelector('[data-member-id="member-free"] [data-action="attach-permission-set"]')!)
     await waitFor(() => {
       expect(container.querySelector('[data-member-id="member-free"] [data-member-permission-set="ps-ro"]')).not.toBeNull()

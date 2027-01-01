@@ -17,6 +17,37 @@ from radio_tools import LISTENER_HOURS_DEFAULT, LISTENER_HOURS_MAX
 from search import AutomaticFiles
 from shift_log import aired_dialogue, on_air_today, previous_shift_id
 from song_choices import song_choices
+from station_breaks import StationService
+
+
+def _timed_notice(air: AirEngine, st: StationConfig, ch: ChannelConfig, cut: float, end: int) -> dict | None:
+    """Check the window at song end and the following station minute, within this show."""
+    reel = air.breaks
+    if cut >= end or not reel or reel.suspended or air.breaks_error:
+        return None
+    current = StationService(air.store, ch.id, st, cut)
+    following = (current.following if st.timed_minutes else
+                 reel.next_timed_at(ch.id, cut, st.tz(), st.timed_window_seconds, until=end))
+    for edge, until in ((cut, following or end), (following, end)):
+        if edge is None or edge >= end:
+            break
+        service = current if edge == cut else StationService(air.store, ch.id, st, edge)
+        if st.timed_minutes and not service.open:
+            continue
+        # A spot that aired late last hour can finish its rest inside
+        # this window. Check only those instants, using the same rotation
+        # and remaining-time checks as at the opening.
+        retries = {last + st.timed_rest_seconds for b in service.bookings(reel)
+                   if (last := service.recent.get(b.clip.filename)) is not None
+                   and edge < last + st.timed_rest_seconds < min(end, until, b.slot + st.timed_window_seconds)}
+        for at in (edge, *sorted(retries)):
+            check = service if at == edge else StationService(air.store, ch.id, st, at)
+            room = air._booking_room(ch, at, end, queued=False)
+            booking = next(check.playable(reel, room.material, observe=True), None)
+            if booking and booking.slot <= edge:
+                # Show room up to the scheduled minute, never promise a late start.
+                return {"opens_at": booking.slot, "seconds_after_track": max(0, int(booking.slot - cut))}
+    return None
 
 
 def _followup_call(ch: ChannelConfig, ask: dict, revision: str, *, prepared: bool) -> dict:
@@ -458,6 +489,13 @@ def status_payload(
                                          panel_return=panel_return):
             status["channel"]["music_reserve"] = reserve
     if actor and actor == active_host:
+        if (show and cur and cur["kind"] == SegmentKind.TRACK and not air.config.last_error
+                and channel_break["state"] == BreakState.UNCOVERED and not channel_break["request_holds_fill"]
+                and not count and not open_asks and not channel_break.get("song_reserved")
+                and my_active_shift and my_active_shift["channel"] == ch.id and not my_active_shift["pending_script"]
+                and not (air.stage_active_fn and air.stage_active_fn(ch.id, now))
+                and (notice := _timed_notice(air, st, ch, cur["ends_at"], slot_end))):
+            channel_break["timed_notice"] = notice
         notes = air.scripts.presenter_notes(ch, actor, now, for_author=True)
         status["channel"].update(notes)
         if (recent := notes.get("recent_host_lines")) and air.story_due(ch, actor, now, recent=recent):

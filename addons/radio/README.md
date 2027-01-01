@@ -3626,12 +3626,18 @@ python3 scripts/install-radio.py "$@" --presenter-review script_verdict --dry-ru
 
 The station commits the handoff with the new presenter revision. It fetches
 cited articles outside the write transaction and checks the programme,
-revision and permissions again before keeping the question. `radio_scripts`
+revision and permissions again before keeping the question. While it reads,
+the first request page carries `preparing: true` even if its list is empty.
+The host asks again during routine maintenance. Neither a new submission
+nor another tool call is needed. `radio_scripts`
 shows the requested round, question ID, times and outcome under `judgment`.
 For a prepared question, the author and operator can inspect
 `judgment.sources_not_fetched` for this round's original URLs and failure
 reasons. The station checks excerpt rights again on every page. If rights
-are withdrawn, the host cannot retrieve that excerpt on a later page.
+are withdrawn, the host cannot retrieve that excerpt on a later page. If
+the excerpt is still unavailable on the next playout check, `radio_scripts`
+shows `cancellation_reason = "excerpt_withdrawn"`. The station drops the open
+question and the next approved script can be recorded.
 `delivery` describes a separate notice. A missing notice says nothing about
 the judgment. Editing the patch changes who can receive the next question.
 
@@ -3647,6 +3653,15 @@ To return new presenter copy to invitations, publish with
 questions have been answered or their authors cancel them. Once the station
 uses invitations, revise any unjudged draft for the editor or cancel it.
 Submitting the same words cannot open a new round on the old patch.
+
+**Before rolling the server back**, finish or cancel every outstanding patch
+review and let approved scripts finish recording. Re-publish the previous
+compatible station package with its matching publisher and worker while
+the current server is still running. Check that the server can load that
+package and see the station's tools before switching server versions.
+Changing only `--presenter-review` leaves `route = "patch"` in the new
+package. An older server that does not recognize the field will reject
+that manifest even in invitation mode.
 
 - The walk judges with the instructions and the models of the Keeper that its
   `keeper` names. Name a Keeper who writes scripts, and that Keeper approves their

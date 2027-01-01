@@ -20,6 +20,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -27,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 import test_radio_news_in_ocaml as news  # noqa: E402
 import test_radio_panel_in_ocaml as panel  # noqa: E402
+import test_radio_report_excerpt as excerpts  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from inputs import SpeechUnavailable  # noqa: E402
 from models import PlaybackMode, PresenterReview, SegmentStatus, SignalKind, binding_id, identity  # noqa: E402
@@ -1073,6 +1075,61 @@ default_host = "host-a"
         self.assertEqual(desk._get(script)["state"], "queued")
         desk.record_approved("main", self.now)
         self.assertEqual(self.voice.calls, [("host-a", revised)])
+
+    async def test_withdrawn_excerpt_is_withheld_then_frees_the_next_recording(self):
+        # Use a full day away from its end. The native desk reads the real
+        # clock, while the playout fixture keeps the submission time.
+        zone = "UTC" if time.gmtime(self.now).tm_hour < 12 else "Asia/Seoul"
+        self.cfg.write_text(f"""
+[station]
+script_delivery = "scripted"
+timezone = "{zone}"
+[participants]
+hosts = ["host-a"]
+newsroom = ["news-ed"]
+news_editor = "news-ed"
+[[channels]]
+id = "main"
+name = "Main"
+default_host = "host-a"
+[[channels.shows]]
+start_hour = 0
+end_hour = 24
+title = "Studio"
+host = "host-a"
+""", encoding="utf-8")
+        self.cfg_live.reload_strict()
+        station = self.cfg_live.station
+        _, start, _ = station.channel("main").current_show(self.now, station.tz())
+        slot = {"channel": "main", "slot_start": start}
+        policy = self.root / "report-sources.json"
+        policy.write_text(json.dumps({"publishers": {"report.example.org": excerpts.SOURCE}}))
+        policy.chmod(0o600)
+        brief = await self.call("news-ed", "radio_newsroom", action="brief", **slot)
+        with patch("report_excerpt.youtube_metadata", return_value={"author_url": excerpts.SOURCE["channel_url"]}):
+            prepared = await self.call("news-ed", "radio_newsroom", action="prepare", **slot,
+                                       brief_revision=brief["brief_revision"], body="전시실을 돌아봅니다.",
+                                       excerpt=excerpts.REPORT)
+        excerpt = prepared["preparation"]["excerpt"]
+        draft = await self.call("host-a", "radio_speak", **excerpts.INTRO, excerpt_id=excerpt["id"])
+        question, = await self.waiting()
+        self.assertEqual(json.loads(question["messages"][0]["text"])["excerpt"]["id"], excerpt["id"])
+        words = "다음 소식입니다. 창가에 눈이 내리기 시작했습니다."
+        later = await self.file(words)
+        policy.write_text('{"publishers":{}}')
+        available, = await self.waiting()
+        self.assertEqual(available["request_id"], f"{later['script_id']}-1-1")
+        self.assertTrue(await self.bring(available["request_id"]))
+        self.assertEqual(self.air.scripts._unrecorded("main"), [])
+        await self.air.tick()
+        await asyncio.gather(*self.air.scripts.recordings.values())
+        for who in ("host-a", None):
+            saved = await self.call(who, "radio_scripts", script_id=draft["script_id"])
+            self.assertEqual((saved["state"], saved["cancellation_reason"], saved["judgment"]["outcome"]),
+                             ("cancelled", "excerpt_withdrawn", "dropped"))
+        self.assertTrue(await self.bring(question["request_id"]))
+        self.assertEqual(await self.waiting(), [])
+        self.assertEqual(self.voice.calls, [("host-a", words)])
 
     async def test_the_author_reads_the_retrieval_failure_for_this_round_only(self):
         words = "도서관 반납 안내를 준비했습니다."

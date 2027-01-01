@@ -152,10 +152,24 @@ type refusal =
   | Guests_wait_for_no_song
   | Not_saved of Laws.refusal
 
-let revision slot notes asked =
+let revision db slot notes asked =
+  (* Only the order and the editorial choices belong to the revision.
+     Playback eligibility and catalogue metadata can change during a show. *)
+  let choice row =
+    let* track = Db.text_at row 0 in
+    let* reason = Db.text_at row 1 in
+    let* author = Db.text_at row 2 in
+    Ok (`List [ `String track; `String reason; `String author ]) in
+  let* songs =
+    Database.rows db
+      "SELECT track_id, reason, chosen_by FROM show_songs \
+       WHERE channel = ? AND slot_start = ? AND programme = ? ORDER BY position"
+      (place slot @ [ Db.text slot.name ]) choice in
+  let selected = match songs with [] -> [] | _ -> [ `List songs ] in
   digest
     ([ `String slot.name; `Int notes.last ]
-     @ Option.fold asked ~none:[] ~some:(fun { edition; _ } -> [ `String edition ]))
+     @ Option.fold asked ~none:[] ~some:(fun { edition; _ } -> [ `String edition ])
+     @ selected)
 
 let the_operator = "operator"
 
@@ -220,7 +234,7 @@ let save db zone slot ~asked ~author ~revision:read edit ~at =
   let file = Database.reading db in
   let* versions = trouble (versions file slot) in
   let* before = trouble (notes_of file slot versions) in
-  let* current = trouble (revision slot before asked) in
+  let* current = trouble (revision file slot before asked) in
   let* () = if String.equal current read then Ok () else Error Changed_meanwhile in
   let name = Option.value author ~default:the_operator in
   let* words, songs_first, research, excerpt = match edit with

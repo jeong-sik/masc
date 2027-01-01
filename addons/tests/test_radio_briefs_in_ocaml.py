@@ -41,6 +41,7 @@ import report_excerpt  # noqa: E402
 import test_radio_signals_in_ocaml as signals  # noqa: E402
 import test_radio_station_in_ocaml as stations  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
+from reserve_music import MusicReserve  # noqa: E402
 from show_songs import ShowSongs  # noqa: E402
 from store import RadioStore  # noqa: E402
 
@@ -126,6 +127,7 @@ class Air:
     heartbeat: float | None = None
     covers: dict[tuple[str, int], tuple[str, str]] = field(default_factory=dict)
     show_songs: ShowSongs = field(init=False)
+    reserve: MusicReserve = field(default_factory=MusicReserve)
 
     def __post_init__(self) -> None:
         self.show_songs = ShowSongs(self)
@@ -757,6 +759,27 @@ class BriefsInOcaml(unittest.TestCase):
         for kind in (*(f"edit: {why}" for why in REASONS), "asked before", "still asks: True", "plan still asked: True",
                      "plan: withdrawn", "plan: nothing", "notes with excerpt", "notes with music_research"):
             self.assertIn(kind, done)
+
+    def test_the_song_list_is_part_of_the_revision_on_both_desks(self) -> None:
+        weeks = Weeks(self, random.Random(62_950), self.folder, Counter())
+        self.addCleanup(weeks.ocaml.close)
+        self.addCleanup(weeks.python.kept.store.close)
+        slot = weeks.slots()[0]
+        request = ["brief", str(weeks.file), str(weeks.rights), weeks.place(slot), weeks.next_desk(slot), None]
+        self.assertIn("ok", weeks.ask(request))
+        weeks.ask(["run", "INSERT INTO tracks(id,source,artist,title,seconds,added_at) "
+                          "VALUES('ABCDEFGHIJK','youtube','하늘','먼 바다',221,0)"])
+        weeks.ask(["run", "INSERT INTO show_songs(channel,slot_start,position,slot_end,programme,"
+                          "track_id,reason,chosen_by,chosen_at) "
+                          f"VALUES('{slot.channel}',{slot.start},0,{slot.end},'{slot.key}',"
+                          "'ABCDEFGHIJK','교대 전 마지막 곡','ann',0)"])
+        edit = {"body": "밤 근무를 마친 분이 보내 준 이야기"}
+        self.assertEqual(weeks.edit(slot, None, edit), {"refused": "stale_brief"})
+        self.assertIn("ok", weeks.ask(request))
+        weeks.ask(["run", "UPDATE show_songs SET reason='다음 진행자가 이어받는 곡'"])
+        self.assertEqual(weeks.edit(slot, None, edit), {"refused": "stale_brief"})
+        self.assertIn("ok", weeks.ask(request))
+        self.assertIn("ok", weeks.edit(slot, None, edit))
 
     def test_both_take_the_same_sources(self) -> None:
         rng = random.Random(62_951)

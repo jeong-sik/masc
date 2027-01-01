@@ -87,8 +87,9 @@ type refusal =
   | Guests_wait_for_no_song
   | Not_saved of Radio_briefs_laws.refusal
 
-val revision : slot -> notes -> asked option -> (string, string) result
-(** Whoever saves names the revision that they have read. *)
+val revision : Radio_store_database.t -> slot -> notes -> asked option -> (string, string) result
+(** Read in the same snapshot as the notes. The revision covers the current
+    assignment and the ordered song choices for this occurrence. *)
 
 val save :
   Radio_store_database.writing -> Iana_zone.t -> slot -> asked:asked option -> author:string option ->

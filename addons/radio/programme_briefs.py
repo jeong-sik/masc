@@ -447,15 +447,19 @@ class ProgrammeBriefs:
             })
         return work
 
-    def _revision(self, slot, version, st, now):
+    def _revision(self, slot, version, st, now, songs):
+        # A list edit replaces every row without writing a new programme_brief.
+        # Include the team's choices in order, never transient playback eligibility.
+        choices = [(s["track_id"], s["reason"], s["chosen_by"]) for s in songs]
+        selected = [choices] if choices else []
         # A transfer, withdrawal, or start of playout retires the pre-show
         # assignment. Keep the team's work but require a fresh read.
         if slot.music_editor and self.store.mode() == PlaybackMode.LIVE:
             active = self._active_desk(st, st.channel(slot.channel), now, self._assignments())
             if active and active[0] == slot:
-                return {"brief_revision": identity(slot.key, version, active[1]),
+                return {"brief_revision": identity(slot.key, version, active[1], *selected),
                         "music_editor": slot.music_editor}
-        return {"brief_revision": identity(slot.key, version)}
+        return {"brief_revision": identity(slot.key, version, *selected)}
 
     def _resolve(self, actor, channel, start):
         st = self.air.config.station
@@ -470,9 +474,9 @@ class ProgrammeBriefs:
     def open_to_edit(self, actor, channel, start, revision):
         """The show, the time and its current revision, for someone who read that revision."""
         slot, now, version, _, st = self._resolve(actor, channel, start)
-        current = self._revision(slot, version, st, now)
+        current = self._revision(slot, version, st, now, self.air.show_songs.of(slot))
         if revision != current["brief_revision"]:
-            raise Refusal("stale_brief", "Read the current programme and copy before editing")
+            raise Refusal("stale_brief", "Read the current brief and its song list before editing")
         return slot, now, current
 
     def _view(self, slot, version, note, st, now, *, window):
@@ -480,7 +484,7 @@ class ProgrammeBriefs:
         return {"channel": slot.channel, "slot_start": slot.start, "slot_end": slot.end,
                 "programme": slot.title, "host": slot.host, "panelists": list(slot.panel),
                 "music_window": window,
-                **self._revision(slot, version, st, now), "preparation": note,
+                **self._revision(slot, version, st, now, songs), "preparation": note,
                 **({"song_list": songs} if songs else {})}
 
     async def handle(self, actor, args, mark_effect):

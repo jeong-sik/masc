@@ -88,7 +88,7 @@ let asked db = function
 
 let view db (station : Config.t) rights slot desk (notes : Briefs.notes) ~years_ago =
   let* asked = asked db desk in
-  let* revision = Briefs.revision slot notes asked in
+  let* revision = Briefs.revision db slot notes asked in
   let* months = Briefs.window station.zone slot notes ~years_ago in
   let* note = match notes.now with
     | None -> Ok `Null

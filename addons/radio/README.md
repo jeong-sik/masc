@@ -3126,6 +3126,12 @@ and `songs`, each with its `track_id` and a one-line `reason`. Every call replac
 whole list, and `songs=[]` clears it. The team reads it as `show.song_list`. Listeners
 do not see it, and the reasons are never spoken.
 
+The revision covers the order, reasons and authors of the team's selections.
+After changing the list, read `brief` again before another edit. If another
+editor changed it while you worked, `stale_brief` leaves their changes in place.
+Read the current note and list together and keep the choices that still belong.
+A song becoming eligible for automatic play does not itself retire the revision.
+
 When the [music reserve](#music-during-extended-presenter-delays) needs a song, it takes
 the first one on the list that it may play now. If none is free, it picks as it does
 without a list. It still plays only songs that a presenter introduced before in an

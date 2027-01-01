@@ -115,5 +115,5 @@ let open_to_edit db (station : Config.t) ~channel ~start ~outputs ~actor ~now =
   | May_edit ->
     let* notes = Command.failed (Briefs.notes db show.slot) in
     let* asked = Command.failed (asked db station channel ~outputs ~now show) in
-    let+ revision = Command.failed (Briefs.revision show.slot notes asked) in
+    let+ revision = Command.failed (Briefs.revision db show.slot notes asked) in
     { show; notes; asked; revision }

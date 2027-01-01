@@ -159,6 +159,51 @@ id = "cinema"''')
         await self.choose()
         self.assertNotIn("song_list", (await self.call("host-a", "radio_status", channel="main"))["channel"]["show"])
 
+    async def test_a_presenter_cannot_erase_an_editors_later_choices(self):
+        slot = {"channel": "main", "slot_start": self.show_at(self.now)}
+
+        async def read():
+            return await self.call("host-a", "radio_newsroom", action="brief", **slot)
+
+        async def replace(revision, songs, *, refused=False):
+            return await self.call("host-a", "radio_newsroom", action="choose_songs", **slot,
+                                   brief_revision=revision, songs=songs, refused=refused)
+
+        empty = await read()
+        await self.choose(self.sea, self.train)
+        old = await read()
+        await self.choose(self.train, self.sea)
+        for earlier in (empty, old):
+            error = await replace(earlier["brief_revision"], [], refused=True)
+            self.assertEqual(error["code"], "stale_brief")
+        live = await read()
+        self.assertEqual([item["track_id"] for item in live["song_list"]], [self.train["id"], self.sea["id"]])
+        songs = [{"track_id": item["track_id"], "reason": item["reason"]} for item in live["song_list"]]
+        await replace(live["brief_revision"], songs)
+        adopted = await read()
+        self.assertTrue(all(item["chosen_by"] == "host-a" for item in adopted["song_list"]))
+        await replace(live["brief_revision"], [], refused=True)
+        songs[0]["reason"] = "두 번째 후렴부터 들리는 기타"
+        await replace(adopted["brief_revision"], songs)
+        await replace(adopted["brief_revision"], [], refused=True)
+        kept = await read()
+        self.assertEqual(kept["song_list"][0]["reason"], songs[0]["reason"])
+        await replace(kept["brief_revision"], [])
+        self.assertNotIn("song_list", await read())
+
+    async def test_playback_changes_do_not_cancel_an_edit_in_progress(self):
+        self.configure()
+        await self.prepare()
+        await self.choose(self.sea)
+        slot = {"channel": "main", "slot_start": self.show_at(self.now)}
+        before = await self.call("editor", "radio_newsroom", action="brief", **slot)
+        self.assertFalse(before["song_list"][0]["plays_without_a_presenter"])
+        await self.introduce(self.sea)
+        current = await self.call("editor", "radio_newsroom", action="brief", **slot)
+        self.assertTrue(current["song_list"][0]["plays_without_a_presenter"])
+        await self.call("editor", "radio_newsroom", action="choose_songs", **slot,
+                        brief_revision=before["brief_revision"], songs=[])
+
     async def test_a_refused_list_leaves_the_last_one(self):
         await self.choose(self.sea)
         unknown = {"id": "ZZZZZZZZZZZ", "title": "모르는 곡"}

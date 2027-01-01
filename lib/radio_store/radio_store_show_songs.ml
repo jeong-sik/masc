@@ -128,7 +128,7 @@ let invoke db ~load ~outputs ~ready ~actor ~now ~fits ~mark_effect request =
     let channel = request.channel in
     let* work = Shows.open_to_edit db station ~channel ~start:request.start ~outputs ~actor ~now in
     if not (String.equal work.revision request.revision) then
-      Command.refused "stale_brief" "Read the current programme and copy before editing"
+      Command.refused "stale_brief" "Read the current brief and its song list before editing"
     else
       let* chosen = choices db ~author:(Option.value actor ~default:"operator") request.songs in
       let* rows = Command.failed (describe db station ~channel ~ready ~now chosen) in

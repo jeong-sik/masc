@@ -604,7 +604,7 @@ let test_load_plugs_the_fmpac_only_from_a_usable_bios () =
      && contains ~needle:roms_dir (Tool_result.message r));
   check bool "no machine was started" true (Option.is_none (Msx_lane.frame ()));
   check bool "a sound cartridge the lane does not know is refused" true
-    (rejected (load [ ("sound_cartridge", `String "scc") ]));
+    (rejected (load [ ("sound_cartridge", `String "opl4") ]));
   let r = load [] in
   check bool "a load that does not ask boots" true (is_completed r);
   check (option string) "with slot 1 empty" None (sound_cartridge r);
@@ -641,6 +641,45 @@ let test_load_plugs_the_fmpac_only_from_a_usable_bios () =
   check bool "on a load that does not ask, naming the file" true
     (took_no_effect r && contains ~needle:"fmpac.rom" (Tool_result.message r));
   check string "the restored machine is left alone" restored (incarnation ())
+;;
+
+(* Konami's sound cartridges go in slot 2, which a disk leaves free and a game
+   cartridge does not. The machine keeps one through a checkpoint and a disk
+   swap. *)
+let test_load_plugs_a_slot_2_sound_cartridge_only_beside_a_disk () =
+  with_workspace @@ fun base_path ->
+  Fs_compat.mkdir_p (carts_dir base_path);
+  write_cart (carts_dir base_path) "hero.rom" (String.make 0x4000 '\000');
+  List.iter (fun name -> write_cart (carts_dir base_path) name (String.make (720 * 1024) '\xf9'))
+    [ "war.dsk"; "peace.dsk" ];
+  let roms_dir = blank_bios_dir base_path in
+  let call name args = dispatch ~base_path name args in
+  let load cart extra =
+    call "masc_msx_load" ([ ("roms_dir", `String roms_dir); ("cart", `String cart) ] @ extra) in
+  let sound_cartridge r =
+    match member "sound_cartridge" (Tool_result.data r) with
+    | Some (`String name) -> Some name
+    | _ -> None in
+  let asks name = [ ("sound_cartridge", `String name) ] in
+  let check_kept name =
+    let r = load "war.dsk" (asks name) in
+    check bool (name ^ ": the disk boots") true (is_completed r);
+    check (option string) (name ^ ": with the cartridge") (Some name) (sound_cartridge r);
+    check bool (name ^ ": the checkpoint is saved") true
+      (is_completed (call "masc_msx_save" [ ("slot", `String "konami") ]));
+    let r = call "masc_msx_change_disk" [ ("disk", `String "peace.dsk") ] in
+    check (option string) (name ^ ": a disk swap keeps it") (Some name) (sound_cartridge r);
+    ignore (call "masc_msx_eject" [] : Tool_result.result);
+    let r = call "masc_msx_restore" [ ("slot", `String "konami") ] in
+    check (option string) (name ^ ": a restore brings it back") (Some name) (sound_cartridge r)
+  in
+  List.iter check_kept [ "scc-cart"; "scc+snatcher"; "scc+sd-snatcher"; "scc+expanded" ];
+  let running = incarnation () in
+  let r = load "hero.rom" (asks "scc+snatcher") in
+  check bool "beside a game cartridge it is refused" true (rejected r);
+  check string "and the running machine is left alone" running (incarnation ());
+  let r = load "war.dsk" [] in
+  check (option string) "a disk load that does not ask plugs none" None (sound_cartridge r)
 ;;
 
 (* The mapper of a cartridge comes from the operator's softwaredb.xml when that
@@ -2273,6 +2312,8 @@ let () =
         ; test_case "an image without a BIOS is refused" `Quick test_image_without_bios_is_refused
         ; test_case "load plugs the FM-PAC only from a usable BIOS" `Quick
             test_load_plugs_the_fmpac_only_from_a_usable_bios
+        ; test_case "load plugs a slot 2 sound cartridge only beside a disk" `Quick
+            test_load_plugs_a_slot_2_sound_cartridge_only_beside_a_disk
         ; test_case "load picks the mapper from the software database" `Quick
             test_load_picks_the_mapper_from_the_software_database
         ; test_case "the lane boots an image only with a BIOS value" `Quick test_lane_boot_needs_a_bios_value

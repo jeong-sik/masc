@@ -274,7 +274,15 @@ readonly WS_DIRECT_SHA="d812d6fec4153efc11235661e0d4b4d0d789c45b"
 # 63e9d79. Msx.cart_sram and set_cart_sram are new; lib/msx_lane uses neither.
 # The top-level lib source digest moves
 # 35eb1bcc52e440150690c4e4a7525181 -> e18b8cd859430587707671170d1075cf.
-readonly OCAML_MSX_SHA="c56c8bb93746ccbc883ca55da88225d738f27bd8"
+# 6763b47 = ocaml-msx main, #195-#197 squash-merged on c56c8bb (#193). From each
+# sound sample goes the mean of the last 23 ms, so the sound swings around 0
+# and a level that holds comes out as 0; a recording that starts late begins
+# some 24 ms later instead of half a millisecond. Msx.load_disk shows no
+# interface ROM unless asked (lib/msx_lane already asks for none). Save states
+# are as they were: a checkpoint goes both ways between the two pins.
+# The top-level lib source digest moves
+# e18b8cd859430587707671170d1075cf -> 7d84bcf10c6e9bff7f3f6a0e4c1d7ada.
+readonly OCAML_MSX_SHA="6763b4776b6911a235f692838ed44968912496af"
 # DOS emulator core (8086 + BIOS/DOS interrupt surface + CGA/EGA/VGA video).
 # Path-pinned locally for core development; SHA-pinned here for CI.
 # d887e45 = ocaml-dos #11: keys have names, so lib/dos_lane can take "up" and

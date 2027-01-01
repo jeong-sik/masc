@@ -64,13 +64,27 @@ image in the same directory as the C-BIOS ROMs, named `fmpac.rom`. It must be
   by name.
 - A load that does not ask leaves slot 1 empty, even with `fmpac.rom` present.
 
-The observation names the plugged cartridge under `sound_cartridge` (`fmpac`
-or null). A checkpoint keeps the FM-PAC with its SRAM, and a restore brings
-them back. A new load starts the SRAM blank.
+The observation names it under `sound_cartridge` as `fmpac`, and is null
+without a sound cartridge. A checkpoint keeps the FM-PAC with its SRAM, and a
+restore brings them back. A new load starts the SRAM blank.
 
-The SCC and SCC+ sound cartridges are not offered. The core keeps them in
-slot 2, where a game cartridge goes. A disk game leaves slot 2 empty, but a
-load has no way to ask for one there.
+## SCC and SCC+
+
+Konami's sound cartridges go in slot 2, where a game cartridge goes. A disk
+leaves that slot empty, so a `.dsk` load can ask for one with
+`sound_cartridge`. They need no file.
+
+| `sound_cartridge` | What it is |
+|---|---|
+| `scc-cart` | an SCC alone |
+| `scc+snatcher` | Snatcher's: an SCC-I and 64 KB of RAM |
+| `scc+sd-snatcher` | SD Snatcher's: the same, with its RAM at other block numbers |
+| `scc+expanded` | both halves, 128 KB |
+
+- A cartridge load that asks for one is refused, and the running machine stays.
+- A load takes one sound cartridge, so a disk gets one of these or the FM-PAC.
+- A checkpoint and a disk swap keep the cartridge with its RAM. A new load
+  starts the RAM at 0xFF.
 
 ## Which mapper a cartridge gets
 

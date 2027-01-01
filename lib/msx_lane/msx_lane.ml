@@ -42,9 +42,23 @@ type key = Msx.key =
 
 type sprite = { index : int; x : int; y : int; pattern : int; color : int }
 
-type sound_cartridge = Fm_pac [@@deriving enumerate]
+type slot2_sound_cartridge = Scc | Scc_snatcher | Scc_sd_snatcher | Scc_expanded
+[@@deriving enumerate]
 
-let sound_cartridge_to_string = function Fm_pac -> "fmpac"
+type sound_cartridge = Fm_pac | Beside_a_disk of slot2_sound_cartridge
+[@@deriving enumerate]
+
+let mapper_of_slot2_sound_cartridge : slot2_sound_cartridge -> Msx.cart_mapper = function
+  | Scc -> Msx.Scc_cart
+  | Scc_snatcher -> Msx.Scc_plus Scc_plus.Snatcher
+  | Scc_sd_snatcher -> Msx.Scc_plus Scc_plus.Sd_snatcher
+  | Scc_expanded -> Msx.Scc_plus Scc_plus.Expanded
+;;
+
+let sound_cartridge_to_string = function
+  | Fm_pac -> "fmpac"
+  | Beside_a_disk cartridge -> Msx.mapper_name (mapper_of_slot2_sound_cartridge cartridge)
+;;
 
 let sound_cartridge_of_string text =
   match
@@ -357,14 +371,19 @@ let is_bitmap_mode (mode : Msx.display_mode) =
 ;;
 
 (* Read from the machine, not kept beside it: the core's save state carries
-   slot 1 (format v12), so a restored checkpoint and the copy a disk change
-   runs on name what they hold, however the machine was made. The lane plugs
-   only an FM-PAC: a PAC is SRAM, not sound, and an MSX-AUDIO needs a BIOS ROM
-   no load takes. *)
+   both slots, so a restored checkpoint and the copy a disk change runs on name
+   what they hold, however the machine was made. A load plugs at most one sound
+   cartridge. In slot 1 that is only an FM-PAC: a PAC is SRAM, not sound, and an
+   MSX-AUDIO needs a BIOS ROM no load takes. *)
 let sound_cartridge_of_machine m =
   match Msx.slot1 m with
   | Msx.Fmpac_slot1 _ -> Some Fm_pac
-  | Msx.Pac_slot1 _ | Msx.Msx_audio_slot1 _ | Msx.Empty_slot1 -> None
+  | Msx.Pac_slot1 _ | Msx.Msx_audio_slot1 _ | Msx.Empty_slot1 ->
+    let in_slot2 = Msx.cart_mapper m in
+    List.find_opt
+      (fun cartridge -> mapper_of_slot2_sound_cartridge cartridge = in_slot2)
+      all_of_slot2_sound_cartridge
+    |> Option.map (fun cartridge -> Beside_a_disk cartridge)
 ;;
 
 let observe st =
@@ -667,8 +686,8 @@ let sound_rate =
    from T-state 0 but the core publishes no T-state, so a recording names
    where it began by the frames the machine had completed; its sample 0 is
    the first on that grid that nothing before that moment reaches through the
-   core's filter, about half a millisecond later. Taking samples never changes
-   the machine's path. *)
+   core's filter and mean, some 24 milliseconds later. Taking samples never
+   changes the machine's path. *)
 let start_sound m =
   Msx.start_audio m ~rate:sound_rate;
   let origin = Msx.frame_number m in
@@ -700,10 +719,11 @@ let fmpac_cartridge rom =
 ;;
 
 (* The machine installs from a BIOS (three or four ROMs, or none for a bare
-   machine), at most one image in slot 2 or the drive, and at most an FM-PAC
-   in slot 1. A disk wins over a cartridge in the old call shape; the image
-   type carries only one, so that rule is gone. *)
-let install ~ledger_dir ~roms ~fmpac ~rom_db ~cart_path ~disk_path =
+   machine), at most one image in slot 2 or the drive, and what
+   [plug_sound_cartridge] plugs in a slot that image leaves free. A disk wins
+   over a cartridge in the old call shape; the image type carries only one, so
+   that rule is gone. *)
+let install ~ledger_dir ~roms ~plug_sound_cartridge ~rom_db ~cart_path ~disk_path =
   locked (fun () ->
     (* Read under the lock the load commits under: two loads that serialise
        here see the machine each one replaced, not the one both started
@@ -714,10 +734,8 @@ let install ~ledger_dir ~roms ~fmpac ~rom_db ~cart_path ~disk_path =
     | Ok cart, Ok disk ->
       let m = Msx.create ~machine:{ Msx.ram_kb = 512; vram_kb = 128; roms } in
       (* Plugged at power-on, as openMSX plugs an extension, so the C-BIOS
-         slot scan finds the FM-BIOS during the boot. Slot 1 is the FM-PAC's
-         alone: the cartridge sits in slot 2 and the disk interface in slot
-         3-3, so it goes with either. *)
-      Option.iter (fun rom -> Msx.insert_fmpac m (fmpac_cartridge rom)) fmpac;
+         slot scan finds an FM-BIOS during the boot. *)
+      plug_sound_cartridge m;
       (* Before the boot runs, so the first clip holds the boot's sound. *)
       let sound = start_sound m in
       (* A disk wins over a cartridge: the image boots through the warm-up
@@ -781,6 +799,14 @@ let fmpac_missing_message image =
     (image_name image) (bios_file_name Fmpac_rom_file)
 ;;
 
+let slot2_taken_message ~cartridge path =
+  Printf.sprintf
+    "the sound cartridge %s goes in slot 2, where the cartridge %s goes: it can only be \
+     plugged in beside a disk"
+    (sound_cartridge_to_string (Beside_a_disk cartridge))
+    (Filename.basename path)
+;;
+
 let load ~ledger_dir ~bios ~rom_db ~image ~sound_cartridge =
   let* () = require_activity () in
   match bios with
@@ -793,24 +819,33 @@ let load ~ledger_dir ~bios ~rom_db ~image ~sound_cartridge =
       | Music_rom rom -> [ main; logo; sub; rom ]
       | No_music_rom -> [ main; logo; sub ]
     in
-    let slot1 =
-      match sound_cartridge, fmpac with
-      | None, (Fmpac_rom _ | No_fmpac_rom) -> Ok None
-      | Some Fm_pac, Fmpac_rom rom -> Ok (Some rom)
-      | Some Fm_pac, No_fmpac_rom -> Error (Dependency_unavailable (fmpac_missing_message image))
+    (* A game cartridge takes slot 2, and a disk leaves it free: its interface
+       sits in slot 3-3. Slot 1 is free beside either. *)
+    let* plug_sound_cartridge =
+      match sound_cartridge with
+      | None -> Ok ignore
+      | Some Fm_pac ->
+        (match fmpac with
+         | Fmpac_rom rom -> Ok (fun m -> Msx.insert_fmpac m (fmpac_cartridge rom))
+         | No_fmpac_rom -> Error (Dependency_unavailable (fmpac_missing_message image)))
+      | Some (Beside_a_disk cartridge) ->
+        (match image with
+         | Disk_file _ ->
+           let mapper = mapper_of_slot2_sound_cartridge cartridge in
+           Ok (fun m -> Msx.load_cartridge ~mapper m "")
+         | Cartridge_file path -> Error (Invalid_request (slot2_taken_message ~cartridge path)))
     in
-    let* fmpac = slot1 in
+    let install = install ~ledger_dir ~roms ~plug_sound_cartridge ~rom_db in
     (match image with
-     | Cartridge_file path ->
-       install ~ledger_dir ~roms ~fmpac ~rom_db ~cart_path:(Some path) ~disk_path:None
-     | Disk_file path ->
-       install ~ledger_dir ~roms ~fmpac ~rom_db ~cart_path:None ~disk_path:(Some path))
+     | Cartridge_file path -> install ~cart_path:(Some path) ~disk_path:None
+     | Disk_file path -> install ~cart_path:None ~disk_path:(Some path))
 ;;
 
 module For_testing = struct
   let load_bare_machine ~ledger_dir =
     let* () = require_activity () in
-    install ~ledger_dir ~roms:[] ~fmpac:None ~rom_db:None ~cart_path:None ~disk_path:None
+    install ~ledger_dir ~roms:[] ~plug_sound_cartridge:ignore ~rom_db:None ~cart_path:None
+      ~disk_path:None
   ;;
 end
 
@@ -1431,7 +1466,7 @@ let change_disk ~path ~backup_path =
    _build/default/lib/identity/msx_core_identity.ml. The digest covers only
    lib/ top-level (dune plus *.ml/*.mli, by base name), so an additive-only
    core change in a subdirectory keeps the value. *)
-let pinned_core_source_digest = "e18b8cd859430587707671170d1075cf"
+let pinned_core_source_digest = "7d84bcf10c6e9bff7f3f6a0e4c1d7ada"
 
 (* The Git commit [scripts/opam-pin-external-deps.sh] pins as OCAML_MSX_SHA.
    This is the build-time identity of the core a pinned build links, recorded
@@ -1439,7 +1474,7 @@ let pinned_core_source_digest = "e18b8cd859430587707671170d1075cf"
    still names the exact commit. Bump together with the script and with
    [pinned_core_source_digest]; nothing checks that this constant matches the
    script. *)
-let pinned_core_commit = "c56c8bb93746ccbc883ca55da88225d738f27bd8"
+let pinned_core_commit = "6763b4776b6911a235f692838ed44968912496af"
 
 (* The exact commit of the linked core, when this build can establish it:
    the pinned commit when the running core's digest matches the pin, else

@@ -32,6 +32,17 @@ const failedBody = (code = 'rate_limited', status = 'failed', message: unknown =
 }
 
 describe('reading the answer of a check', () => {
+  it.each([' ', 'bad id', 'a/b', '..', 'x'.repeat(256)])('rejects matching invalid account and runtime IDs %#', id => {
+    const body = passedBody()
+    const asked = { ...request, provider_account_id: id }
+    expect(decode({ ...body, request: asked }, asked)).toBeNull()
+    expect(readChecked({
+      ...body,
+      verification: { ...body.verification, runtime_id: id },
+      runtime: { ...body.runtime, runtime_id: id },
+    })).toBeNull()
+  })
+
   it.each([
     undefined,
     { ...request, provider_account_id: 'acct_2' },

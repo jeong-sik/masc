@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
-import { fireEvent, render, within } from '@testing-library/react'
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
@@ -29,7 +29,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 async function flushUi(ms = 25): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms))
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)) })
 }
 
 const CODEX_INTEGRATION_GQL = {
@@ -65,9 +65,9 @@ const buttonNamed = (root: ParentNode, label: string) => buttons(root).find((b) 
 
 /** Opens a row's check and sends it with the model the row offers. */
 async function runCheck(root: HTMLElement): Promise<void> {
-  buttonNamed(root, '검증')!.click()
-  await vi.waitFor(() => expect(buttonNamed(root, '검증하기')?.disabled).toBe(false))
-  buttonNamed(root, '검증하기')!.click()
+  fireEvent.click(buttonNamed(root, '검증')!)
+  await waitFor(() => expect(buttonNamed(root, '검증하기')?.disabled).toBe(false))
+  fireEvent.click(buttonNamed(root, '검증하기')!)
 }
 
 describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
@@ -165,7 +165,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     render(html`<${ProviderAccountsTab} />`, { container })
 
     // The tab is the list itself: no disclosure to open first.
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')?.textContent)
         .toContain('내 모델 계정 (1)')
     }, { timeout: 3000 })
@@ -173,7 +173,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
 
     // The check says everything it asks, and what nobody chose is null.
     await runCheck(container)
-    await flushUi(30)
+    await waitFor(() => expect(shellToasts.peek().at(-1)?.tone).toBe('success'))
 
     expect(postBodies[0]).toEqual({
       url: '/api/v1/setup/accounts/verify',
@@ -184,20 +184,16 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     // The service is where its key is added; the page has no second way to it.
     expect(buttons(container).some((b) => b.textContent?.includes('API 키 등록'))).toBe(false)
     const service = buttonNamed(container, 'API 키로 연결')!
-    service.click()
-    await flushUi(15)
+    fireEvent.click(service)
 
     const form = container.querySelector('[data-testid="personal-key-form"]') as HTMLFormElement
     // The form opens in the row of the service, so it asks for the key alone.
     expect(form.closest('[data-testid="person-connect-row"]')?.contains(service)).toBe(true)
     expect(form.querySelectorAll('input, select')).toHaveLength(1)
     const pwInput = form.querySelector('input[type="password"]') as HTMLInputElement
-    pwInput.value = 'sk-test-1234'
-    pwInput.dispatchEvent(new Event('input', { bubbles: true }))
-    await flushUi(10)
-
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-    await flushUi(30)
+    fireEvent.input(pwInput, { target: { value: 'sk-test-1234' } })
+    fireEvent.submit(form)
+    await waitFor(() => expect(postBodies).toHaveLength(2))
 
     expect(postBodies[1]).toEqual({
       url: '/api/v1/setup/accounts/key',
@@ -206,7 +202,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
 
     if (outcome === 'session expired') {
       try {
-        await vi.waitFor(() => {
+        await waitFor(() => {
           expect(authReads).toBe(1)
           expect(form.isConnected).toBe(false)
         })
@@ -214,10 +210,10 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
       } finally {
         finishAuthRead()
       }
-      await vi.waitFor(() => expect(authSession.peek().kind).toBe('signed_out'))
+      await waitFor(() => expect(authSession.peek().kind).toBe('signed_out'))
       return
     }
-    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(2))
+    await waitFor(() => expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(2))
     expect(postBodies.filter(request => request.url === '/api/v1/setup/accounts/key')).toHaveLength(1)
     if (outcome === 'receipt lost' || outcome === 'accepted only') {
       expect(form.querySelector('[role="alert"]')?.textContent).toContain('저장됐는지 확인하지 못했습니다')
@@ -264,21 +260,18 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     }) as typeof fetch
 
     render(html`<${ProviderAccountsTab} />`, { container })
-    await vi.waitFor(() => expect(buttonNamed(container, 'API 키로 연결')).toBeDefined())
-    buttonNamed(container, 'API 키로 연결')!.click()
-    await flushUi(10)
+    await waitFor(() => expect(buttonNamed(container, 'API 키로 연결')).toBeDefined())
+    fireEvent.click(buttonNamed(container, 'API 키로 연결')!)
     const form = container.querySelector('[data-testid="personal-key-form"]') as HTMLFormElement
     const key = form.querySelector('input') as HTMLInputElement
-    key.value = 'sk-test-1234'
-    key.dispatchEvent(new Event('input', { bubbles: true }))
-    await flushUi(10)
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    fireEvent.input(key, { target: { value: 'sk-test-1234' } })
+    fireEvent.submit(form)
 
     // Closing the form now would leave nobody to tell what came of the key.
-    await vi.waitFor(() => expect(buttonNamed(form, '닫기')?.disabled).toBe(true))
+    await waitFor(() => expect(buttonNamed(form, '닫기')?.disabled).toBe(true))
     answer()
 
-    await vi.waitFor(() => expect(form.isConnected).toBe(false))
+    await waitFor(() => expect(form.isConnected).toBe(false))
     const alerts = [...container.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent).join(' ')
     expect(alerts).toContain(outcome === 'offer gone' ? 'No service has this name.' : 'The account could not be removed.')
   })
@@ -318,10 +311,10 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     }) as typeof fetch
 
     render(html`<${ProviderAccountsTab} />`, { container })
-    await vi.waitFor(() => expect(buttonNamed(container, '제거')).toBeDefined())
+    await waitFor(() => expect(buttonNamed(container, '제거')).toBeDefined())
     fireEvent.click(buttonNamed(container, '제거')!)
     await sayYes(container, '제거')
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(container.textContent).toContain('제거가 완료됐는지 확인하지 못했습니다')
       expect(readAfterRemoval).toBe(true)
       expect(container.querySelector('[data-testid="provider-account-row"]')).toBeNull()
@@ -366,37 +359,33 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     }) as typeof fetch
 
     render(html`<${ProviderAccountsTab} />`, { container })
-    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="person-connect-row"]')).toHaveLength(2))
-    await vi.waitFor(() => expect(buttonNamed(container, '제거')).toBeDefined())
+    await waitFor(() => expect(container.querySelectorAll('[data-testid="person-connect-row"]')).toHaveLength(2))
+    await waitFor(() => expect(buttonNamed(container, '제거')).toBeDefined())
     const [openai, anthropic] = [...container.querySelectorAll('[data-testid="person-connect-row"]')]
-    buttonNamed(openai!, 'API 키로 연결')!.click()
-    await flushUi(10)
+    fireEvent.click(buttonNamed(openai!, 'API 키로 연결')!)
     const form = container.querySelector('[data-testid="personal-key-form"]') as HTMLFormElement
     const key = form.querySelector('input') as HTMLInputElement
-    key.value = '[REDACTED]'
-    key.dispatchEvent(new Event('input', { bubbles: true }))
-    await flushUi(10)
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-    await vi.waitFor(() => expect(buttonNamed(form, '닫기')?.disabled).toBe(true))
+    fireEvent.input(key, { target: { value: '[REDACTED]' } })
+    fireEvent.submit(form)
+    await waitFor(() => expect(buttonNamed(form, '닫기')?.disabled).toBe(true))
 
     const remove = buttonNamed(container, '제거')!
     fireEvent.click(remove)
     const prompt = await within(container).findByRole('dialog')
     fireEvent.click(within(prompt).getByRole('button', { name: '취소' }))
-    await vi.waitFor(() => expect(prompt.isConnected).toBe(false))
+    await waitFor(() => expect(prompt.isConnected).toBe(false))
     expect(removed).toEqual([])
 
     fireEvent.click(remove)
     await sayYes(container, '제거')
-    await vi.waitFor(() => expect(shellToasts.value.some((toast) => toast.message.includes('제거했습니다'))).toBe(true))
+    await waitFor(() => expect(shellToasts.value.some((toast) => toast.message.includes('제거했습니다'))).toBe(true))
     expect(removed).toEqual(['/api/v1/setup/accounts/key/pa-old'])
-    await flushUi(10)
     expect(buttonNamed(form, '닫기')?.disabled).toBe(true)
     expect(buttonNamed(form, '저장 중…')?.disabled).toBe(true)
     expect(buttonNamed(anthropic!, 'API 키로 연결')?.disabled).toBe(true)
 
     answer()
-    await vi.waitFor(() => expect(form.querySelector('[role="alert"]')?.textContent).toContain('The provider refused the key.'))
+    await waitFor(() => expect(form.querySelector('[role="alert"]')?.textContent).toContain('The provider refused the key.'))
     expect(buttonNamed(form, '닫기')?.disabled).toBe(false)
   })
 
@@ -459,23 +448,24 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     }) as typeof fetch
 
     render(html`<${ProviderAccountsTab} />`, { container })
-    await vi.waitFor(() => expect(buttonNamed(container, '다시 로그인')).toBeDefined())
+    await waitFor(() => expect(buttonNamed(container, '다시 로그인')).toBeDefined())
 
     // A worker never hits the admin-only runtime/config/raw
     expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)
 
     // A worker CAN start own-provider OAuth via Manage_own_provider (server_login_http.ml:592)
-    buttonNamed(container, '다시 로그인')!.click()
-    await vi.waitFor(() => {
+    fireEvent.click(buttonNamed(container, '다시 로그인')!)
+    await waitFor(() => {
       expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('worker-login-1')
     })
     expect(loginSignals).toHaveLength(1)
     expect(loginSignals[0]!.aborted).toBe(false)
 
     // Sign-out / epoch change immediately aborts the active login stream and clears the receipt
-    authSession.value = makeSignedOutSession({ google: true, github: false })
-    bumpSessionEpoch()
-    await flushUi(30)
+    await act(async () => {
+      authSession.value = makeSignedOutSession({ google: true, github: false })
+      bumpSessionEpoch()
+    })
     expect(loginSignals[0]!.aborted).toBe(true)
     expect(container.querySelector('[data-testid="setup-login-panel"]')).toBeNull()
 
@@ -489,7 +479,6 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     render(null, { container })
     resourceCache.clearAll()
     render(html`<${AccountWorkspace} subroute="providers" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await flushUi(30)
     expect(buttonNamed(container, 'API 키로 연결')).toBeUndefined()
     expect(buttonNamed(container, '다시 로그인')).toBeUndefined()
     expect(signedOutSeen).toEqual([])
@@ -497,7 +486,6 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     // The tab mounted on its own while signed out reads nothing either.
     render(null, { container })
     render(html`<${ProviderAccountsTab} />`, { container })
-    await flushUi(30)
     expect(signedOutSeen).toEqual([])
   })
 
@@ -523,7 +511,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
 
     // A person with no account sees the alert with no click: the tab has no disclosure.
     render(html`<${ProviderAccountsTab} />`, { container })
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('연결할 수 있는 서비스를 읽지 못했습니다')
       expect(container.textContent).toContain('personIntegrations')
     })
@@ -556,7 +544,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     }) as typeof fetch
 
     render(html`<${ProviderAccountsTab} />`, { container })
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(2)
     })
     // The integrations were not read, so a row is named by its provider id.
@@ -597,13 +585,13 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     }) as typeof fetch
 
     render(html`<${ProviderAccountsTab} />`, { container })
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(1)
     })
     expect(listReads).toBe(1)
     // A fresh stream may have missed a notice, so the list is read once when it connects.
     const streamPromise = startObserverStream({ autoReconnect: false })
-    await vi.waitFor(() => expect(listReads).toBe(2))
+    await waitFor(() => expect(listReads).toBe(2))
     const notice = (topic: string) => {
       sseController.enqueue(encoder.encode(
         `data: ${JSON.stringify({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic, scope: 'workspace' })}\n\n`,
@@ -616,7 +604,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     expect(listReads).toBe(2)
 
     notice('provider_accounts')
-    await vi.waitFor(() => expect(listReads).toBe(3))
+    await waitFor(() => expect(listReads).toBe(3))
     await flushUi(600)
     expect(listReads).toBe(3)
 
@@ -670,13 +658,13 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     }) as typeof fetch
 
     render(html`<${ProviderAccountsTab} />`, { container })
-    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(1))
-    buttonNamed(container, '검증')!.click()
-    await vi.waitFor(() => expect(buttonNamed(container, '검증')).toBeUndefined())
+    await waitFor(() => expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(1))
+    fireEvent.click(buttonNamed(container, '검증')!)
+    await waitFor(() => expect(buttonNamed(container, '검증')).toBeUndefined())
     expect(buttonNamed(container, '검증하기')).toBeUndefined()
 
-    buttons(container).find((b) => b.textContent?.trim() === '다시 로그인')!.click()
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('complete'))
+    fireEvent.click(buttons(container).find((b) => b.textContent?.trim() === '다시 로그인')!)
+    await waitFor(() => expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('complete'))
     await flushUi(50)
     expect(verifyBodies).toEqual([])
   })
@@ -727,19 +715,19 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     }) as typeof fetch
 
     render(html`<${ProviderAccountsTab} />`, { container })
-    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(1))
-    buttons(container).find((b) => b.textContent?.trim() === '다시 로그인')!.click()
+    await waitFor(() => expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(1))
+    fireEvent.click(buttons(container).find((b) => b.textContent?.trim() === '다시 로그인')!)
     const panel = () => container.querySelector('[data-testid="setup-login-panel"]')
-    await vi.waitFor(() => expect(panel()?.textContent).toContain('running'))
+    await waitFor(() => expect(panel()?.textContent).toContain('running'))
 
-    const refresh = () => panel()!.querySelector<HTMLButtonElement>('[data-label="영수증 상태 새로고침"]')!.click()
+    const refresh = () => fireEvent.click(panel()!.querySelector<HTMLButtonElement>('[data-label="영수증 상태 새로고침"]')!)
     refresh()
-    await vi.waitFor(() => expect(container.textContent).toContain('로그인 영수증 조회 실패'))
+    await waitFor(() => expect(container.textContent).toContain('로그인 영수증 조회 실패'))
     expect(verifyBodies).toEqual([])
     expect(panel()?.textContent).toContain('running')
     wrongLogin = false
     refresh()
-    await vi.waitFor(() => expect(verifyBodies).toEqual([
+    await waitFor(() => expect(verifyBodies).toEqual([
       { provider_account_id: 'login-once', model: 'gpt-5-codex', effort: null, thinking: null },
     ]))
     loginStream.enqueue(encoder.encode(`event: complete\ndata: ${JSON.stringify({ ...receipt, status: 'complete', account: 'linked', authentication: 'authenticated' })}\n\n`))
@@ -784,25 +772,25 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     }) as typeof fetch
     render(html`<${ProviderAccountsTab} />`, { container })
     const row = (id: string) => container.querySelector<HTMLElement>(`[data-provider-account-ref="${id}"]`)!
-    await vi.waitFor(() => expect(row('login-b')).toBeTruthy())
+    await waitFor(() => expect(row('login-b')).toBeTruthy())
     if (start === 'manual') await runCheck(row('login-a'))
-    else buttonNamed(row('login-a'), '다시 로그인')!.click()
-    await vi.waitFor(() => expect(row('login-a').getAttribute('aria-busy')).toBe('true'))
+    else fireEvent.click(buttonNamed(row('login-a'), '다시 로그인')!)
+    await waitFor(() => expect(row('login-a').getAttribute('aria-busy')).toBe('true'))
     expect(checks).toEqual([{ provider_account_id: 'login-a', model: 'gpt-5-codex', effort: null, thinking: null }])
-    buttonNamed(row('login-b'), '다시 로그인')!.click()
+    fireEvent.click(buttonNamed(row('login-b'), '다시 로그인')!)
     const banner = () => container.querySelector('[data-testid="account-provider-accounts"] > [role="alert"]')?.textContent
-    await vi.waitFor(() => expect(banner()).toContain('second login refused'))
+    await waitFor(() => expect(banner()).toContain('second login refused'))
     const warning = banner()
     const previousToasts = shellToasts.peek()
     finish(outcome === 'verified' ? jsonResponse(verifiedBody('login-a.gpt-5-codex', 'login-a')) : jsonResponse({ error: 'earlier check failed' }, 503))
-    await vi.waitFor(() => expect(buttonNamed(row('login-a'), '다시 로그인')?.disabled).toBe(false))
+    await waitFor(() => expect(buttonNamed(row('login-a'), '다시 로그인')?.disabled).toBe(false))
     expect(banner()).toBe(warning)
     expect(shellToasts.peek()).toEqual(previousToasts)
     expect(checks).toHaveLength(1)
     expect(logins).toBe(start === 'manual' ? 1 : 2)
   })
 
-  it.each(['verified', 'failed'] as const)('keeps the newer manual check warning when the earlier check is %s', async outcome => {
+  it.each(['verified', 'failed', 'removal'] as const)('keeps the newer manual warning after an earlier action (%s)', async outcome => {
     authSession.value = makeSignedInSession({ role: 'worker' })
     const first = 'pa-first'
     const next = 'pa-next'
@@ -825,6 +813,10 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (init?.method === 'DELETE') {
+        requests.push(url)
+        return firstReply
+      }
       if (url === '/api/v1/setup/accounts/verify' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body))
         requests.push(body)
@@ -845,21 +837,79 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     render(html`<${ProviderAccountsTab} />`, { container })
     const row = (id: string) => container.querySelector<HTMLElement>(`[data-provider-account-ref="${id}"]`)!
     const warning = () => container.querySelector('[role="alert"]')?.textContent
-    await vi.waitFor(() => expect(row(next)).toBeTruthy())
-    await runCheck(row(first))
-    await vi.waitFor(() => expect(requests).toEqual([codexCheck(first)]))
+    await waitFor(() => expect(row(next)).toBeTruthy())
+    const earlier = outcome === 'removal' ? `/api/v1/setup/accounts/key/${first}` : codexCheck(first)
+    if (outcome === 'removal') {
+      fireEvent.click(buttonNamed(row(first), '제거')!)
+      await sayYes(container, '제거')
+    } else await runCheck(row(first))
+    await waitFor(() => expect(requests).toEqual([earlier]))
     await runCheck(row(next))
-    await vi.waitFor(() => expect(warning()).toContain('Newer account refused the key.'))
+    await waitFor(() => expect(warning()).toContain('Newer account refused the key.'))
     expect(shellToasts.peek().at(-1)?.message).toContain('Newer account refused the key.')
     const before = shellToasts.peek()
     finishFirst(outcome === 'verified'
       ? jsonResponse(verifiedBody(`${first}.gpt-5-codex`, first))
-      : failed(first, 'Earlier account refused the key.'))
-    await vi.waitFor(() => expect(row(first).getAttribute('aria-busy')).toBeNull())
+      : outcome === 'removal' ? jsonResponse({ error: 'Cleanup failed' }, 503)
+        : failed(first, 'Earlier account refused the key.'))
+    await waitFor(() => expect(row(first).getAttribute('aria-busy')).toBeNull())
     expect(warning()).toContain('Newer account refused the key.')
     expect(shellToasts.peek()).toEqual(before)
-    expect(requests).toEqual([codexCheck(first), codexCheck(next)])
+    expect(requests).toEqual([earlier, codexCheck(next)])
   })
+
+  it.each(['accepted', 'unavailable', 'tab closed', 'signed out'] as const)(
+    'observes a possibly recorded runtime without replaying a check (%s)', async outcome => {
+      authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker' })
+      let answer!: (response: Response) => void
+      const held = new Promise<Response>(resolve => { answer = resolve })
+      const checks: unknown[] = []
+      let reads = 0
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url === '/api/v1/setup/accounts/verify' && init?.method === 'POST') {
+          checks.push(JSON.parse(String(init.body)))
+          return held
+        }
+        const operation = graphqlOperation(url, init)
+        if (operation === 'ProviderAccountsReadQuery') {
+          reads++
+          const accounts = [{ providerAccountId: 'pa-key', integrationId: 'openai_codex', kind: 'KEY_READABLE', blocked: null }]
+          return jsonResponse({ data: { providerAccounts: { accounts, runtimes: [] } } })
+        }
+        if (operation === 'IntegrationsReadQuery') {
+          return jsonResponse({ data: { personIntegrations: [CODEX_INTEGRATION_GQL] } })
+        }
+        return jsonResponse({})
+      }) as typeof fetch
+
+      render(html`<${ProviderAccountsTab} />`, { container })
+      await waitFor(() => expect(buttonNamed(container, '검증')).toBeDefined())
+      await runCheck(container)
+      await waitFor(() => expect(checks).toEqual([codexCheck('pa-key')]))
+      const before = reads
+      if (outcome === 'tab closed') render(null, { container })
+      if (outcome === 'signed out') {
+        act(() => {
+          authSession.value = makeSignedOutSession({ google: true, github: false })
+          bumpSessionEpoch()
+        })
+      }
+      await act(async () => {
+        answer(outcome === 'unavailable'
+          ? jsonResponse({ error: 'lost the reply' }, 503)
+          : jsonResponse(verifiedBody('pa-key.gpt-5-codex', 'pa-key'), outcome === 'accepted' ? 202 : 200))
+        await held
+      })
+      if (outcome === 'signed out') expect(reads).toBe(before)
+      else await waitFor(() => expect(reads).toBe(before + 1))
+      if (outcome === 'accepted' || outcome === 'unavailable') {
+        await waitFor(() => expect(shellToasts.peek().at(-1)?.tone).toBe('error'))
+      } else expect(shellToasts.peek()).toHaveLength(0)
+      expect(shellToasts.peek().some(toast => toast.tone === 'success')).toBe(false)
+      expect(checks).toHaveLength(1)
+    },
+  )
 
   it('surfaces HTTP 200 verification failure/unavailable/malformed payloads as errors instead of green success toast', async () => {
     authSession.value = makeSignedInSession({
@@ -938,7 +988,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
 
     render(html`<${ProviderAccountsTab} />`, { container })
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')?.textContent)
         .toContain('내 모델 계정 (1)')
     })
@@ -947,7 +997,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
 
     // 1. HTTP 200 with verification.status === "failed" -> error banner + error toast, NO green success
     await clickVerify()
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('The provider refused the API key of this account.')
     })
     expect(shellToasts.value.some((t) => t.tone === 'success')).toBe(false)
@@ -956,7 +1006,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
 
     // 2. HTTP 200 with verification.status === "unavailable" -> error banner + error toast, NO green success
     await clickVerify()
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('The configured client reports no sign-in.')
     })
     expect(shellToasts.value.some((t) => t.tone === 'success')).toBe(false)
@@ -964,7 +1014,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
 
     // 3. HTTP 200 with a valid result for another account -> fail-closed error banner + error toast, NO green success
     await clickVerify()
-    await vi.waitFor(() => {
+    await waitFor(() => {
       const alert = container.querySelector('[role="alert"]')
       expect(alert).not.toBeNull()
       expect(alert?.textContent).not.toContain('The configured client reports no sign-in.')
@@ -974,7 +1024,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
 
     // 4. HTTP 200 with verification.status === "verified" + runtime -> clears error banner and emits green success toast
     await clickVerify()
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(shellToasts.value.at(-1)?.tone).toBe('success')
     })
     expect(shellToasts.value.at(-1)?.message).not.toContain('pa-codex-01')
@@ -1004,7 +1054,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     }) as typeof fetch
 
     render(html`<${AccountWorkspace} subroute="providers" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(seenUrls.some((u) => graphqlOperation(u) === 'ProviderAccountsReadQuery')).toBe(true)
       const section = container.querySelector('[data-testid="personal-provider-accounts-section"]')
       expect(section?.querySelector('[data-testid="person-connect-list"]')).toBeTruthy()
@@ -1162,19 +1212,19 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     const onNavigate = vi.fn()
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-admin' })
     render(html`<${ProviderAccountsTab} onNavigate=${onNavigate} />`, { container })
-    const link = await vi.waitFor(() => {
+    const link = await waitFor(() => {
       const btn = container.querySelector<HTMLButtonElement>('[data-testid="goto-models"]')
       expect(btn).not.toBeNull()
       return btn!
     })
-    link.click()
+    fireEvent.click(link)
     expect(onNavigate).toHaveBeenCalledWith('/models')
 
     render(null, { container })
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker' })
     render(html`<${ProviderAccountsTab} onNavigate=${onNavigate} />`, { container })
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
     expect(container.querySelector('[data-testid="goto-models"]')).toBeNull()

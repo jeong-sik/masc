@@ -1129,8 +1129,10 @@ confirm them, the read fails without returning the page or its counts.
 This does not freeze the source stores or confer authority to act.
 
 To open a World fact, copy the complete `target_id` of a `world_fact`
-hit into `id`. If only a shortened ID is available, use `query` with words
-from the claim to recover the full ID. The World reader rejects malformed
+hit into `id`. When the claim is known, search its words with `query` and
+check the returned claim and scope before using its ID. This search covers
+text and facets. It cannot expand an ID prefix. When you have only a prefix,
+request the complete ID from the source. The World reader rejects malformed
 IDs without matching prefixes. A full ID that is missing, retired or outside
 the reader's scope returns `found=false`. The Curator ledger accepts its own
 entry IDs.

@@ -17,6 +17,10 @@
 
 ### Upgrade notes
 
+- Codex나 ACP를 쓰는 Keeper에게 `keeper_workspace_memory_read`가 제공됐다면 업그레이드 전에
+  해당 대화에 남은 도구 승인을 처리하세요. 공유 기억 질문을 켜지 않아도 도구 정의가
+  바뀌어 대기 중인 승인을 원래 대화에서 이어 갈 수 없습니다.
+
 - 「공유 기억 질문」을 켜거나 설정한 뒤 이전 서버로 되돌리려면, 먼저 `runtime.toml`에서
   `[runtime.exact_output_lanes.workspace_memory_reader]` 표를 지우세요. 이전 서버는 모르는
   작업의 표가 있으면 `runtime.toml`을 읽지 못합니다. 화면에서 끄면 빈 표는 지워지지만,

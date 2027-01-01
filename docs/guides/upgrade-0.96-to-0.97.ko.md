@@ -21,7 +21,7 @@ v0.97.0은 아직 발행 전이라 내용이 바뀔 수 있습니다. 변경 기
   masc config set autonomous.enabled=false --base-path <작업 공간>
   ```
 
-- **기다리는 승인을 모두 처리합니다.** Codex나 ACP를 쓰는 Keeper의 승인 가운데 브라우저 도구나 `keeper_code_query`를 받은 대화의 것은 올린 뒤에 이어지지 않습니다. 4,096바이트가 넘는 저장 결과를 입력(`stdin_result`)으로 쓰는 `Execute`는 다시 승인해야 할 수 있습니다.
+- **기다리는 승인을 모두 처리합니다.** Codex나 ACP를 쓰는 Keeper의 승인 가운데 브라우저 도구, `keeper_code_query`, `keeper_workspace_memory_read` 중 하나라도 받은 대화에서는 도구 정의가 바뀌어 기존 승인을 이어 갈 수 없습니다. 4,096바이트가 넘는 저장 결과를 입력(`stdin_result`)으로 쓰는 `Execute`는 다시 승인해야 할 수 있습니다.
 - **Keeper 설정에서 `BrowserSession`을 지웁니다.** `tools.allow`나 `tools.deny`에 남아 있으면 그 Keeper의 설정을 읽지 못합니다.
 - **Keeper에게 준 지시에서 `waitForTimeout`을 뺍니다.** 브라우저 작업에서는 `waitForQuiet`, `waitForSelector`, `waitForFunction`으로 바꿉니다. 남아 있으면 그 작업은 첫 단계도 실행하지 않고 거절됩니다.
 - **없어지는 명령을 쓰는 스크립트를 찾습니다.** `scripts/keeper-council.py`는 [패치로 자문 요청하기](keeper-council.md)로 바꿉니다. `masc-deployment-preflight-helper tool-blob-maintenance`는 지웁니다. 서버가 스스로 정리합니다.

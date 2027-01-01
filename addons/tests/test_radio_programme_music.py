@@ -247,6 +247,8 @@ tracks = ["vault:{self.first_master}", "ABCDEFGHIJK"]
         song = await self.at(t)
         self.assertEqual(song["title"], "First")
         self.now = t + 1
+        ch = self.config.station.channel("cinema")
+        self.assertEqual(self.air.reserve._cut(self.air, ch, self.now), t + 4)
         await self.talk(ask_guest="guest-c", question="첫 음이 들렸나요?")
         self.assertEqual(self.store.current_segment("cinema")["ends_at"], t + 4)
         self.assertEqual((await self.at(t + 4))["speaker"], "host-b")
@@ -413,6 +415,9 @@ sha256 = "{self.master(500)}"
         self.assertEqual(first["title"], "Booked")
         opened = await self.at(first["ends_at"])
         self.assertEqual(opened["title"], "Cinema doors")
+        ch = self.config.station.channel("cinema")
+        # A presenter may speak at the talk mark. A reserve must wait for the full opening.
+        self.assertEqual(self.air.reserve._cut(self.air, ch, self.now + 1), opened["ends_at"])
         self.assertEqual(self.store.current_segment("main")["title"], "Other channel")
         for _ in range(2):
             public = self.air.public_on_air("cinema")
@@ -422,6 +427,7 @@ sha256 = "{self.master(500)}"
         self.air.reconcile_on_boot()
         waiting = await self.at(opened["ends_at"])
         self.assertEqual(waiting["title"], "Blue signal")
+        self.assertEqual(self.air.reserve._cut(self.air, ch, self.now + .2), waiting["started_at"] + .75)
         self.assertNotEqual((await self.at(waiting["ends_at"]))["id"], opened["id"])
         count = self.store.db.execute("SELECT count(*) FROM station_plays WHERE category='opening'").fetchone()[0]
         self.assertEqual(count, 1)

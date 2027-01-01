@@ -123,7 +123,8 @@ let test_a_refused_image_leaves_the_running_machine () =
 let echo = "\xb4\x00\xcd\x16\xb4\x0e\xcd\x10\xeb\xf6"
 
 (* What was drawn for one answer is handed to the next, until the machine
-   moves. A screen read after a key shows that key, in every form it has. *)
+   moves: the same string, not one like it, or the screen was drawn again. A
+   screen read after a key shows that key, in every form it has. *)
 let test_every_form_of_the_screen_follows_the_keys () =
   with_lane (fun directory ->
     let ok = function Ok value -> value | Error error -> fail (Dos_lane.error_to_string error) in
@@ -135,8 +136,8 @@ let test_every_form_of_the_screen_follows_the_keys () =
         | Dos_lane.Changed (_, frame) -> frame.Dos_lane.rgb
         | Dos_lane.Unchanged _ | Dos_lane.Nothing_loaded -> fail "the machine has no frame"
       in
-      check bool "a watcher sees the pixels the caller got" true
-        (String.equal live frame.Dos_lane.rgb);
+      check bool "a watcher gets the pixels drawn for the caller" true
+        (live == frame.Dos_lane.rgb);
       check int "pixels for the whole frame"
         (observation.Dos_lane.width * observation.Dos_lane.height * 3)
         (String.length frame.Dos_lane.rgb);
@@ -153,7 +154,7 @@ let test_every_form_of_the_screen_follows_the_keys () =
           after, now)
         (read ()) [ "W"; "M"; "8" ]
     in
-    check bool "a read moves nothing" true (String.equal (snd seen) (snd (read ()))))
+    check bool "a read draws nothing" true (snd seen == snd (read ())))
 ;;
 
 let test_the_boundary_images_load () =

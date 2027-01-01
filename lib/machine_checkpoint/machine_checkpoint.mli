@@ -65,14 +65,30 @@ val extension : string
 val path : dir:string -> slot -> string
 (** [dir/<slot>.ckpt]. *)
 
-val write :
-  dir:string -> slot -> header -> meta:string -> machine_bytes:string ->
-  (unit, string) result
-(** [meta] is JSON text: a caller whose meta is mostly a history that only grows
-    keeps that text instead of making it again for every checkpoint. What does
-    not parse is {!Corrupt} when it is read.
+(** The text of a [meta]. Only JSON values go in, so text that would not read
+    back cannot reach a slot and replace a good checkpoint. *)
+module Meta : sig
+  type t
 
-    Replaces the slot atomically: the file is written beside its target,
+  val of_json : Yojson.Safe.t -> t
+  val obj : (string * t) list -> t
+
+  type items
+  (** An array that only grows. The text of an item is made when it is added,
+      so a long history costs a copy per checkpoint and not a new encoding. *)
+
+  val no_items : unit -> items
+  val add : items -> Yojson.Safe.t -> unit
+
+  val array : items -> t
+  (** The items so far, in the order they were added. A later {!add} does not
+      change it. *)
+end
+
+val write :
+  dir:string -> slot -> header -> meta:Meta.t -> machine_bytes:string ->
+  (unit, string) result
+(** Replaces the slot atomically: the file is written beside its target,
     fsynced, and renamed over it. A reader sees the old checkpoint or the new
     one, never half of one, and a crash after [Ok] cannot leave an empty or
     partial file in the slot, because the bytes were fsynced before the

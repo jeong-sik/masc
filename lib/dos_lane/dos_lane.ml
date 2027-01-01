@@ -252,36 +252,30 @@ module Inputs : sig
   val newest_first : t -> entry list
   val count : t -> int
 
-  val add_json : Buffer.t -> t -> unit
-  (** The JSON array of the inputs, oldest first. *)
+  val meta : t -> Machine_checkpoint.Meta.t
+  (** The array of the inputs, oldest first. *)
 end = struct
   type t =
     { mutable entries : entry list
     ; mutable count : int
-    ; items : Buffer.t
+    ; items : Machine_checkpoint.Meta.items
     }
 
   let add t e =
-    if t.count > 0 then Buffer.add_char t.items ',';
-    Buffer.add_string t.items (Yojson.Safe.to_string (entry_json e));
+    Machine_checkpoint.Meta.add t.items (entry_json e);
     t.entries <- e :: t.entries;
     t.count <- t.count + 1
   ;;
 
   let of_oldest_first entries =
-    let t = { entries = []; count = 0; items = Buffer.create 4096 } in
+    let t = { entries = []; count = 0; items = Machine_checkpoint.Meta.no_items () } in
     List.iter (add t) entries;
     t
   ;;
 
   let newest_first t = t.entries
   let count t = t.count
-
-  let add_json text t =
-    Buffer.add_char text '[';
-    Buffer.add_buffer text t.items;
-    Buffer.add_char text ']'
-  ;;
+  let meta t = Machine_checkpoint.Meta.array t.items
 end
 
 (* The screen as pixels, and the two summaries an observation has of them. *)
@@ -1069,25 +1063,14 @@ let keep_writes st =
 let checkpoint_format = 1
 
 let checkpoint_meta st ~who =
-  let text = Buffer.create 4096 in
-  let field name =
-    Buffer.add_char text (if Buffer.length text = 0 then '{' else ',');
-    Buffer.add_string text (Yojson.Safe.to_string (`String name));
-    Buffer.add_char text ':'
-  in
-  List.iter
-    (fun (name, (value : Yojson.Safe.t)) ->
-      field name;
-      Buffer.add_string text (Yojson.Safe.to_string value))
-    [ ("program", `String st.program)
-    ; ("saves", `String (Filename.basename st.saves_dir))
-    ; ("steps", `Int st.steps)
-    ; ("saved_by", `String who)
-    ];
-  field "ledger";
-  Inputs.add_json text st.inputs;
-  Buffer.add_char text '}';
-  Buffer.contents text
+  let open Machine_checkpoint.Meta in
+  obj
+    [ ("program", of_json (`String st.program))
+    ; ("saves", of_json (`String (Filename.basename st.saves_dir)))
+    ; ("steps", of_json (`Int st.steps))
+    ; ("saved_by", of_json (`String who))
+    ; ("ledger", Inputs.meta st.inputs)
+    ]
 ;;
 
 (* Writes the machine to [slot] under the lock the caller already holds. [save]

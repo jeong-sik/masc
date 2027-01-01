@@ -52,3 +52,14 @@ Print Assumptions Composition.Cycle.nominal_cycle.
 Print Assumptions Composition.Cycle.grounded_alternative.
 Print Assumptions Composition.Inventory.rooted_loss.
 Print Assumptions Composition.Cycle.other_target_as_root_mutant.
+Print Assumptions Composition.AfterCompaction.present_iff.
+Print Assumptions Composition.AfterCompaction.settled_origin.
+Print Assumptions Composition.AfterCompaction.partition_safe.
+Print Assumptions Composition.AfterCompaction.minimum_bodies.
+Print Assumptions Composition.AfterCompaction.unproved_sends_all.
+Print Assumptions Composition.AfterCompaction.render_failure_sends_all.
+Print Assumptions Composition.AfterCompaction.authorized_after_update.
+Print Assumptions Composition.AfterCompaction.next_valid.
+Print Assumptions Composition.AfterCompaction.across_turns.
+Print Assumptions Composition.AfterCompaction.id_only_fails.
+Print Assumptions Composition.AfterCompaction.stale_evidence.

@@ -1430,6 +1430,8 @@ notice for a later Keeper turn. Work on something else or finish the
 current turn so the Keeper can take that notice. A client waiting for
 session input (for example, Vibe's `self.wait`) cannot receive the event
 from the Keeper queue. Cancelling a queued delegation sends no notice.
+If the operator interrupts a running turn, MASC records a failure and
+queues a failure notice for the requesting Keeper.
 A repeated submission keeps its original route and operation ID. When
 the operation has ended, use its status to read the outcome.
 

@@ -57,6 +57,49 @@ test('a part that no view of its own can draw is written out, and somebody is to
   await stands(hand, html, parts, fromComponents(screen))
 })
 
+test('native components share literal CSS words but leave counters and attributes at each use', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts)
+  t.after(() => eyes.close())
+  const parts = Object.entries({
+    'fixed-tag': '<p class="fixed">{name}</p>',
+    'listed-step': '<p class="step">{name}</p>',
+    'with-label': '<p class="labeled" title="{label}">{name}</p>',
+    'letter-row': '<li>{name}</li>',
+    'arrow-row': '<li>{name}</li>',
+    'new-tag': '<p data-kind="a,b" class="tag">{name}</p>',
+  }).map(([name, html]) => ({ name, html }))
+  const html = `<style>
+    body { font: 16px/1.5 sans-serif; counter-reset: step } * { margin: 0 }
+    .fixed::before { content: "v2 " !important }
+    .step { counter-increment: step }
+    .step::before { content: counter(step, lower-alpha) " " }
+    .labeled::after { content: attr(title) }
+    ol { list-style-type: upper-alpha }
+    ul { list-style-type: "→ " }
+    .unrelated::after, :is(.tag, .badge)[data-kind="a,b"]::before { content: "new " }
+  </style>
+  <fixed-tag name="Oat"></fixed-tag><fixed-tag name="Rye"></fixed-tag>
+  <listed-step name="Start"></listed-step><listed-step name="Finish"></listed-step>
+  <with-label name="Leaf" label="Green"></with-label>
+  <ol><letter-row name="One"></letter-row><letter-row name="Two"></letter-row></ol>
+  <ul><arrow-row name="East"></arrow-row><arrow-row name="West"></arrow-row></ul>
+  <new-tag name="Moss"></new-tag><new-tag name="Pine"></new-tag>`
+  const { screen, lost } = await readFrom(hand, html, parts)
+  const used = nodesOf(screen).flatMap(({ use }) => (use?.is === undefined ? [] : [use.part]))
+  assert.deepEqual(used.toSorted(), ['arrow-row', 'arrow-row', 'fixed-tag', 'fixed-tag', 'new-tag', 'new-tag'])
+  for (const part of ['arrow-row', 'fixed-tag', 'new-tag']) {
+    const views = nodesOf(screen).filter(node => node.use?.part === part)
+    assert.equal(new Set(views.map(node => node.use!.is)).size, 1)
+  }
+  const omitted = new Set(lost.map(({ what }) => what.split(' ')[0]))
+  for (const part of ['listed-step', 'with-label', 'letter-row']) assert.ok(omitted.has(part), part)
+  const drawn = fromComponents(screen)
+  assert.deepEqual(nodesOf(drawn).map(saidBy), nodesOf(screen).map(saidBy))
+  const words = nodesOf(drawn).flatMap(node => node.is === 'words' ? node.runs.map(run => run.text) : []).join('')
+  for (const shown of ['v2 Oat', 'v2 Rye', 'a Start', 'b Finish', 'Green', 'A.', 'B.', 'East', 'West', 'new Moss', 'new Pine']) assert.ok(words.includes(shown), shown)
+  assert.equal(words.split('→').length - 1, 2)
+})
+
 test('a part that is off because of what is around it says so in its name, and one that turns itself off does not', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts)
   t.after(() => eyes.close())
